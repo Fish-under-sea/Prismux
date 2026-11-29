@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useMemo,
-  useRef,
-  useState,
-  type ChangeEvent,
-  type ReactNode,
-} from 'react';
+import { useCallback, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import {
   DEFAULT_APPEARANCE_CONFIG,
   DEFAULT_GLASS_ZONES,
@@ -23,32 +16,36 @@ import {
   type ThemeMode,
   type ThinkingGlassMode,
   type WbThemeSnapshot,
-} from './types.js';
+} from "./types.js";
 import {
   applyGlassPreset,
   resolveBasePolarity,
   setGlassThemeBaseWithAutoWake,
   setThemeModeWithGlassAutoWake,
   updateGlassRegion,
-} from './glassEngine.js';
+} from "./glassEngine.js";
 import {
   exportWbThemeSnapshot,
   importWbThemeSnapshot,
   serializeWbThemeSnapshot,
-} from './themeSnapshot.js';
-import { normalizeHex } from './colorUtils.js';
-import { CelestialThemeCapsule } from './CelestialThemeCapsule.js';
-import { FloatingColorPopover } from './FloatingColorPopover.js';
-import { GlassZoneConfigurator } from './GlassZoneConfigurator.js';
+} from "./themeSnapshot.js";
+import { normalizeHex } from "./colorUtils.js";
+import { CelestialThemeCapsule } from "./CelestialThemeCapsule.js";
+import { FloatingColorPopover } from "./FloatingColorPopover.js";
+import { GlassZoneConfigurator } from "./GlassZoneConfigurator.js";
 
 export type ActiveColorPickerSlot =
-  | { kind: 'accent' }
-  | { kind: 'glassColor' }
-  | { kind: 'glassDarkColor' }
-  | { kind: 'surfaceColor'; surfaceId: GlassSurfaceId }
-  | { kind: 'typography'; polarity: BaseThemePolarity; role: 'headingColor' | 'textColor' | 'mutedColor' }
-  | { kind: 'caretColor' }
-  | { kind: 'uiColor'; key: 'send' | 'link' | 'fileIcon' | 'tab' | 'deepDiving' };
+  | { kind: "accent" }
+  | { kind: "glassColor" }
+  | { kind: "glassDarkColor" }
+  | { kind: "surfaceColor"; surfaceId: GlassSurfaceId }
+  | {
+      kind: "typography";
+      polarity: BaseThemePolarity;
+      role: "headingColor" | "textColor" | "mutedColor";
+    }
+  | { kind: "caretColor" }
+  | { kind: "uiColor"; key: "send" | "link" | "fileIcon" | "tab" | "deepDiving" };
 
 export interface ColorPickerOpenRequest {
   slot: ActiveColorPickerSlot;
@@ -59,96 +56,96 @@ export interface ColorPickerOpenRequest {
 }
 
 const MODE_LABELS: Record<ThemeMode, string> = {
-  light: '浅色',
-  dark: '深色',
-  glass: '玻璃',
+  light: "浅色",
+  dark: "深色",
+  glass: "玻璃",
 };
 
 const GLASS_PRESET_LABELS: Record<GlassPreset, string> = {
-  off: '关闭',
-  light: '轻透',
-  balanced: '均衡',
-  clear: '全透',
-  custom: '自定义',
+  off: "关闭",
+  light: "轻透",
+  balanced: "均衡",
+  clear: "全透",
+  custom: "自定义",
 };
 
 const GLASS_REGION_META: ReadonlyArray<{ id: GlassRegionId; title: string; note: string }> = [
-  { id: 'surface', title: '全局底板基准', note: '未独立定制的侧栏与顶底栏默认继承值' },
-  { id: 'card', title: '卡片与输入基准', note: '对话卡片、输入框与代码块默认继承值' },
-  { id: 'overlay', title: '浮层与弹窗基准', note: '审批弹层、下拉菜单与抽屉默认继承值' },
-  { id: 'control', title: '交互控件基准', note: '按钮、输入框与分段开关默认继承值' },
+  { id: "surface", title: "全局底板基准", note: "未独立定制的侧栏与顶底栏默认继承值" },
+  { id: "card", title: "卡片与输入基准", note: "对话卡片、输入框与代码块默认继承值" },
+  { id: "overlay", title: "浮层与弹窗基准", note: "审批弹层、下拉菜单与抽屉默认继承值" },
+  { id: "control", title: "交互控件基准", note: "按钮、输入框与分段开关默认继承值" },
 ];
 
 const UI_COLOR_ROWS: ReadonlyArray<{
-  key: 'send' | 'link' | 'fileIcon' | 'tab' | 'deepDiving';
+  key: "send" | "link" | "fileIcon" | "tab" | "deepDiving";
   label: string;
 }> = [
-  { key: 'send', label: '发送键与主行动按钮' },
-  { key: 'link', label: '链接文字' },
-  { key: 'fileIcon', label: '文件与代码图标' },
-  { key: 'tab', label: '激活页签与下划线' },
-  { key: 'deepDiving', label: '深度思考与推理高亮' },
+  { key: "send", label: "发送键与主行动按钮" },
+  { key: "link", label: "链接文字" },
+  { key: "fileIcon", label: "文件与代码图标" },
+  { key: "tab", label: "激活页签与下划线" },
+  { key: "deepDiving", label: "深度思考与推理高亮" },
 ];
 
 const FONT_FAMILY_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
-  { label: '跟随原生（推荐）', value: '' },
+  { label: "跟随原生（推荐）", value: "" },
   {
-    label: 'Inter / 系统现代无衬线',
+    label: "Inter / 系统现代无衬线",
     value: '"Inter Variable", "Inter", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif',
   },
   {
-    label: '微软雅黑 UI / Segoe UI',
+    label: "微软雅黑 UI / Segoe UI",
     value: '"Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif',
   },
   {
-    label: '鸿蒙 / 思源黑体',
+    label: "鸿蒙 / 思源黑体",
     value: '"HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", system-ui, sans-serif',
   },
 ];
 
 const CODE_FONT_PRESETS: ReadonlyArray<{ label: string; value: string }> = [
-  { label: '跟随原生（推荐）', value: '' },
+  { label: "跟随原生（推荐）", value: "" },
   {
-    label: 'JetBrains Mono',
+    label: "JetBrains Mono",
     value: '"JetBrains Mono", "Cascadia Code", ui-monospace, monospace',
   },
   {
-    label: 'Cascadia Code',
+    label: "Cascadia Code",
     value: '"Cascadia Code", "Fira Code", Consolas, ui-monospace, monospace',
   },
   {
-    label: 'Fira Code / SF Mono',
+    label: "Fira Code / SF Mono",
     value: '"Fira Code", "SF Mono", Menlo, Consolas, ui-monospace, monospace',
   },
 ];
 
-const CORNER_OPTIONS: readonly SidebarCornerRadius[] = ['native', 6, 12, 20];
+const CORNER_OPTIONS: readonly SidebarCornerRadius[] = ["native", 6, 12, 20];
 
 const CORNER_SQUARE_KEYS: ReadonlyArray<readonly [keyof SidebarSquareCorners, string]> = [
-  ['tl', '左上'],
-  ['tr', '右上'],
-  ['br', '右下'],
-  ['bl', '左下'],
+  ["tl", "左上"],
+  ["tr", "右上"],
+  ["br", "右下"],
+  ["bl", "左下"],
 ];
 
 function isSameSlot(a: ActiveColorPickerSlot | null, b: ActiveColorPickerSlot): boolean {
   if (!a || a.kind !== b.kind) return false;
-  if (a.kind === 'typography' && b.kind === 'typography') {
+  if (a.kind === "typography" && b.kind === "typography") {
     return a.polarity === b.polarity && a.role === b.role;
   }
-  if (a.kind === 'uiColor' && b.kind === 'uiColor') {
+  if (a.kind === "uiColor" && b.kind === "uiColor") {
     return a.key === b.key;
   }
-  if (a.kind === 'surfaceColor' && b.kind === 'surfaceColor') {
+  if (a.kind === "surfaceColor" && b.kind === "surfaceColor") {
     return a.surfaceId === b.surfaceId;
   }
   return true;
 }
 
-function formatSystemFontStack(fontName: string, kind: 'sans' | 'mono'): string {
-  const safe = fontName.replace(/["\\]/g, '').trim();
-  if (!safe) return '';
-  return kind === 'mono'
+function formatSystemFontStack(fontName: string, kind: "sans" | "mono"): string {
+  const safe = fontName.replace(/["\\]/g, "").trim();
+  if (!safe) return "";
+  return kind === "mono"
     ? `"${safe}", ui-monospace, monospace`
     : `"${safe}", system-ui, sans-serif`;
 }
@@ -157,7 +154,7 @@ export interface ThemeHeroCardProps {
   config: AppearanceConfig;
   onChange: (next: AppearanceConfig) => void;
   systemAccent?: string;
-  size?: 'default' | 'compact';
+  size?: "default" | "compact";
   title?: string;
   note?: string;
   /** Optional slot for embedding wallpaper status/jump controls right beneath the capsule. */
@@ -171,34 +168,34 @@ export interface ThemeHeroCardProps {
 export function ThemeHeroCard({
   config,
   onChange,
-  systemAccent: _systemAccent = '',
-  size = 'default',
-  title = '主题与背景',
-  note = '一键切换浅色、深色与全工作台液态玻璃模式；所有面板毫秒同步。',
+  systemAccent: _systemAccent = "",
+  size = "default",
+  title = "主题与背景",
+  note = "一键切换浅色、深色与全工作台液态玻璃模式；主题基底与强调色跨模式实时同步。",
   children,
   className,
 }: ThemeHeroCardProps) {
   const summary = useMemo(() => {
     const modeLabel = MODE_LABELS[config.themeMode];
-    if (config.themeMode === 'glass') {
+    if (config.themeMode === "glass") {
       return `${modeLabel} · ${GLASS_PRESET_LABELS[config.glassPreset]}`;
     }
-    if (config.accentMode === 'custom') {
-      return `${modeLabel} · ${config.accent ? config.accent.toLowerCase() : '默认'}`;
+    if (config.accentMode === "custom") {
+      return `${modeLabel} · ${config.accent ? config.accent.toLowerCase() : "默认"}`;
     }
     return `${modeLabel} · 跟随系统`;
   }, [config.accent, config.accentMode, config.glassPreset, config.themeMode]);
 
   return (
     <section
-      className={['pmx-appearance', 'ilook-sec-card', 'ilook-hero-card', className ?? '']
+      className={["pmx-appearance", "ilook-sec-card", "ilook-hero-card", className ?? ""]
         .filter(Boolean)
-        .join(' ')}
+        .join(" ")}
     >
       <div className="ilook-hero-head">
         <div className="ilook-box-head">
           <span className="ilook-box-title">{title}</span>
-          {size !== 'compact' ? <span className="ilook-box-note">{note}</span> : null}
+          {size !== "compact" ? <span className="ilook-box-note">{note}</span> : null}
         </div>
         <span className="ilook-hero-badge" data-ilook-summary>
           {summary}
@@ -239,7 +236,7 @@ export interface LiquidGlassCardProps {
 export function LiquidGlassCard({
   config,
   onChange,
-  systemAccent = '',
+  systemAccent = "",
   activeSlot = null,
   onOpenColorPicker,
   alwaysShow = false,
@@ -248,44 +245,40 @@ export function LiquidGlassCard({
   className,
 }: LiquidGlassCardProps) {
   const [globalBaselineOpen, setGlobalBaselineOpen] = useState(false);
-  const hidden = !alwaysShow && config.themeMode !== 'glass';
+  const hidden = !alwaysShow && config.themeMode !== "glass";
   if (hidden) return null;
 
   const polarity = resolveBasePolarity(config);
-  const accentCleared = config.accentMode === 'custom' && !normalizeHex(config.accent, true);
-  const fallbackAccent = polarity === 'light' ? '#005fb8' : '#5e9bff';
+  const accentCleared = config.accentMode === "custom" && !normalizeHex(config.accent, true);
+  const fallbackAccent = polarity === "light" ? "#005fb8" : "#5e9bff";
   const effectiveAccent = accentCleared
     ? fallbackAccent
-    : normalizeHex(
-        config.accentMode === 'custom' ? config.accent : systemAccent,
-        true,
-      ) || fallbackAccent;
+    : normalizeHex(config.accentMode === "custom" ? config.accent : systemAccent, true) ||
+      fallbackAccent;
 
-  const accentLabel = accentCleared ? '默认' : effectiveAccent;
-  const accentOpen = isSameSlot(activeSlot, { kind: 'accent' });
-  const glassColorOpen = isSameSlot(activeSlot, { kind: 'glassColor' });
-  const glassDarkOpen = isSameSlot(activeSlot, { kind: 'glassDarkColor' });
+  const accentLabel = accentCleared ? "默认" : effectiveAccent;
+  const accentOpen = isSameSlot(activeSlot, { kind: "accent" });
+  const glassColorOpen = isSameSlot(activeSlot, { kind: "glassColor" });
+  const glassDarkOpen = isSameSlot(activeSlot, { kind: "glassDarkColor" });
 
-  const presets: readonly GlassPreset[] = ['off', 'light', 'balanced', 'clear', 'custom'];
-  const activeThemeBase: GlassThemeBase = config.glassThemeBase ?? 'pure';
+  const presets: readonly GlassPreset[] = ["off", "light", "balanced", "clear", "custom"];
+  const activeThemeBase: GlassThemeBase = config.glassThemeBase ?? "pure";
   const activeThemeBaseMeta =
     GLASS_THEME_BASE_META.find((item) => item.id === activeThemeBase) ?? GLASS_THEME_BASE_META[0]!;
   const thinkingOptions: ReadonlyArray<{ id: ThinkingGlassMode; label: string }> = [
-    { id: 'off', label: '关闭' },
-    { id: 'glass', label: '液态玻璃' },
-    { id: 'native', label: '原生实色' },
+    { id: "off", label: "关闭" },
+    { id: "glass", label: "液态玻璃" },
+    { id: "native", label: "原生实色" },
   ];
 
   return (
     <section
       data-glass-card
-      className={['pmx-appearance', 'ilook-sec-card', className ?? ''].filter(Boolean).join(' ')}
+      className={["pmx-appearance", "ilook-sec-card", className ?? ""].filter(Boolean).join(" ")}
     >
       <div className="ilook-box-head">
         <span className="ilook-box-title">液态玻璃</span>
-        <span className="ilook-box-note">
-          全局预设一键统调，并支持 8 大工作台分区独立控制。
-        </span>
+        <span className="ilook-box-note">全局预设一键统调，并支持 8 大工作台分区独立控制。</span>
       </div>
 
       {/* 5-preset segmented pill */}
@@ -294,7 +287,7 @@ export function LiquidGlassCard({
           <button
             key={preset}
             type="button"
-            className={config.glassPreset === preset ? 'on' : ''}
+            className={config.glassPreset === preset ? "on" : ""}
             data-glass-preset={preset}
             aria-pressed={config.glassPreset === preset}
             onClick={() => onChange(applyGlassPreset(config, preset))}
@@ -304,18 +297,18 @@ export function LiquidGlassCard({
         ))}
       </div>
 
-      {/* 6-substrate Theme Base selector */}
+      {/* 6-substrate Universal Theme Base selector (active in Light, Dark, Glass & Glass-off modes) */}
       <div className="pmx-theme-base-zone" data-pmx-theme-base-section="1">
         <div className="glass-reg-head">
           <span className="glass-reg-t">主题基底</span>
           <span className="glass-reg-d" data-pmx-theme-base-note="1">
-            {activeThemeBaseMeta.note}
+            浅色、深色与玻璃模式下均实时生效 · {activeThemeBaseMeta.note}
           </span>
         </div>
         <div
-          className={`pmx-theme-base-grid${compact ? ' is-compact' : ''}`}
+          className={`pmx-theme-base-grid${compact ? " is-compact" : ""}`}
           role="group"
-          aria-label="液态玻璃主题基底"
+          aria-label="主题基底"
         >
           {GLASS_THEME_BASE_META.map((item) => {
             const active = activeThemeBase === item.id;
@@ -323,7 +316,7 @@ export function LiquidGlassCard({
               <button
                 key={item.id}
                 type="button"
-                className={`pmx-theme-base-pill${active ? ' on' : ''}`}
+                className={`pmx-theme-base-pill${active ? " on" : ""}`}
                 data-glass-theme-base={item.id}
                 aria-pressed={active}
                 aria-label={`${item.label}：${item.note}`}
@@ -354,30 +347,30 @@ export function LiquidGlassCard({
             <div className="winaccent-mode">
               <button
                 type="button"
-                className={`pbtn sm${config.accentMode === 'system' ? ' al' : ''}`}
-                aria-pressed={config.accentMode === 'system'}
-                onClick={() => onChange({ ...config, accentMode: 'system' })}
+                className={`pbtn sm${config.accentMode === "system" ? " al" : ""}`}
+                aria-pressed={config.accentMode === "system"}
+                onClick={() => onChange({ ...config, accentMode: "system" })}
               >
                 跟随系统
               </button>
               <button
                 type="button"
-                className={`pbtn sm typo-clear-btn${accentCleared ? ' is-ghost' : ''}`}
+                className={`pbtn sm typo-clear-btn${accentCleared ? " is-ghost" : ""}`}
                 disabled={accentCleared}
-                onClick={() => onChange({ ...config, accentMode: 'custom', accent: '' })}
+                onClick={() => onChange({ ...config, accentMode: "custom", accent: "" })}
               >
                 清除
               </button>
               <button
                 type="button"
-                className={`typo-pill-btn${accentOpen ? ' on' : ''}`}
+                className={`typo-pill-btn${accentOpen ? " on" : ""}`}
                 aria-expanded={accentOpen}
                 aria-label="打开浮窗调色盘自定义强调色"
                 onClick={(e) =>
                   onOpenColorPicker({
-                    slot: { kind: 'accent' },
-                    title: '强调色',
-                    value: accentCleared ? '' : effectiveAccent,
+                    slot: { kind: "accent" },
+                    title: "强调色",
+                    value: accentCleared ? "" : effectiveAccent,
                     fallbackColor: effectiveAccent,
                     anchorEl: e.currentTarget,
                   })
@@ -399,25 +392,23 @@ export function LiquidGlassCard({
           <div className="winaccent-mode">
             <button
               type="button"
-              className={`pbtn sm${config.glassDarkSeparate ? ' al' : ''}`}
+              className={`pbtn sm${config.glassDarkSeparate ? " al" : ""}`}
               aria-pressed={config.glassDarkSeparate}
-              onClick={() =>
-                onChange({ ...config, glassDarkSeparate: !config.glassDarkSeparate })
-              }
+              onClick={() => onChange({ ...config, glassDarkSeparate: !config.glassDarkSeparate })}
             >
               深色单独
             </button>
             <button
               type="button"
-              className={`typo-pill-btn${glassColorOpen ? ' on' : ''}`}
+              className={`typo-pill-btn${glassColorOpen ? " on" : ""}`}
               aria-expanded={glassColorOpen}
-              aria-label={config.glassDarkSeparate ? '浅色玻璃底色' : '全局玻璃底色'}
+              aria-label={config.glassDarkSeparate ? "浅色玻璃底色" : "全局玻璃底色"}
               onClick={(e) =>
                 onOpenColorPicker({
-                  slot: { kind: 'glassColor' },
-                  title: config.glassDarkSeparate ? '浅色玻璃底色' : '玻璃底色',
+                  slot: { kind: "glassColor" },
+                  title: config.glassDarkSeparate ? "浅色玻璃底色" : "玻璃底色",
                   value: config.glassColor,
-                  fallbackColor: '#ffffff',
+                  fallbackColor: "#ffffff",
                   anchorEl: e.currentTarget,
                 })
               }
@@ -428,15 +419,15 @@ export function LiquidGlassCard({
             {config.glassDarkSeparate ? (
               <button
                 type="button"
-                className={`typo-pill-btn${glassDarkOpen ? ' on' : ''}`}
+                className={`typo-pill-btn${glassDarkOpen ? " on" : ""}`}
                 aria-expanded={glassDarkOpen}
                 aria-label="深色玻璃底色"
                 onClick={(e) =>
                   onOpenColorPicker({
-                    slot: { kind: 'glassDarkColor' },
-                    title: '深色玻璃底色',
+                    slot: { kind: "glassDarkColor" },
+                    title: "深色玻璃底色",
                     value: config.glassDarkColor,
-                    fallbackColor: '#0d1524',
+                    fallbackColor: "#0d1524",
                     anchorEl: e.currentTarget,
                   })
                 }
@@ -460,9 +451,7 @@ export function LiquidGlassCard({
               step={5}
               aria-label="玻璃可读性保真度"
               value={config.glassFidelity}
-              onChange={(e) =>
-                onChange({ ...config, glassFidelity: Number(e.target.value) })
-              }
+              onChange={(e) => onChange({ ...config, glassFidelity: Number(e.target.value) })}
             />
             <span className="rv">{config.glassFidelity}%</span>
           </span>
@@ -479,9 +468,7 @@ export function LiquidGlassCard({
               step={5}
               aria-label="液态玻璃边缘高光强度"
               value={config.fresnelStrength}
-              onChange={(e) =>
-                onChange({ ...config, fresnelStrength: Number(e.target.value) })
-              }
+              onChange={(e) => onChange({ ...config, fresnelStrength: Number(e.target.value) })}
             />
             <span className="rv">{config.fresnelStrength}%</span>
           </span>
@@ -498,9 +485,7 @@ export function LiquidGlassCard({
               step={1}
               aria-label="壁纸底图压暗浓度"
               value={config.wallpaperDim}
-              onChange={(e) =>
-                onChange({ ...config, wallpaperDim: Number(e.target.value) })
-              }
+              onChange={(e) => onChange({ ...config, wallpaperDim: Number(e.target.value) })}
             />
             <span className="rv">{config.wallpaperDim}%</span>
           </span>
@@ -533,7 +518,7 @@ export function LiquidGlassCard({
             aria-expanded={globalBaselineOpen}
             onClick={() => setGlobalBaselineOpen((prev) => !prev)}
           >
-            {globalBaselineOpen ? '收起' : '展开'}
+            {globalBaselineOpen ? "收起" : "展开"}
           </button>
         </div>
 
@@ -546,7 +531,7 @@ export function LiquidGlassCard({
                   <button
                     key={opt.id}
                     type="button"
-                    className={config.thinkingMode === opt.id ? 'on' : ''}
+                    className={config.thinkingMode === opt.id ? "on" : ""}
                     aria-pressed={config.thinkingMode === opt.id}
                     onClick={() => onChange({ ...config, thinkingMode: opt.id })}
                   >
@@ -576,7 +561,9 @@ export function LiquidGlassCard({
                         aria-label={`${reg.title}不透明度`}
                         value={val.op}
                         onChange={(e) =>
-                          onChange(updateGlassRegion(config, reg.id, { op: Number(e.target.value) }))
+                          onChange(
+                            updateGlassRegion(config, reg.id, { op: Number(e.target.value) }),
+                          )
                         }
                       />
                       <span className="rv">{val.op}%</span>
@@ -594,7 +581,9 @@ export function LiquidGlassCard({
                         aria-label={`${reg.title}模糊半径`}
                         value={val.blur}
                         onChange={(e) =>
-                          onChange(updateGlassRegion(config, reg.id, { blur: Number(e.target.value) }))
+                          onChange(
+                            updateGlassRegion(config, reg.id, { blur: Number(e.target.value) }),
+                          )
                         }
                       />
                       <span className="rv">{val.blur}px</span>
@@ -634,11 +623,11 @@ export function SidebarCornersCard({
   const effectiveRightSquares = config.rightSidebarSquareCorners ?? config.sidebarSquareCorners;
 
   const leftSummary =
-    config.sidebarCornerRadius === 'native' ? '原生' : `${config.sidebarCornerRadius}px`;
+    config.sidebarCornerRadius === "native" ? "原生" : `${config.sidebarCornerRadius}px`;
   const rightSummary = rightLinked
-    ? '同步左栏'
-    : effectiveRightRadius === 'native'
-      ? '原生'
+    ? "同步左栏"
+    : effectiveRightRadius === "native"
+      ? "原生"
       : `${effectiveRightRadius}px`;
 
   const toggleLeftSquare = (corner: keyof SidebarSquareCorners) => {
@@ -666,7 +655,7 @@ export function SidebarCornersCard({
   return (
     <section
       data-pmx-corners-card
-      className={['pmx-appearance', 'ilook-sec-card', className ?? ''].filter(Boolean).join(' ')}
+      className={["pmx-appearance", "ilook-sec-card", className ?? ""].filter(Boolean).join(" ")}
     >
       <div className="ilook-hero-head">
         <div className="ilook-box-head">
@@ -683,7 +672,7 @@ export function SidebarCornersCard({
             aria-expanded={open}
             onClick={() => setOpen((prev) => !prev)}
           >
-            {open ? '收起' : '展开'}
+            {open ? "收起" : "展开"}
           </button>
         </div>
       </div>
@@ -698,17 +687,17 @@ export function SidebarCornersCard({
                   <button
                     key={String(r)}
                     type="button"
-                    className={config.sidebarCornerRadius === r ? 'on' : ''}
+                    className={config.sidebarCornerRadius === r ? "on" : ""}
                     aria-pressed={config.sidebarCornerRadius === r}
                     onClick={() => onChange({ ...config, sidebarCornerRadius: r })}
                   >
-                    {r === 'native' ? '跟随原生' : `${r}px`}
+                    {r === "native" ? "跟随原生" : `${r}px`}
                   </button>
                 ))}
               </div>
             </div>
 
-            {config.sidebarCornerRadius !== 'native' ? (
+            {config.sidebarCornerRadius !== "native" ? (
               <div className="ilook-accent-row">
                 <span className="glass-reg-d">左侧栏四角强制方角</span>
                 <div className="pmx-chip-group" role="group" aria-label="左侧边栏四角方角">
@@ -716,7 +705,7 @@ export function SidebarCornersCard({
                     <button
                       key={key}
                       type="button"
-                      className={`pbtn sm${config.sidebarSquareCorners[key] ? ' al' : ''}`}
+                      className={`pbtn sm${config.sidebarSquareCorners[key] ? " al" : ""}`}
                       aria-pressed={config.sidebarSquareCorners[key]}
                       onClick={() => toggleLeftSquare(key)}
                     >
@@ -736,7 +725,7 @@ export function SidebarCornersCard({
               <div className="winaccent-mode">
                 <button
                   type="button"
-                  className={`pbtn sm${rightLinked ? ' al' : ''}`}
+                  className={`pbtn sm${rightLinked ? " al" : ""}`}
                   aria-pressed={rightLinked}
                   onClick={() => {
                     if (rightLinked) {
@@ -753,7 +742,7 @@ export function SidebarCornersCard({
                     }
                   }}
                 >
-                  {rightLinked ? '与左栏同步' : '已独立设置'}
+                  {rightLinked ? "与左栏同步" : "已独立设置"}
                 </button>
                 {!rightLinked ? (
                   <div className="seg" role="group" aria-label="右侧边栏圆角">
@@ -761,13 +750,11 @@ export function SidebarCornersCard({
                       <button
                         key={String(r)}
                         type="button"
-                        className={effectiveRightRadius === r ? 'on' : ''}
+                        className={effectiveRightRadius === r ? "on" : ""}
                         aria-pressed={effectiveRightRadius === r}
-                        onClick={() =>
-                          onChange({ ...config, rightSidebarCornerRadius: r })
-                        }
+                        onClick={() => onChange({ ...config, rightSidebarCornerRadius: r })}
                       >
-                        {r === 'native' ? '跟随原生' : `${r}px`}
+                        {r === "native" ? "跟随原生" : `${r}px`}
                       </button>
                     ))}
                   </div>
@@ -775,7 +762,7 @@ export function SidebarCornersCard({
               </div>
             </div>
 
-            {!rightLinked && effectiveRightRadius !== 'native' ? (
+            {!rightLinked && effectiveRightRadius !== "native" ? (
               <div className="ilook-accent-row">
                 <span className="glass-reg-d">右侧栏四角强制方角</span>
                 <div className="pmx-chip-group" role="group" aria-label="右侧边栏四角方角">
@@ -783,7 +770,7 @@ export function SidebarCornersCard({
                     <button
                       key={key}
                       type="button"
-                      className={`pbtn sm${effectiveRightSquares[key] ? ' al' : ''}`}
+                      className={`pbtn sm${effectiveRightSquares[key] ? " al" : ""}`}
                       aria-pressed={effectiveRightSquares[key]}
                       onClick={() => toggleRightSquare(key)}
                     >
@@ -816,35 +803,73 @@ export interface ThemePaletteCardProps {
 export function ThemePaletteCard({
   config,
   onChange,
-  systemAccent = '',
+  systemAccent = "",
   activeSlot = null,
   onOpenColorPicker,
   className,
 }: ThemePaletteCardProps) {
   const polarity = resolveBasePolarity(config);
-  const accentCleared = config.accentMode === 'custom' && !normalizeHex(config.accent, true);
-  const fallbackAccent = polarity === 'light' ? '#005fb8' : '#5e9bff';
+  const accentCleared = config.accentMode === "custom" && !normalizeHex(config.accent, true);
+  const fallbackAccent = polarity === "light" ? "#005fb8" : "#5e9bff";
   const effectiveAccent = accentCleared
     ? fallbackAccent
-    : normalizeHex(
-        config.accentMode === 'custom' ? config.accent : systemAccent,
-        true,
-      ) || fallbackAccent;
-  const accentLabel = accentCleared ? '默认' : effectiveAccent;
-  const accentOpen = isSameSlot(activeSlot, { kind: 'accent' });
+    : normalizeHex(config.accentMode === "custom" ? config.accent : systemAccent, true) ||
+      fallbackAccent;
+  const accentLabel = accentCleared ? "默认" : effectiveAccent;
+  const accentOpen = isSameSlot(activeSlot, { kind: "accent" });
 
   const cleanCaret = normalizeHex(config.caretColor, true);
-  const caretFallback = polarity === 'light' ? '#005fb8' : '#5e9bff';
-  const caretOpen = isSameSlot(activeSlot, { kind: 'caretColor' });
+  const caretFallback = polarity === "light" ? "#005fb8" : "#5e9bff";
+  const caretOpen = isSameSlot(activeSlot, { kind: "caretColor" });
+  const activeThemeBase: GlassThemeBase = config.glassThemeBase ?? "pure";
+  const activeThemeBaseMeta =
+    GLASS_THEME_BASE_META.find((item) => item.id === activeThemeBase) ?? GLASS_THEME_BASE_META[0]!;
 
   return (
     <section
       data-pmx-theme-palette-card
-      className={['pmx-appearance', 'ilook-sec-card', className ?? ''].filter(Boolean).join(' ')}
+      className={["pmx-appearance", "ilook-sec-card", className ?? ""].filter(Boolean).join(" ")}
     >
       <div className="ilook-box-head">
-        <span className="ilook-box-title">极性、强调色与界面配色</span>
-        <span className="ilook-box-note">调整玻璃明暗基底、全局强调色、光标颜色及细项覆写。</span>
+        <span className="ilook-box-title">主题基底、强调色与界面配色</span>
+        <span className="ilook-box-note">
+          调整主题基底（浅色、深色与玻璃模式下均实时生效）、玻璃明暗极性、全局强调色、光标颜色及细项覆写。
+        </span>
+      </div>
+
+      {/* Universal 6-substrate Theme Base Picker */}
+      <div className="pmx-theme-base-zone" data-pmx-theme-base-section="1">
+        <div className="glass-reg-head">
+          <span className="glass-reg-t">主题基底</span>
+          <span className="glass-reg-d" data-pmx-theme-base-note="1">
+            浅色、深色与玻璃模式下均实时生效 · {activeThemeBaseMeta.note}
+          </span>
+        </div>
+        <div className="pmx-theme-base-grid" role="group" aria-label="主题基底">
+          {GLASS_THEME_BASE_META.map((item) => {
+            const active = activeThemeBase === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`pmx-theme-base-pill${active ? " on" : ""}`}
+                data-glass-theme-base={item.id}
+                aria-pressed={active}
+                aria-label={`${item.label}：${item.note}`}
+                onClick={() => onChange(setGlassThemeBaseWithAutoWake(config, item.id))}
+              >
+                <span
+                  className="pmx-theme-base-swatch"
+                  data-theme-base-swatch={item.id}
+                  style={{ background: item.swatchCss }}
+                  aria-hidden="true"
+                />
+                <span className="pmx-theme-base-label">{item.label}</span>
+                <span className="pmx-theme-base-check" aria-hidden="true" />
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Glass Base Polarity */}
@@ -857,17 +882,17 @@ export function ThemePaletteCard({
           <div className="seg" role="group" aria-label="液态玻璃基底极性">
             <button
               type="button"
-              className={config.glassBasePolarity === 'dark' ? 'on' : ''}
-              aria-pressed={config.glassBasePolarity === 'dark'}
-              onClick={() => onChange({ ...config, glassBasePolarity: 'dark' })}
+              className={config.glassBasePolarity === "dark" ? "on" : ""}
+              aria-pressed={config.glassBasePolarity === "dark"}
+              onClick={() => onChange({ ...config, glassBasePolarity: "dark" })}
             >
               深色基底
             </button>
             <button
               type="button"
-              className={config.glassBasePolarity === 'light' ? 'on' : ''}
-              aria-pressed={config.glassBasePolarity === 'light'}
-              onClick={() => onChange({ ...config, glassBasePolarity: 'light' })}
+              className={config.glassBasePolarity === "light" ? "on" : ""}
+              aria-pressed={config.glassBasePolarity === "light"}
+              onClick={() => onChange({ ...config, glassBasePolarity: "light" })}
             >
               浅色基底
             </button>
@@ -885,30 +910,30 @@ export function ThemePaletteCard({
           <div className="winaccent-mode">
             <button
               type="button"
-              className={`pbtn sm${config.accentMode === 'system' ? ' al' : ''}`}
-              aria-pressed={config.accentMode === 'system'}
-              onClick={() => onChange({ ...config, accentMode: 'system' })}
+              className={`pbtn sm${config.accentMode === "system" ? " al" : ""}`}
+              aria-pressed={config.accentMode === "system"}
+              onClick={() => onChange({ ...config, accentMode: "system" })}
             >
               跟随系统
             </button>
             <button
               type="button"
-              className={`pbtn sm typo-clear-btn${accentCleared ? ' is-ghost' : ''}`}
+              className={`pbtn sm typo-clear-btn${accentCleared ? " is-ghost" : ""}`}
               disabled={accentCleared}
-              onClick={() => onChange({ ...config, accentMode: 'custom', accent: '' })}
+              onClick={() => onChange({ ...config, accentMode: "custom", accent: "" })}
             >
               清除
             </button>
             <button
               type="button"
-              className={`typo-pill-btn${accentOpen ? ' on' : ''}`}
+              className={`typo-pill-btn${accentOpen ? " on" : ""}`}
               aria-expanded={accentOpen}
               aria-label="打开浮窗调色盘自定义强调色"
               onClick={(e) =>
                 onOpenColorPicker({
-                  slot: { kind: 'accent' },
-                  title: '强调色',
-                  value: accentCleared ? '' : effectiveAccent,
+                  slot: { kind: "accent" },
+                  title: "强调色",
+                  value: accentCleared ? "" : effectiveAccent,
                   fallbackColor: effectiveAccent,
                   anchorEl: e.currentTarget,
                 })
@@ -928,12 +953,12 @@ export function ThemePaletteCard({
           <div className="ilook-typo-actions">
             <button
               type="button"
-              className={`typo-pill-btn${caretOpen ? ' on' : ''}`}
+              className={`typo-pill-btn${caretOpen ? " on" : ""}`}
               aria-expanded={caretOpen}
               onClick={(e) =>
                 onOpenColorPicker({
-                  slot: { kind: 'caretColor' },
-                  title: '输入光标颜色',
+                  slot: { kind: "caretColor" },
+                  title: "输入光标颜色",
                   value: cleanCaret,
                   fallbackColor: caretFallback,
                   anchorEl: e.currentTarget,
@@ -941,13 +966,13 @@ export function ThemePaletteCard({
               }
             >
               <i className="typo-dot" style={{ background: cleanCaret || caretFallback }} />
-              <span className="typo-hex mono">{cleanCaret || '默认'}</span>
+              <span className="typo-hex mono">{cleanCaret || "默认"}</span>
             </button>
             <button
               type="button"
-              className={`pbtn sm typo-clear-btn${cleanCaret ? '' : ' is-ghost'}`}
+              className={`pbtn sm typo-clear-btn${cleanCaret ? "" : " is-ghost"}`}
               disabled={!cleanCaret}
-              onClick={() => onChange({ ...config, caretColor: '' })}
+              onClick={() => onChange({ ...config, caretColor: "" })}
             >
               清除
             </button>
@@ -960,11 +985,13 @@ export function ThemePaletteCard({
         <div className="ilook-typo-row">
           <div className="grow">
             <div className="ilook-typo-lbl">细项 UI 配色覆写</div>
-            <div className="glass-reg-d">分别定制发送按钮、链接、文件图标、激活页签与思考高亮。</div>
+            <div className="glass-reg-d">
+              分别定制发送按钮、链接、文件图标、激活页签与思考高亮。
+            </div>
           </div>
           <button
             type="button"
-            className={`pbtn sm${config.uiColorCustom.enabled ? ' al' : ''}`}
+            className={`pbtn sm${config.uiColorCustom.enabled ? " al" : ""}`}
             aria-pressed={config.uiColorCustom.enabled}
             onClick={() =>
               onChange({
@@ -976,7 +1003,7 @@ export function ThemePaletteCard({
               })
             }
           >
-            {config.uiColorCustom.enabled ? '已启用 5 项覆写' : '跟随强调色'}
+            {config.uiColorCustom.enabled ? "已启用 5 项覆写" : "跟随强调色"}
           </button>
         </div>
 
@@ -985,21 +1012,19 @@ export function ThemePaletteCard({
             {UI_COLOR_ROWS.map((row) => {
               const val = normalizeHex(config.uiColorCustom[row.key], true);
               const fallback =
-                row.key === 'deepDiving' && polarity === 'dark'
-                  ? '#6cb6ff'
-                  : effectiveAccent;
-              const open = isSameSlot(activeSlot, { kind: 'uiColor', key: row.key });
+                row.key === "deepDiving" && polarity === "dark" ? "#6cb6ff" : effectiveAccent;
+              const open = isSameSlot(activeSlot, { kind: "uiColor", key: row.key });
               return (
                 <div key={row.key} className="ilook-typo-row">
                   <span className="ilook-typo-lbl">{row.label}</span>
                   <div className="ilook-typo-actions">
                     <button
                       type="button"
-                      className={`typo-pill-btn${open ? ' on' : ''}`}
+                      className={`typo-pill-btn${open ? " on" : ""}`}
                       aria-expanded={open}
                       onClick={(e) =>
                         onOpenColorPicker({
-                          slot: { kind: 'uiColor', key: row.key },
+                          slot: { kind: "uiColor", key: row.key },
                           title: row.label,
                           value: val,
                           fallbackColor: fallback,
@@ -1008,16 +1033,16 @@ export function ThemePaletteCard({
                       }
                     >
                       <i className="typo-dot" style={{ background: val || fallback }} />
-                      <span className="typo-hex mono">{val || '跟随'}</span>
+                      <span className="typo-hex mono">{val || "跟随"}</span>
                     </button>
                     <button
                       type="button"
-                      className={`pbtn sm typo-clear-btn${val ? '' : ' is-ghost'}`}
+                      className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
                       disabled={!val}
                       onClick={() =>
                         onChange({
                           ...config,
-                          uiColorCustom: { ...config.uiColorCustom, [row.key]: '' },
+                          uiColorCustom: { ...config.uiColorCustom, [row.key]: "" },
                         })
                       }
                     >
@@ -1054,13 +1079,13 @@ export function UiColorsCard({
 }: UiColorsCardProps) {
   const polarity = resolveBasePolarity(config);
   const cleanCaret = normalizeHex(config.caretColor, true);
-  const caretFallback = polarity === 'light' ? '#005fb8' : '#5e9bff';
-  const caretOpen = isSameSlot(activeSlot, { kind: 'caretColor' });
+  const caretFallback = polarity === "light" ? "#005fb8" : "#5e9bff";
+  const caretOpen = isSameSlot(activeSlot, { kind: "caretColor" });
 
   return (
     <section
       data-pmx-uicolors-card
-      className={['pmx-appearance', 'ilook-sec-card', className ?? ''].filter(Boolean).join(' ')}
+      className={["pmx-appearance", "ilook-sec-card", className ?? ""].filter(Boolean).join(" ")}
     >
       <div className="ilook-hero-head">
         <div className="ilook-box-head">
@@ -1071,7 +1096,7 @@ export function UiColorsCard({
         </div>
         <button
           type="button"
-          className={`pbtn sm${config.uiColorCustom.enabled ? ' al' : ''}`}
+          className={`pbtn sm${config.uiColorCustom.enabled ? " al" : ""}`}
           aria-pressed={config.uiColorCustom.enabled}
           onClick={() =>
             onChange({
@@ -1083,7 +1108,7 @@ export function UiColorsCard({
             })
           }
         >
-          {config.uiColorCustom.enabled ? '已启用 5 项覆写' : '跟随强调色'}
+          {config.uiColorCustom.enabled ? "已启用 5 项覆写" : "跟随强调色"}
         </button>
       </div>
 
@@ -1094,12 +1119,12 @@ export function UiColorsCard({
           <div className="ilook-typo-actions">
             <button
               type="button"
-              className={`typo-pill-btn${caretOpen ? ' on' : ''}`}
+              className={`typo-pill-btn${caretOpen ? " on" : ""}`}
               aria-expanded={caretOpen}
               onClick={(e) =>
                 onOpenColorPicker({
-                  slot: { kind: 'caretColor' },
-                  title: '输入光标颜色',
+                  slot: { kind: "caretColor" },
+                  title: "输入光标颜色",
                   value: cleanCaret,
                   fallbackColor: caretFallback,
                   anchorEl: e.currentTarget,
@@ -1107,13 +1132,13 @@ export function UiColorsCard({
               }
             >
               <i className="typo-dot" style={{ background: cleanCaret || caretFallback }} />
-              <span className="typo-hex mono">{cleanCaret || '默认'}</span>
+              <span className="typo-hex mono">{cleanCaret || "默认"}</span>
             </button>
             <button
               type="button"
-              className={`pbtn sm typo-clear-btn${cleanCaret ? '' : ' is-ghost'}`}
+              className={`pbtn sm typo-clear-btn${cleanCaret ? "" : " is-ghost"}`}
               disabled={!cleanCaret}
-              onClick={() => onChange({ ...config, caretColor: '' })}
+              onClick={() => onChange({ ...config, caretColor: "" })}
             >
               清除
             </button>
@@ -1128,22 +1153,22 @@ export function UiColorsCard({
             {UI_COLOR_ROWS.map((row) => {
               const val = normalizeHex(config.uiColorCustom[row.key], true);
               const fallback =
-                row.key === 'deepDiving' && polarity === 'dark'
-                  ? '#6cb6ff'
-                  : (config.accentMode === 'custom' ? normalizeHex(config.accent, true) : '') ||
-                    (polarity === 'light' ? '#005fb8' : '#5e9bff');
-              const open = isSameSlot(activeSlot, { kind: 'uiColor', key: row.key });
+                row.key === "deepDiving" && polarity === "dark"
+                  ? "#6cb6ff"
+                  : (config.accentMode === "custom" ? normalizeHex(config.accent, true) : "") ||
+                    (polarity === "light" ? "#005fb8" : "#5e9bff");
+              const open = isSameSlot(activeSlot, { kind: "uiColor", key: row.key });
               return (
                 <div key={row.key} className="ilook-typo-row">
                   <span className="ilook-typo-lbl">{row.label}</span>
                   <div className="ilook-typo-actions">
                     <button
                       type="button"
-                      className={`typo-pill-btn${open ? ' on' : ''}`}
+                      className={`typo-pill-btn${open ? " on" : ""}`}
                       aria-expanded={open}
                       onClick={(e) =>
                         onOpenColorPicker({
-                          slot: { kind: 'uiColor', key: row.key },
+                          slot: { kind: "uiColor", key: row.key },
                           title: row.label,
                           value: val,
                           fallbackColor: fallback,
@@ -1152,16 +1177,16 @@ export function UiColorsCard({
                       }
                     >
                       <i className="typo-dot" style={{ background: val || fallback }} />
-                      <span className="typo-hex mono">{val || '跟随'}</span>
+                      <span className="typo-hex mono">{val || "跟随"}</span>
                     </button>
                     <button
                       type="button"
-                      className={`pbtn sm typo-clear-btn${val ? '' : ' is-ghost'}`}
+                      className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
                       disabled={!val}
                       onClick={() =>
                         onChange({
                           ...config,
-                          uiColorCustom: { ...config.uiColorCustom, [row.key]: '' },
+                          uiColorCustom: { ...config.uiColorCustom, [row.key]: "" },
                         })
                       }
                     >
@@ -1216,10 +1241,7 @@ export function TypographyCard({
   const palette = config.typography[editingPolarity];
   const fallbacks = DEFAULT_TYPOGRAPHY_FALLBACKS[editingPolarity];
 
-  const updateTypoColor = (
-    role: 'headingColor' | 'textColor' | 'mutedColor',
-    value: string,
-  ) => {
+  const updateTypoColor = (role: "headingColor" | "textColor" | "mutedColor", value: string) => {
     onChange({
       ...config,
       typography: {
@@ -1233,27 +1255,27 @@ export function TypographyCard({
   };
 
   const rows: ReadonlyArray<{
-    role: 'headingColor' | 'textColor' | 'mutedColor';
+    role: "headingColor" | "textColor" | "mutedColor";
     label: string;
     note: string;
     fallback: string;
   }> = [
     {
-      role: 'headingColor',
-      label: '一级标题字色',
-      note: '设置分区标题、面板大标题与卡片主标题',
+      role: "headingColor",
+      label: "一级标题字色",
+      note: "设置分区标题、面板大标题与卡片主标题",
       fallback: fallbacks.headingColor,
     },
     {
-      role: 'textColor',
-      label: '正文与设置项名',
-      note: '设置项名称、按钮标签与对话正文',
+      role: "textColor",
+      label: "正文与设置项名",
+      note: "设置项名称、按钮标签与对话正文",
       fallback: fallbacks.textColor,
     },
     {
-      role: 'mutedColor',
-      label: '二级说明与辅助字',
-      note: '设置项说明、副标题、占位提示与时间戳',
+      role: "mutedColor",
+      label: "二级说明与辅助字",
+      note: "设置项说明、副标题、占位提示与时间戳",
       fallback: fallbacks.mutedColor,
     },
   ];
@@ -1263,8 +1285,8 @@ export function TypographyCard({
   const resolvedPreviewMuted = normalizeHex(palette.mutedColor, true) || fallbacks.mutedColor;
   const hasAnyPolarityColorOverride = Boolean(
     normalizeHex(palette.headingColor, true) ||
-      normalizeHex(palette.textColor, true) ||
-      normalizeHex(palette.mutedColor, true),
+    normalizeHex(palette.textColor, true) ||
+    normalizeHex(palette.mutedColor, true),
   );
 
   const resetPolarityColors = () => {
@@ -1273,9 +1295,9 @@ export function TypographyCard({
       typography: {
         ...config.typography,
         [editingPolarity]: {
-          headingColor: '',
-          textColor: '',
-          mutedColor: '',
+          headingColor: "",
+          textColor: "",
+          mutedColor: "",
         },
       },
     });
@@ -1296,11 +1318,11 @@ export function TypographyCard({
   }, [systemFonts]);
 
   const sansSystemOptions = useMemo(
-    () => uniqueSystemFonts.map((name) => ({ name, value: formatSystemFontStack(name, 'sans') })),
+    () => uniqueSystemFonts.map((name) => ({ name, value: formatSystemFontStack(name, "sans") })),
     [uniqueSystemFonts],
   );
   const monoSystemOptions = useMemo(
-    () => uniqueSystemFonts.map((name) => ({ name, value: formatSystemFontStack(name, 'mono') })),
+    () => uniqueSystemFonts.map((name) => ({ name, value: formatSystemFontStack(name, "mono") })),
     [uniqueSystemFonts],
   );
 
@@ -1312,39 +1334,41 @@ export function TypographyCard({
     monoSystemOptions.some((p) => p.value === config.typography.codeFontFamily);
 
   const cleanCaret = normalizeHex(config.caretColor, true);
-  const caretFallback = editingPolarity === 'light' ? '#005fb8' : '#5e9bff';
-  const caretOpen = isSameSlot(activeSlot, { kind: 'caretColor' });
+  const caretFallback = editingPolarity === "light" ? "#005fb8" : "#5e9bff";
+  const caretOpen = isSameSlot(activeSlot, { kind: "caretColor" });
 
   return (
     <section
       data-pmx-typography-card
-      className={['pmx-appearance', 'ilook-sec-card', className ?? ''].filter(Boolean).join(' ')}
+      className={["pmx-appearance", "ilook-sec-card", className ?? ""].filter(Boolean).join(" ")}
     >
       <div className="ilook-hero-head">
         <div className="ilook-box-head">
           <span className="ilook-box-title">
-            {showFontFamilySelectors ? '全局字体与分级排版配色' : '分级文字配色（标题 / 正文 / 二级说明）'}
+            {showFontFamilySelectors
+              ? "全局字体与分级排版配色"
+              : "分级文字配色（标题 / 正文 / 二级说明）"}
           </span>
           <span className="ilook-box-note">
             {showFontFamilySelectors
-              ? '支持本机系统字体选择；分别控制一级标题、正文与二级说明字色，浅色与深色组独立存储。'
-              : '分别控制一级标题、正文与设置项名及二级说明字色；浅色与深色组独立存储，留空即跟随主题默认。'}
+              ? "支持本机系统字体选择；分别控制一级标题、正文与二级说明字色，浅色与深色组独立存储。"
+              : "分别控制一级标题、正文与设置项名及二级说明字色；浅色与深色组独立存储，留空即跟随主题默认。"}
           </span>
         </div>
         <div className="seg" role="group" aria-label="编辑浅色或深色文字配色">
           <button
             type="button"
-            className={editingPolarity === 'light' ? 'on' : ''}
-            aria-pressed={editingPolarity === 'light'}
-            onClick={() => setEditingPolarity('light')}
+            className={editingPolarity === "light" ? "on" : ""}
+            aria-pressed={editingPolarity === "light"}
+            onClick={() => setEditingPolarity("light")}
           >
             浅色组
           </button>
           <button
             type="button"
-            className={editingPolarity === 'dark' ? 'on' : ''}
-            aria-pressed={editingPolarity === 'dark'}
-            onClick={() => setEditingPolarity('dark')}
+            className={editingPolarity === "dark" ? "on" : ""}
+            aria-pressed={editingPolarity === "dark"}
+            onClick={() => setEditingPolarity("dark")}
           >
             深色组
           </button>
@@ -1360,7 +1384,7 @@ export function TypographyCard({
               <span className="glass-reg-d" style={{ marginLeft: 8 }}>
                 {uniqueSystemFonts.length > 0
                   ? `已载入 ${uniqueSystemFonts.length} 款本机字体`
-                  : '可刷新读取本机已安装字体'}
+                  : "可刷新读取本机已安装字体"}
               </span>
             </div>
             {onRefreshSystemFonts ? (
@@ -1370,7 +1394,7 @@ export function TypographyCard({
                 disabled={systemFontsLoading}
                 onClick={onRefreshSystemFonts}
               >
-                {systemFontsLoading ? '刷新中…' : '刷新系统字体'}
+                {systemFontsLoading ? "刷新中…" : "刷新系统字体"}
               </button>
             ) : null}
           </div>
@@ -1380,9 +1404,9 @@ export function TypographyCard({
             <select
               className="pmx-select"
               aria-label="界面字体族"
-              value={fontFamilyKnown ? config.typography.fontFamily : '__custom__'}
+              value={fontFamilyKnown ? config.typography.fontFamily : "__custom__"}
               onChange={(e) => {
-                if (e.target.value !== '__custom__') {
+                if (e.target.value !== "__custom__") {
                   onChange({
                     ...config,
                     typography: { ...config.typography, fontFamily: e.target.value },
@@ -1417,9 +1441,9 @@ export function TypographyCard({
             <select
               className="pmx-select"
               aria-label="代码字体族"
-              value={codeFontKnown ? config.typography.codeFontFamily : '__custom__'}
+              value={codeFontKnown ? config.typography.codeFontFamily : "__custom__"}
               onChange={(e) => {
-                if (e.target.value !== '__custom__') {
+                if (e.target.value !== "__custom__") {
                   onChange({
                     ...config,
                     typography: { ...config.typography, codeFontFamily: e.target.value },
@@ -1456,7 +1480,7 @@ export function TypographyCard({
         const val = normalizeHex(palette[role], true);
         const preview = val || fallback;
         const open = isSameSlot(activeSlot, {
-          kind: 'typography',
+          kind: "typography",
           polarity: editingPolarity,
           role,
         });
@@ -1470,12 +1494,12 @@ export function TypographyCard({
               <div className="ilook-typo-actions">
                 <button
                   type="button"
-                  className={`typo-pill-btn${open ? ' on' : ''}`}
+                  className={`typo-pill-btn${open ? " on" : ""}`}
                   aria-expanded={open}
                   onClick={(e) =>
                     onOpenColorPicker({
-                      slot: { kind: 'typography', polarity: editingPolarity, role },
-                      title: `${editingPolarity === 'light' ? '浅色' : '深色'} · ${label}`,
+                      slot: { kind: "typography", polarity: editingPolarity, role },
+                      title: `${editingPolarity === "light" ? "浅色" : "深色"} · ${label}`,
                       value: val,
                       fallbackColor: fallback,
                       anchorEl: e.currentTarget,
@@ -1483,13 +1507,13 @@ export function TypographyCard({
                   }
                 >
                   <i className="typo-dot" style={{ background: preview }} />
-                  <span className="typo-hex mono">{val || '默认'}</span>
+                  <span className="typo-hex mono">{val || "默认"}</span>
                 </button>
                 <button
                   type="button"
-                  className={`pbtn sm typo-clear-btn${val ? '' : ' is-ghost'}`}
+                  className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
                   disabled={!val}
-                  onClick={() => updateTypoColor(role, '')}
+                  onClick={() => updateTypoColor(role, "")}
                 >
                   清除
                 </button>
@@ -1509,7 +1533,7 @@ export function TypographyCard({
           <div className="pmx-typo-preview-eyebrow">
             <span>主次层级实时预览</span>
             <span className="pmx-typo-preview-pill">
-              {editingPolarity === 'light' ? '浅色组' : '深色组'}
+              {editingPolarity === "light" ? "浅色组" : "深色组"}
             </span>
           </div>
           {hasAnyPolarityColorOverride ? (
@@ -1552,12 +1576,12 @@ export function TypographyCard({
               <div className="ilook-typo-actions">
                 <button
                   type="button"
-                  className={`typo-pill-btn${caretOpen ? ' on' : ''}`}
+                  className={`typo-pill-btn${caretOpen ? " on" : ""}`}
                   aria-expanded={caretOpen}
                   onClick={(e) =>
                     onOpenColorPicker({
-                      slot: { kind: 'caretColor' },
-                      title: '输入光标颜色',
+                      slot: { kind: "caretColor" },
+                      title: "输入光标颜色",
                       value: cleanCaret,
                       fallbackColor: caretFallback,
                       anchorEl: e.currentTarget,
@@ -1565,13 +1589,13 @@ export function TypographyCard({
                   }
                 >
                   <i className="typo-dot" style={{ background: cleanCaret || caretFallback }} />
-                  <span className="typo-hex mono">{cleanCaret || '默认'}</span>
+                  <span className="typo-hex mono">{cleanCaret || "默认"}</span>
                 </button>
                 <button
                   type="button"
-                  className={`pbtn sm typo-clear-btn${cleanCaret ? '' : ' is-ghost'}`}
+                  className={`pbtn sm typo-clear-btn${cleanCaret ? "" : " is-ghost"}`}
                   disabled={!cleanCaret}
-                  onClick={() => onChange({ ...config, caretColor: '' })}
+                  onClick={() => onChange({ ...config, caretColor: "" })}
                 >
                   清除
                 </button>
@@ -1583,11 +1607,13 @@ export function TypographyCard({
             <div className="ilook-typo-row">
               <div className="grow">
                 <div className="ilook-typo-lbl">自定义元素强调色（5 项）</div>
-                <div className="glass-reg-d">独立覆盖发送键、链接、文件图标、激活页签与推理高亮。</div>
+                <div className="glass-reg-d">
+                  独立覆盖发送键、链接、文件图标、激活页签与推理高亮。
+                </div>
               </div>
               <button
                 type="button"
-                className={`pbtn sm${config.uiColorCustom.enabled ? ' al' : ''}`}
+                className={`pbtn sm${config.uiColorCustom.enabled ? " al" : ""}`}
                 aria-pressed={config.uiColorCustom.enabled}
                 onClick={() =>
                   onChange({
@@ -1599,7 +1625,7 @@ export function TypographyCard({
                   })
                 }
               >
-                {config.uiColorCustom.enabled ? '已启用' : '跟随强调色'}
+                {config.uiColorCustom.enabled ? "已启用" : "跟随强调色"}
               </button>
             </div>
 
@@ -1608,21 +1634,21 @@ export function TypographyCard({
                 {UI_COLOR_ROWS.map((row) => {
                   const val = normalizeHex(config.uiColorCustom[row.key], true);
                   const fallback =
-                    row.key === 'deepDiving' && editingPolarity === 'dark'
-                      ? '#6cb6ff'
-                      : normalizeHex(config.accent, true) || '#5e9bff';
-                  const open = isSameSlot(activeSlot, { kind: 'uiColor', key: row.key });
+                    row.key === "deepDiving" && editingPolarity === "dark"
+                      ? "#6cb6ff"
+                      : normalizeHex(config.accent, true) || "#5e9bff";
+                  const open = isSameSlot(activeSlot, { kind: "uiColor", key: row.key });
                   return (
                     <div key={row.key} className="ilook-typo-row">
                       <span className="ilook-typo-lbl">{row.label}</span>
                       <div className="ilook-typo-actions">
                         <button
                           type="button"
-                          className={`typo-pill-btn${open ? ' on' : ''}`}
+                          className={`typo-pill-btn${open ? " on" : ""}`}
                           aria-expanded={open}
                           onClick={(e) =>
                             onOpenColorPicker({
-                              slot: { kind: 'uiColor', key: row.key },
+                              slot: { kind: "uiColor", key: row.key },
                               title: row.label,
                               value: val,
                               fallbackColor: fallback,
@@ -1631,16 +1657,16 @@ export function TypographyCard({
                           }
                         >
                           <i className="typo-dot" style={{ background: val || fallback }} />
-                          <span className="typo-hex mono">{val || '跟随'}</span>
+                          <span className="typo-hex mono">{val || "跟随"}</span>
                         </button>
                         <button
                           type="button"
-                          className={`pbtn sm typo-clear-btn${val ? '' : ' is-ghost'}`}
+                          className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
                           disabled={!val}
                           onClick={() =>
                             onChange({
                               ...config,
-                              uiColorCustom: { ...config.uiColorCustom, [row.key]: '' },
+                              uiColorCustom: { ...config.uiColorCustom, [row.key]: "" },
                             })
                           }
                         >
@@ -1664,7 +1690,7 @@ export interface ThemeSnapshotActionsProps {
   onChange: (next: AppearanceConfig) => void;
   themeName?: string;
   onExportSnapshot?: (snapshot: WbThemeSnapshot, json: string) => void;
-  onFeedback?: (feedback: { readonly tone: 'ok' | 'error'; readonly message: string }) => void;
+  onFeedback?: (feedback: { readonly tone: "ok" | "error"; readonly message: string }) => void;
   showReset?: boolean;
   className?: string;
 }
@@ -1706,7 +1732,7 @@ function createFactoryDefaultAppearance(): AppearanceConfig {
 export function ThemeSnapshotActions({
   config,
   onChange,
-  themeName = 'Prismux Theme',
+  themeName = "Prismux Theme",
   onExportSnapshot,
   onFeedback,
   showReset = true,
@@ -1720,66 +1746,64 @@ export function ThemeSnapshotActions({
 
     if (onExportSnapshot) {
       onExportSnapshot(snapshot, json);
-      onFeedback?.({ tone: 'ok', message: '已导出 .wb-theme 预设。' });
+      onFeedback?.({ tone: "ok", message: "已导出 .wb-theme 预设。" });
       return;
     }
 
-    if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
-      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    if (typeof document !== "undefined" && typeof URL !== "undefined") {
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
+      const a = document.createElement("a");
       const safeSlug =
         themeName
           .toLowerCase()
-          .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
-          .replace(/^-+|-+$/g, '') || 'prismux-theme';
+          .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "prismux-theme";
       a.href = url;
       a.download = `${safeSlug}.wb-theme`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      onFeedback?.({ tone: 'ok', message: `已导出 ${safeSlug}.wb-theme。` });
+      onFeedback?.({ tone: "ok", message: `已导出 ${safeSlug}.wb-theme。` });
     }
   };
 
   const handleFileImport = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = '';
+    e.target.value = "";
     if (!file) return;
 
     try {
       const text = await file.text();
       const result = importWbThemeSnapshot(text);
       if (!result.ok) {
-        onFeedback?.({ tone: 'error', message: result.error });
+        onFeedback?.({ tone: "error", message: result.error });
         return;
       }
       onChange(result.snapshot.appearance);
-      onFeedback?.({ tone: 'ok', message: `已导入主题「${result.snapshot.name}」。` });
+      onFeedback?.({ tone: "ok", message: `已导入主题「${result.snapshot.name}」。` });
     } catch {
-      onFeedback?.({ tone: 'error', message: '读取主题文件失败，请选择有效的 .wb-theme 文件。' });
+      onFeedback?.({ tone: "error", message: "读取主题文件失败，请选择有效的 .wb-theme 文件。" });
     }
   };
 
   const handleReset = () => {
     onChange(createFactoryDefaultAppearance());
-    onFeedback?.({ tone: 'ok', message: '已恢复出厂外观默认配置。' });
+    onFeedback?.({ tone: "ok", message: "已恢复出厂外观默认配置。" });
   };
 
   return (
     <div
       data-pmx-snapshot-actions="1"
-      className={['pmx-appearance', 'pmx-snapshot-toolbar', className ?? ''].filter(Boolean).join(' ')}
+      className={["pmx-appearance", "pmx-snapshot-toolbar", className ?? ""]
+        .filter(Boolean)
+        .join(" ")}
     >
       <button type="button" className="pbtn sm" onClick={handleExport}>
         导出 .wb-theme
       </button>
-      <button
-        type="button"
-        className="pbtn sm"
-        onClick={() => fileInputRef.current?.click()}
-      >
+      <button type="button" className="pbtn sm" onClick={() => fileInputRef.current?.click()}>
         导入
       </button>
       {showReset ? (
@@ -1812,34 +1836,34 @@ export interface ThemeSnapshotCardProps {
 export function ThemeSnapshotCard({
   config,
   onChange,
-  themeName = 'Prismux Theme',
+  themeName = "Prismux Theme",
   onExportSnapshot,
   className,
 }: ThemeSnapshotCardProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string>('');
-  const [errorMessage, setErrorMessage] = useState<string>('');
+  const [statusMessage, setStatusMessage] = useState<string>("");
+  const [errorMessage, setErrorMessage] = useState<string>("");
 
   const handleExport = () => {
-    setErrorMessage('');
+    setErrorMessage("");
     const snapshot = exportWbThemeSnapshot(config, { name: themeName });
     const json = serializeWbThemeSnapshot(config, { name: themeName });
 
     if (onExportSnapshot) {
       onExportSnapshot(snapshot, json);
-      setStatusMessage('已导出纯净 .wb-theme 预设（已自动剥离本机路径与凭据）。');
+      setStatusMessage("已导出纯净 .wb-theme 预设（已自动剥离本机路径与凭据）。");
       return;
     }
 
-    if (typeof document !== 'undefined' && typeof URL !== 'undefined') {
-      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    if (typeof document !== "undefined" && typeof URL !== "undefined") {
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
+      const a = document.createElement("a");
       const safeSlug =
         themeName
           .toLowerCase()
-          .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
-          .replace(/^-+|-+$/g, '') || 'prismux-theme';
+          .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "prismux-theme";
       a.href = url;
       a.download = `${safeSlug}.wb-theme`;
       document.body.appendChild(a);
@@ -1852,11 +1876,11 @@ export function ThemeSnapshotCard({
 
   const handleFileImport = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = '';
+    e.target.value = "";
     if (!file) return;
 
-    setStatusMessage('');
-    setErrorMessage('');
+    setStatusMessage("");
+    setErrorMessage("");
     try {
       const text = await file.text();
       const result = importWbThemeSnapshot(text);
@@ -1868,15 +1892,15 @@ export function ThemeSnapshotCard({
       const strippedNote =
         result.strippedFields.length > 0
           ? `（已安全过滤 ${result.strippedFields.length} 项非外观/敏感字段）`
-          : '';
+          : "";
       setStatusMessage(`已导入主题「${result.snapshot.name}」${strippedNote}。`);
     } catch {
-      setErrorMessage('读取主题文件失败，请重新选择有效的 .wb-theme 文件。');
+      setErrorMessage("读取主题文件失败，请重新选择有效的 .wb-theme 文件。");
     }
   };
 
   const handleReset = () => {
-    setErrorMessage('');
+    setErrorMessage("");
     onChange({
       ...DEFAULT_APPEARANCE_CONFIG,
       glassRegions: {
@@ -1904,12 +1928,12 @@ export function ThemeSnapshotCard({
         dark: { ...DEFAULT_APPEARANCE_CONFIG.typography.dark },
       },
     });
-    setStatusMessage('已恢复出厂外观默认配置。');
+    setStatusMessage("已恢复出厂外观默认配置。");
   };
 
   return (
     <section
-      className={['pmx-appearance', 'ilook-sec-card', className ?? ''].filter(Boolean).join(' ')}
+      className={["pmx-appearance", "ilook-sec-card", className ?? ""].filter(Boolean).join(" ")}
     >
       <div className="ilook-accent-row">
         <div className="grow">
@@ -1922,11 +1946,7 @@ export function ThemeSnapshotCard({
           <button type="button" className="pbtn sm" onClick={handleExport}>
             导出 .wb-theme
           </button>
-          <button
-            type="button"
-            className="pbtn sm"
-            onClick={() => fileInputRef.current?.click()}
-          >
+          <button type="button" className="pbtn sm" onClick={() => fileInputRef.current?.click()}>
             导入
           </button>
           <button type="button" className="pbtn sm" onClick={handleReset}>
@@ -1962,7 +1982,7 @@ export interface AppearanceHeroAndCardsProps {
   config: AppearanceConfig;
   onChange: (next: AppearanceConfig) => void;
   systemAccent?: string;
-  size?: 'default' | 'compact';
+  size?: "default" | "compact";
   alwaysShowGlassCard?: boolean;
   /** @deprecated Corner radius controls removed in favor of fixed default inner-stage radius (`--pmx-inner-stage-radius: 14px`). */
   showCornersCard?: boolean;
@@ -1985,8 +2005,8 @@ export interface AppearanceHeroAndCardsProps {
 export function AppearanceHeroAndCards({
   config,
   onChange,
-  systemAccent = '',
-  size = 'default',
+  systemAccent = "",
+  size = "default",
   alwaysShowGlassCard = false,
   showCornersCard: _deprecatedShowCornersCard = false,
   showUiColorsCard = true,
@@ -1994,7 +2014,7 @@ export function AppearanceHeroAndCards({
   systemFonts = [],
   systemFontsLoading = false,
   onRefreshSystemFonts,
-  themeName = 'Prismux Theme',
+  themeName = "Prismux Theme",
   onExportSnapshot,
   wallpaperSlot,
   className,
@@ -2008,16 +2028,16 @@ export function AppearanceHeroAndCards({
   const applySlotColor = useCallback(
     (slot: ActiveColorPickerSlot, hex: string) => {
       switch (slot.kind) {
-        case 'accent':
-          onChange({ ...config, accentMode: 'custom', accent: hex });
+        case "accent":
+          onChange({ ...config, accentMode: "custom", accent: hex });
           break;
-        case 'glassColor':
-          onChange({ ...config, glassColor: hex || '#ffffff' });
+        case "glassColor":
+          onChange({ ...config, glassColor: hex || "#ffffff" });
           break;
-        case 'glassDarkColor':
-          onChange({ ...config, glassDarkColor: hex || '#0d1524' });
+        case "glassDarkColor":
+          onChange({ ...config, glassDarkColor: hex || "#0d1524" });
           break;
-        case 'surfaceColor': {
+        case "surfaceColor": {
           const prevSurface = config.perSurfaceOverrides[slot.surfaceId];
           onChange({
             ...config,
@@ -2025,17 +2045,17 @@ export function AppearanceHeroAndCards({
               ...config.perSurfaceOverrides,
               [slot.surfaceId]: {
                 ...prevSurface,
-                mode: 'custom',
+                mode: "custom",
                 color: hex,
               },
             },
           });
           break;
         }
-        case 'caretColor':
+        case "caretColor":
           onChange({ ...config, caretColor: hex });
           break;
-        case 'typography':
+        case "typography":
           onChange({
             ...config,
             typography: {
@@ -2047,7 +2067,7 @@ export function AppearanceHeroAndCards({
             },
           });
           break;
-        case 'uiColor':
+        case "uiColor":
           onChange({
             ...config,
             uiColorCustom: {
@@ -2063,34 +2083,31 @@ export function AppearanceHeroAndCards({
   );
 
   const activeColorValue = useMemo(() => {
-    if (!pickerReq) return '';
+    if (!pickerReq) return "";
     const slot = pickerReq.slot;
     switch (slot.kind) {
-      case 'accent':
-        return config.accentMode === 'custom' ? config.accent : systemAccent;
-      case 'glassColor':
+      case "accent":
+        return config.accentMode === "custom" ? config.accent : systemAccent;
+      case "glassColor":
         return config.glassColor;
-      case 'glassDarkColor':
+      case "glassDarkColor":
         return config.glassDarkColor;
-      case 'surfaceColor':
-        return config.perSurfaceOverrides[slot.surfaceId]?.color ?? '';
-      case 'caretColor':
+      case "surfaceColor":
+        return config.perSurfaceOverrides[slot.surfaceId]?.color ?? "";
+      case "caretColor":
         return config.caretColor;
-      case 'typography':
+      case "typography":
         return config.typography[slot.polarity][slot.role];
-      case 'uiColor':
+      case "uiColor":
         return config.uiColorCustom[slot.key];
     }
   }, [config, pickerReq, systemAccent]);
 
   return (
-    <div className={['pmx-appearance', 'ilook-cards-stack', className ?? ''].filter(Boolean).join(' ')}>
-      <ThemeHeroCard
-        config={config}
-        onChange={onChange}
-        systemAccent={systemAccent}
-        size={size}
-      >
+    <div
+      className={["pmx-appearance", "ilook-cards-stack", className ?? ""].filter(Boolean).join(" ")}
+    >
+      <ThemeHeroCard config={config} onChange={onChange} systemAccent={systemAccent} size={size}>
         {wallpaperSlot}
       </ThemeHeroCard>
 
@@ -2101,7 +2118,7 @@ export function AppearanceHeroAndCards({
         activeSlot={pickerReq?.slot ?? null}
         onOpenColorPicker={handleOpenColorPicker}
         alwaysShow={alwaysShowGlassCard}
-        compact={size === 'compact'}
+        compact={size === "compact"}
       />
 
       {showUiColorsCard ? (
@@ -2136,14 +2153,14 @@ export function AppearanceHeroAndCards({
       <FloatingColorPopover
         open={pickerReq !== null}
         value={activeColorValue}
-        fallbackColor={pickerReq?.fallbackColor ?? '#5e9bff'}
+        fallbackColor={pickerReq?.fallbackColor ?? "#5e9bff"}
         anchorEl={pickerReq?.anchorEl ?? null}
-        title={pickerReq?.title ?? '选择颜色'}
+        title={pickerReq?.title ?? "选择颜色"}
         onChange={(hex) => {
           if (pickerReq) applySlotColor(pickerReq.slot, hex);
         }}
         onClear={() => {
-          if (pickerReq) applySlotColor(pickerReq.slot, '');
+          if (pickerReq) applySlotColor(pickerReq.slot, "");
         }}
         onClose={() => setPickerReq(null)}
       />

@@ -30,7 +30,7 @@ import {
   type SidebarSquareCorners,
   type ThemeMode,
   type ThinkingGlassMode,
-} from './types.js';
+} from "./types.js";
 import {
   clampNumber,
   contrastRatioFromLuminance,
@@ -41,7 +41,7 @@ import {
   rgbToHex,
   selectHighContrastInk,
   toRgbTriple,
-} from './colorUtils.js';
+} from "./colorUtils.js";
 
 /**
  * Minimum readability floor weights proven to guarantee >= 4.5:1 WCAG contrast
@@ -50,8 +50,8 @@ import {
  */
 export const READABILITY_FLOOR_LIGHT = 0.5;
 export const READABILITY_FLOOR_DARK = 0.59;
-export const DEFAULT_LIGHT_GLASS_TINT = '#ffffff';
-export const DEFAULT_DARK_GLASS_TINT = '#000000';
+export const DEFAULT_LIGHT_GLASS_TINT = "#ffffff";
+export const DEFAULT_DARK_GLASS_TINT = "#000000";
 /** Default inner workspace stage corner radius token (`--pmx-inner-stage-radius`). */
 export const DEFAULT_INNER_STAGE_RADIUS_PX = 14;
 const CLAMP_CONTRAST_TARGET = 4.6; // +0.1 rounding margin for 8-bit hex quantization
@@ -132,7 +132,7 @@ export interface ResolvedAppearanceRuntime {
   glassActive: boolean;
   accent: string;
   accentRgb: string;
-  accentInk: '#ffffff' | '#000000';
+  accentInk: "#ffffff" | "#000000";
   accentText: string;
   accentSoft: string;
   accentBorder: string;
@@ -147,28 +147,28 @@ export interface ResolvedAppearanceRuntime {
   zones: Record<GlassZoneId, ResolvedGlassZone>;
 }
 
-const VALID_THEME_MODES = new Set<ThemeMode>(['light', 'dark', 'glass']);
-const VALID_POLARITIES = new Set<BaseThemePolarity>(['light', 'dark']);
-const VALID_ACCENT_MODES = new Set<AccentMode>(['system', 'custom']);
-const VALID_GLASS_PRESETS = new Set<GlassPreset>(['off', 'light', 'balanced', 'clear', 'custom']);
+const VALID_THEME_MODES = new Set<ThemeMode>(["light", "dark", "glass"]);
+const VALID_POLARITIES = new Set<BaseThemePolarity>(["light", "dark"]);
+const VALID_ACCENT_MODES = new Set<AccentMode>(["system", "custom"]);
+const VALID_GLASS_PRESETS = new Set<GlassPreset>(["off", "light", "balanced", "clear", "custom"]);
 const VALID_GLASS_THEME_BASES = new Set<GlassThemeBase>(GLASS_THEME_BASE_IDS);
-const VALID_THINKING_MODES = new Set<ThinkingGlassMode>(['off', 'glass', 'native']);
-const VALID_CORNER_RADII = new Set<SidebarCornerRadius>(['native', 6, 12, 20]);
+const VALID_THINKING_MODES = new Set<ThinkingGlassMode>(["off", "glass", "native"]);
+const VALID_CORNER_RADII = new Set<SidebarCornerRadius>(["native", 6, 12, 20]);
 const VALID_SURFACE_IDS: readonly GlassSurfaceId[] = [
-  'leftSidebar',
-  'titlebar',
-  'rightSidebar',
-  'conversation',
-  'settingsWindow',
-  'thinkingTrigger',
-  'floaters',
-  'hoverCard',
-  'filePreview',
-  'sidebarContent',
+  "leftSidebar",
+  "titlebar",
+  "rightSidebar",
+  "conversation",
+  "settingsWindow",
+  "thinkingTrigger",
+  "floaters",
+  "hoverCard",
+  "filePreview",
+  "sidebarContent",
 ] as const;
 
-const REGION_IDS: readonly GlassRegionId[] = ['surface', 'card', 'overlay', 'control'] as const;
-const VALID_ZONE_MODES = new Set<GlassZoneMode>(['inherit', 'custom', 'solid']);
+const REGION_IDS: readonly GlassRegionId[] = ["surface", "card", "overlay", "control"] as const;
+const VALID_ZONE_MODES = new Set<GlassZoneMode>(["inherit", "custom", "solid"]);
 const ZONE_META_BY_ID: Readonly<Record<GlassZoneId, GlassZoneDescriptor>> = Object.fromEntries(
   GLASS_ZONE_META.map((item) => [item.id, item]),
 ) as Record<GlassZoneId, GlassZoneDescriptor>;
@@ -177,11 +177,7 @@ const ZONE_META_BY_ID: Readonly<Record<GlassZoneId, GlassZoneDescriptor>> = Obje
  * Clamps surface tint brightness so `fidelity === 100` retains >= 4.5:1 WCAG contrast
  * over worst-case wallpaper pixels (#000 light, #fff dark) at any opacity; lerps to raw hex as fidelity -> 0.
  */
-export function clampSurfaceColorForContrast(
-  hex: string,
-  isDark: boolean,
-  fidelity = 100,
-): string {
+export function clampSurfaceColorForContrast(hex: string, isDark: boolean, fidelity = 100): string {
   const clean = normalizeHex(hex, true);
   if (!clean) return isDark ? DEFAULT_DARK_GLASS_TINT : DEFAULT_LIGHT_GLASS_TINT;
 
@@ -229,11 +225,7 @@ export function clampSurfaceColorForContrast(
     return rgbToHex(cr, cg, cb);
   }
 
-  return rgbToHex(
-    cr * f + rgb.r * (1 - f),
-    cg * f + rgb.g * (1 - f),
-    cb * f + rgb.b * (1 - f),
-  );
+  return rgbToHex(cr * f + rgb.r * (1 - f), cg * f + rgb.g * (1 - f), cb * f + rgb.b * (1 - f));
 }
 
 /**
@@ -266,7 +258,9 @@ function sanitizeRegionValues(
 ): GlassRegionValues {
   const op =
     raw?.op !== undefined && Number.isFinite(Number(raw.op))
-      ? Math.round(clampNumber(Number(raw.op), GLASS_REGION_LIMITS.opMin, GLASS_REGION_LIMITS.opMax))
+      ? Math.round(
+          clampNumber(Number(raw.op), GLASS_REGION_LIMITS.opMin, GLASS_REGION_LIMITS.opMax),
+        )
       : fallback.op;
   const blur =
     raw?.blur !== undefined && Number.isFinite(Number(raw.blur))
@@ -282,40 +276,37 @@ function sanitizeCorners(
   fallback: SidebarSquareCorners,
 ): SidebarSquareCorners {
   return {
-    tl: typeof raw?.tl === 'boolean' ? raw.tl : fallback.tl,
-    tr: typeof raw?.tr === 'boolean' ? raw.tr : fallback.tr,
-    br: typeof raw?.br === 'boolean' ? raw.br : fallback.br,
-    bl: typeof raw?.bl === 'boolean' ? raw.bl : fallback.bl,
+    tl: typeof raw?.tl === "boolean" ? raw.tl : fallback.tl,
+    tr: typeof raw?.tr === "boolean" ? raw.tr : fallback.tr,
+    br: typeof raw?.br === "boolean" ? raw.br : fallback.br,
+    bl: typeof raw?.bl === "boolean" ? raw.bl : fallback.bl,
   };
 }
 
-function sanitizeCornerRadius(
-  raw: unknown,
-  fallback: SidebarCornerRadius,
-): SidebarCornerRadius {
-  if (raw === 'native') return 'native';
-  const asNum = typeof raw === 'string' ? Number(raw) : raw;
+function sanitizeCornerRadius(raw: unknown, fallback: SidebarCornerRadius): SidebarCornerRadius {
+  if (raw === "native") return "native";
+  const asNum = typeof raw === "string" ? Number(raw) : raw;
   if (asNum === 6 || asNum === 12 || asNum === 20) return asNum;
-  return VALID_CORNER_RADII.has(fallback) ? fallback : 'native';
+  return VALID_CORNER_RADII.has(fallback) ? fallback : "native";
 }
 
 function sanitizeFontStack(raw: unknown, fallback: string): string {
-  if (typeof raw !== 'string') return fallback;
+  if (typeof raw !== "string") return fallback;
   const trimmed = raw.trim().slice(0, 240);
   // Reject CSS injection delimiters such as ';' '{' '}' or URL schemes.
-  if (/[;{}<>]|url\s*\(|file:\/\//i.test(trimmed)) return '';
+  if (/[;{}<>]|url\s*\(|file:\/\//i.test(trimmed)) return "";
   return trimmed;
 }
 
 function sanitizeSurfaceOverrides(
   raw: Partial<Record<GlassSurfaceId, GlassSurfaceOverride>> | undefined,
 ): Partial<Record<GlassSurfaceId, GlassSurfaceOverride>> {
-  if (!raw || typeof raw !== 'object') return {};
+  if (!raw || typeof raw !== "object") return {};
   const result: Partial<Record<GlassSurfaceId, GlassSurfaceOverride>> = {};
   for (const id of VALID_SURFACE_IDS) {
     const entry = raw[id];
-    if (!entry || typeof entry !== 'object') continue;
-    const mode = entry.mode === 'custom' ? 'custom' : 'inherit';
+    if (!entry || typeof entry !== "object") continue;
+    const mode = entry.mode === "custom" ? "custom" : "inherit";
     const cleanEntry: GlassSurfaceOverride = { mode };
     if (entry.op !== undefined && Number.isFinite(Number(entry.op))) {
       cleanEntry.op = Math.round(
@@ -331,7 +322,7 @@ function sanitizeSurfaceOverrides(
         ),
       );
     }
-    if (typeof entry.color === 'string') {
+    if (typeof entry.color === "string") {
       cleanEntry.color = normalizeHex(entry.color, true);
     }
     if (entry.fidelity !== undefined && Number.isFinite(Number(entry.fidelity))) {
@@ -354,9 +345,8 @@ function sanitizeGlassZoneEntry(
   fallback: GlassZoneConfig,
 ): GlassZoneConfig {
   const meta = ZONE_META_BY_ID[id];
-  const src = raw && typeof raw === 'object' ? raw : fallback;
-  const mode: GlassZoneMode =
-    src.mode && VALID_ZONE_MODES.has(src.mode) ? src.mode : fallback.mode;
+  const src = raw && typeof raw === "object" ? raw : fallback;
+  const mode: GlassZoneMode = src.mode && VALID_ZONE_MODES.has(src.mode) ? src.mode : fallback.mode;
   const clean: GlassZoneConfig = { mode };
 
   const opacityRaw = src.opacity !== undefined ? src.opacity : fallback.opacity;
@@ -376,17 +366,13 @@ function sanitizeGlassZoneEntry(
   const satRaw = src.saturation !== undefined ? src.saturation : fallback.saturation;
   if (satRaw !== undefined && Number.isFinite(Number(satRaw))) {
     clean.saturation = Math.round(
-      clampNumber(
-        Number(satRaw),
-        GLASS_ZONE_LIMITS.saturationMin,
-        GLASS_ZONE_LIMITS.saturationMax,
-      ),
+      clampNumber(Number(satRaw), GLASS_ZONE_LIMITS.saturationMin, GLASS_ZONE_LIMITS.saturationMax),
     );
   }
 
   const tintRaw = src.tint !== undefined ? src.tint : fallback.tint;
-  if (typeof tintRaw === 'string') {
-    const normalizedTint = tintRaw === '' ? '' : normalizeHex(tintRaw, true);
+  if (typeof tintRaw === "string") {
+    const normalizedTint = tintRaw === "" ? "" : normalizeHex(tintRaw, true);
     if (normalizedTint) {
       clean.tint = normalizedTint;
     }
@@ -401,7 +387,7 @@ function sanitizeGlassZoneEntry(
  * `composer`, `overlays`, `userBubble`, `overviewPanel`).
  */
 export function canonicalizeGlassZoneId(id: GlassZoneIdInput): GlassZoneId {
-  if (id === 'leftSidebar' || id === 'chromeBars') return 'shellFrame';
+  if (id === "leftSidebar" || id === "chromeBars") return "shellFrame";
   return id;
 }
 
@@ -413,30 +399,30 @@ function sanitizeGlassZones(
   const legacyChrome = raw?.chromeBars;
   const rawShellFrame =
     raw?.shellFrame ??
-    (legacyLeft?.mode && legacyLeft.mode !== 'inherit'
+    (legacyLeft?.mode && legacyLeft.mode !== "inherit"
       ? legacyLeft
-      : legacyChrome?.mode && legacyChrome.mode !== 'inherit'
+      : legacyChrome?.mode && legacyChrome.mode !== "inherit"
         ? legacyChrome
-        : legacyLeft ?? legacyChrome);
+        : (legacyLeft ?? legacyChrome));
 
   return {
-    shellFrame: sanitizeGlassZoneEntry('shellFrame', rawShellFrame, base.shellFrame),
-    rightSidebar: sanitizeGlassZoneEntry('rightSidebar', raw?.rightSidebar, base.rightSidebar),
-    mainCanvas: sanitizeGlassZoneEntry('mainCanvas', raw?.mainCanvas, base.mainCanvas),
+    shellFrame: sanitizeGlassZoneEntry("shellFrame", rawShellFrame, base.shellFrame),
+    rightSidebar: sanitizeGlassZoneEntry("rightSidebar", raw?.rightSidebar, base.rightSidebar),
+    mainCanvas: sanitizeGlassZoneEntry("mainCanvas", raw?.mainCanvas, base.mainCanvas),
     workPanels: sanitizeGlassZoneEntry(
-      'workPanels',
+      "workPanels",
       raw?.workPanels,
       base.workPanels ?? DEFAULT_GLASS_ZONES.workPanels,
     ),
-    composer: sanitizeGlassZoneEntry('composer', raw?.composer, base.composer),
-    overlays: sanitizeGlassZoneEntry('overlays', raw?.overlays, base.overlays),
+    composer: sanitizeGlassZoneEntry("composer", raw?.composer, base.composer),
+    overlays: sanitizeGlassZoneEntry("overlays", raw?.overlays, base.overlays),
     userBubble: sanitizeGlassZoneEntry(
-      'userBubble',
+      "userBubble",
       raw?.userBubble,
       base.userBubble ?? DEFAULT_GLASS_ZONES.userBubble,
     ),
     overviewPanel: sanitizeGlassZoneEntry(
-      'overviewPanel',
+      "overviewPanel",
       raw?.overviewPanel,
       base.overviewPanel ?? DEFAULT_GLASS_ZONES.overviewPanel,
     ),
@@ -461,8 +447,8 @@ export function normalizeAppearanceConfig(
     src.accentMode && VALID_ACCENT_MODES.has(src.accentMode) ? src.accentMode : base.accentMode;
   const accent =
     src.accent !== undefined
-      ? src.accent === ''
-        ? ''
+      ? src.accent === ""
+        ? ""
         : normalizeHex(src.accent, true) || base.accent
       : base.accent;
 
@@ -474,16 +460,16 @@ export function normalizeAppearanceConfig(
   const fallbackGlassThemeBase: GlassThemeBase =
     base.glassThemeBase && VALID_GLASS_THEME_BASES.has(base.glassThemeBase)
       ? base.glassThemeBase
-      : 'pure';
+      : "pure";
   const glassThemeBase: GlassThemeBase =
     src.glassThemeBase !== undefined
       ? VALID_GLASS_THEME_BASES.has(src.glassThemeBase)
         ? src.glassThemeBase
-        : 'pure'
+        : "pure"
       : fallbackGlassThemeBase;
 
   const isNamedActivePreset =
-    glassPreset === 'light' || glassPreset === 'balanced' || glassPreset === 'clear';
+    glassPreset === "light" || glassPreset === "balanced" || glassPreset === "clear";
   const presetFallbackRegions =
     isNamedActivePreset && src.glassPreset === glassPreset
       ? GLASS_PRESETS[glassPreset]
@@ -534,7 +520,7 @@ export function normalizeAppearanceConfig(
       ? normalizeHex(src.glassColor, true) || DEFAULT_LIGHT_GLASS_TINT
       : base.glassColor;
   const glassDarkSeparate =
-    typeof src.glassDarkSeparate === 'boolean' ? src.glassDarkSeparate : base.glassDarkSeparate;
+    typeof src.glassDarkSeparate === "boolean" ? src.glassDarkSeparate : base.glassDarkSeparate;
   const glassDarkColor =
     src.glassDarkColor !== undefined
       ? normalizeHex(src.glassDarkColor, true) || DEFAULT_DARK_GLASS_TINT
@@ -567,13 +553,13 @@ export function normalizeAppearanceConfig(
       : base.thinkingMode;
 
   const leftSidebarGlass =
-    typeof src.leftSidebarGlass === 'boolean' ? src.leftSidebarGlass : base.leftSidebarGlass;
+    typeof src.leftSidebarGlass === "boolean" ? src.leftSidebarGlass : base.leftSidebarGlass;
   const titlebarGlass =
-    typeof src.titlebarGlass === 'boolean' ? src.titlebarGlass : base.titlebarGlass;
+    typeof src.titlebarGlass === "boolean" ? src.titlebarGlass : base.titlebarGlass;
   const rightSidebarGlass =
-    typeof src.rightSidebarGlass === 'boolean' ? src.rightSidebarGlass : base.rightSidebarGlass;
+    typeof src.rightSidebarGlass === "boolean" ? src.rightSidebarGlass : base.rightSidebarGlass;
   const rightSidebarFullClear =
-    typeof src.rightSidebarFullClear === 'boolean'
+    typeof src.rightSidebarFullClear === "boolean"
       ? src.rightSidebarFullClear
       : base.rightSidebarFullClear;
 
@@ -581,10 +567,7 @@ export function normalizeAppearanceConfig(
     src.perSurfaceOverrides !== undefined ? src.perSurfaceOverrides : base.perSurfaceOverrides,
   );
 
-  const glassZones = sanitizeGlassZones(
-    src.glassZones,
-    base.glassZones ?? DEFAULT_GLASS_ZONES,
-  );
+  const glassZones = sanitizeGlassZones(src.glassZones, base.glassZones ?? DEFAULT_GLASS_ZONES);
 
   const sidebarCornerRadius = sanitizeCornerRadius(
     src.sidebarCornerRadius,
@@ -606,50 +589,50 @@ export function normalizeAppearanceConfig(
 
   const uiSrc = src.uiColorCustom;
   const uiColorCustom = {
-    enabled: typeof uiSrc?.enabled === 'boolean' ? uiSrc.enabled : base.uiColorCustom.enabled,
+    enabled: typeof uiSrc?.enabled === "boolean" ? uiSrc.enabled : base.uiColorCustom.enabled,
     send:
       uiSrc?.send !== undefined
-        ? uiSrc.send === ''
-          ? ''
+        ? uiSrc.send === ""
+          ? ""
           : normalizeHex(uiSrc.send, true)
         : base.uiColorCustom.send,
     link:
       uiSrc?.link !== undefined
-        ? uiSrc.link === ''
-          ? ''
+        ? uiSrc.link === ""
+          ? ""
           : normalizeHex(uiSrc.link, true)
         : base.uiColorCustom.link,
     fileIcon:
       uiSrc?.fileIcon !== undefined
-        ? uiSrc.fileIcon === ''
-          ? ''
+        ? uiSrc.fileIcon === ""
+          ? ""
           : normalizeHex(uiSrc.fileIcon, true)
         : base.uiColorCustom.fileIcon,
     tab:
       uiSrc?.tab !== undefined
-        ? uiSrc.tab === ''
-          ? ''
+        ? uiSrc.tab === ""
+          ? ""
           : normalizeHex(uiSrc.tab, true)
         : base.uiColorCustom.tab,
     deepDiving:
       uiSrc?.deepDiving !== undefined
-        ? uiSrc.deepDiving === ''
-          ? ''
+        ? uiSrc.deepDiving === ""
+          ? ""
           : normalizeHex(uiSrc.deepDiving, true)
         : base.uiColorCustom.deepDiving,
   };
 
   const caretColor =
     src.caretColor !== undefined
-      ? src.caretColor === ''
-        ? ''
+      ? src.caretColor === ""
+        ? ""
         : normalizeHex(src.caretColor, true)
       : base.caretColor;
 
   const typoSrc = src.typography;
   const normalizeTypoColor = (nextVal: string | undefined, prevVal: string): string => {
     if (nextVal === undefined) return prevVal;
-    if (nextVal === '') return '';
+    if (nextVal === "") return "";
     return normalizeHex(nextVal, true);
   };
 
@@ -678,11 +661,11 @@ export function normalizeAppearanceConfig(
     },
     fontFamily:
       typoSrc?.fontFamily !== undefined
-        ? sanitizeFontStack(typoSrc.fontFamily, '')
+        ? sanitizeFontStack(typoSrc.fontFamily, "")
         : base.typography.fontFamily,
     codeFontFamily:
       typoSrc?.codeFontFamily !== undefined
-        ? sanitizeFontStack(typoSrc.codeFontFamily, '')
+        ? sanitizeFontStack(typoSrc.codeFontFamily, "")
         : base.typography.codeFontFamily,
     ...(fontWeight !== undefined ? { fontWeight } : {}),
   };
@@ -719,12 +702,9 @@ export function normalizeAppearanceConfig(
 }
 
 /** Applies a named glass preset (updating all 4 regions when preset !== 'custom'). */
-export function applyGlassPreset(
-  config: AppearanceConfig,
-  preset: GlassPreset,
-): AppearanceConfig {
-  if (preset === 'custom') {
-    return { ...config, glassPreset: 'custom' };
+export function applyGlassPreset(config: AppearanceConfig, preset: GlassPreset): AppearanceConfig {
+  if (preset === "custom") {
+    return { ...config, glassPreset: "custom" };
   }
   const tpl = GLASS_PRESETS[preset];
   return {
@@ -748,7 +728,7 @@ export function updateGlassRegion(
   const nextRegion = sanitizeRegionValues(patch, config.glassRegions[region]);
   return {
     ...config,
-    glassPreset: 'custom',
+    glassPreset: "custom",
     glassRegions: {
       ...config.glassRegions,
       [region]: nextRegion,
@@ -773,7 +753,7 @@ export function updateGlassZone(
 
   let seededPatch: Partial<GlassZoneConfig> = { ...patch, mode: nextMode };
   if (
-    nextMode === 'custom' &&
+    nextMode === "custom" &&
     (existing.opacity === undefined || existing.blurPx === undefined) &&
     (patch.opacity === undefined || patch.blurPx === undefined)
   ) {
@@ -781,11 +761,11 @@ export function updateGlassZone(
     const currentZone = rt.zones[zoneId];
     const meta = ZONE_META_BY_ID[zoneId];
     const fallbackOpacity =
-      currentZone.effectiveMode === 'solid'
+      currentZone.effectiveMode === "solid"
         ? Math.max(meta.minOpacity, normalized.glassRegions[meta.defaultRegion].op)
         : currentZone.opacity;
     const fallbackBlur =
-      currentZone.effectiveMode === 'solid'
+      currentZone.effectiveMode === "solid"
         ? normalized.glassRegions[meta.defaultRegion].blur
         : currentZone.blurPx;
     seededPatch = {
@@ -793,7 +773,7 @@ export function updateGlassZone(
       blurPx: existing.blurPx ?? fallbackBlur,
       saturation: existing.saturation ?? meta.defaultSaturation,
       ...patch,
-      mode: 'custom',
+      mode: "custom",
     };
   }
 
@@ -807,21 +787,21 @@ export function updateGlassZone(
   let titlebarGlass = normalized.titlebarGlass;
   let perSurfaceOverrides = normalized.perSurfaceOverrides;
 
-  if (nextMode === 'inherit') {
-    if (zoneId === 'shellFrame') {
+  if (nextMode === "inherit") {
+    if (zoneId === "shellFrame") {
       leftSidebarGlass = true;
       titlebarGlass = true;
-      if (perSurfaceOverrides.leftSidebar?.mode === 'custom') {
-        perSurfaceOverrides = { ...perSurfaceOverrides, leftSidebar: { mode: 'inherit' } };
+      if (perSurfaceOverrides.leftSidebar?.mode === "custom") {
+        perSurfaceOverrides = { ...perSurfaceOverrides, leftSidebar: { mode: "inherit" } };
       }
-      if (perSurfaceOverrides.titlebar?.mode === 'custom') {
-        perSurfaceOverrides = { ...perSurfaceOverrides, titlebar: { mode: 'inherit' } };
+      if (perSurfaceOverrides.titlebar?.mode === "custom") {
+        perSurfaceOverrides = { ...perSurfaceOverrides, titlebar: { mode: "inherit" } };
       }
-    } else if (zoneId === 'rightSidebar') {
+    } else if (zoneId === "rightSidebar") {
       rightSidebarGlass = true;
       rightSidebarFullClear = false;
-      if (perSurfaceOverrides.rightSidebar?.mode === 'custom') {
-        perSurfaceOverrides = { ...perSurfaceOverrides, rightSidebar: { mode: 'inherit' } };
+      if (perSurfaceOverrides.rightSidebar?.mode === "custom") {
+        perSurfaceOverrides = { ...perSurfaceOverrides, rightSidebar: { mode: "inherit" } };
       }
     }
   }
@@ -847,12 +827,12 @@ export function resetGlassZone(
 ): AppearanceConfig {
   const zoneId = canonicalizeGlassZoneId(zoneIdInput);
   const normalized = normalizeAppearanceConfig(config);
-  const next = updateGlassZone(normalized, zoneId, { mode: 'inherit' });
+  const next = updateGlassZone(normalized, zoneId, { mode: "inherit" });
   return {
     ...next,
     glassZones: {
       ...next.glassZones,
-      [zoneId]: { mode: 'inherit' },
+      [zoneId]: { mode: "inherit" },
     },
   };
 }
@@ -868,14 +848,14 @@ export function resetAllGlassZones(config: AppearanceConfig): AppearanceConfig {
     titlebarGlass: true,
     perSurfaceOverrides: {},
     glassZones: {
-      shellFrame: { mode: 'inherit' },
-      rightSidebar: { mode: 'inherit' },
-      mainCanvas: { mode: 'inherit' },
-      workPanels: { mode: 'inherit' },
-      composer: { mode: 'inherit' },
-      overlays: { mode: 'inherit' },
-      userBubble: { mode: 'inherit' },
-      overviewPanel: { mode: 'inherit' },
+      shellFrame: { mode: "inherit" },
+      rightSidebar: { mode: "inherit" },
+      mainCanvas: { mode: "inherit" },
+      workPanels: { mode: "inherit" },
+      composer: { mode: "inherit" },
+      overlays: { mode: "inherit" },
+      userBubble: { mode: "inherit" },
+      overviewPanel: { mode: "inherit" },
     },
   };
 }
@@ -886,13 +866,13 @@ export function countCustomizedGlassZones(config: AppearanceConfig): number {
   let count = 0;
   for (const id of GLASS_ZONE_IDS) {
     const entry = normalized.glassZones[id];
-    if (entry.mode !== 'inherit') {
+    if (entry.mode !== "inherit") {
       count += 1;
       continue;
     }
     if (
-      (id === 'shellFrame' && (!normalized.leftSidebarGlass || !normalized.titlebarGlass)) ||
-      (id === 'rightSidebar' && (!normalized.rightSidebarGlass || normalized.rightSidebarFullClear))
+      (id === "shellFrame" && (!normalized.leftSidebarGlass || !normalized.titlebarGlass)) ||
+      (id === "rightSidebar" && (!normalized.rightSidebarGlass || normalized.rightSidebarFullClear))
     ) {
       count += 1;
     }
@@ -908,42 +888,38 @@ export function setThemeModeWithGlassAutoWake(
   config: AppearanceConfig,
   mode: ThemeMode,
 ): AppearanceConfig {
-  if (mode === 'glass' && config.glassPreset === 'off') {
+  if (mode === "glass" && config.glassPreset === "off") {
     return {
-      ...applyGlassPreset(config, 'balanced'),
-      themeMode: 'glass',
+      ...applyGlassPreset(config, "balanced"),
+      themeMode: "glass",
     };
   }
   return { ...config, themeMode: mode };
 }
 
 /**
- * Selects a liquid-glass theme substrate; choosing any non-`pure` substrate while glass mode is
- * inactive (or preset is `'off'`) smoothly wakes Liquid Glass so the substrate is immediately visible.
+ * Selects a theme substrate without altering the user's current `themeMode` (light / dark / glass)
+ * or `glassPreset` (including `'off'`), so all 6 substrates render seamlessly across every mode.
  */
 export function setGlassThemeBaseWithAutoWake(
   config: AppearanceConfig,
   base: GlassThemeBase,
 ): AppearanceConfig {
-  const safeBase: GlassThemeBase = VALID_GLASS_THEME_BASES.has(base) ? base : 'pure';
-  const woken =
-    safeBase !== 'pure' && (config.themeMode !== 'glass' || config.glassPreset === 'off')
-      ? setThemeModeWithGlassAutoWake(config, 'glass')
-      : config;
+  const safeBase: GlassThemeBase = VALID_GLASS_THEME_BASES.has(base) ? base : "pure";
   return {
-    ...woken,
+    ...config,
     glassThemeBase: safeBase,
   };
 }
 
 export function resolveBasePolarity(config: AppearanceConfig): BaseThemePolarity {
-  if (config.themeMode === 'light') return 'light';
-  if (config.themeMode === 'dark') return 'dark';
+  if (config.themeMode === "light") return "light";
+  if (config.themeMode === "dark") return "dark";
   return config.glassBasePolarity;
 }
 
 export function isGlassVisuallyActive(config: AppearanceConfig): boolean {
-  if (config.themeMode !== 'glass') return false;
+  if (config.themeMode !== "glass") return false;
   const anyRegionActive = REGION_IDS.some((id) => {
     const r = config.glassRegions[id];
     return r.op < 100 || r.blur > 0;
@@ -952,7 +928,7 @@ export function isGlassVisuallyActive(config: AppearanceConfig): boolean {
   if (!config.glassZones) return false;
   return GLASS_ZONE_IDS.some((id) => {
     const z = config.glassZones[id];
-    if (!z || z.mode !== 'custom') return false;
+    if (!z || z.mode !== "custom") return false;
     return (z.opacity !== undefined && z.opacity < 100) || (z.blurPx !== undefined && z.blurPx > 0);
   });
 }
@@ -966,12 +942,12 @@ function resolveSurfaceGlassValue(
 ): ResolvedSurfaceGlass {
   const override = config.perSurfaceOverrides[id];
   const baseRegion = config.glassRegions[defaultRegion];
-  const useCustom = override?.mode === 'custom';
+  const useCustom = override?.mode === "custom";
   const op = useCustom && override.op !== undefined ? override.op : baseRegion.op;
   const blur = useCustom && override.blur !== undefined ? override.blur : baseRegion.blur;
   const fidelity =
     useCustom && override.fidelity !== undefined ? override.fidelity : config.glassFidelity;
-  const rawColor = useCustom && override.color ? override.color : '';
+  const rawColor = useCustom && override.color ? override.color : "";
   const tint = rawColor
     ? clampSurfaceColorForContrast(rawColor, isDark, fidelity)
     : useCustom && override.fidelity !== undefined
@@ -995,16 +971,16 @@ function buildZoneBorderCss(isDark: boolean, fresnelScalar: number): string {
 }
 
 function buildZoneSheenCss(isDark: boolean, fresnelScalar: number, id: GlassZoneId): string {
-  if (fresnelScalar <= 0.01) return 'none';
+  if (fresnelScalar <= 0.01) return "none";
   // Monolithic outer-frame zones (shellFrame & rightSidebar) share a height-invariant
   // uniform specular glaze so the left sidebar, top bar, bottom status bar, right edge,
   // right sidebar, and 14px concave corner fillets merge with 0.0 RGB discontinuity.
-  const isOuterFrameZone = id === 'shellFrame' || id === 'rightSidebar';
+  const isOuterFrameZone = id === "shellFrame" || id === "rightSidebar";
   if (isOuterFrameZone) {
     const glaze = (isDark ? 0.028 : 0.09) * fresnelScalar;
     return `linear-gradient(180deg, rgba(255, 255, 255, ${glaze.toFixed(4)}) 0%, rgba(255, 255, 255, ${glaze.toFixed(4)}) 100%)`;
   }
-  if (id === 'userBubble') {
+  if (id === "userBubble") {
     if (isDark) {
       const tl = 0.075 * fresnelScalar;
       const mid = 0.012 * fresnelScalar;
@@ -1017,13 +993,15 @@ function buildZoneSheenCss(isDark: boolean, fresnelScalar: number, id: GlassZone
     return `linear-gradient(135deg, rgba(255, 255, 255, ${tl.toFixed(4)}) 0%, rgba(255, 255, 255, ${mid.toFixed(4)}) 48%, rgba(255, 255, 255, ${br.toFixed(4)}) 100%)`;
   }
   if (isDark) {
-    const top = (id === 'mainCanvas' ? 0.045 : id === 'overviewPanel' ? 0.055 : 0.065) * fresnelScalar;
-    const mid = (id === 'mainCanvas' ? 0.0 : id === 'overviewPanel' ? 0.01 : 0.016) * fresnelScalar;
-    const bot = (id === 'mainCanvas' ? 0.02 : id === 'overviewPanel' ? 0.024 : 0.032) * fresnelScalar;
+    const top =
+      (id === "mainCanvas" ? 0.045 : id === "overviewPanel" ? 0.055 : 0.065) * fresnelScalar;
+    const mid = (id === "mainCanvas" ? 0.0 : id === "overviewPanel" ? 0.01 : 0.016) * fresnelScalar;
+    const bot =
+      (id === "mainCanvas" ? 0.02 : id === "overviewPanel" ? 0.024 : 0.032) * fresnelScalar;
     return `linear-gradient(180deg, rgba(255, 255, 255, ${top.toFixed(4)}) 0%, rgba(255, 255, 255, ${mid.toFixed(4)}) 46%, rgba(255, 255, 255, ${bot.toFixed(4)}) 100%)`;
   }
-  const top = (id === 'mainCanvas' ? 0.16 : id === 'overviewPanel' ? 0.22 : 0.24) * fresnelScalar;
-  const bot = (id === 'mainCanvas' ? 0.04 : id === 'overviewPanel' ? 0.06 : 0.08) * fresnelScalar;
+  const top = (id === "mainCanvas" ? 0.16 : id === "overviewPanel" ? 0.22 : 0.24) * fresnelScalar;
+  const bot = (id === "mainCanvas" ? 0.04 : id === "overviewPanel" ? 0.06 : 0.08) * fresnelScalar;
   return `linear-gradient(180deg, rgba(255, 255, 255, ${top.toFixed(4)}) 0%, rgba(255, 255, 255, 0) 48%, rgba(255, 255, 255, ${bot.toFixed(4)}) 100%)`;
 }
 
@@ -1038,36 +1016,36 @@ function resolveZoneGlassValue(
 ): ResolvedGlassZone {
   const meta = ZONE_META_BY_ID[id];
   const cssName = GLASS_ZONE_CSS_NAMES[id];
-  const zoneCfg = config.glassZones[id] ?? { mode: 'inherit' };
+  const zoneCfg = config.glassZones[id] ?? { mode: "inherit" };
   const fidelityScalar = clampNumber(config.glassFidelity / 100, 0, 1);
   const fresnelScalar = clampNumber(config.fresnelStrength / 100, 0, 1);
 
   let effectiveMode: GlassZoneMode = zoneCfg.mode;
-  if (effectiveMode === 'inherit') {
+  if (effectiveMode === "inherit") {
     if (
-      (id === 'shellFrame' && (!config.leftSidebarGlass || !config.titlebarGlass)) ||
-      (id === 'rightSidebar' && !config.rightSidebarGlass)
+      (id === "shellFrame" && (!config.leftSidebarGlass || !config.titlebarGlass)) ||
+      (id === "rightSidebar" && !config.rightSidebarGlass)
     ) {
-      effectiveMode = 'solid';
+      effectiveMode = "solid";
     }
   }
 
   // Right feature sidebar follows the monolithic `shellFrame` by default when in pure `'inherit'` mode
   // (unless legacy `rightSidebarFullClear` or `perSurfaceOverrides.rightSidebar` overrides it).
   if (
-    id === 'rightSidebar' &&
+    id === "rightSidebar" &&
     glassActive &&
-    effectiveMode === 'inherit' &&
+    effectiveMode === "inherit" &&
     !config.rightSidebarFullClear &&
-    config.perSurfaceOverrides.rightSidebar?.mode !== 'custom' &&
+    config.perSurfaceOverrides.rightSidebar?.mode !== "custom" &&
     shellFrameResolved &&
-    shellFrameResolved.effectiveMode !== 'inherit'
+    shellFrameResolved.effectiveMode !== "inherit"
   ) {
     return {
       id,
       cssName,
       mode: zoneCfg.mode,
-      effectiveMode: 'inherit',
+      effectiveMode: "inherit",
       opacity: shellFrameResolved.opacity,
       blurPx: shellFrameResolved.blurPx,
       saturation: shellFrameResolved.saturation,
@@ -1080,40 +1058,43 @@ function resolveZoneGlassValue(
   }
 
   let tint = activeTint;
-  if (zoneCfg.mode === 'custom' && zoneCfg.tint) {
+  if (zoneCfg.mode === "custom" && zoneCfg.tint) {
     tint = clampSurfaceColorForContrast(zoneCfg.tint, isDark, config.glassFidelity);
-  } else if (zoneCfg.mode === 'inherit') {
-    if (id === 'shellFrame') {
-      if (config.perSurfaceOverrides.leftSidebar?.mode === 'custom') {
+  } else if (zoneCfg.mode === "inherit") {
+    if (id === "shellFrame") {
+      if (config.perSurfaceOverrides.leftSidebar?.mode === "custom") {
         tint = surfaces.leftSidebar.tint;
-      } else if (config.perSurfaceOverrides.titlebar?.mode === 'custom') {
+      } else if (config.perSurfaceOverrides.titlebar?.mode === "custom") {
         tint = surfaces.titlebar.tint;
       }
-    } else if (id === 'rightSidebar' && config.perSurfaceOverrides.rightSidebar?.mode === 'custom') {
+    } else if (
+      id === "rightSidebar" &&
+      config.perSurfaceOverrides.rightSidebar?.mode === "custom"
+    ) {
       tint = surfaces.rightSidebar.tint;
-    } else if (id === 'mainCanvas' && config.perSurfaceOverrides.conversation?.mode === 'custom') {
+    } else if (id === "mainCanvas" && config.perSurfaceOverrides.conversation?.mode === "custom") {
       tint = surfaces.conversation.tint;
     }
   }
 
   const rgb = hexToRgb(tint);
   const solidBg = `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`;
-  const solidBorder = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.14)';
+  const solidBorder = isDark ? "rgba(255, 255, 255, 0.12)" : "rgba(15, 23, 42, 0.14)";
 
-  if (!glassActive || effectiveMode === 'solid') {
+  if (!glassActive || effectiveMode === "solid") {
     return {
       id,
       cssName,
       mode: zoneCfg.mode,
-      effectiveMode: 'solid',
+      effectiveMode: "solid",
       opacity: 100,
       blurPx: 0,
       saturation: 100,
       tint,
       bgCss: solidBg,
-      backdropCss: 'none',
+      backdropCss: "none",
       borderCss: solidBorder,
-      sheenCss: 'none',
+      sheenCss: "none",
     };
   }
 
@@ -1122,22 +1103,22 @@ function resolveZoneGlassValue(
   let inheritedRawOp = baseRegion.op;
   let inheritedBlur = baseRegion.blur;
 
-  if (id === 'shellFrame') {
-    if (config.perSurfaceOverrides.leftSidebar?.mode === 'custom') {
+  if (id === "shellFrame") {
+    if (config.perSurfaceOverrides.leftSidebar?.mode === "custom") {
       inheritedRawOp = surfaces.leftSidebar.op;
       inheritedBlur = surfaces.leftSidebar.blur;
-    } else if (config.perSurfaceOverrides.titlebar?.mode === 'custom') {
+    } else if (config.perSurfaceOverrides.titlebar?.mode === "custom") {
       inheritedRawOp = surfaces.titlebar.op;
       inheritedBlur = surfaces.titlebar.blur;
     }
-  } else if (id === 'rightSidebar' && config.perSurfaceOverrides.rightSidebar?.mode === 'custom') {
+  } else if (id === "rightSidebar" && config.perSurfaceOverrides.rightSidebar?.mode === "custom") {
     inheritedRawOp = surfaces.rightSidebar.op;
     inheritedBlur = surfaces.rightSidebar.blur;
-  } else if (id === 'overlays' && config.perSurfaceOverrides.settingsWindow?.mode === 'custom') {
+  } else if (id === "overlays" && config.perSurfaceOverrides.settingsWindow?.mode === "custom") {
     inheritedRawOp = surfaces.settingsWindow.op;
     inheritedBlur = surfaces.settingsWindow.blur;
-  } else if (id === 'mainCanvas') {
-    if (config.perSurfaceOverrides.conversation?.mode === 'custom') {
+  } else if (id === "mainCanvas") {
+    if (config.perSurfaceOverrides.conversation?.mode === "custom") {
       inheritedRawOp = surfaces.conversation.op;
       inheritedBlur = surfaces.conversation.blur;
     } else {
@@ -1146,62 +1127,82 @@ function resolveZoneGlassValue(
       // Users still retain full freedom to dial custom blur/opacity or solid in 8-zone controls.
       inheritedBlur = 0;
     }
-  } else if (id === 'workPanels') {
+  } else if (id === "workPanels") {
     // Dedicated frosted-glass readability baseline for Tasks, Workspace Board & Scheduled Tasks.
     inheritedBlur = inheritedBlur > 0 ? Math.max(12, inheritedBlur) : 0;
-  } else if (id === 'userBubble') {
+  } else if (id === "userBubble") {
     // Airy crystal-frosted blur for chat user message pills (14px balanced, 18px clear).
     inheritedBlur =
-      inheritedBlur > 0 ? clampNumber(Math.max(14, inheritedBlur + 2), 0, GLASS_ZONE_LIMITS.blurMax) : 0;
-  } else if (id === 'overviewPanel') {
+      inheritedBlur > 0
+        ? clampNumber(Math.max(14, inheritedBlur + 2), 0, GLASS_ZONE_LIMITS.blurMax)
+        : 0;
+  } else if (id === "overviewPanel") {
     // Crisp frosted blur for floating Session Overview card (16px balanced, 20px clear)
     // so wallpaper color glows softly behind sharp >= 4.5:1 foreground typography.
     inheritedBlur =
-      inheritedBlur > 0 ? clampNumber(Math.max(16, inheritedBlur + 4), 0, GLASS_ZONE_LIMITS.blurMax) : 0;
+      inheritedBlur > 0
+        ? clampNumber(Math.max(16, inheritedBlur + 4), 0, GLASS_ZONE_LIMITS.blurMax)
+        : 0;
   }
 
   let inheritedAlpha: number;
-  if (id === 'rightSidebar' && effectiveMode === 'inherit' && config.rightSidebarFullClear) {
+  if (id === "rightSidebar" && effectiveMode === "inherit" && config.rightSidebarFullClear) {
     inheritedAlpha = 0;
-  } else if (id === 'mainCanvas') {
-    if (config.perSurfaceOverrides.conversation?.mode === 'custom') {
+  } else if (id === "mainCanvas") {
+    if (config.perSurfaceOverrides.conversation?.mode === "custom") {
       const floor = 0.14 * fidelityScalar;
       inheritedAlpha = floor + ((inheritedRawOp * 0.55) / 100) * (1 - floor);
     } else {
       // Whisper-light strictly achromatic clear veil: clear ~4%, balanced ~6%, light ~8% (0px blur, zero tint shift).
       inheritedAlpha = clampNumber(0.02 + (inheritedRawOp / 100) * 0.1, 0.02, 0.12);
     }
-  } else if (id === 'workPanels') {
+  } else if (id === "workPanels") {
     // High-legibility frosted glass default: dark balanced ~67%, light balanced ~72% (never washed-out or bare over vivid wallpapers).
     const floor = (isDark ? 0.56 : 0.64) * fidelityScalar;
     const minFloor = (isDark ? 0.52 : 0.6) * fidelityScalar;
-    inheritedAlpha = clampNumber(floor + (inheritedRawOp / 100) * (1 - floor) * 0.7, minFloor, 0.94);
-  } else if (id === 'userBubble') {
+    inheritedAlpha = clampNumber(
+      floor + (inheritedRawOp / 100) * (1 - floor) * 0.7,
+      minFloor,
+      0.94,
+    );
+  } else if (id === "userBubble") {
     // Airy translucent frosted user bubble default:
     // Dark Glass: clear ~19%, balanced ~24%, light ~34% (eliminating murky ~59% solid mix).
     // Light Glass: clear ~32%, balanced ~37%, light ~48% (soft snow-mist glass over crisp slate ink).
     if (isDark) {
       const floor = 0.14 * fidelityScalar;
-      inheritedAlpha = clampNumber(floor + (inheritedRawOp / 100) * 0.44, 0.12 * fidelityScalar, 0.62);
+      inheritedAlpha = clampNumber(
+        floor + (inheritedRawOp / 100) * 0.44,
+        0.12 * fidelityScalar,
+        0.62,
+      );
     } else {
       const floor = 0.26 * fidelityScalar;
-      inheritedAlpha = clampNumber(floor + (inheritedRawOp / 100) * 0.48, 0.22 * fidelityScalar, 0.72);
+      inheritedAlpha = clampNumber(
+        floor + (inheritedRawOp / 100) * 0.48,
+        0.22 * fidelityScalar,
+        0.72,
+      );
     }
-  } else if (id === 'overviewPanel') {
+  } else if (id === "overviewPanel") {
     // Clean translucent single-pass floating overview card default (decoupled from rightSidebar):
     // Dark Glass: clear ~30%, balanced ~35%, light ~47% (eliminating opaque dark stacking).
     // Light Glass: clear ~42%, balanced ~47%, light ~59% (airy luminous frost with crisp >= 4.5:1 slate ink).
     if (isDark) {
       const floor = 0.24 * fidelityScalar;
-      inheritedAlpha = clampNumber(floor + (inheritedRawOp / 100) * 0.5, 0.2 * fidelityScalar, 0.74);
+      inheritedAlpha = clampNumber(
+        floor + (inheritedRawOp / 100) * 0.5,
+        0.2 * fidelityScalar,
+        0.74,
+      );
     } else {
       const floor = 0.36 * fidelityScalar;
       inheritedAlpha = clampNumber(floor + (inheritedRawOp / 100) * 0.5, 0.3 * fidelityScalar, 0.8);
     }
-  } else if (id === 'composer') {
+  } else if (id === "composer") {
     const floor = 0.34 * fidelityScalar;
     inheritedAlpha = floor + (inheritedRawOp / 100) * (1 - floor);
-  } else if (id === 'overlays') {
+  } else if (id === "overlays") {
     const floor = GLASS_ZONE_LIMITS.overlaysOpacityMin / 100;
     inheritedAlpha = clampNumber(floor + (inheritedRawOp / 100) * 0.24, floor, 0.96);
   } else {
@@ -1219,17 +1220,19 @@ function resolveZoneGlassValue(
   );
 
   const opacity =
-    effectiveMode === 'custom' && zoneCfg.opacity !== undefined
+    effectiveMode === "custom" && zoneCfg.opacity !== undefined
       ? Math.round(clampNumber(zoneCfg.opacity, meta.minOpacity, GLASS_ZONE_LIMITS.opacityMax))
       : inheritedOpacity;
 
   const blurPx =
-    effectiveMode === 'custom' && zoneCfg.blurPx !== undefined
-      ? Math.round(clampNumber(zoneCfg.blurPx, GLASS_ZONE_LIMITS.blurMin, GLASS_ZONE_LIMITS.blurMax))
+    effectiveMode === "custom" && zoneCfg.blurPx !== undefined
+      ? Math.round(
+          clampNumber(zoneCfg.blurPx, GLASS_ZONE_LIMITS.blurMin, GLASS_ZONE_LIMITS.blurMax),
+        )
       : clampedInheritedBlur;
 
   const saturation =
-    effectiveMode === 'custom' && zoneCfg.saturation !== undefined
+    effectiveMode === "custom" && zoneCfg.saturation !== undefined
       ? Math.round(
           clampNumber(
             zoneCfg.saturation,
@@ -1240,11 +1243,11 @@ function resolveZoneGlassValue(
       : meta.defaultSaturation;
 
   const fullClearLegacy =
-    id === 'rightSidebar' && effectiveMode === 'inherit' && config.rightSidebarFullClear;
+    id === "rightSidebar" && effectiveMode === "inherit" && config.rightSidebarFullClear;
   const clearMainCanvasDefault =
-    id === 'mainCanvas' &&
-    effectiveMode === 'inherit' &&
-    config.perSurfaceOverrides.conversation?.mode !== 'custom' &&
+    id === "mainCanvas" &&
+    effectiveMode === "inherit" &&
+    config.perSurfaceOverrides.conversation?.mode !== "custom" &&
     blurPx === 0;
 
   const alpha = clampNumber(opacity / 100, meta.minOpacity / 100, 1);
@@ -1257,17 +1260,15 @@ function resolveZoneGlassValue(
     alpha >= 0.999
       ? solidBg
       : alpha <= 0.001
-        ? 'rgba(0, 0, 0, 0)'
+        ? "rgba(0, 0, 0, 0)"
         : `rgba(${bgRgb.r}, ${bgRgb.g}, ${bgRgb.b}, ${alpha.toFixed(3)})`;
 
   const backdropCss =
-    blurPx > 0
-      ? `blur(${blurPx}px) saturate(${(saturation / 100).toFixed(2)})`
-      : 'none';
+    blurPx > 0 ? `blur(${blurPx}px) saturate(${(saturation / 100).toFixed(2)})` : "none";
 
   const sheenCss =
     fullClearLegacy || clearMainCanvasDefault || (alpha >= 0.999 && blurPx === 0)
-      ? 'none'
+      ? "none"
       : buildZoneSheenCss(isDark, fresnelScalar, id);
   const borderCss = buildZoneBorderCss(isDark, fresnelScalar);
 
@@ -1289,33 +1290,32 @@ function resolveZoneGlassValue(
 
 export function resolveAppearanceRuntime(
   inputConfig: AppearanceConfig,
-  opts: Pick<ApplyAppearanceOptions, 'systemAccent'> = {},
+  opts: Pick<ApplyAppearanceOptions, "systemAccent"> = {},
 ): ResolvedAppearanceRuntime {
   const config = normalizeAppearanceConfig(inputConfig);
   const polarity = resolveBasePolarity(config);
-  const isDark = polarity === 'dark';
+  const isDark = polarity === "dark";
   const glassActive = isGlassVisuallyActive(config);
 
-  const fallbackAccent = isDark ? '#5e9bff' : '#005fb8';
-  const cleanSysAccent = normalizeHex(opts.systemAccent ?? '', true);
+  const fallbackAccent = isDark ? "#5e9bff" : "#005fb8";
+  const cleanSysAccent = normalizeHex(opts.systemAccent ?? "", true);
   const cleanCustomAccent = normalizeHex(config.accent, true);
-  const accentCleared = config.accentMode === 'custom' && !cleanCustomAccent;
+  const accentCleared = config.accentMode === "custom" && !cleanCustomAccent;
   const accent =
-    config.accentMode === 'custom'
+    config.accentMode === "custom"
       ? cleanCustomAccent || fallbackAccent
       : cleanSysAccent || fallbackAccent;
-  const accentRgb = toRgbTriple(accent, isDark ? '94, 155, 255' : '0, 95, 184');
+  const accentRgb = toRgbTriple(accent, isDark ? "94, 155, 255" : "0, 95, 184");
   const accentInk = selectHighContrastInk(accent);
   const accentText = resolveReadableAccentText(accent, isDark);
-  const accentSoft = `rgba(${accentRgb}, ${isDark ? '0.18' : '0.14'})`;
-  const accentBorder = `rgba(${accentRgb}, ${isDark ? '0.40' : '0.36'})`;
-  const glassTinted = config.accentMode === 'system' || Boolean(cleanCustomAccent);
+  const accentSoft = `rgba(${accentRgb}, ${isDark ? "0.18" : "0.14"})`;
+  const accentBorder = `rgba(${accentRgb}, ${isDark ? "0.40" : "0.36"})`;
+  const glassTinted = config.accentMode === "system" || Boolean(cleanCustomAccent);
 
   const rawLightTint = normalizeHex(config.glassColor, true) || DEFAULT_LIGHT_GLASS_TINT;
-  const rawDarkTint =
-    config.glassDarkSeparate
-      ? normalizeHex(config.glassDarkColor, true) || DEFAULT_DARK_GLASS_TINT
-      : rawLightTint;
+  const rawDarkTint = config.glassDarkSeparate
+    ? normalizeHex(config.glassDarkColor, true) || DEFAULT_DARK_GLASS_TINT
+    : rawLightTint;
 
   const clampedLightTint = clampSurfaceColorForContrast(rawLightTint, false, config.glassFidelity);
   const clampedDarkTint = clampSurfaceColorForContrast(rawDarkTint, true, config.glassFidelity);
@@ -1325,37 +1325,49 @@ export function resolveAppearanceRuntime(
   const readabilityFloor = readabilityFloorBase * clampNumber(config.glassFidelity / 100, 0, 1);
 
   const surfaces: Record<GlassSurfaceId, ResolvedSurfaceGlass> = {
-    leftSidebar: resolveSurfaceGlassValue(config, 'leftSidebar', 'surface', isDark, activeGlassTint),
-    titlebar: resolveSurfaceGlassValue(config, 'titlebar', 'surface', isDark, activeGlassTint),
-    rightSidebar: resolveSurfaceGlassValue(
+    leftSidebar: resolveSurfaceGlassValue(
       config,
-      'rightSidebar',
-      'surface',
+      "leftSidebar",
+      "surface",
       isDark,
       activeGlassTint,
     ),
-    conversation: resolveSurfaceGlassValue(config, 'conversation', 'card', isDark, activeGlassTint),
+    titlebar: resolveSurfaceGlassValue(config, "titlebar", "surface", isDark, activeGlassTint),
+    rightSidebar: resolveSurfaceGlassValue(
+      config,
+      "rightSidebar",
+      "surface",
+      isDark,
+      activeGlassTint,
+    ),
+    conversation: resolveSurfaceGlassValue(config, "conversation", "card", isDark, activeGlassTint),
     settingsWindow: resolveSurfaceGlassValue(
       config,
-      'settingsWindow',
-      'overlay',
+      "settingsWindow",
+      "overlay",
       isDark,
       activeGlassTint,
     ),
     thinkingTrigger: resolveSurfaceGlassValue(
       config,
-      'thinkingTrigger',
-      'card',
+      "thinkingTrigger",
+      "card",
       isDark,
       activeGlassTint,
     ),
-    floaters: resolveSurfaceGlassValue(config, 'floaters', 'overlay', isDark, activeGlassTint),
-    hoverCard: resolveSurfaceGlassValue(config, 'hoverCard', 'overlay', isDark, activeGlassTint),
-    filePreview: resolveSurfaceGlassValue(config, 'filePreview', 'overlay', isDark, activeGlassTint),
+    floaters: resolveSurfaceGlassValue(config, "floaters", "overlay", isDark, activeGlassTint),
+    hoverCard: resolveSurfaceGlassValue(config, "hoverCard", "overlay", isDark, activeGlassTint),
+    filePreview: resolveSurfaceGlassValue(
+      config,
+      "filePreview",
+      "overlay",
+      isDark,
+      activeGlassTint,
+    ),
     sidebarContent: resolveSurfaceGlassValue(
       config,
-      'sidebarContent',
-      'card',
+      "sidebarContent",
+      "card",
       isDark,
       activeGlassTint,
     ),
@@ -1363,7 +1375,7 @@ export function resolveAppearanceRuntime(
 
   const shellFrameZone = resolveZoneGlassValue(
     config,
-    'shellFrame',
+    "shellFrame",
     isDark,
     glassActive,
     activeGlassTint,
@@ -1373,7 +1385,7 @@ export function resolveAppearanceRuntime(
     shellFrame: shellFrameZone,
     rightSidebar: resolveZoneGlassValue(
       config,
-      'rightSidebar',
+      "rightSidebar",
       isDark,
       glassActive,
       activeGlassTint,
@@ -1382,7 +1394,7 @@ export function resolveAppearanceRuntime(
     ),
     mainCanvas: resolveZoneGlassValue(
       config,
-      'mainCanvas',
+      "mainCanvas",
       isDark,
       glassActive,
       activeGlassTint,
@@ -1390,7 +1402,7 @@ export function resolveAppearanceRuntime(
     ),
     workPanels: resolveZoneGlassValue(
       config,
-      'workPanels',
+      "workPanels",
       isDark,
       glassActive,
       activeGlassTint,
@@ -1398,7 +1410,7 @@ export function resolveAppearanceRuntime(
     ),
     composer: resolveZoneGlassValue(
       config,
-      'composer',
+      "composer",
       isDark,
       glassActive,
       activeGlassTint,
@@ -1406,7 +1418,7 @@ export function resolveAppearanceRuntime(
     ),
     overlays: resolveZoneGlassValue(
       config,
-      'overlays',
+      "overlays",
       isDark,
       glassActive,
       activeGlassTint,
@@ -1414,7 +1426,7 @@ export function resolveAppearanceRuntime(
     ),
     userBubble: resolveZoneGlassValue(
       config,
-      'userBubble',
+      "userBubble",
       isDark,
       glassActive,
       activeGlassTint,
@@ -1422,7 +1434,7 @@ export function resolveAppearanceRuntime(
     ),
     overviewPanel: resolveZoneGlassValue(
       config,
-      'overviewPanel',
+      "overviewPanel",
       isDark,
       glassActive,
       activeGlassTint,
@@ -1455,24 +1467,24 @@ export function resolveAppearanceRuntime(
 
 function cornerSquareTokens(corners: SidebarSquareCorners): string {
   return [
-    corners.tl ? 'tl' : '',
-    corners.tr ? 'tr' : '',
-    corners.br ? 'br' : '',
-    corners.bl ? 'bl' : '',
+    corners.tl ? "tl" : "",
+    corners.tr ? "tr" : "",
+    corners.br ? "br" : "",
+    corners.bl ? "bl" : "",
   ]
     .filter(Boolean)
-    .join(' ');
+    .join(" ");
 }
 
 function syncAttr(el: ElementLike, name: string, value: string | null): void {
-  if (value === null || value === '') {
+  if (value === null || value === "") {
     el.removeAttribute(name);
   } else {
     el.setAttribute(name, value);
   }
 }
 
-const LEGACY_SHELL_FRAME_CSS_NAMES = ['left-sidebar', 'chrome-bars'] as const;
+const LEGACY_SHELL_FRAME_CSS_NAMES = ["left-sidebar", "chrome-bars"] as const;
 
 const ZONE_ROOT_ATTRS: readonly string[] = [
   ...GLASS_ZONE_IDS.map((id) => `data-pmx-zone-${GLASS_ZONE_CSS_NAMES[id]}-mode`),
@@ -1496,157 +1508,157 @@ const ZONE_CSS_VARS: readonly string[] = [
 });
 
 const MANAGED_ROOT_ATTRS: readonly string[] = [
-  'data-pmx-theme',
-  'data-pmx-mode',
-  'data-pmx-glass',
-  'data-pmx-glass-base',
-  'data-pmx-glass-base-selected',
-  'data-pmx-sidebar-glass',
-  'data-pmx-right-sidebar-glass',
-  'data-pmx-right-sidebar-fullclear',
-  'data-pmx-titlebar-glass',
-  'data-pmx-thinking-mode',
-  'data-pmx-corner-radius',
-  'data-pmx-corner-square',
-  'data-pmx-right-corner-radius',
-  'data-pmx-right-corner-square',
-  'data-pmx-ui-colors',
-  'data-pmx-caret',
-  'data-pmx-custom-heading',
-  'data-pmx-custom-text',
-  'data-pmx-custom-muted',
-  'data-pmx-custom-font-sans',
-  'data-pmx-custom-font-mono',
-  'data-pmx-gpu',
-  'data-pmx-reduced-transparency',
-  'data-pmx-wallpaper',
-  'data-pmx-wallpaper-visible',
-  'data-prismux-theme',
-  'data-prismux-mode',
-  'data-prismux-glass',
-  'data-prismux-gpu',
+  "data-pmx-theme",
+  "data-pmx-mode",
+  "data-pmx-glass",
+  "data-pmx-glass-base",
+  "data-pmx-glass-base-selected",
+  "data-pmx-sidebar-glass",
+  "data-pmx-right-sidebar-glass",
+  "data-pmx-right-sidebar-fullclear",
+  "data-pmx-titlebar-glass",
+  "data-pmx-thinking-mode",
+  "data-pmx-corner-radius",
+  "data-pmx-corner-square",
+  "data-pmx-right-corner-radius",
+  "data-pmx-right-corner-square",
+  "data-pmx-ui-colors",
+  "data-pmx-caret",
+  "data-pmx-custom-heading",
+  "data-pmx-custom-text",
+  "data-pmx-custom-muted",
+  "data-pmx-custom-font-sans",
+  "data-pmx-custom-font-mono",
+  "data-pmx-gpu",
+  "data-pmx-reduced-transparency",
+  "data-pmx-wallpaper",
+  "data-pmx-wallpaper-visible",
+  "data-prismux-theme",
+  "data-prismux-mode",
+  "data-prismux-glass",
+  "data-prismux-gpu",
   ...ZONE_ROOT_ATTRS,
 ] as const;
 
 const MANAGED_CSS_VARS: readonly string[] = [
-  '--pmx-accent',
-  '--pmx-accent-rgb',
-  '--pmx-accent-ink',
-  '--pmx-accent-text',
-  '--pmx-accent-soft',
-  '--pmx-accent-border',
-  '--prismux-accent',
-  '--dock-accent',
-  '--primary',
-  '--primary-foreground',
-  '--ring',
-  '--sidebar-primary',
-  '--sidebar-primary-foreground',
-  '--sidebar-ring',
-  '--message-action',
-  '--message-action-foreground',
-  '--message-action-hover',
-  '--update',
-  '--update-foreground',
-  '--context-chip-mention',
-  '--context-chip-file',
-  '--context-chip-citation',
-  '--pmx-glass-tint-light',
-  '--pmx-glass-tint-light-rgb',
-  '--pmx-glass-tint-dark',
-  '--pmx-glass-tint-dark-rgb',
-  '--pmx-glass-tint',
-  '--pmx-glass-tint-rgb',
-  '--prismux-glass-tint',
-  '--pmx-glass-fidelity',
-  '--pmx-readability-floor-base',
-  '--pmx-readability-floor',
-  '--pmx-fresnel-strength',
-  '--prismux-fresnel-strength',
-  '--pmx-wallpaper-dim',
-  '--prismux-wallpaper-dim',
-  '--wall-veil',
-  '--dock-glass-tint-surface',
-  '--dock-glass-tint-card',
-  '--dock-glass-tint-overlay',
-  '--dock-glass-tint-rim',
-  '--pmx-glass-surface-op',
-  '--pmx-glass-surface-fill',
-  '--pmx-glass-surface-blur',
-  '--pmx-glass-card-op',
-  '--pmx-glass-card-fill',
-  '--pmx-glass-card-blur',
-  '--pmx-glass-overlay-op',
-  '--pmx-glass-overlay-fill',
-  '--pmx-glass-overlay-blur',
-  '--pmx-glass-control-op',
-  '--pmx-glass-control-fill',
-  '--pmx-glass-control-blur',
-  '--dock-glass-surface-op',
-  '--dock-glass-surface-blur',
-  '--dock-glass-card-op',
-  '--dock-glass-card-blur',
-  '--dock-glass-overlay-op',
-  '--dock-glass-overlay-blur',
-  '--dock-glass-control-op',
-  '--dock-glass-control-blur',
-  '--prismux-glass-sidebar-fill',
-  '--prismux-glass-sidebar-blur',
-  '--prismux-glass-content-fill',
-  '--prismux-glass-content-blur',
-  '--prismux-glass-overlay-fill',
-  '--prismux-glass-overlay-blur',
-  '--prismux-glass-control-fill',
-  '--prismux-glass-control-blur',
-  '--pmx-left-sidebar-fill',
-  '--pmx-left-sidebar-blur',
-  '--pmx-titlebar-fill',
-  '--pmx-titlebar-blur',
-  '--pmx-right-sidebar-fill',
-  '--pmx-right-sidebar-blur',
-  '--pmx-right-sidebar-tint',
-  '--pmx-conversation-tint',
-  '--pmx-conversation-fidelity',
-  '--pmx-conversation-floor',
-  '--pmx-settings-window-fill',
-  '--pmx-settings-window-blur',
-  '--pmx-thinking-trigger-fill',
-  '--pmx-thinking-trigger-blur',
-  '--pmx-floaters-fill',
-  '--pmx-floaters-blur',
-  '--pmx-hovercard-fill',
-  '--pmx-hovercard-blur',
-  '--pmx-file-preview-fill',
-  '--pmx-file-preview-blur',
-  '--pmx-sidebar-content-fill',
-  '--pmx-sidebar-content-color',
-  '--pmx-sidebar-radius',
-  '--pmx-right-sidebar-radius',
-  '--pmx-inner-stage-radius',
-  '--pmx-ui-send',
-  '--pmx-ui-send-ink',
-  '--pmx-ui-link',
-  '--pmx-ui-file-icon',
-  '--pmx-ui-tab',
-  '--pmx-ui-deep-diving',
-  '--pmx-caret-color',
-  '--pmx-heading-color',
-  '--dock-heading',
-  '--pmx-text-color',
-  '--dock-fg',
-  '--prismux-text',
-  '--pmx-muted-color',
-  '--dock-muted',
-  '--prismux-muted',
-  '--pmx-font-sans',
-  '--pmx-font-mono',
-  '--pmx-font-weight',
-  '--pmx-glass-work-panels-bg',
-  '--pmx-glass-work-panels-card-bg',
-  '--pmx-glass-work-panels-blur',
-  '--pmx-glass-work-panels-border',
-  '--pmx-glass-work-panels-backdrop',
-  '--pmx-glass-work-panels-sheen',
+  "--pmx-accent",
+  "--pmx-accent-rgb",
+  "--pmx-accent-ink",
+  "--pmx-accent-text",
+  "--pmx-accent-soft",
+  "--pmx-accent-border",
+  "--prismux-accent",
+  "--dock-accent",
+  "--primary",
+  "--primary-foreground",
+  "--ring",
+  "--sidebar-primary",
+  "--sidebar-primary-foreground",
+  "--sidebar-ring",
+  "--message-action",
+  "--message-action-foreground",
+  "--message-action-hover",
+  "--update",
+  "--update-foreground",
+  "--context-chip-mention",
+  "--context-chip-file",
+  "--context-chip-citation",
+  "--pmx-glass-tint-light",
+  "--pmx-glass-tint-light-rgb",
+  "--pmx-glass-tint-dark",
+  "--pmx-glass-tint-dark-rgb",
+  "--pmx-glass-tint",
+  "--pmx-glass-tint-rgb",
+  "--prismux-glass-tint",
+  "--pmx-glass-fidelity",
+  "--pmx-readability-floor-base",
+  "--pmx-readability-floor",
+  "--pmx-fresnel-strength",
+  "--prismux-fresnel-strength",
+  "--pmx-wallpaper-dim",
+  "--prismux-wallpaper-dim",
+  "--wall-veil",
+  "--dock-glass-tint-surface",
+  "--dock-glass-tint-card",
+  "--dock-glass-tint-overlay",
+  "--dock-glass-tint-rim",
+  "--pmx-glass-surface-op",
+  "--pmx-glass-surface-fill",
+  "--pmx-glass-surface-blur",
+  "--pmx-glass-card-op",
+  "--pmx-glass-card-fill",
+  "--pmx-glass-card-blur",
+  "--pmx-glass-overlay-op",
+  "--pmx-glass-overlay-fill",
+  "--pmx-glass-overlay-blur",
+  "--pmx-glass-control-op",
+  "--pmx-glass-control-fill",
+  "--pmx-glass-control-blur",
+  "--dock-glass-surface-op",
+  "--dock-glass-surface-blur",
+  "--dock-glass-card-op",
+  "--dock-glass-card-blur",
+  "--dock-glass-overlay-op",
+  "--dock-glass-overlay-blur",
+  "--dock-glass-control-op",
+  "--dock-glass-control-blur",
+  "--prismux-glass-sidebar-fill",
+  "--prismux-glass-sidebar-blur",
+  "--prismux-glass-content-fill",
+  "--prismux-glass-content-blur",
+  "--prismux-glass-overlay-fill",
+  "--prismux-glass-overlay-blur",
+  "--prismux-glass-control-fill",
+  "--prismux-glass-control-blur",
+  "--pmx-left-sidebar-fill",
+  "--pmx-left-sidebar-blur",
+  "--pmx-titlebar-fill",
+  "--pmx-titlebar-blur",
+  "--pmx-right-sidebar-fill",
+  "--pmx-right-sidebar-blur",
+  "--pmx-right-sidebar-tint",
+  "--pmx-conversation-tint",
+  "--pmx-conversation-fidelity",
+  "--pmx-conversation-floor",
+  "--pmx-settings-window-fill",
+  "--pmx-settings-window-blur",
+  "--pmx-thinking-trigger-fill",
+  "--pmx-thinking-trigger-blur",
+  "--pmx-floaters-fill",
+  "--pmx-floaters-blur",
+  "--pmx-hovercard-fill",
+  "--pmx-hovercard-blur",
+  "--pmx-file-preview-fill",
+  "--pmx-file-preview-blur",
+  "--pmx-sidebar-content-fill",
+  "--pmx-sidebar-content-color",
+  "--pmx-sidebar-radius",
+  "--pmx-right-sidebar-radius",
+  "--pmx-inner-stage-radius",
+  "--pmx-ui-send",
+  "--pmx-ui-send-ink",
+  "--pmx-ui-link",
+  "--pmx-ui-file-icon",
+  "--pmx-ui-tab",
+  "--pmx-ui-deep-diving",
+  "--pmx-caret-color",
+  "--pmx-heading-color",
+  "--dock-heading",
+  "--pmx-text-color",
+  "--dock-fg",
+  "--prismux-text",
+  "--pmx-muted-color",
+  "--dock-muted",
+  "--prismux-muted",
+  "--pmx-font-sans",
+  "--pmx-font-mono",
+  "--pmx-font-weight",
+  "--pmx-glass-work-panels-bg",
+  "--pmx-glass-work-panels-card-bg",
+  "--pmx-glass-work-panels-blur",
+  "--pmx-glass-work-panels-border",
+  "--pmx-glass-work-panels-backdrop",
+  "--pmx-glass-work-panels-sheen",
   ...ZONE_CSS_VARS,
 ] as const;
 
@@ -1659,7 +1671,8 @@ export function applyPrismuxAppearanceToDocument(
   opts: ApplyAppearanceOptions = {},
 ): ResolvedAppearanceRuntime {
   const runtime = resolveAppearanceRuntime(state, opts);
-  const doc = opts.document !== undefined ? opts.document : (globalThis.document as DocumentLike | undefined);
+  const doc =
+    opts.document !== undefined ? opts.document : (globalThis.document as DocumentLike | undefined);
   if (!doc || !doc.documentElement) {
     return runtime;
   }
@@ -1668,10 +1681,10 @@ export function applyPrismuxAppearanceToDocument(
   const body = doc.body ?? null;
   const targets: ElementLike[] = body ? [html, body] : [html];
   const cfg = runtime.config;
-  const glassFlag = runtime.glassActive ? '1' : '0';
-  const gpuFlag = opts.gpuAvailable === false ? '0' : '1';
-  const reducedTransFlag = opts.reducedTransparency === true ? '1' : null;
-  const wallpaperFlag = opts.wallpaperActive ? '1' : null;
+  const glassFlag = runtime.glassActive ? "1" : "0";
+  const gpuFlag = opts.gpuAvailable === false ? "0" : "1";
+  const reducedTransFlag = opts.reducedTransparency === true ? "1" : null;
+  const wallpaperFlag = opts.wallpaperActive ? "1" : null;
 
   const leftCornerRadius = cfg.sidebarCornerRadius;
   const rightCornerRadius = cfg.rightSidebarCornerRadius ?? leftCornerRadius;
@@ -1688,62 +1701,65 @@ export function applyPrismuxAppearanceToDocument(
 
   const forceSolidZones =
     !runtime.glassActive || opts.gpuAvailable === false || opts.reducedTransparency === true;
-  const effectiveGlassBase: GlassThemeBase = forceSolidZones ? 'pure' : cfg.glassThemeBase;
+  // Theme substrates apply universally across Light, Dark, Glass, Glass-off (`glassPreset === 'off'`),
+  // and static solid fallback (`gpuAvailable === false` / `reducedTransparency === true`) modes;
+  // only an explicit `'pure'` selection turns off substrate styling.
+  const effectiveGlassBase: GlassThemeBase = cfg.glassThemeBase;
 
   for (const el of targets) {
-    syncAttr(el, 'data-pmx-theme', runtime.polarity);
-    syncAttr(el, 'data-pmx-mode', cfg.themeMode);
-    syncAttr(el, 'data-pmx-glass', glassFlag);
-    syncAttr(el, 'data-pmx-glass-base', effectiveGlassBase);
-    syncAttr(el, 'data-pmx-glass-base-selected', cfg.glassThemeBase);
+    syncAttr(el, "data-pmx-theme", runtime.polarity);
+    syncAttr(el, "data-pmx-mode", cfg.themeMode);
+    syncAttr(el, "data-pmx-glass", glassFlag);
+    syncAttr(el, "data-pmx-glass-base", effectiveGlassBase);
+    syncAttr(el, "data-pmx-glass-base-selected", cfg.glassThemeBase);
     syncAttr(
       el,
-      'data-pmx-sidebar-glass',
-      runtime.glassActive && runtime.zones.shellFrame.effectiveMode !== 'solid' ? '1' : '0',
+      "data-pmx-sidebar-glass",
+      runtime.glassActive && runtime.zones.shellFrame.effectiveMode !== "solid" ? "1" : "0",
     );
     syncAttr(
       el,
-      'data-pmx-right-sidebar-glass',
-      runtime.glassActive && runtime.zones.rightSidebar.effectiveMode !== 'solid' ? '1' : '0',
+      "data-pmx-right-sidebar-glass",
+      runtime.glassActive && runtime.zones.rightSidebar.effectiveMode !== "solid" ? "1" : "0",
     );
     syncAttr(
       el,
-      'data-pmx-right-sidebar-fullclear',
+      "data-pmx-right-sidebar-fullclear",
       runtime.glassActive &&
         cfg.rightSidebarFullClear &&
-        cfg.glassZones.rightSidebar.mode === 'inherit'
-        ? '1'
-        : '0',
+        cfg.glassZones.rightSidebar.mode === "inherit"
+        ? "1"
+        : "0",
     );
     syncAttr(
       el,
-      'data-pmx-titlebar-glass',
-      runtime.glassActive && runtime.zones.shellFrame.effectiveMode !== 'solid' ? '1' : '0',
+      "data-pmx-titlebar-glass",
+      runtime.glassActive && runtime.zones.shellFrame.effectiveMode !== "solid" ? "1" : "0",
     );
-    syncAttr(el, 'data-pmx-thinking-mode', runtime.glassActive ? cfg.thinkingMode : 'off');
+    syncAttr(el, "data-pmx-thinking-mode", runtime.glassActive ? cfg.thinkingMode : "off");
     syncAttr(
       el,
-      'data-pmx-corner-radius',
-      leftCornerRadius === 'native' ? null : String(leftCornerRadius),
+      "data-pmx-corner-radius",
+      leftCornerRadius === "native" ? null : String(leftCornerRadius),
     );
-    syncAttr(el, 'data-pmx-corner-square', leftCornerSq || null);
+    syncAttr(el, "data-pmx-corner-square", leftCornerSq || null);
     syncAttr(
       el,
-      'data-pmx-right-corner-radius',
-      rightCornerRadius === 'native' ? null : String(rightCornerRadius),
+      "data-pmx-right-corner-radius",
+      rightCornerRadius === "native" ? null : String(rightCornerRadius),
     );
-    syncAttr(el, 'data-pmx-right-corner-square', rightCornerSq || null);
-    syncAttr(el, 'data-pmx-ui-colors', cfg.uiColorCustom.enabled ? '1' : null);
-    syncAttr(el, 'data-pmx-caret', cleanCaret ? '1' : null);
-    syncAttr(el, 'data-pmx-custom-heading', cleanHeading ? '1' : null);
-    syncAttr(el, 'data-pmx-custom-text', cleanText ? '1' : null);
-    syncAttr(el, 'data-pmx-custom-muted', cleanMuted ? '1' : null);
-    syncAttr(el, 'data-pmx-custom-font-sans', cfg.typography.fontFamily ? '1' : null);
-    syncAttr(el, 'data-pmx-custom-font-mono', cfg.typography.codeFontFamily ? '1' : null);
-    syncAttr(el, 'data-pmx-gpu', gpuFlag);
-    syncAttr(el, 'data-pmx-reduced-transparency', reducedTransFlag);
-    syncAttr(el, 'data-pmx-wallpaper', wallpaperFlag);
-    syncAttr(el, 'data-pmx-wallpaper-visible', wallpaperFlag);
+    syncAttr(el, "data-pmx-right-corner-square", rightCornerSq || null);
+    syncAttr(el, "data-pmx-ui-colors", cfg.uiColorCustom.enabled ? "1" : null);
+    syncAttr(el, "data-pmx-caret", cleanCaret ? "1" : null);
+    syncAttr(el, "data-pmx-custom-heading", cleanHeading ? "1" : null);
+    syncAttr(el, "data-pmx-custom-text", cleanText ? "1" : null);
+    syncAttr(el, "data-pmx-custom-muted", cleanMuted ? "1" : null);
+    syncAttr(el, "data-pmx-custom-font-sans", cfg.typography.fontFamily ? "1" : null);
+    syncAttr(el, "data-pmx-custom-font-mono", cfg.typography.codeFontFamily ? "1" : null);
+    syncAttr(el, "data-pmx-gpu", gpuFlag);
+    syncAttr(el, "data-pmx-reduced-transparency", reducedTransFlag);
+    syncAttr(el, "data-pmx-wallpaper", wallpaperFlag);
+    syncAttr(el, "data-pmx-wallpaper-visible", wallpaperFlag);
 
     // Per-zone effective mode attributes (`inherit` | `custom` | `solid`) + legacy shellFrame aliases.
     for (const zoneId of GLASS_ZONE_IDS) {
@@ -1751,157 +1767,160 @@ export function applyPrismuxAppearanceToDocument(
       syncAttr(
         el,
         `data-pmx-zone-${zone.cssName}-mode`,
-        forceSolidZones ? 'solid' : zone.effectiveMode,
+        forceSolidZones ? "solid" : zone.effectiveMode,
       );
     }
-    const shellFrameModeAttr = forceSolidZones ? 'solid' : runtime.zones.shellFrame.effectiveMode;
+    const shellFrameModeAttr = forceSolidZones ? "solid" : runtime.zones.shellFrame.effectiveMode;
     for (const legacyCssName of LEGACY_SHELL_FRAME_CSS_NAMES) {
       syncAttr(el, `data-pmx-zone-${legacyCssName}-mode`, shellFrameModeAttr);
     }
 
     // Mirror official Prismux UI/UX mandate §2.6 attributes for plugins.
-    syncAttr(el, 'data-prismux-theme', runtime.polarity);
-    syncAttr(el, 'data-prismux-mode', cfg.themeMode);
-    syncAttr(el, 'data-prismux-glass', glassFlag);
-    syncAttr(el, 'data-prismux-gpu', gpuFlag);
+    syncAttr(el, "data-prismux-theme", runtime.polarity);
+    syncAttr(el, "data-prismux-mode", cfg.themeMode);
+    syncAttr(el, "data-prismux-glass", glassFlag);
+    syncAttr(el, "data-prismux-gpu", gpuFlag);
 
-    el.classList.toggle('pmx-light', !runtime.isDark);
-    el.classList.toggle('pmx-dark', runtime.isDark);
-    el.classList.toggle('pmx-glass', runtime.glassActive);
+    el.classList.toggle("pmx-light", !runtime.isDark);
+    el.classList.toggle("pmx-dark", runtime.isDark);
+    el.classList.toggle("pmx-glass", runtime.glassActive);
   }
 
   if (opts.syncDarkClass ?? opts.syncDarkClass) {
-    html.classList.toggle('dark', runtime.isDark);
+    html.classList.toggle("dark", runtime.isDark);
   }
 
   const s = html.style;
-  s.setProperty('--pmx-accent', runtime.accent);
-  s.setProperty('--pmx-accent-rgb', runtime.accentRgb);
-  s.setProperty('--pmx-accent-ink', runtime.accentInk);
-  s.setProperty('--pmx-accent-text', runtime.accentText);
-  s.setProperty('--pmx-accent-soft', runtime.accentSoft);
-  s.setProperty('--pmx-accent-border', runtime.accentBorder);
-  s.setProperty('--prismux-accent', runtime.accent);
-  s.setProperty('--dock-accent', runtime.accent);
+  s.setProperty("--pmx-accent", runtime.accent);
+  s.setProperty("--pmx-accent-rgb", runtime.accentRgb);
+  s.setProperty("--pmx-accent-ink", runtime.accentInk);
+  s.setProperty("--pmx-accent-text", runtime.accentText);
+  s.setProperty("--pmx-accent-soft", runtime.accentSoft);
+  s.setProperty("--pmx-accent-border", runtime.accentBorder);
+  s.setProperty("--prismux-accent", runtime.accent);
+  s.setProperty("--dock-accent", runtime.accent);
 
   // Host semantic accent/primary tokens — active across Light, Dark, AND Liquid Glass modes.
-  s.setProperty('--primary', runtime.accent);
-  s.setProperty('--primary-foreground', runtime.accentInk);
-  s.setProperty('--ring', runtime.accent);
-  s.setProperty('--sidebar-primary', runtime.accent);
-  s.setProperty('--sidebar-primary-foreground', runtime.accentInk);
-  s.setProperty('--sidebar-ring', runtime.accent);
-  s.setProperty('--update', runtime.accent);
-  s.setProperty('--update-foreground', runtime.accentText);
+  s.setProperty("--primary", runtime.accent);
+  s.setProperty("--primary-foreground", runtime.accentInk);
+  s.setProperty("--ring", runtime.accent);
+  s.setProperty("--sidebar-primary", runtime.accent);
+  s.setProperty("--sidebar-primary-foreground", runtime.accentInk);
+  s.setProperty("--sidebar-ring", runtime.accent);
+  s.setProperty("--update", runtime.accent);
+  s.setProperty("--update-foreground", runtime.accentText);
 
-  s.setProperty('--pmx-glass-tint-light', runtime.clampedLightTint);
-  s.setProperty('--pmx-glass-tint-light-rgb', toRgbTriple(runtime.clampedLightTint, '255, 255, 255'));
-  s.setProperty('--pmx-glass-tint-dark', runtime.clampedDarkTint);
-  s.setProperty('--pmx-glass-tint-dark-rgb', toRgbTriple(runtime.clampedDarkTint, '0, 0, 0'));
-  s.setProperty('--pmx-glass-tint', runtime.activeGlassTint);
+  s.setProperty("--pmx-glass-tint-light", runtime.clampedLightTint);
   s.setProperty(
-    '--pmx-glass-tint-rgb',
-    toRgbTriple(runtime.activeGlassTint, runtime.isDark ? '0, 0, 0' : '255, 255, 255'),
+    "--pmx-glass-tint-light-rgb",
+    toRgbTriple(runtime.clampedLightTint, "255, 255, 255"),
   );
-  s.setProperty('--prismux-glass-tint', runtime.activeGlassTint);
+  s.setProperty("--pmx-glass-tint-dark", runtime.clampedDarkTint);
+  s.setProperty("--pmx-glass-tint-dark-rgb", toRgbTriple(runtime.clampedDarkTint, "0, 0, 0"));
+  s.setProperty("--pmx-glass-tint", runtime.activeGlassTint);
+  s.setProperty(
+    "--pmx-glass-tint-rgb",
+    toRgbTriple(runtime.activeGlassTint, runtime.isDark ? "0, 0, 0" : "255, 255, 255"),
+  );
+  s.setProperty("--prismux-glass-tint", runtime.activeGlassTint);
 
   const fidelityScalar = clampNumber(cfg.glassFidelity / 100, 0, 1);
-  s.setProperty('--pmx-glass-fidelity', fidelityScalar.toFixed(4));
-  s.setProperty('--pmx-readability-floor-base', runtime.readabilityFloorBase.toFixed(2));
-  s.setProperty('--pmx-readability-floor', runtime.readabilityFloor.toFixed(4));
+  s.setProperty("--pmx-glass-fidelity", fidelityScalar.toFixed(4));
+  s.setProperty("--pmx-readability-floor-base", runtime.readabilityFloorBase.toFixed(2));
+  s.setProperty("--pmx-readability-floor", runtime.readabilityFloor.toFixed(4));
 
   const fresnelScalar = clampNumber(cfg.fresnelStrength / 100, 0, 1);
-  s.setProperty('--pmx-fresnel-strength', fresnelScalar.toFixed(3));
-  s.setProperty('--prismux-fresnel-strength', fresnelScalar.toFixed(3));
+  s.setProperty("--pmx-fresnel-strength", fresnelScalar.toFixed(3));
+  s.setProperty("--prismux-fresnel-strength", fresnelScalar.toFixed(3));
 
   const wallDimScalar = clampNumber(cfg.wallpaperDim / 100, 0, 1);
-  s.setProperty('--pmx-wallpaper-dim', wallDimScalar.toFixed(3));
-  s.setProperty('--prismux-wallpaper-dim', wallDimScalar.toFixed(3));
-  s.setProperty('--wall-veil', `rgba(0, 0, 0, ${wallDimScalar.toFixed(3)})`);
+  s.setProperty("--pmx-wallpaper-dim", wallDimScalar.toFixed(3));
+  s.setProperty("--prismux-wallpaper-dim", wallDimScalar.toFixed(3));
+  s.setProperty("--wall-veil", `rgba(0, 0, 0, ${wallDimScalar.toFixed(3)})`);
 
-  s.setProperty('--dock-glass-tint-surface', runtime.glassTinted ? '14%' : '0%');
-  s.setProperty('--dock-glass-tint-card', runtime.glassTinted ? '10%' : '0%');
-  s.setProperty('--dock-glass-tint-overlay', runtime.glassTinted ? '12%' : '0%');
-  s.setProperty('--dock-glass-tint-rim', runtime.glassTinted ? '26%' : '0%');
+  s.setProperty("--dock-glass-tint-surface", runtime.glassTinted ? "14%" : "0%");
+  s.setProperty("--dock-glass-tint-card", runtime.glassTinted ? "10%" : "0%");
+  s.setProperty("--dock-glass-tint-overlay", runtime.glassTinted ? "12%" : "0%");
+  s.setProperty("--dock-glass-tint-rim", runtime.glassTinted ? "26%" : "0%");
 
   const g = cfg.glassRegions;
-  s.setProperty('--pmx-glass-surface-op', (g.surface.op / 100).toFixed(3));
-  s.setProperty('--pmx-glass-surface-fill', `${g.surface.op}%`);
-  s.setProperty('--pmx-glass-surface-blur', `${g.surface.blur}px`);
-  s.setProperty('--pmx-glass-card-op', (g.card.op / 100).toFixed(3));
-  s.setProperty('--pmx-glass-card-fill', `${g.card.op}%`);
-  s.setProperty('--pmx-glass-card-blur', `${g.card.blur}px`);
-  s.setProperty('--pmx-glass-overlay-op', (g.overlay.op / 100).toFixed(3));
-  s.setProperty('--pmx-glass-overlay-fill', `${g.overlay.op}%`);
-  s.setProperty('--pmx-glass-overlay-blur', `${g.overlay.blur}px`);
-  s.setProperty('--pmx-glass-control-op', (g.control.op / 100).toFixed(3));
-  s.setProperty('--pmx-glass-control-fill', `${g.control.op}%`);
-  s.setProperty('--pmx-glass-control-blur', `${g.control.blur}px`);
+  s.setProperty("--pmx-glass-surface-op", (g.surface.op / 100).toFixed(3));
+  s.setProperty("--pmx-glass-surface-fill", `${g.surface.op}%`);
+  s.setProperty("--pmx-glass-surface-blur", `${g.surface.blur}px`);
+  s.setProperty("--pmx-glass-card-op", (g.card.op / 100).toFixed(3));
+  s.setProperty("--pmx-glass-card-fill", `${g.card.op}%`);
+  s.setProperty("--pmx-glass-card-blur", `${g.card.blur}px`);
+  s.setProperty("--pmx-glass-overlay-op", (g.overlay.op / 100).toFixed(3));
+  s.setProperty("--pmx-glass-overlay-fill", `${g.overlay.op}%`);
+  s.setProperty("--pmx-glass-overlay-blur", `${g.overlay.blur}px`);
+  s.setProperty("--pmx-glass-control-op", (g.control.op / 100).toFixed(3));
+  s.setProperty("--pmx-glass-control-fill", `${g.control.op}%`);
+  s.setProperty("--pmx-glass-control-blur", `${g.control.blur}px`);
 
   // FISH-Dock & Prismux UI/UX mandate aliases.
-  s.setProperty('--dock-glass-surface-op', (g.surface.op / 100).toFixed(3));
-  s.setProperty('--dock-glass-surface-blur', `${g.surface.blur}px`);
-  s.setProperty('--dock-glass-card-op', (g.card.op / 100).toFixed(3));
-  s.setProperty('--dock-glass-card-blur', `${g.card.blur}px`);
-  s.setProperty('--dock-glass-overlay-op', (g.overlay.op / 100).toFixed(3));
-  s.setProperty('--dock-glass-overlay-blur', `${g.overlay.blur}px`);
-  s.setProperty('--dock-glass-control-op', (g.control.op / 100).toFixed(3));
-  s.setProperty('--dock-glass-control-blur', `${g.control.blur}px`);
+  s.setProperty("--dock-glass-surface-op", (g.surface.op / 100).toFixed(3));
+  s.setProperty("--dock-glass-surface-blur", `${g.surface.blur}px`);
+  s.setProperty("--dock-glass-card-op", (g.card.op / 100).toFixed(3));
+  s.setProperty("--dock-glass-card-blur", `${g.card.blur}px`);
+  s.setProperty("--dock-glass-overlay-op", (g.overlay.op / 100).toFixed(3));
+  s.setProperty("--dock-glass-overlay-blur", `${g.overlay.blur}px`);
+  s.setProperty("--dock-glass-control-op", (g.control.op / 100).toFixed(3));
+  s.setProperty("--dock-glass-control-blur", `${g.control.blur}px`);
 
-  s.setProperty('--prismux-glass-sidebar-fill', `${g.surface.op}%`);
-  s.setProperty('--prismux-glass-sidebar-blur', `${g.surface.blur}px`);
-  s.setProperty('--prismux-glass-content-fill', `${g.card.op}%`);
-  s.setProperty('--prismux-glass-content-blur', `${g.card.blur}px`);
-  s.setProperty('--prismux-glass-overlay-fill', `${g.overlay.op}%`);
-  s.setProperty('--prismux-glass-overlay-blur', `${g.overlay.blur}px`);
-  s.setProperty('--prismux-glass-control-fill', `${g.control.op}%`);
-  s.setProperty('--prismux-glass-control-blur', `${g.control.blur}px`);
+  s.setProperty("--prismux-glass-sidebar-fill", `${g.surface.op}%`);
+  s.setProperty("--prismux-glass-sidebar-blur", `${g.surface.blur}px`);
+  s.setProperty("--prismux-glass-content-fill", `${g.card.op}%`);
+  s.setProperty("--prismux-glass-content-blur", `${g.card.blur}px`);
+  s.setProperty("--prismux-glass-overlay-fill", `${g.overlay.op}%`);
+  s.setProperty("--prismux-glass-overlay-blur", `${g.overlay.blur}px`);
+  s.setProperty("--prismux-glass-control-fill", `${g.control.op}%`);
+  s.setProperty("--prismux-glass-control-blur", `${g.control.blur}px`);
 
   // Unconditional per-surface resolved variables (Contract ①: always write resolved value).
   const sf = runtime.surfaces;
   const shellZoneCfg = cfg.glassZones.shellFrame;
   const rightZoneCfg = cfg.glassZones.rightSidebar;
   s.setProperty(
-    '--pmx-left-sidebar-fill',
-    `${shellZoneCfg.mode === 'custom' ? runtime.zones.shellFrame.opacity : sf.leftSidebar.op}%`,
+    "--pmx-left-sidebar-fill",
+    `${shellZoneCfg.mode === "custom" ? runtime.zones.shellFrame.opacity : sf.leftSidebar.op}%`,
   );
   s.setProperty(
-    '--pmx-left-sidebar-blur',
-    `${shellZoneCfg.mode === 'custom' ? runtime.zones.shellFrame.blurPx : sf.leftSidebar.blur}px`,
+    "--pmx-left-sidebar-blur",
+    `${shellZoneCfg.mode === "custom" ? runtime.zones.shellFrame.blurPx : sf.leftSidebar.blur}px`,
   );
   s.setProperty(
-    '--pmx-titlebar-fill',
-    `${shellZoneCfg.mode === 'custom' ? runtime.zones.shellFrame.opacity : sf.titlebar.op}%`,
+    "--pmx-titlebar-fill",
+    `${shellZoneCfg.mode === "custom" ? runtime.zones.shellFrame.opacity : sf.titlebar.op}%`,
   );
   s.setProperty(
-    '--pmx-titlebar-blur',
-    `${shellZoneCfg.mode === 'custom' ? runtime.zones.shellFrame.blurPx : sf.titlebar.blur}px`,
+    "--pmx-titlebar-blur",
+    `${shellZoneCfg.mode === "custom" ? runtime.zones.shellFrame.blurPx : sf.titlebar.blur}px`,
   );
   s.setProperty(
-    '--pmx-right-sidebar-fill',
-    `${rightZoneCfg.mode === 'custom' ? runtime.zones.rightSidebar.opacity : sf.rightSidebar.op}%`,
+    "--pmx-right-sidebar-fill",
+    `${rightZoneCfg.mode === "custom" ? runtime.zones.rightSidebar.opacity : sf.rightSidebar.op}%`,
   );
   s.setProperty(
-    '--pmx-right-sidebar-blur',
-    `${rightZoneCfg.mode === 'custom' ? runtime.zones.rightSidebar.blurPx : sf.rightSidebar.blur}px`,
+    "--pmx-right-sidebar-blur",
+    `${rightZoneCfg.mode === "custom" ? runtime.zones.rightSidebar.blurPx : sf.rightSidebar.blur}px`,
   );
-  s.setProperty('--pmx-right-sidebar-tint', runtime.zones.rightSidebar.tint);
+  s.setProperty("--pmx-right-sidebar-tint", runtime.zones.rightSidebar.tint);
 
   // Unified 8-zone liquid glass CSS custom properties (+ mirrored legacy left-sidebar/chrome-bars aliases).
   const solidFallbackBorder = runtime.isDark
-    ? 'rgba(255, 255, 255, 0.12)'
-    : 'rgba(15, 23, 42, 0.14)';
+    ? "rgba(255, 255, 255, 0.12)"
+    : "rgba(15, 23, 42, 0.14)";
   const writeZoneCssProps = (cssName: string, zone: ResolvedGlassZone): void => {
     const prefix = `--pmx-glass-zone-${cssName}`;
     if (forceSolidZones) {
       const rgb = hexToRgb(zone.tint);
       s.setProperty(`${prefix}-bg`, `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`);
-      s.setProperty(`${prefix}-blur`, '0px');
-      s.setProperty(`${prefix}-saturation`, '1');
-      s.setProperty(`${prefix}-opacity`, '1.000');
+      s.setProperty(`${prefix}-blur`, "0px");
+      s.setProperty(`${prefix}-saturation`, "1");
+      s.setProperty(`${prefix}-opacity`, "1.000");
       s.setProperty(`${prefix}-border`, solidFallbackBorder);
-      s.setProperty(`${prefix}-backdrop`, 'none');
-      s.setProperty(`${prefix}-sheen`, 'none');
+      s.setProperty(`${prefix}-backdrop`, "none");
+      s.setProperty(`${prefix}-sheen`, "none");
     } else {
       s.setProperty(`${prefix}-bg`, zone.bgCss);
       s.setProperty(`${prefix}-blur`, `${zone.blurPx}px`);
@@ -1923,19 +1942,19 @@ export function applyPrismuxAppearanceToDocument(
   // Dedicated semantic aliases for the `workPanels` zone (Tasks / Workspace Board / Scheduled Tasks).
   const workPanelsZone = runtime.zones.workPanels;
   const workPanelsTintRgb = hexToRgb(workPanelsZone.tint);
-  if (forceSolidZones || workPanelsZone.effectiveMode === 'solid') {
+  if (forceSolidZones || workPanelsZone.effectiveMode === "solid") {
     const solidCardBg = runtime.isDark
       ? `rgb(${Math.min(255, workPanelsTintRgb.r + 11)}, ${Math.min(255, workPanelsTintRgb.g + 12)}, ${Math.min(255, workPanelsTintRgb.b + 15)})`
-      : 'rgb(255, 255, 255)';
+      : "rgb(255, 255, 255)";
     s.setProperty(
-      '--pmx-glass-work-panels-bg',
+      "--pmx-glass-work-panels-bg",
       `rgb(${workPanelsTintRgb.r}, ${workPanelsTintRgb.g}, ${workPanelsTintRgb.b})`,
     );
-    s.setProperty('--pmx-glass-work-panels-card-bg', solidCardBg);
-    s.setProperty('--pmx-glass-work-panels-blur', '0px');
-    s.setProperty('--pmx-glass-work-panels-border', solidFallbackBorder);
-    s.setProperty('--pmx-glass-work-panels-backdrop', 'none');
-    s.setProperty('--pmx-glass-work-panels-sheen', 'none');
+    s.setProperty("--pmx-glass-work-panels-card-bg", solidCardBg);
+    s.setProperty("--pmx-glass-work-panels-blur", "0px");
+    s.setProperty("--pmx-glass-work-panels-border", solidFallbackBorder);
+    s.setProperty("--pmx-glass-work-panels-backdrop", "none");
+    s.setProperty("--pmx-glass-work-panels-sheen", "none");
   } else {
     const panelAlpha = clampNumber(workPanelsZone.opacity / 100, 0, 1);
     const cardAlpha = runtime.isDark
@@ -1952,48 +1971,48 @@ export function applyPrismuxAppearanceToDocument(
           g: Math.min(255, Math.round(workPanelsTintRgb.g * 0.35 + 255 * 0.65)),
           b: Math.min(255, Math.round(workPanelsTintRgb.b * 0.35 + 255 * 0.65)),
         };
-    s.setProperty('--pmx-glass-work-panels-bg', workPanelsZone.bgCss);
+    s.setProperty("--pmx-glass-work-panels-bg", workPanelsZone.bgCss);
     s.setProperty(
-      '--pmx-glass-work-panels-card-bg',
+      "--pmx-glass-work-panels-card-bg",
       `rgba(${cardRgb.r}, ${cardRgb.g}, ${cardRgb.b}, ${cardAlpha.toFixed(3)})`,
     );
-    s.setProperty('--pmx-glass-work-panels-blur', `${workPanelsZone.blurPx}px`);
-    s.setProperty('--pmx-glass-work-panels-border', workPanelsZone.borderCss);
-    s.setProperty('--pmx-glass-work-panels-backdrop', workPanelsZone.backdropCss);
-    s.setProperty('--pmx-glass-work-panels-sheen', workPanelsZone.sheenCss);
+    s.setProperty("--pmx-glass-work-panels-blur", `${workPanelsZone.blurPx}px`);
+    s.setProperty("--pmx-glass-work-panels-border", workPanelsZone.borderCss);
+    s.setProperty("--pmx-glass-work-panels-backdrop", workPanelsZone.backdropCss);
+    s.setProperty("--pmx-glass-work-panels-sheen", workPanelsZone.sheenCss);
   }
 
   // Default inner workspace stage corner radius token (fixed 14px; no corner slider UI).
-  s.setProperty('--pmx-inner-stage-radius', `${DEFAULT_INNER_STAGE_RADIUS_PX}px`);
+  s.setProperty("--pmx-inner-stage-radius", `${DEFAULT_INNER_STAGE_RADIUS_PX}px`);
 
   const convFid = clampNumber(sf.conversation.fidelity / 100, 0, 1);
-  s.setProperty('--pmx-conversation-tint', sf.conversation.tint);
-  s.setProperty('--pmx-conversation-fidelity', convFid.toFixed(4));
-  s.setProperty('--pmx-conversation-floor', (runtime.readabilityFloorBase * convFid).toFixed(4));
+  s.setProperty("--pmx-conversation-tint", sf.conversation.tint);
+  s.setProperty("--pmx-conversation-fidelity", convFid.toFixed(4));
+  s.setProperty("--pmx-conversation-floor", (runtime.readabilityFloorBase * convFid).toFixed(4));
 
-  s.setProperty('--pmx-settings-window-fill', `${sf.settingsWindow.op}%`);
-  s.setProperty('--pmx-settings-window-blur', `${sf.settingsWindow.blur}px`);
-  s.setProperty('--pmx-thinking-trigger-fill', `${sf.thinkingTrigger.op}%`);
-  s.setProperty('--pmx-thinking-trigger-blur', `${sf.thinkingTrigger.blur}px`);
-  s.setProperty('--pmx-floaters-fill', `${sf.floaters.op}%`);
-  s.setProperty('--pmx-floaters-blur', `${sf.floaters.blur}px`);
-  s.setProperty('--pmx-hovercard-fill', `${Math.max(45, sf.hoverCard.op)}%`);
-  s.setProperty('--pmx-hovercard-blur', `${sf.hoverCard.blur}px`);
-  s.setProperty('--pmx-file-preview-fill', `${Math.max(35, sf.filePreview.op)}%`);
-  s.setProperty('--pmx-file-preview-blur', `${sf.filePreview.blur}px`);
-  s.setProperty('--pmx-sidebar-content-fill', `${Math.max(20, sf.sidebarContent.op)}%`);
-  s.setProperty('--pmx-sidebar-content-color', sf.sidebarContent.tint);
+  s.setProperty("--pmx-settings-window-fill", `${sf.settingsWindow.op}%`);
+  s.setProperty("--pmx-settings-window-blur", `${sf.settingsWindow.blur}px`);
+  s.setProperty("--pmx-thinking-trigger-fill", `${sf.thinkingTrigger.op}%`);
+  s.setProperty("--pmx-thinking-trigger-blur", `${sf.thinkingTrigger.blur}px`);
+  s.setProperty("--pmx-floaters-fill", `${sf.floaters.op}%`);
+  s.setProperty("--pmx-floaters-blur", `${sf.floaters.blur}px`);
+  s.setProperty("--pmx-hovercard-fill", `${Math.max(45, sf.hoverCard.op)}%`);
+  s.setProperty("--pmx-hovercard-blur", `${sf.hoverCard.blur}px`);
+  s.setProperty("--pmx-file-preview-fill", `${Math.max(35, sf.filePreview.op)}%`);
+  s.setProperty("--pmx-file-preview-blur", `${sf.filePreview.blur}px`);
+  s.setProperty("--pmx-sidebar-content-fill", `${Math.max(20, sf.sidebarContent.op)}%`);
+  s.setProperty("--pmx-sidebar-content-color", sf.sidebarContent.tint);
 
   // Sidebar corner radius variables.
-  if (leftCornerRadius !== 'native') {
-    s.setProperty('--pmx-sidebar-radius', `${leftCornerRadius}px`);
+  if (leftCornerRadius !== "native") {
+    s.setProperty("--pmx-sidebar-radius", `${leftCornerRadius}px`);
   } else {
-    s.removeProperty('--pmx-sidebar-radius');
+    s.removeProperty("--pmx-sidebar-radius");
   }
-  if (rightCornerRadius !== 'native') {
-    s.setProperty('--pmx-right-sidebar-radius', `${rightCornerRadius}px`);
+  if (rightCornerRadius !== "native") {
+    s.setProperty("--pmx-right-sidebar-radius", `${rightCornerRadius}px`);
   } else {
-    s.removeProperty('--pmx-right-sidebar-radius');
+    s.removeProperty("--pmx-right-sidebar-radius");
   }
 
   // 5 custom UI element colors (non-destructive: fall back to effective accent when enabled).
@@ -2002,74 +2021,77 @@ export function applyPrismuxAppearanceToDocument(
   const effectiveSendInk = selectHighContrastInk(effectiveSend);
   const effectiveFileChip = ui.enabled && ui.fileIcon ? ui.fileIcon : runtime.accentText;
   const effectiveLinkChip = ui.enabled && ui.link ? ui.link : runtime.accentText;
-  s.setProperty('--pmx-ui-send', ui.send || runtime.accent);
-  s.setProperty('--pmx-ui-send-ink', selectHighContrastInk(ui.send || runtime.accent));
-  s.setProperty('--pmx-ui-link', ui.link || runtime.accent);
-  s.setProperty('--pmx-ui-file-icon', ui.fileIcon || runtime.accent);
-  s.setProperty('--pmx-ui-tab', ui.tab || runtime.accent);
-  s.setProperty('--pmx-ui-deep-diving', ui.deepDiving || (runtime.isDark ? '#6cb6ff' : runtime.accent));
-  s.setProperty('--message-action', effectiveSend);
-  s.setProperty('--message-action-foreground', effectiveSendInk);
+  s.setProperty("--pmx-ui-send", ui.send || runtime.accent);
+  s.setProperty("--pmx-ui-send-ink", selectHighContrastInk(ui.send || runtime.accent));
+  s.setProperty("--pmx-ui-link", ui.link || runtime.accent);
+  s.setProperty("--pmx-ui-file-icon", ui.fileIcon || runtime.accent);
+  s.setProperty("--pmx-ui-tab", ui.tab || runtime.accent);
   s.setProperty(
-    '--message-action-hover',
+    "--pmx-ui-deep-diving",
+    ui.deepDiving || (runtime.isDark ? "#6cb6ff" : runtime.accent),
+  );
+  s.setProperty("--message-action", effectiveSend);
+  s.setProperty("--message-action-foreground", effectiveSendInk);
+  s.setProperty(
+    "--message-action-hover",
     `color-mix(in srgb, ${effectiveSend} 90%, var(--background))`,
   );
-  s.setProperty('--context-chip-mention', effectiveFileChip);
-  s.setProperty('--context-chip-file', effectiveFileChip);
-  s.setProperty('--context-chip-citation', effectiveLinkChip);
+  s.setProperty("--context-chip-mention", effectiveFileChip);
+  s.setProperty("--context-chip-file", effectiveFileChip);
+  s.setProperty("--context-chip-citation", effectiveLinkChip);
 
   // Caret color.
   if (cleanCaret) {
-    s.setProperty('--pmx-caret-color', cleanCaret);
+    s.setProperty("--pmx-caret-color", cleanCaret);
   } else {
-    s.removeProperty('--pmx-caret-color');
+    s.removeProperty("--pmx-caret-color");
   }
 
   // Independent light/dark typography colors.
   if (cleanHeading) {
-    s.setProperty('--pmx-heading-color', cleanHeading);
-    s.setProperty('--dock-heading', cleanHeading);
+    s.setProperty("--pmx-heading-color", cleanHeading);
+    s.setProperty("--dock-heading", cleanHeading);
   } else {
-    s.removeProperty('--pmx-heading-color');
-    s.removeProperty('--dock-heading');
+    s.removeProperty("--pmx-heading-color");
+    s.removeProperty("--dock-heading");
   }
 
   if (cleanText) {
-    s.setProperty('--pmx-text-color', cleanText);
-    s.setProperty('--dock-fg', cleanText);
-    s.setProperty('--prismux-text', cleanText);
+    s.setProperty("--pmx-text-color", cleanText);
+    s.setProperty("--dock-fg", cleanText);
+    s.setProperty("--prismux-text", cleanText);
   } else {
-    s.removeProperty('--pmx-text-color');
-    s.removeProperty('--dock-fg');
-    s.removeProperty('--prismux-text');
+    s.removeProperty("--pmx-text-color");
+    s.removeProperty("--dock-fg");
+    s.removeProperty("--prismux-text");
   }
 
   if (cleanMuted) {
-    s.setProperty('--pmx-muted-color', cleanMuted);
-    s.setProperty('--dock-muted', cleanMuted);
-    s.setProperty('--prismux-muted', cleanMuted);
+    s.setProperty("--pmx-muted-color", cleanMuted);
+    s.setProperty("--dock-muted", cleanMuted);
+    s.setProperty("--prismux-muted", cleanMuted);
   } else {
-    s.removeProperty('--pmx-muted-color');
-    s.removeProperty('--dock-muted');
-    s.removeProperty('--prismux-muted');
+    s.removeProperty("--pmx-muted-color");
+    s.removeProperty("--dock-muted");
+    s.removeProperty("--prismux-muted");
   }
 
   if (cfg.typography.fontFamily) {
-    s.setProperty('--pmx-font-sans', cfg.typography.fontFamily);
+    s.setProperty("--pmx-font-sans", cfg.typography.fontFamily);
   } else {
-    s.removeProperty('--pmx-font-sans');
+    s.removeProperty("--pmx-font-sans");
   }
 
   if (cfg.typography.codeFontFamily) {
-    s.setProperty('--pmx-font-mono', cfg.typography.codeFontFamily);
+    s.setProperty("--pmx-font-mono", cfg.typography.codeFontFamily);
   } else {
-    s.removeProperty('--pmx-font-mono');
+    s.removeProperty("--pmx-font-mono");
   }
 
   if (cfg.typography.fontWeight !== undefined) {
-    s.setProperty('--pmx-font-weight', String(cfg.typography.fontWeight));
+    s.setProperty("--pmx-font-weight", String(cfg.typography.fontWeight));
   } else {
-    s.removeProperty('--pmx-font-weight');
+    s.removeProperty("--pmx-font-weight");
   }
 
   return runtime;
@@ -2089,7 +2111,7 @@ export function clearPrismuxAppearanceFromDocument(doc?: DocumentLike | null): v
     for (const attr of MANAGED_ROOT_ATTRS) {
       el.removeAttribute(attr);
     }
-    el.classList.remove('pmx-light', 'pmx-dark', 'pmx-glass');
+    el.classList.remove("pmx-light", "pmx-dark", "pmx-glass");
   }
 
   for (const cssVar of MANAGED_CSS_VARS) {

@@ -3904,59 +3904,126 @@ html:not(.dark)[data-pmx-glass="1"][data-theme-id]
   }
 }
 
-/* ── 6.6. Liquid Glass Theme Substrates (`data-pmx-glass-base`) ─────────────
+/* ── 6.6. Universal Theme Substrates (`data-pmx-glass-base`) ────────────────
  * Six pure-CSS / inline-SVG HiDPI theme substrates (0 network requests, 0 LLM tokens,
- * dual Light/Dark polarity calibrated for >= 4.5:1 text contrast):
- *   - `pure`: Pure official liquid glass (zero extra texture or color override)
- *   - `starry-violet`: 1:1 `star-neko` diagonal violet aura, 135° fine stripes & starlight dust
- *   - `emerald-stars`: Forest emerald dual halo & organic scattered 5-point green stars (solid + outlined)
- *   - `sakura-drift`: Warm cherry-blossom haze & drifting 5-petal sakura + 4-point ice crystal diamonds
- *   - `ocean-caustics`: Glacial cyan & deep sea aurora with seamless caustic ripple arcs & micro-bubbles
- *   - `gilded-lunar`: Warm amber-gold & obsidian violet halo with orbital arcs, crescent moon & gold dust
- * Four-in-one unified surfaces per substrate:
- *   1) Continuous shell backdrop (`[data-pmx-shell-backdrop='1']::before`), standalone right sidebar
- *      (`::before`), 4-corner fallback, and no-wallpaper ambient `body::before` canvas;
- *   2) Subtle zone rim & glow tokens (`--pmx-glass-base-rim` / `--pmx-glass-base-glow`) on
- *      `workPanels`, `composer`, `overviewPanel`, and inner stage frame ring;
- *   3) Sidebar active / selected item glaze + 3px left accent glow bar;
- *   4) Topbar active tab gradient + 2px luminous bottom underline. ────────── */
+ * 0 CPU frame animations, dual Light/Dark polarity calibrated for >= 4.5:1 WCAG contrast).
+ * Active synchronously across ALL modes:
+ *   - Dark + Liquid Glass ON (`data-pmx-theme="dark"` + `data-pmx-glass="1"`)
+ *   - Light + Liquid Glass ON (`data-pmx-theme="light"` + `data-pmx-glass="1"`)
+ *   - Dark + Non-Glass / Glass Preset OFF (`data-pmx-theme="dark"` + `data-pmx-glass="0"`)
+ *   - Light + Non-Glass / Glass Preset OFF (`data-pmx-theme="light"` + `data-pmx-glass="0"`)
+ *   - Static solid fallbacks (`data-pmx-gpu="0"` / `reduced-transparency`): keeps pure-CSS
+ *     atmospheric gradients & optical textures while disabling backdrop-filter blur.
+ * Substrates:
+ *   - `pure`: Pure official solid & liquid glass (zero extra texture or color override)
+ *   - `starry-violet`: 1:1 AGY `starNeko` (`Antigravity-Dream-Skin` `#151221`/`#120f1c` &
+ *     `#f3edfc`/`#faf7ff`, lavender `rimTop`/`rimLine`, dual violet-rose nebula, single
+ *     1px 135° `#b994ee09` silk line, delicate starlight dust, active row & active tab glow)
+ *   - `emerald-stars`: Deep moss-pine aurora / morning bamboo dew with jade veil & firefly micro-stars
+ *   - `sakura-drift`: Night-sakura plum mist / dawn cloud blossom with wispy petals & frost glints
+ *   - `ocean-caustics`: Abyssal pelagic aurora / glacial azure with silky refractive caustic filaments
+ *   - `gilded-lunar`: Obsidian warm champagne gold / parchment rice-paper with orbital arcs & gold dust
+ * ─────────────────────────────────────────────────────────────────────────── */
 
-/* Shared structural layer bindings for all non-pure substrates */
-html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
-    [data-pmx-gpu="0"]
-  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"]) {
+/* Shared structural bindings for all non-pure substrates across Glass ON & Glass OFF */
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]) {
   --pmx-stage-frame-ring: color-mix(
     in srgb,
-    var(--pmx-glass-base-rim, rgba(255, 255, 255, 0.16)) 62%,
+    var(--pmx-glass-base-rim, rgba(255, 255, 255, 0.16)) 72%,
     var(--pmx-glass-zone-main-canvas-border, var(--pmx-glass-border, rgba(255, 255, 255, 0.14)))
   );
 }
 
-/* No-wallpaper ambient atmosphere canvas (`body::before`) so Glass + Theme Base shines even without a wallpaper */
+/* Non-Glass / Glass-Off (`data-pmx-glass="0"`) + No Wallpaper:
+ * Bind semantic surface tokens directly to the substrate's calibrated solid palette so sidebars,
+ * titlebars, status bar, main workspace canvas, cards, overlays & settings pages render rich
+ * atmospheric tones with >= 4.5:1 WCAG contrast even with Liquid Glass turned off. */
+html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-wallpaper="1"]
+  ):not([data-pmx-wallpaper-visible="1"]),
+html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-wallpaper="1"]
+  ):not([data-pmx-wallpaper-visible="1"])[data-theme-id]:not([data-theme-id=""]) {
+  --background: var(--pmx-glass-base-canvas-color);
+  --app-chrome-background: var(--pmx-glass-base-shell-solid);
+  --sidebar: var(--pmx-glass-base-shell-solid);
+  --pmx-native-frame-bg: var(--pmx-glass-base-shell-solid);
+  --pmx-stage-frame-bg: var(--pmx-glass-base-shell-solid);
+  --pmx-stage-frame-right-bg: var(--pmx-glass-base-shell-solid);
+  --card: var(--pmx-glass-base-card-solid);
+  --surface-raised: var(--pmx-glass-base-card-solid);
+  --message-surface: var(--pmx-glass-base-card-solid);
+  --popover: var(--pmx-glass-base-pop-solid);
+  --border: var(--pmx-glass-base-rim);
+  --sidebar-border: var(--pmx-glass-base-rim);
+  --sidebar-stage-fade: transparent;
+}
+
+/* Non-Glass / Glass-Off (`data-pmx-glass="0"`) + Active Wallpaper:
+ * Tint the unblurred readability veils with the substrate palette while preserving Z-0 wallpaper visibility. */
+html:is(
+    [data-pmx-wallpaper="1"],
+    [data-pmx-wallpaper-visible="1"]
+  )[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-gpu="0"]
+  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"]),
+html:is(
+    [data-pmx-wallpaper="1"],
+    [data-pmx-wallpaper-visible="1"]
+  )[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"])[data-theme-id]:not(
+    [data-theme-id=""]
+  ):not([data-pmx-gpu="0"]):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"]) {
+  --pmx-wallpaper-veil: color-mix(
+    in srgb,
+    var(--pmx-glass-base-canvas-color) calc(46% + var(--pmx-wallpaper-dim, 0.58) * 20%),
+    transparent
+  );
+  --pmx-wallpaper-chrome-veil: color-mix(
+    in srgb,
+    var(--pmx-glass-base-shell-solid) 84%,
+    transparent
+  );
+  --pmx-wallpaper-card-veil: color-mix(in srgb, var(--pmx-glass-base-card-solid) 88%, transparent);
+  --pmx-stage-frame-bg: var(--pmx-wallpaper-chrome-veil);
+  --pmx-stage-frame-right-bg: var(--pmx-wallpaper-chrome-veil);
+  --background: var(--pmx-wallpaper-veil);
+  --app-chrome-background: var(--pmx-wallpaper-veil);
+  --card: var(--pmx-wallpaper-card-veil);
+  --surface-raised: var(--pmx-wallpaper-card-veil);
+  --message-surface: var(--pmx-wallpaper-card-veil);
+  --popover: color-mix(in srgb, var(--pmx-glass-base-pop-solid) 92%, transparent);
+  --sidebar: var(--pmx-wallpaper-chrome-veil);
+  --border: var(--pmx-glass-base-rim);
+  --sidebar-border: var(--pmx-glass-base-rim);
+}
+
+/* No-wallpaper ambient atmosphere canvas (`body::before`) active in BOTH Glass ON & Glass OFF */
 html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
     [data-pmx-wallpaper="1"]
-  ):not([data-pmx-wallpaper-visible="1"]):not([data-pmx-gpu="0"]):not([data-prismux-gpu="0"]):not(
-    [data-pmx-reduced-transparency="1"]
-  ),
+  ):not([data-pmx-wallpaper-visible="1"]),
 html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
     [data-pmx-wallpaper="1"]
-  ):not([data-pmx-wallpaper-visible="1"]):not([data-pmx-gpu="0"]):not([data-prismux-gpu="0"]):not(
-    [data-pmx-reduced-transparency="1"]
-  )
+  ):not([data-pmx-wallpaper-visible="1"])
   body,
 html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
     [data-pmx-wallpaper="1"]
-  ):not([data-pmx-wallpaper-visible="1"]):not([data-pmx-gpu="0"]):not([data-prismux-gpu="0"]):not(
-    [data-pmx-reduced-transparency="1"]
-  )
+  ):not([data-pmx-wallpaper-visible="1"])
   #root {
   background-color: transparent !important;
 }
 
-html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
     [data-pmx-wallpaper="1"]
-  ):not([data-pmx-wallpaper-visible="1"]):not([data-pmx-gpu="0"]):not([data-prismux-gpu="0"]):not(
-    [data-pmx-reduced-transparency="1"]
+  ):not([data-pmx-wallpaper-visible="1"]),
+html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-wallpaper="1"]
+  ):not([data-pmx-wallpaper-visible="1"])
+  body {
+  background-color: var(--pmx-glass-base-canvas-color) !important;
+}
+
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not([data-pmx-wallpaper="1"]):not(
+    [data-pmx-wallpaper-visible="1"]
   )
   body::before {
   content: "";
@@ -3964,17 +4031,74 @@ html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):
   inset: 0;
   z-index: 0;
   pointer-events: none;
-  background-color: var(--pmx-glass-base-canvas-color, #0b0e17);
+  background-color: var(--pmx-glass-base-canvas-color, #120f1c);
   background-image: var(--pmx-glass-base-canvas-bg, none);
   background-size: var(--pmx-glass-base-canvas-size, 100% 100%);
   background-repeat: var(--pmx-glass-base-canvas-repeat, no-repeat);
 }
 
-/* Single-layer continuous viewport shell backdrop texture (automatically clipped by `#pmx-shell-cutout-mask`) */
-html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
-    [data-pmx-gpu="0"]
-  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"])
-  [data-pmx-shell-backdrop="1"]::before {
+/* Non-Glass / Glass-Off (`data-pmx-glass="0"`) central workspace canvas & work panels:
+ * Directly render the substrate's calibrated canvas color + atmospheric light field & optical micro-texture
+ * so Light, Dark, and Glass-Off modes visibly display the theme substrate without requiring transparency. */
+html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-wallpaper="1"]
+  ):not([data-pmx-wallpaper-visible="1"])
+  main[data-slot="sidebar-inset"]:has(
+    [data-pmx-glass-zone="mainCanvas"],
+    [data-pmx-glass-zone="workPanels"]
+  ) {
+  background-color: transparent;
+  background-image: none;
+}
+
+html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-wallpaper="1"]
+  ):not([data-pmx-wallpaper-visible="1"])
+  :is(
+    main[data-slot="sidebar-inset"]:not(:has([data-pmx-glass-zone="mainCanvas"])):not(
+        :has([data-pmx-glass-zone="workPanels"])
+      ),
+    [data-pmx-glass-zone="mainCanvas"],
+    [data-pmx-glass-zone="workPanels"],
+    [data-pmx-work-panel="1"]
+  ) {
+  background-color: var(--pmx-glass-base-canvas-color);
+  background-image: var(--pmx-glass-base-canvas-bg, none);
+  background-size: var(--pmx-glass-base-canvas-size, 100% 100%);
+  background-repeat: var(--pmx-glass-base-canvas-repeat, no-repeat);
+}
+
+/* Let redundant nested `.bg-background` layout wrappers inside mainCanvas reveal the textured substrate
+ * cleanly in Non-Glass modes while preserving buttons, inputs, dialogs, popovers & file-explorer panes. */
+html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-wallpaper="1"]
+  ):not([data-pmx-wallpaper-visible="1"])
+  :is(
+    main[data-slot="sidebar-inset"] > .bg-background:not([data-pmx-glass-zone]),
+    main[data-slot="sidebar-inset"]
+      [data-chat-column]
+      .bg-background:not([data-pmx-glass-zone]):not([data-chat-header]):not(
+        [data-slot="composer-shell"]
+      ):not([data-slot="composer-host"]):not([data-chat-composer-main-surface="true"]):not(
+        button
+      ):not(input):not(textarea):not([role="dialog"]):not([data-slot="popover-popup"]),
+    [data-pmx-glass-zone="mainCanvas"] [data-file-browser-panel],
+    [data-pmx-glass-zone="mainCanvas"]
+      [data-pmx-file-explorer-pane="1"]:not([data-pmx-file-explorer-resizable="1"]),
+    [data-pmx-glass-zone="mainCanvas"] [data-surface-subheader],
+    [data-pmx-glass-zone="mainCanvas"]
+      .bg-background:not([data-pmx-glass-zone]):not([data-pmx-file-explorer-resizable="1"]):not(
+        [data-chat-header]
+      ):not([data-slot="composer-shell"]):not([data-slot="composer-host"]):not(
+        [data-chat-composer-main-surface="true"]
+      ):not(button):not(input):not(textarea):not([role="dialog"]):not([data-slot="popover-popup"])
+  ) {
+  background-color: transparent;
+}
+
+/* Single-layer continuous viewport shell backdrop texture (automatically clipped by `#pmx-shell-cutout-mask`)
+ * Renders seamlessly in Light, Dark, Glass ON, Glass OFF, and static solid modes. */
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]) [data-pmx-shell-backdrop="1"]::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -3984,10 +4108,122 @@ html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):
   background-repeat: var(--pmx-glass-base-shell-repeat, no-repeat);
 }
 
-/* Fallback 4 concave inner corners (only visible when single-layer shell cutout is inactive) */
-html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+/* In Glass ON mode, layer a subtle substrate hue glaze onto the continuous shell backdrop so AGY-style
+ * atmospheric depth (e.g. `#151221` / `#f3edfc`) stays unmistakable even over neutral `#000`/`#fff` tint. */
+html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
+  [data-pmx-shell-backdrop="1"]::before {
+  background-color: var(--pmx-glass-base-shell-tint, transparent);
+}
+
+/* Direct outer shell chrome (sidebar, top tabbar, header, statusbar, right edge, inline right sidebar)
+ * whenever the single-layer shell cutout mask is NOT active — zero double-stacking when cutout IS active. */
+html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-shell-cutout="1"]
+  )
+  :is(
+    [data-app-sidebar] [data-slot="sidebar-inner"],
+    [data-app-sidebar]:not(:has([data-slot="sidebar-inner"])),
+    [data-slot="sidebar"][data-side="left"]:not([data-variant="floating"])
+      [data-slot="sidebar-inner"],
+    [data-pmx-glass-zone="shellFrame"]:not(:has([data-slot="sidebar-inner"])),
+    [data-pmx-glass-zone="leftSidebar"]:not(:has([data-slot="sidebar-inner"])),
+    [data-pmx-glass-zone="chromeBars"],
+    [data-pmx-right-frame-edge="1"],
+    [data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"]),
+    [data-pmx-right-sidebar]:not([data-preview-panel-mode="inline"] *),
+    [data-prismux-status-bar="true"],
+    [data-prismux-status-bar],
+    [data-pmx-status-bar]
+  ) {
+  background-color: var(--pmx-glass-base-shell-solid);
+  background-image: var(--pmx-glass-base-shell-bg, none);
+  background-size: var(--pmx-glass-base-shell-size, 100% 100%);
+  background-repeat: var(--pmx-glass-base-shell-repeat, no-repeat);
+  border-color: var(--pmx-glass-base-rim);
+}
+
+html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-shell-cutout="1"]
+  )
+  :is([data-workspace-tabbar], [data-chat-header], [data-pmx-titlebar]) {
+  background-color: var(--pmx-glass-base-shell-solid);
+  background-image: var(--pmx-glass-base-titlebar-bg, var(--pmx-glass-base-shell-bg, none));
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  border-color: var(--pmx-glass-base-rim);
+}
+
+html:is(
+    [data-pmx-wallpaper="1"],
+    [data-pmx-wallpaper-visible="1"]
+  )[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
     [data-pmx-shell-cutout="1"]
   ):not([data-pmx-gpu="0"]):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"])
+  :is(
+    [data-app-sidebar] [data-slot="sidebar-inner"],
+    [data-app-sidebar]:not(:has([data-slot="sidebar-inner"])),
+    [data-slot="sidebar"][data-side="left"]:not([data-variant="floating"])
+      [data-slot="sidebar-inner"],
+    [data-pmx-glass-zone="shellFrame"]:not(:has([data-slot="sidebar-inner"])),
+    [data-pmx-right-frame-edge="1"],
+    [data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"]),
+    [data-pmx-right-sidebar]:not([data-preview-panel-mode="inline"] *),
+    [data-workspace-tabbar],
+    [data-chat-header],
+    [data-pmx-titlebar],
+    [data-prismux-status-bar="true"],
+    [data-prismux-status-bar],
+    [data-pmx-status-bar]
+  ) {
+  background-color: var(--pmx-wallpaper-chrome-veil);
+}
+
+html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-shell-cutout="1"]
+  )
+  :is(
+    [data-app-sidebar] [data-slot="sidebar-inner"],
+    [data-app-sidebar]:not(:has([data-slot="sidebar-inner"])),
+    [data-slot="sidebar"][data-side="left"]:not([data-variant="floating"])
+      [data-slot="sidebar-inner"],
+    [data-pmx-glass-zone="shellFrame"]:not(:has([data-slot="sidebar-inner"])),
+    [data-pmx-right-frame-edge="1"],
+    [data-prismux-status-bar="true"],
+    [data-prismux-status-bar],
+    [data-pmx-status-bar]
+  ) {
+  background-image: var(--pmx-glass-base-shell-bg, none);
+  background-size: var(--pmx-glass-base-shell-size, 100% 100%);
+  background-repeat: var(--pmx-glass-base-shell-repeat, no-repeat);
+  border-color: var(--pmx-glass-base-rim);
+}
+
+html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-shell-cutout="1"]
+  )
+  :is([data-workspace-tabbar], [data-chat-header], [data-pmx-titlebar]) {
+  background-image: var(--pmx-glass-base-titlebar-bg, var(--pmx-glass-base-shell-bg, none));
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  border-color: var(--pmx-glass-base-rim);
+}
+
+/* Floating collapsed sidebar peek drawer follows the active substrate in both Glass & Non-Glass modes */
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]) [data-pmx-sidebar-peek="1"] {
+  background-image: var(--pmx-glass-base-shell-bg, none);
+  background-size: var(--pmx-glass-base-shell-size, 100% 100%);
+  background-repeat: var(--pmx-glass-base-shell-repeat, no-repeat);
+  border-color: var(--pmx-glass-base-rim);
+  box-shadow: inset 0 1px 0 var(--pmx-glass-base-rim-top, rgba(255, 255, 255, 0.18));
+}
+
+html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
+  [data-pmx-sidebar-peek="1"] {
+  background-color: var(--pmx-glass-base-shell-solid);
+}
+
+/* Fallback 4 concave inner corners (only visible when single-layer shell cutout is inactive) */
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not([data-pmx-shell-cutout="1"])
   [data-pmx-stage-frame="1"]
   > [data-pmx-stage-corner]::before {
   content: "";
@@ -3999,10 +4235,16 @@ html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):
   background-repeat: var(--pmx-glass-base-shell-repeat, no-repeat);
 }
 
+html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
+    [data-pmx-shell-cutout="1"]
+  )
+  [data-pmx-stage-frame="1"]
+  > [data-pmx-stage-corner]::before {
+  background-color: var(--pmx-glass-base-shell-tint, transparent);
+}
+
 /* Standalone right feature sidebar texture (ONLY when rendered independently — never double-stacked on inherited shell cutout or maximized stage) */
 html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
-    [data-pmx-gpu="0"]
-  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"]):not(
     [data-pmx-zone-right-sidebar-mode="solid"]
   ):not([data-pmx-right-sidebar-fullclear="1"]):is(
     [data-pmx-zone-right-sidebar-mode="custom"],
@@ -4020,8 +4262,6 @@ html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):
 }
 
 html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
-    [data-pmx-gpu="0"]
-  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"]):not(
     [data-pmx-zone-right-sidebar-mode="solid"]
   ):not([data-pmx-right-sidebar-fullclear="1"]):is(
     [data-pmx-zone-right-sidebar-mode="custom"],
@@ -4041,69 +4281,77 @@ html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):
   z-index: 0;
   pointer-events: none;
   border-radius: inherit;
+  background-color: var(--pmx-glass-base-shell-tint, transparent);
   background-image: var(--pmx-glass-base-shell-bg, none);
   background-size: var(--pmx-glass-base-shell-size, 100% 100%);
   background-repeat: var(--pmx-glass-base-shell-repeat, no-repeat);
 }
 
-/* Echo theme substrate rim & ambient micro-glow on workPanels, composer & overviewPanel */
-html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
-    [data-pmx-gpu="0"]
-  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"]):not(
-    [data-pmx-zone-work-panels-mode="solid"]
-  )
+/* Echo substrate rim, AGY `rimTop` specular inset, and subtle glow on workPanels, composer, overviewPanel & overlays across ALL modes */
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
   :is([data-pmx-glass-zone="workPanels"], [data-pmx-work-panel="1"]) {
   border-color: var(--pmx-glass-base-rim, var(--pmx-glass-border));
-  box-shadow: inset 0 1px 0 var(--pmx-glass-base-rim, rgba(255, 255, 255, 0.16));
+  box-shadow: inset 0 1px 0 var(--pmx-glass-base-rim-top, rgba(255, 255, 255, 0.16));
 }
 
-html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
-    [data-pmx-gpu="0"]
-  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"]):not(
-    [data-pmx-zone-composer-mode="solid"]
-  )
-  [data-pmx-composer-layout="agy"] {
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]) [data-pmx-composer-layout="agy"] {
   border-color: var(--pmx-glass-base-rim, var(--pmx-glass-border)) !important;
   box-shadow:
-    inset 0 1px 0 var(--pmx-glass-base-rim, rgba(255, 255, 255, 0.22)),
+    inset 0 1px 0 var(--pmx-glass-base-rim-top, rgba(255, 255, 255, 0.22)),
     0 0 24px -8px var(--pmx-glass-base-glow, transparent),
-    0 18px 44px -18px rgba(0, 0, 0, 0.42) !important;
+    0 16px 40px -18px rgba(0, 0, 0, 0.36) !important;
 }
 
-html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
-    [data-pmx-gpu="0"]
-  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"]):not(
-    [data-pmx-zone-composer-mode="solid"]
-  )
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
   [data-pmx-composer-layout="agy"][data-pmx-composer-active="1"] {
   box-shadow:
-    inset 0 1px 0 var(--pmx-glass-base-rim, rgba(255, 255, 255, 0.24)),
+    inset 0 1px 0 var(--pmx-glass-base-rim-top, rgba(255, 255, 255, 0.24)),
     0 0 24px -8px var(--pmx-glass-base-glow, transparent),
     0 0 22px -4px rgba(56, 189, 248, 0.3),
     0 0 14px -4px rgba(192, 132, 252, 0.24),
-    0 18px 44px -18px rgba(0, 0, 0, 0.44) !important;
+    0 18px 44px -18px rgba(0, 0, 0, 0.42) !important;
 }
 
-html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
-    [data-pmx-gpu="0"]
-  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"]):not(
-    [data-pmx-zone-overview-panel-mode="solid"]
-  )
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
   :is(
     [data-thread-details-card]:has([data-pmx-glass-zone="overviewPanel"]),
     [data-pmx-glass-zone="overviewPanel"]:not([data-thread-details-card] *)
   ) {
   border-color: var(--pmx-glass-base-rim, var(--pmx-glass-border));
   box-shadow:
-    inset 0 1px 0 var(--pmx-glass-base-rim, rgba(255, 255, 255, 0.22)),
+    inset 0 1px 0 var(--pmx-glass-base-rim-top, rgba(255, 255, 255, 0.22)),
     0 0 22px -8px var(--pmx-glass-base-glow, transparent),
-    0 14px 36px -12px rgba(0, 0, 0, 0.36);
+    0 14px 36px -12px rgba(0, 0, 0, 0.32);
 }
 
-/* Unified Sidebar Active / Selected Item Accent Glaze + 3px Left Accent Bar */
-html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
-    [data-pmx-gpu="0"]
-  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"])
+/* Floating dialogs, popovers & cards inherit subtle substrate edge highlight & top specular sheen */
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
+  :is(
+    [data-slot="dialog-popup"],
+    [data-slot="popover-popup"],
+    [data-pmx-glass-zone="overlays"],
+    [data-pmx-work-panel-card="1"],
+    .pmx-appearance.ilook-sec-card,
+    .pmx-appearance .ilook-sec-card,
+    .pmx-appearance .pmx-inline-section
+  ) {
+  border-color: var(--pmx-glass-base-rim, var(--pmx-glass-border));
+  box-shadow: inset 0 1px 0 var(--pmx-glass-base-rim-top, rgba(255, 255, 255, 0.14));
+}
+
+html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
+  :is([data-slot="dialog-popup"], [data-slot="popover-popup"], [data-pmx-glass-zone="overlays"]) {
+  background-image:
+    radial-gradient(
+      420px 110px at 14% -12px,
+      var(--pmx-glass-base-rim-top, rgba(255, 255, 255, 0.12)) 0%,
+      transparent 62%
+    ),
+    linear-gradient(175deg, var(--pmx-glass-base-overlay-wash, transparent) 0%, transparent 72%);
+}
+
+/* Unified Sidebar Active / Selected Item Glaze + 3px Left Accent Bar (Glass ON & Glass OFF) */
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
   :is(
     [data-slot="sidebar"]
       :is(
@@ -4122,10 +4370,8 @@ html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):
   box-shadow: var(--pmx-glass-base-active-row-shadow);
 }
 
-/* Unified Topbar Active Tab Gradient + 2px Luminous Bottom Underline */
-html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not(
-    [data-pmx-gpu="0"]
-  ):not([data-prismux-gpu="0"]):not([data-pmx-reduced-transparency="1"])
+/* Unified Topbar Active Tab Gradient + 2px Luminous Bottom Underline (Glass ON & Glass OFF) */
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
   :is(
     [role="tab"][aria-selected="true"],
     [role="tab"][data-state="active"],
@@ -4137,46 +4383,46 @@ html[data-pmx-glass="1"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):
   box-shadow: var(--pmx-glass-base-active-tab-shadow);
 }
 
-/* ── Substrate 1: `starry-violet` (星语紫夜 — 1:1 `star-neko` Violet Starlight Recipe) ── */
-html.dark[data-pmx-glass="1"][data-pmx-glass-base="starry-violet"],
-html[data-pmx-theme="dark"][data-pmx-glass="1"][data-pmx-glass-base="starry-violet"],
-html.dark[data-pmx-glass="1"][data-pmx-glass-base="starry-violet"][data-theme-id]:not(
+/* ── Substrate 1: `starry-violet` (星语紫夜 — 1:1 AGY `starNeko` Faithful Recipe) ──
+ * Exact reference: Antigravity-Dream-Skin/src/host/theme.cjs (`#151221`/`#120f1c` dark,
+ * `#f3edfc`/`#faf7ff` light, `#a88ee522`, single 1px 135° `#b994ee09` silk line,
+ * `rgba(68, 55, 84, 0.42)` active row + `#bda2f2` left bar, `#b99bea` active tab) &
+ * Antigravity-Plugin/sidecars/star-suite/web/styles.css dual violet/rose nebula glow. */
+html.dark:not([data-pmx-theme="light"])[data-pmx-glass-base="starry-violet"],
+html[data-pmx-theme="dark"][data-pmx-glass-base="starry-violet"],
+html.dark:not([data-pmx-theme="light"])[data-pmx-glass-base="starry-violet"][data-theme-id]:not(
+    [data-theme-id=""]
+  ),
+html[data-pmx-theme="dark"][data-pmx-glass-base="starry-violet"][data-theme-id]:not(
     [data-theme-id=""]
   ) {
-  --pmx-glass-base-rim: rgba(189, 162, 242, 0.36);
-  --pmx-glass-base-glow: rgba(139, 92, 246, 0.22);
-  --pmx-glass-base-canvas-color: #0b0917;
+  --pmx-glass-base-rim: rgba(174, 142, 218, 0.28);
+  --pmx-glass-base-rim-top: rgba(210, 188, 255, 0.24);
+  --pmx-glass-base-glow: rgba(124, 108, 246, 0.22);
+  --pmx-glass-base-shell-tint: rgba(21, 18, 33, 0.26);
+  --pmx-glass-base-shell-solid: #151221;
+  --pmx-glass-base-canvas-color: #120f1c;
+  --pmx-glass-base-card-solid: #1c172c;
+  --pmx-glass-base-pop-solid: #161224;
+  --pmx-glass-base-overlay-wash: rgba(25, 20, 38, 0.42);
+  --pmx-glass-base-titlebar-bg: radial-gradient(ellipse at 0 0, #a88ee51a, transparent 42%);
   --pmx-glass-base-shell-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Ccircle cx='28' cy='34' r='1.15' fill='%23f0c5ff' fill-opacity='0.34'/%3E%3Ccircle cx='118' cy='24' r='0.9' fill='%23c4b5fd' fill-opacity='0.28'/%3E%3Ccircle cx='158' cy='86' r='1.25' fill='%23e9d5ff' fill-opacity='0.3'/%3E%3Ccircle cx='72' cy='106' r='0.85' fill='%23a5b4fc' fill-opacity='0.26'/%3E%3Ccircle cx='34' cy='148' r='1.05' fill='%23f5d0fe' fill-opacity='0.28'/%3E%3Ccircle cx='138' cy='154' r='0.95' fill='%23c4b5fd' fill-opacity='0.32'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 280 280'%3E%3Cpath d='M224 44 L225 48.2 L229.2 49.2 L225 50.2 L224 54.4 L223 50.2 L218.8 49.2 L223 48.2 Z' fill='%23f0c5ff' fill-opacity='0.26'/%3E%3Ccircle cx='46' cy='58' r='0.9' fill='%23f0c5ff' fill-opacity='0.28'/%3E%3Ccircle cx='142' cy='32' r='0.65' fill='%23c4b5fd' fill-opacity='0.24'/%3E%3Ccircle cx='252' cy='142' r='0.85' fill='%23e9d5ff' fill-opacity='0.22'/%3E%3Ccircle cx='96' cy='168' r='0.6' fill='%23a5b4fc' fill-opacity='0.22'/%3E%3Ccircle cx='34' cy='228' r='0.8' fill='%23f5d0fe' fill-opacity='0.24'/%3E%3Ccircle cx='186' cy='234' r='0.7' fill='%23c4b5fd' fill-opacity='0.26'/%3E%3Ccircle cx='164' cy='116' r='0.55' fill='%23ffffff' fill-opacity='0.18'/%3E%3C/svg%3E"),
     radial-gradient(ellipse at 0 0, #a88ee522, transparent 65%),
-    radial-gradient(400px 240px at 90% 104%, rgba(236, 120, 184, 0.12), transparent 62%),
-    radial-gradient(ellipse at 86% 18%, rgba(59, 130, 246, 0.1), transparent 58%),
-    repeating-linear-gradient(135deg, transparent 0 38px, #b994ee12 38px 39.5px),
-    repeating-linear-gradient(
-      108deg,
-      transparent 0 28px,
-      rgba(168, 142, 229, 0.05) 28px 34px,
-      transparent 34px 44px
-    );
-  --pmx-glass-base-shell-size: 180px 180px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+    radial-gradient(420px 240px at 14% -4%, rgba(124, 108, 246, 0.14), transparent 64%),
+    radial-gradient(340px 200px at 90% 104%, rgba(236, 120, 184, 0.08), transparent 62%),
+    repeating-linear-gradient(135deg, transparent 0 38px, #b994ee09 38px 39px);
+  --pmx-glass-base-shell-size: 280px 280px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-canvas-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Ccircle cx='28' cy='34' r='1.2' fill='%23f0c5ff' fill-opacity='0.42'/%3E%3Ccircle cx='118' cy='24' r='0.95' fill='%23c4b5fd' fill-opacity='0.34'/%3E%3Ccircle cx='158' cy='86' r='1.35' fill='%23e9d5ff' fill-opacity='0.38'/%3E%3Ccircle cx='72' cy='106' r='0.9' fill='%2393c5fd' fill-opacity='0.3'/%3E%3Ccircle cx='34' cy='148' r='1.1' fill='%23f5d0fe' fill-opacity='0.34'/%3E%3Ccircle cx='138' cy='154' r='1.0' fill='%23c4b5fd' fill-opacity='0.38'/%3E%3C/svg%3E"),
-    repeating-linear-gradient(135deg, transparent 0 38px, #b994ee1a 38px 39.5px),
-    repeating-linear-gradient(
-      108deg,
-      transparent 0 26px,
-      rgba(168, 142, 229, 0.07) 26px 33px,
-      transparent 33px 44px
-    ),
-    radial-gradient(ellipse 68% 58% at 10% 8%, rgba(124, 58, 237, 0.28), transparent 66%),
-    radial-gradient(ellipse 62% 54% at 88% 92%, rgba(59, 130, 246, 0.22), transparent 66%),
-    radial-gradient(460px 280px at 84% 102%, rgba(236, 120, 184, 0.16), transparent 64%),
-    linear-gradient(145deg, #0b0917 0%, #140e29 48%, #0c1226 100%);
-  --pmx-glass-base-canvas-size:
-    180px 180px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-canvas-repeat:
-    repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 280 280'%3E%3Cpath d='M224 44 L225 48.2 L229.2 49.2 L225 50.2 L224 54.4 L223 50.2 L218.8 49.2 L223 48.2 Z' fill='%23f0c5ff' fill-opacity='0.3'/%3E%3Ccircle cx='46' cy='58' r='0.95' fill='%23f0c5ff' fill-opacity='0.32'/%3E%3Ccircle cx='142' cy='32' r='0.7' fill='%23c4b5fd' fill-opacity='0.26'/%3E%3Ccircle cx='252' cy='142' r='0.9' fill='%23e9d5ff' fill-opacity='0.24'/%3E%3Ccircle cx='96' cy='168' r='0.65' fill='%23a5b4fc' fill-opacity='0.24'/%3E%3Ccircle cx='34' cy='228' r='0.85' fill='%23f5d0fe' fill-opacity='0.26'/%3E%3Ccircle cx='186' cy='234' r='0.75' fill='%23c4b5fd' fill-opacity='0.28'/%3E%3Ccircle cx='164' cy='116' r='0.55' fill='%23ffffff' fill-opacity='0.2'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(135deg, transparent 0 38px, #b994ee0c 38px 39px),
+    radial-gradient(480px 280px at 14% -4%, rgba(124, 108, 246, 0.2), transparent 64%),
+    radial-gradient(400px 240px at 90% 104%, rgba(236, 120, 184, 0.12), transparent 62%),
+    radial-gradient(ellipse 52% 46% at 82% 16%, rgba(114, 98, 224, 0.09), transparent 62%),
+    linear-gradient(150deg, #120f1c 0%, #171326 50%, #141122 100%);
+  --pmx-glass-base-canvas-size: 280px 280px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-active-row-bg-color: rgba(68, 55, 84, 0.42);
   --pmx-glass-base-active-row-bg-image:
     radial-gradient(circle at 92% 22%, #f0c5ff55 0 2px, transparent 3px),
@@ -4191,337 +4437,552 @@ html.dark[data-pmx-glass="1"][data-pmx-glass-base="starry-violet"][data-theme-id
   --pmx-glass-base-active-tab-shadow: inset 0 -2px #b99bea;
 }
 
-html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="starry-violet"],
-html[data-pmx-theme="light"][data-pmx-glass="1"][data-pmx-glass-base="starry-violet"],
-html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="starry-violet"][data-theme-id]:not(
+html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="starry-violet"],
+html[data-pmx-theme="light"][data-pmx-glass-base="starry-violet"],
+html:not(.dark):not(
+    [data-pmx-theme="dark"]
+  )[data-pmx-glass-base="starry-violet"][data-theme-id]:not([data-theme-id=""]),
+html[data-pmx-theme="light"][data-pmx-glass-base="starry-violet"][data-theme-id]:not(
     [data-theme-id=""]
   ) {
-  --pmx-glass-base-rim: rgba(124, 58, 237, 0.25);
-  --pmx-glass-base-glow: rgba(139, 92, 246, 0.12);
-  --pmx-glass-base-canvas-color: #f6f4fd;
+  --pmx-glass-base-rim: rgba(169, 139, 214, 0.26);
+  --pmx-glass-base-rim-top: rgba(255, 255, 255, 0.74);
+  --pmx-glass-base-glow: rgba(124, 108, 246, 0.13);
+  --pmx-glass-base-shell-tint: rgba(243, 237, 252, 0.28);
+  --pmx-glass-base-shell-solid: #f3edfc;
+  --pmx-glass-base-canvas-color: #f7f3fe;
+  --pmx-glass-base-card-solid: #fcfaff;
+  --pmx-glass-base-pop-solid: #faf7ff;
+  --pmx-glass-base-overlay-wash: rgba(249, 244, 255, 0.56);
+  --pmx-glass-base-titlebar-bg: radial-gradient(
+    ellipse at 0 0,
+    rgba(168, 142, 229, 0.14),
+    transparent 42%
+  );
   --pmx-glass-base-shell-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Ccircle cx='28' cy='34' r='1.15' fill='%237c3aed' fill-opacity='0.2'/%3E%3Ccircle cx='118' cy='24' r='0.9' fill='%236366f1' fill-opacity='0.18'/%3E%3Ccircle cx='158' cy='86' r='1.2' fill='%23a855f7' fill-opacity='0.18'/%3E%3Ccircle cx='72' cy='106' r='0.85' fill='%233b82f6' fill-opacity='0.16'/%3E%3Ccircle cx='34' cy='148' r='1.0' fill='%23c026d3' fill-opacity='0.15'/%3E%3Ccircle cx='138' cy='154' r='0.95' fill='%237c3aed' fill-opacity='0.18'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 0 0, rgba(139, 92, 246, 0.11), transparent 65%),
-    radial-gradient(400px 240px at 90% 104%, rgba(236, 72, 153, 0.075), transparent 62%),
-    radial-gradient(ellipse at 86% 18%, rgba(59, 130, 246, 0.07), transparent 58%),
-    repeating-linear-gradient(135deg, transparent 0 38px, rgba(124, 58, 237, 0.065) 38px 39.5px),
-    repeating-linear-gradient(
-      108deg,
-      transparent 0 28px,
-      rgba(139, 92, 246, 0.04) 28px 34px,
-      transparent 34px 44px
-    );
-  --pmx-glass-base-shell-size: 180px 180px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 280 280'%3E%3Cpath d='M224 44 L225 48.2 L229.2 49.2 L225 50.2 L224 54.4 L223 50.2 L218.8 49.2 L223 48.2 Z' fill='%238b5cf6' fill-opacity='0.17'/%3E%3Ccircle cx='46' cy='58' r='0.9' fill='%237c3aed' fill-opacity='0.18'/%3E%3Ccircle cx='142' cy='32' r='0.65' fill='%236366f1' fill-opacity='0.15'/%3E%3Ccircle cx='252' cy='142' r='0.85' fill='%23a855f7' fill-opacity='0.16'/%3E%3Ccircle cx='96' cy='168' r='0.6' fill='%238b5cf6' fill-opacity='0.15'/%3E%3Ccircle cx='34' cy='228' r='0.8' fill='%23c026d3' fill-opacity='0.14'/%3E%3Ccircle cx='186' cy='234' r='0.7' fill='%237c3aed' fill-opacity='0.16'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse at 0 0, rgba(168, 142, 229, 0.14), transparent 65%),
+    radial-gradient(420px 240px at 14% -4%, rgba(124, 108, 246, 0.12), transparent 64%),
+    radial-gradient(340px 200px at 90% 104%, rgba(236, 120, 184, 0.08), transparent 62%),
+    repeating-linear-gradient(135deg, transparent 0 38px, rgba(169, 139, 214, 0.065) 38px 39px);
+  --pmx-glass-base-shell-size: 280px 280px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-canvas-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 180 180'%3E%3Ccircle cx='28' cy='34' r='1.2' fill='%237c3aed' fill-opacity='0.22'/%3E%3Ccircle cx='118' cy='24' r='0.95' fill='%236366f1' fill-opacity='0.18'/%3E%3Ccircle cx='158' cy='86' r='1.25' fill='%239333ea' fill-opacity='0.18'/%3E%3Ccircle cx='72' cy='106' r='0.9' fill='%233b82f6' fill-opacity='0.16'/%3E%3Ccircle cx='34' cy='148' r='1.05' fill='%23d946ef' fill-opacity='0.16'/%3E%3Ccircle cx='138' cy='154' r='1.0' fill='%237c3aed' fill-opacity='0.2'/%3E%3C/svg%3E"),
-    repeating-linear-gradient(135deg, transparent 0 38px, rgba(124, 58, 237, 0.08) 38px 39.5px),
-    repeating-linear-gradient(
-      108deg,
-      transparent 0 26px,
-      rgba(139, 92, 246, 0.055) 26px 33px,
-      transparent 33px 44px
-    ),
-    radial-gradient(ellipse 68% 58% at 10% 8%, rgba(139, 92, 246, 0.16), transparent 66%),
-    radial-gradient(ellipse 62% 54% at 88% 92%, rgba(59, 130, 246, 0.12), transparent 66%),
-    radial-gradient(460px 280px at 84% 102%, rgba(236, 72, 153, 0.09), transparent 64%),
-    linear-gradient(145deg, #f6f4fd 0%, #f1eefc 50%, #eef3fe 100%);
-  --pmx-glass-base-canvas-size:
-    180px 180px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-canvas-repeat:
-    repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
-  --pmx-glass-base-active-row-bg-color: rgba(139, 92, 246, 0.11);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 280 280'%3E%3Cpath d='M224 44 L225 48.2 L229.2 49.2 L225 50.2 L224 54.4 L223 50.2 L218.8 49.2 L223 48.2 Z' fill='%238b5cf6' fill-opacity='0.19'/%3E%3Ccircle cx='46' cy='58' r='0.95' fill='%237c3aed' fill-opacity='0.2'/%3E%3Ccircle cx='142' cy='32' r='0.7' fill='%236366f1' fill-opacity='0.16'/%3E%3Ccircle cx='252' cy='142' r='0.9' fill='%23a855f7' fill-opacity='0.17'/%3E%3Ccircle cx='96' cy='168' r='0.65' fill='%238b5cf6' fill-opacity='0.16'/%3E%3Ccircle cx='34' cy='228' r='0.85' fill='%23c026d3' fill-opacity='0.15'/%3E%3Ccircle cx='186' cy='234' r='0.75' fill='%237c3aed' fill-opacity='0.18'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(135deg, transparent 0 38px, rgba(169, 139, 214, 0.075) 38px 39px),
+    radial-gradient(480px 280px at 14% -4%, rgba(124, 108, 246, 0.15), transparent 64%),
+    radial-gradient(400px 240px at 90% 104%, rgba(236, 120, 184, 0.1), transparent 62%),
+    radial-gradient(ellipse 52% 46% at 82% 16%, rgba(139, 92, 246, 0.07), transparent 62%),
+    linear-gradient(150deg, #f7f3fe 0%, #f3edfc 52%, #f9f5ff 100%);
+  --pmx-glass-base-canvas-size: 280px 280px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  --pmx-glass-base-active-row-bg-color: rgba(235, 224, 252, 0.76);
   --pmx-glass-base-active-row-bg-image:
-    radial-gradient(circle at 92% 22%, rgba(168, 85, 247, 0.34) 0 2px, transparent 3px),
-    repeating-linear-gradient(125deg, transparent 0 18px, rgba(124, 58, 237, 0.08) 18px 19px),
-    linear-gradient(110deg, rgba(139, 92, 246, 0.14), rgba(217, 70, 239, 0.07));
-  --pmx-glass-base-active-row-shadow: inset 3px 0 #8b5cf6, inset 0 0 0 1px rgba(139, 92, 246, 0.24);
+    radial-gradient(circle at 92% 22%, rgba(168, 142, 229, 0.36) 0 2px, transparent 3px),
+    repeating-linear-gradient(125deg, transparent 0 18px, rgba(149, 128, 202, 0.09) 18px 19px),
+    linear-gradient(110deg, rgba(168, 142, 229, 0.16), rgba(236, 120, 184, 0.08));
+  --pmx-glass-base-active-row-shadow:
+    inset 3px 0 #8b72c8, inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 0 0 1px rgba(169, 139, 214, 0.3);
   --pmx-glass-base-active-tab-bg: linear-gradient(
     180deg,
-    rgba(139, 92, 246, 0.16),
-    rgba(124, 58, 237, 0.07)
+    rgba(235, 224, 252, 0.86),
+    rgba(226, 212, 248, 0.56)
   );
-  --pmx-glass-base-active-tab-shadow: inset 0 -2px #8b5cf6;
+  --pmx-glass-base-active-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 -2px #8b72c8;
 }
 
-/* ── Substrate 2: `emerald-stars` (翠星漫野 — Scattered Varied-Size Green 5-Point Stars) ── */
-html.dark[data-pmx-glass="1"][data-pmx-glass-base="emerald-stars"],
-html[data-pmx-theme="dark"][data-pmx-glass="1"][data-pmx-glass-base="emerald-stars"],
-html.dark[data-pmx-glass="1"][data-pmx-glass-base="emerald-stars"][data-theme-id]:not(
+/* ── Substrate 2: `emerald-stars` (翠星漫野 — Deep Moss-Pine Aurora & Firefly Micro-Stars) ── */
+html.dark:not([data-pmx-theme="light"])[data-pmx-glass-base="emerald-stars"],
+html[data-pmx-theme="dark"][data-pmx-glass-base="emerald-stars"],
+html.dark:not([data-pmx-theme="light"])[data-pmx-glass-base="emerald-stars"][data-theme-id]:not(
+    [data-theme-id=""]
+  ),
+html[data-pmx-theme="dark"][data-pmx-glass-base="emerald-stars"][data-theme-id]:not(
     [data-theme-id=""]
   ) {
-  --pmx-glass-base-rim: rgba(52, 211, 153, 0.34);
+  --pmx-glass-base-rim: rgba(74, 222, 168, 0.25);
+  --pmx-glass-base-rim-top: rgba(167, 243, 208, 0.22);
   --pmx-glass-base-glow: rgba(16, 185, 129, 0.2);
-  --pmx-glass-base-canvas-color: #071411;
+  --pmx-glass-base-shell-tint: rgba(13, 25, 23, 0.28);
+  --pmx-glass-base-shell-solid: #0d1917;
+  --pmx-glass-base-canvas-color: #0a1412;
+  --pmx-glass-base-card-solid: #12221f;
+  --pmx-glass-base-pop-solid: #0e1b18;
+  --pmx-glass-base-overlay-wash: rgba(12, 28, 24, 0.44);
+  --pmx-glass-base-titlebar-bg: radial-gradient(
+    ellipse at 0 0,
+    rgba(52, 211, 153, 0.12),
+    transparent 42%
+  );
   --pmx-glass-base-shell-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 220'%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(34 38) rotate(-14) scale(0.95)' fill='%2334d399' fill-opacity='0.24'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(136 28) rotate(22) scale(0.68)' fill='none' stroke='%236ee7b7' stroke-width='1.55' stroke-opacity='0.28'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(190 74) rotate(-28) scale(0.8)' fill='%2310b981' fill-opacity='0.22'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(86 94) rotate(12) scale(1.1)' fill='none' stroke='%2334d399' stroke-width='1.2' stroke-opacity='0.26'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(28 146) rotate(31) scale(0.56)' fill='%236ee7b7' fill-opacity='0.25'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(158 134) rotate(-8) scale(0.88)' fill='%2334d399' fill-opacity='0.21'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(96 184) rotate(-24) scale(0.72)' fill='none' stroke='%236ee7b7' stroke-width='1.45' stroke-opacity='0.26'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(196 192) rotate(18) scale(0.62)' fill='%2310b981' fill-opacity='0.23'/%3E%3Ccircle cx='66' cy='48' r='1.1' fill='%23a7f3d0' fill-opacity='0.26'/%3E%3Ccircle cx='144' cy='196' r='1.0' fill='%236ee7b7' fill-opacity='0.24'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 6% 4%, rgba(52, 211, 153, 0.16), transparent 62%),
-    radial-gradient(420px 260px at 92% 98%, rgba(16, 185, 129, 0.13), transparent 64%);
-  --pmx-glass-base-shell-size: 220px 220px, 100% 100%, 100% 100%;
-  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 320'%3E%3Cpath d='M68 54 L69.1 58.9 L74 60 L69.1 61.1 L68 66 L66.9 61.1 L62 60 L66.9 58.9 Z' fill='%23a7f3d0' fill-opacity='0.28'/%3E%3Cpath d='M244 198 L244.8 201.6 L248.4 202.4 L244.8 203.2 L244 206.8 L243.2 203.2 L239.6 202.4 L243.2 201.6 Z' fill='%236ee7b7' fill-opacity='0.24'/%3E%3Ccircle cx='196' cy='62' r='3.6' fill='%2334d399' fill-opacity='0.07'/%3E%3Ccircle cx='196' cy='62' r='0.95' fill='%23a7f3d0' fill-opacity='0.3'/%3E%3Ccircle cx='126' cy='164' r='3' fill='%232dd4bf' fill-opacity='0.06'/%3E%3Ccircle cx='126' cy='164' r='0.85' fill='%2399f6e4' fill-opacity='0.26'/%3E%3Ccircle cx='44' cy='248' r='2.8' fill='%2334d399' fill-opacity='0.06'/%3E%3Ccircle cx='44' cy='248' r='0.8' fill='%23a7f3d0' fill-opacity='0.25'/%3E%3Ccircle cx='278' cy='96' r='0.7' fill='%236ee7b7' fill-opacity='0.22'/%3E%3Ccircle cx='178' cy='272' r='0.75' fill='%235eead4' fill-opacity='0.24'/%3E%3Ccircle cx='288' cy='282' r='0.6' fill='%23a7f3d0' fill-opacity='0.2'/%3E%3C/svg%3E"),
+    linear-gradient(
+      128deg,
+      rgba(16, 185, 129, 0.11) 0%,
+      rgba(45, 212, 191, 0.05) 34%,
+      transparent 62%
+    ),
+    radial-gradient(460px 260px at 10% -2%, rgba(52, 211, 153, 0.15), transparent 64%),
+    radial-gradient(380px 220px at 92% 102%, rgba(20, 184, 166, 0.11), transparent 62%),
+    repeating-linear-gradient(142deg, transparent 0 46px, rgba(110, 231, 183, 0.032) 46px 47px);
+  --pmx-glass-base-shell-size: 320px 320px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-canvas-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 220'%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(34 38) rotate(-14) scale(0.95)' fill='%2334d399' fill-opacity='0.3'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(136 28) rotate(22) scale(0.68)' fill='none' stroke='%236ee7b7' stroke-width='1.55' stroke-opacity='0.34'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(190 74) rotate(-28) scale(0.8)' fill='%2310b981' fill-opacity='0.28'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(86 94) rotate(12) scale(1.1)' fill='none' stroke='%2334d399' stroke-width='1.2' stroke-opacity='0.32'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(28 146) rotate(31) scale(0.56)' fill='%236ee7b7' fill-opacity='0.3'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(158 134) rotate(-8) scale(0.88)' fill='%2334d399' fill-opacity='0.27'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(96 184) rotate(-24) scale(0.72)' fill='none' stroke='%236ee7b7' stroke-width='1.45' stroke-opacity='0.32'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(196 192) rotate(18) scale(0.62)' fill='%2310b981' fill-opacity='0.29'/%3E%3Ccircle cx='66' cy='48' r='1.15' fill='%23a7f3d0' fill-opacity='0.34'/%3E%3Ccircle cx='144' cy='196' r='1.05' fill='%236ee7b7' fill-opacity='0.3'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse 66% 56% at 12% 10%, rgba(16, 185, 129, 0.26), transparent 66%),
-    radial-gradient(ellipse 62% 54% at 88% 90%, rgba(52, 211, 153, 0.2), transparent 66%),
-    linear-gradient(145deg, #071411 0%, #0b211b 50%, #081817 100%);
-  --pmx-glass-base-canvas-size: 220px 220px, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat;
-  --pmx-glass-base-active-row-bg-color: rgba(18, 66, 50, 0.44);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 320'%3E%3Cpath d='M68 54 L69.1 58.9 L74 60 L69.1 61.1 L68 66 L66.9 61.1 L62 60 L66.9 58.9 Z' fill='%23a7f3d0' fill-opacity='0.32'/%3E%3Cpath d='M244 198 L244.8 201.6 L248.4 202.4 L244.8 203.2 L244 206.8 L243.2 203.2 L239.6 202.4 L243.2 201.6 Z' fill='%236ee7b7' fill-opacity='0.28'/%3E%3Ccircle cx='196' cy='62' r='4' fill='%2334d399' fill-opacity='0.08'/%3E%3Ccircle cx='196' cy='62' r='1' fill='%23a7f3d0' fill-opacity='0.34'/%3E%3Ccircle cx='126' cy='164' r='3.2' fill='%232dd4bf' fill-opacity='0.07'/%3E%3Ccircle cx='126' cy='164' r='0.9' fill='%2399f6e4' fill-opacity='0.3'/%3E%3Ccircle cx='44' cy='248' r='3' fill='%2334d399' fill-opacity='0.07'/%3E%3Ccircle cx='44' cy='248' r='0.85' fill='%23a7f3d0' fill-opacity='0.28'/%3E%3Ccircle cx='278' cy='96' r='0.75' fill='%236ee7b7' fill-opacity='0.24'/%3E%3Ccircle cx='178' cy='272' r='0.8' fill='%235eead4' fill-opacity='0.26'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(142deg, transparent 0 46px, rgba(110, 231, 183, 0.04) 46px 47px),
+    linear-gradient(
+      128deg,
+      rgba(16, 185, 129, 0.14) 0%,
+      rgba(45, 212, 191, 0.06) 36%,
+      transparent 64%
+    ),
+    radial-gradient(500px 280px at 12% -2%, rgba(52, 211, 153, 0.2), transparent 64%),
+    radial-gradient(420px 240px at 90% 102%, rgba(20, 184, 166, 0.14), transparent 62%),
+    linear-gradient(150deg, #0a1412 0%, #0f1f1b 50%, #0b1818 100%);
+  --pmx-glass-base-canvas-size: 320px 320px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  --pmx-glass-base-active-row-bg-color: rgba(20, 62, 50, 0.46);
   --pmx-glass-base-active-row-bg-image:
-    radial-gradient(circle at 92% 24%, rgba(110, 231, 183, 0.44) 0 2px, transparent 3.2px),
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 36'%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(102 18) rotate(-14) scale(0.5)' fill='%236ee7b7' fill-opacity='0.28'/%3E%3C/svg%3E"),
-    linear-gradient(110deg, rgba(52, 211, 153, 0.18), rgba(16, 185, 129, 0.08));
-  --pmx-glass-base-active-row-shadow: inset 3px 0 #34d399, inset 0 0 0 1px rgba(52, 211, 153, 0.3);
+    radial-gradient(circle at 92% 24%, rgba(167, 243, 208, 0.46) 0 2px, transparent 3px),
+    repeating-linear-gradient(130deg, transparent 0 20px, rgba(110, 231, 183, 0.09) 20px 21px),
+    linear-gradient(110deg, rgba(52, 211, 153, 0.18), rgba(45, 212, 191, 0.08));
+  --pmx-glass-base-active-row-shadow: inset 3px 0 #5eead4, inset 0 0 0 1px rgba(74, 222, 168, 0.28);
   --pmx-glass-base-active-tab-bg: linear-gradient(
     180deg,
-    rgba(52, 211, 153, 0.25),
-    rgba(16, 185, 129, 0.11)
+    rgba(52, 211, 153, 0.24),
+    rgba(16, 185, 129, 0.1)
   );
-  --pmx-glass-base-active-tab-shadow: inset 0 -2px #34d399;
+  --pmx-glass-base-active-tab-shadow: inset 0 -2px #5eead4;
 }
 
-html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="emerald-stars"],
-html[data-pmx-theme="light"][data-pmx-glass="1"][data-pmx-glass-base="emerald-stars"],
-html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="emerald-stars"][data-theme-id]:not(
+html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="emerald-stars"],
+html[data-pmx-theme="light"][data-pmx-glass-base="emerald-stars"],
+html:not(.dark):not(
+    [data-pmx-theme="dark"]
+  )[data-pmx-glass-base="emerald-stars"][data-theme-id]:not([data-theme-id=""]),
+html[data-pmx-theme="light"][data-pmx-glass-base="emerald-stars"][data-theme-id]:not(
     [data-theme-id=""]
   ) {
-  --pmx-glass-base-rim: rgba(5, 150, 105, 0.25);
-  --pmx-glass-base-glow: rgba(16, 185, 129, 0.11);
-  --pmx-glass-base-canvas-color: #f2fbf7;
+  --pmx-glass-base-rim: rgba(16, 148, 108, 0.23);
+  --pmx-glass-base-rim-top: rgba(255, 255, 255, 0.78);
+  --pmx-glass-base-glow: rgba(16, 185, 129, 0.12);
+  --pmx-glass-base-shell-tint: rgba(238, 247, 243, 0.28);
+  --pmx-glass-base-shell-solid: #eef7f3;
+  --pmx-glass-base-canvas-color: #f4fbf7;
+  --pmx-glass-base-card-solid: #fbfefd;
+  --pmx-glass-base-pop-solid: #f7fcfa;
+  --pmx-glass-base-overlay-wash: rgba(244, 252, 248, 0.58);
+  --pmx-glass-base-titlebar-bg: radial-gradient(
+    ellipse at 0 0,
+    rgba(16, 185, 129, 0.12),
+    transparent 42%
+  );
   --pmx-glass-base-shell-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 220'%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(34 38) rotate(-14) scale(0.95)' fill='%23059669' fill-opacity='0.15'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(136 28) rotate(22) scale(0.68)' fill='none' stroke='%2310b981' stroke-width='1.55' stroke-opacity='0.22'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(190 74) rotate(-28) scale(0.8)' fill='%2310b981' fill-opacity='0.15'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(86 94) rotate(12) scale(1.1)' fill='none' stroke='%23059669' stroke-width='1.2' stroke-opacity='0.2'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(28 146) rotate(31) scale(0.56)' fill='%23059669' fill-opacity='0.16'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(158 134) rotate(-8) scale(0.88)' fill='%2310b981' fill-opacity='0.14'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(96 184) rotate(-24) scale(0.72)' fill='none' stroke='%2310b981' stroke-width='1.45' stroke-opacity='0.2'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(196 192) rotate(18) scale(0.62)' fill='%23059669' fill-opacity='0.16'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 6% 4%, rgba(16, 185, 129, 0.1), transparent 62%),
-    radial-gradient(420px 260px at 92% 98%, rgba(52, 211, 153, 0.08), transparent 64%);
-  --pmx-glass-base-shell-size: 220px 220px, 100% 100%, 100% 100%;
-  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 320'%3E%3Cpath d='M68 54 L69.1 58.9 L74 60 L69.1 61.1 L68 66 L66.9 61.1 L62 60 L66.9 58.9 Z' fill='%23059669' fill-opacity='0.18'/%3E%3Cpath d='M244 198 L244.8 201.6 L248.4 202.4 L244.8 203.2 L244 206.8 L243.2 203.2 L239.6 202.4 L243.2 201.6 Z' fill='%230d9488' fill-opacity='0.16'/%3E%3Ccircle cx='196' cy='62' r='3.6' fill='%2310b981' fill-opacity='0.06'/%3E%3Ccircle cx='196' cy='62' r='0.95' fill='%23059669' fill-opacity='0.2'/%3E%3Ccircle cx='126' cy='164' r='3' fill='%2314b8a6' fill-opacity='0.05'/%3E%3Ccircle cx='126' cy='164' r='0.85' fill='%230d9488' fill-opacity='0.18'/%3E%3Ccircle cx='44' cy='248' r='0.8' fill='%23059669' fill-opacity='0.17'/%3E%3Ccircle cx='278' cy='96' r='0.7' fill='%2310b981' fill-opacity='0.16'/%3E%3Ccircle cx='178' cy='272' r='0.75' fill='%230d9488' fill-opacity='0.16'/%3E%3C/svg%3E"),
+    linear-gradient(
+      128deg,
+      rgba(16, 185, 129, 0.085) 0%,
+      rgba(20, 184, 166, 0.04) 36%,
+      transparent 64%
+    ),
+    radial-gradient(460px 260px at 10% -2%, rgba(16, 185, 129, 0.11), transparent 64%),
+    radial-gradient(380px 220px at 92% 102%, rgba(20, 184, 166, 0.085), transparent 62%),
+    repeating-linear-gradient(142deg, transparent 0 46px, rgba(16, 148, 108, 0.055) 46px 47px);
+  --pmx-glass-base-shell-size: 320px 320px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-canvas-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 220'%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(34 38) rotate(-14) scale(0.95)' fill='%23059669' fill-opacity='0.18'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(136 28) rotate(22) scale(0.68)' fill='none' stroke='%2310b981' stroke-width='1.55' stroke-opacity='0.24'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(190 74) rotate(-28) scale(0.8)' fill='%2310b981' fill-opacity='0.17'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(86 94) rotate(12) scale(1.1)' fill='none' stroke='%23059669' stroke-width='1.2' stroke-opacity='0.22'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(28 146) rotate(31) scale(0.56)' fill='%23059669' fill-opacity='0.18'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(158 134) rotate(-8) scale(0.88)' fill='%2310b981' fill-opacity='0.16'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(96 184) rotate(-24) scale(0.72)' fill='none' stroke='%2310b981' stroke-width='1.45' stroke-opacity='0.22'/%3E%3Cpolygon points='0,-10 2.25,-3.09 9.51,-3.09 3.63,1.18 5.88,8.09 0,3.82 -5.88,8.09 -3.63,1.18 -9.51,-3.09 -2.25,-3.09' transform='translate(196 192) rotate(18) scale(0.62)' fill='%23059669' fill-opacity='0.18'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse 66% 56% at 12% 10%, rgba(16, 185, 129, 0.14), transparent 66%),
-    radial-gradient(ellipse 62% 54% at 88% 90%, rgba(52, 211, 153, 0.11), transparent 66%),
-    linear-gradient(145deg, #f2fbf7 0%, #ebf8f2 50%, #f4fbf9 100%);
-  --pmx-glass-base-canvas-size: 220px 220px, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat;
-  --pmx-glass-base-active-row-bg-color: rgba(16, 185, 129, 0.11);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 320'%3E%3Cpath d='M68 54 L69.1 58.9 L74 60 L69.1 61.1 L68 66 L66.9 61.1 L62 60 L66.9 58.9 Z' fill='%23059669' fill-opacity='0.2'/%3E%3Cpath d='M244 198 L244.8 201.6 L248.4 202.4 L244.8 203.2 L244 206.8 L243.2 203.2 L239.6 202.4 L243.2 201.6 Z' fill='%230d9488' fill-opacity='0.18'/%3E%3Ccircle cx='196' cy='62' r='3.6' fill='%2310b981' fill-opacity='0.065'/%3E%3Ccircle cx='196' cy='62' r='0.95' fill='%23059669' fill-opacity='0.22'/%3E%3Ccircle cx='126' cy='164' r='3' fill='%2314b8a6' fill-opacity='0.055'/%3E%3Ccircle cx='126' cy='164' r='0.85' fill='%230d9488' fill-opacity='0.2'/%3E%3Ccircle cx='44' cy='248' r='0.8' fill='%23059669' fill-opacity='0.18'/%3E%3Ccircle cx='278' cy='96' r='0.7' fill='%2310b981' fill-opacity='0.17'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(142deg, transparent 0 46px, rgba(16, 148, 108, 0.065) 46px 47px),
+    linear-gradient(
+      128deg,
+      rgba(16, 185, 129, 0.1) 0%,
+      rgba(20, 184, 166, 0.045) 38%,
+      transparent 66%
+    ),
+    radial-gradient(500px 280px at 12% -2%, rgba(16, 185, 129, 0.14), transparent 64%),
+    radial-gradient(420px 240px at 90% 102%, rgba(20, 184, 166, 0.1), transparent 62%),
+    linear-gradient(150deg, #f4fbf7 0%, #ecf8f2 52%, #f1faf7 100%);
+  --pmx-glass-base-canvas-size: 320px 320px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  --pmx-glass-base-active-row-bg-color: rgba(214, 242, 230, 0.76);
   --pmx-glass-base-active-row-bg-image:
-    radial-gradient(circle at 92% 24%, rgba(5, 150, 105, 0.34) 0 2px, transparent 3px),
-    linear-gradient(110deg, rgba(16, 185, 129, 0.14), rgba(52, 211, 153, 0.06));
-  --pmx-glass-base-active-row-shadow: inset 3px 0 #059669, inset 0 0 0 1px rgba(16, 185, 129, 0.24);
+    radial-gradient(circle at 92% 24%, rgba(13, 148, 104, 0.34) 0 2px, transparent 3px),
+    repeating-linear-gradient(130deg, transparent 0 20px, rgba(16, 148, 108, 0.075) 20px 21px),
+    linear-gradient(110deg, rgba(16, 185, 129, 0.14), rgba(20, 184, 166, 0.06));
+  --pmx-glass-base-active-row-shadow:
+    inset 3px 0 #0d9468, inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 0 0 1px rgba(16, 148, 108, 0.26);
   --pmx-glass-base-active-tab-bg: linear-gradient(
     180deg,
-    rgba(16, 185, 129, 0.15),
-    rgba(5, 150, 105, 0.06)
+    rgba(214, 242, 230, 0.85),
+    rgba(200, 236, 222, 0.54)
   );
-  --pmx-glass-base-active-tab-shadow: inset 0 -2px #059669;
+  --pmx-glass-base-active-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 -2px #0d9468;
 }
 
-/* ── Substrate 3: `sakura-drift` (樱雪浮岚 — Drifting 5-Petal Sakura & Ice Crystal Diamonds) ── */
-html.dark[data-pmx-glass="1"][data-pmx-glass-base="sakura-drift"],
-html[data-pmx-theme="dark"][data-pmx-glass="1"][data-pmx-glass-base="sakura-drift"],
-html.dark[data-pmx-glass="1"][data-pmx-glass-base="sakura-drift"][data-theme-id]:not(
+/* ── Substrate 3: `sakura-drift` (樱雪浮岚 — Night-Sakura Mist & Dawn Cloud Blossom) ── */
+html.dark:not([data-pmx-theme="light"])[data-pmx-glass-base="sakura-drift"],
+html[data-pmx-theme="dark"][data-pmx-glass-base="sakura-drift"],
+html.dark:not([data-pmx-theme="light"])[data-pmx-glass-base="sakura-drift"][data-theme-id]:not(
+    [data-theme-id=""]
+  ),
+html[data-pmx-theme="dark"][data-pmx-glass-base="sakura-drift"][data-theme-id]:not(
     [data-theme-id=""]
   ) {
-  --pmx-glass-base-rim: rgba(249, 168, 212, 0.34);
+  --pmx-glass-base-rim: rgba(244, 165, 206, 0.27);
+  --pmx-glass-base-rim-top: rgba(253, 218, 236, 0.23);
   --pmx-glass-base-glow: rgba(244, 114, 182, 0.2);
-  --pmx-glass-base-canvas-color: #160c16;
+  --pmx-glass-base-shell-tint: rgba(26, 17, 25, 0.28);
+  --pmx-glass-base-shell-solid: #1a1119;
+  --pmx-glass-base-canvas-color: #140d15;
+  --pmx-glass-base-card-solid: #221621;
+  --pmx-glass-base-pop-solid: #181018;
+  --pmx-glass-base-overlay-wash: rgba(34, 20, 32, 0.44);
+  --pmx-glass-base-titlebar-bg: radial-gradient(
+    ellipse at 0 0,
+    rgba(244, 114, 182, 0.13),
+    transparent 42%
+  );
   --pmx-glass-base-shell-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Cg fill='%23f9a8d4' fill-opacity='0.22' transform='translate(46 48) rotate(-20)'%3E%3Cellipse cx='0' cy='-5.5' rx='2.6' ry='4.6'/%3E%3Cellipse cx='5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(72 5.2 -1.7)'/%3E%3Cellipse cx='3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(144 3.2 4.4)'/%3E%3Cellipse cx='-3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(216 -3.2 4.4)'/%3E%3Cellipse cx='-5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(288 -5.2 -1.7)'/%3E%3C/g%3E%3Cg fill='%23fda4af' fill-opacity='0.2' transform='translate(178 144) rotate(26) scale(0.82)'%3E%3Cellipse cx='0' cy='-5.5' rx='2.6' ry='4.6'/%3E%3Cellipse cx='5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(72 5.2 -1.7)'/%3E%3Cellipse cx='3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(144 3.2 4.4)'/%3E%3Cellipse cx='-3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(216 -3.2 4.4)'/%3E%3Cellipse cx='-5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(288 -5.2 -1.7)'/%3E%3C/g%3E%3Cellipse cx='144' cy='52' rx='2.2' ry='5.2' transform='rotate(38 144 52)' fill='%23fbcfe8' fill-opacity='0.24'/%3E%3Cellipse cx='72' cy='182' rx='2' ry='4.8' transform='rotate(-32 72 182)' fill='%23f9a8d4' fill-opacity='0.22'/%3E%3Cpolygon points='0,-6 1.4,-1.4 6,0 1.4,1.4 0,6 -1.4,1.4 -6,0 -1.4,-1.4' transform='translate(114 116)' fill='%23fce7f3' fill-opacity='0.28'/%3E%3Cpolygon points='0,-4.5 1.1,-1.1 4.5,0 1.1,1.1 0,4.5 -1.1,1.1 -4.5,0 -1.1,-1.1' transform='translate(206 42)' fill='%23e0f2fe' fill-opacity='0.26'/%3E%3Cpolygon points='0,-4.5 1.1,-1.1 4.5,0 1.1,1.1 0,4.5 -1.1,1.1 -4.5,0 -1.1,-1.1' transform='translate(30 144)' fill='%23fce7f3' fill-opacity='0.24'/%3E%3Ccircle cx='164' cy='212' r='1.3' fill='%23fce7f3' fill-opacity='0.26'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 6% 4%, rgba(244, 114, 182, 0.16), transparent 62%),
-    radial-gradient(420px 260px at 90% 96%, rgba(251, 113, 133, 0.13), transparent 62%);
-  --pmx-glass-base-shell-size: 240px 240px, 100% 100%, 100% 100%;
-  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 340 340'%3E%3Cpath d='M76 62 C81.5 63.5 82.6 69.8 76.6 74.2 C71.6 70.3 71.2 64.8 76 62 Z' fill='%23f9a8d4' fill-opacity='0.16'/%3E%3Cpath d='M248 158 C252.4 159.4 253 164.2 248.4 167.8 C244.4 164.6 244.2 160.2 248 158 Z' fill='%23fbcfe8' fill-opacity='0.14'/%3E%3Cpath d='M132 256 C136 257.2 136.6 261.8 132.4 265 C128.8 262.1 128.6 258.1 132 256 Z' fill='%23f472b6' fill-opacity='0.14'/%3E%3Cpath d='M192 78 L192.9 81.9 L196.8 82.8 L192.9 83.7 L192 87.6 L191.1 83.7 L187.2 82.8 L191.1 81.9 Z' fill='%23fce7f3' fill-opacity='0.26'/%3E%3Cpath d='M62 198 L62.7 201 L65.7 201.7 L62.7 202.4 L62 205.4 L61.3 202.4 L58.3 201.7 L61.3 201 Z' fill='%23e0f2fe' fill-opacity='0.24'/%3E%3Ccircle cx='286' cy='58' r='0.8' fill='%23fce7f3' fill-opacity='0.24'/%3E%3Ccircle cx='158' cy='154' r='0.65' fill='%23fbcfe8' fill-opacity='0.22'/%3E%3Ccircle cx='278' cy='274' r='0.85' fill='%23f9a8d4' fill-opacity='0.22'/%3E%3Ccircle cx='34' cy='302' r='0.65' fill='%23e0f2fe' fill-opacity='0.2'/%3E%3C/svg%3E"),
+    linear-gradient(
+      132deg,
+      rgba(244, 114, 182, 0.1) 0%,
+      rgba(251, 146, 178, 0.04) 38%,
+      transparent 66%
+    ),
+    radial-gradient(450px 250px at 12% -4%, rgba(244, 114, 182, 0.15), transparent 64%),
+    radial-gradient(360px 210px at 90% 102%, rgba(192, 132, 252, 0.11), transparent 62%),
+    repeating-linear-gradient(132deg, transparent 0 42px, rgba(249, 168, 212, 0.034) 42px 43px);
+  --pmx-glass-base-shell-size: 340px 340px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-canvas-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Cg fill='%23f9a8d4' fill-opacity='0.28' transform='translate(46 48) rotate(-20)'%3E%3Cellipse cx='0' cy='-5.5' rx='2.6' ry='4.6'/%3E%3Cellipse cx='5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(72 5.2 -1.7)'/%3E%3Cellipse cx='3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(144 3.2 4.4)'/%3E%3Cellipse cx='-3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(216 -3.2 4.4)'/%3E%3Cellipse cx='-5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(288 -5.2 -1.7)'/%3E%3C/g%3E%3Cg fill='%23fda4af' fill-opacity='0.25' transform='translate(178 144) rotate(26) scale(0.82)'%3E%3Cellipse cx='0' cy='-5.5' rx='2.6' ry='4.6'/%3E%3Cellipse cx='5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(72 5.2 -1.7)'/%3E%3Cellipse cx='3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(144 3.2 4.4)'/%3E%3Cellipse cx='-3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(216 -3.2 4.4)'/%3E%3Cellipse cx='-5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(288 -5.2 -1.7)'/%3E%3C/g%3E%3Cellipse cx='144' cy='52' rx='2.2' ry='5.2' transform='rotate(38 144 52)' fill='%23fbcfe8' fill-opacity='0.3'/%3E%3Cellipse cx='72' cy='182' rx='2' ry='4.8' transform='rotate(-32 72 182)' fill='%23f9a8d4' fill-opacity='0.28'/%3E%3Cpolygon points='0,-6 1.4,-1.4 6,0 1.4,1.4 0,6 -1.4,1.4 -6,0 -1.4,-1.4' transform='translate(114 116)' fill='%23fce7f3' fill-opacity='0.35'/%3E%3Cpolygon points='0,-4.5 1.1,-1.1 4.5,0 1.1,1.1 0,4.5 -1.1,1.1 -4.5,0 -1.1,-1.1' transform='translate(206 42)' fill='%23e0f2fe' fill-opacity='0.32'/%3E%3Cpolygon points='0,-4.5 1.1,-1.1 4.5,0 1.1,1.1 0,4.5 -1.1,1.1 -4.5,0 -1.1,-1.1' transform='translate(30 144)' fill='%23fce7f3' fill-opacity='0.3'/%3E%3Ccircle cx='164' cy='212' r='1.35' fill='%23fce7f3' fill-opacity='0.32'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse 68% 58% at 12% 10%, rgba(244, 114, 182, 0.25), transparent 66%),
-    radial-gradient(ellipse 60% 52% at 88% 90%, rgba(251, 113, 133, 0.2), transparent 66%),
-    linear-gradient(145deg, #160c16 0%, #241323 50%, #151020 100%);
-  --pmx-glass-base-canvas-size: 240px 240px, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat;
-  --pmx-glass-base-active-row-bg-color: rgba(88, 44, 68, 0.42);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 340 340'%3E%3Cpath d='M76 62 C81.5 63.5 82.6 69.8 76.6 74.2 C71.6 70.3 71.2 64.8 76 62 Z' fill='%23f9a8d4' fill-opacity='0.19'/%3E%3Cpath d='M248 158 C252.4 159.4 253 164.2 248.4 167.8 C244.4 164.6 244.2 160.2 248 158 Z' fill='%23fbcfe8' fill-opacity='0.16'/%3E%3Cpath d='M132 256 C136 257.2 136.6 261.8 132.4 265 C128.8 262.1 128.6 258.1 132 256 Z' fill='%23f472b6' fill-opacity='0.16'/%3E%3Cpath d='M192 78 L192.9 81.9 L196.8 82.8 L192.9 83.7 L192 87.6 L191.1 83.7 L187.2 82.8 L191.1 81.9 Z' fill='%23fce7f3' fill-opacity='0.3'/%3E%3Cpath d='M62 198 L62.7 201 L65.7 201.7 L62.7 202.4 L62 205.4 L61.3 202.4 L58.3 201.7 L61.3 201 Z' fill='%23e0f2fe' fill-opacity='0.28'/%3E%3Ccircle cx='286' cy='58' r='0.85' fill='%23fce7f3' fill-opacity='0.28'/%3E%3Ccircle cx='158' cy='154' r='0.7' fill='%23fbcfe8' fill-opacity='0.25'/%3E%3Ccircle cx='278' cy='274' r='0.9' fill='%23f9a8d4' fill-opacity='0.25'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(132deg, transparent 0 42px, rgba(249, 168, 212, 0.042) 42px 43px),
+    linear-gradient(
+      132deg,
+      rgba(244, 114, 182, 0.13) 0%,
+      rgba(251, 146, 178, 0.05) 38%,
+      transparent 66%
+    ),
+    radial-gradient(490px 280px at 12% -4%, rgba(244, 114, 182, 0.2), transparent 64%),
+    radial-gradient(410px 240px at 90% 102%, rgba(192, 132, 252, 0.15), transparent 62%),
+    linear-gradient(150deg, #140d15 0%, #1e1320 50%, #16101d 100%);
+  --pmx-glass-base-canvas-size: 340px 340px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  --pmx-glass-base-active-row-bg-color: rgba(82, 46, 68, 0.44);
   --pmx-glass-base-active-row-bg-image:
-    radial-gradient(circle at 92% 24%, rgba(252, 231, 243, 0.48) 0 2px, transparent 3.2px),
-    repeating-linear-gradient(125deg, transparent 0 18px, rgba(249, 168, 212, 0.1) 18px 19px),
-    linear-gradient(110deg, rgba(244, 114, 182, 0.18), rgba(251, 113, 133, 0.08));
-  --pmx-glass-base-active-row-shadow: inset 3px 0 #f472b6, inset 0 0 0 1px rgba(244, 114, 182, 0.3);
+    radial-gradient(circle at 92% 22%, rgba(253, 230, 243, 0.48) 0 2px, transparent 3px),
+    repeating-linear-gradient(125deg, transparent 0 18px, rgba(249, 168, 212, 0.095) 18px 19px),
+    linear-gradient(110deg, rgba(244, 114, 182, 0.19), rgba(192, 132, 252, 0.09));
+  --pmx-glass-base-active-row-shadow: inset 3px 0 #f49ac6, inset 0 0 0 1px rgba(244, 165, 206, 0.3);
   --pmx-glass-base-active-tab-bg: linear-gradient(
     180deg,
-    rgba(244, 114, 182, 0.26),
-    rgba(225, 29, 72, 0.12)
+    rgba(244, 114, 182, 0.24),
+    rgba(190, 68, 128, 0.11)
   );
-  --pmx-glass-base-active-tab-shadow: inset 0 -2px #f9a8d4;
+  --pmx-glass-base-active-tab-shadow: inset 0 -2px #f49ac6;
 }
 
-html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="sakura-drift"],
-html[data-pmx-theme="light"][data-pmx-glass="1"][data-pmx-glass-base="sakura-drift"],
-html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="sakura-drift"][data-theme-id]:not(
+html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="sakura-drift"],
+html[data-pmx-theme="light"][data-pmx-glass-base="sakura-drift"],
+html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="sakura-drift"][data-theme-id]:not(
+    [data-theme-id=""]
+  ),
+html[data-pmx-theme="light"][data-pmx-glass-base="sakura-drift"][data-theme-id]:not(
     [data-theme-id=""]
   ) {
-  --pmx-glass-base-rim: rgba(219, 39, 119, 0.24);
-  --pmx-glass-base-glow: rgba(244, 114, 182, 0.11);
-  --pmx-glass-base-canvas-color: #fdf5f8;
+  --pmx-glass-base-rim: rgba(212, 108, 156, 0.25);
+  --pmx-glass-base-rim-top: rgba(255, 255, 255, 0.78);
+  --pmx-glass-base-glow: rgba(244, 114, 182, 0.12);
+  --pmx-glass-base-shell-tint: rgba(251, 241, 245, 0.28);
+  --pmx-glass-base-shell-solid: #fbf1f5;
+  --pmx-glass-base-canvas-color: #fdf7f9;
+  --pmx-glass-base-card-solid: #fffcfe;
+  --pmx-glass-base-pop-solid: #fef9fb;
+  --pmx-glass-base-overlay-wash: rgba(254, 246, 250, 0.58);
+  --pmx-glass-base-titlebar-bg: radial-gradient(
+    ellipse at 0 0,
+    rgba(244, 114, 182, 0.12),
+    transparent 42%
+  );
   --pmx-glass-base-shell-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Cg fill='%23db2777' fill-opacity='0.14' transform='translate(46 48) rotate(-20)'%3E%3Cellipse cx='0' cy='-5.5' rx='2.6' ry='4.6'/%3E%3Cellipse cx='5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(72 5.2 -1.7)'/%3E%3Cellipse cx='3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(144 3.2 4.4)'/%3E%3Cellipse cx='-3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(216 -3.2 4.4)'/%3E%3Cellipse cx='-5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(288 -5.2 -1.7)'/%3E%3C/g%3E%3Cg fill='%23e11d48' fill-opacity='0.12' transform='translate(178 144) rotate(26) scale(0.82)'%3E%3Cellipse cx='0' cy='-5.5' rx='2.6' ry='4.6'/%3E%3Cellipse cx='5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(72 5.2 -1.7)'/%3E%3Cellipse cx='3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(144 3.2 4.4)'/%3E%3Cellipse cx='-3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(216 -3.2 4.4)'/%3E%3Cellipse cx='-5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(288 -5.2 -1.7)'/%3E%3C/g%3E%3Cellipse cx='144' cy='52' rx='2.2' ry='5.2' transform='rotate(38 144 52)' fill='%23ec4899' fill-opacity='0.15'/%3E%3Cellipse cx='72' cy='182' rx='2' ry='4.8' transform='rotate(-32 72 182)' fill='%23f43f5e' fill-opacity='0.13'/%3E%3Cpolygon points='0,-6 1.4,-1.4 6,0 1.4,1.4 0,6 -1.4,1.4 -6,0 -1.4,-1.4' transform='translate(114 116)' fill='%23db2777' fill-opacity='0.16'/%3E%3Cpolygon points='0,-4.5 1.1,-1.1 4.5,0 1.1,1.1 0,4.5 -1.1,1.1 -4.5,0 -1.1,-1.1' transform='translate(206 42)' fill='%230ea5e9' fill-opacity='0.15'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 6% 4%, rgba(244, 114, 182, 0.11), transparent 62%),
-    radial-gradient(420px 260px at 90% 96%, rgba(251, 113, 133, 0.08), transparent 62%);
-  --pmx-glass-base-shell-size: 240px 240px, 100% 100%, 100% 100%;
-  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 340 340'%3E%3Cpath d='M76 62 C81.5 63.5 82.6 69.8 76.6 74.2 C71.6 70.3 71.2 64.8 76 62 Z' fill='%23db2777' fill-opacity='0.11'/%3E%3Cpath d='M248 158 C252.4 159.4 253 164.2 248.4 167.8 C244.4 164.6 244.2 160.2 248 158 Z' fill='%23ec4899' fill-opacity='0.1'/%3E%3Cpath d='M132 256 C136 257.2 136.6 261.8 132.4 265 C128.8 262.1 128.6 258.1 132 256 Z' fill='%23e11d48' fill-opacity='0.095'/%3E%3Cpath d='M192 78 L192.9 81.9 L196.8 82.8 L192.9 83.7 L192 87.6 L191.1 83.7 L187.2 82.8 L191.1 81.9 Z' fill='%23be185d' fill-opacity='0.16'/%3E%3Cpath d='M62 198 L62.7 201 L65.7 201.7 L62.7 202.4 L62 205.4 L61.3 202.4 L58.3 201.7 L61.3 201 Z' fill='%230284c7' fill-opacity='0.14'/%3E%3Ccircle cx='286' cy='58' r='0.8' fill='%23db2777' fill-opacity='0.15'/%3E%3Ccircle cx='158' cy='154' r='0.65' fill='%23ec4899' fill-opacity='0.14'/%3E%3Ccircle cx='278' cy='274' r='0.85' fill='%23db2777' fill-opacity='0.14'/%3E%3C/svg%3E"),
+    linear-gradient(
+      132deg,
+      rgba(244, 114, 182, 0.085) 0%,
+      rgba(192, 132, 252, 0.04) 40%,
+      transparent 68%
+    ),
+    radial-gradient(450px 250px at 12% -4%, rgba(244, 114, 182, 0.11), transparent 64%),
+    radial-gradient(360px 210px at 90% 102%, rgba(192, 132, 252, 0.08), transparent 62%),
+    repeating-linear-gradient(132deg, transparent 0 42px, rgba(212, 108, 156, 0.055) 42px 43px);
+  --pmx-glass-base-shell-size: 340px 340px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-canvas-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'%3E%3Cg fill='%23db2777' fill-opacity='0.16' transform='translate(46 48) rotate(-20)'%3E%3Cellipse cx='0' cy='-5.5' rx='2.6' ry='4.6'/%3E%3Cellipse cx='5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(72 5.2 -1.7)'/%3E%3Cellipse cx='3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(144 3.2 4.4)'/%3E%3Cellipse cx='-3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(216 -3.2 4.4)'/%3E%3Cellipse cx='-5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(288 -5.2 -1.7)'/%3E%3C/g%3E%3Cg fill='%23e11d48' fill-opacity='0.14' transform='translate(178 144) rotate(26) scale(0.82)'%3E%3Cellipse cx='0' cy='-5.5' rx='2.6' ry='4.6'/%3E%3Cellipse cx='5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(72 5.2 -1.7)'/%3E%3Cellipse cx='3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(144 3.2 4.4)'/%3E%3Cellipse cx='-3.2' cy='4.4' rx='2.6' ry='4.6' transform='rotate(216 -3.2 4.4)'/%3E%3Cellipse cx='-5.2' cy='-1.7' rx='2.6' ry='4.6' transform='rotate(288 -5.2 -1.7)'/%3E%3C/g%3E%3Cellipse cx='144' cy='52' rx='2.2' ry='5.2' transform='rotate(38 144 52)' fill='%23ec4899' fill-opacity='0.17'/%3E%3Cellipse cx='72' cy='182' rx='2' ry='4.8' transform='rotate(-32 72 182)' fill='%23f43f5e' fill-opacity='0.15'/%3E%3Cpolygon points='0,-6 1.4,-1.4 6,0 1.4,1.4 0,6 -1.4,1.4 -6,0 -1.4,-1.4' transform='translate(114 116)' fill='%23db2777' fill-opacity='0.18'/%3E%3Cpolygon points='0,-4.5 1.1,-1.1 4.5,0 1.1,1.1 0,4.5 -1.1,1.1 -4.5,0 -1.1,-1.1' transform='translate(206 42)' fill='%230ea5e9' fill-opacity='0.16'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse 68% 58% at 12% 10%, rgba(244, 114, 182, 0.15), transparent 66%),
-    radial-gradient(ellipse 60% 52% at 88% 90%, rgba(251, 113, 133, 0.11), transparent 66%),
-    linear-gradient(145deg, #fdf5f8 0%, #faeff5 50%, #f7f3fc 100%);
-  --pmx-glass-base-canvas-size: 240px 240px, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat;
-  --pmx-glass-base-active-row-bg-color: rgba(244, 114, 182, 0.11);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 340 340'%3E%3Cpath d='M76 62 C81.5 63.5 82.6 69.8 76.6 74.2 C71.6 70.3 71.2 64.8 76 62 Z' fill='%23db2777' fill-opacity='0.13'/%3E%3Cpath d='M248 158 C252.4 159.4 253 164.2 248.4 167.8 C244.4 164.6 244.2 160.2 248 158 Z' fill='%23ec4899' fill-opacity='0.11'/%3E%3Cpath d='M132 256 C136 257.2 136.6 261.8 132.4 265 C128.8 262.1 128.6 258.1 132 256 Z' fill='%23e11d48' fill-opacity='0.11'/%3E%3Cpath d='M192 78 L192.9 81.9 L196.8 82.8 L192.9 83.7 L192 87.6 L191.1 83.7 L187.2 82.8 L191.1 81.9 Z' fill='%23be185d' fill-opacity='0.18'/%3E%3Cpath d='M62 198 L62.7 201 L65.7 201.7 L62.7 202.4 L62 205.4 L61.3 202.4 L58.3 201.7 L61.3 201 Z' fill='%230284c7' fill-opacity='0.15'/%3E%3Ccircle cx='286' cy='58' r='0.8' fill='%23db2777' fill-opacity='0.17'/%3E%3Ccircle cx='158' cy='154' r='0.65' fill='%23ec4899' fill-opacity='0.15'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(132deg, transparent 0 42px, rgba(212, 108, 156, 0.065) 42px 43px),
+    linear-gradient(
+      132deg,
+      rgba(244, 114, 182, 0.1) 0%,
+      rgba(192, 132, 252, 0.045) 42%,
+      transparent 68%
+    ),
+    radial-gradient(490px 280px at 12% -4%, rgba(244, 114, 182, 0.14), transparent 64%),
+    radial-gradient(410px 240px at 90% 102%, rgba(192, 132, 252, 0.1), transparent 62%),
+    linear-gradient(150deg, #fdf7f9 0%, #faeff4 52%, #f8f4fb 100%);
+  --pmx-glass-base-canvas-size: 340px 340px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  --pmx-glass-base-active-row-bg-color: rgba(250, 224, 236, 0.78);
   --pmx-glass-base-active-row-bg-image:
-    radial-gradient(circle at 92% 24%, rgba(219, 39, 119, 0.34) 0 2px, transparent 3px),
-    linear-gradient(110deg, rgba(244, 114, 182, 0.14), rgba(251, 113, 133, 0.06));
-  --pmx-glass-base-active-row-shadow: inset 3px 0 #db2777, inset 0 0 0 1px rgba(219, 39, 119, 0.22);
+    radial-gradient(circle at 92% 22%, rgba(199, 75, 134, 0.34) 0 2px, transparent 3px),
+    repeating-linear-gradient(125deg, transparent 0 18px, rgba(212, 108, 156, 0.08) 18px 19px),
+    linear-gradient(110deg, rgba(244, 114, 182, 0.14), rgba(192, 132, 252, 0.06));
+  --pmx-glass-base-active-row-shadow:
+    inset 3px 0 #c74b86, inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 0 0 1px rgba(212, 108, 156, 0.28);
   --pmx-glass-base-active-tab-bg: linear-gradient(
     180deg,
-    rgba(244, 114, 182, 0.16),
-    rgba(251, 113, 133, 0.07)
+    rgba(250, 224, 236, 0.86),
+    rgba(247, 214, 230, 0.56)
   );
-  --pmx-glass-base-active-tab-shadow: inset 0 -2px #db2777;
+  --pmx-glass-base-active-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 -2px #c74b86;
 }
 
-/* ── Substrate 4: `ocean-caustics` (沧海浮光 — Glacial Cyan & Deep Sea Caustic Ripples) ── */
-html.dark[data-pmx-glass="1"][data-pmx-glass-base="ocean-caustics"],
-html[data-pmx-theme="dark"][data-pmx-glass="1"][data-pmx-glass-base="ocean-caustics"],
-html.dark[data-pmx-glass="1"][data-pmx-glass-base="ocean-caustics"][data-theme-id]:not(
+/* ── Substrate 4: `ocean-caustics` (沧海浮光 — Abyssal Pelagic Aurora & Silky Refractive Caustics) ── */
+html.dark:not([data-pmx-theme="light"])[data-pmx-glass-base="ocean-caustics"],
+html[data-pmx-theme="dark"][data-pmx-glass-base="ocean-caustics"],
+html.dark:not([data-pmx-theme="light"])[data-pmx-glass-base="ocean-caustics"][data-theme-id]:not(
+    [data-theme-id=""]
+  ),
+html[data-pmx-theme="dark"][data-pmx-glass-base="ocean-caustics"][data-theme-id]:not(
     [data-theme-id=""]
   ) {
-  --pmx-glass-base-rim: rgba(125, 211, 252, 0.36);
-  --pmx-glass-base-glow: rgba(56, 189, 248, 0.22);
-  --pmx-glass-base-canvas-color: #06131f;
+  --pmx-glass-base-rim: rgba(125, 211, 252, 0.27);
+  --pmx-glass-base-rim-top: rgba(186, 230, 253, 0.23);
+  --pmx-glass-base-glow: rgba(56, 189, 248, 0.21);
+  --pmx-glass-base-shell-tint: rgba(12, 23, 36, 0.28);
+  --pmx-glass-base-shell-solid: #0c1724;
+  --pmx-glass-base-canvas-color: #09121d;
+  --pmx-glass-base-card-solid: #112030;
+  --pmx-glass-base-pop-solid: #0d1927;
+  --pmx-glass-base-overlay-wash: rgba(12, 26, 42, 0.44);
+  --pmx-glass-base-titlebar-bg: radial-gradient(
+    ellipse at 0 0,
+    rgba(56, 189, 248, 0.13),
+    transparent 42%
+  );
   --pmx-glass-base-shell-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 260'%3E%3Cpath d='M0 64 Q65 26 130 64 T260 64' fill='none' stroke='%237dd3fc' stroke-width='1.1' stroke-opacity='0.2'/%3E%3Cpath d='M0 84 Q65 118 130 84 T260 84' fill='none' stroke='%2322d3ee' stroke-width='0.95' stroke-opacity='0.16'/%3E%3Cpath d='M0 194 Q65 156 130 194 T260 194' fill='none' stroke='%2338bdf8' stroke-width='1.05' stroke-opacity='0.18'/%3E%3Cpath d='M0 214 Q65 246 130 214 T260 214' fill='none' stroke='%2306b6d4' stroke-width='0.9' stroke-opacity='0.15'/%3E%3Ccircle cx='54' cy='42' r='3.4' fill='none' stroke='%23bae6fd' stroke-width='0.9' stroke-opacity='0.24'/%3E%3Ccircle cx='188' cy='128' r='2.4' fill='none' stroke='%2367e8f9' stroke-width='0.85' stroke-opacity='0.22'/%3E%3Ccircle cx='116' cy='168' r='1.5' fill='%23e0f2fe' fill-opacity='0.26'/%3E%3Ccircle cx='226' cy='234' r='1.8' fill='none' stroke='%23bae6fd' stroke-width='0.8' stroke-opacity='0.2'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 10% 6%, rgba(56, 189, 248, 0.17), transparent 64%),
-    radial-gradient(440px 260px at 88% 96%, rgba(6, 182, 212, 0.14), transparent 64%);
-  --pmx-glass-base-shell-size: 260px 260px, 100% 100%, 100% 100%;
-  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 360'%3E%3Cpath d='M0 84 C72 42 138 118 214 78 C270 48 318 68 360 84' fill='none' stroke='%237dd3fc' stroke-width='0.75' stroke-opacity='0.14'/%3E%3Cpath d='M0 108 C88 144 162 64 246 106 C294 130 330 120 360 108' fill='none' stroke='%2338bdf8' stroke-width='0.65' stroke-opacity='0.11'/%3E%3Cpath d='M0 264 C76 226 154 294 232 252 C284 224 326 248 360 264' fill='none' stroke='%2322d3ee' stroke-width='0.7' stroke-opacity='0.12'/%3E%3Cpath d='M0 288 C94 318 176 244 264 282 C308 302 336 296 360 288' fill='none' stroke='%237dd3fc' stroke-width='0.6' stroke-opacity='0.095'/%3E%3Ccircle cx='124' cy='96' r='1' fill='%23e0f2fe' fill-opacity='0.28'/%3E%3Ccircle cx='236' cy='88' r='0.8' fill='%23bae6fd' fill-opacity='0.24'/%3E%3Ccircle cx='178' cy='266' r='0.95' fill='%23e0f2fe' fill-opacity='0.26'/%3E%3Ccircle cx='302' cy='182' r='0.7' fill='%2367e8f9' fill-opacity='0.22'/%3E%3C/svg%3E"),
+    linear-gradient(
+      126deg,
+      rgba(56, 189, 248, 0.11) 0%,
+      rgba(34, 211, 238, 0.045) 36%,
+      transparent 64%
+    ),
+    radial-gradient(460px 260px at 14% -4%, rgba(56, 189, 248, 0.15), transparent 64%),
+    radial-gradient(380px 220px at 88% 104%, rgba(6, 182, 212, 0.12), transparent 62%),
+    repeating-linear-gradient(136deg, transparent 0 44px, rgba(125, 211, 252, 0.032) 44px 45px);
+  --pmx-glass-base-shell-size: 360px 360px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-canvas-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 260'%3E%3Cpath d='M0 64 Q65 26 130 64 T260 64' fill='none' stroke='%237dd3fc' stroke-width='1.15' stroke-opacity='0.25'/%3E%3Cpath d='M0 84 Q65 118 130 84 T260 84' fill='none' stroke='%2322d3ee' stroke-width='1' stroke-opacity='0.2'/%3E%3Cpath d='M0 194 Q65 156 130 194 T260 194' fill='none' stroke='%2338bdf8' stroke-width='1.1' stroke-opacity='0.23'/%3E%3Cpath d='M0 214 Q65 246 130 214 T260 214' fill='none' stroke='%2306b6d4' stroke-width='0.95' stroke-opacity='0.18'/%3E%3Ccircle cx='54' cy='42' r='3.4' fill='none' stroke='%23bae6fd' stroke-width='0.9' stroke-opacity='0.3'/%3E%3Ccircle cx='188' cy='128' r='2.4' fill='none' stroke='%2367e8f9' stroke-width='0.85' stroke-opacity='0.28'/%3E%3Ccircle cx='116' cy='168' r='1.6' fill='%23e0f2fe' fill-opacity='0.32'/%3E%3Ccircle cx='226' cy='234' r='1.8' fill='none' stroke='%23bae6fd' stroke-width='0.8' stroke-opacity='0.26'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse 68% 58% at 12% 10%, rgba(56, 189, 248, 0.26), transparent 66%),
-    radial-gradient(ellipse 62% 54% at 88% 90%, rgba(6, 182, 212, 0.22), transparent 66%),
-    linear-gradient(145deg, #06131f 0%, #082032 50%, #071828 100%);
-  --pmx-glass-base-canvas-size: 260px 260px, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat;
-  --pmx-glass-base-active-row-bg-color: rgba(16, 54, 78, 0.44);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 360'%3E%3Cpath d='M0 84 C72 42 138 118 214 78 C270 48 318 68 360 84' fill='none' stroke='%237dd3fc' stroke-width='0.8' stroke-opacity='0.17'/%3E%3Cpath d='M0 108 C88 144 162 64 246 106 C294 130 330 120 360 108' fill='none' stroke='%2338bdf8' stroke-width='0.7' stroke-opacity='0.13'/%3E%3Cpath d='M0 264 C76 226 154 294 232 252 C284 224 326 248 360 264' fill='none' stroke='%2322d3ee' stroke-width='0.75' stroke-opacity='0.14'/%3E%3Cpath d='M0 288 C94 318 176 244 264 282 C308 302 336 296 360 288' fill='none' stroke='%237dd3fc' stroke-width='0.65' stroke-opacity='0.11'/%3E%3Ccircle cx='124' cy='96' r='1.05' fill='%23e0f2fe' fill-opacity='0.32'/%3E%3Ccircle cx='236' cy='88' r='0.85' fill='%23bae6fd' fill-opacity='0.28'/%3E%3Ccircle cx='178' cy='266' r='1' fill='%23e0f2fe' fill-opacity='0.3'/%3E%3Ccircle cx='302' cy='182' r='0.75' fill='%2367e8f9' fill-opacity='0.25'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(136deg, transparent 0 44px, rgba(125, 211, 252, 0.04) 44px 45px),
+    linear-gradient(
+      126deg,
+      rgba(56, 189, 248, 0.14) 0%,
+      rgba(34, 211, 238, 0.055) 38%,
+      transparent 66%
+    ),
+    radial-gradient(500px 280px at 14% -4%, rgba(56, 189, 248, 0.2), transparent 64%),
+    radial-gradient(420px 240px at 88% 104%, rgba(6, 182, 212, 0.16), transparent 62%),
+    linear-gradient(150deg, #09121d 0%, #0d1d2e 50%, #091826 100%);
+  --pmx-glass-base-canvas-size: 360px 360px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  --pmx-glass-base-active-row-bg-color: rgba(22, 56, 82, 0.46);
   --pmx-glass-base-active-row-bg-image:
-    radial-gradient(circle at 92% 24%, rgba(186, 230, 253, 0.48) 0 2px, transparent 3.2px),
-    repeating-linear-gradient(125deg, transparent 0 18px, rgba(56, 189, 248, 0.1) 18px 19px),
-    linear-gradient(110deg, rgba(56, 189, 248, 0.2), rgba(6, 182, 212, 0.09));
-  --pmx-glass-base-active-row-shadow: inset 3px 0 #38bdf8, inset 0 0 0 1px rgba(56, 189, 248, 0.32);
+    radial-gradient(circle at 92% 22%, rgba(186, 230, 253, 0.48) 0 2px, transparent 3px),
+    repeating-linear-gradient(125deg, transparent 0 18px, rgba(125, 211, 252, 0.095) 18px 19px),
+    linear-gradient(110deg, rgba(56, 189, 248, 0.19), rgba(34, 211, 238, 0.09));
+  --pmx-glass-base-active-row-shadow: inset 3px 0 #7dd3fc, inset 0 0 0 1px rgba(125, 211, 252, 0.3);
   --pmx-glass-base-active-tab-bg: linear-gradient(
     180deg,
-    rgba(56, 189, 248, 0.26),
-    rgba(6, 182, 212, 0.12)
+    rgba(56, 189, 248, 0.24),
+    rgba(14, 165, 233, 0.11)
   );
-  --pmx-glass-base-active-tab-shadow: inset 0 -2px #38bdf8;
+  --pmx-glass-base-active-tab-shadow: inset 0 -2px #7dd3fc;
 }
 
-html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="ocean-caustics"],
-html[data-pmx-theme="light"][data-pmx-glass="1"][data-pmx-glass-base="ocean-caustics"],
-html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="ocean-caustics"][data-theme-id]:not(
+html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="ocean-caustics"],
+html[data-pmx-theme="light"][data-pmx-glass-base="ocean-caustics"],
+html:not(.dark):not(
+    [data-pmx-theme="dark"]
+  )[data-pmx-glass-base="ocean-caustics"][data-theme-id]:not([data-theme-id=""]),
+html[data-pmx-theme="light"][data-pmx-glass-base="ocean-caustics"][data-theme-id]:not(
     [data-theme-id=""]
   ) {
-  --pmx-glass-base-rim: rgba(2, 132, 199, 0.25);
-  --pmx-glass-base-glow: rgba(14, 165, 233, 0.11);
-  --pmx-glass-base-canvas-color: #f0f9ff;
+  --pmx-glass-base-rim: rgba(24, 134, 196, 0.24);
+  --pmx-glass-base-rim-top: rgba(255, 255, 255, 0.8);
+  --pmx-glass-base-glow: rgba(14, 165, 233, 0.12);
+  --pmx-glass-base-shell-tint: rgba(237, 246, 252, 0.28);
+  --pmx-glass-base-shell-solid: #edf6fc;
+  --pmx-glass-base-canvas-color: #f4fafe;
+  --pmx-glass-base-card-solid: #fbfdff;
+  --pmx-glass-base-pop-solid: #f7fbff;
+  --pmx-glass-base-overlay-wash: rgba(242, 250, 255, 0.58);
+  --pmx-glass-base-titlebar-bg: radial-gradient(
+    ellipse at 0 0,
+    rgba(56, 189, 248, 0.13),
+    transparent 42%
+  );
   --pmx-glass-base-shell-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 260'%3E%3Cpath d='M0 64 Q65 26 130 64 T260 64' fill='none' stroke='%230284c7' stroke-width='1.05' stroke-opacity='0.14'/%3E%3Cpath d='M0 84 Q65 118 130 84 T260 84' fill='none' stroke='%230891b2' stroke-width='0.9' stroke-opacity='0.11'/%3E%3Cpath d='M0 194 Q65 156 130 194 T260 194' fill='none' stroke='%230ea5e9' stroke-width='1' stroke-opacity='0.13'/%3E%3Cpath d='M0 214 Q65 246 130 214 T260 214' fill='none' stroke='%2306b6d4' stroke-width='0.85' stroke-opacity='0.11'/%3E%3Ccircle cx='54' cy='42' r='3.4' fill='none' stroke='%230284c7' stroke-width='0.85' stroke-opacity='0.16'/%3E%3Ccircle cx='188' cy='128' r='2.4' fill='none' stroke='%230891b2' stroke-width='0.8' stroke-opacity='0.15'/%3E%3Ccircle cx='116' cy='168' r='1.4' fill='%230284c7' fill-opacity='0.16'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 10% 6%, rgba(56, 189, 248, 0.11), transparent 64%),
-    radial-gradient(440px 260px at 88% 96%, rgba(6, 182, 212, 0.085), transparent 64%);
-  --pmx-glass-base-shell-size: 260px 260px, 100% 100%, 100% 100%;
-  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 360'%3E%3Cpath d='M0 84 C72 42 138 118 214 78 C270 48 318 68 360 84' fill='none' stroke='%230284c7' stroke-width='0.75' stroke-opacity='0.11'/%3E%3Cpath d='M0 108 C88 144 162 64 246 106 C294 130 330 120 360 108' fill='none' stroke='%230891b2' stroke-width='0.65' stroke-opacity='0.09'/%3E%3Cpath d='M0 264 C76 226 154 294 232 252 C284 224 326 248 360 264' fill='none' stroke='%230ea5e9' stroke-width='0.7' stroke-opacity='0.1'/%3E%3Cpath d='M0 288 C94 318 176 244 264 282 C308 302 336 296 360 288' fill='none' stroke='%230284c7' stroke-width='0.6' stroke-opacity='0.08'/%3E%3Ccircle cx='124' cy='96' r='0.95' fill='%230284c7' fill-opacity='0.17'/%3E%3Ccircle cx='236' cy='88' r='0.75' fill='%230891b2' fill-opacity='0.15'/%3E%3Ccircle cx='178' cy='266' r='0.9' fill='%230284c7' fill-opacity='0.16'/%3E%3C/svg%3E"),
+    linear-gradient(
+      126deg,
+      rgba(56, 189, 248, 0.085) 0%,
+      rgba(6, 182, 212, 0.04) 38%,
+      transparent 66%
+    ),
+    radial-gradient(460px 260px at 14% -4%, rgba(56, 189, 248, 0.11), transparent 64%),
+    radial-gradient(380px 220px at 88% 104%, rgba(6, 182, 212, 0.085), transparent 62%),
+    repeating-linear-gradient(136deg, transparent 0 44px, rgba(24, 134, 196, 0.055) 44px 45px);
+  --pmx-glass-base-shell-size: 360px 360px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-canvas-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 260'%3E%3Cpath d='M0 64 Q65 26 130 64 T260 64' fill='none' stroke='%230284c7' stroke-width='1.1' stroke-opacity='0.16'/%3E%3Cpath d='M0 84 Q65 118 130 84 T260 84' fill='none' stroke='%230891b2' stroke-width='0.95' stroke-opacity='0.13'/%3E%3Cpath d='M0 194 Q65 156 130 194 T260 194' fill='none' stroke='%230ea5e9' stroke-width='1.05' stroke-opacity='0.15'/%3E%3Cpath d='M0 214 Q65 246 130 214 T260 214' fill='none' stroke='%2306b6d4' stroke-width='0.9' stroke-opacity='0.12'/%3E%3Ccircle cx='54' cy='42' r='3.4' fill='none' stroke='%230284c7' stroke-width='0.85' stroke-opacity='0.18'/%3E%3Ccircle cx='188' cy='128' r='2.4' fill='none' stroke='%230891b2' stroke-width='0.8' stroke-opacity='0.17'/%3E%3Ccircle cx='116' cy='168' r='1.5' fill='%230284c7' fill-opacity='0.18'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse 68% 58% at 12% 10%, rgba(56, 189, 248, 0.15), transparent 66%),
-    radial-gradient(ellipse 62% 54% at 88% 90%, rgba(6, 182, 212, 0.12), transparent 66%),
-    linear-gradient(145deg, #f0f9ff 0%, #ecfeff 50%, #f1f7ff 100%);
-  --pmx-glass-base-canvas-size: 260px 260px, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat;
-  --pmx-glass-base-active-row-bg-color: rgba(14, 165, 233, 0.11);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 360'%3E%3Cpath d='M0 84 C72 42 138 118 214 78 C270 48 318 68 360 84' fill='none' stroke='%230284c7' stroke-width='0.8' stroke-opacity='0.13'/%3E%3Cpath d='M0 108 C88 144 162 64 246 106 C294 130 330 120 360 108' fill='none' stroke='%230891b2' stroke-width='0.7' stroke-opacity='0.1'/%3E%3Cpath d='M0 264 C76 226 154 294 232 252 C284 224 326 248 360 264' fill='none' stroke='%230ea5e9' stroke-width='0.75' stroke-opacity='0.11'/%3E%3Cpath d='M0 288 C94 318 176 244 264 282 C308 302 336 296 360 288' fill='none' stroke='%230284c7' stroke-width='0.65' stroke-opacity='0.09'/%3E%3Ccircle cx='124' cy='96' r='1' fill='%230284c7' fill-opacity='0.19'/%3E%3Ccircle cx='236' cy='88' r='0.8' fill='%230891b2' fill-opacity='0.17'/%3E%3Ccircle cx='178' cy='266' r='0.95' fill='%230284c7' fill-opacity='0.18'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(136deg, transparent 0 44px, rgba(24, 134, 196, 0.065) 44px 45px),
+    linear-gradient(
+      126deg,
+      rgba(56, 189, 248, 0.1) 0%,
+      rgba(6, 182, 212, 0.045) 38%,
+      transparent 66%
+    ),
+    radial-gradient(500px 280px at 14% -4%, rgba(56, 189, 248, 0.14), transparent 64%),
+    radial-gradient(420px 240px at 88% 104%, rgba(6, 182, 212, 0.11), transparent 62%),
+    linear-gradient(150deg, #f4fafe 0%, #ebf6fd 52%, #f0f9ff 100%);
+  --pmx-glass-base-canvas-size: 360px 360px, 100% 100%, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  --pmx-glass-base-active-row-bg-color: rgba(216, 238, 252, 0.78);
   --pmx-glass-base-active-row-bg-image:
-    radial-gradient(circle at 92% 24%, rgba(2, 132, 199, 0.34) 0 2px, transparent 3px),
+    radial-gradient(circle at 92% 22%, rgba(2, 132, 199, 0.34) 0 2px, transparent 3px),
+    repeating-linear-gradient(125deg, transparent 0 18px, rgba(24, 134, 196, 0.075) 18px 19px),
     linear-gradient(110deg, rgba(14, 165, 233, 0.14), rgba(6, 182, 212, 0.06));
-  --pmx-glass-base-active-row-shadow: inset 3px 0 #0284c7, inset 0 0 0 1px rgba(2, 132, 199, 0.24);
+  --pmx-glass-base-active-row-shadow:
+    inset 3px 0 #0284c7, inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 0 0 1px rgba(24, 134, 196, 0.27);
   --pmx-glass-base-active-tab-bg: linear-gradient(
     180deg,
-    rgba(14, 165, 233, 0.16),
-    rgba(6, 182, 212, 0.07)
+    rgba(216, 238, 252, 0.86),
+    rgba(202, 232, 250, 0.56)
   );
-  --pmx-glass-base-active-tab-shadow: inset 0 -2px #0284c7;
+  --pmx-glass-base-active-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 -2px #0284c7;
 }
 
-/* ── Substrate 5: `gilded-lunar` (鎏金织月 — Warm Amber Gold Orbital Arcs, Crescent Moon & Gold Dust) ── */
-html.dark[data-pmx-glass="1"][data-pmx-glass-base="gilded-lunar"],
-html[data-pmx-theme="dark"][data-pmx-glass="1"][data-pmx-glass-base="gilded-lunar"],
-html.dark[data-pmx-glass="1"][data-pmx-glass-base="gilded-lunar"][data-theme-id]:not(
+/* ── Substrate 5: `gilded-lunar` (鎏金织月 — Obsidian Warm Champagne Gold & Fine Orbital Arcs) ── */
+html.dark:not([data-pmx-theme="light"])[data-pmx-glass-base="gilded-lunar"],
+html[data-pmx-theme="dark"][data-pmx-glass-base="gilded-lunar"],
+html.dark:not([data-pmx-theme="light"])[data-pmx-glass-base="gilded-lunar"][data-theme-id]:not(
+    [data-theme-id=""]
+  ),
+html[data-pmx-theme="dark"][data-pmx-glass-base="gilded-lunar"][data-theme-id]:not(
     [data-theme-id=""]
   ) {
-  --pmx-glass-base-rim: rgba(251, 191, 36, 0.34);
-  --pmx-glass-base-glow: rgba(245, 158, 11, 0.2);
-  --pmx-glass-base-canvas-color: #120e1c;
+  --pmx-glass-base-rim: rgba(245, 200, 118, 0.26);
+  --pmx-glass-base-rim-top: rgba(254, 236, 186, 0.22);
+  --pmx-glass-base-glow: rgba(245, 158, 11, 0.19);
+  --pmx-glass-base-shell-tint: rgba(23, 20, 29, 0.28);
+  --pmx-glass-base-shell-solid: #17141d;
+  --pmx-glass-base-canvas-color: #121018;
+  --pmx-glass-base-card-solid: #1f1a24;
+  --pmx-glass-base-pop-solid: #16131c;
+  --pmx-glass-base-overlay-wash: rgba(28, 22, 32, 0.44);
+  --pmx-glass-base-titlebar-bg: radial-gradient(
+    ellipse at 86% 0,
+    rgba(245, 190, 96, 0.12),
+    transparent 44%
+  );
   --pmx-glass-base-shell-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 260'%3E%3Ccircle cx='130' cy='130' r='96' fill='none' stroke='%23fbbf24' stroke-width='0.8' stroke-opacity='0.18' stroke-dasharray='42 18 12 16'/%3E%3Ccircle cx='130' cy='130' r='64' fill='none' stroke='%23f59e0b' stroke-width='0.75' stroke-opacity='0.15' stroke-dasharray='28 22'/%3E%3Cpath d='M52 44 A9 9 0 1 0 60 58 A7 7 0 1 1 52 44 Z' fill='%23fde68a' fill-opacity='0.28'/%3E%3Cpath d='M202 184 A7.5 7.5 0 1 0 209 196 A5.8 5.8 0 1 1 202 184 Z' fill='%23fbbf24' fill-opacity='0.24'/%3E%3Cpolygon points='0,-5 1.1,-1.1 5,0 1.1,1.1 0,5 -1.1,1.1 -5,0 -1.1,-1.1' transform='translate(194 58)' fill='%23fde68a' fill-opacity='0.3'/%3E%3Ccircle cx='82' cy='176' r='1.2' fill='%23fcd34d' fill-opacity='0.3'/%3E%3Ccircle cx='148' cy='214' r='1.0' fill='%23fde68a' fill-opacity='0.26'/%3E%3Ccircle cx='30' cy='132' r='1.05' fill='%23fbbf24' fill-opacity='0.28'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 88% 8%, rgba(245, 158, 11, 0.16), transparent 58%),
-    radial-gradient(420px 260px at 10% 96%, rgba(139, 92, 246, 0.13), transparent 64%);
-  --pmx-glass-base-shell-size: 260px 260px, 100% 100%, 100% 100%;
-  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 360'%3E%3Cpath d='M24 278 A230 230 0 0 1 286 38' fill='none' stroke='%23f5c876' stroke-width='0.65' stroke-opacity='0.15'/%3E%3Cpath d='M84 328 A196 196 0 0 1 324 114' fill='none' stroke='%23eab308' stroke-width='0.55' stroke-opacity='0.11' stroke-dasharray='48 16 8 14'/%3E%3Cpath d='M274 58 A6.2 6.2 0 1 0 279.6 67.8 A4.8 4.8 0 1 1 274 58 Z' fill='%23fde68a' fill-opacity='0.22'/%3E%3Cpath d='M92 98 L92.9 101.9 L96.8 102.8 L92.9 103.7 L92 107.6 L91.1 103.7 L87.2 102.8 L91.1 101.9 Z' fill='%23fef08a' fill-opacity='0.26'/%3E%3Ccircle cx='188' cy='156' r='0.85' fill='%23fde68a' fill-opacity='0.26'/%3E%3Ccircle cx='58' cy='218' r='0.7' fill='%23fcd34d' fill-opacity='0.22'/%3E%3Ccircle cx='252' cy='264' r='0.9' fill='%23fde68a' fill-opacity='0.24'/%3E%3Ccircle cx='146' cy='296' r='0.65' fill='%23f5c876' fill-opacity='0.2'/%3E%3Ccircle cx='316' cy='174' r='0.6' fill='%23fef3c7' fill-opacity='0.22'/%3E%3C/svg%3E"),
+    radial-gradient(440px 250px at 88% -2%, rgba(245, 190, 96, 0.14), transparent 62%),
+    radial-gradient(380px 220px at 10% 104%, rgba(147, 112, 219, 0.11), transparent 64%),
+    repeating-linear-gradient(138deg, transparent 0 46px, rgba(251, 211, 128, 0.032) 46px 47px);
+  --pmx-glass-base-shell-size: 360px 360px, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-canvas-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 260'%3E%3Ccircle cx='130' cy='130' r='96' fill='none' stroke='%23fbbf24' stroke-width='0.85' stroke-opacity='0.22' stroke-dasharray='42 18 12 16'/%3E%3Ccircle cx='130' cy='130' r='64' fill='none' stroke='%23f59e0b' stroke-width='0.8' stroke-opacity='0.18' stroke-dasharray='28 22'/%3E%3Cpath d='M52 44 A9 9 0 1 0 60 58 A7 7 0 1 1 52 44 Z' fill='%23fde68a' fill-opacity='0.34'/%3E%3Cpath d='M202 184 A7.5 7.5 0 1 0 209 196 A5.8 5.8 0 1 1 202 184 Z' fill='%23fbbf24' fill-opacity='0.3'/%3E%3Cpolygon points='0,-5 1.1,-1.1 5,0 1.1,1.1 0,5 -1.1,1.1 -5,0 -1.1,-1.1' transform='translate(194 58)' fill='%23fde68a' fill-opacity='0.36'/%3E%3Ccircle cx='82' cy='176' r='1.25' fill='%23fcd34d' fill-opacity='0.36'/%3E%3Ccircle cx='148' cy='214' r='1.05' fill='%23fde68a' fill-opacity='0.32'/%3E%3Ccircle cx='30' cy='132' r='1.1' fill='%23fbbf24' fill-opacity='0.34'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse 64% 54% at 86% 12%, rgba(245, 158, 11, 0.24), transparent 64%),
-    radial-gradient(ellipse 62% 54% at 12% 90%, rgba(139, 92, 246, 0.2), transparent 66%),
-    linear-gradient(145deg, #120e1c 0%, #1e1628 50%, #16111c 100%);
-  --pmx-glass-base-canvas-size: 260px 260px, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat;
-  --pmx-glass-base-active-row-bg-color: rgba(74, 55, 34, 0.42);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 360'%3E%3Cpath d='M24 278 A230 230 0 0 1 286 38' fill='none' stroke='%23f5c876' stroke-width='0.7' stroke-opacity='0.18'/%3E%3Cpath d='M84 328 A196 196 0 0 1 324 114' fill='none' stroke='%23eab308' stroke-width='0.6' stroke-opacity='0.13' stroke-dasharray='48 16 8 14'/%3E%3Cpath d='M274 58 A6.2 6.2 0 1 0 279.6 67.8 A4.8 4.8 0 1 1 274 58 Z' fill='%23fde68a' fill-opacity='0.26'/%3E%3Cpath d='M92 98 L92.9 101.9 L96.8 102.8 L92.9 103.7 L92 107.6 L91.1 103.7 L87.2 102.8 L91.1 101.9 Z' fill='%23fef08a' fill-opacity='0.3'/%3E%3Ccircle cx='188' cy='156' r='0.9' fill='%23fde68a' fill-opacity='0.3'/%3E%3Ccircle cx='58' cy='218' r='0.75' fill='%23fcd34d' fill-opacity='0.26'/%3E%3Ccircle cx='252' cy='264' r='0.95' fill='%23fde68a' fill-opacity='0.28'/%3E%3Ccircle cx='146' cy='296' r='0.7' fill='%23f5c876' fill-opacity='0.24'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(138deg, transparent 0 46px, rgba(251, 211, 128, 0.04) 46px 47px),
+    radial-gradient(480px 280px at 88% -2%, rgba(245, 190, 96, 0.19), transparent 62%),
+    radial-gradient(420px 240px at 10% 104%, rgba(147, 112, 219, 0.15), transparent 64%),
+    linear-gradient(150deg, #121018 0%, #1c1722 50%, #16131a 100%);
+  --pmx-glass-base-canvas-size: 360px 360px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  --pmx-glass-base-active-row-bg-color: rgba(68, 54, 38, 0.45);
   --pmx-glass-base-active-row-bg-image:
-    radial-gradient(circle at 92% 24%, rgba(253, 230, 138, 0.48) 0 2px, transparent 3.2px),
-    repeating-linear-gradient(125deg, transparent 0 18px, rgba(251, 191, 36, 0.1) 18px 19px),
-    linear-gradient(110deg, rgba(245, 158, 11, 0.18), rgba(168, 85, 247, 0.08));
-  --pmx-glass-base-active-row-shadow: inset 3px 0 #fbbf24, inset 0 0 0 1px rgba(251, 191, 36, 0.3);
+    radial-gradient(circle at 92% 22%, rgba(254, 240, 199, 0.48) 0 2px, transparent 3px),
+    repeating-linear-gradient(125deg, transparent 0 18px, rgba(245, 200, 118, 0.095) 18px 19px),
+    linear-gradient(110deg, rgba(245, 190, 96, 0.18), rgba(168, 130, 230, 0.08));
+  --pmx-glass-base-active-row-shadow:
+    inset 3px 0 #f2c464, inset 0 0 0 1px rgba(245, 200, 118, 0.28);
   --pmx-glass-base-active-tab-bg: linear-gradient(
     180deg,
-    rgba(251, 191, 36, 0.24),
-    rgba(217, 119, 6, 0.11)
+    rgba(245, 190, 96, 0.23),
+    rgba(217, 148, 42, 0.1)
   );
-  --pmx-glass-base-active-tab-shadow: inset 0 -2px #fbbf24;
+  --pmx-glass-base-active-tab-shadow: inset 0 -2px #f2c464;
 }
 
-html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="gilded-lunar"],
-html[data-pmx-theme="light"][data-pmx-glass="1"][data-pmx-glass-base="gilded-lunar"],
-html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="gilded-lunar"][data-theme-id]:not(
+html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="gilded-lunar"],
+html[data-pmx-theme="light"][data-pmx-glass-base="gilded-lunar"],
+html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="gilded-lunar"][data-theme-id]:not(
+    [data-theme-id=""]
+  ),
+html[data-pmx-theme="light"][data-pmx-glass-base="gilded-lunar"][data-theme-id]:not(
     [data-theme-id=""]
   ) {
-  --pmx-glass-base-rim: rgba(180, 83, 9, 0.24);
-  --pmx-glass-base-glow: rgba(245, 158, 11, 0.11);
-  --pmx-glass-base-canvas-color: #fdfaf3;
+  --pmx-glass-base-rim: rgba(180, 118, 36, 0.24);
+  --pmx-glass-base-rim-top: rgba(255, 255, 255, 0.8);
+  --pmx-glass-base-glow: rgba(217, 148, 42, 0.12);
+  --pmx-glass-base-shell-tint: rgba(248, 244, 235, 0.28);
+  --pmx-glass-base-shell-solid: #f8f4eb;
+  --pmx-glass-base-canvas-color: #fcf9f2;
+  --pmx-glass-base-card-solid: #fffefb;
+  --pmx-glass-base-pop-solid: #fdfbf6;
+  --pmx-glass-base-overlay-wash: rgba(253, 249, 240, 0.58);
+  --pmx-glass-base-titlebar-bg: radial-gradient(
+    ellipse at 86% 0,
+    rgba(245, 180, 76, 0.12),
+    transparent 44%
+  );
   --pmx-glass-base-shell-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 260'%3E%3Ccircle cx='130' cy='130' r='96' fill='none' stroke='%23b45309' stroke-width='0.8' stroke-opacity='0.14' stroke-dasharray='42 18 12 16'/%3E%3Ccircle cx='130' cy='130' r='64' fill='none' stroke='%23d97706' stroke-width='0.75' stroke-opacity='0.12' stroke-dasharray='28 22'/%3E%3Cpath d='M52 44 A9 9 0 1 0 60 58 A7 7 0 1 1 52 44 Z' fill='%23b45309' fill-opacity='0.17'/%3E%3Cpath d='M202 184 A7.5 7.5 0 1 0 209 196 A5.8 5.8 0 1 1 202 184 Z' fill='%23d97706' fill-opacity='0.15'/%3E%3Cpolygon points='0,-5 1.1,-1.1 5,0 1.1,1.1 0,5 -1.1,1.1 -5,0 -1.1,-1.1' transform='translate(194 58)' fill='%23b45309' fill-opacity='0.18'/%3E%3Ccircle cx='82' cy='176' r='1.15' fill='%23d97706' fill-opacity='0.18'/%3E%3Ccircle cx='148' cy='214' r='0.95' fill='%23b45309' fill-opacity='0.15'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 88% 8%, rgba(245, 158, 11, 0.11), transparent 58%),
-    radial-gradient(420px 260px at 10% 96%, rgba(139, 92, 246, 0.075), transparent 64%);
-  --pmx-glass-base-shell-size: 260px 260px, 100% 100%, 100% 100%;
-  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat;
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 360'%3E%3Cpath d='M24 278 A230 230 0 0 1 286 38' fill='none' stroke='%23b45309' stroke-width='0.65' stroke-opacity='0.12'/%3E%3Cpath d='M84 328 A196 196 0 0 1 324 114' fill='none' stroke='%23d97706' stroke-width='0.55' stroke-opacity='0.09' stroke-dasharray='48 16 8 14'/%3E%3Cpath d='M274 58 A6.2 6.2 0 1 0 279.6 67.8 A4.8 4.8 0 1 1 274 58 Z' fill='%23b45309' fill-opacity='0.15'/%3E%3Cpath d='M92 98 L92.9 101.9 L96.8 102.8 L92.9 103.7 L92 107.6 L91.1 103.7 L87.2 102.8 L91.1 101.9 Z' fill='%23b45309' fill-opacity='0.17'/%3E%3Ccircle cx='188' cy='156' r='0.85' fill='%23b45309' fill-opacity='0.16'/%3E%3Ccircle cx='58' cy='218' r='0.7' fill='%23d97706' fill-opacity='0.14'/%3E%3Ccircle cx='252' cy='264' r='0.9' fill='%23b45309' fill-opacity='0.15'/%3E%3C/svg%3E"),
+    radial-gradient(440px 250px at 88% -2%, rgba(245, 180, 76, 0.11), transparent 62%),
+    radial-gradient(380px 220px at 10% 104%, rgba(139, 92, 246, 0.06), transparent 64%),
+    repeating-linear-gradient(138deg, transparent 0 46px, rgba(180, 118, 36, 0.055) 46px 47px);
+  --pmx-glass-base-shell-size: 360px 360px, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-shell-repeat: repeat, no-repeat, no-repeat, no-repeat;
   --pmx-glass-base-canvas-bg:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 260 260'%3E%3Ccircle cx='130' cy='130' r='96' fill='none' stroke='%23b45309' stroke-width='0.85' stroke-opacity='0.16' stroke-dasharray='42 18 12 16'/%3E%3Ccircle cx='130' cy='130' r='64' fill='none' stroke='%23d97706' stroke-width='0.8' stroke-opacity='0.14' stroke-dasharray='28 22'/%3E%3Cpath d='M52 44 A9 9 0 1 0 60 58 A7 7 0 1 1 52 44 Z' fill='%23b45309' fill-opacity='0.2'/%3E%3Cpath d='M202 184 A7.5 7.5 0 1 0 209 196 A5.8 5.8 0 1 1 202 184 Z' fill='%23d97706' fill-opacity='0.17'/%3E%3Cpolygon points='0,-5 1.1,-1.1 5,0 1.1,1.1 0,5 -1.1,1.1 -5,0 -1.1,-1.1' transform='translate(194 58)' fill='%23b45309' fill-opacity='0.2'/%3E%3Ccircle cx='82' cy='176' r='1.2' fill='%23d97706' fill-opacity='0.2'/%3E%3Ccircle cx='148' cy='214' r='1.0' fill='%23b45309' fill-opacity='0.18'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse 64% 54% at 86% 12%, rgba(245, 158, 11, 0.14), transparent 64%),
-    radial-gradient(ellipse 62% 54% at 12% 90%, rgba(139, 92, 246, 0.1), transparent 66%),
-    linear-gradient(145deg, #fdfaf3 0%, #faf4e8 50%, #f6f2fb 100%);
-  --pmx-glass-base-canvas-size: 260px 260px, 100% 100%, 100% 100%, 100% 100%;
-  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat;
-  --pmx-glass-base-active-row-bg-color: rgba(217, 119, 6, 0.11);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 360 360'%3E%3Cpath d='M24 278 A230 230 0 0 1 286 38' fill='none' stroke='%23b45309' stroke-width='0.7' stroke-opacity='0.14'/%3E%3Cpath d='M84 328 A196 196 0 0 1 324 114' fill='none' stroke='%23d97706' stroke-width='0.6' stroke-opacity='0.1' stroke-dasharray='48 16 8 14'/%3E%3Cpath d='M274 58 A6.2 6.2 0 1 0 279.6 67.8 A4.8 4.8 0 1 1 274 58 Z' fill='%23b45309' fill-opacity='0.17'/%3E%3Cpath d='M92 98 L92.9 101.9 L96.8 102.8 L92.9 103.7 L92 107.6 L91.1 103.7 L87.2 102.8 L91.1 101.9 Z' fill='%23b45309' fill-opacity='0.19'/%3E%3Ccircle cx='188' cy='156' r='0.9' fill='%23b45309' fill-opacity='0.18'/%3E%3Ccircle cx='58' cy='218' r='0.75' fill='%23d97706' fill-opacity='0.16'/%3E%3Ccircle cx='252' cy='264' r='0.95' fill='%23b45309' fill-opacity='0.17'/%3E%3C/svg%3E"),
+    repeating-linear-gradient(138deg, transparent 0 46px, rgba(180, 118, 36, 0.065) 46px 47px),
+    radial-gradient(480px 280px at 88% -2%, rgba(245, 180, 76, 0.14), transparent 62%),
+    radial-gradient(420px 240px at 10% 104%, rgba(139, 92, 246, 0.08), transparent 64%),
+    linear-gradient(150deg, #fcf9f2 0%, #f8f2e5 52%, #faf6ef 100%);
+  --pmx-glass-base-canvas-size: 360px 360px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+  --pmx-glass-base-canvas-repeat: repeat, no-repeat, no-repeat, no-repeat, no-repeat;
+  --pmx-glass-base-active-row-bg-color: rgba(246, 234, 208, 0.78);
   --pmx-glass-base-active-row-bg-image:
-    radial-gradient(circle at 92% 24%, rgba(180, 83, 9, 0.34) 0 2px, transparent 3px),
-    linear-gradient(110deg, rgba(245, 158, 11, 0.14), rgba(139, 92, 246, 0.06));
-  --pmx-glass-base-active-row-shadow: inset 3px 0 #b45309, inset 0 0 0 1px rgba(180, 83, 9, 0.24);
+    radial-gradient(circle at 92% 22%, rgba(180, 105, 14, 0.34) 0 2px, transparent 3px),
+    repeating-linear-gradient(125deg, transparent 0 18px, rgba(180, 118, 36, 0.075) 18px 19px),
+    linear-gradient(110deg, rgba(245, 180, 76, 0.15), rgba(139, 92, 246, 0.06));
+  --pmx-glass-base-active-row-shadow:
+    inset 3px 0 #b4690e, inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0 0 0 1px rgba(180, 118, 36, 0.28);
   --pmx-glass-base-active-tab-bg: linear-gradient(
     180deg,
-    rgba(245, 158, 11, 0.16),
-    rgba(180, 83, 9, 0.06)
+    rgba(246, 234, 208, 0.86),
+    rgba(240, 224, 192, 0.56)
   );
-  --pmx-glass-base-active-tab-shadow: inset 0 -2px #b45309;
+  --pmx-glass-base-active-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 -2px #b4690e;
 }
 
 /* ── 7. Three Mandatory Solid Fallbacks (No Blur / Reduced Transparency / No GPU / HC) */
@@ -4584,8 +5045,6 @@ html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="gilded-lunar"][data-the
     --pmx-stage-frame-right-bg: var(--pmx-glass-tint, #0d1524);
     --pmx-stage-frame-right-backdrop: none;
     --pmx-stage-frame-right-sheen: none;
-    --pmx-glass-base-rim: transparent;
-    --pmx-glass-base-glow: transparent;
   }
 
   html[data-pmx-glass="1"]:is([data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"]),
@@ -4758,14 +5217,58 @@ html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="gilded-lunar"][data-the
   }
 
   html[data-pmx-glass="1"] [data-user-message-bubble][data-user-message-bubble-surface="1"]::before,
-  html[data-pmx-glass="1"] [data-pmx-glass-zone="userBubble"]::before,
-  html[data-pmx-glass="1"] body::before,
-  html[data-pmx-glass="1"] [data-pmx-shell-backdrop="1"]::before,
-  html[data-pmx-glass="1"] [data-preview-panel-mode="inline"]::before,
-  html[data-pmx-glass="1"] [data-pmx-glass-zone="rightSidebar"]::before,
-  html[data-pmx-glass="1"] [data-pmx-right-sidebar]::before,
-  html[data-pmx-glass="1"] [data-pmx-stage-frame="1"] > [data-pmx-stage-corner]::before {
+  html[data-pmx-glass="1"] [data-pmx-glass-zone="userBubble"]::before {
     display: none !important;
+  }
+
+  /* Preserve static pure-CSS theme substrates on opaque solid surfaces (zero backdrop-filter blur) */
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]) [data-pmx-shell-backdrop="1"],
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]) [data-pmx-right-frame-edge="1"],
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
+    [data-pmx-stage-frame="1"]
+    > [data-pmx-stage-corner] {
+    background-color: var(--pmx-glass-base-shell-solid) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
+    [data-pmx-shell-backdrop="1"]::before {
+    background-color: transparent;
+  }
+
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
+    :is(
+      [data-pmx-glass-zone="mainCanvas"],
+      [data-pmx-glass-zone="workPanels"],
+      [data-pmx-work-panel="1"]
+    ) {
+    background-color: var(--pmx-glass-base-canvas-color) !important;
+    background-image: var(--pmx-glass-base-canvas-bg, none);
+    background-size: var(--pmx-glass-base-canvas-size, 100% 100%);
+    background-repeat: var(--pmx-glass-base-canvas-repeat, no-repeat);
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not([data-pmx-shell-cutout="1"])
+    :is(
+      [data-app-sidebar] [data-slot="sidebar-inner"],
+      [data-app-sidebar]:not(:has([data-slot="sidebar-inner"])),
+      [data-workspace-tabbar],
+      [data-chat-header],
+      [data-pmx-titlebar],
+      [data-prismux-status-bar],
+      [data-pmx-status-bar],
+      [data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"]),
+      [data-pmx-right-sidebar]
+    ) {
+    background-color: var(--pmx-glass-base-shell-solid) !important;
+    background-image: var(--pmx-glass-base-shell-bg, none);
+    background-size: var(--pmx-glass-base-shell-size, 100% 100%);
+    background-repeat: var(--pmx-glass-base-shell-repeat, no-repeat);
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 }
 
@@ -4823,8 +5326,6 @@ html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="gilded-lunar"][data-the
     --pmx-stage-frame-right-bg: var(--pmx-glass-tint, #0d1524);
     --pmx-stage-frame-right-backdrop: none;
     --pmx-stage-frame-right-sheen: none;
-    --pmx-glass-base-rim: transparent;
-    --pmx-glass-base-glow: transparent;
   }
 
   html.dark:is([data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"])[data-pmx-glass="0"]:not(
@@ -5076,14 +5577,58 @@ html:not(.dark)[data-pmx-glass="1"][data-pmx-glass-base="gilded-lunar"][data-the
   }
 
   html[data-pmx-glass="1"] [data-user-message-bubble][data-user-message-bubble-surface="1"]::before,
-  html[data-pmx-glass="1"] [data-pmx-glass-zone="userBubble"]::before,
-  html[data-pmx-glass="1"] body::before,
-  html[data-pmx-glass="1"] [data-pmx-shell-backdrop="1"]::before,
-  html[data-pmx-glass="1"] [data-preview-panel-mode="inline"]::before,
-  html[data-pmx-glass="1"] [data-pmx-glass-zone="rightSidebar"]::before,
-  html[data-pmx-glass="1"] [data-pmx-right-sidebar]::before,
-  html[data-pmx-glass="1"] [data-pmx-stage-frame="1"] > [data-pmx-stage-corner]::before {
+  html[data-pmx-glass="1"] [data-pmx-glass-zone="userBubble"]::before {
     display: none !important;
+  }
+
+  /* Preserve static pure-CSS theme substrates on opaque solid surfaces (zero backdrop-filter blur) */
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]) [data-pmx-shell-backdrop="1"],
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]) [data-pmx-right-frame-edge="1"],
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
+    [data-pmx-stage-frame="1"]
+    > [data-pmx-stage-corner] {
+    background-color: var(--pmx-glass-base-shell-solid) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
+    [data-pmx-shell-backdrop="1"]::before {
+    background-color: transparent;
+  }
+
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
+    :is(
+      [data-pmx-glass-zone="mainCanvas"],
+      [data-pmx-glass-zone="workPanels"],
+      [data-pmx-work-panel="1"]
+    ) {
+    background-color: var(--pmx-glass-base-canvas-color) !important;
+    background-image: var(--pmx-glass-base-canvas-bg, none);
+    background-size: var(--pmx-glass-base-canvas-size, 100% 100%);
+    background-repeat: var(--pmx-glass-base-canvas-repeat, no-repeat);
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not([data-pmx-shell-cutout="1"])
+    :is(
+      [data-app-sidebar] [data-slot="sidebar-inner"],
+      [data-app-sidebar]:not(:has([data-slot="sidebar-inner"])),
+      [data-workspace-tabbar],
+      [data-chat-header],
+      [data-pmx-titlebar],
+      [data-prismux-status-bar],
+      [data-pmx-status-bar],
+      [data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"]),
+      [data-pmx-right-sidebar]
+    ) {
+    background-color: var(--pmx-glass-base-shell-solid) !important;
+    background-image: var(--pmx-glass-base-shell-bg, none);
+    background-size: var(--pmx-glass-base-shell-size, 100% 100%);
+    background-repeat: var(--pmx-glass-base-shell-repeat, no-repeat);
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 }
 
@@ -5487,21 +6032,75 @@ html[data-pmx-glass="1"]:is(
   :is(
     [data-user-message-bubble][data-user-message-bubble-surface="1"],
     [data-pmx-glass-zone="userBubble"]
-  )::before,
-html[data-pmx-glass="1"]:is(
+  )::before {
+  display: none !important;
+}
+
+/* Preserve static pure-CSS theme substrates on opaque solid surfaces when GPU=0 or reduced-transparency=1 */
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):is(
     [data-pmx-gpu="0"],
     [data-prismux-gpu="0"],
     [data-pmx-reduced-transparency="1"]
   )
   :is(
-    body,
     [data-pmx-shell-backdrop="1"],
-    [data-preview-panel-mode="inline"],
-    [data-pmx-glass-zone="rightSidebar"],
-    [data-pmx-right-sidebar],
+    [data-pmx-right-frame-edge="1"],
     [data-pmx-stage-frame="1"] > [data-pmx-stage-corner]
-  )::before {
-  display: none !important;
+  ) {
+  background-color: var(--pmx-glass-base-shell-solid) !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):is(
+    [data-pmx-gpu="0"],
+    [data-prismux-gpu="0"],
+    [data-pmx-reduced-transparency="1"]
+  )
+  [data-pmx-shell-backdrop="1"]::before {
+  background-color: transparent;
+}
+
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):is(
+    [data-pmx-gpu="0"],
+    [data-prismux-gpu="0"],
+    [data-pmx-reduced-transparency="1"]
+  )
+  :is(
+    [data-pmx-glass-zone="mainCanvas"],
+    [data-pmx-glass-zone="workPanels"],
+    [data-pmx-work-panel="1"]
+  ) {
+  background-color: var(--pmx-glass-base-canvas-color) !important;
+  background-image: var(--pmx-glass-base-canvas-bg, none);
+  background-size: var(--pmx-glass-base-canvas-size, 100% 100%);
+  background-repeat: var(--pmx-glass-base-canvas-repeat, no-repeat);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):not([data-pmx-shell-cutout="1"]):is(
+    [data-pmx-gpu="0"],
+    [data-prismux-gpu="0"],
+    [data-pmx-reduced-transparency="1"]
+  )
+  :is(
+    [data-app-sidebar] [data-slot="sidebar-inner"],
+    [data-app-sidebar]:not(:has([data-slot="sidebar-inner"])),
+    [data-workspace-tabbar],
+    [data-chat-header],
+    [data-pmx-titlebar],
+    [data-prismux-status-bar],
+    [data-pmx-status-bar],
+    [data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"]),
+    [data-pmx-right-sidebar]
+  ) {
+  background-color: var(--pmx-glass-base-shell-solid) !important;
+  background-image: var(--pmx-glass-base-shell-bg, none);
+  background-size: var(--pmx-glass-base-shell-size, 100% 100%);
+  background-repeat: var(--pmx-glass-base-shell-repeat, no-repeat);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 @media (forced-colors: active) {
@@ -5538,7 +6137,7 @@ html[data-pmx-glass="1"]:is(
   [data-pmx-composer-layout="agy"][data-pmx-composer-active="1"]::before,
   [data-user-message-bubble][data-user-message-bubble-surface="1"]::before,
   [data-pmx-glass-zone="userBubble"]::before,
-  html[data-pmx-glass="1"] body::before,
+  body::before,
   [data-pmx-shell-backdrop="1"]::before,
   [data-preview-panel-mode="inline"]::before,
   [data-pmx-glass-zone="rightSidebar"]::before,

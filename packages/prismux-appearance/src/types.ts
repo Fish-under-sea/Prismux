@@ -1,18 +1,18 @@
-export type ThemeMode = 'light' | 'dark' | 'glass';
+export type ThemeMode = "light" | "dark" | "glass";
 
-export type BaseThemePolarity = 'light' | 'dark';
+export type BaseThemePolarity = "light" | "dark";
 
-export type AccentMode = 'system' | 'custom';
+export type AccentMode = "system" | "custom";
 
-export type GlassPreset = 'off' | 'light' | 'balanced' | 'clear' | 'custom';
+export type GlassPreset = "off" | "light" | "balanced" | "clear" | "custom";
 
 export type GlassThemeBase =
-  | 'pure'
-  | 'starry-violet'
-  | 'emerald-stars'
-  | 'sakura-drift'
-  | 'ocean-caustics'
-  | 'gilded-lunar';
+  | "pure"
+  | "starry-violet"
+  | "emerald-stars"
+  | "sakura-drift"
+  | "ocean-caustics"
+  | "gilded-lunar";
 
 export interface GlassThemeBaseDescriptor {
   readonly id: GlassThemeBase;
@@ -21,45 +21,45 @@ export interface GlassThemeBaseDescriptor {
   readonly swatchCss: string;
 }
 
-export type GlassRegionId = 'surface' | 'card' | 'overlay' | 'control';
+export type GlassRegionId = "surface" | "card" | "overlay" | "control";
 
-export type ThinkingGlassMode = 'off' | 'glass' | 'native';
+export type ThinkingGlassMode = "off" | "glass" | "native";
 
-export type SidebarCornerRadius = 'native' | 6 | 12 | 20;
+export type SidebarCornerRadius = "native" | 6 | 12 | 20;
 
 export type GlassSurfaceId =
-  | 'leftSidebar'
-  | 'titlebar'
-  | 'rightSidebar'
-  | 'conversation'
-  | 'settingsWindow'
-  | 'thinkingTrigger'
-  | 'floaters'
-  | 'hoverCard'
-  | 'filePreview'
-  | 'sidebarContent';
+  | "leftSidebar"
+  | "titlebar"
+  | "rightSidebar"
+  | "conversation"
+  | "settingsWindow"
+  | "thinkingTrigger"
+  | "floaters"
+  | "hoverCard"
+  | "filePreview"
+  | "sidebarContent";
 
 /**
  * Eight unified workbench liquid-glass zones for real-time per-zone customization:
  * shellFrame, rightSidebar, mainCanvas, workPanels, composer, overlays, userBubble, overviewPanel.
  */
 export type GlassZoneId =
-  | 'shellFrame'
-  | 'rightSidebar'
-  | 'mainCanvas'
-  | 'workPanels'
-  | 'composer'
-  | 'overlays'
-  | 'userBubble'
-  | 'overviewPanel';
+  | "shellFrame"
+  | "rightSidebar"
+  | "mainCanvas"
+  | "workPanels"
+  | "composer"
+  | "overlays"
+  | "userBubble"
+  | "overviewPanel";
 
 /** Legacy pre-shellFrame zone ids automatically migrated into `shellFrame` for 100% backward compatibility. */
-export type LegacyGlassZoneId = 'leftSidebar' | 'chromeBars';
+export type LegacyGlassZoneId = "leftSidebar" | "chromeBars";
 
 /** Zone identifier input accepted by mutators/normalizers (canonical 8-zone or legacy aliases). */
 export type GlassZoneIdInput = GlassZoneId | LegacyGlassZoneId;
 
-export type GlassZoneMode = 'inherit' | 'custom' | 'solid';
+export type GlassZoneMode = "inherit" | "custom" | "solid";
 
 export interface GlassZoneConfig {
   /** 'inherit' follows global glass settings (or shellFrame for rightSidebar), 'custom' uses independent sliders, 'solid' disables glass for opaque fill. */
@@ -105,7 +105,7 @@ export interface GlassRegionsConfig {
 }
 
 export interface GlassSurfaceOverride {
-  mode: 'inherit' | 'custom';
+  mode: "inherit" | "custom";
   /** Surface fill opacity percentage (0-100). */
   op?: number;
   /** Backdrop blur radius in px (0-60). */
@@ -164,7 +164,7 @@ export interface AppearanceConfig {
   accentMode: AccentMode;
   accent: string;
   glassPreset: GlassPreset;
-  /** Pure CSS / inline SVG liquid-glass theme substrate ('pure' by default for zero visual surprise). */
+  /** Pure CSS / inline SVG theme substrate active across Light, Dark, Glass, and Glass-off modes ('pure' by default). */
   glassThemeBase: GlassThemeBase;
   glassRegions: GlassRegionsConfig;
   /** Light (or unified) glass tint hex (#rrggbb). */
@@ -207,15 +207,15 @@ export interface AppearanceConfig {
 }
 
 export type DeepPartialAppearanceConfig = {
-  [K in keyof AppearanceConfig]?: K extends 'glassRegions'
+  [K in keyof AppearanceConfig]?: K extends "glassRegions"
     ? { [R in GlassRegionId]?: Partial<GlassRegionValues> }
-    : K extends 'glassZones'
+    : K extends "glassZones"
       ? { [Z in GlassZoneIdInput]?: Partial<GlassZoneConfig> }
-      : K extends 'sidebarSquareCorners' | 'rightSidebarSquareCorners'
+      : K extends "sidebarSquareCorners" | "rightSidebarSquareCorners"
         ? Partial<SidebarSquareCorners>
-        : K extends 'uiColorCustom'
+        : K extends "uiColorCustom"
           ? Partial<UiCustomColors>
-          : K extends 'typography'
+          : K extends "typography"
             ? {
                 light?: Partial<ThemeTypographyPalette>;
                 dark?: Partial<ThemeTypographyPalette>;
@@ -226,7 +226,7 @@ export type DeepPartialAppearanceConfig = {
             : AppearanceConfig[K];
 };
 
-export const WB_THEME_FORMAT = 'prismux.wb-theme' as const;
+export const WB_THEME_FORMAT = "prismux.wb-theme" as const;
 export const WB_THEME_VERSION = 1 as const;
 
 export interface WbThemeSnapshot {
@@ -276,137 +276,137 @@ export const GLASS_ZONE_LIMITS = {
 } as const;
 
 export const GLASS_ZONE_IDS: readonly GlassZoneId[] = [
-  'shellFrame',
-  'rightSidebar',
-  'mainCanvas',
-  'workPanels',
-  'composer',
-  'overlays',
-  'userBubble',
-  'overviewPanel',
+  "shellFrame",
+  "rightSidebar",
+  "mainCanvas",
+  "workPanels",
+  "composer",
+  "overlays",
+  "userBubble",
+  "overviewPanel",
 ] as const;
 
 export const GLASS_ZONE_CSS_NAMES: Readonly<Record<GlassZoneId, string>> = {
-  shellFrame: 'shell-frame',
-  rightSidebar: 'right-sidebar',
-  mainCanvas: 'main-canvas',
-  workPanels: 'work-panels',
-  composer: 'composer',
-  overlays: 'overlays',
-  userBubble: 'user-bubble',
-  overviewPanel: 'overview-panel',
+  shellFrame: "shell-frame",
+  rightSidebar: "right-sidebar",
+  mainCanvas: "main-canvas",
+  workPanels: "work-panels",
+  composer: "composer",
+  overlays: "overlays",
+  userBubble: "user-bubble",
+  overviewPanel: "overview-panel",
 };
 
 export const GLASS_ZONE_META: readonly GlassZoneDescriptor[] = [
   {
-    id: 'shellFrame',
-    cssName: 'shell-frame',
-    title: '窗口外框（左侧边栏、顶栏与底栏）',
-    compactTitle: '窗口外框',
-    shortLabel: '窗口外框',
-    note: '左侧边栏、顶部标签栏、底部状态栏与右侧细边连体统一调节，零拼接色差',
-    compactNote: '左侧边栏、顶栏、底栏与右细边统一连体',
-    defaultRegion: 'surface',
+    id: "shellFrame",
+    cssName: "shell-frame",
+    title: "窗口外框（左侧边栏、顶栏与底栏）",
+    compactTitle: "窗口外框",
+    shortLabel: "窗口外框",
+    note: "左侧边栏、顶部标签栏、底部状态栏与右侧细边连体统一调节，零拼接色差",
+    compactNote: "左侧边栏、顶栏、底栏与右细边统一连体",
+    defaultRegion: "surface",
     defaultSaturation: 110,
     minOpacity: GLASS_ZONE_LIMITS.opacityMin,
     pinnedInCompact: true,
   },
   {
-    id: 'rightSidebar',
-    cssName: 'right-sidebar',
-    title: '右侧功能边栏',
-    compactTitle: '右侧功能边栏',
-    shortLabel: '右侧栏',
-    note: '展开壁纸、差异、文件、终端、浏览器与手机模拟面板时独立微调（默认跟随外框）',
-    compactNote: '展开功能面板独立微调，默认跟随外框',
-    defaultRegion: 'surface',
+    id: "rightSidebar",
+    cssName: "right-sidebar",
+    title: "右侧功能边栏",
+    compactTitle: "右侧功能边栏",
+    shortLabel: "右侧栏",
+    note: "展开壁纸、差异、文件、终端、浏览器与手机模拟面板时独立微调（默认跟随外框）",
+    compactNote: "展开功能面板独立微调，默认跟随外框",
+    defaultRegion: "surface",
     defaultSaturation: 110,
     minOpacity: GLASS_ZONE_LIMITS.opacityMin,
     pinnedInCompact: true,
   },
   {
-    id: 'mainCanvas',
-    cssName: 'main-canvas',
-    title: '主内容画布',
-    shortLabel: '主画布',
-    note: '中央圆角画窗，默认清透 1:1 还原原生壁纸色彩',
-    defaultRegion: 'surface',
+    id: "mainCanvas",
+    cssName: "main-canvas",
+    title: "主内容画布",
+    shortLabel: "主画布",
+    note: "中央圆角画窗，默认清透 1:1 还原原生壁纸色彩",
+    defaultRegion: "surface",
     defaultSaturation: 105,
     minOpacity: GLASS_ZONE_LIMITS.opacityMin,
   },
   {
-    id: 'workPanels',
-    cssName: 'work-panels',
-    title: '工作面板',
-    compactTitle: '工作面板',
-    shortLabel: '工作面板',
-    note: '任务面板、工作区板与定时任务统一调节',
-    compactNote: '任务面板、工作区板与定时任务统一调节',
-    defaultRegion: 'surface',
+    id: "workPanels",
+    cssName: "work-panels",
+    title: "工作面板",
+    compactTitle: "工作面板",
+    shortLabel: "工作面板",
+    note: "任务面板、工作区板与定时任务统一调节",
+    compactNote: "任务面板、工作区板与定时任务统一调节",
+    defaultRegion: "surface",
     defaultSaturation: 108,
     minOpacity: GLASS_ZONE_LIMITS.opacityMin,
   },
   {
-    id: 'composer',
-    cssName: 'composer',
-    title: '输入框与卡片',
-    shortLabel: '输入框',
-    note: '消息输入框、工具卡与控制条',
-    defaultRegion: 'card',
+    id: "composer",
+    cssName: "composer",
+    title: "输入框与卡片",
+    shortLabel: "输入框",
+    note: "消息输入框、工具卡与控制条",
+    defaultRegion: "card",
     defaultSaturation: 108,
     minOpacity: GLASS_ZONE_LIMITS.opacityMin,
   },
   {
-    id: 'overlays',
-    cssName: 'overlays',
-    title: '弹窗与设置面板',
-    shortLabel: '弹窗层',
-    note: '弹窗、下拉菜单与设置面板（内置高可读下限）',
-    defaultRegion: 'overlay',
+    id: "overlays",
+    cssName: "overlays",
+    title: "弹窗与设置面板",
+    shortLabel: "弹窗层",
+    note: "弹窗、下拉菜单与设置面板（内置高可读下限）",
+    defaultRegion: "overlay",
     defaultSaturation: 108,
     minOpacity: GLASS_ZONE_LIMITS.overlaysOpacityMin,
   },
   {
-    id: 'userBubble',
-    cssName: 'user-bubble',
-    title: '用户消息气泡',
-    compactTitle: '用户消息气泡',
-    shortLabel: '消息气泡',
-    note: '对话流用户消息胶囊与左上微光液态玻璃折射边（默认清透磨砂）',
-    compactNote: '对话用户胶囊与微光折射边缘',
-    defaultRegion: 'card',
+    id: "userBubble",
+    cssName: "user-bubble",
+    title: "用户消息气泡",
+    compactTitle: "用户消息气泡",
+    shortLabel: "消息气泡",
+    note: "对话流用户消息胶囊与左上微光液态玻璃折射边（默认清透磨砂）",
+    compactNote: "对话用户胶囊与微光折射边缘",
+    defaultRegion: "card",
     defaultSaturation: 110,
     minOpacity: GLASS_ZONE_LIMITS.opacityMin,
   },
   {
-    id: 'overviewPanel',
-    cssName: 'overview-panel',
-    title: '概览面板',
-    compactTitle: '概览面板',
-    shortLabel: '概览面板',
-    note: '悬浮会话概览卡（与右侧功能边栏解耦，默认轻透单层磨砂）',
-    compactNote: '悬浮会话概览卡独立调节',
-    defaultRegion: 'card',
+    id: "overviewPanel",
+    cssName: "overview-panel",
+    title: "概览面板",
+    compactTitle: "概览面板",
+    shortLabel: "概览面板",
+    note: "悬浮会话概览卡（与右侧功能边栏解耦，默认轻透单层磨砂）",
+    compactNote: "悬浮会话概览卡独立调节",
+    defaultRegion: "card",
     defaultSaturation: 110,
     minOpacity: GLASS_ZONE_LIMITS.opacityMin,
   },
 ] as const;
 
 export const DEFAULT_GLASS_ZONES: GlassZonesConfig = {
-  shellFrame: { mode: 'inherit' },
-  rightSidebar: { mode: 'inherit' },
-  mainCanvas: { mode: 'inherit' },
-  workPanels: { mode: 'inherit' },
-  composer: { mode: 'inherit' },
-  overlays: { mode: 'inherit' },
-  userBubble: { mode: 'inherit' },
-  overviewPanel: { mode: 'inherit' },
+  shellFrame: { mode: "inherit" },
+  rightSidebar: { mode: "inherit" },
+  mainCanvas: { mode: "inherit" },
+  workPanels: { mode: "inherit" },
+  composer: { mode: "inherit" },
+  overlays: { mode: "inherit" },
+  userBubble: { mode: "inherit" },
+  overviewPanel: { mode: "inherit" },
 };
 
 /**
  * Exact 4-region liquid glass presets calibrated against FISH-Dock production curves.
  */
-export const GLASS_PRESETS: Record<Exclude<GlassPreset, 'custom'>, GlassRegionsConfig> = {
+export const GLASS_PRESETS: Record<Exclude<GlassPreset, "custom">, GlassRegionsConfig> = {
   off: {
     surface: { op: 100, blur: 0 },
     card: { op: 100, blur: 0 },
@@ -435,120 +435,120 @@ export const GLASS_PRESETS: Record<Exclude<GlassPreset, 'custom'>, GlassRegionsC
 
 export const DEFAULT_TYPOGRAPHY_FALLBACKS: Record<BaseThemePolarity, ThemeTypographyPalette> = {
   light: {
-    headingColor: '#111113',
-    textColor: '#1b1b1f',
-    mutedColor: '#5c6470',
+    headingColor: "#111113",
+    textColor: "#1b1b1f",
+    mutedColor: "#5c6470",
   },
   dark: {
-    headingColor: '#ffffff',
-    textColor: '#f5f5f7',
-    mutedColor: '#98a1b2',
+    headingColor: "#ffffff",
+    textColor: "#f5f5f7",
+    mutedColor: "#98a1b2",
   },
 };
 
 export const DEFAULT_QUICK_SWATCHES: readonly string[] = [
-  '#5e9bff',
-  '#005fb8',
-  '#38bdf8',
-  '#8b5cf6',
-  '#f472b6',
-  '#10b981',
-  '#f59e0b',
-  '#ffffff',
-  '#94a3b8',
-  '#0d1524',
+  "#5e9bff",
+  "#005fb8",
+  "#38bdf8",
+  "#8b5cf6",
+  "#f472b6",
+  "#10b981",
+  "#f59e0b",
+  "#ffffff",
+  "#94a3b8",
+  "#0d1524",
 ] as const;
 
 export const GLASS_THEME_BASE_IDS: readonly GlassThemeBase[] = [
-  'pure',
-  'starry-violet',
-  'emerald-stars',
-  'sakura-drift',
-  'ocean-caustics',
-  'gilded-lunar',
+  "pure",
+  "starry-violet",
+  "emerald-stars",
+  "sakura-drift",
+  "ocean-caustics",
+  "gilded-lunar",
 ] as const;
 
 export const GLASS_THEME_BASE_META: readonly GlassThemeBaseDescriptor[] = [
   {
-    id: 'pure',
-    label: '纯净官方',
-    note: '仅叠加纯净液态玻璃，保留最通透的原版无纹理质感',
+    id: "pure",
+    label: "纯净官方",
+    note: "保留官方原生纯色与纯净液态玻璃质感，不额外叠加氛围光场与光学纹理",
     swatchCss:
-      'linear-gradient(135deg, rgba(255, 255, 255, 0.42) 0%, rgba(148, 163, 184, 0.22) 48%, rgba(255, 255, 255, 0.32) 100%), linear-gradient(180deg, #273244 0%, #1a2232 100%)',
+      "linear-gradient(135deg, rgba(255, 255, 255, 0.34) 0%, rgba(148, 163, 184, 0.14) 50%, rgba(255, 255, 255, 0.22) 100%), linear-gradient(180deg, #273040 0%, #181e2c 100%)",
   },
   {
-    id: 'starry-violet',
-    label: '星语紫夜',
-    note: '斜竖紫夜流光光纹 + 星紫/靛蓝双焦星晕 + 细碎微星点阵，复刻猫猫壁纸经典',
+    id: "starry-violet",
+    label: "星语紫夜",
+    note: "1:1 复刻 AGY 星语紫夜：深紫夜幕、薰衣草顶边高光、135° 纤细流光丝纹与微星光晕",
     swatchCss:
-      'radial-gradient(circle at 80% 24%, rgba(240, 197, 255, 0.88) 0 1.4px, transparent 2.4px), radial-gradient(circle at 26% 74%, rgba(196, 181, 253, 0.76) 0 1px, transparent 2px), repeating-linear-gradient(135deg, transparent 0 5px, rgba(185, 148, 238, 0.36) 5px 6.5px), radial-gradient(ellipse at 12% 10%, rgba(168, 142, 229, 0.72), transparent 64%), radial-gradient(ellipse at 90% 96%, rgba(236, 120, 184, 0.48), transparent 62%), linear-gradient(135deg, #17102c 0%, #241948 54%, #151c3a 100%)',
+      "radial-gradient(circle at 82% 24%, rgba(240, 197, 255, 0.92) 0 1px, transparent 2px), radial-gradient(circle at 24% 72%, rgba(196, 181, 253, 0.78) 0 0.85px, transparent 1.8px), repeating-linear-gradient(135deg, transparent 0 6px, rgba(185, 148, 238, 0.22) 6px 6.8px), radial-gradient(ellipse at 12% 8%, rgba(168, 142, 229, 0.62), transparent 64%), radial-gradient(ellipse at 90% 96%, rgba(236, 120, 184, 0.36), transparent 62%), linear-gradient(145deg, #151221 0%, #201936 52%, #120f1c 100%)",
   },
   {
-    id: 'emerald-stars',
-    label: '翠星漫野',
-    note: '翡翠森系柔光光晕 + 错落散布的大小与倾角各异实心/轻描边绿色五角星点阵',
+    id: "emerald-stars",
+    label: "翠星漫野",
+    note: "深幽松林极光与清露竹雾底韵，融合翡翠柔光带与远近层次微星萤火",
     swatchCss:
-      'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 36 22\'%3E%3Cpolygon points=\'10,3 11.1,6.1 14.4,6.2 11.8,8.2 12.7,11.3 10,9.5 7.3,11.3 8.2,8.2 5.6,6.2 8.9,6.1\' fill=\'%2334d399\' fill-opacity=\'0.95\'/%3E%3Cpolygon points=\'25,8 25.8,10.3 28.2,10.4 26.3,11.9 27,14.2 25,12.8 23,14.2 23.7,11.9 21.8,10.4 24.2,10.3\' fill=\'none\' stroke=\'%236ee7b7\' stroke-width=\'1.1\' stroke-opacity=\'0.95\'/%3E%3Cpolygon points=\'18,14 18.6,15.6 20.3,15.7 19,16.7 19.4,18.3 18,17.4 16.6,18.3 17,16.7 15.7,15.7 17.4,15.6\' fill=\'%2310b981\' fill-opacity=\'0.9\'/%3E%3C/svg%3E"), radial-gradient(circle at 18% 22%, rgba(52, 211, 153, 0.54), transparent 60%), radial-gradient(circle at 86% 84%, rgba(16, 185, 129, 0.44), transparent 62%), linear-gradient(135deg, #092119 0%, #0f3528 52%, #0a2520 100%)',
+      "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 22'%3E%3Cpath d='M11 4.2 L11.55 6.45 L13.8 7 L11.55 7.55 L11 9.8 L10.45 7.55 L8.2 7 L10.45 6.45 Z' fill='%23a7f3d0' fill-opacity='0.92'/%3E%3Ccircle cx='25' cy='8.5' r='2.1' fill='%2334d399' fill-opacity='0.22'/%3E%3Ccircle cx='25' cy='8.5' r='0.9' fill='%23a7f3d0' fill-opacity='0.95'/%3E%3Ccircle cx='18.5' cy='15.2' r='0.75' fill='%236ee7b7' fill-opacity='0.85'/%3E%3Ccircle cx='7.5' cy='15.8' r='0.6' fill='%235eead4' fill-opacity='0.78'/%3E%3C/svg%3E\"), linear-gradient(128deg, rgba(16, 185, 129, 0.38) 0%, rgba(45, 212, 191, 0.14) 45%, transparent 72%), radial-gradient(ellipse at 16% 18%, rgba(52, 211, 153, 0.44), transparent 62%), radial-gradient(ellipse at 86% 88%, rgba(20, 184, 166, 0.34), transparent 62%), linear-gradient(145deg, #0a1412 0%, #112822 52%, #0c1b19 100%)",
   },
   {
-    id: 'sakura-drift',
-    label: '樱雪浮岚',
-    note: '绯樱暖霞柔晕 + 斜飘半透明五瓣樱影与冰晶菱光点，浅色温润治愈、深色宛如夜樱飘雪',
+    id: "sakura-drift",
+    label: "樱雪浮岚",
+    note: "夜樱绯紫雾晕与晨樱云霞暖白，轻盈柔焦落樱薄岚光带与细腻冰晶微芒",
     swatchCss:
-      'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 36 22\'%3E%3Cg fill=\'%23f9a8d4\' fill-opacity=\'0.92\' transform=\'translate(11 9) rotate(-18)\'%3E%3Cellipse cx=\'0\' cy=\'-3.2\' rx=\'1.5\' ry=\'2.7\'/%3E%3Cellipse cx=\'3\' cy=\'-1\' rx=\'1.5\' ry=\'2.7\' transform=\'rotate(72 3 -1)\'/%3E%3Cellipse cx=\'1.9\' cy=\'2.5\' rx=\'1.5\' ry=\'2.7\' transform=\'rotate(144 1.9 2.5)\'/%3E%3Cellipse cx=\'-1.9\' cy=\'2.5\' rx=\'1.5\' ry=\'2.7\' transform=\'rotate(216 -1.9 2.5)\'/%3E%3Cellipse cx=\'-3\' cy=\'-1\' rx=\'1.5\' ry=\'2.7\' transform=\'rotate(288 -3 -1)\'/%3E%3C/g%3E%3Cpolygon points=\'26,5 27.1,7.9 30,9 27.1,10.1 26,13 24.9,10.1 22,9 24.9,7.9\' fill=\'%23fce7f3\' fill-opacity=\'0.92\'/%3E%3Ccircle cx=\'20\' cy=\'16.5\' r=\'1.2\' fill=\'%23fbcfe8\' fill-opacity=\'0.82\'/%3E%3C/svg%3E"), radial-gradient(circle at 18% 20%, rgba(244, 114, 182, 0.56), transparent 62%), radial-gradient(circle at 84% 82%, rgba(251, 113, 133, 0.44), transparent 62%), linear-gradient(135deg, #2b1325 0%, #3d1c34 52%, #241830 100%)',
+      "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 22'%3E%3Cpath d='M12.2 5.4 C14.6 5.9 15.2 8.9 12.6 11.4 C10.4 9.5 10.1 6.7 12.2 5.4 Z' fill='%23f9a8d4' fill-opacity='0.86'/%3E%3Cpath d='M23.5 11.2 C25.2 11.7 25.4 13.8 23.6 15.3 C22.1 14 22 12.1 23.5 11.2 Z' fill='%23fbcfe8' fill-opacity='0.72'/%3E%3Cpath d='M26.5 4.4 L26.9 6.1 L28.6 6.5 L26.9 6.9 L26.5 8.6 L26.1 6.9 L24.4 6.5 L26.1 6.1 Z' fill='%23fce7f3' fill-opacity='0.92'/%3E%3Ccircle cx='8.2' cy='15.4' r='0.7' fill='%23e0f2fe' fill-opacity='0.82'/%3E%3C/svg%3E\"), linear-gradient(132deg, rgba(244, 114, 182, 0.36) 0%, rgba(192, 132, 252, 0.14) 50%, transparent 74%), radial-gradient(ellipse at 16% 18%, rgba(244, 114, 182, 0.46), transparent 62%), radial-gradient(ellipse at 86% 86%, rgba(192, 132, 252, 0.34), transparent 62%), linear-gradient(145deg, #160e18 0%, #2a1627 52%, #191224 100%)",
   },
   {
-    id: 'ocean-caustics',
-    label: '沧海浮光',
-    note: '冰川青与深海蓝极光晕 + 细腻水波焦散交错涟漪弧纹与浮光气泡，与液态玻璃折射绝配',
+    id: "ocean-caustics",
+    label: "沧海浮光",
+    note: "深海渊蓝极光与冰川天青，丝滑光学折射水波焦散弧光与微透深海光晕",
     swatchCss:
-      'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 36 22\'%3E%3Cpath d=\'M-2 15 Q9 6 19 13 T38 9\' fill=\'none\' stroke=\'%237dd3fc\' stroke-width=\'1.35\' stroke-opacity=\'0.88\'/%3E%3Cpath d=\'M-2 19 Q11 11 22 17 T38 14\' fill=\'none\' stroke=\'%2322d3ee\' stroke-width=\'1.05\' stroke-opacity=\'0.72\'/%3E%3Ccircle cx=\'12\' cy=\'7\' r=\'1.3\' fill=\'none\' stroke=\'%23bae6fd\' stroke-width=\'0.9\' stroke-opacity=\'0.85\'/%3E%3Ccircle cx=\'28\' cy=\'6\' r=\'0.9\' fill=\'%23e0f2fe\' fill-opacity=\'0.82\'/%3E%3C/svg%3E"), radial-gradient(circle at 18% 20%, rgba(56, 189, 248, 0.54), transparent 62%), radial-gradient(circle at 86% 84%, rgba(6, 182, 212, 0.48), transparent 64%), linear-gradient(135deg, #071e32 0%, #0b334f 52%, #082338 100%)',
+      "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 22'%3E%3Cpath d='M-2 15.5 C7 7.5 16 14.5 25 9.5 C29.5 7 33.5 8 38 11' fill='none' stroke='%237dd3fc' stroke-width='0.95' stroke-opacity='0.82'/%3E%3Cpath d='M-2 19 C9 12.5 18 18.5 28 13.5 C32 11.5 35 12 38 14.5' fill='none' stroke='%2338bdf8' stroke-width='0.75' stroke-opacity='0.62'/%3E%3Ccircle cx='13.2' cy='11.2' r='0.85' fill='%23e0f2fe' fill-opacity='0.92'/%3E%3Ccircle cx='25.4' cy='9.4' r='0.7' fill='%23bae6fd' fill-opacity='0.82'/%3E%3C/svg%3E\"), linear-gradient(126deg, rgba(56, 189, 248, 0.36) 0%, rgba(34, 211, 238, 0.16) 46%, transparent 72%), radial-gradient(ellipse at 16% 16%, rgba(56, 189, 248, 0.44), transparent 62%), radial-gradient(ellipse at 86% 88%, rgba(6, 182, 212, 0.38), transparent 64%), linear-gradient(145deg, #09121d 0%, #0e243a 52%, #0a1b2b 100%)",
   },
   {
-    id: 'gilded-lunar',
-    label: '鎏金织月',
-    note: '琥珀暖金与玄夜紫月晕 + 纤细鎏金同心星轨弧、新月微影与金砂星尘，夜间护眼高雅质感',
+    id: "gilded-lunar",
+    label: "鎏金织月",
+    note: "黑曜玄夜暖金与宣纸淡金底韵，纤细天文星轨弧线、柔光月晕与细腻金砂微尘",
     swatchCss:
-      'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 36 22\'%3E%3Cpath d=\'M-2 21 A24 24 0 0 1 28 2\' fill=\'none\' stroke=\'%23fbbf24\' stroke-width=\'1\' stroke-opacity=\'0.8\'/%3E%3Cpath d=\'M4 22 A18 18 0 0 1 33 7\' fill=\'none\' stroke=\'%23f59e0b\' stroke-width=\'0.8\' stroke-opacity=\'0.6\'/%3E%3Cpath d=\'M25.5 5.2 A4.3 4.3 0 1 0 28.8 12.1 A3.3 3.3 0 1 1 25.5 5.2 Z\' fill=\'%23fde68a\' fill-opacity=\'0.95\'/%3E%3Ccircle cx=\'11\' cy=\'8\' r=\'1\' fill=\'%23fde68a\' fill-opacity=\'0.88\'/%3E%3Ccircle cx=\'17\' cy=\'15\' r=\'0.8\' fill=\'%23fcd34d\' fill-opacity=\'0.78\'/%3E%3C/svg%3E"), radial-gradient(circle at 82% 22%, rgba(251, 191, 36, 0.48), transparent 58%), radial-gradient(circle at 18% 82%, rgba(139, 92, 246, 0.42), transparent 62%), linear-gradient(135deg, #1b1328 0%, #2b1e30 52%, #191421 100%)',
+      "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 22'%3E%3Cpath d='M-2 20.5 A25 25 0 0 1 28.5 2' fill='none' stroke='%23f5c876' stroke-width='0.75' stroke-opacity='0.76'/%3E%3Cpath d='M5 22 A19 19 0 0 1 33 7.5' fill='none' stroke='%23f59e0b' stroke-width='0.6' stroke-opacity='0.5' stroke-dasharray='7 3'/%3E%3Cpath d='M26.2 5 A3.6 3.6 0 1 0 28.9 10.8 A2.8 2.8 0 1 1 26.2 5 Z' fill='%23fde68a' fill-opacity='0.94'/%3E%3Ccircle cx='10.5' cy='8.4' r='0.75' fill='%23fde68a' fill-opacity='0.88'/%3E%3Ccircle cx='17.2' cy='14.8' r='0.6' fill='%23fcd34d' fill-opacity='0.78'/%3E%3C/svg%3E\"), radial-gradient(ellipse at 84% 18%, rgba(245, 190, 96, 0.44), transparent 58%), radial-gradient(ellipse at 14% 86%, rgba(147, 112, 219, 0.34), transparent 62%), linear-gradient(145deg, #121018 0%, #211a26 52%, #17131e 100%)",
   },
 ] as const;
 
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
-  themeMode: 'glass',
-  glassBasePolarity: 'dark',
-  accentMode: 'system',
-  accent: '#0078d4',
-  glassPreset: 'clear',
-  glassThemeBase: 'pure',
+  themeMode: "glass",
+  glassBasePolarity: "dark",
+  accentMode: "system",
+  accent: "#0078d4",
+  glassPreset: "clear",
+  glassThemeBase: "pure",
   glassRegions: {
     surface: { ...GLASS_PRESETS.clear.surface },
     card: { ...GLASS_PRESETS.clear.card },
     overlay: { ...GLASS_PRESETS.clear.overlay },
     control: { ...GLASS_PRESETS.clear.control },
   },
-  glassColor: '#ffffff',
+  glassColor: "#ffffff",
   glassDarkSeparate: true,
-  glassDarkColor: '#000000',
+  glassDarkColor: "#000000",
   glassFidelity: 100,
   fresnelStrength: 100,
   wallpaperDim: 58,
-  thinkingMode: 'off',
+  thinkingMode: "off",
   leftSidebarGlass: true,
   titlebarGlass: true,
   rightSidebarGlass: true,
   rightSidebarFullClear: false,
   perSurfaceOverrides: {},
   glassZones: {
-    shellFrame: { mode: 'inherit' },
-    rightSidebar: { mode: 'inherit' },
-    mainCanvas: { mode: 'inherit' },
-    workPanels: { mode: 'inherit' },
-    composer: { mode: 'inherit' },
-    overlays: { mode: 'inherit' },
-    userBubble: { mode: 'inherit' },
-    overviewPanel: { mode: 'inherit' },
+    shellFrame: { mode: "inherit" },
+    rightSidebar: { mode: "inherit" },
+    mainCanvas: { mode: "inherit" },
+    workPanels: { mode: "inherit" },
+    composer: { mode: "inherit" },
+    overlays: { mode: "inherit" },
+    userBubble: { mode: "inherit" },
+    overviewPanel: { mode: "inherit" },
   },
-  sidebarCornerRadius: 'native',
+  sidebarCornerRadius: "native",
   sidebarSquareCorners: {
     tl: false,
     tr: false,
@@ -557,25 +557,25 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   },
   uiColorCustom: {
     enabled: false,
-    send: '',
-    link: '',
-    fileIcon: '',
-    tab: '',
-    deepDiving: '',
+    send: "",
+    link: "",
+    fileIcon: "",
+    tab: "",
+    deepDiving: "",
   },
-  caretColor: '',
+  caretColor: "",
   typography: {
     light: {
-      headingColor: '',
-      textColor: '',
-      mutedColor: '',
+      headingColor: "",
+      textColor: "",
+      mutedColor: "",
     },
     dark: {
-      headingColor: '',
-      textColor: '',
-      mutedColor: '',
+      headingColor: "",
+      textColor: "",
+      mutedColor: "",
     },
-    fontFamily: '',
-    codeFontFamily: '',
+    fontFamily: "",
+    codeFontFamily: "",
   },
 };

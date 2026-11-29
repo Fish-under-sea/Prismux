@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from "react";
 import {
   GLASS_REGION_LIMITS,
   GLASS_THEME_BASE_META,
@@ -6,17 +6,17 @@ import {
   type GlassPreset,
   type GlassThemeBase,
   type ThemeMode,
-} from './types.js';
+} from "./types.js";
 import {
   applyGlassPreset,
   resolveBasePolarity,
   setGlassThemeBaseWithAutoWake,
   setThemeModeWithGlassAutoWake,
-} from './glassEngine.js';
-import { normalizeHex } from './colorUtils.js';
-import { CelestialThemeCapsule } from './CelestialThemeCapsule.js';
-import { FloatingColorPopover } from './FloatingColorPopover.js';
-import { GlassZoneConfigurator } from './GlassZoneConfigurator.js';
+} from "./glassEngine.js";
+import { normalizeHex } from "./colorUtils.js";
+import { CelestialThemeCapsule } from "./CelestialThemeCapsule.js";
+import { FloatingColorPopover } from "./FloatingColorPopover.js";
+import { GlassZoneConfigurator } from "./GlassZoneConfigurator.js";
 
 export interface InlineAppearanceStudioProps {
   config: AppearanceConfig;
@@ -43,7 +43,7 @@ export interface InlineAppearanceStudioProps {
   className?: string;
 }
 
-type InlineColorSlot = 'accent' | 'glassColor' | 'glassDarkColor';
+type InlineColorSlot = "accent" | "glassColor" | "glassDarkColor";
 
 interface InlinePickerState {
   slot: InlineColorSlot;
@@ -53,26 +53,26 @@ interface InlinePickerState {
 }
 
 const MODE_LABELS: Record<ThemeMode, string> = {
-  light: '浅色',
-  dark: '深色',
-  glass: '玻璃',
+  light: "浅色",
+  dark: "深色",
+  glass: "玻璃",
 };
 
 const PRESET_OPTIONS: ReadonlyArray<{ id: GlassPreset; label: string }> = [
-  { id: 'off', label: '关闭' },
-  { id: 'light', label: '轻透' },
-  { id: 'balanced', label: '均衡' },
-  { id: 'clear', label: '全透' },
-  { id: 'custom', label: '自定义' },
+  { id: "off", label: "关闭" },
+  { id: "light", label: "轻透" },
+  { id: "balanced", label: "均衡" },
+  { id: "clear", label: "全透" },
+  { id: "custom", label: "自定义" },
 ];
 
 const QUICK_ACCENT_SWATCHES: ReadonlyArray<{ hex: string; label: string }> = [
-  { hex: '#5e9bff', label: '晴空蓝' },
-  { hex: '#38bdf8', label: '冰川青' },
-  { hex: '#8b5cf6', label: '星语紫' },
-  { hex: '#f472b6', label: '樱花粉' },
-  { hex: '#10b981', label: '薄荷绿' },
-  { hex: '#f59e0b', label: '琥珀橙' },
+  { hex: "#5e9bff", label: "晴空蓝" },
+  { hex: "#38bdf8", label: "冰川青" },
+  { hex: "#8b5cf6", label: "星语紫" },
+  { hex: "#f472b6", label: "樱花粉" },
+  { hex: "#10b981", label: "薄荷绿" },
+  { hex: "#f59e0b", label: "琥珀橙" },
 ];
 
 /**
@@ -84,33 +84,33 @@ export function InlineAppearanceStudio({
   config,
   onChange,
   onThemeModeChange,
-  systemAccent = '',
+  systemAccent = "",
   onBack,
-  backLabel = '返回壁纸',
-  title = '外观与玻璃',
+  backLabel = "返回壁纸",
+  title = "外观与玻璃",
   onOpenFullSettings,
-  fullSettingsLabel = '打开完整外观设置 ↗',
+  fullSettingsLabel = "打开完整外观设置 ↗",
   popoverPortalContainer,
   className,
 }: InlineAppearanceStudioProps) {
   const [picker, setPicker] = useState<InlinePickerState | null>(null);
 
   const polarity = resolveBasePolarity(config);
-  const fallbackAccent = polarity === 'light' ? '#005fb8' : '#5e9bff';
+  const fallbackAccent = polarity === "light" ? "#005fb8" : "#5e9bff";
   const cleanAccent = normalizeHex(config.accent, true);
-  const accentCleared = config.accentMode === 'custom' && !cleanAccent;
+  const accentCleared = config.accentMode === "custom" && !cleanAccent;
   const effectiveAccent = accentCleared
     ? fallbackAccent
-    : normalizeHex(config.accentMode === 'custom' ? config.accent : systemAccent, true) ||
+    : normalizeHex(config.accentMode === "custom" ? config.accent : systemAccent, true) ||
       fallbackAccent;
 
   const summaryBadge = useMemo(() => {
     const modeLabel = MODE_LABELS[config.themeMode];
-    if (config.themeMode === 'glass') {
-      const preset = PRESET_OPTIONS.find((p) => p.id === config.glassPreset)?.label ?? '均衡';
+    if (config.themeMode === "glass") {
+      const preset = PRESET_OPTIONS.find((p) => p.id === config.glassPreset)?.label ?? "均衡";
       return `${modeLabel} · ${preset}`;
     }
-    return config.accentMode === 'system' ? `${modeLabel} · 跟随系统` : `${modeLabel} · 自定义`;
+    return config.accentMode === "system" ? `${modeLabel} · 跟随系统` : `${modeLabel} · 自定义`;
   }, [config.accentMode, config.glassPreset, config.themeMode]);
 
   const handleModeChange = useCallback(
@@ -127,13 +127,13 @@ export function InlineAppearanceStudio({
   const handleSelectPreset = useCallback(
     (preset: GlassPreset) => {
       const next = applyGlassPreset(config, preset);
-      if (preset !== 'off' && config.themeMode !== 'glass') {
+      if (preset !== "off" && config.themeMode !== "glass") {
         if (onThemeModeChange) {
-          onChange({ ...next, themeMode: 'glass' });
-          onThemeModeChange('glass');
+          onChange({ ...next, themeMode: "glass" });
+          onThemeModeChange("glass");
           return;
         }
-        onChange({ ...next, themeMode: 'glass' });
+        onChange({ ...next, themeMode: "glass" });
         return;
       }
       onChange(next);
@@ -143,18 +143,12 @@ export function InlineAppearanceStudio({
 
   const handleSelectThemeBase = useCallback(
     (base: GlassThemeBase) => {
-      const next = setGlassThemeBaseWithAutoWake(config, base);
-      if (base !== 'pure' && config.themeMode !== 'glass' && onThemeModeChange) {
-        onChange(next);
-        onThemeModeChange('glass');
-        return;
-      }
-      onChange(next);
+      onChange(setGlassThemeBaseWithAutoWake(config, base));
     },
-    [config, onChange, onThemeModeChange],
+    [config, onChange],
   );
 
-  const activeThemeBase: GlassThemeBase = config.glassThemeBase ?? 'pure';
+  const activeThemeBase: GlassThemeBase = config.glassThemeBase ?? "pure";
   const activeThemeBaseMeta =
     GLASS_THEME_BASE_META.find((item) => item.id === activeThemeBase) ?? GLASS_THEME_BASE_META[0]!;
 
@@ -170,29 +164,36 @@ export function InlineAppearanceStudio({
   };
 
   const applyPickerColor = (slot: InlineColorSlot, hex: string) => {
-    if (slot === 'accent') {
-      onChange({ ...config, accentMode: 'custom', accent: hex });
-    } else if (slot === 'glassColor') {
-      onChange({ ...config, glassColor: hex || '#ffffff' });
+    if (slot === "accent") {
+      onChange({ ...config, accentMode: "custom", accent: hex });
+    } else if (slot === "glassColor") {
+      onChange({ ...config, glassColor: hex || "#ffffff" });
     } else {
-      onChange({ ...config, glassDarkColor: hex || '#0d1524' });
+      onChange({ ...config, glassDarkColor: hex || "#0d1524" });
     }
   };
 
   const activePickerValue = useMemo(() => {
-    if (!picker) return '';
-    if (picker.slot === 'accent') {
-      return config.accentMode === 'custom' ? config.accent : effectiveAccent;
+    if (!picker) return "";
+    if (picker.slot === "accent") {
+      return config.accentMode === "custom" ? config.accent : effectiveAccent;
     }
-    if (picker.slot === 'glassColor') return config.glassColor;
+    if (picker.slot === "glassColor") return config.glassColor;
     return config.glassDarkColor;
-  }, [config.accent, config.accentMode, config.glassColor, config.glassDarkColor, effectiveAccent, picker]);
+  }, [
+    config.accent,
+    config.accentMode,
+    config.glassColor,
+    config.glassDarkColor,
+    effectiveAccent,
+    picker,
+  ]);
 
-  const isGlassMode = config.themeMode === 'glass';
+  const isGlassMode = config.themeMode === "glass";
 
   return (
     <div
-      className={['pmx-appearance', 'pmx-inline-studio', className ?? ''].filter(Boolean).join(' ')}
+      className={["pmx-appearance", "pmx-inline-studio", className ?? ""].filter(Boolean).join(" ")}
       data-pmx-inline-appearance-studio="1"
     >
       {/* Top sticky navigation bar */}
@@ -229,17 +230,13 @@ export function InlineAppearanceStudio({
                 type="button"
                 className="pbtn sm al"
                 data-pmx-inline-wake-glass="1"
-                onClick={() => handleModeChange('glass')}
+                onClick={() => handleModeChange("glass")}
               >
                 开启液态玻璃
               </button>
             ) : null}
           </div>
-          <CelestialThemeCapsule
-            mode={config.themeMode}
-            compact
-            onChange={handleModeChange}
-          />
+          <CelestialThemeCapsule mode={config.themeMode} compact onChange={handleModeChange} />
         </section>
 
         {/* Section 2: Global Glass Presets, Dimming & Accent / Tint */}
@@ -258,7 +255,7 @@ export function InlineAppearanceStudio({
               <button
                 key={opt.id}
                 type="button"
-                className={config.glassPreset === opt.id ? 'on' : ''}
+                className={config.glassPreset === opt.id ? "on" : ""}
                 data-glass-preset={opt.id}
                 aria-pressed={config.glassPreset === opt.id}
                 onClick={() => handleSelectPreset(opt.id)}
@@ -306,38 +303,36 @@ export function InlineAppearanceStudio({
             <div className="pmx-inline-swatches">
               <button
                 type="button"
-                className={`pbtn sm pmx-inline-mini-btn${config.accentMode === 'system' ? ' al' : ''}`}
-                aria-pressed={config.accentMode === 'system'}
-                onClick={() => onChange({ ...config, accentMode: 'system' })}
+                className={`pbtn sm pmx-inline-mini-btn${config.accentMode === "system" ? " al" : ""}`}
+                aria-pressed={config.accentMode === "system"}
+                onClick={() => onChange({ ...config, accentMode: "system" })}
               >
                 系统
               </button>
               {QUICK_ACCENT_SWATCHES.map((sw) => {
                 const active =
-                  config.accentMode === 'custom' && cleanAccent === sw.hex.toLowerCase();
+                  config.accentMode === "custom" && cleanAccent === sw.hex.toLowerCase();
                 return (
                   <button
                     key={sw.hex}
                     type="button"
-                    className={`pmx-inline-dot${active ? ' on' : ''}`}
+                    className={`pmx-inline-dot${active ? " on" : ""}`}
                     style={{ backgroundColor: sw.hex }}
                     aria-label={`选择强调色 ${sw.label}`}
                     aria-pressed={active}
-                    onClick={() => onChange({ ...config, accentMode: 'custom', accent: sw.hex })}
+                    onClick={() => onChange({ ...config, accentMode: "custom", accent: sw.hex })}
                   />
                 );
               })}
               <button
                 type="button"
-                className={`typo-pill-btn pmx-inline-color-pill${picker?.slot === 'accent' ? ' on' : ''}`}
-                aria-expanded={picker?.slot === 'accent'}
+                className={`typo-pill-btn pmx-inline-color-pill${picker?.slot === "accent" ? " on" : ""}`}
+                aria-expanded={picker?.slot === "accent"}
                 aria-label="自定义强调色"
-                onClick={(e) =>
-                  togglePicker('accent', '强调色', effectiveAccent, e.currentTarget)
-                }
+                onClick={(e) => togglePicker("accent", "强调色", effectiveAccent, e.currentTarget)}
               >
                 <i className="typo-dot" style={{ background: effectiveAccent }} />
-                <span className="typo-hex mono">{accentCleared ? '默认' : effectiveAccent}</span>
+                <span className="typo-hex mono">{accentCleared ? "默认" : effectiveAccent}</span>
               </button>
             </div>
           </div>
@@ -348,7 +343,7 @@ export function InlineAppearanceStudio({
             <div className="pmx-inline-swatches">
               <button
                 type="button"
-                className={`pbtn sm pmx-inline-mini-btn${config.glassDarkSeparate ? ' al' : ''}`}
+                className={`pbtn sm pmx-inline-mini-btn${config.glassDarkSeparate ? " al" : ""}`}
                 aria-pressed={config.glassDarkSeparate}
                 onClick={() =>
                   onChange({ ...config, glassDarkSeparate: !config.glassDarkSeparate })
@@ -358,14 +353,14 @@ export function InlineAppearanceStudio({
               </button>
               <button
                 type="button"
-                className={`typo-pill-btn pmx-inline-color-pill${picker?.slot === 'glassColor' ? ' on' : ''}`}
-                aria-expanded={picker?.slot === 'glassColor'}
-                aria-label={config.glassDarkSeparate ? '浅色玻璃底色' : '玻璃底色'}
+                className={`typo-pill-btn pmx-inline-color-pill${picker?.slot === "glassColor" ? " on" : ""}`}
+                aria-expanded={picker?.slot === "glassColor"}
+                aria-label={config.glassDarkSeparate ? "浅色玻璃底色" : "玻璃底色"}
                 onClick={(e) =>
                   togglePicker(
-                    'glassColor',
-                    config.glassDarkSeparate ? '浅色玻璃底色' : '玻璃底色',
-                    '#ffffff',
+                    "glassColor",
+                    config.glassDarkSeparate ? "浅色玻璃底色" : "玻璃底色",
+                    "#ffffff",
                     e.currentTarget,
                   )
                 }
@@ -376,11 +371,11 @@ export function InlineAppearanceStudio({
               {config.glassDarkSeparate ? (
                 <button
                   type="button"
-                  className={`typo-pill-btn pmx-inline-color-pill${picker?.slot === 'glassDarkColor' ? ' on' : ''}`}
-                  aria-expanded={picker?.slot === 'glassDarkColor'}
+                  className={`typo-pill-btn pmx-inline-color-pill${picker?.slot === "glassDarkColor" ? " on" : ""}`}
+                  aria-expanded={picker?.slot === "glassDarkColor"}
                   aria-label="深色玻璃底色"
                   onClick={(e) =>
-                    togglePicker('glassDarkColor', '深色玻璃底色', '#0d1524', e.currentTarget)
+                    togglePicker("glassDarkColor", "深色玻璃底色", "#0d1524", e.currentTarget)
                   }
                 >
                   <i className="typo-dot" style={{ background: config.glassDarkColor }} />
@@ -391,27 +386,23 @@ export function InlineAppearanceStudio({
           </div>
         </section>
 
-        {/* Section 2.5: Liquid Glass Theme Substrate (2x3 compact visual cards) */}
+        {/* Section 2.5: Universal Theme Substrate (2x3 compact visual cards — Light / Dark / Glass / Glass-off) */}
         <section className="pmx-inline-section" data-pmx-theme-base-section="1">
           <div className="pmx-inline-section__head">
             <span className="pmx-inline-section__title">主题基底</span>
-            <span className="pmx-inline-section__hint">{activeThemeBaseMeta.label}</span>
+            <span className="pmx-inline-section__hint">{activeThemeBaseMeta.label} · 全模式</span>
           </div>
           <div className="pmx-theme-base-note" data-pmx-theme-base-note="1">
-            {activeThemeBaseMeta.note}
+            浅色、深色与玻璃模式下均实时生效 · {activeThemeBaseMeta.note}
           </div>
-          <div
-            className="pmx-theme-base-grid is-compact"
-            role="group"
-            aria-label="液态玻璃主题基底"
-          >
+          <div className="pmx-theme-base-grid is-compact" role="group" aria-label="主题基底">
             {GLASS_THEME_BASE_META.map((item) => {
               const active = activeThemeBase === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  className={`pmx-theme-base-pill${active ? ' on' : ''}`}
+                  className={`pmx-theme-base-pill${active ? " on" : ""}`}
                   data-glass-theme-base={item.id}
                   aria-pressed={active}
                   aria-label={`${item.label}：${item.note}`}
@@ -439,7 +430,11 @@ export function InlineAppearanceStudio({
             compact
             showSaturation
             disabled={!isGlassMode}
-            disabledReason={!isGlassMode ? '当前为非玻璃模式，切至「玻璃」即可实时调节各分区通透度与模糊。' : undefined}
+            disabledReason={
+              !isGlassMode
+                ? "当前为非玻璃模式，切至「玻璃」即可实时调节各分区通透度与模糊。"
+                : undefined
+            }
           />
         </section>
       </div>
@@ -461,15 +456,15 @@ export function InlineAppearanceStudio({
       <FloatingColorPopover
         open={picker !== null}
         value={activePickerValue}
-        fallbackColor={picker?.fallbackColor ?? '#5e9bff'}
+        fallbackColor={picker?.fallbackColor ?? "#5e9bff"}
         anchorEl={picker?.anchorEl ?? null}
-        title={picker?.title ?? '选择颜色'}
+        title={picker?.title ?? "选择颜色"}
         portalContainer={popoverPortalContainer}
         onChange={(hex) => {
           if (picker) applyPickerColor(picker.slot, hex);
         }}
         onClear={() => {
-          if (picker) applyPickerColor(picker.slot, '');
+          if (picker) applyPickerColor(picker.slot, "");
         }}
         onClose={() => setPicker(null)}
       />
