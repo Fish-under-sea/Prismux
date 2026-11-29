@@ -1,4 +1,5 @@
 import "~/index.css";
+import "@prismux/appearance/styles.css";
 
 import {
   ChatAttachmentId,
@@ -192,7 +193,10 @@ function acquireAssetsTestEnv(): Disposable {
     [Symbol.dispose]() {
       document.documentElement.classList.remove("dark");
       document.documentElement.removeAttribute("data-pmx-glass");
+      document.documentElement.removeAttribute("data-pmx-glass-base");
+      document.documentElement.removeAttribute("data-pmx-ui-colors");
       document.documentElement.style.removeProperty("--pmx-accent");
+      document.documentElement.style.removeProperty("--primary-foreground");
       window.localStorage.removeItem(RIGHT_PANEL_ACTIVITY_ORDER_STORAGE_KEY);
       window.localStorage.removeItem("prismux.rightPanel.activityOrder.v4");
       useRightPanelStore.getState().resetActivityBarOrder();
@@ -476,5 +480,24 @@ describe("SessionAssetsPanel & Activity Bar (Chromium browser verification)", ()
     const lightGlassFg = resolveCssColorToRgb(getComputedStyle(titleEl).color, "#eef2f6");
     const lightGlassBg = resolveCssColorToRgb(getComputedStyle(header).backgroundColor, "#eef2f6");
     expect(contrastRatio(lightGlassFg, lightGlassBg)).toBeGreaterThanOrEqual(4.5);
+
+    // Light Liquid Glass + starry-violet substrate + custom UI colors: selected filter pill stays solid accent >= 4.5:1 without bottom-underline shadow
+    document.documentElement.setAttribute("data-pmx-glass-base", "starry-violet");
+    document.documentElement.setAttribute("data-pmx-ui-colors", "1");
+    document.documentElement.style.setProperty("--pmx-accent", "#0078d4");
+    document.documentElement.style.setProperty("--primary-foreground", "#ffffff");
+    const activeFilterPill = screen.container.querySelector<HTMLElement>(
+      '.pmx-assets-filter-pill[aria-selected="true"]',
+    )!;
+    const activePillStyle = getComputedStyle(activeFilterPill);
+    expect(activePillStyle.boxShadow).toBe("none");
+    expect(activePillStyle.backgroundImage).toBe("none");
+    expect(activePillStyle.backdropFilter).toBe("none");
+    const pillBg = resolveCssColorToRgb(activePillStyle.backgroundColor, "#eef2f6");
+    const pillFg = resolveCssColorToRgb(
+      activePillStyle.color,
+      `rgb(${pillBg[0]}, ${pillBg[1]}, ${pillBg[2]})`,
+    );
+    expect(contrastRatio(pillFg, pillBg)).toBeGreaterThanOrEqual(4.5);
   });
 });

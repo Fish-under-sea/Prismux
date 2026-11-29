@@ -65,13 +65,13 @@ html.dark .pmx-assets-pane {
 :root[data-pmx-glass="1"] .pmx-assets-pane {
   background: transparent;
   --pmx-assets-bg: transparent;
-  --pmx-assets-header-bg: color-mix(in srgb, var(--card, #ffffff) 78%, transparent);
-  --pmx-assets-card: color-mix(in srgb, var(--card, #ffffff) 76%, transparent);
-  --pmx-assets-card-hover: color-mix(in srgb, var(--card, #ffffff) 88%, transparent);
+  --pmx-assets-header-bg: rgba(255, 255, 255, 0.76);
+  --pmx-assets-card: rgba(255, 255, 255, 0.72);
+  --pmx-assets-card-hover: rgba(255, 255, 255, 0.88);
   --pmx-assets-fg: var(--foreground, #0f172a);
   --pmx-assets-muted: color-mix(in srgb, var(--foreground, #0f172a) 72%, transparent);
   --pmx-assets-border: color-mix(in srgb, var(--pmx-assets-fg) 13%, transparent);
-  --pmx-assets-field: color-mix(in srgb, var(--card, #ffffff) 68%, transparent);
+  --pmx-assets-field: rgba(255, 255, 255, 0.68);
   --pmx-assets-pill-bg: color-mix(in srgb, var(--pmx-assets-fg) 8%, transparent);
   --pmx-assets-pill-hover: color-mix(in srgb, var(--pmx-assets-fg) 13%, transparent);
   --pmx-assets-thumb-bg: color-mix(in srgb, var(--pmx-assets-fg) 7%, transparent);
@@ -81,9 +81,9 @@ html.dark .pmx-assets-pane {
 html.dark:root[data-pmx-glass="1"] .pmx-assets-pane {
   background: transparent;
   --pmx-assets-bg: transparent;
-  --pmx-assets-header-bg: color-mix(in srgb, var(--card, #181a20) 72%, transparent);
-  --pmx-assets-card: color-mix(in srgb, var(--card, #181a20) 70%, transparent);
-  --pmx-assets-card-hover: color-mix(in srgb, var(--card, #232732) 82%, transparent);
+  --pmx-assets-header-bg: rgba(20, 22, 30, 0.74);
+  --pmx-assets-card: rgba(24, 26, 36, 0.7);
+  --pmx-assets-card-hover: rgba(35, 39, 52, 0.82);
   --pmx-assets-fg: var(--foreground, #f1f5f9);
   --pmx-assets-muted: color-mix(in srgb, var(--foreground, #f1f5f9) 74%, transparent);
   --pmx-assets-border: rgba(255, 255, 255, 0.14);
@@ -198,11 +198,17 @@ html.dark:root[data-pmx-glass="1"] .pmx-assets-pane {
   box-shadow: 0 0 0 2px var(--pmx-assets-ring);
 }
 
-.pmx-assets-filter-pill[aria-selected="true"] {
-  background: var(--pmx-assets-accent);
-  border-color: var(--pmx-assets-accent);
-  color: var(--pmx-assets-accent-fg);
+/* Isolate solid accent filter capsules from global [data-pmx-glass-base] / [data-pmx-ui-colors] [role="tab"] overrides */
+.pmx-assets-pane .pmx-assets-filter-pill[aria-selected="true"] {
+  background: var(--pmx-assets-accent) !important;
+  border-color: var(--pmx-assets-accent) !important;
+  color: var(--pmx-assets-accent-fg) !important;
+  box-shadow: none !important;
   font-weight: 600;
+}
+
+.pmx-assets-pane .pmx-assets-filter-pill[aria-selected="true"]:focus-visible {
+  box-shadow: 0 0 0 2px var(--pmx-assets-ring) !important;
 }
 
 .pmx-assets-filter-count {
