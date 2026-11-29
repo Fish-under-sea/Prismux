@@ -62,17 +62,22 @@ import { McpSignInAction } from "./McpSignInAction";
 import * as DateTime from "effect/DateTime";
 import {
   AtomIcon,
+  BookOpenIcon,
   CheckIcon,
   ChevronDownIcon,
   CircleAlertIcon,
   CopyIcon,
   FileDiffIcon,
+  FileTextIcon,
+  LanguagesIcon,
   Loader2Icon,
   RotateCcwIcon,
   XIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useAssetUrls } from "../../assets/assetUrls";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { observeResize } from "../../lib/observeResize";
 import { resolveDiffThemeName } from "../../lib/diffRendering";
@@ -91,8 +96,11 @@ import type { MessageResolver } from "~/i18n/messages";
 import { LocalizedErrorCard } from "../../prismux/LocalizedErrorCard";
 import {
   ReasoningTranslationBody,
+  readLastActiveReasoningTranslationProvider,
+  shouldSkipReasoningTranslation,
   useReasoningTranslation,
 } from "../../prismux/reasoningTranslation";
+import type { ReasoningDisplayFormat } from "../../prismux/ReasoningTranslationBody";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { AgyTodoChecklist } from "./AgyTodoChecklist";
@@ -155,12 +163,22 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 const FROSTED_STEP_CARD_CLASS =
   "pmx-step-card mt-1 mb-1 ml-1 overflow-hidden rounded-xl text-foreground shadow-xs";
 
+const REASONING_FORMAT_TOOLTIPS = {
+  switchToPlain: msg("Switch to plain text mode", {
+    $context: "reasoning display format tooltip",
+  }),
+  switchToMarkdown: msg("Switch back to rich Markdown mode", {
+    $context: "reasoning display format tooltip",
+  }),
+} as const;
+
 function getInlineStepCopy(locale: string | undefined) {
   const zh = !locale || locale.toLowerCase().startsWith("zh");
   return {
-    viewFormatted: zh ? "查看格式" : "View formatted",
-    viewOriginal: zh ? "查看原文" : "View original",
+    plainTextMode: zh ? "文本模式" : "Plain text",
+    markdownMode: zh ? "富文本" : "Markdown",
     copy: zh ? "复制" : "Copy",
+    copied: zh ? "已复制" : "Copied",
     runCommand: zh ? "运行命令" : "Run command",
     exitCode: (code: number) => (zh ? `退出码 ${code}` : `Exit ${code}`),
     reasoningLive: zh ? "正在思考" : "Thinking",
@@ -602,7 +620,19 @@ function fileChangeActionPillClass(kind: FileChangeActionKind): string {
   }
 }
 
-export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
+export function ReasoningTraceContent({
+  entries,
+  renderMode = "markdown",
+  onToggleRenderMode,
+  embedded = false,
+  showQuickToggle = true,
+}: {
+  entries: ReadonlyArray<TimelineWorkEntry>;
+  renderMode?: ReasoningDisplayFormat | undefined;
+  onToggleRenderMode?: (() => void) | undefined;
+  embedded?: boolean | undefined;
+  showQuickToggle?: boolean | undefined;
+}) {
   const ctx = use(TimelineRowCtx);
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
@@ -631,7 +661,11 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
   return (
     <div
       data-reasoning-trace-content="true"
-      className="flex min-w-0 flex-col gap-2.5 text-xs leading-relaxed text-foreground/85 select-text"
+      data-render-mode={renderMode}
+      className={cn(
+        "flex min-w-0 flex-col text-xs leading-relaxed text-foreground/92 select-text",
+        embedded ? "gap-0" : "gap-2.5",
+      )}
     >
       {entries.map((entry) => {
         const streaming = isStreaming(entry);
@@ -640,11 +674,14 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
             key={entry.id}
             text={entry.detail ?? ""}
             running={streaming}
-            showQuickToggle
+            renderMode={renderMode}
+            onToggleRenderMode={onToggleRenderMode}
+            embedded={embedded}
+            showQuickToggle={showQuickToggle}
             renderSettingsLink={renderSettingsLink}
             renderContent={(displayText) => (
               <ChatMarkdown
-                className="text-foreground/85"
+                className="text-foreground/92"
                 text={displayText}
                 cwd={ctx.markdownCwd}
                 threadRef={ctx.threadRef ?? undefined}
@@ -687,21 +724,31 @@ function DshReasoningWorkEntryRow({
   readonly labelRef: React.RefObject<HTMLSpanElement | null>;
   readonly toggleExpanded: () => void;
   readonly handleRowKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void;
-  readonly stopRowToggle: (e: MouseEvent<HTMLDivElement>) => void;
+  readonly stopRowToggle: (e: { stopPropagation: () => void }) => void;
   readonly locale?: string | undefined;
 }) {
   const [showRawText, setShowRawText] = useState(false);
+  const { copied, copy: copyReasoning } = useCopyTextButton();
+  const gt = useGT();
+  const messages = useMessages();
   const inlineCopy = getInlineStepCopy(locale);
+  const rawDetail = workEntry.detail ?? "";
+  const renderMode: ReasoningDisplayFormat = showRawText ? "plain" : "markdown";
+  const translationProvider = useClientSettings(
+    (settings) => settings.reasoningTranslationProvider,
+  );
   const previewTranslation = useReasoningTranslation({
-    text: workEntry.detail ?? "",
+    text: rawDetail,
     running: isReasoningLive,
     enabled: !expanded,
   });
-  const bodyTranslationEnabled = useReasoningTranslation({
-    text: workEntry.detail ?? "",
-    running: isReasoningLive,
-    enabled: expanded,
-  }).enabled;
+  const isTranslationActive =
+    translationProvider !== "off" && !shouldSkipReasoningTranslation(rawDetail);
+  const canShowOffQuickTranslate =
+    translationProvider === "off" && !shouldSkipReasoningTranslation(rawDetail);
+  const lastActiveProvider = canShowOffQuickTranslate
+    ? readLastActiveReasoningTranslationProvider()
+    : null;
   const previewSourceText =
     previewTranslation.enabled && previewTranslation.translatedFragmentCount > 0
       ? previewTranslation.displayText
@@ -714,6 +761,10 @@ function DshReasoningWorkEntryRow({
     ? `${reasoningTitleLabel} · ${reasoningSummaryLine}`
     : reasoningTitleLabel;
 
+  const toggleRenderMode = () => {
+    setShowRawText((prev) => !prev);
+  };
+
   return (
     <div
       data-work-entry-id={workEntry.id}
@@ -721,18 +772,24 @@ function DshReasoningWorkEntryRow({
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
       data-reasoning-row="true"
       data-reasoning-expanded={String(expanded)}
+      data-reasoning-surface={expanded ? "card" : "pill"}
       data-state={isReasoningLive ? "running" : "ok"}
       data-preview={!expanded && Boolean(reasoningSummaryLine) ? "true" : undefined}
       onClick={canExpandProjectedItem ? toggleExpanded : undefined}
-      className="flex w-full min-w-0 flex-col"
+      className={cn(
+        "flex w-full min-w-0 flex-col",
+        expanded
+          ? "pmx-step-card pmx-reasoning-card my-1 rounded-xl text-foreground shadow-xs"
+          : "pmx-reasoning-pill rounded-xl",
+      )}
     >
       <div
         data-disclosure-header="true"
         data-open={expanded ? "true" : undefined}
         className={cn(
-          "flex min-w-0 items-center",
+          "flex min-w-0 items-center gap-2",
           expanded
-            ? "sticky top-0 z-10 bg-background [[data-pmx-glass='1']_&]:bg-card [[data-pmx-glass='1']_&]:backdrop-blur-md"
+            ? "pmx-reasoning-header pmx-hairline-b sticky top-0 z-10 px-3 py-1.5"
             : "bg-transparent",
         )}
       >
@@ -747,6 +804,7 @@ function DshReasoningWorkEntryRow({
           onKeyDown={canExpandProjectedItem ? handleRowKeyDown : undefined}
           className={cn(
             "group/disclosure-row relative flex h-6 min-w-0 flex-1 items-center overflow-hidden rounded-md text-left text-muted-foreground transition-colors duration-200 ease-out select-none hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none",
+            expanded && "text-foreground/90",
             canExpandProjectedItem && "cursor-pointer",
           )}
         >
@@ -757,7 +815,10 @@ function DshReasoningWorkEntryRow({
             expandable={canExpandProjectedItem}
             expanded={expanded}
             groupScope="disclosure-row"
-            iconClassName="mr-1.5 text-muted-foreground group-hover/disclosure-row:text-foreground"
+            iconClassName={cn(
+              "mr-1.5 group-hover/disclosure-row:text-foreground",
+              expanded ? "text-foreground/85" : "text-muted-foreground",
+            )}
             liveDot={false}
           />
           <span
@@ -766,7 +827,10 @@ function DshReasoningWorkEntryRow({
           >
             <span
               data-reasoning-title="true"
-              className="shrink-0 font-normal text-muted-foreground transition-colors group-hover/disclosure-row:text-foreground"
+              className={cn(
+                "shrink-0 transition-colors group-hover/disclosure-row:text-foreground",
+                expanded ? "font-medium text-foreground/92" : "font-normal text-muted-foreground",
+              )}
             >
               {reasoningTitleLabel}
             </span>
@@ -775,7 +839,7 @@ function DshReasoningWorkEntryRow({
                 <span
                   aria-hidden="true"
                   data-reasoning-separator="true"
-                  className="mx-2 size-0.5 shrink-0 rounded-full bg-muted-foreground/60"
+                  className="mx-2 size-0.5 shrink-0 rounded-full bg-muted-foreground/60 [[data-pmx-glass='1']_&]:bg-foreground/45"
                 />
                 <span
                   data-reasoning-summary-preview="true"
@@ -801,6 +865,103 @@ function DshReasoningWorkEntryRow({
             ) : null}
           </span>
         </div>
+
+        {expanded && !isTranslationActive && rawDetail.trim().length > 0 ? (
+          <div
+            data-reasoning-header-actions="true"
+            onClick={stopRowToggle}
+            onKeyDown={stopRowToggle}
+            className="flex shrink-0 flex-wrap items-center gap-1.5"
+          >
+            {canShowOffQuickTranslate ? (
+              lastActiveProvider ? (
+                <button
+                  type="button"
+                  data-slot="reasoning-translation-quick-toggle"
+                  data-quick-toggle-mode="resume"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void import("../../hooks/useSettings")
+                      .then((mod) =>
+                        mod.persistClientSettingsPatch?.({
+                          reasoningTranslationProvider: lastActiveProvider,
+                        }),
+                      )
+                      .catch(() => undefined);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-2xs font-medium text-foreground/78 transition-colors duration-150 hover:border-border/55 hover:bg-background/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none [[data-pmx-glass='1']_&]:hover:border-foreground/18 [[data-pmx-glass='1']_&]:hover:bg-foreground/8"
+                >
+                  <LanguagesIcon className="size-3 shrink-0 text-primary/85" aria-hidden="true" />
+                  <span>{gt("Translate reasoning")}</span>
+                </button>
+              ) : (
+                <Link
+                  to="/settings/chat"
+                  hash="reasoning-translation"
+                  data-slot="reasoning-translation-quick-toggle"
+                  onClick={stopRowToggle}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-2xs font-medium text-foreground/78 transition-colors duration-150 hover:border-border/55 hover:bg-background/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none [[data-pmx-glass='1']_&]:hover:border-foreground/18 [[data-pmx-glass='1']_&]:hover:bg-foreground/8"
+                >
+                  <LanguagesIcon className="size-3 shrink-0 text-primary/85" aria-hidden="true" />
+                  <span>{gt("Reasoning translation")}</span>
+                </Link>
+              )
+            ) : null}
+
+            <Tooltip>
+              <TooltipTrigger
+                data-slot="reasoning-render-mode-toggle"
+                render={
+                  <button
+                    type="button"
+                    data-slot="reasoning-render-mode-toggle"
+                    data-reasoning-raw-toggle="true"
+                    data-render-mode={renderMode}
+                    aria-pressed={showRawText}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggleRenderMode();
+                    }}
+                    className="pmx-reasoning-control-btn inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-2xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none"
+                  >
+                    {showRawText ? (
+                      <BookOpenIcon className="size-3 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <FileTextIcon className="size-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{showRawText ? inlineCopy.markdownMode : inlineCopy.plainTextMode}</span>
+                  </button>
+                }
+              />
+              <TooltipPopup side="top">
+                {messages(
+                  showRawText
+                    ? REASONING_FORMAT_TOOLTIPS.switchToMarkdown
+                    : REASONING_FORMAT_TOOLTIPS.switchToPlain,
+                )}
+              </TooltipPopup>
+            </Tooltip>
+
+            <button
+              type="button"
+              data-slot="reasoning-copy"
+              data-copied={copied ? "true" : undefined}
+              aria-label={copied ? inlineCopy.copied : inlineCopy.copy}
+              onClick={(event) => {
+                event.stopPropagation();
+                copyReasoning(rawDetail);
+              }}
+              className="pmx-step-copy-btn inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-2xs font-medium text-foreground/78 transition-colors duration-150 hover:border-border/55 hover:bg-background/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none [[data-pmx-glass='1']_&]:hover:border-foreground/18 [[data-pmx-glass='1']_&]:hover:bg-foreground/8"
+            >
+              {copied ? (
+                <CheckIcon className="size-2.5 shrink-0 text-primary" aria-hidden="true" />
+              ) : (
+                <CopyIcon className="size-2.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>{copied ? inlineCopy.copied : inlineCopy.copy}</span>
+            </button>
+          </div>
+        ) : null}
       </div>
       <SmoothDisclosure
         open={expanded}
@@ -810,28 +971,15 @@ function DshReasoningWorkEntryRow({
       >
         <div
           data-reasoning-body="true"
-          className="pmx-reasoning-body min-w-0 py-1 pl-5.5 text-muted-foreground select-text"
+          className="pmx-reasoning-body min-w-0 text-foreground/92 select-text"
         >
-          {!bodyTranslationEnabled && workEntry.detail?.trim() ? (
-            <button
-              type="button"
-              data-reasoning-raw-toggle="true"
-              onClick={(event) => {
-                event.stopPropagation();
-                setShowRawText((prev) => !prev);
-              }}
-              className="mb-1 -ms-2.5 inline-flex min-h-7 cursor-pointer items-center rounded-md px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
-            >
-              {showRawText ? inlineCopy.viewFormatted : inlineCopy.viewOriginal}
-            </button>
-          ) : null}
-          {showRawText && !bodyTranslationEnabled ? (
-            <pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-5 text-muted-foreground">
-              {workEntry.detail ?? ""}
-            </pre>
-          ) : (
-            <ReasoningTraceContent entries={[workEntry]} />
-          )}
+          <ReasoningTraceContent
+            entries={[workEntry]}
+            renderMode={renderMode}
+            onToggleRenderMode={toggleRenderMode}
+            embedded
+            showQuickToggle={isTranslationActive}
+          />
         </div>
       </SmoothDisclosure>
     </div>
@@ -1312,6 +1460,8 @@ function FrostedV2StepInspector({
   readonly toolDataCwd?: string | null | undefined;
 }) {
   const gt = useGT();
+  const [reasoningRenderMode, setReasoningRenderMode] =
+    useState<ReasoningDisplayFormat>("markdown");
   const copy = getWorkStepCardCopy(locale);
   const environmentStreamsOutput = useCommandOutputStreaming(environmentId);
   const streamsOutput =
@@ -1565,6 +1715,12 @@ function FrostedV2StepInspector({
       <ReasoningTranslationBody
         text={item.text}
         running={isRunning}
+        renderMode={reasoningRenderMode}
+        onToggleRenderMode={() =>
+          setReasoningRenderMode((prev) => (prev === "markdown" ? "plain" : "markdown"))
+        }
+        embedded
+        showOffFormatControls
         showQuickToggle
         renderSettingsLink={({ target, label, className, dataSlot }) => (
           <Link
@@ -1579,6 +1735,7 @@ function FrostedV2StepInspector({
         )}
         renderContent={(displayText) => (
           <ChatMarkdown
+            className="text-foreground/92"
             text={displayText}
             cwd={cwd}
             threadRef={{ environmentId, threadId: projectedItem.sourceThreadId }}
@@ -1619,7 +1776,10 @@ function FrostedV2StepInspector({
     <div
       data-v2-item-inspector={item.type}
       data-step-detail-card={item.type}
-      className={cn(FROSTED_STEP_CARD_CLASS, "px-3 py-2")}
+      className={cn(
+        FROSTED_STEP_CARD_CLASS,
+        item.type === "reasoning" ? "pmx-reasoning-card" : "px-3 py-2",
+      )}
     >
       {fallbackBody}
     </div>

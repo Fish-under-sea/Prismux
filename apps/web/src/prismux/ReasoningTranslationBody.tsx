@@ -1,8 +1,10 @@
 import type { ReasoningTranslationProvider } from "@prismux/core-contracts/settings";
 import { msg, useGT, useMessages } from "gt-react";
 import {
+  BookOpenIcon,
   CheckIcon,
   CopyIcon,
+  FileTextIcon,
   LanguagesIcon,
   Loader2Icon,
   PowerOffIcon,
@@ -11,6 +13,7 @@ import {
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { cn } from "../lib/utils";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import {
   readLastActiveReasoningTranslationProvider,
   rememberLastActiveReasoningTranslationProvider,
@@ -22,6 +25,7 @@ import {
 } from "./reasoningTranslation";
 
 export type ReasoningTranslationSettingsTarget = "reasoning" | "waiver";
+export type ReasoningDisplayFormat = "markdown" | "plain";
 
 export interface ReasoningTranslationErrorHint {
   readonly message: string;
@@ -38,6 +42,16 @@ export interface ReasoningTranslationBodyProps {
   readonly sourceLanguage?: string | undefined;
   readonly className?: string | undefined;
   readonly renderContent?: ((text: string) => ReactNode) | undefined;
+  /** Optional custom renderer for plain-text mode; defaults to a monospace `<pre>`. */
+  readonly renderPlainContent?: ((text: string) => ReactNode) | undefined;
+  /** Active display format for reasoning text (`"markdown"` default rich MD vs `"plain"` monospace text). */
+  readonly renderMode?: ReasoningDisplayFormat | undefined;
+  /** Toggles between rich Markdown (default) and plain-text display independently of translation language. */
+  readonly onToggleRenderMode?: (() => void) | undefined;
+  /** When embedded inside an outer glass card (`.pmx-reasoning-card` / `.pmx-step-card`), renders flush hairline toolbar & padded body without nested borders/blur. */
+  readonly embedded?: boolean | undefined;
+  /** Shows compact format + copy actions even when translation is off/skipped (for standalone cards without an outer header action bar). */
+  readonly showOffFormatControls?: boolean | undefined;
   readonly cache?: ReasoningTranslationMemoryCache | undefined;
   readonly translate?: ReasoningTranslateFn | undefined;
   /** Renders a subtle quick toggle in thinking cards when translation is enabled or off (zero I/O when off). */
@@ -59,6 +73,26 @@ const PROVIDER_SHORT_LABELS: Readonly<Record<ActiveReasoningTranslationProvider,
   text_model: msg("AI", { $context: "reasoning translation badge" }),
   official_api: msg("API", { $context: "reasoning translation badge" }),
 };
+
+const FORMAT_MODE_LABELS = {
+  plain: msg("Plain text", { $context: "reasoning display format toggle" }),
+  markdown: msg("Markdown", { $context: "reasoning display format toggle" }),
+  switchToPlainTitle: msg("Switch to plain text mode", {
+    $context: "reasoning display format tooltip",
+  }),
+  switchToMarkdownTitle: msg("Switch back to rich Markdown mode", {
+    $context: "reasoning display format tooltip",
+  }),
+} as const;
+
+const TRANSLATION_TOGGLE_TITLES = {
+  showOriginal: msg("Show original-language reasoning", {
+    $context: "reasoning translation toggle tooltip",
+  }),
+  showTranslation: msg("Show translated reasoning", {
+    $context: "reasoning translation toggle tooltip",
+  }),
+} as const;
 
 export function resolveReasoningTranslationErrorHint(
   errorCode: string | null,
@@ -119,6 +153,11 @@ export function ReasoningTranslationBody({
   sourceLanguage,
   className,
   renderContent,
+  renderPlainContent,
+  renderMode = "markdown",
+  onToggleRenderMode,
+  embedded = false,
+  showOffFormatControls = false,
   cache,
   translate,
   showQuickToggle = false,
@@ -130,6 +169,7 @@ export function ReasoningTranslationBody({
   const messages = useMessages();
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isPlainMode = renderMode === "plain";
   const translation = useReasoningTranslation({
     text,
     running,
@@ -151,12 +191,107 @@ export function ReasoningTranslationBody({
     };
   }, []);
 
-  const renderBody = (content: string) =>
-    renderContent ? (
+  const copyDisplayedText = (content: string) => {
+    if (!content || typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
+    void navigator.clipboard
+      .writeText(content)
+      .then(() => {
+        setCopied(true);
+        if (copyTimerRef.current !== null) {
+          clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = setTimeout(() => {
+          setCopied(false);
+          copyTimerRef.current = null;
+        }, 1_500);
+      })
+      .catch(() => undefined);
+  };
+
+  const renderBody = (content: string) => {
+    if (isPlainMode) {
+      return renderPlainContent ? (
+        renderPlainContent(content)
+      ) : (
+        <pre
+          data-slot="reasoning-plain-text"
+          data-reasoning-plain-text="true"
+          className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-5 text-foreground/92 select-text"
+        >
+          {content}
+        </pre>
+      );
+    }
+    return renderContent ? (
       renderContent(content)
     ) : (
-      <div className="whitespace-pre-wrap break-words text-foreground/90">{content}</div>
+      <div className="whitespace-pre-wrap break-words text-foreground/92">{content}</div>
     );
+  };
+
+  const renderFormatToggleButton = () => {
+    if (!onToggleRenderMode) return null;
+    const tooltipLabel = messages(
+      isPlainMode
+        ? FORMAT_MODE_LABELS.switchToMarkdownTitle
+        : FORMAT_MODE_LABELS.switchToPlainTitle,
+    );
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          data-slot="reasoning-render-mode-toggle"
+          render={
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleRenderMode();
+              }}
+              aria-pressed={isPlainMode}
+              className="pmx-reasoning-control-btn inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-2xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none"
+              data-slot="reasoning-render-mode-toggle"
+              data-reasoning-raw-toggle="true"
+              data-render-mode={renderMode}
+            >
+              {isPlainMode ? (
+                <BookOpenIcon className="size-3 shrink-0" aria-hidden="true" />
+              ) : (
+                <FileTextIcon className="size-3 shrink-0" aria-hidden="true" />
+              )}
+              <span>
+                {messages(isPlainMode ? FORMAT_MODE_LABELS.markdown : FORMAT_MODE_LABELS.plain)}
+              </span>
+            </button>
+          }
+        />
+        <TooltipPopup side="top">{tooltipLabel}</TooltipPopup>
+      </Tooltip>
+    );
+  };
+
+  const renderCopyButton = (content: string, dataSlot: string) => (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        copyDisplayedText(content);
+      }}
+      data-copied={copied ? "true" : undefined}
+      aria-label={copied ? gt("Copied") : gt("Copy")}
+      className={cn(
+        "pmx-step-copy-btn inline-flex cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-2xs font-medium text-foreground/78 transition-colors duration-150 hover:border-border/55 hover:bg-background/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none",
+        "[[data-pmx-glass='1']_&]:hover:border-foreground/18 [[data-pmx-glass='1']_&]:hover:bg-foreground/8",
+      )}
+      data-slot={dataSlot}
+    >
+      {copied ? (
+        <CheckIcon className="size-2.5 shrink-0 text-primary" aria-hidden="true" />
+      ) : (
+        <CopyIcon className="size-2.5 shrink-0" aria-hidden="true" />
+      )}
+      <span>{copied ? gt("Copied") : gt("Copy")}</span>
+    </button>
+  );
 
   const applyProviderToggle = (next: ReasoningTranslationProvider) => {
     if (onToggleProvider) {
@@ -200,25 +335,22 @@ export function ReasoningTranslationBody({
       showQuickToggle &&
       translation.provider === "off" &&
       !shouldSkipReasoningTranslation(text, targetLanguage);
-    if (!canShowOffQuickToggle) {
-      return className ? (
-        <div className={className}>{renderBody(text)}</div>
-      ) : (
-        <>{renderBody(text)}</>
-      );
-    }
+    const shouldRenderOffActionRow =
+      showOffFormatControls && text.trim().length > 0 && Boolean(onToggleRenderMode);
 
-    const lastActiveProvider = readLastActiveReasoningTranslationProvider();
+    const lastActiveProvider = canShowOffQuickToggle
+      ? readLastActiveReasoningTranslationProvider()
+      : null;
     const quickToggleClassName =
-      "inline-flex cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:border-border/50 hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none";
+      "inline-flex cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-2xs font-medium text-foreground/78 transition-colors hover:border-border/55 hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none";
     const quickToggleContent = (
       <>
-        <LanguagesIcon className="size-3 shrink-0 text-primary/80" aria-hidden="true" />
+        <LanguagesIcon className="size-3 shrink-0 text-primary/85" aria-hidden="true" />
         <span>{lastActiveProvider ? gt("Translate reasoning") : gt("Reasoning translation")}</span>
       </>
     );
 
-    const quickControl = lastActiveProvider ? (
+    const quickControl = !canShowOffQuickToggle ? null : lastActiveProvider ? (
       <button
         type="button"
         data-slot="reasoning-translation-quick-toggle"
@@ -240,7 +372,22 @@ export function ReasoningTranslationBody({
       })
     );
 
-    if (!quickControl) {
+    const contentClassName = embedded
+      ? "min-w-0 px-3.5 py-2.5 text-foreground/92"
+      : "min-w-0 text-foreground/92";
+
+    if (!quickControl && !shouldRenderOffActionRow) {
+      if (embedded) {
+        return (
+          <div
+            data-slot="reasoning-translation-content"
+            data-render-mode={renderMode}
+            className={cn(contentClassName, className)}
+          >
+            {renderBody(text)}
+          </div>
+        );
+      }
       return className ? (
         <div className={className}>{renderBody(text)}</div>
       ) : (
@@ -249,9 +396,38 @@ export function ReasoningTranslationBody({
     }
 
     return (
-      <div className={cn("flex min-w-0 flex-col gap-1.5", className)}>
-        <div className="flex items-center justify-end">{quickControl}</div>
-        <div className="min-w-0 text-foreground/90">{renderBody(text)}</div>
+      <div className={cn("flex min-w-0 flex-col", embedded ? "gap-0" : "gap-1.5", className)}>
+        <div
+          data-slot={shouldRenderOffActionRow ? "reasoning-format-toolbar" : undefined}
+          className={cn(
+            "flex flex-wrap items-center justify-end gap-1.5",
+            embedded &&
+              shouldRenderOffActionRow &&
+              "pmx-reasoning-toolbar pmx-hairline-b px-3 py-1.5",
+          )}
+        >
+          {quickControl}
+          {shouldRenderOffActionRow ? (
+            <>
+              {quickControl ? (
+                <span
+                  aria-hidden="true"
+                  data-slot="reasoning-toolbar-divider"
+                  className="mx-0.5 h-3.5 w-px shrink-0 bg-border/70 [[data-pmx-glass='1']_&]:bg-foreground/18"
+                />
+              ) : null}
+              {renderFormatToggleButton()}
+              {renderCopyButton(text, "reasoning-copy")}
+            </>
+          ) : null}
+        </div>
+        <div
+          data-slot="reasoning-translation-content"
+          data-render-mode={renderMode}
+          className={contentClassName}
+        >
+          {renderBody(text)}
+        </div>
       </div>
     );
   }
@@ -261,23 +437,6 @@ export function ReasoningTranslationBody({
   const hasError = translation.error !== null;
   const errorHint = hasError ? resolveReasoningTranslationErrorHint(translation.errorCode) : null;
 
-  const handleCopyDisplayed = () => {
-    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) return;
-    void navigator.clipboard
-      .writeText(translation.displayText)
-      .then(() => {
-        setCopied(true);
-        if (copyTimerRef.current !== null) {
-          clearTimeout(copyTimerRef.current);
-        }
-        copyTimerRef.current = setTimeout(() => {
-          setCopied(false);
-          copyTimerRef.current = null;
-        }, 1_500);
-      })
-      .catch(() => undefined);
-  };
-
   const handleQuickPause = () => {
     rememberLastActiveReasoningTranslationProvider(activeProvider);
     applyProviderToggle("off");
@@ -285,25 +444,29 @@ export function ReasoningTranslationBody({
 
   return (
     <div
-      className={cn("flex min-w-0 flex-col gap-2", className)}
+      className={cn("flex min-w-0 flex-col", embedded ? "gap-0" : "gap-2", className)}
       data-slot="reasoning-translation-body"
       data-translation-status={translation.status}
       data-translation-provider={activeProvider}
+      data-render-mode={renderMode}
     >
       <div
         data-slot="reasoning-translation-toolbar"
+        data-embedded={embedded ? "true" : undefined}
         className={cn(
-          "flex flex-wrap items-center gap-2 rounded-lg border border-border/50 bg-muted/35 px-2.5 py-1.5 text-2xs leading-none text-muted-foreground",
-          "[[data-pmx-glass='1']_&]:border-border/60 [[data-pmx-glass='1']_&]:bg-card/55 [[data-pmx-glass='1']_&]:backdrop-blur-md [[data-pmx-glass='1']_&]:ring-1 [[data-pmx-glass='1']_&]:ring-inset [[data-pmx-glass='1']_&]:ring-border/30",
+          "pmx-reasoning-toolbar flex flex-wrap items-center gap-x-2 gap-y-1.5 text-2xs leading-none text-foreground/82",
+          embedded
+            ? "pmx-hairline-b px-3 py-1.5"
+            : "rounded-lg border border-border/55 px-2.5 py-1.5 [[data-pmx-glass='1']_&]:border-foreground/16",
         )}
       >
-        <span className="inline-flex items-center gap-1.5 text-foreground/85">
+        <span className="inline-flex items-center gap-1.5 text-foreground/90">
           <LanguagesIcon className="size-3 shrink-0 text-primary/85" aria-hidden="true" />
           <span
             data-slot="reasoning-translation-provider-badge"
             className={cn(
-              "inline-flex items-center rounded border border-border/50 bg-background/70 px-1.5 py-0.5 text-2xs font-medium tracking-tight text-foreground/85",
-              "[[data-pmx-glass='1']_&]:bg-background/45",
+              "inline-flex items-center rounded border border-border/55 bg-background/70 px-1.5 py-0.5 text-2xs font-medium tracking-tight text-foreground/90",
+              "[[data-pmx-glass='1']_&]:border-foreground/16 [[data-pmx-glass='1']_&]:bg-foreground/8",
             )}
           >
             {messages(PROVIDER_SHORT_LABELS[activeProvider])}
@@ -312,7 +475,7 @@ export function ReasoningTranslationBody({
 
         {translation.isTranslating ? (
           <span
-            className="inline-flex items-center gap-1.5 text-muted-foreground"
+            className="inline-flex items-center gap-1.5 text-foreground/78"
             role="status"
             aria-live="polite"
           >
@@ -322,7 +485,7 @@ export function ReasoningTranslationBody({
             />
             <span>{gt("Translating reasoning…")}</span>
             {translation.totalFragmentCount > 1 ? (
-              <span className="tabular-nums text-muted-foreground/80">
+              <span className="tabular-nums text-foreground/70">
                 {translation.translatedFragmentCount}/{translation.totalFragmentCount}
               </span>
             ) : null}
@@ -347,8 +510,11 @@ export function ReasoningTranslationBody({
               : null}
             <button
               type="button"
-              onClick={translation.retry}
-              className="inline-flex cursor-pointer items-center gap-1 rounded border border-border/50 bg-background/70 px-1.5 py-0.5 font-medium text-foreground transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none [[data-pmx-glass='1']_&]:bg-background/45"
+              onClick={(event) => {
+                event.stopPropagation();
+                translation.retry();
+              }}
+              className="pmx-reasoning-control-btn inline-flex cursor-pointer items-center gap-1 rounded-md border px-1.5 py-0.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none"
             >
               <RotateCcwIcon className="size-2.5 shrink-0" aria-hidden="true" />
               <span>{gt("Retry")}</span>
@@ -356,21 +522,48 @@ export function ReasoningTranslationBody({
           </span>
         ) : null}
 
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {hasTranslatedContent ? (
-            <button
-              type="button"
-              onClick={translation.toggleShowOriginal}
-              aria-pressed={translation.showOriginal}
-              className={cn(
-                "inline-flex cursor-pointer items-center rounded border border-border/50 bg-background/70 px-1.5 py-0.5 text-2xs font-medium text-foreground/85 transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none",
-                "[[data-pmx-glass='1']_&]:bg-background/45 [[data-pmx-glass='1']_&]:hover:bg-card/75",
-              )}
-              data-slot="reasoning-translation-toggle"
-            >
-              {translation.showOriginal ? gt("View translation") : gt("View original")}
-            </button>
+            <Tooltip>
+              <TooltipTrigger
+                data-slot="reasoning-translation-toggle"
+                render={
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      translation.toggleShowOriginal();
+                    }}
+                    aria-pressed={translation.showOriginal}
+                    className="pmx-reasoning-control-btn inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-2xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none"
+                    data-slot="reasoning-translation-toggle"
+                  >
+                    <LanguagesIcon className="size-3 shrink-0" aria-hidden="true" />
+                    <span>
+                      {translation.showOriginal ? gt("View translation") : gt("View original")}
+                    </span>
+                  </button>
+                }
+              />
+              <TooltipPopup side="top">
+                {messages(
+                  translation.showOriginal
+                    ? TRANSLATION_TOGGLE_TITLES.showTranslation
+                    : TRANSLATION_TOGGLE_TITLES.showOriginal,
+                )}
+              </TooltipPopup>
+            </Tooltip>
           ) : null}
+
+          {hasTranslatedContent && onToggleRenderMode ? (
+            <span
+              aria-hidden="true"
+              data-slot="reasoning-toolbar-divider"
+              className="mx-0.5 h-3.5 w-px shrink-0 bg-border/70 [[data-pmx-glass='1']_&]:bg-foreground/18"
+            />
+          ) : null}
+
+          {renderFormatToggleButton()}
 
           {showQuickToggle ? (
             <button
@@ -383,8 +576,8 @@ export function ReasoningTranslationBody({
               data-slot="reasoning-translation-quick-toggle"
               data-quick-toggle-mode="pause"
               className={cn(
-                "inline-flex cursor-pointer items-center gap-1 rounded border border-transparent px-1.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:border-border/50 hover:bg-background/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none",
-                "[[data-pmx-glass='1']_&]:hover:bg-background/45",
+                "inline-flex cursor-pointer items-center gap-1 rounded-md border border-transparent px-1.5 py-0.5 text-2xs font-medium text-foreground/78 transition-colors duration-150 hover:border-border/55 hover:bg-background/55 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none",
+                "[[data-pmx-glass='1']_&]:hover:border-foreground/18 [[data-pmx-glass='1']_&]:hover:bg-foreground/8",
               )}
             >
               <PowerOffIcon className="size-2.5 shrink-0" aria-hidden="true" />
@@ -392,27 +585,17 @@ export function ReasoningTranslationBody({
             </button>
           ) : null}
 
-          <button
-            type="button"
-            onClick={handleCopyDisplayed}
-            aria-label={copied ? gt("Copied") : gt("Copy")}
-            className={cn(
-              "inline-flex cursor-pointer items-center gap-1 rounded border border-transparent px-1.5 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:border-border/50 hover:bg-background/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none",
-              "[[data-pmx-glass='1']_&]:hover:bg-background/45",
-            )}
-            data-slot="reasoning-translation-copy"
-          >
-            {copied ? (
-              <CheckIcon className="size-2.5 shrink-0 text-primary" aria-hidden="true" />
-            ) : (
-              <CopyIcon className="size-2.5 shrink-0" aria-hidden="true" />
-            )}
-            <span>{copied ? gt("Copied") : gt("Copy")}</span>
-          </button>
+          {renderCopyButton(translation.displayText, "reasoning-translation-copy")}
         </div>
       </div>
 
-      <div className="min-w-0 text-foreground/90">{renderBody(translation.displayText)}</div>
+      <div
+        data-slot="reasoning-translation-content"
+        data-render-mode={renderMode}
+        className={cn("min-w-0 text-foreground/92", embedded && "px-3.5 py-2.5")}
+      >
+        {renderBody(translation.displayText)}
+      </div>
     </div>
   );
 }

@@ -14,6 +14,7 @@ import { primaryServerSettingsAtom } from "../state/server";
 export {
   ReasoningTranslationBody,
   resolveReasoningTranslationErrorHint,
+  type ReasoningDisplayFormat,
   type ReasoningTranslationBodyProps,
   type ReasoningTranslationErrorHint,
 } from "./ReasoningTranslationBody";
@@ -887,6 +888,7 @@ export class ReasoningTranslationController {
   /** Pure derivation safe to invoke during React render for frame-0 cache hydration. */
   computeSnapshotFor = (
     rawInput: ReasoningTranslationControllerInput,
+    _version?: number,
   ): ReasoningTranslationSnapshot => {
     const input = this.normalizeInput(rawInput);
     const { provider, text } = input;
@@ -1009,7 +1011,13 @@ export function useReasoningTranslation(
   );
 
   // Subscribe to async controller state transitions (cache fills, toggles, errors).
-  useSyncExternalStore(controller.subscribe, controller.getVersion, controller.getVersion);
+  // Pass `controllerVersion` into `computeSnapshotFor` so React Compiler invalidates
+  // the memoized snapshot whenever `toggleShowOriginal`, `retry`, or async translations update.
+  const controllerVersion = useSyncExternalStore(
+    controller.subscribe,
+    controller.getVersion,
+    controller.getVersion,
+  );
 
   const isRunning = options.running === true;
   const text = options.text;
@@ -1039,14 +1047,17 @@ export function useReasoningTranslation(
     sourceLanguage,
   ]);
 
-  const snapshot = controller.computeSnapshotFor({
-    text,
-    running: isRunning,
-    provider: effectiveProvider,
-    modelKey: effectiveModelKey,
-    targetLanguage,
-    sourceLanguage,
-  });
+  const snapshot = controller.computeSnapshotFor(
+    {
+      text,
+      running: isRunning,
+      provider: effectiveProvider,
+      modelKey: effectiveModelKey,
+      targetLanguage,
+      sourceLanguage,
+    },
+    controllerVersion,
+  );
 
   return {
     ...snapshot,

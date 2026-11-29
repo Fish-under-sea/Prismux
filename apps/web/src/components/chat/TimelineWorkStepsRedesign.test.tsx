@@ -526,7 +526,7 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     expect(html).toContain("old line");
   });
 
-  it("renders DSH ReasoningRow: collapsed 24px single-line preview with 2px dot, and expanded sticky header + 22px-indented full markdown body without heavy card border", () => {
+  it("renders unified glass ReasoningRow: collapsed glass capsule with single-line preview, and expanded single-pass glass card with sticky header and Plain-text/Markdown format toggle", () => {
     const item: OrchestrationV2ProjectedTurnItem["item"] = {
       ...makeProjectedBase("reason-1", "2026-11-25T08:49:00.000Z", "2026-11-25T08:49:05.100Z"),
       type: "reasoning",
@@ -562,6 +562,8 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     expect(countDisclosureChevrons(collapsedHtml)).toBe(1);
     expect(collapsedHtml).toContain('data-reasoning-row="true"');
     expect(collapsedHtml).toContain('data-reasoning-expanded="false"');
+    expect(collapsedHtml).toContain('data-reasoning-surface="pill"');
+    expect(collapsedHtml).toContain("pmx-reasoning-pill");
     expect(collapsedHtml).toContain('data-disclosure-leading="true"');
     expect(collapsedHtml).toContain('data-disclosure-icon-idle="true"');
     expect(collapsedHtml).toContain("lucide-atom");
@@ -576,7 +578,7 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     expect(collapsedHtml).not.toContain('data-reasoning-body="true"');
     expect(collapsedHtml).not.toContain("08:49");
 
-    // Live streaming reasoning shows fade mask & latest completed paragraph first line
+    // Live streaming reasoning shows fade mask & latest completed paragraph first line inside pill wrapper
     const liveEntry: WorkLogEntry = {
       ...entry,
       id: "reason-live",
@@ -590,12 +592,14 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
         </TimelineRowActivityCtx>
       </TimelineRowCtx>,
     );
+    expect(streamingHtml).toContain("pmx-reasoning-pill");
     expect(streamingHtml).toMatch(/data-reasoning-title="true"[^>]*>正在思考/);
     expect(streamingHtml).toContain('data-streaming="true"');
     expect(streamingHtml).toContain("Second step streaming");
     expect(streamingHtml).toContain("linear-gradient(to_right,black_calc(100%-48px),transparent)");
 
-    // Expanded reasoning: sticky header, ChevronUp, hides single-line preview & dot, renders full body at pl-5.5 + 查看原文 toggle
+    // Expanded reasoning: unified single-pass glass card (.pmx-step-card.pmx-reasoning-card),
+    // sticky header without nested backdrop-blur, 文本模式 toggle (distinct from 查看原文) + 复制 button
     const expandedHtml = renderToStaticMarkup(
       <TimelineRowCtx value={shared}>
         <TimelineRowActivityCtx value={DEFAULT_ACTIVITY}>
@@ -609,16 +613,22 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     );
     expect(countDisclosureChevrons(expandedHtml)).toBe(1);
     expect(expandedHtml).toContain('data-reasoning-expanded="true"');
+    expect(expandedHtml).toContain('data-reasoning-surface="card"');
+    expect(expandedHtml).toContain("pmx-step-card pmx-reasoning-card");
     expect(expandedHtml).toContain('data-disclosure-state="open"');
     expect(expandedHtml).toContain("sticky top-0");
+    expect(expandedHtml).toContain("pmx-reasoning-header");
+    expect(expandedHtml).not.toContain("backdrop-blur");
+    expect(expandedHtml).toContain('data-slot="reasoning-render-mode-toggle"');
     expect(expandedHtml).toContain('data-reasoning-raw-toggle="true"');
-    expect(expandedHtml).toContain("查看原文");
+    expect(expandedHtml).toContain('aria-pressed="false"');
+    expect(expandedHtml).toContain("文本模式");
+    expect(expandedHtml).toContain('data-slot="reasoning-copy"');
+    expect(expandedHtml).not.toContain("查看原文");
     expect(expandedHtml).not.toContain('data-reasoning-separator="true"');
     expect(expandedHtml).not.toContain('data-reasoning-summary-preview="true"');
     expect(expandedHtml).toContain('data-reasoning-body="true"');
-    expect(expandedHtml).toContain("pl-5.5");
     expect(expandedHtml).toContain("Full second line reasoning details.");
-    expect(expandedHtml).not.toContain("data-reasoning-frosted-card");
   });
 
   it("renders bounded ProcessGroup drawer with strict max-height: min(400px, 50vh) and ZERO border-l tree rail", () => {
@@ -714,10 +724,20 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
           </TimelineRowActivityCtx>
         </TimelineRowCtx>,
       );
+      expect(expandedHtml).toContain("pmx-step-card pmx-reasoning-card");
+      expect(expandedHtml).not.toContain("backdrop-blur");
       expect(expandedHtml).toContain('data-slot="reasoning-translation-body"');
+      expect(expandedHtml).toContain('data-slot="reasoning-translation-toolbar"');
+      expect(expandedHtml).toContain('data-embedded="true"');
       expect(expandedHtml).toContain('data-slot="reasoning-translation-toggle"');
+      expect(expandedHtml).toContain('data-slot="reasoning-toolbar-divider"');
+      expect(expandedHtml).toContain('data-slot="reasoning-render-mode-toggle"');
       expect(expandedHtml).toContain("View original");
+      expect(expandedHtml).toContain("Plain text");
       expect(expandedHtml).toContain("正在核对客户端设置如何解码默认值。");
+      // Strictly one language toggle and zero duplicate header format bar
+      expect(expandedHtml).not.toContain('data-reasoning-header-actions="true"');
+      expect(expandedHtml.match(/View original/gu)?.length).toBe(1);
     } finally {
       mockReasoningTranslationState.provider = "off";
       sharedReasoningTranslationCache.clear();

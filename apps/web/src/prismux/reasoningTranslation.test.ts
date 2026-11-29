@@ -399,12 +399,52 @@ describe("ReasoningTranslationBody SSR rendering", () => {
       }),
     );
     expect(enabledHtml).toContain('data-slot="reasoning-translation-toolbar"');
+    expect(enabledHtml).toContain("pmx-reasoning-toolbar");
     expect(enabledHtml).toContain("data-pmx-glass=");
-    expect(enabledHtml).toContain("backdrop-blur-md");
+    expect(enabledHtml).not.toContain("backdrop-blur");
     expect(enabledHtml).toContain('data-slot="reasoning-translation-toggle"');
     expect(enabledHtml).toContain('data-slot="reasoning-translation-copy"');
     expect(enabledHtml).toContain("motion-reduce:transition-none");
     expect(enabledHtml).toContain("正在检查布局结构");
+
+    // Orthogonal format toggle (Plain text <-> Markdown) integrates cleanly alongside View original without nested blur
+    const markdownWithFormatHtml = renderToStaticMarkup(
+      createElement(ReasoningTranslationBody, {
+        text: "**Inspecting layout**",
+        provider: "text_model",
+        modelKey: "dsh:deepseek-v4-flash",
+        cache,
+        renderMode: "markdown",
+        onToggleRenderMode: () => {},
+        embedded: true,
+      }),
+    );
+    expect(markdownWithFormatHtml).toContain('data-embedded="true"');
+    expect(markdownWithFormatHtml).toContain("pmx-hairline-b");
+    expect(markdownWithFormatHtml).not.toContain("backdrop-blur");
+    expect(markdownWithFormatHtml).toContain('data-slot="reasoning-render-mode-toggle"');
+    expect(markdownWithFormatHtml).toContain('aria-pressed="false"');
+    expect(markdownWithFormatHtml).toContain(">Plain text<");
+    expect(markdownWithFormatHtml).not.toContain('data-reasoning-plain-text="true"');
+
+    const plainWithFormatHtml = renderToStaticMarkup(
+      createElement(ReasoningTranslationBody, {
+        text: "Inspecting layout",
+        provider: "text_model",
+        modelKey: "dsh:deepseek-v4-flash",
+        cache,
+        renderMode: "plain",
+        onToggleRenderMode: () => {},
+        embedded: true,
+      }),
+    );
+    expect(plainWithFormatHtml).toContain('data-slot="reasoning-translation-toggle"');
+    expect(plainWithFormatHtml).toContain('data-slot="reasoning-toolbar-divider"');
+    expect(plainWithFormatHtml).toContain('data-slot="reasoning-render-mode-toggle"');
+    expect(plainWithFormatHtml).toContain('aria-pressed="true"');
+    expect(plainWithFormatHtml).toContain(">Markdown<");
+    expect(plainWithFormatHtml).toContain('data-reasoning-plain-text="true"');
+    expect(plainWithFormatHtml).toContain("正在检查布局结构");
   });
 
   it("renders localized short badges for local_nmt, text_model, official_api and subtle quick toggle when enabled or off", () => {
