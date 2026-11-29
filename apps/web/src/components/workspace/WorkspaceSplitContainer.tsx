@@ -148,7 +148,10 @@ import {
   type SplitDirection,
   type WorkspaceSplitLayoutNode,
   type WorkspaceTab,
+  type WorkspaceTabGroup,
 } from "./workspaceTabsStore";
+
+const EMPTY_TAB_GROUPS: Readonly<Record<string, WorkspaceTabGroup>> = {};
 
 export { resolveProviderBrandIdForEntry };
 
@@ -873,6 +876,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
   const layout = useWorkspaceTabsStore((state) => state.layout);
   const panes = useWorkspaceTabsStore((state) => state.panes);
   const tabs = useWorkspaceTabsStore((state) => state.tabs);
+  const tabGroups = useWorkspaceTabsStore((state) => state.tabGroups ?? EMPTY_TAB_GROUPS);
   const focusedPaneId = useWorkspaceTabsStore((state) => state.focusedPaneId);
   const primaryPaneId = useWorkspaceTabsStore((state) => state.primaryPaneId);
   const activeDrag = useWorkspaceTabsStore((state) => state.activeDrag);
@@ -2436,6 +2440,126 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     },
   );
 
+  const handleCloseOtherTabs = useStableCallback((paneId: string, keepTabId: string) => {
+    const store = useWorkspaceTabsStore.getState();
+    const pane = store.panes[paneId];
+    if (!pane) return;
+    const prevPrimaryPaneId = store.primaryPaneId;
+    const prevPrimaryActiveTabId = store.panes[prevPrimaryPaneId]?.activeTabId ?? null;
+    for (const candidateId of pane.tabIds) {
+      if (candidateId === keepTabId) continue;
+      const candidate = store.tabs[candidateId];
+      if (candidate?.kind === "draft" && candidate.draftId) {
+        destroyEphemeralNewSessionIfUnused(candidate.draftId);
+      }
+      store.closeTab(candidateId, paneId);
+    }
+    const after = useWorkspaceTabsStore.getState();
+    const primaryAfter = after.panes[after.primaryPaneId];
+    if (
+      primaryAfter?.activeTabId &&
+      (after.primaryPaneId !== prevPrimaryPaneId ||
+        primaryAfter.activeTabId !== prevPrimaryActiveTabId)
+    ) {
+      navigateToTabIfPrimaryRoute(primaryAfter.id, after.tabs[primaryAfter.activeTabId]);
+    }
+  });
+
+  const handleCloseTabGroup = useStableCallback((groupId: string) => {
+    const before = useWorkspaceTabsStore.getState();
+    const prevPrimaryPaneId = before.primaryPaneId;
+    const prevPrimaryActiveTabId = before.panes[prevPrimaryPaneId]?.activeTabId ?? null;
+    before.closeTabGroup(groupId);
+    const after = useWorkspaceTabsStore.getState();
+    const primaryPaneAfter = after.panes[after.primaryPaneId];
+    if (!primaryPaneAfter) return;
+    if (primaryPaneAfter.activeTabId) {
+      if (
+        after.primaryPaneId !== prevPrimaryPaneId ||
+        primaryPaneAfter.activeTabId !== prevPrimaryActiveTabId
+      ) {
+        navigateToTabIfPrimaryRoute(primaryPaneAfter.id, after.tabs[primaryPaneAfter.activeTabId]);
+      }
+      return;
+    }
+    if (primaryPaneAfter.tabIds.length === 0) {
+      void openEphemeralNewSession({
+        preferredProjectRef: null,
+        resolveFallbackProject: resolveProjectRefForMainLaunch,
+        handleNewThread,
+        onFallbackHome: () => navigate({ to: "/", replace: true }),
+      });
+    }
+  });
+
+  const handleOpenTabInGroup = useStableCallback(async (groupId: string, paneId: string) => {
+    const store = useWorkspaceTabsStore.getState();
+    const resolvedPaneId = store.panes[paneId] ? paneId : store.primaryPaneId;
+    const defaultAgent = quickLaunchAgents[0] ?? null;
+    const resolvedProject = await resolveProjectRefForMainLaunch();
+    if (defaultAgent && resolvedProject) {
+      const { projectRef } = resolvedProject;
+      const resolved = resolveQuickLaunchAgentTarget(defaultAgent, instanceEntries);
+      const draftId = newDraftId();
+      const threadId = newThreadId();
+      const createdAt = new Date().toISOString();
+      const draftStore = useComposerDraftStore.getState();
+      draftStore.setLogicalProjectDraftThreadId(
+        `group:${groupId}:${draftId}`,
+        projectRef,
+        draftId,
+        {
+          threadId,
+          createdAt,
+          branch: null,
+          worktreePath: null,
+          envMode: "local",
+          preservePreviousDraft: true,
+        },
+      );
+      if (resolved.modelSelection) {
+        draftStore.setModelSelection(draftId, resolved.modelSelection, {
+          explicit: true,
+          replaceOptions: true,
+        });
+      }
+      useWorkspaceTabsStore.getState().openTabInGroup(
+        groupId,
+        {
+          kind: "draft",
+          title: defaultAgent.displayName,
+          providerId: resolved.providerId,
+          instanceId: resolved.instanceId,
+          model: resolved.model,
+          environmentId: projectRef.environmentId,
+          threadId,
+          draftId,
+          reuseExisting: false,
+        },
+        resolvedPaneId,
+      );
+      if (resolvedPaneId === useWorkspaceTabsStore.getState().primaryPaneId) {
+        void navigate({
+          to: "/draft/$draftId",
+          params: buildDraftThreadRouteParams(draftId),
+        });
+      }
+      return;
+    }
+
+    useWorkspaceTabsStore.getState().openTabInGroup(
+      groupId,
+      {
+        kind: "terminal",
+        title: "",
+        shell: "PowerShell",
+        hostThreadRef: activeHostThreadRef,
+        reuseExisting: false,
+      },
+      resolvedPaneId,
+    );
+  });
+
   const newTabPopoverBase = useMemo(
     () => ({
       openTabs: openTabsList,
@@ -2473,10 +2597,15 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     dragPayload: SplitDragPayload | null,
   ): SplitDropZone => {
     const rect = event.currentTarget.getBoundingClientRect();
+    const paneTabIds = panes[paneId]?.tabIds ?? [];
     const isSingleTabSelfDrag =
-      dragPayload?.kind === "pane-tab" &&
-      dragPayload.fromPaneId === paneId &&
-      (panes[paneId]?.tabIds.length ?? 0) <= 1;
+      (dragPayload?.kind === "pane-tab" &&
+        dragPayload.fromPaneId === paneId &&
+        paneTabIds.length <= 1) ||
+      (dragPayload?.kind === "pane-tab-group" &&
+        dragPayload.fromPaneId === paneId &&
+        paneTabIds.length > 0 &&
+        paneTabIds.every((id) => tabs[id]?.groupId === dragPayload.groupId));
     return resolvePaneDropZone(rect, event.clientX, event.clientY, {
       paneCount,
       maxSplitPanes: WORKSPACE_MAX_SPLIT_PANES,
@@ -2626,6 +2755,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
           <WorkspaceTabBar
             pane={pane}
             tabs={paneTabs}
+            tabGroups={tabGroups}
             isFocused={isFocused}
             paneCount={paneCount}
             otherPaneIds={otherPaneIds}
@@ -2653,7 +2783,11 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
             newTabPopover={newTabPopoverBase}
             onActivateTab={handleActivateTab}
             onCloseTab={handleCloseTab}
+            onCloseOtherTabs={handleCloseOtherTabs}
             onSplitPane={handleSplitPane}
+            onMoveTabToNewSplit={(tabId, fromPaneId, direction) => {
+              useWorkspaceTabsStore.getState().moveTabToNewSplit(tabId, fromPaneId, direction);
+            }}
             onResetSplitRatio={
               parentSplitId
                 ? () => useWorkspaceTabsStore.getState().resetSplitRatio(parentSplitId)
@@ -2665,6 +2799,36 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
               useWorkspaceTabsStore.getState().reorderTab(pId, tabId, targetIndex)
             }
             onDropItemIntoPane={handleDropItemIntoPane}
+            onCreateTabGroup={(pId, tabIds, options) =>
+              useWorkspaceTabsStore.getState().createTabGroup(pId, tabIds, options)
+            }
+            onUpdateTabGroup={(groupId, patch) =>
+              useWorkspaceTabsStore.getState().updateTabGroup(groupId, patch)
+            }
+            onToggleTabGroupCollapsed={(groupId) =>
+              useWorkspaceTabsStore.getState().toggleTabGroupCollapsed(groupId)
+            }
+            onAddTabToGroup={(tabId, groupId, insertIndex) =>
+              useWorkspaceTabsStore.getState().addTabToGroup(tabId, groupId, insertIndex)
+            }
+            onRemoveTabFromGroup={(tabId) =>
+              useWorkspaceTabsStore.getState().removeTabFromGroup(tabId)
+            }
+            onUngroupTabGroup={(groupId) =>
+              useWorkspaceTabsStore.getState().ungroupTabGroup(groupId)
+            }
+            onCloseTabGroup={handleCloseTabGroup}
+            onReorderTabGroup={(pId, groupId, targetIndex) =>
+              useWorkspaceTabsStore.getState().reorderTabGroup(pId, groupId, targetIndex)
+            }
+            onMoveTabGroupToPane={(groupId, fromPaneId, toPaneId, insertIndex) =>
+              useWorkspaceTabsStore
+                .getState()
+                .moveTabGroupToPane(groupId, fromPaneId, toPaneId, insertIndex)
+            }
+            onOpenTabInGroup={(groupId, pId) => {
+              void handleOpenTabInGroup(groupId, pId);
+            }}
           />
 
           <div

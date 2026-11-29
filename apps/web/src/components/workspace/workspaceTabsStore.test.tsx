@@ -43,6 +43,26 @@ import {
   type QuickLaunchHistoryThread,
 } from "./workspaceQuickLaunch.logic";
 import {
+  buildOpenTabInputFromSplitPayload,
+  hasSplitDragMime,
+  parseSplitDragPayload,
+  PRISMUX_SPLIT_ITEM_MIME,
+  readSplitDragDataTransfer,
+  serializeSplitDragPayload,
+  writeSplitDragDataTransfer,
+} from "./splitAnything.logic";
+import {
+  buildPaneTabRenderItems,
+  computeHexContrastRatio,
+  computeReorderTargetIndex,
+  computeTabStripDragScrollDelta,
+  getTabGroupColorTokens,
+  normalizePaneTabGroupContiguity,
+  pickNextTabGroupColor,
+  resolveTabDropIntent,
+  WORKSPACE_TAB_GROUP_COLORS,
+} from "./tabGroups.logic";
+import {
   clampSplitRatio,
   countLeafPanes,
   DEFAULT_PRIMARY_PANE_ID,
@@ -2357,5 +2377,399 @@ describe("single unused draft tab invariant", () => {
       useComposerDraftStore.getState().clearDraftThread(DRAFT_EPH_FILLED);
       useComposerDraftStore.getState().clearDraftThread(DRAFT_REGULAR);
     }
+  });
+});
+
+describe("tabGroups.logic & workspaceTabsStore tab groups", () => {
+  beforeEach(() => {
+    useWorkspaceTabsStore.getState().resetWorkspace();
+  });
+
+  it("provides 8 Chrome/Edge semantic colors with WCAG >= 4.5:1 contrast across light, dark, and liquid glass modes", () => {
+    expect(WORKSPACE_TAB_GROUP_COLORS).toEqual([
+      "blue",
+      "pink",
+      "purple",
+      "emerald",
+      "amber",
+      "cyan",
+      "red",
+      "slate",
+    ]);
+
+    for (const color of WORKSPACE_TAB_GROUP_COLORS) {
+      for (const mode of ["light", "dark", "glass-light", "glass-dark"] as const) {
+        const tokens = getTabGroupColorTokens(color, mode);
+        expect(computeHexContrastRatio(tokens.pillFg, tokens.pillBg)).toBeGreaterThanOrEqual(4.5);
+        expect(computeHexContrastRatio(tokens.pillFg, tokens.pillHoverBg)).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
+    }
+
+    expect(pickNextTabGroupColor({})).toBe("blue");
+    expect(pickNextTabGroupColor([{ color: "blue" }, { color: "pink" }])).toBe("purple");
+  });
+
+  it("computes 3-state tab drop intents, reorder slots, and drag edge auto-scroll velocities", () => {
+    const rect = { left: 100, width: 100 };
+    expect(resolveTabDropIntent({ rect, clientX: 110, allowGroup: true })).toBe("before");
+    expect(resolveTabDropIntent({ rect, clientX: 127, allowGroup: true })).toBe("before");
+    expect(resolveTabDropIntent({ rect, clientX: 128, allowGroup: true })).toBe("group");
+    expect(resolveTabDropIntent({ rect, clientX: 150, allowGroup: true })).toBe("group");
+    expect(resolveTabDropIntent({ rect, clientX: 172, allowGroup: true })).toBe("group");
+    expect(resolveTabDropIntent({ rect, clientX: 173, allowGroup: true })).toBe("after");
+    expect(resolveTabDropIntent({ rect, clientX: 199, allowGroup: true })).toBe("after");
+
+    // When allowGroup is false (same tab, group drag, or external item), splits evenly at 50%
+    expect(resolveTabDropIntent({ rect, clientX: 145, allowGroup: false })).toBe("before");
+    expect(resolveTabDropIntent({ rect, clientX: 155, allowGroup: false })).toBe("after");
+    expect(
+      resolveTabDropIntent({ rect: { left: 0, width: 0 }, clientX: 0, allowGroup: true }),
+    ).toBe("before");
+
+    // Reorder target slots for single tab and multi-tab group spans
+    expect(
+      computeReorderTargetIndex({ fromStart: 0, fromEnd: 0, targetIndex: 2, intent: "after" }),
+    ).toBe(2);
+    expect(
+      computeReorderTargetIndex({ fromStart: 0, fromEnd: 0, targetIndex: 2, intent: "before" }),
+    ).toBe(1);
+    expect(
+      computeReorderTargetIndex({ fromStart: 2, fromEnd: 2, targetIndex: 0, intent: "before" }),
+    ).toBe(0);
+    expect(
+      computeReorderTargetIndex({ fromStart: 2, fromEnd: 2, targetIndex: 1, intent: "after" }),
+    ).toBeNull();
+    expect(
+      computeReorderTargetIndex({ fromStart: 0, fromEnd: 1, targetIndex: 3, intent: "after" }),
+    ).toBe(3);
+
+    // Drag auto-scroll near left/right 36px edges
+    const vpRect = { left: 100, right: 500 };
+    expect(computeTabStripDragScrollDelta(vpRect, 108)).toBeLessThan(0);
+    expect(computeTabStripDragScrollDelta(vpRect, 300)).toBe(0);
+    expect(computeTabStripDragScrollDelta(vpRect, 492)).toBeGreaterThan(0);
+  });
+
+  it("normalizes pane tab group contiguity and builds expanded/collapsed render segments", () => {
+    const groups = {
+      g1: { id: "g1", title: "前端", color: "blue" as const, collapsed: false, createdAt: 1 },
+      g2: { id: "g2", title: "后端", color: "emerald" as const, collapsed: true, createdAt: 2 },
+    };
+    const tabsRecord = {
+      t1: { id: "t1", groupId: "g1" },
+      t2: { id: "t2" },
+      t3: { id: "t3", groupId: "g1" },
+      t4: { id: "t4", groupId: "g2" },
+      t5: { id: "t5", groupId: "g2" },
+    };
+
+    const normalized = normalizePaneTabGroupContiguity(
+      { id: "pane-main", tabIds: ["t1", "t2", "t3", "t4", "t5"], activeTabId: "t4" },
+      tabsRecord,
+      groups,
+    );
+    expect(normalized.tabIds).toEqual(["t1", "t3", "t2", "t4", "t5"]);
+
+    const items = buildPaneTabRenderItems(
+      normalized.tabIds.map((id) => tabsRecord[id as keyof typeof tabsRecord]!),
+      groups,
+      "t4",
+    );
+    expect(items).toEqual([
+      {
+        kind: "group-expanded",
+        group: groups.g1,
+        tabs: [tabsRecord.t1, tabsRecord.t3],
+        startIndex: 0,
+      },
+      { kind: "tab", tab: tabsRecord.t2, index: 2 },
+      {
+        kind: "group-collapsed",
+        group: groups.g2,
+        tabs: [tabsRecord.t4, tabsRecord.t5],
+        hasActiveTab: true,
+        activeTabId: "t4",
+        startIndex: 3,
+      },
+    ]);
+  });
+
+  it("round-trips pane-tab-group SplitDragPayload cleanly through serialization and DataTransfer", () => {
+    const payload = {
+      kind: "pane-tab-group" as const,
+      groupId: "tabgrp-1",
+      fromPaneId: DEFAULT_PRIMARY_PANE_ID,
+    };
+    const bag = new Map<string, string>();
+    const fakeDt = {
+      effectAllowed: "none" as DataTransfer["effectAllowed"],
+      setData: (type: string, value: string) => {
+        bag.set(type, value);
+      },
+      getData: (type: string) => bag.get(type) ?? "",
+    };
+    writeSplitDragDataTransfer(fakeDt, payload);
+    expect(hasSplitDragMime([...bag.keys()])).toBe(true);
+    expect(bag.get("text/plain")).toBe("tabgrp-1");
+    expect(bag.get(PRISMUX_SPLIT_ITEM_MIME)).toBe(serializeSplitDragPayload(payload));
+    expect(readSplitDragDataTransfer(fakeDt)).toEqual(payload);
+    expect(parseSplitDragPayload(serializeSplitDragPayload(payload))).toEqual(payload);
+    expect(
+      parseSplitDragPayload(JSON.stringify({ kind: "pane-tab-group", groupId: "" })),
+    ).toBeNull();
+  });
+
+  it("sanitizes legacy persisted state without tabGroups, invalid colors, dangling/cross-pane refs, and empty groups", () => {
+    // 1. Legacy persisted state omitting tabGroups defaults safely to {}
+    const legacy = sanitizePersistedWorkspaceTabsState({
+      layout: { type: "leaf", paneId: DEFAULT_PRIMARY_PANE_ID },
+      panes: {
+        [DEFAULT_PRIMARY_PANE_ID]: {
+          id: DEFAULT_PRIMARY_PANE_ID,
+          tabIds: ["t1"],
+          activeTabId: "t1",
+        },
+      },
+      tabs: {
+        t1: {
+          id: "t1",
+          kind: "thread",
+          title: "Legacy Tab",
+          environmentId: ENV_LOCAL,
+          threadId: THREAD_A,
+          createdAt: 1,
+          lastActiveAt: 1,
+        },
+      },
+      focusedPaneId: DEFAULT_PRIMARY_PANE_ID,
+      primaryPaneId: DEFAULT_PRIMARY_PANE_ID,
+      terminalCounter: 0,
+    });
+    expect(legacy.tabGroups).toEqual({});
+
+    // 2. Corrupted tabGroups: invalid color, dangling groupId, cross-pane conflict, non-contiguous members, and 0-member group
+    const sanitized = sanitizePersistedWorkspaceTabsState({
+      layout: {
+        type: "split",
+        id: "s1",
+        direction: "horizontal",
+        ratio: 0.5,
+        first: { type: "leaf", paneId: "pane-a" },
+        second: { type: "leaf", paneId: "pane-b" },
+      },
+      panes: {
+        "pane-a": {
+          id: "pane-a",
+          tabIds: ["ta1", "ta2", "ta3"],
+          activeTabId: "ta1",
+        },
+        "pane-b": {
+          id: "pane-b",
+          tabIds: ["tb1", "tb2"],
+          activeTabId: "tb1",
+        },
+      },
+      tabs: {
+        ta1: {
+          id: "ta1",
+          kind: "diff",
+          title: "A1",
+          groupId: "g-shared",
+          createdAt: 1,
+          lastActiveAt: 1,
+        },
+        ta2: {
+          id: "ta2",
+          kind: "terminal",
+          title: "A2",
+          groupId: "g-dangling",
+          createdAt: 2,
+          lastActiveAt: 2,
+        },
+        ta3: {
+          id: "ta3",
+          kind: "browser",
+          title: "A3",
+          groupId: "g-shared",
+          createdAt: 3,
+          lastActiveAt: 3,
+        },
+        tb1: {
+          id: "tb1",
+          kind: "files",
+          title: "B1",
+          groupId: "g-shared",
+          createdAt: 4,
+          lastActiveAt: 4,
+        },
+        tb2: {
+          id: "tb2",
+          kind: "related",
+          title: "B2",
+          createdAt: 5,
+          lastActiveAt: 5,
+        },
+      },
+      tabGroups: {
+        "g-shared": {
+          id: "g-shared",
+          title: "共享组",
+          color: "invalid-neon" as never,
+          collapsed: false,
+          createdAt: 10,
+        },
+        "g-empty": {
+          id: "g-empty",
+          title: "空组",
+          color: "pink",
+          collapsed: true,
+          createdAt: 20,
+        },
+      },
+      focusedPaneId: "pane-a",
+      primaryPaneId: "pane-a",
+      terminalCounter: 0,
+    });
+
+    // Invalid color coerced to "blue"; empty group purged; pane-a owns g-shared and becomes contiguous [ta1, ta3, ta2]
+    expect(sanitized.tabGroups["g-empty"]).toBeUndefined();
+    expect(sanitized.tabGroups["g-shared"]).toMatchObject({
+      id: "g-shared",
+      title: "共享组",
+      color: "blue",
+      collapsed: false,
+    });
+    expect(sanitized.panes["pane-a"]?.tabIds).toEqual(["ta1", "ta3", "ta2"]);
+    expect(sanitized.tabs.ta2?.groupId).toBeUndefined();
+    // Cross-pane conflict stripped from tb1 in pane-b
+    expect(sanitized.tabs.tb1?.groupId).toBeUndefined();
+  });
+
+  it("supports full group lifecycle actions, contiguity, auto-cleanup, and whole-group drag-split", () => {
+    const store = useWorkspaceTabsStore.getState();
+    const t1 = store.openTab({
+      kind: "thread",
+      title: "T1",
+      environmentId: ENV_LOCAL,
+      threadId: THREAD_A,
+    });
+    const t2 = store.openTab({ kind: "terminal", title: "Term" });
+    const t3 = store.openTab({
+      kind: "thread",
+      title: "T3",
+      environmentId: ENV_LOCAL,
+      threadId: THREAD_B,
+    });
+    const t4 = store.openTab({ kind: "diff", title: "Diff" });
+
+    // Create group anchored at t1 with [t1, t3] -> [t1, t3, t2, t4]
+    const g1 = store.createTabGroup(DEFAULT_PRIMARY_PANE_ID, [t1, t3], {
+      title: "核心工作",
+      color: "purple",
+    })!;
+    expect(g1).toBeTruthy();
+    let state = useWorkspaceTabsStore.getState();
+    expect(state.panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toEqual([t1, t3, t2, t4]);
+    expect(state.tabGroups[g1]).toMatchObject({
+      title: "核心工作",
+      color: "purple",
+      collapsed: false,
+    });
+
+    // Update, toggle collapse, addTabToGroup, openTabInGroup
+    store.updateTabGroup(g1, { title: "后端重构", color: "emerald" });
+    store.toggleTabGroupCollapsed(g1);
+    expect(useWorkspaceTabsStore.getState().tabGroups[g1]).toMatchObject({
+      title: "后端重构",
+      color: "emerald",
+      collapsed: true,
+    });
+
+    store.addTabToGroup(t4, g1, 1);
+    expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toEqual([
+      t1,
+      t4,
+      t3,
+      t2,
+    ]);
+
+    const t5 = store.openTabInGroup(g1, {
+      kind: "browser",
+      title: "Docs",
+      url: "https://example.com",
+    });
+    state = useWorkspaceTabsStore.getState();
+    expect(state.tabs[t5]?.groupId).toBe(g1);
+    expect(state.panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toEqual([t1, t4, t3, t5, t2]);
+    expect(state.panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(t5);
+
+    // Reorder entire group past t2
+    store.reorderTabGroup(DEFAULT_PRIMARY_PANE_ID, g1, 4);
+    expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toEqual([
+      t2,
+      t1,
+      t4,
+      t3,
+      t5,
+    ]);
+
+    // Drag/drop whole group onto RIGHT edge of main pane -> splits entire group intact into new pane!
+    const splitDrop = store.dropItemIntoPane(
+      { kind: "pane-tab-group", groupId: g1, fromPaneId: DEFAULT_PRIMARY_PANE_ID },
+      DEFAULT_PRIMARY_PANE_ID,
+      "right",
+    );
+    expect(splitDrop).toBeTruthy();
+    state = useWorkspaceTabsStore.getState();
+    const rightPaneId = splitDrop!.paneId;
+    expect(countLeafPanes(state.layout)).toBe(2);
+    expect(state.panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toEqual([t2]);
+    expect(state.panes[rightPaneId]?.tabIds).toEqual([t1, t4, t3, t5]);
+    expect(state.panes[rightPaneId]?.activeTabId).toBe(t5);
+    expect(state.tabGroups[g1]).toBeDefined();
+
+    // Moving a single grouped tab back across panes detaches its groupId to prevent cross-pane tearing
+    store.moveTabToPane(t4, rightPaneId, DEFAULT_PRIMARY_PANE_ID);
+    state = useWorkspaceTabsStore.getState();
+    expect(state.tabs[t4]?.groupId).toBeUndefined();
+    expect(state.panes[rightPaneId]?.tabIds).toEqual([t1, t3, t5]);
+
+    // closeTabGroup closes remaining members and collapses emptied split pane
+    store.closeTabGroup(g1);
+    state = useWorkspaceTabsStore.getState();
+    expect(countLeafPanes(state.layout)).toBe(1);
+    expect(state.tabGroups[g1]).toBeUndefined();
+    expect(state.tabs[t1]).toBeUndefined();
+    expect(state.tabs[t3]).toBeUndefined();
+    expect(state.tabs[t5]).toBeUndefined();
+    expect(state.panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toEqual([t2, t4]);
+
+    // Auto-cleanup on ungroup & removeTabFromGroup & closeThreadTabs
+    const g2 = store.createTabGroup(DEFAULT_PRIMARY_PANE_ID, [t2])!;
+    expect(useWorkspaceTabsStore.getState().tabGroups[g2]).toBeDefined();
+    store.removeTabFromGroup(t2);
+    expect(useWorkspaceTabsStore.getState().tabGroups[g2]).toBeUndefined();
+
+    const t6 = store.openTab({
+      kind: "thread",
+      title: "Thread C",
+      environmentId: ENV_LOCAL,
+      threadId: THREAD_C,
+    });
+    const g3 = store.createTabGroup(DEFAULT_PRIMARY_PANE_ID, [t6])!;
+    store.closeThreadTabs({ environmentId: ENV_LOCAL, threadId: THREAD_C });
+    expect(useWorkspaceTabsStore.getState().tabGroups[g3]).toBeUndefined();
+  });
+
+  it("exposes buildOpenTabInputFromSplitPayload cleanly alongside group payload exclusions", () => {
+    const input = buildOpenTabInputFromSplitPayload({
+      kind: "sidebar-thread",
+      environmentId: ENV_LOCAL,
+      threadId: THREAD_A,
+      title: "Sidebar Thread",
+    });
+    expect(input.kind).toBe("thread");
   });
 });

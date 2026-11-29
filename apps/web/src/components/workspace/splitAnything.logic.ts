@@ -68,6 +68,11 @@ export type SplitDragPayload =
       readonly kind: "pane-tab";
       readonly tabId: string;
       readonly fromPaneId: string;
+    }
+  | {
+      readonly kind: "pane-tab-group";
+      readonly groupId: string;
+      readonly fromPaneId: string;
     };
 
 export interface SplitDragEventDetail {
@@ -131,6 +136,14 @@ export function parseSplitDragPayload(raw: string | null | undefined): SplitDrag
       return {
         kind: "pane-tab",
         tabId: obj.tabId,
+        fromPaneId: obj.fromPaneId,
+      };
+    }
+    case "pane-tab-group": {
+      if (!isNonEmptyString(obj.groupId) || !isNonEmptyString(obj.fromPaneId)) return null;
+      return {
+        kind: "pane-tab-group",
+        groupId: obj.groupId,
         fromPaneId: obj.fromPaneId,
       };
     }
@@ -207,7 +220,11 @@ export function writeSplitDragDataTransfer(
   }
   // Keep a plain-text fallback so Chromium/Electron HTML5 drag always activates cleanly.
   const label =
-    payload.kind === "pane-tab" ? payload.tabId : payload.title || payload.kind;
+    payload.kind === "pane-tab"
+      ? payload.tabId
+      : payload.kind === "pane-tab-group"
+        ? payload.groupId
+        : payload.title || payload.kind;
   try {
     dataTransfer.setData("text/plain", label);
   } catch {
@@ -224,10 +241,7 @@ export function readSplitDragDataTransfer(
   return parseSplitDragPayload(dataTransfer.getData(WORKSPACE_TAB_DRAG_MIME));
 }
 
-export function dispatchSplitDragEvent(
-  active: boolean,
-  payload: SplitDragPayload | null,
-): void {
+export function dispatchSplitDragEvent(active: boolean, payload: SplitDragPayload | null): void {
   if (typeof window === "undefined" || typeof CustomEvent === "undefined") return;
   window.dispatchEvent(
     new CustomEvent<SplitDragEventDetail>(PRISMUX_SPLIT_DRAG_EVENT, {
@@ -274,7 +288,10 @@ export function resolvePaneDropZone(
   const tx = Math.min(maxEdgeRatio, Math.max(baseRatio, minEdgePx / rect.width));
   const ty = Math.min(maxEdgeRatio, Math.max(baseRatio, minEdgePx / rect.height));
 
-  const scores: ReadonlyArray<{ readonly zone: Exclude<SplitDropZone, "center">; readonly score: number }> = [
+  const scores: ReadonlyArray<{
+    readonly zone: Exclude<SplitDropZone, "center">;
+    readonly score: number;
+  }> = [
     { zone: "left", score: nx / tx },
     { zone: "right", score: (1 - nx) / tx },
     { zone: "top", score: ny / ty },
@@ -292,9 +309,10 @@ export function resolvePaneDropZone(
   return best.score <= 1 ? best.zone : "center";
 }
 
-export function resolveSplitPlacementFromZone(
-  zone: Exclude<SplitDropZone, "center">,
-): { readonly direction: SplitDirection; readonly position: SplitInsertPosition } {
+export function resolveSplitPlacementFromZone(zone: Exclude<SplitDropZone, "center">): {
+  readonly direction: SplitDirection;
+  readonly position: SplitInsertPosition;
+} {
   switch (zone) {
     case "left":
       return { direction: "horizontal", position: "before" };
@@ -423,15 +441,10 @@ export function computePaneEdgesMap(
  * Returns corner radius classes for a split pane body so ONLY the outermost stage canvas
  * retains rounded corners while EVERY interior junction strictly enforces `rounded-none`.
  */
-export function resolvePaneBodyCornerClasses(
-  edges: SplitPaneEdges,
-  isSplit: boolean,
-): string {
+export function resolvePaneBodyCornerClasses(edges: SplitPaneEdges, isSplit: boolean): string {
   if (!isSplit) return "";
   const tl =
-    edges.top && edges.left
-      ? "rounded-tl-[var(--pmx-inner-stage-radius,14px)]"
-      : "rounded-tl-none";
+    edges.top && edges.left ? "rounded-tl-[var(--pmx-inner-stage-radius,14px)]" : "rounded-tl-none";
   const tr =
     edges.top && edges.right
       ? "rounded-tr-[var(--pmx-inner-stage-radius,14px)]"
@@ -451,10 +464,7 @@ export function resolvePaneBodyCornerClasses(
  * Returns outer bezel border classes for a split pane body so outer edges get a clean 1px
  * boundary while interior seams stay `border-0` (owned solely by the 1px SplitResizeHandle).
  */
-export function resolvePaneOuterBorderClasses(
-  edges: SplitPaneEdges,
-  isSplit: boolean,
-): string {
+export function resolvePaneOuterBorderClasses(edges: SplitPaneEdges, isSplit: boolean): string {
   if (!isSplit) return "";
   const parts: string[] = [
     edges.top ? "border-t border-t-border/60" : "border-t-0",
@@ -501,7 +511,10 @@ export function mapRightPanelSurfaceKindToTabKind(
 }
 
 export function buildOpenTabInputFromSplitPayload(
-  payload: Exclude<SplitDragPayload, { readonly kind: "pane-tab" }>,
+  payload: Exclude<
+    SplitDragPayload,
+    { readonly kind: "pane-tab" } | { readonly kind: "pane-tab-group" }
+  >,
   fallbackHostThreadRef?: ScopedThreadRef | null,
 ): OpenWorkspaceTabInput {
   switch (payload.kind) {

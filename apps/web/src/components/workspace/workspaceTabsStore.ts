@@ -25,8 +25,15 @@ import {
   type SplitDropZone,
   type SplitInsertPosition,
 } from "./splitAnything.logic";
+import {
+  DEFAULT_TAB_GROUP_COLOR,
+  isWorkspaceTabGroupColor,
+  normalizePaneTabGroupContiguity,
+  pickNextTabGroupColor,
+  type WorkspaceTabGroupColor,
+} from "./tabGroups.logic";
 
-export type { SplitDragPayload, SplitDropZone, SplitInsertPosition };
+export type { SplitDragPayload, SplitDropZone, SplitInsertPosition, WorkspaceTabGroupColor };
 
 export const WORKSPACE_TABS_STORAGE_KEY = "prismux.workspaceTabs.v1";
 export const WORKSPACE_MAX_SPLIT_PANES = 8;
@@ -87,8 +94,17 @@ export interface WorkspaceTab {
   /** Optional terminal resource ID to keep multiple terminals distinct. */
   readonly resourceId?: string | null | undefined;
   readonly pinned?: boolean | undefined;
+  readonly groupId?: string | null | undefined;
   readonly createdAt: number;
   readonly lastActiveAt: number;
+}
+
+export interface WorkspaceTabGroup {
+  readonly id: string;
+  readonly title: string;
+  readonly color: WorkspaceTabGroupColor;
+  readonly collapsed: boolean;
+  readonly createdAt: number;
 }
 
 export interface WorkspacePane {
@@ -112,6 +128,7 @@ export interface OpenWorkspaceTabInput {
   readonly hostThreadRef?: ScopedThreadRef | null | undefined;
   readonly resourceId?: string | null | undefined;
   readonly pinned?: boolean | undefined;
+  readonly groupId?: string | null | undefined;
   /** If true (default for thread/draft), focuses an existing matching tab instead of duplicating. */
   readonly reuseExisting?: boolean | undefined;
   /**
@@ -175,6 +192,7 @@ export interface WorkspaceTabsStateData {
   readonly layout: WorkspaceSplitLayoutNode;
   readonly panes: Readonly<Record<string, WorkspacePane>>;
   readonly tabs: Readonly<Record<string, WorkspaceTab>>;
+  readonly tabGroups: Readonly<Record<string, WorkspaceTabGroup>>;
   readonly focusedPaneId: string;
   readonly primaryPaneId: string;
   readonly terminalCounter: number;
@@ -223,6 +241,38 @@ export interface WorkspaceTabsStore extends WorkspaceTabsStateData {
     options?: { readonly fallbackHostThreadRef?: ScopedThreadRef | null | undefined },
   ) => { readonly paneId: string; readonly tabId: string } | null;
   reorderTab: (paneId: string, tabId: string, targetIndex: number) => void;
+  createTabGroup: (
+    paneId: string,
+    tabIds: ReadonlyArray<string>,
+    options?: {
+      readonly title?: string | undefined;
+      readonly color?: WorkspaceTabGroupColor | undefined;
+      readonly collapsed?: boolean | undefined;
+    },
+  ) => string | null;
+  updateTabGroup: (
+    groupId: string,
+    patch: Partial<Pick<WorkspaceTabGroup, "title" | "color" | "collapsed">>,
+  ) => void;
+  toggleTabGroupCollapsed: (groupId: string) => void;
+  addTabToGroup: (tabId: string, groupId: string, insertIndex?: number) => void;
+  removeTabFromGroup: (tabId: string) => void;
+  ungroupTabGroup: (groupId: string) => void;
+  closeTabGroup: (groupId: string) => void;
+  reorderTabGroup: (paneId: string, groupId: string, targetIndex: number) => void;
+  openTabInGroup: (groupId: string, input: OpenWorkspaceTabInput, targetPaneId?: string) => string;
+  moveTabGroupToPane: (
+    groupId: string,
+    fromPaneId: string,
+    toPaneId: string,
+    insertIndex?: number,
+  ) => void;
+  moveTabGroupToNewSplit: (
+    groupId: string,
+    fromPaneId: string,
+    direction: SplitDirection,
+    position?: SplitInsertPosition,
+  ) => string | null;
   closePane: (paneId: string, options?: { readonly mergeTabs?: boolean }) => void;
   setSplitRatio: (splitId: string, ratio: number) => void;
   resetSplitRatio: (splitId: string) => void;
@@ -459,9 +509,117 @@ export function createInitialWorkspaceTabsState(): WorkspaceTabsStateData {
       },
     },
     tabs: {},
+    tabGroups: {},
     focusedPaneId: DEFAULT_PRIMARY_PANE_ID,
     primaryPaneId: DEFAULT_PRIMARY_PANE_ID,
     terminalCounter: 0,
+  };
+}
+
+function stripTabGroupId(tab: WorkspaceTab): WorkspaceTab {
+  if (tab.groupId === undefined) return tab;
+  const { groupId: _removed, ...rest } = tab;
+  return rest;
+}
+
+/**
+ * Reconciles tab groups across all panes:
+ * 1. Strips dangling or cross-pane-conflicting `tab.groupId` references.
+ * 2. Normalizes per-pane group member contiguity.
+ * 3. Removes zero-member empty groups.
+ */
+export function reconcileTabGroupsInState(state: WorkspaceTabsStateData): WorkspaceTabsStateData {
+  const rawGroups = state.tabGroups ?? {};
+  const leafIds = listLeafPaneIds(state.layout);
+  const groupPaneCounts = new Map<string, Map<string, number>>();
+  const tabPaneById = new Map<string, string>();
+
+  for (const paneId of leafIds) {
+    const pane = state.panes[paneId];
+    if (!pane) continue;
+    for (const tabId of pane.tabIds) {
+      tabPaneById.set(tabId, paneId);
+      const tab = state.tabs[tabId];
+      if (!tab?.groupId || !Object.hasOwn(rawGroups, tab.groupId)) continue;
+      let byPane = groupPaneCounts.get(tab.groupId);
+      if (!byPane) {
+        byPane = new Map();
+        groupPaneCounts.set(tab.groupId, byPane);
+      }
+      byPane.set(paneId, (byPane.get(paneId) ?? 0) + 1);
+    }
+  }
+
+  const ownerPaneByGroup = new Map<string, string>();
+  for (const [groupId, byPane] of groupPaneCounts) {
+    let bestPaneId: string | null = null;
+    let bestCount = -1;
+    for (const paneId of leafIds) {
+      const count = byPane.get(paneId) ?? 0;
+      if (count > bestCount) {
+        bestCount = count;
+        bestPaneId = paneId;
+      }
+    }
+    if (bestPaneId) {
+      ownerPaneByGroup.set(groupId, bestPaneId);
+    }
+  }
+
+  let tabsChanged = false;
+  const nextTabs: Record<string, WorkspaceTab> = { ...state.tabs };
+  for (const [tabId, tab] of Object.entries(state.tabs)) {
+    if (tab.groupId === undefined) continue;
+    const ownerPane = tab.groupId ? ownerPaneByGroup.get(tab.groupId) : undefined;
+    const tabPane = tabPaneById.get(tabId);
+    const isValid =
+      typeof tab.groupId === "string" &&
+      tab.groupId.length > 0 &&
+      Object.hasOwn(rawGroups, tab.groupId) &&
+      ownerPane !== undefined &&
+      tabPane === ownerPane;
+    if (!isValid) {
+      nextTabs[tabId] = stripTabGroupId(tab);
+      tabsChanged = true;
+    }
+  }
+
+  const activeGroupIds = new Set<string>();
+  let panesChanged = false;
+  const nextPanes: Record<string, WorkspacePane> = { ...state.panes };
+  for (const [paneId, pane] of Object.entries(state.panes)) {
+    const normalized = normalizePaneTabGroupContiguity(pane, nextTabs, rawGroups);
+    if (normalized !== pane) {
+      nextPanes[paneId] = normalized;
+      panesChanged = true;
+    }
+    for (const tabId of normalized.tabIds) {
+      const gid = nextTabs[tabId]?.groupId;
+      if (gid && Object.hasOwn(rawGroups, gid)) {
+        activeGroupIds.add(gid);
+      }
+    }
+  }
+
+  let groupsChanged = state.tabGroups === undefined;
+  const nextGroups: Record<string, WorkspaceTabGroup> = {};
+  for (const [groupId, group] of Object.entries(rawGroups)) {
+    if (activeGroupIds.has(groupId)) {
+      nextGroups[groupId] = group;
+    } else {
+      groupsChanged = true;
+    }
+  }
+
+  if (!tabsChanged && !panesChanged && !groupsChanged) {
+    return state;
+  }
+
+  return {
+    ...state,
+    tabs: tabsChanged ? nextTabs : state.tabs,
+    panes: panesChanged ? nextPanes : state.panes,
+    tabGroups: groupsChanged ? nextGroups : rawGroups,
   };
 }
 
@@ -628,11 +786,11 @@ export function purgeEphemeralDraftTabsInState(
   }
 
   return {
-    state: {
+    state: reconcileTabGroupsInState({
       ...state,
       tabs: nextTabs,
       panes: nextPanes,
-    },
+    }),
     removedTabIds: [...removedIds],
   };
 }
@@ -649,6 +807,7 @@ export function stripEphemeralTabsForPersistence(
     layout: state.layout,
     panes: state.panes,
     tabs: state.tabs,
+    tabGroups: state.tabGroups ?? {},
     focusedPaneId: state.focusedPaneId,
     primaryPaneId: state.primaryPaneId,
     terminalCounter: state.terminalCounter,
@@ -769,7 +928,7 @@ export function pruneDuplicateDraftTabsInState(
       ? keeper.id
       : primaryPane.activeTabId;
 
-  return {
+  return reconcileTabGroupsInState({
     ...state,
     tabs: nextTabs,
     panes: {
@@ -780,7 +939,7 @@ export function pruneDuplicateDraftTabsInState(
         activeTabId: nextActiveTabId,
       },
     },
-  };
+  });
 }
 
 export function sanitizePersistedWorkspaceTabsState(
@@ -801,6 +960,27 @@ export function sanitizePersistedWorkspaceTabsState(
   const resolvedPrimaryPaneId =
     raw.primaryPaneId && leafIds.includes(raw.primaryPaneId) ? raw.primaryPaneId : firstPaneId;
   const primaryPaneRawTabIds = new Set(raw.panes[resolvedPrimaryPaneId]?.tabIds ?? []);
+
+  const cleanTabGroups: Record<string, WorkspaceTabGroup> = {};
+  if (raw.tabGroups && typeof raw.tabGroups === "object" && !Array.isArray(raw.tabGroups)) {
+    for (const [key, candidate] of Object.entries(raw.tabGroups)) {
+      if (!key || !candidate || typeof candidate !== "object") continue;
+      const groupObj = candidate as Partial<WorkspaceTabGroup>;
+      if (typeof groupObj.id === "string" && groupObj.id.length > 0 && groupObj.id !== key) {
+        continue;
+      }
+      cleanTabGroups[key] = {
+        id: key,
+        title: typeof groupObj.title === "string" ? groupObj.title : "",
+        color: isWorkspaceTabGroupColor(groupObj.color) ? groupObj.color : DEFAULT_TAB_GROUP_COLOR,
+        collapsed: Boolean(groupObj.collapsed),
+        createdAt:
+          typeof groupObj.createdAt === "number" && Number.isFinite(groupObj.createdAt)
+            ? groupObj.createdAt
+            : 0,
+      };
+    }
+  }
 
   const cleanTabs: Record<string, WorkspaceTab> = {};
   for (const [id, tab] of Object.entries(raw.tabs)) {
@@ -825,12 +1005,21 @@ export function sanitizePersistedWorkspaceTabsState(
       (tab.kind === "agent" || tab.kind === "draft") &&
       typeof tab.title === "string" &&
       containsUuidNoise(tab.title);
+    const hasValidGroup =
+      typeof tab.groupId === "string" &&
+      tab.groupId.length > 0 &&
+      Object.hasOwn(cleanTabGroups, tab.groupId);
+    const { groupId: _rawGroupId, ...tabWithoutGroup } = tab;
+    const baseTab: WorkspaceTab = {
+      ...tabWithoutGroup,
+      ...(hasValidGroup ? { groupId: tab.groupId } : {}),
+    };
     cleanTabs[id] = needsUuidHeal
       ? {
-          ...tab,
+          ...baseTab,
           title: formatAgentBrandName(tab.providerId ?? tab.instanceId ?? tab.title, tab.title),
         }
-      : tab;
+      : baseTab;
   }
 
   const cleanPanes: Record<string, WorkspacePane> = {};
@@ -901,6 +1090,7 @@ export function sanitizePersistedWorkspaceTabsState(
     layout: raw.layout,
     panes: cleanPanes,
     tabs: cleanTabs,
+    tabGroups: cleanTabGroups,
     focusedPaneId,
     primaryPaneId,
     terminalCounter:
@@ -909,7 +1099,7 @@ export function sanitizePersistedWorkspaceTabsState(
         : 0,
   };
 
-  return pruneDuplicateDraftTabsInState(baseState, { lookup });
+  return reconcileTabGroupsInState(pruneDuplicateDraftTabsInState(baseState, { lookup }));
 }
 
 export const sanitizeRehydratedState = sanitizePersistedWorkspaceTabsState;
@@ -1015,11 +1205,13 @@ function collapsePaneInState(
     primaryPaneId: state.primaryPaneId === paneIdToRemove ? fallbackPaneId : state.primaryPaneId,
   };
 
-  return fallbackPaneId === collapsed.primaryPaneId
-    ? pruneDuplicateDraftTabsInState(collapsed, {
-        lookup: getSafeLiveComposerDraftStateLookup(),
-      })
-    : collapsed;
+  const pruned =
+    fallbackPaneId === collapsed.primaryPaneId
+      ? pruneDuplicateDraftTabsInState(collapsed, {
+          lookup: getSafeLiveComposerDraftStateLookup(),
+        })
+      : collapsed;
+  return reconcileTabGroupsInState(pruned);
 }
 
 function matchesScopedThreadRef(
@@ -1192,7 +1384,7 @@ export function promoteDraftTabInState(
     if (!paneId) return { ...state, tabs: nextTabs };
     const pane = state.panes[paneId]!;
     const nextTabIds = pane.tabIds.filter((id) => id !== draftTab.id);
-    return {
+    return reconcileTabGroupsInState({
       ...state,
       tabs: nextTabs,
       panes: {
@@ -1208,7 +1400,7 @@ export function promoteDraftTabInState(
               : pane.activeTabId,
         },
       },
-    };
+    });
   }
 
   const { ephemeral: _promotedEphemeral, ...promotedBaseTab } = draftTab;
@@ -1340,11 +1532,11 @@ export function reconcileDraftTabsInState(
           activeTabId: nextActiveTabId,
         };
       }
-      nextState = {
+      nextState = reconcileTabGroupsInState({
         ...nextState,
         tabs: nextTabs,
         panes: nextPanes,
-      };
+      });
     }
   }
 
@@ -1354,7 +1546,78 @@ export function reconcileDraftTabsInState(
   }
 
   // Pass 3: Collapse any duplicate blank draft tabs in primary pane.
-  return pruneDuplicateDraftTabsInState(nextState, { lookup });
+  return reconcileTabGroupsInState(pruneDuplicateDraftTabsInState(nextState, { lookup }));
+}
+
+function buildWorkspaceTabFromInput(
+  input: OpenWorkspaceTabInput,
+  options: {
+    readonly now: number;
+    readonly terminalCounter: number;
+    readonly draftLookup: WorkspaceDraftStateLookup | null;
+    readonly groupId?: string | undefined;
+  },
+): { readonly tab: WorkspaceTab; readonly nextTerminalCounter: number } {
+  let nextTerminalCounter = options.terminalCounter;
+  let title = input.title.trim();
+  let resourceId = input.resourceId ?? null;
+  if (input.kind === "terminal") {
+    nextTerminalCounter += 1;
+    if (!title) {
+      title = `Terminal ${nextTerminalCounter}`;
+    }
+    if (!resourceId) {
+      resourceId = `ws-term-${nextTerminalCounter}`;
+    }
+  }
+
+  const tabId = nextUid("tab");
+  const tabEphemeral =
+    input.kind === "draft"
+      ? resolveEffectiveDraftTabEphemeral({
+          draftId: input.draftId,
+          explicitEphemeral: input.ephemeral,
+          lookup: options.draftLookup,
+        })
+      : undefined;
+
+  return {
+    nextTerminalCounter,
+    tab: {
+      id: tabId,
+      kind: input.kind,
+      title: title || "新标签页",
+      providerId: input.providerId ?? null,
+      instanceId: input.instanceId ?? null,
+      model: input.model ?? null,
+      environmentId: input.environmentId ?? input.hostThreadRef?.environmentId ?? null,
+      threadId: input.threadId ?? input.hostThreadRef?.threadId ?? null,
+      draftId: input.draftId ?? null,
+      ...(tabEphemeral ? { ephemeral: true } : {}),
+      url: input.url ?? null,
+      shell: input.shell ?? null,
+      hostThreadRef: input.hostThreadRef ?? null,
+      resourceId,
+      pinned: input.pinned ?? false,
+      ...(options.groupId ? { groupId: options.groupId } : {}),
+      createdAt: options.now,
+      lastActiveAt: options.now,
+    },
+  };
+}
+
+function findGroupOwnerPaneId(
+  state: Pick<WorkspaceTabsStateData, "panes" | "tabs">,
+  groupId: string,
+): string | null {
+  for (const pane of Object.values(state.panes)) {
+    for (const tabId of pane.tabIds) {
+      if (state.tabs[tabId]?.groupId === groupId) {
+        return pane.id;
+      }
+    }
+  }
+  return null;
 }
 
 export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
@@ -1888,52 +2151,26 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
             }
           }
 
-          let nextTerminalCounter = current.terminalCounter;
-          let title = input.title.trim();
-          let resourceId = input.resourceId ?? null;
-          if (input.kind === "terminal") {
-            nextTerminalCounter += 1;
-            if (!title) {
-              title = `Terminal ${nextTerminalCounter}`;
-            }
-            if (!resourceId) {
-              resourceId = `ws-term-${nextTerminalCounter}`;
-            }
-          }
-
-          const tabId = nextUid("tab");
-          resultTabId = tabId;
-          const tabEphemeral =
-            input.kind === "draft"
-              ? resolveEffectiveDraftTabEphemeral({
-                  draftId: input.draftId,
-                  explicitEphemeral: input.ephemeral,
-                  lookup: draftLookup,
-                })
-              : undefined;
-          const tab: WorkspaceTab = {
-            id: tabId,
-            kind: input.kind,
-            title: title || "新标签页",
-            providerId: input.providerId ?? null,
-            instanceId: input.instanceId ?? null,
-            model: input.model ?? null,
-            environmentId: input.environmentId ?? input.hostThreadRef?.environmentId ?? null,
-            threadId: input.threadId ?? input.hostThreadRef?.threadId ?? null,
-            draftId: input.draftId ?? null,
-            ...(tabEphemeral ? { ephemeral: true } : {}),
-            url: input.url ?? null,
-            shell: input.shell ?? null,
-            hostThreadRef: input.hostThreadRef ?? null,
-            resourceId,
-            pinned: input.pinned ?? false,
-            createdAt: now,
-            lastActiveAt: now,
-          };
-
           const pane =
             current.panes[resolvedPaneId] ?? current.panes[findFirstLeafPaneId(current.layout)]!;
-          const openedState: WorkspaceTabsStateData = {
+          const requestedGroupId =
+            input.groupId && current.tabGroups?.[input.groupId]
+              ? (() => {
+                  const ownerPane = findGroupOwnerPaneId(current, input.groupId);
+                  return ownerPane === null || ownerPane === pane.id ? input.groupId : undefined;
+                })()
+              : undefined;
+
+          const { tab, nextTerminalCounter } = buildWorkspaceTabFromInput(input, {
+            now,
+            terminalCounter: current.terminalCounter,
+            draftLookup,
+            ...(requestedGroupId ? { groupId: requestedGroupId } : {}),
+          });
+          const tabId = tab.id;
+          resultTabId = tabId;
+
+          const openedState = reconcileTabGroupsInState({
             ...current,
             terminalCounter: nextTerminalCounter,
             focusedPaneId: pane.id,
@@ -1949,7 +2186,7 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                 activeTabId: tabId,
               },
             },
-          };
+          });
           if (input.kind === "thread" && isPrimaryPane) {
             return purgeEphemeralDraftTabsInState(openedState, {
               lookup: draftLookup,
@@ -1996,7 +2233,7 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
           if (nextTabIds.length === 0 && countLeafPanes(updatedState.layout) > 1) {
             return collapsePaneInState(updatedState, paneId, false);
           }
-          return updatedState;
+          return reconcileTabGroupsInState(updatedState);
         });
       },
 
@@ -2177,31 +2414,41 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
         );
         if (!replaced) return null;
 
-        const removedIdx = fromPane.tabIds.indexOf(tabId);
-        const remainingTabIds = fromPane.tabIds.filter((id) => id !== tabId);
-        const nextFromActiveId =
-          fromPane.activeTabId === tabId
-            ? (remainingTabIds[Math.min(removedIdx, remainingTabIds.length - 1)] ?? null)
-            : fromPane.activeTabId;
+        set((current) => {
+          const currentFromPane = current.panes[fromPaneId];
+          if (!currentFromPane || !currentFromPane.tabIds.includes(tabId)) return current;
+          const removedIdx = currentFromPane.tabIds.indexOf(tabId);
+          const remainingTabIds = currentFromPane.tabIds.filter((id) => id !== tabId);
+          const nextFromActiveId =
+            currentFromPane.activeTabId === tabId
+              ? (remainingTabIds[Math.min(removedIdx, remainingTabIds.length - 1)] ?? null)
+              : currentFromPane.activeTabId;
+          const movedTab = current.tabs[tabId];
+          const nextTabs =
+            movedTab && movedTab.groupId !== undefined
+              ? { ...current.tabs, [tabId]: stripTabGroupId(movedTab) }
+              : current.tabs;
 
-        set((current) => ({
-          ...current,
-          layout: nextLayout,
-          focusedPaneId: newPaneId,
-          panes: {
-            ...current.panes,
-            [fromPaneId]: {
-              ...fromPane,
-              tabIds: remainingTabIds,
-              activeTabId: nextFromActiveId,
+          return reconcileTabGroupsInState({
+            ...current,
+            layout: nextLayout,
+            tabs: nextTabs,
+            focusedPaneId: newPaneId,
+            panes: {
+              ...current.panes,
+              [fromPaneId]: {
+                ...currentFromPane,
+                tabIds: remainingTabIds,
+                activeTabId: nextFromActiveId,
+              },
+              [newPaneId]: {
+                id: newPaneId,
+                tabIds: [tabId],
+                activeTabId: tabId,
+              },
             },
-            [newPaneId]: {
-              id: newPaneId,
-              tabIds: [tabId],
-              activeTabId: tabId,
-            },
-          },
-        }));
+          });
+        });
         return newPaneId;
       },
 
@@ -2226,8 +2473,15 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
               : Math.max(0, Math.min(nextToIds.length, insertIndex));
           nextToIds.splice(clampedIndex, 0, tabId);
 
+          const movedTab = current.tabs[tabId];
+          const nextTabs =
+            movedTab && movedTab.groupId !== undefined
+              ? { ...current.tabs, [tabId]: stripTabGroupId(movedTab) }
+              : current.tabs;
+
           const movedState: WorkspaceTabsStateData = {
             ...current,
+            tabs: nextTabs,
             focusedPaneId: toPaneId,
             panes: {
               ...current.panes,
@@ -2244,17 +2498,20 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
             },
           };
 
-          const nextState =
+          const collapsedState =
             nextFromIds.length === 0 && countLeafPanes(movedState.layout) > 1
               ? collapsePaneInState(movedState, fromPaneId, false)
               : movedState;
 
-          return toPaneId === nextState.primaryPaneId
-            ? pruneDuplicateDraftTabsInState(nextState, {
-                lookup: getSafeLiveComposerDraftStateLookup(),
-                keepTabId: tabId,
-              })
-            : nextState;
+          const dedupedState =
+            toPaneId === collapsedState.primaryPaneId
+              ? pruneDuplicateDraftTabsInState(collapsedState, {
+                  lookup: getSafeLiveComposerDraftStateLookup(),
+                  keepTabId: tabId,
+                })
+              : collapsedState;
+
+          return reconcileTabGroupsInState(dedupedState);
         });
       },
 
@@ -2340,9 +2597,16 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                 ? (remainingFromIds[Math.min(removedIdx, remainingFromIds.length - 1)] ?? null)
                 : currentFromPane.activeTabId;
 
+            const movedTab = current.tabs[payload.tabId];
+            const nextTabs =
+              movedTab && movedTab.groupId !== undefined
+                ? { ...current.tabs, [payload.tabId]: stripTabGroupId(movedTab) }
+                : current.tabs;
+
             const nextState: WorkspaceTabsStateData = {
               layout: splitLayout,
-              tabs: current.tabs,
+              tabs: nextTabs,
+              tabGroups: current.tabGroups ?? {},
               focusedPaneId: newPaneId,
               primaryPaneId: current.primaryPaneId,
               terminalCounter: current.terminalCounter,
@@ -2362,10 +2626,11 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
             };
 
             succeeded = true;
-            const finalData =
+            const collapsedData =
               remainingFromIds.length === 0 && countLeafPanes(nextState.layout) > 1
                 ? collapsePaneInState(nextState, payload.fromPaneId, false)
                 : nextState;
+            const finalData = reconcileTabGroupsInState(collapsedData);
             return {
               ...current,
               ...finalData,
@@ -2374,6 +2639,135 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
           });
 
           return succeeded ? { paneId: newPaneId, tabId: payload.tabId } : null;
+        }
+
+        if (payload.kind === "pane-tab-group") {
+          const group = (initial.tabGroups ?? {})[payload.groupId];
+          const fromPane = initial.panes[payload.fromPaneId];
+          const groupMemberIds = fromPane
+            ? fromPane.tabIds.filter((id) => initial.tabs[id]?.groupId === payload.groupId)
+            : [];
+          if (!group || !fromPane || groupMemberIds.length === 0) {
+            if (initial.activeDrag !== null) {
+              set({ activeDrag: null });
+            }
+            return null;
+          }
+
+          const preferredActiveTabId =
+            fromPane.activeTabId && groupMemberIds.includes(fromPane.activeTabId)
+              ? fromPane.activeTabId
+              : groupMemberIds[0]!;
+
+          if (zone === "center") {
+            if (payload.fromPaneId === targetPaneId) {
+              initial.activateTab(targetPaneId, preferredActiveTabId);
+            } else {
+              initial.moveTabGroupToPane(payload.groupId, payload.fromPaneId, targetPaneId);
+            }
+            set({ activeDrag: null });
+            return { paneId: targetPaneId, tabId: preferredActiveTabId };
+          }
+
+          if (
+            payload.fromPaneId === targetPaneId &&
+            groupMemberIds.length >= fromPane.tabIds.length
+          ) {
+            initial.activateTab(targetPaneId, preferredActiveTabId);
+            set({ activeDrag: null });
+            return { paneId: targetPaneId, tabId: preferredActiveTabId };
+          }
+
+          const willCollapseSource =
+            payload.fromPaneId !== targetPaneId && groupMemberIds.length >= fromPane.tabIds.length;
+          if (countLeafPanes(initial.layout) >= WORKSPACE_MAX_SPLIT_PANES && !willCollapseSource) {
+            if (payload.fromPaneId !== targetPaneId) {
+              initial.moveTabGroupToPane(payload.groupId, payload.fromPaneId, targetPaneId);
+            } else {
+              initial.activateTab(targetPaneId, preferredActiveTabId);
+            }
+            set({ activeDrag: null });
+            return { paneId: targetPaneId, tabId: preferredActiveTabId };
+          }
+
+          const { direction, position } = resolveSplitPlacementFromZone(zone);
+          const newPaneId = nextUid("pane");
+          const splitId = nextUid("split");
+          let succeeded = false;
+
+          set((current) => {
+            const currentFromPane = current.panes[payload.fromPaneId];
+            if (!currentFromPane || !current.panes[targetPaneId]) {
+              return { ...current, activeDrag: null };
+            }
+            const currentMemberIds = currentFromPane.tabIds.filter(
+              (id) => current.tabs[id]?.groupId === payload.groupId,
+            );
+            if (currentMemberIds.length === 0) {
+              return { ...current, activeDrag: null };
+            }
+
+            const { node: splitLayout, replaced } = splitLeafNode(
+              current.layout,
+              targetPaneId,
+              newPaneId,
+              direction,
+              splitId,
+              0.5,
+              position,
+            );
+            if (!replaced) {
+              return { ...current, activeDrag: null };
+            }
+
+            const memberSet = new Set(currentMemberIds);
+            const firstRemovedIdx = currentFromPane.tabIds.findIndex((id) => memberSet.has(id));
+            const remainingFromIds = currentFromPane.tabIds.filter((id) => !memberSet.has(id));
+            const nextFromActiveId =
+              currentFromPane.activeTabId && memberSet.has(currentFromPane.activeTabId)
+                ? (remainingFromIds[Math.min(firstRemovedIdx, remainingFromIds.length - 1)] ?? null)
+                : currentFromPane.activeTabId;
+            const nextNewActiveId =
+              currentFromPane.activeTabId && memberSet.has(currentFromPane.activeTabId)
+                ? currentFromPane.activeTabId
+                : currentMemberIds[0]!;
+
+            const nextState: WorkspaceTabsStateData = {
+              layout: splitLayout,
+              tabs: current.tabs,
+              tabGroups: current.tabGroups ?? {},
+              focusedPaneId: newPaneId,
+              primaryPaneId: current.primaryPaneId,
+              terminalCounter: current.terminalCounter,
+              panes: {
+                ...current.panes,
+                [payload.fromPaneId]: {
+                  ...currentFromPane,
+                  tabIds: remainingFromIds,
+                  activeTabId: nextFromActiveId,
+                },
+                [newPaneId]: {
+                  id: newPaneId,
+                  tabIds: currentMemberIds,
+                  activeTabId: nextNewActiveId,
+                },
+              },
+            };
+
+            succeeded = true;
+            const collapsedData =
+              remainingFromIds.length === 0 && countLeafPanes(nextState.layout) > 1
+                ? collapsePaneInState(nextState, payload.fromPaneId, false)
+                : nextState;
+            const finalData = reconcileTabGroupsInState(collapsedData);
+            return {
+              ...current,
+              ...finalData,
+              activeDrag: null,
+            };
+          });
+
+          return succeeded ? { paneId: newPaneId, tabId: preferredActiveTabId } : null;
         }
 
         const openInput = buildOpenTabInputFromSplitPayload(
@@ -2422,8 +2816,32 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
           const nextIds = [...pane.tabIds];
           const [moved] = nextIds.splice(fromIndex, 1);
           nextIds.splice(clampedTarget, 0, moved!);
-          return {
+
+          const movedTab = current.tabs[tabId];
+          let nextTabs = current.tabs;
+          if (movedTab?.groupId && current.tabGroups?.[movedTab.groupId]) {
+            const otherMemberExists = nextIds.some(
+              (id, idx) => idx !== clampedTarget && current.tabs[id]?.groupId === movedTab.groupId,
+            );
+            if (otherMemberExists) {
+              const leftNeighbor =
+                clampedTarget > 0 ? current.tabs[nextIds[clampedTarget - 1]!] : null;
+              const rightNeighbor =
+                clampedTarget + 1 < nextIds.length
+                  ? current.tabs[nextIds[clampedTarget + 1]!]
+                  : null;
+              const stillAdjacentToGroup =
+                leftNeighbor?.groupId === movedTab.groupId ||
+                rightNeighbor?.groupId === movedTab.groupId;
+              if (!stillAdjacentToGroup) {
+                nextTabs = { ...current.tabs, [tabId]: stripTabGroupId(movedTab) };
+              }
+            }
+          }
+
+          return reconcileTabGroupsInState({
             ...current,
+            tabs: nextTabs,
             panes: {
               ...current.panes,
               [paneId]: {
@@ -2431,8 +2849,608 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                 tabIds: nextIds,
               },
             },
+          });
+        });
+      },
+
+      createTabGroup(paneId, tabIds, options) {
+        let createdGroupId: string | null = null;
+        const now = Date.now();
+        set((current) => {
+          const pane = current.panes[paneId];
+          if (!pane) return current;
+          const seen = new Set<string>();
+          const memberIds: string[] = [];
+          for (const tabId of tabIds) {
+            if (seen.has(tabId)) continue;
+            if (!pane.tabIds.includes(tabId) || !current.tabs[tabId]) continue;
+            seen.add(tabId);
+            memberIds.push(tabId);
+          }
+          if (memberIds.length === 0) return current;
+
+          const groupId = nextUid("tabgrp");
+          createdGroupId = groupId;
+          const existingGroups = current.tabGroups ?? {};
+          const color =
+            options?.color && isWorkspaceTabGroupColor(options.color)
+              ? options.color
+              : pickNextTabGroupColor(existingGroups);
+          const group: WorkspaceTabGroup = {
+            id: groupId,
+            title: typeof options?.title === "string" ? options.title.trim() : "",
+            color,
+            collapsed: Boolean(options?.collapsed),
+            createdAt: now,
+          };
+
+          const memberSet = new Set(memberIds);
+          const anchorTabId = memberIds[0]!;
+          const anchorIdx = pane.tabIds.indexOf(anchorTabId);
+          const prefixNonMembersBeforeAnchor = pane.tabIds
+            .slice(0, anchorIdx)
+            .filter((id) => !memberSet.has(id)).length;
+          const remainingIds = pane.tabIds.filter((id) => !memberSet.has(id));
+          remainingIds.splice(prefixNonMembersBeforeAnchor, 0, ...memberIds);
+
+          const nextTabs: Record<string, WorkspaceTab> = { ...current.tabs };
+          for (const memberId of memberIds) {
+            const tab = nextTabs[memberId];
+            if (tab) {
+              nextTabs[memberId] = { ...tab, groupId };
+            }
+          }
+
+          return reconcileTabGroupsInState({
+            ...current,
+            tabs: nextTabs,
+            tabGroups: {
+              ...existingGroups,
+              [groupId]: group,
+            },
+            panes: {
+              ...current.panes,
+              [paneId]: {
+                ...pane,
+                tabIds: remainingIds,
+              },
+            },
+          });
+        });
+        return createdGroupId;
+      },
+
+      updateTabGroup(groupId, patch) {
+        set((current) => {
+          const existing = (current.tabGroups ?? {})[groupId];
+          if (!existing) return current;
+          const nextTitle = patch.title !== undefined ? patch.title.trim() : existing.title;
+          const nextColor =
+            patch.color !== undefined && isWorkspaceTabGroupColor(patch.color)
+              ? patch.color
+              : existing.color;
+          const nextCollapsed =
+            patch.collapsed !== undefined ? Boolean(patch.collapsed) : existing.collapsed;
+          if (
+            nextTitle === existing.title &&
+            nextColor === existing.color &&
+            nextCollapsed === existing.collapsed
+          ) {
+            return current;
+          }
+          return {
+            ...current,
+            tabGroups: {
+              ...current.tabGroups,
+              [groupId]: {
+                ...existing,
+                title: nextTitle,
+                color: nextColor,
+                collapsed: nextCollapsed,
+              },
+            },
           };
         });
+      },
+
+      toggleTabGroupCollapsed(groupId) {
+        set((current) => {
+          const existing = (current.tabGroups ?? {})[groupId];
+          if (!existing) return current;
+          return {
+            ...current,
+            tabGroups: {
+              ...current.tabGroups,
+              [groupId]: {
+                ...existing,
+                collapsed: !existing.collapsed,
+              },
+            },
+          };
+        });
+      },
+
+      addTabToGroup(tabId, groupId, insertIndex) {
+        set((current) => {
+          const group = (current.tabGroups ?? {})[groupId];
+          const tab = current.tabs[tabId];
+          const fromPaneId = findTabPaneId(current.panes, tabId);
+          if (!group || !tab || !fromPaneId) return current;
+
+          const ownerPaneId = findGroupOwnerPaneId(current, groupId) ?? fromPaneId;
+          const fromPane = current.panes[fromPaneId];
+          const targetPane = current.panes[ownerPaneId];
+          if (!fromPane || !targetPane) return current;
+
+          const nextTabs: Record<string, WorkspaceTab> = {
+            ...current.tabs,
+            [tabId]: { ...tab, groupId },
+          };
+          const nextPanes: Record<string, WorkspacePane> = { ...current.panes };
+
+          if (fromPaneId !== ownerPaneId) {
+            const removedIdx = fromPane.tabIds.indexOf(tabId);
+            const nextFromIds = fromPane.tabIds.filter((id) => id !== tabId);
+            const nextFromActive =
+              fromPane.activeTabId === tabId
+                ? (nextFromIds[Math.min(removedIdx, nextFromIds.length - 1)] ?? null)
+                : fromPane.activeTabId;
+            nextPanes[fromPaneId] = {
+              ...fromPane,
+              tabIds: nextFromIds,
+              activeTabId: nextFromActive,
+            };
+          }
+
+          const baseTargetIds = (nextPanes[ownerPaneId] ?? targetPane).tabIds.filter(
+            (id) => id !== tabId,
+          );
+          const groupIndices: number[] = [];
+          for (let i = 0; i < baseTargetIds.length; i += 1) {
+            if (nextTabs[baseTargetIds[i]!]?.groupId === groupId) {
+              groupIndices.push(i);
+            }
+          }
+
+          let absoluteInsertIndex: number;
+          if (groupIndices.length === 0) {
+            absoluteInsertIndex =
+              insertIndex === undefined
+                ? baseTargetIds.length
+                : Math.max(0, Math.min(baseTargetIds.length, insertIndex));
+          } else {
+            const groupStart = groupIndices[0]!;
+            const localOffset =
+              insertIndex === undefined
+                ? groupIndices.length
+                : Math.max(0, Math.min(groupIndices.length, insertIndex));
+            absoluteInsertIndex = groupStart + localOffset;
+          }
+          baseTargetIds.splice(absoluteInsertIndex, 0, tabId);
+
+          const latestTargetPane = nextPanes[ownerPaneId] ?? targetPane;
+          nextPanes[ownerPaneId] = {
+            ...latestTargetPane,
+            tabIds: baseTargetIds,
+            activeTabId:
+              fromPaneId !== ownerPaneId ? tabId : (latestTargetPane.activeTabId ?? tabId),
+          };
+
+          let nextState: WorkspaceTabsStateData = {
+            ...current,
+            tabs: nextTabs,
+            panes: nextPanes,
+            focusedPaneId: ownerPaneId,
+          };
+          if (
+            fromPaneId !== ownerPaneId &&
+            (nextPanes[fromPaneId]?.tabIds.length ?? 0) === 0 &&
+            countLeafPanes(nextState.layout) > 1
+          ) {
+            nextState = collapsePaneInState(nextState, fromPaneId, false);
+          }
+
+          return reconcileTabGroupsInState(nextState);
+        });
+      },
+
+      removeTabFromGroup(tabId) {
+        set((current) => {
+          const tab = current.tabs[tabId];
+          if (!tab || !tab.groupId) return current;
+          const groupId = tab.groupId;
+          const paneId = findTabPaneId(current.panes, tabId);
+          const nextTabs: Record<string, WorkspaceTab> = {
+            ...current.tabs,
+            [tabId]: stripTabGroupId(tab),
+          };
+
+          if (!paneId || !current.panes[paneId]) {
+            return reconcileTabGroupsInState({ ...current, tabs: nextTabs });
+          }
+
+          const pane = current.panes[paneId]!;
+          const remainingGroupMembers = pane.tabIds.filter(
+            (id) => id !== tabId && nextTabs[id]?.groupId === groupId,
+          );
+          if (remainingGroupMembers.length === 0) {
+            return reconcileTabGroupsInState({ ...current, tabs: nextTabs });
+          }
+
+          const withoutTab = pane.tabIds.filter((id) => id !== tabId);
+          const firstGroupIdx = withoutTab.findIndex((id) => nextTabs[id]?.groupId === groupId);
+          const lastGroupIdx = withoutTab.reduce(
+            (acc, id, idx) => (nextTabs[id]?.groupId === groupId ? idx : acc),
+            -1,
+          );
+          const origIdx = pane.tabIds.indexOf(tabId);
+          const groupEndOrig = pane.tabIds.reduce(
+            (acc, id, idx) => (id === tabId || nextTabs[id]?.groupId === groupId ? idx : acc),
+            -1,
+          );
+          const insertIdx =
+            origIdx < groupEndOrig &&
+            origIdx ===
+              pane.tabIds.findIndex((id) => id === tabId || nextTabs[id]?.groupId === groupId)
+              ? firstGroupIdx
+              : lastGroupIdx + 1;
+          withoutTab.splice(Math.max(0, insertIdx), 0, tabId);
+
+          return reconcileTabGroupsInState({
+            ...current,
+            tabs: nextTabs,
+            panes: {
+              ...current.panes,
+              [paneId]: {
+                ...pane,
+                tabIds: withoutTab,
+              },
+            },
+          });
+        });
+      },
+
+      ungroupTabGroup(groupId) {
+        set((current) => {
+          const existingGroups = current.tabGroups ?? {};
+          if (!existingGroups[groupId]) return current;
+          const nextTabs: Record<string, WorkspaceTab> = { ...current.tabs };
+          for (const [id, tab] of Object.entries(current.tabs)) {
+            if (tab.groupId === groupId) {
+              nextTabs[id] = stripTabGroupId(tab);
+            }
+          }
+          const nextGroups = { ...existingGroups };
+          delete nextGroups[groupId];
+          return {
+            ...current,
+            tabs: nextTabs,
+            tabGroups: nextGroups,
+          };
+        });
+      },
+
+      closeTabGroup(groupId) {
+        set((current) => {
+          const existingGroups = current.tabGroups ?? {};
+          const closingSet = new Set<string>();
+          for (const [id, tab] of Object.entries(current.tabs)) {
+            if (tab.groupId === groupId) {
+              closingSet.add(id);
+            }
+          }
+          if (closingSet.size === 0 && !existingGroups[groupId]) {
+            return current;
+          }
+
+          const nextTabs: Record<string, WorkspaceTab> = { ...current.tabs };
+          for (const id of closingSet) {
+            delete nextTabs[id];
+          }
+          const nextGroups = { ...existingGroups };
+          delete nextGroups[groupId];
+
+          const nextPanes: Record<string, WorkspacePane> = { ...current.panes };
+          const emptiedPaneIds: string[] = [];
+          for (const [paneId, pane] of Object.entries(current.panes)) {
+            if (!pane.tabIds.some((id) => closingSet.has(id))) continue;
+            const activeIdx = pane.activeTabId ? pane.tabIds.indexOf(pane.activeTabId) : -1;
+            const nextTabIds = pane.tabIds.filter((id) => !closingSet.has(id));
+            const nextActiveTabId =
+              pane.activeTabId && closingSet.has(pane.activeTabId)
+                ? activeIdx >= 0
+                  ? (nextTabIds[Math.min(activeIdx, nextTabIds.length - 1)] ?? null)
+                  : (nextTabIds[0] ?? null)
+                : pane.activeTabId;
+            nextPanes[paneId] = {
+              ...pane,
+              tabIds: nextTabIds,
+              activeTabId: nextActiveTabId,
+            };
+            if (nextTabIds.length === 0) {
+              emptiedPaneIds.push(paneId);
+            }
+          }
+
+          let updatedState: WorkspaceTabsStateData = {
+            ...current,
+            tabs: nextTabs,
+            tabGroups: nextGroups,
+            panes: nextPanes,
+          };
+          for (const paneId of emptiedPaneIds) {
+            if (countLeafPanes(updatedState.layout) > 1) {
+              updatedState = collapsePaneInState(updatedState, paneId, false);
+            }
+          }
+          return reconcileTabGroupsInState(updatedState);
+        });
+      },
+
+      reorderTabGroup(paneId, groupId, targetIndex) {
+        set((current) => {
+          const pane = current.panes[paneId];
+          if (!pane || !(current.tabGroups ?? {})[groupId]) return current;
+
+          const groupIndices: number[] = [];
+          const memberIds: string[] = [];
+          for (let i = 0; i < pane.tabIds.length; i += 1) {
+            const tabId = pane.tabIds[i]!;
+            if (current.tabs[tabId]?.groupId === groupId) {
+              groupIndices.push(i);
+              memberIds.push(tabId);
+            }
+          }
+          if (memberIds.length === 0) return current;
+
+          const groupStart = groupIndices[0]!;
+          const groupEnd = groupIndices[groupIndices.length - 1]!;
+          const clampedTarget = Math.max(0, Math.min(pane.tabIds.length - 1, targetIndex));
+          if (clampedTarget >= groupStart && clampedTarget <= groupEnd) {
+            return current;
+          }
+
+          const memberSet = new Set(memberIds);
+          const remainingIds = pane.tabIds.filter((id) => !memberSet.has(id));
+          const insertAt =
+            clampedTarget > groupEnd
+              ? Math.max(0, Math.min(remainingIds.length, clampedTarget - (memberIds.length - 1)))
+              : Math.max(0, Math.min(remainingIds.length, clampedTarget));
+          remainingIds.splice(insertAt, 0, ...memberIds);
+
+          return reconcileTabGroupsInState({
+            ...current,
+            panes: {
+              ...current.panes,
+              [paneId]: {
+                ...pane,
+                tabIds: remainingIds,
+              },
+            },
+          });
+        });
+      },
+
+      openTabInGroup(groupId, input, requestedPaneId) {
+        const now = Date.now();
+        const draftLookup = getSafeLiveComposerDraftStateLookup();
+        let resultTabId = "";
+
+        set((current) => {
+          const group = (current.tabGroups ?? {})[groupId];
+          if (!group) return current;
+          const ownerPaneId = findGroupOwnerPaneId(current, groupId);
+          const resolvedPaneId =
+            ownerPaneId ??
+            (requestedPaneId && current.panes[requestedPaneId]
+              ? requestedPaneId
+              : current.panes[current.focusedPaneId]
+                ? current.focusedPaneId
+                : findFirstLeafPaneId(current.layout));
+          const pane = current.panes[resolvedPaneId];
+          if (!pane) return current;
+
+          if (input.reuseExisting) {
+            const existing = findMatchingTabInState(current, input, resolvedPaneId);
+            if (existing && existing.paneId === resolvedPaneId) {
+              resultTabId = existing.tab.id;
+              const withoutExisting = pane.tabIds.filter((id) => id !== existing.tab.id);
+              const lastGroupIdx = withoutExisting.reduce(
+                (acc, id, idx) => (current.tabs[id]?.groupId === groupId ? idx : acc),
+                -1,
+              );
+              const insertIdx = lastGroupIdx >= 0 ? lastGroupIdx + 1 : withoutExisting.length;
+              withoutExisting.splice(insertIdx, 0, existing.tab.id);
+              return reconcileTabGroupsInState({
+                ...current,
+                focusedPaneId: resolvedPaneId,
+                tabs: {
+                  ...current.tabs,
+                  [existing.tab.id]: {
+                    ...existing.tab,
+                    groupId,
+                    lastActiveAt: now,
+                  },
+                },
+                panes: {
+                  ...current.panes,
+                  [resolvedPaneId]: {
+                    ...pane,
+                    tabIds: withoutExisting,
+                    activeTabId: existing.tab.id,
+                  },
+                },
+              });
+            }
+          }
+
+          const { tab, nextTerminalCounter } = buildWorkspaceTabFromInput(input, {
+            now,
+            terminalCounter: current.terminalCounter,
+            draftLookup,
+            groupId,
+          });
+          resultTabId = tab.id;
+
+          const lastGroupIdx = pane.tabIds.reduce(
+            (acc, id, idx) => (current.tabs[id]?.groupId === groupId ? idx : acc),
+            -1,
+          );
+          const nextTabIds = [...pane.tabIds];
+          const insertIdx = lastGroupIdx >= 0 ? lastGroupIdx + 1 : nextTabIds.length;
+          nextTabIds.splice(insertIdx, 0, tab.id);
+
+          return reconcileTabGroupsInState({
+            ...current,
+            terminalCounter: nextTerminalCounter,
+            focusedPaneId: resolvedPaneId,
+            tabs: {
+              ...current.tabs,
+              [tab.id]: tab,
+            },
+            panes: {
+              ...current.panes,
+              [resolvedPaneId]: {
+                ...pane,
+                tabIds: nextTabIds,
+                activeTabId: tab.id,
+              },
+            },
+          });
+        });
+
+        return resultTabId;
+      },
+
+      moveTabGroupToPane(groupId, fromPaneId, toPaneId, insertIndex) {
+        if (fromPaneId === toPaneId) {
+          if (insertIndex !== undefined) {
+            get().reorderTabGroup(fromPaneId, groupId, insertIndex);
+          }
+          return;
+        }
+        set((current) => {
+          const group = (current.tabGroups ?? {})[groupId];
+          const fromPane = current.panes[fromPaneId];
+          const toPane = current.panes[toPaneId];
+          if (!group || !fromPane || !toPane) return current;
+
+          const memberIds = fromPane.tabIds.filter((id) => current.tabs[id]?.groupId === groupId);
+          if (memberIds.length === 0) return current;
+          const memberSet = new Set(memberIds);
+
+          const firstRemovedIdx = fromPane.tabIds.findIndex((id) => memberSet.has(id));
+          const nextFromIds = fromPane.tabIds.filter((id) => !memberSet.has(id));
+          const nextFromActiveId =
+            fromPane.activeTabId && memberSet.has(fromPane.activeTabId)
+              ? (nextFromIds[Math.min(firstRemovedIdx, nextFromIds.length - 1)] ?? null)
+              : fromPane.activeTabId;
+
+          const nextToIds = toPane.tabIds.filter((id) => !memberSet.has(id));
+          const clampedIndex =
+            insertIndex === undefined
+              ? nextToIds.length
+              : Math.max(0, Math.min(nextToIds.length, insertIndex));
+          nextToIds.splice(clampedIndex, 0, ...memberIds);
+
+          const nextToActiveId =
+            fromPane.activeTabId && memberSet.has(fromPane.activeTabId)
+              ? fromPane.activeTabId
+              : memberIds[0]!;
+
+          const movedState: WorkspaceTabsStateData = {
+            ...current,
+            focusedPaneId: toPaneId,
+            panes: {
+              ...current.panes,
+              [fromPaneId]: {
+                ...fromPane,
+                tabIds: nextFromIds,
+                activeTabId: nextFromActiveId,
+              },
+              [toPaneId]: {
+                ...toPane,
+                tabIds: nextToIds,
+                activeTabId: nextToActiveId,
+              },
+            },
+          };
+
+          const collapsedState =
+            nextFromIds.length === 0 && countLeafPanes(movedState.layout) > 1
+              ? collapsePaneInState(movedState, fromPaneId, false)
+              : movedState;
+
+          return reconcileTabGroupsInState(collapsedState);
+        });
+      },
+
+      moveTabGroupToNewSplit(groupId, fromPaneId, direction, position = "after") {
+        const state = get();
+        const group = (state.tabGroups ?? {})[groupId];
+        const fromPane = state.panes[fromPaneId];
+        if (!group || !fromPane) return null;
+        const memberIds = fromPane.tabIds.filter((id) => state.tabs[id]?.groupId === groupId);
+        if (memberIds.length === 0 || fromPane.tabIds.length - memberIds.length < 1) {
+          return null;
+        }
+        if (countLeafPanes(state.layout) >= WORKSPACE_MAX_SPLIT_PANES) {
+          return null;
+        }
+
+        const newPaneId = nextUid("pane");
+        const splitId = nextUid("split");
+        const { node: nextLayout, replaced } = splitLeafNode(
+          state.layout,
+          fromPaneId,
+          newPaneId,
+          direction,
+          splitId,
+          0.5,
+          position,
+        );
+        if (!replaced) return null;
+
+        set((current) => {
+          const currentFromPane = current.panes[fromPaneId];
+          if (!currentFromPane) return current;
+          const currentMembers = currentFromPane.tabIds.filter(
+            (id) => current.tabs[id]?.groupId === groupId,
+          );
+          if (currentMembers.length === 0) return current;
+          const memberSet = new Set(currentMembers);
+          const firstRemovedIdx = currentFromPane.tabIds.findIndex((id) => memberSet.has(id));
+          const remainingFromIds = currentFromPane.tabIds.filter((id) => !memberSet.has(id));
+          const nextFromActiveId =
+            currentFromPane.activeTabId && memberSet.has(currentFromPane.activeTabId)
+              ? (remainingFromIds[Math.min(firstRemovedIdx, remainingFromIds.length - 1)] ?? null)
+              : currentFromPane.activeTabId;
+          const nextNewActiveId =
+            currentFromPane.activeTabId && memberSet.has(currentFromPane.activeTabId)
+              ? currentFromPane.activeTabId
+              : currentMembers[0]!;
+
+          return reconcileTabGroupsInState({
+            ...current,
+            layout: nextLayout,
+            focusedPaneId: newPaneId,
+            panes: {
+              ...current.panes,
+              [fromPaneId]: {
+                ...currentFromPane,
+                tabIds: remainingFromIds,
+                activeTabId: nextFromActiveId,
+              },
+              [newPaneId]: {
+                id: newPaneId,
+                tabIds: currentMembers,
+                activeTabId: nextNewActiveId,
+              },
+            },
+          });
+        });
+
+        return newPaneId;
       },
 
       closePane(paneId, options) {
@@ -2549,7 +3567,7 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
               updatedState = collapsePaneInState(updatedState, paneId, false);
             }
           }
-          return updatedState;
+          return reconcileTabGroupsInState(updatedState);
         });
         return closedIds;
       },

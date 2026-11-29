@@ -7,7 +7,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { TooltipProvider } from "../ui/tooltip";
 import { WorkspaceTabBar } from "./WorkspaceTabBar";
-import type { WorkspaceTab } from "./workspaceTabsStore";
+import {
+  DEFAULT_PRIMARY_PANE_ID,
+  useWorkspaceTabsStore,
+  type WorkspaceTab,
+} from "./workspaceTabsStore";
 
 function makeTabs(count: number): WorkspaceTab[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -547,5 +551,685 @@ describe("WorkspaceTabBar smooth horizontal scroll (browser)", () => {
       '[data-workspace-tab="tab-1"][data-active="true"]',
     )!;
     expect(getComputedStyle(unfocusedActiveTab).backdropFilter).toBe("none");
+  });
+});
+
+function StoreBackedTabBarHarness(props: { readonly widthPx?: number }) {
+  const layout = useWorkspaceTabsStore((state) => state.layout);
+  const panes = useWorkspaceTabsStore((state) => state.panes);
+  const tabs = useWorkspaceTabsStore((state) => state.tabs);
+  const tabGroups = useWorkspaceTabsStore((state) => state.tabGroups);
+  const focusedPaneId = useWorkspaceTabsStore((state) => state.focusedPaneId);
+  const paneIds = Object.keys(panes);
+  const pane = panes[DEFAULT_PRIMARY_PANE_ID] ?? panes[paneIds[0]!]!;
+  const paneTabs = pane.tabIds.map((id) => tabs[id]).filter((t): t is WorkspaceTab => Boolean(t));
+
+  return (
+    <TooltipProvider>
+      <div
+        data-testid="store-tabbar-host"
+        style={{ width: `${props.widthPx ?? 640}px` }}
+        className="overflow-hidden border border-border bg-sidebar"
+      >
+        <WorkspaceTabBar
+          pane={pane}
+          tabs={paneTabs}
+          tabGroups={tabGroups}
+          isFocused={focusedPaneId === pane.id}
+          paneCount={paneIds.length}
+          otherPaneIds={paneIds.filter((id) => id !== pane.id)}
+          touchesTopEdge
+          touchesLeftEdge
+          touchesRightEdge
+          newTabPopover={makeNewTabPopover()}
+          onActivateTab={(pId, tabId) => useWorkspaceTabsStore.getState().activateTab(pId, tabId)}
+          onCloseTab={(pId, tabId) => useWorkspaceTabsStore.getState().closeTab(tabId, pId)}
+          onSplitPane={(pId, dir) => useWorkspaceTabsStore.getState().splitPane(pId, dir)}
+          onMoveTabToNewSplit={(tId, fromId, dir) =>
+            useWorkspaceTabsStore.getState().moveTabToNewSplit(tId, fromId, dir)
+          }
+          onClosePane={(pId) => useWorkspaceTabsStore.getState().closePane(pId)}
+          onMoveTabToPane={(tId, fromId, toId, idx) =>
+            useWorkspaceTabsStore.getState().moveTabToPane(tId, fromId, toId, idx)
+          }
+          onReorderTab={(pId, tabId, targetIndex) =>
+            useWorkspaceTabsStore.getState().reorderTab(pId, tabId, targetIndex)
+          }
+          onDropItemIntoPane={(payload, targetPaneId, zone) =>
+            useWorkspaceTabsStore.getState().dropItemIntoPane(payload, targetPaneId, zone)
+          }
+          onCreateTabGroup={(pId, tabIds, options) =>
+            useWorkspaceTabsStore.getState().createTabGroup(pId, tabIds, options)
+          }
+          onUpdateTabGroup={(gId, patch) =>
+            useWorkspaceTabsStore.getState().updateTabGroup(gId, patch)
+          }
+          onToggleTabGroupCollapsed={(gId) =>
+            useWorkspaceTabsStore.getState().toggleTabGroupCollapsed(gId)
+          }
+          onAddTabToGroup={(tId, gId, insertIndex) =>
+            useWorkspaceTabsStore.getState().addTabToGroup(tId, gId, insertIndex)
+          }
+          onRemoveTabFromGroup={(tId) => useWorkspaceTabsStore.getState().removeTabFromGroup(tId)}
+          onUngroupTabGroup={(gId) => useWorkspaceTabsStore.getState().ungroupTabGroup(gId)}
+          onCloseTabGroup={(gId) => useWorkspaceTabsStore.getState().closeTabGroup(gId)}
+          onReorderTabGroup={(pId, gId, targetIndex) =>
+            useWorkspaceTabsStore.getState().reorderTabGroup(pId, gId, targetIndex)
+          }
+          onMoveTabGroupToPane={(gId, fromId, toId, insertIndex) =>
+            useWorkspaceTabsStore.getState().moveTabGroupToPane(gId, fromId, toId, insertIndex)
+          }
+          onOpenTabInGroup={(gId, pId) =>
+            useWorkspaceTabsStore.getState().openTabInGroup(
+              gId,
+              {
+                kind: "terminal",
+                title: "组内终端",
+                reuseExisting: false,
+              },
+              pId,
+            )
+          }
+        />
+      </div>
+      <div data-testid="layout-type" data-value={layout.type} data-pane-count={paneIds.length} />
+    </TooltipProvider>
+  );
+}
+
+function seedStoreTabs(count: number): string[] {
+  const store = useWorkspaceTabsStore.getState();
+  store.resetWorkspace();
+  const ids: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    ids.push(
+      store.openTab({
+        kind: "thread",
+        title: `标签 ${i + 1}`,
+        providerId: i % 2 === 0 ? "codex" : "claudeAgent",
+        reuseExisting: false,
+      }),
+    );
+  }
+  store.activateTab(DEFAULT_PRIMARY_PANE_ID, ids[0]!);
+  return ids;
+}
+
+function parseRgb(color: string): [number, number, number] {
+  const match = /^rgba?\((\d+),\s*(\d+),\s*(\d+)/i.exec(color);
+  if (!match) return [0, 0, 0];
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function contrastFromComputed(fg: string, bg: string): number {
+  const lum = (rgb: [number, number, number]) => {
+    const ch = rgb.map((v) => {
+      const c = v / 255;
+      return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * ch[0]! + 0.7152 * ch[1]! + 0.0722 * ch[2]!;
+  };
+  const l1 = lum(parseRgb(fg));
+  const l2 = lum(parseRgb(bg));
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () => {
+  it("renders expanded top-line group, collapses to active-ringed pill, opens vertical-stripe popover with tab activation, new-tab, and inline edit", async () => {
+    await page.viewport(1280, 720);
+    const hadDark = document.documentElement.classList.contains("dark");
+    const prevGlass = document.documentElement.getAttribute("data-pmx-glass");
+    document.documentElement.classList.add("dark");
+    document.documentElement.setAttribute("data-pmx-glass", "1");
+    using _restoreTheme = {
+      [Symbol.dispose]() {
+        if (!hadDark) document.documentElement.classList.remove("dark");
+        if (prevGlass === null) document.documentElement.removeAttribute("data-pmx-glass");
+        else document.documentElement.setAttribute("data-pmx-glass", prevGlass);
+      },
+    };
+
+    const [t1, t2, t3] = seedStoreTabs(3);
+    const groupId = useWorkspaceTabsStore
+      .getState()
+      .createTabGroup(DEFAULT_PRIMARY_PANE_ID, [t1!, t2!], {
+        title: "前端组",
+        color: "blue",
+      })!;
+
+    await using screen = await render(<StoreBackedTabBarHarness widthPx={720} />);
+
+    // 1. Expanded group renders badge, continuous top color line, and WCAG >= 4.5:1 capsule contrast with zero nested blur
+    const badge = document.querySelector<HTMLButtonElement>(
+      `[data-workspace-tab-group-badge="${groupId}"]`,
+    )!;
+    const topLine = document.querySelector<HTMLElement>(
+      `[data-workspace-tab-group-line="${groupId}"]`,
+    )!;
+    expect(badge).not.toBeNull();
+    expect(topLine).not.toBeNull();
+    expect(badge.getAttribute("data-collapsed")).toBe("false");
+    expect(badge.textContent).toContain("前端组");
+    expect(getComputedStyle(badge).backdropFilter).toBe("none");
+    expect(badge.className).toContain("[-webkit-app-region:no-drag]");
+
+    const badgeStyle = getComputedStyle(badge);
+    expect(
+      contrastFromComputed(badgeStyle.color, badgeStyle.backgroundColor),
+    ).toBeGreaterThanOrEqual(4.5);
+
+    const groupWrapperRect = document
+      .querySelector<HTMLElement>(`[data-workspace-tab-group="${groupId}"]`)!
+      .getBoundingClientRect();
+    const topLineRect = topLine.getBoundingClientRect();
+    expect(topLineRect.width).toBeGreaterThan(groupWrapperRect.width - 16);
+
+    // 2. Left-click expanded badge collapses group -> pill retains active ring/dot & count
+    await userEvent.click(badge);
+    await vi.waitFor(() => {
+      const collapsedBadge = document.querySelector<HTMLElement>(
+        `[data-workspace-tab-group-badge="${groupId}"]`,
+      );
+      expect(collapsedBadge?.getAttribute("data-collapsed")).toBe("true");
+      expect(collapsedBadge?.getAttribute("data-has-active-tab")).toBe("true");
+      expect(collapsedBadge?.textContent).toContain("· 2");
+      expect(document.querySelector(`[data-workspace-tab="${t1}"]`)).toBeNull();
+      expect(document.querySelector(`[data-workspace-tab="${t3}"]`)).not.toBeNull();
+      expect(
+        document.querySelector(`[data-workspace-tab-group-active-dot="${groupId}"]`),
+      ).not.toBeNull();
+    });
+
+    // 3. Left-click collapsed capsule opens vertical-stripe Popover portaled to document.body
+    const collapsedBtn = document.querySelector<HTMLButtonElement>(
+      `[data-workspace-tab-group-badge="${groupId}"]`,
+    )!;
+    await userEvent.click(collapsedBtn);
+
+    let popover: HTMLElement | null = null;
+    await vi.waitFor(() => {
+      popover = document.querySelector<HTMLElement>(
+        `[data-workspace-tab-group-popover="${groupId}"]`,
+      );
+      expect(popover).not.toBeNull();
+    });
+    expect(document.querySelector(`[data-workspace-tabbar="pane-main"]`)!.contains(popover)).toBe(
+      false,
+    );
+    const stripe = document.querySelector<HTMLElement>(
+      `[data-workspace-tab-group-popover-stripe="${groupId}"]`,
+    )!;
+    expect(stripe).not.toBeNull();
+    expect(stripe.getBoundingClientRect().height).toBeGreaterThan(80);
+
+    // Activate t2 inside collapsed popover
+    const rowT2 = document.querySelector<HTMLElement>(
+      `[data-workspace-tab-group-popover-tab="${t2}"] button`,
+    )!;
+    await userEvent.click(rowT2);
+    await vi.waitFor(() => {
+      expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(t2);
+    });
+
+    // Re-open collapsed popover and click `+ 在组中新建标签页`, then close the newly added tab via popover ×
+    await userEvent.click(collapsedBtn);
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector(`[data-workspace-tab-group-popover="${groupId}"]`),
+      ).not.toBeNull();
+    });
+    await userEvent.click(
+      document.querySelector<HTMLElement>('[data-workspace-tab-group-action="new-tab"]')!,
+    );
+    await vi.waitFor(() => {
+      expect(collapsedBtn.textContent).toContain("· 3");
+    });
+
+    const addedTabId = useWorkspaceTabsStore
+      .getState()
+      .panes[DEFAULT_PRIMARY_PANE_ID]!.tabIds.find((id) => id !== t1 && id !== t2 && id !== t3)!;
+    await userEvent.click(collapsedBtn);
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector(`[data-workspace-tab-group-popover-close-tab="${addedTabId}"]`),
+      ).not.toBeNull();
+    });
+    await userEvent.click(
+      document.querySelector<HTMLElement>(
+        `[data-workspace-tab-group-popover-close-tab="${addedTabId}"]`,
+      )!,
+    );
+    await vi.waitFor(() => {
+      expect(collapsedBtn.textContent).toContain("· 2");
+    });
+
+    // Click `编辑组` inline inside still-open popover -> rename & change color to emerald
+    await userEvent.click(
+      document.querySelector<HTMLElement>('[data-workspace-tab-group-action="edit"]')!,
+    );
+    const titleInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>(
+        `[data-workspace-tab-group-title-input="${groupId}"]`,
+      );
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    await userEvent.clear(titleInput);
+    await userEvent.type(titleInput, "核心发布组");
+    await userEvent.click(
+      document.querySelector<HTMLElement>('[data-workspace-tab-group-color-option="emerald"]')!,
+    );
+
+    await vi.waitFor(() => {
+      expect(collapsedBtn.textContent).toContain("核心发布组");
+      expect(collapsedBtn.getAttribute("data-group-color")).toBe("emerald");
+    });
+
+    // Double-click collapsed pill directly expands the group
+    await userEvent.click(screen.getByTestId("store-tabbar-host"), { position: { x: 2, y: 2 } });
+    await vi.waitFor(() => {
+      expect(document.querySelector(`[data-workspace-tab-group-popover="${groupId}"]`)).toBeNull();
+    });
+    collapsedBtn.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => {
+      const expanded = document.querySelector<HTMLElement>(
+        `[data-workspace-tab-group-badge="${groupId}"]`,
+      );
+      expect(expanded?.getAttribute("data-collapsed")).toBe("false");
+      expect(document.querySelector(`[data-workspace-tab="${t1}"]`)).not.toBeNull();
+    });
+  });
+
+  it("supports real drag-and-drop 3-state intent (group merge, before/after reorder, badge drop, group badge drag) and triggers overflow scroll with many tabs", async () => {
+    await page.viewport(1280, 720);
+    const tabIds = seedStoreTabs(14);
+    const [t1, t2, t3, t4, t5] = tabIds;
+
+    await using _screen = await render(<StoreBackedTabBarHarness widthPx={520} />);
+
+    // 1. Overflow horizontal scroll automatically activates with 14 tabs
+    const viewport = document.querySelector<HTMLDivElement>(
+      '[data-workspace-tabstrip-viewport="pane-main"]',
+    )!;
+    await vi.waitFor(() => {
+      expect(viewport.scrollWidth).toBeGreaterThan(viewport.clientWidth + 200);
+      expect(viewport.getAttribute("data-can-scroll-right")).toBe("true");
+    });
+
+    // 2. Drag t2 onto center 50% of t1 -> shows data-drop-intent="group" and merges [t1, t2] into a new group
+    const elT1 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t1}"]`)!;
+    const elT2 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t2}"]`)!;
+    const dtMerge = new DataTransfer();
+    const t1Rect = elT1.getBoundingClientRect();
+    const centerX = t1Rect.left + t1Rect.width * 0.5;
+    const centerY = t1Rect.top + t1Rect.height * 0.5;
+
+    elT2.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dtMerge }),
+    );
+    elT1.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        clientX: centerX,
+        clientY: centerY,
+        dataTransfer: dtMerge,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(elT1.getAttribute("data-drop-intent")).toBe("group");
+    });
+    elT1.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        clientX: centerX,
+        clientY: centerY,
+        dataTransfer: dtMerge,
+      }),
+    );
+    elT2.dispatchEvent(
+      new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dtMerge }),
+    );
+
+    let createdGroupId = "";
+    await vi.waitFor(() => {
+      const groupIds = Object.keys(useWorkspaceTabsStore.getState().tabGroups);
+      expect(groupIds).toHaveLength(1);
+      createdGroupId = groupIds[0]!;
+      expect(useWorkspaceTabsStore.getState().tabs[t1!]?.groupId).toBe(createdGroupId);
+      expect(useWorkspaceTabsStore.getState().tabs[t2!]?.groupId).toBe(createdGroupId);
+    });
+
+    // 3. Drag t3 directly onto the group badge -> t3 joins the group
+    const badgeEl = document.querySelector<HTMLElement>(
+      `[data-workspace-tab-group-badge="${createdGroupId}"]`,
+    )!;
+    const elT3 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t3}"]`)!;
+    const badgeRect = badgeEl.getBoundingClientRect();
+    const dtBadge = new DataTransfer();
+    elT3.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dtBadge }),
+    );
+    badgeEl.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        clientX: badgeRect.left + badgeRect.width / 2,
+        clientY: badgeRect.top + badgeRect.height / 2,
+        dataTransfer: dtBadge,
+      }),
+    );
+    badgeEl.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        clientX: badgeRect.left + badgeRect.width / 2,
+        clientY: badgeRect.top + badgeRect.height / 2,
+        dataTransfer: dtBadge,
+      }),
+    );
+    elT3.dispatchEvent(
+      new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dtBadge }),
+    );
+
+    await vi.waitFor(() => {
+      expect(useWorkspaceTabsStore.getState().tabs[t3!]?.groupId).toBe(createdGroupId);
+    });
+
+    // 4. Drag t4 onto right 90% of t5 -> shows data-drop-intent="after" + drop-line and moves t4 after t5
+    const elT4 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t4}"]`)!;
+    const elT5 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t5}"]`)!;
+    const t5Rect = elT5.getBoundingClientRect();
+    const dtAfter = new DataTransfer();
+    elT4.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dtAfter }),
+    );
+    elT5.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        clientX: t5Rect.left + t5Rect.width * 0.9,
+        clientY: t5Rect.top + t5Rect.height * 0.5,
+        dataTransfer: dtAfter,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(elT5.getAttribute("data-drop-intent")).toBe("after");
+      expect(document.querySelector('[data-workspace-tab-drop-line="after"]')).not.toBeNull();
+    });
+    elT5.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        clientX: t5Rect.left + t5Rect.width * 0.9,
+        clientY: t5Rect.top + t5Rect.height * 0.5,
+        dataTransfer: dtAfter,
+      }),
+    );
+    elT4.dispatchEvent(
+      new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dtAfter }),
+    );
+
+    await vi.waitFor(() => {
+      const order = useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]!.tabIds;
+      expect(order.indexOf(t4!)).toBeGreaterThan(order.indexOf(t5!));
+    });
+
+    // 5. Drag the group badge onto right edge of t5 -> entire group [t1, t2, t3] moves together after t5
+    const latestBadge = document.querySelector<HTMLElement>(
+      `[data-workspace-tab-group-badge="${createdGroupId}"]`,
+    )!;
+    const latestT5 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t5}"]`)!;
+    const latestT5Rect = latestT5.getBoundingClientRect();
+    const dtGroupMove = new DataTransfer();
+    latestBadge.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dtGroupMove }),
+    );
+    latestT5.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        clientX: latestT5Rect.left + latestT5Rect.width * 0.9,
+        clientY: latestT5Rect.top + latestT5Rect.height * 0.5,
+        dataTransfer: dtGroupMove,
+      }),
+    );
+    latestT5.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        clientX: latestT5Rect.left + latestT5Rect.width * 0.9,
+        clientY: latestT5Rect.top + latestT5Rect.height * 0.5,
+        dataTransfer: dtGroupMove,
+      }),
+    );
+    latestBadge.dispatchEvent(
+      new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dtGroupMove }),
+    );
+
+    await vi.waitFor(() => {
+      const order = useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]!.tabIds;
+      expect(order.indexOf(t1!)).toBeGreaterThan(order.indexOf(t5!));
+      expect(order.indexOf(t2!)).toBe(order.indexOf(t1!) + 1);
+      expect(order.indexOf(t3!)).toBe(order.indexOf(t2!) + 1);
+    });
+
+    // 6. Dragging near the right 36px edge of overflowing viewport triggers smooth rAF horizontal auto-scroll
+    viewport.scrollLeft = 0;
+    const vpRect = viewport.getBoundingClientRect();
+    const dtEdgeScroll = new DataTransfer();
+    elT4.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dtEdgeScroll }),
+    );
+    viewport.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        clientX: vpRect.right - 8,
+        clientY: vpRect.top + vpRect.height / 2,
+        dataTransfer: dtEdgeScroll,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(viewport.scrollLeft).toBeGreaterThan(10);
+    });
+    elT4.dispatchEvent(
+      new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dtEdgeScroll }),
+    );
+
+    // 7. Drag t4 onto left 10% of t5 -> shows data-drop-intent="before" + drop-line and moves t4 before t5
+    const t5ForBefore = document.querySelector<HTMLElement>(`[data-workspace-tab="${t5}"]`)!;
+    const t5BeforeRect = t5ForBefore.getBoundingClientRect();
+    const dtBefore = new DataTransfer();
+    elT4.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dtBefore }),
+    );
+    t5ForBefore.dispatchEvent(
+      new DragEvent("dragover", {
+        bubbles: true,
+        cancelable: true,
+        clientX: t5BeforeRect.left + t5BeforeRect.width * 0.1,
+        clientY: t5BeforeRect.top + t5BeforeRect.height * 0.5,
+        dataTransfer: dtBefore,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(t5ForBefore.getAttribute("data-drop-intent")).toBe("before");
+      expect(document.querySelector('[data-workspace-tab-drop-line="before"]')).not.toBeNull();
+    });
+    t5ForBefore.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        clientX: t5BeforeRect.left + t5BeforeRect.width * 0.1,
+        clientY: t5BeforeRect.top + t5BeforeRect.height * 0.5,
+        dataTransfer: dtBefore,
+      }),
+    );
+    elT4.dispatchEvent(
+      new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dtBefore }),
+    );
+    await vi.waitFor(() => {
+      const order = useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]!.tabIds;
+      expect(order.indexOf(t4!)).toBeLessThan(order.indexOf(t5!));
+    });
+  });
+
+  it("opens tab context menu & badge edit popover via Portal, prevents click-through, supports split/group actions, and enforces no-drag safety", async () => {
+    await page.viewport(1280, 720);
+    const [t1, t2, t3] = seedStoreTabs(3);
+
+    await using _screen = await render(<StoreBackedTabBarHarness widthPx={720} />);
+
+    // 1. Right-click t2 -> opens context menu via Portal without activating t2 (t1 remains active!)
+    const elT2 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t2}"]`)!;
+    const t2Rect = elT2.getBoundingClientRect();
+    elT2.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: t2Rect.left + 20,
+        clientY: t2Rect.top + 10,
+      }),
+    );
+
+    const contextMenu = await vi.waitFor(() => {
+      const menu = document.querySelector<HTMLElement>(`[data-workspace-tab-context-menu="${t2}"]`);
+      expect(menu).not.toBeNull();
+      return menu!;
+    });
+    expect(
+      document.querySelector(`[data-workspace-tabbar="pane-main"]`)!.contains(contextMenu),
+    ).toBe(false);
+    expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(t1);
+
+    // Click "添加到新建组" -> t2 becomes grouped without activating t2
+    await userEvent.click(
+      document.querySelector<HTMLElement>('[data-workspace-tab-menu-action="new-group"]')!,
+    );
+    let createdGroupId = "";
+    await vi.waitFor(() => {
+      const gid = useWorkspaceTabsStore.getState().tabs[t2!]?.groupId;
+      expect(gid).toBeTruthy();
+      createdGroupId = gid!;
+      expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(t1);
+    });
+
+    // Right-click t1 -> hover "添加到现有组" and add t1 into t2's group, then remove t1 via "移出分组"
+    const elT1 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t1}"]`)!;
+    elT1.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: elT1.getBoundingClientRect().left + 12,
+        clientY: elT1.getBoundingClientRect().top + 10,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector('[data-workspace-tab-menu-action="add-to-existing-group"]'),
+      ).not.toBeNull();
+    });
+    await userEvent.hover(
+      document.querySelector<HTMLElement>(
+        '[data-workspace-tab-menu-action="add-to-existing-group"]',
+      )!,
+    );
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector(`[data-workspace-tab-menu-add-to-group="${createdGroupId}"]`),
+      ).not.toBeNull();
+    });
+    await userEvent.click(
+      document.querySelector<HTMLElement>(
+        `[data-workspace-tab-menu-add-to-group="${createdGroupId}"]`,
+      )!,
+    );
+    await vi.waitFor(() => {
+      expect(useWorkspaceTabsStore.getState().tabs[t1!]?.groupId).toBe(createdGroupId);
+    });
+
+    const elT1Grouped = document.querySelector<HTMLElement>(`[data-workspace-tab="${t1}"]`)!;
+    elT1Grouped.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: elT1Grouped.getBoundingClientRect().left + 12,
+        clientY: elT1Grouped.getBoundingClientRect().top + 10,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector('[data-workspace-tab-menu-action="remove-from-group"]'),
+      ).not.toBeNull();
+    });
+    await userEvent.click(
+      document.querySelector<HTMLElement>('[data-workspace-tab-menu-action="remove-from-group"]')!,
+    );
+    await vi.waitFor(() => {
+      expect(useWorkspaceTabsStore.getState().tabs[t1!]?.groupId).toBeUndefined();
+    });
+
+    // 2. Right-click expanded group badge -> opens edit popover and verifies `取消分组`
+    const groupBadge = document.querySelector<HTMLElement>(
+      `[data-workspace-tab-group-badge="${createdGroupId}"]`,
+    )!;
+    expect(groupBadge.className).toContain("[-webkit-app-region:no-drag]");
+    groupBadge.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: groupBadge.getBoundingClientRect().left + 8,
+        clientY: groupBadge.getBoundingClientRect().top + 8,
+      }),
+    );
+
+    await vi.waitFor(() => {
+      expect(
+        document.querySelector(`[data-workspace-tab-group-edit-popover="${createdGroupId}"]`),
+      ).not.toBeNull();
+    });
+    await userEvent.click(
+      document.querySelector<HTMLElement>('[data-workspace-tab-group-action="ungroup"]')!,
+    );
+    await vi.waitFor(() => {
+      expect(useWorkspaceTabsStore.getState().tabGroups[createdGroupId]).toBeUndefined();
+      expect(useWorkspaceTabsStore.getState().tabs[t2!]?.groupId).toBeUndefined();
+    });
+
+    // 3. Right-click t3 -> click "左右分屏" splits pane into 2 panes
+    const elT3 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t3}"]`)!;
+    elT3.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: elT3.getBoundingClientRect().left + 12,
+        clientY: elT3.getBoundingClientRect().top + 10,
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(document.querySelector(`[data-workspace-tab-context-menu="${t3}"]`)).not.toBeNull();
+    });
+    await userEvent.click(
+      document.querySelector<HTMLElement>('[data-workspace-tab-menu-action="split-right"]')!,
+    );
+    await vi.waitFor(() => {
+      expect(Object.keys(useWorkspaceTabsStore.getState().panes)).toHaveLength(2);
+    });
+
+    // 4. Verify interactive tabbar nodes carry [-webkit-app-region:no-drag]
+    const plusTrigger = document.querySelector<HTMLElement>(
+      '[data-workspace-new-tab-trigger="pane-main"]',
+    )!;
+    const stripShell = document.querySelector<HTMLElement>(
+      '[data-workspace-tabstrip-shell="pane-main"]',
+    )!;
+    const controlsWrap = document.querySelector<HTMLElement>(
+      '[data-workspace-split-controls="pane-main"]',
+    )!;
+    expect(plusTrigger.className).toContain("[-webkit-app-region:no-drag]");
+    expect(stripShell.className).toContain("[-webkit-app-region:no-drag]");
+    expect(controlsWrap.className).toContain("[-webkit-app-region:no-drag]");
   });
 });
