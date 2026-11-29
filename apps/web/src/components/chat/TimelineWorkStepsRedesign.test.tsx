@@ -231,8 +231,13 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
       );
       expect(countDisclosureChevrons(html)).toBe(1);
       expect(html).toContain('data-disclosure-leading="true"');
-      expect(html).toMatch(/data-disclosure-leading="true"[^>]*text-muted-foreground/);
+      expect(html).toMatch(
+        /data-disclosure-leading="true"[^>]*style="color:var\(--pmx-accent-text\)"/,
+      );
       expect(html).toMatch(/data-disclosure-chevron="true"[^>]*text-current/);
+      expect(html).toMatch(
+        /data-work-group-label="true"[^>]*data-step-accent-lead="true"[^>]*style="color:var\(--pmx-accent-text\)"/,
+      );
       expect(html).toContain(`data-disclosure-state="${expanded ? "open" : "closed"}"`);
       expect(html).toContain("已执行命令并修改文件");
       expect(html.includes('data-disclosure-icon-idle="true"')).toBe(!expanded);
@@ -570,7 +575,9 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     expect(collapsedHtml).toContain('data-disclosure-icon-idle="true"');
     expect(collapsedHtml).toContain("lucide-atom");
     expect(collapsedHtml).toContain('data-disclosure-state="closed"');
-    expect(collapsedHtml).toMatch(/data-reasoning-title="true"[^>]*>思考</);
+    expect(collapsedHtml).toMatch(
+      /data-reasoning-title="true"[^>]*data-step-accent-lead="true"[^>]*style="color:var\(--pmx-accent-text\)"[^>]*>思考</,
+    );
     expect(collapsedHtml).toContain('data-reasoning-separator="true"');
     expect(collapsedHtml).toMatch(
       /data-reasoning-summary-preview="true"[^>]*text-muted-foreground\/80/,
@@ -633,7 +640,7 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     expect(expandedHtml).toContain("Full second line reasoning details.");
   });
 
-  it("renders bounded ProcessGroup drawer with strict max-height: min(400px, 50vh) and ZERO border-l tree rail", () => {
+  it("renders bounded ProcessGroup drawer with strict max-height: min(400px, 50vh) and Level-2 tree indentation rail", () => {
     const shared = makeSharedState();
     const cmdEntry: WorkLogEntry = {
       id: "cmd-child",
@@ -656,12 +663,15 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
         </TimelineRowActivityCtx>
       </TimelineRowCtx>,
     );
+    expect(drawerHtml).toContain('data-work-group-depth="2"');
     expect(drawerHtml).toContain('data-process-drawer-body="true"');
     expect(drawerHtml).toContain("pmx-process-drawer-body");
     expect(drawerHtml).toContain("max-height:min(400px, 50vh)");
-    expect(drawerHtml).not.toContain('data-work-group-tree-rail="true"');
-    expect(drawerHtml).not.toContain("border-l");
-    expect(drawerHtml).not.toContain("pl-3");
+    expect(drawerHtml).toContain("border-l");
+    expect(drawerHtml).toContain("pl-3");
+    expect(drawerHtml).toMatch(
+      /data-step-accent-lead="true"[^>]*style="color:var\(--pmx-accent-text\)"[^>]*>运行命令</,
+    );
   });
 
   it("wires reasoning translation into both collapsed single-line preview and expanded ReasoningTraceContent when enabled", async () => {

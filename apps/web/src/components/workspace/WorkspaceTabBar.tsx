@@ -2,6 +2,7 @@
 import {
   ArrowRightLeftIcon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   Columns2Icon,
@@ -106,6 +107,7 @@ interface ActiveIndicatorMetrics {
   readonly left: number;
   readonly width: number;
   readonly animate: boolean;
+  readonly color?: string | undefined;
 }
 
 interface WheelKineticState {
@@ -188,13 +190,25 @@ function getOffsetLeftWithin(el: HTMLElement, ancestor: HTMLElement | null): num
 }
 
 function measureActiveIndicatorBounds(
-  tabEl: HTMLElement | null,
+  targetEl: HTMLElement | null,
   tabListEl: HTMLElement | null,
+  insetPx = TAB_INDICATOR_INSET_PX,
 ): { readonly left: number; readonly width: number } | null {
-  if (!tabEl) return null;
+  if (!targetEl) return null;
+  const targetRect = targetEl.getBoundingClientRect();
+  const listRect = tabListEl?.getBoundingClientRect() ?? null;
+  if (targetRect.width > 0 && listRect && listRect.width > 0) {
+    const rawLeft = targetRect.left - listRect.left;
+    const clampedInset = Math.min(insetPx, Math.max(2, Math.floor(targetRect.width * 0.2)));
+    return {
+      left: Math.round((rawLeft + clampedInset) * 100) / 100,
+      width: Math.max(12, Math.round((targetRect.width - clampedInset * 2) * 100) / 100),
+    };
+  }
+  const clampedInset = Math.min(insetPx, Math.max(2, Math.floor(targetEl.offsetWidth * 0.2)));
   return {
-    left: getOffsetLeftWithin(tabEl, tabListEl) + TAB_INDICATOR_INSET_PX,
-    width: Math.max(12, tabEl.offsetWidth - TAB_INDICATOR_INSET_PX * 2),
+    left: getOffsetLeftWithin(targetEl, tabListEl) + clampedInset,
+    width: Math.max(12, targetEl.offsetWidth - clampedInset * 2),
   };
 }
 
@@ -615,6 +629,8 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
 
   const [dropActive, setDropActive] = useState(false);
   const [tabDropTarget, setTabDropTarget] = useState<TabDropTargetState>(null);
+  const [draggingGroupedTabId, setDraggingGroupedTabId] = useState<string | null>(null);
+  const [ungroupZoneHover, setUngroupZoneHover] = useState(false);
   const [scrollEdges, setScrollEdges] = useState<ScrollEdgeState>({ left: false, right: false });
   const [activeIndicator, setActiveIndicator] = useState<ActiveIndicatorMetrics | null>(null);
   const [surfaceMode, setSurfaceMode] = useState<TabGroupSurfaceMode>(() =>
@@ -804,9 +820,11 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     };
 
     const syncIndicatorOnResize = () => {
-      const activeEl = tabList.querySelector<HTMLElement>(
-        '[data-workspace-tab][data-active="true"]',
-      );
+      const activeEl =
+        tabList.querySelector<HTMLElement>('[data-workspace-tab][data-active="true"]') ??
+        tabList.querySelector<HTMLElement>(
+          '[data-workspace-tab-group-badge][data-collapsed="true"][data-has-active-tab="true"]',
+        );
       const next = measureActiveIndicatorBounds(activeEl, tabList);
       setActiveIndicator((prev) => {
         if (!next) return prev === null ? prev : null;
@@ -817,7 +835,12 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
         ) {
           return prev;
         }
-        return { left: next.left, width: next.width, animate: false };
+        return {
+          left: next.left,
+          width: next.width,
+          animate: false,
+          ...(prev?.color ? { color: prev.color } : {}),
+        };
       });
     };
 
@@ -900,6 +923,8 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
       localDragPayloadRef.current = null;
       setDropActive(false);
       setTabDropTarget(null);
+      setDraggingGroupedTabId(null);
+      setUngroupZoneHover(false);
     };
 
     const stopObserving = observeResize([viewport, tabList], handleLayoutMeasure);
@@ -970,13 +995,20 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
       setScrollEdges((prev) =>
         prev.left === nextEdges.left && prev.right === nextEdges.right ? prev : nextEdges,
       );
-      const nextBounds = measureActiveIndicatorBounds(activeTabEl, tabListRef.current);
+      const indicatorTargetEl = activeTabEl ?? activeCollapsedBadgeEl;
+      const activeGroup =
+        activeTab?.groupId && tabGroups[activeTab.groupId] ? tabGroups[activeTab.groupId]! : null;
+      const indicatorColor = activeGroup
+        ? getTabGroupColorTokens(activeGroup.color, surfaceMode).lineColor
+        : undefined;
+      const nextBounds = measureActiveIndicatorBounds(indicatorTargetEl, tabListRef.current);
       setActiveIndicator((prev) => {
         if (!nextBounds) return prev === null ? prev : null;
         if (
           prev &&
           Math.abs(prev.left - nextBounds.left) < 0.5 &&
-          Math.abs(prev.width - nextBounds.width) < 0.5
+          Math.abs(prev.width - nextBounds.width) < 0.5 &&
+          prev.color === indicatorColor
         ) {
           return prev;
         }
@@ -984,6 +1016,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
           left: nextBounds.left,
           width: nextBounds.width,
           animate: prev !== null,
+          ...(indicatorColor ? { color: indicatorColor } : {}),
         };
       });
     });
@@ -991,7 +1024,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     return () => {
       cancelAnimationFrame(frameId);
     };
-  }, [pane.activeTabId, tabs, tabGroups]);
+  }, [pane.activeTabId, tabs, tabGroups, surfaceMode]);
 
   const updateDragAutoScroll = (clientX: number) => {
     const viewport = scrollViewportRef.current;
@@ -1085,10 +1118,12 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     cancelDragAutoScroll(dragAutoScrollRef.current);
     setDropActive(false);
     setTabDropTarget(null);
+    setUngroupZoneHover(false);
   };
 
   const finishDragSession = () => {
     clearDragVisualState();
+    setDraggingGroupedTabId(null);
     localDragPayloadRef.current = null;
     useWorkspaceTabsStore.getState().setActiveDrag(null);
     dispatchSplitDragEvent(false, null);
@@ -1119,6 +1154,14 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     if (payload.kind === "pane-tab") {
       if (payload.fromPaneId !== pane.id) {
         onMoveTabToPane(payload.tabId, payload.fromPaneId, pane.id);
+      } else {
+        const draggedTab = tabs.find((candidate) => candidate.id === payload.tabId);
+        if (draggedTab?.groupId && tabGroups[draggedTab.groupId]) {
+          handleRemoveTabFromGroup(payload.tabId);
+          if (tabs.length > 1) {
+            onReorderTab(pane.id, payload.tabId, tabs.length - 1);
+          }
+        }
       }
       return;
     }
@@ -1165,7 +1208,17 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
       if (payload.tabId === targetTab.id && payload.fromPaneId === pane.id) {
         return;
       }
-      const allowGroup = payload.tabId !== targetTab.id;
+      const samePaneDraggedTab =
+        payload.fromPaneId === pane.id
+          ? (tabs.find((candidate) => candidate.id === payload.tabId) ?? null)
+          : null;
+      const targetGroupIdForAllow =
+        targetTab.groupId && tabGroups[targetTab.groupId] ? targetTab.groupId : null;
+      const sameGroupDrag =
+        samePaneDraggedTab !== null &&
+        targetGroupIdForAllow !== null &&
+        samePaneDraggedTab.groupId === targetGroupIdForAllow;
+      const allowGroup = payload.tabId !== targetTab.id && !sameGroupDrag;
       const intent: TabDropIntent =
         event.clientX === 0 &&
         event.clientY === 0 &&
@@ -1231,7 +1284,10 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
         tabGroups[draggedTab.groupId]
       ) {
         const draggedSpan = getGroupSpanInPane(draggedTab.groupId);
-        if (draggedSpan && (desiredSlot < draggedSpan.start || desiredSlot > draggedSpan.end + 1)) {
+        if (
+          draggedSpan &&
+          (desiredSlot <= draggedSpan.start || desiredSlot >= draggedSpan.end + 1)
+        ) {
           handleRemoveTabFromGroup(payload.tabId);
         }
       }
@@ -1317,6 +1373,15 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     event.stopPropagation();
 
     if (payload.kind === "pane-tab") {
+      const samePaneDraggedTab =
+        payload.fromPaneId === pane.id
+          ? (tabs.find((candidate) => candidate.id === payload.tabId) ?? null)
+          : null;
+      if (samePaneDraggedTab?.groupId === group.id) {
+        handleRemoveTabFromGroup(payload.tabId);
+        onReorderTab(pane.id, payload.tabId, startIndex);
+        return;
+      }
       handleAddTabToGroup(payload.tabId, group.id);
       return;
     }
@@ -1365,11 +1430,14 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
   const viewportMaskStyle = buildScrollEdgeMaskStyle(scrollEdges.left, scrollEdges.right);
   const activeIndicatorStyle: CSSProperties = activeIndicator
     ? {
-        transform: `translate3d(${activeIndicator.left}px, 0, 0) scaleX(${activeIndicator.width})`,
+        transform: `translate3d(${activeIndicator.left}px, 0, 0)`,
+        width: `${activeIndicator.width}px`,
         opacity: isFocused ? 1 : 0.4,
+        ...(activeIndicator.color ? { backgroundColor: activeIndicator.color } : {}),
       }
     : {
-        transform: "translate3d(0px, 0, 0) scaleX(0)",
+        transform: "translate3d(0px, 0, 0)",
+        width: "0px",
         opacity: 0,
       };
 
@@ -1401,12 +1469,9 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
 
     const tabInlineStyle: CSSProperties | undefined = groupContext
       ? isActive
-        ? {
-            backgroundColor: groupContext.tokens.memberHoverBg,
-            boxShadow: `inset 0 0 0 1px ${groupContext.tokens.ringBorder}`,
-          }
+        ? undefined
         : {
-            backgroundColor: groupContext.tokens.memberBg,
+            backgroundColor: "transparent",
           }
       : undefined;
 
@@ -1436,6 +1501,11 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
             fromPaneId: pane.id,
           };
           localDragPayloadRef.current = payload;
+          if (tab.groupId && tabGroups[tab.groupId]) {
+            setDraggingGroupedTabId(tab.id);
+          } else {
+            setDraggingGroupedTabId(null);
+          }
           writeSplitDragDataTransfer(event.dataTransfer, payload);
           useWorkspaceTabsStore.getState().setActiveDrag(payload);
           dispatchSplitDragEvent(true, payload);
@@ -1461,7 +1531,16 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
             return;
           }
 
-          const allowGroup = livePayload?.kind === "pane-tab" && livePayload.tabId !== tab.id;
+          const draggedSamePaneTab =
+            livePayload?.kind === "pane-tab" && livePayload.fromPaneId === pane.id
+              ? (tabs.find((candidate) => candidate.id === livePayload.tabId) ?? null)
+              : null;
+          const sameGroupDrag =
+            draggedSamePaneTab !== null &&
+            Boolean(tab.groupId && tabGroups[tab.groupId]) &&
+            draggedSamePaneTab.groupId === tab.groupId;
+          const allowGroup =
+            livePayload?.kind === "pane-tab" && livePayload.tabId !== tab.id && !sameGroupDrag;
           const nextIntent = resolveTabDropIntent({
             rect: event.currentTarget.getBoundingClientRect(),
             clientX: event.clientX,
@@ -1497,12 +1576,13 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
           }
         }}
         className={cn(
-          "group relative flex h-7 max-w-[196px] min-w-[76px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 transition-[color,background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none [-webkit-app-region:no-drag]",
+          "group relative flex max-w-[196px] min-w-[76px] shrink-0 cursor-pointer items-center gap-1.5 border px-2 transition-[color,background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none [-webkit-app-region:no-drag]",
+          groupContext ? "h-6 rounded-md" : "h-7 rounded-md",
           isActive
             ? isFocused
-              ? "border-border/85 bg-background/90 text-foreground shadow-xs dark:bg-background/75 [[data-pmx-glass='1']_&]:border-border/70 [[data-pmx-glass='1']_&]:bg-card/82"
-              : "border-border/60 bg-background/60 text-foreground/90 [[data-pmx-glass='1']_&]:border-border/50 [[data-pmx-glass='1']_&]:bg-card/50"
-            : "border-transparent bg-transparent text-muted-foreground hover:bg-foreground/6 hover:text-foreground dark:hover:bg-foreground/8 [[data-pmx-glass='1']_&]:hover:bg-card/40",
+              ? "border-border/80 bg-background/92 text-foreground shadow-xs dark:bg-background/80 [[data-pmx-glass='1']_&]:border-border/65 [[data-pmx-glass='1']_&]:bg-card/85"
+              : "border-border/55 bg-background/60 text-foreground/90 [[data-pmx-glass='1']_&]:border-border/45 [[data-pmx-glass='1']_&]:bg-card/55"
+            : "border-transparent bg-transparent text-muted-foreground hover:bg-foreground/6 hover:text-foreground dark:hover:bg-foreground/8 [[data-pmx-glass='1']_&]:hover:bg-card/45",
           dropIntentForTab === "group" && "ring-2 ring-inset ring-primary bg-primary/14",
         )}
         onClick={() => onActivateTab(pane.id, tab.id)}
@@ -1651,12 +1731,12 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                 data-visible={activeIndicator ? "true" : "false"}
                 style={activeIndicatorStyle}
                 className={cn(
-                  "pointer-events-none absolute bottom-0 left-0 z-10 h-[2px] w-px origin-left will-change-transform",
+                  "pointer-events-none absolute bottom-0 left-0 z-10 h-[2px] origin-left rounded-full will-change-transform",
                   isFocused
                     ? "bg-primary/90 [[data-pmx-glass='1']_&]:bg-primary"
                     : "bg-foreground/40 [[data-pmx-glass='1']_&]:bg-foreground/50",
                   activeIndicator?.animate
-                    ? "transition-[transform,opacity] duration-200 ease-out"
+                    ? "transition-[transform,width,opacity] duration-200 ease-out"
                     : "transition-none",
                   "motion-reduce:transition-none",
                 )}
@@ -1683,13 +1763,17 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                       data-workspace-tab-group={group.id}
                       data-group-color={group.color}
                       data-collapsed="false"
-                      className="relative flex shrink-0 items-center gap-1 pt-0.75"
+                      style={{
+                        backgroundColor: tokens.memberBg,
+                        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${tokens.lineColor} 38%, transparent)`,
+                      }}
+                      className="relative flex h-7 shrink-0 items-center gap-0.5 rounded-lg px-0.75"
                     >
                       <span
                         aria-hidden
                         data-workspace-tab-group-line={group.id}
-                        style={{ backgroundColor: tokens.lineColor, height: "2.5px" }}
-                        className="pointer-events-none absolute top-0 right-1 left-1 z-10 rounded-full"
+                        style={{ backgroundColor: tokens.lineColor, height: "2px" }}
+                        className="pointer-events-none absolute top-0 right-1.5 left-1.5 z-10 rounded-full opacity-90"
                       />
 
                       <button
@@ -1745,6 +1829,11 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                           ) {
                             return;
                           }
+                          const draggedOwnMember =
+                            livePayload?.kind === "pane-tab" &&
+                            livePayload.fromPaneId === pane.id &&
+                            tabs.find((candidate) => candidate.id === livePayload.tabId)
+                              ?.groupId === group.id;
                           const nextIntent =
                             livePayload?.kind === "pane-tab-group"
                               ? resolveTabDropIntent({
@@ -1754,7 +1843,9 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                                 }) === "after"
                                 ? "after"
                                 : "before"
-                              : "into";
+                              : draggedOwnMember
+                                ? "before"
+                                : "into";
                           setTabDropTarget((prev) =>
                             prev?.kind === "group-badge" &&
                             prev.groupId === group.id &&
@@ -1782,7 +1873,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                             anchorEl: event.currentTarget,
                           });
                         }}
-                        className="relative inline-flex h-6 max-w-[120px] shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-2xs font-semibold leading-none outline-none transition-opacity hover:opacity-92 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [-webkit-app-region:no-drag]"
+                        className="relative mr-0.5 inline-flex h-5.5 max-w-[120px] shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-2xs font-semibold leading-none outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [-webkit-app-region:no-drag]"
                       >
                         {badgeDropIntent === "before" ? (
                           <span
@@ -1799,11 +1890,14 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                         {trimmedTitle ? (
                           <span className="truncate">{trimmedTitle}</span>
                         ) : (
-                          <span
-                            aria-hidden
-                            className="size-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: tokens.pillFg }}
-                          />
+                          <>
+                            <span
+                              aria-hidden
+                              className="size-1.5 shrink-0 rounded-full opacity-90"
+                              style={{ backgroundColor: tokens.pillFg }}
+                            />
+                            <span className="tabular-nums">{groupTabs.length}</span>
+                          </>
                         )}
                       </button>
 
@@ -1814,10 +1908,12 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                   );
                 }
 
-                // Collapsed tab group pill + Chrome/Edge vertical-stripe dropdown popover
+                // Collapsed tab group pill (redesigned frosted glass card with left stripe, stacked icons & count pill)
                 const isCollapsedPopoverOpen =
                   groupPopover?.groupId === group.id && groupPopover.source === "collapsed-click";
                 const popoverMode = isCollapsedPopoverOpen ? groupPopover.mode : "list";
+                const collapsedLeadLabel = trimmedTitle || groupTabs[0]?.title.trim() || "分组";
+                const stackedPreviewTabs = groupTabs.slice(0, 2);
 
                 return (
                   <div
@@ -1825,7 +1921,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                     data-workspace-tab-group={group.id}
                     data-group-color={group.color}
                     data-collapsed="true"
-                    className="relative flex shrink-0 items-center"
+                    className="relative flex h-7 shrink-0 items-center"
                   >
                     <Popover
                       open={isCollapsedPopoverOpen}
@@ -1865,14 +1961,16 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                             data-drop-intent={badgeDropIntent ?? undefined}
                             aria-label={`${groupAriaLabel}（${groupTabs.length} 个标签页）`}
                             style={{
-                              backgroundColor: tokens.pillBg,
-                              color: tokens.pillFg,
+                              backgroundColor:
+                                surfaceMode === "light" || surfaceMode === "glass-light"
+                                  ? `color-mix(in srgb, ${tokens.lineColor} 12%, var(--card))`
+                                  : `color-mix(in srgb, ${tokens.lineColor} 18%, var(--card))`,
                               boxShadow:
                                 badgeDropIntent === "into"
                                   ? `inset 0 0 0 2px ${tokens.ringBorder}`
                                   : item.hasActiveTab
-                                    ? `0 0 0 1.5px ${tokens.ringBorder}`
-                                    : undefined,
+                                    ? `inset 0 0 0 1px color-mix(in srgb, ${tokens.lineColor} 70%, transparent)`
+                                    : `inset 0 0 0 1px color-mix(in srgb, ${tokens.lineColor} 38%, transparent)`,
                             }}
                             draggable
                             onDragStart={(event) => {
@@ -1942,10 +2040,15 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                                 anchorEl: event.currentTarget,
                               });
                             }}
-                            className="relative inline-flex h-6.5 max-w-[148px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-2xs font-semibold leading-none outline-none transition-opacity hover:opacity-92 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [-webkit-app-region:no-drag]"
+                            className="group/collapsed-pill relative inline-flex h-7 max-w-[184px] shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg pr-2 pl-2.5 text-xs font-medium leading-none text-foreground outline-none transition-[background-color,box-shadow] duration-150 hover:brightness-105 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [-webkit-app-region:no-drag]"
                           />
                         }
                       >
+                        <span
+                          aria-hidden
+                          style={{ backgroundColor: tokens.lineColor }}
+                          className="pointer-events-none absolute top-0 bottom-0 left-0 w-[3px]"
+                        />
                         {badgeDropIntent === "before" ? (
                           <span
                             aria-hidden
@@ -1962,20 +2065,37 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                           <span
                             aria-hidden
                             data-workspace-tab-group-active-dot={group.id}
-                            style={{ backgroundColor: tokens.pillFg }}
+                            style={{ backgroundColor: tokens.lineColor }}
                             className="size-1.5 shrink-0 rounded-full"
                           />
                         ) : null}
-                        {trimmedTitle ? (
-                          <span className="truncate">{trimmedTitle}</span>
-                        ) : (
-                          <span
-                            aria-hidden
-                            className="size-2 shrink-0 rounded-full"
-                            style={{ backgroundColor: tokens.pillFg }}
-                          />
-                        )}
-                        <span className="shrink-0 opacity-85">· {groupTabs.length}</span>
+                        <span aria-hidden className="flex shrink-0 items-center -space-x-1">
+                          {stackedPreviewTabs.map((previewTab) => (
+                            <span
+                              key={previewTab.id}
+                              className="flex size-4 items-center justify-center rounded-full bg-background/85 ring-1 ring-border/60 dark:bg-card/90"
+                            >
+                              {renderTabLeadingIcon(previewTab)}
+                            </span>
+                          ))}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">{collapsedLeadLabel}</span>
+                        <span
+                          style={{
+                            backgroundColor: tokens.pillBg,
+                            color: tokens.pillFg,
+                          }}
+                          className="inline-flex h-4 shrink-0 items-center rounded-full px-1.5 text-3xs font-semibold leading-none tabular-nums"
+                        >
+                          · {groupTabs.length}
+                        </span>
+                        <ChevronDownIcon
+                          aria-hidden
+                          className={cn(
+                            "size-3 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
+                            isCollapsedPopoverOpen && "rotate-180",
+                          )}
+                        />
                       </PopoverTrigger>
 
                       <PopoverPopup
@@ -2064,6 +2184,20 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                                         </button>
                                         <button
                                           type="button"
+                                          aria-label={`将「${memberTab.title}」移出分组`}
+                                          data-workspace-tab-group-popover-ungroup-tab={
+                                            memberTab.id
+                                          }
+                                          onClick={(event) => {
+                                            event.stopPropagation();
+                                            handleRemoveTabFromGroup(memberTab.id);
+                                          }}
+                                          className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground/75 opacity-0 outline-none transition-opacity hover:bg-foreground/12 hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                                        >
+                                          <FolderMinusIcon className="size-3" aria-hidden />
+                                        </button>
+                                        <button
+                                          type="button"
                                           aria-label={`关闭标签页 ${memberTab.title}`}
                                           data-workspace-tab-group-popover-close-tab={memberTab.id}
                                           onClick={(event) => {
@@ -2129,6 +2263,22 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                                   />
                                   <span>展开分组</span>
                                 </button>
+
+                                <button
+                                  type="button"
+                                  data-workspace-tab-group-action="ungroup"
+                                  onClick={() => {
+                                    handleUngroupTabGroup(group.id);
+                                    setGroupPopover(null);
+                                  }}
+                                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                                >
+                                  <UngroupIcon
+                                    className="size-3.5 shrink-0 text-muted-foreground"
+                                    aria-hidden
+                                  />
+                                  <span>取消分组</span>
+                                </button>
                               </>
                             )}
                           </div>
@@ -2162,6 +2312,49 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
             </button>
           </div>
         </div>
+
+        {/* Live "Ungroup / Split out" drop target pill shown while dragging a grouped tab */}
+        {draggingGroupedTabId ? (
+          <div
+            data-workspace-tab-ungroup-dropzone={pane.id}
+            data-drop-hover={ungroupZoneHover ? "true" : "false"}
+            onDragOver={(event) => {
+              if (!canAcceptDrag(event)) return;
+              event.preventDefault();
+              event.stopPropagation();
+              event.dataTransfer.dropEffect = "move";
+              if (!ungroupZoneHover) setUngroupZoneHover(true);
+            }}
+            onDragLeave={(event) => {
+              const related = event.relatedTarget as Node | null;
+              if (related && event.currentTarget.contains(related)) return;
+              setUngroupZoneHover(false);
+            }}
+            onDrop={(event) => {
+              const payload = resolveDroppedPayload(event);
+              finishDragSession();
+              if (!payload || payload.kind !== "pane-tab") return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (payload.fromPaneId !== pane.id) {
+                onMoveTabToPane(payload.tabId, payload.fromPaneId, pane.id);
+              }
+              handleRemoveTabFromGroup(payload.tabId);
+              if (tabs.length > 1) {
+                onReorderTab(pane.id, payload.tabId, tabs.length - 1);
+              }
+            }}
+            className={cn(
+              "inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-dashed px-2 text-2xs font-medium transition-colors [-webkit-app-region:no-drag]",
+              ungroupZoneHover
+                ? "border-primary bg-primary/18 text-foreground"
+                : "border-border/80 bg-background/55 text-muted-foreground [[data-pmx-glass='1']_&]:bg-card/55",
+            )}
+          >
+            <FolderMinusIcon className="size-3 shrink-0" aria-hidden />
+            <span>移出分组</span>
+          </div>
+        ) : null}
 
         {/* Fixed `+` Omnibox Quick Launcher pinned immediately right of the scrolling tab track */}
         <div className="shrink-0 [-webkit-app-region:no-drag]">

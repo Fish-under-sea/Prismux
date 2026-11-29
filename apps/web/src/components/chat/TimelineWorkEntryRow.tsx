@@ -45,6 +45,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -152,6 +153,7 @@ import {
   parseCompactDiffPreview,
   resolveWorkEntryElapsedMs,
   splitDisplayFilePath,
+  splitWorkStepAccentLead,
   stripShellCommandWrapper,
   type FileChangeActionKind,
 } from "./dshWorkSteps.logic";
@@ -266,6 +268,7 @@ export function DshDisclosureLeadingSlot({
   expandable,
   expanded,
   iconClassName,
+  iconStyle,
   groupScope = "disclosure-row",
   role,
   ariaLabel,
@@ -276,6 +279,7 @@ export function DshDisclosureLeadingSlot({
   readonly expandable: boolean;
   readonly expanded: boolean;
   readonly iconClassName?: string | undefined;
+  readonly iconStyle?: CSSProperties | undefined;
   readonly groupScope?: "disclosure-row" | "timeline-row" | "live-work" | undefined;
   readonly role?: "img" | undefined;
   readonly ariaLabel?: string | undefined;
@@ -306,6 +310,7 @@ export function DshDisclosureLeadingSlot({
         "relative inline-flex shrink-0 items-center",
         keepWideSlot ? "h-4 w-auto justify-start" : "size-4 justify-center",
       )}
+      style={iconStyle}
       role={role}
       aria-label={ariaLabel}
     >
@@ -780,7 +785,7 @@ function DshReasoningWorkEntryRow({
         "flex w-full min-w-0 flex-col",
         expanded
           ? "pmx-step-card pmx-reasoning-card my-1 rounded-xl text-foreground shadow-xs"
-          : "pmx-reasoning-pill rounded-xl",
+          : "pmx-reasoning-pill rounded-md",
       )}
     >
       <div
@@ -815,10 +820,8 @@ function DshReasoningWorkEntryRow({
             expandable={canExpandProjectedItem}
             expanded={expanded}
             groupScope="disclosure-row"
-            iconClassName={cn(
-              "mr-1.5 group-hover/disclosure-row:text-foreground",
-              expanded ? "text-foreground/85" : "text-muted-foreground",
-            )}
+            iconClassName="mr-1.5"
+            iconStyle={{ color: "var(--pmx-accent-text)" }}
             liveDot={false}
           />
           <span
@@ -827,10 +830,9 @@ function DshReasoningWorkEntryRow({
           >
             <span
               data-reasoning-title="true"
-              className={cn(
-                "shrink-0 transition-colors group-hover/disclosure-row:text-foreground",
-                expanded ? "font-medium text-foreground/92" : "font-normal text-muted-foreground",
-              )}
+              data-step-accent-lead="true"
+              className="shrink-0 font-medium transition-opacity"
+              style={{ color: "var(--pmx-accent-text)" }}
             >
               {reasoningTitleLabel}
             </span>
@@ -2323,6 +2325,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             ));
 
   const isWideEntryIcon = isWideToolActivityIcon(entryToolIcon, entryIconName);
+  const useAccentLead =
+    !showWarningIndicator &&
+    !showDestructiveRowStyle &&
+    !showFailedIndicator &&
+    workEntry.tone !== "error" &&
+    entryIconName !== "check";
+  const accentLeadStyle: CSSProperties | undefined = useAccentLead
+    ? { color: "var(--pmx-accent-text)" }
+    : undefined;
   const iconWrapperClass = cn(
     "relative flex items-center justify-center",
     isWideEntryIcon ? "h-4 w-auto" : "size-4",
@@ -2332,7 +2343,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? "text-destructive"
         : entryIconName === "check"
           ? "text-success-foreground"
-          : "text-muted-foreground group-hover/disclosure-row:text-foreground",
+          : undefined,
   );
   const headingClass = showWarningIndicator
     ? "font-medium text-warning"
@@ -2341,6 +2352,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : workLogEntryIsToolLike(workEntry)
         ? "text-foreground/90"
         : "text-foreground/85";
+  const splitLeadPreview =
+    !isReasoning &&
+    !isCommandEntry &&
+    !isFileChangeEntry &&
+    useAccentLead &&
+    workLogEntryIsToolLike(workEntry)
+      ? splitWorkStepAccentLead(previewText)
+      : null;
   const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
   const accessiblePreview = [threadLabel?.text ?? previewText, answerPreview]
     .filter(Boolean)
@@ -2423,6 +2442,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             expanded={expanded}
             groupScope="disclosure-row"
             iconClassName={cn("mr-1.5", iconWrapperClass)}
+            iconStyle={accentLeadStyle}
             role={showFailedIndicator ? "img" : undefined}
             ariaLabel={showFailedIndicator ? gt("Tool call failed") : undefined}
             liveDot={isRunning}
@@ -2440,10 +2460,21 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                     (payload?.type === "command_execution" && payload.title?.trim()
                       ? payload.title.trim()
                       : null);
+                  const commandLeadClass = showWarningIndicator
+                    ? "shrink-0 font-medium text-warning"
+                    : showDestructiveRowStyle || showFailedIndicator || workEntry.tone === "error"
+                      ? "shrink-0 font-medium text-destructive"
+                      : "shrink-0 font-medium";
                   if (commandDescription) {
                     return (
                       <>
-                        <span className="shrink-0 font-normal">{inlineCopy.runCommand}</span>
+                        <span
+                          data-step-accent-lead={useAccentLead ? "true" : undefined}
+                          className={commandLeadClass}
+                          style={accentLeadStyle}
+                        >
+                          {inlineCopy.runCommand}
+                        </span>
                         <span
                           aria-hidden="true"
                           className="mx-2 size-0.5 shrink-0 rounded-full bg-muted-foreground/60"
@@ -2460,14 +2491,27 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                     );
                   }
                   return (
-                    <code
-                      className={cn(
-                        "min-w-0 truncate font-mono text-xs font-normal text-muted-foreground/90",
-                        detailedCollapsedPreview && "max-w-1/2 shrink-0",
-                      )}
-                    >
-                      {strippedCommand.displayCommand}
-                    </code>
+                    <>
+                      <span
+                        data-step-accent-lead={useAccentLead ? "true" : undefined}
+                        className={commandLeadClass}
+                        style={accentLeadStyle}
+                      >
+                        {inlineCopy.runCommand}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className="mx-2 size-0.5 shrink-0 rounded-full bg-muted-foreground/60"
+                      />
+                      <code
+                        className={cn(
+                          "min-w-0 truncate font-mono text-xs font-normal text-muted-foreground/90",
+                          detailedCollapsedPreview && "max-w-1/2 shrink-0",
+                        )}
+                      >
+                        {strippedCommand.displayCommand}
+                      </code>
+                    </>
                   );
                 })()}
                 {isRunning ? (
@@ -2598,6 +2642,22 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                       environmentId={ctx.activeThreadEnvironmentId}
                       linked
                     />
+                  ) : splitLeadPreview ? (
+                    <>
+                      <span
+                        data-step-accent-lead="true"
+                        className="font-medium"
+                        style={{ color: "var(--pmx-accent-text)" }}
+                      >
+                        {splitLeadPreview.lead}
+                      </span>
+                      {splitLeadPreview.rest ? (
+                        <span className="text-muted-foreground/90">
+                          {splitLeadPreview.separator}
+                          {splitLeadPreview.rest}
+                        </span>
+                      ) : null}
+                    </>
                   ) : (
                     previewText
                   )}

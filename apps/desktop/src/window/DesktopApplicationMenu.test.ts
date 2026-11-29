@@ -279,6 +279,32 @@ describe("DesktopApplicationMenu", () => {
     }),
   );
 
+  it.effect(
+    "registers Quit and Restart App on CmdOrCtrl+Alt+R and routes through main-relaunchApp",
+    () =>
+      Effect.gen(function* () {
+        const selectedAction = yield* Deferred.make<string>();
+        const applicationMenuTemplate =
+          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+
+        yield* configureMenu(selectedAction, applicationMenuTemplate);
+
+        const template = yield* Deferred.await(applicationMenuTemplate);
+        const viewMenu = template.find((item) => item.label === "View");
+        if (!Array.isArray(viewMenu?.submenu)) {
+          throw new Error("Expected View menu submenu to be an array.");
+        }
+        const restart = viewMenu.submenu.find((item) => item.label === "Quit and Restart App");
+        assert.equal(restart?.accelerator, "CmdOrCtrl+Alt+R");
+        if (typeof restart?.click !== "function") {
+          throw new Error("Expected Quit and Restart App menu item to have a click handler.");
+        }
+
+        restart.click({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
+        assert.equal(yield* Deferred.await(selectedAction), "main-relaunchApp");
+      }),
+  );
+
   it.effect("labels every role item so the menu follows the UI language", () =>
     Effect.gen(function* () {
       // Electron's role defaults are English on every platform, so each role item needs a label.

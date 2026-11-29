@@ -1232,4 +1232,102 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
     expect(stripShell.className).toContain("[-webkit-app-region:no-drag]");
     expect(controlsWrap.className).toContain("[-webkit-app-region:no-drag]");
   });
+
+  it("keeps the active bottom indicator strictly within active tab bounds (explicit width, no scaleX) and supports effortless group splitting via live dropzone and collapsed popover", async () => {
+    await page.viewport(1280, 720);
+    const [t1, t2, t3] = seedStoreTabs(3);
+    const groupId = useWorkspaceTabsStore
+      .getState()
+      .createTabGroup(DEFAULT_PRIMARY_PANE_ID, [t1!, t2!], { title: "", color: "blue" });
+    expect(groupId).toBeTruthy();
+
+    await using _screen = await render(<StoreBackedTabBarHarness widthPx={720} />);
+
+    // 1. Active indicator stays strictly within the active grouped tab (t1) with explicit px width (never overflows into t2)
+    const indicator = document.querySelector<HTMLElement>(
+      '[data-workspace-active-indicator="pane-main"]',
+    )!;
+    const elT1 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t1}"]`)!;
+    const elT2 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t2}"]`)!;
+    await vi.waitFor(() => {
+      expect(indicator.getAttribute("data-visible")).toBe("true");
+      const indRect = indicator.getBoundingClientRect();
+      const t1Rect = elT1.getBoundingClientRect();
+      const t2Rect = elT2.getBoundingClientRect();
+      expect(indRect.width).toBeGreaterThan(20);
+      expect(indRect.left).toBeGreaterThanOrEqual(t1Rect.left - 1);
+      expect(indRect.right).toBeLessThanOrEqual(t1Rect.right + 1);
+      expect(indRect.right).toBeLessThan(t2Rect.left + 1);
+      expect(indicator.style.transform).not.toContain("scaleX");
+    });
+
+    // 2. Activate ungrouped tab (t3) -> indicator stays strictly within t3 bounds
+    const elT3 = document.querySelector<HTMLElement>(`[data-workspace-tab="${t3}"]`)!;
+    await userEvent.click(elT3);
+    await vi.waitFor(() => {
+      const indRect = indicator.getBoundingClientRect();
+      const t3Rect = elT3.getBoundingClientRect();
+      expect(indRect.left).toBeGreaterThanOrEqual(t3Rect.left - 1);
+      expect(indRect.right).toBeLessThanOrEqual(t3Rect.right + 1);
+    });
+
+    // 3. Collapse the group -> redesigned collapsed pill shows active dot cleanly without double dots,
+    //    and clicking the hover "移出分组" button inside the collapsed popover immediately splits t1 out of the group!
+    useWorkspaceTabsStore.getState().activateTab(DEFAULT_PRIMARY_PANE_ID, t1!);
+    useWorkspaceTabsStore.getState().toggleTabGroupCollapsed(groupId!);
+    const collapsedBadge = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>(
+        `[data-workspace-tab-group-badge="${groupId}"]`,
+      );
+      expect(el?.getAttribute("data-collapsed")).toBe("true");
+      return el!;
+    });
+    expect(
+      collapsedBadge.querySelectorAll(`[data-workspace-tab-group-active-dot="${groupId}"]`).length,
+    ).toBe(1);
+
+    await userEvent.click(collapsedBadge);
+    const ungroupRowBtn = await vi.waitFor(() => {
+      const btn = document.querySelector<HTMLElement>(
+        `[data-workspace-tab-group-popover-ungroup-tab="${t1}"]`,
+      );
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    await userEvent.click(ungroupRowBtn);
+    await vi.waitFor(() => {
+      expect(useWorkspaceTabsStore.getState().tabs[t1!]?.groupId).toBeUndefined();
+      expect(useWorkspaceTabsStore.getState().tabs[t2!]?.groupId).toBe(groupId);
+    });
+
+    // 4. Expand group again and drag t2 onto the live "移出分组" drop zone to ungroup effortlessly
+    useWorkspaceTabsStore.getState().toggleTabGroupCollapsed(groupId!);
+    const elT2Expanded = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>(`[data-workspace-tab="${t2}"]`);
+      expect(el).not.toBeNull();
+      return el!;
+    });
+    const dt = new DataTransfer();
+    elT2Expanded.dispatchEvent(
+      new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }),
+    );
+    const dropZone = await vi.waitFor(() => {
+      const zone = document.querySelector<HTMLElement>(
+        '[data-workspace-tab-ungroup-dropzone="pane-main"]',
+      );
+      expect(zone).not.toBeNull();
+      return zone!;
+    });
+    dropZone.dispatchEvent(
+      new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt }),
+    );
+    dropZone.dispatchEvent(
+      new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }),
+    );
+    elT2Expanded.dispatchEvent(new DragEvent("dragend", { bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(useWorkspaceTabsStore.getState().tabs[t2!]?.groupId).toBeUndefined();
+    });
+  });
 });

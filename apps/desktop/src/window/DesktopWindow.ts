@@ -23,6 +23,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import { destroySharedPrismuxTrayController } from "../prismux/PrismuxTrayController.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import { getDesktopUrl } from "../electron/ElectronProtocol.ts";
@@ -126,7 +127,13 @@ export type DesktopWindowError =
   | PreviewManager.PreviewManagerError;
 
 export type MainWindowZoomDirection = "in" | "out" | "reset";
-export type MainWindowContentsCommand = "reload" | "forceReload" | "toggleDevTools";
+export type MainWindowContentsCommand = "reload" | "forceReload" | "relaunchApp" | "toggleDevTools";
+
+let mainWindowRelaunchHandler: (() => void) | null = null;
+
+export function setMainWindowRelaunchHandler(handler: (() => void) | null): void {
+  mainWindowRelaunchHandler = handler;
+}
 
 export function toggleWebContentsDevTools(
   webContents: Pick<Electron.WebContents, "toggleDevTools"> &
@@ -153,34 +160,36 @@ export function matchMainWindowContentsShortcut(
     "type" | "key" | "code" | "control" | "meta" | "shift" | "alt" | "isAutoRepeat"
   >,
   platform: NodeJS.Platform,
-): Exclude<MainWindowContentsCommand, "reload"> | null {
+): MainWindowContentsCommand | null {
   if (input.type !== "keyDown" || input.isAutoRepeat) return null;
   const key = input.key.toLowerCase();
   const code = typeof input.code === "string" ? input.code : "";
+  const isR = key === "r" || code === "KeyR";
+  const isI = key === "i" || code === "KeyI";
   if (platform === "darwin") {
-    if (
-      input.meta &&
-      input.shift &&
-      !input.alt &&
-      !input.control &&
-      (key === "r" || code === "KeyR")
-    ) {
+    if (input.meta && !input.shift && !input.alt && !input.control && isR) {
+      return "reload";
+    }
+    if (input.meta && input.shift && !input.alt && !input.control && isR) {
       return "forceReload";
     }
-    if (
-      input.meta &&
-      input.alt &&
-      !input.shift &&
-      !input.control &&
-      (key === "i" || code === "KeyI")
-    ) {
+    if (input.meta && input.alt && !input.shift && !input.control && isR) {
+      return "relaunchApp";
+    }
+    if (input.meta && input.alt && !input.shift && !input.control && isI) {
       return "toggleDevTools";
     }
     return null;
   }
+  if (input.control && !input.shift && !input.alt && !input.meta && isR) {
+    return "reload";
+  }
   if (input.control && input.shift && !input.alt && !input.meta) {
-    if (key === "r" || code === "KeyR") return "forceReload";
-    if (key === "i" || code === "KeyI") return "toggleDevTools";
+    if (isR) return "forceReload";
+    if (isI) return "toggleDevTools";
+  }
+  if (input.control && input.alt && !input.shift && !input.meta && isR) {
+    return "relaunchApp";
   }
   return null;
 }
@@ -476,6 +485,18 @@ export const make = Effect.gen(function* () {
   const electronApp = yield* ElectronApp.ElectronApp;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
   const powerMonitorOption = yield* Effect.serviceOption(ElectronPowerMonitor.ElectronPowerMonitor);
+  const triggerRelaunchApp = Effect.gen(function* () {
+    yield* Effect.sync(() => {
+      destroySharedPrismuxTrayController();
+    });
+    if (mainWindowRelaunchHandler !== null) {
+      yield* Effect.sync(() => {
+        mainWindowRelaunchHandler?.();
+      });
+    } else {
+      yield* electronApp.quit;
+    }
+  });
   const backendReadyRef = yield* Ref.make(false);
   let backendHasStarted = false;
   let mainClosedDuringStartup = false;
@@ -902,13 +923,17 @@ export const make = Effect.gen(function* () {
     window.webContents.on("before-input-event", (event, input) => {
       quitShortcutHandler(event, input);
       if (window.isDestroyed()) return;
-      // Guarantee Ctrl+Shift+R / Cmd+Shift+R (force reload) and Ctrl+Shift+I / Alt+Cmd+I (DevTools)
-      // work reliably in both dev and packaged builds even with hidden/auto-hidden native menu bars.
+      // Guarantee Reload (Ctrl/Cmd+R), Force Reload (Ctrl/Cmd+Shift+R), Quit & Restart (Ctrl/Cmd+Alt+R),
+      // and DevTools (Ctrl+Shift+I / Alt+Cmd+I) work reliably even with hidden native menu bars.
       const shortcutCommand = matchMainWindowContentsShortcut(input, environment.platform);
       if (shortcutCommand !== null) {
         event.preventDefault();
-        if (shortcutCommand === "forceReload") {
+        if (shortcutCommand === "reload") {
+          window.webContents.reload();
+        } else if (shortcutCommand === "forceReload") {
           window.webContents.reloadIgnoringCache();
+        } else if (shortcutCommand === "relaunchApp") {
+          void runPromise(triggerRelaunchApp);
         } else {
           toggleWebContentsDevTools(window.webContents);
         }
@@ -1426,6 +1451,10 @@ export const make = Effect.gen(function* () {
     }),
     runMainContentsCommand: Effect.fn("desktop.window.runMainContentsCommand")(function* (command) {
       yield* Effect.annotateCurrentSpan({ command });
+      if (command === "relaunchApp") {
+        yield* triggerRelaunchApp;
+        return;
+      }
       // A focused OAuth popup must not receive the app's Reload command.
       const window = yield* electronWindow.main;
       if (Option.isNone(window) || window.value.isDestroyed()) return;

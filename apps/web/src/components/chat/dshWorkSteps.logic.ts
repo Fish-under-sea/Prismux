@@ -1931,6 +1931,52 @@ export function localizeWorkStepLabel(rawLabel: string, locale?: string): string
   return rawLabel;
 }
 
+const STEP_ACCENT_LEAD_VERB_PATTERN =
+  /^(正在运行命令|准备运行命令|运行命令|执行了命令|已执行命令|正在思考|思考了|思考|正在读取文件|准备读取文件|正在读取|已读取文件|已读取|正在查看图片|已查看图片|正在搜索代码|准备搜索代码|正在搜索网页|正在搜索|已搜索代码|已搜索网页|已搜索文件|已搜索|正在编辑文件|准备编辑文件|正在修改|修改了文件|已修改|正在写入文件|准备写入文件|正在写入|已写入文件|已写入|已删除|正在运行代码|运行了代码|正在运行|已运行|正在获取网页|已获取网页|网页搜索|网页抓取|正在协调子智能体|准备协调子智能体|已协调子智能体|协调子智能体|子智能体回执|子智能体|正在更新计划|已更新计划|任务清单|任务|正在等待确认|已完成交互|正在注入上下文|已注入上下文|上下文注入|正在加载技能|已加载技能|加载技能|正在调用工具|准备调用工具|已调用工具|工具调用|MCP 工具|已拒绝|已停止|Running command|Preparing command|Run command|Ran commands|Ran command|Analyzing request|Analyzed request|Thinking|Thought|Reading file|Preparing to read file|Reading|Read files|Read|Viewing image|Viewed images|Searching code|Preparing to search code|Searching web|Searching|Searched code|Searched web|Searched files|Searched|Editing file|Preparing to edit file|Editing|Edited files|Edited|Writing file|Preparing to write file|Writing|Wrote files|Wrote|Deleted|Running code|Ran code|Running|Ran|Fetching web page|Fetched web pages|Web search|Web fetch|Coordinating subagent|Preparing subagent|Coordinated subagents|Subagent update|Subagent|Updating plan|Updated plan|Task list|Tasks|Waiting for confirmation|Completed prompts|Injecting context|Injected context|Context injection|Loading skill|Loaded skills|Load skill|Calling tool|Preparing tool call|Used tools|Tool call|MCP tool|Declined|Stopped)(?:\s+(.+))?$/iu;
+
+/**
+ * Splits a work-step inline label into its leading action verb (tinted with `--pmx-accent-text`)
+ * and trailing target/detail (rendered in normal contrast/muted text).
+ */
+export function splitWorkStepAccentLead(text: string): {
+  readonly lead: string;
+  readonly separator: string;
+  readonly rest: string;
+} | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  const dotIdx = trimmed.indexOf(" · ");
+  if (dotIdx > 0) {
+    return {
+      lead: trimmed.slice(0, dotIdx),
+      separator: " · ",
+      rest: trimmed.slice(dotIdx + 3),
+    };
+  }
+
+  const zhColonIdx = trimmed.indexOf("：");
+  if (zhColonIdx > 0) {
+    return {
+      lead: trimmed.slice(0, zhColonIdx),
+      separator: "：",
+      rest: trimmed.slice(zhColonIdx + 1),
+    };
+  }
+
+  const verbMatch = STEP_ACCENT_LEAD_VERB_PATTERN.exec(trimmed);
+  if (verbMatch?.[1]) {
+    const rest = verbMatch[2]?.trim() ?? "";
+    return {
+      lead: verbMatch[1],
+      separator: rest ? " " : "",
+      rest,
+    };
+  }
+
+  return null;
+}
+
 function summarizeUnknownInline(value: unknown): string | null {
   if (typeof value === "string") {
     const line = firstNonEmptyLine(value);

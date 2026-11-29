@@ -891,6 +891,70 @@ describe("DesktopWindow", () => {
           DesktopWindow.matchMainWindowContentsShortcut(
             {
               type: "keyDown",
+              key: "r",
+              code: "KeyR",
+              control: true,
+              shift: false,
+              alt: false,
+              meta: false,
+              isAutoRepeat: false,
+            },
+            "win32",
+          ),
+          "reload",
+        );
+        assert.equal(
+          DesktopWindow.matchMainWindowContentsShortcut(
+            {
+              type: "keyDown",
+              key: "r",
+              code: "KeyR",
+              control: true,
+              shift: false,
+              alt: true,
+              meta: false,
+              isAutoRepeat: false,
+            },
+            "win32",
+          ),
+          "relaunchApp",
+        );
+        assert.equal(
+          DesktopWindow.matchMainWindowContentsShortcut(
+            {
+              type: "keyDown",
+              key: "r",
+              code: "KeyR",
+              control: false,
+              shift: false,
+              alt: false,
+              meta: true,
+              isAutoRepeat: false,
+            },
+            "darwin",
+          ),
+          "reload",
+        );
+        assert.equal(
+          DesktopWindow.matchMainWindowContentsShortcut(
+            {
+              type: "keyDown",
+              key: "r",
+              code: "KeyR",
+              control: false,
+              shift: false,
+              alt: true,
+              meta: true,
+              isAutoRepeat: false,
+            },
+            "darwin",
+          ),
+          "relaunchApp",
+        );
+        assert.equal(
+          DesktopWindow.matchMainWindowContentsShortcut(
+            {
+              type: "keyDown",
               key: "R",
               code: "KeyR",
               control: true,
@@ -969,6 +1033,47 @@ describe("DesktopWindow", () => {
           const beforeInput = fakeWindow.webContentsListeners.get("before-input-event");
           if (!beforeInput) {
             return yield* Effect.die("before-input-event listener was not registered");
+          }
+
+          let preventedSoftReload = false;
+          beforeInput(
+            { preventDefault: () => (preventedSoftReload = true) },
+            {
+              type: "keyDown",
+              isAutoRepeat: false,
+              key: "r",
+              code: "KeyR",
+              control: true,
+              shift: false,
+              alt: false,
+              meta: false,
+            },
+          );
+          assert.isTrue(preventedSoftReload);
+          assert.equal(fakeWindow.reload.mock.calls.length, 1);
+
+          const relaunchSpy = vi.fn();
+          DesktopWindow.setMainWindowRelaunchHandler(relaunchSpy);
+          try {
+            let preventedRelaunch = false;
+            beforeInput(
+              { preventDefault: () => (preventedRelaunch = true) },
+              {
+                type: "keyDown",
+                isAutoRepeat: false,
+                key: "r",
+                code: "KeyR",
+                control: true,
+                shift: false,
+                alt: true,
+                meta: false,
+              },
+            );
+            assert.isTrue(preventedRelaunch);
+            yield* Effect.yieldNow;
+            assert.equal(relaunchSpy.mock.calls.length, 1);
+          } finally {
+            DesktopWindow.setMainWindowRelaunchHandler(null);
           }
 
           let preventedReload = false;

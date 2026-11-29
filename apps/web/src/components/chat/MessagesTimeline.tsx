@@ -1925,11 +1925,17 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
     (row.kind === "work-toggle" || row.kind === "work-live" || row.kind === "thinking") &&
     row.expanded === true;
 
+  const isInTurnFoldWorkRow =
+    (row.kind === "work" || row.kind === "work-toggle" || row.kind === "work-live") &&
+    row.inTurnFold === true;
+
   return (
     <div
       className={cn(
         isWorkLogRow || isSubagentGroup
-          ? undefined
+          ? isInTurnFoldWorkRow
+            ? "ml-2 border-l border-border/45 pl-3 [[data-pmx-glass='1']_&]:border-foreground/15"
+            : undefined
           : row.kind === "turn-fold" || row.kind === "working"
             ? "pb-1.5"
             : row.kind === "message" && row.groupedWithNext
@@ -1953,6 +1959,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       )}
       data-timeline-row-id={row.id}
       data-timeline-row-kind={row.kind}
+      data-in-turn-fold={isInTurnFoldWorkRow ? "true" : undefined}
       data-message-id={
         row.kind === "message" || row.kind === "assistant-meta" ? row.message.id : undefined
       }

@@ -230,6 +230,11 @@ export const make = Effect.gen(function* () {
             click: mainContentsClick("forceReload"),
           },
           {
+            label: m(msg("Quit and Restart App")),
+            accelerator: "CmdOrCtrl+Alt+R",
+            click: mainContentsClick("relaunchApp"),
+          },
+          {
             label: m(msg("Toggle Developer Tools")),
             accelerator: environment.platform === "darwin" ? "Alt+Command+I" : "Ctrl+Shift+I",
             click: mainContentsClick("toggleDevTools"),

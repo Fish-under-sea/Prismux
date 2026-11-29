@@ -2638,52 +2638,17 @@ html [data-pmx-glass="1"] .pmx-step-card {
   background: var(--pmx-accent-soft);
 }
 
-/* Unified single-pass liquid glass reasoning surface (expanded card + collapsed capsule) */
+/* Unified single-pass liquid glass reasoning surface (expanded card) + transparent inline collapsed row */
 .pmx-reasoning-card {
   overflow: clip;
   color: var(--contrast-foreground);
 }
 
 .pmx-reasoning-pill {
-  border: 0.5px solid transparent;
+  border: 0;
   background: transparent;
-  transition:
-    background-color 180ms ease-out,
-    border-color 180ms ease-out;
-}
-
-.pmx-reasoning-pill:hover {
-  background: color-mix(in srgb, var(--muted) 45%, transparent);
-}
-
-html:is([data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"]):not([data-pmx-glass="1"])
-  .pmx-reasoning-pill,
-html
-  :is([data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"]):not([data-pmx-glass="1"])
-  .pmx-reasoning-pill {
-  padding: 2px 10px;
-  background: color-mix(in srgb, var(--card) 86%, transparent);
-  border-color: color-mix(in srgb, var(--contrast-border) 78%, transparent);
-  color: var(--contrast-foreground);
-}
-
-html[data-pmx-glass="1"] .pmx-reasoning-pill,
-html [data-pmx-glass="1"] .pmx-reasoning-pill {
-  padding: 2px 10px;
-  background: var(--pmx-card-bg, var(--card));
-  border-color: var(--pmx-glass-border, var(--contrast-border));
-  color: var(--contrast-foreground);
-  -webkit-backdrop-filter: blur(var(--pmx-glass-card-blur, 16px)) saturate(1.25);
-  backdrop-filter: blur(var(--pmx-glass-card-blur, 16px)) saturate(1.25);
-}
-
-html[data-pmx-glass="1"] .pmx-reasoning-pill:hover,
-html [data-pmx-glass="1"] .pmx-reasoning-pill:hover {
-  border-color: color-mix(
-    in srgb,
-    var(--pmx-accent-border, var(--contrast-border)) 55%,
-    var(--pmx-glass-border, var(--contrast-border))
-  );
+  padding: 0;
+  transition: background-color 180ms ease-out;
 }
 
 /* Degraded glass fallbacks (no GPU, reduced transparency, unsupported backdrop-filter) */
@@ -2692,22 +2657,22 @@ html[data-pmx-glass="1"]:is(
     [data-prismux-gpu="0"],
     [data-pmx-reduced-transparency="1"]
   )
-  :is(.pmx-step-card, .pmx-reasoning-pill),
+  .pmx-step-card,
 html
   [data-pmx-glass="1"]:is(
     [data-pmx-gpu="0"],
     [data-prismux-gpu="0"],
     [data-pmx-reduced-transparency="1"]
   )
-  :is(.pmx-step-card, .pmx-reasoning-pill) {
+  .pmx-step-card {
   background: var(--pmx-glass-tint, var(--card));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  html[data-pmx-glass="1"] :is(.pmx-step-card, .pmx-reasoning-pill),
-  html [data-pmx-glass="1"] :is(.pmx-step-card, .pmx-reasoning-pill) {
+  html[data-pmx-glass="1"] .pmx-step-card,
+  html [data-pmx-glass="1"] .pmx-step-card {
     background: var(--pmx-glass-tint, var(--card));
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -2715,25 +2680,15 @@ html
 }
 
 @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  html[data-pmx-glass="1"] :is(.pmx-step-card, .pmx-reasoning-pill),
-  html [data-pmx-glass="1"] :is(.pmx-step-card, .pmx-reasoning-pill) {
+  html[data-pmx-glass="1"] .pmx-step-card,
+  html [data-pmx-glass="1"] .pmx-step-card {
     background: var(--card);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 }
 
-/* Guarantee WCAG >= 4.5:1 readability on reasoning title & summary preview over wallpapers/glass */
-html:is([data-pmx-glass="1"], [data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"])
-  :is(.pmx-reasoning-pill, .pmx-reasoning-card)
-  [data-reasoning-title="true"],
-html
-  :is([data-pmx-glass="1"], [data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"])
-  :is(.pmx-reasoning-pill, .pmx-reasoning-card)
-  [data-reasoning-title="true"] {
-  color: color-mix(in srgb, var(--contrast-foreground) 94%, transparent);
-}
-
+/* Guarantee WCAG >= 4.5:1 readability on reasoning summary preview over wallpapers/glass */
 html:is([data-pmx-glass="1"], [data-pmx-wallpaper="1"], [data-pmx-wallpaper-visible="1"])
   .pmx-reasoning-pill
   [data-reasoning-summary-preview="true"],

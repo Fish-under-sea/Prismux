@@ -5265,7 +5265,7 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
   };
 
   it.each(["concise", "standard", "detailed", "expanded"] as const)(
-    "converges reasoning and commands according to %s policy when turn is unfolded",
+    "keeps reasoning as a Level-1 peer sibling of tool ProcessGroups according to %s policy when turn is unfolded",
     (workStepsDisplay) => {
       const rows = deriveMessagesTimelineRows({
         timelineEntries: makeTurnEntries(),
@@ -5286,15 +5286,32 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
       });
 
       if (workStepsDisplay === "concise" || workStepsDisplay === "standard") {
-        // Reasoning + command converge into ONE collapsed ProcessGroup (`work-toggle`)
-        expect(rows.map((r) => r.kind)).toEqual(["message", "turn-fold", "work-toggle", "message"]);
+        // Reasoning stands as a Level-1 peer row alongside collapsed command ProcessGroup (`work-toggle`)
+        expect(rows.map((r) => r.kind)).toEqual([
+          "message",
+          "turn-fold",
+          "work",
+          "work-toggle",
+          "message",
+        ]);
+        const reasoningRow = rows[2];
+        expect(reasoningRow).toMatchObject({
+          kind: "work",
+          isExpandedToolGroup: false,
+          inTurnFold: true,
+        });
+        expect(
+          reasoningRow?.kind === "work" && reasoningRow.groupedEntries.map((entry) => entry.id),
+        ).toEqual(["reason-1"]);
+
         const toggleRow = rows.find((row) => row.kind === "work-toggle");
         expect(toggleRow).toMatchObject({
           kind: "work-toggle",
           summary: "执行了命令",
           dshPrimaryCategory: "commands",
-          hiddenCount: 2,
+          hiddenCount: 1,
           expanded: false,
+          inTurnFold: true,
         });
 
         const withExpandedToolGroup = deriveMessagesTimelineRows({
@@ -5320,15 +5337,17 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
           (row) => row.kind === "work" && row.isExpandedToolGroup,
         );
         expect(expandedChildrenRow).toBeDefined();
+        expect(expandedChildrenRow).toMatchObject({ inTurnFold: true });
         expect(
           expandedChildrenRow?.kind === "work" &&
             expandedChildrenRow.groupedEntries.map((entry) => entry.id),
-        ).toEqual(["reason-1", "cmd-1"]);
+        ).toEqual(["cmd-1"]);
       } else if (workStepsDisplay === "detailed") {
-        // Detailed opens ONE converged bounded ProcessGroup drawer directly
+        // Detailed keeps reasoning as Level-1 peer and opens the tool ProcessGroup drawer directly
         expect(rows.map((r) => r.kind)).toEqual([
           "message",
           "turn-fold",
+          "work",
           "work-toggle",
           "work",
           "message",
@@ -5337,10 +5356,9 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
         expect(toggleRow?.kind === "work-toggle" && toggleRow.expanded).toBe(true);
         const drawerRow = rows.find((row) => row.kind === "work" && row.isExpandedToolGroup);
         expect(drawerRow?.kind === "work" && drawerRow.groupedEntries.map((e) => e.id)).toEqual([
-          "reason-1",
           "cmd-1",
         ]);
-        // Respects explicit user collapse in collapsedWorkGroupIds
+        // Collapsing tool group hides only cmd-1 and keeps peer reasoning visible at Level 1
         const collapsedRows = deriveMessagesTimelineRows({
           timelineEntries: makeTurnEntries(),
           latestRun: { runId, status: "completed", startedAt: at(0), completedAt: at(9) },
@@ -5357,9 +5375,14 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
         expect(collapsedRows.map((r) => r.kind)).toEqual([
           "message",
           "turn-fold",
+          "work",
           "work-toggle",
           "message",
         ]);
+        expect(
+          collapsedRows[2]?.kind === "work" &&
+            collapsedRows[2].groupedEntries.map((entry) => entry.id),
+        ).toEqual(["reason-1"]);
       } else {
         // Expanded renders flat without ProcessGroup folding
         expect(rows.some((row) => row.kind === "work-toggle")).toBe(false);
@@ -5374,7 +5397,7 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
   );
 
   it.each(["concise", "standard", "detailed"] as const)(
-    "converges reasoning + command into ONE active work-live ProcessGroup with bottom DSH RunningStatus in %s mode",
+    "keeps reasoning peer row beside active work-live tool ProcessGroup with bottom DSH RunningStatus in %s mode",
     (workStepsDisplay) => {
       const entries = makeTurnEntries({
         reasoningStatus: "completed",
@@ -5398,24 +5421,23 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
         locale: "zh-CN",
       });
 
+      const reasoningPeerRow = rows.find(
+        (row) =>
+          row.kind === "work" &&
+          !row.isExpandedToolGroup &&
+          row.groupedEntries.some((e) => e.id === "reason-1"),
+      );
+      expect(reasoningPeerRow).toBeDefined();
+
       const liveRow = rows.find((row) => row.kind === "work-live");
       expect(liveRow).toBeDefined();
       expect(liveRow?.kind === "work-live" && liveRow.entry.id).toBe("cmd-1");
       expect(
         liveRow?.kind === "work-live" && liveRow.groupedEntries.map((entry) => entry.id),
-      ).toEqual(["reason-1", "cmd-1"]);
+      ).toEqual(["cmd-1"]);
       expect(liveRow?.kind === "work-live" && liveRow.expanded).toBe(
         workStepsDisplay === "detailed",
       );
-      // Zero leaked outer reasoning rows outside ProcessGroup
-      expect(
-        rows.some(
-          (row) =>
-            row.kind === "work" &&
-            !row.isExpandedToolGroup &&
-            row.groupedEntries.some((e) => e.id === "reason-1"),
-        ),
-      ).toBe(false);
       // Bottom DSH RunningStatus with 0.5px divider above
       expect(rows.at(-1)).toMatchObject({
         kind: "working",
@@ -5425,7 +5447,7 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
     },
   );
 
-  it("converges interleaved reasoning and tool calls into ONE single ProcessGroup (zero Fig 3 fragmentation)", () => {
+  it("keeps interleaved reasoning rows as Level-1 peers between tool ProcessGroups while TurnFold collapses everything", () => {
     const entries: ReadonlyArray<TimelineEntry> = [
       ...makeTurnEntries({ includeFinalAnswer: false }),
       {
@@ -5503,9 +5525,35 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
 
     expect(
       rows.map((row) =>
-        row.kind === "work-toggle" ? `toggle:${row.summary}:${row.hiddenCount}` : row.kind,
+        row.kind === "work-toggle"
+          ? `toggle:${row.summary}:${row.hiddenCount}`
+          : row.kind === "work"
+            ? `work:${row.groupedEntries.map((e) => e.id).join(",")}`
+            : row.kind,
       ),
-    ).toEqual(["message", "turn-fold", "toggle:执行了命令并修改了文件:5", "message"]);
+    ).toEqual([
+      "message",
+      "turn-fold",
+      "work:reason-1",
+      "toggle:执行了命令:2",
+      "work:reason-2",
+      "toggle:修改了文件:1",
+      "message",
+    ]);
+
+    // Collapsing the outer turn-fold hides both reasoning rows and tool groups
+    const foldedRows = deriveMessagesTimelineRows({
+      timelineEntries: entries,
+      latestRun: { runId, status: "completed", startedAt: at(0), completedAt: at(10) },
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      workStepsDisplay: "standard",
+      workStepsCollapseTiming: "after-turn",
+      locale: "zh-CN",
+    });
+    expect(foldedRows.map((row) => row.kind)).toEqual(["message", "turn-fold", "message"]);
   });
 
   it("eliminates ALL 6 Fig 3 leak roots: context_injection + reasoning + skill_load + exitCode:1 command + subagent + notification + todo_list + system_notice + handoff all converge with ZERO outer leaks", () => {
@@ -5748,7 +5796,7 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
       },
     ];
 
-    // 1. Active turn: ZERO outer event / reasoning / notice rows; everything inside ONE `work-live` + bottom `working`
+    // 1. Active turn: reasoning stays peer while non-reasoning tools/events converge around it + bottom `working`
     const activeRows = deriveMessagesTimelineRows({
       timelineEntries: richTurnEntries.slice(0, -1),
       latestRun: { runId, status: "running", startedAt: at(0), completedAt: null },
@@ -5760,19 +5808,21 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
       workStepsDisplay: "standard",
       locale: "zh-CN",
     });
-    expect(activeRows.map((r) => r.kind)).toEqual(["message", "work-live", "working"]);
-    const activeGroupIds =
-      activeRows[1]?.kind === "work-live" ? activeRows[1].groupedEntries.map((e) => e.id) : [];
-    // Duplicate SKILL.md read was deduped; every other step is inside the single ProcessGroup!
-    expect(activeGroupIds).toEqual([
-      "ctx-1",
-      "reason-rich",
-      "skill-native",
-      "cmd-fail",
-      "sub-1",
-      "notif-1",
-      "notice-1",
+    expect(activeRows.map((r) => r.kind)).toEqual([
+      "message",
+      "work-toggle",
+      "work",
+      "work-live",
+      "working",
     ]);
+    expect(activeRows[1]?.kind === "work-toggle" && activeRows[1].summary).toBe("已注入上下文");
+    expect(activeRows[2]?.kind === "work" && activeRows[2].groupedEntries.map((e) => e.id)).toEqual(
+      ["reason-rich"],
+    );
+    const activeGroupIds =
+      activeRows[3]?.kind === "work-live" ? activeRows[3].groupedEntries.map((e) => e.id) : [];
+    // Duplicate SKILL.md read was deduped; all post-reasoning steps stay converged in work-live!
+    expect(activeGroupIds).toEqual(["skill-native", "cmd-fail", "sub-1", "notif-1", "notice-1"]);
 
     // 2. Completed turn (after-turn): ZERO leaked rows between prompt, single TurnFold, and final answer!
     const completedRows = deriveMessagesTimelineRows({
@@ -5794,7 +5844,7 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
     });
   });
 
-  it("streams live reasoning inside converged work-live row in standard mode with incremental parity", () => {
+  it("streams live reasoning as a peer work row in standard mode with incremental parity", () => {
     const source = makeStreamingWorkTimelineFixture("reasoning");
     const rowsInput = (timelineEntries: ReadonlyArray<TimelineEntry>) => ({
       timelineEntries,
@@ -5825,11 +5875,13 @@ describe("1:1 DSH NEXT ProcessGroup convergence & zero-leak hierarchy", () => {
     let timeline = deriveTimelineEntriesFromVisibleTurnItemsWithState(timelineInput);
     let projection = deriveMessagesTimelineRowsWithState(rowsInput(timeline.entries));
 
-    const liveRow = projection.rows.find(
+    const liveReasoningRow = projection.rows.find(
       (row) =>
-        row.kind === "work-live" && row.groupedEntries.some((e) => e.id === source.streamingItemId),
+        row.kind === "work" &&
+        row.isLive === true &&
+        row.groupedEntries.some((e) => e.id === source.streamingItemId),
     );
-    expect(liveRow).toBeDefined();
+    expect(liveReasoningRow).toBeDefined();
     expect(projection.rows.some((row) => row.kind === "thinking")).toBe(false);
     expect(projection.rows.at(-1)).toMatchObject({
       kind: "working",

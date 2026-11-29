@@ -70,6 +70,7 @@ import {
   dshActivityCategoryIconName,
   formatDshLiveActivityLabel,
   PROCESS_TITLE_MINIMUM_MS,
+  splitWorkStepAccentLead,
   type DshActivityCategory,
 } from "./dshWorkSteps.logic";
 
@@ -394,7 +395,7 @@ function ExpandedWorkGroupEntries({
     <WorkGroupViewCtx value={groupView}>
       <div
         data-work-group-depth="2"
-        className="pmx-disclosure-enter relative mt-0.5 mb-1.5 min-w-0"
+        className="pmx-disclosure-enter relative mt-0.5 mb-1.5 ml-2 min-w-0 border-l border-border/45 pl-3 [[data-pmx-glass='1']_&]:border-foreground/15"
       >
         <WorkLogList>
           <div
@@ -470,7 +471,7 @@ export function PrtsNeuronWorkingIcon({
       {showFallback ? (
         <PrtsNeuronFallbackSvg />
       ) : (
-        <picture className="pointer-events-none flex size-4 items-center justify-center overflow-visible">
+        <picture className="pointer-events-none flex size-8 items-center justify-center overflow-visible bg-transparent">
           <source media="(prefers-reduced-motion: reduce)" srcSet={staticSrc} />
           <img
             src={animatedSrc}
@@ -481,13 +482,7 @@ export function PrtsNeuronWorkingIcon({
             height={64}
             draggable={false}
             onError={() => setFailed(true)}
-            className="block size-4 max-w-none shrink-0 object-contain select-none"
-            style={{
-              transform: "scale(2)",
-              transformOrigin: "center",
-              filter:
-                "drop-shadow(0 0 6px color-mix(in srgb, var(--pmx-accent, var(--primary)) 28%, transparent))",
-            }}
+            className="block size-8 max-w-none shrink-0 bg-transparent object-contain select-none"
           />
         </picture>
       )}
@@ -723,7 +718,7 @@ function LiveActivityRow({
     <div
       ref={animated ? observeVisibleAnimation : undefined}
       className={cn(
-        "relative min-h-6 max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-6",
+        "relative min-h-6 max-w-full min-w-0 overflow-hidden rounded-md text-xs leading-6",
         expandable ? "w-full" : "w-fit",
         expanded && "pb-2",
       )}
@@ -788,9 +783,8 @@ function LiveActivityContent({
       expandable={expandable && !highlighted}
       expanded={expanded}
       groupScope="live-work"
-      iconClassName={
-        failed ? "text-destructive" : "text-muted-foreground group-hover/live-work:text-foreground"
-      }
+      iconClassName={failed ? "text-destructive" : undefined}
+      iconStyle={failed || highlighted ? undefined : { color: "var(--pmx-accent-text)" }}
       role={announceFailure ? "img" : undefined}
       ariaLabel={announceFailure ? gt("Tool call failed") : undefined}
       liveDot={false}
@@ -798,8 +792,43 @@ function LiveActivityContent({
     />
   ) : null;
 
+  const renderedLabel = (() => {
+    if (highlighted || failed || typeof label !== "string") {
+      return label;
+    }
+    const split = splitWorkStepAccentLead(label);
+    if (split) {
+      return (
+        <>
+          <span
+            data-step-accent-lead="true"
+            className="font-medium"
+            style={{ color: "var(--pmx-accent-text)" }}
+          >
+            {split.lead}
+          </span>
+          {split.rest ? (
+            <span className="text-muted-foreground/90">
+              {split.separator}
+              {split.rest}
+            </span>
+          ) : null}
+        </>
+      );
+    }
+    return (
+      <span
+        data-step-accent-lead="true"
+        className="font-medium"
+        style={{ color: "var(--pmx-accent-text)" }}
+      >
+        {label}
+      </span>
+    );
+  })();
+
   return (
-    <div className="flex h-6 w-full min-w-0 items-center gap-1.5 text-sm leading-6 text-muted-foreground transition-colors duration-200 ease-out group-hover/live-work:text-foreground motion-reduce:transition-none">
+    <div className="flex h-6 w-full min-w-0 items-center gap-1.5 text-xs leading-6 text-muted-foreground transition-colors duration-200 ease-out group-hover/live-work:text-foreground motion-reduce:transition-none">
       {iconContent}
       <span
         data-live-activity-label="true"
@@ -809,7 +838,7 @@ function LiveActivityContent({
           active && "live-tool-shine",
         )}
       >
-        {label}
+        {renderedLabel}
       </span>
       {showTrailingFailureMark ? (
         <XIcon aria-hidden className="size-3 shrink-0 text-destructive" />
@@ -986,8 +1015,8 @@ function WorkGroupHeader(props: {
       aria-expanded={props.expanded}
       onClick={props.onToggle}
       className={cn(
-        "group/timeline-row flex min-h-6 w-full max-w-full min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-md text-left text-sm leading-6 text-muted-foreground transition-colors duration-200 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none",
-        props.expanded && "pb-2",
+        "group/timeline-row flex min-h-6 w-full max-w-full min-w-0 cursor-pointer select-none items-center gap-1.5 rounded-md text-left text-xs leading-6 text-muted-foreground transition-colors duration-200 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none",
+        props.expanded && "pb-0.5",
       )}
     >
       <DshDisclosureLeadingSlot
@@ -999,14 +1028,16 @@ function WorkGroupHeader(props: {
         expandable
         expanded={props.expanded}
         groupScope="timeline-row"
-        iconClassName={
-          props.failed
-            ? "text-destructive"
-            : "text-muted-foreground group-hover/timeline-row:text-foreground"
-        }
+        iconClassName={props.failed ? "text-destructive" : undefined}
+        iconStyle={props.failed ? undefined : { color: "var(--pmx-accent-text)" }}
         wideIcon={isWideToolActivityIcon(props.toolIcon, props.iconName)}
       />
-      <span data-work-group-label="true" className="min-w-0 truncate">
+      <span
+        data-work-group-label="true"
+        data-step-accent-lead={props.failed ? undefined : "true"}
+        className={cn("min-w-0 truncate font-medium", props.failed && "text-destructive")}
+        style={props.failed ? undefined : { color: "var(--pmx-accent-text)" }}
+      >
         {props.label}
       </span>
     </button>

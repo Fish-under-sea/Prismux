@@ -31,6 +31,7 @@ import {
   shouldProcessGroupDefaultOpen,
   shouldTurnFoldDefaultOpen,
   splitDisplayFilePath,
+  splitWorkStepAccentLead,
   stripShellCommandWrapper,
 } from "./dshWorkSteps.logic";
 import { workEntryDisplayLabel, workEntryIsVisibleInGroup } from "./MessagesTimeline.logic";
@@ -518,20 +519,25 @@ describe("dshWorkSteps.logic", () => {
     const detailedToggles = detailedExpandedBoth.filter((r) => r.kind === "work-toggle");
     expect(detailedToggles.length).toBeGreaterThan(0);
     expect(detailedToggles.every((r) => r.expanded === true)).toBe(true);
+    const detailedPeerReasoningRows = detailedExpandedBoth.filter(
+      (r): r is Extract<typeof r, { kind: "work" }> => r.kind === "work" && !r.isExpandedToolGroup,
+    );
+    expect(
+      detailedPeerReasoningRows.flatMap((r) => r.groupedEntries.map((entry) => entry.id)),
+    ).toEqual(["r1-think", "r2-think"]);
+    expect(detailedPeerReasoningRows.every((r) => r.inTurnFold === true)).toBe(true);
     const detailedDrawerRows = detailedExpandedBoth.filter(
       (r): r is Extract<typeof r, { kind: "work" }> => r.kind === "work" && r.isExpandedToolGroup,
     );
     expect(detailedDrawerRows.flatMap((r) => r.groupedEntries.map((entry) => entry.id))).toEqual([
-      "r1-think",
       "r1-read",
       "r1-cmd",
-      "r2-think",
       "r2-edit",
     ]);
     expect(detailedDrawerRows.every((r) => r.autoExpandDetails === undefined)).toBe(true);
     expect(detailedDrawerRows.every((r) => r.autoExpandReasoning === undefined)).toBe(true);
 
-    // 3b. detailed + next-message: bottom completed turn stays open with its bounded ProcessGroup open while earlier turn auto-collapses
+    // 3b. detailed + next-message: bottom completed turn stays open with peer reasoning + bounded ProcessGroup open while earlier turn auto-collapses
     const detailedNextMessageRows = deriveMessagesTimelineRows({
       ...baseInput,
       timelineEntries: buildTwoTurnTimeline(),
@@ -549,10 +555,18 @@ describe("dshWorkSteps.logic", () => {
       detailedNextMessageRows
         .filter(
           (r): r is Extract<typeof r, { kind: "work" }> =>
+            r.kind === "work" && !r.isExpandedToolGroup,
+        )
+        .flatMap((r) => r.groupedEntries.map((entry) => entry.id)),
+    ).toEqual(["r2-think"]);
+    expect(
+      detailedNextMessageRows
+        .filter(
+          (r): r is Extract<typeof r, { kind: "work" }> =>
             r.kind === "work" && r.isExpandedToolGroup,
         )
         .flatMap((r) => r.groupedEntries.map((entry) => entry.id)),
-    ).toEqual(["r2-think", "r2-edit"]);
+    ).toEqual(["r2-edit"]);
 
     // Manually collapsing bottom turn in detailed + next-message still folds it cleanly
     const detailedCollapsedTurn2 = deriveMessagesTimelineRows({
@@ -838,7 +852,7 @@ describe("dshWorkSteps.logic", () => {
     expect(classifyPrimaryStepGroupActivity([read])).toBe("read");
   });
 
-  it("converges reasoning and tool steps inside ONE unified ProcessGroup in standard and concise turns (zero leaks)", () => {
+  it("keeps reasoning as a Level-1 peer beside command ProcessGroup in standard and concise turns (not controlled by command collapse)", () => {
     const runId = RunId.make("run-converged");
     const entries: ReadonlyArray<TimelineEntry> = [
       {
@@ -891,14 +905,27 @@ describe("dshWorkSteps.logic", () => {
         workStepsDisplay: mode,
         locale: "zh-CN",
       });
-      // Reasoning + command converge into ONE single work-toggle (zero leaked outer reasoning row)
-      expect(rows.map((r) => r.kind)).toEqual(["message", "turn-fold", "work-toggle", "message"]);
-      const toggleRow = rows[2]!;
+      // Reasoning stays a Level-1 peer row beside collapsed command ProcessGroup (`work-toggle`)
+      expect(rows.map((r) => r.kind)).toEqual([
+        "message",
+        "turn-fold",
+        "work",
+        "work-toggle",
+        "message",
+      ]);
+      const reasoningRow = rows[2]!;
+      expect(reasoningRow).toMatchObject({
+        kind: "work",
+        isExpandedToolGroup: false,
+        inTurnFold: true,
+      });
+      const toggleRow = rows[3]!;
       expect(toggleRow).toMatchObject({
         kind: "work-toggle",
         summary: "执行了命令",
         dshPrimaryCategory: "commands",
-        hiddenCount: 2,
+        hiddenCount: 1,
+        inTurnFold: true,
       });
 
       const expandedRows = deriveMessagesTimelineRows({
@@ -913,10 +940,7 @@ describe("dshWorkSteps.logic", () => {
         locale: "zh-CN",
       });
       const drawer = expandedRows.find((r) => r.kind === "work" && r.isExpandedToolGroup);
-      expect(drawer?.kind === "work" && drawer.groupedEntries.map((e) => e.id)).toEqual([
-        "t1",
-        "c1",
-      ]);
+      expect(drawer?.kind === "work" && drawer.groupedEntries.map((e) => e.id)).toEqual(["c1"]);
     }
   });
 
@@ -1042,6 +1066,27 @@ describe("dshWorkSteps.logic", () => {
       expect(localizeWorkStepLabel(input, "zh-CN"), input).toBe(expected);
       expect(localizeWorkStepLabel(input, "en-US"), input).toBe(input);
     }
+
+    expect(splitWorkStepAccentLead("正在运行命令 · git status")).toEqual({
+      lead: "正在运行命令",
+      separator: " · ",
+      rest: "git status",
+    });
+    expect(splitWorkStepAccentLead("网页搜索：Prismux glass")).toEqual({
+      lead: "网页搜索",
+      separator: "：",
+      rest: "Prismux glass",
+    });
+    expect(splitWorkStepAccentLead("已读取 src/app.ts")).toEqual({
+      lead: "已读取",
+      separator: " ",
+      rest: "src/app.ts",
+    });
+    expect(splitWorkStepAccentLead("任务清单")).toEqual({
+      lead: "任务清单",
+      separator: "",
+      rest: "",
+    });
   });
 
   it("extracts crisp 1-line truncated collapsed previews for long work steps in detailed mode", () => {

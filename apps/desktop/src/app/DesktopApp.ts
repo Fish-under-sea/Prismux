@@ -312,8 +312,12 @@ const startLocalBackend = Effect.gen(function* () {
   yield* primaryBackend.start;
   yield* logBootstrapInfo("bootstrap backend start requested");
   const localEnvironmentAuth = yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth;
-  const daemonCoreUrl = PrismuxDaemonService.normalizeCoreWebSocketUrl(backendConfig.httpBaseUrl.href);
-  const daemonCoreHttpUrl = PrismuxDaemonService.normalizeCoreHttpUrl(backendConfig.httpBaseUrl.href);
+  const daemonCoreUrl = PrismuxDaemonService.normalizeCoreWebSocketUrl(
+    backendConfig.httpBaseUrl.href,
+  );
+  const daemonCoreHttpUrl = PrismuxDaemonService.normalizeCoreHttpUrl(
+    backendConfig.httpBaseUrl.href,
+  );
   // Exchange the unsigned desktop bootstrap credential for a signed session access_token before
   // starting the daemon (this also pre-warms the cached bearer token for the renderer).
   yield* Effect.forkScoped(
@@ -485,6 +489,10 @@ const configurePrismuxSystemTray = Effect.gen(function* () {
   const relaunchApp = () => {
     void runPromise(lifecycle.relaunch("tray requested restart").pipe(Effect.ignoreCause));
   };
+
+  DesktopWindow.setMainWindowRelaunchHandler(() => {
+    void runPromise(lifecycle.relaunch("user requested restart").pipe(Effect.ignoreCause));
+  });
 
   const quitApp = () => {
     void runPromise(electronApp.quit.pipe(Effect.ignoreCause));

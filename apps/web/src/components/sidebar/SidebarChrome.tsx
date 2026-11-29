@@ -134,14 +134,26 @@ export const SIDEBAR_APP_MENU_ITEM_IDS = [
 ] as const;
 
 export interface BrandMenuDeveloperShortcuts {
+  readonly reload: string;
   readonly forceReload: string;
+  readonly relaunchApp: string;
   readonly toggleDevTools: string;
 }
 
 export function resolveBrandMenuDeveloperShortcuts(platform: string): BrandMenuDeveloperShortcuts {
   return isMacPlatform(platform)
-    ? { forceReload: "⌘⇧R", toggleDevTools: "⌥⌘I" }
-    : { forceReload: "Ctrl+Shift+R", toggleDevTools: "Ctrl+Shift+I" };
+    ? {
+        reload: "⌘R",
+        forceReload: "⌘⇧R",
+        relaunchApp: "⌥⌘R",
+        toggleDevTools: "⌥⌘I",
+      }
+    : {
+        reload: "Ctrl+R",
+        forceReload: "Ctrl+Shift+R",
+        relaunchApp: "Ctrl+Alt+R",
+        toggleDevTools: "Ctrl+Shift+I",
+      };
 }
 
 export function resolveDefaultAvailableModelSelection(
@@ -613,11 +625,14 @@ export function SidebarBrandMenuItems(props: SidebarBrandMenuItemsProps) {
       <MenuItem data-sidebar-app-menu-item="reload-window" onClick={onReload}>
         <RotateCwIcon className="size-3.5" aria-hidden="true" />
         <span className="flex-1">{gt("Reload")}</span>
+        <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
+          {developerShortcuts.reload}
+        </span>
       </MenuItem>
       <MenuItem data-sidebar-app-menu-item="force-reload-window" onClick={onForceReload}>
         <RotateCcwIcon className="size-3.5" aria-hidden="true" />
         <span className="flex-1">{gt("Force Reload")}</span>
-        <span className="ml-4 text-[11px] text-muted-foreground tabular-nums">
+        <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
           {developerShortcuts.forceReload}
         </span>
       </MenuItem>
@@ -625,13 +640,16 @@ export function SidebarBrandMenuItems(props: SidebarBrandMenuItemsProps) {
         <MenuItem data-sidebar-app-menu-item="relaunch-app" onClick={onRelaunchApp}>
           <PowerIcon className="size-3.5" aria-hidden="true" />
           <span className="flex-1">{gt("Quit and Restart App")}</span>
+          <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
+            {developerShortcuts.relaunchApp}
+          </span>
         </MenuItem>
       ) : null}
       {showDevToolsItem ? (
         <MenuItem data-sidebar-app-menu-item="toggle-devtools" onClick={onToggleDevTools}>
           <Code2Icon className="size-3.5" aria-hidden="true" />
           <span className="flex-1">{gt("Toggle Developer Tools")}</span>
-          <span className="ml-4 text-[11px] text-muted-foreground tabular-nums">
+          <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
             {developerShortcuts.toggleDevTools}
           </span>
         </MenuItem>

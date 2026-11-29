@@ -603,6 +603,7 @@ type MessagesTimelineRowContent =
       createdAt: string;
       groupedEntries: WorkLogEntry[];
       isExpandedToolGroup: boolean;
+      inTurnFold?: boolean;
       displayLabel?: string;
       isLive?: boolean;
       autoExpandReasoning?: boolean;
@@ -617,6 +618,7 @@ type MessagesTimelineRowContent =
       groupId: string;
       expanded: boolean;
       active: boolean;
+      inTurnFold?: boolean;
       thought?: WorkLogEntry;
       liveProcessDetail?: boolean;
       dshMode?: WorkStepsDisplay;
@@ -649,6 +651,7 @@ type MessagesTimelineRowContent =
       groupId: string;
       hiddenCount: number;
       expanded: boolean;
+      inTurnFold?: boolean;
       summary: string;
       summaryKind: ToolGroupSummaryKind;
       dshPrimaryCategory?: DshActivityCategory;
@@ -777,6 +780,7 @@ function expandedWorkGroupRow(
   createdAt: string,
   groupedEntries: WorkLogEntry[],
   isLive?: boolean,
+  inTurnFold?: boolean,
 ): Extract<MessagesTimelineRow, { kind: "work" }> {
   return {
     kind: "work",
@@ -785,6 +789,7 @@ function expandedWorkGroupRow(
     groupedEntries,
     isExpandedToolGroup: true,
     ...(isLive ? { isLive: true } : {}),
+    ...(inTurnFold ? { inTurnFold: true } : {}),
   };
 }
 
@@ -1954,6 +1959,7 @@ export function deriveMessagesTimelineRows(
     );
   };
   const isDshExcludedFromProcessGroup = (entry: WorkLogEntry) =>
+    isReasoningWorkEntry(entry) ||
     isPendingApproval(entry) ||
     (entry.itemType === "user_input_request" &&
       entry.questionAnswer === undefined &&
@@ -2039,6 +2045,7 @@ export function deriveMessagesTimelineRows(
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
   const collapsedEntryIds = new Set<string>();
   const collapsedFoldMemberIds = new Set<string>();
+  const expandedTurnFoldEntryIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {
     if (!isTurnFoldExpanded(fold)) {
       for (const entryId of fold.hiddenEntryIds) {
@@ -2046,6 +2053,10 @@ export function deriveMessagesTimelineRows(
       }
       for (const entryId of fold.entryIds) {
         collapsedFoldMemberIds.add(entryId);
+      }
+    } else {
+      for (const entryId of fold.entryIds) {
+        expandedTurnFoldEntryIds.add(entryId);
       }
     }
   }
@@ -2446,6 +2457,8 @@ export function deriveMessagesTimelineRows(
     }
 
     if (timelineEntry.kind === "work") {
+      const entryInTurnFold = expandedTurnFoldEntryIds.has(timelineEntry.id);
+      const isReasoning = isReasoningWorkEntry(timelineEntry.entry);
       const mustStandOutsideGroup =
         dshPolicy !== null
           ? isDshExcludedFromProcessGroup(timelineEntry.entry)
@@ -2460,14 +2473,27 @@ export function deriveMessagesTimelineRows(
             timelineEntry.entry.itemType === "todo_list" ||
             timelineEntry.entry.questionAnswer !== undefined;
       if (mustStandOutsideGroup) {
-        nextRows.push({
-          kind: "work",
-          id: timelineEntry.id,
-          createdAt: timelineEntry.createdAt,
-          groupedEntries: [timelineEntry.entry],
-          isExpandedToolGroup: false,
-          ...(dshPolicy?.defaultExpandLongItems ? { autoExpandDetails: true } : {}),
-        });
+        const isLiveEntry = isReasoning && workEntryIsInActiveRun(timelineEntry.entry);
+        if (!isReasoning || workEntryIsVisibleInGroup(timelineEntry.entry, isLiveEntry)) {
+          if (isReasoning && (isLiveEntry || runIdIsActiveResponse(timelineEntry.entry.runId))) {
+            hasActivityRow = true;
+          }
+          nextRows.push({
+            kind: "work",
+            id: timelineEntry.id,
+            createdAt: timelineEntry.createdAt,
+            groupedEntries: [timelineEntry.entry],
+            isExpandedToolGroup: false,
+            ...(entryInTurnFold ? { inTurnFold: true } : {}),
+            ...(isLiveEntry ? { isLive: true } : {}),
+            ...(dshPolicy?.defaultExpandLongItems
+              ? {
+                  autoExpandDetails: true,
+                  ...(isReasoning ? { autoExpandReasoning: true } : {}),
+                }
+              : {}),
+          });
+        }
         continue;
       }
       if (!shouldGroupStepsForRun(timelineEntry.entry.runId)) {
@@ -2482,13 +2508,12 @@ export function deriveMessagesTimelineRows(
             createdAt: timelineEntry.createdAt,
             groupedEntries: [timelineEntry.entry],
             isExpandedToolGroup: false,
+            ...(entryInTurnFold ? { inTurnFold: true } : {}),
             ...(isLiveEntry ? { isLive: true } : {}),
             ...(dshPolicy?.defaultExpandLongItems
               ? {
                   autoExpandDetails: true,
-                  ...(isReasoningWorkEntry(timelineEntry.entry)
-                    ? { autoExpandReasoning: true }
-                    : {}),
+                  ...(isReasoning ? { autoExpandReasoning: true } : {}),
                 }
               : {}),
           });
@@ -2565,6 +2590,7 @@ export function deriveMessagesTimelineRows(
             groupId,
             expanded,
             active: true,
+            ...(entryInTurnFold ? { inTurnFold: true } : {}),
             ...(dshPolicy !== null
               ? { liveProcessDetail: dshPolicy.liveProcessDetail, dshMode: dshPolicy.mode }
               : {}),
@@ -2572,7 +2598,13 @@ export function deriveMessagesTimelineRows(
           hasActivityRow = true;
           if (expanded) {
             nextRows.push(
-              expandedWorkGroupRow(groupId, timelineEntry.createdAt, visibleGroupedEntries, true),
+              expandedWorkGroupRow(
+                groupId,
+                timelineEntry.createdAt,
+                visibleGroupedEntries,
+                true,
+                entryInTurnFold,
+              ),
             );
           }
         } else if (
@@ -2587,6 +2619,7 @@ export function deriveMessagesTimelineRows(
             createdAt: timelineEntry.createdAt,
             groupedEntries: visibleGroupedEntries,
             isExpandedToolGroup: false,
+            ...(entryInTurnFold ? { inTurnFold: true } : {}),
             displayLabel:
               toolGroupAction(singleEntry) === "edit"
                 ? summarizeToolGroup(visibleGroupedEntries, resolve).summary
@@ -2636,6 +2669,7 @@ export function deriveMessagesTimelineRows(
             groupId,
             hiddenCount: visibleGroupedEntries.length,
             expanded,
+            ...(entryInTurnFold ? { inTurnFold: true } : {}),
             summary,
             summaryKind,
             ...(dshPrimaryCategory !== undefined ? { dshPrimaryCategory } : {}),
@@ -2647,7 +2681,13 @@ export function deriveMessagesTimelineRows(
           });
           if (expanded) {
             nextRows.push(
-              expandedWorkGroupRow(groupId, timelineEntry.createdAt, visibleGroupedEntries),
+              expandedWorkGroupRow(
+                groupId,
+                timelineEntry.createdAt,
+                visibleGroupedEntries,
+                undefined,
+                entryInTurnFold,
+              ),
             );
           }
         }
@@ -3367,6 +3407,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       const bw = b as typeof a;
       return (
         a.isExpandedToolGroup === bw.isExpandedToolGroup &&
+        a.inTurnFold === bw.inTurnFold &&
         a.displayLabel === bw.displayLabel &&
         a.isLive === bw.isLive &&
         a.autoExpandReasoning === bw.autoExpandReasoning &&
@@ -3382,6 +3423,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.groupId === bw.groupId &&
         a.expanded === bw.expanded &&
         a.active === bw.active &&
+        a.inTurnFold === bw.inTurnFold &&
         a.liveProcessDetail === bw.liveProcessDetail &&
         a.dshMode === bw.dshMode &&
         Equal.equals(a.entry, bw.entry) &&
@@ -3397,6 +3439,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.groupId === bw.groupId &&
         a.hiddenCount === bw.hiddenCount &&
         a.expanded === bw.expanded &&
+        a.inTurnFold === bw.inTurnFold &&
         a.summary === bw.summary &&
         a.summaryKind === bw.summaryKind &&
         a.dshPrimaryCategory === bw.dshPrimaryCategory &&

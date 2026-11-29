@@ -443,7 +443,10 @@ describe("v0.2.3-RC.3 Track 4 browser verification", () => {
     const standardChevron = standardRow.querySelector<HTMLElement>(
       '[data-disclosure-chevron="true"]',
     )!;
-    const standardLabel = standardRow.querySelector<HTMLElement>("code")!;
+    const standardDisclosureRow = standardRow.querySelector<HTMLElement>(
+      '[data-disclosure-row="true"]',
+    )!;
+    const standardLabel = standardDisclosureRow.lastElementChild as HTMLElement;
     const wideLeadingSlot = wideRow.querySelector<HTMLElement>('[data-disclosure-leading="true"]')!;
     const wideChevron = wideRow.querySelector<HTMLElement>('[data-disclosure-chevron="true"]')!;
     const wideDisclosureRow = wideRow.querySelector<HTMLElement>('[data-disclosure-row="true"]')!;

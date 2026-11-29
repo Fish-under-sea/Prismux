@@ -168,10 +168,17 @@ export function ContextInjectionRow({
             expandable={hasExpandableBody}
             expanded={expanded}
             groupScope="disclosure-row"
-            iconClassName="mr-1.5 text-muted-foreground group-hover/disclosure-row:text-foreground"
+            iconClassName="mr-1.5"
+            iconStyle={{ color: "var(--pmx-accent-text)" }}
           />
           <span className="flex min-w-0 flex-1 items-center overflow-hidden">
-            <span className="shrink-0 font-normal">{headingPrefix}</span>
+            <span
+              data-step-accent-lead="true"
+              className="shrink-0 font-medium"
+              style={{ color: "var(--pmx-accent-text)" }}
+            >
+              {headingPrefix}
+            </span>
             <span
               aria-hidden="true"
               className="mx-2 size-0.5 shrink-0 rounded-full bg-muted-foreground/60"

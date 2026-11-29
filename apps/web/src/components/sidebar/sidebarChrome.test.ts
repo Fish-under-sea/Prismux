@@ -286,9 +286,9 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     expect(electronMenuHtml.indexOf('data-sidebar-app-menu-item="relaunch-app"')).toBeGreaterThan(
       electronMenuHtml.indexOf('data-sidebar-app-menu-item="force-reload-window"'),
     );
-    expect(electronMenuHtml.indexOf('data-sidebar-app-menu-item="toggle-devtools"')).toBeGreaterThan(
-      electronMenuHtml.indexOf('data-sidebar-app-menu-item="relaunch-app"'),
-    );
+    expect(
+      electronMenuHtml.indexOf('data-sidebar-app-menu-item="toggle-devtools"'),
+    ).toBeGreaterThan(electronMenuHtml.indexOf('data-sidebar-app-menu-item="relaunch-app"'));
 
     const webMenuHtml = renderToStaticMarkup(
       createElement(
@@ -323,15 +323,21 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
 
     // Shortcut labels must be clean right-aligned labels without any raw tab characters.
     expect(winShortcuts).toEqual({
+      reload: "Ctrl+R",
       forceReload: "Ctrl+Shift+R",
+      relaunchApp: "Ctrl+Alt+R",
       toggleDevTools: "Ctrl+Shift+I",
     });
+    expect(winShortcuts.reload).not.toContain("\t");
     expect(winShortcuts.forceReload).not.toContain("\t");
+    expect(winShortcuts.relaunchApp).not.toContain("\t");
     expect(winShortcuts.toggleDevTools).not.toContain("\t");
 
     const macShortcuts = resolveBrandMenuDeveloperShortcuts("MacIntel");
     expect(macShortcuts).toEqual({
+      reload: "⌘R",
       forceReload: "⌘⇧R",
+      relaunchApp: "⌥⌘R",
       toggleDevTools: "⌥⌘I",
     });
 
