@@ -1,5 +1,5 @@
 import { resolveLocale } from "@prismux/client-runtime/locales";
-import { getTranslationsSnapshot } from "gt-react";
+import { getTranslationsSnapshot, msg } from "gt-react";
 
 import {
   getClientSettings,
@@ -8,7 +8,7 @@ import {
 } from "../hooks/useSettings";
 import { initializeI18n } from "./initializeI18n";
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
-import { setActiveLocale } from "./messages";
+import { m, setActiveLocale } from "./messages";
 
 type LocaleTranslations = Awaited<ReturnType<typeof getTranslationsSnapshot>>;
 
@@ -49,6 +49,26 @@ function activateLocale(locale: string): void {
   snapshot = { locale, translations: { ...loadedTranslations } };
   setActiveLocale(locale);
   document.documentElement.lang = locale;
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage?.setItem("prismux:boot-locale", locale);
+    }
+  } catch {}
+  if (typeof document !== "undefined") {
+    const bootSubtitle = document.querySelector?.(
+      '#pmx-boot-splash [data-pmx-boot-subtitle="true"]',
+    );
+    if (bootSubtitle) {
+      const localized = m(msg("Multi-Agent Workbench · One Prism, Eight Agents"));
+      if (
+        locale === DEFAULT_LOCALE ||
+        localized !== "Multi-Agent Workbench · One Prism, Eight Agents" ||
+        !bootSubtitle.textContent?.trim()
+      ) {
+        bootSubtitle.textContent = localized;
+      }
+    }
+  }
   for (const listener of listeners) listener();
 }
 
@@ -168,12 +188,8 @@ export function resolveLocaleFromTimezone(
 }
 
 /**
- * Resolves effective system locales when the user's saved language is still `"system"` (auto):
- * - Once the user explicitly picks ANY language in Settings (`language !== "system"`),
- *   `resolveLocale()` returns that saved choice directly and NEVER auto-switches again.
- * - While on `"system"`, if `navigator.languages` defaults to `en` or empty (common on Windows
- *   Electron), auto-detects the host IANA timezone (across all supported locales: zh, ja, ko, de,
- *   fr, es, pt-BR, ru, sv) and desktop regional locale so `/welcome` opens in the user's language.
+ * Resolves effective locales when `language` is `"system"` without overriding explicit choices;
+ * falls back to host timezone and desktop locale when `navigator.languages` is `en` or empty.
  */
 export function resolveEffectiveSystemLocales(input: {
   readonly navigatorLanguages: ReadonlyArray<string>;
@@ -223,8 +239,9 @@ function readHostTimezone(): string | null {
 function readDesktopSystemLocale(): string | null {
   try {
     if (typeof window === "undefined") return null;
-    const bridge = (window as { desktopBridge?: { getSystemLocale?: () => string | null | undefined } })
-      .desktopBridge;
+    const bridge = (
+      window as { desktopBridge?: { getSystemLocale?: () => string | null | undefined } }
+    ).desktopBridge;
     const locale = bridge?.getSystemLocale?.();
     return typeof locale === "string" && locale.trim().length > 0 ? locale : null;
   } catch {

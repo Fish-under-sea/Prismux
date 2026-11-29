@@ -7,8 +7,8 @@
 
 #pmx-boot-splash,
 .pmx-boot-splash-overlay {
-  --pmx-boot-bg: #0b0e14;
-  --pmx-boot-fg: #ffffff;
+  --pmx-boot-bg: #030510;
+  --pmx-boot-fg: #f8fafc;
   --pmx-boot-letter-glow: rgba(255, 255, 255, 0.94);
   --pmx-boot-ambient: radial-gradient(
     ellipse 58% 44% at 50% 50%,
@@ -18,22 +18,24 @@
   position: fixed;
   inset: 0;
   z-index: 9999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   overflow: hidden;
+  user-select: none;
   background-color: var(--pmx-boot-bg);
-  background-image: var(--pmx-boot-ambient);
   color: var(--pmx-boot-fg);
+  font-family:
+    "Inter", "Plus Jakarta Sans", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui,
+    sans-serif;
   opacity: 1;
-  transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    opacity 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
   -webkit-font-smoothing: antialiased;
 }
 
 html:not(.dark) #pmx-boot-splash,
 html:not(.dark) .pmx-boot-splash-overlay {
-  --pmx-boot-bg: #f8fafc;
-  --pmx-boot-fg: #111827;
+  --pmx-boot-bg: #f4f7fe;
+  --pmx-boot-fg: #0f172a;
   --pmx-boot-letter-glow: rgba(37, 99, 235, 0.45);
   --pmx-boot-ambient: radial-gradient(
     ellipse 58% 44% at 50% 50%,
@@ -42,15 +44,10 @@ html:not(.dark) .pmx-boot-splash-overlay {
   );
 }
 
-html[data-theme-selected="true"] #pmx-boot-splash,
-html[data-theme-selected="true"] .pmx-boot-splash-overlay {
-  --pmx-boot-bg: var(--boot-background, #0b0e14);
-  --pmx-boot-fg: var(--boot-foreground, #ffffff);
-}
-
 #pmx-boot-splash.pmx-boot-splash-leaving,
 .pmx-boot-splash-overlay.pmx-boot-splash-leaving {
   opacity: 0;
+  transform: scale(1.022);
   pointer-events: none;
 }
 
@@ -59,10 +56,400 @@ body:has(#boot-error) #pmx-boot-splash {
   display: none !important;
 }
 
-/* ==========================================================================
- * Center Stage: Prism Grating Text Scanner (dexter-st / wicked-elephant-4)
- * ========================================================================== */
+/* Layer 0 & 2: Full-bleed WebGL2 / Canvas2D & foreground photon canvases */
+.pmx-stage-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
 
+#pmx-gl-canvas {
+  z-index: 1;
+}
+
+#pmx-fg-canvas {
+  z-index: 3;
+}
+
+/* Layer 1: Staggered Celestial Crescent Dynamic AI-Girl Stage */
+.pmx-agents-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.pmx-agent {
+  --px: 0px;
+  --py: 0px;
+  position: absolute;
+  left: var(--ax);
+  top: var(--ay);
+  height: clamp(238px, 35.5vh, 415px);
+  width: clamp(220px, 33vh, 385px);
+  transform: translate3d(calc(-50% + var(--px)), calc(-50% + var(--py)), 0) scale(var(--ascale, 1));
+  pointer-events: auto;
+  cursor: pointer;
+  will-change: transform;
+}
+
+.pmx-agent-float {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: translate3d(var(--enter-x, -46px), var(--enter-y, 0px), 0) scale(0.75);
+  filter: brightness(2.1) blur(5px);
+  will-change: transform, opacity, filter;
+}
+
+#pmx-boot-splash.is-ready .pmx-agent-float,
+.pmx-boot-splash-overlay.is-ready .pmx-agent-float {
+  animation:
+    pmx-agent-emerge 0.56s cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 0.42s) forwards,
+    pmx-agent-drift var(--float-dur, 5.5s) ease-in-out calc(var(--delay, 0.42s) + 0.58s) infinite;
+}
+
+@keyframes pmx-agent-emerge {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--enter-x, -46px), var(--enter-y, 0px), 0) scale(0.75);
+    filter: brightness(2.2) saturate(1.38) blur(5px);
+  }
+  58% {
+    opacity: 1;
+    filter: brightness(1.16) saturate(1.1) blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: brightness(1) saturate(1) blur(0);
+  }
+}
+
+@keyframes pmx-agent-drift {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+.pmx-agent-sprite-wrap {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pmx-agent-img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: 100%;
+  object-fit: contain;
+  object-position: center center;
+  filter: drop-shadow(-4px 0 11px rgba(var(--ac-rgb), 0.54))
+    drop-shadow(0 8px 18px rgba(3, 6, 20, 0.56));
+}
+
+html:not(.dark) .pmx-agent-img {
+  filter: drop-shadow(-2px 0 8px rgba(var(--ac-rgb), 0.36))
+    drop-shadow(0 8px 18px rgba(15, 23, 42, 0.16));
+}
+
+.pmx-agent-rim {
+  display: none;
+}
+
+.pmx-agent-pill {
+  position: absolute;
+  bottom: 4%;
+  left: 50%;
+  transform: translateX(-50%) translateY(6px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(8, 13, 30, 0.78);
+  border: 1px solid rgba(var(--ac-rgb), 0.58);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 220ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html:not(.dark) .pmx-agent-pill {
+  background: rgba(255, 255, 255, 0.88);
+  color: #0f172a;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+
+.pmx-agent-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ac);
+  box-shadow: 0 0 8px var(--ac);
+}
+
+.pmx-agent:hover {
+  z-index: 12 !important;
+}
+
+.pmx-agent:hover .pmx-agent-sprite-wrap {
+  transform: scale(1.06) translateY(-4px);
+}
+
+.pmx-agent:hover .pmx-agent-rim {
+  opacity: 0.92;
+}
+
+.pmx-agent:hover .pmx-agent-pill {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* Layer 3: Upper-Left Official Prismux Logo & Editorial Brand Lockup */
+.pmx-brand-lockup {
+  --px: 0px;
+  --py: 0px;
+  position: absolute;
+  left: clamp(32px, 3.8vw, 56px);
+  top: clamp(28px, 4.2vh, 44px);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  pointer-events: none;
+  transform: translate3d(var(--px), var(--py), 0);
+}
+
+.pmx-brand-badge {
+  position: relative;
+  flex: none;
+  width: clamp(46px, 3.9vw, 56px);
+  height: clamp(46px, 3.9vw, 56px);
+  border-radius: 14px;
+  padding: 3px;
+  overflow: hidden;
+  background: linear-gradient(
+    145deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(56, 189, 248, 0.08) 52%,
+    rgba(168, 85, 247, 0.14) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    0 0 22px rgba(56, 189, 248, 0.28),
+    0 8px 20px rgba(2, 6, 23, 0.48);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  opacity: 0;
+  transform: translateY(-8px) scale(0.94);
+}
+
+html:not(.dark) .pmx-brand-badge {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.92) 0%, rgba(224, 242, 254, 0.72) 100%);
+  border-color: rgba(30, 58, 138, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 8px 20px rgba(30, 58, 138, 0.14);
+}
+
+#pmx-boot-splash.is-ready .pmx-brand-badge,
+.pmx-boot-splash-overlay.is-ready .pmx-brand-badge {
+  animation: pmx-brand-in 0.54s cubic-bezier(0.16, 1, 0.3, 1) 0.42s forwards;
+}
+
+.pmx-brand-logo-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 11px;
+  transform: scale(1.06);
+  pointer-events: none;
+  user-select: none;
+}
+
+.pmx-brand-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.pmx-brand-title-row {
+  display: flex;
+  align-items: baseline;
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+#pmx-boot-splash.is-ready .pmx-brand-title-row,
+.pmx-boot-splash-overlay.is-ready .pmx-brand-title-row {
+  animation: pmx-brand-in 0.54s cubic-bezier(0.16, 1, 0.3, 1) 0.48s forwards;
+}
+
+.pmx-brand-wordmark {
+  position: relative;
+  margin: 0;
+  font-size: clamp(1.95rem, 2.85vw, 2.55rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1;
+  background: linear-gradient(
+    115deg,
+    #ffffff 0%,
+    #e0f2fe 36%,
+    #ffffff 48%,
+    #c4b5fd 62%,
+    #f8fafc 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 14px rgba(96, 165, 250, 0.24));
+}
+
+html:not(.dark) .pmx-brand-wordmark {
+  background: linear-gradient(115deg, #0b132b 0%, #1e3a8a 46%, #312e81 74%, #0b132b 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 8px rgba(30, 58, 138, 0.12));
+}
+
+#pmx-boot-splash.is-ready .pmx-brand-wordmark,
+.pmx-boot-splash-overlay.is-ready .pmx-brand-wordmark {
+  animation: pmx-word-glint 3s ease-in-out 0.85s infinite alternate;
+}
+
+.pmx-brand-sub {
+  font-size: clamp(10.5px, 0.88vw, 12px);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(203, 213, 225, 0.86);
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateX(-8px);
+}
+
+html:not(.dark) .pmx-brand-sub {
+  color: rgba(30, 41, 59, 0.78);
+}
+
+@media (max-width: 640px) {
+  .pmx-brand-sub {
+    white-space: normal;
+    letter-spacing: 0.08em;
+  }
+}
+
+#pmx-boot-splash.is-ready .pmx-brand-sub,
+.pmx-boot-splash-overlay.is-ready .pmx-brand-sub {
+  animation: pmx-brand-sub-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.6s forwards;
+}
+
+.pmx-brand-hairline {
+  margin-top: 2px;
+  width: clamp(200px, 24vw, 330px);
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(125, 211, 252, 0.58) 0%,
+    rgba(168, 85, 247, 0.36) 55%,
+    transparent 100%
+  );
+  transform-origin: left center;
+  transform: scaleX(0);
+  opacity: 0;
+}
+
+html:not(.dark) .pmx-brand-hairline {
+  background: linear-gradient(
+    90deg,
+    rgba(37, 99, 235, 0.44) 0%,
+    rgba(124, 58, 237, 0.26) 55%,
+    transparent 100%
+  );
+}
+
+#pmx-boot-splash.is-ready .pmx-brand-hairline,
+.pmx-boot-splash-overlay.is-ready .pmx-brand-hairline {
+  animation: pmx-rule-grow 0.52s cubic-bezier(0.16, 1, 0.3, 1) 0.7s forwards;
+}
+
+@keyframes pmx-brand-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.95);
+    filter: blur(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0);
+  }
+}
+
+@keyframes pmx-brand-sub-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes pmx-rule-grow {
+  0% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  100% {
+    opacity: 0.92;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes pmx-word-glint {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 100% 50%;
+  }
+}
+
+/* Optional Prism Grating Text Scanner (dexter-st / wicked-elephant-4) */
 .pmx-boot-loader-wrapper {
   position: relative;
   display: inline-flex;
@@ -96,13 +483,7 @@ body:has(#boot-error) #pmx-boot-splash {
     black 7px,
     black 8px
   );
-  mask: repeating-linear-gradient(
-    90deg,
-    transparent 0,
-    transparent 6px,
-    black 7px,
-    black 8px
-  );
+  mask: repeating-linear-gradient(90deg, transparent 0, transparent 6px, black 7px, black 8px);
 }
 
 .pmx-boot-loader-beam::after {
@@ -200,15 +581,12 @@ body:has(#boot-error) #pmx-boot-splash {
   }
 }
 
-/* ==========================================================================
- * Bottom-Right Corner: 3D Rotating Prismux Logo Cube (AqFox / young-dragon-29)
- * ========================================================================== */
-
+/* Layer 4: UNCHANGED Bottom-Right Corner 3D Rotating Logo Cube (AqFox / young-dragon-29) */
 .pmx-boot-cube-corner {
   position: absolute;
   right: 40px;
   bottom: 36px;
-  z-index: 3;
+  z-index: 5;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -294,6 +672,18 @@ body:has(#boot-error) #pmx-boot-splash {
   display: none;
 }
 
+.pmx-boot-cube-fallback-outer {
+  fill: rgba(0, 77, 255, 0.18);
+  stroke: #60a5fa;
+  stroke-width: 4;
+  stroke-linejoin: round;
+}
+
+.pmx-boot-cube-fallback-inner {
+  fill: #93c5fd;
+  opacity: 0.9;
+}
+
 @keyframes pmx-boot-cube-spin {
   0% {
     transform: rotate(45deg) rotateX(-25deg) rotateY(25deg);
@@ -306,14 +696,29 @@ body:has(#boot-error) #pmx-boot-splash {
   }
 }
 
-/* ==========================================================================
- * Reduced Motion: Calm Static Degradation
- * ========================================================================== */
-
+/* Reduced Motion: Calm Static Degradation */
 @media (prefers-reduced-motion: reduce) {
   #pmx-boot-splash,
   .pmx-boot-splash-overlay {
     transition-duration: 120ms;
+  }
+
+  #pmx-boot-splash .pmx-agent-float,
+  .pmx-boot-splash-overlay .pmx-agent-float,
+  #pmx-boot-splash .pmx-brand-badge,
+  .pmx-boot-splash-overlay .pmx-brand-badge,
+  #pmx-boot-splash .pmx-brand-title-row,
+  .pmx-boot-splash-overlay .pmx-brand-title-row,
+  #pmx-boot-splash .pmx-brand-sub,
+  .pmx-boot-splash-overlay .pmx-brand-sub,
+  #pmx-boot-splash .pmx-brand-hairline,
+  .pmx-boot-splash-overlay .pmx-brand-hairline,
+  #pmx-boot-splash .pmx-brand-wordmark,
+  .pmx-boot-splash-overlay .pmx-brand-wordmark {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
   }
 
   .pmx-boot-loader-beam::after {
@@ -329,8 +734,33 @@ body:has(#boot-error) #pmx-boot-splash {
     transform: none;
   }
 
-  .pmx-boot-cube {
-    animation: none;
+  #pmx-boot-splash .pmx-boot-cube,
+  .pmx-boot-splash-overlay .pmx-boot-cube {
+    animation: none !important;
     transform: rotate(45deg) rotateX(-25deg) rotateY(25deg);
   }
+}
+
+#pmx-boot-splash.is-reduced-motion .pmx-agent-float,
+.pmx-boot-splash-overlay.is-reduced-motion .pmx-agent-float,
+#pmx-boot-splash.is-reduced-motion .pmx-brand-badge,
+.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-badge,
+#pmx-boot-splash.is-reduced-motion .pmx-brand-title-row,
+.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-title-row,
+#pmx-boot-splash.is-reduced-motion .pmx-brand-sub,
+.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-sub,
+#pmx-boot-splash.is-reduced-motion .pmx-brand-hairline,
+.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-hairline,
+#pmx-boot-splash.is-reduced-motion .pmx-brand-wordmark,
+.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-wordmark {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+}
+
+#pmx-boot-splash.is-reduced-motion .pmx-boot-cube,
+.pmx-boot-splash-overlay.is-reduced-motion .pmx-boot-cube {
+  animation: none !important;
+  transform: rotate(45deg) rotateX(-25deg) rotateY(25deg);
 }

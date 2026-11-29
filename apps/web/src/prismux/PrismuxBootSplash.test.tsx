@@ -1,59 +1,140 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off
-import { readFileSync } from "node:fs";
+import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+import * as NodeVM from "node:vm";
+import { GTProvider, getTranslationsSnapshot, initializeGT } from "gt-react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { SUPPORTED_LOCALES } from "../i18n/locales";
+import { setActiveLocale } from "../i18n/messages";
 import {
   dismissPrismuxBootSplash,
   installPrismuxBootSplashLifecycle,
+  PRISMUX_BOOT_AGENTS,
   PRISMUX_BOOT_CUBE_FACE_INDICES,
+  PRISMUX_BOOT_FS_SRC,
   PRISMUX_BOOT_LETTER_DELAYS_SEC,
+  PRISMUX_BOOT_PRISM_X,
+  PRISMUX_BOOT_PRISM_Y,
   PRISMUX_BOOT_SPLASH_FADE_MS,
   PRISMUX_BOOT_SPLASH_ID,
   PRISMUX_BOOT_SPLASH_LETTERS,
   PRISMUX_BOOT_SPLASH_MIN_DURATION_MS,
+  PRISMUX_BOOT_SPLASH_SUBTITLE,
   PrismuxBootSplashView,
   PrismuxLogoCubeSpinner,
   PrismuxPrismLoader,
+  resolveBootAgentSrc,
+  resolvePrismuxLogoSrc,
   showPrismuxBootSplashPreview,
 } from "./PrismuxBootSplash";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const WEB_ROOT = path.resolve(__dirname, "../..");
+const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+const WEB_ROOT = NodePath.resolve(__dirname, "../..");
 
-function createMockSplashDocument() {
+function createMockDomEnvironment(options?: {
+  readonly protocol?: string;
+  readonly webgl2Supported?: boolean;
+}) {
   const nodesById = new Map<string, MockElement>();
+  const windowListeners = new Map<string, Set<unknown>>();
+  let rafCounter = 0;
+  const activeRafIds = new Set<number>();
 
   class MockClassList {
     private readonly classes = new Set<string>();
     add(name: string) {
       this.classes.add(name);
     }
+    remove(name: string) {
+      this.classes.delete(name);
+    }
+    toggle(name: string, force?: boolean) {
+      if (force === undefined) {
+        if (this.classes.has(name)) this.classes.delete(name);
+        else this.classes.add(name);
+      } else if (force) {
+        this.classes.add(name);
+      } else {
+        this.classes.delete(name);
+      }
+    }
     contains(name: string) {
       return this.classes.has(name);
     }
   }
 
+  const webglSpy = {
+    loseContext: vi.fn(),
+    deleteProgram: vi.fn(),
+    deleteShader: vi.fn(),
+    deleteVertexArray: vi.fn(),
+    drawArrays: vi.fn(),
+  };
+  const canvas2dSpy = {
+    setTransform: vi.fn(),
+    clearRect: vi.fn(),
+    fillRect: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    beginPath: vi.fn(),
+    closePath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    quadraticCurveTo: vi.fn(),
+    arc: vi.fn(),
+    fill: vi.fn(),
+    stroke: vi.fn(),
+    createLinearGradient: () => ({ addColorStop: vi.fn() }),
+    globalCompositeOperation: "source-over",
+    globalAlpha: 1,
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    lineCap: "butt",
+  };
+
   class MockElement {
     id = "";
     className = "";
     innerHTML = "";
+    textContent = "";
+    width = 0;
+    height = 0;
+    style: Record<string, unknown> & { setProperty: (k: string, v: string) => void } =
+      Object.assign({} as Record<string, unknown>, { setProperty: vi.fn() });
     dataset: Record<string, string> = {};
     attributes = new Map<string, string>();
     classList = new MockClassList();
     children: MockElement[] = [];
     removed = false;
+    listeners = new Map<string, Set<unknown>>();
 
     setAttribute(name: string, value: string) {
       this.attributes.set(name, value);
+      if (name === "src") {
+        this.attributes.set("src", value);
+      }
     }
     getAttribute(name: string) {
       return this.attributes.get(name) ?? null;
     }
-    addEventListener() {}
+    addEventListener(type: string, fn: unknown) {
+      let set = this.listeners.get(type);
+      if (!set) {
+        set = new Set();
+        this.listeners.set(type, set);
+      }
+      set.add(fn);
+    }
+    removeEventListener(type: string, fn: unknown) {
+      this.listeners.get(type)?.delete(fn);
+    }
     appendChild(child: MockElement) {
       this.children.push(child);
       if (child.id) nodesById.set(child.id, child);
@@ -67,178 +148,667 @@ function createMockSplashDocument() {
       const idx = body.children.indexOf(this);
       if (idx >= 0) body.children.splice(idx, 1);
     }
+    querySelector(selector: string): MockElement | null {
+      return this.querySelectorAll(selector)[0] ?? null;
+    }
+    querySelectorAll(selector: string): MockElement[] {
+      if (selector === "#pmx-gl-canvas") return [glCanvas];
+      if (selector === "#pmx-fg-canvas") return [fgCanvas];
+      if (selector.includes("pmx-brand-lockup")) return [brandLockup];
+      if (selector === '[data-pmx-boot-subtitle="true"]') return [subtitleEl];
+      if (selector === '[data-pmx-logo-cube="true"]') return [cubeEl];
+      if (selector === ".pmx-agent") return agentEls;
+      if (selector === "img") return imgEls;
+      return [];
+    }
+    getContext(kind: string) {
+      if (kind === "webgl2") {
+        if (options?.webgl2Supported === false) return null;
+        return {
+          VERTEX_SHADER: 1,
+          FRAGMENT_SHADER: 2,
+          COMPILE_STATUS: 3,
+          LINK_STATUS: 4,
+          TRIANGLE_STRIP: 5,
+          createShader: () => ({}),
+          shaderSource: vi.fn(),
+          compileShader: vi.fn(),
+          getShaderParameter: () => true,
+          deleteShader: webglSpy.deleteShader,
+          createProgram: () => ({}),
+          attachShader: vi.fn(),
+          linkProgram: vi.fn(),
+          getProgramParameter: () => true,
+          deleteProgram: webglSpy.deleteProgram,
+          createVertexArray: () => ({}),
+          bindVertexArray: vi.fn(),
+          deleteVertexArray: webglSpy.deleteVertexArray,
+          getUniformLocation: () => ({}),
+          viewport: vi.fn(),
+          useProgram: vi.fn(),
+          uniform2f: vi.fn(),
+          uniform1f: vi.fn(),
+          uniform4fv: vi.fn(),
+          uniform3fv: vi.fn(),
+          drawArrays: webglSpy.drawArrays,
+          getExtension: (name: string) =>
+            name === "WEBGL_lose_context" ? { loseContext: webglSpy.loseContext } : null,
+        };
+      }
+      if (kind === "2d") return canvas2dSpy;
+      return null;
+    }
   }
 
   const body = new MockElement();
+  const glCanvas = new MockElement();
+  glCanvas.id = "pmx-gl-canvas";
+  const fgCanvas = new MockElement();
+  fgCanvas.id = "pmx-fg-canvas";
+  const brandLockup = new MockElement();
+  brandLockup.id = "pmx-brand-lockup";
+  const subtitleEl = new MockElement();
+  subtitleEl.textContent = PRISMUX_BOOT_SPLASH_SUBTITLE;
+  const cubeEl = new MockElement();
+  const agentEls = PRISMUX_BOOT_AGENTS.map((ag) => {
+    const el = new MockElement();
+    el.dataset.agentId = ag.id;
+    el.dataset.depth = String(ag.depth);
+    return el;
+  });
+  const logoImg = new MockElement();
+  logoImg.setAttribute("src", "/prismux-logo.png");
+  const agentImgs = PRISMUX_BOOT_AGENTS.map((ag) => {
+    const img = new MockElement();
+    img.setAttribute("src", `/boot-agents/${ag.id}.webp`);
+    return img;
+  });
+  const imgEls = [logoImg, ...agentImgs];
+
+  const docElement = new MockElement();
+  docElement.classList.add("dark");
+
+  const registerElementIds = (el: MockElement) => {
+    if (el.id) nodesById.set(el.id, el);
+  };
+
+  nodesById.set("pmx-gl-canvas", glCanvas);
+  nodesById.set("pmx-fg-canvas", fgCanvas);
+  nodesById.set("pmx-brand-lockup", brandLockup);
+
   const doc = {
     body,
+    documentElement: docElement,
     createElement: () => new MockElement(),
     getElementById: (id: string) => nodesById.get(id) ?? null,
+    querySelector: (selector: string) => {
+      if (selector.includes("data-pmx-boot-subtitle")) {
+        return nodesById.has(PRISMUX_BOOT_SPLASH_ID) ? subtitleEl : null;
+      }
+      return null;
+    },
   };
-  return { doc, body, nodesById, MockElement };
+
+  const storageMap = new Map<string, string>();
+  const localStorageMock = {
+    getItem: (key: string) => storageMap.get(key) ?? null,
+    setItem: (key: string, val: string) => {
+      storageMap.set(key, String(val));
+    },
+    removeItem: (key: string) => {
+      storageMap.delete(key);
+    },
+  };
+
+  const activeRafTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+  const win: {
+    innerWidth: number;
+    innerHeight: number;
+    devicePixelRatio: number;
+    location: { protocol: string };
+    localStorage: typeof localStorageMock;
+    desktopBridge?: { getSystemLocale: () => string };
+    __pmxBootSplashStartedAt?: number;
+    __pmxBootSplashDispose?: () => void;
+    __prismuxShowBootSplash?: (durationMs?: number) => () => void;
+    matchMedia: () => {
+      matches: boolean;
+      addEventListener: ReturnType<typeof vi.fn>;
+      removeEventListener: ReturnType<typeof vi.fn>;
+    };
+    requestAnimationFrame: (cb: (t: number) => void) => number;
+    cancelAnimationFrame: (id: number) => void;
+    addEventListener: (type: string, fn: unknown) => void;
+    removeEventListener: (type: string, fn: unknown) => void;
+  } = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    location: { protocol: options?.protocol ?? "http:" },
+    localStorage: localStorageMock,
+    matchMedia: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+    requestAnimationFrame: (cb: (t: number) => void) => {
+      rafCounter += 1;
+      const id = rafCounter;
+      activeRafIds.add(id);
+      const timer = setTimeout(() => {
+        activeRafTimers.delete(id);
+        activeRafIds.delete(id);
+        cb(id * 16);
+      }, 16);
+      activeRafTimers.set(id, timer);
+      return id;
+    },
+    cancelAnimationFrame: (id: number) => {
+      activeRafIds.delete(id);
+      const timer = activeRafTimers.get(id);
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        activeRafTimers.delete(id);
+      }
+    },
+    addEventListener: (type: string, fn: unknown) => {
+      let set = windowListeners.get(type);
+      if (!set) {
+        set = new Set();
+        windowListeners.set(type, set);
+      }
+      set.add(fn);
+    },
+    removeEventListener: (type: string, fn: unknown) => {
+      windowListeners.get(type)?.delete(fn);
+    },
+  };
+
+  return {
+    doc,
+    body,
+    nodesById,
+    win,
+    localStorageMock,
+    storageMap,
+    subtitleEl,
+    cubeEl,
+    imgEls,
+    webglSpy,
+    canvas2dSpy,
+    windowListeners,
+    activeRafIds,
+    MockElement,
+    registerElementIds,
+  };
 }
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  setActiveLocale("en");
 });
 
-describe("PrismuxBootSplash dual-element composition, MIT attribution & lifecycle", () => {
+describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle", () => {
   it("preserves both dexter-st and AqFox MIT copyright headers across index.html, css, and tsx", () => {
     const files = [
-      path.join(WEB_ROOT, "index.html"),
-      path.join(__dirname, "prismux-boot-splash.css"),
-      path.join(__dirname, "PrismuxBootSplash.tsx"),
+      NodePath.join(WEB_ROOT, "index.html"),
+      NodePath.join(__dirname, "prismux-boot-splash.css"),
+      NodePath.join(__dirname, "PrismuxBootSplash.tsx"),
     ];
     for (const filePath of files) {
-      const content = readFileSync(filePath, "utf8");
-      expect(content, `${path.basename(filePath)} missing dexter-st attribution`).toContain(
+      const content = NodeFS.readFileSync(filePath, "utf8");
+      expect(content, `${NodePath.basename(filePath)} missing dexter-st attribution`).toContain(
         "From Uiverse.io by dexter-st - https://uiverse.io/dexter-st/wicked-elephant-4",
       );
-      expect(content, `${path.basename(filePath)} missing dexter-st MIT line`).toContain(
+      expect(content, `${NodePath.basename(filePath)} missing dexter-st MIT line`).toContain(
         "MIT License, Copyright (c) dexter-st",
       );
-      expect(content, `${path.basename(filePath)} missing AqFox attribution`).toContain(
+      expect(content, `${NodePath.basename(filePath)} missing AqFox attribution`).toContain(
         "From Uiverse.io by AqFox - https://uiverse.io/AqFox/young-dragon-29",
       );
-      expect(content, `${path.basename(filePath)} missing AqFox MIT line`).toContain(
+      expect(content, `${NodePath.basename(filePath)} missing AqFox MIT line`).toContain(
         "MIT License, Copyright (c) AqFox (Aquilix)",
       );
     }
   });
 
-  it("scopes all CSS classes and keyframes under pmx-boot-* with reduced-motion and grating masks", () => {
-    const css = readFileSync(path.join(__dirname, "prismux-boot-splash.css"), "utf8");
-    expect(css).toContain(".pmx-boot-loader-wrapper");
-    expect(css).toContain(".pmx-boot-loader-beam");
-    expect(css).toContain(".pmx-boot-loader-letter");
-    expect(css).toContain(".pmx-boot-cube-corner");
-    expect(css).toContain(".pmx-boot-cube");
-    expect(css).toContain(".pmx-boot-cube-face");
-    expect(css).toContain("@keyframes pmx-boot-transform");
-    expect(css).toContain("@keyframes pmx-boot-opacity");
-    expect(css).toContain("@keyframes pmx-boot-letter-anim");
-    expect(css).toContain("@keyframes pmx-boot-cube-spin");
-    // Ensures no unscoped `.spinner` or `.loader` global collision
-    expect(css).not.toMatch(/(^|\s)\.spinner\b/);
-    expect(css).not.toMatch(/(^|\s)\.loader\b/);
-    // Preserves vertical grating mask with -webkit-mask for Electron/Chromium
+  it("removes .pmx-brand-chip, enlarges .pmx-agent, and keeps bottom-right 44px #004dff 3D cube unchanged", () => {
+    const css = NodeFS.readFileSync(NodePath.join(__dirname, "prismux-boot-splash.css"), "utf8");
+    const html = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "index.html"), "utf8");
+    const tsx = NodeFS.readFileSync(NodePath.join(__dirname, "PrismuxBootSplash.tsx"), "utf8");
+
+    expect(css).not.toContain("pmx-brand-chip");
+    expect(html).not.toContain("pmx-brand-chip");
+    expect(tsx).not.toContain("pmx-brand-chip");
+    expect(html).not.toContain("8·Agent");
+    expect(tsx).not.toContain("8·Agent");
+
+    for (const stylesheet of [css, html]) {
+      expect(stylesheet).toContain("height: clamp(238px, 35.5vh, 415px);");
+      expect(stylesheet).toContain("width: clamp(220px, 33vh, 385px);");
+      expect(stylesheet).toContain("right: 40px;");
+      expect(stylesheet).toContain("bottom: 36px;");
+      expect(stylesheet).toContain("--pmx-cube-size: 44px;");
+      expect(stylesheet).toContain("border: 2px solid #004dff;");
+      expect(stylesheet).toContain("background-color: rgba(0, 77, 255, 0.2);");
+      expect(stylesheet).toContain("rotate(45deg) rotateX(-385deg) rotateY(385deg)");
+      expect(stylesheet).toContain("@media (prefers-reduced-motion: reduce)");
+    }
+
     expect(css).toContain("-webkit-mask: repeating-linear-gradient");
     expect(css).toContain("mask: repeating-linear-gradient");
-    // Preserves bottom-right corner placement & 3D cube spin angles + reduced motion
-    expect(css).toContain("right: 40px;");
-    expect(css).toContain("bottom: 36px;");
-    expect(css).toContain("rotate(45deg) rotateX(-385deg) rotateY(385deg)");
-    expect(css).toContain("@media (prefers-reduced-motion: reduce)");
   });
 
-  it("renders pure-text center PrismuxPrismLoader with 7 staggered Prismux letters and beam", () => {
-    const html = renderToStaticMarkup(<PrismuxPrismLoader />);
-    expect(html).toContain('data-pmx-prism-loader="true"');
-    expect(html).toContain('data-pmx-loader-beam="true"');
-    // Pure text at center stage (no flat logo image next to the center letters)
-    expect(html).not.toContain("<img");
+  it("keeps V4.2 volumetric prism WebGL2 shader guards and zero-overlap Celestial Crescent coordinates on 1280x800 and 1920x1080", () => {
+    expect(PRISMUX_BOOT_FS_SRC).toContain("sdEqTri2D");
+    expect(PRISMUX_BOOT_FS_SRC).toContain("if (fwd <= -0.004) continue;");
+    expect(PRISMUX_BOOT_AGENTS).toHaveLength(8);
+    expect(PRISMUX_BOOT_AGENTS.map((a) => a.id)).toEqual([
+      "glm",
+      "claude",
+      "grok",
+      "gpt",
+      "deepseek",
+      "qwen",
+      "gemini",
+      "kimi",
+    ]);
 
-    const letterMatches = [...html.matchAll(/data-pmx-loader-letter="([^"]+)"/g)].map((m) => m[1]);
-    expect(letterMatches).toEqual([...PRISMUX_BOOT_SPLASH_LETTERS]);
+    for (const [vw, vh] of [
+      [1280, 800],
+      [1920, 1080],
+    ] as const) {
+      const asp = vw / vh;
+      const baseH = Math.min(415, Math.max(238, 0.355 * vh));
+      const baseW = Math.min(385, Math.max(220, 0.33 * vh));
+      const dispX = PRISMUX_BOOT_PRISM_X + 0.068 / asp;
+      const dispY = PRISMUX_BOOT_PRISM_Y - 0.004;
 
-    for (const delay of PRISMUX_BOOT_LETTER_DELAYS_SEC) {
-      expect(html).toContain(`animation-delay:${delay}s`);
+      const rects = PRISMUX_BOOT_AGENTS.map((agent, i) => {
+        const h = baseH * agent.scale;
+        const w = Math.min(baseW * agent.scale, h * (agent.width / agent.height));
+        const cx = (agent.x / 100) * vw;
+        const cy = (agent.y / 100) * vh;
+        const facetY = dispY + (i / 7 - 0.5) * 0.072;
+        const angle = Math.atan2(agent.y / 100 - facetY, (agent.x / 100 - dispX) * asp);
+        return {
+          id: agent.id,
+          left: cx - w / 2,
+          right: cx + w / 2,
+          top: cy - h / 2,
+          bottom: cy + h / 2,
+          angle,
+        };
+      });
+
+      for (let i = 0; i < rects.length - 1; i++) {
+        expect(rects[i + 1]!.angle).toBeGreaterThan(rects[i]!.angle);
+      }
+
+      const cubeZoneLeft = vw - 120;
+      const cubeZoneTop = vh - 116;
+      for (const rect of rects) {
+        expect(rect.top).toBeGreaterThanOrEqual(0);
+        expect(rect.bottom).toBeLessThanOrEqual(vh);
+        expect(rect.right).toBeLessThanOrEqual(vw);
+        // Clear of upper-left Prismux brand lockup and bottom-right 44px cube
+        expect(rect.left > vw * 0.35 || rect.top > vh * 0.16).toBe(true);
+        expect(rect.right < cubeZoneLeft || rect.bottom < cubeZoneTop).toBe(true);
+      }
+
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const a = rects[i]!;
+          const b = rects[j]!;
+          const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+          const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          expect(overlapX > 0 && overlapY > 0, `${a.id} overlaps ${b.id} at ${vw}x${vh}`).toBe(
+            false,
+          );
+        }
+      }
     }
   });
 
-  it("renders 6-face 3D PrismuxLogoCubeSpinner with Prismux logo mapped on all 6 faces", () => {
-    const html = renderToStaticMarkup(<PrismuxLogoCubeSpinner logoSrc="/prismux-logo.png" />);
-    expect(html).toContain('data-pmx-logo-cube="true"');
-    expect(html).toContain("--pmx-cube-size:44px");
+  it("resolves logo and boot-agent sprite paths for http: and file: protocols", () => {
+    vi.stubGlobal("window", { location: { protocol: "https:" } });
+    expect(resolvePrismuxLogoSrc()).toBe("/prismux-logo.png");
+    expect(resolveBootAgentSrc("deepseek")).toBe("/boot-agents/deepseek.webp");
 
-    const faceMatches = [...html.matchAll(/data-pmx-cube-face="(\d+)"/g)].map((m) => Number(m[1]));
+    vi.stubGlobal("window", { location: { protocol: "file:" } });
+    expect(resolvePrismuxLogoSrc()).toBe("./prismux-logo.png");
+    expect(resolveBootAgentSrc("deepseek")).toBe("./boot-agents/deepseek.webp");
+  });
+
+  it("keeps PrismuxPrismLoader and PrismuxLogoCubeSpinner backward-compatible exports", () => {
+    const loaderHtml = renderToStaticMarkup(<PrismuxPrismLoader />);
+    expect(loaderHtml).toContain('data-pmx-prism-loader="true"');
+    expect(loaderHtml).toContain('data-pmx-loader-beam="true"');
+    expect(loaderHtml).not.toContain("<img");
+    const letterMatches = [...loaderHtml.matchAll(/data-pmx-loader-letter="([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(letterMatches).toEqual([...PRISMUX_BOOT_SPLASH_LETTERS]);
+    for (const delay of PRISMUX_BOOT_LETTER_DELAYS_SEC) {
+      expect(loaderHtml).toContain(`animation-delay:${delay}s`);
+    }
+
+    const cubeHtml = renderToStaticMarkup(<PrismuxLogoCubeSpinner logoSrc="/prismux-logo.png" />);
+    expect(cubeHtml).toContain('data-pmx-logo-cube="true"');
+    expect(cubeHtml).toContain("--pmx-cube-size:44px");
+    const faceMatches = [...cubeHtml.matchAll(/data-pmx-cube-face="(\d+)"/g)].map((m) =>
+      Number(m[1]),
+    );
     expect(faceMatches).toEqual([...PRISMUX_BOOT_CUBE_FACE_INDICES]);
-
-    const logoMatches = [...html.matchAll(/class="pmx-boot-cube-logo"[^>]*src="\/prismux-logo\.png"/g)];
-    expect(logoMatches).toHaveLength(6);
   });
 
-  it("composes center prism text loader and bottom-right 3D logo cube in PrismuxBootSplashView", () => {
-    const html = renderToStaticMarkup(<PrismuxBootSplashView />);
-    expect(html).toContain('data-pmx-boot-splash="true"');
-    expect(html).toContain('data-pmx-prism-loader="true"');
-    expect(html).toContain('data-pmx-boot-cube-corner="true"');
-    expect(html).toContain('data-pmx-logo-cube="true"');
+  it("renders V4.2 PrismuxBootSplashView with useGT() subtitle and untranslated Prismux wordmark", async () => {
+    await initializeGT({
+      defaultLocale: "en",
+      locales: ["en", "zh"],
+      loadTranslations: async (locale) =>
+        locale === "zh" ? { "3588331e2b5a0744": "多智能体工作台 · 一棱镜，八智能体" } : {},
+      cacheExpiryTime: null,
+    });
+    const zhSnap = await getTranslationsSnapshot("zh");
+
+    const enHtml = renderToStaticMarkup(
+      <GTProvider locale="en" translations={{}}>
+        <PrismuxBootSplashView />
+      </GTProvider>,
+    );
+    expect(enHtml).toContain('data-pmx-boot-splash="true"');
+    expect(enHtml).toContain('id="pmx-gl-canvas"');
+    expect(enHtml).toContain('id="pmx-fg-canvas"');
+    expect(enHtml).toContain('<h1 class="pmx-brand-wordmark">Prismux</h1>');
+    expect(enHtml).toContain(
+      'data-pmx-boot-subtitle="true">Multi-Agent Workbench · One Prism, Eight Agents</div>',
+    );
+    expect(enHtml).toContain('data-pmx-boot-cube-corner="true"');
+    expect(enHtml).toContain('data-pmx-logo-cube="true"');
+    expect(enHtml).not.toContain("pmx-brand-chip");
+    for (const agent of PRISMUX_BOOT_AGENTS) {
+      expect(enHtml).toContain(`data-agent-id="${agent.id}"`);
+      expect(enHtml).toContain(`/boot-agents/${agent.id}.webp`);
+    }
+
+    const zhHtml = renderToStaticMarkup(
+      <GTProvider locale="zh" translations={zhSnap}>
+        <PrismuxBootSplashView />
+      </GTProvider>,
+    );
+    expect(zhHtml).toContain('<h1 class="pmx-brand-wordmark">Prismux</h1>');
+    expect(zhHtml).toContain(
+      'data-pmx-boot-subtitle="true">多智能体工作台 · 一棱镜，八智能体</div>',
+    );
   });
 
-  it("inlines zero-blocking #pmx-boot-splash in index.html with 7 letters and 6-face bottom-right cube", () => {
-    const html = readFileSync(path.join(WEB_ROOT, "index.html"), "utf8");
+  it("inlines V4.2 #pmx-boot-splash in index.html with all 10 locale fallbacks, file:// rewrite, and cold-start Chinese detection", () => {
+    const html = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "index.html"), "utf8");
     expect(html).toContain(`id="${PRISMUX_BOOT_SPLASH_ID}"`);
-    expect(html).toContain("pmx-boot-loader-wrapper");
-    expect(html).toContain("pmx-boot-loader-beam");
+    expect(html).toContain('id="pmx-gl-canvas"');
+    expect(html).toContain('id="pmx-fg-canvas"');
+    expect(html).toContain('<h1 class="pmx-brand-wordmark">Prismux</h1>');
+    expect(html).toContain('data-pmx-boot-subtitle="true"');
     expect(html).toContain("pmx-boot-cube-corner");
-    expect(html).toContain("pmx-boot-cube");
-    const faceCount = (html.match(/data-pmx-cube-face="/g) ?? []).length;
-    expect(faceCount).toBe(6);
-    const letterCount = (html.match(/data-pmx-loader-letter="/g) ?? []).length;
-    expect(letterCount).toBe(7);
+    expect(html).not.toContain("data:image/webp;base64");
+    for (const agent of PRISMUX_BOOT_AGENTS) {
+      expect(html).toContain(`/boot-agents/${agent.id}.webp`);
+    }
+    expect((html.match(/data-pmx-cube-face="/g) ?? []).length).toBe(6);
+
+    for (const locale of SUPPORTED_LOCALES) {
+      const escaped = locale.replace("-", "\\-");
+      expect(html).toMatch(new RegExp(`["']?${escaped}["']?\\s*:`));
+    }
+
+    // Extract the inline boot splash script (last inline <script> before module bootstrap)
+    const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+    const bootScript = inlineScripts.at(-1)!;
+    expect(bootScript).toContain("prismux:boot-locale");
+    expect(bootScript).toContain("prismux:client-settings:v1");
+    expect(bootScript).toContain("多智能体工作台 · 一棱镜，八智能体");
+
+    const runBootScript = (opts: {
+      bootLocale?: string;
+      clientSettings?: Record<string, unknown>;
+      desktopLocale?: string;
+      navigatorLanguages?: string[];
+      timeZone?: string;
+      protocol?: string;
+    }) => {
+      const env = createMockDomEnvironment({
+        protocol: opts.protocol ?? "http:",
+        webgl2Supported: false,
+      });
+      const splash = new env.MockElement();
+      splash.id = PRISMUX_BOOT_SPLASH_ID;
+      env.body.appendChild(splash);
+      if (opts.bootLocale) {
+        env.storageMap.set("prismux:boot-locale", opts.bootLocale);
+      }
+      if (opts.clientSettings) {
+        env.storageMap.set("prismux:client-settings:v1", JSON.stringify(opts.clientSettings));
+      }
+      if (opts.desktopLocale !== undefined) {
+        const desktopLocale = opts.desktopLocale;
+        env.win.desktopBridge = { getSystemLocale: () => desktopLocale };
+      }
+      const origDateTimeFormat = Intl.DateTimeFormat;
+      const sandbox = {
+        window: env.win,
+        document: env.doc,
+        navigator: {
+          languages: opts.navigatorLanguages ?? ["en-US"],
+          language: opts.navigatorLanguages?.[0] ?? "en-US",
+        },
+        Intl: {
+          DateTimeFormat: () => ({
+            resolvedOptions: () => ({ timeZone: opts.timeZone ?? "UTC" }),
+          }),
+        },
+        performance: { now: () => 50 },
+        requestAnimationFrame: env.win.requestAnimationFrame,
+        cancelAnimationFrame: env.win.cancelAnimationFrame,
+        HTMLImageElement: env.MockElement,
+        Element: env.MockElement,
+        MutationObserver: undefined,
+        Float32Array,
+        Math,
+      };
+      void origDateTimeFormat;
+      NodeVM.runInNewContext(bootScript, sandbox);
+      return env;
+    };
+
+    // 1. Persisted prismux:boot-locale takes priority
+    const env1 = runBootScript({ bootLocale: "zh", navigatorLanguages: ["en-US"] });
+    expect(env1.subtitleEl.textContent).toBe("多智能体工作台 · 一棱镜，八智能体");
+    expect(env1.nodesById.get(PRISMUX_BOOT_SPLASH_ID)?.getAttribute("aria-label")).toBe(
+      "Prismux 正在加载",
+    );
+    env1.win.__pmxBootSplashDispose?.();
+
+    // 2. Fallback to prismux:client-settings:v1.language
+    const env2 = runBootScript({
+      clientSettings: { language: "zh" },
+      navigatorLanguages: ["en-US"],
+    });
+    expect(env2.subtitleEl.textContent).toBe("多智能体工作台 · 一棱镜，八智能体");
+    env2.win.__pmxBootSplashDispose?.();
+
+    // 3. Fallback when "system" -> timezone / desktopBridge / navigator.languages
+    const env3 = runBootScript({
+      clientSettings: { language: "system" },
+      navigatorLanguages: ["en-US"],
+      timeZone: "Asia/Shanghai",
+    });
+    expect(env3.subtitleEl.textContent).toBe("多智能体工作台 · 一棱镜，八智能体");
+    env3.win.__pmxBootSplashDispose?.();
+
+    const env4 = runBootScript({
+      navigatorLanguages: ["en-US"],
+      desktopLocale: "ja-JP",
+      timeZone: "America/New_York",
+      protocol: "file:",
+    });
+    expect(env4.subtitleEl.textContent).toBe(
+      "マルチエージェント・ワークベンチ · ひとつのプリズム、8つのエージェント",
+    );
+    expect(env4.imgEls[0]?.getAttribute("src")).toBe("./prismux-logo.png");
+    expect(env4.imgEls[1]?.getAttribute("src")).toBe("./boot-agents/glm.webp");
+    env4.win.__pmxBootSplashDispose?.();
   });
 
-  it("enforces minimum sweep time, smooth 380ms fade-out, DOM removal, and window.__prismuxShowBootSplash preview hook", async () => {
+  it("enforces 1250ms minimum duration, 380ms fade, Canvas 2D fallback, and zero-leak cleanup on dismissal", async () => {
     vi.useFakeTimers();
-    const { doc, nodesById, MockElement } = createMockSplashDocument();
+    const env = createMockDomEnvironment({ webgl2Supported: false });
     let now = 100;
-    const win: Record<string, unknown> = {
-      location: { protocol: "http:" },
-      __pmxBootSplashStartedAt: 0,
-      matchMedia: () => ({ matches: false }),
-      requestAnimationFrame: (cb: () => void) => {
-        cb();
-        return 1;
-      },
-    };
-    vi.stubGlobal("document", doc);
-    vi.stubGlobal("window", win);
+    vi.stubGlobal("document", env.doc);
+    vi.stubGlobal("window", env.win);
     vi.stubGlobal("performance", { now: () => now });
+    vi.stubGlobal("HTMLImageElement", env.MockElement);
+    vi.stubGlobal("Element", env.MockElement);
 
-    // Seed an existing cold-start #pmx-boot-splash node (started at t=0, React ready at t=100)
-    const initialSplash = new MockElement();
+    expect(PRISMUX_BOOT_SPLASH_MIN_DURATION_MS).toBe(1250);
+    expect(PRISMUX_BOOT_SPLASH_FADE_MS).toBe(380);
+
+    // Seed cold-start splash and test dispose hook cleanup
+    const coldDisposeSpy = vi.fn();
+    env.win.__pmxBootSplashDispose = coldDisposeSpy;
+    env.win.__pmxBootSplashStartedAt = 0;
+    const initialSplash = new env.MockElement();
     initialSplash.id = PRISMUX_BOOT_SPLASH_ID;
-    doc.body.appendChild(initialSplash);
+    env.body.appendChild(initialSplash);
 
     installPrismuxBootSplashLifecycle();
-    expect(typeof win.__prismuxShowBootSplash).toBe("function");
+    expect(typeof env.win.__prismuxShowBootSplash).toBe("function");
+    // Flush the lifecycle's initial rAF callback so dismissPrismuxBootSplash schedules its timer.
+    vi.advanceTimersByTime(16);
 
-    // Not yet leaving before minimum display duration (850ms - 100ms = 750ms remaining)
+    // Still visible before 1250ms (started at 0, lifecycle scheduled at 100 -> 1150ms remaining)
     vi.advanceTimersByTime(PRISMUX_BOOT_SPLASH_MIN_DURATION_MS - 150);
     expect(initialSplash.classList.contains("pmx-boot-splash-leaving")).toBe(false);
-    expect(nodesById.has(PRISMUX_BOOT_SPLASH_ID)).toBe(true);
+    expect(env.nodesById.has(PRISMUX_BOOT_SPLASH_ID)).toBe(true);
 
-    // At 850ms elapsed, fade-out begins
+    // Leaving starts at 1250ms
     vi.advanceTimersByTime(150);
     expect(initialSplash.classList.contains("pmx-boot-splash-leaving")).toBe(true);
     expect(initialSplash.dataset.pmxBootSplashState).toBe("leaving");
-    expect(nodesById.has(PRISMUX_BOOT_SPLASH_ID)).toBe(true);
 
-    // After 380ms fade-out, DOM node is completely removed (zero residue)
+    // Removed after 380ms fade and cold-start disposer called
     vi.advanceTimersByTime(PRISMUX_BOOT_SPLASH_FADE_MS);
-    expect(nodesById.has(PRISMUX_BOOT_SPLASH_ID)).toBe(false);
+    expect(env.nodesById.has(PRISMUX_BOOT_SPLASH_ID)).toBe(false);
     expect(initialSplash.removed).toBe(true);
+    expect(coldDisposeSpy).toHaveBeenCalledTimes(1);
 
-    // Replay preview hook mounts a fresh #pmx-boot-splash and auto-removes cleanly
-    now = 2000;
+    // Now test preview mount with Canvas 2D fallback (webgl2Supported=false)
+    now = 3000;
     const dispose = showPrismuxBootSplashPreview(600);
-    const previewNode = doc.getElementById(PRISMUX_BOOT_SPLASH_ID);
+    const previewNode = env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID);
     expect(previewNode).not.toBeNull();
-    expect(previewNode?.innerHTML).toContain('data-pmx-prism-loader="true"');
+    expect(previewNode?.innerHTML).toContain('data-pmx-boot-subtitle="true"');
     expect(previewNode?.innerHTML).toContain('data-pmx-cube-face="6"');
+    expect(previewNode?.innerHTML).not.toContain("pmx-brand-chip");
+    // Advance two rAF ticks so the stage paints Canvas 2D fallback frames
+    vi.advanceTimersByTime(32);
+    expect(env.canvas2dSpy.fillRect).toHaveBeenCalled();
+    expect(env.windowListeners.get("resize")?.size).toBe(1);
+    expect(env.windowListeners.get("pointermove")?.size).toBe(1);
 
-    vi.advanceTimersByTime(600);
+    vi.advanceTimersByTime(568);
     expect(previewNode?.classList.contains("pmx-boot-splash-leaving")).toBe(true);
     vi.advanceTimersByTime(PRISMUX_BOOT_SPLASH_FADE_MS);
-    expect(doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
+    expect(env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
+    expect(env.windowListeners.get("resize")?.size ?? 0).toBe(0);
+    expect(env.windowListeners.get("pointermove")?.size ?? 0).toBe(0);
+    expect(env.activeRafIds.size).toBe(0);
 
-    // Holding preview (durationMs=0) can be dismissed immediately via returned handle or dismiss API
-    showPrismuxBootSplashPreview(0);
-    expect(doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).not.toBeNull();
-    dispose();
+    // Also verify WebGL2 context/program/VAO cleanup on immediate dismiss
+    vi.unstubAllGlobals();
+    vi.useFakeTimers();
+    const glEnv = createMockDomEnvironment({ webgl2Supported: true });
+    vi.stubGlobal("document", glEnv.doc);
+    vi.stubGlobal("window", glEnv.win);
+    vi.stubGlobal("performance", { now: () => 5000 });
+    vi.stubGlobal("HTMLImageElement", glEnv.MockElement);
+    vi.stubGlobal("Element", glEnv.MockElement);
+
+    const holdDispose = showPrismuxBootSplashPreview(0);
+    expect(glEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).not.toBeNull();
+    vi.advanceTimersByTime(32);
+    expect(glEnv.webglSpy.drawArrays).toHaveBeenCalled();
+    holdDispose();
     await dismissPrismuxBootSplash({ immediate: true });
-    expect(doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
+    expect(glEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
+    expect(glEnv.webglSpy.deleteProgram).toHaveBeenCalled();
+    expect(glEnv.webglSpy.deleteVertexArray).toHaveBeenCalled();
+    expect(glEnv.webglSpy.loseContext).toHaveBeenCalled();
+    expect(glEnv.windowListeners.get("resize")?.size ?? 0).toBe(0);
+    expect(glEnv.windowListeners.get("pointermove")?.size ?? 0).toBe(0);
+    expect(glEnv.activeRafIds.size).toBe(0);
+    void dispose;
+  });
+
+  it("persists prismux:boot-locale and updates active #pmx-boot-splash subtitle when runtime activates a locale", async () => {
+    const env = createMockDomEnvironment();
+    env.win.localStorage = env.localStorageMock;
+    env.storageMap.set("prismux:client-settings:v1", JSON.stringify({ language: "zh" }));
+    const splash = new env.MockElement();
+    splash.id = PRISMUX_BOOT_SPLASH_ID;
+    env.body.appendChild(splash);
+    vi.stubGlobal("document", env.doc);
+    vi.stubGlobal("window", env.win);
+
+    vi.resetModules();
+    vi.doMock("../i18n/initializeI18n", () => ({
+      initializeI18n: () => {},
+    }));
+    vi.doMock("gt-react", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("gt-react")>();
+      return {
+        ...actual,
+        getTranslationsSnapshot: async (locale: string) =>
+          locale === "zh"
+            ? {
+                zh: {
+                  "Multi-Agent Workbench · One Prism, Eight Agents":
+                    "多智能体工作台 · 一棱镜，八智能体",
+                },
+              }
+            : {},
+      };
+    });
+    vi.doMock("../hooks/useSettings", () => ({
+      getClientSettings: () => ({ language: "zh" }),
+      subscribeClientSettings: () => () => {},
+      updateClientSettings: async () => {},
+    }));
+
+    const { startI18n, whenLocaleReady } = await import("../i18n/runtime");
+    const { getReactI18nCache } = await import("gt-react");
+    await initializeGT({
+      defaultLocale: "en",
+      locales: [...SUPPORTED_LOCALES],
+      loadTranslations: async (locale) =>
+        locale === "zh"
+          ? {
+              "Multi-Agent Workbench · One Prism, Eight Agents":
+                "多智能体工作台 · 一棱镜，八智能体",
+            }
+          : {},
+      cacheExpiryTime: null,
+    });
+    const cache = getReactI18nCache();
+    const origLookup = cache.lookupTranslation.bind(cache);
+    vi.spyOn(cache, "lookupTranslation").mockImplementation((locale, source, opts) =>
+      locale === "zh" && source === "Multi-Agent Workbench · One Prism, Eight Agents"
+        ? ("多智能体工作台 · 一棱镜，八智能体" as typeof source)
+        : origLookup(locale, source, opts),
+    );
+
+    startI18n();
+    await whenLocaleReady();
+
+    expect(env.storageMap.get("prismux:boot-locale")).toBe("zh");
+    expect(env.subtitleEl.textContent).toBe("多智能体工作台 · 一棱镜，八智能体");
   });
 });

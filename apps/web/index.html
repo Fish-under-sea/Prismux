@@ -725,47 +725,35 @@
        */
 
       #pmx-boot-splash {
-        --pmx-boot-bg: #0b0e14;
-        --pmx-boot-fg: #ffffff;
+        --pmx-boot-bg: #030510;
+        --pmx-boot-fg: #f8fafc;
         --pmx-boot-letter-glow: rgba(255, 255, 255, 0.94);
-        --pmx-boot-ambient: radial-gradient(
-          ellipse 58% 44% at 50% 50%,
-          rgba(64, 118, 255, 0.08),
-          transparent 74%
-        );
         position: fixed;
         inset: 0;
         z-index: 9999;
-        display: flex;
-        align-items: center;
-        justify-content: center;
         overflow: hidden;
+        user-select: none;
         background-color: var(--pmx-boot-bg);
-        background-image: var(--pmx-boot-ambient);
         color: var(--pmx-boot-fg);
+        font-family:
+          "Inter", "Plus Jakarta Sans", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui,
+          sans-serif;
         opacity: 1;
-        transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition:
+          opacity 380ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
         -webkit-font-smoothing: antialiased;
       }
 
       html:not(.dark) #pmx-boot-splash {
-        --pmx-boot-bg: #f8fafc;
-        --pmx-boot-fg: #111827;
+        --pmx-boot-bg: #f4f7fe;
+        --pmx-boot-fg: #0f172a;
         --pmx-boot-letter-glow: rgba(37, 99, 235, 0.45);
-        --pmx-boot-ambient: radial-gradient(
-          ellipse 58% 44% at 50% 50%,
-          rgba(59, 130, 246, 0.08),
-          transparent 74%
-        );
-      }
-
-      html[data-theme-selected="true"] #pmx-boot-splash {
-        --pmx-boot-bg: var(--boot-background, #0b0e14);
-        --pmx-boot-fg: var(--boot-foreground, #ffffff);
       }
 
       #pmx-boot-splash.pmx-boot-splash-leaving {
         opacity: 0;
+        transform: scale(1.022);
         pointer-events: none;
       }
 
@@ -773,145 +761,393 @@
         display: none !important;
       }
 
-      .pmx-boot-loader-wrapper {
+      .pmx-stage-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
+      #pmx-gl-canvas {
+        z-index: 1;
+      }
+
+      #pmx-fg-canvas {
+        z-index: 3;
+      }
+
+      .pmx-agents-stage {
+        position: absolute;
+        inset: 0;
+        z-index: 2;
+        pointer-events: none;
+      }
+
+      .pmx-agent {
+        --px: 0px;
+        --py: 0px;
+        position: absolute;
+        left: var(--ax);
+        top: var(--ay);
+        height: clamp(238px, 35.5vh, 415px);
+        width: clamp(220px, 33vh, 385px);
+        transform: translate3d(calc(-50% + var(--px)), calc(-50% + var(--py)), 0)
+          scale(var(--ascale, 1));
+        pointer-events: auto;
+        cursor: pointer;
+        will-change: transform;
+      }
+
+      .pmx-agent-float {
         position: relative;
-        display: inline-flex;
+        width: 100%;
+        height: 100%;
+        display: flex;
         align-items: center;
         justify-content: center;
-        min-width: clamp(220px, 34vw, 360px);
-        height: clamp(88px, 14vw, 136px);
-        padding: 0 clamp(20px, 3vw, 36px);
-        font-family:
-          "Inter Variable", "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui,
-          sans-serif;
-        font-size: clamp(2.15rem, 5.2vw, 3.6rem);
-        font-weight: 600;
-        letter-spacing: 0.08em;
-        line-height: 1;
-        color: var(--pmx-boot-fg, #ffffff);
-        user-select: none;
-        isolation: isolate;
+        opacity: 0;
+        transform: translate3d(var(--enter-x, -46px), var(--enter-y, 0px), 0) scale(0.75);
+        filter: brightness(2.1) blur(5px);
+        will-change: transform, opacity, filter;
       }
 
-      .pmx-boot-loader-beam {
-        position: absolute;
-        inset: 0;
-        z-index: 1;
-        pointer-events: none;
-        background-color: transparent;
-        -webkit-mask: repeating-linear-gradient(
-          90deg,
-          transparent 0,
-          transparent 6px,
-          black 7px,
-          black 8px
-        );
-        mask: repeating-linear-gradient(
-          90deg,
-          transparent 0,
-          transparent 6px,
-          black 7px,
-          black 8px
-        );
-      }
-
-      .pmx-boot-loader-beam::after {
-        content: "";
-        position: absolute;
-        inset: 0;
-        background-image:
-          radial-gradient(circle at 50% 50%, #ff0 0%, transparent 50%),
-          radial-gradient(circle at 45% 45%, #f00 0%, transparent 45%),
-          radial-gradient(circle at 55% 55%, #0ff 0%, transparent 45%),
-          radial-gradient(circle at 45% 55%, #0f0 0%, transparent 45%),
-          radial-gradient(circle at 55% 45%, #00f 0%, transparent 45%);
-        -webkit-mask: radial-gradient(
-          circle at 50% 50%,
-          transparent 0%,
-          transparent 10%,
-          black 25%
-        );
-        mask: radial-gradient(circle at 50% 50%, transparent 0%, transparent 10%, black 25%);
+      #pmx-boot-splash.is-ready .pmx-agent-float {
         animation:
-          pmx-boot-transform 2s infinite alternate,
-          pmx-boot-opacity 4s infinite;
-        animation-timing-function: cubic-bezier(0.6, 0.8, 0.5, 1);
-        will-change: transform, opacity;
+          pmx-agent-emerge 0.56s cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 0.42s) forwards,
+          pmx-agent-drift var(--float-dur, 5.5s) ease-in-out calc(var(--delay, 0.42s) + 0.58s)
+            infinite;
       }
 
-      .pmx-boot-loader-letter {
-        position: relative;
-        z-index: 2;
-        display: inline-block;
-        opacity: 0.24;
-        animation: pmx-boot-letter-anim 4s infinite linear;
-        will-change: transform, opacity;
-      }
-
-      .pmx-boot-loader-letter:nth-of-type(1) {
-        animation-delay: 0.1s;
-      }
-      .pmx-boot-loader-letter:nth-of-type(2) {
-        animation-delay: 0.205s;
-      }
-      .pmx-boot-loader-letter:nth-of-type(3) {
-        animation-delay: 0.31s;
-      }
-      .pmx-boot-loader-letter:nth-of-type(4) {
-        animation-delay: 0.415s;
-      }
-      .pmx-boot-loader-letter:nth-of-type(5) {
-        animation-delay: 0.521s;
-      }
-      .pmx-boot-loader-letter:nth-of-type(6) {
-        animation-delay: 0.626s;
-      }
-      .pmx-boot-loader-letter:nth-of-type(7) {
-        animation-delay: 0.731s;
-      }
-
-      @keyframes pmx-boot-transform {
+      @keyframes pmx-agent-emerge {
         0% {
-          transform: translate(-55%);
+          opacity: 0;
+          transform: translate3d(var(--enter-x, -46px), var(--enter-y, 0px), 0) scale(0.75);
+          filter: brightness(2.2) saturate(1.38) blur(5px);
+        }
+        58% {
+          opacity: 1;
+          filter: brightness(1.16) saturate(1.1) blur(0);
         }
         100% {
-          transform: translate(55%);
+          opacity: 1;
+          transform: translate3d(0, 0, 0) scale(1);
+          filter: brightness(1) saturate(1) blur(0);
         }
       }
 
-      @keyframes pmx-boot-opacity {
+      @keyframes pmx-agent-drift {
         0%,
         100% {
-          opacity: 0;
+          transform: translateY(0px);
         }
-        15% {
-          opacity: 1;
-        }
-        65% {
-          opacity: 0;
+        50% {
+          transform: translateY(-7px);
         }
       }
 
-      @keyframes pmx-boot-letter-anim {
+      .pmx-agent-sprite-wrap {
+        position: relative;
+        height: 100%;
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .pmx-agent-img {
+        display: block;
+        max-width: 100%;
+        max-height: 100%;
+        width: auto;
+        height: 100%;
+        object-fit: contain;
+        object-position: center center;
+        filter: drop-shadow(-4px 0 11px rgba(var(--ac-rgb), 0.54))
+          drop-shadow(0 8px 18px rgba(3, 6, 20, 0.56));
+      }
+
+      html:not(.dark) .pmx-agent-img {
+        filter: drop-shadow(-2px 0 8px rgba(var(--ac-rgb), 0.36))
+          drop-shadow(0 8px 18px rgba(15, 23, 42, 0.16));
+      }
+
+      .pmx-agent-rim {
+        display: none;
+      }
+
+      .pmx-agent-pill {
+        position: absolute;
+        bottom: 4%;
+        left: 50%;
+        transform: translateX(-50%) translateY(6px);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: rgba(8, 13, 30, 0.78);
+        border: 1px solid rgba(var(--ac-rgb), 0.58);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+        backdrop-filter: blur(8px);
+        color: #f8fafc;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        white-space: nowrap;
+        opacity: 0;
+        pointer-events: none;
+        transition:
+          opacity 220ms ease,
+          transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      html:not(.dark) .pmx-agent-pill {
+        background: rgba(255, 255, 255, 0.88);
+        color: #0f172a;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+      }
+
+      .pmx-agent-pill-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--ac);
+        box-shadow: 0 0 8px var(--ac);
+      }
+
+      .pmx-agent:hover {
+        z-index: 12 !important;
+      }
+
+      .pmx-agent:hover .pmx-agent-sprite-wrap {
+        transform: scale(1.06) translateY(-4px);
+      }
+
+      .pmx-agent:hover .pmx-agent-rim {
+        opacity: 0.92;
+      }
+
+      .pmx-agent:hover .pmx-agent-pill {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
+
+      .pmx-brand-lockup {
+        --px: 0px;
+        --py: 0px;
+        position: absolute;
+        left: clamp(32px, 3.8vw, 56px);
+        top: clamp(28px, 4.2vh, 44px);
+        z-index: 4;
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        pointer-events: none;
+        transform: translate3d(var(--px), var(--py), 0);
+      }
+
+      .pmx-brand-badge {
+        position: relative;
+        flex: none;
+        width: clamp(46px, 3.9vw, 56px);
+        height: clamp(46px, 3.9vw, 56px);
+        border-radius: 14px;
+        padding: 3px;
+        overflow: hidden;
+        background: linear-gradient(
+          145deg,
+          rgba(255, 255, 255, 0.16) 0%,
+          rgba(56, 189, 248, 0.08) 52%,
+          rgba(168, 85, 247, 0.14) 100%
+        );
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.34),
+          0 0 22px rgba(56, 189, 248, 0.28),
+          0 8px 20px rgba(2, 6, 23, 0.48);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        opacity: 0;
+        transform: translateY(-8px) scale(0.94);
+      }
+
+      html:not(.dark) .pmx-brand-badge {
+        background: linear-gradient(
+          145deg,
+          rgba(255, 255, 255, 0.92) 0%,
+          rgba(224, 242, 254, 0.72) 100%
+        );
+        border-color: rgba(30, 58, 138, 0.18);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.96),
+          0 8px 20px rgba(30, 58, 138, 0.14);
+      }
+
+      #pmx-boot-splash.is-ready .pmx-brand-badge {
+        animation: pmx-brand-in 0.54s cubic-bezier(0.16, 1, 0.3, 1) 0.42s forwards;
+      }
+
+      .pmx-brand-logo-img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        border-radius: 11px;
+        transform: scale(1.06);
+        pointer-events: none;
+        user-select: none;
+      }
+
+      .pmx-brand-text {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 6px;
+      }
+
+      .pmx-brand-title-row {
+        display: flex;
+        align-items: baseline;
+        opacity: 0;
+        transform: translateY(-8px);
+      }
+
+      #pmx-boot-splash.is-ready .pmx-brand-title-row {
+        animation: pmx-brand-in 0.54s cubic-bezier(0.16, 1, 0.3, 1) 0.48s forwards;
+      }
+
+      .pmx-brand-wordmark {
+        position: relative;
+        margin: 0;
+        font-size: clamp(1.95rem, 2.85vw, 2.55rem);
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        line-height: 1;
+        background: linear-gradient(
+          115deg,
+          #ffffff 0%,
+          #e0f2fe 36%,
+          #ffffff 48%,
+          #c4b5fd 62%,
+          #f8fafc 100%
+        );
+        background-size: 220% 100%;
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        filter: drop-shadow(0 2px 14px rgba(96, 165, 250, 0.24));
+      }
+
+      html:not(.dark) .pmx-brand-wordmark {
+        background: linear-gradient(115deg, #0b132b 0%, #1e3a8a 46%, #312e81 74%, #0b132b 100%);
+        background-size: 220% 100%;
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+        filter: drop-shadow(0 2px 8px rgba(30, 58, 138, 0.12));
+      }
+
+      #pmx-boot-splash.is-ready .pmx-brand-wordmark {
+        animation: pmx-word-glint 3s ease-in-out 0.85s infinite alternate;
+      }
+
+      .pmx-brand-sub {
+        font-size: clamp(10.5px, 0.88vw, 12px);
+        font-weight: 500;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: rgba(203, 213, 225, 0.86);
+        white-space: nowrap;
+        opacity: 0;
+        transform: translateX(-8px);
+      }
+
+      html:not(.dark) .pmx-brand-sub {
+        color: rgba(30, 41, 59, 0.78);
+      }
+
+      @media (max-width: 640px) {
+        .pmx-brand-sub {
+          white-space: normal;
+          letter-spacing: 0.08em;
+        }
+      }
+
+      #pmx-boot-splash.is-ready .pmx-brand-sub {
+        animation: pmx-brand-sub-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.6s forwards;
+      }
+
+      .pmx-brand-hairline {
+        margin-top: 2px;
+        width: clamp(200px, 24vw, 330px);
+        height: 1px;
+        background: linear-gradient(
+          90deg,
+          rgba(125, 211, 252, 0.58) 0%,
+          rgba(168, 85, 247, 0.36) 55%,
+          transparent 100%
+        );
+        transform-origin: left center;
+        transform: scaleX(0);
+        opacity: 0;
+      }
+
+      html:not(.dark) .pmx-brand-hairline {
+        background: linear-gradient(
+          90deg,
+          rgba(37, 99, 235, 0.44) 0%,
+          rgba(124, 58, 237, 0.26) 55%,
+          transparent 100%
+        );
+      }
+
+      #pmx-boot-splash.is-ready .pmx-brand-hairline {
+        animation: pmx-rule-grow 0.52s cubic-bezier(0.16, 1, 0.3, 1) 0.7s forwards;
+      }
+
+      @keyframes pmx-brand-in {
         0% {
-          opacity: 0.24;
-          text-shadow: none;
-          transform: scale(1) translateY(0);
-        }
-        5% {
-          opacity: 1;
-          text-shadow: 0 0 10px var(--pmx-boot-letter-glow, rgba(255, 255, 255, 0.94));
-          transform: scale(1.1) translateY(-2px);
-        }
-        20% {
-          opacity: 0.32;
-          text-shadow: none;
-          transform: scale(1) translateY(0);
+          opacity: 0;
+          transform: translateY(-8px) scale(0.95);
+          filter: blur(4px);
         }
         100% {
-          opacity: 0.24;
-          text-shadow: none;
-          transform: scale(1) translateY(0);
+          opacity: 1;
+          transform: translateY(0) scale(1);
+          filter: blur(0);
+        }
+      }
+
+      @keyframes pmx-brand-sub-in {
+        0% {
+          opacity: 0;
+          transform: translateX(-8px);
+        }
+        100% {
+          opacity: 1;
+          transform: translateX(0);
+        }
+      }
+
+      @keyframes pmx-rule-grow {
+        0% {
+          opacity: 0;
+          transform: scaleX(0);
+        }
+        100% {
+          opacity: 0.92;
+          transform: scaleX(1);
+        }
+      }
+
+      @keyframes pmx-word-glint {
+        0% {
+          background-position: 0% 50%;
+        }
+        100% {
+          background-position: 100% 50%;
         }
       }
 
@@ -919,7 +1155,7 @@
         position: absolute;
         right: 40px;
         bottom: 36px;
-        z-index: 3;
+        z-index: 5;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1022,23 +1258,39 @@
           transition-duration: 120ms;
         }
 
-        .pmx-boot-loader-beam::after {
-          animation: none;
-          opacity: 0.72;
-          transform: translate(0);
+        #pmx-boot-splash .pmx-agent-float,
+        #pmx-boot-splash .pmx-brand-badge,
+        #pmx-boot-splash .pmx-brand-title-row,
+        #pmx-boot-splash .pmx-brand-sub,
+        #pmx-boot-splash .pmx-brand-hairline,
+        #pmx-boot-splash .pmx-brand-wordmark {
+          animation: none !important;
+          opacity: 1 !important;
+          transform: none !important;
+          filter: none !important;
         }
 
-        .pmx-boot-loader-letter {
-          animation: none;
-          opacity: 1;
-          text-shadow: 0 0 8px var(--pmx-boot-letter-glow, rgba(255, 255, 255, 0.48));
-          transform: none;
-        }
-
-        .pmx-boot-cube {
-          animation: none;
+        #pmx-boot-splash .pmx-boot-cube {
+          animation: none !important;
           transform: rotate(45deg) rotateX(-25deg) rotateY(25deg);
         }
+      }
+
+      #pmx-boot-splash.is-reduced-motion .pmx-agent-float,
+      #pmx-boot-splash.is-reduced-motion .pmx-brand-badge,
+      #pmx-boot-splash.is-reduced-motion .pmx-brand-title-row,
+      #pmx-boot-splash.is-reduced-motion .pmx-brand-sub,
+      #pmx-boot-splash.is-reduced-motion .pmx-brand-hairline,
+      #pmx-boot-splash.is-reduced-motion .pmx-brand-wordmark {
+        animation: none !important;
+        opacity: 1 !important;
+        transform: none !important;
+        filter: none !important;
+      }
+
+      #pmx-boot-splash.is-reduced-motion .pmx-boot-cube {
+        animation: none !important;
+        transform: rotate(45deg) rotateX(-25deg) rotateY(25deg);
       }
     </style>
     <script>
@@ -1062,57 +1314,492 @@
       role="status"
       aria-label="Prismux loading"
     >
-      <div class="pmx-boot-loader-wrapper" data-pmx-prism-loader="true">
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="P" aria-hidden="true">P</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="r" aria-hidden="true">r</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="i" aria-hidden="true">i</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="s" aria-hidden="true">s</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="m" aria-hidden="true">m</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="u" aria-hidden="true">u</span>
-        <span class="pmx-boot-loader-letter" data-pmx-loader-letter="x" aria-hidden="true">x</span>
-        <div class="pmx-boot-loader-beam" data-pmx-loader-beam="true" aria-hidden="true"></div>
+      <canvas id="pmx-gl-canvas" class="pmx-stage-canvas" aria-hidden="true"></canvas>
+
+      <div class="pmx-agents-stage">
+        <div
+          class="pmx-agent"
+          data-agent-id="glm"
+          data-depth="0.42"
+          style="
+            --ax: 43.5%;
+            --ay: 16.2%;
+            --ascale: 0.88;
+            --az: 2;
+            --ac: #ff386b;
+            --ac-light: #e11d48;
+            --ac-rgb: 255, 56, 107;
+            --delay: 0.44s;
+            --enter-x: -35.1px;
+            --enter-y: 58.2px;
+            --float-dur: 5.4s;
+            --float-delay: -0.1s;
+            z-index: 2;
+          "
+        >
+          <div class="pmx-agent-float">
+            <div class="pmx-agent-sprite-wrap">
+              <img
+                class="pmx-agent-img"
+                src="/boot-agents/glm.webp"
+                width="433"
+                height="620"
+                alt="GLM"
+                draggable="false"
+              />
+              <div class="pmx-agent-rim" aria-hidden="true"></div>
+            </div>
+            <div class="pmx-agent-pill" aria-hidden="true">
+              <span class="pmx-agent-pill-dot"></span>
+              <span class="pmx-agent-pill-name">GLM</span>
+            </div>
+          </div>
+        </div>
+        <div
+          class="pmx-agent"
+          data-agent-id="claude"
+          data-depth="0.5"
+          style="
+            --ax: 65.5%;
+            --ay: 16.3%;
+            --ascale: 0.88;
+            --az: 3;
+            --ac: #ff7828;
+            --ac-light: #ea580c;
+            --ac-rgb: 255, 120, 40;
+            --delay: 0.5s;
+            --enter-x: -51.5px;
+            --enter-y: 44.4px;
+            --float-dur: 6.1s;
+            --float-delay: -1.4s;
+            z-index: 3;
+          "
+        >
+          <div class="pmx-agent-float">
+            <div class="pmx-agent-sprite-wrap">
+              <img
+                class="pmx-agent-img"
+                src="/boot-agents/claude.webp"
+                width="411"
+                height="620"
+                alt="Claude"
+                draggable="false"
+              />
+              <div class="pmx-agent-rim" aria-hidden="true"></div>
+            </div>
+            <div class="pmx-agent-pill" aria-hidden="true">
+              <span class="pmx-agent-pill-dot"></span>
+              <span class="pmx-agent-pill-name">Claude</span>
+            </div>
+          </div>
+        </div>
+        <div
+          class="pmx-agent"
+          data-agent-id="grok"
+          data-depth="0.46"
+          style="
+            --ax: 89.5%;
+            --ay: 17.4%;
+            --ascale: 0.9;
+            --az: 2;
+            --ac: #ffd038;
+            --ac-light: #d97706;
+            --ac-rgb: 255, 208, 56;
+            --delay: 0.56s;
+            --enter-x: -59.5px;
+            --enter-y: 32.8px;
+            --float-dur: 5.8s;
+            --float-delay: -2.3s;
+            z-index: 2;
+          "
+        >
+          <div class="pmx-agent-float">
+            <div class="pmx-agent-sprite-wrap">
+              <img
+                class="pmx-agent-img"
+                src="/boot-agents/grok.webp"
+                width="491"
+                height="620"
+                alt="Grok"
+                draggable="false"
+              />
+              <div class="pmx-agent-rim" aria-hidden="true"></div>
+            </div>
+            <div class="pmx-agent-pill" aria-hidden="true">
+              <span class="pmx-agent-pill-dot"></span>
+              <span class="pmx-agent-pill-name">Grok</span>
+            </div>
+          </div>
+        </div>
+        <div
+          class="pmx-agent"
+          data-agent-id="gpt"
+          data-depth="0.78"
+          style="
+            --ax: 51%;
+            --ay: 49.7%;
+            --ascale: 0.92;
+            --az: 5;
+            --ac: #2ceaa3;
+            --ac-light: #059669;
+            --ac-rgb: 44, 234, 163;
+            --delay: 0.4s;
+            --enter-x: -66.7px;
+            --enter-y: 13.3px;
+            --float-dur: 5.2s;
+            --float-delay: -0.8s;
+            z-index: 5;
+          "
+        >
+          <div class="pmx-agent-float">
+            <div class="pmx-agent-sprite-wrap">
+              <img
+                class="pmx-agent-img"
+                src="/boot-agents/gpt.webp"
+                width="462"
+                height="620"
+                alt="GPT"
+                draggable="false"
+              />
+              <div class="pmx-agent-rim" aria-hidden="true"></div>
+            </div>
+            <div class="pmx-agent-pill" aria-hidden="true">
+              <span class="pmx-agent-pill-dot"></span>
+              <span class="pmx-agent-pill-name">GPT</span>
+            </div>
+          </div>
+        </div>
+        <div
+          class="pmx-agent"
+          data-agent-id="deepseek"
+          data-depth="0.84"
+          style="
+            --ax: 71.5%;
+            --ay: 50.3%;
+            --ascale: 0.92;
+            --az: 5;
+            --ac: #14d8ff;
+            --ac-light: #0284c7;
+            --ac-rgb: 20, 216, 255;
+            --delay: 0.52s;
+            --enter-x: -67.6px;
+            --enter-y: 7.4px;
+            --float-dur: 5.6s;
+            --float-delay: -1.9s;
+            z-index: 5;
+          "
+        >
+          <div class="pmx-agent-float">
+            <div class="pmx-agent-sprite-wrap">
+              <img
+                class="pmx-agent-img"
+                src="/boot-agents/deepseek.webp"
+                width="520"
+                height="620"
+                alt="DeepSeek"
+                draggable="false"
+              />
+              <div class="pmx-agent-rim" aria-hidden="true"></div>
+            </div>
+            <div class="pmx-agent-pill" aria-hidden="true">
+              <span class="pmx-agent-pill-dot"></span>
+              <span class="pmx-agent-pill-name">DeepSeek</span>
+            </div>
+          </div>
+        </div>
+        <div
+          class="pmx-agent"
+          data-agent-id="qwen"
+          data-depth="0.58"
+          style="
+            --ax: 90%;
+            --ay: 55%;
+            --ascale: 0.91;
+            --az: 3;
+            --ac: #5276ff;
+            --ac-light: #2563eb;
+            --ac-rgb: 82, 118, 255;
+            --delay: 0.64s;
+            --enter-x: -68px;
+            --enter-y: 1px;
+            --float-dur: 6.4s;
+            --float-delay: -3.1s;
+            z-index: 3;
+          "
+        >
+          <div class="pmx-agent-float">
+            <div class="pmx-agent-sprite-wrap">
+              <img
+                class="pmx-agent-img"
+                src="/boot-agents/qwen.webp"
+                width="473"
+                height="620"
+                alt="Qwen"
+                draggable="false"
+              />
+              <div class="pmx-agent-rim" aria-hidden="true"></div>
+            </div>
+            <div class="pmx-agent-pill" aria-hidden="true">
+              <span class="pmx-agent-pill-dot"></span>
+              <span class="pmx-agent-pill-name">Qwen</span>
+            </div>
+          </div>
+        </div>
+        <div
+          class="pmx-agent"
+          data-agent-id="gemini"
+          data-depth="0.72"
+          style="
+            --ax: 68.5%;
+            --ay: 83.6%;
+            --ascale: 0.89;
+            --az: 4;
+            --ac: #a855f7;
+            --ac-light: #7c3aed;
+            --ac-rgb: 168, 85, 247;
+            --delay: 0.6s;
+            --enter-x: -59.2px;
+            --enter-y: -33.4px;
+            --float-dur: 5s;
+            --float-delay: -2.7s;
+            z-index: 4;
+          "
+        >
+          <div class="pmx-agent-float">
+            <div class="pmx-agent-sprite-wrap">
+              <img
+                class="pmx-agent-img"
+                src="/boot-agents/gemini.webp"
+                width="436"
+                height="620"
+                alt="Gemini"
+                draggable="false"
+              />
+              <div class="pmx-agent-rim" aria-hidden="true"></div>
+            </div>
+            <div class="pmx-agent-pill" aria-hidden="true">
+              <span class="pmx-agent-pill-dot"></span>
+              <span class="pmx-agent-pill-name">Gemini</span>
+            </div>
+          </div>
+        </div>
+        <div
+          class="pmx-agent"
+          data-agent-id="kimi"
+          data-depth="0.68"
+          style="
+            --ax: 45%;
+            --ay: 83.5%;
+            --ascale: 0.89;
+            --az: 4;
+            --ac: #f464d8;
+            --ac-light: #c026d3;
+            --ac-rgb: 244, 100, 216;
+            --delay: 0.54s;
+            --enter-x: -46.2px;
+            --enter-y: -49.9px;
+            --float-dur: 5.9s;
+            --float-delay: -0.5s;
+            z-index: 4;
+          "
+        >
+          <div class="pmx-agent-float">
+            <div class="pmx-agent-sprite-wrap">
+              <img
+                class="pmx-agent-img"
+                src="/boot-agents/kimi.webp"
+                width="453"
+                height="620"
+                alt="Kimi"
+                draggable="false"
+              />
+              <div class="pmx-agent-rim" aria-hidden="true"></div>
+            </div>
+            <div class="pmx-agent-pill" aria-hidden="true">
+              <span class="pmx-agent-pill-dot"></span>
+              <span class="pmx-agent-pill-name">Kimi</span>
+            </div>
+          </div>
+        </div>
       </div>
+
+      <canvas id="pmx-fg-canvas" class="pmx-stage-canvas" aria-hidden="true"></canvas>
+
+      <header id="pmx-brand-lockup" class="pmx-brand-lockup" data-pmx-brand-lockup="true">
+        <div class="pmx-brand-badge">
+          <img class="pmx-brand-logo-img" src="/prismux-logo.png" alt="Prismux" draggable="false" />
+        </div>
+        <div class="pmx-brand-text">
+          <div class="pmx-brand-title-row">
+            <h1 class="pmx-brand-wordmark">Prismux</h1>
+          </div>
+          <div class="pmx-brand-sub" data-pmx-boot-subtitle="true">
+            Multi-Agent Workbench · One Prism, Eight Agents
+          </div>
+          <div class="pmx-brand-hairline" aria-hidden="true"></div>
+        </div>
+      </header>
+
       <div class="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">
-        <div class="pmx-boot-cube" data-pmx-logo-cube="true" role="img" aria-label="Prismux loading cube">
+        <div
+          class="pmx-boot-cube"
+          data-pmx-logo-cube="true"
+          role="img"
+          aria-label="Prismux loading cube"
+        >
           <div class="pmx-boot-cube-face" data-pmx-cube-face="1" aria-hidden="true">
-            <img class="pmx-boot-cube-logo" src="/prismux-logo.png" alt="" aria-hidden="true" draggable="false" />
-            <svg class="pmx-boot-cube-fallback" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" hidden>
-              <polygon points="32,7 57,51 7,51" fill="rgba(0, 77, 255, 0.18)" stroke="#60a5fa" stroke-width="4" stroke-linejoin="round" />
+            <img
+              class="pmx-boot-cube-logo"
+              src="/prismux-logo.png"
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            />
+            <svg
+              class="pmx-boot-cube-fallback"
+              viewBox="0 0 64 64"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              hidden
+            >
+              <polygon
+                points="32,7 57,51 7,51"
+                fill="rgba(0, 77, 255, 0.18)"
+                stroke="#60a5fa"
+                stroke-width="4"
+                stroke-linejoin="round"
+              />
               <polygon points="32,20 45,45 19,45" fill="#93c5fd" opacity="0.9" />
             </svg>
           </div>
           <div class="pmx-boot-cube-face" data-pmx-cube-face="2" aria-hidden="true">
-            <img class="pmx-boot-cube-logo" src="/prismux-logo.png" alt="" aria-hidden="true" draggable="false" />
-            <svg class="pmx-boot-cube-fallback" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" hidden>
-              <polygon points="32,7 57,51 7,51" fill="rgba(0, 77, 255, 0.18)" stroke="#60a5fa" stroke-width="4" stroke-linejoin="round" />
+            <img
+              class="pmx-boot-cube-logo"
+              src="/prismux-logo.png"
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            />
+            <svg
+              class="pmx-boot-cube-fallback"
+              viewBox="0 0 64 64"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              hidden
+            >
+              <polygon
+                points="32,7 57,51 7,51"
+                fill="rgba(0, 77, 255, 0.18)"
+                stroke="#60a5fa"
+                stroke-width="4"
+                stroke-linejoin="round"
+              />
               <polygon points="32,20 45,45 19,45" fill="#93c5fd" opacity="0.9" />
             </svg>
           </div>
           <div class="pmx-boot-cube-face" data-pmx-cube-face="3" aria-hidden="true">
-            <img class="pmx-boot-cube-logo" src="/prismux-logo.png" alt="" aria-hidden="true" draggable="false" />
-            <svg class="pmx-boot-cube-fallback" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" hidden>
-              <polygon points="32,7 57,51 7,51" fill="rgba(0, 77, 255, 0.18)" stroke="#60a5fa" stroke-width="4" stroke-linejoin="round" />
+            <img
+              class="pmx-boot-cube-logo"
+              src="/prismux-logo.png"
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            />
+            <svg
+              class="pmx-boot-cube-fallback"
+              viewBox="0 0 64 64"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              hidden
+            >
+              <polygon
+                points="32,7 57,51 7,51"
+                fill="rgba(0, 77, 255, 0.18)"
+                stroke="#60a5fa"
+                stroke-width="4"
+                stroke-linejoin="round"
+              />
               <polygon points="32,20 45,45 19,45" fill="#93c5fd" opacity="0.9" />
             </svg>
           </div>
           <div class="pmx-boot-cube-face" data-pmx-cube-face="4" aria-hidden="true">
-            <img class="pmx-boot-cube-logo" src="/prismux-logo.png" alt="" aria-hidden="true" draggable="false" />
-            <svg class="pmx-boot-cube-fallback" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" hidden>
-              <polygon points="32,7 57,51 7,51" fill="rgba(0, 77, 255, 0.18)" stroke="#60a5fa" stroke-width="4" stroke-linejoin="round" />
+            <img
+              class="pmx-boot-cube-logo"
+              src="/prismux-logo.png"
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            />
+            <svg
+              class="pmx-boot-cube-fallback"
+              viewBox="0 0 64 64"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              hidden
+            >
+              <polygon
+                points="32,7 57,51 7,51"
+                fill="rgba(0, 77, 255, 0.18)"
+                stroke="#60a5fa"
+                stroke-width="4"
+                stroke-linejoin="round"
+              />
               <polygon points="32,20 45,45 19,45" fill="#93c5fd" opacity="0.9" />
             </svg>
           </div>
           <div class="pmx-boot-cube-face" data-pmx-cube-face="5" aria-hidden="true">
-            <img class="pmx-boot-cube-logo" src="/prismux-logo.png" alt="" aria-hidden="true" draggable="false" />
-            <svg class="pmx-boot-cube-fallback" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" hidden>
-              <polygon points="32,7 57,51 7,51" fill="rgba(0, 77, 255, 0.18)" stroke="#60a5fa" stroke-width="4" stroke-linejoin="round" />
+            <img
+              class="pmx-boot-cube-logo"
+              src="/prismux-logo.png"
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            />
+            <svg
+              class="pmx-boot-cube-fallback"
+              viewBox="0 0 64 64"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              hidden
+            >
+              <polygon
+                points="32,7 57,51 7,51"
+                fill="rgba(0, 77, 255, 0.18)"
+                stroke="#60a5fa"
+                stroke-width="4"
+                stroke-linejoin="round"
+              />
               <polygon points="32,20 45,45 19,45" fill="#93c5fd" opacity="0.9" />
             </svg>
           </div>
           <div class="pmx-boot-cube-face" data-pmx-cube-face="6" aria-hidden="true">
-            <img class="pmx-boot-cube-logo" src="/prismux-logo.png" alt="" aria-hidden="true" draggable="false" />
-            <svg class="pmx-boot-cube-fallback" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" hidden>
-              <polygon points="32,7 57,51 7,51" fill="rgba(0, 77, 255, 0.18)" stroke="#60a5fa" stroke-width="4" stroke-linejoin="round" />
+            <img
+              class="pmx-boot-cube-logo"
+              src="/prismux-logo.png"
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+            />
+            <svg
+              class="pmx-boot-cube-fallback"
+              viewBox="0 0 64 64"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              hidden
+            >
+              <polygon
+                points="32,7 57,51 7,51"
+                fill="rgba(0, 77, 255, 0.18)"
+                stroke="#60a5fa"
+                stroke-width="4"
+                stroke-linejoin="round"
+              />
               <polygon points="32,20 45,45 19,45" fill="#93c5fd" opacity="0.9" />
             </svg>
           </div>
@@ -1127,24 +1814,1225 @@
             : Date.now();
         const splash = document.getElementById("pmx-boot-splash");
         if (!splash) return;
+
+        // Pre-React cold-start localization matching runtime.ts + client-runtime/locales.
+        const SUPPORTED_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
+        const SUBTITLES = {
+          en: "Multi-Agent Workbench · One Prism, Eight Agents",
+          zh: "多智能体工作台 · 一棱镜，八智能体",
+          ja: "マルチエージェント・ワークベンチ · ひとつのプリズム、8つのエージェント",
+          ko: "멀티 에이전트 워크벤치 · 하나의 프리즘, 여덟 에이전트",
+          de: "Multi-Agenten-Workbench · Ein Prisma, acht Agenten",
+          es: "Banco de trabajo multiagente · Un prisma, ocho agentes",
+          fr: "Atelier multi-agents · Un prisme, huit agents",
+          "pt-BR": "Bancada multiagente · Um prisma, oito agentes",
+          ru: "Мультиагентная среда · Одна призма, восемь агентов",
+          sv: "Multiagent-arbetsbänk · Ett prisma, åtta agenter",
+        };
+        const LOADING_LABELS = {
+          en: "Prismux loading",
+          zh: "Prismux 正在加载",
+          ja: "Prismux を読み込み中",
+          ko: "Prismux 불러오는 중",
+          de: "Prismux wird geladen",
+          es: "Cargando Prismux",
+          fr: "Chargement de Prismux",
+          "pt-BR": "Carregando o Prismux",
+          ru: "Загрузка Prismux",
+          sv: "Läser in Prismux",
+        };
+        const CUBE_LABELS = {
+          en: "Prismux loading cube",
+          zh: "Prismux 加载立方体",
+          ja: "Prismux ローディングキューブ",
+          ko: "Prismux 로딩 큐브",
+          de: "Prismux-Ladewürfel",
+          es: "Cubo de carga de Prismux",
+          fr: "Cube de chargement Prismux",
+          "pt-BR": "Cubo de carregamento do Prismux",
+          ru: "Куб загрузки Prismux",
+          sv: "Prismux-laddningskub",
+        };
+        const TIMEZONE_TO_LOCALE = {
+          "asia/shanghai": "zh",
+          "asia/chongqing": "zh",
+          "asia/chungking": "zh",
+          "asia/harbin": "zh",
+          "asia/kashgar": "zh",
+          "asia/urumqi": "zh",
+          "asia/beijing": "zh",
+          "asia/hong_kong": "zh",
+          "asia/macau": "zh",
+          "asia/macao": "zh",
+          "asia/taipei": "zh",
+          prc: "zh",
+          roc: "zh",
+          hongkong: "zh",
+          "asia/tokyo": "ja",
+          japan: "ja",
+          "asia/seoul": "ko",
+          rok: "ko",
+          "europe/berlin": "de",
+          "europe/busingen": "de",
+          "europe/vienna": "de",
+          "europe/zurich": "de",
+          "europe/paris": "fr",
+          "europe/monaco": "fr",
+          "europe/madrid": "es",
+          "atlantic/canary": "es",
+          "america/mexico_city": "es",
+          "america/argentina/buenos_aires": "es",
+          "america/bogota": "es",
+          "america/lima": "es",
+          "america/santiago": "es",
+          "america/caracas": "es",
+          "america/guayaquil": "es",
+          "america/la_paz": "es",
+          "america/montevideo": "es",
+          "america/asuncion": "es",
+          "america/panama": "es",
+          "america/costa_rica": "es",
+          "america/guatemala": "es",
+          "america/havana": "es",
+          "america/santo_domingo": "es",
+          "america/managua": "es",
+          "america/tegucigalpa": "es",
+          "america/el_salvador": "es",
+          "america/tijuana": "es",
+          "america/monterrey": "es",
+          "america/cancun": "es",
+          "america/sao_paulo": "pt-BR",
+          "america/fortaleza": "pt-BR",
+          "america/recife": "pt-BR",
+          "america/bahia": "pt-BR",
+          "america/belem": "pt-BR",
+          "america/manaus": "pt-BR",
+          "america/cuiaba": "pt-BR",
+          "america/campo_grande": "pt-BR",
+          "america/porto_velho": "pt-BR",
+          "america/rio_branco": "pt-BR",
+          "america/boa_vista": "pt-BR",
+          "america/maceio": "pt-BR",
+          "america/araguaina": "pt-BR",
+          "america/santarem": "pt-BR",
+          "america/noronha": "pt-BR",
+          "brazil/east": "pt-BR",
+          "brazil/west": "pt-BR",
+          "europe/moscow": "ru",
+          "europe/kaliningrad": "ru",
+          "europe/samara": "ru",
+          "europe/volgograd": "ru",
+          "europe/saratov": "ru",
+          "europe/astrakhan": "ru",
+          "europe/ulyanovsk": "ru",
+          "europe/kirov": "ru",
+          "asia/yekaterinburg": "ru",
+          "asia/omsk": "ru",
+          "asia/novosibirsk": "ru",
+          "asia/barnaul": "ru",
+          "asia/tomsk": "ru",
+          "asia/novokuznetsk": "ru",
+          "asia/krasnoyarsk": "ru",
+          "asia/irkutsk": "ru",
+          "asia/chita": "ru",
+          "asia/yakutsk": "ru",
+          "asia/khandyga": "ru",
+          "asia/vladivostok": "ru",
+          "asia/ust-nera": "ru",
+          "asia/magadan": "ru",
+          "asia/sakhalin": "ru",
+          "asia/srednekolymsk": "ru",
+          "asia/kamchatka": "ru",
+          "asia/anadyr": "ru",
+          "w-su": "ru",
+          "europe/stockholm": "sv",
+        };
+        const TRAD_ZH = /^zh[-_](hant|tw|hk|mo)\b/;
+        const matchSupportedLocale = (tag) => {
+          if (typeof tag !== "string") return null;
+          const norm = tag.trim().toLowerCase();
+          if (!norm) return null;
+          const lang = norm.split(/[-_]/)[0];
+          const exact = SUPPORTED_LOCALES.find((l) => l.toLowerCase() === norm);
+          if (exact || TRAD_ZH.test(norm)) return exact ?? null;
+          return SUPPORTED_LOCALES.find((l) => l.toLowerCase() === lang) ?? null;
+        };
+        const detectBootLocale = () => {
+          try {
+            const bootLoc = window.localStorage?.getItem("prismux:boot-locale");
+            const matchedBoot = matchSupportedLocale(bootLoc);
+            if (matchedBoot) return matchedBoot;
+          } catch {}
+          let savedLanguage = null;
+          try {
+            const raw = window.localStorage?.getItem("prismux:client-settings:v1");
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed && typeof parsed.language === "string") savedLanguage = parsed.language;
+            }
+          } catch {}
+          if (savedLanguage && savedLanguage !== "system") {
+            const matchedSaved = matchSupportedLocale(savedLanguage);
+            if (matchedSaved) return matchedSaved;
+          }
+          const navList =
+            typeof navigator !== "undefined"
+              ? (Array.isArray(navigator.languages) && navigator.languages.length > 0
+                  ? navigator.languages
+                  : navigator.language
+                    ? [navigator.language]
+                    : []
+                ).filter((t) => typeof t === "string" && t.trim().length > 0)
+              : [];
+          const firstBase = navList[0]?.trim().toLowerCase().split(/[-_]/)[0];
+          let tzLocale = null;
+          try {
+            const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            if (typeof tz === "string")
+              tzLocale = TIMEZONE_TO_LOCALE[tz.trim().toLowerCase()] ?? null;
+          } catch {}
+          let desktopLocale = null;
+          try {
+            const d = window.desktopBridge?.getSystemLocale?.();
+            if (typeof d === "string" && d.trim().length > 0) desktopLocale = d.trim();
+          } catch {}
+          let candidates = navList;
+          if (!firstBase || firstBase === "en") {
+            const inferred = [];
+            if (tzLocale && tzLocale !== "en") inferred.push(tzLocale);
+            const desktopBase = desktopLocale?.toLowerCase().split(/[-_]/)[0];
+            if (desktopLocale && desktopBase && desktopBase !== "en") inferred.push(desktopLocale);
+            if (inferred.length > 0) candidates = [...inferred, ...navList];
+          } else if (
+            navList.some((t) => /^zh[-_](hant|tw|hk|mo)\b/i.test(t.trim())) &&
+            !navList.some((t) => /^zh($|[-_](hans|cn|sg)\b)/i.test(t.trim()))
+          ) {
+            candidates = [...navList, "zh"];
+          }
+          for (const tag of candidates) {
+            const mLoc = matchSupportedLocale(tag);
+            if (mLoc) return mLoc;
+          }
+          return "en";
+        };
+
+        const bootLocale = detectBootLocale();
+        const subEl = splash.querySelector('[data-pmx-boot-subtitle="true"]');
+        if (subEl) subEl.textContent = SUBTITLES[bootLocale] || SUBTITLES.en;
+        splash.setAttribute("aria-label", LOADING_LABELS[bootLocale] || LOADING_LABELS.en);
+        const cubeEl = splash.querySelector('[data-pmx-logo-cube="true"]');
+        if (cubeEl) cubeEl.setAttribute("aria-label", CUBE_LABELS[bootLocale] || CUBE_LABELS.en);
+
+        // File protocol asset path resolution & fallback handling.
+        if (window.location?.protocol === "file:") {
+          for (const img of splash.querySelectorAll("img")) {
+            const attrSrc = img.getAttribute("src");
+            if (attrSrc && attrSrc.startsWith("/")) {
+              img.setAttribute("src", "." + attrSrc);
+            }
+          }
+        }
         splash.addEventListener(
           "error",
           (event) => {
             const target = event.target;
-            if (!(target instanceof HTMLImageElement) || !target.classList.contains("pmx-boot-cube-logo")) {
-              return;
-            }
-            if (!target.dataset.pmxFallbackTried && target.getAttribute("src") !== "./prismux-logo.png") {
+            if (!(target instanceof HTMLImageElement)) return;
+            const attrSrc = target.getAttribute("src") || "";
+            if (!target.dataset.pmxFallbackTried && attrSrc.startsWith("/")) {
               target.dataset.pmxFallbackTried = "1";
-              target.src = "./prismux-logo.png";
+              target.src = "." + attrSrc;
               return;
             }
-            target.style.display = "none";
-            const fallback = target.nextElementSibling;
-            if (fallback instanceof Element) fallback.removeAttribute("hidden");
+            if (target.classList.contains("pmx-boot-cube-logo")) {
+              target.style.display = "none";
+              const fallback = target.nextElementSibling;
+              if (fallback instanceof Element) fallback.removeAttribute("hidden");
+            } else if (
+              target.classList.contains("pmx-agent-img") ||
+              target.classList.contains("pmx-brand-logo-img")
+            ) {
+              target.style.visibility = "hidden";
+            }
           },
           true,
         );
+
+        const PRISM_X = 0.195;
+        const PRISM_Y = 0.56;
+        const AGENTS = [
+          {
+            id: "glm",
+            color: "#FF386B",
+            lightColor: "#E11D48",
+            rgbVec: [1.0, 0.22, 0.42],
+            lightVec: [0.88, 0.08, 0.28],
+            glowRgba: "255, 56, 107",
+            x: 0.435,
+            y: 0.175,
+            beamDelay: 0.24,
+            depth: 0.42,
+          },
+          {
+            id: "claude",
+            color: "#FF7828",
+            lightColor: "#EA580C",
+            rgbVec: [1.0, 0.47, 0.16],
+            lightVec: [0.92, 0.32, 0.02],
+            glowRgba: "255, 120, 40",
+            x: 0.655,
+            y: 0.17,
+            beamDelay: 0.27,
+            depth: 0.5,
+          },
+          {
+            id: "grok",
+            color: "#FFD038",
+            lightColor: "#D97706",
+            rgbVec: [1.0, 0.82, 0.22],
+            lightVec: [0.86, 0.48, 0.0],
+            glowRgba: "255, 208, 56",
+            x: 0.895,
+            y: 0.18,
+            beamDelay: 0.3,
+            depth: 0.46,
+          },
+          {
+            id: "gpt",
+            color: "#2CEAA3",
+            lightColor: "#059669",
+            rgbVec: [0.17, 0.92, 0.64],
+            lightVec: [0.02, 0.62, 0.42],
+            glowRgba: "44, 234, 163",
+            x: 0.51,
+            y: 0.495,
+            beamDelay: 0.33,
+            depth: 0.78,
+          },
+          {
+            id: "deepseek",
+            color: "#14D8FF",
+            lightColor: "#0284C7",
+            rgbVec: [0.08, 0.85, 1.0],
+            lightVec: [0.0, 0.54, 0.86],
+            glowRgba: "20, 216, 255",
+            x: 0.715,
+            y: 0.5,
+            beamDelay: 0.36,
+            depth: 0.84,
+          },
+          {
+            id: "qwen",
+            color: "#5276FF",
+            lightColor: "#2563EB",
+            rgbVec: [0.32, 0.46, 1.0],
+            lightVec: [0.15, 0.36, 0.94],
+            glowRgba: "82, 118, 255",
+            x: 0.9,
+            y: 0.55,
+            beamDelay: 0.39,
+            depth: 0.58,
+          },
+          {
+            id: "gemini",
+            color: "#A855F7",
+            lightColor: "#7C3AED",
+            rgbVec: [0.66, 0.33, 0.97],
+            lightVec: [0.5, 0.18, 0.92],
+            glowRgba: "168, 85, 247",
+            x: 0.685,
+            y: 0.825,
+            beamDelay: 0.42,
+            depth: 0.72,
+          },
+          {
+            id: "kimi",
+            color: "#F464D8",
+            lightColor: "#C026D3",
+            rgbVec: [0.96, 0.39, 0.85],
+            lightVec: [0.78, 0.12, 0.78],
+            glowRgba: "244, 100, 216",
+            x: 0.45,
+            y: 0.82,
+            beamDelay: 0.45,
+            depth: 0.68,
+          },
+        ];
+
+        const glCanvas = document.getElementById("pmx-gl-canvas");
+        const fgCanvas = document.getElementById("pmx-fg-canvas");
+        const fgCtx = fgCanvas?.getContext?.("2d", { alpha: true }) ?? null;
+        const brandLockup = document.getElementById("pmx-brand-lockup");
+        const agentEls = Array.from(splash.querySelectorAll(".pmx-agent"));
+
+        let disposed = false;
+        let rafId = 0;
+        let vw = window.innerWidth || 1280;
+        let vh = window.innerHeight || 800;
+        let glDpr = 1;
+        let fgDpr = 1;
+        let startTime = window.__pmxBootSplashStartedAt;
+        const mediaQuery =
+          typeof window.matchMedia === "function"
+            ? window.matchMedia("(prefers-reduced-motion: reduce)")
+            : null;
+        let reducedMotion = Boolean(mediaQuery?.matches);
+        let isLight = !document.documentElement.classList.contains("dark");
+        let hoveredIdx = -1;
+        const hoverWeights = new Float32Array(8);
+        let targetMx = 0;
+        let targetMy = 0;
+        let mx = 0;
+        let my = 0;
+
+        const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+        const easeOutCubic = (t) => {
+          const u = clamp01(t);
+          return 1 - Math.pow(1 - u, 3);
+        };
+        const easeOutExpo = (t) => {
+          const u = clamp01(t);
+          return u >= 1 ? 1 : 1 - Math.pow(2, -10 * u);
+        };
+        const rand = (() => {
+          let a = 20261129 >>> 0;
+          return () => {
+            a |= 0;
+            a = (a + 0x6d2b79f5) | 0;
+            let t = Math.imul(a ^ (a >>> 15), 1 | a);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+          };
+        })();
+
+        const INCOMING_MOTES = Array.from({ length: 24 }, () => ({
+          t: rand(),
+          speed: 0.42 + rand() * 0.45,
+          spread: (rand() - 0.5) * 0.009,
+          size: 0.8 + rand() * 1.4,
+          phase: rand() * Math.PI * 2,
+        }));
+        const MOTES = Array.from({ length: 112 }, (_, i) => ({
+          beamIdx: i % AGENTS.length,
+          t: 0.04 + rand() * 0.94,
+          speed: 0.065 + rand() * 0.11,
+          spread: (rand() - 0.5) * 0.036,
+          size: 0.85 + rand() * 2.1,
+          star: rand() > 0.78,
+          phase: rand() * Math.PI * 2,
+        }));
+        const FALLBACK_STARS = Array.from({ length: 84 }, () => ({
+          x: rand(),
+          y: rand(),
+          r: 0.7 + rand() * 1.4,
+          glint: rand() > 0.88,
+          phase: rand() * Math.PI * 2,
+        }));
+
+        const VS_SRC = `#version 300 es
+          precision highp float;
+          const vec2 POS[4] = vec2[](
+            vec2(-1.0, -1.0),
+            vec2( 1.0, -1.0),
+            vec2(-1.0,  1.0),
+            vec2( 1.0,  1.0)
+          );
+          out vec2 vUv;
+          void main() {
+            vec2 p = POS[gl_VertexID];
+            vUv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+            gl_Position = vec4(p, 0.0, 1.0);
+          }
+        `;
+        const FS_SRC = `#version 300 es
+          precision highp float;
+          in vec2 vUv;
+          out vec4 fragColor;
+          uniform vec2 u_res;
+          uniform float u_time;
+          uniform float u_elapsed;
+          uniform vec2 u_mouse;
+          uniform float u_light;
+          uniform float u_reduced;
+          uniform vec4 u_beams[8];
+          uniform vec3 u_colors[8];
+          uniform vec3 u_lcolors[8];
+          const float PI = 3.14159265;
+          float clamp01(float v) { return clamp(v, 0.0, 1.0); }
+          float easeOutCubic(float t) { float u = clamp01(t); return 1.0 - pow(1.0 - u, 3.0); }
+          float easeOutExpo(float t) { float u = clamp01(t); return u >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * u); }
+          mat2 rot2(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
+          float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+          float vnoise(vec2 p) {
+            vec2 i = floor(p), f = fract(p);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
+          }
+          float fbm(vec2 p) {
+            float sum = 0.0, amp = 0.5;
+            mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
+            for (int i = 0; i < 4; i++) { sum += amp * vnoise(p); p = m * p * 2.03 + vec2(17.1, 31.7); amp *= 0.5; }
+            return sum;
+          }
+          vec3 thinFilmSpectrum(float t) {
+            return clamp(vec3(0.56, 0.58, 0.64) + vec3(0.42, 0.40, 0.36) * cos(6.28318 * (t + vec3(0.02, 0.14, 0.34))), 0.0, 1.0);
+          }
+          float sdSegment(vec2 p, vec2 a, vec2 b, out float proj) {
+            vec2 pa = p - a, ba = b - a;
+            float h = clamp(dot(pa, ba) / max(1e-6, dot(ba, ba)), 0.0, 1.0);
+            proj = h;
+            return length(pa - ba * h);
+          }
+          vec3 acesFilmic(vec3 x) {
+            return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+          }
+          float sdEqTri2D(vec2 p, float r) {
+            const float k = 1.732050808;
+            p.x = abs(p.x) - r;
+            p.y = p.y + r / k;
+            if (p.x + k * p.y > 0.0) p = vec2(p.x - k * p.y, -k * p.x - p.y) * 0.5;
+            p.x -= clamp(p.x, -2.0 * r, 0.0);
+            return -length(p) * sign(p.y);
+          }
+          vec3 transformPrism(vec3 p, float t, vec2 mouse, float enterScale) {
+            p /= max(0.001, enterScale);
+            float gentleTiltX = 0.24 + sin(t * 0.55) * 0.04 + mouse.y * 0.22;
+            float spinY = 0.58 + sin(t * 0.34) * 0.14 + (1.0 - enterScale) * -0.85 + mouse.x * 0.34;
+            float rollZ = -0.05 + 0.03 * sin(t * 0.42);
+            p.xz *= rot2(spinY);
+            p.yz *= rot2(gentleTiltX);
+            p.xy *= rot2(rollZ);
+            return p;
+          }
+          float mapPrism(vec3 p, float t, vec2 mouse, float enterScale) {
+            vec3 tp = transformPrism(p, t, mouse, enterScale);
+            float d2 = sdEqTri2D(tp.xy, 0.70) - 0.13;
+            float halfZ = 0.28 + 0.062 * exp(-dot(tp.xy, tp.xy) * 2.1);
+            vec2 w = vec2(d2, abs(tp.z) - halfZ);
+            return (min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - 0.088) * enterScale;
+          }
+          vec3 calcNormal(vec3 p, float t, vec2 mouse, float enterScale) {
+            vec2 e = vec2(0.0014, 0.0);
+            return normalize(vec3(
+              mapPrism(p + e.xyy, t, mouse, enterScale) - mapPrism(p - e.xyy, t, mouse, enterScale),
+              mapPrism(p + e.yxy, t, mouse, enterScale) - mapPrism(p - e.yxy, t, mouse, enterScale),
+              mapPrism(p + e.yyx, t, mouse, enterScale) - mapPrism(p - e.yyx, t, mouse, enterScale)
+            ));
+          }
+          vec3 sampleStudioEnvironment(vec3 dir, vec2 uvNorm, float t, float introReveal, float lightMode) {
+            vec3 darkBase = mix(vec3(0.004, 0.010, 0.032), vec3(0.018, 0.042, 0.115), exp(-dot(uvNorm, uvNorm) * 1.4));
+            vec3 lightBase = mix(vec3(0.86, 0.91, 0.985), vec3(0.96, 0.978, 1.0), exp(-dot(uvNorm, uvNorm) * 1.0));
+            vec2 p = vec2(dir.x * 1.85, dir.y * 2.15 + dir.z * 0.35);
+            float slowT = t * 0.24;
+            float w1 = sin(p.x * 2.1 - slowT * 1.7 + sin(p.y * 2.4 + slowT));
+            float w2 = cos(p.x * 1.35 + p.y * 2.8 + slowT * 1.2 + 0.6 * sin(p.x * 3.1 - slowT));
+            float ribbonAxis = exp(-pow(p.y - 0.14 * w1 - 0.06 * w2 - dir.x * 0.09, 2.0) * 14.0);
+            float ribbonSecondary = exp(-pow(p.y + 0.11 + 0.16 * w2, 2.0) * 20.0);
+            float phase = fract(0.58 + dir.x * 0.32 + 0.12 * w1 + 0.03 * t);
+            vec3 iridA = thinFilmSpectrum(phase);
+            vec3 iridB = thinFilmSpectrum(phase + 0.22);
+            float softbox1 = exp(-pow(dir.y - 0.58, 2.0) * 26.0) * exp(-pow(dir.x - 0.20, 2.0) * 3.0);
+            float softbox2 = exp(-pow(dir.y + 0.62, 2.0) * 30.0) * exp(-pow(dir.x + 0.26, 2.0) * 3.4);
+            float horizonArc = exp(-pow(dir.y + 0.12 * sin(dir.x * 2.4), 2.0) * 42.0);
+            vec3 darkSilk = iridA * ribbonAxis * 0.52 + iridB * ribbonSecondary * 0.34 + vec3(0.75, 0.90, 1.0) * (softbox1 * 0.92 + softbox2 * 0.38 + horizonArc * 0.28);
+            vec3 lightSilk = mix(vec3(0.0), (iridA - 0.56) * 0.52, ribbonAxis) + mix(vec3(0.0), (iridB - 0.56) * 0.34, ribbonSecondary) + vec3(0.06, 0.16, 0.38) * (softbox1 * 0.28 + softbox2 * 0.18);
+            if (lightMode < 0.5) return darkBase + darkSilk * introReveal;
+            return lightBase + lightSilk * introReveal;
+          }
+          vec3 renderCosmicGalaxy(vec2 uv, float asp, float tLive, vec2 par) {
+            vec2 gCenter = vec2(0.47, 0.52) + par * 0.12;
+            vec2 gVec = uv - gCenter;
+            gVec.x *= asp;
+            vec2 gRot = rot2(-0.42) * gVec;
+            float bend = 0.07 * sin(gRot.x * 1.9 + 0.6) + 0.03 * cos(gRot.x * 3.5);
+            float distBand = gRot.y - bend;
+            vec2 warp = vec2(fbm(gRot * 1.85 + vec2(tLive * 0.012, -tLive * 0.008)), fbm(gRot * 1.85 + vec2(5.2 - tLive * 0.009, 1.3 + tLive * 0.011)));
+            float galCloudA = fbm(gRot * vec2(1.4, 2.8) + warp * 0.95);
+            float galCloudB = fbm(gRot * vec2(2.6, 4.4) - warp * 0.75 + vec2(9.1, 3.4));
+            float dustLaneNoise = fbm(gRot * vec2(2.8, 7.2) + warp * 0.85);
+            float broadBand = exp(-distBand * distBand * 4.2);
+            float coreBand = exp(-distBand * distBand * 16.0);
+            float dustRift = smoothstep(0.38, 0.78, dustLaneNoise) * exp(-distBand * distBand * 26.0);
+            vec3 spaceVoid = mix(vec3(0.006, 0.010, 0.032), vec3(0.016, 0.030, 0.086), exp(-dot((uv - vec2(0.45, 0.48)) * vec2(1.0, 1.1), (uv - vec2(0.45, 0.48)) * vec2(1.0, 1.1)) * 1.4));
+            vec3 galSapphire = vec3(0.08, 0.24, 0.60) * broadBand * (0.48 + 0.88 * galCloudA);
+            vec3 galViolet = vec3(0.30, 0.14, 0.56) * broadBand * smoothstep(0.35, 0.85, galCloudB) * 0.74;
+            vec3 galCoreGlow = mix(vec3(0.24, 0.50, 0.96), vec3(0.66, 0.44, 0.94), clamp01(gRot.x * 0.6 + 0.5)) * coreBand * smoothstep(0.28, 0.82, galCloudA) * 0.56;
+            vec3 galRose = vec3(0.56, 0.18, 0.48) * coreBand * smoothstep(0.54, 0.90, galCloudB) * 0.36;
+            vec3 darkGal = spaceVoid + (galSapphire + galViolet + galCoreGlow + galRose) * (1.0 - dustRift * 0.68) + vec3(0.025, 0.04, 0.12) * galCloudA * 0.45;
+            vec3 lightGal = mix(vec3(0.955, 0.972, 1.0), vec3(0.885, 0.928, 0.992), smoothstep(0.0, 0.95, uv.y));
+            lightGal = mix(lightGal, mix(vec3(0.82, 0.89, 1.0), vec3(0.90, 0.83, 0.98), clamp01(galCloudB)), broadBand * smoothstep(0.32, 0.85, galCloudA) * 0.54);
+            vec3 col = mix(darkGal, lightGal, u_light);
+            float brandQuiet = smoothstep(0.14, 0.34, length((uv - vec2(0.16, 0.10)) * vec2(1.0, 1.65)));
+            {
+              vec2 stGrid = (uv + par * 0.05) * vec2(118.0 * asp, 118.0);
+              vec2 cell = floor(stGrid);
+              vec2 jit = (vec2(hash21(cell + 1.3), hash21(cell + 7.9)) - 0.5) * 0.78;
+              vec2 f = fract(stGrid) - 0.5 - jit;
+              float rnd = hash21(cell + 13.7);
+              if (rnd > mix(0.962, 0.842, broadBand * (1.0 - dustRift * 0.6))) {
+                float tw = 0.55 + 0.45 * sin(tLive * (1.4 + rnd * 2.8) + rnd * 60.0);
+                float dotS = exp(-dot(f, f) * 86.0) * tw * brandQuiet;
+                vec3 starTint = mix(vec3(0.75, 0.88, 1.0), thinFilmSpectrum(fract(rnd * 19.3)), 0.35);
+                col += mix(starTint * 0.68, vec3(0.28, 0.42, 0.82) * 0.14, u_light) * dotS;
+              }
+            }
+            {
+              vec2 stGrid2 = (uv + par * 0.11) * vec2(40.0 * asp, 40.0);
+              vec2 cell2 = floor(stGrid2);
+              vec2 jit2 = (vec2(hash21(cell2 + 31.1), hash21(cell2 + 47.3)) - 0.5) * 0.72;
+              vec2 f2 = fract(stGrid2) - 0.5 - jit2;
+              float rnd2 = hash21(cell2 + 91.7);
+              if (rnd2 > 0.938) {
+                float tw2 = 0.58 + 0.42 * sin(tLive * (1.9 + rnd2 * 2.5) + rnd2 * 45.0);
+                float coreD = exp(-dot(f2, f2) * 78.0);
+                float crossRay = rnd2 > 0.980 ? (exp(-abs(f2.x) * 42.0) * exp(-abs(f2.y) * 5.2) + exp(-abs(f2.y) * 42.0) * exp(-abs(f2.x) * 5.2)) * 0.44 : 0.0;
+                vec3 sHue = mix(vec3(1.0), thinFilmSpectrum(fract(rnd2 * 27.1)), 0.45);
+                col += mix(sHue * (coreD * 1.12 + crossRay), vec3(0.24, 0.38, 0.86) * (coreD * 0.25 + crossRay * 0.18), u_light) * tw2 * brandQuiet;
+              }
+            }
+            return col;
+          }
+          void main() {
+            float asp = u_res.x / max(1.0, u_res.y);
+            float tLive = u_time;
+            float el = u_elapsed;
+            vec2 par = vec2(u_mouse.x * 0.014 * asp, u_mouse.y * 0.014);
+            vec2 q = vec2(vUv.x * asp, vUv.y);
+            vec3 bgCol = renderCosmicGalaxy(vUv, asp, tLive, par);
+            float lev = (1.0 - u_reduced) * sin(tLive * 1.10) * 0.007;
+            vec2 pCenter = vec2(0.195 * asp, 0.560 + lev) + par * 0.45;
+            float pRayScale = 0.258;
+            vec2 rayUV = vec2((q.x - pCenter.x) / pRayScale, -(q.y - pCenter.y) / pRayScale);
+            float awake = u_reduced > 0.5 ? 1.0 : clamp01(el / 0.72);
+            float enterScale = mix(0.72, 1.0, 1.0 - pow(1.0 - awake, 5.0));
+            float prismAlpha = u_reduced > 0.5 ? 1.0 : smoothstep(0.01, 0.26, el);
+            vec2 strikePt = pCenter + vec2(-0.088, 0.008);
+            vec2 dispExit = pCenter + vec2(0.068, -0.004);
+            vec3 opticalLight = vec3(0.0);
+            float whiteCoreMask = 0.0, whiteSheathMask = 0.0;
+            {
+              vec2 dp = q - pCenter;
+              float distP = length(dp), angle = atan(dp.y, dp.x);
+              float ring1 = exp(-abs(distP - 0.195) * 600.0);
+              float ring2 = exp(-abs(distP - 0.262) * 640.0);
+              float arc1 = smoothstep(-0.32, 0.66, sin(angle + 0.55 - tLive * 0.18));
+              float arc2 = smoothstep(-0.22, 0.72, cos(angle + 1.15 + tLive * 0.14));
+              opticalLight += (mix(vec3(0.55, 0.84, 1.0) * 0.52, vec3(0.20, 0.40, 0.86) * 0.32, u_light) * ring1 * arc1 + mix(vec3(0.68, 0.58, 1.0) * 0.36, vec3(0.32, 0.36, 0.82) * 0.24, u_light) * ring2 * arc2) * prismAlpha;
+            }
+            float pHalo = exp(-dot(q - pCenter, q - pCenter) * 20.0) * prismAlpha;
+            opticalLight += mix(vec3(0.20, 0.44, 0.94), vec3(0.16, 0.38, 0.84) * 0.18, u_light) * pHalo * 0.36;
+            float beamProg = u_reduced > 0.5 ? 1.0 : easeOutExpo(el / 0.30);
+            if (beamProg > 0.01) {
+              vec2 laserStart = vec2(-0.04 * asp, pCenter.y + 0.042) + par * 0.22;
+              vec2 laserEnd = mix(laserStart, strikePt + vec2(0.018, -0.002), beamProg);
+              float lp, dLaser = sdSegment(q, laserStart, laserEnd, lp);
+              if (dot(q - laserStart, normalize(laserEnd - laserStart)) >= -0.01) {
+                float pulse = 0.92 + 0.08 * sin(lp * 20.0 - tLive * 7.5);
+                float reveal = smoothstep(0.0, 0.08, beamProg);
+                float core = exp(-dLaser * 680.0), sheath = exp(-dLaser * 185.0) * pulse, aura = exp(-dLaser * 46.0);
+                whiteCoreMask = core * reveal;
+                whiteSheathMask = sheath * reveal;
+                opticalLight += (core * 3.6 * vec3(1.0) + sheath * 1.1 * vec3(0.86, 0.94, 1.0) + aura * 0.26 * vec3(0.74, 0.88, 1.0)) * reveal;
+              }
+            }
+            float fbmAura = fbm(vec2(q.x * 3.0 - tLive * 0.40, q.y * 4.8 + tLive * 0.14));
+            for (int i = 0; i < 8; i++) {
+              vec4 bm = u_beams[i];
+              float tNorm = u_reduced > 0.5 ? 1.0 : (el - bm.z) / 0.50;
+              if (tNorm <= 0.0) continue;
+              float prog = easeOutCubic(tNorm);
+              vec2 anchor = vec2(bm.x * asp, bm.y) + par * (0.45 + float(i) * 0.03);
+              vec2 facetOrigin = dispExit + vec2(0.0, (float(i) / 7.0 - 0.5) * 0.072);
+              vec2 dir = normalize(anchor - facetOrigin);
+              float maxLen = (1.18 * asp - facetOrigin.x) / max(0.18, dir.x);
+              float fwd = dot(q - facetOrigin, dir);
+              if (fwd <= -0.004) continue;
+              float birthMask = smoothstep(-0.002, 0.042, fwd);
+              float distProj = clamp(fwd / max(1e-4, maxLen), 0.0, 1.0);
+              if (distProj > prog + 0.08) continue;
+              float silkOffset = (fbmAura - 0.5) * 0.042 * smoothstep(0.0, 0.45, distProj) + sin(distProj * 8.0 - tLive * 1.7 + float(i) * 0.9) * 0.009 * smoothstep(0.0, 0.3, distProj);
+              float perpDist = abs(dot(q - facetOrigin, vec2(-dir.y, dir.x)) - silkOffset);
+              float halfW = mix(0.004, 0.042, smoothstep(0.0, 0.52, distProj));
+              float hoverBoost = 1.0 + bm.w * 0.55;
+              float tailFade = smoothstep(1.0, 0.42, distProj) * (0.74 + 0.26 * sin(distProj * 14.0 - tLive * 3.8 + float(i)));
+              float waveMask = birthMask * (1.0 - smoothstep(max(0.0, prog - 0.03), prog + 0.015, distProj));
+              float mist = exp(-pow(perpDist / halfW, 1.5)) * 0.40;
+              float silk = exp(-pow(perpDist / (halfW * 0.38), 1.8)) * 0.74;
+              float spine = exp(-perpDist * 400.0) * (1.15 + 0.38 * sin(distProj * 24.0 - tLive * 6.5));
+              vec3 rayCol = mix(u_colors[i], u_lcolors[i], u_light * 0.85);
+              vec3 coreMix = mix(vec3(1.0), rayCol, smoothstep(0.0, 0.18, distProj));
+              vec3 rib = (mist * rayCol + silk * mix(rayCol, vec3(1.0), 0.22) + spine * coreMix) * tailFade * waveMask * hoverBoost * (1.0 + 0.28 * (fbmAura - 0.5));
+              float dAnchor = length(q - anchor);
+              float halo = exp(-dAnchor * dAnchor * 72.0) * 0.22 * smoothstep(0.25, 0.95, tNorm) * hoverBoost * birthMask;
+              float comet = 0.0;
+              if (u_reduced < 0.5 && tNorm < 1.25) {
+                float dh = length(q - (facetOrigin + dir * (maxLen * prog)));
+                comet = exp(-dh * dh * 340.0) * sin(clamp01(tNorm / 1.25) * PI) * 1.35 * birthMask;
+              }
+              opticalLight += rib + rayCol * halo + mix(rayCol, vec3(1.0), 0.65) * comet;
+            }
+            float strikeAge = u_reduced > 0.5 ? 99.0 : (el - 0.22);
+            if (strikeAge > 0.0) {
+              float burst = strikeAge < 0.9 ? exp(-strikeAge * 3.6) : 0.0;
+              float shimmer = 0.88 + 0.12 * sin(tLive * 3.0);
+              if (u_reduced < 0.5 && strikeAge < 0.95) {
+                float p1 = easeOutCubic(strikeAge / 0.85);
+                opticalLight += vec3(0.70, 0.92, 1.0) * exp(-abs(length(q - pCenter) - (0.04 + p1 * 0.42)) * 195.0) * (1.0 - p1) * 1.15;
+                if (strikeAge > 0.08) {
+                  float p2 = easeOutCubic((strikeAge - 0.08) / 0.86);
+                  opticalLight += vec3(0.68, 0.45, 1.0) * exp(-abs(length(q - pCenter) - (0.03 + p2 * 0.56)) * 175.0) * (1.0 - p2) * 0.72;
+                }
+              }
+              vec2 fDelta = q - strikePt;
+              float flareStreak = exp(-abs(fDelta.y) * 290.0) * exp(-abs(fDelta.x) * mix(5.5, 2.5, burst));
+              vec3 flareHue = mix(mix(vec3(0.86, 0.95, 1.0), vec3(0.75, 0.62, 1.0), smoothstep(0.0, 0.22, fDelta.x)), vec3(1.0), exp(-abs(fDelta.x) * 20.0));
+              opticalLight += flareHue * flareStreak * (0.55 + burst * 1.65) * shimmer;
+            }
+            vec3 baseDark = bgCol + opticalLight;
+            float optEnergy = max(max(opticalLight.r, opticalLight.g), opticalLight.b);
+            vec3 optChroma = optEnergy > 0.001 ? opticalLight / optEnergy : vec3(1.0);
+            vec3 baseLight = mix(bgCol, mix(optChroma * 0.78, vec3(1.0), smoothstep(1.3, 3.2, optEnergy) * 0.72), (1.0 - exp(-optEnergy * 1.15)) * 0.74);
+            baseLight = mix(baseLight, vec3(0.36, 0.50, 0.74), clamp01(whiteSheathMask * 0.42));
+            baseLight = mix(baseLight, vec3(1.0), clamp01(whiteCoreMask * 0.96));
+            vec3 color = mix(baseDark, baseLight, u_light);
+            vec3 ro = vec3(u_mouse.x * 0.14, u_mouse.y * 0.10, 3.05);
+            vec3 rd = normalize(vec3(rayUV, -2.25));
+            float bSph = dot(ro, rd), cSph = dot(ro, ro) - 1.38 * 1.38;
+            float pixelWorld = 2.0 / (max(1.0, u_res.y) * pRayScale);
+            if (bSph * bSph - cSph > 0.0 && prismAlpha > 0.002) {
+              float tDist = 0.65, minDist = 10.0, bestT = 0.65;
+              bool hit1 = false;
+              for (int i = 0; i < 64; i++) {
+                float d = mapPrism(ro + rd * tDist, tLive, u_mouse, enterScale);
+                if (d < minDist) { minDist = d; bestT = tDist; }
+                if (d < 0.0004) { hit1 = true; bestT = tDist; break; }
+                tDist += d * 0.78;
+                if (tDist > 5.0) break;
+              }
+              float edgeCov = hit1 ? 1.0 : smoothstep(pixelWorld * 1.65, 0.0, minDist);
+              if (edgeCov > 0.002) {
+                vec3 p1 = ro + rd * bestT;
+                vec3 N1 = calcNormal(p1, tLive, u_mouse, enterScale);
+                vec3 V1 = -rd;
+                float NdotV1 = max(dot(N1, V1), 0.001);
+                float F1 = 0.045 + 0.955 * pow(1.0 - NdotV1, 4.4);
+                float bevelRim1 = pow(1.0 - NdotV1, 2.6);
+                vec3 reflEnv = sampleStudioEnvironment(reflect(rd, N1), vUv - 0.5, tLive, 1.0, u_light);
+                vec3 rdIn = refract(rd, N1, 1.0 / 1.52);
+                if (dot(rdIn, rdIn) < 0.001) rdIn = rd;
+                rdIn = normalize(rdIn);
+                vec3 pIn = p1 - N1 * 0.014;
+                float tIn = 0.0;
+                for (int i = 0; i < 32; i++) {
+                  float dIn = -mapPrism(pIn + rdIn * tIn, tLive, u_mouse, enterScale);
+                  if (dIn < 0.0010) break;
+                  tIn += max(dIn * 0.78, 0.003);
+                  if (tIn > 2.4) break;
+                }
+                for (int k = 0; k < 2; k++) {
+                  tIn += (-mapPrism(pIn + rdIn * tIn, tLive, u_mouse, enterScale)) * 0.75;
+                }
+                float thick = clamp(tIn + 0.014, 0.05, 1.85);
+                vec3 p2 = pIn + rdIn * tIn;
+                vec3 N2in = -calcNormal(p2, tLive, u_mouse, enterScale);
+                if (dot(rdIn, N2in) > 0.0) N2in = -N2in;
+                vec3 reflIn = reflect(rdIn, N2in);
+                float cos2 = clamp(dot(-rdIn, N2in), 0.0, 1.0);
+                float fBack = pow(1.0 - cos2, 3.2);
+                vec3 rdSafeR = refract(rdIn, N2in, 1.32), rdSafeG = refract(rdIn, N2in, 1.38), rdSafeB = refract(rdIn, N2in, 1.44);
+                vec3 rdOutR = dot(rdSafeR, rdSafeR) > 0.001 ? normalize(mix(normalize(rdSafeR), reflIn, fBack * 0.68)) : reflIn;
+                vec3 rdOutG = dot(rdSafeG, rdSafeG) > 0.001 ? normalize(mix(normalize(rdSafeG), reflIn, fBack * 0.68)) : reflIn;
+                vec3 rdOutB = dot(rdSafeB, rdSafeB) > 0.001 ? normalize(mix(normalize(rdSafeB), reflIn, fBack * 0.68)) : reflIn;
+                vec3 galBehind = renderCosmicGalaxy(clamp(vUv + mix(rdOutG.xy, -N1.xy, 0.35) * 0.055, 0.0, 1.0), asp, tLive, par);
+                vec3 exitDispersion = vec3(
+                  sampleStudioEnvironment(rdOutR, rdOutR.xy * 0.25, tLive, 1.0, u_light).r,
+                  sampleStudioEnvironment(rdOutG, rdOutG.xy * 0.28, tLive, 1.0, u_light).g,
+                  sampleStudioEnvironment(rdOutB, rdOutB.xy * 0.31, tLive, 1.0, u_light).b
+                );
+                float backRim = pow(1.0 - max(cos2, 0.001), 2.8);
+                float tirFactor = smoothstep(0.45, 0.92, fBack);
+                float fluidWave = sin(p1.x * 3.4 + p2.y * 2.6 - tLive * 0.55) * 0.5 + 0.5;
+                float iridPhase = fract(NdotV1 * 1.15 + N2in.x * 0.42 + fluidWave * 0.28 + thick * 0.25 + tLive * 0.04);
+                vec3 rimColor = thinFilmSpectrum(iridPhase);
+                vec3 tirColor = thinFilmSpectrum(fract(iridPhase + 0.28));
+                vec3 keyDir = normalize(vec3(-0.60 + 0.22 * cos(tLive * 0.45), 0.78, 0.76));
+                vec3 fillDir = normalize(vec3(0.78, -0.26, 0.58));
+                float specKey = pow(max(dot(N1, normalize(keyDir + V1)), 0.0), 115.0);
+                float specFill = pow(max(dot(N1, normalize(fillDir + V1)), 0.0), 34.0);
+                float specBack = pow(max(dot(N2in, normalize(keyDir - rdIn)), 0.0), 46.0);
+                vec3 tpMid = transformPrism(0.5 * (p1 + p2), tLive, u_mouse, enterScale);
+                float refrBend = exp(-abs(tpMid.y - (-0.05 * tpMid.x)) * mix(16.0, 4.8, clamp01(tpMid.x * 0.8 + 0.5))) * smoothstep(-0.82, 0.82, tpMid.x) * clamp01((el - 0.16) * 3.5);
+                vec3 internalRainbow = thinFilmSpectrum(fract(0.54 - tpMid.y * 0.65 + tpMid.x * 0.16));
+                vec3 interiorDark = (galBehind * 0.82 + exitDispersion * 0.60) * exp(-thick * vec3(1.18, 0.58, 0.18));
+                interiorDark += mix(vec3(0.28, 0.64, 1.0), tirColor, 0.70) * backRim * 0.74 + tirColor * tirFactor * 0.26 + vec3(0.86, 0.95, 1.0) * specBack * 0.56 + mix(vec3(1.0), internalRainbow, clamp01(tpMid.x * 0.75 + 0.38)) * refrBend * 0.42;
+                vec3 glassDark = mix(interiorDark, reflEnv, F1 * 0.82) + mix(vec3(0.32, 0.64, 1.0), rimColor, 0.74) * (0.03 + 0.96 * bevelRim1) + vec3(1.00, 0.99, 0.98) * specKey * 2.25 + rimColor * specFill * 0.62;
+                vec3 quartzBody = mix(galBehind * vec3(0.88, 0.93, 1.0), exitDispersion, 0.42) * exp(-thick * vec3(0.24, 0.12, 0.03));
+                quartzBody = mix(quartzBody, mix(vec3(0.20, 0.42, 0.90), tirColor * 0.86, 0.56), backRim * 0.58);
+                quartzBody = mix(quartzBody, mix(quartzBody, tirColor * 0.88, 0.48), tirFactor * 0.30) + mix(vec3(1.0), internalRainbow * 0.92, clamp01(tpMid.x * 0.75 + 0.38)) * refrBend * 0.30;
+                vec3 glassLight = mix(quartzBody, mix(vec3(0.86, 0.92, 1.0), reflEnv, 0.62), F1 * 0.68);
+                glassLight = mix(glassLight, mix(vec3(0.18, 0.38, 0.88), rimColor * 0.82, 0.64), bevelRim1 * 0.74) + vec3(1.0) * specKey * 1.75 + mix(vec3(0.24, 0.46, 0.92), rimColor, 0.65) * specFill * 0.32;
+                color = mix(color, mix(glassDark, glassLight, u_light), mix(0.88, 1.0, max(bevelRim1, F1)) * prismAlpha * edgeCov);
+              }
+            }
+            color += mix(vec3(0.84, 0.95, 1.0) * 0.48, vec3(0.95, 0.98, 1.0) * 0.28, u_light) * exp(-dot(q - dispExit, q - dispExit) * 320.0) * prismAlpha * clamp01((el - 0.24) * 4.0);
+            vec2 vDist = (vUv - 0.5) * vec2(1.06, 1.12);
+            if (u_light < 0.5) { color *= smoothstep(1.20, 0.18, length(vDist) * 0.84); color = acesFilmic(color * 1.12); }
+            else { color *= mix(1.0, 0.955, smoothstep(0.28, 0.90, length(vDist))); color = clamp(color, 0.0, 1.0); }
+            fragColor = vec4(clamp(color + (hash21(gl_FragCoord.xy + fract(tLive) * 100.0) - 0.5) / 255.0, 0.0, 1.0), 1.0);
+          }
+        `;
+
+        let gl = null;
+        let program = null;
+        let vsShader = null;
+        let fsShader = null;
+        let vao = null;
+        let uniforms = null;
+        let glOk = false;
+
+        try {
+          gl =
+            glCanvas?.getContext?.("webgl2", {
+              alpha: false,
+              antialias: false,
+              powerPreference: "high-performance",
+            }) ?? null;
+        } catch {
+          gl = null;
+        }
+        if (gl) {
+          const compile = (type, src) => {
+            const sh = gl.createShader(type);
+            if (!sh) return null;
+            gl.shaderSource(sh, src);
+            gl.compileShader(sh);
+            if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+              gl.deleteShader(sh);
+              return null;
+            }
+            return sh;
+          };
+          vsShader = compile(gl.VERTEX_SHADER, VS_SRC);
+          fsShader = compile(gl.FRAGMENT_SHADER, FS_SRC);
+          if (vsShader && fsShader) {
+            program = gl.createProgram();
+            if (program) {
+              gl.attachShader(program, vsShader);
+              gl.attachShader(program, fsShader);
+              gl.linkProgram(program);
+              if (gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                vao = gl.createVertexArray();
+                gl.bindVertexArray(vao);
+                uniforms = {
+                  res: gl.getUniformLocation(program, "u_res"),
+                  time: gl.getUniformLocation(program, "u_time"),
+                  elapsed: gl.getUniformLocation(program, "u_elapsed"),
+                  mouse: gl.getUniformLocation(program, "u_mouse"),
+                  light: gl.getUniformLocation(program, "u_light"),
+                  reduced: gl.getUniformLocation(program, "u_reduced"),
+                  beams: gl.getUniformLocation(program, "u_beams"),
+                  colors: gl.getUniformLocation(program, "u_colors"),
+                  lcolors: gl.getUniformLocation(program, "u_lcolors"),
+                };
+                glOk = true;
+              }
+            }
+          }
+        }
+        const fallbackCtx = !glOk ? (glCanvas?.getContext?.("2d", { alpha: false }) ?? null) : null;
+
+        const beamsArr = new Float32Array(32);
+        const colsArr = new Float32Array(24);
+        const lcolsArr = new Float32Array(24);
+        for (let i = 0; i < 8; i++) {
+          const a = AGENTS[i];
+          beamsArr[i * 4 + 0] = a.x;
+          beamsArr[i * 4 + 1] = a.y;
+          beamsArr[i * 4 + 2] = a.beamDelay;
+          colsArr[i * 3 + 0] = a.rgbVec[0];
+          colsArr[i * 3 + 1] = a.rgbVec[1];
+          colsArr[i * 3 + 2] = a.rgbVec[2];
+          lcolsArr[i * 3 + 0] = a.lightVec[0];
+          lcolsArr[i * 3 + 1] = a.lightVec[1];
+          lcolsArr[i * 3 + 2] = a.lightVec[2];
+        }
+
+        const resize = () => {
+          vw = window.innerWidth || 1280;
+          vh = window.innerHeight || 800;
+          const dpr = window.devicePixelRatio || 1;
+          glDpr = Math.min(dpr, 1.35);
+          fgDpr = Math.min(dpr, 1.5);
+          if (glCanvas) {
+            glCanvas.width = Math.round(vw * glDpr);
+            glCanvas.height = Math.round(vh * glDpr);
+            glCanvas.style.width = vw + "px";
+            glCanvas.style.height = vh + "px";
+          }
+          if (fgCanvas) {
+            fgCanvas.width = Math.round(vw * fgDpr);
+            fgCanvas.height = Math.round(vh * fgDpr);
+            fgCanvas.style.width = vw + "px";
+            fgCanvas.style.height = vh + "px";
+          }
+        };
+
+        const drawFourPointStar = (ctx, x, y, r, color, alpha) => {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(0, -r);
+          ctx.quadraticCurveTo(0, 0, r, 0);
+          ctx.quadraticCurveTo(0, 0, 0, r);
+          ctx.quadraticCurveTo(0, 0, -r, 0);
+          ctx.quadraticCurveTo(0, 0, 0, -r);
+          ctx.fill();
+          ctx.restore();
+        };
+
+        const render2DFallback = (elapsed, timeSec, parX, parY) => {
+          if (!fallbackCtx) return;
+          fallbackCtx.setTransform(glDpr, 0, 0, glDpr, 0, 0);
+          const bg = fallbackCtx.createLinearGradient(0, 0, vw, vh);
+          if (isLight) {
+            bg.addColorStop(0, "#f4f7fe");
+            bg.addColorStop(1, "#e2eafb");
+          } else {
+            bg.addColorStop(0, "#030510");
+            bg.addColorStop(0.5, "#08122b");
+            bg.addColorStop(1, "#04081a");
+          }
+          fallbackCtx.fillStyle = bg;
+          fallbackCtx.fillRect(0, 0, vw, vh);
+          for (const st of FALLBACK_STARS) {
+            if (st.x < 0.36 && st.y < 0.18) continue;
+            const tw = reducedMotion ? 0.85 : 0.55 + 0.45 * Math.sin(timeSec * 2.1 + st.phase);
+            const sx = st.x * vw + parX * 0.08;
+            const sy = st.y * vh + parY * 0.08;
+            if (st.glint) {
+              drawFourPointStar(
+                fallbackCtx,
+                sx,
+                sy,
+                st.r * 3.2,
+                isLight ? "#60a5fa" : "#dbeafe",
+                tw * (isLight ? 0.3 : 0.72),
+              );
+            } else {
+              fallbackCtx.fillStyle = isLight ? "rgba(59,130,246,0.24)" : "rgba(219,234,254,0.78)";
+              fallbackCtx.globalAlpha = tw;
+              fallbackCtx.beginPath();
+              fallbackCtx.arc(sx, sy, st.r, 0, Math.PI * 2);
+              fallbackCtx.fill();
+            }
+          }
+          fallbackCtx.globalAlpha = 1;
+          const lev = reducedMotion ? 0 : Math.sin(timeSec * 1.1) * 0.007 * vh;
+          const pCenterX = PRISM_X * vw + parX * 0.45;
+          const pCenterY = PRISM_Y * vh + lev + parY * 0.45;
+          const asp = vw / Math.max(1, vh);
+          const strikeX = pCenterX - (0.088 / asp) * vw;
+          const strikeY = pCenterY + 0.008 * vh;
+          const dispX = pCenterX + (0.068 / asp) * vw;
+          const dispY = pCenterY - 0.004 * vh;
+          fallbackCtx.save();
+          fallbackCtx.globalCompositeOperation = isLight ? "source-over" : "screen";
+          const inProg = reducedMotion ? 1 : easeOutExpo(elapsed / 0.3);
+          if (inProg > 0.01) {
+            const sx = -0.04 * vw + parX * 0.22;
+            const sy = pCenterY + 0.042 * vh + parY * 0.22;
+            fallbackCtx.strokeStyle = isLight ? "rgba(96,165,250,0.38)" : "rgba(186,230,253,0.45)";
+            fallbackCtx.lineWidth = 8;
+            fallbackCtx.beginPath();
+            fallbackCtx.moveTo(sx, sy);
+            fallbackCtx.lineTo(sx + (strikeX - sx) * inProg, sy + (strikeY - sy) * inProg);
+            fallbackCtx.stroke();
+            fallbackCtx.strokeStyle = "#ffffff";
+            fallbackCtx.lineWidth = 2.4;
+            fallbackCtx.stroke();
+          }
+          for (let i = 0; i < AGENTS.length; i++) {
+            const ag = AGENTS[i];
+            const tNorm = reducedMotion ? 1 : (elapsed - ag.beamDelay) / 0.5;
+            if (tNorm <= 0) continue;
+            const prog = easeOutCubic(tNorm);
+            const fy = dispY + (i / 7 - 0.5) * 0.072 * vh;
+            const ax = ag.x * vw + parX * (0.45 + i * 0.03);
+            const ay = ag.y * vh + parY * (0.45 + i * 0.03);
+            const dx = ax - dispX,
+              dy = ay - fy;
+            const len = Math.hypot(dx, dy) || 1;
+            const maxLen = (1.18 * vw - dispX) / Math.max(0.18, dx / len);
+            const rx = dispX + (dx / len) * maxLen * prog;
+            const ry = fy + (dy / len) * maxLen * prog;
+            if (rx < dispX) continue;
+            const hb = 1 + hoverWeights[i] * 0.55;
+            const grad = fallbackCtx.createLinearGradient(dispX, fy, rx, ry);
+            grad.addColorStop(0, "rgba(255,255,255,0.82)");
+            grad.addColorStop(
+              0.25,
+              "rgba(" + ag.glowRgba + "," + Math.min(0.95, (isLight ? 0.34 : 0.48) * hb) + ")",
+            );
+            grad.addColorStop(1, "transparent");
+            fallbackCtx.strokeStyle = grad;
+            fallbackCtx.lineWidth = Math.max(10, vh * 0.032) * hb;
+            fallbackCtx.beginPath();
+            fallbackCtx.moveTo(dispX, fy);
+            fallbackCtx.lineTo(rx, ry);
+            fallbackCtx.stroke();
+          }
+          const radius = Math.min(vw, vh) * 0.165;
+          const rotA = 0.06 + (reducedMotion ? 0 : Math.sin(timeSec * 0.42) * 0.04);
+          fallbackCtx.beginPath();
+          for (let i = 0; i < 3; i++) {
+            const a = -Math.PI / 2 + (i * Math.PI * 2) / 3 + rotA;
+            const px = pCenterX + Math.cos(a) * radius;
+            const py = pCenterY + Math.sin(a) * radius;
+            if (i === 0) fallbackCtx.moveTo(px, py);
+            else fallbackCtx.lineTo(px, py);
+          }
+          fallbackCtx.closePath();
+          fallbackCtx.fillStyle = isLight ? "rgba(191,219,254,0.58)" : "rgba(56,189,248,0.22)";
+          fallbackCtx.fill();
+          fallbackCtx.strokeStyle = isLight ? "rgba(37,99,235,0.75)" : "rgba(224,242,254,0.9)";
+          fallbackCtx.lineWidth = 2.6;
+          fallbackCtx.stroke();
+          fallbackCtx.restore();
+        };
+
+        const renderForegroundFX = (elapsed, timeSec, dt, parX, parY) => {
+          if (!fgCtx) return;
+          fgCtx.setTransform(fgDpr, 0, 0, fgDpr, 0, 0);
+          fgCtx.clearRect(0, 0, vw, vh);
+          fgCtx.save();
+          fgCtx.globalCompositeOperation = isLight ? "source-over" : "screen";
+          const asp = vw / Math.max(1, vh);
+          const pCenterPxX = PRISM_X * vw + parX * 0.45;
+          const pCenterPxY = PRISM_Y * vh + parY * 0.45;
+          const inProg = reducedMotion ? 1 : clamp01(elapsed / 0.3);
+          if (inProg > 0.08) {
+            const startX = -0.04 * vw + parX * 0.22;
+            const startY = (PRISM_Y + 0.042) * vh + parY * 0.22;
+            const endX = pCenterPxX - (0.088 / asp) * vw;
+            const endY = pCenterPxY + 0.008 * vh;
+            for (const m of INCOMING_MOTES) {
+              if (!reducedMotion) {
+                m.t += m.speed * dt;
+                if (m.t > 1) m.t -= 1;
+              }
+              if (m.t > inProg) continue;
+              fgCtx.fillStyle = isLight ? "#E0F2FE" : "#FFFFFF";
+              fgCtx.globalAlpha =
+                Math.sin(clamp01(m.t) * Math.PI) * inProg * (isLight ? 0.42 : 0.82);
+              fgCtx.beginPath();
+              fgCtx.arc(
+                startX + (endX - startX) * m.t,
+                startY + (endY - startY) * m.t + m.spread * vh,
+                m.size,
+                0,
+                Math.PI * 2,
+              );
+              fgCtx.fill();
+            }
+          }
+          const dispX = pCenterPxX + (0.068 / asp) * vw;
+          const dispY = pCenterPxY - 0.004 * vh;
+          for (const m of MOTES) {
+            const ag = AGENTS[m.beamIdx];
+            const bProg = reducedMotion ? 1 : clamp01((elapsed - ag.beamDelay) / 0.5);
+            if (bProg <= 0.14) continue;
+            if (!reducedMotion) {
+              m.t += m.speed * dt;
+              if (m.t > 1) m.t = 0.02 + (m.t - 1);
+            }
+            if (m.t > bProg) continue;
+            const ax = ag.x * vw + parX * ag.depth;
+            const ay = ag.y * vh + parY * ag.depth;
+            const ex = dispX + (ax - dispX) * 1.48;
+            const ey = dispY + (ay - dispY) * 1.48;
+            const px = dispX + (ex - dispX) * m.t;
+            const py =
+              dispY +
+              (ey - dispY) * m.t +
+              m.spread * vh * (0.25 + m.t * 0.9) +
+              Math.sin(timeSec * 1.8 + m.phase) * 5;
+            if (px < dispX) continue;
+            const alpha =
+              Math.sin(clamp01(m.t) * Math.PI) *
+              bProg *
+              (0.52 + 0.48 * Math.sin(timeSec * 4.2 + m.phase)) *
+              (isLight ? 0.56 : 0.82);
+            if (m.star) {
+              drawFourPointStar(
+                fgCtx,
+                px,
+                py,
+                m.size * 2.8,
+                isLight ? ag.lightColor : "#ffffff",
+                alpha,
+              );
+            } else {
+              fgCtx.fillStyle = isLight ? ag.lightColor : ag.color;
+              fgCtx.globalAlpha = alpha;
+              fgCtx.beginPath();
+              fgCtx.arc(px, py, m.size, 0, Math.PI * 2);
+              fgCtx.fill();
+            }
+          }
+          fgCtx.restore();
+        };
+
+        let lastFrame = startTime;
+        const tick = (now) => {
+          if (disposed) return;
+          const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
+          lastFrame = now;
+          const elapsed = (now - startTime) / 1000;
+          const timeSec = now / 1000;
+          mx += (targetMx - mx) * Math.min(1, dt * 8);
+          my += (targetMy - my) * Math.min(1, dt * 8);
+          const parX = mx * 16;
+          const parY = my * 12;
+          for (let i = 0; i < 8; i++) {
+            const target = hoveredIdx === i ? 1.0 : 0.0;
+            hoverWeights[i] += (target - hoverWeights[i]) * Math.min(1, dt * 10);
+          }
+          if (brandLockup) {
+            brandLockup.style.setProperty("--px", (parX * 0.18).toFixed(2) + "px");
+            brandLockup.style.setProperty("--py", (parY * 0.18).toFixed(2) + "px");
+          }
+          for (const el of agentEls) {
+            const depth = parseFloat(el.dataset.depth || "0.6");
+            el.style.setProperty("--px", (parX * depth).toFixed(2) + "px");
+            el.style.setProperty("--py", (parY * depth).toFixed(2) + "px");
+          }
+          if (glOk && gl && program && uniforms && glCanvas) {
+            gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+            gl.useProgram(program);
+            gl.bindVertexArray(vao);
+            gl.uniform2f(uniforms.res, glCanvas.width, glCanvas.height);
+            gl.uniform1f(uniforms.time, timeSec);
+            gl.uniform1f(uniforms.elapsed, elapsed);
+            gl.uniform2f(uniforms.mouse, mx, my);
+            gl.uniform1f(uniforms.light, isLight ? 1.0 : 0.0);
+            gl.uniform1f(uniforms.reduced, reducedMotion ? 1.0 : 0.0);
+            for (let i = 0; i < 8; i++) beamsArr[i * 4 + 3] = hoverWeights[i];
+            gl.uniform4fv(uniforms.beams, beamsArr);
+            gl.uniform3fv(uniforms.colors, colsArr);
+            gl.uniform3fv(uniforms.lcolors, lcolsArr);
+            gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          } else {
+            render2DFallback(elapsed, timeSec, parX, parY);
+          }
+          renderForegroundFX(elapsed, timeSec, dt, parX, parY);
+          if (!disposed && typeof requestAnimationFrame === "function") {
+            rafId = requestAnimationFrame(tick);
+          }
+        };
+
+        const onPointerMove = (e) => {
+          targetMx = e.clientX / Math.max(1, vw) - 0.5;
+          targetMx *= 2;
+          targetMy = e.clientY / Math.max(1, vh) - 0.5;
+          targetMy *= 2;
+        };
+        const onContextLost = (e) => {
+          e.preventDefault();
+          glOk = false;
+        };
+        const onMotionChange = (e) => {
+          reducedMotion = e.matches;
+          splash.classList.toggle("is-reduced-motion", reducedMotion);
+        };
+        const agentListeners = [];
+        agentEls.forEach((el, idx) => {
+          const onEnter = () => {
+            hoveredIdx = idx;
+          };
+          const onLeave = () => {
+            if (hoveredIdx === idx) hoveredIdx = -1;
+          };
+          el.addEventListener("pointerenter", onEnter);
+          el.addEventListener("pointerleave", onLeave);
+          agentListeners.push(() => {
+            el.removeEventListener("pointerenter", onEnter);
+            el.removeEventListener("pointerleave", onLeave);
+          });
+        });
+
+        window.addEventListener("resize", resize, { passive: true });
+        window.addEventListener("pointermove", onPointerMove, { passive: true });
+        glCanvas?.addEventListener("webglcontextlost", onContextLost);
+        mediaQuery?.addEventListener?.("change", onMotionChange);
+
+        let themeObserver = null;
+        if (typeof MutationObserver === "function") {
+          themeObserver = new MutationObserver(() => {
+            isLight = !document.documentElement.classList.contains("dark");
+          });
+          themeObserver.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ["class"],
+          });
+        }
+
+        resize();
+        if (reducedMotion) splash.classList.add("is-reduced-motion");
+        if (typeof requestAnimationFrame === "function") {
+          rafId = requestAnimationFrame(() => {
+            if (disposed) return;
+            startTime =
+              typeof performance !== "undefined" && typeof performance.now === "function"
+                ? performance.now()
+                : Date.now();
+            lastFrame = startTime;
+            splash.classList.add("is-ready");
+            rafId = requestAnimationFrame(tick);
+          });
+        } else {
+          splash.classList.add("is-ready");
+        }
+
+        window.__pmxBootSplashDispose = () => {
+          if (disposed) return;
+          disposed = true;
+          if (rafId && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+          window.removeEventListener("resize", resize);
+          window.removeEventListener("pointermove", onPointerMove);
+          glCanvas?.removeEventListener("webglcontextlost", onContextLost);
+          mediaQuery?.removeEventListener?.("change", onMotionChange);
+          for (const off of agentListeners) off();
+          themeObserver?.disconnect();
+          themeObserver = null;
+          if (gl) {
+            try {
+              if (program) gl.deleteProgram(program);
+              if (vsShader) gl.deleteShader(vsShader);
+              if (fsShader) gl.deleteShader(fsShader);
+              if (vao) gl.deleteVertexArray(vao);
+              gl.getExtension("WEBGL_lose_context")?.loseContext();
+            } catch {}
+            gl = null;
+            program = null;
+            vsShader = null;
+            fsShader = null;
+            vao = null;
+            uniforms = null;
+            glOk = false;
+          }
+          if (glCanvas) {
+            glCanvas.width = 0;
+            glCanvas.height = 0;
+          }
+          if (fgCanvas) {
+            fgCanvas.width = 0;
+            fgCanvas.height = 0;
+          }
+        };
       })();
     </script>
     <script type="module" src="/src/bootstrap.ts"></script>

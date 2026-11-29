@@ -4,25 +4,216 @@
  * From Uiverse.io by AqFox - https://uiverse.io/AqFox/young-dragon-29
  * MIT License, Copyright (c) AqFox (Aquilix)
  */
+/* oxlint-disable shadcn/no-unknown-classes -- scoped boot splash styles live in ./prismux-boot-splash.css */
 
-import { useState, type CSSProperties } from "react";
+import { msg, useGT } from "gt-react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import "./prismux-boot-splash.css";
 
 export const PRISMUX_BOOT_SPLASH_ID = "pmx-boot-splash";
 export const PRISMUX_BOOT_SPLASH_TEXT = "Prismux";
+export const PRISMUX_BOOT_SPLASH_SUBTITLE = "Multi-Agent Workbench · One Prism, Eight Agents";
 export const PRISMUX_BOOT_SPLASH_LETTERS = ["P", "r", "i", "s", "m", "u", "x"] as const;
 export const PRISMUX_BOOT_LETTER_DELAYS_SEC = [
   0.1, 0.205, 0.31, 0.415, 0.521, 0.626, 0.731,
 ] as const;
 export const PRISMUX_BOOT_CUBE_FACE_INDICES = [1, 2, 3, 4, 5, 6] as const;
-export const PRISMUX_BOOT_SPLASH_MIN_DURATION_MS = 850;
+export const PRISMUX_BOOT_SPLASH_MIN_DURATION_MS = 1250;
 export const PRISMUX_BOOT_SPLASH_FADE_MS = 380;
 export const PRISMUX_BOOT_SPLASH_DEFAULT_PREVIEW_MS = 1800;
+export const PRISMUX_BOOT_PRISM_X = 0.195;
+export const PRISMUX_BOOT_PRISM_Y = 0.56;
+
+export interface BootAgentDescriptor {
+  readonly id: string;
+  readonly name: string;
+  readonly color: string;
+  readonly lightColor: string;
+  readonly rgbVec: readonly [number, number, number];
+  readonly lightVec: readonly [number, number, number];
+  readonly glowRgba: string;
+  readonly x: number;
+  readonly y: number;
+  readonly scale: number;
+  readonly z: number;
+  readonly depth: number;
+  readonly revealDelay: number;
+  readonly beamDelay: number;
+  readonly floatDur: number;
+  readonly floatPhase: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export const PRISMUX_BOOT_AGENTS: ReadonlyArray<BootAgentDescriptor> = [
+  {
+    id: "glm",
+    name: "GLM",
+    color: "#FF386B",
+    lightColor: "#E11D48",
+    rgbVec: [1.0, 0.22, 0.42],
+    lightVec: [0.88, 0.08, 0.28],
+    glowRgba: "255, 56, 107",
+    x: 43.5,
+    y: 16.2,
+    scale: 0.88,
+    z: 2,
+    depth: 0.42,
+    revealDelay: 0.44,
+    beamDelay: 0.24,
+    floatDur: 5.4,
+    floatPhase: 0.1,
+    width: 433,
+    height: 620,
+  },
+  {
+    id: "claude",
+    name: "Claude",
+    color: "#FF7828",
+    lightColor: "#EA580C",
+    rgbVec: [1.0, 0.47, 0.16],
+    lightVec: [0.92, 0.32, 0.02],
+    glowRgba: "255, 120, 40",
+    x: 65.5,
+    y: 16.3,
+    scale: 0.88,
+    z: 3,
+    depth: 0.5,
+    revealDelay: 0.5,
+    beamDelay: 0.27,
+    floatDur: 6.1,
+    floatPhase: 1.4,
+    width: 411,
+    height: 620,
+  },
+  {
+    id: "grok",
+    name: "Grok",
+    color: "#FFD038",
+    lightColor: "#D97706",
+    rgbVec: [1.0, 0.82, 0.22],
+    lightVec: [0.86, 0.48, 0.0],
+    glowRgba: "255, 208, 56",
+    x: 89.5,
+    y: 17.4,
+    scale: 0.9,
+    z: 2,
+    depth: 0.46,
+    revealDelay: 0.56,
+    beamDelay: 0.3,
+    floatDur: 5.8,
+    floatPhase: 2.3,
+    width: 491,
+    height: 620,
+  },
+  {
+    id: "gpt",
+    name: "GPT",
+    color: "#2CEAA3",
+    lightColor: "#059669",
+    rgbVec: [0.17, 0.92, 0.64],
+    lightVec: [0.02, 0.62, 0.42],
+    glowRgba: "44, 234, 163",
+    x: 51.0,
+    y: 49.7,
+    scale: 0.92,
+    z: 5,
+    depth: 0.78,
+    revealDelay: 0.4,
+    beamDelay: 0.33,
+    floatDur: 5.2,
+    floatPhase: 0.8,
+    width: 462,
+    height: 620,
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek",
+    color: "#14D8FF",
+    lightColor: "#0284C7",
+    rgbVec: [0.08, 0.85, 1.0],
+    lightVec: [0.0, 0.54, 0.86],
+    glowRgba: "20, 216, 255",
+    x: 71.5,
+    y: 50.3,
+    scale: 0.92,
+    z: 5,
+    depth: 0.84,
+    revealDelay: 0.52,
+    beamDelay: 0.36,
+    floatDur: 5.6,
+    floatPhase: 1.9,
+    width: 520,
+    height: 620,
+  },
+  {
+    id: "qwen",
+    name: "Qwen",
+    color: "#5276FF",
+    lightColor: "#2563EB",
+    rgbVec: [0.32, 0.46, 1.0],
+    lightVec: [0.15, 0.36, 0.94],
+    glowRgba: "82, 118, 255",
+    x: 90.0,
+    y: 55.0,
+    scale: 0.91,
+    z: 3,
+    depth: 0.58,
+    revealDelay: 0.64,
+    beamDelay: 0.39,
+    floatDur: 6.4,
+    floatPhase: 3.1,
+    width: 473,
+    height: 620,
+  },
+  {
+    id: "gemini",
+    name: "Gemini",
+    color: "#A855F7",
+    lightColor: "#7C3AED",
+    rgbVec: [0.66, 0.33, 0.97],
+    lightVec: [0.5, 0.18, 0.92],
+    glowRgba: "168, 85, 247",
+    x: 68.5,
+    y: 83.6,
+    scale: 0.89,
+    z: 4,
+    depth: 0.72,
+    revealDelay: 0.6,
+    beamDelay: 0.42,
+    floatDur: 5.0,
+    floatPhase: 2.7,
+    width: 436,
+    height: 620,
+  },
+  {
+    id: "kimi",
+    name: "Kimi",
+    color: "#F464D8",
+    lightColor: "#C026D3",
+    rgbVec: [0.96, 0.39, 0.85],
+    lightVec: [0.78, 0.12, 0.78],
+    glowRgba: "244, 100, 216",
+    x: 45.0,
+    y: 83.5,
+    scale: 0.89,
+    z: 4,
+    depth: 0.68,
+    revealDelay: 0.54,
+    beamDelay: 0.45,
+    floatDur: 5.9,
+    floatPhase: 0.5,
+    width: 453,
+    height: 620,
+  },
+];
 
 declare global {
   interface Window {
     __pmxBootSplashStartedAt?: number;
+    __pmxBootSplashDispose?: (() => void) | undefined;
     __prismuxShowBootSplash?: (durationMs?: number) => () => void;
   }
 }
@@ -34,12 +225,49 @@ export function resolvePrismuxLogoSrc(): string {
   return "/prismux-logo.png";
 }
 
+export function resolveBootAgentSrc(agentId: string): string {
+  if (typeof window !== "undefined" && window.location?.protocol === "file:") {
+    return `./boot-agents/${agentId}.webp`;
+  }
+  return `/boot-agents/${agentId}.webp`;
+}
+
 function letterDelaySeconds(index: number): string {
   const preset = PRISMUX_BOOT_LETTER_DELAYS_SEC[index];
   if (preset !== undefined) {
     return `${preset}s`;
   }
   return `${Number((0.1 + index * 0.105).toFixed(3))}s`;
+}
+
+function buildUniqueLetterEntries(text: string): ReadonlyArray<{
+  readonly key: string;
+  readonly letter: string;
+  readonly delay: string;
+}> {
+  const counts = new Map<string, number>();
+  return Array.from(text).map((letter, idx) => {
+    const seen = (counts.get(letter) ?? 0) + 1;
+    counts.set(letter, seen);
+    return {
+      key: `${letter}-${seen}`,
+      letter,
+      delay: letterDelaySeconds(idx),
+    };
+  });
+}
+
+function computeAgentEnterOffset(agent: BootAgentDescriptor): {
+  readonly enterX: string;
+  readonly enterY: string;
+} {
+  const dx = agent.x - PRISMUX_BOOT_PRISM_X * 100;
+  const dy = agent.y - PRISMUX_BOOT_PRISM_Y * 100;
+  const len = Math.hypot(dx, dy) || 1;
+  return {
+    enterX: `${((-dx / len) * 68).toFixed(1)}px`,
+    enterY: `${((-dy / len) * 68).toFixed(1)}px`,
+  };
 }
 
 function PrismuxFallbackLogoSvg({ className }: { readonly className?: string }) {
@@ -51,30 +279,1299 @@ function PrismuxFallbackLogoSvg({ className }: { readonly className?: string }) 
       aria-hidden="true"
       className={className}
     >
-      <defs>
-        <linearGradient id="pmx-boot-prism-grad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#38bdf8" />
-          <stop offset="50%" stopColor="#818cf8" />
-          <stop offset="100%" stopColor="#f472b6" />
-        </linearGradient>
-      </defs>
-      <polygon
-        points="32,7 57,51 7,51"
-        fill="rgba(0, 77, 255, 0.18)"
-        stroke="url(#pmx-boot-prism-grad)"
-        strokeWidth="4"
-        strokeLinejoin="round"
-      />
-      <polygon points="32,20 45,45 19,45" fill="url(#pmx-boot-prism-grad)" opacity="0.88" />
+      <polygon points="32,7 57,51 7,51" className="pmx-boot-cube-fallback-outer" />
+      <polygon points="32,20 45,45 19,45" className="pmx-boot-cube-fallback-inner" />
     </svg>
   );
 }
 
 const FALLBACK_SVG_MARKUP =
   '<svg class="pmx-boot-cube-fallback" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" hidden>' +
-  '<polygon points="32,7 57,51 7,51" fill="rgba(0, 77, 255, 0.18)" stroke="#60a5fa" stroke-width="4" stroke-linejoin="round" />' +
-  '<polygon points="32,20 45,45 19,45" fill="#93c5fd" opacity="0.9" />' +
+  '<polygon points="32,7 57,51 7,51" class="pmx-boot-cube-fallback-outer" />' +
+  '<polygon points="32,20 45,45 19,45" class="pmx-boot-cube-fallback-inner" />' +
   "</svg>";
+
+export const PRISMUX_BOOT_VS_SRC = `#version 300 es
+  precision highp float;
+  const vec2 POS[4] = vec2[](
+    vec2(-1.0, -1.0),
+    vec2( 1.0, -1.0),
+    vec2(-1.0,  1.0),
+    vec2( 1.0,  1.0)
+  );
+  out vec2 vUv;
+  void main() {
+    vec2 p = POS[gl_VertexID];
+    vUv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    gl_Position = vec4(p, 0.0, 1.0);
+  }
+`;
+
+export const PRISMUX_BOOT_FS_SRC = `#version 300 es
+  precision highp float;
+
+  in vec2 vUv;
+  out vec4 fragColor;
+
+  uniform vec2 u_res;
+  uniform float u_time;
+  uniform float u_elapsed;
+  uniform vec2 u_mouse;
+  uniform float u_light;
+  uniform float u_reduced;
+  uniform vec4 u_beams[8];
+  uniform vec3 u_colors[8];
+  uniform vec3 u_lcolors[8];
+
+  const float PI = 3.14159265;
+
+  float clamp01(float v) { return clamp(v, 0.0, 1.0); }
+  float easeOutCubic(float t) { float u = clamp01(t); return 1.0 - pow(1.0 - u, 3.0); }
+  float easeOutExpo(float t) { float u = clamp01(t); return u >= 1.0 ? 1.0 : 1.0 - pow(2.0, -10.0 * u); }
+
+  mat2 rot2(float a) {
+    float c = cos(a), s = sin(a);
+    return mat2(c, -s, s, c);
+  }
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float fbm(vec2 p) {
+    float sum = 0.0;
+    float amp = 0.5;
+    mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
+    for (int i = 0; i < 4; i++) {
+      sum += amp * vnoise(p);
+      p = m * p * 2.03 + vec2(17.1, 31.7);
+      amp *= 0.5;
+    }
+    return sum;
+  }
+
+  vec3 thinFilmSpectrum(float t) {
+    vec3 a = vec3(0.56, 0.58, 0.64);
+    vec3 b = vec3(0.42, 0.40, 0.36);
+    vec3 c = vec3(1.00, 1.00, 1.00);
+    vec3 d = vec3(0.02, 0.14, 0.34);
+    return clamp(a + b * cos(6.28318 * (c * t + d)), 0.0, 1.0);
+  }
+
+  float sdSegment(vec2 p, vec2 a, vec2 b, out float proj) {
+    vec2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / max(1e-6, dot(ba, ba)), 0.0, 1.0);
+    proj = h;
+    return length(pa - ba * h);
+  }
+
+  vec3 acesFilmic(vec3 x) {
+    const float a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+  }
+
+  float sdEqTri2D(vec2 p, float r) {
+    const float k = 1.732050808;
+    p.x = abs(p.x) - r;
+    p.y = p.y + r / k;
+    if (p.x + k * p.y > 0.0) p = vec2(p.x - k * p.y, -k * p.x - p.y) * 0.5;
+    p.x -= clamp(p.x, -2.0 * r, 0.0);
+    return -length(p) * sign(p.y);
+  }
+
+  vec3 transformPrism(vec3 p, float t, vec2 mouse, float enterScale) {
+    p /= max(0.001, enterScale);
+    float gentleTiltX = 0.24 + sin(t * 0.55) * 0.04 + mouse.y * 0.22;
+    float spinY = 0.58 + sin(t * 0.34) * 0.14 + (1.0 - enterScale) * -0.85 + mouse.x * 0.34;
+    float rollZ = -0.05 + 0.03 * sin(t * 0.42);
+    p.xz *= rot2(spinY);
+    p.yz *= rot2(gentleTiltX);
+    p.xy *= rot2(rollZ);
+    return p;
+  }
+
+  float mapPrism(vec3 p, float t, vec2 mouse, float enterScale) {
+    vec3 tp = transformPrism(p, t, mouse, enterScale);
+    float d2 = sdEqTri2D(tp.xy, 0.70) - 0.13;
+    float halfZ = 0.28 + 0.062 * exp(-dot(tp.xy, tp.xy) * 2.1);
+    vec2 w = vec2(d2, abs(tp.z) - halfZ);
+    float d = min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - 0.088;
+    return d * enterScale;
+  }
+
+  vec3 calcNormal(vec3 p, float t, vec2 mouse, float enterScale) {
+    vec2 e = vec2(0.0014, 0.0);
+    return normalize(vec3(
+      mapPrism(p + e.xyy, t, mouse, enterScale) - mapPrism(p - e.xyy, t, mouse, enterScale),
+      mapPrism(p + e.yxy, t, mouse, enterScale) - mapPrism(p - e.yxy, t, mouse, enterScale),
+      mapPrism(p + e.yyx, t, mouse, enterScale) - mapPrism(p - e.yyx, t, mouse, enterScale)
+    ));
+  }
+
+  vec3 sampleStudioEnvironment(vec3 dir, vec2 uvNorm, float t, float introReveal, float lightMode) {
+    vec3 darkBase = mix(vec3(0.004, 0.010, 0.032), vec3(0.018, 0.042, 0.115), exp(-dot(uvNorm, uvNorm) * 1.4));
+    vec3 lightBase = mix(vec3(0.86, 0.91, 0.985), vec3(0.96, 0.978, 1.0), exp(-dot(uvNorm, uvNorm) * 1.0));
+
+    vec2 p = vec2(dir.x * 1.85, dir.y * 2.15 + dir.z * 0.35);
+    float slowT = t * 0.24;
+    float w1 = sin(p.x * 2.1 - slowT * 1.7 + sin(p.y * 2.4 + slowT));
+    float w2 = cos(p.x * 1.35 + p.y * 2.8 + slowT * 1.2 + 0.6 * sin(p.x * 3.1 - slowT));
+    float ribbonAxis = exp(-pow(p.y - 0.14 * w1 - 0.06 * w2 - dir.x * 0.09, 2.0) * 14.0);
+    float ribbonSecondary = exp(-pow(p.y + 0.11 + 0.16 * w2, 2.0) * 20.0);
+
+    float phase = fract(0.58 + dir.x * 0.32 + 0.12 * w1 + 0.03 * t);
+    vec3 iridA = thinFilmSpectrum(phase);
+    vec3 iridB = thinFilmSpectrum(phase + 0.22);
+
+    float softbox1 = exp(-pow(dir.y - 0.58, 2.0) * 26.0) * exp(-pow(dir.x - 0.20, 2.0) * 3.0);
+    float softbox2 = exp(-pow(dir.y + 0.62, 2.0) * 30.0) * exp(-pow(dir.x + 0.26, 2.0) * 3.4);
+    float horizonArc = exp(-pow(dir.y + 0.12 * sin(dir.x * 2.4), 2.0) * 42.0);
+
+    vec3 darkSilk =
+      iridA * ribbonAxis * 0.52 +
+      iridB * ribbonSecondary * 0.34 +
+      vec3(0.75, 0.90, 1.0) * (softbox1 * 0.92 + softbox2 * 0.38 + horizonArc * 0.28);
+
+    vec3 lightSilk =
+      mix(vec3(0.0), (iridA - 0.56) * 0.52, ribbonAxis) +
+      mix(vec3(0.0), (iridB - 0.56) * 0.34, ribbonSecondary) +
+      vec3(0.06, 0.16, 0.38) * (softbox1 * 0.28 + softbox2 * 0.18);
+
+    if (lightMode < 0.5) return darkBase + darkSilk * introReveal;
+    return lightBase + lightSilk * introReveal;
+  }
+
+  vec3 renderCosmicGalaxy(vec2 uv, float asp, float tLive, vec2 par) {
+    vec2 gCenter = vec2(0.47, 0.52) + par * 0.12;
+    vec2 gVec = uv - gCenter;
+    gVec.x *= asp;
+    vec2 gRot = rot2(-0.42) * gVec;
+
+    float bend = 0.07 * sin(gRot.x * 1.9 + 0.6) + 0.03 * cos(gRot.x * 3.5);
+    float distBand = gRot.y - bend;
+
+    vec2 warp = vec2(
+      fbm(gRot * 1.85 + vec2(tLive * 0.012, -tLive * 0.008)),
+      fbm(gRot * 1.85 + vec2(5.2 - tLive * 0.009, 1.3 + tLive * 0.011))
+    );
+    float galCloudA = fbm(gRot * vec2(1.4, 2.8) + warp * 0.95);
+    float galCloudB = fbm(gRot * vec2(2.6, 4.4) - warp * 0.75 + vec2(9.1, 3.4));
+    float dustLaneNoise = fbm(gRot * vec2(2.8, 7.2) + warp * 0.85);
+
+    float broadBand = exp(-distBand * distBand * 4.2);
+    float coreBand = exp(-distBand * distBand * 16.0);
+    float dustRift = smoothstep(0.38, 0.78, dustLaneNoise) * exp(-distBand * distBand * 26.0);
+
+    vec3 spaceVoid = mix(
+      vec3(0.006, 0.010, 0.032),
+      vec3(0.016, 0.030, 0.086),
+      exp(-dot((uv - vec2(0.45, 0.48)) * vec2(1.0, 1.1), (uv - vec2(0.45, 0.48)) * vec2(1.0, 1.1)) * 1.4)
+    );
+    vec3 galSapphire = vec3(0.08, 0.24, 0.60) * broadBand * (0.48 + 0.88 * galCloudA);
+    vec3 galViolet = vec3(0.30, 0.14, 0.56) * broadBand * smoothstep(0.35, 0.85, galCloudB) * 0.74;
+    vec3 galCoreGlow = mix(vec3(0.24, 0.50, 0.96), vec3(0.66, 0.44, 0.94), clamp01(gRot.x * 0.6 + 0.5))
+                     * coreBand * smoothstep(0.28, 0.82, galCloudA) * 0.56;
+    vec3 galRose = vec3(0.56, 0.18, 0.48) * coreBand * smoothstep(0.54, 0.90, galCloudB) * 0.36;
+
+    vec3 darkGal = spaceVoid + (galSapphire + galViolet + galCoreGlow + galRose) * (1.0 - dustRift * 0.68);
+    darkGal += vec3(0.025, 0.04, 0.12) * galCloudA * 0.45;
+
+    vec3 lightGal = mix(
+      vec3(0.955, 0.972, 1.0),
+      vec3(0.885, 0.928, 0.992),
+      smoothstep(0.0, 0.95, uv.y)
+    );
+    vec3 lightVeil = mix(vec3(0.82, 0.89, 1.0), vec3(0.90, 0.83, 0.98), clamp01(galCloudB));
+    lightGal = mix(lightGal, lightVeil, broadBand * smoothstep(0.32, 0.85, galCloudA) * 0.54);
+
+    vec3 col = mix(darkGal, lightGal, u_light);
+
+    float brandQuiet = smoothstep(0.14, 0.34, length((uv - vec2(0.16, 0.10)) * vec2(1.0, 1.65)));
+
+    {
+      vec2 stGrid = (uv + par * 0.05) * vec2(118.0 * asp, 118.0);
+      vec2 cell = floor(stGrid);
+      vec2 jit = (vec2(hash21(cell + 1.3), hash21(cell + 7.9)) - 0.5) * 0.78;
+      vec2 f = fract(stGrid) - 0.5 - jit;
+      float rnd = hash21(cell + 13.7);
+      float densityThresh = mix(0.962, 0.842, broadBand * (1.0 - dustRift * 0.6));
+      if (rnd > densityThresh) {
+        float tw = 0.55 + 0.45 * sin(tLive * (1.4 + rnd * 2.8) + rnd * 60.0);
+        float dotS = exp(-dot(f, f) * 86.0) * tw * brandQuiet;
+        vec3 starTint = mix(vec3(0.75, 0.88, 1.0), thinFilmSpectrum(fract(rnd * 19.3)), 0.35);
+        col += mix(starTint * 0.68, vec3(0.28, 0.42, 0.82) * 0.14, u_light) * dotS;
+      }
+    }
+
+    {
+      vec2 stGrid2 = (uv + par * 0.11) * vec2(40.0 * asp, 40.0);
+      vec2 cell2 = floor(stGrid2);
+      vec2 jit2 = (vec2(hash21(cell2 + 31.1), hash21(cell2 + 47.3)) - 0.5) * 0.72;
+      vec2 f2 = fract(stGrid2) - 0.5 - jit2;
+      float rnd2 = hash21(cell2 + 91.7);
+      if (rnd2 > 0.938) {
+        float tw2 = 0.58 + 0.42 * sin(tLive * (1.9 + rnd2 * 2.5) + rnd2 * 45.0);
+        float coreD = exp(-dot(f2, f2) * 78.0);
+        float crossRay = 0.0;
+        if (rnd2 > 0.980) {
+          crossRay = exp(-abs(f2.x) * 42.0) * exp(-abs(f2.y) * 5.2)
+                   + exp(-abs(f2.y) * 42.0) * exp(-abs(f2.x) * 5.2);
+          crossRay *= 0.44;
+        }
+        vec3 sHue = mix(vec3(1.0), thinFilmSpectrum(fract(rnd2 * 27.1)), 0.45);
+        col += mix(sHue * (coreD * 1.12 + crossRay), vec3(0.24, 0.38, 0.86) * (coreD * 0.25 + crossRay * 0.18), u_light) * tw2 * brandQuiet;
+      }
+    }
+
+    return col;
+  }
+
+  void main() {
+    float asp = u_res.x / max(1.0, u_res.y);
+    float tLive = u_time;
+    float el = u_elapsed;
+    vec2 par = vec2(u_mouse.x * 0.014 * asp, u_mouse.y * 0.014);
+    vec2 q = vec2(vUv.x * asp, vUv.y);
+
+    vec3 bgCol = renderCosmicGalaxy(vUv, asp, tLive, par);
+
+    float lev = (1.0 - u_reduced) * sin(tLive * 1.10) * 0.007;
+    vec2 pCenter = vec2(${PRISMUX_BOOT_PRISM_X.toFixed(3)} * asp, ${PRISMUX_BOOT_PRISM_Y.toFixed(3)} + lev) + par * 0.45;
+    float pRayScale = 0.258;
+    vec2 rayUV = vec2((q.x - pCenter.x) / pRayScale, -(q.y - pCenter.y) / pRayScale);
+
+    float awake = u_reduced > 0.5 ? 1.0 : clamp01(el / 0.72);
+    float easeOutQuint = 1.0 - pow(1.0 - awake, 5.0);
+    float enterScale = mix(0.72, 1.0, easeOutQuint);
+    float prismAlpha = u_reduced > 0.5 ? 1.0 : smoothstep(0.01, 0.26, el);
+
+    vec2 strikePt = pCenter + vec2(-0.088, 0.008);
+    vec2 dispExit = pCenter + vec2(0.068, -0.004);
+
+    vec3 opticalLight = vec3(0.0);
+    float whiteCoreMask = 0.0;
+    float whiteSheathMask = 0.0;
+
+    {
+      vec2 dp = q - pCenter;
+      float distP = length(dp);
+      float angle = atan(dp.y, dp.x);
+      float ring1 = exp(-abs(distP - 0.195) * 600.0);
+      float ring2 = exp(-abs(distP - 0.262) * 640.0);
+      float arc1 = smoothstep(-0.32, 0.66, sin(angle + 0.55 - tLive * 0.18));
+      float arc2 = smoothstep(-0.22, 0.72, cos(angle + 1.15 + tLive * 0.14));
+      vec3 ringCol1 = mix(vec3(0.55, 0.84, 1.0) * 0.52, vec3(0.20, 0.40, 0.86) * 0.32, u_light);
+      vec3 ringCol2 = mix(vec3(0.68, 0.58, 1.0) * 0.36, vec3(0.32, 0.36, 0.82) * 0.24, u_light);
+      opticalLight += (ringCol1 * ring1 * arc1 + ringCol2 * ring2 * arc2) * prismAlpha;
+    }
+
+    float pHalo = exp(-dot(q - pCenter, q - pCenter) * 20.0) * prismAlpha;
+    opticalLight += mix(vec3(0.20, 0.44, 0.94), vec3(0.16, 0.38, 0.84) * 0.18, u_light) * pHalo * 0.36;
+
+    float beamProg = u_reduced > 0.5 ? 1.0 : easeOutExpo(el / 0.30);
+    if (beamProg > 0.01) {
+      vec2 laserStart = vec2(-0.04 * asp, pCenter.y + 0.042) + par * 0.22;
+      vec2 laserEnd = mix(laserStart, strikePt + vec2(0.018, -0.002), beamProg);
+      float lp;
+      float dLaser = sdSegment(q, laserStart, laserEnd, lp);
+      float beamDir = dot(q - laserStart, normalize(laserEnd - laserStart));
+      if (beamDir >= -0.01) {
+        float pulse = 0.92 + 0.08 * sin(lp * 20.0 - tLive * 7.5);
+        float reveal = smoothstep(0.0, 0.08, beamProg);
+        float core = exp(-dLaser * 680.0);
+        float sheath = exp(-dLaser * 185.0) * pulse;
+        float aura = exp(-dLaser * 46.0);
+        whiteCoreMask = core * reveal;
+        whiteSheathMask = sheath * reveal;
+        opticalLight += (core * 3.6 * vec3(1.0) + sheath * 1.1 * vec3(0.86, 0.94, 1.0) + aura * 0.26 * vec3(0.74, 0.88, 1.0)) * reveal;
+      }
+    }
+
+    float fbmAura = fbm(vec2(q.x * 3.0 - tLive * 0.40, q.y * 4.8 + tLive * 0.14));
+    for (int i = 0; i < 8; i++) {
+      vec4 bm = u_beams[i];
+      float tNorm = u_reduced > 0.5 ? 1.0 : (el - bm.z) / 0.50;
+      if (tNorm <= 0.0) continue;
+      float prog = easeOutCubic(tNorm);
+
+      vec2 anchor = vec2(bm.x * asp, bm.y) + par * (0.45 + float(i) * 0.03);
+      float specFrac = float(i) / 7.0;
+      vec2 facetOrigin = dispExit + vec2(0.0, (specFrac - 0.5) * 0.072);
+      vec2 dir = normalize(anchor - facetOrigin);
+      float maxLen = (1.18 * asp - facetOrigin.x) / max(0.18, dir.x);
+
+      // Hard cutoff prevents ribbons from projecting backwards to the left of the prism.
+      float fwd = dot(q - facetOrigin, dir);
+      if (fwd <= -0.004) continue;
+      float birthMask = smoothstep(-0.002, 0.042, fwd);
+      float distProj = clamp(fwd / max(1e-4, maxLen), 0.0, 1.0);
+      if (distProj > prog + 0.08) continue;
+
+      float silkOffset = (fbmAura - 0.5) * 0.042 * smoothstep(0.0, 0.45, distProj)
+                       + sin(distProj * 8.0 - tLive * 1.7 + float(i) * 0.9) * 0.009 * smoothstep(0.0, 0.3, distProj);
+      vec2 perp = vec2(-dir.y, dir.x);
+      float perpDist = abs(dot(q - facetOrigin, perp) - silkOffset);
+
+      float halfW = mix(0.004, 0.042, smoothstep(0.0, 0.52, distProj));
+      float hoverBoost = 1.0 + bm.w * 0.55;
+      float tailFade = smoothstep(1.0, 0.42, distProj) * (0.74 + 0.26 * sin(distProj * 14.0 - tLive * 3.8 + float(i)));
+
+      float waveMask = birthMask * (1.0 - smoothstep(max(0.0, prog - 0.03), prog + 0.015, distProj));
+      float mist = exp(-pow(perpDist / halfW, 1.5)) * 0.40;
+      float silk = exp(-pow(perpDist / (halfW * 0.38), 1.8)) * 0.74;
+      float spine = exp(-perpDist * 400.0) * (1.15 + 0.38 * sin(distProj * 24.0 - tLive * 6.5));
+
+      vec3 rayCol = mix(u_colors[i], u_lcolors[i], u_light * 0.85);
+      vec3 coreMix = mix(vec3(1.0), rayCol, smoothstep(0.0, 0.18, distProj));
+      vec3 rib = (mist * rayCol + silk * mix(rayCol, vec3(1.0), 0.22) + spine * coreMix)
+               * tailFade * waveMask * hoverBoost * (1.0 + 0.28 * (fbmAura - 0.5));
+
+      float dAnchor = length(q - anchor);
+      float halo = exp(-dAnchor * dAnchor * 72.0) * 0.22 * smoothstep(0.25, 0.95, tNorm) * hoverBoost * birthMask;
+
+      float comet = 0.0;
+      if (u_reduced < 0.5 && tNorm < 1.25) {
+        vec2 headPt = facetOrigin + dir * (maxLen * prog);
+        float dh = length(q - headPt);
+        comet = exp(-dh * dh * 340.0) * sin(clamp01(tNorm / 1.25) * PI) * 1.35 * birthMask;
+      }
+
+      opticalLight += rib + rayCol * halo + mix(rayCol, vec3(1.0), 0.65) * comet;
+    }
+
+    float strikeAge = u_reduced > 0.5 ? 99.0 : (el - 0.22);
+    if (strikeAge > 0.0) {
+      float burst = strikeAge < 0.9 ? exp(-strikeAge * 3.6) : 0.0;
+      float shimmer = 0.88 + 0.12 * sin(tLive * 3.0);
+
+      if (u_reduced < 0.5 && strikeAge < 0.95) {
+        float p1 = easeOutCubic(strikeAge / 0.85);
+        float r1 = 0.04 + p1 * 0.42;
+        float ring1 = exp(-abs(length(q - pCenter) - r1) * 195.0) * (1.0 - p1) * 1.15;
+        opticalLight += vec3(0.70, 0.92, 1.0) * ring1;
+        if (strikeAge > 0.08) {
+          float p2 = easeOutCubic((strikeAge - 0.08) / 0.86);
+          float r2 = 0.03 + p2 * 0.56;
+          float ring2 = exp(-abs(length(q - pCenter) - r2) * 175.0) * (1.0 - p2) * 0.72;
+          opticalLight += vec3(0.68, 0.45, 1.0) * ring2;
+        }
+      }
+
+      vec2 fDelta = q - strikePt;
+      float flareStreak = exp(-abs(fDelta.y) * 290.0) * exp(-abs(fDelta.x) * mix(5.5, 2.5, burst));
+      vec3 flareHue = mix(vec3(0.86, 0.95, 1.0), vec3(0.75, 0.62, 1.0), smoothstep(0.0, 0.22, fDelta.x));
+      flareHue = mix(flareHue, vec3(1.0), exp(-abs(fDelta.x) * 20.0));
+      opticalLight += flareHue * flareStreak * (0.55 + burst * 1.65) * shimmer;
+    }
+
+    vec3 baseDark = bgCol + opticalLight;
+    float optEnergy = max(max(opticalLight.r, opticalLight.g), opticalLight.b);
+    vec3 optChroma = optEnergy > 0.001 ? opticalLight / optEnergy : vec3(1.0);
+    float inkMask = 1.0 - exp(-optEnergy * 1.15);
+    vec3 baseLight = mix(bgCol, mix(optChroma * 0.78, vec3(1.0), smoothstep(1.3, 3.2, optEnergy) * 0.72), inkMask * 0.74);
+
+    baseLight = mix(baseLight, vec3(0.36, 0.50, 0.74), clamp01(whiteSheathMask * 0.42));
+    baseLight = mix(baseLight, vec3(1.0), clamp01(whiteCoreMask * 0.96));
+
+    vec3 color = mix(baseDark, baseLight, u_light);
+
+    vec3 ro = vec3(u_mouse.x * 0.14, u_mouse.y * 0.10, 3.05);
+    vec3 rd = normalize(vec3(rayUV, -2.25));
+    float bSph = dot(ro, rd);
+    float cSph = dot(ro, ro) - 1.38 * 1.38;
+    float pixelWorld = 2.0 / (max(1.0, u_res.y) * pRayScale);
+
+    if (bSph * bSph - cSph > 0.0 && prismAlpha > 0.002) {
+      float tDist = 0.65;
+      float minDist = 10.0;
+      float bestT = 0.65;
+      bool hit1 = false;
+      for (int i = 0; i < 64; i++) {
+        vec3 p = ro + rd * tDist;
+        float d = mapPrism(p, tLive, u_mouse, enterScale);
+        if (d < minDist) { minDist = d; bestT = tDist; }
+        if (d < 0.0004) { hit1 = true; bestT = tDist; break; }
+        tDist += d * 0.78;
+        if (tDist > 5.0) break;
+      }
+
+      float edgeCov = hit1 ? 1.0 : smoothstep(pixelWorld * 1.65, 0.0, minDist);
+      if (edgeCov > 0.002) {
+        vec3 p1 = ro + rd * bestT;
+        vec3 N1 = calcNormal(p1, tLive, u_mouse, enterScale);
+        vec3 V1 = -rd;
+        float NdotV1 = max(dot(N1, V1), 0.001);
+
+        float F1 = 0.045 + 0.955 * pow(1.0 - NdotV1, 4.4);
+        float bevelRim1 = pow(1.0 - NdotV1, 2.6);
+        vec3 R1 = reflect(rd, N1);
+        vec3 reflEnv = sampleStudioEnvironment(R1, vUv - 0.5, tLive, 1.0, u_light);
+
+        vec3 rdIn = refract(rd, N1, 1.0 / 1.52);
+        if (dot(rdIn, rdIn) < 0.001) rdIn = rd;
+        rdIn = normalize(rdIn);
+
+        vec3 pIn = p1 - N1 * 0.014;
+        float tIn = 0.0;
+        for (int i = 0; i < 32; i++) {
+          float dIn = -mapPrism(pIn + rdIn * tIn, tLive, u_mouse, enterScale);
+          if (dIn < 0.0010) break;
+          tIn += max(dIn * 0.78, 0.003);
+          if (tIn > 2.4) break;
+        }
+        for (int k = 0; k < 2; k++) {
+          float dErr = -mapPrism(pIn + rdIn * tIn, tLive, u_mouse, enterScale);
+          tIn += dErr * 0.75;
+        }
+        float thick = clamp(tIn + 0.014, 0.05, 1.85);
+        vec3 p2 = pIn + rdIn * tIn;
+        vec3 N2in = -calcNormal(p2, tLive, u_mouse, enterScale);
+        if (dot(rdIn, N2in) > 0.0) N2in = -N2in;
+
+        vec3 reflIn = reflect(rdIn, N2in);
+        float cos2 = clamp(dot(-rdIn, N2in), 0.0, 1.0);
+        float fBack = pow(1.0 - cos2, 3.2);
+        vec3 rdSafeR = refract(rdIn, N2in, 1.32);
+        vec3 rdSafeG = refract(rdIn, N2in, 1.38);
+        vec3 rdSafeB = refract(rdIn, N2in, 1.44);
+        vec3 rdOutR = dot(rdSafeR, rdSafeR) > 0.001 ? normalize(mix(normalize(rdSafeR), reflIn, fBack * 0.68)) : reflIn;
+        vec3 rdOutG = dot(rdSafeG, rdSafeG) > 0.001 ? normalize(mix(normalize(rdSafeG), reflIn, fBack * 0.68)) : reflIn;
+        vec3 rdOutB = dot(rdSafeB, rdSafeB) > 0.001 ? normalize(mix(normalize(rdSafeB), reflIn, fBack * 0.68)) : reflIn;
+
+        vec2 uvRefr = clamp(vUv + mix(rdOutG.xy, -N1.xy, 0.35) * 0.055, 0.0, 1.0);
+        vec3 galBehind = renderCosmicGalaxy(uvRefr, asp, tLive, par);
+        vec3 studioR = sampleStudioEnvironment(rdOutR, rdOutR.xy * 0.25, tLive, 1.0, u_light);
+        vec3 studioG = sampleStudioEnvironment(rdOutG, rdOutG.xy * 0.28, tLive, 1.0, u_light);
+        vec3 studioB = sampleStudioEnvironment(rdOutB, rdOutB.xy * 0.31, tLive, 1.0, u_light);
+        vec3 exitDispersion = vec3(studioR.r, studioG.g, studioB.b);
+
+        float backRim = pow(1.0 - max(cos2, 0.001), 2.8);
+        float tirFactor = smoothstep(0.45, 0.92, fBack);
+        float fluidWave = sin(p1.x * 3.4 + p2.y * 2.6 - tLive * 0.55) * 0.5 + 0.5;
+        float iridPhase = fract(NdotV1 * 1.15 + N2in.x * 0.42 + fluidWave * 0.28 + thick * 0.25 + tLive * 0.04);
+        vec3 rimColor = thinFilmSpectrum(iridPhase);
+        vec3 tirColor = thinFilmSpectrum(fract(iridPhase + 0.28));
+
+        vec3 keyDir = normalize(vec3(-0.60 + 0.22 * cos(tLive * 0.45), 0.78, 0.76));
+        vec3 fillDir = normalize(vec3(0.78, -0.26, 0.58));
+        vec3 H1 = normalize(keyDir + V1);
+        vec3 H2 = normalize(fillDir + V1);
+        vec3 Hback = normalize(keyDir - rdIn);
+        float specKey = pow(max(dot(N1, H1), 0.0), 115.0);
+        float specFill = pow(max(dot(N1, H2), 0.0), 34.0);
+        float specBack = pow(max(dot(N2in, Hback), 0.0), 46.0);
+
+        vec3 tpMid = transformPrism(0.5 * (p1 + p2), tLive, u_mouse, enterScale);
+        float refrBend = exp(-abs(tpMid.y - (-0.05 * tpMid.x)) * mix(16.0, 4.8, clamp01(tpMid.x * 0.8 + 0.5)))
+                       * smoothstep(-0.82, 0.82, tpMid.x) * clamp01((el - 0.16) * 3.5);
+        vec3 internalRainbow = thinFilmSpectrum(fract(0.54 - tpMid.y * 0.65 + tpMid.x * 0.16));
+
+        vec3 beerDark = exp(-thick * vec3(1.18, 0.58, 0.18));
+        vec3 beerLight = exp(-thick * vec3(0.24, 0.12, 0.03));
+
+        vec3 interiorDark = (galBehind * 0.82 + exitDispersion * 0.60) * beerDark;
+        interiorDark += mix(vec3(0.28, 0.64, 1.0), tirColor, 0.70) * backRim * 0.74;
+        interiorDark += tirColor * tirFactor * 0.26;
+        interiorDark += vec3(0.86, 0.95, 1.0) * specBack * 0.56;
+        interiorDark += mix(vec3(1.0), internalRainbow, clamp01(tpMid.x * 0.75 + 0.38)) * refrBend * 0.42;
+
+        vec3 glassDark = mix(interiorDark, reflEnv, F1 * 0.82);
+        glassDark += mix(vec3(0.32, 0.64, 1.0), rimColor, 0.74) * (0.03 + 0.96 * bevelRim1);
+        glassDark += vec3(1.00, 0.99, 0.98) * specKey * 2.25;
+        glassDark += rimColor * specFill * 0.62;
+
+        vec3 quartzBody = mix(galBehind * vec3(0.88, 0.93, 1.0), exitDispersion, 0.42) * beerLight;
+        quartzBody = mix(quartzBody, mix(vec3(0.20, 0.42, 0.90), tirColor * 0.86, 0.56), backRim * 0.58);
+        quartzBody = mix(quartzBody, mix(quartzBody, tirColor * 0.88, 0.48), tirFactor * 0.30);
+        quartzBody += mix(vec3(1.0), internalRainbow * 0.92, clamp01(tpMid.x * 0.75 + 0.38)) * refrBend * 0.30;
+
+        vec3 glassLight = mix(quartzBody, mix(vec3(0.86, 0.92, 1.0), reflEnv, 0.62), F1 * 0.68);
+        glassLight = mix(glassLight, mix(vec3(0.18, 0.38, 0.88), rimColor * 0.82, 0.64), bevelRim1 * 0.74);
+        glassLight += vec3(1.0) * specKey * 1.75;
+        glassLight += mix(vec3(0.24, 0.46, 0.92), rimColor, 0.65) * specFill * 0.32;
+
+        vec3 glassFinal = mix(glassDark, glassLight, u_light);
+        float glassAlpha = mix(0.88, 1.0, max(bevelRim1, F1)) * prismAlpha * edgeCov;
+        color = mix(color, glassFinal, glassAlpha);
+      }
+    }
+
+    float exitKiss = exp(-dot(q - dispExit, q - dispExit) * 320.0) * prismAlpha * clamp01((el - 0.24) * 4.0);
+    color += mix(vec3(0.84, 0.95, 1.0) * 0.48, vec3(0.95, 0.98, 1.0) * 0.28, u_light) * exitKiss;
+
+    vec2 vDist = (vUv - 0.5) * vec2(1.06, 1.12);
+    if (u_light < 0.5) {
+      color *= smoothstep(1.20, 0.18, length(vDist) * 0.84);
+      color = acesFilmic(color * 1.12);
+    } else {
+      color *= mix(1.0, 0.955, smoothstep(0.28, 0.90, length(vDist)));
+      color = clamp(color, 0.0, 1.0);
+    }
+
+    float dither = (hash21(gl_FragCoord.xy + fract(tLive) * 100.0) - 0.5) / 255.0;
+    fragColor = vec4(clamp(color + dither, 0.0, 1.0), 1.0);
+  }
+`;
+
+function clamp01(value: number): number {
+  return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+function easeOutCubic(t: number): number {
+  const u = clamp01(t);
+  return 1 - Math.pow(1 - u, 3);
+}
+
+function easeOutExpo(t: number): number {
+  const u = clamp01(t);
+  return u >= 1 ? 1 : 1 - Math.pow(2, -10 * u);
+}
+
+function createMulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state |= 0;
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function drawFourPointStar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  color: string,
+  alpha: number,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, -radius);
+  ctx.quadraticCurveTo(0, 0, radius, 0);
+  ctx.quadraticCurveTo(0, 0, 0, radius);
+  ctx.quadraticCurveTo(0, 0, -radius, 0);
+  ctx.quadraticCurveTo(0, 0, 0, -radius);
+  ctx.fill();
+  ctx.restore();
+}
+
+function traceRoundedTriangle(
+  ctx: CanvasRenderingContext2D,
+  vertices: readonly [
+    readonly [number, number],
+    readonly [number, number],
+    readonly [number, number],
+  ],
+  cornerRadius: number,
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < 3; i++) {
+    const prev = vertices[(i + 2) % 3]!;
+    const curr = vertices[i]!;
+    const next = vertices[(i + 1) % 3]!;
+    const v1x = prev[0] - curr[0];
+    const v1y = prev[1] - curr[1];
+    const v2x = next[0] - curr[0];
+    const v2y = next[1] - curr[1];
+    const l1 = Math.hypot(v1x, v1y) || 1;
+    const l2 = Math.hypot(v2x, v2y) || 1;
+    const r = Math.min(cornerRadius, l1 * 0.25, l2 * 0.25);
+    const p1x = curr[0] + (v1x / l1) * r;
+    const p1y = curr[1] + (v1y / l1) * r;
+    const p2x = curr[0] + (v2x / l2) * r;
+    const p2y = curr[1] + (v2y / l2) * r;
+    if (i === 0) ctx.moveTo(p1x, p1y);
+    else ctx.lineTo(p1x, p1y);
+    ctx.quadraticCurveTo(curr[0], curr[1], p2x, p2y);
+  }
+  ctx.closePath();
+}
+
+interface FallbackStar {
+  readonly x: number;
+  readonly y: number;
+  readonly r: number;
+  readonly glint: boolean;
+  readonly phase: number;
+}
+
+function renderCanvas2DFallback(
+  ctx: CanvasRenderingContext2D,
+  stars: readonly FallbackStar[],
+  vw: number,
+  vh: number,
+  dpr: number,
+  elapsed: number,
+  timeSec: number,
+  parX: number,
+  parY: number,
+  isLight: boolean,
+  reducedMotion: boolean,
+  hoverWeights: Float32Array,
+): void {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const bgGrad = ctx.createLinearGradient(0, 0, vw, vh);
+  if (isLight) {
+    bgGrad.addColorStop(0, "#f4f7fe");
+    bgGrad.addColorStop(0.55, "#eaf0fc");
+    bgGrad.addColorStop(1, "#e2eafb");
+  } else {
+    bgGrad.addColorStop(0, "#030510");
+    bgGrad.addColorStop(0.5, "#08122b");
+    bgGrad.addColorStop(1, "#04081a");
+  }
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, vw, vh);
+
+  ctx.save();
+  ctx.translate(vw * 0.48 + parX * 0.12, vh * 0.52 + parY * 0.12);
+  ctx.rotate(-0.42);
+  const bandGrad = ctx.createLinearGradient(0, -vh * 0.28, 0, vh * 0.28);
+  bandGrad.addColorStop(0, "transparent");
+  bandGrad.addColorStop(0.5, isLight ? "rgba(99, 134, 244, 0.14)" : "rgba(56, 118, 255, 0.22)");
+  bandGrad.addColorStop(1, "transparent");
+  ctx.fillStyle = bandGrad;
+  ctx.fillRect(-vw, -vh * 0.3, vw * 2, vh * 0.6);
+  ctx.restore();
+
+  for (const star of stars) {
+    if (star.x < 0.36 && star.y < 0.18) continue;
+    const tw = reducedMotion ? 0.85 : 0.55 + 0.45 * Math.sin(timeSec * 2.1 + star.phase);
+    const sx = star.x * vw + parX * 0.08;
+    const sy = star.y * vh + parY * 0.08;
+    if (star.glint) {
+      drawFourPointStar(
+        ctx,
+        sx,
+        sy,
+        star.r * 3.4,
+        isLight ? "#60a5fa" : "#dbeafe",
+        tw * (isLight ? 0.32 : 0.72),
+      );
+    } else {
+      ctx.fillStyle = isLight ? "rgba(59, 130, 246, 0.25)" : "rgba(219, 234, 254, 0.78)";
+      ctx.globalAlpha = tw;
+      ctx.beginPath();
+      ctx.arc(sx, sy, star.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  const lev = reducedMotion ? 0 : Math.sin(timeSec * 1.1) * 0.007 * vh;
+  const pCenterX = PRISMUX_BOOT_PRISM_X * vw + parX * 0.45;
+  const pCenterY = PRISMUX_BOOT_PRISM_Y * vh + lev + parY * 0.45;
+  const asp = vw / Math.max(1, vh);
+  const strikeX = pCenterX - (0.088 / asp) * vw;
+  const strikeY = pCenterY + 0.008 * vh;
+  const dispX = pCenterX + (0.068 / asp) * vw;
+  const dispY = pCenterY - 0.004 * vh;
+
+  ctx.save();
+  ctx.globalCompositeOperation = isLight ? "source-over" : "screen";
+
+  const inProg = reducedMotion ? 1 : easeOutExpo(elapsed / 0.3);
+  if (inProg > 0.01) {
+    const startX = -0.04 * vw + parX * 0.22;
+    const startY = pCenterY + 0.042 * vh + parY * 0.22;
+    const endX = startX + (strikeX - startX) * inProg;
+    const endY = startY + (strikeY - startY) * inProg;
+    ctx.strokeStyle = isLight ? "rgba(96, 165, 250, 0.38)" : "rgba(186, 230, 253, 0.45)";
+    ctx.lineWidth = 8;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+  }
+
+  for (let i = 0; i < PRISMUX_BOOT_AGENTS.length; i++) {
+    const ag = PRISMUX_BOOT_AGENTS[i]!;
+    const tNorm = reducedMotion ? 1 : (elapsed - ag.beamDelay) / 0.5;
+    if (tNorm <= 0) continue;
+    const prog = easeOutCubic(tNorm);
+    const facetY = dispY + (i / 7 - 0.5) * 0.072 * vh;
+    const anchorX = (ag.x / 100) * vw + parX * (0.45 + i * 0.03);
+    const anchorY = (ag.y / 100) * vh + parY * (0.45 + i * 0.03);
+    const dx = anchorX - dispX;
+    const dy = anchorY - facetY;
+    const len = Math.hypot(dx, dy) || 1;
+    const maxLen = (1.18 * vw - dispX) / Math.max(0.18, dx / len);
+    const rayX = dispX + (dx / len) * maxLen * prog;
+    const rayY = facetY + (dy / len) * maxLen * prog;
+    if (rayX < dispX) continue;
+
+    const hoverBoost = 1 + (hoverWeights[i] ?? 0) * 0.55;
+    const grad = ctx.createLinearGradient(dispX, facetY, rayX, rayY);
+    grad.addColorStop(0, "rgba(255, 255, 255, 0.85)");
+    grad.addColorStop(
+      0.25,
+      `rgba(${ag.glowRgba}, ${Math.min(0.95, (isLight ? 0.34 : 0.48) * hoverBoost)})`,
+    );
+    grad.addColorStop(1, "transparent");
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = Math.max(10, vh * 0.032) * hoverBoost;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(dispX, facetY);
+    ctx.lineTo(rayX, rayY);
+    ctx.stroke();
+
+    ctx.strokeStyle = isLight ? `rgba(${ag.glowRgba}, 0.62)` : "rgba(255, 255, 255, 0.65)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(dispX, facetY);
+    ctx.lineTo(rayX, rayY);
+    ctx.stroke();
+  }
+
+  const radius = Math.min(vw, vh) * 0.165;
+  const rotAngle = 0.06 + (reducedMotion ? 0 : Math.sin(timeSec * 0.42) * 0.04);
+  const vertices: [
+    readonly [number, number],
+    readonly [number, number],
+    readonly [number, number],
+  ] = [
+    [
+      pCenterX + Math.cos(-Math.PI / 2 + rotAngle) * radius,
+      pCenterY + Math.sin(-Math.PI / 2 + rotAngle) * radius,
+    ],
+    [
+      pCenterX + Math.cos(Math.PI / 6 + rotAngle) * radius,
+      pCenterY + Math.sin(Math.PI / 6 + rotAngle) * radius,
+    ],
+    [
+      pCenterX + Math.cos((5 * Math.PI) / 6 + rotAngle) * radius,
+      pCenterY + Math.sin((5 * Math.PI) / 6 + rotAngle) * radius,
+    ],
+  ];
+
+  traceRoundedTriangle(ctx, vertices, radius * 0.22);
+  const bodyGrad = ctx.createLinearGradient(
+    pCenterX - radius,
+    pCenterY - radius,
+    pCenterX + radius,
+    pCenterY + radius,
+  );
+  if (isLight) {
+    bodyGrad.addColorStop(0, "rgba(255, 255, 255, 0.84)");
+    bodyGrad.addColorStop(0.55, "rgba(191, 219, 254, 0.56)");
+    bodyGrad.addColorStop(1, "rgba(199, 210, 254, 0.72)");
+  } else {
+    bodyGrad.addColorStop(0, "rgba(186, 230, 253, 0.34)");
+    bodyGrad.addColorStop(0.5, "rgba(56, 189, 248, 0.18)");
+    bodyGrad.addColorStop(1, "rgba(168, 85, 247, 0.30)");
+  }
+  ctx.fillStyle = bodyGrad;
+  ctx.fill();
+
+  const rimGrad = ctx.createLinearGradient(
+    pCenterX - radius,
+    pCenterY - radius,
+    pCenterX + radius,
+    pCenterY + radius,
+  );
+  rimGrad.addColorStop(0, isLight ? "rgba(37, 99, 235, 0.75)" : "rgba(224, 242, 254, 0.92)");
+  rimGrad.addColorStop(0.5, "rgba(56, 189, 248, 0.78)");
+  rimGrad.addColorStop(1, "rgba(192, 132, 252, 0.82)");
+  ctx.strokeStyle = rimGrad;
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+const stageDisposers = new WeakMap<HTMLElement, () => void>();
+
+function disposeBootSplashRuntime(splash: HTMLElement | null): void {
+  if (splash) {
+    const disposer = stageDisposers.get(splash);
+    if (disposer) {
+      stageDisposers.delete(splash);
+      try {
+        disposer();
+      } catch {}
+    }
+  }
+  if (typeof window !== "undefined" && typeof window.__pmxBootSplashDispose === "function") {
+    const coldStartDispose = window.__pmxBootSplashDispose;
+    window.__pmxBootSplashDispose = undefined;
+    try {
+      coldStartDispose();
+    } catch {}
+  }
+}
+
+export function mountPrismuxBootStage(root: HTMLElement): () => void {
+  if (typeof window === "undefined" || typeof root.querySelector !== "function") {
+    return () => {};
+  }
+
+  const glCanvas = root.querySelector<HTMLCanvasElement>("#pmx-gl-canvas");
+  const fgCanvas = root.querySelector<HTMLCanvasElement>("#pmx-fg-canvas");
+  const brandLockup = root.querySelector<HTMLElement>(
+    '#pmx-brand-lockup, [data-pmx-brand-lockup="true"]',
+  );
+  const agentEls = Array.from(root.querySelectorAll<HTMLElement>(".pmx-agent"));
+  const fgCtx = fgCanvas?.getContext?.("2d", { alpha: true }) ?? null;
+
+  let disposed = false;
+  let rafId = 0;
+  let vw = window.innerWidth || 1280;
+  let vh = window.innerHeight || 800;
+  let glDpr = 1;
+  let fgDpr = 1;
+  let startTime =
+    typeof performance !== "undefined" && typeof performance.now === "function"
+      ? performance.now()
+      : Date.now();
+
+  const mediaQuery =
+    typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : null;
+  let reducedMotion = Boolean(mediaQuery?.matches);
+  let isLight =
+    typeof document !== "undefined" ? !document.documentElement.classList.contains("dark") : false;
+  let hoveredIdx = -1;
+  const hoverWeights = new Float32Array(8);
+  let targetMx = 0;
+  let targetMy = 0;
+  let mx = 0;
+  let my = 0;
+
+  const rand = createMulberry32(20261129);
+  const incomingMotes = Array.from({ length: 24 }, () => ({
+    t: rand(),
+    speed: 0.42 + rand() * 0.45,
+    spread: (rand() - 0.5) * 0.009,
+    size: 0.8 + rand() * 1.4,
+    phase: rand() * Math.PI * 2,
+  }));
+  const motes = Array.from({ length: 112 }, (_, i) => ({
+    beamIdx: i % PRISMUX_BOOT_AGENTS.length,
+    t: 0.04 + rand() * 0.94,
+    speed: 0.065 + rand() * 0.11,
+    spread: (rand() - 0.5) * 0.036,
+    size: 0.85 + rand() * 2.1,
+    star: rand() > 0.78,
+    phase: rand() * Math.PI * 2,
+  }));
+  const fallbackStars: ReadonlyArray<FallbackStar> = Array.from({ length: 84 }, () => ({
+    x: rand(),
+    y: rand(),
+    r: 0.7 + rand() * 1.4,
+    glint: rand() > 0.88,
+    phase: rand() * Math.PI * 2,
+  }));
+
+  let gl: WebGL2RenderingContext | null = null;
+  let program: WebGLProgram | null = null;
+  let vsShader: WebGLShader | null = null;
+  let fsShader: WebGLShader | null = null;
+  let vao: WebGLVertexArrayObject | null = null;
+  let glOk = false;
+  let uniforms: {
+    res: WebGLUniformLocation | null;
+    time: WebGLUniformLocation | null;
+    elapsed: WebGLUniformLocation | null;
+    mouse: WebGLUniformLocation | null;
+    light: WebGLUniformLocation | null;
+    reduced: WebGLUniformLocation | null;
+    beams: WebGLUniformLocation | null;
+    colors: WebGLUniformLocation | null;
+    lcolors: WebGLUniformLocation | null;
+  } | null = null;
+
+  const initWebGL2 = (): boolean => {
+    if (!glCanvas) return false;
+    try {
+      gl = glCanvas.getContext("webgl2", {
+        alpha: false,
+        antialias: false,
+        powerPreference: "high-performance",
+      });
+    } catch {
+      gl = null;
+    }
+    if (!gl) return false;
+    const context = gl;
+
+    const compile = (type: number, src: string): WebGLShader | null => {
+      const shader = context.createShader(type);
+      if (!shader) return null;
+      context.shaderSource(shader, src);
+      context.compileShader(shader);
+      if (!context.getShaderParameter(shader, context.COMPILE_STATUS)) {
+        context.deleteShader(shader);
+        return null;
+      }
+      return shader;
+    };
+
+    vsShader = compile(context.VERTEX_SHADER, PRISMUX_BOOT_VS_SRC);
+    fsShader = compile(context.FRAGMENT_SHADER, PRISMUX_BOOT_FS_SRC);
+    if (!vsShader || !fsShader) return false;
+
+    program = context.createProgram();
+    if (!program) return false;
+    context.attachShader(program, vsShader);
+    context.attachShader(program, fsShader);
+    context.linkProgram(program);
+    if (!context.getProgramParameter(program, context.LINK_STATUS)) {
+      return false;
+    }
+
+    vao = context.createVertexArray();
+    context.bindVertexArray(vao);
+    uniforms = {
+      res: context.getUniformLocation(program, "u_res"),
+      time: context.getUniformLocation(program, "u_time"),
+      elapsed: context.getUniformLocation(program, "u_elapsed"),
+      mouse: context.getUniformLocation(program, "u_mouse"),
+      light: context.getUniformLocation(program, "u_light"),
+      reduced: context.getUniformLocation(program, "u_reduced"),
+      beams: context.getUniformLocation(program, "u_beams"),
+      colors: context.getUniformLocation(program, "u_colors"),
+      lcolors: context.getUniformLocation(program, "u_lcolors"),
+    };
+    return true;
+  };
+
+  glOk = initWebGL2();
+  const fallbackCtx = !glOk ? (glCanvas?.getContext?.("2d", { alpha: false }) ?? null) : null;
+
+  const beamsArr = new Float32Array(32);
+  const colsArr = new Float32Array(24);
+  const lcolsArr = new Float32Array(24);
+  for (let i = 0; i < PRISMUX_BOOT_AGENTS.length; i++) {
+    const ag = PRISMUX_BOOT_AGENTS[i]!;
+    beamsArr[i * 4 + 0] = ag.x / 100;
+    beamsArr[i * 4 + 1] = ag.y / 100;
+    beamsArr[i * 4 + 2] = ag.beamDelay;
+    colsArr[i * 3 + 0] = ag.rgbVec[0];
+    colsArr[i * 3 + 1] = ag.rgbVec[1];
+    colsArr[i * 3 + 2] = ag.rgbVec[2];
+    lcolsArr[i * 3 + 0] = ag.lightVec[0];
+    lcolsArr[i * 3 + 1] = ag.lightVec[1];
+    lcolsArr[i * 3 + 2] = ag.lightVec[2];
+  }
+
+  const resize = () => {
+    vw = window.innerWidth || 1280;
+    vh = window.innerHeight || 800;
+    const rawDpr = window.devicePixelRatio || 1;
+    glDpr = Math.min(rawDpr, 1.35);
+    fgDpr = Math.min(rawDpr, 1.5);
+
+    if (glCanvas) {
+      glCanvas.width = Math.round(vw * glDpr);
+      glCanvas.height = Math.round(vh * glDpr);
+      glCanvas.style.width = `${vw}px`;
+      glCanvas.style.height = `${vh}px`;
+    }
+    if (fgCanvas) {
+      fgCanvas.width = Math.round(vw * fgDpr);
+      fgCanvas.height = Math.round(vh * fgDpr);
+      fgCanvas.style.width = `${vw}px`;
+      fgCanvas.style.height = `${vh}px`;
+    }
+  };
+
+  const renderForegroundFX = (
+    elapsed: number,
+    timeSec: number,
+    dt: number,
+    parX: number,
+    parY: number,
+  ) => {
+    if (!fgCtx) return;
+    fgCtx.setTransform(fgDpr, 0, 0, fgDpr, 0, 0);
+    fgCtx.clearRect(0, 0, vw, vh);
+    fgCtx.save();
+    fgCtx.globalCompositeOperation = isLight ? "source-over" : "screen";
+
+    const asp = vw / Math.max(1, vh);
+    const pCenterPxX = PRISMUX_BOOT_PRISM_X * vw + parX * 0.45;
+    const pCenterPxY = PRISMUX_BOOT_PRISM_Y * vh + parY * 0.45;
+
+    const inProg = reducedMotion ? 1 : clamp01(elapsed / 0.3);
+    if (inProg > 0.08) {
+      const startX = -0.04 * vw + parX * 0.22;
+      const startY = (PRISMUX_BOOT_PRISM_Y + 0.042) * vh + parY * 0.22;
+      const endX = pCenterPxX - (0.088 / asp) * vw;
+      const endY = pCenterPxY + 0.008 * vh;
+      for (const mParticle of incomingMotes) {
+        if (!reducedMotion) {
+          mParticle.t += mParticle.speed * dt;
+          if (mParticle.t > 1) mParticle.t -= 1;
+        }
+        if (mParticle.t > inProg) continue;
+        const px = startX + (endX - startX) * mParticle.t;
+        const py = startY + (endY - startY) * mParticle.t + mParticle.spread * vh;
+        const alpha = Math.sin(clamp01(mParticle.t) * Math.PI) * inProg * (isLight ? 0.42 : 0.82);
+        fgCtx.fillStyle = isLight ? "#E0F2FE" : "#FFFFFF";
+        fgCtx.globalAlpha = alpha;
+        fgCtx.beginPath();
+        fgCtx.arc(px, py, mParticle.size, 0, Math.PI * 2);
+        fgCtx.fill();
+      }
+    }
+
+    const dispX = pCenterPxX + (0.068 / asp) * vw;
+    const dispY = pCenterPxY - 0.004 * vh;
+
+    for (const mParticle of motes) {
+      const ag = PRISMUX_BOOT_AGENTS[mParticle.beamIdx]!;
+      const bProg = reducedMotion ? 1 : clamp01((elapsed - ag.beamDelay) / 0.5);
+      if (bProg <= 0.14) continue;
+
+      if (!reducedMotion) {
+        mParticle.t += mParticle.speed * dt;
+        if (mParticle.t > 1) mParticle.t = 0.02 + (mParticle.t - 1);
+      }
+      if (mParticle.t > bProg) continue;
+
+      const ax = (ag.x / 100) * vw + parX * ag.depth;
+      const ay = (ag.y / 100) * vh + parY * ag.depth;
+      const ex = dispX + (ax - dispX) * 1.48;
+      const ey = dispY + (ay - dispY) * 1.48;
+      const px = dispX + (ex - dispX) * mParticle.t;
+      const py =
+        dispY +
+        (ey - dispY) * mParticle.t +
+        mParticle.spread * vh * (0.25 + mParticle.t * 0.9) +
+        Math.sin(timeSec * 1.8 + mParticle.phase) * 5;
+      if (px < dispX) continue;
+
+      const fade = Math.sin(clamp01(mParticle.t) * Math.PI) * bProg;
+      const twinkle = 0.52 + 0.48 * Math.sin(timeSec * 4.2 + mParticle.phase);
+      const alpha = fade * twinkle * (isLight ? 0.56 : 0.82);
+
+      if (mParticle.star) {
+        drawFourPointStar(
+          fgCtx,
+          px,
+          py,
+          mParticle.size * 2.8,
+          isLight ? ag.lightColor : "#ffffff",
+          alpha,
+        );
+      } else {
+        fgCtx.fillStyle = isLight ? ag.lightColor : ag.color;
+        fgCtx.globalAlpha = alpha;
+        fgCtx.beginPath();
+        fgCtx.arc(px, py, mParticle.size, 0, Math.PI * 2);
+        fgCtx.fill();
+      }
+    }
+
+    fgCtx.restore();
+  };
+
+  let lastFrame = startTime;
+  const tick = (now: number) => {
+    if (disposed) return;
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastFrame) / 1000));
+    lastFrame = now;
+    const elapsed = (now - startTime) / 1000;
+    const timeSec = now / 1000;
+
+    mx += (targetMx - mx) * Math.min(1, dt * 8);
+    my += (targetMy - my) * Math.min(1, dt * 8);
+    const parX = mx * 16;
+    const parY = my * 12;
+
+    for (let i = 0; i < 8; i++) {
+      const target = hoveredIdx === i ? 1.0 : 0.0;
+      hoverWeights[i] =
+        (hoverWeights[i] ?? 0) + (target - (hoverWeights[i] ?? 0)) * Math.min(1, dt * 10);
+    }
+
+    if (brandLockup) {
+      brandLockup.style.setProperty("--px", `${(parX * 0.18).toFixed(2)}px`);
+      brandLockup.style.setProperty("--py", `${(parY * 0.18).toFixed(2)}px`);
+    }
+    for (const el of agentEls) {
+      const depth = parseFloat(el.dataset.depth || "0.6");
+      el.style.setProperty("--px", `${(parX * depth).toFixed(2)}px`);
+      el.style.setProperty("--py", `${(parY * depth).toFixed(2)}px`);
+    }
+
+    if (glOk && gl && program && uniforms && glCanvas) {
+      gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+      gl.useProgram(program);
+      gl.bindVertexArray(vao);
+      gl.uniform2f(uniforms.res, glCanvas.width, glCanvas.height);
+      gl.uniform1f(uniforms.time, timeSec);
+      gl.uniform1f(uniforms.elapsed, elapsed);
+      gl.uniform2f(uniforms.mouse, mx, my);
+      gl.uniform1f(uniforms.light, isLight ? 1.0 : 0.0);
+      gl.uniform1f(uniforms.reduced, reducedMotion ? 1.0 : 0.0);
+      for (let i = 0; i < 8; i++) {
+        beamsArr[i * 4 + 3] = hoverWeights[i] ?? 0;
+      }
+      gl.uniform4fv(uniforms.beams, beamsArr);
+      gl.uniform3fv(uniforms.colors, colsArr);
+      gl.uniform3fv(uniforms.lcolors, lcolsArr);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    } else if (fallbackCtx) {
+      renderCanvas2DFallback(
+        fallbackCtx,
+        fallbackStars,
+        vw,
+        vh,
+        glDpr,
+        elapsed,
+        timeSec,
+        parX,
+        parY,
+        isLight,
+        reducedMotion,
+        hoverWeights,
+      );
+    }
+
+    renderForegroundFX(elapsed, timeSec, dt, parX, parY);
+    if (!disposed && typeof window.requestAnimationFrame === "function") {
+      rafId = window.requestAnimationFrame(tick);
+    }
+  };
+
+  const handlePointerMove = (e: PointerEvent) => {
+    targetMx = (e.clientX / Math.max(1, vw) - 0.5) * 2;
+    targetMy = (e.clientY / Math.max(1, vh) - 0.5) * 2;
+  };
+
+  const handleContextLost = (e: Event) => {
+    e.preventDefault();
+    glOk = false;
+  };
+
+  const handleMotionChange = (e: MediaQueryListEvent) => {
+    reducedMotion = e.matches;
+    root.classList.toggle("is-reduced-motion", reducedMotion);
+  };
+
+  const agentCleanupHandlers: Array<() => void> = [];
+  agentEls.forEach((el, idx) => {
+    const onEnter = () => {
+      hoveredIdx = idx;
+    };
+    const onLeave = () => {
+      if (hoveredIdx === idx) hoveredIdx = -1;
+    };
+    el.addEventListener("pointerenter", onEnter);
+    el.addEventListener("pointerleave", onLeave);
+    agentCleanupHandlers.push(() => {
+      el.removeEventListener("pointerenter", onEnter);
+      el.removeEventListener("pointerleave", onLeave);
+    });
+  });
+
+  window.addEventListener("resize", resize, { passive: true });
+  window.addEventListener("pointermove", handlePointerMove, { passive: true });
+  glCanvas?.addEventListener("webglcontextlost", handleContextLost);
+  mediaQuery?.addEventListener?.("change", handleMotionChange);
+
+  let themeObserver: MutationObserver | null = null;
+  if (typeof MutationObserver === "function" && typeof document !== "undefined") {
+    themeObserver = new MutationObserver(() => {
+      isLight = !document.documentElement.classList.contains("dark");
+    });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+  }
+
+  resize();
+  if (reducedMotion) root.classList.add("is-reduced-motion");
+
+  if (typeof window.requestAnimationFrame === "function") {
+    rafId = window.requestAnimationFrame(() => {
+      if (disposed) return;
+      startTime =
+        typeof performance !== "undefined" && typeof performance.now === "function"
+          ? performance.now()
+          : Date.now();
+      lastFrame = startTime;
+      root.classList.add("is-ready");
+      rafId = window.requestAnimationFrame(tick);
+    });
+  } else {
+    root.classList.add("is-ready");
+  }
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (rafId && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    window.removeEventListener("resize", resize);
+    window.removeEventListener("pointermove", handlePointerMove);
+    glCanvas?.removeEventListener("webglcontextlost", handleContextLost);
+    mediaQuery?.removeEventListener?.("change", handleMotionChange);
+    for (const off of agentCleanupHandlers) off();
+    themeObserver?.disconnect();
+    themeObserver = null;
+
+    if (gl) {
+      try {
+        if (program) gl.deleteProgram(program);
+        if (vsShader) gl.deleteShader(vsShader);
+        if (fsShader) gl.deleteShader(fsShader);
+        if (vao) gl.deleteVertexArray(vao);
+        gl.getExtension("WEBGL_lose_context")?.loseContext();
+      } catch {}
+      gl = null;
+      program = null;
+      vsShader = null;
+      fsShader = null;
+      vao = null;
+      uniforms = null;
+      glOk = false;
+    }
+    if (glCanvas) {
+      glCanvas.width = 0;
+      glCanvas.height = 0;
+    }
+    if (fgCanvas) {
+      fgCanvas.width = 0;
+      fgCanvas.height = 0;
+    }
+  };
+
+  stageDisposers.set(root, dispose);
+  return dispose;
+}
 
 export interface PrismuxPrismLoaderProps {
   readonly text?: string;
@@ -84,30 +1581,31 @@ export interface PrismuxPrismLoaderProps {
 
 /**
  * Center-stage prism grating text scanner adapted from dexter-st/wicked-elephant-4 (MIT).
- * Renders pure split letters illuminated by a vertical optical grating rainbow sweep.
+ * Kept exported for compatibility and standalone loader usage.
  */
 export function PrismuxPrismLoader({
   text = PRISMUX_BOOT_SPLASH_TEXT,
   className,
   ariaLabel,
 }: PrismuxPrismLoaderProps) {
-  const letters = Array.from(text);
+  const entries = buildUniqueLetterEntries(text);
+  const resolvedAriaLabel = ariaLabel ?? m(msg("Prismux loading"));
   return (
     <div
       className={cn("pmx-boot-loader-wrapper", className)}
       data-pmx-prism-loader="true"
       role="status"
-      aria-label={ariaLabel ?? `${text} loading`}
+      aria-label={resolvedAriaLabel}
     >
-      {letters.map((letter, index) => (
+      {entries.map((entry) => (
         <span
-          key={`${index}-${letter}`}
+          key={entry.key}
           className="pmx-boot-loader-letter"
-          data-pmx-loader-letter={letter}
-          style={{ animationDelay: letterDelaySeconds(index) }}
+          data-pmx-loader-letter={entry.letter}
+          style={{ animationDelay: entry.delay }}
           aria-hidden="true"
         >
-          {letter === " " ? "\u00A0" : letter}
+          {entry.letter === " " ? "\u00A0" : entry.letter}
         </span>
       ))}
       <div className="pmx-boot-loader-beam" data-pmx-loader-beam="true" aria-hidden="true" />
@@ -130,10 +1628,11 @@ export function PrismuxLogoCubeSpinner({
   size = 44,
   logoSrc,
   className,
-  ariaLabel = "Prismux loading cube",
+  ariaLabel,
 }: PrismuxLogoCubeSpinnerProps) {
   const [logoFailed, setLogoFailed] = useState(false);
   const resolvedLogoSrc = logoSrc ?? resolvePrismuxLogoSrc();
+  const resolvedAriaLabel = ariaLabel ?? m(msg("Prismux loading cube"));
   const cubeStyle = {
     "--pmx-cube-size": `${size}px`,
   } as CSSProperties;
@@ -144,7 +1643,7 @@ export function PrismuxLogoCubeSpinner({
       style={cubeStyle}
       data-pmx-logo-cube="true"
       role="img"
-      aria-label={ariaLabel}
+      aria-label={resolvedAriaLabel}
     >
       {PRISMUX_BOOT_CUBE_FACE_INDICES.map((faceIndex) => (
         <div
@@ -172,34 +1671,127 @@ export function PrismuxLogoCubeSpinner({
 }
 
 export interface PrismuxBootSplashViewProps {
-  readonly text?: string;
+  readonly subtitle?: string;
   readonly cubeSize?: number;
   readonly logoSrc?: string;
   readonly leaving?: boolean;
   readonly className?: string;
+  readonly ariaLabel?: string;
 }
 
 /**
- * Fullscreen boot splash composition:
- * - Center stage: pure-text Prismux prism grating scanner
- * - Bottom-right corner: 6-face 3D rotating Prismux logo cube
+ * Fullscreen V4.2 Prismux boot splash: WebGL2 volumetric prism + Canvas 2D fallback,
+ * 8 Celestial Crescent sprites, upper-left brand lockup, and 44px corner 3D cube.
  */
 export function PrismuxBootSplashView({
-  text = PRISMUX_BOOT_SPLASH_TEXT,
+  subtitle,
   cubeSize = 44,
   logoSrc,
   leaving = false,
   className,
+  ariaLabel,
 }: PrismuxBootSplashViewProps) {
+  const gt = useGT();
+  const overlayRef = useRef<HTMLDivElement | null>(null);
+  const resolvedLogoSrc = logoSrc ?? resolvePrismuxLogoSrc();
+  const resolvedSubtitle = subtitle ?? gt("Multi-Agent Workbench · One Prism, Eight Agents");
+  const resolvedAriaLabel = ariaLabel ?? gt("Prismux loading");
+  const resolvedCubeAriaLabel = gt("Prismux loading cube");
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- manages imperative WebGL2/Canvas2D boot stage RAF loop and window listeners until unmount
+  useEffect(() => {
+    const el = overlayRef.current;
+    if (!el) return;
+    return mountPrismuxBootStage(el);
+  }, []);
+
   return (
     <div
+      ref={overlayRef}
       className={cn("pmx-boot-splash-overlay", leaving && "pmx-boot-splash-leaving", className)}
       data-pmx-boot-splash="true"
       data-pmx-boot-splash-state={leaving ? "leaving" : "visible"}
+      role="status"
+      aria-label={resolvedAriaLabel}
     >
-      <PrismuxPrismLoader text={text} />
+      <canvas id="pmx-gl-canvas" className="pmx-stage-canvas" aria-hidden="true" />
+
+      <div className="pmx-agents-stage">
+        {PRISMUX_BOOT_AGENTS.map((agent) => {
+          const { enterX, enterY } = computeAgentEnterOffset(agent);
+          const agentStyle = {
+            "--ax": `${agent.x}%`,
+            "--ay": `${agent.y}%`,
+            "--ascale": agent.scale,
+            "--az": agent.z,
+            "--ac": agent.color,
+            "--ac-light": agent.lightColor,
+            "--ac-rgb": agent.glowRgba,
+            "--delay": `${agent.revealDelay}s`,
+            "--enter-x": enterX,
+            "--enter-y": enterY,
+            "--float-dur": `${agent.floatDur}s`,
+            "--float-delay": `-${agent.floatPhase}s`,
+            zIndex: agent.z,
+          } as CSSProperties;
+          return (
+            <div
+              key={agent.id}
+              className="pmx-agent"
+              data-agent-id={agent.id}
+              data-depth={agent.depth}
+              style={agentStyle}
+            >
+              <div className="pmx-agent-float">
+                <div className="pmx-agent-sprite-wrap">
+                  <img
+                    className="pmx-agent-img"
+                    src={resolveBootAgentSrc(agent.id)}
+                    width={agent.width}
+                    height={agent.height}
+                    alt={agent.name}
+                    draggable={false}
+                  />
+                  <div className="pmx-agent-rim" aria-hidden="true" />
+                </div>
+                <div className="pmx-agent-pill" aria-hidden="true">
+                  <span className="pmx-agent-pill-dot" />
+                  <span className="pmx-agent-pill-name">{agent.name}</span>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <canvas id="pmx-fg-canvas" className="pmx-stage-canvas" aria-hidden="true" />
+
+      <header id="pmx-brand-lockup" className="pmx-brand-lockup" data-pmx-brand-lockup="true">
+        <div className="pmx-brand-badge">
+          <img
+            className="pmx-brand-logo-img"
+            src={resolvedLogoSrc}
+            alt="Prismux"
+            draggable={false}
+          />
+        </div>
+        <div className="pmx-brand-text">
+          <div className="pmx-brand-title-row">
+            <h1 className="pmx-brand-wordmark">Prismux</h1>
+          </div>
+          <div className="pmx-brand-sub" data-pmx-boot-subtitle="true">
+            {resolvedSubtitle}
+          </div>
+          <div className="pmx-brand-hairline" aria-hidden="true" />
+        </div>
+      </header>
+
       <div className="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">
-        <PrismuxLogoCubeSpinner size={cubeSize} {...(logoSrc ? { logoSrc } : {})} />
+        <PrismuxLogoCubeSpinner
+          size={cubeSize}
+          logoSrc={resolvedLogoSrc}
+          ariaLabel={resolvedCubeAriaLabel}
+        />
       </div>
     </div>
   );
@@ -240,8 +1832,8 @@ export interface DismissBootSplashOptions {
 }
 
 /**
- * Smoothly dismisses `#pmx-boot-splash` after ensuring at least one crisp beam sweep
- * (`850ms` default unless startup already took longer) and removes it cleanly from the DOM.
+ * Smoothly dismisses `#pmx-boot-splash` after ensuring minimum reveal timing
+ * (`1250ms` default), cleans up RAF/WebGL2/listeners, and removes it from the DOM.
  */
 export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {}): Promise<void> {
   if (typeof document === "undefined") {
@@ -250,6 +1842,7 @@ export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {})
   const splash = document.getElementById(PRISMUX_BOOT_SPLASH_ID);
   if (!splash) {
     clearBootSplashTimers();
+    disposeBootSplashRuntime(null);
     return Promise.resolve();
   }
 
@@ -273,16 +1866,22 @@ export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {})
   const remainingMs = Math.max(0, Math.round(minDisplayMs - elapsed));
 
   return new Promise<void>((resolve) => {
+    const finalizeRemoval = (node: HTMLElement) => {
+      disposeBootSplashRuntime(node);
+      node.remove();
+      resolve();
+    };
+
     const startFadeOut = () => {
       activeDelayTimer = null;
       const current = document.getElementById(PRISMUX_BOOT_SPLASH_ID);
       if (!current) {
+        disposeBootSplashRuntime(null);
         resolve();
         return;
       }
       if (fadeDurationMs <= 0) {
-        current.remove();
-        resolve();
+        finalizeRemoval(current);
         return;
       }
       if (current.dataset) {
@@ -291,8 +1890,7 @@ export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {})
       current.classList?.add("pmx-boot-splash-leaving");
       activeRemoveTimer = setTimeout(() => {
         activeRemoveTimer = null;
-        current.remove();
-        resolve();
+        finalizeRemoval(current);
       }, fadeDurationMs);
     };
 
@@ -304,6 +1902,14 @@ export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {})
   });
 }
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
 function buildBootSplashElement(logoSrc: string): HTMLDivElement {
   const overlay = document.createElement("div");
   overlay.id = PRISMUX_BOOT_SPLASH_ID;
@@ -311,29 +1917,50 @@ function buildBootSplashElement(logoSrc: string): HTMLDivElement {
   overlay.dataset.pmxBootSplash = "true";
   overlay.dataset.pmxBootSplashState = "visible";
   overlay.setAttribute("role", "status");
-  overlay.setAttribute("aria-label", "Prismux loading");
+  overlay.setAttribute("aria-label", m(msg("Prismux loading")));
 
-  const lettersHtml = PRISMUX_BOOT_SPLASH_LETTERS.map(
-    (letter, index) =>
-      `<span class="pmx-boot-loader-letter" data-pmx-loader-letter="${letter}" style="animation-delay:${letterDelaySeconds(index)}" aria-hidden="true">${letter}</span>`,
-  ).join("");
+  const subtitleText = escapeHtmlAttr(m(msg("Multi-Agent Workbench · One Prism, Eight Agents")));
+  const cubeAria = escapeHtmlAttr(m(msg("Prismux loading cube")));
+  const escapedLogoSrc = escapeHtmlAttr(logoSrc);
 
-  const escapedSrc = logoSrc.replaceAll('"', "&quot;");
+  const agentsHtml = PRISMUX_BOOT_AGENTS.map((agent) => {
+    const { enterX, enterY } = computeAgentEnterOffset(agent);
+    const agentSrc = escapeHtmlAttr(resolveBootAgentSrc(agent.id));
+    return (
+      `<div class="pmx-agent" data-agent-id="${agent.id}" data-depth="${agent.depth}" style="--ax:${agent.x}%;--ay:${agent.y}%;--ascale:${agent.scale};--az:${agent.z};--ac:${agent.color};--ac-light:${agent.lightColor};--ac-rgb:${agent.glowRgba};--delay:${agent.revealDelay}s;--enter-x:${enterX};--enter-y:${enterY};--float-dur:${agent.floatDur}s;--float-delay:-${agent.floatPhase}s;z-index:${agent.z}">` +
+      `<div class="pmx-agent-float">` +
+      `<div class="pmx-agent-sprite-wrap">` +
+      `<img class="pmx-agent-img" src="${agentSrc}" width="${agent.width}" height="${agent.height}" alt="${escapeHtmlAttr(agent.name)}" draggable="false" />` +
+      `<div class="pmx-agent-rim" aria-hidden="true"></div>` +
+      `</div>` +
+      `<div class="pmx-agent-pill" aria-hidden="true"><span class="pmx-agent-pill-dot"></span><span class="pmx-agent-pill-name">${escapeHtmlAttr(agent.name)}</span></div>` +
+      `</div>` +
+      `</div>`
+    );
+  }).join("");
+
   const facesHtml = PRISMUX_BOOT_CUBE_FACE_INDICES.map(
     (faceIndex) =>
       `<div class="pmx-boot-cube-face" data-pmx-cube-face="${faceIndex}" aria-hidden="true">` +
-      `<img class="pmx-boot-cube-logo" src="${escapedSrc}" alt="" aria-hidden="true" draggable="false" />` +
+      `<img class="pmx-boot-cube-logo" src="${escapedLogoSrc}" alt="" aria-hidden="true" draggable="false" />` +
       FALLBACK_SVG_MARKUP +
       `</div>`,
   ).join("");
 
   overlay.innerHTML =
-    `<div class="pmx-boot-loader-wrapper" data-pmx-prism-loader="true">` +
-    lettersHtml +
-    `<div class="pmx-boot-loader-beam" data-pmx-loader-beam="true" aria-hidden="true"></div>` +
+    `<canvas id="pmx-gl-canvas" class="pmx-stage-canvas" aria-hidden="true"></canvas>` +
+    `<div class="pmx-agents-stage">${agentsHtml}</div>` +
+    `<canvas id="pmx-fg-canvas" class="pmx-stage-canvas" aria-hidden="true"></canvas>` +
+    `<header id="pmx-brand-lockup" class="pmx-brand-lockup" data-pmx-brand-lockup="true">` +
+    `<div class="pmx-brand-badge"><img class="pmx-brand-logo-img" src="${escapedLogoSrc}" alt="Prismux" draggable="false" /></div>` +
+    `<div class="pmx-brand-text">` +
+    `<div class="pmx-brand-title-row"><h1 class="pmx-brand-wordmark">Prismux</h1></div>` +
+    `<div class="pmx-brand-sub" data-pmx-boot-subtitle="true">${subtitleText}</div>` +
+    `<div class="pmx-brand-hairline" aria-hidden="true"></div>` +
     `</div>` +
+    `</header>` +
     `<div class="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">` +
-    `<div class="pmx-boot-cube" data-pmx-logo-cube="true" role="img" aria-label="Prismux loading cube">` +
+    `<div class="pmx-boot-cube" data-pmx-logo-cube="true" role="img" aria-label="${cubeAria}">` +
     facesHtml +
     `</div>` +
     `</div>`;
@@ -342,13 +1969,22 @@ function buildBootSplashElement(logoSrc: string): HTMLDivElement {
     "error",
     (event) => {
       const target = event.target;
-      if (!(target instanceof HTMLImageElement) || !target.classList.contains("pmx-boot-cube-logo")) {
+      if (!(target instanceof HTMLImageElement)) {
         return;
       }
-      target.style.display = "none";
-      const fallback = target.nextElementSibling;
-      if (fallback instanceof Element) {
-        fallback.removeAttribute("hidden");
+      if (target.classList.contains("pmx-boot-cube-logo")) {
+        target.style.display = "none";
+        const fallback = target.nextElementSibling;
+        if (fallback instanceof Element) {
+          fallback.removeAttribute("hidden");
+        }
+        return;
+      }
+      if (
+        target.classList.contains("pmx-agent-img") ||
+        target.classList.contains("pmx-brand-logo-img")
+      ) {
+        target.style.visibility = "hidden";
       }
     },
     true,
@@ -368,13 +2004,16 @@ export function showPrismuxBootSplashPreview(
     return () => {};
   }
   clearBootSplashTimers();
-  document.getElementById(PRISMUX_BOOT_SPLASH_ID)?.remove();
+  const existing = document.getElementById(PRISMUX_BOOT_SPLASH_ID);
+  disposeBootSplashRuntime(existing);
+  existing?.remove();
 
   const overlay = buildBootSplashElement(resolvePrismuxLogoSrc());
   if (typeof window !== "undefined") {
     window.__pmxBootSplashStartedAt = nowMs();
   }
   document.body.appendChild(overlay);
+  mountPrismuxBootStage(overlay);
 
   if (Number.isFinite(durationMs) && durationMs > 0) {
     void dismissPrismuxBootSplash({ minDisplayMs: durationMs });
