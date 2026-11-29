@@ -268,4 +268,188 @@ describe("TurnContextInjectionTracker", () => {
       expect(decoded.statusLabel).toBe("已载入");
     }
   });
+
+  it("parses multiline YAML block scalars (|, >, |-, >-) cleanly in SKILL.md frontmatter", () => {
+    const root = createTempDir("prismux-ctx-multiline-");
+    const homeDir = NodePath.join(root, "home");
+    const workspaceDir = NodePath.join(root, "workspace");
+    const skillsDir = NodePath.join(workspaceDir, ".claude", "skills");
+    NodeFS.mkdirSync(homeDir, { recursive: true });
+
+    const writeSkill = (folder: string, content: string) => {
+      const dir = NodePath.join(skillsDir, folder);
+      NodeFS.mkdirSync(dir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(dir, "SKILL.md"), content, "utf8");
+    };
+
+    writeSkill(
+      "pipe-skill",
+      [
+        "---",
+        "name: pipe-skill",
+        "description: |",
+        "  First literal line.",
+        "  Second literal line.",
+        "allowed-tools: Bash",
+        "---",
+        "# Body",
+      ].join("\n"),
+    );
+
+    writeSkill(
+      "pipe-strip-skill",
+      [
+        "---",
+        "name: pipe-strip-skill",
+        "description: |- # inline comment",
+        "  Line A.",
+        "",
+        "  Line B.",
+        "---",
+      ].join("\r\n"),
+    );
+
+    writeSkill(
+      "folded-skill",
+      [
+        "---",
+        "name: folded-skill",
+        "description: >",
+        "  Folded line one",
+        "  folded line two.",
+        "---",
+      ].join("\n"),
+    );
+
+    writeSkill(
+      "folded-strip-skill",
+      [
+        "---",
+        "name: folded-strip-skill",
+        "description: >-",
+        "  Para one a",
+        "  para one b.",
+        "",
+        "  Para two.",
+        "---",
+      ].join("\n"),
+    );
+
+    writeSkill(
+      "quoted-pipe-skill",
+      ["---", "name: quoted-pipe-skill", 'description: "|"', "---"].join("\n"),
+    );
+
+    const tracker = createTurnContextInjectionTracker();
+    const emitted = tracker.observeTurn({
+      providerThreadId: "pt-claude-multiline",
+      agent: "claude",
+      cwd: workspaceDir,
+      homeDir,
+      env: {},
+    });
+
+    const catalog = emitted.find((item) => item.sourceKind === "skill-catalog");
+    expect(catalog).toBeDefined();
+    expect(catalog?.entries).toEqual([
+      { name: "folded-skill", description: "Folded line one folded line two." },
+      { name: "folded-strip-skill", description: "Para one a para one b.\nPara two." },
+      { name: "pipe-skill", description: "First literal line.\nSecond literal line." },
+      { name: "pipe-strip-skill", description: "Line A.\n\nLine B." },
+      { name: "quoted-pipe-skill", description: "|" },
+    ]);
+  });
+
+  it("produces canonical order-independent skill-catalog digests with codepoint sorting and skips unchanged turns", () => {
+    const root = createTempDir("prismux-ctx-dedupe-");
+    const homeDir = NodePath.join(root, "home");
+    const workspaceDir = NodePath.join(root, "workspace");
+    const skillsDir = NodePath.join(workspaceDir, ".claude", "skills");
+    NodeFS.mkdirSync(homeDir, { recursive: true });
+    NodeFS.mkdirSync(NodePath.join(skillsDir, "tdd"), { recursive: true });
+    NodeFS.writeFileSync(
+      NodePath.join(skillsDir, "tdd", "SKILL.md"),
+      ["---", "name: tdd", "description: |", "  Red-green-refactor", "  discipline.", "---"].join(
+        "\n",
+      ),
+      "utf8",
+    );
+
+    const trackerA = createTurnContextInjectionTracker();
+    const trackerB = createTurnContextInjectionTracker();
+
+    const turnA = trackerA.observeTurn({
+      providerThreadId: "pt-order-a",
+      agent: "claude",
+      cwd: workspaceDir,
+      homeDir,
+      env: {},
+      discoveredSkills: [
+        { name: "Zebra", description: "Upper-case sorts before lowercase in codepoint order" },
+        { name: "alpha", description: "Alpha description" },
+        { name: "ALPHA", description: "" },
+        { name: "TDD", description: "" },
+      ],
+    });
+
+    const turnB = trackerB.observeTurn({
+      providerThreadId: "pt-order-b",
+      agent: "claude",
+      cwd: workspaceDir,
+      homeDir,
+      env: {},
+      discoveredSkills: [
+        { name: "TDD", description: "" },
+        { name: "ALPHA", description: "" },
+        { name: "alpha", description: "Alpha description" },
+        { name: "Zebra", description: "Upper-case sorts before lowercase in codepoint order" },
+        { name: "tdd", description: "Red-green-refactor\ndiscipline." },
+      ],
+    });
+
+    const catA = turnA.find((item) => item.sourceKind === "skill-catalog")!;
+    const catB = turnB.find((item) => item.sourceKind === "skill-catalog")!;
+    expect(catA).toBeDefined();
+    expect(catB).toBeDefined();
+    expect(catA.digest).toBe(catB.digest);
+    // Codepoint order: "Zebra" ('Z' = 90) precedes "alpha" ('a' = 97) and "tdd" ('t' = 116).
+    expect(catA.entries).toEqual([
+      { name: "Zebra", description: "Upper-case sorts before lowercase in codepoint order" },
+      { name: "alpha", description: "Alpha description" },
+      { name: "tdd", description: "Red-green-refactor\ndiscipline." },
+    ]);
+
+    // Subsequent turns with identical logical skill union (reordered / mixed bare + described) emit nothing.
+    const turnA2 = trackerA.observeTurn({
+      providerThreadId: "pt-order-a",
+      agent: "claude",
+      cwd: workspaceDir,
+      homeDir,
+      env: {},
+      discoveredSkills: [
+        { name: "tdd", description: "Red-green-refactor\ndiscipline." },
+        { name: "Zebra", description: "Upper-case sorts before lowercase in codepoint order" },
+        { name: "alpha", description: "Alpha description" },
+      ],
+    });
+    expect(turnA2).toEqual([]);
+
+    // Genuine change emits a single update with supersedesPrevious: true.
+    const turnA3 = trackerA.observeTurn({
+      providerThreadId: "pt-order-a",
+      agent: "claude",
+      cwd: workspaceDir,
+      homeDir,
+      env: {},
+      discoveredSkills: [
+        { name: "tdd", description: "Red-green-refactor\ndiscipline." },
+        { name: "Zebra", description: "Upper-case sorts before lowercase in codepoint order" },
+        { name: "alpha", description: "Updated alpha description" },
+      ],
+    });
+    expect(turnA3).toHaveLength(1);
+    expect(turnA3[0]?.sourceKind).toBe("skill-catalog");
+    expect(turnA3[0]?.supersedesPrevious).toBe(true);
+    expect(turnA3[0]?.statusLabel).toBe("已更新");
+  });
 });

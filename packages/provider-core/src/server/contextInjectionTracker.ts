@@ -526,6 +526,30 @@ function discoverInstructionCandidates(input: {
   return candidates;
 }
 
+function compareCodepoints(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function foldYamlBlockLines(blockLines: ReadonlyArray<string>): string {
+  const paragraphs: Array<string> = [];
+  let current: Array<string> = [];
+  for (const rawLine of blockLines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length === 0) {
+      if (current.length > 0) {
+        paragraphs.push(current.join(" "));
+        current = [];
+      }
+      continue;
+    }
+    current.push(trimmed);
+  }
+  if (current.length > 0) {
+    paragraphs.push(current.join(" "));
+  }
+  return paragraphs.join("\n").trim();
+}
+
 function parseSkillFrontmatterBasic(
   text: string,
   fallbackName: string,
@@ -549,13 +573,42 @@ function parseSkillFrontmatterBasic(
         const colon = line.indexOf(":");
         if (colon <= 0) continue;
         const key = line.slice(0, colon).trim().toLowerCase();
-        const raw = line
-          .slice(colon + 1)
-          .trim()
-          .replace(/^["']|["']$/gu, "");
+        const rawValue = line.slice(colon + 1).trim();
+        const blockHeader = /^([>|])(?:[+-]?([1-9]\d*)[+-]?|[+-])?(?:\s+#.*)?$/u.exec(rawValue);
+        if (blockHeader) {
+          const isFolded = blockHeader[1] === ">";
+          let blockIndent: number | undefined =
+            blockHeader[2] !== undefined ? Number(blockHeader[2]) : undefined;
+          const blockLines: Array<string> = [];
+          while (index + 1 < end) {
+            const nextLine = lines[index + 1] ?? "";
+            if (nextLine.trim().length === 0) {
+              if (blockIndent !== undefined) {
+                blockLines.push("");
+              }
+              index += 1;
+              continue;
+            }
+            const indentMatch = /^([ \t]+)/u.exec(nextLine);
+            if (!indentMatch) break;
+            const indent = indentMatch[1]!.length;
+            blockIndent ??= indent;
+            if (indent < blockIndent) break;
+            blockLines.push(nextLine.slice(blockIndent));
+            index += 1;
+          }
+          if (key === "description") {
+            const parsed = isFolded ? foldYamlBlockLines(blockLines) : blockLines.join("\n").trim();
+            if (parsed.length > 0) {
+              description = parsed;
+            }
+          }
+          continue;
+        }
+        const raw = rawValue.replace(/^["']|["']$/gu, "");
         if (key === "name" && raw.length > 0 && !/\s/u.test(raw)) {
           name = raw;
-        } else if (key === "description" && raw.length > 0 && !/^[>|][+-]?$/u.test(raw)) {
+        } else if (key === "description" && raw.length > 0) {
           description = raw;
         }
       }
@@ -595,6 +648,65 @@ function scanSkillDirectory(
   return entries;
 }
 
+function isPreferredSkillEntry(
+  candidate: OrchestrationV2ContextInjectionCatalogEntry,
+  existing: OrchestrationV2ContextInjectionCatalogEntry,
+): boolean {
+  const candidateHasDescription = candidate.description.length > 0;
+  const existingHasDescription = existing.description.length > 0;
+  if (candidateHasDescription !== existingHasDescription) {
+    return candidateHasDescription;
+  }
+  const nameOrder = compareCodepoints(candidate.name, existing.name);
+  if (nameOrder !== 0) {
+    return nameOrder < 0;
+  }
+  if (candidate.description.length !== existing.description.length) {
+    return candidate.description.length > existing.description.length;
+  }
+  return compareCodepoints(candidate.description, existing.description) < 0;
+}
+
+function addCanonicalSkillEntry(
+  byName: Map<string, OrchestrationV2ContextInjectionCatalogEntry>,
+  name: string,
+  description: string | undefined,
+): void {
+  const trimmedName = name.trim();
+  if (trimmedName.length === 0) return;
+  const key = trimmedName.toLowerCase();
+  const existing = byName.get(key);
+  const candidate: OrchestrationV2ContextInjectionCatalogEntry = {
+    name: trimmedName,
+    description: (description ?? "").trim(),
+  };
+  if (existing === undefined || isPreferredSkillEntry(candidate, existing)) {
+    byName.set(key, candidate);
+  }
+}
+
+/**
+ * Merges skill entry lists canonically by case-insensitive name, preferring non-empty
+ * descriptions and codepoint order so identical logical unions hash identically.
+ */
+export function mergeContextInjectionSkills(
+  ...sources: ReadonlyArray<ReadonlyArray<ContextInjectionSkillEntry> | undefined>
+): ReadonlyArray<ContextInjectionSkillEntry> {
+  const byName = new Map<string, OrchestrationV2ContextInjectionCatalogEntry>();
+  for (const source of sources) {
+    if (source === undefined) continue;
+    for (const skill of source) {
+      addCanonicalSkillEntry(byName, skill.name, skill.description);
+    }
+  }
+  return [...byName.values()]
+    .toSorted((left, right) => compareCodepoints(left.name, right.name))
+    .map((entry) => ({
+      name: entry.name,
+      ...(entry.description.length > 0 ? { description: entry.description } : {}),
+    }));
+}
+
 function discoverLocalSkillEntries(input: {
   readonly agent: ContextInjectionAgentKind;
   readonly cwd: string | undefined;
@@ -608,22 +720,9 @@ function discoverLocalSkillEntries(input: {
 }): ReadonlyArray<OrchestrationV2ContextInjectionCatalogEntry> {
   const { agent, cwd, workspaceRoot, homeDir, env, platform, pathApi, fs } = input;
   const byName = new Map<string, OrchestrationV2ContextInjectionCatalogEntry>();
-  const addEntry = (name: string, description: string | undefined) => {
-    const trimmedName = name.trim();
-    if (trimmedName.length === 0) return;
-    const key = trimmedName.toLowerCase();
-    const existing = byName.get(key);
-    const nextDescription = (description ?? "").trim();
-    if (
-      existing === undefined ||
-      (existing.description.length === 0 && nextDescription.length > 0)
-    ) {
-      byName.set(key, { name: trimmedName, description: nextDescription });
-    }
-  };
 
   for (const skill of input.discoveredSkills ?? []) {
-    addEntry(skill.name, skill.description);
+    addCanonicalSkillEntry(byName, skill.name, skill.description);
   }
 
   const skillDirs: Array<string> = [];
@@ -699,12 +798,12 @@ function discoverLocalSkillEntries(input: {
 
   for (const dir of skillDirs) {
     for (const entry of scanSkillDirectory(dir, pathApi, fs)) {
-      addEntry(entry.name, entry.description);
+      addCanonicalSkillEntry(byName, entry.name, entry.description);
     }
   }
 
   return [...byName.values()]
-    .toSorted((left, right) => left.name.localeCompare(right.name))
+    .toSorted((left, right) => compareCodepoints(left.name, right.name))
     .slice(0, MAX_SKILL_CATALOG_ENTRIES);
 }
 

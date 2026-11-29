@@ -8,7 +8,9 @@ import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts"
 import {
   buildContextInjectionTurnItem,
   createTurnContextInjectionTracker,
+  mergeContextInjectionSkills,
   type ContextInjectionSkillEntry,
+  type TrackedContextInjectionPayload,
 } from "@prismux/provider-core/server/contextInjectionTracker";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
@@ -138,6 +140,7 @@ import {
   type ProviderUserInputAnswers,
   type ProviderThreadId,
   type RunId,
+  type ServerProviderSkill,
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
@@ -4808,6 +4811,22 @@ function isClaudeProviderContinuationTurn(
   return input.message.createdBy === "agent" && input.message.creationSource === "provider";
 }
 
+function mergeClaudeDiscoveredSkills(
+  localSkills: ReadonlyMap<string, ServerProviderSkill> | undefined,
+  sdkInitSkills: ReadonlyArray<ContextInjectionSkillEntry> | undefined,
+): ReadonlyArray<ContextInjectionSkillEntry> {
+  const localEntries: Array<ContextInjectionSkillEntry> = [];
+  if (localSkills !== undefined) {
+    for (const skill of localSkills.values()) {
+      localEntries.push({
+        name: skill.name,
+        ...(skill.description ? { description: skill.description } : {}),
+      });
+    }
+  }
+  return mergeContextInjectionSkills(localEntries, sdkInitSkills);
+}
+
 function isClaudePromptEchoGatedFrame(message: SDKMessage): boolean {
   switch (message.type) {
     case "assistant":
@@ -5206,6 +5225,8 @@ interface ActiveClaudeTurnContext {
   readonly providerTurnOrdinal: number;
   readonly startedAt: DateTime.Utc;
   readonly itemOrdinals: Map<string, number>;
+  readonly localSkills: ReadonlyMap<string, ServerProviderSkill> | undefined;
+  skillCatalogBaselineEmitted: boolean;
   readonly assistant: {
     fallbackText: string;
     // Result-only replies of steered segments that ended before the current one.
@@ -7291,6 +7312,77 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             context.itemOrdinals.set(nativeItemId, ordinal);
             return ordinal;
           });
+
+        const emitObservedContextInjections = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          occurredAt?: DateTime.Utc,
+        ) {
+          if (isClaudeProviderContinuationTurn(context.input) || context.input.resume) {
+            return;
+          }
+          const discoveredSkills = mergeClaudeDiscoveredSkills(
+            context.localSkills,
+            sdkInitSkillsByNativeThread.get(context.nativeThreadId),
+          );
+          const observed = contextInjectionTracker.observeTurn({
+            providerThreadId: String(context.input.providerThread.id),
+            agent: "claude",
+            cwd: context.input.runtimePolicy.cwd,
+            homeDir: hostHomeDir,
+            env: { ...hostEnvironment, ...adapterOptions.environment },
+            platform: hostPlatform,
+            branch: context.input.appThread.branch,
+            runtimeMode: context.input.runtimePolicy.runtimeMode,
+            interactionMode: context.input.runtimePolicy.interactionMode,
+            model: context.input.modelSelection.model,
+            ...(discoveredSkills.length > 0 ? { discoveredSkills } : {}),
+          });
+          if (observed.length === 0) return;
+          const timestamp = occurredAt ?? (yield* DateTime.now);
+          for (const injection of observed) {
+            const isSkillCatalog = injection.sourceKey === "skill-catalog";
+            if (isSkillCatalog && injection.baseline === true) {
+              context.skillCatalogBaselineEmitted = true;
+            }
+            // If Turn 1 already emitted a skill-catalog baseline at attachTurn and system/init
+            // enriches it with SDK-only skills in the same turn, update that item in place as baseline.
+            const payload: TrackedContextInjectionPayload =
+              isSkillCatalog && context.skillCatalogBaselineEmitted && injection.baseline !== true
+                ? {
+                    ...injection,
+                    baseline: true,
+                    supersedesPrevious: undefined,
+                    statusLabel: "已载入",
+                  }
+                : injection;
+            const nativeItemId = isSkillCatalog
+              ? `context-injection:${context.providerTurnId}:${injection.sourceKey}`
+              : `context-injection:${context.providerTurnId}:${injection.sourceKey}:${injection.digest.slice(0, 12)}`;
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CLAUDE_PROVIDER,
+              turnItem: buildContextInjectionTurnItem({
+                id: idAllocator.derive.turnItemFromProviderItem({
+                  driver: CLAUDE_PROVIDER,
+                  nativeItemId,
+                }),
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                nodeId: context.input.rootNodeId,
+                providerThreadId: context.input.providerThread.id,
+                providerTurnId: context.providerTurnId,
+                nativeItemRef: {
+                  driver: CLAUDE_PROVIDER,
+                  nativeId: nativeItemId,
+                  strength: "weak",
+                },
+                ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+                occurredAt: timestamp,
+                payload,
+              }),
+            });
+          }
+        });
 
         const providerTurnPayload = (input: {
           readonly context: ActiveClaudeTurnContext;
@@ -13535,6 +13627,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     message.session_id !== context.nativeThreadId
                   ) {
                     clearedNativeSessions.set(context.nativeThreadId, message.session_id);
+                    if (sdkInitSkills !== undefined) {
+                      sdkInitSkillsByNativeThread.set(message.session_id, sdkInitSkills);
+                    }
                   }
                   if (
                     message.type === "system" &&
@@ -13567,51 +13662,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                           const current = yield* Ref.get(activeTurn);
                           if (
                             current === null ||
-                            current.nativeThreadId !== context.nativeThreadId
+                            current.nativeThreadId !== context.nativeThreadId ||
+                            isClaudeProviderContinuationTurn(current.input) ||
+                            current.input.resume
                           ) {
                             return;
                           }
-                          const observed = contextInjectionTracker.observeTurn({
-                            providerThreadId: String(current.input.providerThread.id),
-                            agent: "claude",
-                            cwd: current.input.runtimePolicy.cwd,
-                            homeDir: hostHomeDir,
-                            env: { ...hostEnvironment, ...adapterOptions.environment },
-                            platform: hostPlatform,
-                            branch: current.input.appThread.branch,
-                            runtimeMode: current.input.runtimePolicy.runtimeMode,
-                            interactionMode: current.input.runtimePolicy.interactionMode,
-                            model: current.input.modelSelection.model,
-                            discoveredSkills: sdkInitSkills,
-                          });
-                          if (observed.length === 0) return;
-                          const now = yield* DateTime.now;
-                          for (const injection of observed) {
-                            const nativeItemId = `context-injection:${current.providerTurnId}:${injection.sourceKey}:${injection.digest.slice(0, 12)}`;
-                            yield* emitProviderEvent({
-                              type: "turn_item.updated",
-                              driver: CLAUDE_PROVIDER,
-                              turnItem: buildContextInjectionTurnItem({
-                                id: idAllocator.derive.turnItemFromProviderItem({
-                                  driver: CLAUDE_PROVIDER,
-                                  nativeItemId,
-                                }),
-                                threadId: current.input.threadId,
-                                runId: current.input.runId,
-                                nodeId: current.input.rootNodeId,
-                                providerThreadId: current.input.providerThread.id,
-                                providerTurnId: current.providerTurnId,
-                                nativeItemRef: {
-                                  driver: CLAUDE_PROVIDER,
-                                  nativeId: nativeItemId,
-                                  strength: "weak",
-                                },
-                                ordinal: yield* resolveItemOrdinal(current, nativeItemId),
-                                occurredAt: now,
-                                payload: injection,
-                              }),
-                            });
-                          }
+                          yield* emitObservedContextInjections(current);
                         });
                   const handled = emitInitContextInjections.pipe(
                     Effect.andThen(handleSdkMessage({ query: querySession, message })),
@@ -13816,6 +13873,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               providerTurnOrdinal,
               startedAt,
               itemOrdinals: new Map(),
+              localSkills: skills,
+              skillCatalogBaselineEmitted: false,
               assistant: {
                 fallbackText: "",
                 earlierFallbackText: "",
@@ -13943,60 +14002,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   completedAt: null,
                 }),
               });
-              if (!isClaudeProviderContinuationTurn(turnInput) && !turnInput.resume) {
-                const discoveredSkills: Array<ContextInjectionSkillEntry> = [];
-                if (skills !== undefined) {
-                  for (const skill of skills.values()) {
-                    discoveredSkills.push({
-                      name: skill.name,
-                      ...(skill.description ? { description: skill.description } : {}),
-                    });
-                  }
-                }
-                const initSkills = sdkInitSkillsByNativeThread.get(nativeThreadId);
-                if (initSkills !== undefined) {
-                  discoveredSkills.push(...initSkills);
-                }
-                const observedInjections = contextInjectionTracker.observeTurn({
-                  providerThreadId: String(turnInput.providerThread.id),
-                  agent: "claude",
-                  cwd: turnInput.runtimePolicy.cwd,
-                  homeDir: hostHomeDir,
-                  env: { ...hostEnvironment, ...adapterOptions.environment },
-                  platform: hostPlatform,
-                  branch: turnInput.appThread.branch,
-                  runtimeMode: turnInput.runtimePolicy.runtimeMode,
-                  interactionMode: turnInput.runtimePolicy.interactionMode,
-                  model: turnInput.modelSelection.model,
-                  ...(discoveredSkills.length > 0 ? { discoveredSkills } : {}),
-                });
-                for (const injection of observedInjections) {
-                  const nativeItemId = `context-injection:${context.providerTurnId}:${injection.sourceKey}:${injection.digest.slice(0, 12)}`;
-                  yield* emitProviderEvent({
-                    type: "turn_item.updated",
-                    driver: CLAUDE_PROVIDER,
-                    turnItem: buildContextInjectionTurnItem({
-                      id: idAllocator.derive.turnItemFromProviderItem({
-                        driver: CLAUDE_PROVIDER,
-                        nativeItemId,
-                      }),
-                      threadId: turnInput.threadId,
-                      runId: turnInput.runId,
-                      nodeId: turnInput.rootNodeId,
-                      providerThreadId: turnInput.providerThread.id,
-                      providerTurnId: context.providerTurnId,
-                      nativeItemRef: {
-                        driver: CLAUDE_PROVIDER,
-                        nativeId: nativeItemId,
-                        strength: "weak",
-                      },
-                      ordinal: yield* resolveItemOrdinal(context, nativeItemId),
-                      occurredAt: startedAt,
-                      payload: injection,
-                    }),
-                  });
-                }
-              }
+              yield* emitObservedContextInjections(context, startedAt);
             });
             // `offer` may call this twice; a second call must not restore notes compaction cleared.
             let offerCommitted = false;
