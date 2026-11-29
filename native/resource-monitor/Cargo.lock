@@ -103,6 +103,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "prismux-resource-monitor"
+version = "0.2.5-rc.2"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sysinfo",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.106"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -187,15 +196,6 @@ dependencies = [
  "objc2-io-kit",
  "objc2-open-directory",
  "windows",
-]
-
-[[package]]
-name = "prismux-resource-monitor"
-version = "0.2.5-rc.1"
-dependencies = [
- "serde",
- "serde_json",
- "sysinfo",
 ]
 
 [[package]]
