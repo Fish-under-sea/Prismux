@@ -3153,10 +3153,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "no computador que abriu esta página"
-      ]
+      "c": [" ", "no computador que abriu esta página"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3168,10 +3165,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quem executar recebe este acesso"
-      ]
+      "c": [" ", "· quem executar recebe este acesso"]
     }
   ],
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
@@ -12585,5 +12579,9 @@
   "43c430ae0bbf65d5": "For thread titles and other generated text. Source control has its own setting.",
   "5e7418ad870bb2b3": "reasoning thinking cot chain of thought translate chinese local offline nmt bergamot deepl azure volcano tencent openai api text model",
   "f63c7b2e9785b95f": "API Relay Quotas",
-  "4a44a1d009971d16": "api relay quotas balance newapi oneapi veloera voapi rixapi openai billing hub quota subscription limits management key add remove"
+  "4a44a1d009971d16": "api relay quotas balance newapi oneapi veloera voapi rixapi openai billing hub quota subscription limits management key add remove",
+  "3588331e2b5a0744": "Bancada multiagente · Um prisma, oito agentes",
+  "79ccb2115aa3b4b4": "Carregando o Prismux",
+  "aea4cb3b64c17881": "Cubo de carregamento do Prismux",
+  "f5ac20bb247a2647": "Sair e reiniciar o aplicativo"
 }

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off - WSL runtime archive SHA-256 and tar member inspection use Node built-ins alongside standalone host probes.
 
 // Runs the native-load probes a cross-built Windows desktop artifact skipped,
 // on a host of the target's architecture.

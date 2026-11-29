@@ -278,7 +278,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     expect(electronMenuHtml).toContain("强制重新加载");
     expect(electronMenuHtml).toContain("Ctrl+Shift+R");
     expect(electronMenuHtml).toContain('data-sidebar-app-menu-item="relaunch-app"');
-    expect(electronMenuHtml).toContain("Quit and Restart App");
+    expect(electronMenuHtml).toContain("退出并重启软件");
     expect(electronMenuHtml).toContain('data-sidebar-app-menu-item="toggle-devtools"');
     expect(electronMenuHtml).toContain("切换开发者工具");
     expect(electronMenuHtml).toContain("Ctrl+Shift+I");

@@ -3152,10 +3152,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "(이 페이지를 연 컴퓨터)"
-      ]
+      "c": [" ", "(이 페이지를 연 컴퓨터)"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3167,10 +3164,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· 실행하는 사람이 이 액세스 권한을 얻습니다"
-      ]
+      "c": [" ", "· 실행하는 사람이 이 액세스 권한을 얻습니다"]
     }
   ],
   "c54cc9c75db9dc58": "방금 시작한 로그인만 승인하세요.",
@@ -12529,5 +12523,9 @@
   "43c430ae0bbf65d5": "For thread titles and other generated text. Source control has its own setting.",
   "5e7418ad870bb2b3": "reasoning thinking cot chain of thought translate chinese local offline nmt bergamot deepl azure volcano tencent openai api text model",
   "f63c7b2e9785b95f": "API Relay Quotas",
-  "4a44a1d009971d16": "api relay quotas balance newapi oneapi veloera voapi rixapi openai billing hub quota subscription limits management key add remove"
+  "4a44a1d009971d16": "api relay quotas balance newapi oneapi veloera voapi rixapi openai billing hub quota subscription limits management key add remove",
+  "3588331e2b5a0744": "멀티 에이전트 워크벤치 · 하나의 프리즘, 여덟 에이전트",
+  "79ccb2115aa3b4b4": "Prismux 불러오는 중",
+  "aea4cb3b64c17881": "Prismux 로딩 큐브",
+  "f5ac20bb247a2647": "앱 종료 및 다시 시작"
 }

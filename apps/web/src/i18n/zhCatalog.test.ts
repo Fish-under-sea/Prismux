@@ -728,4 +728,13 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(resolveLocale("en", cnEffective, SUPPORTED_LOCALES, DEFAULT_LOCALE)).toBe("en");
     expect(resolveLocale("fr", cnEffective, SUPPORTED_LOCALES, DEFAULT_LOCALE)).toBe("fr");
   });
+
+  it("translates boot splash and restart menu keys into Chinese while keeping Prismux brand untranslated", () => {
+    expect(m(msg("Multi-Agent Workbench · One Prism, Eight Agents"))).toBe(
+      "多智能体工作台 · 一棱镜，八智能体",
+    );
+    expect(m(msg("Quit and Restart App"))).toBe("退出并重启软件");
+    expect(m(msg("Prismux loading"))).toBe("Prismux 正在加载");
+    expect(m(msg("Prismux loading cube"))).toBe("Prismux 加载立方体");
+  });
 });
