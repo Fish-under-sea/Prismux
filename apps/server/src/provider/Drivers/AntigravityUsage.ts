@@ -1,3 +1,6 @@
+import * as NodeUtil from "node:util";
+import * as NodeZlib from "node:zlib";
+
 import { type AntigravitySettings, UsageReadError } from "@prismux/core-contracts";
 import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
@@ -10,16 +13,26 @@ import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
 
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
+  ANTIGRAVITY_DISK_CACHE_VERSION,
   antigravityRateModel,
+  getAntigravityUsageCacheRevision,
+  hydrateAntigravityUsageCache,
   makeAntigravityUsageCache,
   readAntigravityUsage,
+  serializeAntigravityUsageCache,
 } from "./antigravityUsageReader.ts";
+
+const ANTIGRAVITY_CACHE_FILE_NAME = `antigravity-usage-cache-v${ANTIGRAVITY_DISK_CACHE_VERSION}.json.zst`;
+const zstdCompressAsync = NodeUtil.promisify(NodeZlib.zstdCompress);
+const zstdDecompressAsync = NodeUtil.promisify(NodeZlib.zstdDecompress);
 
 export class AntigravityUsage extends Context.Service<
   AntigravityUsage,
@@ -28,6 +41,7 @@ export class AntigravityUsage extends Context.Service<
       readonly instances: ReadonlyArray<ProviderUsageInstance<AntigravitySettings>>;
       readonly windowStartMs: number;
     }) => Effect.Effect<ReadonlyArray<ProviderUsageScan>, UsageReadError>;
+    readonly awaitPersisted: Effect.Effect<void>;
   }
 >()("@prismux/server/provider/Drivers/AntigravityUsage") {}
 
@@ -37,6 +51,88 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
   const cache = makeAntigravityUsageCache();
+  const cachePath = path.join(host.paths.stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+
+  const cacheLoadLock = yield* Semaphore.make(1);
+  let cacheLoaded = false;
+  const ensureDiskCacheLoaded = cacheLoadLock.withPermit(
+    Effect.gen(function* () {
+      if (cacheLoaded) return;
+      cacheLoaded = true;
+      const bytes = yield* fileSystem
+        .readFile(cachePath)
+        .pipe(Effect.catchCause(() => Effect.succeed(null)));
+      if (bytes === null || bytes.byteLength === 0) return;
+      const raw = yield* Effect.promise(() =>
+        zstdDecompressAsync(bytes)
+          .then((decoded) => decoded.toString("utf8"))
+          .catch(() => null),
+      );
+      if (raw !== null && raw.length > 0) {
+        hydrateAntigravityUsageCache(raw, cache);
+      }
+    }),
+  );
+
+  const persistLock = yield* Semaphore.make(1);
+  let persistedRevision = getAntigravityUsageCacheRevision(cache);
+  const writeBytesAtomically = (filePath: string, bytes: Uint8Array) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const targetDirectory = path.dirname(filePath);
+        yield* fileSystem.makeDirectory(targetDirectory, { recursive: true });
+        const tempDirectory = yield* Effect.acquireRelease(
+          fileSystem.makeTempDirectory({
+            directory: targetDirectory,
+            prefix: "prismux-agy-cache-",
+          }),
+          (directory) => fileSystem.remove(directory, { recursive: true }).pipe(Effect.ignore),
+        );
+        const tempPath = path.join(tempDirectory, "cache.tmp");
+        yield* fileSystem.writeFile(tempPath, bytes);
+        yield* fileSystem.rename(tempPath, filePath);
+      }),
+    );
+
+  const persistDiskCache = Effect.gen(function* () {
+    const currentRevision = getAntigravityUsageCacheRevision(cache);
+    if (currentRevision === persistedRevision) return;
+    persistedRevision = currentRevision;
+    const payload = serializeAntigravityUsageCache(cache);
+    const compressed = yield* Effect.tryPromise({
+      try: () =>
+        zstdCompressAsync(Buffer.from(payload, "utf8"), {
+          params: { [NodeZlib.constants.ZSTD_c_compressionLevel]: 1 },
+        }),
+      catch: (cause) =>
+        new UsageReadError({
+          reason: "scanFailed",
+          detail: "Failed to compress Antigravity usage cache.",
+          cause,
+        }),
+    });
+    yield* writeBytesAtomically(cachePath, compressed);
+  }).pipe(
+    Effect.catchCause(() =>
+      Effect.sync(() => {
+        persistedRevision = -1;
+      }),
+    ),
+    persistLock.withPermit,
+    Effect.withSpan("AntigravityUsage.persistDiskCache"),
+  );
+
+  const pendingPersists = new Set<Fiber.Fiber<void>>();
+  const scheduleDiskCachePersist = Effect.forkDetach(persistDiskCache).pipe(
+    Effect.map((fiber) => {
+      pendingPersists.add(fiber);
+      fiber.addObserver(() => pendingPersists.delete(fiber));
+    }),
+  );
+  const awaitPersisted = Effect.suspend(() => Fiber.awaitAll([...pendingPersists])).pipe(
+    Effect.asVoid,
+  );
+  yield* Effect.addFinalizer(() => awaitPersisted);
 
   const dataRoots = Effect.fn("AntigravityUsage.dataRoots")(function* (
     environment: NodeJS.ProcessEnv,
@@ -69,6 +165,7 @@ const make = Effect.gen(function* () {
     if (instances.length === 0) {
       return [];
     }
+    yield* ensureDiskCacheLoaded;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances.filter((instance) => instance.configured)) {
@@ -100,10 +197,14 @@ const make = Effect.gen(function* () {
         : resolvedRoot;
       conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
     }
+    const revisionBefore = getAntigravityUsageCacheRevision(cache);
     const result = yield* readAntigravityUsage([...conversationDirs], windowStartMs, cache).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
+    if (getAntigravityUsageCacheRevision(cache) !== revisionBefore) {
+      yield* scheduleDiskCachePersist;
+    }
     const scanned: ProviderUsageScan[] = [];
     for (const dir of conversationDirs) {
       const exists = yield* fileSystem
@@ -122,7 +223,7 @@ const make = Effect.gen(function* () {
     return scanned;
   });
 
-  return AntigravityUsage.of({ scan });
+  return AntigravityUsage.of({ scan, awaitPersisted });
 });
 
 export const layer = Layer.effect(AntigravityUsage, make);

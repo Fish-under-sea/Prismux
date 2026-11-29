@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,10 +14,18 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 
 import {
+  getAntigravityUsageCacheRevision,
+  hydrateAntigravityUsageCache,
   makeAntigravityUsageCache,
   readAntigravityConversationUsage,
+  readAntigravityDatabaseDirect,
   readAntigravityUsage,
+  serializeAntigravityUsageCache,
 } from "./antigravityUsageReader.ts";
+import {
+  readAntigravityDbWithWorker,
+  shutdownAntigravityUsageWorkerPool,
+} from "./antigravityUsageWorker.ts";
 import { listAntigravityChildConversations } from "../acp/AntigravityChildWork.ts";
 
 const openDatabase = Effect.fn("openDatabase")(function* (filename: string) {
@@ -77,6 +85,10 @@ const records = (result: Effect.Success<ReturnType<typeof readAntigravityUsage>>
   result.files.flatMap((file) => file.records);
 
 describe("readAntigravityUsage", () => {
+  afterAll(async () => {
+    await shutdownAntigravityUsageWorkerPool();
+  });
+
   it.effect("learns numeric models from offline metadata and refreshes cached resolutions", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -894,5 +906,144 @@ describe("readAntigravityUsage", () => {
           models: ["gemini-4-hydrogen"],
         });
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "matches worker-pool decoding against direct SQLite decoding bit-for-bit, including skipped giant protobuf fields",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const dbPath = path.join(dir, "parity.db");
+        const giantUnusedPayload = new Array<number>(32_768).fill(0x61);
+        const usage = [
+          ...protoNumber(1, 1537),
+          ...protoNumber(2, 420),
+          ...protoNumber(3, 180),
+          ...protoNumber(4, 15),
+          ...protoNumber(5, 9_500),
+          ...protoNumber(9, 60),
+          ...protoText(11, "resp-parity-1"),
+          ...protoText(12, "prov-parity-1"),
+        ];
+        const retry = [
+          ...protoNumber(1, 1026),
+          ...protoNumber(2, 33),
+          ...protoNumber(3, 11),
+          ...protoText(11, "retry-parity-1"),
+        ];
+        const genBlob = new Uint8Array([
+          ...protoBytes(99, giantUnusedPayload),
+          ...protoBytes(1, [
+            ...protoNumber(3, 1537),
+            ...protoBytes(4, usage),
+            ...protoBytes(9, protoBytes(4, protoNumber(1, 1795472400))),
+            ...protoBytes(11, [...protoNumber(1, 2), ...protoNumber(2, 250_000_000)]),
+            ...protoBytes(12, [...protoNumber(1, 5), ...protoNumber(2, 500_000_000)]),
+            ...protoBytes(17, protoBytes(2, retry)),
+            ...protoText(19, "Gemini Pro Orchestrator Neon"),
+            ...protoBytes(88, giantUnusedPayload),
+          ]),
+        ]);
+        const stepBlob = new Uint8Array([
+          ...protoBytes(9, usage),
+          ...protoBytes(1, protoNumber(1, 1795472398)),
+          ...protoBytes(6, protoNumber(1, 1795472400)),
+          ...protoBytes(8, protoNumber(1, 1795472406)),
+          ...protoBytes(20, protoNumber(3, 0)),
+          ...protoBytes(77, giantUnusedPayload),
+        ]);
+        yield* seedDatabase(dbPath, (db) =>
+          Effect.gen(function* () {
+            yield* db.exec("CREATE TABLE gen_metadata (idx INTEGER, data BLOB)");
+            yield* db.exec("CREATE TABLE steps (idx INTEGER, step_type INTEGER, metadata BLOB)");
+            yield* db.exec("CREATE TABLE trajectory_metadata_blob (data BLOB)");
+            yield* db.run("INSERT INTO trajectory_metadata_blob VALUES (?)", [
+              new Uint8Array(protoBytes(2, protoNumber(1, 1795472000))),
+            ]);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, genBlob]);
+            yield* db.run("INSERT INTO steps VALUES (?, ?, ?)", [0, 15, stepBlob]);
+          }),
+        );
+
+        const direct = readAntigravityDatabaseDirect(dbPath, "parity", 1_000);
+        const worker = yield* Effect.promise(() =>
+          readAntigravityDbWithWorker({
+            filePath: dbPath,
+            sessionId: "parity",
+            fallbackTimestamp: 1_000,
+          }),
+        );
+        assert.isNotNull(worker);
+        assert.strictEqual(worker?.status, "ok");
+        if (worker?.status === "ok") {
+          assert.deepStrictEqual(worker.data, direct);
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "serializes and hydrates persistent disk cache entries cleanly and serves zero-change fast-path scans",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        const dbPath = path.join(dir, "persist-session.db");
+        yield* seedDatabase(dbPath, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              antigravityGeneration("persist-r1"),
+            ]);
+          }),
+        );
+        yield* seedDatabase(path.join(dir, "conversation_summaries.db"), (db) =>
+          db.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY)"),
+        );
+
+        const cache1 = makeAntigravityUsageCache();
+        const first = yield* readAntigravityUsage(dir, 0, cache1);
+        assert.strictEqual(records(first).length, 1);
+        const revAfterFirst = getAntigravityUsageCacheRevision(cache1);
+
+        // Zero-change fast path returns identical records without mutating cache revision.
+        const second = yield* readAntigravityUsage(dir, 0, cache1);
+        assert.strictEqual(getAntigravityUsageCacheRevision(cache1), revAfterFirst);
+        assert.deepStrictEqual(records(second), records(first));
+
+        // Round-trip disk cache serialization & hydration into a brand-new cache (simulating restart).
+        const serialized = serializeAntigravityUsageCache(cache1);
+        const cache2 = makeAntigravityUsageCache();
+        const hydratedCount = hydrateAntigravityUsageCache(serialized, cache2);
+        assert.strictEqual(hydratedCount, 2);
+        assert.strictEqual(getAntigravityUsageCacheRevision(cache2), 0);
+
+        const afterRestart = yield* readAntigravityUsage(dir, 0, cache2);
+        assert.strictEqual(getAntigravityUsageCacheRevision(cache2), 0);
+        assert.deepStrictEqual(records(afterRestart), records(first));
+
+        // Corrupt or mismatched-version payloads are ignored safely without throwing.
+        assert.strictEqual(hydrateAntigravityUsageCache("{broken", cache2), 0);
+        assert.strictEqual(
+          hydrateAntigravityUsageCache(
+            JSON.stringify({ v: 999, models: [], sessions: [], entries: {} }),
+            cache2,
+          ),
+          0,
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("retains more than 200 databases in the default LRU cache without thrashing", () =>
+    Effect.sync(() => {
+      const cache = makeAntigravityUsageCache();
+      for (let i = 0; i < 600; i += 1) {
+        cache.set(`/db/session-${i}.db`, { fingerprint: `fp-${i}`, data: null });
+      }
+      assert.strictEqual(cache.size, 600);
+      assert.strictEqual(cache.get("/db/session-0.db")?.fingerprint, "fp-0");
+      assert.strictEqual(cache.get("/db/session-599.db")?.fingerprint, "fp-599");
+    }),
   );
 });

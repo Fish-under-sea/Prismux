@@ -83,6 +83,7 @@ import {
   classifyUsageUrgency,
   collectStatusBarUsageSummary,
   formatCompactUsageTokens,
+  formatLastRefreshedTime,
   formatResetCountdown,
   formatUsageWindowValue,
   isSameUsageWindow,
@@ -2532,5 +2533,100 @@ describe("statusBarKeepAwake 3-state machine, persistence & Popover UI", () => {
         },
       ),
     ).toBe(false);
+  });
+
+  it("formats wall-clock last refreshed timestamps and renders them beside Refresh in both UsageStatusPopover and QuotaStatusPopover", () => {
+    const sameDayNow = new Date(2026, 10, 29, 20, 45, 30).getTime();
+    const sameDayTs = new Date(2026, 10, 29, 9, 5, 7).getTime();
+    const prevDayTs = new Date(2026, 10, 28, 23, 8, 59).getTime();
+
+    expect(formatLastRefreshedTime(sameDayTs, sameDayNow)).toBe("09:05:07");
+    expect(formatLastRefreshedTime(prevDayTs, sameDayNow)).toBe("11/28 23:08");
+    expect(formatLastRefreshedTime(null, sameDayNow)).toBeNull();
+    expect(formatLastRefreshedTime(undefined, sameDayNow)).toBeNull();
+    expect(formatLastRefreshedTime(0, sameDayNow)).toBeNull();
+    expect(formatLastRefreshedTime(Number.NaN, sameDayNow)).toBeNull();
+
+    const usageSummary = collectStatusBarUsageSummary([], sameDayNow, null);
+    const usageHtml = renderToStaticMarkup(
+      createElement(UsageStatusPopover, {
+        summary: usageSummary,
+        now: sameDayNow,
+        lastRefreshedAt: sameDayTs,
+        onRefresh: async () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(usageHtml).toContain('data-testid="usage-last-refreshed-at"');
+    expect(usageHtml).toContain("最近刷新 09:05:07");
+    expect(usageHtml).toContain('data-testid="usage-refresh-button"');
+
+    const quotaSummary = aggregateQuotaSummary(
+      {
+        ok: true,
+        cached: false,
+        cacheTtlMs: 900_000,
+        fetchedAt: sameDayTs,
+        fetchedAtIso: new Date(sameDayTs).toISOString(),
+        providers: [],
+        antigravity: {
+          id: "antigravity",
+          providerId: "antigravity",
+          displayName: "Antigravity",
+          source: "official-cli",
+          command: 'agy -p "/usage"',
+          executablePath: "agy",
+          status: "ok",
+          available: true,
+          fetchedAt: sameDayTs,
+          fetchedAtIso: new Date(sameDayTs).toISOString(),
+          remainingCredits: 100,
+          error: null,
+          windows: [
+            {
+              id: "gemini:weekly",
+              groupId: "gemini",
+              group: "Gemini",
+              window: "weekly",
+              shortLabel: "Gemini 周",
+              detailLabel: "Gemini · 每周",
+              usedPercent: 26,
+              remainingPercent: 74,
+              resetAtIso: null,
+              resetAtMs: null,
+            },
+          ],
+        },
+      },
+      [],
+      sameDayNow,
+    );
+
+    const quotaAllHtml = renderToStaticMarkup(
+      createElement(QuotaStatusPopover, {
+        summary: quotaSummary,
+        prefs: { viewMode: "detailed", percentMode: "remaining" },
+        onPrefsChange: () => {},
+        now: sameDayNow,
+        onRefresh: async () => {},
+      }),
+    );
+    expect(quotaAllHtml).toContain('data-testid="quota-last-refreshed-at"');
+    expect(quotaAllHtml).toContain("最近刷新 09:05:07");
+    expect(quotaAllHtml).toContain('data-testid="quota-refresh-button"');
+
+    const quotaDetailHtml = renderToStaticMarkup(
+      createElement(QuotaStatusPopover, {
+        summary: quotaSummary,
+        prefs: { viewMode: "detailed", percentMode: "remaining" },
+        onPrefsChange: () => {},
+        now: sameDayNow,
+        initialSelectedAgentId: "antigravity",
+        onRefresh: async () => {},
+      }),
+    );
+    expect(quotaDetailHtml).toContain('data-testid="quota-last-refreshed-at"');
+    expect(quotaDetailHtml).toContain("最近刷新 09:05:07");
+    expect(quotaDetailHtml).toContain('data-testid="quota-detail-updated-at"');
   });
 });
