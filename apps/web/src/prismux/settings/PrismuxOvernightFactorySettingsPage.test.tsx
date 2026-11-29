@@ -573,10 +573,15 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     expect(standaloneHtml).not.toContain("max-w-5xl");
     expect(standaloneHtml).toContain('data-testid="overnight-kpi-strip"');
     expect(standaloneHtml).toContain('data-testid="overnight-workbench-grid"');
+    expect(standaloneHtml).toContain('data-testid="overnight-strategy-band"');
     expect(standaloneHtml).toContain("xl:grid-cols-12");
     expect(standaloneHtml).toContain("xl:col-span-7");
     expect(standaloneHtml).toContain("xl:col-span-5");
-    expect(standaloneHtml).toContain('data-testid="overnight-header-poll-now-btn"');
+    expect(standaloneHtml).not.toContain('data-testid="overnight-header-poll-now-btn"');
+    expect(standaloneHtml).toContain('data-testid="overnight-poll-now-btn"');
+    expect(
+      (standaloneHtml.match(/data-testid="overnight-(?:header-)?poll-now-btn"/g) ?? []).length,
+    ).toBe(1);
     expect(standaloneHtml).toContain('data-testid="overnight-imap-form"');
     expect(standaloneHtml).toContain("谷歌邮箱 (Gmail)");
 
@@ -1175,6 +1180,20 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
       throw new Error(`Unclosed div for ${testId}`);
     };
 
+    const standaloneWorkbenchSlice = extractDivByTestId(
+      standaloneVerifiedHtml,
+      "overnight-workbench-grid",
+    );
+    expect(standaloneWorkbenchSlice).not.toContain('data-testid="overnight-strategy-section"');
+    const standaloneStrategyBandPos = standaloneVerifiedHtml.indexOf(
+      'data-testid="overnight-strategy-band"',
+    );
+    const standaloneWorkbenchGridPos = standaloneVerifiedHtml.indexOf(
+      'data-testid="overnight-workbench-grid"',
+    );
+    expect(standaloneStrategyBandPos).toBeGreaterThan(standaloneWorkbenchGridPos);
+    expect(standaloneMailPos).toBeGreaterThan(standaloneStrategyBandPos);
+
     // 2. Test buttons and recipient input MUST live inside the SAME horizontal flex row (input on right)
     const testRowSlice = extractDivByTestId(standaloneVerifiedHtml, "overnight-mail-test-row");
     expect(testRowSlice).toContain("flex flex-wrap items-center");
@@ -1234,7 +1253,17 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     });
     expect(embeddedVerifiedHtml).toContain("max-w-none");
     expect(embeddedVerifiedHtml).toContain('data-testid="overnight-workbench-grid"');
+    expect(embeddedVerifiedHtml).toContain('data-testid="overnight-strategy-band"');
     expect(embeddedVerifiedHtml).toContain("xl:grid-cols-12");
+    expect(extractDivByTestId(embeddedVerifiedHtml, "overnight-workbench-grid")).not.toContain(
+      'data-testid="overnight-strategy-section"',
+    );
+    expect(embeddedVerifiedHtml.indexOf('data-testid="overnight-strategy-band"')).toBeGreaterThan(
+      embeddedVerifiedHtml.indexOf('data-testid="overnight-workbench-grid"'),
+    );
+    expect(embeddedVerifiedHtml.indexOf('data-testid="overnight-strategy-band"')).toBeLessThan(
+      embeddedVerifiedHtml.indexOf('data-testid="overnight-mail-band"'),
+    );
     expect(embeddedVerifiedHtml.indexOf('data-testid="overnight-task-workbench"')).toBeLessThan(
       embeddedVerifiedHtml.indexOf('data-testid="overnight-mail-band"'),
     );

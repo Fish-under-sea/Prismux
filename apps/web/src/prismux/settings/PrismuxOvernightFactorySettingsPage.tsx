@@ -260,7 +260,13 @@ function OvernightSectionCard({
 }) {
   if (!standalone) {
     return (
-      <SettingsSection id={id} title={title} icon={icon} headerAction={headerAction}>
+      <SettingsSection
+        id={id}
+        title={title}
+        icon={icon}
+        headerAction={headerAction}
+        className={className}
+      >
         {children}
       </SettingsSection>
     );
@@ -3396,6 +3402,7 @@ function PrismuxOvernightFactoryShell({
       id="overnight-tasks"
       title="夜间任务队列与立即执行"
       icon={<ListTodoIcon className="size-4" style={PMX_ACCENT_ICON_STYLE} />}
+      className="flex h-full flex-col"
       headerAction={
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant={tasks.length > 0 ? "success" : "secondary"}>队列 {tasks.length} 项</Badge>
@@ -3749,116 +3756,125 @@ function PrismuxOvernightFactoryShell({
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="grid gap-3 md:grid-cols-2">
-              <label className="space-y-1">
-                <span className="text-xs font-medium text-foreground">触发主题前缀 / 标签</span>
-                <Input
-                  size="sm"
-                  data-pmx-work-panel-control="1"
-                  data-testid="overnight-trigger-tag-input"
-                  value={draft.triggerTag}
-                  onChange={(e) => setDraft((prev) => ({ ...prev, triggerTag: e.target.value }))}
-                  placeholder="#factory"
-                />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-xs font-medium text-foreground">轮询间隔（分钟）</span>
-                <Input
-                  size="sm"
-                  data-pmx-work-panel-control="1"
-                  type="number"
-                  min={1}
-                  max={1440}
-                  value={draft.pollIntervalMinutes}
-                  onChange={(e) =>
-                    setDraft((prev) => ({ ...prev, pollIntervalMinutes: e.target.value }))
-                  }
-                />
-              </label>
-            </div>
-
-            {/* Sender Whitelist */}
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                  <ShieldAlertIcon className="size-3.5 text-warning" />
-                  发件人白名单（一行一个邮箱，物理防陌生人邮件触发编码）
-                </span>
-                <Badge variant={parsedWhitelistCount > 0 ? "success" : "warning"}>
-                  {parsedWhitelistCount > 0
-                    ? `已放行 ${parsedWhitelistCount} 个发件人`
-                    : "空名单将拦截全部邮件"}
-                </Badge>
-              </div>
-              <Textarea
-                size="sm"
-                data-pmx-work-panel-control="1"
-                data-testid="overnight-whitelist-textarea"
-                rows={3}
-                value={draft.allowedSendersText}
-                onChange={(e) =>
-                  setDraft((prev) => ({ ...prev, allowedSendersText: e.target.value }))
-                }
-                placeholder={"your-email@qq.com\nbackup@gmail.com\n*@your-team.dev"}
-              />
-            </div>
-
-            {/* Execution Window */}
-            <div
-              data-pmx-work-panel-card="1"
-              className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border/75 bg-muted/20 p-3.5"
-            >
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                  <Clock3Icon className="size-3.5 text-primary" />
-                  允许执行时段
-                </div>
-                <ToggleGroup
-                  variant="segmented"
-                  aria-label="允许执行时段"
-                  value={[draft.windowMode]}
-                  onValueChange={(next) => {
-                    const val = next[0];
-                    if (val === "scheduled" || val === "always") {
-                      setDraft((prev) => ({ ...prev, windowMode: val }));
-                    }
-                  }}
-                >
-                  <Toggle value="scheduled">指定夜间时段</Toggle>
-                  <Toggle value="always">全天运行</Toggle>
-                </ToggleGroup>
-              </div>
-
-              {draft.windowMode === "scheduled" ? (
-                <div className="flex items-center gap-2">
+            <div className="grid gap-4 lg:grid-cols-2 lg:items-stretch">
+              <div className="flex min-w-0 flex-col justify-between gap-3">
+                <div className="grid gap-3 md:grid-cols-2">
                   <label className="space-y-1">
-                    <span className="block text-xs text-muted-foreground">开始时间</span>
+                    <span className="text-xs font-medium text-foreground">触发主题前缀 / 标签</span>
                     <Input
                       size="sm"
                       data-pmx-work-panel-control="1"
-                      type="time"
-                      value={draft.windowStart}
+                      data-testid="overnight-trigger-tag-input"
+                      value={draft.triggerTag}
                       onChange={(e) =>
-                        setDraft((prev) => ({ ...prev, windowStart: e.target.value }))
+                        setDraft((prev) => ({ ...prev, triggerTag: e.target.value }))
                       }
-                      className="w-28"
+                      placeholder="#factory"
                     />
                   </label>
-                  <span className="pb-1.5 text-xs text-muted-foreground">-</span>
+
                   <label className="space-y-1">
-                    <span className="block text-xs text-muted-foreground">结束时间</span>
+                    <span className="text-xs font-medium text-foreground">轮询间隔（分钟）</span>
                     <Input
                       size="sm"
                       data-pmx-work-panel-control="1"
-                      type="time"
-                      value={draft.windowEnd}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, windowEnd: e.target.value }))}
-                      className="w-28"
+                      type="number"
+                      min={1}
+                      max={1440}
+                      value={draft.pollIntervalMinutes}
+                      onChange={(e) =>
+                        setDraft((prev) => ({ ...prev, pollIntervalMinutes: e.target.value }))
+                      }
                     />
                   </label>
                 </div>
-              ) : null}
+
+                {/* Execution Window */}
+                <div
+                  data-pmx-work-panel-card="1"
+                  className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border/75 bg-muted/20 p-3.5"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                      <Clock3Icon className="size-3.5 text-primary" />
+                      允许执行时段
+                    </div>
+                    <ToggleGroup
+                      variant="segmented"
+                      aria-label="允许执行时段"
+                      value={[draft.windowMode]}
+                      onValueChange={(next) => {
+                        const val = next[0];
+                        if (val === "scheduled" || val === "always") {
+                          setDraft((prev) => ({ ...prev, windowMode: val }));
+                        }
+                      }}
+                    >
+                      <Toggle value="scheduled">指定夜间时段</Toggle>
+                      <Toggle value="always">全天运行</Toggle>
+                    </ToggleGroup>
+                  </div>
+
+                  {draft.windowMode === "scheduled" ? (
+                    <div className="flex items-center gap-2">
+                      <label className="space-y-1">
+                        <span className="block text-xs text-muted-foreground">开始时间</span>
+                        <Input
+                          size="sm"
+                          data-pmx-work-panel-control="1"
+                          type="time"
+                          value={draft.windowStart}
+                          onChange={(e) =>
+                            setDraft((prev) => ({ ...prev, windowStart: e.target.value }))
+                          }
+                          className="w-28"
+                        />
+                      </label>
+                      <span className="pb-1.5 text-xs text-muted-foreground">-</span>
+                      <label className="space-y-1">
+                        <span className="block text-xs text-muted-foreground">结束时间</span>
+                        <Input
+                          size="sm"
+                          data-pmx-work-panel-control="1"
+                          type="time"
+                          value={draft.windowEnd}
+                          onChange={(e) =>
+                            setDraft((prev) => ({ ...prev, windowEnd: e.target.value }))
+                          }
+                          className="w-28"
+                        />
+                      </label>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              {/* Sender Whitelist */}
+              <div className="flex min-w-0 flex-col space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <ShieldAlertIcon className="size-3.5 text-warning" />
+                    发件人白名单（一行一个邮箱，物理防陌生人邮件触发编码）
+                  </span>
+                  <Badge variant={parsedWhitelistCount > 0 ? "success" : "warning"}>
+                    {parsedWhitelistCount > 0
+                      ? `已放行 ${parsedWhitelistCount} 个发件人`
+                      : "空名单将拦截全部邮件"}
+                  </Badge>
+                </div>
+                <Textarea
+                  size="sm"
+                  data-pmx-work-panel-control="1"
+                  data-testid="overnight-whitelist-textarea"
+                  rows={4}
+                  className="min-h-[6.75rem] flex-1"
+                  value={draft.allowedSendersText}
+                  onChange={(e) =>
+                    setDraft((prev) => ({ ...prev, allowedSendersText: e.target.value }))
+                  }
+                  placeholder={"your-email@qq.com\nbackup@gmail.com\n*@your-team.dev"}
+                />
+              </div>
             </div>
 
             {/* Workspace Directory */}
@@ -3900,7 +3916,7 @@ function PrismuxOvernightFactoryShell({
             </div>
 
             {/* Live Configured Agent Provider & Live Model Selector */}
-            <div className="grid gap-3 2xl:grid-cols-2">
+            <div className="grid gap-3 lg:grid-cols-2">
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-foreground">
@@ -4142,7 +4158,7 @@ function PrismuxOvernightFactoryShell({
             ) : null}
 
             {/* Oracle Review & Local Worktree Safety Switches */}
-            <div className="grid gap-2.5 2xl:grid-cols-2">
+            <div className="grid gap-2.5 lg:grid-cols-2">
               <label
                 data-pmx-work-panel-card="1"
                 className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border/75 bg-card/75 px-3.5 py-2.5 transition-colors motion-reduce:transition-none hover:border-border"
@@ -4217,6 +4233,7 @@ function PrismuxOvernightFactoryShell({
       id="overnight-runs"
       title="运行历史与实时日志"
       icon={<Clock3Icon className="size-4" style={PMX_ACCENT_ICON_STYLE} />}
+      className="flex h-full flex-col"
       headerAction={
         <div className="flex flex-wrap items-center gap-2">
           <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
@@ -4239,7 +4256,7 @@ function PrismuxOvernightFactoryShell({
         </div>
       }
     >
-      <div data-testid="overnight-runs-section" className="space-y-3 p-4">
+      <div data-testid="overnight-runs-section" className="flex flex-1 flex-col gap-3 p-4">
         <p className="text-xs leading-relaxed text-muted-foreground">
           展示手动触发与入站邮件立项的夜间工场任务、实时执行阶段与步骤日志、Worktree
           交付分支、Oracle 审校摘要与邮件回执。
@@ -4257,7 +4274,7 @@ function PrismuxOvernightFactoryShell({
         {runs.length === 0 ? (
           <div
             data-pmx-work-panel-card="1"
-            className="flex flex-col items-center rounded-xl border border-dashed border-border/80 bg-muted/20 px-4 py-10 text-center"
+            className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-border/80 bg-muted/20 px-4 py-10 text-center"
           >
             <span className="inline-flex size-10 items-center justify-center rounded-xl border border-border/70 bg-card/75 text-muted-foreground">
               <MoonStarIcon className="size-5" aria-hidden="true" />
@@ -4515,23 +4532,6 @@ function PrismuxOvernightFactoryShell({
                 <Button
                   type="button"
                   size="xs"
-                  variant="default"
-                  data-testid="overnight-header-poll-now-btn"
-                  disabled={pollingNow}
-                  aria-busy={pollingNow}
-                  onClick={() => void handlePollNow()}
-                >
-                  <RefreshCwIcon
-                    className={cn(
-                      "size-3.5",
-                      pollingNow && "animate-spin motion-reduce:animate-none",
-                    )}
-                  />
-                  {pollingNow ? "拉取中..." : "立即拉取邮件"}
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
                   variant="outline"
                   data-pmx-work-panel-control="1"
                   disabled={detectingEnv}
@@ -4590,15 +4590,14 @@ function PrismuxOvernightFactoryShell({
 
                 <div
                   data-testid="overnight-workbench-grid"
-                  className="grid w-full min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-12"
+                  className="grid w-full min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-12"
                 >
-                  <div className="flex min-w-0 flex-col gap-4 xl:col-span-7">
-                    {taskWorkbenchSection}
-                  </div>
-                  <div className="flex min-w-0 flex-col gap-4 xl:col-span-5">
-                    {runsHistorySection}
-                    {strategySection}
-                  </div>
+                  <div className="flex min-w-0 flex-col xl:col-span-7">{taskWorkbenchSection}</div>
+                  <div className="flex min-w-0 flex-col xl:col-span-5">{runsHistorySection}</div>
+                </div>
+
+                <div data-testid="overnight-strategy-band" className="w-full min-w-0">
+                  {strategySection}
                 </div>
 
                 <div data-testid="overnight-mail-band" className="w-full min-w-0">
@@ -4671,13 +4670,14 @@ function PrismuxOvernightFactoryShell({
 
       <div
         data-testid="overnight-workbench-grid"
-        className="grid w-full min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-12"
+        className="grid w-full min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-12"
       >
-        <div className="flex min-w-0 flex-col gap-4 xl:col-span-7">{taskWorkbenchSection}</div>
-        <div className="flex min-w-0 flex-col gap-4 xl:col-span-5">
-          {runsHistorySection}
-          {strategySection}
-        </div>
+        <div className="flex min-w-0 flex-col xl:col-span-7">{taskWorkbenchSection}</div>
+        <div className="flex min-w-0 flex-col xl:col-span-5">{runsHistorySection}</div>
+      </div>
+
+      <div data-testid="overnight-strategy-band" className="w-full min-w-0">
+        {strategySection}
       </div>
 
       <div data-testid="overnight-mail-band" className="w-full min-w-0">
