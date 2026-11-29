@@ -24,8 +24,10 @@ import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
-import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
+import { pinOrderKeyBetween } from "../components/Sidebar.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { closeWorkspaceTabsForThread } from "../lib/ephemeralNewThread";
+import { navigateToEphemeralNewSession } from "../settleAndAdvance";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -41,7 +43,6 @@ import { announce } from "../lib/announce";
 import { m } from "../i18n/messages";
 import { readLocalApi } from "../localApi";
 import {
-  readDelegatedUnderParent,
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentThreadRefs,
@@ -367,7 +368,6 @@ export function useThreadActions() {
   const refreshVcsStatus = useAtomCommand(vcsEnvironment.refreshStatus, {
     reportFailure: false,
   });
-  const sidebarThreadSortOrder = useClientSettings((settings) => settings.sidebarThreadSortOrder);
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const confirmThreadUnpin = useClientSettings((settings) => settings.confirmThreadUnpin);
   const clearComposerDraftForThread = useComposerDraftStore((store) => store.clearDraftThread);
@@ -460,14 +460,19 @@ export function useThreadActions() {
 
     if (shouldNavigateToDraft && router.state.location.href === requestingRouteHref) {
       const navigationResult = await settlePromise(() =>
-        handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId)),
+        handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
+          replace: true,
+          ephemeral: true,
+        }),
       );
+      closeWorkspaceTabsForThread(threadRef, { includePinned: true });
       if (navigationResult._tag === "Failure") {
         return navigationResult;
       }
       return archiveResult;
     }
 
+    closeWorkspaceTabsForThread(threadRef, { includePinned: true });
     return archiveResult;
   };
 
@@ -515,6 +520,7 @@ export function useThreadActions() {
         refreshArchivedThreadsForEnvironment(target.environmentId);
         clearTerminalUiState(target);
         clearDeletedThreadPanelState(target);
+        closeWorkspaceTabsForThread(target, { includePinned: true });
       }
       return result;
     }
@@ -617,19 +623,10 @@ export function useThreadActions() {
       });
     }
 
-    const deletedThreadIds = deletedIds ?? new Set<ThreadId>();
     const currentRouteThreadRef = getCurrentRouteThreadRef();
     const shouldNavigateToFallback =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
-    const fallbackThreadId = getFallbackThreadIdAfterDelete({
-      threads,
-      deletedThreadId: threadRef.threadId,
-      deletedThreadIds,
-      sortOrder: sidebarThreadSortOrder,
-      now: new Date().toISOString(),
-      delegatedUnderParent: readDelegatedUnderParent(),
-    });
     let navigatedDuringDelete = false;
     // The missing-thread redirect and the index draft replace this entry; any other history
     // action while the delete is pending is the user's own choice, which must win.
@@ -668,20 +665,24 @@ export function useThreadActions() {
     }
 
     if (shouldNavigateToFallback && !navigatedDuringDelete) {
-      const fallbackThread = fallbackThreadId
-        ? readThreadShell(scopeThreadRef(threadRef.environmentId, fallbackThreadId))
-        : null;
       await navigateAfterThreadDeletion(() =>
-        fallbackThread
-          ? router.navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(
-                scopeThreadRef(fallbackThread.environmentId, fallbackThread.id),
-              ),
-              replace: true,
-            })
-          : router.navigate({ to: "/", replace: true }),
+        navigateToEphemeralNewSession(
+          threadProject
+            ? {
+                kind: "ephemeral-new-session",
+                projectRef: scopeProjectRef(threadRef.environmentId, thread.projectId),
+              }
+            : { kind: "index" },
+          {
+            handleNewThread,
+            navigateToIndex: () => router.navigate({ to: "/", replace: true }),
+            closeThreadTab: (ref) => closeWorkspaceTabsForThread(ref, { includePinned: true }),
+          },
+          { replace: true, closedThreadRef: threadRef },
+        ),
       );
+    } else {
+      closeWorkspaceTabsForThread(threadRef, { includePinned: true });
     }
 
     if (!shouldDeleteWorktree || !orphanedWorktreePath || !threadProject) {

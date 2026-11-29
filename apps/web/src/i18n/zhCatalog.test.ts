@@ -598,6 +598,74 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Sidebar: Collapse or Expand All Projects"))).toBe("侧边栏：折叠或展开全部项目");
     expect(m(msg("Chat: Cite Selection"))).toBe("聊天：引用选中文本");
     expect(m(msg("Chat: Side Ask Selection"))).toBe("聊天：旁路提问选中文本");
+
+    // v0.2.4-rc.5 Track 1 reasoning display format & translation toggles
+    expect(m(msg("Plain text", { $context: "reasoning display format toggle" }))).toBe("文本模式");
+    expect(m(msg("Markdown", { $context: "reasoning display format toggle" }))).toBe("富文本");
+    expect(
+      m(msg("Switch to plain text mode", { $context: "reasoning display format tooltip" })),
+    ).toBe("切换为纯文本模式（默认富文本 Markdown 思考显示）");
+    expect(
+      m(msg("Switch back to rich Markdown mode", { $context: "reasoning display format tooltip" })),
+    ).toBe("切换回默认富文本 Markdown 思考显示");
+    expect(
+      m(
+        msg("Show original-language reasoning", {
+          $context: "reasoning translation toggle tooltip",
+        }),
+      ),
+    ).toBe("切换显示原语言思考内容");
+    expect(
+      m(msg("Show translated reasoning", { $context: "reasoning translation toggle tooltip" })),
+    ).toBe("切换显示翻译后的思考内容");
+
+    // v0.2.4-rc.5 Track 3 Session Assets panel & right-panel activity bar
+    expect(m(msg("Session assets"))).toBe("会话资产");
+    expect(m(msg("Session assets are available in a conversation."))).toBe(
+      "会话资产在对话中可用。",
+    );
+    expect(m(msg("Generated video"))).toBe("生成的视频");
+    expect(m(msg("Generated image"))).toBe("生成的图片");
+    expect(m(msg("All"))).toBe("全部");
+    expect(m(msg("Documents"))).toBe("文档");
+    expect(m(msg("Videos"))).toBe("视频");
+    expect(m(msg("Images"))).toBe("图片");
+    expect(m(msg("Search documents, videos, or images…"))).toBe("搜索文档、视频或图片…");
+    expect(m(msg("Clear search"))).toBe("清空搜索");
+    expect(m(msg("No session assets yet"))).toBe("当前会话暂无资产");
+    expect(
+      m(
+        msg(
+          "Documents, plans, videos, images, and attachments produced in this conversation will be collected here.",
+        ),
+      ),
+    ).toBe("本会话生成的文档、计划方案、视频、截图与附件会自动归类汇总到这里。");
+    expect(m(msg("No documents in this session"))).toBe("当前会话暂无文档");
+    expect(m(msg("No videos in this session"))).toBe("当前会话暂无视频");
+    expect(m(msg("No images in this session"))).toBe("当前会话暂无图片");
+    expect(m(msg("No assets match your search"))).toBe("未找到匹配的会话资产");
+    expect(m(msg("Show all assets"))).toBe("查看全部资产");
+    expect(m(msg("Open in Files"))).toBe("在文件面板打开");
+    expect(m(msg("Open externally"))).toBe("外部打开");
+    expect(m(msg("Preview"))).toBe("预览");
+    expect(m(msg("Collapse player"))).toBe("收起播放器");
+    expect(m(msg("Expand player"))).toBe("放大播放");
+    expect(m(msg("Copy Markdown"))).toBe("复制 Markdown");
+    expect(m(msg("Generated"))).toBe("生成");
+    expect(m(msg("Tool output"))).toBe("工具输出");
+    expect(m(msg("Video preview unavailable in this view."))).toBe(
+      "当前视图暂无法直接播放该视频，可打开文件或复制路径查看。",
+    );
+    expect(m(msg("Image preview unavailable"))).toBe("图片预览暂不可用");
+    expect(m(msg("Previous image"))).toBe("上一张图片");
+    expect(m(msg("Next image"))).toBe("下一张图片");
+    expect(
+      m(
+        msg(
+          "No inline Markdown preview available. Open this file in the Files panel to inspect it.",
+        ),
+      ),
+    ).toBe("暂无内联 Markdown 正文，可在右侧文件面板打开查看完整文档。");
   });
 
   it("enforces Prismux brand cleanup across zh.json while preserving T3 Connect relay copy", () => {

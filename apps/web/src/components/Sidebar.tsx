@@ -129,7 +129,8 @@ import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { registerCommands } from "../shortcuts/dispatcher";
-import { registerSettleAndAdvance } from "../settleAndAdvance";
+import { planPostSettleNavigation, registerSettleAndAdvance } from "../settleAndAdvance";
+import { closeWorkspaceTabsForThread } from "../lib/ephemeralNewThread";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -1613,26 +1614,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
     threadKey: string,
-    coParkingKeys?: ReadonlySet<string>,
+    _coParkingKeys?: ReadonlySet<string>,
   ): (() => void) | null => {
-    if (readRouteThreadKey(router) !== threadKey) return null;
     const shell = threadByKeyRef.current.get(threadKey);
-    const orderedKeys = orderedThreadKeysRef.current;
-    const settledKeys = settledThreadKeysRef.current;
-    const snoozedKeys = snoozedThreadKeysRef.current;
-    const currentIndex = orderedKeys.indexOf(threadKey);
-    const nextCardKey =
-      currentIndex === -1
-        ? null
-        : ([...orderedKeys.slice(currentIndex + 1), ...orderedKeys.slice(0, currentIndex)].find(
-            (key) => !settledKeys.has(key) && !snoozedKeys.has(key) && !coParkingKeys?.has(key),
-          ) ?? null);
-    const nextThread = nextCardKey ? threadByKeyRef.current.get(nextCardKey) : null;
-    return nextThread
-      ? () => navigateToThread(scopeThreadRef(nextThread.environmentId, nextThread.id))
-      : shell
-        ? () => void handleNewThread(scopeProjectRef(shell.environmentId, shell.projectId))
-        : () => void router.navigate({ to: "/" });
+    return planPostSettleNavigation({
+      threadKey,
+      currentRouteThreadKey: readRouteThreadKey(router),
+      threadProjectRef: shell ? scopeProjectRef(shell.environmentId, shell.projectId) : null,
+      fallbackProjectRef: newThreadContext.defaultProjectRef,
+      closedThreadRef: shell ? scopeThreadRef(shell.environmentId, shell.id) : null,
+      closeThreadTab: (ref) => closeWorkspaceTabsForThread(ref),
+      handleNewThread,
+      navigateToIndex: () => router.navigate({ to: "/", replace: true }),
+    });
   };
 
   const attemptSettle = (

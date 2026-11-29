@@ -7,6 +7,7 @@ import { threadEnvironment } from "../state/threads";
 import { toastManager } from "../components/ui/toast";
 import { useThreadUndoNotice } from "./showThreadUndoNotice";
 import { announce } from "../lib/announce";
+import { useWorkspaceTabsStore } from "../components/workspace/workspaceTabsStore";
 
 const commands = vi.hoisted(() => ({
   pin: vi.fn(),
@@ -47,10 +48,14 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("@tanstack/react-router", () => ({ useRouter: () => router }));
 vi.mock("./useSettings", () => ({ useClientSettings: () => false }));
-vi.mock("./useHandleNewThread", () => ({
-  useNewThreadHandler: () => async () => {
+const handleNewThread = vi.hoisted(() =>
+  vi.fn(async (_projectRef: unknown, _options?: unknown) => {
     router.state.location.href = "/draft/project";
-  },
+    return { draftId: "draft-1", threadId: "draft-thread-1" };
+  }),
+);
+vi.mock("./useHandleNewThread", () => ({
+  useNewThreadHandler: () => handleNewThread,
 }));
 vi.mock("../composerDraftStore", () => ({ useComposerDraftStore: () => vi.fn() }));
 vi.mock("../lib/composerDraftUploads", () => ({ releaseComposerDraftUploads: vi.fn() }));
@@ -71,9 +76,13 @@ const threadShell = vi.hoisted(() => ({
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
+const loadedProject = vi.hoisted(() => ({
+  current: null as { workspaceRoot: string } | null,
+}));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentServerConfigLoaded: () => true,
+  readProject: () => loadedProject.current,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
 }));
 vi.mock("../state/use-atom-command", () => ({
@@ -121,6 +130,7 @@ beforeEach(() => {
     command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   }
   router.navigate.mockClear();
+  handleNewThread.mockClear();
   router.state.location.href = "/";
   router.state.matches[0]!.params = {};
   threadShell.pinnedAt = null;
@@ -128,6 +138,8 @@ beforeEach(() => {
   threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
+  loadedProject.current = null;
+  useWorkspaceTabsStore.setState(useWorkspaceTabsStore.getInitialState(), true);
 });
 afterEach(() => {
   vi.runAllTimers();
@@ -266,6 +278,28 @@ describe("archive navigation", () => {
     expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Archived" });
     expect(router.state.location.href).toBe(route.expected);
   });
+
+  it("opens an ephemeral new session and closes pinned workspace tabs for the archived thread", async () => {
+    router.state.location.href = "/undo-env/thread";
+    router.state.matches[0]!.params = {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+    };
+    const openedTabId = useWorkspaceTabsStore.getState().openTab({
+      kind: "thread",
+      title: "Thread",
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+      pinned: true,
+    });
+
+    expect((await useThreadActions().archiveThread(target))._tag).toBe("Success");
+    expect(handleNewThread).toHaveBeenCalledWith(
+      { environmentId: target.environmentId, projectId: threadShell.projectId },
+      { replace: true, ephemeral: true },
+    );
+    expect(useWorkspaceTabsStore.getState().tabs[openedTabId]).toBeUndefined();
+  });
 });
 
 describe("delete navigation", () => {
@@ -284,6 +318,30 @@ describe("delete navigation", () => {
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
     expect(router.navigate).toHaveBeenCalledTimes(fallsBack ? 1 : 0);
     expect(router.history.listeners.size).toBe(0);
+  });
+
+  it("lands on an ephemeral new session preserving project context and closes pinned tabs on delete", async () => {
+    loadedProject.current = { workspaceRoot: "/project" };
+    router.state.location.href = "/undo-env/thread";
+    router.state.matches[0]!.params = {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+    };
+    const openedTabId = useWorkspaceTabsStore.getState().openTab({
+      kind: "thread",
+      title: "Thread",
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+      pinned: true,
+    });
+
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(handleNewThread).toHaveBeenCalledWith(
+      { environmentId: target.environmentId, projectId: threadShell.projectId },
+      { replace: true, ephemeral: true },
+    );
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(useWorkspaceTabsStore.getState().tabs[openedTabId]).toBeUndefined();
   });
 });
 
