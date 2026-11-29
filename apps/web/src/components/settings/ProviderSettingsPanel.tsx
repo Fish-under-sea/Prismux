@@ -1519,6 +1519,15 @@ interface ProviderInstanceRowActions {
 
 const NO_MODELS: ReadonlyArray<string> = [];
 
+function isInteractiveProviderRowControl(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target.closest(
+      'a, input, select, textarea, [role="switch"], [data-provider-drag-handle], button:not([aria-pressed])',
+    ) !== null
+  );
+}
+
 function SortableProviderListItem({
   instanceId,
   providerName,
@@ -1535,11 +1544,19 @@ function SortableProviderListItem({
   readonly children: (dragHandle: ReactNode) => ReactNode;
 }) {
   const gt = useGT();
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging, isOver } =
-    useSortable({
-      id: instanceId,
-      disabled,
-    });
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+    isOver,
+  } = useSortable({
+    id: instanceId,
+    disabled,
+  });
   const showDropIndicatorBefore =
     isOver && !isDragging && activeDragIndex !== -1 && activeDragIndex > index;
   const showDropIndicatorAfter =
@@ -1547,12 +1564,17 @@ function SortableProviderListItem({
 
   const dragHandle = disabled ? null : (
     <button
+      ref={setActivatorNodeRef}
       type="button"
       {...attributes}
       {...listeners}
+      onPointerDown={(event) => {
+        listeners?.onPointerDown?.(event);
+        event.stopPropagation();
+      }}
       data-provider-drag-handle={instanceId}
       aria-label={gt("Drag to reorder {provider}", { provider: providerName })}
-      className="flex h-6 w-4 shrink-0 cursor-grab items-center justify-center rounded-sm text-muted-foreground/45 opacity-60 transition-opacity hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing group-hover:opacity-100"
+      className="flex h-6 w-4 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-sm text-muted-foreground/45 opacity-60 transition-opacity hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing group-hover:opacity-100"
       onClick={(event) => event.stopPropagation()}
     >
       <GripVerticalIcon className="size-3.5" />
@@ -1565,20 +1587,21 @@ function SortableProviderListItem({
       data-sortable-provider={instanceId}
       data-dragging={isDragging ? "true" : undefined}
       style={{
-        transform: CSS.Transform.toString(transform),
+        transform: CSS.Translate.toString(transform),
         transition,
       }}
       onPointerDown={
         disabled
           ? undefined
           : (event) => {
+              if (isInteractiveProviderRowControl(event.target)) return;
               listeners?.onPointerDown?.(event);
             }
       }
       className={cn(
         "relative",
-        isDragging &&
-          "z-20 scale-[1.01] rounded-lg bg-card/95 shadow-lg ring-1 ring-primary/45 backdrop-blur-sm",
+        !disabled && "select-none",
+        isDragging && "z-20 rounded-lg bg-card/95 shadow-lg ring-1 ring-primary/40",
       )}
     >
       {showDropIndicatorBefore ? (

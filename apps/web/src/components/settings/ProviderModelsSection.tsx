@@ -27,7 +27,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ProviderDriverKind,
   type ProviderInstanceId,
@@ -432,7 +432,8 @@ export function ProviderModelsSection({
     const canMoveUp =
       !isFiltering && previousModel !== undefined && groupOf(previousModel) === group;
     const canMoveDown = !isFiltering && nextModel !== undefined && groupOf(nextModel) === group;
-    const canDrag = canWritePreferences && !isFiltering && group !== "hidden" && (canMoveUp || canMoveDown);
+    const canDrag =
+      canWritePreferences && !isFiltering && group !== "hidden" && (canMoveUp || canMoveDown);
     return (
       <SortableProviderModelRow
         key={`${instanceId}:${model.slug}`}
@@ -555,7 +556,7 @@ export function ProviderModelsSection({
                     ? customModels.find((entry) => entry.slug === model.slug)
                     : undefined;
                 return (
-                  <div key={`${instanceId}:${model.slug}:group`}>
+                  <Fragment key={`${instanceId}:${model.slug}:group`}>
                     {startsGroup && favoriteCount > 0 && group === "favorite"
                       ? groupLabel(gt("Favorites"), index === 0)
                       : null}
@@ -586,7 +587,7 @@ export function ProviderModelsSection({
                         }}
                       />
                     ) : null}
-                  </div>
+                  </Fragment>
                 );
               })}
             </SortableContext>
@@ -654,6 +655,15 @@ interface ProviderModelRowProps {
   readonly onRemove: (slug: string) => void;
 }
 
+function isInteractiveModelRowControl(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return (
+    target.closest(
+      'button, a, input, select, textarea, [role="button"], [role="switch"], [data-model-drag-handle]',
+    ) !== null
+  );
+}
+
 function SortableProviderModelRow({
   rowIndex,
   rowGroup,
@@ -669,15 +679,25 @@ function SortableProviderModelRow({
   readonly canDrag: boolean;
 }) {
   const gt = useGT();
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging, isOver } =
-    useSortable({
-      id: rowProps.model.slug,
-      disabled: !canDrag,
-    });
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+    isOver,
+  } = useSortable({
+    id: rowProps.model.slug,
+    disabled: !canDrag,
+  });
   const canShowDropIndicator =
     isOver && !isDragging && activeDragIndex !== -1 && activeDragGroup === rowGroup;
   const showDropIndicatorBefore = canShowDropIndicator && activeDragIndex > rowIndex;
   const showDropIndicatorAfter = canShowDropIndicator && activeDragIndex < rowIndex;
+  const effectiveTransform =
+    !isDragging && activeDragGroup !== null && activeDragGroup !== rowGroup ? null : transform;
 
   return (
     <div
@@ -685,20 +705,21 @@ function SortableProviderModelRow({
       data-sortable-model={rowProps.model.slug}
       data-dragging={isDragging ? "true" : undefined}
       style={{
-        transform: DndCSS.Transform.toString(transform),
+        transform: DndCSS.Translate.toString(effectiveTransform),
         transition,
       }}
       onPointerDown={
         canDrag
           ? (event) => {
+              if (isInteractiveModelRowControl(event.target)) return;
               listeners?.onPointerDown?.(event);
             }
           : undefined
       }
       className={cn(
         "relative rounded-md",
-        isDragging &&
-          "z-20 scale-[1.005] bg-card/95 shadow-md ring-1 ring-primary/40 backdrop-blur-sm",
+        canDrag && "select-none",
+        isDragging && "z-20 bg-card/95 shadow-md ring-1 ring-primary/40",
       )}
     >
       {showDropIndicatorBefore ? (
@@ -712,12 +733,17 @@ function SortableProviderModelRow({
         dragHandle={
           canDrag ? (
             <button
+              ref={setActivatorNodeRef}
               type="button"
               {...attributes}
               {...listeners}
+              onPointerDown={(event) => {
+                listeners?.onPointerDown?.(event);
+                event.stopPropagation();
+              }}
               data-model-drag-handle={rowProps.model.slug}
               aria-label={gt("Drag to reorder {name}", { name: rowProps.model.name })}
-              className="flex size-4 shrink-0 cursor-grab items-center justify-center rounded-sm text-muted-foreground/45 opacity-55 transition-opacity hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing group-hover/model-row:opacity-100"
+              className="flex size-4 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded-sm text-muted-foreground/45 opacity-55 transition-opacity hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing group-hover/model-row:opacity-100"
             >
               <GripVerticalIcon className="size-3" />
             </button>

@@ -147,3 +147,377 @@ it("regroups the list when all models are disabled and enabled again", async () 
 
   expect(rowSlugs(screen.container)).toEqual(models.map((model) => model.slug));
 });
+
+function createPointerEvent(type: string, x: number, y: number): PointerEvent {
+  return new PointerEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    pointerId: 1,
+    pointerType: "mouse",
+    isPrimary: true,
+    button: 0,
+    buttons: type === "pointerup" || type === "pointercancel" ? 0 : 1,
+    clientX: x,
+    clientY: y,
+  });
+}
+
+function readTranslateY(element: HTMLElement): number {
+  const transform = getComputedStyle(element).transform;
+  if (!transform || transform === "none") return 0;
+  return new DOMMatrix(transform).m42;
+}
+
+async function performPointerDrag(options: {
+  readonly source: HTMLElement;
+  readonly target: HTMLElement;
+  readonly steps?: number;
+  readonly onMidDrag?: () => Promise<void> | void;
+}): Promise<void> {
+  const steps = options.steps ?? 8;
+  const sourceRect = options.source.getBoundingClientRect();
+  const targetRect = options.target.getBoundingClientRect();
+  const startX = sourceRect.left + sourceRect.width / 2;
+  const startY = sourceRect.top + sourceRect.height / 2;
+  const endX = startX;
+  const endY = targetRect.top + targetRect.height / 2;
+
+  let released = false;
+  using _release = {
+    [Symbol.dispose]: () => {
+      if (!released) {
+        document.dispatchEvent(createPointerEvent("pointerup", endX, endY));
+      }
+    },
+  };
+
+  await act(() => {
+    options.source.dispatchEvent(createPointerEvent("pointerdown", startX, startY));
+  });
+
+  for (let step = 1; step <= steps; step += 1) {
+    const progress = step / steps;
+    const currentY = startY + (endY - startY) * progress;
+    await act(() => {
+      document.dispatchEvent(createPointerEvent("pointermove", endX, currentY));
+    });
+  }
+
+  await options.onMidDrag?.();
+
+  await act(() => {
+    released = true;
+    document.dispatchEvent(createPointerEvent("pointerup", endX, endY));
+  });
+}
+
+function StatefulSortableModelsSection(props: {
+  readonly initialOrder?: ReadonlyArray<string>;
+  readonly initialFavorites?: ReadonlyArray<string>;
+  readonly initialHidden?: ReadonlyArray<string>;
+  readonly onModelOrderChangeSpy?: (next: ReadonlyArray<string>) => void;
+  readonly onToggleFavoriteSpy?: (slug: string) => void;
+  readonly onHiddenModelsChangeSpy?: (
+    next: ReadonlyArray<string>,
+    affected: ReadonlyArray<string>,
+  ) => void;
+}) {
+  const [modelOrder, setModelOrder] = useState<ReadonlyArray<string>>(props.initialOrder ?? []);
+  const [favoriteModels, setFavoriteModels] = useState<ReadonlyArray<string>>(
+    props.initialFavorites ?? [],
+  );
+  const [hiddenModels, setHiddenModels] = useState<ReadonlyArray<string>>(
+    props.initialHidden ?? [],
+  );
+
+  return section({
+    models,
+    modelOrder,
+    favoriteModels,
+    hiddenModels,
+    onModelOrderChange: (next) => {
+      setModelOrder(next);
+      props.onModelOrderChangeSpy?.(next);
+    },
+    onToggleFavorite: (slug) => {
+      setFavoriteModels((current) =>
+        current.includes(slug) ? current.filter((item) => item !== slug) : [...current, slug],
+      );
+      props.onToggleFavoriteSpy?.(slug);
+    },
+    onHiddenModelsChange: (next, affected) => {
+      setHiddenModels(next);
+      props.onHiddenModelsChangeSpy?.(next, affected);
+    },
+  });
+}
+
+it("drags a model row upward by its drag handle with real vertical translation and commits the reordered list", async () => {
+  const onModelOrderChange = vi.fn();
+  await using screen = await render(
+    <StatefulSortableModelsSection onModelOrderChangeSpy={onModelOrderChange} />,
+  );
+
+  const handleD = screen.container.querySelector<HTMLElement>('[data-model-drag-handle="model-d"]');
+  const rowD = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-d"]');
+  const rowA = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-a"]');
+  expect(handleD).not.toBeNull();
+  expect(rowD).not.toBeNull();
+  expect(rowA).not.toBeNull();
+
+  let observedTranslateY = 0;
+  let observedDraggingAttr: string | null = null;
+
+  await performPointerDrag({
+    source: handleD!,
+    target: rowA!,
+    onMidDrag: () => {
+      observedDraggingAttr = rowD!.getAttribute("data-dragging");
+      observedTranslateY = readTranslateY(rowD!);
+    },
+  });
+
+  expect(observedDraggingAttr).toBe("true");
+  expect(observedTranslateY).toBeLessThan(-40);
+  expect(onModelOrderChange).toHaveBeenCalledWith([
+    "model-d",
+    "model-a",
+    "model-b",
+    "model-c",
+    "model-e",
+  ]);
+  expect(rowSlugs(screen.container)).toEqual([
+    "model-d",
+    "model-a",
+    "model-b",
+    "model-c",
+    "model-e",
+  ]);
+});
+
+it("drags a model row downward by its drag handle and lands in the target position", async () => {
+  const onModelOrderChange = vi.fn();
+  await using screen = await render(
+    <StatefulSortableModelsSection onModelOrderChangeSpy={onModelOrderChange} />,
+  );
+
+  const handleA = screen.container.querySelector<HTMLElement>('[data-model-drag-handle="model-a"]');
+  const rowA = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-a"]');
+  const rowC = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-c"]');
+  expect(handleA).not.toBeNull();
+  expect(rowA).not.toBeNull();
+  expect(rowC).not.toBeNull();
+
+  let observedTranslateY = 0;
+  let observedDraggingAttr: string | null = null;
+
+  await performPointerDrag({
+    source: handleA!,
+    target: rowC!,
+    onMidDrag: () => {
+      observedDraggingAttr = rowA!.getAttribute("data-dragging");
+      observedTranslateY = readTranslateY(rowA!);
+    },
+  });
+
+  expect(observedDraggingAttr).toBe("true");
+  expect(observedTranslateY).toBeGreaterThan(40);
+  expect(onModelOrderChange).toHaveBeenCalledWith([
+    "model-b",
+    "model-c",
+    "model-a",
+    "model-d",
+    "model-e",
+  ]);
+  expect(rowSlugs(screen.container)).toEqual([
+    "model-b",
+    "model-c",
+    "model-a",
+    "model-d",
+    "model-e",
+  ]);
+
+  // Whole-row dragging from the row body (outside interactive controls) also reorders smoothly.
+  onModelOrderChange.mockClear();
+  const rowE = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-e"]');
+  const rowELabel = screen.getByText("Model E").element() as HTMLElement;
+  const rowB = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-b"]');
+  expect(rowE).not.toBeNull();
+  expect(rowB).not.toBeNull();
+
+  let wholeRowTranslateY = 0;
+  await performPointerDrag({
+    source: rowELabel,
+    target: rowB!,
+    onMidDrag: () => {
+      wholeRowTranslateY = readTranslateY(rowE!);
+    },
+  });
+
+  expect(wholeRowTranslateY).toBeLessThan(-40);
+  expect(onModelOrderChange).toHaveBeenCalledWith([
+    "model-e",
+    "model-b",
+    "model-c",
+    "model-a",
+    "model-d",
+  ]);
+  expect(rowSlugs(screen.container)).toEqual([
+    "model-e",
+    "model-b",
+    "model-c",
+    "model-a",
+    "model-d",
+  ]);
+});
+
+it("reorders within favorites while keeping cross-group and hidden-model drags safe", async () => {
+  const onModelOrderChange = vi.fn();
+  await using screen = await render(
+    <StatefulSortableModelsSection
+      initialFavorites={["model-a", "model-b"]}
+      initialHidden={["model-e"]}
+      onModelOrderChangeSpy={onModelOrderChange}
+    />,
+  );
+
+  expect(rowSlugs(screen.container)).toEqual([
+    "model-a",
+    "model-b",
+    "model-c",
+    "model-d",
+    "model-e",
+  ]);
+  expect(screen.container.querySelector('[data-model-drag-handle="model-e"]')).toBeNull();
+
+  // Reorder inside the favorites group.
+  const handleB = screen.container.querySelector<HTMLElement>('[data-model-drag-handle="model-b"]');
+  const rowB = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-b"]');
+  const rowA = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-a"]');
+  expect(handleB).not.toBeNull();
+  expect(rowB).not.toBeNull();
+  expect(rowA).not.toBeNull();
+
+  let favoriteTranslateY = 0;
+  await performPointerDrag({
+    source: handleB!,
+    target: rowA!,
+    onMidDrag: () => {
+      favoriteTranslateY = readTranslateY(rowB!);
+    },
+  });
+
+  expect(favoriteTranslateY).toBeLessThan(-20);
+  expect(onModelOrderChange).toHaveBeenCalledWith([
+    "model-b",
+    "model-a",
+    "model-c",
+    "model-d",
+    "model-e",
+  ]);
+  expect(rowSlugs(screen.container)).toEqual([
+    "model-b",
+    "model-a",
+    "model-c",
+    "model-d",
+    "model-e",
+  ]);
+
+  // Dragging a favorite row onto a non-favorite visible row must be rejected without corrupting order.
+  onModelOrderChange.mockClear();
+  const updatedHandleB = screen.container.querySelector<HTMLElement>(
+    '[data-model-drag-handle="model-b"]',
+  );
+  const rowC = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-c"]');
+  expect(updatedHandleB).not.toBeNull();
+  expect(rowC).not.toBeNull();
+
+  await performPointerDrag({
+    source: updatedHandleB!,
+    target: rowC!,
+  });
+
+  expect(onModelOrderChange).not.toHaveBeenCalled();
+  expect(rowSlugs(screen.container)).toEqual([
+    "model-b",
+    "model-a",
+    "model-c",
+    "model-d",
+    "model-e",
+  ]);
+
+  // Dragging a visible row over a hidden row keeps the hidden group intact at the bottom.
+  const handleC = screen.container.querySelector<HTMLElement>('[data-model-drag-handle="model-c"]');
+  const rowE = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-e"]');
+  expect(handleC).not.toBeNull();
+  expect(rowE).not.toBeNull();
+
+  await performPointerDrag({
+    source: handleC!,
+    target: rowE!,
+  });
+
+  const finalOrder = rowSlugs(screen.container);
+  expect(finalOrder).toHaveLength(5);
+  expect(finalOrder.slice(0, 2)).toEqual(["model-b", "model-a"]);
+  expect(finalOrder.at(-1)).toBe("model-e");
+  expect(new Set(finalOrder)).toEqual(new Set(models.map((model) => model.slug)));
+});
+
+it("keeps favorite star, visibility switch, and up/down arrow buttons working without triggering drag", async () => {
+  const onModelOrderChange = vi.fn();
+  const onToggleFavorite = vi.fn();
+  const onHiddenModelsChange = vi.fn();
+  await using screen = await render(
+    <StatefulSortableModelsSection
+      onModelOrderChangeSpy={onModelOrderChange}
+      onToggleFavoriteSpy={onToggleFavorite}
+      onHiddenModelsChangeSpy={onHiddenModelsChange}
+    />,
+  );
+
+  // Dragging directly on the star button must not start a row drag.
+  const starButton = screen.getByRole("button", { name: "Add Model D to favorites" }).element();
+  const rowA = screen.container.querySelector<HTMLElement>('[data-sortable-model="model-a"]');
+  expect(rowA).not.toBeNull();
+  let draggingDuringControlPointerMove = false;
+  await performPointerDrag({
+    source: starButton as HTMLElement,
+    target: rowA!,
+    onMidDrag: () => {
+      draggingDuringControlPointerMove =
+        screen.container.querySelector('[data-dragging="true"]') !== null;
+    },
+  });
+  expect(draggingDuringControlPointerMove).toBe(false);
+  expect(onModelOrderChange).not.toHaveBeenCalled();
+
+  // Clicking star, switch, and move buttons still works normally.
+  await screen.getByRole("button", { name: "Add Model B to favorites" }).click();
+  expect(onToggleFavorite).toHaveBeenCalledWith("model-b");
+  expect(screen.container.querySelector('[data-dragging="true"]')).toBeNull();
+
+  await screen.getByRole("switch", { name: "Show Model C in the model picker" }).click();
+  expect(onHiddenModelsChange).toHaveBeenCalledWith(["model-c"], ["model-c"]);
+  expect(screen.container.querySelector('[data-dragging="true"]')).toBeNull();
+
+  await screen.getByRole("button", { name: "Move Model D up" }).click();
+  expect(onModelOrderChange).toHaveBeenCalledWith([
+    "model-b",
+    "model-a",
+    "model-d",
+    "model-c",
+    "model-e",
+  ]);
+  expect(screen.container.querySelector('[data-dragging="true"]')).toBeNull();
+
+  await screen.getByRole("button", { name: "Move Model A down" }).click();
+  expect(onModelOrderChange).toHaveBeenLastCalledWith([
+    "model-b",
+    "model-d",
+    "model-a",
+    "model-c",
+    "model-e",
+  ]);
+  expect(screen.container.querySelector('[data-dragging="true"]')).toBeNull();
+});
