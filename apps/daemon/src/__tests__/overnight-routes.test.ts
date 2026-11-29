@@ -185,6 +185,7 @@ describe("OvernightRouteService & /v1/overnight/* API (encrypted credentials, OA
       const initial = await service.getConfigSnapshot("owner_chief");
       assert.equal(initial.config.mode, "imap");
       assert.equal(initial.config.emailProvider, "imap_smtp");
+      assert.equal(initial.config.strategy.agentModel, "");
 
       // Patching preset="gmail" without explicit host/port auto-fills Gmail SSL defaults
       const updated = await service.updateConfig(
@@ -719,7 +720,7 @@ describe("OvernightRouteService & /v1/overnight/* API (encrypted credentials, OA
           mode: string;
           emailProvider: string;
           imapSmtp: { preset: string };
-          strategy: { triggerTag: string };
+          strategy: { triggerTag: string; agentProvider: string; agentModel: string };
         };
         agentMail: { cliInstalled: boolean };
         secrets: { hasImapPassword: boolean };
@@ -730,6 +731,8 @@ describe("OvernightRouteService & /v1/overnight/* API (encrypted credentials, OA
       assert.equal(getJson.config.emailProvider, "imap_smtp");
       assert.equal(getJson.config.imapSmtp.preset, "qq");
       assert.equal(getJson.config.strategy.triggerTag, "#factory");
+      assert.equal(getJson.config.strategy.agentProvider, "codex");
+      assert.equal(getJson.config.strategy.agentModel, "");
       assert.equal(getJson.secrets.hasImapPassword, false);
       assert.equal(typeof getJson.agentMail.cliInstalled, "boolean");
 

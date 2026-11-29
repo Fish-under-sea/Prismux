@@ -1009,7 +1009,7 @@ export function createDefaultOvernightConfig(): OvernightFactoryPersistedConfig 
       pollIntervalMinutes: 5,
       targetWorkspaceDir: "",
       agentProvider: "codex",
-      agentModel: "gpt-6.2-sol",
+      agentModel: "",
       secretaryBrain: "codex",
       oracleReviewEnabled: false,
       localWorktreeOnlyNoPush: true,

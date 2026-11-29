@@ -318,7 +318,17 @@ export class PrismuxDaemon {
       { probeService: this.providerProbeService },
     );
     this.antigravityPolicyGuard = this.subscriptionOrchestrationGuard;
-    this.taskDispatchRouter = new TaskDispatchRouter();
+    this.taskDispatchRouter = new TaskDispatchRouter({
+      dataDir: this.options.dataDir,
+      providerProbeService: this.providerProbeService,
+      chiefSlotProvider: () => {
+        try {
+          return this.chiefManager?.getSlot() ?? null;
+        } catch {
+          return null;
+        }
+      },
+    });
     this.artifactBackdoor = new ArtifactResultBackdoor({
       policyGuard: this.subscriptionOrchestrationGuard,
     });

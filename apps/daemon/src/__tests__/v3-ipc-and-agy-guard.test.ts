@@ -4,7 +4,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   writeFileSync
 } from "node:fs";
@@ -402,62 +401,102 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
   });
 
   test("TaskDispatchRouter implements Parameter Backdoor & difficulty routing cleanly", () => {
-    const router = new TaskDispatchRouter();
+    const isolatedHome = makeTempDir("pmx-router-home-");
+    const isolatedData = makeTempDir("pmx-router-data-");
+    const emptyRouter = new TaskDispatchRouter({
+      dataDir: isolatedData,
+      homeDir: isolatedHome,
+      env: {}
+    });
 
-    // backend_standard -> codex / gpt-6.2-sol / medium
-    const std = router.route({
+    // Zero user/registered models -> clean `"default"` / `"antigravity-default"` fallback (no hardcoded version-pinned IDs)
+    const std = emptyRouter.route({
       prompt: "Add health endpoint validation",
       callerKind: "human_desktop",
       taskCategory: "backend_standard"
     });
     assert.equal(std.provider, "codex");
-    assert.equal(std.modelId, "gpt-6.2-sol");
+    assert.equal(std.modelId, "default");
     assert.equal(std.reasoningEffort, "medium");
 
-    // backend_hard -> codex / gpt-6.2-astra / high
-    const hard = router.route({
+    const hard = emptyRouter.route({
       prompt: "Resolve distributed deadlock in worker queue",
       callerKind: "antigravity_commander",
       taskCategory: "backend_hard"
     });
     assert.equal(hard.provider, "codex");
-    assert.equal(hard.modelId, "gpt-6.2-astra");
+    assert.equal(hard.modelId, "default");
     assert.equal(hard.reasoningEffort, "high");
 
-    // frontend / planning from human_desktop -> antigravity commander
-    const desktopFrontend = router.route({
+    // frontend / planning from human_desktop -> antigravity / antigravity-default
+    const desktopFrontend = emptyRouter.route({
       prompt: "Polish liquid glass sidebar styling",
       callerKind: "human_desktop",
       taskCategory: "frontend"
     });
     assert.equal(desktopFrontend.provider, "antigravity");
+    assert.equal(desktopFrontend.modelId, "antigravity-default");
 
-    const desktopPlanning = router.route({
+    const desktopPlanning = emptyRouter.route({
       prompt: "Plan v0.2.0 architecture",
       callerKind: "human_desktop",
       taskCategory: "planning"
     });
     assert.equal(desktopPlanning.provider, "antigravity");
+    assert.equal(desktopPlanning.modelId, "antigravity-default");
 
     // frontend / planning from remote secretary WITHOUT explicit AGY -> automated worker (NO AGY!)
-    const remoteFrontend = router.route({
+    const remoteFrontend = emptyRouter.route({
       prompt: "帮我优化按钮样式和弹窗布局",
       callerKind: "secretary_qq",
       taskCategory: "frontend"
     });
     assert.equal(remoteFrontend.provider, "codex");
+    assert.equal(remoteFrontend.modelId, "default");
     assert.equal(remoteFrontend.explicitAntigravityRequested, false);
 
-    // Explicit provider/model/effort overrides respected
-    const override = router.route({
+    // Registered catalog models in <dataDir>/caches/<instanceId>.json drive dynamic selection
+    mkdirSync(join(isolatedData, "caches"), { recursive: true });
+    writeFileSync(
+      join(isolatedData, "caches", "codex.json"),
+      JSON.stringify({
+        instanceId: "codex",
+        driver: "codex",
+        enabled: true,
+        status: "ready",
+        models: [
+          { slug: "custom-mini", name: "Custom Mini", isCustom: false, isDefault: true, capabilities: null },
+          { slug: "custom-pro-max", name: "Custom Pro Max", isCustom: false, capabilities: null }
+        ]
+      }),
+      "utf8"
+    );
+    const catalogStd = emptyRouter.route({
+      prompt: "Add health endpoint validation",
+      callerKind: "human_desktop",
+      taskCategory: "backend_standard"
+    });
+    assert.equal(catalogStd.provider, "codex");
+    assert.equal(catalogStd.modelId, "custom-mini");
+
+    const catalogHard = emptyRouter.route({
+      prompt: "Resolve distributed deadlock in worker queue",
+      callerKind: "antigravity_commander",
+      taskCategory: "backend_hard"
+    });
+    assert.equal(catalogHard.provider, "codex");
+    assert.equal(catalogHard.modelId, "custom-pro-max");
+
+    // Explicit provider/model/effort overrides still honored verbatim
+    const override = emptyRouter.route({
       prompt: "Refactor auth middleware",
       callerKind: "secretary_gmail",
       provider: "claudeAgent",
-      modelId: "claude-opus-4-6",
+      modelId: "claude-explicit-custom",
       reasoningEffort: "xhigh"
     });
     assert.equal(override.provider, "claudeAgent");
-    assert.equal(override.modelId, "claude-opus-4-6");
+    assert.equal(override.modelId, "claude-explicit-custom");
     assert.equal(override.reasoningEffort, "xhigh");
   });
 
@@ -756,11 +795,20 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       "cancelled"
     );
 
-    // 10. Automated coding task (non-AGY) -> immediate send (`gpt-6.2-astra` for backend_hard) + complete via ArtifactResultBackdoor
+    // 10. Automated coding task (non-AGY) -> immediate send without hardcoded gpt-6.2-* + complete via ArtifactResultBackdoor
     const completedPayloads: string[] = [];
     daemon.dispatchHub.onTaskCompleted((payload) => {
       completedPayloads.push(payload.directReplyText);
     });
+
+    mkdirSync(join(dataDir, "userdata"), { recursive: true });
+    writeFileSync(
+      join(dataDir, "userdata", "settings.json"),
+      JSON.stringify({
+        defaultModelSelection: { instanceId: "codex", model: "configured-codex-model" }
+      }),
+      "utf8"
+    );
 
     const autoRes = await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
       method: "POST",
@@ -779,7 +827,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       envelope: PrismuxDispatchEnvelope;
     };
     assert.equal(autoJson.envelope.provider, "codex");
-    assert.equal(autoJson.envelope.modelId, "gpt-6.2-astra");
+    assert.equal(autoJson.envelope.modelId, "configured-codex-model");
     assert.equal(autoJson.envelope.reasoningEffort, "high");
     assert.equal(autoJson.envelope.mode, "send");
 
@@ -840,19 +888,21 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
 
   test("DesktopIpcDispatchHub triggers headless fallback ONLY for non-AGY auto tasks when no renderer is connected", async () => {
     const dataDir = makeTempDir("pmx-headless-hub-");
+    const emptyHome = makeTempDir("pmx-headless-home-");
     const policyStore = new AntigravityPolicyStore({ dataDir });
     const policyGuard = new AntigravityPolicyGuard(policyStore);
     const executedHeadless: string[] = [];
 
     const hub = new DesktopIpcDispatchHub({
       dataDir,
+      router: new TaskDispatchRouter({ dataDir, homeDir: emptyHome, env: {} }),
       policyGuard,
       headlessExecutor: (env) => {
         executedHeadless.push(`${env.taskId}:${env.provider}:${env.modelId}`);
       }
     });
 
-    // Non-AGY auto task runs headless fallback
+    // Non-AGY auto task runs headless fallback with clean "default" sentinel when zero models registered
     const r1 = await hub.dispatchThread({
       taskId: "headless-codex-1",
       prompt: "Implement unit tests for parser",
@@ -861,7 +911,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       taskCategory: "backend_standard"
     });
     assert.equal(r1.envelope.status, "running");
-    assert.deepEqual(executedHeadless, ["headless-codex-1:codex:gpt-6.2-sol"]);
+    assert.deepEqual(executedHeadless, ["headless-codex-1:codex:default"]);
 
     // Remote personal-AGY draft NEVER runs headless executor
     const r2 = await hub.dispatchThread({
@@ -878,11 +928,18 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
 
   test("OvernightFactory v3: skips heavy Oracle second-review by default, hard-refuses unattended AGY, and stages interactive Gmail AGY requests as Draft-Only", async () => {
     const rootDir = makeTempDir("pmx-v3-overnight-");
+    const emptyHome = makeTempDir("pmx-v3-overnight-home-");
     const repoDir = initTempGitRepo(rootDir, "v3-factory-repo");
     const policyStore = new AntigravityPolicyStore({ dataDir: rootDir });
     const policyGuard = new AntigravityPolicyGuard(policyStore);
+    const isolatedRouter = new TaskDispatchRouter({
+      dataDir: rootDir,
+      homeDir: emptyHome,
+      env: {}
+    });
     const dispatchHub = new DesktopIpcDispatchHub({
       dataDir: rootDir,
+      router: isolatedRouter,
       policyGuard
     });
 
@@ -918,6 +975,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const factory = new OvernightFactory({
       memoryStore,
       policyGuard,
+      dispatchRouter: isolatedRouter,
       dispatchHub,
       outboundMailer: mailer,
       worktreeBaseDir: join(rootDir, "wt"),
@@ -951,7 +1009,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(autoResult.oracleReviewSkipped, true);
     assert.equal(autoResult.threadId, autoResult.codingThreadId);
     assert.equal(autoResult.routedProvider, "codex");
-    assert.equal(autoResult.routedModelId, "gpt-6.2-sol");
+    assert.equal(autoResult.routedModelId, "default");
     assert.equal(autoResult.secretaryBrain, "gemini-api");
     assert.ok(autoResult.artifact !== undefined);
     assert.equal(autoResult.artifact?.diffStats.filesChanged, 1);

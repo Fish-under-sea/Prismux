@@ -244,22 +244,29 @@ export function buildChiefDispatchPrompt(
   return `${CHIEF_AGENTS_MD_MARKER}\n[主秘书独立指令（~/.prismux/chief/AGENTS.md）]\n${trimmedAgentsMd}\n\n---\n\n${prompt}`;
 }
 
-function isSyntheticDefaultModelId(
+function isSyntheticDefaultSlugToken(modelId: string): boolean {
+  const lower = modelId.trim().toLowerCase();
+  return (
+    lower.length === 0 ||
+    lower === "default" ||
+    lower.endsWith("-default") ||
+    lower.endsWith("_default")
+  );
+}
+
+export function isSyntheticDefaultModelId(
   modelId: string,
   providerModels: ReadonlyArray<ServerProvider["models"][number]>,
 ): boolean {
   const trimmed = modelId.trim();
   if (trimmed.length === 0) return true;
+  if (isSyntheticDefaultSlugToken(trimmed)) {
+    return true;
+  }
   if (providerModels.some((item) => item.slug === trimmed)) {
     return false;
   }
-  const lower = trimmed.toLowerCase();
-  return (
-    lower === "default" ||
-    lower === "auto" ||
-    lower.endsWith("-default") ||
-    lower.endsWith("_default")
-  );
+  return trimmed.toLowerCase() === "auto";
 }
 
 function extractAcpCandidateHints(candidate: ServerProvider): {
@@ -420,10 +427,19 @@ export function buildDispatchModelSelection(
   if (rawModelId.length > 0 && !isSyntheticDefaultModelId(rawModelId, providerModels)) {
     modelId = matchedModel?.slug ?? rawModelId;
   } else {
-    const defaultCatalogModel = providerModels.find((item) => item.isDefault) ?? providerModels[0];
+    const nonSyntheticModels = providerModels.filter(
+      (item) => !isSyntheticDefaultSlugToken(item.slug),
+    );
+    const catalogCandidates = nonSyntheticModels.length > 0 ? nonSyntheticModels : providerModels;
+    const defaultCatalogModel =
+      catalogCandidates.find((item) => item.isDefault) ??
+      catalogCandidates.find((item) => !item.isLegacy) ??
+      catalogCandidates[0];
     matchedModel = defaultCatalogModel;
     modelId =
-      defaultCatalogModel?.slug ?? DEFAULT_MODEL_BY_PROVIDER[effectiveDriver] ?? "gpt-6.2-sol";
+      defaultCatalogModel?.slug ??
+      DEFAULT_MODEL_BY_PROVIDER[effectiveDriver] ??
+      (isAntigravityDispatchProvider(effectiveDriver) ? "antigravity-default" : "default");
   }
 
   const effort = envelope.reasoningEffort.trim();

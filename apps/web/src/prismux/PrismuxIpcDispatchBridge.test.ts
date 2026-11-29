@@ -23,6 +23,7 @@ import {
   formatDispatchReplyChannelDetail,
   handlePrismuxDispatchEnvelope,
   isAntigravityDispatchProvider,
+  isSyntheticDefaultModelId,
   shouldAutoSendDispatch,
   type DispatchExecutionDeps,
   type StagedPrismuxDispatch,
@@ -280,6 +281,82 @@ describe("PrismuxIpcDispatchBridge policy, Parameter Backdoor & Real-UI flow", (
     });
   });
 
+  it("maps synthetic 'default' and 'antigravity-default' seamlessly to live registered models in availableProviders without falling back to hardcoded codex slugs", () => {
+    expect(isSyntheticDefaultModelId("", [])).toBe(true);
+    expect(isSyntheticDefaultModelId("default", [])).toBe(true);
+    expect(isSyntheticDefaultModelId("antigravity-default", [])).toBe(true);
+    expect(
+      isSyntheticDefaultModelId("antigravity-default", [
+        { slug: "antigravity-default", name: "Current" } as ServerProvider["models"][number],
+        { slug: "gemini-3-pro", name: "Gemini 3 Pro" } as ServerProvider["models"][number],
+      ]),
+    ).toBe(true);
+    expect(
+      isSyntheticDefaultModelId("auto", [
+        { slug: "auto", name: "Auto" } as ServerProvider["models"][number],
+      ]),
+    ).toBe(false);
+
+    const liveProviders = [
+      {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        status: "ready",
+        models: [
+          { slug: "custom-pro-max", name: "Custom Pro Max", isCustom: false },
+          { slug: "custom-mini", name: "Custom Mini", isCustom: false, isDefault: true },
+        ],
+      },
+      {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        status: "ready",
+        models: [
+          { slug: "antigravity-default", name: "Session Default", isCustom: false },
+          { slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false, isDefault: true },
+        ],
+      },
+    ] as unknown as ReadonlyArray<ServerProvider>;
+
+    // `"default"` picks the live registered `isDefault` model from availableProviders
+    expect(
+      buildDispatchModelSelection(
+        { provider: "codex", modelId: "default", reasoningEffort: "medium" },
+        liveProviders,
+      ),
+    ).toEqual({
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "custom-mini",
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    });
+
+    // `"antigravity-default"` maps past placeholder entry to real registered model
+    expect(
+      buildDispatchModelSelection(
+        { provider: "antigravity", modelId: "antigravity-default", reasoningEffort: "high" },
+        liveProviders,
+      ),
+    ).toEqual({
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-3-pro",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    });
+
+    // Provider with no catalog and no DEFAULT_MODEL_BY_PROVIDER entry cleanly falls back to `"default"` (never hardcoded `gpt-6.2-sol`)
+    expect(
+      buildDispatchModelSelection(
+        { provider: "gemini", modelId: "default", reasoningEffort: "medium" },
+        [],
+      ),
+    ).toEqual({
+      instanceId: ProviderInstanceId.make("gemini"),
+      model: "default",
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    });
+  });
+
   it("auto-dispatches non-AGY send envelopes into visible workspace tab and triggers real thread turn", async () => {
     const { deps, calls } = makeDeps();
     const envelope = makeEnvelope({
@@ -357,10 +434,7 @@ describe("PrismuxIpcDispatchBridge policy, Parameter Backdoor & Real-UI flow", (
 
     // Human edits prompt in real composer, then confirms release
     setLivePrompt("用个人版 AGY 优化首页液态玻璃动效（已补充人工确认）");
-    const sendAfterConfirm = await dispatchStagedThreadTurn(
-      calls.stagedConfirmations[0]!,
-      deps,
-    );
+    const sendAfterConfirm = await dispatchStagedThreadTurn(calls.stagedConfirmations[0]!, deps);
 
     expect(sendAfterConfirm).toEqual({ ok: true });
     expect(calls.startedTurns).toHaveLength(1);

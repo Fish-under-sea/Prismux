@@ -123,6 +123,11 @@ export const PRISMUX_PROBE_PROVIDER_SPECS: readonly ProviderProbeSpec[] = [
   },
 ] as const;
 
+export interface CachedProviderModelEntry {
+  readonly slug: string;
+  readonly isDefault?: boolean;
+}
+
 export interface ServerProviderAuthMetadata {
   status?: "authenticated" | "unauthenticated" | "unknown" | string;
   type?: string | null;
@@ -135,6 +140,15 @@ export interface ServerProviderAuthMetadata {
   requiresOpenaiAuth?: boolean | null;
   accountType?: string | null;
   launchCommand?: string | null;
+  models?: readonly (
+    | string
+    | {
+        readonly slug?: string;
+        readonly id?: string;
+        readonly model?: string;
+        readonly isDefault?: boolean;
+      }
+  )[];
 }
 
 export interface ProviderAuthClassificationInput {
@@ -1267,6 +1281,51 @@ export function classifyProviderAuth(
   };
 }
 
+function extractProviderModelEntriesFromSummary(
+  summary: CoreProviderSummary,
+): CachedProviderModelEntry[] {
+  return normalizeCachedModelEntries(summary["models"]);
+}
+
+function normalizeCachedModelEntries(rawModels: unknown): CachedProviderModelEntry[] {
+  if (!Array.isArray(rawModels)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: CachedProviderModelEntry[] = [];
+  for (const item of rawModels) {
+    if (typeof item === "string") {
+      const slug = item.trim();
+      if (slug.length > 0 && !seen.has(slug)) {
+        seen.add(slug);
+        out.push({ slug });
+      }
+      continue;
+    }
+    if (isPlainRecord(item)) {
+      const rawSlug =
+        typeof item["slug"] === "string"
+          ? item["slug"]
+          : typeof item["id"] === "string"
+            ? item["id"]
+            : typeof item["model"] === "string"
+              ? item["model"]
+              : undefined;
+      if (rawSlug !== undefined) {
+        const slug = rawSlug.trim();
+        if (slug.length > 0 && !seen.has(slug)) {
+          seen.add(slug);
+          out.push({
+            slug,
+            ...(item["isDefault"] === true ? { isDefault: true } : {}),
+          });
+        }
+      }
+    }
+  }
+  return out;
+}
+
 function extractServerAuthFromSummary(
   summary: CoreProviderSummary,
 ): ServerProviderAuthMetadata | null {
@@ -1358,6 +1417,7 @@ export class PrismuxProviderProbeService {
     { snapshot: PrismuxProviderProbeSnapshot; expiresAt: number }
   >();
   private lastServerAuthByProvider = new Map<string, ServerProviderAuthMetadata>();
+  private lastProviderModelsByProvider = new Map<string, readonly CachedProviderModelEntry[]>();
   private inflightServerAuthFetch: Promise<Map<string, ServerProviderAuthMetadata>> | null = null;
   private serverAuthFetchedAt = 0;
   private serverAuthBackoffUntil = 0;
@@ -1465,6 +1525,25 @@ export class PrismuxProviderProbeService {
   getProviderSpec(providerId: string): ProviderProbeSpec | undefined {
     const canonical = canonicalizeProbeProviderId(providerId);
     return PRISMUX_PROBE_PROVIDER_SPECS.find((s) => s.providerId === canonical);
+  }
+
+  /**
+   * Non-destructive read of cached registered model slugs from the latest `listProviders()` RPC summary.
+   */
+  getCachedProviderModels(providerId: string): readonly string[] {
+    return this.getCachedProviderModelEntries(providerId).map((entry) => entry.slug);
+  }
+
+  /**
+   * Non-destructive read of cached registered model entries (preserving `isDefault` when available)
+   * from the latest `listProviders()` RPC summary.
+   */
+  getCachedProviderModelEntries(providerId: string): readonly CachedProviderModelEntry[] {
+    const canonical = canonicalizeProbeProviderId(providerId);
+    if (!canonical) {
+      return [];
+    }
+    return this.lastProviderModelsByProvider.get(canonical) ?? [];
   }
 
   getCachedSnapshot(providerId: string): PrismuxProviderProbeSnapshot | null {
@@ -1892,14 +1971,23 @@ export class PrismuxProviderProbeService {
   ): Promise<Map<string, ServerProviderAuthMetadata>> {
     if (this.serverAuthResolver) {
       const map = new Map<string, ServerProviderAuthMetadata>();
+      const modelsMap = new Map<string, readonly CachedProviderModelEntry[]>();
       try {
         const resolved = await this.serverAuthResolver();
         for (const [rawId, meta] of Object.entries(resolved)) {
           if (meta) {
-            map.set(canonicalizeProbeProviderId(rawId), meta);
+            const canonical = canonicalizeProbeProviderId(rawId);
+            map.set(canonical, meta);
+            const models = normalizeCachedModelEntries(meta.models);
+            if (models.length > 0 && !modelsMap.has(canonical)) {
+              modelsMap.set(canonical, models);
+            }
           }
         }
         this.lastServerAuthByProvider = map;
+        if (modelsMap.size > 0) {
+          this.lastProviderModelsByProvider = modelsMap;
+        }
         return map;
       } catch {
         return this.lastServerAuthByProvider;
@@ -1953,14 +2041,60 @@ export class PrismuxProviderProbeService {
           this.serverAuthBackoffUntil = this.now() + SERVER_AUTH_FAILURE_BACKOFF_MS;
           return this.lastServerAuthByProvider;
         }
+        const modelsMap = new Map<string, readonly CachedProviderModelEntry[]>();
+        const driverFallbacks: Array<{
+          readonly keys: readonly string[];
+          readonly models: readonly CachedProviderModelEntry[];
+        }> = [];
         for (const item of list) {
           const canonical = canonicalizeProbeProviderId(item.id);
           const meta = extractServerAuthFromSummary(item);
           if (meta) {
             map.set(canonical, meta);
           }
+          const isDisabled =
+            item["enabled"] === false || item.state === "disabled" || item["status"] === "disabled";
+          if (!isDisabled) {
+            const models = extractProviderModelEntriesFromSummary(item);
+            if (models.length > 0) {
+              if (canonical && !modelsMap.has(canonical)) {
+                modelsMap.set(canonical, models);
+              }
+              const fallbackKeys: string[] = [];
+              if (typeof item["instanceId"] === "string" && item["instanceId"].trim().length > 0) {
+                fallbackKeys.push(canonicalizeProbeProviderId(item["instanceId"]));
+              }
+              if (typeof item["driver"] === "string" && item["driver"].trim().length > 0) {
+                fallbackKeys.push(canonicalizeProbeProviderId(item["driver"]));
+              }
+              if (
+                typeof item["acpRegistryAgentId"] === "string" &&
+                item["acpRegistryAgentId"].trim().length > 0
+              ) {
+                fallbackKeys.push(canonicalizeProbeProviderId(item["acpRegistryAgentId"]));
+              }
+              const configRec = isPlainRecord(item["config"]) ? item["config"] : null;
+              if (
+                typeof configRec?.["agentId"] === "string" &&
+                configRec["agentId"].trim().length > 0
+              ) {
+                fallbackKeys.push(canonicalizeProbeProviderId(configRec["agentId"]));
+              }
+              if (fallbackKeys.length > 0) {
+                driverFallbacks.push({ keys: fallbackKeys, models });
+              }
+            }
+          }
+        }
+        for (const fallback of driverFallbacks) {
+          for (const key of fallback.keys) {
+            if (key && !modelsMap.has(key)) {
+              modelsMap.set(key, fallback.models);
+            }
+          }
         }
         this.lastServerAuthByProvider = map;
+        this.lastProviderModelsByProvider = modelsMap;
         this.serverAuthFetchedAt = this.now();
         this.serverAuthBackoffUntil = 0;
         return map;
