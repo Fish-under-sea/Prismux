@@ -205,8 +205,13 @@ prismux/
 
 每次 Prismux 发版（预发布或正式版）必须严格按以下顺序完成**四端同步与清理**，全部验真通过后方可宣告交付完成：
 
-1. **RC / SemVer 命名约定、版本同步与 README 资产重绘**：
-   - **RC / SemVer 命名约定**：Release 标题、UI 展示与文档统一使用大写 `RC`（如 `Prismux v0.2.2-RC.1`，GitHub 发布使用 `--latest` 且 `isPrerelease: false`，Gitee 发布设置 `prerelease: false`）；SemVer 版本号、Git Tag、`package.json` 与 npm 包版本统一使用小写 `rc`（如 `0.2.2-rc.1`、`v0.2.2-rc.1`，npm RC 通道使用 `--tag rc`，预览构建使用 `--tag preview`）。
+1. **版本变更口径、RC / SemVer 命名约定、版本同步与 README 资产重绘**：
+   - **版本变更口径（自主判定 + 满 9 进 1）**：除非用户明确指定具体版本号，发版前由执行代理根据改动量级自行判断采用「大版本递进」还是「小版本递进」：
+     - **大版本递进（修订号 `+0.0.1`，RC 重置为 `RC.1` / `rc.1`）**：适用于新功能上线、交互或架构重设计、重大性能突破或跨模块核心改造（例如 `0.2.5-rc.x` → `0.2.6-rc.1`）。
+     - **小版本递进（主/次/修订号不变，RC 序号 `+1`）**：适用于 Bug 修复、局部体验/样式微调、打包与文档补丁或当前 RC 的增量修补（例如 `0.2.5-rc.1` → `0.2.5-rc.2`）。
+     - **禁止直接加 `0.1` 跳级**：未经用户明确要求，严禁直接对次版本号（Minor）执行 `+0.1` 跳级（如禁止直接从 `0.2.5-rc.x` 跳到 `0.3.0-rc.1`）。
+     - **满 9 进 1（十进制进位）**：修订号遵循「满 9 进 1」规则——当修订号已为 `9`、下一次 `+0.0.1` 到达 `10` 时，自动向次版本号进 `1` 并将修订号归 `0`（例如 `0.2.9-rc.x` 的下一次大版本递进为 `0.3.0-rc.1`，严禁出现 `0.2.10-rc.1`）；同理，若次版本号与修订号同时满 `9`（`0.9.9-rc.x`）需进位至 `1.0.0`，须先向用户确认。
+   - **RC / SemVer 命名约定**：Release 标题、UI 展示与文档统一使用大写 `RC`（如 `Prismux v0.2.5-RC.1`，GitHub 发布使用 `--latest` 且 `isPrerelease: false`，Gitee 发布设置 `prerelease: false`）；SemVer 版本号、Git Tag、`package.json` 与 npm 包版本统一使用小写 `rc`（如 `0.2.5-rc.1`、`v0.2.5-rc.1`，npm RC 通道使用 `--tag rc`，预览构建使用 `--tag preview`）。
    - 全仓统一升级版本号（根 `package.json`、`apps/{daemon,desktop,server,web}/package.json`、`packages/*/package.json`、`packages/protocol/src/brand.ts`、活跃官方插件 `plugins-official/plugin-qq/{package.json,plugin.manifest.json,src/index.ts}`、`plugins-official/catalog/official.json`、`README.md` 与 `README.en.md`）。
    - 执行 `node scripts/render-readme.mjs` 全量重绘 `assets/readme/*.png` 与 `header-metadata.json`，并肉眼核验版本仪表卡图片。
 2. **全量质量门禁与实机截屏自审**：
