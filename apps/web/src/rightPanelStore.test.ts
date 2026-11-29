@@ -1397,9 +1397,10 @@ describe("rightPanelStore", () => {
     expect(store.getUserActionRevision(refA)).toBe(revision);
   });
 
-  it("migrates v3 activityBarOrder to v4 7-item default while keeping PR and wallpaper surfaces openable", () => {
-    expect(RIGHT_PANEL_ACTIVITY_ORDER_STORAGE_KEY).toBe("prismux.rightPanel.activityOrder.v4");
+  it("migrates v4/v3 activityBarOrder to v5 8-item default with session-assets at index 0 and keeps PR/wallpaper/session-assets surfaces openable", async () => {
+    expect(RIGHT_PANEL_ACTIVITY_ORDER_STORAGE_KEY).toBe("prismux.rightPanel.activityOrder.v5");
     expect([...DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER]).toEqual([
+      "session-assets",
       "pull-requests",
       "diff",
       "files",
@@ -1416,6 +1417,48 @@ describe("rightPanelStore", () => {
         backing.set(key, value);
       },
     };
+    // Untouched v4 default order upgrades cleanly to v5 8-item default (session-assets first).
+    storage.setItem(
+      "prismux.rightPanel.activityOrder.v4",
+      JSON.stringify([
+        "pull-requests",
+        "diff",
+        "files",
+        "terminal",
+        "preview",
+        "mobile-simulator",
+        "side-chat",
+      ]),
+    );
+    expect(loadRightPanelActivityOrder(storage)).toEqual([...DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER]);
+
+    // Custom v4 order inserts missing session-assets directly BEFORE pull-requests.
+    backing.clear();
+    storage.setItem(
+      "prismux.rightPanel.activityOrder.v4",
+      JSON.stringify([
+        "files",
+        "terminal",
+        "pull-requests",
+        "diff",
+        "preview",
+        "mobile-simulator",
+        "side-chat",
+      ]),
+    );
+    expect(loadRightPanelActivityOrder(storage)).toEqual([
+      "files",
+      "terminal",
+      "session-assets",
+      "pull-requests",
+      "diff",
+      "preview",
+      "mobile-simulator",
+      "side-chat",
+    ]);
+
+    // Untouched v3 default order upgrades cleanly to v5 8-item default.
+    backing.clear();
     storage.setItem(
       "prismux.rightPanel.activityOrder.v3",
       JSON.stringify([
@@ -1432,7 +1475,7 @@ describe("rightPanelStore", () => {
     );
     expect(loadRightPanelActivityOrder(storage)).toEqual([...DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER]);
 
-    // Custom v3 order filters out pull-request & wallpaper while preserving user ordering.
+    // Custom v3 order filters out pull-request & wallpaper and inserts session-assets directly before pull-requests.
     backing.clear();
     storage.setItem(
       "prismux.rightPanel.activityOrder.v3",
@@ -1441,6 +1484,7 @@ describe("rightPanelStore", () => {
     expect(loadRightPanelActivityOrder(storage)).toEqual([
       "side-chat",
       "terminal",
+      "session-assets",
       "pull-requests",
       "diff",
       "files",
@@ -1448,8 +1492,27 @@ describe("rightPanelStore", () => {
       "mobile-simulator",
     ]);
 
-    // PR detail tabs and Wallpaper sidebar remain first-class surfaces in the store.
+    // Session assets, PR detail tabs, and Wallpaper sidebar remain first-class surfaces in the store.
     const store = useRightPanelStore.getState();
+    store.openSessionAssets(refA);
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe(
+      "session-assets",
+    );
+    store.closeSurface(refA, "session-assets");
+    expect(useClosedViewStore.getState().entries[0]).toMatchObject({
+      kind: "panel-tab",
+      surface: { id: "session-assets", kind: "session-assets" },
+    });
+    await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
+      workspaceAvailable: true,
+      openPreview: () => {
+        throw new Error("Reopening session-assets must not create a browser session");
+      },
+    });
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe(
+      "session-assets",
+    );
+
     store.open(refA, "wallpaper");
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe(
       "wallpaper",

@@ -296,6 +296,7 @@ export function resolveFocusedSplitRightPanelContext(input: {
  * focuses another split pane while the unified right sidebar is already open.
  */
 const PORTABLE_SPLIT_RIGHT_PANEL_KINDS: ReadonlySet<RightPanelKind> = new Set([
+  "session-assets",
   "diff",
   "files",
   "pull-requests",
@@ -307,7 +308,7 @@ export function resolveFollowSurfaceKindForPaneSwitch(input: {
   readonly nextIsServerThread: boolean;
   readonly nextHasProject: boolean;
   readonly nextDiffAvailable: boolean;
-}): "diff" | "files" | "pull-requests" | "show-existing" | "show-empty" | null {
+}): "session-assets" | "diff" | "files" | "pull-requests" | "show-existing" | "show-empty" | null {
   const {
     previousSurface,
     nextThreadHasSurfaces,
@@ -322,6 +323,9 @@ export function resolveFollowSurfaceKindForPaneSwitch(input: {
     return "show-existing";
   }
   if (PORTABLE_SPLIT_RIGHT_PANEL_KINDS.has(previousSurface.kind)) {
+    if (previousSurface.kind === "session-assets") {
+      return "session-assets";
+    }
     if (previousSurface.kind === "diff") {
       return nextIsServerThread && nextDiffAvailable
         ? "diff"

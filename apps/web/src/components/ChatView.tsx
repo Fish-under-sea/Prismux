@@ -2692,6 +2692,11 @@ export default function ChatView(props: ChatViewProps) {
     onDiffPanelOpen,
     closeRightPanelSurface,
   });
+  const addSessionAssetsSurfaceStable = useStableCallback(() => {
+    if (!activeThreadRef) return;
+    if (inSplitWorkspace) focusOwnPaneStable();
+    useRightPanelStore.getState().openSessionAssets(activeThreadRef);
+  });
   const {
     acknowledgeActiveThreadWoke,
     activeBranchMismatchKey,
@@ -4028,6 +4033,16 @@ export default function ChatView(props: ChatViewProps) {
             useRightPanelStore.getState().openThread(activeThreadRef, childThreadId);
           },
         }}
+        sessionAssets={{
+          isServerThread,
+          projection: serverProjection,
+          workspaceRoot: activeWorkspaceRoot,
+          onOpenFile: openFileSurfaceStable,
+          onOpenAttachment: (attachment) => {
+            useRightPanelStore.getState().openAttachment(activeThreadRef, attachment);
+          },
+          onCopyPath: copyRightPanelFilePathStable,
+        }}
       />
     )
   ) : null;
@@ -5063,6 +5078,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
+          onAddSessionAssets={addSessionAssetsSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
@@ -5072,6 +5088,7 @@ export default function ChatView(props: ChatViewProps) {
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={isServerThread && diffAvailable}
           filesAvailable={activeProject !== null}
+          sessionAssetsAvailable={activeThreadRef !== null}
           pullRequestAvailable={activeThreadRef !== null}
           pullRequestsAvailable={activeThreadRef !== null}
           deviceAvailable={activeThreadRef !== null}

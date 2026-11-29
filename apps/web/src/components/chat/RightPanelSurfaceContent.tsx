@@ -1,5 +1,6 @@
 import { useGT } from "gt-react";
 import type {
+  ChatFileAttachment,
   EditorId,
   EnvironmentId,
   IssueTrackerKind,
@@ -38,6 +39,8 @@ import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel"
 import { PrismuxWallpaperQuickPanel } from "../../prismux/PrismuxWallpaperBridge";
 import { AgentAuxPanel } from "../../prismux/agentAux/AgentAuxPanel";
 import type { AgentAuxViewModel } from "../../prismux/agentAux/agentAux.logic";
+import { SessionAssetsPanel } from "../assets/SessionAssetsPanel";
+import type { SessionAssetsProjectionLike } from "../assets/sessionAssets.logic";
 
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
@@ -92,6 +95,15 @@ interface RightPanelAgentAuxProps {
   readonly onOpenChildThread?: (threadId: ThreadId) => void;
 }
 
+interface RightPanelSessionAssetsProps {
+  readonly isServerThread: boolean;
+  readonly projection: SessionAssetsProjectionLike | null;
+  readonly workspaceRoot: string | undefined;
+  readonly onOpenFile?: ((relativePath: string) => void) | undefined;
+  readonly onOpenAttachment?: ((attachment: ChatFileAttachment) => void) | undefined;
+  readonly onCopyPath?: ((path: string) => void) | undefined;
+}
+
 export function RightPanelSurfaceContent(props: {
   readonly surface: RightPanelSurface | null;
   readonly activeSurfaceId: string | null;
@@ -117,11 +129,31 @@ export function RightPanelSurfaceContent(props: {
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
   readonly agentAux?: RightPanelAgentAuxProps | undefined;
+  readonly sessionAssets?: RightPanelSessionAssetsProps | undefined;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
   if (surface === null) return null;
   switch (surface.kind) {
+    case "session-assets":
+      return (
+        <SessionAssetsPanel
+          environmentId={props.environmentId}
+          threadRef={threadRef}
+          isServerThread={props.sessionAssets?.isServerThread ?? true}
+          projection={props.sessionAssets?.projection ?? null}
+          composerDraftTarget={props.composerDraftTarget}
+          workspaceRoot={props.sessionAssets?.workspaceRoot ?? props.files.workspaceRoot}
+          onOpenFile={props.sessionAssets?.onOpenFile ?? props.files.onOpenFile}
+          onOpenAttachment={
+            props.sessionAssets?.onOpenAttachment ??
+            ((attachment) => {
+              useRightPanelStore.getState().openAttachment(threadRef, attachment);
+            })
+          }
+          onCopyPath={props.sessionAssets?.onCopyPath}
+        />
+      );
     case "preview":
       return (
         <Suspense fallback={null}>

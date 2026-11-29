@@ -70,6 +70,7 @@ import {
   Globe2,
   GripVertical,
   Image as ImageIcon,
+  Library,
   MessageSquarePlus,
   MessagesSquare,
   MoreHorizontal,
@@ -215,6 +216,8 @@ export interface RightPanelTabsProps {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  /** Opens or focuses the Session Assets surface (documents, videos, images). */
+  onAddSessionAssets?: (() => void) | undefined;
   /** Kept optional for backwards compatibility; PR tabs open via Linked items (`已关联项`). */
   onAddPullRequest?: (() => void) | undefined;
   onAddPullRequests: () => void;
@@ -227,6 +230,7 @@ export interface RightPanelTabsProps {
   terminalAvailable: boolean;
   diffAvailable: boolean;
   filesAvailable: boolean;
+  sessionAssetsAvailable?: boolean | undefined;
   /** Kept optional for backwards compatibility. */
   pullRequestAvailable?: boolean | undefined;
   pullRequestsAvailable: boolean;
@@ -254,10 +258,27 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
 }
 
 const SIDE_QUESTION_MSG = msg("Side question");
+const SESSION_ASSETS_MSG = msg("Session assets");
 
 function isChineseLocale(locale?: string | null): boolean {
   const effective = (locale ?? getActiveLocale() ?? "en").toLowerCase();
   return effective.startsWith("zh");
+}
+
+/**
+ * Resolves the unified Session Assets label across locales:
+ * renders `"会话资产"` in Chinese UI and `"Session assets"` in English UI
+ * (or the localized GT string in any other locale).
+ */
+export function resolveSessionAssetsLabel(
+  resolve: MessageResolver = m,
+  locale?: string | null,
+): string {
+  const translated = resolve(SESSION_ASSETS_MSG);
+  if (isChineseLocale(locale) && translated === "Session assets") {
+    return "会话资产";
+  }
+  return translated;
 }
 
 /**
@@ -276,6 +297,7 @@ export function resolveSideQuestionLabel(
 }
 
 const SURFACE_DISABLED_REASONS = {
+  sessionAssets: msg("Session assets are available in a conversation."),
   browser: msg("Browser previews are only available in the Prismux desktop app."),
   terminal: msg("Terminal surfaces are only available from a project thread."),
   files: msg("Files are only available when a project is open."),
@@ -299,6 +321,7 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   .join(",");
 
 const SURFACE_UNAVAILABLE_HINTS = {
+  sessionAssets: msg("Session assets are available in a conversation."),
   browser: msg("Only available in the desktop app."),
   terminal: msg("Available when a project is open."),
   files: msg("Available when a project is open."),
@@ -423,7 +446,7 @@ export interface RightPanelLauncherAction {
   readonly id: RightPanelActivityItemId;
   readonly label: string;
   readonly icon: typeof Globe2;
-  readonly shortcut: "L" | "D" | "F" | "T" | "B" | "I" | "S";
+  readonly shortcut: "A" | "L" | "D" | "F" | "T" | "B" | "I" | "S";
   readonly available: boolean;
   readonly disabledReason: string;
   readonly onClick: () => void;
@@ -436,6 +459,7 @@ export interface BuildRightPanelLauncherActionsInput {
   readonly disabledReasonStyle: "hint" | "reason";
   readonly includeSideChat: boolean;
   readonly availability: {
+    readonly sessionAssets: boolean;
     readonly pullRequests: boolean;
     readonly diff: boolean;
     readonly files: boolean;
@@ -446,6 +470,7 @@ export interface BuildRightPanelLauncherActionsInput {
   };
   readonly sideChatDisabledReason?: string | null;
   readonly handlers: {
+    readonly onSessionAssets: () => void;
     readonly onPullRequests: () => void;
     readonly onDiff: () => void;
     readonly onFiles: () => void;
@@ -477,6 +502,15 @@ export function buildRightPanelLauncherActions(
     disabledReasonStyle === "hint" ? SURFACE_UNAVAILABLE_HINTS : SURFACE_DISABLED_REASONS;
 
   const actionMap: Record<RightPanelActivityItemId, RightPanelLauncherAction> = {
+    "session-assets": {
+      id: "session-assets",
+      label: resolveSessionAssetsLabel(resolveMessage, locale),
+      icon: Library,
+      shortcut: "A",
+      available: availability.sessionAssets,
+      disabledReason: resolveMessage(reasons.sessionAssets),
+      onClick: handlers.onSessionAssets,
+    },
     "pull-requests": {
       id: "pull-requests",
       label: resolveMessage(msg("Linked items")),
@@ -699,10 +733,7 @@ export function RightPanelEmptyState(props: {
   readonly browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   readonly onAddBrowserInProfile: (profileId: string) => void;
   readonly isCustomOrder: boolean;
-  readonly onReorder: (
-    fromId: RightPanelActivityItemId,
-    toId: RightPanelActivityItemId,
-  ) => void;
+  readonly onReorder: (fromId: RightPanelActivityItemId, toId: RightPanelActivityItemId) => void;
   readonly onResetOrder: () => void;
 }) {
   const gt = useGT();
@@ -847,6 +878,8 @@ function surfaceTitle(
   locale?: string | null,
 ): string {
   switch (surface.kind) {
+    case "session-assets":
+      return resolveSessionAssetsLabel(resolve, locale);
     case "diff":
       return resolve(msg("Diff"));
     case "files":
@@ -948,6 +981,8 @@ function SurfaceIcon({
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
 }) {
   switch (surface.kind) {
+    case "session-assets":
+      return <Library className="size-3 shrink-0" />;
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
@@ -1579,6 +1614,7 @@ export interface BuildRightPanelActivityActionsInput {
   readonly resolveMessage: MessageResolver;
   readonly locale?: string | null;
   readonly availability: {
+    readonly sessionAssets: boolean;
     readonly pullRequests: boolean;
     readonly diff: boolean;
     readonly files: boolean;
@@ -1588,6 +1624,7 @@ export interface BuildRightPanelActivityActionsInput {
     readonly sideChat: boolean;
   };
   readonly handlers: {
+    readonly onSessionAssets: () => void;
     readonly onPullRequests: () => void;
     readonly onDiff: () => void;
     readonly onFiles: () => void;
@@ -1599,8 +1636,8 @@ export interface BuildRightPanelActivityActionsInput {
 }
 
 /**
- * Pure builder for the 7 canonical right-panel Activity Bar shortcuts:
- * 已关联项 -> 差异 -> 文件 -> 终端 -> 浏览器 -> 手机模拟 -> 旁路提问.
+ * Pure builder for the 8 canonical right-panel Activity Bar shortcuts:
+ * 会话资产 -> 已关联项 -> 差异 -> 文件 -> 终端 -> 浏览器 -> 手机模拟 -> 旁路提问.
  * Strictly excludes PR (`pull-request`), Wallpaper (`wallpaper`), and legacy `device` items,
  * and enforces `手机模拟` (without `器`) + `MessageSquarePlus` for `旁路提问`.
  */
@@ -1618,6 +1655,14 @@ export function buildRightPanelActivityActions(
   } = input;
 
   const actionMap: Record<RightPanelActivityItemId, RightPanelActivityAction> = {
+    "session-assets": {
+      id: "session-assets",
+      label: resolveSessionAssetsLabel(resolveMessage, locale),
+      icon: Library,
+      available: availability.sessionAssets,
+      active: focusedSurfaceKind === "session-assets",
+      onClick: handlers.onSessionAssets,
+    },
     "pull-requests": {
       id: "pull-requests",
       label: resolveMessage(msg("Linked items")),
@@ -1754,9 +1799,7 @@ function SortableActivityBarButton(props: {
         <Icon aria-hidden className="size-3 shrink-0" />
         {!compact ? <span className="truncate">{item.label}</span> : null}
       </TooltipTrigger>
-      <TooltipPopup side="bottom">
-        {item.label}（拖拽调整顺序）
-      </TooltipPopup>
+      <TooltipPopup side="bottom">{item.label}（拖拽调整顺序）</TooltipPopup>
     </Tooltip>
   );
 }
@@ -1764,10 +1807,7 @@ function SortableActivityBarButton(props: {
 export function RightPanelActivityBar(props: {
   readonly actions: readonly RightPanelActivityAction[];
   readonly isCustomOrder: boolean;
-  readonly onReorder: (
-    fromId: RightPanelActivityItemId,
-    toId: RightPanelActivityItemId,
-  ) => void;
+  readonly onReorder: (fromId: RightPanelActivityItemId, toId: RightPanelActivityItemId) => void;
   readonly onResetOrder: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1828,7 +1868,8 @@ export function RightPanelActivityBar(props: {
           onWheel={(event) => {
             const node = stripRef.current;
             if (!node || node.scrollWidth <= node.clientWidth) return;
-            const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+            const delta =
+              Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
             if (delta === 0) return;
             node.scrollLeft += delta;
           }}
@@ -1867,11 +1908,7 @@ export function RightPanelActivityBar(props: {
               {overflow.map((item) => {
                 const Icon = item.icon;
                 return (
-                  <MenuItem
-                    key={item.id}
-                    disabled={!item.available}
-                    onClick={item.onClick}
-                  >
+                  <MenuItem key={item.id} disabled={!item.available} onClick={item.onClick}>
                     <Icon className="size-3.5" />
                     <span>{item.label}</span>
                   </MenuItem>
@@ -1895,7 +1932,9 @@ function normalizeSimulatorQuickUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (/^(?:localhost|127\.0\.0\.1|\[::1\]|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:\/|$)/i.test(trimmed)) {
+  if (
+    /^(?:localhost|127\.0\.0\.1|\[::1\]|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:\/|$)/i.test(trimmed)
+  ) {
     return `http://${trimmed}`;
   }
   if (/^:\d+(?:\/|$)/.test(trimmed)) {
@@ -1989,8 +2028,9 @@ export function PhoneSimulatorBlankStage() {
     try {
       const parent = stageRef.current?.closest<HTMLElement>("[data-right-panel-surface-content]");
       const threadKey =
-        parent?.querySelector<HTMLElement>("[data-preview-view]")?.getAttribute("data-thread-key") ??
-        null;
+        parent
+          ?.querySelector<HTMLElement>("[data-preview-view]")
+          ?.getAttribute("data-thread-key") ?? null;
       const threadRef = threadKey ? parseScopedThreadKey(threadKey) : null;
       if (threadRef) {
         await openUrlInPreview({
@@ -2045,9 +2085,7 @@ export function PhoneSimulatorBlankStage() {
             <TabletSmartphone aria-hidden className="size-3" />
             <span>Prismux 手机模拟已就绪</span>
           </div>
-          <div className="text-sm font-semibold">
-            {activePreset?.label ?? "自定义移动视口"}
-          </div>
+          <div className="text-sm font-semibold">{activePreset?.label ?? "自定义移动视口"}</div>
           <div className="font-mono text-[11px] opacity-70 tabular-nums">
             {currentSetting.width} × {currentSetting.height}
             {activePreset ? ` · @${activePreset.deviceScaleFactor}x` : ""}
@@ -2287,9 +2325,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   const requestMobileSimulatorLaunch = useRightPanelStore(
     (state) => state.requestMobileSimulatorLaunch,
   );
-  const mobileSimulatorIdleActive = useRightPanelStore(
-    (state) => state.mobileSimulatorIdleActive,
-  );
+  const mobileSimulatorIdleActive = useRightPanelStore((state) => state.mobileSimulatorIdleActive);
   const focusedPreviewSession =
     focusedSurface?.kind === "preview" && focusedSurface.resourceId
       ? (props.previewSessions[focusedSurface.resourceId] ?? null)
@@ -2316,8 +2352,11 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
 
   const effectiveSideChatAvailable =
     Boolean(props.onAddSideChat) && props.sideChatAvailable !== false;
+  const effectiveSessionAssetsAvailable =
+    Boolean(props.onAddSessionAssets) && props.sessionAssetsAvailable !== false;
 
   const sharedAvailability = {
+    sessionAssets: effectiveSessionAssetsAvailable,
     pullRequests: props.pullRequestsAvailable,
     diff: props.diffAvailable,
     files: props.filesAvailable,
@@ -2328,6 +2367,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
   };
 
   const sharedLauncherHandlers = {
+    onSessionAssets: () => props.onAddSessionAssets?.(),
     onPullRequests: props.onAddPullRequests,
     onDiff: props.onAddDiff,
     onFiles: props.onAddFiles,
@@ -2549,9 +2589,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
               props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
               ownsDesktopTitleBar && "drag-region",
               ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
-              props.mode === "inline" &&
-                props.maximized &&
-                COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+              props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
             ),
       )}
       data-pmx-glass-zone={isMaximizedInline && !topbarPortal.managed ? "shellFrame" : undefined}
@@ -2665,8 +2703,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                               typeof event.nativeEvent.pointerType === "string"
                                 ? event.nativeEvent.pointerType
                                 : undefined;
-                            if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType))
-                              return;
+                            if (!shouldOpenDefaultBrowserProfileFromMenuClick(pointerType)) return;
                             setAddSurfaceMenuOpen(false);
                             action.onClick();
                           }}
@@ -2770,10 +2807,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
             </MenuTrigger>
             <MenuPopup align="end" side="bottom" sideOffset={4} className="max-w-56">
               {props.surfaces.map((surface) => (
-                <MenuItem
-                  key={surface.id}
-                  onClick={() => props.onActivate(surface)}
-                >
+                <MenuItem key={surface.id} onClick={() => props.onActivate(surface)}>
                   <span className="min-w-0 truncate">
                     {surfaceTitle(
                       surface,
@@ -2819,9 +2853,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       ) : (
         <>
           {props.children}
-          {isFocusedPreviewBlank && mobileSimulatorIdleActive ? (
-            <PhoneSimulatorBlankStage />
-          ) : null}
+          {isFocusedPreviewBlank && mobileSimulatorIdleActive ? <PhoneSimulatorBlankStage /> : null}
         </>
       )}
     </div>

@@ -37,6 +37,7 @@ import type { AgentBrandId } from "./prismux/agentBrand";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
+  "session-assets",
   "diff",
   "files",
   "file",
@@ -66,6 +67,7 @@ export interface DeviceTabTarget {
 }
 
 export type RightPanelSurface =
+  | { id: "session-assets"; kind: "session-assets" }
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
@@ -199,6 +201,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 export const DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER = [
+  "session-assets",
   "pull-requests",
   "diff",
   "files",
@@ -210,14 +213,16 @@ export const DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER = [
 
 export type RightPanelActivityItemId = (typeof DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER)[number];
 
-export const RIGHT_PANEL_ACTIVITY_ORDER_STORAGE_KEY = "prismux.rightPanel.activityOrder.v4";
+export const RIGHT_PANEL_ACTIVITY_ORDER_STORAGE_KEY = "prismux.rightPanel.activityOrder.v5";
 const LEGACY_RIGHT_PANEL_ACTIVITY_ORDER_STORAGE_KEYS = [
+  "prismux.rightPanel.activityOrder.v4",
   "prismux.rightPanel.activityOrder.v3",
   "prismux.rightPanel.activityOrder.v2",
   "prismux.rightPanel.activityOrder.v1",
 ] as const;
 
 const LEGACY_DEFAULT_ACTIVITY_ORDERS: ReadonlyArray<readonly string[]> = [
+  ["pull-requests", "diff", "files", "terminal", "preview", "mobile-simulator", "side-chat"],
   [
     "pull-request",
     "diff",
@@ -282,6 +287,14 @@ export function normalizeRightPanelActivityOrder(raw: unknown): RightPanelActivi
   }
   if (isLegacyDefaultActivityOrder(next)) {
     return [...DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER];
+  }
+  if (!next.includes("session-assets")) {
+    const pullRequestsIndex = next.indexOf("pull-requests");
+    if (pullRequestsIndex >= 0) {
+      next.splice(pullRequestsIndex, 0, "session-assets");
+    } else {
+      next.unshift("session-assets");
+    }
   }
   for (const fallback of DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER) {
     if (!next.includes(fallback)) {
@@ -564,6 +577,8 @@ interface RightPanelStoreState {
       "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
     >,
   ) => void;
+  /** Opens or focuses the thread-scoped Session Assets panel (documents, videos, images). */
+  openSessionAssets: (ref: ScopedThreadRef) => void;
   /** Opens a quick-launched multi-agent conversation smoothly inside the right sidebar. */
   openAgentSession: (ref: ScopedThreadRef, input: OpenAgentSessionInput) => string;
   /** Updates metadata or binds a created server thread to an open right-sidebar agent session tab. */
@@ -710,6 +725,8 @@ const singletonSurface = (
   >,
 ): RightPanelSurface => {
   switch (kind) {
+    case "session-assets":
+      return { id: "session-assets", kind };
     case "diff":
       return { id: "diff", kind };
     case "files":
@@ -1409,6 +1426,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }
             return upsertSurface(current, singletonSurface(kind));
           }),
+        ),
+      openSessionAssets: (ref) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(current, singletonSurface("session-assets")),
+          ),
         ),
       openAgentSession: (ref, input) => {
         const surfaceId: `agent-session:${string}` =

@@ -465,7 +465,9 @@ function BoundSplitThreadRightPanel(props: {
           nextHasProject: activeProject !== null,
           nextDiffAvailable: diffAvailable,
         });
-        if (action === "diff") {
+        if (action === "session-assets") {
+          store.openSessionAssets(threadRef);
+        } else if (action === "diff") {
           store.open(threadRef, "diff");
         } else if (action === "files") {
           store.open(threadRef, "files");
@@ -576,6 +578,9 @@ function BoundSplitThreadRightPanel(props: {
     activeProjectCwd,
     onDiffPanelOpen: undefined,
     closeRightPanelSurface,
+  });
+  const addSessionAssetsSurfaceStable = useStableCallback(() => {
+    useRightPanelStore.getState().openSessionAssets(threadRef);
   });
 
   const [pendingFileSurfaceIdsByProject, setPendingFileSurfaceIdsByProject] = useState<
@@ -839,6 +844,16 @@ function BoundSplitThreadRightPanel(props: {
             useRightPanelStore.getState().openThread(threadRef, childThreadId);
           },
         }}
+        sessionAssets={{
+          isServerThread,
+          projection: serverProjection,
+          workspaceRoot: activeWorkspaceRoot,
+          onOpenFile: openFileSurfaceStable,
+          onOpenAttachment: (attachment) => {
+            useRightPanelStore.getState().openAttachment(threadRef, attachment);
+          },
+          onCopyPath: copyRightPanelFilePathStable,
+        }}
       />
     );
 
@@ -886,6 +901,7 @@ function BoundSplitThreadRightPanel(props: {
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
+          onAddSessionAssets={addSessionAssetsSurfaceStable}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
@@ -895,6 +911,7 @@ function BoundSplitThreadRightPanel(props: {
           terminalAvailable={activeProject !== null && canOperateTerminal}
           diffAvailable={isServerThread && diffAvailable}
           filesAvailable={activeProject !== null}
+          sessionAssetsAvailable
           pullRequestAvailable
           pullRequestsAvailable
           deviceAvailable

@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId, type ThreadPullRequestLink } from "@prismux/core-contracts";
 import { getTranslationsSnapshot, GTProvider, initializeGT } from "gt-react";
-import { MessageSquarePlus } from "lucide-react";
+import { Library, MessageSquarePlus } from "lucide-react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
@@ -19,6 +19,7 @@ import {
   buildRightPanelActivityActions,
   buildRightPanelLauncherActions,
   resolvePullRequestTabLink,
+  resolveSessionAssetsLabel,
   resolveSideQuestionLabel,
   RightPanelActivityBar,
   rightPanelActivityButtonClass,
@@ -179,7 +180,7 @@ describe("pull request tab snapshots", () => {
       syncedAt: "2026-02-01T00:00:00Z",
     };
     const newer = { ...link, snapshot };
-      expect(
+    expect(
       resolvePullRequestTabLink(
         [{ environmentId, pullRequests: [link, newer] }],
         environmentId,
@@ -190,7 +191,7 @@ describe("pull request tab snapshots", () => {
   });
 });
 
-describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-question labels", () => {
+describe("RightPanel 8-item strict order, synced top/bottom DnD & Session assets + BTW labels", () => {
   beforeAll(async () => {
     await initializeGT({
       defaultLocale: DEFAULT_LOCALE,
@@ -208,6 +209,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
   });
 
   const makeHandlers = () => ({
+    onSessionAssets: vi.fn(),
     onPullRequests: vi.fn(),
     onDiff: vi.fn(),
     onFiles: vi.fn(),
@@ -218,6 +220,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
   });
 
   const allAvailable = {
+    sessionAssets: true,
     pullRequests: true,
     diff: true,
     files: true,
@@ -259,6 +262,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       onAddTerminal: noop,
       onAddDiff: noop,
       onAddFiles: noop,
+      onAddSessionAssets: noop,
       onAddPullRequest: noop,
       onAddPullRequests: noop,
       onAddDevice: noop,
@@ -268,6 +272,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       terminalAvailable: true,
       diffAvailable: true,
       filesAvailable: true,
+      sessionAssetsAvailable: true,
       pullRequestAvailable: true,
       pullRequestsAvailable: true,
       deviceAvailable: false,
@@ -291,11 +296,11 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
     );
   }
 
-  it("builds the exact 7-item Chinese order with MessageSquarePlus for 旁路提问 and zero PR/壁纸/侧聊/设备", () => {
+  it("builds the exact 8-item Chinese order with session-assets at index 0 (Library), MessageSquarePlus for 旁路提问, and zero PR/壁纸/侧聊/设备", () => {
     const handlers = makeHandlers();
     const actions = buildRightPanelActivityActions({
       order: DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER,
-      focusedSurfaceKind: "pull-requests",
+      focusedSurfaceKind: "session-assets",
       mobileSimulatorIdleActive: false,
       resolveMessage: m,
       locale: "zh",
@@ -304,6 +309,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
     });
 
     expect(actions.map((item) => item.id)).toEqual([
+      "session-assets",
       "pull-requests",
       "diff",
       "files",
@@ -313,6 +319,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       "side-chat",
     ]);
     expect(actions.map((item) => item.label)).toEqual([
+      "会话资产",
       "已关联项",
       "差异",
       "文件",
@@ -321,7 +328,8 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       "手机模拟",
       "旁路提问",
     ]);
-    expect(actions[6]?.icon).toBe(MessageSquarePlus);
+    expect(actions[0]?.icon).toBe(Library);
+    expect(actions[7]?.icon).toBe(MessageSquarePlus);
 
     const labels = actions.map((item) => item.label);
     expect(labels).not.toContain("PR");
@@ -332,16 +340,20 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
     expect(labels).not.toContain("手机模拟器");
     expect(actions[0]?.active).toBe(true);
 
-    // English & Chinese locales resolve side-chat cleanly to "Side question" / "旁路提问".
+    // English & Chinese locales resolve session-assets and side-chat cleanly.
     const identityResolver = ((value: unknown) => value) as MessageResolver;
+    expect(resolveSessionAssetsLabel(m, "zh")).toBe("会话资产");
+    expect(resolveSessionAssetsLabel(identityResolver, "zh")).toBe("会话资产");
+    expect(resolveSessionAssetsLabel(identityResolver, "en")).toBe("Session assets");
     expect(resolveSideQuestionLabel(m, "zh")).toBe("旁路提问");
     expect(resolveSideQuestionLabel(identityResolver, "zh")).toBe("旁路提问");
     expect(resolveSideQuestionLabel(identityResolver, "en")).toBe("Side question");
 
-    // Clicking every single one of the 7 items fires its dedicated handler.
+    // Clicking every single one of the 8 items fires its dedicated handler.
     for (const action of actions) {
       action.onClick();
     }
+    expect(handlers.onSessionAssets).toHaveBeenCalledTimes(1);
     expect(handlers.onPullRequests).toHaveBeenCalledTimes(1);
     expect(handlers.onDiff).toHaveBeenCalledTimes(1);
     expect(handlers.onFiles).toHaveBeenCalledTimes(1);
@@ -351,7 +363,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
     expect(handlers.onSideChat).toHaveBeenCalledTimes(1);
   });
 
-  it("tracks active highlight accurately for all 7 activity bar surfaces without highlighting for PR detail or wallpaper", () => {
+  it("tracks active highlight accurately for all 8 activity bar surfaces without highlighting for PR detail or wallpaper", () => {
     const checkActive = (
       kind: Parameters<typeof buildRightPanelActivityActions>[0]["focusedSurfaceKind"],
       mobileSimulatorIdleActive = false,
@@ -368,6 +380,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
         .filter((item) => item.active)
         .map((item) => item.id);
 
+    expect(checkActive("session-assets")).toEqual(["session-assets"]);
     expect(checkActive("pull-requests")).toEqual(["pull-requests"]);
     expect(checkActive("diff")).toEqual(["diff"]);
     expect(checkActive("files")).toEqual(["files"]);
@@ -381,7 +394,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
     expect(checkActive("wallpaper")).toEqual([]);
   });
 
-  it("keeps launcher and + menu actions synced with live order, supports L/D/F/T/B/I/S, and drops P/W", () => {
+  it("keeps launcher and + menu actions synced with live order, supports A/L/D/F/T/B/I/S, and drops P/W", () => {
     const handlers = makeHandlers();
     const defaultLauncher = buildRightPanelLauncherActions({
       order: DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER,
@@ -393,6 +406,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       handlers,
     });
     expect(defaultLauncher.map((item) => item.id)).toEqual([
+      "session-assets",
       "pull-requests",
       "diff",
       "files",
@@ -402,6 +416,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       "side-chat",
     ]);
     expect(defaultLauncher.map((item) => item.label)).toEqual([
+      "会话资产",
       "已关联项",
       "差异",
       "文件",
@@ -411,6 +426,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       "旁路提问",
     ]);
     expect(defaultLauncher.map((item) => item.shortcut)).toEqual([
+      "A",
       "L",
       "D",
       "F",
@@ -419,10 +435,12 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       "I",
       "S",
     ]);
-    expect(defaultLauncher[6]?.icon).toBe(MessageSquarePlus);
+    expect(defaultLauncher[0]?.icon).toBe(Library);
+    expect(defaultLauncher[7]?.icon).toBe(MessageSquarePlus);
 
-    // Single-letter shortcuts L/D/F/T/B/I/S resolve; removed P/W do not match.
+    // Single-letter shortcuts A/L/D/F/T/B/I/S resolve; removed P/W do not match.
     for (const [key, expectedId] of [
+      ["a", "session-assets"],
       ["l", "pull-requests"],
       ["d", "diff"],
       ["f", "files"],
@@ -440,6 +458,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
     const customOrder = [
       "side-chat",
       "terminal",
+      "session-assets",
       "pull-requests",
       "files",
       "diff",
@@ -456,7 +475,16 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       handlers,
     });
     expect(customMenu.map((item) => item.id)).toEqual([...customOrder]);
-    expect(customMenu.map((item) => item.shortcut)).toEqual(["S", "T", "L", "F", "D", "I", "B"]);
+    expect(customMenu.map((item) => item.shortcut)).toEqual([
+      "S",
+      "T",
+      "A",
+      "L",
+      "F",
+      "D",
+      "I",
+      "B",
+    ]);
 
     // Omitting side chat excludes only side-chat cleanly.
     const withoutSideChat = buildRightPanelLauncherActions({
@@ -470,6 +498,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
     });
     expect(withoutSideChat.map((item) => item.id)).toEqual([
       "terminal",
+      "session-assets",
       "pull-requests",
       "files",
       "diff",
@@ -564,6 +593,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
     ].map((match) => match[1]);
 
     expect(launcherIdsDefault).toEqual([
+      "session-assets",
       "pull-requests",
       "diff",
       "files",
@@ -573,14 +603,14 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       "side-chat",
     ]);
     expect(dragHandleIdsDefault).toEqual(launcherIdsDefault);
-    // All 7 rows (including disabled "diff") carry sortable attributes & drag handle.
-    expect(defaultPanelHtml.match(/data-launcher-sortable="true"/g)).toHaveLength(7);
+    // All 8 rows (including disabled "diff") carry sortable attributes & drag handle.
+    expect(defaultPanelHtml.match(/data-launcher-sortable="true"/g)).toHaveLength(8);
     expect(
       defaultPanelHtml.match(/aria-roledescription="sortable"/g)?.length,
-    ).toBeGreaterThanOrEqual(7);
+    ).toBeGreaterThanOrEqual(8);
     expect(defaultPanelHtml).toContain('aria-disabled="true"');
     // Shortcut attribute omits disabled "D" and never contains removed "P" or "W".
-    expect(defaultPanelHtml).toContain('data-surface-launcher-keys="LFTBIS"');
+    expect(defaultPanelHtml).toContain('data-surface-launcher-keys="ALFTBIS"');
     // Default order hides the compact reset button.
     expect(defaultPanelHtml).not.toContain('data-testid="right-panel-empty-reset-order"');
 
@@ -666,13 +696,14 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
       // 3. Reordering via drag-end syncs top bar, bottom empty launcher, and + menu + shows reset button.
       expect(
         applyRightPanelActivityDragEnd(
-          { active: { id: "side-chat" } as never, over: { id: "pull-requests" } as never },
+          { active: { id: "side-chat" } as never, over: { id: "session-assets" } as never },
           reorder,
         ),
       ).toBe(true);
       const reordered = renderSyncedSurfaces(true);
       const expectedReordered = [
         "side-chat",
+        "session-assets",
         "pull-requests",
         "diff",
         "files",
@@ -687,7 +718,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
         [...reordered.html.matchAll(/data-launcher-item="([^"]+)"/g)].map((match) => match[1]),
       ).toEqual(expectedReordered);
       expect(reordered.menuIds).toEqual(expectedReordered);
-      expect(reordered.html).toContain('data-surface-launcher-keys="SLDFTBI"');
+      expect(reordered.html).toContain('data-surface-launcher-keys="SALDFTBI"');
       expect(reordered.html).toContain('data-testid="right-panel-empty-reset-order"');
       expect(reordered.html).toContain("重置默认排序");
 
@@ -721,7 +752,7 @@ describe("RightPanel 7-item strict order, synced top/bottom DnD & BTW side-quest
         [...reset.html.matchAll(/data-launcher-item="([^"]+)"/g)].map((match) => match[1]),
       ).toEqual([...DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER]);
       expect(reset.menuIds).toEqual([...DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER]);
-      expect(reset.html).toContain('data-surface-launcher-keys="LDFTBIS"');
+      expect(reset.html).toContain('data-surface-launcher-keys="ALDFTBIS"');
       expect(reset.html).not.toContain('data-testid="right-panel-empty-reset-order"');
     } finally {
       useRightPanelStore.getState().resetActivityBarOrder();

@@ -1,0 +1,611 @@
+/*
+ * Prismux Right-Sidebar Session Assets Panel Stylesheet.
+ * Strictly scoped under `.pmx-assets-pane`.
+ * - 4-State Theme Parity: Light, Dark (`html.dark`), Light Liquid Glass (`:root[data-pmx-glass="1"]`),
+ *   and Dark Liquid Glass (`html.dark:root[data-pmx-glass="1"]`).
+ * - Dynamic accent binding via `var(--pmx-accent)` / `var(--pmx-accent-soft)`.
+ * - ZERO nested `backdrop-filter` inside `.pmx-assets-pane` (host `rightSidebar` owns the single frosted layer).
+ * - Flex-column anti-bleed architecture + dynamic top-edge scroll feathering (`mask-image`).
+ * - WCAG >= 4.5:1 contrast & `prefers-reduced-motion` + `[data-pmx-reduced-motion="1"]` compliance.
+ */
+
+.pmx-assets-pane {
+  --pmx-assets-bg: var(--background, #f6f7f9);
+  --pmx-assets-header-bg: var(--background, #f6f7f9);
+  --pmx-assets-card: var(--card, #ffffff);
+  --pmx-assets-card-hover: color-mix(
+    in srgb,
+    var(--foreground, #17191c) 4.5%,
+    var(--card, #ffffff)
+  );
+  --pmx-assets-fg: var(--foreground, #17191c);
+  --pmx-assets-muted: var(--muted-foreground, #525b66);
+  --pmx-assets-border: var(--border, rgba(15, 23, 42, 0.11));
+  --pmx-assets-field: color-mix(in srgb, var(--pmx-assets-fg) 4.5%, var(--pmx-assets-card));
+  --pmx-assets-pill-bg: color-mix(in srgb, var(--pmx-assets-fg) 6%, transparent);
+  --pmx-assets-pill-hover: color-mix(in srgb, var(--pmx-assets-fg) 10%, transparent);
+  --pmx-assets-thumb-bg: color-mix(in srgb, var(--pmx-assets-fg) 6%, var(--pmx-assets-card));
+
+  --pmx-assets-accent: var(--pmx-accent, var(--primary, #2563eb));
+  --pmx-assets-accent-fg: var(--primary-foreground, #ffffff);
+  --pmx-assets-accent-soft: var(
+    --pmx-accent-soft,
+    color-mix(in srgb, var(--pmx-assets-accent) 14%, transparent)
+  );
+  --pmx-assets-ring: color-mix(in srgb, var(--pmx-assets-accent) 68%, transparent);
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--pmx-assets-fg);
+  background: var(--pmx-assets-bg);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* Dark theme */
+html.dark .pmx-assets-pane {
+  --pmx-assets-bg: var(--background, #141518);
+  --pmx-assets-header-bg: var(--background, #141518);
+  --pmx-assets-card: var(--card, #1b1d22);
+  --pmx-assets-card-hover: color-mix(in srgb, #ffffff 6%, var(--card, #1b1d22));
+  --pmx-assets-fg: var(--foreground, #eef0f4);
+  --pmx-assets-muted: var(--muted-foreground, #a3acb9);
+  --pmx-assets-border: var(--border, rgba(255, 255, 255, 0.11));
+  --pmx-assets-field: color-mix(in srgb, #ffffff 6%, transparent);
+  --pmx-assets-pill-bg: color-mix(in srgb, #ffffff 7.5%, transparent);
+  --pmx-assets-pill-hover: color-mix(in srgb, #ffffff 12%, transparent);
+  --pmx-assets-thumb-bg: color-mix(in srgb, #000000 32%, var(--pmx-assets-card));
+}
+
+/* Light Liquid Glass (ZERO backdrop-filter inside `.pmx-assets-pane`) */
+:root[data-pmx-glass="1"] .pmx-assets-pane {
+  background: transparent;
+  --pmx-assets-bg: transparent;
+  --pmx-assets-header-bg: color-mix(in srgb, var(--card, #ffffff) 78%, transparent);
+  --pmx-assets-card: color-mix(in srgb, var(--card, #ffffff) 76%, transparent);
+  --pmx-assets-card-hover: color-mix(in srgb, var(--card, #ffffff) 88%, transparent);
+  --pmx-assets-fg: var(--foreground, #0f172a);
+  --pmx-assets-muted: color-mix(in srgb, var(--foreground, #0f172a) 72%, transparent);
+  --pmx-assets-border: color-mix(in srgb, var(--pmx-assets-fg) 13%, transparent);
+  --pmx-assets-field: color-mix(in srgb, var(--card, #ffffff) 68%, transparent);
+  --pmx-assets-pill-bg: color-mix(in srgb, var(--pmx-assets-fg) 8%, transparent);
+  --pmx-assets-pill-hover: color-mix(in srgb, var(--pmx-assets-fg) 13%, transparent);
+  --pmx-assets-thumb-bg: color-mix(in srgb, var(--pmx-assets-fg) 7%, transparent);
+}
+
+/* Dark Liquid Glass */
+html.dark:root[data-pmx-glass="1"] .pmx-assets-pane {
+  background: transparent;
+  --pmx-assets-bg: transparent;
+  --pmx-assets-header-bg: color-mix(in srgb, var(--card, #181a20) 72%, transparent);
+  --pmx-assets-card: color-mix(in srgb, var(--card, #181a20) 70%, transparent);
+  --pmx-assets-card-hover: color-mix(in srgb, var(--card, #232732) 82%, transparent);
+  --pmx-assets-fg: var(--foreground, #f1f5f9);
+  --pmx-assets-muted: color-mix(in srgb, var(--foreground, #f1f5f9) 74%, transparent);
+  --pmx-assets-border: rgba(255, 255, 255, 0.14);
+  --pmx-assets-field: color-mix(in srgb, #0f1117 50%, transparent);
+  --pmx-assets-pill-bg: rgba(255, 255, 255, 0.08);
+  --pmx-assets-pill-hover: rgba(255, 255, 255, 0.14);
+  --pmx-assets-thumb-bg: rgba(0, 0, 0, 0.28);
+}
+
+/* ------------------------------------------------------------------ */
+/* Independent Non-Scrolling Header (`flex: none`)                    */
+/* ------------------------------------------------------------------ */
+
+.pmx-assets-header {
+  flex: none;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--pmx-assets-border);
+  background: var(--pmx-assets-header-bg);
+}
+
+.pmx-assets-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pmx-assets-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.pmx-assets-title-icon {
+  flex: none;
+  color: var(--pmx-assets-accent);
+}
+
+.pmx-assets-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--pmx-assets-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pmx-assets-total-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--pmx-assets-pill-bg);
+  color: var(--pmx-assets-muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Category Filter Capsules */
+.pmx-assets-filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pmx-assets-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.pmx-assets-filter-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--pmx-assets-pill-bg);
+  color: var(--pmx-assets-fg);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.pmx-assets-filter-pill:hover {
+  background: var(--pmx-assets-pill-hover);
+}
+
+.pmx-assets-filter-pill:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--pmx-assets-ring);
+}
+
+.pmx-assets-filter-pill[aria-selected="true"] {
+  background: var(--pmx-assets-accent);
+  border-color: var(--pmx-assets-accent);
+  color: var(--pmx-assets-accent-fg);
+  font-weight: 600;
+}
+
+.pmx-assets-filter-count {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+/* Search Box */
+.pmx-assets-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pmx-assets-search-icon {
+  position: absolute;
+  left: 8px;
+  pointer-events: none;
+  color: var(--pmx-assets-muted);
+}
+
+.pmx-assets-search-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 26px 0 27px;
+  border-radius: 8px;
+  border: 1px solid var(--pmx-assets-border);
+  background: var(--pmx-assets-field);
+  color: var(--pmx-assets-fg);
+  font-size: 12px;
+  outline: none;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.pmx-assets-search-input::placeholder {
+  color: var(--pmx-assets-muted);
+}
+
+.pmx-assets-search-input:focus {
+  border-color: var(--pmx-assets-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pmx-assets-accent) 26%, transparent);
+}
+
+.pmx-assets-search-clear {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--pmx-assets-muted);
+  cursor: pointer;
+}
+
+.pmx-assets-search-clear:hover {
+  background: var(--pmx-assets-pill-hover);
+  color: var(--pmx-assets-fg);
+}
+
+/* ------------------------------------------------------------------ */
+/* Independent Scrollable Asset Body with Top-Edge Feather Mask       */
+/* ------------------------------------------------------------------ */
+
+.pmx-assets-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px 16px;
+}
+
+.pmx-assets-scroll[data-scrolled="1"] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 18px, #000 100%);
+}
+
+.pmx-assets-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pmx-assets-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pmx-assets-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--pmx-assets-muted);
+  user-select: none;
+}
+
+.pmx-assets-section-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+/* ------------------------------------------------------------------ */
+/* Cards (Image Grid, Video Cards, Document Rows)                     */
+/* ------------------------------------------------------------------ */
+
+.pmx-assets-card {
+  border-radius: 10px;
+  border: 1px solid var(--pmx-assets-border);
+  background: var(--pmx-assets-card);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.pmx-assets-card:hover {
+  background: var(--pmx-assets-card-hover);
+  border-color: color-mix(in srgb, var(--pmx-assets-accent) 42%, var(--pmx-assets-border));
+}
+
+.pmx-assets-image-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pmx-assets-image-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pmx-assets-thumb-trigger {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  background: var(--pmx-assets-thumb-bg);
+  cursor: pointer;
+}
+
+.pmx-assets-thumb-trigger:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--pmx-assets-ring);
+}
+
+.pmx-assets-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pmx-assets-thumb-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  color: var(--pmx-assets-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.pmx-assets-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  min-width: 0;
+}
+
+.pmx-assets-video-list,
+.pmx-assets-doc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pmx-assets-video-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pmx-assets-video-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  min-width: 0;
+}
+
+.pmx-assets-video-stage {
+  border-top: 1px solid var(--pmx-assets-border);
+  background: #0a0b0e;
+  padding: 6px;
+}
+
+.pmx-assets-video-player {
+  display: block;
+  width: 100%;
+  max-height: 200px;
+  border-radius: 6px;
+  background: #000000;
+}
+
+.pmx-assets-doc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  min-width: 0;
+}
+
+.pmx-assets-doc-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pmx-assets-doc-main:focus-visible {
+  outline: none;
+  border-radius: 6px;
+  box-shadow: 0 0 0 2px var(--pmx-assets-ring);
+}
+
+.pmx-assets-icon-tile {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--pmx-assets-accent-soft);
+  color: var(--pmx-assets-accent);
+}
+
+.pmx-assets-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pmx-assets-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.pmx-assets-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--pmx-assets-fg);
+}
+
+.pmx-assets-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--pmx-assets-muted);
+}
+
+.pmx-assets-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--pmx-assets-pill-bg);
+  color: var(--pmx-assets-fg);
+}
+
+.pmx-assets-badge--plan {
+  background: var(--pmx-assets-accent-soft);
+  color: var(--pmx-assets-accent);
+}
+
+.pmx-assets-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pmx-assets-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--pmx-assets-muted);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.pmx-assets-icon-btn:hover {
+  background: var(--pmx-assets-pill-hover);
+  color: var(--pmx-assets-fg);
+}
+
+.pmx-assets-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--pmx-assets-ring);
+}
+
+.pmx-assets-icon-btn[data-copied="1"] {
+  color: var(--success, #16a34a);
+}
+
+.pmx-assets-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 200px;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.pmx-assets-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid var(--pmx-assets-border);
+  background: var(--pmx-assets-card);
+  color: var(--pmx-assets-muted);
+}
+
+.pmx-assets-empty-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pmx-assets-fg);
+}
+
+.pmx-assets-empty-desc {
+  margin: 0;
+  max-width: 240px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--pmx-assets-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pmx-assets-pane *,
+  .pmx-assets-pane *::before,
+  .pmx-assets-pane *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+:root[data-pmx-reduced-motion="1"] .pmx-assets-pane *,
+:root[data-pmx-reduced-motion="1"] .pmx-assets-pane *::before,
+:root[data-pmx-reduced-motion="1"] .pmx-assets-pane *::after {
+  transition: none !important;
+  animation: none !important;
+}
