@@ -118,10 +118,29 @@ export function createNewThreadHandler(router: AnyRouter) {
       prompt?: string;
       /** Always allocate a fresh independent draft session instead of reusing an existing empty draft. */
       forceNew?: boolean;
+      /** Mark the opened draft session as a pure UI-only ephemeral new-session surface. */
+      ephemeral?: boolean;
       /** Explicit model selection to bind immediately on the created draft. */
       modelSelection?: ModelSelection | null;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
+    const hasSeedPrompt = options?.prompt !== undefined && options.prompt.trim().length > 0;
+    const resolveEphemeralPatch = (
+      existingDraft?: Pick<DraftThreadState, "ephemeral"> | null,
+    ): { readonly ephemeral: boolean } | Record<string, never> => {
+      if (hasSeedPrompt) {
+        return options?.ephemeral !== undefined || existingDraft?.ephemeral === true
+          ? { ephemeral: false }
+          : {};
+      }
+      if (options?.ephemeral !== undefined) {
+        return { ephemeral: options.ephemeral };
+      }
+      if (existingDraft?.ephemeral === true) {
+        return { ephemeral: false };
+      }
+      return {};
+    };
     const projects = readProjects();
     const projectGroupingSettings = selectProjectGroupingSettings(getClientSettings());
     // Read at call time; status pushes replace the config map and would recreate every sidebar handler.
@@ -374,6 +393,7 @@ export function createNewThreadHandler(router: AnyRouter) {
             ...workspaceContext,
             ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+            ...resolveEphemeralPatch(emptyStoredDraftThread),
           },
         );
         const opened = {
@@ -419,6 +439,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         runtimeMode: latestActiveDraftThread.runtimeMode,
         interactionMode: latestActiveDraftThread.interactionMode,
         ...pickExplicitWorkspaceOptions(options),
+        ...resolveEphemeralPatch(latestActiveDraftThread),
       });
       seedPrompt(currentRouteTarget.draftId);
       return Promise.resolve({
@@ -444,12 +465,14 @@ export function createNewThreadHandler(router: AnyRouter) {
         racedDraft.draftId !== storedDraftThread?.draftId &&
         readThreadShell(scopeThreadRef(racedDraft.environmentId, racedDraft.threadId)) === null
       ) {
+        const racedHasContent = composerDraftHasUserContent(getComposerDraft(racedDraft.draftId));
         setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
           threadId: racedDraft.threadId,
           createdAt: racedDraft.createdAt,
           runtimeMode: racedDraft.runtimeMode,
           interactionMode: racedDraft.interactionMode,
           ...pickExplicitWorkspaceOptions(options),
+          ...(racedHasContent ? {} : resolveEphemeralPatch(racedDraft)),
         });
         seedPrompt(racedDraft.draftId);
         await router.navigate({
@@ -473,6 +496,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           }),
         runtimeMode: defaultRuntimeMode,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+        ...resolveEphemeralPatch(),
         ...(options?.forceNew ? { preservePreviousDraft: true } : {}),
       });
       if (options?.modelSelection) {

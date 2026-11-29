@@ -76,6 +76,8 @@ export interface WorkspaceTab {
   readonly threadId?: ThreadId | null | undefined;
   /** Draft ID when kind === "draft". */
   readonly draftId?: DraftId | null | undefined;
+  /** Pure UI-only temporary new-session placeholder tab; auto-destroyed on switching to an existing thread. */
+  readonly ephemeral?: boolean | undefined;
   /** URL when kind === "browser". */
   readonly url?: string | null | undefined;
   /** Shell label when kind === "terminal" (e.g. "PowerShell"). */
@@ -104,6 +106,7 @@ export interface OpenWorkspaceTabInput {
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly threadId?: ThreadId | null | undefined;
   readonly draftId?: DraftId | null | undefined;
+  readonly ephemeral?: boolean | undefined;
   readonly url?: string | null | undefined;
   readonly shell?: string | null | undefined;
   readonly hostThreadRef?: ScopedThreadRef | null | undefined;
@@ -126,6 +129,8 @@ export interface SyncRouteTargetInput {
   readonly model?: string | null | undefined;
   readonly environmentId?: EnvironmentId | null | undefined;
   readonly threadId?: ThreadId | null | undefined;
+  /** Explicit ephemeral state for draft route targets; false/undefined solidifies on user content. */
+  readonly ephemeral?: boolean | undefined;
   /** When false, syncs metadata without stealing focus from a tool tab in the same pane. */
   readonly activate?: boolean | undefined;
   /**
@@ -140,9 +145,17 @@ export interface SyncRouteTargetInput {
 export interface WorkspaceDraftStateLookup {
   readonly getDraftSession: (
     draftId: DraftId,
-  ) => Pick<DraftSessionState, "promotedTo"> | null;
+  ) => Pick<DraftSessionState, "promotedTo" | "ephemeral"> | null;
   readonly getComposerDraft: (draftId: DraftId) => ComposerThreadDraftState | null;
   readonly getPromotedDraftRedirect?: (draftId: DraftId) => ScopedThreadRef | null;
+}
+
+export interface PurgeEphemeralDraftTabsOptions {
+  readonly draftIds?: ReadonlyArray<DraftId> | ReadonlySet<string> | undefined;
+  readonly excludeDraftIds?: ReadonlyArray<DraftId> | ReadonlySet<string> | undefined;
+  readonly excludeTabIds?: ReadonlyArray<string> | ReadonlySet<string> | undefined;
+  readonly paneId?: string | null | undefined;
+  readonly lookup?: WorkspaceDraftStateLookup | null | undefined;
 }
 
 export interface PromoteDraftTabMetadata {
@@ -226,6 +239,7 @@ export interface WorkspaceTabsStore extends WorkspaceTabsStateData {
         | "environmentId"
         | "threadId"
         | "draftId"
+        | "ephemeral"
         | "url"
         | "shell"
         | "hostThreadRef"
@@ -234,6 +248,11 @@ export interface WorkspaceTabsStore extends WorkspaceTabsStateData {
       >
     >,
   ) => void;
+  purgeEphemeralDraftTabs: (options?: PurgeEphemeralDraftTabsOptions) => ReadonlyArray<string>;
+  closeThreadTabs: (
+    threadRef: ScopedThreadRef,
+    options?: { readonly includePinned?: boolean | undefined },
+  ) => ReadonlyArray<string>;
   pruneDuplicateDraftTabs: (options?: {
     readonly lookup?: WorkspaceDraftStateLookup | null | undefined;
     readonly keepTabId?: string | null | undefined;
@@ -489,6 +508,154 @@ export function isUnusedDraftTab(
   return !composerDraftHasUserContent(composerDraft);
 }
 
+/**
+ * Pure predicate deciding whether a workspace tab is an empty ephemeral new-session placeholder:
+ * - `kind === "draft"` marked ephemeral (on the tab or live draft session),
+ * - NOT yet promoted to a server thread, and
+ * - contains NO user-authored content (`!composerDraftHasUserContent`).
+ */
+export function isEphemeralDraftTab(
+  tab: WorkspaceTab | null | undefined,
+  lookup?: WorkspaceDraftStateLookup | null,
+): boolean {
+  if (!tab || tab.kind !== "draft") return false;
+  if (tab.draftId && lookup) {
+    if (lookup.getPromotedDraftRedirect?.(tab.draftId)) {
+      return false;
+    }
+    const draftSession = lookup.getDraftSession(tab.draftId);
+    if (draftSession?.promotedTo) {
+      return false;
+    }
+    if (composerDraftHasUserContent(lookup.getComposerDraft(tab.draftId))) {
+      return false;
+    }
+    if (draftSession !== null && draftSession.ephemeral === false) {
+      return false;
+    }
+    return tab.ephemeral === true || draftSession?.ephemeral === true;
+  }
+  return tab.ephemeral === true;
+}
+
+function resolveEffectiveDraftTabEphemeral(input: {
+  readonly draftId: DraftId | null | undefined;
+  readonly explicitEphemeral?: boolean | undefined;
+  readonly fallbackEphemeral?: boolean | undefined;
+  readonly lookup?: WorkspaceDraftStateLookup | null | undefined;
+}): true | undefined {
+  const { draftId, explicitEphemeral, fallbackEphemeral, lookup } = input;
+  const session = draftId && lookup ? lookup.getDraftSession(draftId) : null;
+  if (draftId && lookup) {
+    if (lookup.getPromotedDraftRedirect?.(draftId)) return undefined;
+    if (session?.promotedTo) return undefined;
+    if (composerDraftHasUserContent(lookup.getComposerDraft(draftId))) return undefined;
+  }
+  if (explicitEphemeral !== undefined) {
+    return explicitEphemeral ? true : undefined;
+  }
+  if (session?.ephemeral === true) {
+    return true;
+  }
+  return fallbackEphemeral === true ? true : undefined;
+}
+
+function toStringSet(
+  values: ReadonlyArray<string> | ReadonlySet<string> | undefined,
+): ReadonlySet<string> | null {
+  if (!values) return null;
+  return values instanceof Set ? values : new Set(values);
+}
+
+/**
+ * Pure removal of empty ephemeral draft tabs from workspace tab state.
+ * Never removes regular draft tabs, solidified drafts with user content, or server threads.
+ */
+export function purgeEphemeralDraftTabsInState(
+  state: WorkspaceTabsStateData,
+  options?: PurgeEphemeralDraftTabsOptions,
+): { readonly state: WorkspaceTabsStateData; readonly removedTabIds: ReadonlyArray<string> } {
+  const lookup = options?.lookup ?? null;
+  const targetDraftIds = toStringSet(options?.draftIds);
+  const excludeDraftIds = toStringSet(options?.excludeDraftIds);
+  const excludeTabIds = toStringSet(options?.excludeTabIds);
+  const targetPaneId = options?.paneId ?? null;
+
+  const removedIds = new Set<string>();
+  for (const pane of Object.values(state.panes)) {
+    if (targetPaneId && pane.id !== targetPaneId) continue;
+    for (const tabId of pane.tabIds) {
+      if (excludeTabIds?.has(tabId)) continue;
+      const tab = state.tabs[tabId];
+      if (!tab) continue;
+      if (tab.draftId && excludeDraftIds?.has(tab.draftId)) continue;
+      if (targetDraftIds && (!tab.draftId || !targetDraftIds.has(tab.draftId))) continue;
+      if (isEphemeralDraftTab(tab, lookup)) {
+        removedIds.add(tabId);
+      }
+    }
+  }
+
+  if (removedIds.size === 0) {
+    return { state, removedTabIds: [] };
+  }
+
+  const nextTabs: Record<string, WorkspaceTab> = { ...state.tabs };
+  for (const id of removedIds) {
+    delete nextTabs[id];
+  }
+
+  const nextPanes: Record<string, WorkspacePane> = { ...state.panes };
+  for (const [paneId, pane] of Object.entries(state.panes)) {
+    if (!pane.tabIds.some((id) => removedIds.has(id))) continue;
+    const removedActiveIdx = pane.activeTabId ? pane.tabIds.indexOf(pane.activeTabId) : -1;
+    const nextTabIds = pane.tabIds.filter((id) => !removedIds.has(id));
+    let nextActiveTabId = pane.activeTabId;
+    if (pane.activeTabId && removedIds.has(pane.activeTabId)) {
+      const preferredExcluded =
+        excludeTabIds !== null ? (nextTabIds.find((id) => excludeTabIds.has(id)) ?? null) : null;
+      nextActiveTabId =
+        preferredExcluded ??
+        (removedActiveIdx >= 0
+          ? (nextTabIds[Math.min(removedActiveIdx, nextTabIds.length - 1)] ?? null)
+          : (nextTabIds[0] ?? null));
+    }
+    nextPanes[paneId] = {
+      ...pane,
+      tabIds: nextTabIds,
+      activeTabId: nextActiveTabId,
+    };
+  }
+
+  return {
+    state: {
+      ...state,
+      tabs: nextTabs,
+      panes: nextPanes,
+    },
+    removedTabIds: [...removedIds],
+  };
+}
+
+/**
+ * Strips empty ephemeral new-session tabs prior to persisting workspace state into `localStorage`
+ * so temporary UI-only placeholders never accumulate across reloads.
+ */
+export function stripEphemeralTabsForPersistence(
+  state: WorkspaceTabsStateData,
+  lookup?: WorkspaceDraftStateLookup | null,
+): WorkspaceTabsStateData {
+  const base: WorkspaceTabsStateData = {
+    layout: state.layout,
+    panes: state.panes,
+    tabs: state.tabs,
+    focusedPaneId: state.focusedPaneId,
+    primaryPaneId: state.primaryPaneId,
+    terminalCounter: state.terminalCounter,
+  };
+  return purgeEphemeralDraftTabsInState(base, { lookup }).state;
+}
+
 function pickPreferredUnusedDraftTab(
   unusedTabs: ReadonlyArray<WorkspaceTab>,
   activeTabId: string | null,
@@ -589,9 +756,7 @@ export function pruneDuplicateDraftTabsInState(
   );
   if (!keeper) return state;
 
-  const removedIds = new Set(
-    unusedTabs.filter((tab) => tab.id !== keeper.id).map((tab) => tab.id),
-  );
+  const removedIds = new Set(unusedTabs.filter((tab) => tab.id !== keeper.id).map((tab) => tab.id));
   if (removedIds.size === 0) return state;
 
   const nextTabIds = primaryPane.tabIds.filter((id) => !removedIds.has(id));
@@ -639,17 +804,21 @@ export function sanitizePersistedWorkspaceTabsState(
 
   const cleanTabs: Record<string, WorkspaceTab> = {};
   for (const [id, tab] of Object.entries(raw.tabs)) {
-    if (!tab || typeof tab !== "object" || typeof tab.id !== "string" || typeof tab.kind !== "string") {
+    if (
+      !tab ||
+      typeof tab !== "object" ||
+      typeof tab.id !== "string" ||
+      typeof tab.kind !== "string"
+    ) {
       continue;
     }
     // Purge legacy unbacked "agent" tabs in the primary pane left over from retired blank-stage builds
     // so main workspace tabs always converge cleanly onto full ChatView drafts/threads.
-    if (
-      tab.kind === "agent" &&
-      !tab.threadId &&
-      !tab.draftId &&
-      primaryPaneRawTabIds.has(id)
-    ) {
+    if (tab.kind === "agent" && !tab.threadId && !tab.draftId && primaryPaneRawTabIds.has(id)) {
+      continue;
+    }
+    // Never rehydrate empty ephemeral new-session placeholder tabs across cold starts.
+    if (isEphemeralDraftTab(tab, lookup)) {
       continue;
     }
     const needsUuidHeal =
@@ -747,7 +916,10 @@ export const sanitizeRehydratedState = sanitizePersistedWorkspaceTabsState;
 
 function findMatchingTabInState(
   state: WorkspaceTabsStateData,
-  input: Pick<OpenWorkspaceTabInput, "kind" | "environmentId" | "threadId" | "draftId" | "resourceId">,
+  input: Pick<
+    OpenWorkspaceTabInput,
+    "kind" | "environmentId" | "threadId" | "draftId" | "resourceId"
+  >,
   preferredPaneId?: string,
 ): { readonly tab: WorkspaceTab; readonly paneId: string } | null {
   const dedupeKey = workspaceTabDedupeKey(input);
@@ -839,10 +1011,8 @@ function collapsePaneInState(
     layout: nextLayout,
     panes: nextPanes,
     tabs: nextTabs,
-    focusedPaneId:
-      state.focusedPaneId === paneIdToRemove ? fallbackPaneId : state.focusedPaneId,
-    primaryPaneId:
-      state.primaryPaneId === paneIdToRemove ? fallbackPaneId : state.primaryPaneId,
+    focusedPaneId: state.focusedPaneId === paneIdToRemove ? fallbackPaneId : state.focusedPaneId,
+    primaryPaneId: state.primaryPaneId === paneIdToRemove ? fallbackPaneId : state.primaryPaneId,
   };
 
   return fallbackPaneId === collapsed.primaryPaneId
@@ -984,11 +1154,7 @@ export function promoteDraftTabInState(
   const providerChanged =
     nextProviderId !== draftTab.providerId || nextInstanceId !== draftTab.instanceId;
   const nextModel =
-    metadata?.model !== undefined
-      ? metadata.model
-      : providerChanged
-        ? null
-        : draftTab.model;
+    metadata?.model !== undefined ? metadata.model : providerChanged ? null : draftTab.model;
 
   if (duplicateServerTab) {
     // Merge into existing server tab (preserving harness metadata) and remove the stale draft tab.
@@ -1045,12 +1211,13 @@ export function promoteDraftTabInState(
     };
   }
 
+  const { ephemeral: _promotedEphemeral, ...promotedBaseTab } = draftTab;
   return {
     ...state,
     tabs: {
       ...state.tabs,
       [draftTab.id]: {
-        ...draftTab,
+        ...promotedBaseTab,
         kind: "thread",
         draftId: null,
         environmentId: threadRef.environmentId,
@@ -1101,6 +1268,29 @@ export function reconcileDraftTabsInState(
         candidate.promotedTo,
         metadata,
       );
+    }
+  }
+
+  // Pass 1.5: Clear stale `ephemeral` flag on any draft tab that gained user content or solidified.
+  if (lookup) {
+    let solidifiedTabs: Record<string, WorkspaceTab> | null = null;
+    for (const [tabId, tab] of Object.entries(nextState.tabs)) {
+      if (tab.kind !== "draft" || tab.ephemeral !== true || !tab.draftId) continue;
+      const session = lookup.getDraftSession(tab.draftId);
+      const hasContent = composerDraftHasUserContent(lookup.getComposerDraft(tab.draftId));
+      if (hasContent || session?.ephemeral === false) {
+        if (solidifiedTabs === null) {
+          solidifiedTabs = { ...nextState.tabs };
+        }
+        const { ephemeral: _ephemeral, ...solidifiedTab } = tab;
+        solidifiedTabs[tabId] = solidifiedTab;
+      }
+    }
+    if (solidifiedTabs !== null) {
+      nextState = {
+        ...nextState,
+        tabs: solidifiedTabs,
+      };
     }
   }
 
@@ -1156,6 +1346,11 @@ export function reconcileDraftTabsInState(
         panes: nextPanes,
       };
     }
+  }
+
+  // Pass 2.5: When an existing server thread is active, remove any lingering empty ephemeral draft tabs.
+  if (activeRouteTarget?.kind === "server") {
+    nextState = purgeEphemeralDraftTabsInState(nextState, { lookup }).state;
   }
 
   // Pass 3: Collapse any duplicate blank draft tabs in primary pane.
@@ -1219,15 +1414,19 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
             const providerChanged =
               nextProviderId !== prevTab.providerId || nextInstanceId !== prevTab.instanceId;
             const nextModel =
-              input.model !== undefined
-                ? input.model
-                : providerChanged
-                  ? null
-                  : prevTab.model;
+              input.model !== undefined ? input.model : providerChanged ? null : prevTab.model;
             const nextEnvId =
               input.environmentId !== undefined ? input.environmentId : prevTab.environmentId;
-            const nextThreadId =
-              input.threadId !== undefined ? input.threadId : prevTab.threadId;
+            const nextThreadId = input.threadId !== undefined ? input.threadId : prevTab.threadId;
+            const nextEphemeral =
+              target.kind === "draft"
+                ? resolveEffectiveDraftTabEphemeral({
+                    draftId: target.draftId,
+                    explicitEphemeral: input.ephemeral,
+                    fallbackEphemeral: prevTab.ephemeral,
+                    lookup: draftLookup,
+                  })
+                : undefined;
 
             const metadataChanged =
               nextTitle !== prevTab.title ||
@@ -1235,7 +1434,8 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
               nextInstanceId !== prevTab.instanceId ||
               nextModel !== prevTab.model ||
               nextEnvId !== prevTab.environmentId ||
-              nextThreadId !== prevTab.threadId;
+              nextThreadId !== prevTab.threadId ||
+              (nextEphemeral === true) !== (prevTab.ephemeral === true);
 
             const shouldActivate = input.activate !== false;
             const targetPane = current.panes[existing.paneId]!;
@@ -1243,6 +1443,7 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
               shouldActivate &&
               (targetPane.activeTabId !== prevTab.id || current.focusedPaneId !== existing.paneId);
 
+            const { ephemeral: _prevEphemeral, ...prevTabWithoutEphemeral } = prevTab;
             const baseUpdated: WorkspaceTabsStateData =
               !metadataChanged && !needsActivation
                 ? current
@@ -1252,7 +1453,8 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                     tabs: {
                       ...current.tabs,
                       [prevTab.id]: {
-                        ...prevTab,
+                        ...prevTabWithoutEphemeral,
+                        ...(nextEphemeral ? { ephemeral: true } : {}),
                         title: nextTitle,
                         providerId: nextProviderId,
                         instanceId: nextInstanceId,
@@ -1274,20 +1476,32 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                   };
 
             if (target.kind === "server") {
-              return removeDuplicateDraftTabsForServerRefInState(
+              const deduped = removeDuplicateDraftTabsForServerRefInState(
                 baseUpdated,
                 prevTab.id,
                 target.threadRef,
                 draftLookup,
               );
+              return purgeEphemeralDraftTabsInState(deduped, {
+                lookup: draftLookup,
+                excludeTabIds: [prevTab.id],
+              }).state;
             }
 
+            const cleanedDraftState = !nextEphemeral
+              ? purgeEphemeralDraftTabsInState(baseUpdated, {
+                  lookup: draftLookup,
+                  excludeTabIds: [prevTab.id],
+                  excludeDraftIds: [target.draftId],
+                }).state
+              : baseUpdated;
+
             return existing.paneId === primaryPaneId && target.kind === "draft"
-              ? pruneDuplicateDraftTabsInState(baseUpdated, {
+              ? pruneDuplicateDraftTabsInState(cleanedDraftState, {
                   lookup: draftLookup,
                   keepTabId: prevTab.id,
                 })
-              : baseUpdated;
+              : cleanedDraftState;
           }
 
           // Before creating a brand-new server thread tab, promote any existing draft tab whose
@@ -1312,18 +1526,15 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
               const providerChanged =
                 nextProviderId !== draftTab.providerId || nextInstanceId !== draftTab.instanceId;
               const nextModel =
-                input.model !== undefined
-                  ? input.model
-                  : providerChanged
-                    ? null
-                    : draftTab.model;
+                input.model !== undefined ? input.model : providerChanged ? null : draftTab.model;
 
+              const { ephemeral: _draftEphemeral, ...draftTabWithoutEphemeral } = draftTab;
               const promotedState: WorkspaceTabsStateData = {
                 ...current,
                 tabs: {
                   ...current.tabs,
                   [draftTab.id]: {
-                    ...draftTab,
+                    ...draftTabWithoutEphemeral,
                     kind: "thread",
                     draftId: null,
                     environmentId: target.threadRef.environmentId,
@@ -1346,12 +1557,16 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                   : current.panes,
               };
 
-              return removeDuplicateDraftTabsForServerRefInState(
+              const deduped = removeDuplicateDraftTabsForServerRefInState(
                 promotedState,
                 draftTab.id,
                 target.threadRef,
                 draftLookup,
               );
+              return purgeEphemeralDraftTabsInState(deduped, {
+                lookup: draftLookup,
+                excludeTabIds: [draftTab.id],
+              }).state;
             }
           }
 
@@ -1377,13 +1592,20 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                   : providerChanged
                     ? null
                     : reusableTab.model;
+              const nextEphemeral = resolveEffectiveDraftTabEphemeral({
+                draftId: target.draftId,
+                explicitEphemeral: input.ephemeral,
+                lookup: draftLookup,
+              });
+              const { ephemeral: _reusableEphemeral, ...reusableWithoutEphemeral } = reusableTab;
 
               const updatedState: WorkspaceTabsStateData = {
                 ...current,
                 tabs: {
                   ...current.tabs,
                   [reusableTab.id]: {
-                    ...reusableTab,
+                    ...reusableWithoutEphemeral,
+                    ...(nextEphemeral ? { ephemeral: true } : {}),
                     kind: "draft",
                     draftId: target.draftId,
                     environmentId: input.environmentId !== undefined ? input.environmentId : null,
@@ -1416,6 +1638,14 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
           const newTabId = nextUid("tab");
           resultTabId = newTabId;
           const shouldActivate = input.activate !== false || primaryPane.activeTabId === null;
+          const newTabEphemeral =
+            target.kind === "draft"
+              ? resolveEffectiveDraftTabEphemeral({
+                  draftId: target.draftId,
+                  explicitEphemeral: input.ephemeral,
+                  lookup: draftLookup,
+                })
+              : undefined;
           const newTab: WorkspaceTab = {
             id: newTabId,
             kind: target.kind === "server" ? "thread" : "draft",
@@ -1430,11 +1660,12 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
             threadId:
               target.kind === "server" ? target.threadRef.threadId : (input.threadId ?? null),
             draftId: target.kind === "draft" ? target.draftId : null,
+            ...(newTabEphemeral ? { ephemeral: true } : {}),
             createdAt: now,
             lastActiveAt: now,
           };
 
-          return {
+          const createdState: WorkspaceTabsStateData = {
             ...current,
             tabs: {
               ...current.tabs,
@@ -1449,6 +1680,14 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
               },
             },
           };
+
+          if (target.kind === "server") {
+            return purgeEphemeralDraftTabsInState(createdState, {
+              lookup: draftLookup,
+              excludeTabIds: [newTabId],
+            }).state;
+          }
+          return createdState;
         });
         return resultTabId;
       },
@@ -1510,13 +1749,24 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                   : providerChanged
                     ? null
                     : existingTab.model;
+              const nextEphemeral =
+                existingTab.kind === "draft"
+                  ? resolveEffectiveDraftTabEphemeral({
+                      draftId: input.draftId !== undefined ? input.draftId : existingTab.draftId,
+                      explicitEphemeral: input.ephemeral,
+                      fallbackEphemeral: existingTab.ephemeral,
+                      lookup: draftLookup,
+                    })
+                  : undefined;
+              const { ephemeral: _existingEphemeral, ...existingTabWithoutEphemeral } = existingTab;
               const updatedState: WorkspaceTabsStateData = {
                 ...current,
                 focusedPaneId: existing.paneId,
                 tabs: {
                   ...current.tabs,
                   [existing.tab.id]: {
-                    ...existingTab,
+                    ...existingTabWithoutEphemeral,
+                    ...(nextEphemeral ? { ephemeral: true } : {}),
                     title: input.title.trim() || existingTab.title,
                     providerId: nextProviderId,
                     instanceId: nextInstanceId,
@@ -1541,6 +1791,12 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                   },
                 },
               };
+              if (existingTab.kind === "thread" && existing.paneId === current.primaryPaneId) {
+                return purgeEphemeralDraftTabsInState(updatedState, {
+                  lookup: draftLookup,
+                  excludeTabIds: [existing.tab.id],
+                }).state;
+              }
               return existing.paneId === current.primaryPaneId && existingTab.kind === "draft"
                 ? pruneDuplicateDraftTabsInState(updatedState, {
                     lookup: draftLookup,
@@ -1573,6 +1829,19 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                     : providerChanged
                       ? null
                       : reusableTab.model;
+                const nextEphemeral =
+                  input.kind === "draft"
+                    ? resolveEffectiveDraftTabEphemeral({
+                        draftId: input.draftId,
+                        explicitEphemeral: input.ephemeral,
+                        fallbackEphemeral:
+                          input.draftId && input.draftId === reusableTab.draftId
+                            ? reusableTab.ephemeral
+                            : undefined,
+                        lookup: draftLookup,
+                      })
+                    : undefined;
+                const { ephemeral: _reusableOpenEphemeral, ...reusableOpenBase } = reusableTab;
 
                 const updatedState: WorkspaceTabsStateData = {
                   ...current,
@@ -1580,7 +1849,8 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
                   tabs: {
                     ...current.tabs,
                     [reusableTab.id]: {
-                      ...reusableTab,
+                      ...reusableOpenBase,
+                      ...(nextEphemeral ? { ephemeral: true } : {}),
                       kind: input.kind,
                       title: input.title.trim() || reusableTab.title || "新会话",
                       providerId: nextProviderId,
@@ -1633,6 +1903,14 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
 
           const tabId = nextUid("tab");
           resultTabId = tabId;
+          const tabEphemeral =
+            input.kind === "draft"
+              ? resolveEffectiveDraftTabEphemeral({
+                  draftId: input.draftId,
+                  explicitEphemeral: input.ephemeral,
+                  lookup: draftLookup,
+                })
+              : undefined;
           const tab: WorkspaceTab = {
             id: tabId,
             kind: input.kind,
@@ -1643,6 +1921,7 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
             environmentId: input.environmentId ?? input.hostThreadRef?.environmentId ?? null,
             threadId: input.threadId ?? input.hostThreadRef?.threadId ?? null,
             draftId: input.draftId ?? null,
+            ...(tabEphemeral ? { ephemeral: true } : {}),
             url: input.url ?? null,
             shell: input.shell ?? null,
             hostThreadRef: input.hostThreadRef ?? null,
@@ -1653,9 +1932,8 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
           };
 
           const pane =
-            current.panes[resolvedPaneId] ??
-            current.panes[findFirstLeafPaneId(current.layout)]!;
-          return {
+            current.panes[resolvedPaneId] ?? current.panes[findFirstLeafPaneId(current.layout)]!;
+          const openedState: WorkspaceTabsStateData = {
             ...current,
             terminalCounter: nextTerminalCounter,
             focusedPaneId: pane.id,
@@ -1672,6 +1950,13 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
               },
             },
           };
+          if (input.kind === "thread" && isPrimaryPane) {
+            return purgeEphemeralDraftTabsInState(openedState, {
+              lookup: draftLookup,
+              excludeTabIds: [tabId],
+            }).state;
+          }
+          return openedState;
         });
         return resultTabId;
       },
@@ -1717,11 +2002,12 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
 
       activateTab(paneId, tabId) {
         const now = Date.now();
+        const draftLookup = getSafeLiveComposerDraftStateLookup();
         set((current) => {
           const pane = current.panes[paneId];
           const tab = current.tabs[tabId];
           if (!pane || !tab || !pane.tabIds.includes(tabId)) return current;
-          return {
+          const activatedState: WorkspaceTabsStateData = {
             ...current,
             focusedPaneId: paneId,
             tabs: {
@@ -1739,6 +2025,14 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
               },
             },
           };
+          if (tab.kind === "thread") {
+            return purgeEphemeralDraftTabsInState(activatedState, {
+              lookup: draftLookup,
+              paneId,
+              excludeTabIds: [tabId],
+            }).state;
+          }
+          return activatedState;
         });
       },
 
@@ -2101,7 +2395,10 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
               }
             }
           }
-          const createdTabId = initial.openTab({ ...openInput, reuseExisting: false }, targetPaneId);
+          const createdTabId = initial.openTab(
+            { ...openInput, reuseExisting: false },
+            targetPaneId,
+          );
           set({ activeDrag: null });
           return { paneId: targetPaneId, tabId: createdTabId };
         }
@@ -2174,11 +2471,92 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
         });
       },
 
+      purgeEphemeralDraftTabs(options) {
+        const lookup =
+          options?.lookup !== undefined ? options.lookup : getSafeLiveComposerDraftStateLookup();
+        let removedTabIds: ReadonlyArray<string> = [];
+        set((current) => {
+          const result = purgeEphemeralDraftTabsInState(current, {
+            ...options,
+            lookup,
+          });
+          removedTabIds = result.removedTabIds;
+          return result.state;
+        });
+        return removedTabIds;
+      },
+
+      closeThreadTabs(threadRef, options) {
+        const includePinned = options?.includePinned ?? false;
+        const closedIds: string[] = [];
+        set((current) => {
+          const closingSet = new Set<string>();
+          for (const pane of Object.values(current.panes)) {
+            for (const tabId of pane.tabIds) {
+              const tab = current.tabs[tabId];
+              if (
+                !tab ||
+                tab.kind !== "thread" ||
+                tab.environmentId !== threadRef.environmentId ||
+                tab.threadId !== threadRef.threadId
+              ) {
+                continue;
+              }
+              if (tab.pinned === true && !includePinned) {
+                continue;
+              }
+              closingSet.add(tabId);
+              closedIds.push(tabId);
+            }
+          }
+          if (closingSet.size === 0) {
+            return current;
+          }
+          const nextTabs: Record<string, WorkspaceTab> = { ...current.tabs };
+          for (const tabId of closingSet) {
+            delete nextTabs[tabId];
+          }
+          const nextPanes: Record<string, WorkspacePane> = { ...current.panes };
+          const emptiedPaneIds: string[] = [];
+          for (const [paneId, pane] of Object.entries(current.panes)) {
+            if (!pane.tabIds.some((id) => closingSet.has(id))) {
+              continue;
+            }
+            const activeIdx = pane.activeTabId ? pane.tabIds.indexOf(pane.activeTabId) : -1;
+            const nextTabIds = pane.tabIds.filter((id) => !closingSet.has(id));
+            const nextActiveTabId =
+              pane.activeTabId && closingSet.has(pane.activeTabId)
+                ? activeIdx >= 0
+                  ? (nextTabIds[Math.min(activeIdx, nextTabIds.length - 1)] ?? null)
+                  : (nextTabIds[0] ?? null)
+                : pane.activeTabId;
+            nextPanes[paneId] = {
+              ...pane,
+              tabIds: nextTabIds,
+              activeTabId: nextActiveTabId,
+            };
+            if (nextTabIds.length === 0) {
+              emptiedPaneIds.push(paneId);
+            }
+          }
+          let updatedState: WorkspaceTabsStateData = {
+            ...current,
+            tabs: nextTabs,
+            panes: nextPanes,
+          };
+          for (const paneId of emptiedPaneIds) {
+            if (countLeafPanes(updatedState.layout) > 1) {
+              updatedState = collapsePaneInState(updatedState, paneId, false);
+            }
+          }
+          return updatedState;
+        });
+        return closedIds;
+      },
+
       pruneDuplicateDraftTabs(options) {
         const lookup =
-          options?.lookup !== undefined
-            ? options.lookup
-            : getSafeLiveComposerDraftStateLookup();
+          options?.lookup !== undefined ? options.lookup : getSafeLiveComposerDraftStateLookup();
         set((current) =>
           pruneDuplicateDraftTabsInState(current, {
             lookup,
@@ -2200,14 +2578,8 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
       storage: createJSONStorage(() =>
         resolveStorage(typeof globalThis !== "undefined" ? globalThis.localStorage : null),
       ),
-      partialize: (state): WorkspaceTabsStateData => ({
-        layout: state.layout,
-        panes: state.panes,
-        tabs: state.tabs,
-        focusedPaneId: state.focusedPaneId,
-        primaryPaneId: state.primaryPaneId,
-        terminalCounter: state.terminalCounter,
-      }),
+      partialize: (state): WorkspaceTabsStateData =>
+        stripEphemeralTabsForPersistence(state, getSafeLiveComposerDraftStateLookup()),
       merge: (persisted, current) => {
         const sanitized = sanitizePersistedWorkspaceTabsState(
           persisted as Partial<WorkspaceTabsStateData>,

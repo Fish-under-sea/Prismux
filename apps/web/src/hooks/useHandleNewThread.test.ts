@@ -17,6 +17,7 @@ const testState = vi.hoisted(() => {
     readonly environmentId: string;
     readonly promotedTo: null;
     readonly threadId: string;
+    readonly ephemeral?: boolean;
   } | null = null;
   let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
   let draftsWithUserText = new Set<string>();
@@ -446,6 +447,83 @@ describe("useNewThreadHandler", () => {
       params: { draftId: "draft-delayed" },
       replace: false,
     });
+  });
+
+  it("marks newly created and reused empty drafts as ephemeral when ephemeral: true is passed", async () => {
+    // 1. Fresh draft with ephemeral: true
+    testState.reset(null);
+    const openedFresh = await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { replace: true, ephemeral: true },
+    );
+    expect(openedFresh).toEqual({ draftId: "draft-delayed", threadId: "thread-delayed" });
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      { environmentId: "environment-ssh", projectId: "project-remote" },
+      "draft-delayed",
+      expect.objectContaining({
+        threadId: "thread-delayed",
+        ephemeral: true,
+      }),
+    );
+
+    // 2. Reused empty stored draft with ephemeral: true
+    testState.reset({
+      draftId: "draft-reused",
+      environmentId: "environment-ssh",
+      promotedTo: null,
+      threadId: "thread-reused",
+    });
+    const openedReused = await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { replace: true, ephemeral: true },
+    );
+    expect(openedReused).toEqual({ draftId: "draft-reused", threadId: "thread-reused" });
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      { environmentId: "environment-ssh", projectId: "project-remote" },
+      "draft-reused",
+      expect.objectContaining({
+        threadId: "thread-reused",
+        ephemeral: true,
+      }),
+    );
+
+    // 3. Passing a non-empty prompt prevents ephemeral marking
+    testState.reset(null);
+    await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { ephemeral: true, prompt: "立即开始分析" },
+    );
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      { environmentId: "environment-ssh", projectId: "project-remote" },
+      "draft-delayed",
+      expect.objectContaining({
+        ephemeral: false,
+      }),
+    );
+
+    // 4. Explicitly opening a regular new thread over an existing ephemeral empty draft clears ephemeral
+    testState.reset({
+      draftId: "draft-was-ephemeral",
+      environmentId: "environment-ssh",
+      promotedTo: null,
+      threadId: "thread-was-ephemeral",
+      ephemeral: true,
+    });
+    await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      { environmentId: "environment-ssh", projectId: "project-remote" },
+      "draft-was-ephemeral",
+      expect.objectContaining({
+        ephemeral: false,
+      }),
+    );
   });
 });
 

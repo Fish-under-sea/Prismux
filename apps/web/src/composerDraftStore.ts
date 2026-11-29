@@ -438,6 +438,7 @@ const PersistedDraftThreadState = Schema.Struct({
     Schema.Struct({ url: Schema.String, branch: Schema.String }),
   ),
   worktreeRepositories: Schema.optionalKey(Schema.Array(Schema.String)),
+  ephemeral: Schema.optionalKey(Schema.Boolean),
   promotedTo: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -542,10 +543,26 @@ export interface DraftSessionState {
    * until the user chooses, which leaves the choice to the server's default.
    */
   worktreeRepositories?: ReadonlyArray<string>;
+  /**
+   * Pure UI-only temporary new-session placeholder. Automatically cleared once the user enters
+   * content or sends a message, and destroyed when navigating to an existing session.
+   */
+  ephemeral?: boolean;
   promotedTo?: ScopedThreadRef | null;
 }
 
 export type DraftThreadState = DraftSessionState;
+
+export function isEphemeralDraftSession(
+  draftThread: Pick<DraftSessionState, "ephemeral" | "promotedTo"> | null | undefined,
+  composerDraft: ComposerThreadDraftState | null | undefined,
+): boolean {
+  return (
+    draftThread?.ephemeral === true &&
+    !isDraftThreadPromoting(draftThread) &&
+    !composerDraftHasUserContent(composerDraft)
+  );
+}
 
 export interface DraftCheckoutPullRequest {
   readonly url: string;
@@ -615,6 +632,8 @@ interface ComposerDraftStoreState {
       environmentSelection?: "auto" | "manual";
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
+      /** Mark this draft session as a pure UI-only ephemeral new-session surface. */
+      ephemeral?: boolean;
       /** Keep an existing empty draft for the same logical project alive when opening multiple tabs. */
       preservePreviousDraft?: boolean;
     },
@@ -634,6 +653,8 @@ interface ComposerDraftStoreState {
       environmentSelection?: "auto" | "manual";
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
+      /** Mark this draft session as a pure UI-only ephemeral new-session surface. */
+      ephemeral?: boolean;
       /** Keep an existing empty draft for the same logical project alive when opening multiple tabs. */
       preservePreviousDraft?: boolean;
     },
@@ -653,6 +674,7 @@ interface ComposerDraftStoreState {
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       worktreeRepositories?: ReadonlyArray<string> | null;
+      ephemeral?: boolean;
     },
   ) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
@@ -663,6 +685,10 @@ interface ComposerDraftStoreState {
   markDraftThreadPromoting: (threadRef: ComposerThreadTarget, promotedTo?: ScopedThreadRef) => void;
   finalizePromotedDraftThread: (threadRef: ComposerThreadTarget) => void;
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
+  clearDraftEphemeral: (threadRef: ComposerThreadTarget) => void;
+  purgeEphemeralDrafts: (options?: {
+    readonly excludeDraftIds?: ReadonlyArray<DraftId> | ReadonlySet<string> | undefined;
+  }) => DraftId[];
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
@@ -1803,6 +1829,7 @@ function createDraftThreadState(
     environmentSelection?: "auto" | "manual";
     loadBalancedEnvironmentId?: EnvironmentId | null;
     checkoutPullRequest?: DraftCheckoutPullRequest | null;
+    ephemeral?: boolean;
   },
 ): DraftThreadState {
   const projectChanged =
@@ -1832,6 +1859,8 @@ function createDraftThreadState(
     options?.checkoutPullRequest,
     projectChanged,
   );
+  const nextEphemeral =
+    options?.ephemeral !== undefined ? options.ephemeral : existingThread?.ephemeral;
   return {
     threadId,
     environmentId: projectRef.environmentId,
@@ -1860,6 +1889,7 @@ function createDraftThreadState(
     ...(!projectChanged && existingThread?.worktreeRepositories !== undefined
       ? { worktreeRepositories: existingThread.worktreeRepositories }
       : {}),
+    ...(nextEphemeral === true ? { ephemeral: true } : {}),
     promotedTo: null,
   };
 }
@@ -1900,7 +1930,9 @@ function scopedThreadRefsEqual(
   return left.environmentId === right.environmentId && left.threadId === right.threadId;
 }
 
-function isDraftThreadPromoting(draftThread: DraftThreadState | null | undefined): boolean {
+function isDraftThreadPromoting(
+  draftThread: Pick<DraftThreadState, "promotedTo"> | null | undefined,
+): boolean {
   return draftThread?.promotedTo !== null && draftThread?.promotedTo !== undefined;
 }
 
@@ -1922,6 +1954,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.startFromOrigin === right.startFromOrigin &&
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
+    (left.ephemeral === true) === (right.ephemeral === true) &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
@@ -2102,6 +2135,7 @@ function normalizePersistedDraftThreads(
               ),
             }
           : {}),
+        ...(candidateDraftThread.ephemeral === true ? { ephemeral: true } : {}),
         promotedTo,
       };
     }
@@ -2487,17 +2521,31 @@ function migratePersistedComposerDraftStoreState(
 export function partializeComposerDraftStoreState(
   state: ComposerDraftStoreState,
 ): PersistedComposerDraftStoreState {
-  const mappedDraftKeys = new Set(
-    Object.values(state.logicalProjectDraftThreadKeyByLogicalProjectKey),
+  const excludedEphemeralKeys = new Set(
+    Object.entries(state.draftThreadsByThreadKey)
+      .filter(([threadKey, draftThread]) =>
+        isEphemeralDraftSession(draftThread, state.draftsByThreadKey[threadKey]),
+      )
+      .map(([threadKey]) => threadKey),
   );
+  const persistedLogicalMappings: Record<string, string> = {};
+  for (const [logicalKey, draftKey] of Object.entries(
+    state.logicalProjectDraftThreadKeyByLogicalProjectKey,
+  )) {
+    if (!excludedEphemeralKeys.has(draftKey)) {
+      persistedLogicalMappings[logicalKey] = draftKey;
+    }
+  }
+  const mappedDraftKeys = new Set(Object.values(persistedLogicalMappings));
   const keptSessionKeys = new Set(
     Object.entries(state.draftThreadsByThreadKey)
       .filter(
         ([threadKey, draftThread]) =>
-          mappedDraftKeys.has(threadKey) ||
-          isDraftThreadPromoting(draftThread) ||
-          composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
-          draftThreadHasOpenPreview(draftThread),
+          !excludedEphemeralKeys.has(threadKey) &&
+          (mappedDraftKeys.has(threadKey) ||
+            isDraftThreadPromoting(draftThread) ||
+            composerDraftHasUserContent(state.draftsByThreadKey[threadKey]) ||
+            draftThreadHasOpenPreview(draftThread)),
       )
       .map(([threadKey]) => threadKey),
   );
@@ -2609,7 +2657,7 @@ export function partializeComposerDraftStoreState(
     if (!keptSessionKeys.has(threadKey)) {
       continue;
     }
-    const { worktreeRepositories, ...persistedDraftThread } = draftThread;
+    const { worktreeRepositories, ephemeral: _ephemeral, ...persistedDraftThread } = draftThread;
     persistedDraftThreadsByThreadKey[threadKey] = {
       ...persistedDraftThread,
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),
@@ -2618,8 +2666,7 @@ export function partializeComposerDraftStoreState(
   return {
     draftsByThreadKey: persistedDraftsByThreadKey,
     draftThreadsByThreadKey: persistedDraftThreadsByThreadKey,
-    logicalProjectDraftThreadKeyByLogicalProjectKey:
-      state.logicalProjectDraftThreadKeyByLogicalProjectKey,
+    logicalProjectDraftThreadKeyByLogicalProjectKey: persistedLogicalMappings,
     stickyModelSelectionByProvider: compactModelSelectionByProvider(
       state.stickyModelSelectionByProvider,
     ),
@@ -2685,13 +2732,48 @@ function normalizeCurrentPersistedComposerDraftStoreState(
     stickyActiveProvider = normalizeProviderInstanceId(normalizedPersistedState.stickyProvider);
   }
 
-  return {
-    draftsByThreadKey: normalizePersistedDraftsByThreadId(
-      normalizedPersistedState.draftsByThreadKey ?? normalizedPersistedState.draftsByThreadId,
-      draftThreadsByThreadKey,
-    ),
+  const normalizedDraftsByThreadKey = normalizePersistedDraftsByThreadId(
+    normalizedPersistedState.draftsByThreadKey ?? normalizedPersistedState.draftsByThreadId,
     draftThreadsByThreadKey,
-    logicalProjectDraftThreadKeyByLogicalProjectKey,
+  );
+  const droppedEphemeralKeys = new Set<string>();
+  const cleanedDraftThreadsByThreadKey: Record<string, PersistedDraftThreadState> = {};
+  for (const [threadKey, draftThread] of Object.entries(draftThreadsByThreadKey)) {
+    if (draftThread.ephemeral === true) {
+      const persistedDraft = normalizedDraftsByThreadKey[threadKey];
+      const hasContent =
+        persistedDraft !== undefined && persistedComposerDraftHasUserContent(persistedDraft);
+      if (!hasContent && draftThread.promotedTo == null) {
+        droppedEphemeralKeys.add(threadKey);
+        continue;
+      }
+      const { ephemeral: _ephemeral, ...solidified } = draftThread;
+      cleanedDraftThreadsByThreadKey[threadKey] = solidified;
+      continue;
+    }
+    cleanedDraftThreadsByThreadKey[threadKey] = draftThread;
+  }
+  const cleanedDraftsByThreadKey =
+    droppedEphemeralKeys.size === 0
+      ? normalizedDraftsByThreadKey
+      : Object.fromEntries(
+          Object.entries(normalizedDraftsByThreadKey).filter(
+            ([threadKey]) => !droppedEphemeralKeys.has(threadKey),
+          ),
+        );
+  const cleanedLogicalMappings =
+    droppedEphemeralKeys.size === 0
+      ? logicalProjectDraftThreadKeyByLogicalProjectKey
+      : Object.fromEntries(
+          Object.entries(logicalProjectDraftThreadKeyByLogicalProjectKey).filter(
+            ([, threadKey]) => !droppedEphemeralKeys.has(threadKey),
+          ),
+        );
+
+  return {
+    draftsByThreadKey: cleanedDraftsByThreadKey,
+    draftThreadsByThreadKey: cleanedDraftThreadsByThreadKey,
+    logicalProjectDraftThreadKeyByLogicalProjectKey: cleanedLogicalMappings,
     stickyModelSelectionByProvider: compactModelSelectionByProvider(stickyModelSelectionByProvider),
     stickyOptionsByModelByProvider:
       normalizedPersistedState.stickyOptionsByModelByProvider === undefined
@@ -2927,10 +3009,56 @@ function toHydratedDraftThreadState(
   };
 }
 
+function solidifyEphemeralDraftThreadsInState(
+  prevState: ComposerDraftStoreState,
+  partial: Partial<ComposerDraftStoreState>,
+): Partial<ComposerDraftStoreState> {
+  if (partial.draftsByThreadKey === undefined && partial.draftThreadsByThreadKey === undefined) {
+    return partial;
+  }
+  const draftsByThreadKey = partial.draftsByThreadKey ?? prevState.draftsByThreadKey;
+  const draftThreadsByThreadKey =
+    partial.draftThreadsByThreadKey ?? prevState.draftThreadsByThreadKey;
+  let nextDraftThreads: Record<string, DraftThreadState> | null = null;
+  for (const [key, session] of Object.entries(draftThreadsByThreadKey)) {
+    if (session.ephemeral !== true) continue;
+    if (isDraftThreadPromoting(session) || composerDraftHasUserContent(draftsByThreadKey[key])) {
+      if (nextDraftThreads === null) {
+        nextDraftThreads = { ...draftThreadsByThreadKey };
+      }
+      const { ephemeral: _ephemeral, ...solidified } = session;
+      nextDraftThreads[key] = solidified;
+    }
+  }
+  if (nextDraftThreads === null) {
+    return partial;
+  }
+  return {
+    ...partial,
+    draftThreadsByThreadKey: nextDraftThreads,
+  };
+}
+
 const composerDraftStore = create<ComposerDraftStoreState>()(
   persist(
     (setBase, get) => {
-      const set = setBase;
+      const set = ((
+        partial:
+          | ComposerDraftStoreState
+          | Partial<ComposerDraftStoreState>
+          | ((
+              state: ComposerDraftStoreState,
+            ) => ComposerDraftStoreState | Partial<ComposerDraftStoreState>),
+        replace?: false,
+      ) => {
+        setBase((state) => {
+          const resolved = typeof partial === "function" ? partial(state) : partial;
+          if (resolved === state) {
+            return state;
+          }
+          return solidifyEphemeralDraftThreadsInState(state, resolved);
+        }, replace);
+      }) as typeof setBase;
 
       return {
         draftsByThreadKey: {},
@@ -3190,6 +3318,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   ? undefined
                   : existing.worktreeRepositories
                 : (options.worktreeRepositories ?? undefined);
+            const nextEphemeral =
+              options.ephemeral !== undefined ? options.ephemeral : existing.ephemeral;
             const nextDraftThread: DraftThreadState = {
               threadId: existing.threadId,
               environmentId: nextProjectRef.environmentId,
@@ -3215,6 +3345,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               startFromOrigin: nextStartFromOrigin,
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               ...(worktreeRepositories ? { worktreeRepositories } : {}),
+              ...(nextEphemeral === true ? { ephemeral: true } : {}),
               promotedTo: existing.promotedTo ?? null,
             };
             const isUnchanged =
@@ -3238,6 +3369,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 nextDraftThread.worktreeRepositories,
                 existing.worktreeRepositories,
               ) &&
+              (nextDraftThread.ephemeral === true) === (existing.ephemeral === true) &&
               scopedThreadRefsEqual(nextDraftThread.promotedTo, existing.promotedTo);
             if (isUnchanged) {
               return state;
@@ -3303,14 +3435,18 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const nextPromotedTo =
               promotedTo ?? scopeThreadRef(existing.environmentId, existing.threadId);
-            if (scopedThreadRefsEqual(existing.promotedTo, nextPromotedTo)) {
+            if (
+              scopedThreadRefsEqual(existing.promotedTo, nextPromotedTo) &&
+              existing.ephemeral !== true
+            ) {
               return state;
             }
+            const { ephemeral: _ephemeral, ...withoutEphemeral } = existing;
             return {
               draftThreadsByThreadKey: {
                 ...state.draftThreadsByThreadKey,
                 [threadKey]: {
-                  ...existing,
+                  ...withoutEphemeral,
                   promotedTo: nextPromotedTo,
                 },
               },
@@ -3352,6 +3488,60 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             return removeDraftThreadReferences(state, threadKey);
           });
+        },
+        clearDraftEphemeral: (threadRef) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) {
+            return;
+          }
+          set((state) => {
+            const existing = state.draftThreadsByThreadKey[threadKey];
+            if (!existing || existing.ephemeral !== true) {
+              return state;
+            }
+            const { ephemeral: _ephemeral, ...solidified } = existing;
+            return {
+              draftThreadsByThreadKey: {
+                ...state.draftThreadsByThreadKey,
+                [threadKey]: solidified,
+              },
+            };
+          });
+        },
+        purgeEphemeralDrafts: (options) => {
+          const excluded =
+            options?.excludeDraftIds instanceof Set
+              ? options.excludeDraftIds
+              : options?.excludeDraftIds
+                ? new Set<string>(options.excludeDraftIds)
+                : null;
+          const purged: DraftId[] = [];
+          set((state) => {
+            const matchingKeys: string[] = [];
+            for (const [draftKey, draftThread] of Object.entries(state.draftThreadsByThreadKey)) {
+              if (excluded?.has(draftKey)) {
+                continue;
+              }
+              if (isEphemeralDraftSession(draftThread, state.draftsByThreadKey[draftKey])) {
+                matchingKeys.push(draftKey);
+              }
+            }
+            if (matchingKeys.length === 0) {
+              return state;
+            }
+            let nextState = {
+              draftsByThreadKey: state.draftsByThreadKey,
+              draftThreadsByThreadKey: state.draftThreadsByThreadKey,
+              logicalProjectDraftThreadKeyByLogicalProjectKey:
+                state.logicalProjectDraftThreadKeyByLogicalProjectKey,
+            };
+            for (const draftKey of matchingKeys) {
+              nextState = removeDraftThreadReferences(nextState, draftKey);
+              purged.push(DraftId.make(draftKey));
+            }
+            return nextState;
+          });
+          return purged;
         },
         setStickyModelSelection: (modelSelection) => {
           const normalized = normalizeModelSelection(modelSelection);

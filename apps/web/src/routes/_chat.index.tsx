@@ -14,13 +14,16 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
 import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
   useProjects,
   useVisibleThreadShells,
 } from "../state/entities";
-import { useEnvironments } from "../state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+
+const MAX_AUTO_START_RETRIES = 2;
 
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
@@ -38,12 +41,20 @@ function IndexDraftLanding() {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const handleNewThread = useNewThreadHandler();
+  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
+  const openScratchForLanding = useEffectEvent((environmentId: NonNullable<typeof scratchEnvId>) =>
+    openScratchProject(environmentId),
+  );
   const startedAttemptRef = useRef<number | null>(null);
+  const startedScratchEnvRef = useRef<string | null>(null);
+  const scratchInFlightRef = useRef(false);
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
+  const [scratchFallbackToHero, setScratchFallbackToHero] = useState(false);
 
   const mostRecentProject =
     sortScopedProjectsForSidebar(
@@ -51,12 +62,19 @@ function IndexDraftLanding() {
       threads,
       "updated_at",
     )[0] ?? null;
+  const scratchEnvId =
+    mostRecentProject === null && bootstrapped ? scratchEnvironmentId(primaryEnvironmentId) : null;
   const attempt = startState.retryRequest;
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- opens an ephemeral new-session draft in the most recent project while still on the index
   useEffect(() => {
     // Starting a draft after the user has left would replace the page they picked.
-    if (mostRecentProject === null || startedAttemptRef.current === attempt || !isStillOnIndex()) {
+    if (
+      mostRecentProject === null ||
+      scratchInFlightRef.current ||
+      startedAttemptRef.current === attempt ||
+      !isStillOnIndex()
+    ) {
       return;
     }
     const projectRef = scopeProjectRef(mostRecentProject.environmentId, mostRecentProject.id);
@@ -64,21 +82,71 @@ function IndexDraftLanding() {
       return;
     }
     startedAttemptRef.current = attempt;
-    void handleNewThread(projectRef, { replace: true })
+    void handleNewThread(projectRef, { replace: true, ephemeral: true })
       .then((opened) => {
-        if (opened === null) {
-          setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));
+        if (opened === null && isStillOnIndex()) {
+          setStartState((state) =>
+            state.retryRequest < MAX_AUTO_START_RETRIES
+              ? { ...state, retryRequest: state.retryRequest + 1 }
+              : { ...state, failed: true },
+          );
         }
       })
       .catch(() => {
-        setStartState((state) => ({ ...state, failed: true }));
+        if (isStillOnIndex()) {
+          setStartState((state) => ({ ...state, failed: true }));
+        }
       });
   }, [attempt, handleNewThread, mostRecentProject]);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- opens an ephemeral no-project (scratch) new-session view when no workspace projects exist yet
+  useEffect(() => {
+    if (
+      mostRecentProject !== null ||
+      !bootstrapped ||
+      scratchEnvId === null ||
+      scratchFallbackToHero ||
+      startedScratchEnvRef.current === scratchEnvId ||
+      !isStillOnIndex()
+    ) {
+      return;
+    }
+    startedScratchEnvRef.current = scratchEnvId;
+    scratchInFlightRef.current = true;
+    void openScratchForLanding(scratchEnvId)
+      .then(async (scratchProject) => {
+        if (!isStillOnIndex()) return;
+        if (!scratchProject) {
+          setScratchFallbackToHero(true);
+          return;
+        }
+        const opened = await handleNewThread(
+          scopeProjectRef(scratchProject.environmentId, scratchProject.id),
+          {
+            replace: true,
+            envMode: "local",
+            ephemeral: true,
+          },
+        );
+        if (opened === null && isStillOnIndex()) {
+          setScratchFallbackToHero(true);
+        }
+      })
+      .catch(() => {
+        if (isStillOnIndex()) {
+          setScratchFallbackToHero(true);
+        }
+      })
+      .finally(() => {
+        scratchInFlightRef.current = false;
+      });
+  }, [bootstrapped, handleNewThread, mostRecentProject, scratchEnvId, scratchFallbackToHero]);
 
   if (mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError
         onRetry={() => {
+          startedAttemptRef.current = null;
           setStartState((state) => ({
             failed: false,
             retryRequest: state.retryRequest + 1,
@@ -87,8 +155,14 @@ function IndexDraftLanding() {
       />
     ) : null;
   }
-  // A pending environment cannot prove the workspace is empty.
-  return bootstrapped ? <NoProjectsHero /> : null;
+  if (!bootstrapped) {
+    return null;
+  }
+  if (scratchEnvId !== null && !scratchFallbackToHero) {
+    return null;
+  }
+  // Fall back to NoProjectsHero only when no connected environment can open a scratch session.
+  return <NoProjectsHero />;
 }
 
 function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {

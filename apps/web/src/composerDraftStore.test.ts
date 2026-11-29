@@ -93,6 +93,7 @@ import {
   type ComposerImageAttachment,
   composerFileNeedsReattach,
   hydrateImagesFromPersisted,
+  isEphemeralDraftSession,
   partializeComposerDraftStoreState,
   useComposerDraftStore,
   DraftId,
@@ -3032,5 +3033,190 @@ describe("composerDraftStore checkout pull request", () => {
       vi.useRealTimers();
       resetComposerDraftStore();
     }
+  });
+});
+
+describe("composerDraftStore ephemeral new-session drafts", () => {
+  const projectRef = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("project-ephemeral"));
+  const otherProjectRef = scopeProjectRef(
+    TEST_ENVIRONMENT_ID,
+    ProjectId.make("project-ephemeral-other"),
+  );
+
+  beforeEach(() => {
+    resetComposerDraftStore();
+  });
+
+  it("tracks ephemeral state, keeps it across model switches, and auto-solidifies when user adds content or promotes", () => {
+    const store = useComposerDraftStore.getState();
+    const draftPrompt = DraftId.make("draft-ephemeral-prompt");
+    const draftFile = DraftId.make("draft-ephemeral-file");
+    const draftPromote = DraftId.make("draft-ephemeral-promote");
+
+    store.setProjectDraftThreadId(projectRef, draftPrompt, {
+      threadId: ThreadId.make("thread-ephemeral-prompt"),
+      ephemeral: true,
+    });
+    expect(useComposerDraftStore.getState().getDraftSession(draftPrompt)?.ephemeral).toBe(true);
+    expect(
+      isEphemeralDraftSession(
+        useComposerDraftStore.getState().getDraftSession(draftPrompt),
+        useComposerDraftStore.getState().getComposerDraft(draftPrompt),
+      ),
+    ).toBe(true);
+
+    // Selecting a model or typing whitespace alone keeps it ephemeral (pure UI state).
+    store.setModelSelection(draftPrompt, createModelSelection(CODEX_INSTANCE, "gpt-5.4"), {
+      explicit: true,
+    });
+    store.setPrompt(draftPrompt, "   ");
+    expect(useComposerDraftStore.getState().getDraftSession(draftPrompt)?.ephemeral).toBe(true);
+
+    // Typing real prompt content immediately clears ephemeral (solidifies).
+    store.setPrompt(draftPrompt, "帮我重构缓存层");
+    expect(
+      useComposerDraftStore.getState().getDraftSession(draftPrompt)?.ephemeral,
+    ).toBeUndefined();
+    expect(
+      isEphemeralDraftSession(
+        useComposerDraftStore.getState().getDraftSession(draftPrompt),
+        useComposerDraftStore.getState().getComposerDraft(draftPrompt),
+      ),
+    ).toBe(false);
+
+    // Attaching a file also auto-solidifies.
+    store.setLogicalProjectDraftThreadId("logical:file", otherProjectRef, draftFile, {
+      threadId: ThreadId.make("thread-ephemeral-file"),
+      ephemeral: true,
+      preservePreviousDraft: true,
+    });
+    expect(useComposerDraftStore.getState().getDraftSession(draftFile)?.ephemeral).toBe(true);
+    store.addFiles(draftFile, [makeFile("file-ephemeral-1")]);
+    expect(useComposerDraftStore.getState().getDraftSession(draftFile)?.ephemeral).toBeUndefined();
+
+    // Promoting (sending) also auto-solidifies.
+    store.setLogicalProjectDraftThreadId("logical:promote", otherProjectRef, draftPromote, {
+      threadId: ThreadId.make("thread-ephemeral-promote"),
+      ephemeral: true,
+      preservePreviousDraft: true,
+    });
+    expect(useComposerDraftStore.getState().getDraftSession(draftPromote)?.ephemeral).toBe(true);
+    store.markDraftThreadPromoting(draftPromote);
+    expect(
+      useComposerDraftStore.getState().getDraftSession(draftPromote)?.ephemeral,
+    ).toBeUndefined();
+  });
+
+  it("purges only empty ephemeral drafts while preserving regular, excluded, and solidified drafts", () => {
+    const store = useComposerDraftStore.getState();
+    const ephemeralA = DraftId.make("draft-ephemeral-a");
+    const ephemeralExcluded = DraftId.make("draft-ephemeral-excluded");
+    const ephemeralTyped = DraftId.make("draft-ephemeral-typed");
+    const regularEmpty = DraftId.make("draft-regular-empty");
+
+    store.setLogicalProjectDraftThreadId("logical:a", projectRef, ephemeralA, {
+      threadId: ThreadId.make("thread-ephemeral-a"),
+      ephemeral: true,
+      preservePreviousDraft: true,
+    });
+    store.setLogicalProjectDraftThreadId("logical:excluded", projectRef, ephemeralExcluded, {
+      threadId: ThreadId.make("thread-ephemeral-excluded"),
+      ephemeral: true,
+      preservePreviousDraft: true,
+    });
+    store.setLogicalProjectDraftThreadId("logical:typed", projectRef, ephemeralTyped, {
+      threadId: ThreadId.make("thread-ephemeral-typed"),
+      ephemeral: true,
+      preservePreviousDraft: true,
+    });
+    store.setPrompt(ephemeralTyped, "保留用户输入");
+    store.setLogicalProjectDraftThreadId("logical:regular", otherProjectRef, regularEmpty, {
+      threadId: ThreadId.make("thread-regular-empty"),
+      preservePreviousDraft: true,
+    });
+
+    const purged = useComposerDraftStore.getState().purgeEphemeralDrafts({
+      excludeDraftIds: [ephemeralExcluded],
+    });
+
+    expect(purged).toEqual([ephemeralA]);
+    const after = useComposerDraftStore.getState();
+    expect(after.getDraftSession(ephemeralA)).toBeNull();
+    expect(after.logicalProjectDraftThreadKeyByLogicalProjectKey["logical:a"]).toBeUndefined();
+    expect(after.getDraftSession(ephemeralExcluded)?.ephemeral).toBe(true);
+    expect(after.getDraftSession(ephemeralTyped)).not.toBeNull();
+    expect(after.getComposerDraft(ephemeralTyped)?.prompt).toBe("保留用户输入");
+    expect(after.getDraftSession(regularEmpty)).not.toBeNull();
+  });
+
+  it("excludes empty ephemeral drafts from persistence and strips stale empty ephemeral entries on cold-start hydrate", () => {
+    const store = useComposerDraftStore.getState();
+    const ephemeralEmpty = DraftId.make("draft-persist-ephemeral-empty");
+    const ephemeralFilled = DraftId.make("draft-persist-ephemeral-filled");
+    const regularDraft = DraftId.make("draft-persist-regular");
+
+    store.setLogicalProjectDraftThreadId("logical:ephemeral-empty", projectRef, ephemeralEmpty, {
+      threadId: ThreadId.make("thread-persist-ephemeral-empty"),
+      ephemeral: true,
+      preservePreviousDraft: true,
+    });
+    store.setModelSelection(ephemeralEmpty, createModelSelection(CODEX_INSTANCE, "gpt-5.4"), {
+      explicit: true,
+    });
+    store.setLogicalProjectDraftThreadId("logical:ephemeral-filled", projectRef, ephemeralFilled, {
+      threadId: ThreadId.make("thread-persist-ephemeral-filled"),
+      ephemeral: true,
+      preservePreviousDraft: true,
+    });
+    store.setPrompt(ephemeralFilled, "已转正草稿");
+    store.setLogicalProjectDraftThreadId("logical:regular", otherProjectRef, regularDraft, {
+      threadId: ThreadId.make("thread-persist-regular"),
+      preservePreviousDraft: true,
+    });
+
+    const partialized = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    expect(partialized.draftThreadsByThreadKey[ephemeralEmpty]).toBeUndefined();
+    expect(partialized.draftsByThreadKey[ephemeralEmpty]).toBeUndefined();
+    expect(
+      partialized.logicalProjectDraftThreadKeyByLogicalProjectKey["logical:ephemeral-empty"],
+    ).toBeUndefined();
+    expect(partialized.draftThreadsByThreadKey[ephemeralFilled]).toBeDefined();
+    expect(partialized.draftsByThreadKey[ephemeralFilled]?.prompt).toBe("已转正草稿");
+    expect(partialized.draftThreadsByThreadKey[regularDraft]).toBeDefined();
+
+    // Cold-start hydration drops any legacy/persisted empty ephemeral draft session.
+    const merged = useComposerDraftStore.persist.getOptions().merge!(
+      {
+        draftsByThreadKey: {
+          [ephemeralEmpty]: { prompt: "", attachments: [] },
+        },
+        draftThreadsByThreadKey: {
+          [ephemeralEmpty]: {
+            threadId: ThreadId.make("thread-persist-ephemeral-empty"),
+            environmentId: TEST_ENVIRONMENT_ID,
+            projectId: projectRef.projectId,
+            logicalProjectKey: "logical:ephemeral-empty",
+            createdAt: "2026-11-29T00:00:00.000Z",
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            envMode: "local",
+            startFromOrigin: false,
+            ephemeral: true,
+            promotedTo: null,
+          },
+        },
+        logicalProjectDraftThreadKeyByLogicalProjectKey: {
+          "logical:ephemeral-empty": ephemeralEmpty,
+        },
+      },
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(merged.draftThreadsByThreadKey[ephemeralEmpty]).toBeUndefined();
+    expect(merged.draftsByThreadKey[ephemeralEmpty]).toBeUndefined();
+    expect(
+      merged.logicalProjectDraftThreadKeyByLogicalProjectKey["logical:ephemeral-empty"],
+    ).toBeUndefined();
   });
 });

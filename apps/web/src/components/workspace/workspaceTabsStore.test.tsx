@@ -48,10 +48,12 @@ import {
   DEFAULT_PRIMARY_PANE_ID,
   findPrimaryUnusedDraftTab,
   getLiveComposerDraftStateLookup,
+  isEphemeralDraftTab,
   isUnusedDraftTab,
   listLeafPaneIds,
   sanitizePersistedWorkspaceTabsState,
   sanitizeRehydratedState,
+  stripEphemeralTabsForPersistence,
   useWorkspaceTabsStore,
   WORKSPACE_MAX_SPLIT_PANES,
 } from "./workspaceTabsStore";
@@ -2226,5 +2228,134 @@ describe("single unused draft tab invariant", () => {
     expect(state.tabs[orphanDraftTabId]).toBeUndefined();
     expect(state.panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toEqual([d1TabId, liveDraftTabId]);
     expect(state.panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(d1TabId);
+  });
+
+  it("auto-destroys empty ephemeral draft tabs on selecting an existing thread while preserving solidified or regular drafts", () => {
+    const draftStore = useComposerDraftStore.getState();
+    const projectRef = {
+      environmentId: ENV_LOCAL,
+      projectId: ProjectId.make("proj-ephemeral-tabs"),
+    };
+    const DRAFT_EPH_EMPTY = "draft-eph-empty" as DraftId;
+    const DRAFT_EPH_FILLED = "draft-eph-filled" as DraftId;
+    const DRAFT_REGULAR = "draft-regular-keep" as DraftId;
+
+    draftStore.setLogicalProjectDraftThreadId("logical:eph-empty", projectRef, DRAFT_EPH_EMPTY, {
+      threadId: ThreadId.make("thread-eph-empty"),
+      ephemeral: true,
+      preservePreviousDraft: true,
+    });
+    draftStore.setLogicalProjectDraftThreadId("logical:eph-filled", projectRef, DRAFT_EPH_FILLED, {
+      threadId: ThreadId.make("thread-eph-filled"),
+      ephemeral: true,
+      preservePreviousDraft: true,
+    });
+    draftStore.setLogicalProjectDraftThreadId("logical:regular", projectRef, DRAFT_REGULAR, {
+      threadId: ThreadId.make("thread-regular"),
+      preservePreviousDraft: true,
+    });
+
+    try {
+      const store = useWorkspaceTabsStore.getState();
+      const ephemeralTabId = store.syncRouteTarget({
+        target: { kind: "draft", draftId: DRAFT_EPH_EMPTY },
+        title: "新会话",
+        providerId: "codex",
+        ephemeral: true,
+      })!;
+      expect(useWorkspaceTabsStore.getState().tabs[ephemeralTabId]?.ephemeral).toBe(true);
+      expect(
+        isEphemeralDraftTab(
+          useWorkspaceTabsStore.getState().tabs[ephemeralTabId],
+          getLiveComposerDraftStateLookup(),
+        ),
+      ).toBe(true);
+
+      // 1. Navigating to an existing server thread via syncRouteTarget immediately removes the empty ephemeral tab.
+      const serverTabId = store.syncRouteTarget({
+        target: { kind: "server", threadRef: { environmentId: ENV_LOCAL, threadId: THREAD_A } },
+        title: "已有会话 A",
+        providerId: "codex",
+      })!;
+      let state = useWorkspaceTabsStore.getState();
+      expect(state.tabs[ephemeralTabId]).toBeUndefined();
+      expect(state.panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toEqual([serverTabId]);
+      expect(state.panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(serverTabId);
+
+      // 2. Activating an existing thread tab removes an empty ephemeral tab in the same pane,
+      //    while keeping both a solidified ephemeral tab (with user text) and a regular draft tab.
+      const ephTab2 = store.openTab({
+        kind: "draft",
+        title: "新会话",
+        draftId: DRAFT_EPH_EMPTY,
+        ephemeral: true,
+        reuseExisting: false,
+      });
+      const filledTab = store.openTab({
+        kind: "draft",
+        title: "已输入草稿",
+        draftId: DRAFT_EPH_FILLED,
+        ephemeral: true,
+        reuseExisting: false,
+      });
+      const regularTab = store.openTab({
+        kind: "draft",
+        title: "普通草稿",
+        draftId: DRAFT_REGULAR,
+        reuseExisting: false,
+      });
+      // User types into DRAFT_EPH_FILLED -> automatically solidifies.
+      useComposerDraftStore.getState().setPrompt(DRAFT_EPH_FILLED, "不要销毁我");
+      expect(
+        isEphemeralDraftTab(
+          useWorkspaceTabsStore.getState().tabs[filledTab],
+          getLiveComposerDraftStateLookup(),
+        ),
+      ).toBe(false);
+
+      store.activateTab(DEFAULT_PRIMARY_PANE_ID, serverTabId);
+      state = useWorkspaceTabsStore.getState();
+      expect(state.tabs[ephTab2]).toBeUndefined();
+      expect(state.tabs[filledTab]).toBeDefined();
+      expect(state.tabs[regularTab]).toBeDefined();
+      expect(state.panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(serverTabId);
+
+      // 3. Reconciling clears stale tab.ephemeral flag on solidified draft tabs.
+      store.reconcileDraftTabs({
+        activeRouteTarget: {
+          kind: "server",
+          threadRef: { environmentId: ENV_LOCAL, threadId: THREAD_A },
+        },
+        lookup: getLiveComposerDraftStateLookup(),
+      });
+      expect(useWorkspaceTabsStore.getState().tabs[filledTab]?.ephemeral).toBeUndefined();
+
+      // 4. Empty ephemeral tabs are excluded from persistence and stripped on cold-start rehydration.
+      const ephPersistTab = store.openTab({
+        kind: "draft",
+        title: "新会话",
+        draftId: DRAFT_EPH_EMPTY,
+        ephemeral: true,
+        reuseExisting: false,
+      });
+      const persisted = stripEphemeralTabsForPersistence(
+        useWorkspaceTabsStore.getState(),
+        getLiveComposerDraftStateLookup(),
+      );
+      expect(persisted.tabs[ephPersistTab]).toBeUndefined();
+      expect(persisted.panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).not.toContain(ephPersistTab);
+      expect(persisted.tabs[serverTabId]).toBeDefined();
+
+      const sanitized = sanitizePersistedWorkspaceTabsState(
+        useWorkspaceTabsStore.getState(),
+        getLiveComposerDraftStateLookup(),
+      );
+      expect(sanitized.tabs[ephPersistTab]).toBeUndefined();
+      expect(sanitized.panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).not.toContain(ephPersistTab);
+    } finally {
+      useComposerDraftStore.getState().clearDraftThread(DRAFT_EPH_EMPTY);
+      useComposerDraftStore.getState().clearDraftThread(DRAFT_EPH_FILLED);
+      useComposerDraftStore.getState().clearDraftThread(DRAFT_REGULAR);
+    }
   });
 });

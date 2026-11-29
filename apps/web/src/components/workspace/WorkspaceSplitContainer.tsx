@@ -8,6 +8,7 @@ import {
   type ModelSelection,
   type ProjectId,
   type ProviderInstanceId,
+  type ScopedProjectRef,
   type ScopedThreadRef,
   type ServerProvider,
   type ServerSettings,
@@ -32,7 +33,16 @@ import {
 } from "react";
 
 import { cn, newDraftId, newThreadId } from "~/lib/utils";
-import { useComposerDraftStore, type DraftId } from "../../composerDraftStore";
+import {
+  composerDraftHasUserContent,
+  useComposerDraftStore,
+  type DraftId,
+} from "../../composerDraftStore";
+import {
+  destroyEphemeralNewSessionIfUnused,
+  openEphemeralNewSession,
+  purgeAllEphemeralNewSessions,
+} from "../../lib/ephemeralNewThread";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useScratchProject } from "../../hooks/useScratchProject";
@@ -59,7 +69,13 @@ import {
   useRightPanelStore,
   type AgentSessionSurface,
 } from "../../rightPanelStore";
-import { useProjects, useQuietThreadShell, useVisibleThreadShells } from "../../state/entities";
+import {
+  readProject,
+  readThreadShell,
+  useProjects,
+  useQuietThreadShell,
+  useVisibleThreadShells,
+} from "../../state/entities";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../../state/environments";
 import { environmentServerConfigsAtom } from "../../state/server";
 import {
@@ -165,7 +181,9 @@ export function resolvePendingDraftBindingForSync(input: {
   readonly pendingBinding: PendingDraftTabBinding | null;
   readonly routeComposerDraft: {
     readonly activeProvider: ProviderInstanceId | null;
-    readonly modelSelectionByProvider: Readonly<Partial<Record<ProviderInstanceId, ModelSelection>>>;
+    readonly modelSelectionByProvider: Readonly<
+      Partial<Record<ProviderInstanceId, ModelSelection>>
+    >;
     readonly modelSelectionExplicit?: boolean | undefined;
   } | null;
   readonly activeChatProvider?: WorkspaceActiveChatProviderSnapshot | null | undefined;
@@ -191,7 +209,8 @@ export function resolvePendingDraftBindingForSync(input: {
     : null;
   if (
     explicitComposerProvider !== null &&
-    ((pendingBinding.instanceId !== null && explicitComposerProvider !== pendingBinding.instanceId) ||
+    ((pendingBinding.instanceId !== null &&
+      explicitComposerProvider !== pendingBinding.instanceId) ||
       (explicitComposerModel !== null &&
         pendingBinding.model !== null &&
         explicitComposerModel !== pendingBinding.model))
@@ -246,13 +265,18 @@ export function resolveWorkspaceRouteProviderMetadata(input: {
     readonly title?: string | null | undefined;
     readonly modelSelection?: ModelSelection | null | undefined;
     readonly providerInstanceId?: ProviderInstanceId | null | undefined;
-    readonly runtime?: {
-      readonly providerInstanceId?: ProviderInstanceId | null | undefined;
-    } | null | undefined;
+    readonly runtime?:
+      | {
+          readonly providerInstanceId?: ProviderInstanceId | null | undefined;
+        }
+      | null
+      | undefined;
   } | null;
   readonly routeComposerDraft: {
     readonly activeProvider: ProviderInstanceId | null;
-    readonly modelSelectionByProvider: Readonly<Partial<Record<ProviderInstanceId, ModelSelection>>>;
+    readonly modelSelectionByProvider: Readonly<
+      Partial<Record<ProviderInstanceId, ModelSelection>>
+    >;
     readonly modelSelectionExplicit?: boolean | undefined;
   } | null;
   readonly stickyActiveProvider: ProviderInstanceId | null;
@@ -420,8 +444,7 @@ export function resolveWorkspaceRouteProviderMetadata(input: {
       ? effectiveDefaultSelection.model
       : null;
   const liveSnapshotModel =
-    liveChatSnapshot &&
-    (instanceId === null || liveChatSnapshot.instanceId === instanceId)
+    liveChatSnapshot && (instanceId === null || liveChatSnapshot.instanceId === instanceId)
       ? liveChatSnapshot.model
       : null;
 
@@ -828,10 +851,7 @@ function SplitResizeHandle(props: {
  * Flush zero-gap host for the primary Prismux route view directly beneath the unified single `WorkspaceTabBar`.
  * Avoids CSS Backdrop Roots (`contain` / `transform`) so Z-0 liquid glass samples cleanly.
  */
-function PrimaryPaneBody(props: {
-  readonly active: boolean;
-  readonly children: ReactNode;
-}) {
+function PrimaryPaneBody(props: { readonly active: boolean; readonly children: ReactNode }) {
   return (
     <div
       className={cn(
@@ -980,9 +1000,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
   const splitDockInline = anySplitDockOpen && (!prefersRightPanelSheet || splitDockMaximizedStore);
   const dockOwnsTopRightSlot = isSplitWorkspace && splitDockInline;
   const splitDockMaximized = dockOwnsTopRightSlot && splitDockMaximizedStore;
-  const topbarSlotElement = dockOwnsTopRightSlot
-    ? dockTopbarSlotElement
-    : tabBarTopbarSlotElement;
+  const topbarSlotElement = dockOwnsTopRightSlot ? dockTopbarSlotElement : tabBarTopbarSlotElement;
 
   // Resolve current route thread metadata for seamless Tab Bar sync
   const routeServerRef = shownTarget?.kind === "server" ? shownTarget.threadRef : null;
@@ -1103,7 +1121,10 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
   const projectNameByKey = useMemo(() => {
     const map = new Map<string, string>();
     for (const project of projects) {
-      map.set(`${project.environmentId}:${project.id}`, project.isScratch ? "无项目" : project.title);
+      map.set(
+        `${project.environmentId}:${project.id}`,
+        project.isScratch ? "无项目" : project.title,
+      );
     }
     return map;
   }, [projects]);
@@ -1250,9 +1271,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
           nextProviderId !== null &&
           tab.providerId !== nextProviderId;
         const modelChanged =
-          !isCurrentActiveRouteWithLive &&
-          nextModel !== null &&
-          tab.model !== nextModel;
+          !isCurrentActiveRouteWithLive && nextModel !== null && tab.model !== nextModel;
 
         if (titleChanged || instanceChanged || providerChanged || modelChanged) {
           store.updateTab(tab.id, {
@@ -1313,10 +1332,23 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     }
   }, [isSplitWorkspace, paneChatProviders]);
 
+  const routeDraftIsEphemeral =
+    shownTarget?.kind === "draft" &&
+    routeDraftSession?.ephemeral === true &&
+    !routeDraftSession.promotedTo &&
+    !routePromotedRedirect &&
+    !composerDraftHasUserContent(routeComposerDraft);
+
   useEffect(() => {
     if (!shownTarget || !routeKey) return;
     const isRouteChanged = lastSyncedRouteKeyRef.current !== routeKey;
     lastSyncedRouteKeyRef.current = routeKey;
+    if (shownTarget.kind === "server") {
+      // Switching to any existing server conversation immediately destroys untouched ephemeral drafts & tabs.
+      purgeAllEphemeralNewSessions();
+    } else if (!routeDraftIsEphemeral) {
+      purgeAllEphemeralNewSessions({ excludeDraftIds: [shownTarget.draftId] });
+    }
     const { applied: pendingBinding, shouldClear } = resolvePendingDraftBindingForSync({
       shownTarget,
       routeKey,
@@ -1352,6 +1384,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         shownTarget.kind === "server"
           ? shownTarget.threadRef.threadId
           : (routeDraftSession?.threadId ?? null),
+      ...(shownTarget.kind === "draft" ? { ephemeral: routeDraftIsEphemeral } : {}),
       activate: isRouteChanged,
       reuseUnusedDraftTabId,
       draftLookup,
@@ -1363,6 +1396,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     routeActiveProviderId,
     routeComposerDraft,
     routeDisplayTitle,
+    routeDraftIsEphemeral,
     routeDraftSession?.environmentId,
     routeDraftSession?.threadId,
     routeKey,
@@ -1494,9 +1528,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
           draftLookup,
           tabStillInPrimary ? tab.id : null,
         );
-        const targetReuseTabId = tabStillInPrimary
-          ? tab.id
-          : (existingPrimaryUnused?.id ?? null);
+        const targetReuseTabId = tabStillInPrimary ? tab.id : (existingPrimaryUnused?.id ?? null);
 
         const matchedEntry =
           (tab.instanceId
@@ -1749,7 +1781,11 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
   const handleActivateTab = useCallback(
     (paneId: string, tabId: string) => {
       const store = useWorkspaceTabsStore.getState();
-      store.activateTab(paneId, tabId);
+      const targetTab = store.tabs[tabId];
+      if (paneId === store.primaryPaneId && targetTab?.kind === "thread") {
+        purgeAllEphemeralNewSessions();
+      }
+      useWorkspaceTabsStore.getState().activateTab(paneId, tabId);
       navigateToTabIfPrimaryRoute(paneId, useWorkspaceTabsStore.getState().tabs[tabId]);
     },
     [navigateToTabIfPrimaryRoute],
@@ -1758,20 +1794,59 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
   const handleCloseTab = useCallback(
     (paneId: string, tabId: string) => {
       const store = useWorkspaceTabsStore.getState();
-      const prevActiveTabId = store.panes[paneId]?.activeTabId ?? null;
-      store.closeTab(tabId, paneId);
+      const closedTab = store.tabs[tabId];
+      const prevPrimaryPaneId = store.primaryPaneId;
+      const prevPrimaryActiveTabId = store.panes[prevPrimaryPaneId]?.activeTabId ?? null;
+
+      let closedProjectRef: ScopedProjectRef | null = null;
+      if (closedTab?.kind === "thread" && closedTab.environmentId && closedTab.threadId) {
+        const shell = readThreadShell(scopeThreadRef(closedTab.environmentId, closedTab.threadId));
+        if (shell) {
+          const candidate = scopeProjectRef(shell.environmentId, shell.projectId);
+          if (readProject(candidate) !== null) {
+            closedProjectRef = candidate;
+          }
+        }
+      } else if (closedTab?.kind === "draft" && closedTab.draftId) {
+        const session = useComposerDraftStore.getState().getDraftSession(closedTab.draftId);
+        if (session) {
+          const candidate = scopeProjectRef(session.environmentId, session.projectId);
+          if (readProject(candidate) !== null) {
+            closedProjectRef = candidate;
+          }
+        }
+        destroyEphemeralNewSessionIfUnused(closedTab.draftId);
+      }
+
+      useWorkspaceTabsStore.getState().closeTab(tabId, paneId);
       const after = useWorkspaceTabsStore.getState();
-      const paneAfter = after.panes[paneId];
-      if (
-        paneAfter &&
-        paneAfter.id === after.primaryPaneId &&
-        paneAfter.activeTabId &&
-        paneAfter.activeTabId !== prevActiveTabId
-      ) {
-        navigateToTabIfPrimaryRoute(paneAfter.id, after.tabs[paneAfter.activeTabId]);
+      const primaryPaneAfter = after.panes[after.primaryPaneId];
+      if (!primaryPaneAfter) {
+        return;
+      }
+      if (primaryPaneAfter.activeTabId) {
+        if (
+          after.primaryPaneId !== prevPrimaryPaneId ||
+          primaryPaneAfter.activeTabId !== prevPrimaryActiveTabId
+        ) {
+          navigateToTabIfPrimaryRoute(
+            primaryPaneAfter.id,
+            after.tabs[primaryPaneAfter.activeTabId],
+          );
+        }
+        return;
+      }
+      // Closing the last tab in the primary pane gracefully lands on an ephemeral new-session view.
+      if (primaryPaneAfter.tabIds.length === 0) {
+        void openEphemeralNewSession({
+          preferredProjectRef: closedProjectRef,
+          resolveFallbackProject: resolveProjectRefForMainLaunch,
+          handleNewThread,
+          onFallbackHome: () => navigate({ to: "/", replace: true }),
+        });
       }
     },
-    [navigateToTabIfPrimaryRoute],
+    [handleNewThread, navigate, navigateToTabIfPrimaryRoute, resolveProjectRefForMainLaunch],
   );
 
   const openAgentInRightSidebar = useCallback(
@@ -1866,7 +1941,8 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     (thread: QuickLaunchHistoryThread, targetPaneId: string) => {
       const store = useWorkspaceTabsStore.getState();
       if (targetPaneId === store.primaryPaneId) {
-        store.openTab(
+        purgeAllEphemeralNewSessions();
+        useWorkspaceTabsStore.getState().openTab(
           {
             kind: "thread",
             title: thread.title,
@@ -1916,10 +1992,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         const rightPanel = useRightPanelStore.getState();
         switch (toolId) {
           case "terminal":
-            rightPanel.openTerminal(
-              activeHostThreadRef,
-              `ws-term-${Date.now().toString(36)}`,
-            );
+            rightPanel.openTerminal(activeHostThreadRef, `ws-term-${Date.now().toString(36)}`);
             return;
           case "diff":
             rightPanel.open(activeHostThreadRef, "diff");
@@ -2109,19 +2182,14 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
           const threadId = newThreadId();
           const createdAt = new Date().toISOString();
           const draftStore = useComposerDraftStore.getState();
-          draftStore.setLogicalProjectDraftThreadId(
-            `split:new:${draftId}`,
-            projectRef,
-            draftId,
-            {
-              threadId,
-              createdAt,
-              branch: null,
-              worktreePath: null,
-              envMode: "local",
-              preservePreviousDraft: true,
-            },
-          );
+          draftStore.setLogicalProjectDraftThreadId(`split:new:${draftId}`, projectRef, draftId, {
+            threadId,
+            createdAt,
+            branch: null,
+            worktreePath: null,
+            envMode: "local",
+            preservePreviousDraft: true,
+          });
           if (resolved.modelSelection) {
             draftStore.setModelSelection(draftId, resolved.modelSelection, {
               explicit: true,
@@ -2162,12 +2230,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         );
       })();
     },
-    [
-      activeHostThreadRef,
-      instanceEntries,
-      openAgentInRightSidebar,
-      resolveProjectRefForMainLaunch,
-    ],
+    [activeHostThreadRef, instanceEntries, openAgentInRightSidebar, resolveProjectRefForMainLaunch],
   );
 
   const handleDropItemIntoPane = useCallback(
@@ -2192,10 +2255,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
           afterPrimaryActiveTabId &&
           afterPrimaryActiveTabId !== beforePrimaryActiveTabId
         ) {
-          navigateToTabIfPrimaryRoute(
-            after.primaryPaneId,
-            after.tabs[afterPrimaryActiveTabId],
-          );
+          navigateToTabIfPrimaryRoute(after.primaryPaneId, after.tabs[afterPrimaryActiveTabId]);
         }
       }
     },
@@ -2424,10 +2484,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     });
   };
 
-  const handlePaneBodyDragOver = (
-    paneId: string,
-    event: ReactDragEvent<HTMLDivElement>,
-  ) => {
+  const handlePaneBodyDragOver = (paneId: string, event: ReactDragEvent<HTMLDivElement>) => {
     const dragPayload = useWorkspaceTabsStore.getState().activeDrag;
     if (!dragPayload && !hasSplitDragMime(event.dataTransfer.types)) {
       return;
@@ -2436,16 +2493,11 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     event.dataTransfer.dropEffect = "move";
     const zone = computeDropZoneForEvent(paneId, event, dragPayload);
     setHoveredDrop((current) =>
-      current && current.paneId === paneId && current.zone === zone
-        ? current
-        : { paneId, zone },
+      current && current.paneId === paneId && current.zone === zone ? current : { paneId, zone },
     );
   };
 
-  const handlePaneBodyDragLeave = (
-    paneId: string,
-    event: ReactDragEvent<HTMLDivElement>,
-  ) => {
+  const handlePaneBodyDragLeave = (paneId: string, event: ReactDragEvent<HTMLDivElement>) => {
     const related = event.relatedTarget as Node | null;
     if (related && event.currentTarget.contains(related)) {
       return;
@@ -2453,13 +2505,9 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     setHoveredDrop((current) => (current?.paneId === paneId ? null : current));
   };
 
-  const handlePaneBodyDrop = (
-    paneId: string,
-    event: ReactDragEvent<HTMLDivElement>,
-  ) => {
+  const handlePaneBodyDrop = (paneId: string, event: ReactDragEvent<HTMLDivElement>) => {
     const payload =
-      readSplitDragDataTransfer(event.dataTransfer) ??
-      useWorkspaceTabsStore.getState().activeDrag;
+      readSplitDragDataTransfer(event.dataTransfer) ?? useWorkspaceTabsStore.getState().activeDrag;
     if (!payload) {
       setHoveredDrop(null);
       return;
@@ -2499,9 +2547,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
             onCommitRatio={(splitId, nextRatio) =>
               useWorkspaceTabsStore.getState().setSplitRatio(splitId, nextRatio)
             }
-            onResetRatio={(splitId) =>
-              useWorkspaceTabsStore.getState().resetSplitRatio(splitId)
-            }
+            onResetRatio={(splitId) => useWorkspaceTabsStore.getState().resetSplitRatio(splitId)}
             onResizingChange={(resizing) =>
               useWorkspaceTabsStore.getState().setIsResizingSplit(resizing)
             }
@@ -2536,8 +2582,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     const primaryShowsRoute = paneOwnsRoute && routeOwnership.ownerShowsRoute;
     const paneConversationActive =
       isSplit &&
-      (isWorkspaceConversationTab(activeTab) ||
-        (primaryShowsRoute && activeTab?.kind === "agent"));
+      (isWorkspaceConversationTab(activeTab) || (primaryShowsRoute && activeTab?.kind === "agent"));
     const paneThreadRef =
       activeTab?.kind === "thread" && activeTab.environmentId && activeTab.threadId
         ? scopeThreadRef(activeTab.environmentId, activeTab.threadId)
@@ -2649,7 +2694,9 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
                   instanceEntries={instanceEntries}
                   modelOptionsByInstance={modelOptionsByInstance}
                   historyThreads={historyThreads}
-                  onUpdateTab={(tabId, patch) => useWorkspaceTabsStore.getState().updateTab(tabId, patch)}
+                  onUpdateTab={(tabId, patch) =>
+                    useWorkspaceTabsStore.getState().updateTab(tabId, patch)
+                  }
                   onOpenHistoryThreadInPane={handleOpenHistoryThread}
                   onLaunchAgentPrompt={(payload) => void handleLaunchAgentPrompt(payload)}
                   onOpenQuickTool={(tool, targetPaneId) => handleRunQuickTool(tool, targetPaneId)}
@@ -2658,8 +2705,13 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
                     if (fromPaneId !== store.primaryPaneId) {
                       store.closeTab(sourceTab.id, fromPaneId);
                     }
-                    if (sourceTab.kind === "thread" && sourceTab.environmentId && sourceTab.threadId) {
-                      store.openTab(
+                    if (
+                      sourceTab.kind === "thread" &&
+                      sourceTab.environmentId &&
+                      sourceTab.threadId
+                    ) {
+                      purgeAllEphemeralNewSessions();
+                      useWorkspaceTabsStore.getState().openTab(
                         {
                           kind: "thread",
                           title: sourceTab.title,
@@ -2668,7 +2720,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
                           environmentId: sourceTab.environmentId,
                           threadId: sourceTab.threadId,
                         },
-                        store.primaryPaneId,
+                        useWorkspaceTabsStore.getState().primaryPaneId,
                       );
                       void navigate({
                         to: "/$environmentId/$threadId",
@@ -2828,11 +2880,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         {isSplitWorkspace && routeOwnership.routeOwnerPaneId === null ? (
           <WorkspaceSplitPaneContext.Provider value={HIDDEN_SPLIT_OUTLET_PANE_CONTEXT}>
             <BackgroundThreadContext value>
-              <div
-                className="hidden"
-                aria-hidden="true"
-                data-workspace-hidden-outlet="1"
-              >
+              <div className="hidden" aria-hidden="true" data-workspace-hidden-outlet="1">
                 {primaryContent}
               </div>
             </BackgroundThreadContext>
