@@ -1,5 +1,11 @@
 import { type DesktopWslState, EnvironmentId } from "@prismux/core-contracts";
+import { GTProvider, initializeGT } from "gt-react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { renderWslBackendStatus, resolveWslBackendDisplayError } from "./ConnectionsSettings";
+
+initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
 import {
   applyWslEnableSelection,
   isServerNetworkAccessible,
@@ -235,5 +241,74 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: null, directEndpoints: served, expected: false },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("renderWslBackendStatus", () => {
+  it("prioritizes load error, then preflightError, then async startupError", () => {
+    expect(
+      resolveWslBackendDisplayError({
+        desktopWslError: null,
+        state: { preflightError: null, startupError: null },
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveWslBackendDisplayError({
+        desktopWslError: "IPC timeout",
+        state: { preflightError: "Node not found", startupError: "Process crashed" },
+      }),
+    ).toEqual({ kind: "load-error", message: "IPC timeout" });
+
+    expect(
+      resolveWslBackendDisplayError({
+        desktopWslError: null,
+        state: { preflightError: "Node not found", startupError: "Process crashed" },
+      }),
+    ).toEqual({ kind: "startup-error", message: "Node not found" });
+
+    expect(
+      resolveWslBackendDisplayError({
+        desktopWslError: null,
+        state: {
+          preflightError: null,
+          startupError: "Process exited with code 1: Error: Cannot find module '@ff-labs/fff-bin-linux-x64-gnu'",
+        },
+      }),
+    ).toEqual({
+      kind: "startup-error",
+      message: "Process exited with code 1: Error: Cannot find module '@ff-labs/fff-bin-linux-x64-gnu'",
+    });
+  });
+
+  it("renders async startupError using the existing WSL startup failure banner", () => {
+    const emptyMarkup = renderToStaticMarkup(
+      createElement(
+        GTProvider,
+        { locale: "en", translations: {} },
+        renderWslBackendStatus({
+          desktopWslError: null,
+          state: { ...baseWslState, preflightError: null, startupError: null },
+        }),
+      ),
+    );
+    expect(emptyMarkup).toBe("");
+
+    const startupErrorMarkup = renderToStaticMarkup(
+      createElement(
+        GTProvider,
+        { locale: "en", translations: {} },
+        renderWslBackendStatus({
+          desktopWslError: null,
+          state: {
+            ...baseWslState,
+            preflightError: null,
+            startupError: "Process exited with code 1: missing native module",
+          },
+        }),
+      ),
+    );
+    expect(startupErrorMarkup).toContain("WSL backend couldn&#x27;t start:");
+    expect(startupErrorMarkup).toContain("Process exited with code 1: missing native module");
   });
 });

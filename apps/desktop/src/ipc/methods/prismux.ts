@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
+import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
 import * as DesktopState from "../../app/DesktopState.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
@@ -37,6 +38,7 @@ import {
   type PrismuxKeepAwakeController,
 } from "../../prismux/PrismuxKeepAwakeController.ts";
 import {
+  destroySharedPrismuxTrayController,
   takePendingPrismuxTrayAction,
   updateSharedPrismuxTrayRunningAgentsCount,
 } from "../../prismux/PrismuxTrayController.ts";
@@ -748,6 +750,19 @@ export const forceReloadPrismuxWindow = DesktopIpc.makeIpcMethod({
     yield* Effect.sync(() => {
       windowOption.value.webContents.reloadIgnoringCache();
     });
+  }),
+});
+
+export const relaunchPrismuxApp = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PRISMUX_RELAUNCH_APP_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.prismux.relaunchApp")(function* () {
+    yield* Effect.sync(() => {
+      destroySharedPrismuxTrayController();
+    });
+    const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+    yield* lifecycle.relaunch("user requested restart");
   }),
 });
 

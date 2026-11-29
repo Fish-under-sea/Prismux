@@ -15,6 +15,7 @@ import {
   PRISMUX_TRAY_MOBILE_SIMULATOR_LABEL,
   PRISMUX_TRAY_OPEN_APP_LABEL,
   PRISMUX_TRAY_QUIT_LABEL,
+  PRISMUX_TRAY_RELAUNCH_LABEL,
   PrismuxTrayController,
   queuePendingPrismuxTrayAction,
   resolvePrismuxTrayIconCandidatePaths,
@@ -137,6 +138,7 @@ function createFakeActions() {
   const copiedTexts: string[] = [];
   const dispatchedActions: string[] = [];
   let openMainWindowCount = 0;
+  let relaunchCount = 0;
   let quitCount = 0;
 
   const actions: PrismuxTrayActions = {
@@ -152,6 +154,10 @@ function createFakeActions() {
       copiedTexts.push(text);
       events.push(`copy:${text}`);
     },
+    relaunchApp: () => {
+      relaunchCount += 1;
+      events.push("relaunchApp");
+    },
     quitApp: () => {
       quitCount += 1;
       events.push("quitApp");
@@ -164,6 +170,7 @@ function createFakeActions() {
     copiedTexts,
     dispatchedActions,
     getOpenMainWindowCount: () => openMainWindowCount,
+    getRelaunchCount: () => relaunchCount,
     getQuitCount: () => quitCount,
   };
 }
@@ -188,7 +195,7 @@ describe("PrismuxTrayController", () => {
     assert.equal(formatPrismuxTrayStatusLabel(0), "暂无正在运行的智能体");
 
     const idleTemplate = harness.getLatestTemplate();
-    assert.equal(idleTemplate.length, 5);
+    assert.equal(idleTemplate.length, 6);
     assert.equal(idleTemplate[0]?.label, PRISMUX_TRAY_IDLE_STATUS_LABEL);
     assert.equal(idleTemplate[0]?.enabled, false);
     assert.equal(idleTemplate[1]?.type, "separator");
@@ -203,7 +210,10 @@ describe("PrismuxTrayController", () => {
     );
     assert.equal(idleTemplate[2]?.submenu?.[2]?.enabled, true);
     assert.equal(idleTemplate[3]?.label, PRISMUX_TRAY_OPEN_APP_LABEL);
-    assert.equal(idleTemplate[4]?.label, PRISMUX_TRAY_QUIT_LABEL);
+    assert.equal(idleTemplate[4]?.id, "relaunch-prismux");
+    assert.equal(idleTemplate[4]?.label, PRISMUX_TRAY_RELAUNCH_LABEL);
+    assert.equal(idleTemplate[5]?.id, "quit-prismux");
+    assert.equal(idleTemplate[5]?.label, PRISMUX_TRAY_QUIT_LABEL);
 
     // Update to N = 3 running agents.
     const updated = controller.setRunningAgentsCount(3);
@@ -322,7 +332,7 @@ describe("PrismuxTrayController", () => {
     });
 
     assert.isTrue(controller.start());
-    const quitItem = harness.getLatestTemplate()[4];
+    const quitItem = harness.getLatestTemplate()[5];
     assert.equal(quitItem?.label, "退出");
     quitItem?.click?.();
 
@@ -336,6 +346,49 @@ describe("PrismuxTrayController", () => {
     controller.destroy();
     assert.equal(harness.getTrayDestroyCount(), 1);
     assert.isTrue(controller.getState().destroyed);
+  });
+
+  it("destroys the tray before relaunching on '退出并重启'", () => {
+    const harness = createFakeElectronTrayHarness();
+    const fakeActions = createFakeActions();
+    const order: string[] = [];
+
+    const apiWithOrder: PrismuxTrayElectronApi = {
+      ...harness.api,
+      createTray: (icon) => {
+        const tray = harness.api.createTray(icon);
+        return {
+          ...tray,
+          destroy: () => {
+            order.push("tray.destroy");
+            tray.destroy();
+          },
+        };
+      },
+    };
+
+    const controller = new PrismuxTrayController({
+      api: apiWithOrder,
+      actions: {
+        ...fakeActions.actions,
+        relaunchApp: () => {
+          order.push("app.relaunch");
+          return fakeActions.actions.relaunchApp?.();
+        },
+      },
+      platform: "win32",
+    });
+
+    assert.isTrue(controller.start());
+    const relaunchItem = harness.getLatestTemplate()[4];
+    assert.equal(relaunchItem?.id, "relaunch-prismux");
+    assert.equal(relaunchItem?.label, "退出并重启");
+    relaunchItem?.click?.();
+
+    assert.deepEqual(order, ["tray.destroy", "app.relaunch"]);
+    assert.equal(harness.getTrayDestroyCount(), 1);
+    assert.equal(fakeActions.getRelaunchCount(), 1);
+    assert.isFalse(controller.isActive());
   });
 
   it("registers before-quit and will-quit cleanup hooks that destroy the tray exactly once", () => {

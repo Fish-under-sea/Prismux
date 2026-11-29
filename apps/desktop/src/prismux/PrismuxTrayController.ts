@@ -16,6 +16,7 @@ export const PRISMUX_TRAY_MOBILE_QR_LABEL = "手机端扫码连接与配对...";
 export const PRISMUX_TRAY_MOBILE_SIMULATOR_LABEL = "打开内置手机模拟器";
 export const PRISMUX_TRAY_COPY_MOBILE_URL_LABEL = "复制手机端访问地址";
 export const PRISMUX_TRAY_OPEN_APP_LABEL = "打开 Prismux";
+export const PRISMUX_TRAY_RELAUNCH_LABEL = "退出并重启";
 export const PRISMUX_TRAY_QUIT_LABEL = "退出";
 
 /**
@@ -71,6 +72,7 @@ export interface PrismuxTrayActions {
   readonly openMainWindow: () => void | Promise<void>;
   readonly dispatchTrayAction: (action: PrismuxTrayAction) => void | Promise<void>;
   readonly copyText: (text: string) => void | Promise<void>;
+  readonly relaunchApp?: () => void | Promise<void>;
   readonly quitApp: () => void | Promise<void>;
 }
 
@@ -393,6 +395,14 @@ export class PrismuxTrayController {
         label: PRISMUX_TRAY_OPEN_APP_LABEL,
         click: () => {
           safeInvokeCallback(() => this.actions.openMainWindow());
+        },
+      },
+      {
+        id: "relaunch-prismux",
+        label: PRISMUX_TRAY_RELAUNCH_LABEL,
+        click: () => {
+          this.destroy();
+          safeInvokeCallback(() => this.actions.relaunchApp?.());
         },
       },
       {

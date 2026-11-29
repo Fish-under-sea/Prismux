@@ -404,8 +404,12 @@ const configurePrismuxSystemTray = Effect.gen(function* () {
   const desktopState = yield* DesktopState.DesktopState;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const electronApp = yield* ElectronApp.ElectronApp;
+  const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
   const context = yield* Effect.context<
-    DesktopState.DesktopState | DesktopWindow.DesktopWindow | ElectronApp.ElectronApp
+    | DesktopLifecycle.DesktopLifecycleRuntimeServices
+    | DesktopState.DesktopState
+    | DesktopWindow.DesktopWindow
+    | ElectronApp.ElectronApp
   >();
   const runPromise = Effect.runPromiseWith(context);
 
@@ -478,6 +482,10 @@ const configurePrismuxSystemTray = Effect.gen(function* () {
     }
   };
 
+  const relaunchApp = () => {
+    void runPromise(lifecycle.relaunch("tray requested restart").pipe(Effect.ignoreCause));
+  };
+
   const quitApp = () => {
     void runPromise(electronApp.quit.pipe(Effect.ignoreCause));
   };
@@ -499,6 +507,7 @@ const configurePrismuxSystemTray = Effect.gen(function* () {
           openMainWindow,
           dispatchTrayAction,
           copyText,
+          relaunchApp,
           quitApp,
         },
       });

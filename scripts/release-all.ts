@@ -3,7 +3,11 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { buildNpmPluginPackages, type BuiltNpmPluginPackage } from "./build-npm-plugin-packages.ts";
-import { buildPrismuxDesktop, type BuildPrismuxDesktopResult } from "./build-prismux-desktop.ts";
+import {
+  buildPrismuxDesktop,
+  resolveWslRuntimeArchivePath,
+  type BuildPrismuxDesktopResult,
+} from "./build-prismux-desktop.ts";
 import {
   OFFICIAL_PLUGIN_IDS,
   RELEASE_CATALOG_FILENAME,
@@ -18,6 +22,8 @@ export interface ReleaseAllOptions {
   repoRoot?: string;
   version?: string;
   outDir?: string;
+  wslRuntime?: string;
+  env?: NodeJS.ProcessEnv;
   skipDesktop?: boolean;
   skipInstaller?: boolean;
   skipRust?: boolean;
@@ -51,6 +57,14 @@ export function runReleaseAll(options: ReleaseAllOptions = {}): ReleaseAllResult
   const outDir = resolve(options.outDir ?? join(repoRoot, ".work", `release-v${version}`));
   mkdirSync(outDir, { recursive: true });
 
+  const resolvedWslRuntime = resolveWslRuntimeArchivePath({
+    repoRoot,
+    version,
+    outDir,
+    ...(options.wslRuntime !== undefined ? { wslRuntime: options.wslRuntime } : {}),
+    env: options.env ?? process.env,
+  });
+
   let desktop: BuildPrismuxDesktopResult | null = null;
   if (!options.skipDesktop) {
     desktop = buildPrismuxDesktop({
@@ -60,6 +74,8 @@ export function runReleaseAll(options: ReleaseAllOptions = {}): ReleaseAllResult
       installer: !options.skipInstaller,
       skipRust: Boolean(options.skipRust),
       skipRootBuild: Boolean(options.skipRootBuild),
+      ...(options.env !== undefined ? { env: options.env } : {}),
+      ...(resolvedWslRuntime !== null ? { wslRuntime: resolvedWslRuntime } : {}),
     });
   }
 
@@ -146,11 +162,16 @@ export function runReleaseAll(options: ReleaseAllOptions = {}): ReleaseAllResult
   };
 }
 
-function main(): void {
+export function parseReleaseAllArgs(argv: readonly string[]): {
+  help: boolean;
+  options: ReleaseAllOptions;
+} {
   const { values } = parseArgs({
+    args: [...argv],
     options: {
       out: { type: "string" },
       version: { type: "string" },
+      "wsl-runtime": { type: "string" },
       "skip-desktop": { type: "boolean", default: false },
       "skip-installer": { type: "boolean", default: false },
       "skip-rust": { type: "boolean", default: false },
@@ -162,23 +183,32 @@ function main(): void {
     allowPositionals: false,
   });
 
-  if (values.help) {
+  return {
+    help: values.help,
+    options: {
+      ...(values.out !== undefined ? { outDir: values.out } : {}),
+      ...(values.version !== undefined ? { version: values.version } : {}),
+      ...(values["wsl-runtime"] !== undefined ? { wslRuntime: values["wsl-runtime"] } : {}),
+      skipDesktop: values["skip-desktop"],
+      skipInstaller: values["skip-installer"],
+      skipRust: values["skip-rust"],
+      skipRootBuild: values["skip-root-build"],
+      ...(values.scope !== undefined ? { npmScope: values.scope } : {}),
+      updateCatalog: !values["no-catalog-update"],
+    },
+  };
+}
+
+function main(): void {
+  const parsed = parseReleaseAllArgs(process.argv.slice(2));
+  if (parsed.help) {
     console.log(
-      "Usage: node scripts/release-all.ts [--out <dir>] [--version <ver>] [--skip-desktop] [--skip-installer] [--skip-rust] [--skip-root-build] [--scope @fish-under-sea] [--no-catalog-update]",
+      "Usage: node scripts/release-all.ts [--out <dir>] [--version <ver>] [--wsl-runtime <path>] [--skip-desktop] [--skip-installer] [--skip-rust] [--skip-root-build] [--scope @fish-under-sea] [--no-catalog-update]",
     );
     return;
   }
 
-  const result = runReleaseAll({
-    ...(values.out !== undefined ? { outDir: values.out } : {}),
-    ...(values.version !== undefined ? { version: values.version } : {}),
-    skipDesktop: values["skip-desktop"],
-    skipInstaller: values["skip-installer"],
-    skipRust: values["skip-rust"],
-    skipRootBuild: values["skip-root-build"],
-    ...(values.scope !== undefined ? { npmScope: values.scope } : {}),
-    updateCatalog: !values["no-catalog-update"],
-  });
+  const result = runReleaseAll(parsed.options);
 
   console.log(`\n[release:all] Complete v${result.version} -> ${result.outDir}`);
   if (result.desktop?.installerExePath) {

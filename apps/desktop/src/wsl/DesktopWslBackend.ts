@@ -9,21 +9,63 @@ import * as Semaphore from "effect/Semaphore";
 import * as NetService from "@prismux/core-shared/Net";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
+import type * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendConfiguration from "../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "./DesktopWslEnvironment.ts";
 
 export const WSL_INSTANCE_ID_PREFIX = "wsl:";
 const WSL_DEFAULT_DISTRO_ID = `${WSL_INSTANCE_ID_PREFIX}default`;
 const MAX_TCP_PORT = 65_535;
+const ANSI_ESCAPE_SEQUENCE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const MAX_STARTUP_ERROR_DETAIL_CHARS = 240;
+const MAX_STARTUP_ERROR_SUMMARY_CHARS = 320;
+const ERROR_LINE_RE =
+  /(?:^|\b)(?:[A-Za-z]*Error|ERR_[A-Z0-9_]+|FATAL|Cannot\b|Failed\b|Missing\b):?/i;
+const STACK_FRAME_RE = /^at\s+/;
+const NOISE_LINE_RE = /^(?:\^+|\s*~+\s*|Node\.js\s+v\d.*)$/i;
+
+const truncateSummaryText = (text: string, maxLength: number): string =>
+  text.length <= maxLength ? text : `${text.slice(0, maxLength - 3).trimEnd()}...`;
+
+export function formatWslStartupFailureSummary(
+  failure: DesktopBackendManager.BackendStartupFailure,
+): string {
+  const reason = failure.reason.trim();
+  const lines = failure.output
+    .replace(ANSI_ESCAPE_SEQUENCE_RE, "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !NOISE_LINE_RE.test(line));
+
+  const detailLine =
+    lines.find((line) => !STACK_FRAME_RE.test(line) && /\b[A-Za-z]*Error:\s*\S/.test(line)) ??
+    lines.find((line) => !STACK_FRAME_RE.test(line) && ERROR_LINE_RE.test(line)) ??
+    [...lines].reverse().find((line) => !STACK_FRAME_RE.test(line));
+
+  if (!detailLine || detailLine === reason || reason.includes(detailLine)) {
+    return reason.length > 0
+      ? truncateSummaryText(reason, MAX_STARTUP_ERROR_SUMMARY_CHARS)
+      : "WSL backend process failed to start";
+  }
+
+  const conciseDetail = truncateSummaryText(detailLine, MAX_STARTUP_ERROR_DETAIL_CHARS);
+  if (reason.length === 0) {
+    return truncateSummaryText(conciseDetail, MAX_STARTUP_ERROR_SUMMARY_CHARS);
+  }
+  return truncateSummaryText(`${reason}: ${conciseDetail}`, MAX_STARTUP_ERROR_SUMMARY_CHARS);
+}
 
 export class DesktopWslBackend extends Context.Service<
   DesktopWslBackend,
   {
     readonly reconcile: Effect.Effect<void>;
     readonly lastPreflightError: Effect.Effect<Option.Option<string>>;
+    readonly lastStartupError: Effect.Effect<Option.Option<string>>;
   }
 >()("@prismux/desktop/wsl/DesktopWslBackend") {}
 
@@ -69,9 +111,16 @@ export const layer = Layer.effect(
     const reconcileMutex = yield* Semaphore.make(1);
 
     const preflightErrorRef = yield* Ref.make(Option.none<string>());
+    const startupErrorRef = yield* Ref.make(Option.none<string>());
     const ownershipRefusedRef = yield* Ref.make(
       Option.none<DesktopBackendPool.BackendInstanceId>(),
     );
+    const electronWindowOption = yield* Effect.serviceOption(ElectronWindow.ElectronWindow);
+    const notifyWslStateChanged = Option.match(electronWindowOption, {
+      onNone: () => Effect.void,
+      onSome: (window) =>
+        window.sendAll(IpcChannels.WSL_STATE_CHANGED_CHANNEL).pipe(Effect.ignoreCause),
+    });
 
     const findExistingWslInstance = pool.list.pipe(
       Effect.map((instances) => instances.find((instance) => isWslInstanceId(instance.id))),
@@ -121,7 +170,11 @@ export const layer = Layer.effect(
           label: Effect.succeed(buildLabel(input.distro)),
           configResolve: configuration.resolveWsl({ port: allocatedPort, distro: input.distro }),
           onPreflightFailed: (failure) =>
-            Ref.set(preflightErrorRef, Option.some(failure.reason)).pipe(Effect.as(false)),
+            Ref.set(preflightErrorRef, Option.some(failure.reason)).pipe(
+              Effect.andThen(Ref.set(startupErrorRef, Option.none())),
+              Effect.andThen(notifyWslStateChanged),
+              Effect.as(false),
+            ),
           onStateDirOwned: () =>
             Ref.set(ownershipRefusedRef, Option.some(targetId)).pipe(
               Effect.andThen(
@@ -132,10 +185,25 @@ export const layer = Layer.effect(
                   ),
                 ),
               ),
+              Effect.andThen(Ref.set(startupErrorRef, Option.none())),
+              Effect.andThen(notifyWslStateChanged),
+            ),
+          onStartupFailure: (failure) =>
+            logWslBackendWarning("WSL backend startup failure", {
+              id: targetId,
+              reason: failure.reason,
+              managedPolicy: failure.managedPolicy,
+            }).pipe(
+              Effect.andThen(
+                Ref.set(startupErrorRef, Option.some(formatWslStartupFailureSummary(failure))),
+              ),
+              Effect.andThen(notifyWslStateChanged),
             ),
           onReady: () =>
             Ref.set(ownershipRefusedRef, Option.none()).pipe(
               Effect.andThen(Ref.set(preflightErrorRef, Option.none())),
+              Effect.andThen(Ref.set(startupErrorRef, Option.none())),
+              Effect.andThen(notifyWslStateChanged),
             ),
         })
         .pipe(
@@ -168,6 +236,8 @@ export const layer = Layer.effect(
         : Option.none<DesktopBackendPool.BackendInstanceId>();
 
       if (Option.isNone(targetId) && Option.isNone(existingId)) {
+        yield* Ref.set(preflightErrorRef, Option.none());
+        yield* Ref.set(startupErrorRef, Option.none());
         return;
       }
       if (
@@ -184,12 +254,14 @@ export const layer = Layer.effect(
           if (Option.isSome(refused) && refused.value === existingInstance.id) return;
           yield* logWslBackendInfo("retrying idle WSL backend", { id: existingInstance.id });
           yield* Ref.set(preflightErrorRef, Option.none());
+          yield* Ref.set(startupErrorRef, Option.none());
           yield* existingInstance.start;
         }
         return;
       }
 
       yield* Ref.set(preflightErrorRef, Option.none());
+      yield* Ref.set(startupErrorRef, Option.none());
       yield* Ref.set(ownershipRefusedRef, Option.none());
 
       if (Option.isSome(existingId)) {
@@ -216,6 +288,7 @@ export const layer = Layer.effect(
     return DesktopWslBackend.of({
       reconcile,
       lastPreflightError: Ref.get(preflightErrorRef),
+      lastStartupError: Ref.get(startupErrorRef),
     });
   }),
 );

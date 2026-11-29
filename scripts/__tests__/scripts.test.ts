@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 import {
@@ -53,11 +54,12 @@ import {
   parseBuildDesktopArgs,
   resolveSqliteVecLibraryFilename,
   resolveSqliteVecPackageName,
+  resolveWslRuntimeArchivePath,
   sanitizeDesktopBuildEnv,
   stageSqliteVecBinaryForDesktop,
   type DesktopCommandInvocation,
 } from '../build-prismux-desktop.ts';
-import { runReleaseAll } from '../release-all.ts';
+import { parseReleaseAllArgs, runReleaseAll } from '../release-all.ts';
 
 const createdTempDirs: string[] = [];
 
@@ -1152,6 +1154,212 @@ describe('build-prismux-desktop and release-all (v0.1.0-alpha.1)', () => {
       assert.equal(item.engines.prismux, engineRange);
       assert.equal(item.status, 'verified');
     }
+  });
+
+  it('resolves, forwards, and warns about wsl-runtime in build-prismux-desktop and release-all', () => {
+    const parsedBuild = parseBuildDesktopArgs([
+      '--installer',
+      '--wsl-runtime',
+      '.work/custom-wsl.tar.gz',
+    ]);
+    assert.equal(parsedBuild.options.wslRuntime, '.work/custom-wsl.tar.gz');
+
+    const parsedRelease = parseReleaseAllArgs([
+      '--skip-desktop',
+      '--wsl-runtime',
+      '.work/release-wsl.tar.gz',
+    ]);
+    assert.equal(parsedRelease.options.wslRuntime, '.work/release-wsl.tar.gz');
+
+    const mockRepo = createTempDir('prismux-wsl-runtime-build-');
+    const version = '0.1.0-alpha.1';
+    writeTextFile(join(mockRepo, 'package.json'), JSON.stringify({ version }));
+    mkdirSync(join(mockRepo, 'scripts'), { recursive: true });
+
+    const vecLibName = resolveSqliteVecLibraryFilename();
+    const vecPkgName = resolveSqliteVecPackageName();
+    const mockVecBytes = Buffer.alloc(1024, 0x33);
+    const mockVecSha256 = createHash('sha256').update(mockVecBytes).digest('hex');
+    writeBinaryFile(join(mockRepo, 'node_modules', vecPkgName, vecLibName), mockVecBytes);
+
+    const monitorExe = join(
+      mockRepo,
+      'native',
+      'resource-monitor',
+      'target',
+      'x86_64-pc-windows-msvc',
+      'release',
+      process.platform === 'win32' ? 'prismux-resource-monitor.exe' : 'prismux-resource-monitor',
+    );
+    writeBinaryFile(monitorExe, Buffer.from('MZ-MONITOR-STUB'));
+
+    const outDir = join(mockRepo, '.work', `release-v${version}`);
+    assert.equal(
+      resolveWslRuntimeArchivePath({ repoRoot: mockRepo, version, outDir, env: {} }),
+      null,
+    );
+
+    const warnings: string[] = [];
+    const invocationsWithoutWsl: DesktopCommandInvocation[] = [];
+    const resultWithoutWsl = buildPrismuxDesktop({
+      repoRoot: mockRepo,
+      installer: true,
+      skipRust: true,
+      skipRootBuild: true,
+      outDir,
+      verifyPinnedAssets: false,
+      sqliteVecExpectedSha256: [mockVecSha256],
+      env: {},
+      warn: (msg) => warnings.push(msg),
+      runner: (inv) => {
+        invocationsWithoutWsl.push(inv);
+        if (inv.args.includes('scripts/build-desktop-artifact.ts')) {
+          const outIdx = inv.args.indexOf('--output-dir');
+          const stageDir = outIdx >= 0 ? inv.args[outIdx + 1]! : '';
+          writeBinaryFile(
+            join(stageDir, `Prismux-Setup-${version}.exe`),
+            Buffer.from('NSIS-INSTALLER-WITHOUT-WSL'),
+          );
+        }
+        return { status: 0, stdout: '', stderr: '' };
+      },
+      verifySevenZip: () => {},
+    });
+    assert.equal(resultWithoutWsl.wslRuntimePath, null);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]!, /without wsl-runtime\.tar\.gz/i);
+    const nsisInvWithoutWsl = invocationsWithoutWsl.find((inv) =>
+      inv.args.includes('scripts/build-desktop-artifact.ts'),
+    )!;
+    assert.equal(nsisInvWithoutWsl.args.includes('--wsl-runtime'), false);
+    assert.equal(nsisInvWithoutWsl.env['PRISMUX_DESKTOP_WSL_RUNTIME'], undefined);
+
+    // Auto-discovery from .work/prismux-<version>-linux-x64.tar.gz
+    const workArchive = join(mockRepo, '.work', `prismux-${version}-linux-x64.tar.gz`);
+    writeBinaryFile(workArchive, Buffer.from('FAKE-WSL-TARBALL'));
+    assert.equal(
+      resolveWslRuntimeArchivePath({ repoRoot: mockRepo, version, outDir, env: {} }),
+      workArchive,
+    );
+
+    // Explicit env overrides auto-discovery, and explicit wslRuntime overrides env
+    const envArchive = join(mockRepo, 'env-wsl-runtime.tar.gz');
+    writeBinaryFile(envArchive, Buffer.from('ENV-WSL-TARBALL'));
+    assert.equal(
+      resolveWslRuntimeArchivePath({
+        repoRoot: mockRepo,
+        version,
+        outDir,
+        env: { PRISMUX_DESKTOP_WSL_RUNTIME: envArchive },
+      }),
+      envArchive,
+    );
+
+    const warningsWithWsl: string[] = [];
+    const invocationsWithWsl: DesktopCommandInvocation[] = [];
+    const resultWithWsl = buildPrismuxDesktop({
+      repoRoot: mockRepo,
+      installer: true,
+      skipRust: true,
+      skipRootBuild: true,
+      outDir,
+      verifyPinnedAssets: false,
+      sqliteVecExpectedSha256: [mockVecSha256],
+      env: { PRISMUX_DESKTOP_WSL_RUNTIME: envArchive },
+      warn: (msg) => warningsWithWsl.push(msg),
+      runner: (inv) => {
+        invocationsWithWsl.push(inv);
+        if (inv.args.includes('scripts/build-desktop-artifact.ts')) {
+          const outIdx = inv.args.indexOf('--output-dir');
+          const stageDir = outIdx >= 0 ? inv.args[outIdx + 1]! : '';
+          writeBinaryFile(
+            join(stageDir, `Prismux-Setup-${version}.exe`),
+            Buffer.from('NSIS-INSTALLER-WITH-WSL'),
+          );
+        }
+        return { status: 0, stdout: '', stderr: '' };
+      },
+      verifySevenZip: () => {},
+    });
+    assert.equal(resultWithWsl.wslRuntimePath, envArchive);
+    assert.equal(warningsWithWsl.length, 0);
+    const nsisInvWithWsl = invocationsWithWsl.find((inv) =>
+      inv.args.includes('scripts/build-desktop-artifact.ts'),
+    )!;
+    const runtimeFlagIdx = nsisInvWithWsl.args.indexOf('--wsl-runtime');
+    assert.ok(runtimeFlagIdx >= 0);
+    assert.equal(nsisInvWithWsl.args[runtimeFlagIdx + 1], envArchive);
+    assert.equal(nsisInvWithWsl.env['PRISMUX_DESKTOP_WSL_RUNTIME'], envArchive);
+  });
+
+  it('supports --expect-wsl-runtime in verify-windows-desktop-artifact.ts CLI', () => {
+    const verifyScript = join(
+      dirname(fileURLToPath(import.meta.url)),
+      '..',
+      'verify-windows-desktop-artifact.ts',
+    );
+    const helpOutput = execFileSync(process.execPath, [verifyScript, '--help'], {
+      encoding: 'utf8',
+    });
+    assert.match(helpOutput, /--expect-wsl-runtime/);
+
+    const appDir = createTempDir('prismux-verify-wsl-');
+    mkdirSync(join(appDir, 'resources'), { recursive: true });
+
+    assert.throws(
+      () =>
+        execFileSync(
+          process.execPath,
+          [
+            verifyScript,
+            '--app-dir',
+            appDir,
+            '--arch',
+            'x64',
+            '--build-version',
+            '0.1.0-alpha.1',
+            '--expect-wsl-runtime',
+          ],
+          { encoding: 'utf8', stdio: 'pipe' },
+        ),
+      (err: unknown) => {
+        const output =
+          err && typeof err === 'object'
+            ? `${'stdout' in err ? String(err.stdout) : ''}\n${'stderr' in err ? String(err.stderr) : ''}`
+            : '';
+        return /missing the WSL runtime archive|wsl-runtime-missing/i.test(output);
+      },
+    );
+
+    writeBinaryFile(join(appDir, 'resources', 'wsl-runtime.tar.gz'), Buffer.from('BAD-TARBALL'));
+    writeTextFile(
+      join(appDir, 'resources', 'wsl-runtime.tar.gz.sha256'),
+      `${'0'.repeat(64)}\n`,
+    );
+    assert.throws(
+      () =>
+        execFileSync(
+          process.execPath,
+          [
+            verifyScript,
+            '--app-dir',
+            appDir,
+            '--arch',
+            'x64',
+            '--build-version',
+            '0.1.0-alpha.1',
+            '--expect-wsl-runtime',
+          ],
+          { encoding: 'utf8', stdio: 'pipe' },
+        ),
+      (err: unknown) => {
+        const output =
+          err && typeof err === 'object'
+            ? `${'stdout' in err ? String(err.stdout) : ''}\n${'stderr' in err ? String(err.stderr) : ''}`
+            : '';
+        return /invalid WSL runtime archive|SHA-256 mismatch|wsl-runtime-invalid/i.test(output);
+      },
+    );
   });
 });
 

@@ -70,3 +70,78 @@ it("refetches on every Access visit and reuses a fresh result for Search", async
     vi.unstubAllGlobals();
   }
 });
+
+it("refreshes desktopWslAccessStateAtom when onWslStateChange pushes async startupError and unsubscribes on unmount", async () => {
+  const withStartupError: DesktopWslState = {
+    ...ubuntuOnly,
+    enabled: true,
+    startupError: "Process exited with code 1: missing native module",
+  };
+  let listener: (() => void) | undefined;
+  const unsubscribe = vi.fn(() => {
+    listener = undefined;
+  });
+  const onWslStateChange = vi.fn((cb: () => void) => {
+    listener = cb;
+    return unsubscribe;
+  });
+  const getWslState = vi
+    .fn<() => Promise<DesktopWslState>>()
+    .mockResolvedValueOnce(ubuntuOnly)
+    .mockResolvedValueOnce(withStartupError);
+
+  vi.stubGlobal("window", { desktopBridge: { getWslState, onWslStateChange } });
+  using _now = vi.spyOn(Date, "now").mockReturnValue(2_000_000);
+  const tasks: Array<() => void> = [];
+  const registry = AtomRegistry.make({
+    scheduleTask: (task) => {
+      tasks.push(task);
+      return () => {};
+    },
+  });
+  const runTasks = () => {
+    while (tasks.length > 0) {
+      for (const task of tasks.splice(0)) task();
+    }
+  };
+  const nextSettled = (atom: typeof desktopWslAccessStateAtom, expected: DesktopWslState) =>
+    new Promise<DesktopWslState>((resolve) => {
+      const unsub = registry.subscribe(
+        atom,
+        (result) => {
+          if (
+            result._tag === "Success" &&
+            !result.waiting &&
+            result.value.startupError === expected.startupError
+          ) {
+            unsub();
+            resolve(result.value);
+          }
+        },
+        { immediate: true },
+      );
+    });
+
+  try {
+    const closeAccess = registry.mount(desktopWslAccessStateAtom);
+    runTasks();
+    expect(await nextSettled(desktopWslAccessStateAtom, ubuntuOnly)).toEqual(ubuntuOnly);
+    expect(onWslStateChange).toHaveBeenCalledTimes(1);
+    expect(listener).toBeTypeOf("function");
+
+    listener?.();
+    expect(await nextSettled(desktopWslAccessStateAtom, withStartupError)).toEqual(
+      withStartupError,
+    );
+    expect(getWslState).toHaveBeenCalledTimes(2);
+    expect(onWslStateChange).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).not.toHaveBeenCalled();
+
+    closeAccess();
+    runTasks();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  } finally {
+    registry.dispose();
+    vi.unstubAllGlobals();
+  }
+});

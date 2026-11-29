@@ -9,7 +9,7 @@ import { msg } from "gt-react";
 
 import { m } from "../i18n/messages";
 
-type DesktopWslStateBridge = Pick<DesktopBridge, "getWslState">;
+type DesktopWslStateBridge = Pick<DesktopBridge, "getWslState" | "onWslStateChange">;
 const WSL_SEARCH_STALE_TIME_MS = 30_000;
 
 class DesktopWslStateUnavailableError extends Schema.TaggedError<DesktopWslStateUnavailableError>()(
@@ -54,11 +54,35 @@ function createDesktopWslStateAtom(getBridge: () => DesktopWslStateBridge | unde
 
 const desktopWslStateCache = createDesktopWslStateAtom(getDesktopWslStateBridge);
 
+const desktopWslStateChangeAtom = Atom.make((get) => {
+  let active = true;
+  const unsubscribe = getDesktopWslStateBridge()?.onWslStateChange?.(() => {
+    if (active) {
+      get.refresh(desktopWslStateCache);
+    }
+  });
+  get.addFinalizer(() => {
+    active = false;
+    unsubscribe?.();
+  });
+  return undefined;
+}).pipe(Atom.setIdleTTL(0), Atom.withLabel("desktop:wsl-state:subscribe"));
+
+const desktopWslAccessBaseAtom = desktopWslStateCache.pipe(revalidateOnMount(0));
+
 export const desktopWslStateAtom = desktopWslStateCache.pipe(
   revalidateOnMount(WSL_SEARCH_STALE_TIME_MS),
 );
 
-export const desktopWslAccessStateAtom = desktopWslStateCache.pipe(revalidateOnMount(0));
+export const desktopWslAccessStateAtom = Atom.transform(
+  desktopWslAccessBaseAtom,
+  (get) => {
+    const current = get(desktopWslAccessBaseAtom);
+    get.mount(desktopWslStateChangeAtom);
+    return current;
+  },
+  { initialValueTarget: desktopWslAccessBaseAtom },
+).pipe(Atom.setIdleTTL(0));
 
 export function refreshDesktopWslState(): void {
   appAtomRegistry.refresh(desktopWslStateCache);

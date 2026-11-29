@@ -4,6 +4,7 @@ import * as NodePath from "node:path";
 import { defineConfig, mergeConfig } from "vite-plus";
 
 import baseConfig from "../../vite.config.ts";
+import { satisfiesSemverRange } from "../../packages/shared/src/semver.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version.ts";
 import rootPackageJson from "../../package.json" with { type: "json" };
@@ -53,10 +54,14 @@ const SEA_TARGETS = {
   "win-x64": { platform: "win", arch: "x64" },
 } as const;
 const packExecutableTarget = process.env.PRISMUX_PACK_EXE_TARGET?.trim();
-const cliNodeVersion = rootPackageJson.engines.node;
-if (packExecutable && !packExecutableTarget && process.versions.node !== cliNodeVersion) {
+const cliNodeVersionRange = rootPackageJson.engines.node;
+if (
+  packExecutable &&
+  !packExecutableTarget &&
+  !satisfiesSemverRange(process.versions.node, cliNodeVersionRange)
+) {
   throw new Error(
-    `Native CLI executables must be built with Node ${cliNodeVersion}; running ${process.versions.node}.`,
+    `Native CLI executables must satisfy Node ${cliNodeVersionRange}; running ${process.versions.node}.`,
   );
 }
 if (packExecutableTarget && !Object.hasOwn(SEA_TARGETS, packExecutableTarget)) {
@@ -64,6 +69,13 @@ if (packExecutableTarget && !Object.hasOwn(SEA_TARGETS, packExecutableTarget)) {
     `PRISMUX_PACK_EXE_TARGET must be one of ${Object.keys(SEA_TARGETS).join(", ")}, got "${packExecutableTarget}".`,
   );
 }
+const exactCliNodeVersionMatch = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(
+  cliNodeVersionRange.trim(),
+);
+const cliNodeVersion =
+  process.env.PRISMUX_PACK_EXE_NODE_VERSION?.trim().replace(/^v/, "") ||
+  exactCliNodeVersionMatch?.[1] ||
+  process.versions.node;
 const packExecutableTargets = packExecutableTarget
   ? [
       {

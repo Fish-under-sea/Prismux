@@ -411,6 +411,15 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     invalidateLocalEnvironmentBootstrapsCache();
     return ipcRenderer.invoke(IpcChannels.SET_WSL_ONLY_CHANNEL, enabled);
   },
+  onWslStateChange: (listener) => {
+    const wrappedListener = () => {
+      listener();
+    };
+    ipcRenderer.on(IpcChannels.WSL_STATE_CHANGED_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.WSL_STATE_CHANGED_CHANNEL, wrappedListener);
+    };
+  },
   pickFolder: (options) => ipcRenderer.invoke(IpcChannels.PICK_FOLDER_CHANNEL, options),
   toLocalBackendPath: (backendId, path) =>
     ipcRenderer.invoke(IpcChannels.TO_LOCAL_BACKEND_PATH_CHANNEL, { backendId, path }),
@@ -794,6 +803,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
     reloadWindow: () => ipcRenderer.invoke(IpcChannels.PRISMUX_RELOAD_WINDOW_CHANNEL),
     forceReloadWindow: () => ipcRenderer.invoke(IpcChannels.PRISMUX_FORCE_RELOAD_WINDOW_CHANNEL),
+    relaunchApp: () => ipcRenderer.invoke(IpcChannels.PRISMUX_RELAUNCH_APP_CHANNEL),
     toggleDevTools: () => ipcRenderer.invoke(IpcChannels.PRISMUX_TOGGLE_DEVTOOLS_CHANNEL),
   },
   onPrismuxDispatchThread: (listener) => {

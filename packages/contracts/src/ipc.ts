@@ -564,6 +564,7 @@ export interface DesktopWslState {
   distros: readonly DesktopWslDistro[];
   // Always null in wsl-only mode, which falls back to Windows with a dialog.
   preflightError: string | null;
+  startupError?: string | null;
 }
 
 export const DesktopWslStateSchema = Schema.Struct({
@@ -573,6 +574,7 @@ export const DesktopWslStateSchema = Schema.Struct({
   wslOnly: Schema.Boolean,
   distros: Schema.Array(DesktopWslDistroSchema),
   preflightError: Schema.NullOr(Schema.String),
+  startupError: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
 export type DesktopPreviewNavStatus =
@@ -1299,6 +1301,7 @@ export interface PrismuxDesktopBridge {
   onTrayAction?: (listener: (payload: PrismuxTrayActionPayload) => void) => () => void;
   reloadWindow?: () => Promise<void>;
   forceReloadWindow?: () => Promise<void>;
+  relaunchApp?: () => Promise<void>;
   toggleDevTools?: () => Promise<void>;
 }
 
@@ -1388,6 +1391,7 @@ export interface DesktopBridge {
   setWslBackendEnabled: (enabled: boolean) => Promise<DesktopWslState>;
   setWslDistro: (distro: string | null) => Promise<DesktopWslState>;
   setWslOnly: (enabled: boolean) => Promise<DesktopWslState>;
+  onWslStateChange?: (listener: () => void) => () => void;
   pickFolder: (options?: PickFolderOptions) => Promise<string | null>;
   /** Maps a Windows path to the one a local backend (`primary` or `wsl:…`) sees; null when it cannot. */
   toLocalBackendPath: (backendId: string, windowsPath: string) => Promise<string | null>;

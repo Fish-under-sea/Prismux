@@ -2,6 +2,7 @@ import { DesktopWslStateSchema } from "@prismux/core-contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
@@ -17,10 +18,11 @@ import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts"
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as DesktopWslBackend from "../../wsl/DesktopWslBackend.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
-import { setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
+import { getWslState, setWslBackendEnabled, setWslDistro, setWslOnly } from "./wsl.ts";
 
 const decodeWslState = Schema.decodeUnknownEffect(DesktopWslStateSchema);
 
+const invokeGetWslState = () => getWslState.handler(undefined).pipe(Effect.flatMap(decodeWslState));
 const invokeSetWslBackendEnabled = (enabled: boolean) =>
   setWslBackendEnabled.handler(enabled).pipe(Effect.flatMap(decodeWslState));
 const invokeSetWslDistro = (distro: string | null) =>
@@ -28,12 +30,19 @@ const invokeSetWslDistro = (distro: string | null) =>
 const invokeSetWslOnly = (enabled: boolean) =>
   setWslOnly.handler(enabled).pipe(Effect.flatMap(decodeWslState));
 
-function layerWslBackend(input: { readonly onReconcile?: Effect.Effect<void> } = {}) {
+function layerWslBackend(
+  input: {
+    readonly onReconcile?: Effect.Effect<void>;
+    readonly lastPreflightError?: Option.Option<string>;
+    readonly lastStartupError?: Option.Option<string>;
+  } = {},
+) {
   return Layer.succeed(
     DesktopWslBackend.DesktopWslBackend,
     DesktopWslBackend.DesktopWslBackend.of({
       reconcile: input.onReconcile ?? Effect.void,
-      lastPreflightError: Effect.succeedNone,
+      lastPreflightError: Effect.succeed(input.lastPreflightError ?? Option.none()),
+      lastStartupError: Effect.succeed(input.lastStartupError ?? Option.none()),
     }),
   );
 }
@@ -115,6 +124,7 @@ describe("WSL IPC", () => {
         wslOnly: true,
         distros: [],
         preflightError: null,
+        startupError: null,
       });
       assert.deepEqual(relaunchReasons, ["wslBackendEnabled=true"]);
     }).pipe(Effect.provide(layer));
@@ -151,11 +161,46 @@ describe("WSL IPC", () => {
         wslOnly: false,
         distros: [],
         preflightError: null,
+        startupError: null,
       });
       assert.equal(settings.wslBackendEnabled, false);
       assert.equal(settings.wslOnly, false);
       assert.equal(reconcileCount, 0);
       assert.deepEqual(relaunchReasons, ["wslBackendEnabled=false"]);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("surfaces startupError when wslOnly is false and masks it when wslOnly is true", () => {
+    const startupFailure = Option.some("Process exited with code 1: missing native module");
+    const layerNormal = Layer.mergeAll(
+      DesktopAppSettings.layerTest({
+        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+        wslBackendEnabled: true,
+        wslOnly: false,
+      }),
+      DesktopWslEnvironment.layerTest({ isAvailable: true }),
+      layerWslBackend({ lastStartupError: startupFailure }),
+      layerLifecycle([]),
+      layerUnusedLifecycleRuntime,
+    );
+    const layerWslOnly = Layer.mergeAll(
+      DesktopAppSettings.layerTest({
+        ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+        wslBackendEnabled: true,
+        wslOnly: true,
+      }),
+      DesktopWslEnvironment.layerTest({ isAvailable: true }),
+      layerWslBackend({ lastStartupError: startupFailure }),
+      layerLifecycle([]),
+      layerUnusedLifecycleRuntime,
+    );
+
+    return Effect.gen(function* () {
+      const normalState = yield* invokeGetWslState().pipe(Effect.provide(layerNormal));
+      assert.equal(normalState.startupError, "Process exited with code 1: missing native module");
+
+      const wslOnlyState = yield* invokeGetWslState().pipe(Effect.provide(layerWslOnly));
+      assert.equal(wslOnlyState.startupError, null);
+    });
   });
 });

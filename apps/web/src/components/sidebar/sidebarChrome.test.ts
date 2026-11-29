@@ -31,6 +31,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { PrismuxSidebarQuickNav } from "./PrismuxSidebarQuickNav";
 import {
   executeBrandMenuForceReload,
+  executeBrandMenuRelaunchApp,
   executeBrandMenuReload,
   executeBrandMenuToggleDevTools,
   handleSidebarHeaderToggleClick,
@@ -112,6 +113,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
       "check-updates",
       "reload-window",
       "force-reload-window",
+      "relaunch-app",
       "toggle-devtools",
     ]);
 
@@ -146,14 +148,16 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     expect(headerToggleIdx).toBeGreaterThan(brandMenuIdx);
     expect(historyNavIdx).toBeGreaterThan(headerToggleIdx);
 
-    // Confirm bottom brand menu items render in exact order (Reload -> Force Reload -> Toggle Developer Tools)
+    // Confirm bottom brand menu items render in exact order (Reload -> Force Reload -> Quit and Restart App -> Toggle Developer Tools)
     // and new-thread launches a full direct draft session instead of only opening the command palette.
     const reloadIdx = source.indexOf('data-sidebar-app-menu-item="reload-window"');
     const forceReloadIdx = source.indexOf('data-sidebar-app-menu-item="force-reload-window"');
+    const relaunchAppIdx = source.indexOf('data-sidebar-app-menu-item="relaunch-app"');
     const devToolsIdx = source.indexOf('data-sidebar-app-menu-item="toggle-devtools"');
     expect(reloadIdx).toBeGreaterThan(-1);
     expect(forceReloadIdx).toBeGreaterThan(reloadIdx);
-    expect(devToolsIdx).toBeGreaterThan(forceReloadIdx);
+    expect(relaunchAppIdx).toBeGreaterThan(forceReloadIdx);
+    expect(devToolsIdx).toBeGreaterThan(relaunchAppIdx);
     expect(source).toContain("void handleCreateDirectNewThread()");
 
     // Confirm app menu popup opts into the overlays liquid glass zone.
@@ -253,6 +257,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
             commandPaletteShortcut: "Ctrl+K",
             developerShortcuts: winShortcuts,
             showDevToolsItem: true,
+            showRelaunchAppItem: true,
             onNewThread: vi.fn(),
             onAddProject: vi.fn(),
             onOpenCommandPalette: vi.fn(),
@@ -261,6 +266,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
             onCheckUpdates: vi.fn(),
             onReload: vi.fn(),
             onForceReload: vi.fn(),
+            onRelaunchApp: vi.fn(),
             onToggleDevTools: vi.fn(),
           }),
         ),
@@ -271,10 +277,18 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     expect(electronMenuHtml).toContain('data-sidebar-app-menu-item="force-reload-window"');
     expect(electronMenuHtml).toContain("强制重新加载");
     expect(electronMenuHtml).toContain("Ctrl+Shift+R");
+    expect(electronMenuHtml).toContain('data-sidebar-app-menu-item="relaunch-app"');
+    expect(electronMenuHtml).toContain("Quit and Restart App");
     expect(electronMenuHtml).toContain('data-sidebar-app-menu-item="toggle-devtools"');
     expect(electronMenuHtml).toContain("切换开发者工具");
     expect(electronMenuHtml).toContain("Ctrl+Shift+I");
     expect(electronMenuHtml).not.toContain("\t");
+    expect(electronMenuHtml.indexOf('data-sidebar-app-menu-item="relaunch-app"')).toBeGreaterThan(
+      electronMenuHtml.indexOf('data-sidebar-app-menu-item="force-reload-window"'),
+    );
+    expect(electronMenuHtml.indexOf('data-sidebar-app-menu-item="toggle-devtools"')).toBeGreaterThan(
+      electronMenuHtml.indexOf('data-sidebar-app-menu-item="relaunch-app"'),
+    );
 
     const webMenuHtml = renderToStaticMarkup(
       createElement(
@@ -287,6 +301,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
             commandPaletteShortcut: "Ctrl+K",
             developerShortcuts: winShortcuts,
             showDevToolsItem: false,
+            showRelaunchAppItem: false,
             onNewThread: vi.fn(),
             onAddProject: vi.fn(),
             onOpenCommandPalette: vi.fn(),
@@ -295,6 +310,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
             onCheckUpdates: vi.fn(),
             onReload: vi.fn(),
             onForceReload: vi.fn(),
+            onRelaunchApp: vi.fn(),
             onToggleDevTools: vi.fn(),
           }),
         ),
@@ -302,6 +318,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     );
     expect(webMenuHtml).toContain('data-sidebar-app-menu-item="reload-window"');
     expect(webMenuHtml).toContain('data-sidebar-app-menu-item="force-reload-window"');
+    expect(webMenuHtml).not.toContain('data-sidebar-app-menu-item="relaunch-app"');
     expect(webMenuHtml).not.toContain('data-sidebar-app-menu-item="toggle-devtools"');
 
     // Shortcut labels must be clean right-aligned labels without any raw tab characters.
@@ -321,22 +338,27 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     // Electron IPC bridge takes precedence over window.location.reload.
     const reloadWindow = vi.fn().mockResolvedValue(undefined);
     const forceReloadWindow = vi.fn().mockResolvedValue(undefined);
+    const relaunchApp = vi.fn().mockResolvedValue(undefined);
     const toggleDevTools = vi.fn().mockResolvedValue(undefined);
     const locationReload = vi.fn();
 
     executeBrandMenuReload({ reloadWindow }, { reload: locationReload });
     executeBrandMenuForceReload({ forceReloadWindow }, { reload: locationReload });
+    const relaunched = executeBrandMenuRelaunchApp({ relaunchApp });
     const toggled = executeBrandMenuToggleDevTools({ toggleDevTools });
 
     expect(reloadWindow).toHaveBeenCalledTimes(1);
     expect(forceReloadWindow).toHaveBeenCalledTimes(1);
+    expect(relaunchApp).toHaveBeenCalledTimes(1);
+    expect(relaunched).toBe(true);
     expect(toggleDevTools).toHaveBeenCalledTimes(1);
     expect(toggled).toBe(true);
     expect(locationReload).not.toHaveBeenCalled();
 
-    // Non-Electron fallback uses location.reload and reports false for DevTools IPC.
+    // Non-Electron fallback uses location.reload and reports false for DevTools & Relaunch IPC.
     executeBrandMenuReload(null, { reload: locationReload });
     executeBrandMenuForceReload(null, { reload: locationReload });
+    expect(executeBrandMenuRelaunchApp(null)).toBe(false);
     expect(executeBrandMenuToggleDevTools(null)).toBe(false);
     expect(locationReload).toHaveBeenCalledTimes(2);
   });

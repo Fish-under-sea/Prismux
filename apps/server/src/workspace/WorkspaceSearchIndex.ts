@@ -38,9 +38,18 @@ import { scoreSubsequenceMatch } from "@prismux/core-shared/searchRanking";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { type IgnoreDecision, type IgnoreFile, parseIgnoreFile } from "./IgnorePatterns.ts";
 
+export type FffModule = typeof import("@ff-labs/fff-node");
+export type FffModuleLoader = () => FffModule;
+
 // fff-node's native library stays external; single-executables require disk packages instead of importing them.
 const requireForFff = NodeModule.createRequire(import.meta.url);
-const { FileFinder } = requireForFff("@ff-labs/fff-node") as typeof import("@ff-labs/fff-node");
+
+const loadFffModule: FffModuleLoader = () => requireForFff("@ff-labs/fff-node") as FffModule;
+
+export const FffModuleLoaderRef = Context.Reference<FffModuleLoader>(
+  "@prismux/server/workspace/FffModuleLoader",
+  { defaultValue: () => loadFffModule },
+);
 
 // A glob intersects existing extension constraints; fff ORs bare `*.ext` constraints together.
 const IMAGE_SEARCH_CONSTRAINT = `**/*.{${PROJECT_FAVICON_EXTENSIONS.map((extension) =>
@@ -580,6 +589,27 @@ const createFinder = Effect.fn("WorkspaceSearchIndex.createFinder")(function* (
   cwd: string,
   variant: WorkspaceSearchIndexVariant,
 ) {
+  const loadFff = yield* FffModuleLoaderRef;
+  const { FileFinder } = yield* Effect.try({
+    try: () => loadFff(),
+    catch: (cause) =>
+      new WorkspaceSearchIndexCreateFailed({
+        cwd,
+        reason: `Failed to load @ff-labs/fff-node native search module: ${cause instanceof Error ? cause.message : String(cause)}`,
+        cause,
+      }),
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.logWarning(
+        "Workspace search native index (@ff-labs/fff-node) is unavailable; workspace search indexing is disabled for this session.",
+        {
+          cwd,
+          variant,
+          reason: error.reason,
+        },
+      ),
+    ),
+  );
   const result = yield* Effect.try({
     try: () =>
       FileFinder.create({

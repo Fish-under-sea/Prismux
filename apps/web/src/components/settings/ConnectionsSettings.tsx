@@ -158,6 +158,40 @@ import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 
+export function resolveWslBackendDisplayError(input: {
+  readonly desktopWslError: string | null;
+  readonly state: Pick<DesktopWslState, "preflightError" | "startupError">;
+}): { readonly kind: "load-error" | "startup-error"; readonly message: string } | null {
+  if (input.desktopWslError) {
+    return { kind: "load-error", message: input.desktopWslError };
+  }
+  const backendError = input.state.preflightError ?? input.state.startupError ?? null;
+  if (backendError) {
+    return { kind: "startup-error", message: backendError };
+  }
+  return null;
+}
+
+export function renderWslBackendStatus(input: {
+  readonly desktopWslError: string | null;
+  readonly state: Pick<DesktopWslState, "preflightError" | "startupError">;
+}): ReactNode {
+  const displayError = resolveWslBackendDisplayError(input);
+  if (!displayError) {
+    return null;
+  }
+  if (displayError.kind === "load-error") {
+    return <span className="block text-destructive">{displayError.message}</span>;
+  }
+  return (
+    <span className="block text-destructive">
+      <T>
+        WSL backend couldn't start: <Var>{displayError.message}</Var>
+      </T>
+    </span>
+  );
+}
+
 export const CONNECTIONS_MULTI_MACHINE_ANCHORS = [
   "multi-machine-collaboration",
   "multi-environment-linking",
@@ -1105,17 +1139,10 @@ function ConnectionsSettingsContent({
           description={gt(
             "Run the selected WSL distro alongside Windows. Projects remain on their current filesystem.",
           )}
-          status={
-            desktopWslError ? (
-              <span className="block text-destructive">{desktopWslError}</span>
-            ) : desktopWslState.preflightError ? (
-              <span className="block text-destructive">
-                <T>
-                  WSL backend couldn't start: <Var>{desktopWslState.preflightError}</Var>
-                </T>
-              </span>
-            ) : null
-          }
+          status={renderWslBackendStatus({
+            desktopWslError,
+            state: desktopWslState,
+          })}
           control={
             <Select
               value={selectValue}

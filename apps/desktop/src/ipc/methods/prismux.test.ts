@@ -10,17 +10,30 @@ import * as Layer from "effect/Layer";
 import type * as Electron from "electron";
 import { vi } from "vite-plus/test";
 
+import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
+import * as DesktopLifecycle from "../../app/DesktopLifecycle.ts";
+import * as DesktopShutdown from "../../app/DesktopShutdown.ts";
+import * as DesktopState from "../../app/DesktopState.ts";
+import * as ElectronApp from "../../electron/ElectronApp.ts";
+import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import {
   buildPrismuxDaemonChildEnv,
   normalizeCoreHttpUrl,
   normalizeCoreWebSocketUrl,
 } from "../../prismux/PrismuxDaemonService.ts";
 import {
+  destroySharedPrismuxTrayController,
+  getSharedPrismuxTrayController,
+  initSharedPrismuxTrayController,
+} from "../../prismux/PrismuxTrayController.ts";
+import {
   computeFileSha256Hex,
   executePrismuxInstallDownloadedUpdate,
   forceReloadPrismuxWindow,
   isPathStrictlyWithinDirectory,
+  relaunchPrismuxApp,
   reloadPrismuxWindow,
   resolvePrismuxUpdateCachePolicy,
   togglePrismuxDevTools,
@@ -425,5 +438,75 @@ describe("Prismux installDownloadedUpdate security & lifecycle", () => {
     assert.equal(openDevTools.mock.calls.length, 1);
     assert.equal(closeDevTools.mock.calls.length, 1);
     assert.equal(toggleDevTools.mock.calls.length, 0);
+  });
+
+  it("destroys shared tray controller and invokes DesktopLifecycle.relaunch on relaunchPrismuxApp", async () => {
+    destroySharedPrismuxTrayController();
+    const events: string[] = [];
+
+    const controller = initSharedPrismuxTrayController({
+      platform: "win32",
+      app: null,
+      api: {
+        createTray: () => ({
+          setToolTip: () => {},
+          setContextMenu: () => {},
+          on: () => {},
+          removeListener: () => {},
+          destroy: () => {
+            events.push("tray.destroy");
+          },
+          isDestroyed: () => false,
+        }),
+        buildMenuFromTemplate: (template) => ({ items: template }),
+        createImageFromPath: () => ({ isEmpty: () => true }),
+        createImageFromDataUrl: () => ({ isEmpty: () => false }),
+        createEmptyImage: () => ({ isEmpty: () => true }),
+      },
+      actions: {
+        openMainWindow: () => {},
+        dispatchTrayAction: () => {},
+        copyText: () => {},
+        quitApp: () => {},
+      },
+    });
+    assert.isNotNull(controller);
+    assert.isNotNull(getSharedPrismuxTrayController());
+
+    const lifecycleLayer = Layer.mergeAll(
+      DesktopShutdown.layer,
+      DesktopState.layer,
+      Layer.succeed(DesktopEnvironment.DesktopEnvironment, {} as DesktopEnvironment.DesktopEnvironment["Service"]),
+      Layer.succeed(DesktopWindow.DesktopWindow, {} as DesktopWindow.DesktopWindow["Service"]),
+      Layer.succeed(ElectronApp.ElectronApp, {} as ElectronApp.ElectronApp["Service"]),
+      Layer.succeed(ElectronTheme.ElectronTheme, {} as ElectronTheme.ElectronTheme["Service"]),
+      Layer.succeed(
+        DesktopLifecycle.DesktopLifecycle,
+        DesktopLifecycle.DesktopLifecycle.of({
+          relaunch: (reason) =>
+            Effect.sync(() => {
+              events.push(`relaunch:${reason}`);
+            }),
+          register: Effect.void,
+        }),
+      ),
+    );
+
+    try {
+      await Effect.runPromise(
+        relaunchPrismuxApp.handler(undefined).pipe(Effect.provide(lifecycleLayer)),
+      );
+      assert.isNull(getSharedPrismuxTrayController());
+      assert.deepEqual(events, ["tray.destroy", "relaunch:user requested restart"]);
+
+      // Also works cleanly when no shared tray controller exists.
+      events.length = 0;
+      await Effect.runPromise(
+        relaunchPrismuxApp.handler(undefined).pipe(Effect.provide(lifecycleLayer)),
+      );
+      assert.deepEqual(events, ["relaunch:user requested restart"]);
+    } finally {
+      destroySharedPrismuxTrayController();
+    }
   });
 });

@@ -9,7 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -58,6 +58,9 @@ export interface BuildPrismuxDesktopOptions {
   repoRoot?: string;
   version?: string;
   outDir?: string;
+  wslRuntime?: string;
+  env?: NodeJS.ProcessEnv;
+  warn?: (message: string) => void;
   installer?: boolean;
   skipRust?: boolean;
   skipRootBuild?: boolean;
@@ -76,6 +79,7 @@ export interface BuildPrismuxDesktopResult {
   resourceMonitorPath: string;
   sqliteVecPath: string | null;
   sqliteVecBytes: number | null;
+  wslRuntimePath: string | null;
   installerExePath: string | null;
   installerSha256: string | null;
   checksumPath: string | null;
@@ -434,6 +438,49 @@ function assertCleanDesktopReleaseDir(dir: string): void {
 }
 
 /**
+ * Resolves the Linux CLI runtime archive (`prismux-<version>-linux-x64.tar.gz`) to embed
+ * as `wsl-runtime.tar.gz` in Windows installers, honoring explicit `--wsl-runtime` /
+ * `PRISMUX_DESKTOP_WSL_RUNTIME` first and otherwise scanning `outDir` and `.work/`.
+ */
+export function resolveWslRuntimeArchivePath(options: {
+  repoRoot: string;
+  version: string;
+  outDir: string;
+  wslRuntime?: string;
+  env?: Readonly<Record<string, string | undefined>>;
+}): string | null {
+  const explicit =
+    options.wslRuntime?.trim() || options.env?.["PRISMUX_DESKTOP_WSL_RUNTIME"]?.trim();
+  if (explicit) {
+    if (isAbsolute(explicit)) {
+      return resolve(explicit);
+    }
+    const cwdResolved = resolve(explicit);
+    return existsSync(cwdResolved) ? cwdResolved : resolve(options.repoRoot, explicit);
+  }
+
+  const archiveFilename = `prismux-${options.version}-linux-x64.tar.gz`;
+  const candidates = [
+    join(options.outDir, archiveFilename),
+    join(options.repoRoot, ".work", archiveFilename),
+    join(options.repoRoot, ".work", `release-v${options.version}`, archiveFilename),
+  ];
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) {
+      continue;
+    }
+    try {
+      if (statSync(candidate).isFile()) {
+        return resolve(candidate);
+      }
+    } catch {
+      // Ignore unreadable candidates and continue scanning.
+    }
+  }
+  return null;
+}
+
+/**
  * Orchestrates building Prismux core packages, native Rust resource-monitor,
  * Electron desktop/web/server bundles, and optional NSIS Windows installer
  * archiving with 7-Zip integrity checks + SHA-256 checksums.
@@ -447,6 +494,15 @@ export function buildPrismuxDesktop(
   const outDir = resolve(options.outDir ?? join(repoRoot, ".work", `release-v${version}`));
   const runner = options.runner ?? defaultDesktopCommandRunner;
   const verifySevenZip = options.verifySevenZip ?? verifyArchiveWithSevenZip;
+  const warn = options.warn ?? ((message: string) => console.warn(message));
+  const baseEnv = sanitizeDesktopBuildEnv(options.env ?? process.env);
+  const wslRuntimePath = resolveWslRuntimeArchivePath({
+    repoRoot,
+    version,
+    outDir,
+    ...(options.wslRuntime !== undefined ? { wslRuntime: options.wslRuntime } : {}),
+    env: baseEnv,
+  });
 
   const resourceMonitorPath = join(
     repoRoot,
@@ -464,6 +520,7 @@ export function buildPrismuxDesktop(
     console.log(`[desktop:build] Dry run for Prismux v${version}`);
     console.log(`  repoRoot: ${repoRoot}`);
     console.log(`  outDir: ${outDir}`);
+    console.log(`  wslRuntime: ${wslRuntimePath ?? "(none)"}`);
     console.log(`  skipRootBuild: ${Boolean(options.skipRootBuild)}`);
     console.log(`  skipRust: ${Boolean(options.skipRust)}`);
     console.log(`  installer: ${Boolean(options.installer)}`);
@@ -473,14 +530,13 @@ export function buildPrismuxDesktop(
       resourceMonitorPath,
       sqliteVecPath: null,
       sqliteVecBytes: null,
+      wslRuntimePath,
       installerExePath: null,
       installerSha256: null,
       checksumPath: null,
       executedSteps: ["dry-run"],
     };
   }
-
-  const baseEnv = sanitizeDesktopBuildEnv(process.env);
 
   // Step 0.5: Verify pinned vendored repo binaries (ghostty-*.wasm, pierre-words-*.tgz) fail-closed
   if (options.verifyPinnedAssets !== false) {
@@ -554,10 +610,17 @@ export function buildPrismuxDesktop(
       );
     }
 
+    if (wslRuntimePath === null) {
+      warn(
+        `[desktop:build] WARNING: Building Windows NSIS installer without wsl-runtime.tar.gz (prismux-${version}-linux-x64.tar.gz not provided or found in .work/ or ${outDir}). Pass --wsl-runtime <path> or set PRISMUX_DESKTOP_WSL_RUNTIME to embed offline WSL runtime support.`,
+      );
+    }
+
     const installerEnv = sanitizeDesktopBuildEnv(baseEnv, {
       PRISMUX_DESKTOP_REUSE_RESOURCE_MONITOR: "1",
       PRISMUX_DESKTOP_VERSION: version,
       PRISMUX_SQLITE_VEC_PATH: sqliteVecStaged.stagedPath,
+      ...(wslRuntimePath !== null ? { PRISMUX_DESKTOP_WSL_RUNTIME: wslRuntimePath } : {}),
     });
 
     runStepCommand(runner, {
@@ -576,6 +639,7 @@ export function buildPrismuxDesktop(
         "--output-dir",
         stageOutputDir,
         "--skip-build",
+        ...(wslRuntimePath !== null ? ["--wsl-runtime", wslRuntimePath] : []),
       ],
       cwd: repoRoot,
       env: installerEnv,
@@ -605,6 +669,7 @@ export function buildPrismuxDesktop(
     resourceMonitorPath,
     sqliteVecPath: sqliteVecStaged.stagedPath,
     sqliteVecBytes: sqliteVecStaged.bytes,
+    wslRuntimePath,
     installerExePath,
     installerSha256,
     checksumPath,
@@ -622,6 +687,7 @@ export function parseBuildDesktopArgs(argv: readonly string[]): ParsedBuildDeskt
       "dry-run": { type: "boolean", default: false },
       out: { type: "string" },
       version: { type: "string" },
+      "wsl-runtime": { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -636,6 +702,7 @@ export function parseBuildDesktopArgs(argv: readonly string[]): ParsedBuildDeskt
       dryRun: values["dry-run"],
       ...(values.out !== undefined ? { outDir: values.out } : {}),
       ...(values.version !== undefined ? { version: values.version } : {}),
+      ...(values["wsl-runtime"] !== undefined ? { wslRuntime: values["wsl-runtime"] } : {}),
     },
   };
 }
@@ -644,7 +711,7 @@ function main(): void {
   const parsed = parseBuildDesktopArgs(process.argv.slice(2));
   if (parsed.help) {
     console.log(
-      "Usage: node scripts/build-prismux-desktop.ts [--installer] [--skip-rust] [--skip-root-build] [--out <dir>] [--version <semver>] [--dry-run]",
+      "Usage: node scripts/build-prismux-desktop.ts [--installer] [--skip-rust] [--skip-root-build] [--out <dir>] [--version <semver>] [--wsl-runtime <path>] [--dry-run]",
     );
     return;
   }
@@ -655,6 +722,9 @@ function main(): void {
   console.log(`  ResourceMonitor:  ${result.resourceMonitorPath}`);
   if (result.sqliteVecPath && result.sqliteVecBytes !== null) {
     console.log(`  SqliteVec:        ${result.sqliteVecPath} (${result.sqliteVecBytes} bytes)`);
+  }
+  if (result.wslRuntimePath) {
+    console.log(`  WslRuntime:       ${result.wslRuntimePath}`);
   }
   if (result.installerExePath && result.installerSha256) {
     console.log(`  Installer:        ${result.installerExePath}`);

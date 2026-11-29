@@ -815,3 +815,20 @@ it.live.each([
     ).toEqual(expected);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
+
+it.effect("degrades cleanly with WorkspaceSearchIndexCreateFailed when ffi-rs / @ff-labs/fff-node cannot load", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const error = yield* WorkspaceSearchIndex.make("/workspace/missing-fff").pipe(
+        Effect.provideService(WorkspaceSearchIndex.FffModuleLoaderRef, () => {
+          throw new Error("Cannot find module 'ffi-rs'");
+        }),
+        Effect.flip,
+      );
+
+      expect(error).toBeInstanceOf(WorkspaceSearchIndex.WorkspaceSearchIndexCreateFailed);
+      expect(error._tag).toBe("WorkspaceSearchIndexCreateFailed");
+      expect(error.reason).toContain("Cannot find module 'ffi-rs'");
+    }),
+  ).pipe(Effect.provide(testLayer)),
+);

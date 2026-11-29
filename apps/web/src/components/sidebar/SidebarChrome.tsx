@@ -14,6 +14,7 @@ import {
   MoreHorizontalIcon,
   PanelLeftCloseIcon,
   PanelLeftIcon,
+  PowerIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   RotateCwIcon,
@@ -128,6 +129,7 @@ export const SIDEBAR_APP_MENU_ITEM_IDS = [
   "check-updates",
   "reload-window",
   "force-reload-window",
+  "relaunch-app",
   "toggle-devtools",
 ] as const;
 
@@ -189,6 +191,16 @@ export function executeBrandMenuForceReload(
     return;
   }
   locationLike?.reload();
+}
+
+export function executeBrandMenuRelaunchApp(
+  prismuxBridge?: Pick<PrismuxDesktopBridge, "relaunchApp"> | null,
+): boolean {
+  if (typeof prismuxBridge?.relaunchApp === "function") {
+    void prismuxBridge.relaunchApp();
+    return true;
+  }
+  return false;
 }
 
 export function executeBrandMenuToggleDevTools(
@@ -466,6 +478,7 @@ export interface SidebarBrandMenuItemsProps {
   readonly commandPaletteShortcut: string | null;
   readonly developerShortcuts: BrandMenuDeveloperShortcuts;
   readonly showDevToolsItem: boolean;
+  readonly showRelaunchAppItem?: boolean | undefined;
   readonly updateCheckState?: InlineUpdateCheckState | undefined;
   readonly onNewThread: () => void;
   readonly onAddProject: () => void;
@@ -475,6 +488,7 @@ export interface SidebarBrandMenuItemsProps {
   readonly onCheckUpdates: () => void;
   readonly onReload: () => void;
   readonly onForceReload: () => void;
+  readonly onRelaunchApp?: (() => void) | undefined;
   readonly onToggleDevTools: () => void;
 }
 
@@ -485,6 +499,7 @@ export function SidebarBrandMenuItems(props: SidebarBrandMenuItemsProps) {
     commandPaletteShortcut,
     developerShortcuts,
     showDevToolsItem,
+    showRelaunchAppItem = showDevToolsItem,
     updateCheckState = INITIAL_INLINE_UPDATE_CHECK_STATE,
     onNewThread,
     onAddProject,
@@ -494,6 +509,7 @@ export function SidebarBrandMenuItems(props: SidebarBrandMenuItemsProps) {
     onCheckUpdates,
     onReload,
     onForceReload,
+    onRelaunchApp,
     onToggleDevTools,
   } = props;
   const inlineCopy = getInlineUpdateMenuCopy(locale);
@@ -605,6 +621,12 @@ export function SidebarBrandMenuItems(props: SidebarBrandMenuItemsProps) {
           {developerShortcuts.forceReload}
         </span>
       </MenuItem>
+      {showRelaunchAppItem ? (
+        <MenuItem data-sidebar-app-menu-item="relaunch-app" onClick={onRelaunchApp}>
+          <PowerIcon className="size-3.5" aria-hidden="true" />
+          <span className="flex-1">{gt("Quit and Restart App")}</span>
+        </MenuItem>
+      ) : null}
       {showDevToolsItem ? (
         <MenuItem data-sidebar-app-menu-item="toggle-devtools" onClick={onToggleDevTools}>
           <Code2Icon className="size-3.5" aria-hidden="true" />
@@ -652,6 +674,8 @@ export function SidebarBrandMenu({
     typeof window !== "undefined" ? (window.desktopBridge?.prismux ?? null) : null;
   const showDevToolsItem =
     isElectron ?? (IS_ELECTRON_RUNTIME || typeof prismuxBridge?.toggleDevTools === "function");
+  const showRelaunchAppItem =
+    isElectron ?? (IS_ELECTRON_RUNTIME || typeof prismuxBridge?.relaunchApp === "function");
 
   const clearInlineUpdateTimer = () => {
     if (inlineTimerRef.current !== null && typeof window !== "undefined") {
@@ -806,6 +830,7 @@ export function SidebarBrandMenu({
           commandPaletteShortcut={commandPaletteShortcut}
           developerShortcuts={developerShortcuts}
           showDevToolsItem={showDevToolsItem}
+          showRelaunchAppItem={showRelaunchAppItem}
           updateCheckState={updateCheckState}
           onNewThread={() => {
             closeAfterAction();
@@ -843,6 +868,10 @@ export function SidebarBrandMenu({
               prismuxBridge,
               typeof window !== "undefined" ? window.location : null,
             );
+          }}
+          onRelaunchApp={() => {
+            closeAfterAction();
+            executeBrandMenuRelaunchApp(prismuxBridge);
           }}
           onToggleDevTools={() => {
             closeAfterAction();

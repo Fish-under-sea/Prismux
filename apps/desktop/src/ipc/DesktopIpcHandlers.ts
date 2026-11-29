@@ -100,6 +100,7 @@ import {
   installPrismuxDownloadedUpdate,
   pickPrismuxWallpaperDirectory,
   pickPrismuxWallpaperFiles,
+  relaunchPrismuxApp,
   reloadPrismuxWindow,
   setPrismuxKeepAwake,
   setPrismuxTrayRunningAgentsCount,
@@ -214,5 +215,6 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setPrismuxTrayRunningAgentsCount);
   yield* ipc.handle(reloadPrismuxWindow);
   yield* ipc.handle(forceReloadPrismuxWindow);
+  yield* ipc.handle(relaunchPrismuxApp);
   yield* ipc.handle(togglePrismuxDevTools);
 });
