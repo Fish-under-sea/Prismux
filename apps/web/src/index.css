@@ -2947,6 +2947,119 @@ html[data-pmx-glass="1"] .pmx-running-divider {
   background: color-mix(in srgb, var(--contrast-foreground) 18%, transparent);
 }
 
+/* Smooth 60fps GPU-composited TextShimmer for WorkingTimelineRow across all active states.
+   Uses paired translate3d(+100% / -100%) on the mask beam and counter wrapper so base text
+   keeps strict var(--pmx-accent-text) WCAG >= 4.5:1 contrast while a luminous highlight glides
+   smoothly across without steps() jitter or main-thread repaints. */
+@keyframes pmx-running-shimmer-sweep {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  78%,
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes pmx-running-shimmer-counter {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  78%,
+  100% {
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+.pmx-running-shimmer-track {
+  --pmx-running-shimmer-width: 4.5rem;
+  --pmx-running-shimmer-highlight: color-mix(
+    in srgb,
+    var(--pmx-accent-text, var(--contrast-foreground)) 32%,
+    var(--contrast-foreground, #09090b)
+  );
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+html.dark .pmx-running-shimmer-track,
+html[data-pmx-theme="dark"] .pmx-running-shimmer-track {
+  --pmx-running-shimmer-highlight: color-mix(
+    in srgb,
+    var(--pmx-accent-text, var(--contrast-foreground)) 24%,
+    #ffffff
+  );
+}
+
+.pmx-running-shimmer-beam {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: auto;
+  left: calc(-1 * var(--pmx-running-shimmer-width));
+  width: calc(100% + var(--pmx-running-shimmer-width) * 2);
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 12%) calc(var(--pmx-running-shimmer-width) * 0.16),
+    rgb(0 0 0 / 56%) calc(var(--pmx-running-shimmer-width) * 0.36),
+    black calc(var(--pmx-running-shimmer-width) * 0.5),
+    rgb(0 0 0 / 56%) calc(var(--pmx-running-shimmer-width) * 0.64),
+    rgb(0 0 0 / 12%) calc(var(--pmx-running-shimmer-width) * 0.84),
+    transparent var(--pmx-running-shimmer-width),
+    transparent 100%
+  );
+  -webkit-mask-repeat: no-repeat;
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 12%) calc(var(--pmx-running-shimmer-width) * 0.16),
+    rgb(0 0 0 / 56%) calc(var(--pmx-running-shimmer-width) * 0.36),
+    black calc(var(--pmx-running-shimmer-width) * 0.5),
+    rgb(0 0 0 / 56%) calc(var(--pmx-running-shimmer-width) * 0.64),
+    rgb(0 0 0 / 12%) calc(var(--pmx-running-shimmer-width) * 0.84),
+    transparent var(--pmx-running-shimmer-width),
+    transparent 100%
+  );
+  mask-repeat: no-repeat;
+  animation: pmx-running-shimmer-sweep 2.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  animation-play-state: var(--visible-animation-state, paused);
+  will-change: var(--visible-animation-will-change, auto);
+}
+
+.pmx-running-shimmer-counter {
+  display: block;
+  width: 100%;
+  animation: pmx-running-shimmer-counter 2.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  animation-play-state: var(--visible-animation-state, paused);
+  will-change: var(--visible-animation-will-change, auto);
+}
+
+.pmx-running-shimmer-text {
+  display: block;
+  width: calc(100% - var(--pmx-running-shimmer-width) * 2);
+  margin-inline-start: var(--pmx-running-shimmer-width);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--pmx-running-shimmer-highlight);
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .pmx-running-shimmer-track {
+    display: none;
+  }
+
+  .pmx-running-shimmer-beam,
+  .pmx-running-shimmer-counter {
+    animation: none;
+    will-change: auto;
+  }
+}
+
 [data-slot="popover-popup"]:has([data-turn-usage-popover="true"]) {
   width: min(304px, calc(100vw - 24px));
   max-width: min(440px, calc(100vw - 24px));

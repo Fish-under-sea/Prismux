@@ -27,11 +27,13 @@ import type { WorkLogEntry } from "../../session-logic";
 import { DshDisclosureLeadingSlot, SimpleWorkEntryRow } from "./TimelineWorkEntryRow";
 import {
   LiveWorkEntryTimelineRow,
+  PrtsNeuronWorkingIcon,
   ThinkingTimelineRow,
   WorkGroupSection,
   WorkGroupToggleTimelineRow,
   WorkingTimelineRow,
 } from "./TimelineWorkGroupRows";
+import { PRTS_NEURON_ICON_DATA_URL, PRTS_NEURON_STATIC_DATA_URL } from "./prtsNeuronIcon";
 import {
   TimelineRowActivityCtx,
   TimelineRowCtx,
@@ -1227,6 +1229,198 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     expect(expandedWideHtml).toMatch(/data-disclosure-leading="true"[^>]*size-4/);
     expect(expandedWideHtml).not.toMatch(/data-disclosure-leading="true"[^>]*w-auto/);
     expect(expandedWideHtml).toMatch(/data-disclosure-chevron="true"[^>]*size-4 opacity-100/);
+  });
+
+  it("renders inline PRTS neuron icon with reduced-motion static GIF, smooth shimmer across all active states, SVG decode fallback, and preserves all Prismux working copy verbatim", () => {
+    // 1. Validate both GIF data URLs are strictly inline data:image/gif;base64 with 64x64 GIF89a headers (zero external URLs)
+    expect(PRTS_NEURON_ICON_DATA_URL.startsWith("data:image/gif;base64,")).toBe(true);
+    expect(PRTS_NEURON_STATIC_DATA_URL.startsWith("data:image/gif;base64,")).toBe(true);
+    expect(PRTS_NEURON_ICON_DATA_URL).not.toContain("http://");
+    expect(PRTS_NEURON_ICON_DATA_URL).not.toContain("https://");
+    expect(PRTS_NEURON_STATIC_DATA_URL).not.toContain("http://");
+    expect(PRTS_NEURON_STATIC_DATA_URL).not.toContain("https://");
+
+    const animatedBytes = Buffer.from(
+      PRTS_NEURON_ICON_DATA_URL.slice("data:image/gif;base64,".length),
+      "base64",
+    );
+    const staticBytes = Buffer.from(
+      PRTS_NEURON_STATIC_DATA_URL.slice("data:image/gif;base64,".length),
+      "base64",
+    );
+    expect(animatedBytes.subarray(0, 6).toString("ascii")).toBe("GIF89a");
+    expect(animatedBytes.readUInt16LE(6)).toBe(64);
+    expect(animatedBytes.readUInt16LE(8)).toBe(64);
+    expect(staticBytes.subarray(0, 6).toString("ascii")).toBe("GIF89a");
+    expect(staticBytes.readUInt16LE(6)).toBe(64);
+    expect(staticBytes.readUInt16LE(8)).toBe(64);
+    expect(staticBytes.length).toBeLessThan(4096);
+    expect(staticBytes.length).toBeLessThan(animatedBytes.length);
+    expect(staticBytes.at(-1)).toBe(0x3b);
+
+    const renderWorking = (
+      row: Extract<TimelineRow, { kind: "working" }>,
+      options?: {
+        readonly locale?: string;
+        readonly omitWorkStepsPolicy?: boolean;
+        readonly activity?: Partial<TimelineRowActivityState>;
+      },
+    ) => {
+      const baseShared = makeSharedState(undefined, {
+        locale: options?.locale ?? "zh-CN",
+      });
+      const { workStepsPolicy: _omitted, ...sharedWithoutPolicy } = baseShared;
+      const shared: TimelineRowSharedState = options?.omitWorkStepsPolicy
+        ? sharedWithoutPolicy
+        : baseShared;
+      return renderToStaticMarkup(
+        <TimelineRowCtx value={shared}>
+          <TimelineRowActivityCtx
+            value={{ ...DEFAULT_ACTIVITY, isWorking: true, ...options?.activity }}
+          >
+            <WorkingTimelineRow row={row} />
+          </TimelineRowActivityCtx>
+        </TimelineRowCtx>,
+      );
+    };
+
+    // 2. DSH zh timed working state: copy unchanged, inline <picture> + reduced-motion <source>, smooth shimmer enabled
+    const zhTimedHtml = renderWorking({
+      kind: "working",
+      id: "working-zh-timed",
+      createdAt: "2026-11-25T08:49:00.000Z",
+      dshStyle: true,
+      showDividerAbove: true,
+    });
+    expect(zhTimedHtml).toContain("正在处理，用时 ");
+    expect(zhTimedHtml).toContain(" ···");
+    expect(zhTimedHtml).not.toContain("PRTS神经元");
+    expect(zhTimedHtml).not.toContain("深度求索中");
+    expect(zhTimedHtml).toContain("<picture");
+    expect(zhTimedHtml).toContain('media="(prefers-reduced-motion: reduce)"');
+    expect(zhTimedHtml).toContain(`srcSet="${PRTS_NEURON_STATIC_DATA_URL}"`);
+    expect(zhTimedHtml).toContain(`src="${PRTS_NEURON_ICON_DATA_URL}"`);
+    expect(zhTimedHtml).toContain('data-prts-neuron-icon="true"');
+    expect(zhTimedHtml).toContain('alt=""');
+    expect(zhTimedHtml).toContain('draggable="false"');
+    expect(zhTimedHtml).toContain('aria-hidden="true"');
+    expect(zhTimedHtml).toContain('data-running-shimmer="true"');
+    expect(zhTimedHtml).toContain("pmx-running-shimmer-track");
+    expect(zhTimedHtml).toContain("pmx-running-shimmer-beam");
+    expect(zhTimedHtml).not.toContain("http://");
+    expect(zhTimedHtml).not.toContain("https://");
+    expect(zhTimedHtml).not.toContain("#4ade80");
+    expect(zhTimedHtml).not.toContain("text-emerald");
+
+    // 3. DSH zh idle working state (no createdAt)
+    const zhIdleHtml = renderWorking({
+      kind: "working",
+      id: "working-zh-idle",
+      createdAt: null,
+      dshStyle: true,
+    });
+    expect(zhIdleHtml).toContain("正在处理 ···");
+    expect(zhIdleHtml).toContain('data-running-shimmer="true"');
+    expect(zhIdleHtml).toContain('data-prts-neuron-icon="true"');
+
+    // 4. DSH en timed & idle working states
+    const enTimedHtml = renderWorking(
+      {
+        kind: "working",
+        id: "working-en-timed",
+        createdAt: "2026-11-25T08:49:00.000Z",
+        dshStyle: true,
+      },
+      { locale: "en-US" },
+    );
+    expect(enTimedHtml).toContain("Working, ");
+    expect(enTimedHtml).toContain(" ···");
+    expect(enTimedHtml).toContain('data-running-shimmer="true"');
+
+    const enIdleHtml = renderWorking(
+      {
+        kind: "working",
+        id: "working-en-idle",
+        createdAt: null,
+        dshStyle: true,
+      },
+      { locale: "en-US" },
+    );
+    expect(enIdleHtml).toContain("Working ···");
+    expect(enIdleHtml).toContain('data-running-shimmer="true"');
+
+    // 5. DSH worktree setup & compacting states keep exact copy + shimmer + PRTS icon
+    const worktreeHtml = renderWorking(
+      {
+        kind: "working",
+        id: "working-worktree",
+        createdAt: "2026-11-25T08:49:00.000Z",
+        dshStyle: true,
+      },
+      { activity: { isPreparingWorktree: true } },
+    );
+    expect(worktreeHtml).toContain("Setting up worktree…");
+    expect(worktreeHtml).toContain('data-running-shimmer="true"');
+    expect(worktreeHtml).toContain('data-prts-neuron-icon="true"');
+
+    const compactingTimedHtml = renderWorking(
+      {
+        kind: "working",
+        id: "working-compacting-timed",
+        createdAt: "2026-11-25T08:49:00.000Z",
+        dshStyle: true,
+        compacting: true,
+      },
+      { activity: { isCompacting: true } },
+    );
+    expect(compactingTimedHtml).toContain("Compacting for ");
+    expect(compactingTimedHtml).toContain('data-running-shimmer="true"');
+
+    const compactingIdleHtml = renderWorking(
+      {
+        kind: "working",
+        id: "working-compacting-idle",
+        createdAt: null,
+        dshStyle: true,
+        compacting: true,
+      },
+      { activity: { isCompacting: true } },
+    );
+    expect(compactingIdleHtml).toContain("Compacting…");
+    expect(compactingIdleHtml).toContain('data-running-shimmer="true"');
+
+    // 6. Non-DSH fallback branch mounts PRTS icon + smooth shimmer and keeps exact copy
+    const nonDshTimedHtml = renderWorking(
+      {
+        kind: "working",
+        id: "working-legacy-timed",
+        createdAt: "2026-11-25T08:49:00.000Z",
+        dshStyle: false,
+      },
+      { omitWorkStepsPolicy: true, locale: "en-US" },
+    );
+    expect(nonDshTimedHtml).toContain("Working for ");
+    expect(nonDshTimedHtml).toContain('data-prts-neuron-icon="true"');
+    expect(nonDshTimedHtml).toContain('data-running-shimmer="true"');
+
+    const nonDshIdleHtml = renderWorking(
+      {
+        kind: "working",
+        id: "working-legacy-idle",
+        createdAt: null,
+        dshStyle: false,
+      },
+      { omitWorkStepsPolicy: true, locale: "en-US" },
+    );
+    expect(nonDshIdleHtml).toContain("Working...");
+    expect(nonDshIdleHtml).toContain('data-prts-neuron-icon="true"');
+    expect(nonDshIdleHtml).toContain('data-running-shimmer="true"');
+
+    // 7. Decode/missing-payload fallback renders inline SVG following var(--pmx-accent-text) with zero broken <img>
+    const fallbackHtml = renderToStaticMarkup(<PrtsNeuronWorkingIcon animatedSrc="" />);
+    expect(fallbackHtml).toContain('data-prts-neuron-fallback="true"');
+    expect(fallbackHtml).toContain("var(--pmx-accent-text)");
+    expect(fallbackHtml).not.toContain("<img");
   });
 
   // Reference MessageId to verify contract import stays clean if extended later

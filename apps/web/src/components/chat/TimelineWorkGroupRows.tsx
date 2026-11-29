@@ -65,6 +65,7 @@ import {
   workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { PRTS_NEURON_ICON_DATA_URL, PRTS_NEURON_STATIC_DATA_URL } from "./prtsNeuronIcon";
 import {
   dshActivityCategoryIconName,
   formatDshLiveActivityLabel,
@@ -425,12 +426,105 @@ function ExpandedWorkGroupEntries({
   );
 }
 
+function PrtsNeuronFallbackSvg() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      data-prts-neuron-fallback="true"
+      className="size-4 shrink-0 animate-pulse motion-reduce:animate-none"
+      style={{ color: "var(--pmx-accent-text)" }}
+    >
+      <circle cx="12" cy="12" r="2.75" fill="currentColor" />
+      <circle cx="5.5" cy="7.5" r="1.6" fill="currentColor" opacity="0.85" />
+      <circle cx="18.5" cy="7.5" r="1.6" fill="currentColor" opacity="0.85" />
+      <circle cx="12" cy="19.25" r="1.6" fill="currentColor" opacity="0.85" />
+      <path
+        d="M7 8.4 10 10.6M17 8.4 14 10.6M12 14.75v2.9"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        opacity="0.72"
+      />
+    </svg>
+  );
+}
+
+export function PrtsNeuronWorkingIcon({
+  animatedSrc = PRTS_NEURON_ICON_DATA_URL,
+  staticSrc = PRTS_NEURON_STATIC_DATA_URL,
+}: {
+  readonly animatedSrc?: string;
+  readonly staticSrc?: string;
+} = {}) {
+  const [failed, setFailed] = useState(false);
+  const showFallback = failed || animatedSrc.trim().length === 0;
+
+  return (
+    <span
+      data-prts-neuron-slot="true"
+      aria-hidden="true"
+      className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-visible"
+    >
+      {showFallback ? (
+        <PrtsNeuronFallbackSvg />
+      ) : (
+        <picture className="pointer-events-none flex size-4 items-center justify-center overflow-visible">
+          <source media="(prefers-reduced-motion: reduce)" srcSet={staticSrc} />
+          <img
+            src={animatedSrc}
+            alt=""
+            aria-hidden="true"
+            data-prts-neuron-icon="true"
+            width={64}
+            height={64}
+            draggable={false}
+            onError={() => setFailed(true)}
+            className="block size-4 max-w-none shrink-0 object-contain select-none"
+            style={{
+              transform: "scale(2)",
+              transformOrigin: "center",
+              filter:
+                "drop-shadow(0 0 6px color-mix(in srgb, var(--pmx-accent, var(--primary)) 28%, transparent))",
+            }}
+          />
+        </picture>
+      )}
+    </span>
+  );
+}
+
+function RunningStatusShimmerLabel({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <span
+      ref={observeVisibleAnimation}
+      data-running-shimmer="true"
+      className={cn("relative min-w-0 truncate whitespace-nowrap", className)}
+    >
+      {children}
+      <span aria-hidden="true" className="pmx-running-shimmer-track">
+        <span className="pmx-running-shimmer-beam" data-running-shimmer-beam="true">
+          <span className="pmx-running-shimmer-counter">
+            <span className="pmx-running-shimmer-text">{children}</span>
+          </span>
+        </span>
+      </span>
+    </span>
+  );
+}
+
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const ctx = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
-  const shimmer = isPreparingWorktree || compacting;
   const dshWorkingCopy = getDshWorkingCopy(ctx.locale);
 
   if (row.dshStyle || ctx.workStepsPolicy !== undefined) {
@@ -455,21 +549,11 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         ) : null}
         <div
           data-running-status-bar="true"
-          className="flex h-7 min-w-0 items-center gap-2 px-0.5 text-xs leading-5 font-medium tabular-nums"
+          className="flex h-8 min-w-0 items-center gap-2 px-0.5 text-xs leading-5 font-medium tabular-nums"
           style={{ color: "var(--pmx-accent-text)" }}
         >
-          <span
-            aria-hidden="true"
-            className="size-1.5 shrink-0 animate-pulse rounded-full motion-reduce:animate-none"
-            style={{ backgroundColor: "var(--pmx-accent-text)" }}
-          />
-          <span
-            ref={shimmer ? observeVisibleAnimation : undefined}
-            className="relative min-w-0 truncate whitespace-nowrap"
-          >
-            {dshLabel}
-            {shimmer ? <ActivityShimmerOverlay>{dshLabel}</ActivityShimmerOverlay> : null}
-          </span>
+          <PrtsNeuronWorkingIcon />
+          <RunningStatusShimmerLabel>{dshLabel}</RunningStatusShimmerLabel>
           {backgroundWorktreeSetup ? (
             <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
           ) : null}
@@ -490,15 +574,13 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <T>Working...</T>
   );
   return (
-    <div className="border-b border-border/60 pb-2 pt-1">
-      <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
-        <span
-          ref={shimmer ? observeVisibleAnimation : undefined}
-          className="relative shrink-0 overflow-hidden whitespace-nowrap"
-        >
-          {label}
-          {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
-        </span>
+    <div data-running-status="true" className="border-b border-border/60 pb-2 pt-1">
+      <div
+        data-running-status-bar="true"
+        className="flex h-8 min-w-0 items-center gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums"
+      >
+        <PrtsNeuronWorkingIcon />
+        <RunningStatusShimmerLabel>{label}</RunningStatusShimmerLabel>
         {backgroundWorktreeSetup ? (
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
         ) : null}
