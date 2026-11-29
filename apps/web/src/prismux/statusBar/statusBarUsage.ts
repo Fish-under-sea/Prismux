@@ -234,6 +234,42 @@ export function formatCompactUsd(usd: number): string {
   return `$${Math.round(usd)}`;
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/**
+ * Formats a concise wall-clock last-refreshed time for status-bar popovers:
+ * - Same local calendar day: `HH:mm:ss` (e.g. `20:34:06`) so fast refreshes give immediate visual feedback.
+ * - Different local calendar day: `MM/DD HH:mm` (e.g. `11/28 23:45`).
+ */
+export function formatLastRefreshedTime(
+  timestampMs: number | null | undefined,
+  now = Date.now(),
+): string | null {
+  if (
+    timestampMs === null ||
+    timestampMs === undefined ||
+    !Number.isFinite(timestampMs) ||
+    timestampMs <= 0
+  ) {
+    return null;
+  }
+  const target = new Date(timestampMs);
+  if (Number.isNaN(target.getTime())) {
+    return null;
+  }
+  const ref = new Date(now);
+  const sameLocalDay =
+    target.getFullYear() === ref.getFullYear() &&
+    target.getMonth() === ref.getMonth() &&
+    target.getDate() === ref.getDate();
+  if (sameLocalDay) {
+    return `${pad2(target.getHours())}:${pad2(target.getMinutes())}:${pad2(target.getSeconds())}`;
+  }
+  return `${pad2(target.getMonth() + 1)}/${pad2(target.getDate())} ${pad2(target.getHours())}:${pad2(target.getMinutes())}`;
+}
+
 function readWindowUsedPercent(window: ServerProviderUsageWindow): number | null {
   if (typeof window.usedPercent === "number" && Number.isFinite(window.usedPercent)) {
     return clampPercent(window.usedPercent);

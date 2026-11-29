@@ -28,12 +28,14 @@ import {
   STATUS_BAR_SEGMENTED_GROUP_CLASS,
   statusBarSegmentedOptionClass,
 } from "./statusBarControlStyles";
+import { formatLastRefreshedTime } from "./statusBarUsage";
 
 export interface QuotaStatusPopoverProps {
   readonly summary: QuotaStatusSummary;
   readonly prefs: QuotaPreferences;
   readonly onPrefsChange: (next: QuotaPreferences) => void;
   readonly now: number;
+  readonly lastRefreshedAt?: number | null;
   readonly loading?: boolean;
   readonly creditsLoading?: boolean;
   readonly onRefresh?: (force: boolean) => Promise<void>;
@@ -89,6 +91,7 @@ export function QuotaStatusPopover({
   prefs,
   onPrefsChange,
   now,
+  lastRefreshedAt,
   loading = false,
   creditsLoading = false,
   onRefresh,
@@ -98,6 +101,7 @@ export function QuotaStatusPopover({
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(initialSelectedAgentId);
   const [refreshingLocal, setRefreshingLocal] = useState(false);
   const [justRefreshed, setJustRefreshed] = useState(false);
+  const [localRefreshedAt, setLocalRefreshedAt] = useState<number | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- Clears the refresh-confirmation flash timer on unmount.
@@ -137,6 +141,7 @@ export function QuotaStatusPopover({
     setRefreshingLocal(true);
     try {
       await onRefresh(true);
+      setLocalRefreshedAt(Date.now());
       setJustRefreshed(true);
       if (flashTimerRef.current !== null) {
         clearTimeout(flashTimerRef.current);
@@ -149,6 +154,20 @@ export function QuotaStatusPopover({
       setRefreshingLocal(false);
     }
   };
+
+  let latestSummaryFetchedAt: number | null = summary.fetchedAt;
+  for (const agent of summary.availableAgents) {
+    if (
+      agent.fetchedAt !== null &&
+      Number.isFinite(agent.fetchedAt) &&
+      (latestSummaryFetchedAt === null || agent.fetchedAt > latestSummaryFetchedAt)
+    ) {
+      latestSummaryFetchedAt = agent.fetchedAt;
+    }
+  }
+  const effectiveAllAgentsRefreshedAt =
+    lastRefreshedAt !== undefined ? lastRefreshedAt : (latestSummaryFetchedAt ?? localRefreshedAt);
+  const formattedAllAgentsRefreshed = formatLastRefreshedTime(effectiveAllAgentsRefreshedAt, now);
 
   const modeLabel = prefs.percentMode === "remaining" ? "剩余" : "已用";
 
@@ -164,6 +183,11 @@ export function QuotaStatusPopover({
 
   // View 3: Single-Agent Detail View (Fig 5)
   if (selectedAgent !== null) {
+    const detailRefreshedAt =
+      selectedAgent.fetchedAt !== null && effectiveAllAgentsRefreshedAt !== null
+        ? Math.max(selectedAgent.fetchedAt, effectiveAllAgentsRefreshedAt)
+        : (selectedAgent.fetchedAt ?? effectiveAllAgentsRefreshedAt);
+    const formattedDetailRefreshed = formatLastRefreshedTime(detailRefreshedAt, now);
     return (
       <div
         {...containerProps}
@@ -203,7 +227,15 @@ export function QuotaStatusPopover({
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {formattedDetailRefreshed ? (
+              <span
+                data-testid="quota-last-refreshed-at"
+                className="whitespace-nowrap text-2xs text-muted-foreground tabular-nums"
+              >
+                最近刷新 {formattedDetailRefreshed}
+              </span>
+            ) : null}
             {onRefresh ? (
               <button
                 type="button"
@@ -319,8 +351,8 @@ export function QuotaStatusPopover({
       {/* Top Header Bar (Fig 3 & Fig 4) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
-          <span className="text-[13.5px] font-semibold text-foreground">使用量</span>
-          <span className="text-xs text-muted-foreground">· 所有代理</span>
+          <span className="shrink-0 text-[13.5px] font-semibold text-foreground">使用量</span>
+          <span className="shrink-0 text-xs text-muted-foreground">· 所有代理</span>
           {onRefresh ? (
             <button
               type="button"
@@ -338,6 +370,14 @@ export function QuotaStatusPopover({
                 <RefreshCwIcon aria-hidden className={cn("size-3.5", isBusy && "animate-spin")} />
               )}
             </button>
+          ) : null}
+          {formattedAllAgentsRefreshed ? (
+            <span
+              data-testid="quota-last-refreshed-at"
+              className="truncate whitespace-nowrap text-2xs text-muted-foreground tabular-nums"
+            >
+              最近刷新 {formattedAllAgentsRefreshed}
+            </span>
           ) : null}
         </div>
 

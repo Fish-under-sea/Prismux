@@ -355,6 +355,23 @@ function defaultPoolSize(): number {
   return Math.max(MIN_WORKER_THREADS, Math.min(MAX_WORKER_THREADS, Math.floor(parallelism / 2)));
 }
 
+function sanitizeWorkerExecArgv(): string[] {
+  const filtered: string[] = [];
+  const argv = process.execArgv;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
+    if (arg === "--input-type") {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--input-type=")) {
+      continue;
+    }
+    filtered.push(arg);
+  }
+  return filtered;
+}
+
 class UsageScanWorkerPool {
   private readonly maxWorkers: number;
   private readonly slots = new Set<WorkerSlot>();
@@ -431,8 +448,10 @@ class UsageScanWorkerPool {
   private spawnSlot(): WorkerSlot | null {
     let worker: NodeWorkerThreads.Worker;
     try {
-      worker = new NodeWorkerThreads.Worker(WORKER_SCRIPT, { eval: true });
-      worker.unref();
+      worker = new NodeWorkerThreads.Worker(WORKER_SCRIPT, {
+        eval: true,
+        execArgv: sanitizeWorkerExecArgv(),
+      });
     } catch {
       this.workersDisabled = true;
       return null;
@@ -452,6 +471,9 @@ class UsageScanWorkerPool {
       if (task !== null && task.id === msg.id) {
         task.resolve(msg.result);
       }
+      if (!slot.busy) {
+        worker.unref();
+      }
       this.scheduleIdleShutdown(slot);
       this.pump();
     });
@@ -462,6 +484,7 @@ class UsageScanWorkerPool {
     };
     worker.on("error", onWorkerFailure);
     worker.on("exit", onWorkerFailure);
+    worker.unref();
 
     return slot;
   }
@@ -473,12 +496,14 @@ class UsageScanWorkerPool {
     }
     slot.busy = true;
     slot.currentTask = pending;
+    slot.worker.ref();
     try {
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node worker_threads Worker.postMessage has no targetOrigin parameter.
       slot.worker.postMessage({ id: pending.id, task: pending.task });
     } catch {
       slot.currentTask = null;
       slot.busy = false;
+      slot.worker.unref();
       pending.resolve(null);
       this.evictSlot(slot);
     }

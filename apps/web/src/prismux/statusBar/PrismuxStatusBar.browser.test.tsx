@@ -96,7 +96,9 @@ describe("PrismuxStatusBar (browser)", () => {
 
     // Never performs any unsolicited Antigravity / remote quota fetch.
     const fetchedUrls = fetchSpy.mock.calls.map(([input]) => String(input));
-    expect(fetchedUrls.filter((url) => !url.includes("/.well-known/prismux/environment"))).toEqual([]);
+    expect(fetchedUrls.filter((url) => !url.includes("/.well-known/prismux/environment"))).toEqual(
+      [],
+    );
   });
 
   it("highlights the active option in ResourcesStatusPopover [内存 | CPU | 名称] segmented switcher across clicks", async () => {
@@ -601,15 +603,21 @@ describe("PrismuxStatusBar (browser)", () => {
     });
 
     const usageRefreshCalls: number[] = [];
+    const initialUsageRefreshedAt = new Date(2026, 10, 29, 20, 10, 5).getTime();
+    const updatedUsageRefreshedAt = new Date(2026, 10, 29, 20, 12, 48).getTime();
     function UsageHarness() {
       const [summary, setSummary] = useState(() => makeUsageSummary(12_000, 90_000));
+      const [lastRefreshedAt, setLastRefreshedAt] = useState(initialUsageRefreshedAt);
       return (
         <UsageStatusPopover
           summary={summary}
+          now={updatedUsageRefreshedAt}
+          lastRefreshedAt={lastRefreshedAt}
           onClose={() => {}}
           onRefresh={async () => {
             usageRefreshCalls.push(usageRefreshCalls.length + 1);
             setSummary(makeUsageSummary(48_500, 126_500));
+            setLastRefreshedAt(updatedUsageRefreshedAt);
           }}
         />
       );
@@ -618,25 +626,32 @@ describe("PrismuxStatusBar (browser)", () => {
     await using usageScreen = await render(<UsageHarness />);
     const usagePopover = usageScreen.getByTestId("prismux-usage-popover").element() as HTMLElement;
     expect(usagePopover.textContent).toContain("12.0K tok");
+    expect(usageScreen.getByTestId("usage-last-refreshed-at").element().textContent).toContain(
+      "最近刷新 20:10:05",
+    );
 
     // Click Refresh ONCE -> hot-updates in-place immediately without second click or reopening!
     await userEvent.click(usageScreen.getByTestId("usage-refresh-button"));
     expect(usageRefreshCalls).toHaveLength(1);
     expect(usagePopover.textContent).toContain("48.5K tok");
+    expect(usageScreen.getByTestId("usage-last-refreshed-at").element().textContent).toContain(
+      "最近刷新 20:12:48",
+    );
     expect(usageScreen.getByTestId("usage-refresh-button").element().textContent).toContain(
       "已刷新",
     );
 
     // Same first-click hot-reload guarantee for QuotaStatusPopover (both list & detail views)
-    const now = Date.parse("2026-11-26T12:00:00Z");
-    const makeQuota = (usedPercent: number) =>
+    const quotaInitialTs = new Date(2026, 10, 29, 20, 15, 0).getTime();
+    const quotaUpdatedTs = new Date(2026, 10, 29, 20, 16, 22).getTime();
+    const makeQuota = (usedPercent: number, fetchedAt: number) =>
       aggregateQuotaSummary(
         {
           ok: true,
           cached: false,
           cacheTtlMs: 900_000,
-          fetchedAt: now,
-          fetchedAtIso: new Date(now).toISOString(),
+          fetchedAt,
+          fetchedAtIso: new Date(fetchedAt).toISOString(),
           providers: [],
           antigravity: {
             id: "antigravity",
@@ -648,8 +663,8 @@ describe("PrismuxStatusBar (browser)", () => {
             available: true,
             executablePath: "C:\\Users\\Fish\\AppData\\Local\\agy\\bin\\agy.exe",
             remainingCredits: 100,
-            fetchedAt: now,
-            fetchedAtIso: new Date(now).toISOString(),
+            fetchedAt,
+            fetchedAtIso: new Date(fetchedAt).toISOString(),
             error: null,
             windows: [
               {
@@ -668,12 +683,12 @@ describe("PrismuxStatusBar (browser)", () => {
           },
         },
         [],
-        now,
+        quotaUpdatedTs,
       );
 
     const quotaRefreshCalls: boolean[] = [];
     function QuotaHarness() {
-      const [summary, setSummary] = useState(() => makeQuota(10));
+      const [summary, setSummary] = useState(() => makeQuota(10, quotaInitialTs));
       const [prefs, setPrefs] = useState<QuotaPreferences>({
         viewMode: "detailed",
         percentMode: "used",
@@ -683,10 +698,10 @@ describe("PrismuxStatusBar (browser)", () => {
           summary={summary}
           prefs={prefs}
           onPrefsChange={setPrefs}
-          now={now}
+          now={quotaUpdatedTs}
           onRefresh={async (force) => {
             quotaRefreshCalls.push(force);
-            setSummary(makeQuota(37));
+            setSummary(makeQuota(37, quotaUpdatedTs));
           }}
         />
       );
@@ -695,10 +710,16 @@ describe("PrismuxStatusBar (browser)", () => {
     await using quotaScreen = await render(<QuotaHarness />);
     const quotaPopover = quotaScreen.getByTestId("prismux-quota-popover").element() as HTMLElement;
     expect(quotaPopover.textContent).toContain("10%");
+    expect(quotaScreen.getByTestId("quota-last-refreshed-at").element().textContent).toContain(
+      "最近刷新 20:15:00",
+    );
 
     // Click Refresh ONCE -> forces fresh fetch (force=true) and hot-updates in-place immediately!
     await userEvent.click(quotaScreen.getByTestId("quota-refresh-button"));
     expect(quotaRefreshCalls).toEqual([true]);
     expect(quotaPopover.textContent).toContain("37%");
+    expect(quotaScreen.getByTestId("quota-last-refreshed-at").element().textContent).toContain(
+      "最近刷新 20:16:22",
+    );
   });
 });

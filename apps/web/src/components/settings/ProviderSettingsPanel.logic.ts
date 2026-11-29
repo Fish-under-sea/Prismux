@@ -157,8 +157,7 @@ export function isCoreDefaultProviderInstance(
 ): boolean {
   return (
     instanceId === defaultInstanceIdForDriver(driver) &&
-    (isUnconfiguredDefaultInstanceEnabled(instanceId) ||
-      resolveProviderInstanceEnabled({ driver }))
+    (isUnconfiguredDefaultInstanceEnabled(instanceId) || resolveProviderInstanceEnabled({ driver }))
   );
 }
 
@@ -329,7 +328,7 @@ export function buildProviderRemovalMutation(input: {
 
 export const DSH_DEFAULT_DISPLAY_NAME = "DSH";
 export const DSH_DEFAULT_COMMAND_PATH = "dsh";
-export const DSH_DEFAULT_COMMAND_ARGS = ["acp"] as const;
+export const DSH_DEFAULT_COMMAND_ARGS = ["--profile", "acp"] as const;
 export const DSH_DEFAULT_HOMEPAGE_URL = "https://github.com/deepseek-ai/deepseek-harness";
 
 export function normalizeProviderInstanceForSave(input: {
@@ -371,8 +370,7 @@ export function normalizeProviderInstanceForSave(input: {
           ...rawConfig,
           source: "local",
           commandPath: rawCommandPath.length > 0 ? rawCommandPath : DSH_DEFAULT_COMMAND_PATH,
-          commandArgs:
-            existingArgs.length > 0 ? existingArgs : [...DSH_DEFAULT_COMMAND_ARGS],
+          commandArgs: existingArgs.length > 0 ? existingArgs : [...DSH_DEFAULT_COMMAND_ARGS],
           homepageUrl: existingHomepage.length > 0 ? existingHomepage : DSH_DEFAULT_HOMEPAGE_URL,
         },
       };

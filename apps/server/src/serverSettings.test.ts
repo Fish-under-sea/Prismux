@@ -3428,7 +3428,7 @@ it.effect(
           config: {
             source: "local",
             commandPath: "dsh",
-            commandArgs: ["acp"],
+            commandArgs: ["--profile", "acp"],
             homepageUrl: "https://github.com/deepseek-ai/deepseek-harness",
           },
         });
@@ -3628,7 +3628,7 @@ it.effect(
           config: {
             source: "local",
             commandPath: "dsh",
-            commandArgs: ["acp"],
+            commandArgs: ["--profile", "acp"],
             homepageUrl: "https://github.com/deepseek-ai/deepseek-harness",
           },
         });
@@ -3654,7 +3654,7 @@ it.effect(
           config: {
             source: "local",
             commandPath: "dsh",
-            commandArgs: ["acp"],
+            commandArgs: ["--profile", "acp"],
             homepageUrl: "https://github.com/deepseek-ai/deepseek-harness",
           },
         },

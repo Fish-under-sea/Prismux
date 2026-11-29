@@ -32,6 +32,7 @@ import { formatMalformedUsageWarning } from "@prismux/core-shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import { AntigravityUsage } from "../provider/Drivers/AntigravityUsage.ts";
 import type { ProviderDriver } from "@prismux/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@prismux/provider-core/server/instanceEnvironment";
 import type {
@@ -41,11 +42,7 @@ import type {
 } from "@prismux/provider-core/server/usage";
 import { BUNDLED_LITELLM_RATES_DOCUMENT } from "./bundledLitellmRates.ts";
 import { canonicalModelFilter, resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
-import {
-  createOverrideRateTable,
-  parseRateTable,
-  type RateTable,
-} from "./usagePricing.ts";
+import { createOverrideRateTable, parseRateTable, type RateTable } from "./usagePricing.ts";
 import {
   DESKTOP_HOST_SCOPE_ENV,
   listTranscriptFiles,
@@ -282,7 +279,8 @@ export const make = Effect.gen(function* () {
   let rates: RateTable = BUNDLED_LITELLM_RATES;
   let ratesFetchedAtMs: number | null = null;
   let ratesLastFailedAtMs: number | null = null;
-  let ratesStatus: UsagePricing["status"] = BUNDLED_LITELLM_RATES.size > 0 ? "cached" : "unavailable";
+  let ratesStatus: UsagePricing["status"] =
+    BUNDLED_LITELLM_RATES.size > 0 ? "cached" : "unavailable";
   const ratesLock = yield* Semaphore.make(1);
 
   const pricing = (): UsagePricing => ({
@@ -593,7 +591,9 @@ export const make = Effect.gen(function* () {
       fiber.addObserver(() => pendingPersists.delete(fiber));
     }),
   );
+  const antigravityUsage = Context.getOrUndefined(readerContext, AntigravityUsage);
   const awaitPersisted = Effect.suspend(() => Fiber.awaitAll([...pendingPersists])).pipe(
+    Effect.andThen(antigravityUsage?.awaitPersisted ?? Effect.void),
     Effect.asVoid,
   );
   yield* Effect.addFinalizer(() => awaitPersisted);
@@ -962,10 +962,9 @@ export const make = Effect.gen(function* () {
       );
       return { scannedDirs: scanned, fromMemory };
     });
-    const [{ scannedDirs, fromMemory }] = yield* Effect.all(
-      [collect, Effect.void],
-      { concurrency: 2 },
-    );
+    const [{ scannedDirs, fromMemory }] = yield* Effect.all([collect, Effect.void], {
+      concurrency: 2,
+    });
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
@@ -996,28 +995,30 @@ export const make = Effect.gen(function* () {
     let cacheScanSteps = 0;
     for (const { provider, dir, files } of scannedDirs) {
       const retainedFiles = [...(files ?? [])];
-      const livePaths = new Set(retainedFiles.map((file) => file.path));
-      const isRetained = withinDir(dir);
-      for (const [filePath, entry] of fileCache) {
-        cacheScanSteps += 1;
-        if (cacheScanSteps % AGGREGATION_YIELD_INTERVAL === 0) {
-          yield* Effect.yieldNow;
+      if (transcriptFormats.has(provider) && fileCache.size > 0) {
+        const livePaths = new Set(retainedFiles.map((file) => file.path));
+        const isRetained = withinDir(dir);
+        for (const [filePath, entry] of fileCache) {
+          cacheScanSteps += 1;
+          if (cacheScanSteps % AGGREGATION_YIELD_INTERVAL === 0) {
+            yield* Effect.yieldNow;
+          }
+          if (
+            entry.provider !== provider ||
+            entry.mtimeMs < retainedSinceMs ||
+            livePaths.has(filePath) ||
+            !isRetained(filePath)
+          )
+            continue;
+          retainedFiles.push({
+            path: filePath,
+            records:
+              entry.tailRecords.length === 0
+                ? entry.records
+                : [...entry.records, ...entry.tailRecords],
+            malformedRecords: entry.malformedRecords,
+          });
         }
-        if (
-          entry.provider !== provider ||
-          entry.mtimeMs < retainedSinceMs ||
-          livePaths.has(filePath) ||
-          !isRetained(filePath)
-        )
-          continue;
-        retainedFiles.push({
-          path: filePath,
-          records:
-            entry.tailRecords.length === 0
-              ? entry.records
-              : [...entry.records, ...entry.tailRecords],
-          malformedRecords: entry.malformedRecords,
-        });
       }
       filesByDir.push(retainedFiles);
     }
@@ -1047,27 +1048,8 @@ export const make = Effect.gen(function* () {
       cacheDirty = true;
     }
 
-    // The models priced below, as UsageAggregator resolves them: an alias replaces rateModel.
-    const rateModels = new Set<string>();
-    let rateScanRecords = 0;
-    for (const files of filesByDir) {
-      for (const file of files) {
-        for (const record of file.records) {
-          rateScanRecords += 1;
-          if (rateScanRecords % AGGREGATION_YIELD_INTERVAL === 0) {
-            yield* Effect.yieldNow;
-          }
-          const alias = modelAliases.get(record.model);
-          const model = alias ?? record.model;
-          if (priceOverrides.has(model.trim())) continue;
-          rateModels.add(alias === undefined ? (record.rateModel ?? model) : model);
-        }
-      }
-    }
     // Zero silent outbound pricing fetches during summary reads: use bundled snapshot + saved local cache.
     // Users refresh remote pricing explicitly via `UsageService.refreshRates`.
-    void rateModels;
-
     const summaryPricing = pricing();
 
     const aggregator = new UsageAggregator({

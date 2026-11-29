@@ -1083,4 +1083,140 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(missingGemini.status, "not_installed");
     assert.equal(rpcCalls, 0, "uninstalled CLI must short-circuit via pure-FS before CoreRpcClient");
   });
+
+  test("Daemon DSH discovery supports Official DeepSeek Harness Desktop (app.asar/dsh), DSH Desktop Stable (asar:false), DSH Desktop Beta, and validates explicit bootstrap", () => {
+    const buildAsar = (entries: Record<string, string>): Buffer => {
+      const tree: { files: Record<string, unknown> } = { files: {} };
+      const chunks: Buffer[] = [];
+      let offset = 0;
+      for (const [rel, content] of Object.entries(entries)) {
+        const buf = Buffer.from(content, "utf8");
+        const parts = rel.split("/");
+        let cursor = tree.files;
+        for (let i = 0; i < parts.length - 1; i += 1) {
+          const seg = parts[i]!;
+          if (!cursor[seg] || typeof cursor[seg] !== "object") {
+            cursor[seg] = { files: {} };
+          }
+          cursor = (cursor[seg] as { files: Record<string, unknown> }).files;
+        }
+        cursor[parts.at(-1)!] = { size: buf.length, offset: String(offset) };
+        chunks.push(buf);
+        offset += buf.length;
+      }
+      const jsonBytes = Buffer.from(JSON.stringify(tree), "utf8");
+      const aligned = Math.ceil(jsonBytes.length / 4) * 4;
+      const hdr = Buffer.alloc(16 + aligned);
+      hdr.writeUInt32LE(4, 0);
+      hdr.writeUInt32LE(aligned + 8, 4);
+      hdr.writeUInt32LE(aligned + 4, 8);
+      hdr.writeUInt32LE(jsonBytes.length, 12);
+      jsonBytes.copy(hdr, 16);
+      return Buffer.concat([hdr, ...chunks]);
+    };
+
+    // 1. Official DeepSeek Harness Desktop (`app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js`)
+    const officialRoot = makeTempDir("pmx-dsh-official-");
+    const officialLocal = join(officialRoot, "AppData", "Local");
+    const officialDir = join(officialLocal, "Programs", "DeepSeek Harness");
+    const officialRes = join(officialDir, "resources");
+    mkdirSync(officialRes, { recursive: true });
+    const officialExe = join(officialDir, "DeepSeek Harness.exe");
+    writeFileSync(officialExe, "MZ", "utf8");
+    const officialAsar = join(officialRes, "app.asar");
+    writeFileSync(
+      officialAsar,
+      buildAsar({
+        "package.json": JSON.stringify({ name: "@deepseek-ai/dsh-desktop", version: "0.2.3-alpha.3" }),
+        "dsh/node_modules/@deepseek-ai/dsh/package.json": JSON.stringify({
+          name: "@deepseek-ai/dsh",
+          version: "0.2.3-alpha.3"
+        }),
+        "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js": "export {};"
+      })
+    );
+
+    const foundOfficial = findPackagedDshDesktopCli(
+      { USERPROFILE: officialRoot, LOCALAPPDATA: officialLocal },
+      "win32",
+      officialRoot,
+      { scanRegistry: false, bypassCache: true }
+    );
+    assert.equal(foundOfficial?.executablePath, officialExe);
+    assert.equal(
+      foundOfficial?.bootstrapPath,
+      join(officialAsar, "dsh", "node_modules", "@deepseek-ai", "dsh-desktop-host", "lib", "cli.js")
+    );
+    assert.equal(
+      resolveDshInstalledVersionFastSync({
+        binaryPath: officialExe,
+        bootstrapPath: foundOfficial?.bootstrapPath,
+        platform: "win32",
+        env: { LOCALAPPDATA: officialLocal },
+        homeDir: officialRoot
+      }),
+      "0.2.3-alpha.3"
+    );
+
+    // Invalid explicit DSH_DESKTOP_DSH_BOOTSTRAP MUST NOT be trusted blindly
+    const badExplicit = findPackagedDshDesktopCli(
+      {
+        DSH_DESKTOP_APP_EXECUTABLE: officialExe,
+        DSH_DESKTOP_DSH_BOOTSTRAP: join(officialAsar, "lib", "desktop-cli.js")
+      },
+      "win32",
+      officialRoot,
+      { scanRegistry: false, bypassCache: true }
+    );
+    assert.equal(badExplicit, null);
+
+    // Explicit DSH_DESKTOP_APP_EXECUTABLE alone auto-resolves official bootstrap
+    const inferredExplicit = findPackagedDshDesktopCli(
+      { DSH_DESKTOP_APP_EXECUTABLE: officialExe },
+      "win32",
+      officialRoot,
+      { scanRegistry: false, bypassCache: true }
+    );
+    assert.equal(inferredExplicit?.executablePath, officialExe);
+    assert.equal(
+      inferredExplicit?.bootstrapPath,
+      join(officialAsar, "dsh", "node_modules", "@deepseek-ai", "dsh-desktop-host", "lib", "cli.js")
+    );
+
+    // 2. DSH Desktop Stable (`asar: false` -> `resources/app/lib/desktop-cli.js`)
+    const stableRoot = makeTempDir("pmx-dsh-stable-");
+    const stableLocal = join(stableRoot, "AppData", "Local");
+    const stableDir = join(stableLocal, "Programs", "DSH Desktop");
+    const stableAppDir = join(stableDir, "resources", "app");
+    mkdirSync(join(stableAppDir, "lib"), { recursive: true });
+    mkdirSync(join(stableAppDir, "node_modules", "@deepseek-ai", "dsh"), { recursive: true });
+    const stableExe = join(stableDir, "DSH Desktop.exe");
+    const stableBootstrap = join(stableAppDir, "lib", "desktop-cli.js");
+    writeFileSync(stableExe, "MZ", "utf8");
+    writeFileSync(stableBootstrap, "export {};", "utf8");
+    writeFileSync(
+      join(stableAppDir, "node_modules", "@deepseek-ai", "dsh", "package.json"),
+      JSON.stringify({ name: "@deepseek-ai/dsh", version: "0.2.1-rc.3" }),
+      "utf8"
+    );
+
+    const foundStable = findPackagedDshDesktopCli(
+      { USERPROFILE: stableRoot, LOCALAPPDATA: stableLocal },
+      "win32",
+      stableRoot,
+      { scanRegistry: false, bypassCache: true }
+    );
+    assert.equal(foundStable?.executablePath, stableExe);
+    assert.equal(foundStable?.bootstrapPath, stableBootstrap);
+    assert.equal(
+      resolveDshInstalledVersionFastSync({
+        binaryPath: stableExe,
+        bootstrapPath: stableBootstrap,
+        platform: "win32",
+        env: { LOCALAPPDATA: stableLocal },
+        homeDir: stableRoot
+      }),
+      "0.2.1-rc.3"
+    );
+  });
 });

@@ -16,6 +16,7 @@ import { STATUS_BAR_ACTION_BUTTON_CLASS } from "./statusBarControlStyles";
 import {
   formatCompactUsageTokens,
   formatCompactUsd,
+  formatLastRefreshedTime,
   type StatusBarUsageSummary,
 } from "./statusBarUsage";
 import type { StatusBarUsagePreferences } from "./statusBarVisibility";
@@ -27,6 +28,7 @@ export interface UsageStatusPopoverProps {
   readonly prefs?: StatusBarUsagePreferences;
   readonly onPrefsChange?: (next: StatusBarUsagePreferences) => void;
   readonly now?: number;
+  readonly lastRefreshedAt?: number | null;
   readonly loading?: boolean;
   readonly onRefresh?: () => Promise<void>;
   readonly onClose: () => void;
@@ -35,6 +37,8 @@ export interface UsageStatusPopoverProps {
 
 export function UsageStatusPopover({
   summary,
+  now,
+  lastRefreshedAt,
   loading = false,
   onRefresh,
   onClose,
@@ -42,6 +46,7 @@ export function UsageStatusPopover({
 }: UsageStatusPopoverProps) {
   const [refreshingLocal, setRefreshingLocal] = useState(false);
   const [justRefreshed, setJustRefreshed] = useState(false);
+  const [localRefreshedAt, setLocalRefreshedAt] = useState<number | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -57,6 +62,7 @@ export function UsageStatusPopover({
     setRefreshingLocal(true);
     try {
       await onRefresh();
+      setLocalRefreshedAt(Date.now());
       setJustRefreshed(true);
       if (flashTimerRef.current !== null) {
         clearTimeout(flashTimerRef.current);
@@ -71,6 +77,12 @@ export function UsageStatusPopover({
   };
 
   const isBusy = loading || refreshingLocal;
+  const effectiveLastRefreshedAt =
+    lastRefreshedAt !== undefined ? lastRefreshedAt : localRefreshedAt;
+  const formattedLastRefreshed = formatLastRefreshedTime(
+    effectiveLastRefreshedAt,
+    now ?? effectiveLastRefreshedAt ?? 0,
+  );
   const { telemetry } = summary;
   const hasTelemetryData =
     telemetry.todayTokens > 0 ||
@@ -101,7 +113,15 @@ export function UsageStatusPopover({
           <GaugeIcon aria-hidden className="size-3.5 shrink-0 text-foreground" />
           <span className="truncate text-xs font-semibold text-foreground">用量总览</span>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-2">
+          {formattedLastRefreshed ? (
+            <span
+              data-testid="usage-last-refreshed-at"
+              className="whitespace-nowrap text-2xs text-muted-foreground tabular-nums"
+            >
+              最近刷新 {formattedLastRefreshed}
+            </span>
+          ) : null}
           {onRefresh ? (
             <button
               type="button"
@@ -124,10 +144,7 @@ export function UsageStatusPopover({
 
       {/* Real Local Usage Telemetry (Today & 7-Day Tokens / Calls / Cache / Cost) */}
       {hasTelemetryData ? (
-        <div
-          data-testid="prismux-usage-telemetry-section"
-          className="flex flex-col gap-2"
-        >
+        <div data-testid="prismux-usage-telemetry-section" className="flex flex-col gap-2">
           <div className="grid grid-cols-3 gap-1.5 text-xs tabular-nums">
             <div className="rounded-lg border border-border/70 bg-muted/35 p-2">
               <div className="text-[11px] text-muted-foreground">今日用量</div>
@@ -135,7 +152,9 @@ export function UsageStatusPopover({
                 {formatCompactUsageTokens(telemetry.todayTokens)}
               </div>
               <div className="text-[10px] text-muted-foreground">
-                {telemetry.todayCostUsd > 0 ? `约 ${formatCompactUsd(telemetry.todayCostUsd)}` : "按本地记录"}
+                {telemetry.todayCostUsd > 0
+                  ? `约 ${formatCompactUsd(telemetry.todayCostUsd)}`
+                  : "按本地记录"}
               </div>
             </div>
             <div className="rounded-lg border border-border/70 bg-muted/35 p-2">

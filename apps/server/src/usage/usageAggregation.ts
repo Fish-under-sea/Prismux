@@ -390,6 +390,7 @@ export class UsageAggregator {
   readonly #callLogs: PendingCallLog[] = [];
   readonly #callLogOccurrences = new Map<string, number>();
   readonly #maxCallLogs: number;
+  #minKeptCallLogTimestampMs = -Infinity;
   readonly #toDay: (timestampMs: number) => string;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
   readonly #options: AggregateOptions;
@@ -493,6 +494,9 @@ export class UsageAggregator {
     if (this.#callLogs.length > this.#maxCallLogs) {
       this.#callLogs.length = this.#maxCallLogs;
     }
+    if (this.#callLogs.length === this.#maxCallLogs && this.#maxCallLogs > 0) {
+      this.#minKeptCallLogTimestampMs = this.#callLogs[this.#maxCallLogs - 1]!.timestampMs;
+    }
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord, timing?: UsageRecordTiming): void {
@@ -537,7 +541,7 @@ export class UsageAggregator {
     }
     if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
 
-    if (this.#maxCallLogs > 0) {
+    if (this.#maxCallLogs > 0 && record.timestampMs >= this.#minKeptCallLogTimestampMs) {
       this.#callLogs.push({
         timestampMs: record.timestampMs,
         entry: buildUsageCallLog({

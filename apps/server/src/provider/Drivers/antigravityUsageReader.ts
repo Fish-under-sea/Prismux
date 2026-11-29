@@ -1,58 +1,100 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - Effect's File.Info has no ctime, which the cache fingerprint needs.
+// @effect-diagnostics nodeBuiltinImport:off - Effect's File.Info has no ctime, which the cache fingerprint needs; direct node:sqlite and dirent walks avoid per-file worker spawns.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
-import { pipe } from "effect/Function";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeUtil from "node:util";
 
 import type { UsageRecord } from "@prismux/provider-core/server/usage";
-import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
+
+import {
+  getAntigravityUsageWorkerConcurrency,
+  readAntigravityDbWithWorker,
+  type AntigravityDecodedDatabase,
+  type AntigravityUsageCandidate,
+} from "./antigravityUsageWorker.ts";
 
 type FieldValue = number | bigint | Uint8Array;
 type Fields = Map<number, FieldValue[]>;
 
-function fields(bytes: Uint8Array): Fields {
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+
+const GEN_ROOT_KEYS: ReadonlySet<number> = new Set([1]);
+const GEN_DATA_KEYS: ReadonlySet<number> = new Set([3, 4, 9, 11, 12, 17, 19, 21]);
+const STEP_DATA_KEYS: ReadonlySet<number> = new Set([1, 6, 7, 8, 9, 20, 24, 28]);
+const USAGE_KEYS: ReadonlySet<number> = new Set([1, 2, 3, 4, 5, 7, 9, 10, 11, 12]);
+const RETRY_KEYS: ReadonlySet<number> = new Set([2]);
+const STEP_MODEL_KEYS: ReadonlySet<number> = new Set([1, 8, 12]);
+const STEP_REF_KEYS: ReadonlySet<number> = new Set([3]);
+const TIMESTAMP_KEYS: ReadonlySet<number> = new Set([1, 2]);
+const GEN_F9_KEYS: ReadonlySet<number> = new Set([4]);
+const TRAJ_ROOT_KEYS: ReadonlySet<number> = new Set([2]);
+
+function fields(bytes: Uint8Array, allowedKeys?: ReadonlySet<number>): Fields {
   let offset = 0;
+  const len = bytes.length;
   const result: Fields = new Map();
-  const varint = () => {
-    let value = 0n;
-    for (let shift = 0n; shift < 70n; shift += 7n) {
+  const varint = (): number | bigint => {
+    let b = bytes[offset++];
+    if (b === undefined) throw new Error("Invalid Antigravity protobuf varint");
+    if (b < 128) return b;
+    let value = b & 127;
+    b = bytes[offset++];
+    if (b === undefined) throw new Error("Invalid Antigravity protobuf varint");
+    if (b < 128) return value | (b << 7);
+    value |= (b & 127) << 7;
+    b = bytes[offset++];
+    if (b === undefined) throw new Error("Invalid Antigravity protobuf varint");
+    if (b < 128) return value | (b << 14);
+    value |= (b & 127) << 14;
+    b = bytes[offset++];
+    if (b === undefined) throw new Error("Invalid Antigravity protobuf varint");
+    if (b < 128) return value | (b << 21);
+    value |= (b & 127) << 21;
+    let big = BigInt(value);
+    for (let shift = 28n; shift < 70n; shift += 7n) {
       const byte = bytes[offset++];
       if (byte === undefined || (shift === 63n && byte > 1)) {
         throw new Error("Invalid Antigravity protobuf varint");
       }
-      value |= BigInt(byte & 127) << shift;
+      big |= BigInt(byte & 127) << shift;
       if (byte < 128) {
-        return value > BigInt(Number.MAX_SAFE_INTEGER) ? value : Number(value);
+        return big > BigInt(Number.MAX_SAFE_INTEGER) ? big : Number(big);
       }
     }
     throw new Error("Invalid Antigravity protobuf varint");
   };
-  while (offset < bytes.length) {
+  while (offset < len) {
     const tag = varint();
     if (typeof tag !== "number") throw new Error("Invalid protobuf field");
     const number = Math.floor(tag / 8);
     const wire = tag % 8;
     if (number === 0) throw new Error("Invalid protobuf field");
-    let value: FieldValue;
     if (wire === 0) {
-      value = varint();
+      const value = varint();
+      if (allowedKeys === undefined || allowedKeys.has(number)) {
+        const entries = result.get(number);
+        if (entries === undefined) result.set(number, [value]);
+        else entries.push(value);
+      }
     } else if (wire === 1 || wire === 5 || wire === 2) {
       const length = wire === 2 ? varint() : wire === 1 ? 8 : 4;
       if (typeof length !== "number") throw new Error("Invalid protobuf field length");
-      if (length > bytes.length - offset) throw new Error("Truncated protobuf field");
-      value = bytes.subarray(offset, offset + length);
+      if (length > len - offset) throw new Error("Truncated protobuf field");
+      if (wire === 2 && (allowedKeys === undefined || allowedKeys.has(number))) {
+        const value = bytes.subarray(offset, offset + length);
+        const entries = result.get(number);
+        if (entries === undefined) result.set(number, [value]);
+        else entries.push(value);
+      }
       offset += length;
-      if (wire !== 2) continue;
     } else {
       throw new Error("Unsupported protobuf wire type");
     }
-    const entries = result.get(number) ?? [];
-    entries.push(value);
-    result.set(number, entries);
   }
   return result;
 }
@@ -65,13 +107,13 @@ const bytesAt = (value: Fields, key: number) => {
   const entry = value.get(key)?.[0];
   return entry instanceof Uint8Array ? entry : undefined;
 };
-const nested = (value: Fields, key: number) => {
+const nested = (value: Fields, key: number, allowedKeys?: ReadonlySet<number>) => {
   const bytes = bytesAt(value, key);
-  return bytes === undefined ? new Map<number, FieldValue[]>() : fields(bytes);
+  return bytes === undefined ? new Map<number, FieldValue[]>() : fields(bytes, allowedKeys);
 };
 const textAt = (value: Fields, key: number) => {
   const bytes = bytesAt(value, key);
-  return bytes === undefined ? "" : new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim();
+  return bytes === undefined ? "" : UTF8_DECODER.decode(bytes).trim();
 };
 const timestamp = (value: Fields) => {
   const seconds = numberAt(value, 1);
@@ -82,11 +124,15 @@ const MAX_CALL_DURATION_MS = 60 * 60 * 1000;
 /** Antigravity `steps.step_type` for the planner LLM response step directly paired with `gen_metadata`. */
 const PLANNER_RESPONSE_STEP_TYPE = 15;
 
-const safeNested = (value: Fields, key: number): Fields | null => {
+const safeNested = (
+  value: Fields,
+  key: number,
+  allowedKeys?: ReadonlySet<number>,
+): Fields | null => {
   const bytes = bytesAt(value, key);
   if (bytes === undefined || bytes.length === 0) return null;
   try {
-    return fields(bytes);
+    return fields(bytes, allowedKeys);
   } catch {
     return null;
   }
@@ -225,6 +271,35 @@ function rememberModel(models: Map<number, string | null>, id: number, model: st
   models.set(id, previous === undefined || previous === model ? model : null);
 }
 
+interface DecodedUsageFields {
+  readonly modelId: number;
+  readonly uncachedInputTokens: number;
+  readonly outputField3: number;
+  readonly cacheCreationTokens: number;
+  readonly cachedInputTokens: number;
+  readonly reasoningField9: number;
+  readonly outputField10: number;
+  readonly key11: string;
+  readonly key12: string;
+  readonly key7: string;
+}
+
+function decodeUsageFields(usageBytes: Uint8Array): DecodedUsageFields {
+  const parsed = fields(usageBytes, USAGE_KEYS);
+  return {
+    modelId: numberAt(parsed, 1),
+    uncachedInputTokens: numberAt(parsed, 2),
+    outputField3: numberAt(parsed, 3),
+    cacheCreationTokens: numberAt(parsed, 4),
+    cachedInputTokens: numberAt(parsed, 5),
+    reasoningField9: numberAt(parsed, 9),
+    outputField10: numberAt(parsed, 10),
+    key11: textAt(parsed, 11),
+    key12: textAt(parsed, 12),
+    key7: textAt(parsed, 7),
+  };
+}
+
 interface Metadata {
   model: string;
   modelId: number;
@@ -236,36 +311,42 @@ interface Metadata {
   genIdx: number | null;
   /** For `steps` rows, `steps.step_type` when the column exists. */
   stepType: number | null;
-  usages: Fields[];
+  usages: DecodedUsageFields[];
 }
 
 function metadata(bytes: Uint8Array, step: boolean, stepType: number | null = null): Metadata {
-  const root = fields(bytes);
+  const root = fields(bytes, step ? STEP_DATA_KEYS : GEN_ROOT_KEYS);
   if (!step && bytesAt(root, 1) === undefined) {
     throw new Error("Missing Antigravity generation metadata");
   }
-  const data = step ? root : nested(root, 1);
-  const model = step ? nested(data, 24) : data;
-  const usage = bytesAt(data, step ? 9 : 4);
-  // Copy the usage bytes: subarrays kept in usages would hold each row's whole blob alive.
-  const primaryUsage = usage === undefined ? undefined : fields(usage.slice());
+  const data = step ? root : nested(root, 1, GEN_DATA_KEYS);
+  const model = step ? nested(data, 24, STEP_MODEL_KEYS) : data;
+  const usageBytes = bytesAt(data, step ? 9 : 4);
+  const primaryUsage = usageBytes === undefined ? undefined : decodeUsageFields(usageBytes);
   const usages = primaryUsage === undefined ? [] : [primaryUsage];
   for (const retry of data.get(step ? 28 : 17) ?? []) {
     if (!(retry instanceof Uint8Array)) throw new Error("Invalid retry metadata");
-    const retryUsage = bytesAt(fields(retry), 2);
-    if (retryUsage !== undefined) usages.push(fields(retryUsage.slice()));
+    const retryUsage = bytesAt(fields(retry, RETRY_KEYS), 2);
+    if (retryUsage !== undefined) usages.push(decodeUsageFields(retryUsage));
   }
-  const names = [textAt(model, step ? 12 : 19), textAt(model, step ? 8 : 21)].map(modelName);
+  const nameA = modelName(textAt(model, step ? 12 : 19));
+  const nameB = modelName(textAt(model, step ? 8 : 21));
+  let resolvedModel = "";
+  if (isConcreteModel(nameA)) resolvedModel = nameA;
+  else if (isConcreteModel(nameB)) resolvedModel = nameB;
+  else if (nameA && !/^model[_-]/.test(nameA)) resolvedModel = nameA;
+  else if (nameB && !/^model[_-]/.test(nameB)) resolvedModel = nameB;
+
   let timestampMs: number | null;
   let ttftMs: number | null = null;
   let durationMs: number | null = null;
   let genIdx: number | null = null;
 
   if (step) {
-    const startedAtMs = timestamp(nested(data, 1));
-    const firstTokenAtMs = timestamp(nested(data, 6));
-    const streamEndAtMs = timestamp(nested(data, 7));
-    const completedAtMs = timestamp(nested(data, 8));
+    const startedAtMs = timestamp(nested(data, 1, TIMESTAMP_KEYS));
+    const firstTokenAtMs = timestamp(nested(data, 6, TIMESTAMP_KEYS));
+    const streamEndAtMs = timestamp(nested(data, 7, TIMESTAMP_KEYS));
+    const completedAtMs = timestamp(nested(data, 8, TIMESTAMP_KEYS));
     timestampMs = completedAtMs ?? streamEndAtMs ?? firstTokenAtMs ?? startedAtMs;
     if (
       startedAtMs !== null &&
@@ -284,7 +365,7 @@ function metadata(bytes: Uint8Array, step: boolean, stepType: number | null = nu
     ) {
       durationMs = endForDuration - startedAtMs;
     }
-    const stepRef = safeNested(data, 20);
+    const stepRef = safeNested(data, 20, STEP_REF_KEYS);
     if (stepRef !== null && stepRef.has(3)) {
       const linkedIdx = stepRef.get(3)?.[0];
       if (typeof linkedIdx === "number" && Number.isSafeInteger(linkedIdx) && linkedIdx >= 0) {
@@ -292,7 +373,7 @@ function metadata(bytes: Uint8Array, step: boolean, stepType: number | null = nu
       }
     }
   } else {
-    timestampMs = timestamp(nested(nested(data, 9), 4));
+    timestampMs = timestamp(nested(nested(data, 9, GEN_F9_KEYS), 4, TIMESTAMP_KEYS));
     // Antigravity `gen_metadata.data -> f1` stores `google.protobuf.Duration` TTFT at field 11
     // and post-TTFT streaming/decode duration at field 12.
     const rawTtftMs = protobufDurationMs(safeNested(data, 11));
@@ -309,10 +390,9 @@ function metadata(bytes: Uint8Array, step: boolean, stepType: number | null = nu
   }
 
   return {
-    model:
-      names.find(isConcreteModel) ?? names.find((name) => name && !/^model[_-]/.test(name)) ?? "",
+    model: resolvedModel,
     modelId:
-      numberAt(model, step ? 1 : 3) || (primaryUsage === undefined ? 0 : numberAt(primaryUsage, 1)),
+      numberAt(model, step ? 1 : 3) || (primaryUsage === undefined ? 0 : primaryUsage.modelId),
     timestampMs,
     ttftMs,
     durationMs,
@@ -328,15 +408,7 @@ function blob(value: unknown): Uint8Array {
   return value;
 }
 
-interface UsageCandidate {
-  record: UsageRecord;
-  modelId: number;
-  modelQuality: number;
-  keys: readonly string[];
-  timestampQuality: number;
-  /** 2 = direct gen_metadata duration fields (f11/f12), 1 = step timestamps, 0 = none. */
-  timingQuality: number;
-}
+type UsageCandidate = AntigravityUsageCandidate;
 
 class AntigravityDatabaseDecodeError extends Schema.TaggedError<AntigravityDatabaseDecodeError>()(
   "AntigravityDatabaseDecodeError",
@@ -346,117 +418,6 @@ class AntigravityDatabaseDecodeError extends Schema.TaggedError<AntigravityDatab
     return `Antigravity usage could not be decoded from ${this.path}.`;
   }
 }
-
-/** Generation rows can hold megabytes of context; read one at a time to bound blocking statement.all(). */
-const GENERATION_PAGE_ROWS = 1;
-const STEP_PAGE_ROWS = 64;
-
-const readDatabase = Effect.fn("readDatabase")(function* (
-  path: string,
-  sessionId: string,
-  fallbackTimestamp: number,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const decode = <A>(evaluate: () => A) =>
-    Effect.try({
-      try: evaluate,
-      catch: (cause) => new AntigravityDatabaseDecodeError({ path, cause }),
-    });
-  yield* sql.unsafe("PRAGMA busy_timeout = 100");
-  return yield* Effect.gen(function* () {
-    const tables = new Set(
-      (yield* sql.unsafe<{ readonly name: unknown }>(
-        "SELECT name FROM sqlite_master WHERE type = 'table'",
-      )).map((row) => row.name),
-    );
-    // Not a conversation store, e.g. agy's conversation_summaries.db index.
-    if (!tables.has("gen_metadata") && !tables.has("steps")) return null;
-    // Seek by rowid regardless of indexes; idx normally aliases rowid, but sort for layouts where it does not.
-    const readMetadata = Effect.fnUntraced(function* (
-      query: string,
-      pageRows: number,
-      step: boolean,
-    ) {
-      const entries: Array<{ idx: number; entry: Metadata }> = [];
-      let after = -Infinity;
-      while (true) {
-        const rows = yield* sql
-          .unsafe<{
-            readonly row_id: number;
-            readonly idx: unknown;
-            readonly step_type?: unknown;
-            readonly data: unknown;
-          }>(query, [after, pageRows])
-          .pipe(Effect.withTracerEnabled(false));
-        for (const row of rows) {
-          // Filter outside SQL to bound scans to one page, including rows without metadata.
-          if (step && row.data === null) continue;
-          const idx = row.idx;
-          if (typeof idx !== "number") {
-            return yield* new AntigravityDatabaseDecodeError({ path });
-          }
-          const stepType = typeof row.step_type === "number" ? row.step_type : null;
-          entries.push({
-            idx,
-            entry: yield* decode(() => metadata(blob(row.data), step, stepType)),
-          });
-        }
-        if (rows.length < pageRows) break;
-        after = rows[rows.length - 1]!.row_id;
-        yield* Effect.yieldNow;
-      }
-      return entries.sort((a, b) => a.idx - b.idx);
-    });
-    const generations = tables.has("gen_metadata")
-      ? yield* readMetadata(
-          "SELECT rowid AS row_id, idx, data FROM gen_metadata WHERE rowid > ? ORDER BY rowid LIMIT ?",
-          GENERATION_PAGE_ROWS,
-          false,
-        )
-      : [];
-    let trajectoryTimestamp: number | null = null;
-    if (tables.has("trajectory_metadata_blob")) {
-      for (const row of yield* sql.unsafe<{ readonly data: unknown }>(
-        "SELECT data FROM trajectory_metadata_blob",
-      )) {
-        trajectoryTimestamp ??= yield* decode(() =>
-          pipe(blob(row.data), fields, (message) => nested(message, 2), timestamp),
-        );
-      }
-    }
-    let stepHasTypeColumn = false;
-    if (tables.has("steps")) {
-      const stepColumns = yield* sql.unsafe<{ readonly name: unknown }>("PRAGMA table_info(steps)");
-      stepHasTypeColumn = stepColumns.some((column) => column.name === "step_type");
-    }
-    const steps = tables.has("steps")
-      ? yield* readMetadata(
-          stepHasTypeColumn
-            ? "SELECT rowid AS row_id, idx, step_type, metadata AS data FROM steps WHERE rowid > ? ORDER BY rowid LIMIT ?"
-            : "SELECT rowid AS row_id, idx, NULL AS step_type, metadata AS data FROM steps WHERE rowid > ? ORDER BY rowid LIMIT ?",
-          STEP_PAGE_ROWS,
-          true,
-        )
-      : [];
-    return yield* decode(() => {
-      const models = new Map<number, string | null>();
-      for (const { entry } of [...generations, ...steps]) {
-        if (entry.modelId > 0 && isConcreteModel(entry.model))
-          rememberModel(models, entry.modelId, entry.model);
-      }
-      return {
-        candidates: usageCandidates(
-          sessionId,
-          generations,
-          steps,
-          trajectoryTimestamp,
-          fallbackTimestamp,
-        ),
-        models,
-      };
-    });
-  }).pipe(sql.withTransaction);
-});
 
 function usageCandidates(
   sessionId: string,
@@ -493,23 +454,26 @@ function usageCandidates(
     for (const [index, { idx, entry }] of entries.entries()) {
       const linkedStep = source === "generation" ? linkedStepByGenIdx.get(idx) : undefined;
       for (const [usageIndex, usage] of entry.usages.entries()) {
-        const modelId = numberAt(usage, 1) || entry.modelId;
+        const modelId = usage.modelId || entry.modelId;
         const generation = source === "step" ? generationModels.get(idx) : undefined;
         // A retry can use a different model than its enclosing generation or step.
-        const matches = (metadata: Metadata) => modelId === 0 || metadata.modelId === modelId;
+        const matches = (m: Metadata) => modelId === 0 || m.modelId === modelId;
         const model =
           matches(entry) && entry.model
             ? entry.model
             : generation && matches(generation)
               ? generation.model
               : "";
-        const outputTokens = Math.max(numberAt(usage, 3), numberAt(usage, 9) + numberAt(usage, 10));
+        const outputTokens = Math.max(
+          usage.outputField3,
+          usage.reasoningField9 + usage.outputField10,
+        );
         const totals = {
-          uncachedInputTokens: numberAt(usage, 2),
-          cachedInputTokens: numberAt(usage, 5),
-          cacheCreationTokens: numberAt(usage, 4),
+          uncachedInputTokens: usage.uncachedInputTokens,
+          cachedInputTokens: usage.cachedInputTokens,
+          cacheCreationTokens: usage.cacheCreationTokens,
           outputTokens,
-          reasoningTokens: Math.min(outputTokens, numberAt(usage, 9)),
+          reasoningTokens: Math.min(outputTokens, usage.reasoningField9),
         };
         if (
           totals.uncachedInputTokens +
@@ -519,10 +483,10 @@ function usageCandidates(
           0
         )
           continue;
-        const keys = ([11, 12, 7] as const).flatMap((key) => {
-          const id = textAt(usage, key);
-          return id ? [`antigravity:${key}:${id}`] : [];
-        });
+        const keys: string[] = [];
+        if (usage.key11) keys.push(`antigravity:11:${usage.key11}`);
+        if (usage.key12) keys.push(`antigravity:12:${usage.key12}`);
+        if (usage.key7) keys.push(`antigravity:7:${usage.key7}`);
         const isPrimary = usageIndex === 0 && entry.hasPrimaryUsage;
         const resolvedTimestampMs =
           entry.timestampMs ?? linkedStep?.timestampMs ?? trajectoryTimestamp ?? fallbackTimestamp;
@@ -580,13 +544,186 @@ function usageCandidates(
   return records;
 }
 
-const ANTIGRAVITY_CACHE_MAX_ENTRIES = 200;
+/** Direct synchronous SQLite fallback when the pooled worker is unavailable (also used for parity tests). */
+export function readAntigravityDatabaseDirect(
+  filePath: string,
+  sessionId: string,
+  fallbackTimestamp: number,
+): AntigravityDecodedDatabase | null {
+  let db: NodeSqlite.DatabaseSync | undefined;
+  let inTx = false;
+  try {
+    db = new NodeSqlite.DatabaseSync(filePath, { readOnly: true, allowExtension: false });
+    db.exec("PRAGMA busy_timeout = 100;");
+    db.exec("BEGIN");
+    inTx = true;
+    const tables = new Set(
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all()
+        .map((row) => row["name"]),
+    );
+    if (!tables.has("gen_metadata") && !tables.has("steps")) {
+      db.exec("COMMIT");
+      inTx = false;
+      return null;
+    }
+
+    const generations: Array<{ idx: number; entry: Metadata }> = [];
+    if (tables.has("gen_metadata")) {
+      const stmt = db.prepare("SELECT idx, data FROM gen_metadata");
+      for (const row of stmt.iterate() as IterableIterator<{
+        readonly idx: unknown;
+        readonly data: unknown;
+      }>) {
+        if (typeof row.idx !== "number") throw new Error("Invalid Antigravity generation idx");
+        generations.push({
+          idx: row.idx,
+          entry: metadata(blob(row.data), false, null),
+        });
+      }
+      generations.sort((a, b) => a.idx - b.idx);
+    }
+
+    let trajectoryTimestamp: number | null = null;
+    if (tables.has("trajectory_metadata_blob")) {
+      const stmt = db.prepare("SELECT data FROM trajectory_metadata_blob");
+      for (const row of stmt.iterate() as IterableIterator<{ readonly data: unknown }>) {
+        if (trajectoryTimestamp === null) {
+          trajectoryTimestamp = timestamp(
+            nested(fields(blob(row.data), TRAJ_ROOT_KEYS), 2, TIMESTAMP_KEYS),
+          );
+        }
+      }
+    }
+
+    const steps: Array<{ idx: number; entry: Metadata }> = [];
+    if (tables.has("steps")) {
+      const stepColumns = db.prepare("PRAGMA table_info(steps)").all();
+      const hasType = stepColumns.some((col) => col["name"] === "step_type");
+      const stmt = db.prepare(
+        hasType
+          ? "SELECT idx, step_type, metadata AS data FROM steps WHERE metadata IS NOT NULL"
+          : "SELECT idx, NULL AS step_type, metadata AS data FROM steps WHERE metadata IS NOT NULL",
+      );
+      for (const row of stmt.iterate() as IterableIterator<{
+        readonly idx: unknown;
+        readonly step_type?: unknown;
+        readonly data: unknown;
+      }>) {
+        if (typeof row.idx !== "number") throw new Error("Invalid Antigravity step idx");
+        const stepType = typeof row.step_type === "number" ? row.step_type : null;
+        steps.push({
+          idx: row.idx,
+          entry: metadata(blob(row.data), true, stepType),
+        });
+      }
+      steps.sort((a, b) => a.idx - b.idx);
+    }
+
+    db.exec("COMMIT");
+    inTx = false;
+
+    const models = new Map<number, string | null>();
+    for (const { entry } of generations) {
+      if (entry.modelId > 0 && isConcreteModel(entry.model)) {
+        rememberModel(models, entry.modelId, entry.model);
+      }
+    }
+    for (const { entry } of steps) {
+      if (entry.modelId > 0 && isConcreteModel(entry.model)) {
+        rememberModel(models, entry.modelId, entry.model);
+      }
+    }
+    return {
+      candidates: usageCandidates(
+        sessionId,
+        generations,
+        steps,
+        trajectoryTimestamp,
+        fallbackTimestamp,
+      ),
+      models,
+    };
+  } catch (cause) {
+    if (db !== undefined && inTx) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {}
+    }
+    throw cause;
+  } finally {
+    if (db !== undefined) {
+      try {
+        db.close();
+      } catch {}
+    }
+  }
+}
+
+async function decodeDatabaseFast(
+  filePath: string,
+  sessionId: string,
+  fallbackTimestamp: number,
+): Promise<AntigravityDecodedDatabase | null> {
+  const workerResult = await readAntigravityDbWithWorker({
+    filePath,
+    sessionId,
+    fallbackTimestamp,
+  });
+  if (workerResult !== null) {
+    if (workerResult.status === "ok") {
+      return workerResult.data;
+    }
+    throw new AntigravityDatabaseDecodeError({
+      path: filePath,
+      cause: new Error(workerResult.message),
+    });
+  }
+  try {
+    return readAntigravityDatabaseDirect(filePath, sessionId, fallbackTimestamp);
+  } catch (cause) {
+    throw new AntigravityDatabaseDecodeError({ path: filePath, cause });
+  }
+}
+
+const ANTIGRAVITY_CACHE_MAX_ENTRIES = 4_096;
+const ANTIGRAVITY_STAT_CONCURRENCY = 32;
+const ANTIGRAVITY_UNION_YIELD_INTERVAL = 4_096;
 // Slack preserves databases whose file mtime lags behind internal generation/trajectory timestamps.
 const ANTIGRAVITY_MTIME_SLACK_MS = 24 * 60 * 60 * 1000;
 
-interface CachedDatabase {
+export const ANTIGRAVITY_DISK_CACHE_VERSION = 1;
+
+export interface CachedDatabase {
   readonly fingerprint: string;
-  readonly data: Effect.Success<ReturnType<typeof readDatabase>>;
+  readonly data: AntigravityDecodedDatabase | null;
+}
+
+interface SnapshotMemo {
+  readonly sinceMs: number;
+  readonly revision: number;
+  readonly signature: string;
+  readonly result: {
+    readonly files: ReadonlyArray<{
+      readonly root: string;
+      readonly path: string;
+      readonly records: ReadonlyArray<UsageRecord>;
+    }>;
+    readonly errors: ReadonlyArray<string>;
+  };
+}
+
+const cacheSnapshotMemos = new WeakMap<Map<string, CachedDatabase>, SnapshotMemo>();
+const cacheRevisions = new WeakMap<Map<string, CachedDatabase>, number>();
+
+function bumpCacheRevision(cache: Map<string, CachedDatabase>): void {
+  cacheRevisions.set(cache, (cacheRevisions.get(cache) ?? 0) + 1);
+  cacheSnapshotMemos.delete(cache);
+}
+
+export function getAntigravityUsageCacheRevision(cache: Map<string, CachedDatabase>): number {
+  return cacheRevisions.get(cache) ?? 0;
 }
 
 class BoundedLruAntigravityUsageCache extends Map<string, CachedDatabase> {
@@ -615,7 +752,22 @@ class BoundedLruAntigravityUsageCache extends Map<string, CachedDatabase> {
         super.delete(oldestKey);
       }
     }
-    return super.set(key, value);
+    super.set(key, value);
+    bumpCacheRevision(this);
+    return this;
+  }
+
+  override delete(key: string): boolean {
+    const removed = super.delete(key);
+    if (removed) bumpCacheRevision(this);
+    return removed;
+  }
+
+  override clear(): void {
+    if (this.size > 0) {
+      super.clear();
+      bumpCacheRevision(this);
+    }
   }
 }
 
@@ -624,24 +776,518 @@ export const makeAntigravityUsageCache = (
   maxEntries = ANTIGRAVITY_CACHE_MAX_ENTRIES,
 ): Map<string, CachedDatabase> => new BoundedLruAntigravityUsageCache(maxEntries);
 
+/** Compact JSON serializer for persisting Antigravity parsed DB entries across restarts. */
+export function serializeAntigravityUsageCache(cache: ReadonlyMap<string, CachedDatabase>): string {
+  const models: string[] = [];
+  const modelIndex = new Map<string, number>();
+  const sessions: string[] = [];
+  const sessionIndex = new Map<string, number>();
+  const intern = (table: string[], index: Map<string, number>, value: string): number => {
+    const existing = index.get(value);
+    if (existing !== undefined) return existing;
+    const next = table.length;
+    table.push(value);
+    index.set(value, next);
+    return next;
+  };
+
+  const entries: Record<string, unknown> = {};
+  const stripKeyPrefix = (key: string) =>
+    key.startsWith("antigravity:") ? key.slice("antigravity:".length) : key;
+  for (const [canonicalPath, cached] of cache) {
+    if (cached.data === null) {
+      entries[canonicalPath] = { f: cached.fingerprint, d: null };
+      continue;
+    }
+    const serializedCandidates = cached.data.candidates.map((cand) => {
+      const r = cand.record;
+      const t = r.totals;
+      const dedupeEncoded = cand.keys.length > 0 && r.dedupeKey === cand.keys[0] ? 0 : r.dedupeKey;
+      const compactKeys = cand.keys.map(stripKeyPrefix);
+      return [
+        r.timestampMs,
+        intern(models, modelIndex, r.model),
+        intern(sessions, sessionIndex, r.sessionId),
+        t.uncachedInputTokens,
+        t.cachedInputTokens,
+        t.cacheCreationTokens,
+        t.outputTokens,
+        t.reasoningTokens,
+        dedupeEncoded,
+        r.ttftMs ?? null,
+        r.durationMs ?? null,
+        cand.modelId,
+        cand.modelQuality,
+        compactKeys,
+        cand.timestampQuality,
+        cand.timingQuality,
+      ];
+    });
+    const serializedModels: Array<[number, string | null]> = [];
+    for (const [id, name] of cached.data.models) {
+      serializedModels.push([id, name]);
+    }
+    entries[canonicalPath] = {
+      f: cached.fingerprint,
+      d: {
+        m: serializedModels,
+        c: serializedCandidates,
+      },
+    };
+  }
+
+  return JSON.stringify({
+    v: ANTIGRAVITY_DISK_CACHE_VERSION,
+    models,
+    sessions,
+    entries,
+  });
+}
+
+/** Hydrates persisted Antigravity DB cache entries into `cache` without overwriting live entries. */
+export function hydrateAntigravityUsageCache(
+  raw: string,
+  cache: Map<string, CachedDatabase>,
+): number {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return 0;
+  }
+  if (typeof parsed !== "object" || parsed === null) return 0;
+  const doc = parsed as Record<string, unknown>;
+  if (doc.v !== ANTIGRAVITY_DISK_CACHE_VERSION) return 0;
+  if (!Array.isArray(doc.models) || !Array.isArray(doc.sessions)) return 0;
+  if (typeof doc.entries !== "object" || doc.entries === null) return 0;
+
+  const modelTable = doc.models;
+  const sessionTable = doc.sessions;
+  if (
+    !modelTable.every((item): item is string => typeof item === "string") ||
+    !sessionTable.every((item): item is string => typeof item === "string")
+  ) {
+    return 0;
+  }
+
+  const prevRevision = getAntigravityUsageCacheRevision(cache);
+  let loaded = 0;
+  for (const [canonicalPath, rawEntry] of Object.entries(doc.entries as Record<string, unknown>)) {
+    if (cache.has(canonicalPath)) continue;
+    if (typeof rawEntry !== "object" || rawEntry === null) continue;
+    const entry = rawEntry as Record<string, unknown>;
+    if (typeof entry.f !== "string") continue;
+    if (entry.d === null) {
+      cache.set(canonicalPath, { fingerprint: entry.f, data: null });
+      loaded += 1;
+      continue;
+    }
+    if (typeof entry.d !== "object" || entry.d === null) continue;
+    const dataObj = entry.d as Record<string, unknown>;
+    if (!Array.isArray(dataObj.m) || !Array.isArray(dataObj.c)) continue;
+
+    const learnedModels = new Map<number, string | null>();
+    let valid = true;
+    for (const pair of dataObj.m) {
+      if (
+        !Array.isArray(pair) ||
+        pair.length !== 2 ||
+        typeof pair[0] !== "number" ||
+        (pair[1] !== null && typeof pair[1] !== "string")
+      ) {
+        valid = false;
+        break;
+      }
+      learnedModels.set(pair[0], pair[1]);
+    }
+    if (!valid) continue;
+
+    const candidates: UsageCandidate[] = [];
+    for (const row of dataObj.c) {
+      if (!Array.isArray(row) || row.length < 16) {
+        valid = false;
+        break;
+      }
+      const [
+        timestampMs,
+        modelIdx,
+        sessionIdx,
+        uncachedInputTokens,
+        cachedInputTokens,
+        cacheCreationTokens,
+        outputTokens,
+        reasoningTokens,
+        dedupeKey,
+        ttftMs,
+        durationMs,
+        modelId,
+        modelQuality,
+        keys,
+        timestampQuality,
+        timingQuality,
+      ] = row;
+      if (
+        typeof timestampMs !== "number" ||
+        typeof modelIdx !== "number" ||
+        typeof sessionIdx !== "number" ||
+        typeof uncachedInputTokens !== "number" ||
+        typeof cachedInputTokens !== "number" ||
+        typeof cacheCreationTokens !== "number" ||
+        typeof outputTokens !== "number" ||
+        typeof reasoningTokens !== "number" ||
+        (dedupeKey !== 0 && dedupeKey !== null && typeof dedupeKey !== "string") ||
+        (ttftMs !== null && typeof ttftMs !== "number") ||
+        (durationMs !== null && typeof durationMs !== "number") ||
+        typeof modelId !== "number" ||
+        typeof modelQuality !== "number" ||
+        !Array.isArray(keys) ||
+        !keys.every((k): k is string => typeof k === "string") ||
+        typeof timestampQuality !== "number" ||
+        typeof timingQuality !== "number"
+      ) {
+        valid = false;
+        break;
+      }
+      const model = modelTable[modelIdx];
+      const sessionId = sessionTable[sessionIdx];
+      if (model === undefined || sessionId === undefined) {
+        valid = false;
+        break;
+      }
+      const restoredKeys = keys.map((k) => (k.startsWith("antigravity:") ? k : `antigravity:${k}`));
+      const restoredDedupeKey = dedupeKey === 0 ? (restoredKeys[0] ?? null) : dedupeKey;
+      candidates.push({
+        record: {
+          provider: "antigravity",
+          sessionId,
+          timestampMs,
+          model,
+          totals: {
+            uncachedInputTokens,
+            cachedInputTokens,
+            cacheCreationTokens,
+            outputTokens,
+            reasoningTokens,
+          },
+          reportedCostUsd: null,
+          speed: "standard",
+          dedupeKey: restoredDedupeKey,
+          ...(ttftMs !== null ? { ttftMs } : {}),
+          ...(durationMs !== null && durationMs > 0 ? { durationMs } : {}),
+        },
+        modelId,
+        modelQuality,
+        keys: restoredKeys,
+        timestampQuality,
+        timingQuality,
+      });
+    }
+    if (!valid) continue;
+
+    cache.set(canonicalPath, {
+      fingerprint: entry.f,
+      data: { candidates, models: learnedModels },
+    });
+    loaded += 1;
+  }
+
+  // Hydrating from disk should not mark the cache dirty for immediate re-serialization.
+  cacheRevisions.set(cache, prevRevision);
+  return loaded;
+}
+
+// Measured ~3x faster than `fs.promises.stat` across hundreds of files on Windows/macOS.
+const statFile = NodeUtil.promisify(NodeFS.stat);
+
+interface DiscoveredDbTarget {
+  readonly root: string;
+  readonly path: string;
+  readonly canonical: string;
+  readonly hasWal: boolean;
+}
+
+interface StatCandidateResult {
+  readonly canonical: string;
+  readonly fingerprint: string;
+  readonly mtimeMs: number;
+  readonly skippedOld: boolean;
+}
+
+async function discoverAntigravityDbTargets(roots: readonly string[]): Promise<{
+  readonly targets: readonly DiscoveredDbTarget[];
+  readonly walkErrors: readonly string[];
+}> {
+  const targets: DiscoveredDbTarget[] = [];
+  const walkErrors: string[] = [];
+
+  const walk = async (directory: string, root: string): Promise<void> => {
+    let entries: NodeFS.Dirent[];
+    try {
+      entries = await NodeFSP.readdir(directory, { withFileTypes: true });
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "ENOENT") walkErrors.push(directory);
+      return;
+    }
+    const dirCanonical = await NodeFSP.realpath(directory).catch(() => directory);
+    const walNames = new Set<string>();
+    for (let i = 0; i < entries.length; i += 1) {
+      const name = entries[i]!.name;
+      if (name.endsWith(".db-wal")) walNames.add(name);
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const fullPath = NodePath.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath, root);
+      } else if (entry.isFile()) {
+        if (entry.name.endsWith(".db")) {
+          targets.push({
+            root,
+            path: fullPath,
+            canonical: NodePath.join(dirCanonical, entry.name),
+            hasWal: walNames.has(`${entry.name}-wal`),
+          });
+        }
+      } else {
+        // Unknown dirent type (e.g. certain virtual/network mounts): inspect with lstat once.
+        try {
+          const info = await NodeFSP.lstat(fullPath);
+          if (info.isSymbolicLink()) continue;
+          if (info.isDirectory()) {
+            await walk(fullPath, root);
+          } else if (info.isFile() && entry.name.endsWith(".db")) {
+            targets.push({
+              root,
+              path: fullPath,
+              canonical: NodePath.join(dirCanonical, entry.name),
+              hasWal: walNames.has(`${entry.name}-wal`),
+            });
+          }
+        } catch {
+          if (entry.name.endsWith(".db")) {
+            targets.push({
+              root,
+              path: fullPath,
+              canonical: NodePath.join(dirCanonical, entry.name),
+              hasWal: walNames.has(`${entry.name}-wal`),
+            });
+          }
+        }
+      }
+    }
+  };
+
+  for (const root of roots) {
+    await walk(root, root);
+  }
+  return { targets, walkErrors };
+}
+
+async function statDbTarget(
+  target: DiscoveredDbTarget,
+  sinceMs: number,
+): Promise<StatCandidateResult | { readonly error: true }> {
+  try {
+    const mainStatPromise = statFile(target.path);
+    const walStatPromise = target.hasWal
+      ? statFile(`${target.path}-wal`).catch(() => null)
+      : Promise.resolve(null);
+    const [mainStat, walStat] = await Promise.all([mainStatPromise, walStatPromise]);
+    const effectiveMtimeMs = Math.max(mainStat.mtimeMs, walStat !== null ? walStat.mtimeMs : 0);
+    const skippedOld = sinceMs > 0 && effectiveMtimeMs + ANTIGRAVITY_MTIME_SLACK_MS < sinceMs;
+    const mainPart = `${mainStat.size}:${mainStat.mtimeMs}:${mainStat.ctimeMs}`;
+    const walPart =
+      walStat !== null ? `${walStat.size}:${walStat.mtimeMs}:${walStat.ctimeMs}` : "-";
+    return {
+      canonical: target.canonical,
+      fingerprint: `${mainPart}/${walPart}`,
+      mtimeMs: mainStat.mtimeMs,
+      skippedOld,
+    };
+  } catch {
+    return { error: true };
+  }
+}
+
 export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* (
   conversationsDirectories: string | readonly string[],
   sinceMs: number,
   cache?: Map<string, CachedDatabase>,
 ) {
-  const fileSystem = yield* FileSystem.FileSystem;
+  // Keep Effect service requirements compatible with callers expecting FileSystem | Path.
+  yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const roots =
     typeof conversationsDirectories === "string"
       ? [conversationsDirectories]
       : conversationsDirectories;
+
+  const { targets, walkErrors } = yield* Effect.promise(() => discoverAntigravityDbTargets(roots));
+
+  // Stat & canonicalize all discovered `.db` files concurrently while preserving deterministic walk order.
+  const statResults: Array<StatCandidateResult | { readonly error: true } | undefined> = Array.from(
+    { length: targets.length },
+  );
+  if (targets.length > 0) {
+    yield* Effect.promise(async () => {
+      const queue = targets.entries();
+      const worker = async (): Promise<void> => {
+        for (const [index, target] of queue) {
+          statResults[index] = await statDbTarget(target, sinceMs);
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(ANTIGRAVITY_STAT_CONCURRENCY, targets.length) }, worker),
+      );
+    });
+  }
+
+  const errors: string[] = [...walkErrors];
+  const visited = new Set<string>();
+
+  interface PlannedDbEntry {
+    readonly root: string;
+    readonly path: string;
+    readonly canonical: string;
+    readonly fingerprint: string;
+    readonly mtimeMs: number;
+    data: AntigravityDecodedDatabase | null | undefined;
+    failed: boolean;
+  }
+
+  const planned: PlannedDbEntry[] = [];
+  const misses: PlannedDbEntry[] = [];
+
+  for (let index = 0; index < targets.length; index += 1) {
+    const target = targets[index]!;
+    const stat = statResults[index];
+    if (stat === undefined || "error" in stat) {
+      errors.push(target.path);
+      continue;
+    }
+    if (visited.has(stat.canonical)) continue;
+    visited.add(stat.canonical);
+    if (stat.skippedOld) continue;
+
+    const cached = cache?.get(stat.canonical);
+    if (cached !== undefined && cached.fingerprint === stat.fingerprint) {
+      planned.push({
+        root: target.root,
+        path: target.path,
+        canonical: stat.canonical,
+        fingerprint: stat.fingerprint,
+        mtimeMs: stat.mtimeMs,
+        data: cached.data,
+        failed: false,
+      });
+    } else {
+      const entry: PlannedDbEntry = {
+        root: target.root,
+        path: target.path,
+        canonical: stat.canonical,
+        fingerprint: stat.fingerprint,
+        mtimeMs: stat.mtimeMs,
+        data: undefined,
+        failed: false,
+      };
+      planned.push(entry);
+      misses.push(entry);
+    }
+  }
+
+  if (cache !== undefined) {
+    for (const key of cache.keys()) if (!visited.has(key)) cache.delete(key);
+  }
+
+  // Zero-change fast path: when every discovered DB hit cache and the snapshot matches the last run,
+  // skip re-running union-find over tens of thousands of unchanged candidates.
+  const buildSnapshotSignature = (): string => {
+    const parts: string[] = [];
+    for (const entry of planned) {
+      parts.push(`${entry.root}\0${entry.path}\0${entry.fingerprint}`);
+    }
+    if (errors.length > 0) {
+      parts.push(`\x01ERR:${errors.join("\0")}`);
+    }
+    return parts.join("\n");
+  };
+
+  if (cache !== undefined && misses.length === 0) {
+    const memo = cacheSnapshotMemos.get(cache);
+    const currentRevision = getAntigravityUsageCacheRevision(cache);
+    if (memo !== undefined && memo.sinceMs === sinceMs && memo.revision === currentRevision) {
+      const signature = buildSnapshotSignature();
+      if (memo.signature === signature) {
+        return {
+          files: memo.result.files.map((file) => ({
+            root: file.root,
+            path: file.path,
+            records: [...file.records],
+          })),
+          errors: [...memo.result.errors],
+        };
+      }
+    }
+  }
+
+  // Decode all cache-miss DBs in parallel across the persistent SQLite/protobuf worker pool.
+  if (misses.length > 0) {
+    const concurrency = Math.max(1, getAntigravityUsageWorkerConcurrency());
+    yield* Effect.promise(async () => {
+      const queue = misses.values();
+      const worker = async (): Promise<void> => {
+        for (const miss of queue) {
+          try {
+            const decoded = await decodeDatabaseFast(
+              miss.path,
+              pathService.basename(miss.path, ".db"),
+              miss.mtimeMs,
+            );
+            miss.data = decoded;
+          } catch {
+            miss.failed = true;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(concurrency, misses.length) }, worker));
+    });
+
+    for (const miss of misses) {
+      if (!miss.failed && miss.data !== undefined) {
+        cache?.set(miss.canonical, { fingerprint: miss.fingerprint, data: miss.data });
+      }
+    }
+  }
+
   const files: Array<{ root: string; path: string; records: UsageRecord[] }> = [];
-  const errors: string[] = [];
   const models = new Map<number, string | null>();
   const pending: Array<{ data: NonNullable<CachedDatabase["data"]>; fileIndex: number }> = [];
+
+  for (const entry of planned) {
+    if (entry.failed) {
+      errors.push(entry.path);
+      continue;
+    }
+    const data = entry.data;
+    if (data === null || data === undefined) continue;
+    for (const [id, model] of data.models) {
+      rememberModel(models, id, model);
+    }
+    const fileIndex = files.length;
+    files.push({ root: entry.root, path: entry.path, records: [] });
+    pending.push({ data, fileIndex });
+  }
+
   const identities = new Map<string, number>();
   const groups: Array<
-    UsageCandidate & { parent: number; size: number; owner: number; fileIndex: number }
+    { -readonly [K in keyof UsageCandidate]: UsageCandidate[K] } & {
+      parent: number;
+      size: number;
+      owner: number;
+      fileIndex: number;
+    }
   > = [];
   const find = (index: number): number => {
     let root = index;
@@ -707,97 +1353,9 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     source.parent = a;
     return a;
   };
-  const append = (candidate: UsageCandidate, fileIndex: number) => {
-    const index = groups.length;
-    groups.push({ ...candidate, parent: index, size: 1, owner: index, fileIndex });
-    for (const key of candidate.keys) {
-      const existing = identities.get(key);
-      if (existing !== undefined) merge(index, existing);
-      identities.set(key, index);
-    }
-  };
-  const visited = new Set<string>();
-  const readFile = Effect.fn("readAntigravityUsage.readFile")(function* (path: string) {
-    const canonical = yield* fileSystem.realPath(path);
-    if (visited.has(canonical)) return null;
-    visited.add(canonical);
-    const fingerprintOf = (file: string) =>
-      Effect.tryPromise({
-        try: () => NodeFSP.stat(file),
-        catch: (cause) => new AntigravityDatabaseDecodeError({ path: file, cause }),
-      }).pipe(
-        Effect.map((stat) => ({ stat, part: `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` })),
-      );
-    const { stat, part } = yield* fingerprintOf(path);
-    const wal = yield* fingerprintOf(`${path}-wal`).pipe(Effect.option);
-    const effectiveMtimeMs = Math.max(
-      stat.mtimeMs,
-      wal._tag === "Some" ? wal.value.stat.mtimeMs : 0,
-    );
-    if (sinceMs > 0 && effectiveMtimeMs + ANTIGRAVITY_MTIME_SLACK_MS < sinceMs) {
-      return null;
-    }
-    const fingerprint = `${part}/${wal._tag === "Some" ? wal.value.part : "-"}`;
-    const cached = cache?.get(canonical);
-    if (cached?.fingerprint === fingerprint) return cached.data;
-    const data = yield* readDatabase(path, pathService.basename(path, ".db"), stat.mtimeMs).pipe(
-      NodeSqliteClient.readOnly,
-      Effect.provide(
-        NodeSqliteClient.layer({ filename: path, readonly: true, readerWorker: true }),
-      ),
-    );
-    cache?.set(canonical, { fingerprint, data });
-    return data;
-  });
-  const walk = Effect.fn("antigravityUsageReader.walk")(function* (
-    directory: string,
-    root: string,
-  ): Effect.fn.Return<void> {
-    const names = yield* fileSystem.readDirectory(directory).pipe(
-      Effect.catchTags({
-        PlatformError: (cause) => {
-          if (cause.reason._tag !== "NotFound") errors.push(directory);
-          return Effect.succeed(null);
-        },
-      }),
-    );
-    if (names === null) return;
-    names.sort((a, b) => a.localeCompare(b));
-    for (const name of names) {
-      const path = pathService.join(directory, name);
-      // Like a directory listing's entry types: symlinks are neither files nor directories.
-      const isLink = Exit.isSuccess(yield* Effect.exit(fileSystem.readLink(path)));
-      const type = isLink
-        ? "SymbolicLink"
-        : yield* fileSystem.stat(path).pipe(
-            Effect.map((info) => info.type),
-            Effect.orElseSucceed(() => null),
-          );
-      if (type === "Directory") {
-        yield* walk(path, root);
-      } else if ((type === "File" || type === null) && name.endsWith(".db")) {
-        const data = yield* readFile(path).pipe(
-          Effect.catch(() => {
-            errors.push(path);
-            return Effect.succeed(null);
-          }),
-        );
-        if (data === null) continue;
-        for (const [id, model] of data.models) {
-          rememberModel(models, id, model);
-        }
-        const fileIndex = files.length;
-        files.push({ root, path, records: [] });
-        pending.push({ data, fileIndex });
-      }
-    }
-  });
-  for (const root of roots) yield* walk(root, root);
-  if (cache !== undefined) {
-    for (const key of cache.keys()) if (!visited.has(key)) cache.delete(key);
-  }
+  let processedCandidates = 0;
   for (const { data, fileIndex } of pending) {
-    for (const [index, candidate] of data.candidates.entries()) {
+    for (const candidate of data.candidates) {
       const learned = models.get(candidate.modelId);
       const fallback = learned === null ? undefined : MODEL_IDS[candidate.modelId];
       const model =
@@ -806,23 +1364,56 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         fallback ||
         candidate.record.model ||
         (candidate.modelId > 0 ? `antigravity-model-${candidate.modelId}` : "antigravity-unknown");
-      append(
-        {
-          ...candidate,
-          record: { ...candidate.record, model },
-          modelQuality:
-            candidate.modelQuality === 4 ? 4 : learned ? 3 : fallback ? 2 : candidate.modelQuality,
-        },
+      const groupIndex = groups.length;
+      groups.push({
+        record:
+          model === candidate.record.model ? candidate.record : { ...candidate.record, model },
+        modelId: candidate.modelId,
+        modelQuality:
+          candidate.modelQuality === 4 ? 4 : learned ? 3 : fallback ? 2 : candidate.modelQuality,
+        keys: candidate.keys,
+        timestampQuality: candidate.timestampQuality,
+        timingQuality: candidate.timingQuality,
+        parent: groupIndex,
+        size: 1,
+        owner: groupIndex,
         fileIndex,
-      );
-      if (index % 256 === 255) yield* Effect.yieldNow;
+      });
+      for (let k = 0; k < candidate.keys.length; k += 1) {
+        const key = candidate.keys[k]!;
+        const existing = identities.get(key);
+        if (existing !== undefined) merge(groupIndex, existing);
+        identities.set(key, groupIndex);
+      }
+      processedCandidates += 1;
+      if (processedCandidates % ANTIGRAVITY_UNION_YIELD_INTERVAL === 0) {
+        yield* Effect.yieldNow;
+      }
     }
   }
-  for (const [index, group] of groups.entries()) {
+  for (let index = 0; index < groups.length; index += 1) {
+    const group = groups[index]!;
     if (group.parent === index && group.record.timestampMs >= sinceMs) {
       files[group.fileIndex]!.records.push(withRateModel(group.record));
     }
   }
+
+  if (cache !== undefined && misses.every((miss) => !miss.failed)) {
+    cacheSnapshotMemos.set(cache, {
+      sinceMs,
+      revision: getAntigravityUsageCacheRevision(cache),
+      signature: buildSnapshotSignature(),
+      result: {
+        files: files.map((file) => ({
+          root: file.root,
+          path: file.path,
+          records: [...file.records],
+        })),
+        errors: [...errors],
+      },
+    });
+  }
+
   return { files, errors };
 });
 
@@ -846,17 +1437,20 @@ export const readAntigravityConversationUsage = Effect.fn("readAntigravityConver
   ): Effect.fn.Return<AntigravityConversationUsageTotals | null, never, Path.Path> {
     const pathService = yield* Path.Path;
     const sessionId = pathService.basename(databasePath, ".db");
-    const data = yield* readDatabase(databasePath, sessionId, 0).pipe(
-      NodeSqliteClient.readOnly,
-      Effect.provide(
-        NodeSqliteClient.layer({ filename: databasePath, readonly: true, readerWorker: true }),
-      ),
-      Effect.orElseSucceed(() => null),
-    );
+    const data = yield* Effect.tryPromise({
+      try: () => decodeDatabaseFast(databasePath, sessionId, 0),
+      catch: (cause) => new AntigravityDatabaseDecodeError({ path: databasePath, cause }),
+    }).pipe(Effect.orElseSucceed(() => null));
     if (data === null || data.candidates.length === 0) return null;
 
     const identities = new Map<string, number>();
-    const groups: Array<UsageCandidate & { parent: number; size: number; owner: number }> = [];
+    const groups: Array<
+      { -readonly [K in keyof UsageCandidate]: UsageCandidate[K] } & {
+        parent: number;
+        size: number;
+        owner: number;
+      }
+    > = [];
     const find = (index: number): number => {
       let root = index;
       while (groups[root]!.parent !== root) root = groups[root]!.parent;
@@ -933,7 +1527,8 @@ export const readAntigravityConversationUsage = Effect.fn("readAntigravityConver
     let output = 0;
     let reasoning = 0;
     const models: Array<string> = [];
-    for (const [index, group] of groups.entries()) {
+    for (let index = 0; index < groups.length; index += 1) {
+      const group = groups[index]!;
       if (group.parent !== index) continue;
       const t = group.record.totals;
       uncached += t.uncachedInputTokens;

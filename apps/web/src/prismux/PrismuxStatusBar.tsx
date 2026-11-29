@@ -204,6 +204,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
   const [manualResourcesLoading, setManualResourcesLoading] = useState(false);
   const [liveResourcesError, setLiveResourcesError] = useState<string | null>(null);
   const [usageRefreshing, setUsageRefreshing] = useState(false);
+  const [usageLastRefreshedAt, setUsageLastRefreshedAt] = useState<number | null>(null);
   const usageRefreshInflightRef = useRef<Promise<void> | null>(null);
   const [providerProbeSnapshots, setProviderProbeSnapshots] = useState<
     readonly PrismuxProviderProbeSnapshot[]
@@ -217,6 +218,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
   const agyCreditsRef = useRef<DaemonOfficialQuotaCreditsResponse | null>(null);
   const [agyCreditsLoading, setAgyCreditsLoading] = useState(false);
   const [quotaRefreshing, setQuotaRefreshing] = useState(false);
+  const [quotaLastRefreshedAt, setQuotaLastRefreshedAt] = useState<number | null>(null);
   const [quotaMinuteTick, setQuotaMinuteTick] = useState<number>(() => Date.now());
   const quotaOpenRef = useRef<boolean>(false);
   const agyQuotaInflightRef = useRef<Promise<void> | null>(null);
@@ -452,6 +454,33 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       ),
     [agyCredits, allProviders, daemonQuota, quotaNow, statusBarProviderDisplayOptions],
   );
+  const effectiveUsageLastRefreshedAt = useMemo(() => {
+    let latest: number | null = usageLastRefreshedAt;
+    for (const env of usageView.selectedEnvironments) {
+      if (env.summary === null) continue;
+      const parsed = Date.parse(env.summary.readAt);
+      if (Number.isFinite(parsed) && (latest === null || parsed > latest)) {
+        latest = parsed;
+      }
+    }
+    return latest;
+  }, [usageLastRefreshedAt, usageView.selectedEnvironments]);
+  const effectiveQuotaLastRefreshedAt = useMemo(() => {
+    let latest: number | null = quotaSummary.fetchedAt;
+    for (const agent of quotaSummary.availableAgents) {
+      if (
+        agent.fetchedAt !== null &&
+        Number.isFinite(agent.fetchedAt) &&
+        (latest === null || agent.fetchedAt > latest)
+      ) {
+        latest = agent.fetchedAt;
+      }
+    }
+    if (quotaLastRefreshedAt !== null && (latest === null || quotaLastRefreshedAt > latest)) {
+      latest = quotaLastRefreshedAt;
+    }
+    return latest;
+  }, [quotaLastRefreshedAt, quotaSummary]);
   const quotaDisplay = useMemo(
     () => buildQuotaStatusBarDisplay(quotaSummary, quotaPrefs),
     [quotaPrefs, quotaSummary],
@@ -941,7 +970,9 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
         );
       }
       await Promise.allSettled(tasks);
-      setQuotaMinuteTick(Date.now());
+      const refreshedAt = Date.now();
+      setQuotaMinuteTick(refreshedAt);
+      setQuotaLastRefreshedAt(refreshedAt);
     } finally {
       setQuotaRefreshing(false);
     }
@@ -1082,6 +1113,9 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       .refresh(nextWindow, {
         pricingRefreshMode: mode === "manual" ? "background" : "skip",
       })
+      .then(() => {
+        setUsageLastRefreshedAt(Date.now());
+      })
       .catch(() => {})
       .finally(() => {
         if (usageRefreshInflightRef.current === run) {
@@ -1168,6 +1202,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
       setResourcesOpen(false);
       const nextWindow = makeWindow(7, undefined, "day");
       setUsageWindow((prev) => (isSameUsageWindow(prev, nextWindow) ? prev : nextWindow));
+      setQuotaMinuteTick(Date.now());
       void fetchProviderProbeSnapshots(false);
     }
   };
@@ -1319,6 +1354,8 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
               >
                 <UsageStatusPopover
                   summary={usageSummary}
+                  now={quotaNow}
+                  lastRefreshedAt={effectiveUsageLastRefreshedAt}
                   loading={usageRefreshing || usageView.isPending}
                   onRefresh={handleRefreshUsage}
                   onClose={() => setUsageOpen(false)}
@@ -1430,6 +1467,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                     prefs={quotaPrefs}
                     onPrefsChange={handleQuotaPrefsChange}
                     now={quotaNow}
+                    lastRefreshedAt={effectiveQuotaLastRefreshedAt}
                     loading={quotaRefreshing}
                     creditsLoading={agyCreditsLoading}
                     onRefresh={handleRefreshQuota}

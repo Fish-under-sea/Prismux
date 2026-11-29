@@ -119,7 +119,7 @@ export const RETIRED_ADD_PROVIDER_DRIVERS: ReadonlySet<string> = new Set(["fx"])
 
 export const DSH_FEATURED_PRESET_LABEL = "DSH";
 export const DSH_FEATURED_PRESET_COMMAND = "dsh";
-export const DSH_FEATURED_PRESET_ARGS = ["acp"] as const;
+export const DSH_FEATURED_PRESET_ARGS = ["--profile", "acp"] as const;
 export const DSH_FEATURED_PRESET_HOMEPAGE_URL = "https://github.com/deepseek-ai/deepseek-harness";
 
 /**

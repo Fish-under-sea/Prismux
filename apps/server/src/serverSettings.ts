@@ -185,7 +185,7 @@ export function buildDefaultAutoSeededProviderInstance(
       config: {
         source: "local",
         commandPath: "dsh",
-        commandArgs: ["acp"],
+        commandArgs: ["--profile", "acp"],
         homepageUrl: DSH_DEFAULT_HOMEPAGE_URL,
       },
     };
@@ -252,7 +252,7 @@ export function autoHealDshProviderInstanceConfig(settings: ServerSettings): Ser
     ...rawConfig,
     source: "local",
     commandPath: needsCommandPath ? "dsh" : rawConfig!.commandPath,
-    commandArgs: needsCommandArgs ? ["acp"] : rawConfig!.commandArgs,
+    commandArgs: needsCommandArgs ? ["--profile", "acp"] : rawConfig!.commandArgs,
     homepageUrl: needsHomepageUrl ? DSH_DEFAULT_HOMEPAGE_URL : rawConfig!.homepageUrl,
   };
   return {
@@ -379,7 +379,7 @@ export function discoverInstalledLocalAgentsSync(input: {
   if (
     resolveLocalAcpSpawn({
       commandPath: "dsh",
-      commandArgs: ["acp"],
+      commandArgs: ["--profile", "acp"],
       platform: input.platform,
       env: input.env,
       resolveExecutable,

@@ -81,10 +81,7 @@ function writeMinimalAsar(asarPath: string, headerJson: Record<string, unknown>)
   NodeFS.writeFileSync(asarPath, header);
 }
 
-function writeAsarWithPayloads(
-  asarPath: string,
-  entries: Readonly<Record<string, string>>,
-): void {
+function writeAsarWithPayloads(asarPath: string, entries: Readonly<Record<string, string>>): void {
   const root: { files: Record<string, unknown> } = { files: {} };
   const chunks: Array<Buffer> = [];
   let offset = 0;
@@ -119,7 +116,8 @@ describe("dshLocal", () => {
   it("auto-discovers packaged DSH NEXT on Windows when bare dsh is not on PATH", () => {
     const exePath = "C:\\Users\\Fish\\AppData\\Local\\Programs\\DSH NEXT\\DSH NEXT.exe";
     const asarPath = "C:\\Users\\Fish\\AppData\\Local\\Programs\\DSH NEXT\\resources\\app.asar";
-    const lastHomePath = "C:\\Users\\Fish\\AppData\\Roaming\\DSH NEXT\\home\\desktop-next-last-home.json";
+    const lastHomePath =
+      "C:\\Users\\Fish\\AppData\\Roaming\\DSH NEXT\\home\\desktop-next-last-home.json";
     const fs = makeMemoryFs({
       files: {
         [exePath]: "",
@@ -148,11 +146,7 @@ describe("dshLocal", () => {
 
     expect(resolved).toEqual({
       command: exePath,
-      args: [
-        "--expose-internals",
-        `${asarPath}\\lib\\desktop-cli.js`,
-        "acp",
-      ],
+      args: ["--expose-internals", `${asarPath}\\lib\\desktop-cli.js`, "--profile", "acp"],
       env: {
         PATH: "C:\\Windows\\System32",
         LOCALAPPDATA: "C:\\Users\\Fish\\AppData\\Local",
@@ -225,7 +219,7 @@ describe("dshLocal", () => {
 
     expect(resolved).toEqual({
       command: nodeExe,
-      args: [scriptPath, "acp"],
+      args: [scriptPath, "--profile", "acp"],
       env: { PATH: "C:\\Users\\Fish\\AppData\\Roaming\\npm" },
     });
   });
@@ -272,7 +266,7 @@ describe("dshLocal", () => {
 
     expect(resolved).toEqual({
       command: nodeExe,
-      args: [scriptPath, "acp"],
+      args: [scriptPath, "--profile", "acp"],
       env: {
         PATH: "C:\\Windows\\System32",
         APPDATA: "C:\\Users\\Fish\\AppData\\Roaming",
@@ -333,6 +327,7 @@ describe("dshLocal", () => {
     expect(unwrappedInternal?.args).toEqual([
       "--expose-internals",
       `${asarPath}\\lib\\desktop-cli.js`,
+      "--profile",
       "acp",
     ]);
     expect(unwrappedInternal?.env.ELECTRON_RUN_AS_NODE).toBe("1");
@@ -393,9 +388,9 @@ describe("dshLocal", () => {
         }),
         "lib/desktop-cli.js": "export {};",
       });
-      expect(readAsarTextEntrySync(asarPath, "node_modules/@deepseek-ai/dsh/package.json")).toContain(
-        "0.2.2-rc.4",
-      );
+      expect(
+        readAsarTextEntrySync(asarPath, "node_modules/@deepseek-ai/dsh/package.json"),
+      ).toContain("0.2.2-rc.4");
       expect(
         resolveDshInstalledVersion({
           command: exePath,
@@ -635,12 +630,12 @@ rl.on("line", (line) => {
           (opt) => opt.type === "select" && opt.role === "reasoning",
         );
         expect(reasoningOpt).toBeDefined();
-        expect(reasoningOpt?.type === "select" ? reasoningOpt.options.map((o) => o.id) : []).toEqual([
-          "low",
+        expect(
+          reasoningOpt?.type === "select" ? reasoningOpt.options.map((o) => o.id) : [],
+        ).toEqual(["low", "high", "max"]);
+        expect(reasoningOpt?.type === "select" ? reasoningOpt.currentValue : undefined).toBe(
           "high",
-          "max",
-        ]);
-        expect(reasoningOpt?.type === "select" ? reasoningOpt.currentValue : undefined).toBe("high");
+        );
 
         const observedArgv = JSON.parse(yield* fs.readFileString(argvLogPath)) as string[];
         expect(observedArgv).toContain("--patch");
@@ -715,7 +710,7 @@ rl.on("line", (line) => {
     });
     expect(resolved).toMatchObject({
       command: customExe,
-      args: ["--expose-internals", `${customAsar}\\lib\\desktop-cli.js`, "acp"],
+      args: ["--expose-internals", `${customAsar}\\lib\\desktop-cli.js`, "--profile", "acp"],
       env: expect.objectContaining({
         ELECTRON_RUN_AS_NODE: "1",
         DSH_HOME: fallbackHome,
@@ -755,7 +750,7 @@ rl.on("line", (line) => {
       });
       expect(resolved, `expected ${label} discovery`).toBeDefined();
       expect(resolved?.command).toBe(exePath);
-      expect(resolved?.args).toEqual(["acp"]);
+      expect(resolved?.args).toEqual(["--profile", "acp"]);
     }
 
     // Scoop .bat shim safely unwraps to direct node.exe execution without shell: true.
@@ -771,18 +766,20 @@ rl.on("line", (line) => {
       env: baseEnv,
       platform: "win32",
       fs: scoopFs,
-      resolveExecutable: (cmd) => (cmd === "node" ? "C:\\Program Files\\nodejs\\node.exe" : undefined),
+      resolveExecutable: (cmd) =>
+        cmd === "node" ? "C:\\Program Files\\nodejs\\node.exe" : undefined,
     });
     expect(resolvedScoop).toMatchObject({
       command: "C:\\Program Files\\nodejs\\node.exe",
-      args: [scoopScript, "acp"],
+      args: [scoopScript, "--profile", "acp"],
     });
   });
 
   it("broadens resolveDshDesktopHome across DSH NEXT, DSH, DeepSeek Harness, and ~/.dsh fallback", () => {
     const exePath = "C:\\Users\\dev\\AppData\\Local\\Programs\\DSH\\DSH.exe";
     const asarPath = "C:\\Users\\dev\\AppData\\Local\\Programs\\DSH\\resources\\app.asar";
-    const markerPath = "C:\\Users\\dev\\AppData\\Roaming\\DeepSeek Harness\\home\\desktop-next-last-home.json";
+    const markerPath =
+      "C:\\Users\\dev\\AppData\\Roaming\\DeepSeek Harness\\home\\desktop-next-last-home.json";
     const persistedHome = "E:\\Work\\dsh-home";
     const fs = makeMemoryFs({
       files: {
@@ -923,11 +920,321 @@ rl.on("line", (line) => {
         platform: "darwin",
       });
       expect(cachedHit?.command).toBe(posixExePath);
-      expect(cachedHit?.args.slice(-2)).toEqual(["acp", "--extra"]);
+      expect(cachedHit?.args.slice(-3)).toEqual(["--profile", "acp", "--extra"]);
     } finally {
       clearPackagedDshDesktopCacheForTests();
       NodeFS.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("discovers Official DeepSeek Harness Desktop (app.asar/dsh layout), unwraps its official dsh.cmd, and detects version + spawn", () => {
+    const exePath =
+      "C:\\Users\\dev\\AppData\\Local\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe";
+    const asarPath =
+      "C:\\Users\\dev\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\app.asar";
+    const officialBootstrap = `${asarPath}\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js`;
+    const officialCmd =
+      "C:\\Users\\dev\\AppData\\Local\\Programs\\DeepSeek Harness\\resources\\runtime\\cli\\bin\\dsh.cmd";
+    const officialCmdBody = [
+      "@echo off",
+      "setlocal DisableDelayedExpansion",
+      'set "ELECTRON_RUN_AS_NODE=1"',
+      '"%~dp0..\\..\\..\\..\\DeepSeek Harness.exe" --expose-internals "%~dp0..\\..\\..\\app.asar\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js" %*',
+      "exit /b %errorlevel%",
+    ].join("\r\n");
+    const staleNextHomeMarker =
+      "C:\\Users\\dev\\AppData\\Roaming\\DSH NEXT\\home\\desktop-next-last-home.json";
+    const defaultDotDsh = "C:\\Users\\dev\\.dsh";
+
+    const fs = makeMemoryFs({
+      files: {
+        [exePath]: "",
+        [officialCmd]: officialCmdBody,
+        [staleNextHomeMarker]: JSON.stringify({ home: "D:\\StaleNextHome" }),
+      },
+      directories: [defaultDotDsh, "D:\\StaleNextHome"],
+      asarEntries: {
+        [asarPath]: ["dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"],
+      },
+    });
+
+    const baseEnv: NodeJS.ProcessEnv = {
+      PATH: "C:\\Windows\\System32",
+      USERPROFILE: "C:\\Users\\dev",
+      LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local",
+      APPDATA: "C:\\Users\\dev\\AppData\\Roaming",
+    };
+
+    // 1. Auto-discovery when `dsh` is not on PATH
+    const autoResolved = resolveLocalAcpSpawn({
+      commandPath: "dsh",
+      commandArgs: ["acp"],
+      platform: "win32",
+      env: baseEnv,
+      resolveExecutable: () => undefined,
+      fs,
+    });
+    expect(autoResolved).toEqual({
+      command: exePath,
+      args: ["--expose-internals", officialBootstrap, "--profile", "acp"],
+      env: {
+        ...baseEnv,
+        ELECTRON_RUN_AS_NODE: "1",
+        DSH_HOME: defaultDotDsh,
+      },
+    });
+    expect(isDeepSeekHarnessSpawn(autoResolved!.command, autoResolved!.args)).toBe(true);
+    expect(findDeepSeekCliArgStart(autoResolved!.args)).toBe(2);
+
+    // 2. Unwrapping Official Desktop's `resources/runtime/cli/bin/dsh.cmd` on PATH
+    const unwrappedCmd = resolveLocalAcpSpawn({
+      commandPath: "dsh",
+      commandArgs: ["acp"],
+      platform: "win32",
+      env: baseEnv,
+      resolveExecutable: (cmd) => (cmd === "dsh" ? officialCmd : undefined),
+      fs,
+    });
+    expect(unwrappedCmd).toEqual({
+      command: exePath,
+      args: ["--expose-internals", officialBootstrap, "--profile", "acp"],
+      env: {
+        ...baseEnv,
+        ELECTRON_RUN_AS_NODE: "1",
+        DSH_HOME: defaultDotDsh,
+      },
+    });
+
+    // 3. Version detection from `app.asar/dsh/node_modules/@deepseek-ai/dsh/package.json`
+    const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "dsh-official-ver-"));
+    try {
+      const realAppDir = NodePath.join(tmpDir, "DeepSeek Harness");
+      const realResDir = NodePath.join(realAppDir, "resources");
+      NodeFS.mkdirSync(realResDir, { recursive: true });
+      const realExe = NodePath.join(realAppDir, "DeepSeek Harness.exe");
+      NodeFS.writeFileSync(realExe, "");
+      const realAsar = NodePath.join(realResDir, "app.asar");
+      writeAsarWithPayloads(realAsar, {
+        "package.json": JSON.stringify({
+          name: "@deepseek-ai/dsh-desktop",
+          version: "0.2.3-alpha.3",
+        }),
+        "dsh/node_modules/@deepseek-ai/dsh/package.json": JSON.stringify({
+          name: "@deepseek-ai/dsh",
+          version: "0.2.3-alpha.3",
+        }),
+        "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js": "export {};",
+      });
+      expect(
+        resolveDshInstalledVersion({
+          command: realExe,
+          args: [
+            "--expose-internals",
+            NodePath.join(
+              realAsar,
+              "dsh",
+              "node_modules",
+              "@deepseek-ai",
+              "dsh-desktop-host",
+              "lib",
+              "cli.js",
+            ),
+            "--profile",
+            "acp",
+          ],
+          platform: "win32",
+        }),
+      ).toBe("0.2.3-alpha.3");
+    } finally {
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("discovers DSH Desktop Stable (asar:false resources/app) and DSH Desktop Beta with their data-directory locators", () => {
+    // 1. DSH Desktop Stable (asar: false -> resources/app/lib/desktop-cli.js + data-directory/state.json)
+    const stableExe = "C:\\Users\\dev\\AppData\\Local\\Programs\\DSH Desktop\\DSH Desktop.exe";
+    const stableBootstrap =
+      "C:\\Users\\dev\\AppData\\Local\\Programs\\DSH Desktop\\resources\\app\\lib\\desktop-cli.js";
+    const stableState = "C:\\Users\\dev\\AppData\\Roaming\\DSH Desktop\\data-directory\\state.json";
+    const stableHome = "E:\\DshStableHome";
+    const stableFs = makeMemoryFs({
+      files: {
+        [stableExe]: "",
+        [stableBootstrap]: "export {};",
+        [stableState]: JSON.stringify({
+          version: 1,
+          activeHome: stableHome,
+          previousHome: null,
+          generation: 1,
+          updatedAt: "2026-11-29T00:00:00.000Z",
+        }),
+      },
+      directories: [stableHome],
+    });
+    const stableResolved = resolveLocalAcpSpawn({
+      commandPath: "dsh",
+      commandArgs: ["acp"],
+      platform: "win32",
+      env: {
+        PATH: "",
+        USERPROFILE: "C:\\Users\\dev",
+        LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local",
+        APPDATA: "C:\\Users\\dev\\AppData\\Roaming",
+      },
+      resolveExecutable: () => undefined,
+      fs: stableFs,
+    });
+    expect(stableResolved).toMatchObject({
+      command: stableExe,
+      args: ["--expose-internals", stableBootstrap, "--profile", "acp"],
+      env: expect.objectContaining({
+        ELECTRON_RUN_AS_NODE: "1",
+        DSH_HOME: stableHome,
+      }),
+    });
+    expect(isDeepSeekHarnessSpawn(stableResolved!.command, stableResolved!.args)).toBe(true);
+
+    // 2. DSH Desktop Beta (asar: true + desktop-next-location.json takes priority over last-home)
+    const betaExe =
+      "C:\\Users\\dev\\AppData\\Local\\Programs\\DSH Desktop Beta\\DSH Desktop Beta.exe";
+    const betaAsar =
+      "C:\\Users\\dev\\AppData\\Local\\Programs\\DSH Desktop Beta\\resources\\app.asar";
+    const betaLocation =
+      "C:\\Users\\dev\\AppData\\Roaming\\DSH Desktop Beta\\home\\desktop-next-location.json";
+    const betaLastHome =
+      "C:\\Users\\dev\\AppData\\Roaming\\DSH Desktop Beta\\home\\desktop-next-last-home.json";
+    const betaFs = makeMemoryFs({
+      files: {
+        [betaExe]: "",
+        [betaLocation]: JSON.stringify({ home: "F:\\BetaChosenHome" }),
+        [betaLastHome]: JSON.stringify({ home: "F:\\BetaOldHome" }),
+      },
+      directories: ["F:\\BetaChosenHome", "F:\\BetaOldHome"],
+      asarEntries: { [betaAsar]: ["lib/desktop-cli.js"] },
+    });
+    const betaResolved = resolveLocalAcpSpawn({
+      commandPath: "dsh",
+      commandArgs: ["acp"],
+      platform: "win32",
+      env: {
+        PATH: "",
+        USERPROFILE: "C:\\Users\\dev",
+        LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local",
+        APPDATA: "C:\\Users\\dev\\AppData\\Roaming",
+      },
+      resolveExecutable: () => undefined,
+      fs: betaFs,
+    });
+    expect(betaResolved).toMatchObject({
+      command: betaExe,
+      args: ["--expose-internals", `${betaAsar}\\lib\\desktop-cli.js`, "--profile", "acp"],
+      env: expect.objectContaining({
+        ELECTRON_RUN_AS_NODE: "1",
+        DSH_HOME: "F:\\BetaChosenHome",
+      }),
+    });
+  });
+
+  it("validates explicit DSH_DESKTOP_DSH_BOOTSTRAP existence and auto-infers bootstrap when only DSH_DESKTOP_APP_EXECUTABLE is set", () => {
+    const exePath = "D:\\Custom\\DeepSeek Harness\\DeepSeek Harness.exe";
+    const asarPath = "D:\\Custom\\DeepSeek Harness\\resources\\app.asar";
+    const officialBootstrap = `${asarPath}\\dsh\\node_modules\\@deepseek-ai\\dsh-desktop-host\\lib\\cli.js`;
+    const missingBootstrap = `${asarPath}\\lib\\desktop-cli.js`;
+    const fs = makeMemoryFs({
+      files: { [exePath]: "" },
+      asarEntries: {
+        [asarPath]: ["dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"],
+      },
+    });
+
+    // Invalid explicit bootstrap MUST be rejected instead of passing inspect and crashing at spawn.
+    expect(
+      resolvePackagedDshDesktopSpawn({
+        commandArgs: ["acp"],
+        platform: "win32",
+        env: {
+          DSH_DESKTOP_APP_EXECUTABLE: exePath,
+          DSH_DESKTOP_DSH_BOOTSTRAP: missingBootstrap,
+        },
+        fs,
+      }),
+    ).toBeUndefined();
+
+    // Explicit app WITHOUT explicit bootstrap auto-discovers the real official bootstrap!
+    const inferred = resolvePackagedDshDesktopSpawn({
+      commandArgs: ["acp"],
+      platform: "win32",
+      env: {
+        DSH_DESKTOP_APP_EXECUTABLE: exePath,
+      },
+      fs,
+    });
+    expect(inferred).toMatchObject({
+      command: exePath,
+      args: ["--expose-internals", officialBootstrap, "--profile", "acp"],
+      env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: "1" }),
+    });
+
+    // Valid explicit app + valid explicit bootstrap succeeds.
+    const validExplicit = resolvePackagedDshDesktopSpawn({
+      commandArgs: ["acp"],
+      platform: "win32",
+      env: {
+        DSH_DESKTOP_APP_EXECUTABLE: exePath,
+        DSH_DESKTOP_DSH_BOOTSTRAP: officialBootstrap,
+      },
+      fs,
+    });
+    expect(validExplicit?.command).toBe(exePath);
+    expect(validExplicit?.args).toEqual([
+      "--expose-internals",
+      officialBootstrap,
+      "--profile",
+      "acp",
+    ]);
+  });
+
+  it("discovers Official DeepSeek Harness Desktop installed in custom D:\\DSH when app.asar only carries dsh/node_modules/@deepseek-ai/dsh/lib/bin.js", () => {
+    const customExe = "D:\\DSH\\DeepSeek Harness.exe";
+    const customAsar = "D:\\DSH\\resources\\app.asar";
+    const expectedBootstrap = `${customAsar}\\dsh\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js`;
+    const dotDsh = "C:\\Users\\dev\\.dsh";
+    const fs = makeMemoryFs({
+      files: { [customExe]: "" },
+      directories: [dotDsh],
+      asarEntries: {
+        [customAsar]: ["dsh/node_modules/@deepseek-ai/dsh/lib/bin.js"],
+      },
+    });
+    const regOutput = [
+      "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\deepseek-harness",
+      "    DisplayName    REG_SZ    DeepSeek Harness",
+      "    InstallLocation    REG_SZ    D:\\DSH",
+    ].join("\r\n");
+
+    const resolved = resolveLocalAcpSpawn({
+      commandPath: "dsh",
+      commandArgs: ["acp"],
+      platform: "win32",
+      env: {
+        PATH: "",
+        USERPROFILE: "C:\\Users\\dev",
+        LOCALAPPDATA: "C:\\Users\\dev\\AppData\\Local",
+        APPDATA: "C:\\Users\\dev\\AppData\\Roaming",
+      },
+      resolveExecutable: () => undefined,
+      fs,
+      queryRegistry: () => regOutput,
+    });
+    expect(resolved).toMatchObject({
+      command: customExe,
+      args: ["--expose-internals", expectedBootstrap, "--profile", "acp"],
+      env: expect.objectContaining({
+        ELECTRON_RUN_AS_NODE: "1",
+        DSH_HOME: dotDsh,
+      }),
+    });
+    expect(isDeepSeekHarnessSpawn(resolved!.command, resolved!.args)).toBe(true);
   });
 
   it.live.runIf(process.env.PRISMUX_LIVE_DSH_PROBE === "1")(

@@ -106,11 +106,7 @@ describe("ACP Registry wizard", () => {
       { driverKind: "claudeAgent" },
       { driverKind: "antigravity" },
     ]);
-    expect(ordered.map((item) => item.driverKind)).toEqual([
-      "antigravity",
-      "codex",
-      "claudeAgent",
-    ]);
+    expect(ordered.map((item) => item.driverKind)).toEqual(["antigravity", "codex", "claudeAgent"]);
     expect(DSH_FEATURED_PRESET_INSERT_INDEX).toBe(3);
     expect(DSH_FEATURED_PRESET_LABEL).toBe("DSH");
   });
@@ -130,7 +126,7 @@ describe("ACP Registry wizard", () => {
       config: {
         source: "local",
         commandPath: "dsh",
-        commandArgs: ["acp"],
+        commandArgs: ["--profile", "acp"],
         homepageUrl: DSH_FEATURED_PRESET_HOMEPAGE_URL,
       },
     });
