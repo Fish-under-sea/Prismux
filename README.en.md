@@ -12,7 +12,7 @@
 </picture>
 
 <p>
-  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.4-rc.4"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-version-en-dark.png"><img src="assets/readme/stat-version-en-light.png" alt="VERSION: v0.2.4-RC.4 (Zero Telemetry · Win x64)" width="23%"></picture></a>
+  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.4-rc.5"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-version-en-dark.png"><img src="assets/readme/stat-version-en-light.png" alt="VERSION: v0.2.4-RC.5 (Zero Telemetry · Win x64)" width="23%"></picture></a>
   <a href="#preview"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-visual-en-dark.png"><img src="assets/readme/stat-visual-en-light.png" alt="VISUAL: 0 TOKEN (8-Zone Liquid Glass)" width="23%"></picture></a>
   <a href="#features"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-memory-en-dark.png"><img src="assets/readme/stat-memory-en-light.png" alt="MEMORY: SQLITE VEC (Single-File Isolation)" width="23%"></picture></a>
   <a href="#plugins"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-plugins-en-dark.png"><img src="assets/readme/stat-plugins-en-light.png" alt="PLUGINS: 1 PLUGIN (Zero Preinstall)" width="23%"></picture></a>
@@ -24,23 +24,23 @@
   <img src="https://img.shields.io/badge/React-19-8fd6a0?style=flat-square&amp;logo=react&amp;logoColor=white&amp;labelColor=5a544a" alt="React 19">
   <img src="https://img.shields.io/badge/Node.js-%3E%3D24.12-8fd6a0?style=flat-square&amp;logo=nodedotjs&amp;logoColor=white&amp;labelColor=5a544a" alt="Node.js >= 24.12">
   <img src="https://img.shields.io/badge/License-MIT-8fd6a0?style=flat-square&amp;labelColor=5a544a" alt="License MIT">
-  <img src="https://img.shields.io/badge/Release-v0.2.4--RC.4-f08a5d?style=flat-square&amp;labelColor=5a544a" alt="Release Prismux v0.2.4-RC.4">
+  <img src="https://img.shields.io/badge/Release-v0.2.4--RC.5-f08a5d?style=flat-square&amp;labelColor=5a544a" alt="Release Prismux v0.2.4-RC.5">
 </p>
 
 <p><strong>Prismux · Local-First, Zero-Telemetry 8-Zone Liquid-Glass AI Super Workbench &amp; 24/7 Secretary</strong><br>
-Built on a unified first-party <strong><code>@prismux/*</code> Monorepo (Electron 44 + Effect + TypeScript + React 19)</strong>, Prismux commands native-CLI-identity Claude, Codex, Antigravity, cross-drive auto-discovered native <code>dsh</code> (DeepSeek Harness), <code>Pi</code>, and OpenCode from one calm window—uniting <strong>timeout-free Chief Secretary &amp; full CRUD 3-domain single-file SQLite memory</strong>, <strong>3-mode dual-pill selection toolbar with <code>Ctrl/Cmd+E</code> Side-Ask linkage</strong>, <strong>misfire-free lag-free message queue with <code>Ctrl+Enter / Shift+Enter</code> dual steer shortcuts</strong>, <strong>pure-GPU 0-Paint constant-speed perimeter shimmer</strong>, <strong>live workspace-wide shortcut syncing</strong>, localized 4-tab multi-agent metadata sanitization, compliant A+B+C offline WASM reasoning translation, and 8-zone Liquid Glass.<br>
+Built on a unified first-party <strong><code>@prismux/*</code> Monorepo (Electron 44 + Effect + TypeScript + React 19)</strong>, Prismux commands native-CLI-identity Claude, Codex, Antigravity, cross-drive auto-discovered native <code>dsh</code> (DeepSeek Harness), <code>Pi</code>, and OpenCode from one calm window—uniting a <strong>V4.2 liquid-glass 3D prism &amp; 8-agent cosmic Milky Way boot splash</strong>, <strong>timeout-free Chief Secretary &amp; full CRUD 3-domain single-file SQLite memory</strong>, <strong>all-6-provider duplicate-free context injection</strong>, <strong>3-mode dual-pill selection toolbar with <code>Ctrl/Cmd+E</code> Side-Ask linkage</strong>, <strong>pure-GPU 0-Paint constant-speed perimeter shimmer</strong>, live workspace-wide shortcut syncing, and 8-zone Liquid Glass.<br>
 Zero cold-start outbound calls, zero silent telemetry out of the box, pure QR remote pairing (zero cloud accounts), and strictly zero-preinstall plugins (sole active plugin: <code>qq</code>)—your workspace, your privacy, your rules.</p>
 
 <p>
   <a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-download-en-dark.png"><img src="assets/readme/key-download-en-light.png" alt="Downloads" height="40"></picture></a>
-  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.4-rc.4"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-release-en-dark.png"><img src="assets/readme/key-release-en-light.png" alt="Changelog" height="40"></picture></a>
+  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.4-rc.5"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-release-en-dark.png"><img src="assets/readme/key-release-en-light.png" alt="Changelog" height="40"></picture></a>
   <a href="https://github.com/Fish-under-sea/Prismux/issues"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-issues-en-dark.png"><img src="assets/readme/key-issues-en-light.png" alt="Issues" height="40"></picture></a>
 </p>
 
 <br>
 
 <p>
-  <img src="assets/readme/hero-demo-v02.gif" width="100%" alt="Prismux v0.2.4-RC.4 8-second live Electron 44 GPU demo: live 8-zone Liquid Glass refraction, Codex running-chibi 7-level reasoning effort slider &amp; Fast/Ultra Fast toggles, 2×2 Orca Split Anything, and 24-hour dynamic sky transition">
+  <img src="assets/readme/hero-demo-v02.gif" width="100%" alt="Prismux v0.2.4-RC.5 8-second live Electron 44 GPU demo: live 8-zone Liquid Glass refraction, Codex running-chibi 7-level reasoning effort slider &amp; Fast/Ultra Fast toggles, 2×2 Orca Split Anything, and 24-hour dynamic sky transition">
   <br>
   <sub><strong>8-Second Live Electron 44 GPU Capture</strong> (<a href="assets/readme/hero-demo-v02.webp">View crisp 1200×750 16 FPS Animated WebP</a>): (1) Open the right wallpaper drawer to adjust <strong>8-Zone Liquid Glass</strong> refraction live over an animated wallpaper; (2) Sweep the Codex <strong><code>dsh-fish</code> running-chibi 7-level effort slider</strong> (<code>Mini → Ultra</code>) and toggle <code>Fast / Ultra Fast</code>; (3) Launch a <strong>2×2 Orca Split Anything</strong> grid (zero interior corner radius, crisp <code>1px</code> dividers) with the <strong>24-hour living sky</strong> shifting smoothly from noon to starry night.</sub>
 </p>
@@ -58,14 +58,14 @@ Zero cold-start outbound calls, zero silent telemetry out of the box, pure QR re
 - **Single-File Hybrid Memory, Sidebar Overnight Factory & Zero-Preinstall Plugins**: Store all durable memories in `~/.prismux/data/memory.db` (SQLite WAL + FTS5 + `sqlite-vec`) with transport-level group-chat isolation; access `Overnight Factory & Mail` right from the main sidebar with one-click toggle; install the standalone `qq` plugin strictly on demand (zero preinstall, leak-free teardown) alongside Argon2id + AEAD E2EE sync and concurrent GitHub / Gitee updates.
 
 > [!TIP]
-> **What's New in `Prismux v0.2.4-RC.4` (7 Full-Stack Tracks Delivered)**
-> - **Eliminated 15s Chief Save RPC Timeout + 7-Dimension Chief &amp; Memory Overhaul**: `CoreRpcClient` now detects Effect RPC frames to fail fast (eliminating 15s hangs &amp; HTTP 500s on Chief save), persists `dialMode` authoritatively in `chief-slot.json`, adds owner-gated soft-delete (`DELETE /v1/memory/entries/:id`, 403 for `qq_group:*`) + `dbSizeBytes` stats, aligns `MEMORY_KINDS` &amp; `~/.prismux/chief-workspace` IPC dispatch, and upgrades the frontend with 3-domain memory CRUD, dirty-draft-safe `AGENTS.md` renaming, and ≥ 4.5:1 status pills.
-> - **Localized Delegated Subagent Expansion &amp; 4-Tab Multi-Agent Sanitization**: Adds 12 symmetric EN/ZH `gt-react` hash entries for sidebar delegated subagent expansion and cascade archive/delete, and sanitizes `@coordinator`, `@acpregistry-*`, raw JSON model tuples, `[done]`, `Requested model`, and stray markdown across Overview, Board, Members, and Graph tabs while preserving underlying routing IDs and bilingual search.
-> - **3-Mode Dual-Pill Selection Toolbar &amp; Side-Ask (BTW) Shortcut Linkage**: Upgrades `AssistantSelectionToolbar` into a `rounded-full` dual-button floating pill (`Cite Ctrl+L` | `Side Ask Ctrl+E`) with ≥ 4.5:1 Light/Dark/Liquid-Glass contrast, automatically opening or focusing the right-side BTW pane with pre-attached citations while preventing nested side-ask inside side threads.
-> - **Misfire-Free Lag-Free Queued Messages &amp; Pure-GPU 0-Paint Constant-Speed Shimmer**: Eliminates queued-message misfires and input stutter with upgraded target queue cards, right-arrow send interactions, and dynamic attachment dividers; replaces main-thread `conic-gradient` borders with an arc-length-sampled pure-GPU `transform` (`translate3d + rotate`) WAAPI 16-segment shimmer (`480px/s`, `Paint=0`, `UpdateLayoutTree=0`, `compositeFailures=0` across 51 concurrent animations).
-> - **Configurable Selection/Collapse Shortcuts, Dual Steer Hotkeys &amp; Live Global Sync**: Adds configurable shortcuts for `chat.citeSelection`, `chat.sideAskSelection`, and `sidebar.toggleCollapseAllProjects`, supports dual `Ctrl+Enter` / `Shift+Enter` steer shortcuts, and syncs live rebinds, multi-bindings, and unbound badge hiding across selection pills, composer actions, queues, and sidebar controls.
+> **What's New in `Prismux v0.2.4-RC.5` (V4.2 Boot Splash + Quit &amp; Restart + Issues #13 / #14 / #15 Resolved)**
+> - **V4.2 Liquid-Glass 3D Prism &amp; 8-Agent Cosmic Milky Way Boot Splash**: Floorless deep-space star-river stage with a single left white incident beam refracting through a 3D liquid-glass prism into 8 chromatic ribbons and enlarged full-body AI-girl sprites (front-facing regenerated GLM / Claude / Kimi and cleanly cleared Grok hair/wing cutouts); clean official Prismux Logo header without redundant chips or subtitle, preserving the bottom-right `44px` `#004dff` 3D cube with dual-theme &amp; `prefers-reduced-motion` support.
+> - **Quit &amp; Restart Actions in Brand Dropdown &amp; System Tray**: Adds **Quit and Restart App** (`退出并重启软件`, synced across all 10 i18n locales) directly below Force Reload in the top-left Prismux brand menu, and **Quit and Restart** (`退出并重启`) right above Quit in the Windows system tray, backed by unified desktop `relaunchApplication()` IPC.
+> - **All-6-Provider `context_injection` / `skill-catalog` Dedup &amp; Cold-Restart Baseline Alignment (Fixes #14)**: Audited and fixed `Claude`, `Codex`, `Antigravity`, `ACP / DSH`, `OpenCode`, `Pi`, and shared `ContextInjectionTracker`—eliminating per-turn duplicates, multiline YAML description / Windows drive-casing / ordering drift, prompt-volatile runtime-context churn, and duplicate `Loaded` cards after server restarts or LRU eviction (note: `context_injection` is display-only telemetry and is never compiled into LLM prompts).
+> - **Dynamic Cross-Agent Dispatch Model Resolution (Fixes #13)**: Removed hardcoded default model IDs from `TaskDispatchRouter`, resolving models dynamically via explicit request → user/provider config → runtime provider registry → auto fallback.
+> - **WSL Backend Crash-Free Lazy Load &amp; Packaging Diagnostics (Fixes #15)**: Switched `WorkspaceSearchIndex` to lazy-load `@ff-labs/fff-node` with graceful fallback (eliminating startup crash in WSL without Linux native bindings), fixed prerelease SemVer range matching for WSL runtime discovery, wired `--wsl-runtime` / `PRISMUX_DESKTOP_WSL_RUNTIME` installer verification, and surfaced async WSL startup errors cleanly in UI.
 
-The current release is **`Prismux v0.2.4-RC.4`** (tag `v0.2.4-rc.4`), shipping `Prismux-Setup-0.2.4-rc.4-win-x64.exe` (`195.45 MB` / `204,941,935 bytes`, SHA-256: `f4aeaa72b571e428caa7d96fb7c3e00a197c710c86d46254b251e4f3e529941c`) on GitHub Releases and Gitee Releases, with macOS and Linux channels reserved.
+The current release is **`Prismux v0.2.4-RC.5`** (tag `v0.2.4-rc.5`), shipping `Prismux-Setup-0.2.4-rc.5-win-x64.exe` (`196.02 MB` / `205,545,536 bytes`, SHA-256: `1aa7663c439b540bb1cbff922098b244450af934ba201ab337c463497d9e7476`) on GitHub Releases and Gitee Releases, with macOS and Linux channels reserved.
 
 <h2 id="preview"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-preview-en-dark.png"><img src="assets/readme/section-preview-en-light.png" alt="PREVIEW · Visual Preview" width="100%"></picture></h2>
 
@@ -161,13 +161,13 @@ The current release is **`Prismux v0.2.4-RC.4`** (tag `v0.2.4-rc.4`), shipping `
 <h2 id="plugins"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-plugins-en-dark.png"><img src="assets/readme/section-plugins-en-light.png" alt="PLUGINS · Optional Plugins" width="100%"></picture></h2>
 
 > [!NOTE]
-> **One Active Official Plugin (`qq`) — Strictly Never Preinstalled**: Neither `Prismux-Setup-0.2.4-rc.4-win-x64.exe` nor the unpacked desktop bundle contains any directory from `plugins-official/` (verified at 0 hits across the packaged tree). The active official plugin (`qq`) ships independently as a verified `.wb-plugin` archive (indexed by `prismux-plugins-official.json` and `prismux-plugins-0.2.4-rc.4-SHA256SUMS.txt`) and a script-free npm single package, installing strictly on demand with `ctx.effect()` zero-leak teardown.
+> **One Active Official Plugin (`qq`) — Strictly Never Preinstalled**: Neither `Prismux-Setup-0.2.4-rc.5-win-x64.exe` nor the unpacked desktop bundle contains any directory from `plugins-official/` (verified at 0 hits across the packaged tree). The active official plugin (`qq`) ships independently as a verified `.wb-plugin` archive (indexed by `prismux-plugins-official.json` and `prismux-plugins-0.2.4-rc.5-SHA256SUMS.txt`) and a script-free npm single package, installing strictly on demand with `ctx.effect()` zero-leak teardown.
 >
 > **Retired Plugins Notice**: `pet` (`@prismux/plugin-pet`) and `ssh` (`@prismux/plugin-ssh`) have been retired (replaced by Prismux built-in capabilities), and `fishdock-hook` (`@prismux/plugin-fishdock-hook`) has been retired and removed from the official catalog and release pipeline.
 
 | Plugin ID | Archive (`.wb-plugin`) | npm Package (Unscoped / GitHub Packages) | Realms | Capabilities &amp; Isolation |
 | :--- | :--- | :--- | :--- | :--- |
-| `qq` | `prismux-plugin-qq-0.2.4-rc.4.wb-plugin`<br>(`88,739 bytes` · SHA-256: `6d67f7957a3344aa2498ac65a7277e271cf3d775d71abb4d1786bc77ed3e0e05`) | `prismux-plugin-qq`<br><code>@fish-under-sea/prismux-plugin-qq</code> | `daemon`, `ui` | OneBot v11 forward/reverse WebSocket probe (NapCatQQ / Lagrange.Core); owner DMs route to the Chief slot while authorized QQ groups use anti-spam pacing hard-isolated to <code>social/qq-group-&lt;gid&gt;</code> |
+| `qq` | `prismux-plugin-qq-0.2.4-rc.5.wb-plugin`<br>(`88,739 bytes` · SHA-256: `a9fc1813a57f1804cccadf996058fe2ccab61960bc74b6511a54616c83e48106`) | `prismux-plugin-qq`<br><code>@fish-under-sea/prismux-plugin-qq</code> | `daemon`, `ui` | OneBot v11 forward/reverse WebSocket probe (NapCatQQ / Lagrange.Core); owner DMs route to the Chief slot while authorized QQ groups use anti-spam pacing hard-isolated to <code>social/qq-group-&lt;gid&gt;</code> |
 
 ### Plugin Authoring &amp; Official Documentation
 
@@ -182,31 +182,31 @@ Building a custom Prismux plugin or delegating it to a Coding Agent? Follow the 
 
 | Channel | Best For | Release &amp; Download Details |
 | :--- | :--- | :--- |
-| **GitHub Releases** (Global) | Direct global network / GitHub CLI environments | [Prismux v0.2.4-RC.4 Release](https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.4-rc.4) · [Direct `Prismux-Setup-0.2.4-rc.4-win-x64.exe`](https://github.com/Fish-under-sea/Prismux/releases/download/v0.2.4-rc.4/Prismux-Setup-0.2.4-rc.4-win-x64.exe) |
-| **Gitee Releases** (Mainland China Mirror) | High-speed direct downloads inside mainland China | [Prismux v0.2.4-RC.4 Release](https://gitee.com/Fish-under-sea/Prismux/releases/tag/v0.2.4-rc.4) (includes `80 MB` split `.7z` volumes, per-volume consolidated checksums, and active official plugin archives) |
+| **GitHub Releases** (Global) | Direct global network / GitHub CLI environments | [Prismux v0.2.4-RC.5 Release](https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.4-rc.5) · [Direct `Prismux-Setup-0.2.4-rc.5-win-x64.exe`](https://github.com/Fish-under-sea/Prismux/releases/download/v0.2.4-rc.5/Prismux-Setup-0.2.4-rc.5-win-x64.exe) |
+| **Gitee Releases** (Mainland China Mirror) | High-speed direct downloads inside mainland China | [Prismux v0.2.4-RC.5 Release](https://gitee.com/Fish-under-sea/Prismux/releases/tag/v0.2.4-rc.5) (includes `80 MB` split `.7z` volumes, per-volume consolidated checksums, and active official plugin archives) |
 | **In-App Update Center** (Recommended) | Concurrent latency probing, weighted split progress &amp; mandatory pre-extract SHA-256 verification | Open **Settings → About &amp; Updates** (`/settings/about#prismux-updates`) to switch between `Auto / Domestic First / Global First`, browse rich release notes, and install with one click |
 
 ### Platform Downloads &amp; Integrity Verification
 
 | Platform / Release Asset | Filename / Availability | Details &amp; Isolation |
 | :--- | :--- | :--- |
-| **Windows x64 Installer (Electron 44 NSIS)** | `Prismux-Setup-0.2.4-rc.4-win-x64.exe`<br>(`195.45 MB` · `204,941,935 bytes` · Gitee also ships 3×80 MB `.7z` split volumes) | SHA-256: `f4aeaa72b571e428caa7d96fb7c3e00a197c710c86d46254b251e4f3e529941c`; full Electron 44 desktop app with bundled `resources/prismux-daemon/`, non-ASAR `resources/native/sqlite-vec/vec0.dll`, `resources/tools/7za.exe` (with `LICENSE-7zip-LGPL-2.1.txt`), and 8× faster Task-Manager-accurate `prismux-resource-monitor.exe`; upgrades cleanly sweep obsolete remnants while strictly protecting `~/.prismux/` user data; defaults to per-user `%LOCALAPPDATA%\Programs\Prismux` (supports custom paths &amp; `/D=<dir>`); **zero preinstalled official plugins &amp; zero `browser-secret`** |
+| **Windows x64 Installer (Electron 44 NSIS)** | `Prismux-Setup-0.2.4-rc.5-win-x64.exe`<br>(`196.02 MB` · `205,545,536 bytes` · Gitee also ships 3×80 MB `.7z` split volumes) | SHA-256: `1aa7663c439b540bb1cbff922098b244450af934ba201ab337c463497d9e7476`; full Electron 44 desktop app with bundled `resources/prismux-daemon/`, non-ASAR `resources/native/sqlite-vec/vec0.dll`, `resources/tools/7za.exe` (with `LICENSE-7zip-LGPL-2.1.txt`), and 8× faster Task-Manager-accurate `prismux-resource-monitor.exe`; upgrades cleanly sweep obsolete remnants while strictly protecting `~/.prismux/` user data; defaults to per-user `%LOCALAPPDATA%\Programs\Prismux` (supports custom paths &amp; `/D=<dir>`); **zero preinstalled official plugins &amp; zero `browser-secret`** |
 | **macOS (Apple Silicon / Intel)** | `Coming soon (Channel reserved)` | Planned `.dmg` builds will follow the exact same `0-Token` visual separation and `~/.prismux/` isolation guarantees |
 | **Linux (x86_64 / arm64)** | `Coming soon (Channel reserved)` | Planned `.AppImage` / `.deb` packages will support dual-route updates and verified on-demand plugin import |
-| **1 Active Official Plugin Archive** | `prismux-plugin-qq-0.2.4-rc.4.wb-plugin` &amp; `prismux-plugins-official.json` | Deterministic ustar + gzip bundle for on-demand verified import via `/settings/plugins` (`pet`, `ssh` &amp; `fishdock-hook` retired and removed) |
-| **Consolidated Checksums** | `Prismux-0.2.4-rc.4-SHA256SUMS.txt` &amp; `prismux-plugins-0.2.4-rc.4-SHA256SUMS.txt` | Verify manual downloads with `Get-FileHash Prismux-Setup-0.2.4-rc.4-win-x64.exe -Algorithm SHA256` or `7z t` (Gitee includes per-volume `.7z.001..003` hashes) |
+| **1 Active Official Plugin Archive** | `prismux-plugin-qq-0.2.4-rc.5.wb-plugin` &amp; `prismux-plugins-official.json` | Deterministic ustar + gzip bundle for on-demand verified import via `/settings/plugins` (`pet`, `ssh` &amp; `fishdock-hook` retired and removed) |
+| **Consolidated Checksums** | `Prismux-0.2.4-rc.5-SHA256SUMS.txt` &amp; `prismux-plugins-0.2.4-rc.5-SHA256SUMS.txt` | Verify manual downloads with `Get-FileHash Prismux-Setup-0.2.4-rc.5-win-x64.exe -Algorithm SHA256` or `7z t` (Gitee includes per-volume `.7z.001..003` hashes) |
 
 <h2 id="packages"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-packages-en-dark.png"><img src="assets/readme/section-packages-en-light.png" alt="PACKAGES · npm &amp; Mirrors" width="100%"></picture></h2>
 
-The active official plugin (`qq`) is also published as a **script-free (`preinstall / install / postinstall` disabled)** standalone npm package bundling its SHA-256-verified `prismux-plugin-qq-0.2.4-rc.4.wb-plugin` archive and an overwrite-safe export CLI (`prismux-plugin-qq`). Inside the Plugin Center, community and official tarballs stream directly over HTTPS with automatic failover between **`registry.npmjs.org` ↔ `registry.npmmirror.com`** and zero local `git` invocation.
+The active official plugin (`qq`) is also published as a **script-free (`preinstall / install / postinstall` disabled)** standalone npm package bundling its SHA-256-verified `prismux-plugin-qq-0.2.4-rc.5.wb-plugin` archive and an overwrite-safe export CLI (`prismux-plugin-qq`). Inside the Plugin Center, community and official tarballs stream directly over HTTPS with automatic failover between **`registry.npmjs.org` ↔ `registry.npmmirror.com`** and zero local `git` invocation.
 
 ```powershell
 # 1. Install and extract a verified .wb-plugin archive from npmjs
-npm install prismux-plugin-qq@0.2.4-rc.4
+npm install prismux-plugin-qq@0.2.4-rc.5
 npx prismux-plugin-qq --out ./plugins-stage
 
 # 2. Use the npmmirror domestic registry in mainland China
-npm install prismux-plugin-qq@0.2.4-rc.4 --registry=https://registry.npmmirror.com
+npm install prismux-plugin-qq@0.2.4-rc.5 --registry=https://registry.npmmirror.com
 npx prismux-plugin-qq --out ./plugins-stage
 ```
 
@@ -248,7 +248,7 @@ prismux/
 ├── THIRD_PARTY_NOTICES.md               # Third-party open-source licenses & historical attributions
 ├── README.md / README.en.md             # Bilingual project homepages (with 8s live GPU demo)
 ├── pnpm-workspace.yaml                  # Unified workspace allowlist (apps/*, packages/*, plugins-official/plugin-*, oxlint-plugin-prismux, scripts)
-├── package.json                         # Root orchestration scripts (0.2.4-rc.4)
+├── package.json                         # Root orchestration scripts (0.2.4-rc.5)
 ├── tsconfig.base.json                   # Strict TS 5.8+ baseline for daemon & core packages (ES2024 + NodeNext)
 ├── tsconfig.core.json / vite.config.ts  # Unified Vite+ (vp) build, lint, format & test config
 ├── assets/
@@ -301,7 +301,7 @@ prismux/
 </details>
 
 <details>
-<summary><strong>Expand: M1–M5 &amp; v0.1.0–v0.2.4-RC.4 Evolution Milestones</strong></summary>
+<summary><strong>Expand: M1–M5 &amp; v0.1.0–v0.2.4-RC.5 Evolution Milestones</strong></summary>
 
 | Milestone | Scope Delivered | Status |
 | :--- | :--- | :--- |
@@ -324,6 +324,7 @@ prismux/
 | **v0.2.4-RC.2** | **Compliant A+B+C reasoning translation restored (Mozilla Bergamot pure-local offline WASM + dedicated fast model + DeepL / Azure / Volcano / Tencent / OpenAI-compatible official APIs, default OFF) + 100% native Chinese reasoning settings i18n**, **cross-update delegated subagent retention (`ShellStream` / `ProjectionStore`) + refined dynamic-accent sidebar expand pill**, **shell-less transparent ACP Captain/member logos (zero `[AC]` / boxes) + `<1px` Hive &amp; `<1.5px` Members/Board/Mentions alignment + rightward-expanding `TurnUsagePopover`**, **CLI probe `>1100ms` timeout regression fixed (uninstalled `<10ms` pure-FS omit, installed 641ms live green) + daemon circular ESM TDZ fix**, **above-the-fold Overnight Factory 12-col grid + auto-collapsed verified Agent Mail with single-row right-aligned test recipient + rewritten bilingual acknowledgments highlighting DeepSeek Harness (`dsh`) &amp; ecosystem** | Complete &amp; Verified |
 | **v0.2.4-RC.3** | **1:1 DSH NEXT default-queue composer (`Enter` queue, `Ctrl/Cmd+Enter` steer-now, split-isolated `500ms` double-`Esc` interrupt/pause &amp; compact queue dock)**, **Invite Collab themed 3-mode ≥ 4.5:1 selects &amp; multi-model rows per provider**, **managed Codex OpenID discovery HTTP 403 fallback &amp; error diagnostics (Fixes #12)**, **zero-pollution clean startup, isolated probe dirs &amp; full ACP auth argument forwarding**, **accurate cache hit rates &amp; recursive subagent usage telemetry (DSH `mtimeMs`-ordered scans, long-lived subscriptions &amp; zero double counting)**, **light/dark `--pmx-accent` parity &amp; end-to-end `defaultReasoningEffort` for new sessions**, **sidebar leading-circle subagent badges with hover-only expand**, **collaboration board JSON model-tuple fix, Chinese localization &amp; flat compact user bubbles**, **self-healing video/multi-source wallpapers, lock-screen occlusion recovery &amp; hydration race guards**, **terminal Swarm/ACP graph animation stop**, **expanded Chief provider validation + canonical (`Claude`, etc.) &amp; custom provider display-name unification + persisted Overnight Factory test recipients** | Complete &amp; Verified |
 | **v0.2.4-RC.4** | **15s Chief save RPC timeout eliminated (`CoreRpcClient` Effect RPC fast-fail + 300ms graceful fallback) + authoritative `dialMode` persistence, owner-gated soft-delete (`DELETE /v1/memory/entries/:id`), full 3-domain memory CRUD, `MEMORY_KINDS`/`chief-workspace` contract alignment &amp; dirty-draft-safe `AGENTS.md` renaming**, **sidebar delegated subagent expansion 12-entry EN/ZH hash localization + 4-tab multi-agent metadata/JSON-tuple sanitization**, **3-mode ≥ 4.5:1 dual-pill selection toolbar (`Cite Ctrl+L` / `Side Ask Ctrl+E`) with BTW pane linkage**, **misfire-free lag-free queued messages (target queue cards, right-arrow send interactions &amp; dynamic attachment dividers)**, **arc-length-sampled pure-GPU `transform` WAAPI constant-speed perimeter shimmer (`480px/s`, `Paint=0` / `compositeFailures=0` across 51 animations)**, **configurable `chat.citeSelection` / `chat.sideAskSelection` / `sidebar.toggleCollapseAllProjects` shortcuts, dual `Ctrl+Enter`/`Shift+Enter` steer hotkeys &amp; workspace-wide live shortcut sync** | Complete &amp; Verified |
+| **v0.2.4-RC.5** | **V4.2 liquid-glass 3D prism &amp; 8-agent cosmic Milky Way boot splash (single left white beam refracting into 8 chromatic ribbons, enlarged front-facing GLM/Claude/Kimi &amp; cleanly cut Grok sprites, clean official Prismux Logo header without subtitle/chips, preserving the `44px` `#004dff` 3D cube)**, **Quit &amp; Restart entries in top-left Prismux brand menu (below Force Reload, 10-locale i18n) &amp; Windows system tray (above Quit) via `relaunchApplication()`**, **dynamic `TaskDispatchRouter` model resolution removing hardcoded default model IDs (Fixes #13)**, **all-6-provider (`Claude` / `Codex` / `Antigravity` / `ACP &amp; DSH` / `OpenCode` / `Pi`) + shared tracker `context_injection` / `skill-catalog` dedup &amp; cold-restart baseline alignment (Fixes #14)**, **lazy `@ff-labs/fff-node` load in `WorkspaceSearchIndex` eliminating WSL startup crashes + prerelease SemVer range fix + WSL runtime packaging verification &amp; async startup error UI (Fixes #15)** | Complete &amp; Verified |
 
 </details>
 
@@ -373,4 +374,4 @@ Prismux stands on the shoulders of many outstanding open-source projects and dev
 
 Prismux core source code and README layout tooling are licensed under the **MIT License** (see [`LICENSE`](LICENSE)); the bundled pixel font `Jersey20-Regular.ttf` is licensed under [SIL Open Font License 1.1](assets/readme/OFL-Jersey20.txt); all third-party libraries and historical open-source attributions are preserved in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-<p align="center"><sub>Prismux v0.2.4-RC.4 · Electron 44 + TypeScript + React 19 · Local-First Zero Telemetry · 8-Zone Liquid Glass · Orca Split Anything · 1 Optional Official Plugin</sub></p>
+<p align="center"><sub>Prismux v0.2.4-RC.5 · Electron 44 + TypeScript + React 19 · Local-First Zero Telemetry · 8-Zone Liquid Glass · Orca Split Anything · 1 Optional Official Plugin</sub></p>
