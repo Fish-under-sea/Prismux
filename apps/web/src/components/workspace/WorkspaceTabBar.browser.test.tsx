@@ -473,7 +473,7 @@ describe("WorkspaceTabBar smooth horizontal scroll (browser)", () => {
     }
   });
 
-  it("preserves middle-click close, drag-region no-drag safety, and liquid glass / split focus styling", async () => {
+  it("preserves middle-click close, drag-region no-drag safety, and zero nested backdrop-filter in liquid glass / split focus states", async () => {
     await page.viewport(1280, 720);
     const hadDark = document.documentElement.classList.contains("dark");
     const prevGlass = document.documentElement.getAttribute("data-pmx-glass");
@@ -488,11 +488,11 @@ describe("WorkspaceTabBar smooth horizontal scroll (browser)", () => {
     };
     const onCloseTab = vi.fn();
 
-    await using _screen = await render(
+    await using focusedScreen = await render(
       <TabBarHarness
         initialTabs={makeTabs(10)}
         widthPx={520}
-        isFocused={false}
+        isFocused
         paneCount={2}
         onCloseTab={onCloseTab}
       />,
@@ -505,13 +505,47 @@ describe("WorkspaceTabBar smooth horizontal scroll (browser)", () => {
       expect(viewport.getAttribute("data-can-scroll-right")).toBe("true");
     });
 
+    // Scroll into the middle so both left and right scroll buttons are visible simultaneously.
+    viewport.scrollLeft = 180;
+    viewport.dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => {
+      expect(viewport.getAttribute("data-can-scroll-left")).toBe("true");
+      expect(viewport.getAttribute("data-can-scroll-right")).toBe("true");
+    });
+
+    const leftBtn = document.querySelector<HTMLButtonElement>(
+      '[data-workspace-tabstrip-scroll-left="pane-main"]',
+    )!;
     const rightBtn = document.querySelector<HTMLButtonElement>(
       '[data-workspace-tabstrip-scroll-right="pane-main"]',
     )!;
+    const activeTab = document.querySelector<HTMLElement>(
+      '[data-workspace-tab="tab-1"][data-active="true"]',
+    )!;
+
+    expect(leftBtn.className).toContain("[-webkit-app-region:no-drag]");
     expect(rightBtn.className).toContain("[-webkit-app-region:no-drag]");
 
-    const tab1 = document.querySelector<HTMLElement>('[data-workspace-tab="tab-1"]')!;
-    tab1.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }));
+    // Zero nested backdrop-filter inside shellFrame under Liquid Glass mode.
+    expect(getComputedStyle(leftBtn).backdropFilter).toBe("none");
+    expect(getComputedStyle(rightBtn).backdropFilter).toBe("none");
+    expect(getComputedStyle(activeTab).backdropFilter).toBe("none");
+
+    activeTab.dispatchEvent(
+      new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 }),
+    );
     expect(onCloseTab).toHaveBeenCalledWith("pane-main", "tab-1");
+
+    await focusedScreen.unmount();
+
+    // Unfocused split pane in light liquid glass also enforces zero nested backdrop-filter.
+    document.documentElement.classList.remove("dark");
+    await using _unfocusedScreen = await render(
+      <TabBarHarness initialTabs={makeTabs(10)} widthPx={520} isFocused={false} paneCount={2} />,
+    );
+    const unfocusedActiveTab = document.querySelector<HTMLElement>(
+      '[data-workspace-tab="tab-1"][data-active="true"]',
+    )!;
+    expect(getComputedStyle(unfocusedActiveTab).backdropFilter).toBe("none");
   });
 });

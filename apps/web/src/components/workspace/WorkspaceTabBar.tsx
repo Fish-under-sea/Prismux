@@ -621,8 +621,8 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
               disabled={!scrollEdges.left}
               onClick={() => handleStepScroll(-1)}
               className={cn(
-                "flex size-6 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-sidebar/92 text-muted-foreground shadow-xs backdrop-blur-md outline-none transition-[opacity,transform,color,background-color] duration-150 ease-out motion-reduce:transition-none hover:bg-accent/90 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
-                "[[data-pmx-glass='1']_&]:border-border/55 [[data-pmx-glass='1']_&]:bg-background/65 [[data-pmx-glass='1']_&]:hover:bg-background/85",
+                "flex size-6 cursor-pointer items-center justify-center rounded-md border border-border/75 bg-sidebar/95 text-muted-foreground shadow-xs outline-none transition-[opacity,transform,color,background-color] duration-150 ease-out motion-reduce:transition-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
+                "[[data-pmx-glass='1']_&]:border-border/65 [[data-pmx-glass='1']_&]:bg-card/88 [[data-pmx-glass='1']_&]:text-foreground/85 [[data-pmx-glass='1']_&]:hover:bg-card/95 [[data-pmx-glass='1']_&]:hover:text-foreground",
                 scrollEdges.left
                   ? "pointer-events-auto visible translate-x-0 scale-100 opacity-100"
                   : "pointer-events-none invisible -translate-x-1 scale-95 opacity-0",
@@ -741,9 +741,9 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                       "group relative flex h-7 max-w-[196px] min-w-[76px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md border px-2 transition-[color,background-color,border-color,box-shadow] duration-150 motion-reduce:transition-none [-webkit-app-region:no-drag]",
                       isActive
                         ? isFocused
-                          ? "border-border/85 bg-background/90 text-foreground shadow-xs dark:bg-background/75 [[data-pmx-glass='1']_&]:border-border/65 [[data-pmx-glass='1']_&]:bg-background/65 [[data-pmx-glass='1']_&]:backdrop-blur-md"
-                          : "border-border/60 bg-background/60 text-foreground/90 [[data-pmx-glass='1']_&]:border-border/45 [[data-pmx-glass='1']_&]:bg-background/40"
-                        : "border-transparent bg-transparent text-muted-foreground hover:bg-foreground/6 hover:text-foreground dark:hover:bg-foreground/8 [[data-pmx-glass='1']_&]:hover:bg-background/35",
+                          ? "border-border/85 bg-background/90 text-foreground shadow-xs dark:bg-background/75 [[data-pmx-glass='1']_&]:border-border/70 [[data-pmx-glass='1']_&]:bg-card/82"
+                          : "border-border/60 bg-background/60 text-foreground/90 [[data-pmx-glass='1']_&]:border-border/50 [[data-pmx-glass='1']_&]:bg-card/50"
+                        : "border-transparent bg-transparent text-muted-foreground hover:bg-foreground/6 hover:text-foreground dark:hover:bg-foreground/8 [[data-pmx-glass='1']_&]:hover:bg-card/40",
                     )}
                     onClick={() => onActivateTab(pane.id, tab.id)}
                   >
@@ -814,8 +814,8 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
               disabled={!scrollEdges.right}
               onClick={() => handleStepScroll(1)}
               className={cn(
-                "flex size-6 cursor-pointer items-center justify-center rounded-md border border-border/70 bg-sidebar/92 text-muted-foreground shadow-xs backdrop-blur-md outline-none transition-[opacity,transform,color,background-color] duration-150 ease-out motion-reduce:transition-none hover:bg-accent/90 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
-                "[[data-pmx-glass='1']_&]:border-border/55 [[data-pmx-glass='1']_&]:bg-background/65 [[data-pmx-glass='1']_&]:hover:bg-background/85",
+                "flex size-6 cursor-pointer items-center justify-center rounded-md border border-border/75 bg-sidebar/95 text-muted-foreground shadow-xs outline-none transition-[opacity,transform,color,background-color] duration-150 ease-out motion-reduce:transition-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
+                "[[data-pmx-glass='1']_&]:border-border/65 [[data-pmx-glass='1']_&]:bg-card/88 [[data-pmx-glass='1']_&]:text-foreground/85 [[data-pmx-glass='1']_&]:hover:bg-card/95 [[data-pmx-glass='1']_&]:hover:text-foreground",
                 scrollEdges.right
                   ? "pointer-events-auto visible translate-x-0 scale-100 opacity-100"
                   : "pointer-events-none invisible translate-x-1 scale-95 opacity-0",
