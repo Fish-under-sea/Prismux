@@ -588,6 +588,13 @@ export function ensureSplitVolumesSha256Sums(
     return null;
   }
 
+  const invalidSplitNames = splitFiles.filter((name) => !/\.exe\.7z\.\d{3}$/i.test(name));
+  if (invalidSplitNames.length > 0) {
+    throw new Error(
+      `Invalid Gitee split volume filename(s) (must end with '.exe.7z.001..N' so AppUpdater matches them): ${invalidSplitNames.join(', ')}`,
+    );
+  }
+
   const sumsFilename = formatSoftwareSumsFilename(version);
   const rootSumsPath = join(releaseDir, sumsFilename);
   const splitSumsPath = join(splitDir, sumsFilename);
@@ -622,6 +629,15 @@ export function ensureSplitVolumesSha256Sums(
     );
   }
 
+  const mismatchedPrefix = splitFiles.filter(
+    (name) => !name.toLowerCase().startsWith(`${installerFilename.toLowerCase()}.7z.`),
+  );
+  if (mismatchedPrefix.length > 0) {
+    throw new Error(
+      `Gitee split volume filename(s) do not match installer '${installerFilename}.7z.001..N': ${mismatchedPrefix.join(', ')}`,
+    );
+  }
+
   const splitVolumes = splitFiles.map((filename) => ({
     filename,
     sha256: sha256File(join(splitDir, filename)),
@@ -643,12 +659,20 @@ export function ensureSplitVolumesSha256Sums(
 
 /**
  * Validates that a consolidated software `SHA256SUMS` file covers the installer
- * `.exe` hash as well as every `.7z.001..N` split volume present in `splitVolumeNames`.
+ * `.exe` hash as well as every `.exe.7z.001..N` split volume present in `splitVolumeNames`.
  */
 export function assertSplitSha256SumsCoversAllVolumes(
   sumsContent: string,
   expectedSplitVolumeNames: readonly string[],
 ): void {
+  const invalidNames = expectedSplitVolumeNames
+    .map((name) => basename(name))
+    .filter((name) => !/\.exe\.7z\.\d{3}$/i.test(name));
+  if (invalidNames.length > 0) {
+    throw new Error(
+      `Invalid Gitee split volume filename(s) (must end with '.exe.7z.001..N'): ${invalidNames.join(', ')}`,
+    );
+  }
   const entries = parseSha256SumsEntries(sumsContent);
   const hasExe = [...entries.keys()].some((name) => name.toLowerCase().endsWith('.exe'));
   if (!hasExe) {

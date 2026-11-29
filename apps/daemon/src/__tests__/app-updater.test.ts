@@ -1672,3 +1672,124 @@ test("AppUpdater preserves full v0.1.3-preview.1 releaseNotes across GitHub API,
     await closeMockServer(mockRef.server);
   }
 });
+
+test("AppUpdater falls back to alternate source during check and download when primary release lacks matching Windows installer asset", async () => {
+  const installerPayload = Buffer.from("PRISMUX-FALLBACK-WIN-INSTALLER-PAYLOAD-V024RC5");
+  const installerSha = createHash("sha256").update(installerPayload).digest("hex");
+  const exeName = "Prismux-Setup-0.2.4-rc.5-win-x64.exe";
+
+  const mockRef = await startMockServer((req, res) => {
+    const urlPath = (req.url ?? "/").split("?")[0] ?? "/";
+
+    // Primary domestic source (Gitee) returns v0.2.4-rc.5 with misnamed split volume missing `.exe`
+    if (urlPath === "/gitee-api/repos/Fish-under-sea/Prismux/releases") {
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify([
+          {
+            tag_name: "v0.2.4-rc.5",
+            name: "Prismux v0.2.4-RC.5",
+            body: "Gitee release with misnamed split archive",
+            prerelease: false,
+            created_at: "2026-11-29T19:01:00+08:00",
+            assets: [
+              {
+                name: "Prismux-Setup-0.2.4-rc.5-win-x64.7z.001",
+                browser_download_url: `${mockRef.baseUrl}/dl/bad-part1`
+              },
+              {
+                name: "Prismux-0.2.4-rc.5-SHA256SUMS.txt",
+                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
+              }
+            ]
+          }
+        ])
+      );
+      return;
+    }
+
+    // Alternate source (GitHub) has the valid Windows setup executable
+    if (urlPath === "/gh-api/repos/Fish-under-sea/Prismux/releases") {
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify([
+          {
+            tag_name: "v0.2.4-rc.5",
+            name: "Prismux v0.2.4-RC.5",
+            body: "GitHub release with valid Windows installer",
+            draft: false,
+            prerelease: false,
+            published_at: "2026-11-29T11:02:00Z",
+            assets: [
+              {
+                name: exeName,
+                size: installerPayload.length,
+                browser_download_url: `${mockRef.baseUrl}/dl/${exeName}`
+              },
+              {
+                name: "Prismux-0.2.4-rc.5-SHA256SUMS.txt",
+                size: 103,
+                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
+              }
+            ]
+          }
+        ])
+      );
+      return;
+    }
+
+    if (urlPath === "/dl/SHA256SUMS.txt") {
+      res.statusCode = 200;
+      res.end(`${installerSha}  ${exeName}\n`);
+      return;
+    }
+
+    if (urlPath === `/dl/${exeName}`) {
+      res.statusCode = 200;
+      res.setHeader("content-length", String(installerPayload.length));
+      res.end(installerPayload);
+      return;
+    }
+
+    res.statusCode = 404;
+    res.end();
+  });
+
+  try {
+    const updater = new AppUpdater({
+      currentVersion: "0.2.4-rc.4",
+      dataDir: makeTempDir("prismux-updater-asset-fallback-"),
+      githubApiBase: `${mockRef.baseUrl}/gh-api`,
+      giteeApiBase: `${mockRef.baseUrl}/gitee-api`,
+      giteeWebBase: `${mockRef.baseUrl}/gitee-web`,
+      initialPolicy: { routePreference: "domestic", includePrerelease: true },
+      allowInsecureLoopbackForTesting: true
+    });
+
+    // 1. checkForUpdates in domestic mode automatically falls back to GitHub when Gitee lacks a valid Windows asset
+    const check = await updater.checkForUpdates();
+    assert.equal(check.hasUpdate, true);
+    assert.equal(check.latestVersion, "0.2.4-rc.5");
+    assert.equal(check.sourceUsed, "github");
+    assert.equal(check.usedFallbackSource, true);
+    assert.equal(check.assets.length, 1);
+    assert.equal(check.assets[0]?.name, exeName);
+
+    // 2. Explicit sourceOverride still returns Gitee metadata even without matching Windows assets
+    const explicitGitee = await updater.checkForUpdates({ sourceOverride: "gitee" });
+    assert.equal(explicitGitee.sourceUsed, "gitee");
+    assert.equal(explicitGitee.hasUpdate, true);
+    assert.equal(explicitGitee.assets.length, 0);
+
+    // 3. downloadUpdate given a stale Gitee checkResult with 0 matching assets recovers via GitHub automatically
+    const downloaded = await updater.downloadUpdate({ checkResult: explicitGitee });
+    assert.equal(downloaded.sourceUsed, "github");
+    assert.equal(downloaded.usedFallbackSource, true);
+    assert.equal(downloaded.sha256, installerSha);
+    assert.equal(downloaded.bytesDownloaded, installerPayload.length);
+  } finally {
+    await closeMockServer(mockRef.server);
+  }
+});

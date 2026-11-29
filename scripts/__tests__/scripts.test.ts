@@ -846,6 +846,21 @@ describe('release-and-npm-packages', () => {
       () => assertSplitSha256SumsCoversAllVolumes(missingExe, [part1Name, part2Name, part3Name]),
       /missing the full installer \.exe/i,
     );
+
+    // Reject split volume filenames missing `.exe` before `.7z.001` (AppUpdater requires `.exe.7z.001..N`)
+    const badName = `Prismux-Setup-${version}-win-x64.7z.001`;
+    assert.throws(
+      () => assertSplitSha256SumsCoversAllVolumes(sumsContent, [badName]),
+      /must end with '\.exe\.7z\.001\.\.N'/i,
+    );
+
+    const badDir = createTempDir('prismux-gitee-bad-split-name-');
+    writeBinaryFile(join(badDir, exeName), exeBytes);
+    writeBinaryFile(join(badDir, '.gitee-split', badName), p1Bytes);
+    assert.throws(
+      () => ensureSplitVolumesSha256Sums(badDir, version),
+      /must end with '\.exe\.7z\.001\.\.N'/i,
+    );
   });
 });
 

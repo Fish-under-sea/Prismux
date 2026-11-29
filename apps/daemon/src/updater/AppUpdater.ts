@@ -2078,7 +2078,30 @@ export class AppUpdater {
             : ["github", "gitee"];
       }
 
+      const finalizeCheckResult = (result: UpdateCheckResult): UpdateCheckResult => {
+        this.lastCheck = result;
+        this.lastError = null;
+        if (!this.downloading) {
+          if (
+            prevInstallState === "ready" &&
+            this.lastDownload !== null &&
+            result.latestVersion === this.lastDownload.version &&
+            existsSync(this.lastDownload.filePath)
+          ) {
+            this.installState = "ready";
+          } else {
+            this.installState = result.hasUpdate ? "available" : "up-to-date";
+          }
+        }
+        this.emitEvent(result.hasUpdate ? "available" : "up-to-date");
+        void this.cleanupUpdateCache().catch(() => {
+          // Non-fatal background cache pruning after update check.
+        });
+        return result;
+      };
+
       const errors: Array<{ source: UpdateSourceId; message: string }> = [];
+      let fallbackResultWithoutAsset: UpdateCheckResult | null = null;
       for (let i = 0; i < candidateOrder.length; i += 1) {
         const source = candidateOrder[i]!;
         try {
@@ -2089,31 +2112,29 @@ export class AppUpdater {
             probeReport,
             errors
           );
-          this.lastCheck = result;
-          this.lastError = null;
-          if (!this.downloading) {
-            if (
-              prevInstallState === "ready" &&
-              this.lastDownload !== null &&
-              result.latestVersion === this.lastDownload.version &&
-              existsSync(this.lastDownload.filePath)
-            ) {
-              this.installState = "ready";
-            } else {
-              this.installState = result.hasUpdate ? "available" : "up-to-date";
-            }
+          if (
+            result.hasUpdate &&
+            this.selectDownloadAsset(result) === null &&
+            i < candidateOrder.length - 1
+          ) {
+            fallbackResultWithoutAsset ??= result;
+            errors.push({
+              source,
+              message: `No matching Windows installer or portable asset available on ${source} for ${result.latestVersion}`
+            });
+            continue;
           }
-          this.emitEvent(result.hasUpdate ? "available" : "up-to-date");
-          void this.cleanupUpdateCache().catch(() => {
-            // Non-fatal background cache pruning after update check.
-          });
-          return result;
+          return finalizeCheckResult(result);
         } catch (error) {
           errors.push({
             source,
             message: error instanceof Error ? error.message : String(error)
           });
         }
+      }
+
+      if (fallbackResultWithoutAsset !== null) {
+        return finalizeCheckResult(fallbackResultWithoutAsset);
       }
 
       const summary = errors
@@ -2138,7 +2159,7 @@ export class AppUpdater {
     this.installState = "downloading";
     this.lastError = null;
     try {
-      const checkResult =
+      let checkResult =
         options?.checkResult ??
         (options?.sourceOverride !== undefined &&
         this.lastCheck?.sourceUsed !== options.sourceOverride
@@ -2149,7 +2170,25 @@ export class AppUpdater {
                 ? { sourceOverride: options.sourceOverride }
                 : undefined
             )));
-      const primaryAsset = this.selectDownloadAsset(checkResult, options);
+      let primaryAsset = this.selectDownloadAsset(checkResult, options);
+      let recoveredFromMissingPrimaryAsset = false;
+      if (primaryAsset === null && options?.sourceOverride === undefined) {
+        const altSource: UpdateSourceId =
+          checkResult.sourceUsed === "gitee" ? "github" : "gitee";
+        try {
+          const altCheck = await this.checkForUpdates({
+            sourceOverride: altSource
+          });
+          const altAsset = this.selectDownloadAsset(altCheck, options);
+          if (altCheck.hasUpdate && altAsset !== null) {
+            checkResult = altCheck;
+            primaryAsset = altAsset;
+            recoveredFromMissingPrimaryAsset = true;
+          }
+        } catch {
+          // Keep original error below when alternate source is unreachable.
+        }
+      }
       if (primaryAsset === null) {
         throw new Error(
           `No matching Windows installer or portable asset available for update check (current ${this.currentVersion}).`
@@ -2174,7 +2213,7 @@ export class AppUpdater {
       const retryDelaysMs = options?.retryDelaysMs ?? this.retryDelaysMs;
 
       let activeSource: UpdateSourceId = primaryAsset.source;
-      let usedFallbackSource = false;
+      let usedFallbackSource = recoveredFromMissingPrimaryAsset;
       let activeAsset = primaryAsset;
       let activeSha = expectedSha;
 
