@@ -262,6 +262,7 @@ import { OrcaProjectsHeader } from "./sidebar/orcaProjects/OrcaProjectsHeader";
 import {
   areAllProjectsCollapsed,
   buildOrcaActivityItem,
+  buildWorkspaceAgentOptions,
   computeCollapseAllProjectsNextExpanded,
   createOrcaSidebarShortcutHandler,
   DEFAULT_ORCA_PROJECTS_PREFS,
@@ -269,12 +270,14 @@ import {
   filterSidebarProjectThreads,
   formatLocalEnvironmentDisplayLabel,
   readOrcaProjectsPrefs,
+  sameWorkspaceAgentCatalog,
   summarizeOrcaActivityBadge,
   writeOrcaProjectsPrefs,
   type CreateWorkspacePayload,
   type OrcaActivityItem,
   type OrcaProjectsPrefs,
   type OrcaWorkspaceAgentOption,
+  type WorkspaceAgentSelectionCatalog,
 } from "./sidebar/orcaProjects/orcaProjects.logic";
 import { useOrcaProjectsCopy } from "./sidebar/orcaProjects/orcaProjectsCopy";
 import {
@@ -360,6 +363,7 @@ function sameSidebarProviderEntries(
       other.accentColor !== entry.accentColor ||
       other.acpRegistryAgentId !== entry.acpRegistryAgentId ||
       other.acpRegistryIconUrl !== entry.acpRegistryIconUrl ||
+      other.acpCommandPath !== entry.acpCommandPath ||
       other.models !== entry.models
     ) {
       return false;
@@ -393,6 +397,33 @@ const sidebarProviderEntriesAtom = Atom.make((get) => {
   }
   return !changed && previous !== null ? previous : next;
 }).pipe(Atom.withLabel("sidebar-provider-entries"));
+
+// Structurally memoized workspace-agent catalog per environment for OrcaCreateWorkspaceDialog
+// so provider status heartbeats (`checkedAt`) never trigger redundant Sidebar re-renders while
+// keeping providerOrder, custom names, icons, badges, ready state, and default models 1:1 synced.
+const sidebarWorkspaceAgentCatalogAtom = Atom.make((get) => {
+  const providersByEnvironment = get(environmentPresentations.providersByEnvironmentAtom);
+  const serverConfigs = get(environmentPresentations.serverConfigsAtom);
+  const previous = Option.getOrNull(
+    get.self<ReadonlyMap<EnvironmentId, WorkspaceAgentSelectionCatalog>>(),
+  );
+  const next = new Map<EnvironmentId, WorkspaceAgentSelectionCatalog>();
+  let changed = previous === null || previous.size !== serverConfigs.size;
+  for (const [environmentId, config] of serverConfigs) {
+    const catalog = buildWorkspaceAgentOptions({
+      providers: providersByEnvironment.get(environmentId) ?? [],
+      settings: config.settings,
+    });
+    const prior = previous?.get(environmentId);
+    if (prior !== undefined && sameWorkspaceAgentCatalog(prior, catalog)) {
+      next.set(environmentId, prior);
+    } else {
+      next.set(environmentId, catalog);
+      changed = true;
+    }
+  }
+  return !changed && previous !== null ? previous : next;
+}).pipe(Atom.withLabel("sidebar-workspace-agent-catalog"));
 
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
@@ -3209,62 +3240,75 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return summarizeOrcaActivityBadge(scopeFiltered);
   }, [orcaActivityItems, orcaPrefs]);
 
-  const agentOptionsByEnvironment = useMemo(() => {
-    const map = new Map<EnvironmentId, readonly OrcaWorkspaceAgentOption[]>();
-    for (const [envId, entries] of providerEntriesByEnvironment) {
-      const options: OrcaWorkspaceAgentOption[] = [];
-      for (const entry of entries.values()) {
-        if (!entry.enabled) continue;
-        const primaryModel = entry.models[0];
-        const modelSlug = primaryModel?.slug ?? "";
-        const modelLabel = primaryModel?.name ?? modelSlug;
-        options.push({
-          id: `${entry.instanceId}:${modelSlug}`,
-          providerInstanceId: entry.instanceId,
-          driverKind: entry.driverKind,
-          model: modelSlug,
-          displayName: resolveProviderEntryDisplayName(entry),
-          modelLabel,
-          online: true,
-        });
-      }
-      map.set(envId as EnvironmentId, options);
-    }
-    return map;
-  }, [providerEntriesByEnvironment]);
-
-  const fallbackAgentOptions = useMemo<readonly OrcaWorkspaceAgentOption[]>(
-    () => [
-      {
-        id: "claudeAgent:",
-        providerInstanceId: "claudeAgent",
-        driverKind: "claudeAgent",
-        model: "",
-        displayName: formatAgentBrandName("claudeAgent"),
-        modelLabel: "",
-        online: true,
-      },
-      {
-        id: "codex:",
-        providerInstanceId: "codex",
-        driverKind: "codex",
-        model: "",
-        displayName: formatAgentBrandName("codex"),
-        modelLabel: "",
-        online: true,
-      },
-      {
-        id: "antigravity:",
-        providerInstanceId: "antigravity",
-        driverKind: "antigravity",
-        model: "",
-        displayName: formatAgentBrandName("antigravity"),
-        modelLabel: "",
-        online: true,
-      },
-    ],
-    [],
+  const workspaceAgentCatalogByEnvironment = useAtomValue(sidebarWorkspaceAgentCatalogAtom);
+  const legacyFavorites = useClientSettings((settings) => settings.favorites);
+  const legacyProviderModelPreferences = useClientSettings(
+    (settings) => settings.providerModelPreferences,
   );
+  const legacyModelPreferences = {
+    favorites: legacyFavorites,
+    providerModelPreferences: legacyProviderModelPreferences,
+  };
+
+  const agentOptionsByEnvironment = new Map<EnvironmentId, readonly OrcaWorkspaceAgentOption[]>(
+    [...workspaceAgentCatalogByEnvironment].map(
+      ([envId, catalog]) => [envId, catalog.options] as const,
+    ),
+  );
+
+  const defaultAgentByEnvironment = new Map<EnvironmentId, OrcaWorkspaceAgentOption | null>(
+    [...workspaceAgentCatalogByEnvironment].map(
+      ([envId, catalog]) => [envId, catalog.effectiveDefaultAgent] as const,
+    ),
+  );
+
+  const resolveWorkspaceAgentCatalog = (input: {
+    readonly environmentId: EnvironmentId | null;
+    readonly projectId: ProjectId | null;
+  }): WorkspaceAgentSelectionCatalog | null => {
+    if (!input.environmentId) return null;
+    const providers = readEnvironmentProviders(input.environmentId) ?? [];
+    const envSettings = serverConfigs.get(input.environmentId)?.settings ?? null;
+    if (providers.length === 0) {
+      return workspaceAgentCatalogByEnvironment.get(input.environmentId) ?? null;
+    }
+    return buildWorkspaceAgentOptions({
+      providers,
+      settings: envSettings,
+      legacyModelPreferences,
+      projectId: input.projectId,
+    });
+  };
+
+  const fallbackAgentOptions: readonly OrcaWorkspaceAgentOption[] = [
+    {
+      id: "antigravity:",
+      providerInstanceId: "antigravity",
+      driverKind: "antigravity",
+      model: "",
+      displayName: formatAgentBrandName("antigravity"),
+      modelLabel: "",
+      online: true,
+    },
+    {
+      id: "codex:",
+      providerInstanceId: "codex",
+      driverKind: "codex",
+      model: "",
+      displayName: formatAgentBrandName("codex"),
+      modelLabel: "",
+      online: true,
+    },
+    {
+      id: "claudeAgent:",
+      providerInstanceId: "claudeAgent",
+      driverKind: "claudeAgent",
+      model: "",
+      displayName: formatAgentBrandName("claudeAgent"),
+      modelLabel: "",
+      online: true,
+    },
+  ];
 
   const handleUpdateOrcaPrefs = useStableCallback((patch: Partial<OrcaProjectsPrefs>) => {
     setOrcaPrefs((prev) => {
@@ -3605,20 +3649,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (payload.workspaceName !== null || payload.createMore) {
         const targetServerConfig = serverConfigs.get(targetProjectRef.environmentId);
         const targetProviders = readEnvironmentProviders(targetProjectRef.environmentId) ?? [];
+        const targetSettings = targetServerConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
         const targetDefaultEffort = resolveProjectSettings(
-          targetServerConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
+          targetSettings,
           targetProjectRef.projectId,
         ).settings.defaultReasoningEffort;
-        const envProviders =
-          providerEntriesByEnvironment.get(targetProjectRef.environmentId) ??
-          EMPTY_PROVIDER_ENTRIES;
-        const firstProvider = [...envProviders.values()].find((entry) => entry.enabled) ?? null;
+        const resolvedCatalog = buildWorkspaceAgentOptions({
+          providers: targetProviders,
+          settings: targetSettings,
+          legacyModelPreferences,
+          projectId: targetProjectRef.projectId,
+        });
+        const effectiveDefaultAgent = resolvedCatalog.effectiveDefaultAgent;
         const baseFallbackModelSelection =
           explicitModelSelection ??
-          (firstProvider && firstProvider.models[0]
+          (effectiveDefaultAgent && effectiveDefaultAgent.model.length > 0
             ? createModelSelection(
-                ProviderInstanceId.make(firstProvider.instanceId),
-                firstProvider.models[0].slug,
+                ProviderInstanceId.make(effectiveDefaultAgent.providerInstanceId),
+                effectiveDefaultAgent.model,
               )
             : createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-opus-4-6"));
         const fallbackModelSelection = applyDefaultReasoningEffortToSelection(
@@ -4506,6 +4554,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         environments={orcaEnvironments}
         defaultEnvironmentId={effectiveAddProjectEnvId}
         agentOptionsByEnvironment={agentOptionsByEnvironment}
+        defaultAgentByEnvironment={defaultAgentByEnvironment}
+        resolveAgentCatalog={resolveWorkspaceAgentCatalog}
         fallbackAgentOptions={fallbackAgentOptions}
         onOpenProviderSettings={handleOpenProviderSettings}
         onBrowseFolder={handleBrowseFolder}

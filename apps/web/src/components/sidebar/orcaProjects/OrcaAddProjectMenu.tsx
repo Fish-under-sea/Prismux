@@ -31,6 +31,7 @@ import { Input } from "../../ui/input";
 import { Label } from "../../ui/label";
 import {
   Menu,
+  MenuGroup,
   MenuGroupLabel,
   MenuItem,
   MenuPopup,
@@ -43,10 +44,7 @@ import {
 } from "../../ui/menu";
 import { SidebarMenuButton } from "../../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../ui/tooltip";
-import {
-  validateAndNormalizeGitCloneUrl,
-  validateNewProjectName,
-} from "./orcaProjects.logic";
+import { validateAndNormalizeGitCloneUrl, validateNewProjectName } from "./orcaProjects.logic";
 import { useOrcaProjectsCopy } from "./orcaProjectsCopy";
 
 export interface OrcaEnvironmentOption {
@@ -162,40 +160,40 @@ export const OrcaAddProjectMenu = memo(function OrcaAddProjectMenu({
                 data-pmx-glass-zone="overlays"
                 className="w-56"
               >
-                <MenuGroupLabel className="text-[11px] font-semibold text-muted-foreground">
-                  {copy.projectHostLabel}
-                </MenuGroupLabel>
-                {environments.map((env) => {
-                  const isSelected = env.environmentId === selectedEnv.environmentId;
-                  return (
-                    <MenuItem
-                      key={env.environmentId}
-                      closeOnClick={false}
-                      data-testid={`orca-add-project-host-${env.environmentId}`}
-                      onClick={() => onSelectEnvironmentId(env.environmentId)}
-                      className="items-center gap-2 py-1.5"
-                    >
-                      <span className="flex size-3.5 shrink-0 items-center justify-center">
-                        {isSelected ? (
-                          <CheckIcon aria-hidden className="size-3.5 text-primary" />
-                        ) : null}
-                      </span>
-                      <EnvironmentMachineIcon
-                        kind={env.machine}
-                        aria-hidden
-                        className="size-3.5 shrink-0 text-muted-foreground"
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs font-medium text-foreground">
-                          {env.displayLabel}
+                <MenuGroup>
+                  <MenuGroupLabel>{copy.projectHostLabel}</MenuGroupLabel>
+                  {environments.map((env) => {
+                    const isSelected = env.environmentId === selectedEnv.environmentId;
+                    return (
+                      <MenuItem
+                        key={env.environmentId}
+                        closeOnClick={false}
+                        data-testid={`orca-add-project-host-${env.environmentId}`}
+                        onClick={() => onSelectEnvironmentId(env.environmentId)}
+                        className="items-center"
+                      >
+                        <span className="flex size-3.5 shrink-0 items-center justify-center">
+                          {isSelected ? (
+                            <CheckIcon aria-hidden className="size-3.5 text-primary" />
+                          ) : null}
                         </span>
-                        <span className="block truncate text-[10px] text-muted-foreground">
-                          {env.isConnected ? copy.connectedStatus : copy.disconnectedStatus}
+                        <EnvironmentMachineIcon
+                          kind={env.machine}
+                          aria-hidden
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-xs font-medium text-foreground">
+                            {env.displayLabel}
+                          </span>
+                          <span className="block truncate text-3xs text-muted-foreground">
+                            {env.isConnected ? copy.connectedStatus : copy.disconnectedStatus}
+                          </span>
                         </span>
-                      </span>
-                    </MenuItem>
-                  );
-                })}
+                      </MenuItem>
+                    );
+                  })}
+                </MenuGroup>
               </MenuSubPopup>
             </MenuSub>
           ) : null}
@@ -292,10 +290,7 @@ export function OrcaCloneProjectDialog({
     parsedUrl.ok && resolvedParent.length > 0
       ? getCloneDestinationPath(
           resolvedParent,
-          getCloneDirectoryPath(
-            parsedUrl.normalizedUrl,
-            environment?.ghqCloneLayout === true,
-          ),
+          getCloneDirectoryPath(parsedUrl.normalizedUrl, environment?.ghqCloneLayout === true),
         )
       : parsedUrl.ok
         ? parsedUrl.folderName
@@ -316,10 +311,7 @@ export function OrcaCloneProjectDialog({
       resolvedParent.length > 0
         ? getCloneDestinationPath(
             resolvedParent,
-            getCloneDirectoryPath(
-              validated.normalizedUrl,
-              environment.ghqCloneLayout === true,
-            ),
+            getCloneDirectoryPath(validated.normalizedUrl, environment.ghqCloneLayout === true),
           )
         : validated.folderName;
     setError(null);
@@ -418,7 +410,10 @@ export function OrcaCloneProjectDialog({
                 ) : null}
               </div>
               {targetPreview ? (
-                <p className="truncate font-mono text-[11px] text-muted-foreground" title={targetPreview}>
+                <p
+                  className="truncate font-mono text-[11px] text-muted-foreground"
+                  title={targetPreview}
+                >
                   {copy.cloneTargetPreview}: {targetPreview}
                 </p>
               ) : null}
@@ -689,9 +684,7 @@ export function OrcaBrowseFolderFallbackDialog({
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- resets modal input on open
   useEffect(() => {
     if (!open) return;
-    setFolderPath(
-      getAddProjectInitialQuery(environment?.addProjectBaseDirectory ?? undefined),
-    );
+    setFolderPath(getAddProjectInitialQuery(environment?.addProjectBaseDirectory ?? undefined));
     setSubmitting(false);
   }, [environment?.addProjectBaseDirectory, open]);
 

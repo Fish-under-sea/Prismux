@@ -1,9 +1,41 @@
 import type { EnvironmentThreadShell } from "@prismux/client-runtime/state/models";
 import { scopeThreadRef, scopedThreadKey } from "@prismux/client-runtime/environment";
-import type { ResolvedKeybindingsConfig } from "@prismux/core-contracts";
+import {
+  ANTIGRAVITY_DEFAULT_MODEL,
+  DEFAULT_MODEL_BY_PROVIDER,
+  type ModelSelection,
+  type ProjectId,
+  type ProviderDriverKind,
+  type ResolvedKeybindingsConfig,
+  type ServerProvider,
+  type ServerProviderState,
+  type ServerSettings,
+} from "@prismux/core-contracts";
+import type { ModelPreferences } from "@prismux/core-contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@prismux/core-shared/keybindings";
+import { formatModelSlugName, readCustomModelEntries } from "@prismux/core-shared/model";
+import { resolveProjectSettings } from "@prismux/core-shared/projectSettings";
+import { resolveModelPreferences } from "@prismux/core-shared/serverSettings";
 import type { DraftThreadEnvMode } from "../../../composerDraftStore";
 import { resolveShortcutCommand } from "../../../keybindings";
+import { sortModelsForProviderInstance } from "../../../modelOrdering";
+import {
+  containsUuidNoise,
+  formatAgentBrandName,
+  resolveProviderEntryDisplayName,
+} from "../../../prismux/agentBrand";
+import {
+  deriveProviderInstanceEntries,
+  disambiguateProviderInstanceDisplayNames,
+  isProviderInstancePickerReady,
+  isProviderInstancePickerVisible,
+  providerInstanceEntriesFor,
+  resolveProjectDefaultProviderModelSelection,
+  shouldShowInstanceBadge,
+  type ProviderInstanceEntry,
+} from "../../../providerInstances";
+import { isRuntimeModelDefaultAlias } from "../../../providerModels";
+import { getDisplayModelName, type ModelEsque } from "../../chat/providerIconUtils";
 import {
   hasUnseenCompletion,
   resolveSidebarRowStatus,
@@ -815,8 +847,338 @@ export interface OrcaWorkspaceAgentOption {
   readonly driverKind: string;
   readonly model: string;
   readonly displayName: string;
+  readonly hasCustomDisplayName?: boolean | undefined;
   readonly modelLabel: string;
   readonly online: boolean;
+  readonly status?: ServerProviderState | undefined;
+  readonly statusMessage?: string | null | undefined;
+  readonly accentColor?: string | undefined;
+  readonly showInstanceBadge?: boolean | undefined;
+  readonly acpRegistryAgentId?: string | undefined;
+  readonly acpRegistryIconUrl?: string | undefined;
+  readonly acpCommandPath?: string | undefined;
+}
+
+export interface WorkspaceAgentSelectionCatalog {
+  readonly options: readonly OrcaWorkspaceAgentOption[];
+  readonly effectiveDefaultAgent: OrcaWorkspaceAgentOption | null;
+}
+
+export interface BuildWorkspaceAgentOptionsInput {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings?: ServerSettings | null | undefined;
+  readonly legacyModelPreferences?: Partial<ModelPreferences> | undefined;
+  readonly projectId?: ProjectId | null | undefined;
+}
+
+function readEntryCustomModels(
+  entry: ProviderInstanceEntry,
+  settings: ServerSettings | null | undefined,
+): ReadonlyArray<ModelEsque & { readonly isCustom: true }> {
+  if (entry.driverKind === "antigravity") return [];
+  if (!settings) {
+    return entry.models
+      .filter((model) => model.isCustom)
+      .map((model) => ({
+        slug: model.slug,
+        name: model.name,
+        ...(model.subProvider ? { subProvider: model.subProvider } : {}),
+        ...(model.aliases ? { aliases: model.aliases } : {}),
+        ...(model.isDefault ? { isDefault: true } : {}),
+        ...(model.isLegacy ? { isLegacy: true } : {}),
+        isCustom: true as const,
+      }));
+  }
+  const instance = settings.providerInstances?.[entry.instanceId];
+  const config = instance?.config;
+  if (config === null || typeof config !== "object") return [];
+  const raw = (config as Record<string, unknown>).customModels;
+  if (!Array.isArray(raw)) return [];
+  return readCustomModelEntries(raw).map((custom) => ({
+    slug: custom.slug,
+    name: custom.name,
+    isCustom: true as const,
+  }));
+}
+
+function matchModelBySlugOrAlias<T extends ModelEsque>(
+  models: ReadonlyArray<T>,
+  driverKind: ProviderDriverKind,
+  targetSlug: string,
+): T | undefined {
+  if (driverKind === "antigravity" && targetSlug === ANTIGRAVITY_DEFAULT_MODEL) {
+    return (
+      models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL)) ??
+      models.find((model) => model.isDefault)
+    );
+  }
+  return (
+    models.find((model) => model.slug === targetSlug) ??
+    models.find((model) => model.aliases?.includes(targetSlug))
+  );
+}
+
+/**
+ * Resolves the preferred/default model for a provider instance in the Create Workspace dialog,
+ * aligned with `ModelPickerContent` and `/settings/providers` (`providerModelPreferences`,
+ * `defaultModelSelection`, `favorites`, `isDefault`, and Antigravity default-alias handling).
+ */
+export function resolvePreferredModelForWorkspaceAgent(input: {
+  readonly entry: ProviderInstanceEntry;
+  readonly settings?: ServerSettings | null | undefined;
+  readonly legacyModelPreferences?: Partial<ModelPreferences> | undefined;
+  readonly preferredModelSelection?: ModelSelection | null | undefined;
+}): { readonly slug: string; readonly label: string } {
+  const { entry, settings, legacyModelPreferences, preferredModelSelection } = input;
+  const preferences = settings
+    ? resolveModelPreferences(settings, legacyModelPreferences)
+    : {
+        favorites: legacyModelPreferences?.favorites ?? [],
+        providerModelPreferences: legacyModelPreferences?.providerModelPreferences ?? {},
+      };
+  const instancePrefs = preferences.providerModelPreferences[entry.instanceId];
+  const hiddenSet = new Set(instancePrefs?.hiddenModels ?? []);
+  const modelOrder = instancePrefs?.modelOrder ?? [];
+  const favoriteSlugs = new Set(
+    preferences.favorites
+      .filter((favorite) => favorite.provider === entry.instanceId)
+      .map((favorite) => favorite.model),
+  );
+
+  type CandidateModel = ModelEsque & { readonly isCustom: boolean };
+  const builtInModels: CandidateModel[] = entry.models
+    .filter((model) => !model.isCustom)
+    .map((model) => ({
+      slug: model.slug,
+      name: model.name,
+      ...(model.subProvider ? { subProvider: model.subProvider } : {}),
+      ...(model.aliases ? { aliases: model.aliases } : {}),
+      ...(model.isDefault ? { isDefault: true } : {}),
+      ...(model.isLegacy ? { isLegacy: true } : {}),
+      isCustom: false,
+    }));
+  const seen = new Set(builtInModels.map((model) => model.slug));
+  const combined: CandidateModel[] = [...builtInModels];
+  for (const custom of readEntryCustomModels(entry, settings)) {
+    if (seen.has(custom.slug)) continue;
+    seen.add(custom.slug);
+    combined.push(custom);
+  }
+
+  const visibleRaw = combined.filter((model) => {
+    if (entry.driverKind === "antigravity" && model.slug === ANTIGRAVITY_DEFAULT_MODEL) {
+      return false;
+    }
+    return model.isCustom || !hiddenSet.has(model.slug);
+  });
+
+  const orderedVisible = sortModelsForProviderInstance(visibleRaw, { modelOrder });
+
+  let picked: CandidateModel | undefined;
+
+  if (
+    preferredModelSelection &&
+    preferredModelSelection.instanceId === entry.instanceId &&
+    preferredModelSelection.model.trim().length > 0
+  ) {
+    picked = matchModelBySlugOrAlias(
+      orderedVisible,
+      entry.driverKind,
+      preferredModelSelection.model.trim(),
+    );
+  }
+
+  if (!picked && modelOrder.length > 0) {
+    for (const orderedSlug of modelOrder) {
+      const matched = orderedVisible.find((model) => model.slug === orderedSlug);
+      if (matched) {
+        picked = matched;
+        break;
+      }
+    }
+  }
+
+  if (!picked && entry.driverKind === "antigravity") {
+    picked = orderedVisible.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL));
+  }
+
+  if (!picked) {
+    picked =
+      orderedVisible.find((model) => model.isDefault && !model.isCustom) ??
+      orderedVisible.find((model) => model.isDefault);
+  }
+
+  if (!picked && favoriteSlugs.size > 0) {
+    picked = orderedVisible.find((model) => favoriteSlugs.has(model.slug));
+  }
+
+  if (!picked) {
+    picked =
+      orderedVisible.find((model) => !model.isCustom && !model.isLegacy) ??
+      orderedVisible.find((model) => !model.isLegacy) ??
+      orderedVisible[0];
+  }
+
+  if (picked) {
+    return {
+      slug: picked.slug,
+      label: getDisplayModelName(picked),
+    };
+  }
+
+  const fallbackSlug = DEFAULT_MODEL_BY_PROVIDER[entry.driverKind] ?? "";
+  if (!fallbackSlug || isRuntimeModelDefaultAlias(entry.driverKind, fallbackSlug)) {
+    return { slug: "", label: "" };
+  }
+  return {
+    slug: fallbackSlug,
+    label: formatModelSlugName(fallbackSlug) || fallbackSlug,
+  };
+}
+
+function resolveWorkspaceEntryDisplayName(entry: ProviderInstanceEntry): string {
+  const resolved = resolveProviderEntryDisplayName(entry);
+  if (
+    entry.driverKind === "acpRegistry" &&
+    !entry.hasCustomDisplayName &&
+    (resolved.trim().length === 0 ||
+      resolved.trim().toLowerCase() === "acp" ||
+      resolved.trim().toLowerCase() === "acp registry")
+  ) {
+    const brandHint = entry.acpRegistryAgentId || entry.acpCommandPath || entry.instanceId;
+    if (brandHint) {
+      return formatAgentBrandName(brandHint, entry.displayName);
+    }
+  }
+  return resolved;
+}
+
+export function resolveWorkspaceAgentDisplayLabel(agent: OrcaWorkspaceAgentOption): string {
+  const trimmed = agent.displayName.trim();
+  if (trimmed.length > 0 && !containsUuidNoise(trimmed)) {
+    return trimmed;
+  }
+  const brandHint =
+    agent.driverKind === "acpRegistry"
+      ? (agent.acpRegistryAgentId ?? agent.acpCommandPath ?? agent.providerInstanceId)
+      : agent.driverKind;
+  return formatAgentBrandName(brandHint, agent.displayName);
+}
+
+/**
+ * Builds the 1:1 synced workspace agent dropdown catalog from live server providers and
+ * `/settings/providers` configuration (`providerOrder`, `isProviderInstancePickerVisible`,
+ * `disambiguateProviderInstanceDisplayNames`, `shouldShowInstanceBadge`,
+ * `isProviderInstancePickerReady`, `providerModelPreferences`, and `defaultModelSelection`).
+ */
+export function buildWorkspaceAgentOptions(
+  input: BuildWorkspaceAgentOptionsInput,
+): WorkspaceAgentSelectionCatalog {
+  const { providers, settings, legacyModelPreferences, projectId = null } = input;
+  const effectiveSettings = settings ? resolveProjectSettings(settings, projectId).settings : null;
+
+  const allEntries = effectiveSettings
+    ? providerInstanceEntriesFor(providers, effectiveSettings, projectId)
+    : disambiguateProviderInstanceDisplayNames(deriveProviderInstanceEntries(providers));
+  const visibleEntries = allEntries.filter(isProviderInstancePickerVisible);
+
+  const savedDefaultSelection = effectiveSettings?.defaultModelSelection ?? null;
+  const automaticDefaultSelection =
+    effectiveSettings && savedDefaultSelection === null
+      ? resolveProjectDefaultProviderModelSelection(providers, effectiveSettings, projectId)
+      : null;
+  const effectiveDefaultSelection = savedDefaultSelection ?? automaticDefaultSelection;
+
+  const options: OrcaWorkspaceAgentOption[] = visibleEntries.map((entry) => {
+    const preferredModel = resolvePreferredModelForWorkspaceAgent({
+      entry,
+      settings: effectiveSettings,
+      legacyModelPreferences,
+      preferredModelSelection: effectiveDefaultSelection,
+    });
+    const displayName = resolveWorkspaceEntryDisplayName(entry);
+    const online = isProviderInstancePickerReady(entry);
+    const showInstanceBadge = shouldShowInstanceBadge(entry, visibleEntries);
+    const statusMessage = entry.snapshot.message?.trim() || null;
+
+    return {
+      id: `${entry.instanceId}:${preferredModel.slug}`,
+      providerInstanceId: entry.instanceId,
+      driverKind: entry.driverKind,
+      model: preferredModel.slug,
+      displayName,
+      ...(entry.hasCustomDisplayName !== undefined
+        ? { hasCustomDisplayName: entry.hasCustomDisplayName }
+        : {}),
+      modelLabel: preferredModel.label,
+      online,
+      status: entry.status,
+      ...(statusMessage ? { statusMessage } : {}),
+      ...(entry.accentColor ? { accentColor: entry.accentColor } : {}),
+      showInstanceBadge,
+      ...(entry.acpRegistryAgentId ? { acpRegistryAgentId: entry.acpRegistryAgentId } : {}),
+      ...(entry.acpRegistryIconUrl ? { acpRegistryIconUrl: entry.acpRegistryIconUrl } : {}),
+      ...(entry.acpCommandPath ? { acpCommandPath: entry.acpCommandPath } : {}),
+    };
+  });
+
+  const matchedDefault =
+    effectiveDefaultSelection !== null
+      ? (options.find(
+          (option) => option.providerInstanceId === effectiveDefaultSelection.instanceId,
+        ) ?? null)
+      : null;
+  const effectiveDefaultAgent =
+    matchedDefault ?? options.find((option) => option.online) ?? options[0] ?? null;
+
+  return {
+    options,
+    effectiveDefaultAgent,
+  };
+}
+
+function sameWorkspaceAgentOption(
+  left: OrcaWorkspaceAgentOption,
+  right: OrcaWorkspaceAgentOption,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.providerInstanceId === right.providerInstanceId &&
+    left.driverKind === right.driverKind &&
+    left.model === right.model &&
+    left.displayName === right.displayName &&
+    left.hasCustomDisplayName === right.hasCustomDisplayName &&
+    left.modelLabel === right.modelLabel &&
+    left.online === right.online &&
+    left.status === right.status &&
+    left.statusMessage === right.statusMessage &&
+    left.accentColor === right.accentColor &&
+    left.showInstanceBadge === right.showInstanceBadge &&
+    left.acpRegistryAgentId === right.acpRegistryAgentId &&
+    left.acpRegistryIconUrl === right.acpRegistryIconUrl &&
+    left.acpCommandPath === right.acpCommandPath
+  );
+}
+
+export function sameWorkspaceAgentCatalog(
+  left: WorkspaceAgentSelectionCatalog,
+  right: WorkspaceAgentSelectionCatalog,
+): boolean {
+  if (left.options.length !== right.options.length) return false;
+  if (
+    (left.effectiveDefaultAgent === null) !== (right.effectiveDefaultAgent === null) ||
+    (left.effectiveDefaultAgent !== null &&
+      right.effectiveDefaultAgent !== null &&
+      !sameWorkspaceAgentOption(left.effectiveDefaultAgent, right.effectiveDefaultAgent))
+  ) {
+    return false;
+  }
+  for (let index = 0; index < left.options.length; index += 1) {
+    if (!sameWorkspaceAgentOption(left.options[index]!, right.options[index]!)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export interface CreateWorkspaceFormState {

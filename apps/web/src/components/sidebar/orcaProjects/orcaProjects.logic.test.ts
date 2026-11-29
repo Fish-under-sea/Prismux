@@ -1,11 +1,17 @@
 import { presentThreadShell } from "@prismux/client-runtime/state/models";
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  IsoDateTime,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
   type OrchestrationV2ThreadShell,
+  type ServerProvider,
+  type ServerSettings,
 } from "@prismux/core-contracts";
 import {
   compileResolvedKeybindingsConfig,
@@ -19,6 +25,7 @@ import {
   areAllProjectsCollapsed,
   buildCreateWorkspacePayload,
   buildOrcaActivityItem,
+  buildWorkspaceAgentOptions,
   computeCollapseAllProjectsNextExpanded,
   countActiveOrcaFilters,
   createOrcaSidebarShortcutHandler,
@@ -42,6 +49,8 @@ import {
   ORCA_PROJECTS_PREFS_STORAGE_KEY,
   ORCA_WORKSPACE_EMOJI_DEFAULTS,
   readOrcaProjectsPrefs,
+  resolveWorkspaceAgentDisplayLabel,
+  sameWorkspaceAgentCatalog,
   summarizeOrcaActivityBadge,
   validateAndNormalizeGitCloneUrl,
   validateNewProjectName,
@@ -871,5 +880,324 @@ describe("Orca Add Project validation & Create Workspace payload builder", () =>
         isZh: true,
       }),
     ).toBe("prod-ssh-box");
+  });
+});
+
+function makeServerProvider(input: {
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ProviderDriverKind;
+  readonly displayName?: string;
+  readonly enabled?: boolean;
+  readonly installed?: boolean;
+  readonly status?: ServerProvider["status"];
+  readonly auth?: ServerProvider["auth"];
+  readonly message?: string;
+  readonly models?: ServerProvider["models"];
+}): ServerProvider {
+  return {
+    instanceId: input.instanceId,
+    driver: input.driver,
+    ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+    enabled: input.enabled ?? true,
+    installed: input.installed ?? true,
+    version: "1.0.0",
+    status: input.status ?? "ready",
+    auth: input.auth ?? { status: "authenticated" },
+    ...(input.message !== undefined ? { message: input.message } : {}),
+    checkedAt: IsoDateTime.make("2026-11-29T00:00:00.000Z"),
+    models: input.models ?? [],
+    slashCommands: [],
+    skills: [],
+  };
+}
+
+describe("Orca workspace agent catalog sync with Providers settings", () => {
+  it("syncs providerOrder, visibility, custom names, ACP metadata, accent badges, ready status, and preferred models", () => {
+    const dshId = ProviderInstanceId.make("acpRegistry_dsh");
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    const codexId = ProviderInstanceId.make("codex");
+    const codexWorkId = ProviderInstanceId.make("codex_work");
+    const claudeId = ProviderInstanceId.make("claudeAgent");
+    const qwenId = ProviderInstanceId.make("acpRegistry_qwen");
+
+    const providers: ServerProvider[] = [
+      makeServerProvider({
+        instanceId: codexId,
+        driver: ProviderDriverKind.make("codex"),
+        models: [
+          { slug: "gpt-5.3-codex", name: "GPT-5.3 Codex", isCustom: false, capabilities: null },
+          {
+            slug: "gpt-6.2-astra",
+            name: "GPT 6.2 Astra",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      }),
+      makeServerProvider({
+        instanceId: codexWorkId,
+        driver: ProviderDriverKind.make("codex"),
+        status: "error",
+        auth: { status: "unauthenticated" },
+        message: "API key expired",
+        models: [
+          {
+            slug: "gpt-6.2-astra",
+            name: "GPT 6.2 Astra",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      }),
+      makeServerProvider({
+        instanceId: antigravityId,
+        driver: ProviderDriverKind.make("antigravity"),
+        models: [
+          {
+            slug: ANTIGRAVITY_DEFAULT_MODEL,
+            name: "Auto",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+          {
+            slug: "gemini-4-neon",
+            name: "Gemini 4 Neon",
+            aliases: [ANTIGRAVITY_DEFAULT_MODEL],
+            isCustom: false,
+            capabilities: null,
+          },
+          { slug: "gemini-3-flash", name: "Gemini 3 Flash", isCustom: false, capabilities: null },
+        ],
+      }),
+      makeServerProvider({
+        instanceId: claudeId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: false,
+        models: [
+          {
+            slug: "claude-opus-5-5",
+            name: "Claude Opus 5.5",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      }),
+      makeServerProvider({
+        instanceId: dshId,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        displayName: "DSH",
+        models: [
+          {
+            slug: "deepseek-v4-flash",
+            name: "deepseek-v4-flash",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+          {
+            slug: "deepseek-v4-reasoner",
+            name: "DeepSeek V4 Reasoner",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      }),
+      makeServerProvider({
+        instanceId: qwenId,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        displayName: "Qwen Code",
+        models: [
+          {
+            slug: "qwen3-coder",
+            name: "Qwen3 Coder",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      }),
+    ];
+
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerOrder: [dshId, antigravityId, codexWorkId, codexId, qwenId],
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        [codexWorkId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "工作 Codex",
+          accentColor: "#10b981",
+        },
+        [antigravityId]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+        [claudeId]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: false },
+        [dshId]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          enabled: true,
+          displayName: "DSH",
+          config: { source: "local", commandPath: "C:\\tools\\dsh.exe" },
+        },
+        [qwenId]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          enabled: true,
+          displayName: "Qwen Code",
+          config: { source: "registry", agentId: "qwen-code" },
+        },
+      },
+      providerModelPreferences: {
+        [dshId]: {
+          hiddenModels: ["deepseek-v4-flash"],
+          modelOrder: ["deepseek-v4-reasoner"],
+        },
+      },
+      defaultModelSelection: {
+        instanceId: dshId,
+        model: "deepseek-v4-reasoner",
+      },
+    };
+
+    const catalog = buildWorkspaceAgentOptions({ providers, settings });
+
+    // Strictly follows providerOrder and excludes disabled claudeAgent
+    expect(catalog.options.map((opt) => opt.providerInstanceId)).toEqual([
+      dshId,
+      antigravityId,
+      codexWorkId,
+      codexId,
+      qwenId,
+    ]);
+
+    const dsh = catalog.options[0]!;
+    expect(dsh.displayName).toBe("DSH");
+    expect(dsh.acpCommandPath).toBe("C:\\tools\\dsh.exe");
+    expect(dsh.model).toBe("deepseek-v4-reasoner");
+    expect(dsh.modelLabel).toBe("DeepSeek V4 Reasoner");
+    expect(dsh.online).toBe(true);
+
+    // Antigravity resolves synthetic "auto" alias to real default model "Gemini 4 Neon"
+    const agy = catalog.options[1]!;
+    expect(agy.displayName).toBe("Antigravity");
+    expect(agy.model).toBe("gemini-4-neon");
+    expect(agy.modelLabel).toBe("Gemini 4 Neon");
+
+    // Custom Codex instance preserves custom name, accent color, badge, and offline status
+    const workCodex = catalog.options[2]!;
+    expect(workCodex.displayName).toBe("工作 Codex");
+    expect(workCodex.accentColor).toBe("#10b981");
+    expect(workCodex.showInstanceBadge).toBe(true);
+    expect(workCodex.online).toBe(false);
+    expect(workCodex.status).toBe("error");
+    expect(workCodex.statusMessage).toBe("API key expired");
+
+    // Default Codex picks isDefault model (GPT 6.2 Astra), not models[0] (GPT-5.3 Codex)
+    const defaultCodex = catalog.options[3]!;
+    expect(defaultCodex.displayName).toBe("Codex");
+    expect(defaultCodex.model).toBe("gpt-6.2-astra");
+    expect(defaultCodex.modelLabel).toBe("GPT 6.2 Astra");
+    expect(defaultCodex.showInstanceBadge).toBe(true);
+    expect(defaultCodex.online).toBe(true);
+
+    // ACP registry agent preserves agentId for brand icon resolution
+    const qwen = catalog.options[4]!;
+    expect(qwen.acpRegistryAgentId).toBe("qwen-code");
+
+    // Effective default agent matches configured defaultModelSelection (DSH)
+    expect(catalog.effectiveDefaultAgent?.providerInstanceId).toBe(dshId);
+
+    // Structural comparison stays stable across identical builds
+    const catalog2 = buildWorkspaceAgentOptions({ providers, settings });
+    expect(sameWorkspaceAgentCatalog(catalog, catalog2)).toBe(true);
+  });
+
+  it("respects project-level overrides for defaultModelSelection and enabled instances, and disambiguates unnamed duplicates", () => {
+    const projectA = ProjectId.make("proj-a");
+    const codex1 = ProviderInstanceId.make("codex");
+    const codex2 = ProviderInstanceId.make("codex_22223333-4444-5555-6666-777788889999");
+    const dshId = ProviderInstanceId.make("acpRegistry_dsh");
+
+    const providers: ServerProvider[] = [
+      makeServerProvider({
+        instanceId: codex1,
+        driver: ProviderDriverKind.make("codex"),
+        models: [
+          {
+            slug: "gpt-6.2-astra",
+            name: "GPT 6.2 Astra",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      }),
+      makeServerProvider({
+        instanceId: codex2,
+        driver: ProviderDriverKind.make("codex"),
+        models: [
+          {
+            slug: "gpt-6.2-astra",
+            name: "GPT 6.2 Astra",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      }),
+      makeServerProvider({
+        instanceId: dshId,
+        driver: ProviderDriverKind.make("acpRegistry"),
+        displayName: "DSH",
+        models: [
+          {
+            slug: "deepseek-v4-flash",
+            name: "deepseek-v4-flash",
+            isDefault: true,
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      }),
+    ];
+
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [codex1]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        [codex2]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        [dshId]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          enabled: true,
+          displayName: "DSH",
+          config: { source: "registry", agentId: "dsh" },
+        },
+      },
+      projectSettingsOverrides: {
+        [projectA]: {
+          defaultModelSelection: { instanceId: dshId, model: "deepseek-v4-flash" },
+          providerInstances: {
+            [codex2]: { enabled: false },
+          },
+        },
+      },
+    };
+
+    const globalCatalog = buildWorkspaceAgentOptions({ providers, settings, projectId: null });
+    expect(globalCatalog.options.map((opt) => resolveWorkspaceAgentDisplayLabel(opt))).toEqual([
+      "Codex",
+      "Codex (2)",
+      "DSH",
+    ]);
+    expect(globalCatalog.effectiveDefaultAgent?.providerInstanceId).toBe(codex1);
+
+    const projectACatalog = buildWorkspaceAgentOptions({
+      providers,
+      settings,
+      projectId: projectA,
+    });
+    expect(projectACatalog.options.map((opt) => opt.providerInstanceId)).toEqual([codex1, dshId]);
+    expect(projectACatalog.effectiveDefaultAgent?.providerInstanceId).toBe(dshId);
   });
 });

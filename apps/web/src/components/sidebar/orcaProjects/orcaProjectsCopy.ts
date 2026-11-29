@@ -80,6 +80,9 @@ export interface OrcaProjectsCopy {
   readonly agentLabel: string;
   readonly configureAgentsTooltip: string;
   readonly defaultAgentOption: string;
+  readonly agentStatusUnavailable: string;
+  readonly agentStatusLimited: string;
+  readonly agentStatusNotReady: string;
   readonly advancedLabel: string;
   readonly workspaceModeLabel: string;
   readonly workspaceModeLocal: string;
@@ -190,6 +193,9 @@ const ZH_COPY: OrcaProjectsCopy = {
   agentLabel: "代理",
   configureAgentsTooltip: "配置代理提供方",
   defaultAgentOption: "跟随项目默认代理",
+  agentStatusUnavailable: "不可用",
+  agentStatusLimited: "受限",
+  agentStatusNotReady: "未就绪",
   advancedLabel: "高级",
   workspaceModeLabel: "工作区模式",
   workspaceModeLocal: "本地目录",
@@ -302,6 +308,9 @@ const EN_COPY: OrcaProjectsCopy = {
   agentLabel: "Agent",
   configureAgentsTooltip: "Configure agents",
   defaultAgentOption: "Use project default agent",
+  agentStatusUnavailable: "Unavailable",
+  agentStatusLimited: "Limited",
+  agentStatusNotReady: "Not ready",
   advancedLabel: "Advanced",
   workspaceModeLabel: "Workspace mode",
   workspaceModeLocal: "Local folder",

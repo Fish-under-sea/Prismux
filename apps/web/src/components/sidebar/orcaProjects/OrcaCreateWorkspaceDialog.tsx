@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@prismux/core-contracts";
+import { ProviderDriverKind, type EnvironmentId, type ProjectId } from "@prismux/core-contracts";
 import {
   ChevronDownIcon,
   CornerDownLeftIcon,
@@ -12,12 +12,8 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn, isMacPlatform } from "~/lib/utils";
 import type { DraftThreadEnvMode } from "../../../composerDraftStore";
-import {
-  AgentBrandLogo,
-  containsUuidNoise,
-  formatAgentBrandName,
-} from "../../../prismux/agentBrand";
 import type { SidebarProjectSnapshot } from "../../../sidebarProjectGrouping";
+import { isDshProviderInstance, ProviderInstanceIcon } from "../../chat/ProviderInstanceIcon";
 import { EnvironmentMachineIcon } from "../../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../../ProjectFavicon";
 import { Button } from "../../ui/button";
@@ -44,17 +40,62 @@ import {
   matchDialogSubmitShortcut,
   NO_PROJECT_SELECTION_VALUE,
   ORCA_WORKSPACE_EMOJI_DEFAULTS,
+  resolveWorkspaceAgentDisplayLabel,
   type CreateWorkspacePayload,
   type OrcaWorkspaceAgentOption,
+  type WorkspaceAgentSelectionCatalog,
 } from "./orcaProjects.logic";
-import { useOrcaProjectsCopy } from "./orcaProjectsCopy";
+import { type OrcaProjectsCopy, useOrcaProjectsCopy } from "./orcaProjectsCopy";
 
-function resolveWorkspaceAgentLabel(agent: OrcaWorkspaceAgentOption): string {
-  const trimmed = agent.displayName.trim();
-  if (trimmed.length > 0 && !containsUuidNoise(trimmed)) {
-    return trimmed;
-  }
-  return formatAgentBrandName(agent.driverKind, agent.displayName);
+function resolveAgentUnavailableBadge(
+  agent: OrcaWorkspaceAgentOption,
+  copy: OrcaProjectsCopy,
+): string {
+  if (agent.status === "error") return copy.agentStatusUnavailable;
+  if (agent.status === "warning") return copy.agentStatusLimited;
+  return copy.agentStatusNotReady;
+}
+
+function shouldShowInlineAccentDot(agent: OrcaWorkspaceAgentOption, displayLabel: string): boolean {
+  if (!agent.accentColor) return false;
+  if (!agent.showInstanceBadge) return true;
+  if (agent.driverKind === "openaiCompatible") return true;
+  return isDshProviderInstance({
+    driverKind: agent.driverKind,
+    displayName: displayLabel,
+    acpRegistryAgentId: agent.acpRegistryAgentId,
+    instanceId: agent.providerInstanceId,
+    commandPath: agent.acpCommandPath,
+  });
+}
+
+function WorkspaceAgentIcon({
+  agent,
+  displayLabel,
+  indicatorBackground,
+}: {
+  readonly agent: OrcaWorkspaceAgentOption;
+  readonly displayLabel: string;
+  readonly indicatorBackground: string;
+}) {
+  return (
+    <ProviderInstanceIcon
+      driverKind={ProviderDriverKind.make(agent.driverKind)}
+      displayName={displayLabel}
+      instanceId={agent.providerInstanceId}
+      accentColor={agent.accentColor}
+      acpRegistryAgentId={agent.acpRegistryAgentId}
+      acpRegistryIconUrl={agent.acpRegistryIconUrl}
+      acpCommandPath={agent.acpCommandPath}
+      model={agent.model || null}
+      showBadge={Boolean(agent.showInstanceBadge)}
+      size="compact"
+      className={cn("size-4 shrink-0", !agent.online && "opacity-55")}
+      iconClassName="size-4 text-foreground/90"
+      indicatorBackground={indicatorBackground}
+      badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
+    />
+  );
 }
 
 export interface OrcaCreateWorkspaceDialogProps {
@@ -68,6 +109,11 @@ export interface OrcaCreateWorkspaceDialogProps {
     EnvironmentId,
     readonly OrcaWorkspaceAgentOption[]
   >;
+  readonly defaultAgentByEnvironment?: ReadonlyMap<EnvironmentId, OrcaWorkspaceAgentOption | null>;
+  readonly resolveAgentCatalog?: (input: {
+    readonly environmentId: EnvironmentId | null;
+    readonly projectId: ProjectId | null;
+  }) => WorkspaceAgentSelectionCatalog | null;
   readonly fallbackAgentOptions: readonly OrcaWorkspaceAgentOption[];
   readonly onOpenProviderSettings: () => void;
   readonly onBrowseFolder: (environmentId: EnvironmentId | null) => void;
@@ -93,6 +139,8 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
   environments,
   defaultEnvironmentId,
   agentOptionsByEnvironment,
+  defaultAgentByEnvironment,
+  resolveAgentCatalog,
   fallbackAgentOptions,
   onOpenProviderSettings,
   onBrowseFolder,
@@ -185,18 +233,54 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
 
   const effectiveEnvironmentId = selectedEnvironment?.environmentId ?? null;
 
-  const availableAgents = useMemo(() => {
+  const selectedProjectIdForEnv: ProjectId | null = (() => {
+    if (!selectedProject || !effectiveEnvironmentId) return null;
+    const memberOnEnv = selectedProject.memberProjects.find(
+      (member) => member.environmentId === effectiveEnvironmentId,
+    );
+    if (memberOnEnv) return memberOnEnv.id;
+    return selectedProject.environmentId === effectiveEnvironmentId ? selectedProject.id : null;
+  })();
+
+  const resolvedCatalog: WorkspaceAgentSelectionCatalog | null = resolveAgentCatalog
+    ? resolveAgentCatalog({
+        environmentId: effectiveEnvironmentId,
+        projectId: selectedProjectIdForEnv,
+      })
+    : null;
+
+  const availableAgents: readonly OrcaWorkspaceAgentOption[] = (() => {
+    if (resolvedCatalog && resolvedCatalog.options.length > 0) {
+      return resolvedCatalog.options;
+    }
     const envAgents = effectiveEnvironmentId
       ? agentOptionsByEnvironment.get(effectiveEnvironmentId)
       : undefined;
     if (envAgents && envAgents.length > 0) return envAgents;
     return fallbackAgentOptions;
-  }, [agentOptionsByEnvironment, effectiveEnvironmentId, fallbackAgentOptions]);
+  })();
+
+  const effectiveDefaultAgent: OrcaWorkspaceAgentOption | null = (() => {
+    if (resolvedCatalog?.effectiveDefaultAgent) {
+      return resolvedCatalog.effectiveDefaultAgent;
+    }
+    const envDefault = effectiveEnvironmentId
+      ? (defaultAgentByEnvironment?.get(effectiveEnvironmentId) ?? null)
+      : null;
+    if (envDefault) return envDefault;
+    return availableAgents.find((agent) => agent.online) ?? availableAgents[0] ?? null;
+  })();
+
+  const effectiveAgentOptionId =
+    agentOptionId === DEFAULT_AGENT_SELECTION_VALUE ||
+    availableAgents.some((agent) => agent.id === agentOptionId)
+      ? agentOptionId
+      : DEFAULT_AGENT_SELECTION_VALUE;
 
   const selectedAgent =
-    agentOptionId === DEFAULT_AGENT_SELECTION_VALUE
+    effectiveAgentOptionId === DEFAULT_AGENT_SELECTION_VALUE
       ? null
-      : (availableAgents.find((agent) => agent.id === agentOptionId) ?? null);
+      : (availableAgents.find((agent) => agent.id === effectiveAgentOptionId) ?? null);
 
   const filteredEmojis = useMemo(() => {
     const q = emojiQuery.trim().toLowerCase();
@@ -209,7 +293,9 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
   const handleProjectChange = (nextProjectKey: string | null) => {
     if (!nextProjectKey) return;
     setProjectSelection(nextProjectKey);
-    const project = nonArchivedProjects.find((candidate) => candidate.projectKey === nextProjectKey);
+    const project = nonArchivedProjects.find(
+      (candidate) => candidate.projectKey === nextProjectKey,
+    );
     if (project) {
       setEnvironmentId(project.environmentId);
     }
@@ -241,7 +327,7 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
       projectSelection,
       environmentId: effectiveEnvironmentId,
       workspaceName,
-      agentOptionId,
+      agentOptionId: effectiveAgentOptionId,
       envMode,
       branch,
       initialPrompt,
@@ -579,7 +665,7 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
               </div>
 
               <Select
-                value={agentOptionId}
+                value={effectiveAgentOptionId}
                 onValueChange={(value) => {
                   if (value) setAgentOptionId(value);
                 }}
@@ -592,28 +678,88 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
                 >
                   <SelectValue>
                     {selectedAgent ? (
-                      <span className="inline-flex min-w-0 items-center gap-2">
-                        <AgentBrandLogo
-                          provider={selectedAgent.driverKind}
-                          online={selectedAgent.online}
-                          size={15}
-                        />
-                        <span className="truncate text-xs font-medium">
-                          {resolveWorkspaceAgentLabel(selectedAgent)} (Chat)
-                          {selectedAgent.modelLabel ? ` · ${selectedAgent.modelLabel}` : ""}
-                        </span>
-                      </span>
-                    ) : availableAgents[0] ? (
-                      <span className="inline-flex min-w-0 items-center gap-2">
-                        <AgentBrandLogo
-                          provider={availableAgents[0].driverKind}
-                          online={availableAgents[0].online}
-                          size={15}
-                        />
-                        <span className="truncate text-xs text-muted-foreground">
-                          {copy.defaultAgentOption}
-                        </span>
-                      </span>
+                      (() => {
+                        const selectedLabel = resolveWorkspaceAgentDisplayLabel(selectedAgent);
+                        const showAccentDot = shouldShowInlineAccentDot(
+                          selectedAgent,
+                          selectedLabel,
+                        );
+                        return (
+                          <span
+                            data-testid="orca-create-workspace-agent-trigger-value"
+                            data-agent-instance-id={selectedAgent.providerInstanceId}
+                            data-agent-online={selectedAgent.online ? "true" : "false"}
+                            className="inline-flex min-w-0 items-center gap-2"
+                          >
+                            <WorkspaceAgentIcon
+                              agent={selectedAgent}
+                              displayLabel={selectedLabel}
+                              indicatorBackground="var(--background)"
+                            />
+                            {showAccentDot ? (
+                              <span
+                                aria-hidden
+                                data-testid="orca-workspace-agent-accent-dot"
+                                className="size-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: selectedAgent.accentColor }}
+                              />
+                            ) : null}
+                            <span
+                              className={cn(
+                                "truncate text-xs font-medium",
+                                !selectedAgent.online && "text-muted-foreground",
+                              )}
+                            >
+                              {selectedLabel}
+                            </span>
+                            {selectedAgent.modelLabel ? (
+                              <span className="truncate text-xs text-muted-foreground">
+                                · {selectedAgent.modelLabel}
+                              </span>
+                            ) : null}
+                            {!selectedAgent.online ? (
+                              <span
+                                data-testid="orca-workspace-agent-trigger-status"
+                                className={cn(
+                                  "shrink-0 rounded-sm px-1 py-0.5 text-3xs font-medium leading-none",
+                                  selectedAgent.status === "error"
+                                    ? "bg-destructive/12 text-destructive"
+                                    : "bg-warning/12 text-warning-foreground",
+                                )}
+                              >
+                                {resolveAgentUnavailableBadge(selectedAgent, copy)}
+                              </span>
+                            ) : null}
+                          </span>
+                        );
+                      })()
+                    ) : effectiveDefaultAgent ? (
+                      (() => {
+                        const defaultLabel =
+                          resolveWorkspaceAgentDisplayLabel(effectiveDefaultAgent);
+                        return (
+                          <span
+                            data-testid="orca-create-workspace-default-agent-trigger"
+                            data-default-agent-instance-id={
+                              effectiveDefaultAgent.providerInstanceId
+                            }
+                            data-agent-online={effectiveDefaultAgent.online ? "true" : "false"}
+                            className="inline-flex min-w-0 items-center gap-2"
+                          >
+                            <WorkspaceAgentIcon
+                              agent={effectiveDefaultAgent}
+                              displayLabel={defaultLabel}
+                              indicatorBackground="var(--background)"
+                            />
+                            <span className="shrink-0 text-xs text-muted-foreground">
+                              {copy.defaultAgentOption}
+                            </span>
+                            <span className="truncate text-xs font-medium text-foreground/85">
+                              · {defaultLabel}
+                            </span>
+                          </span>
+                        );
+                      })()
                     ) : (
                       <span className="truncate text-xs text-muted-foreground">
                         {copy.defaultAgentOption}
@@ -622,27 +768,109 @@ export const OrcaCreateWorkspaceDialog = memo(function OrcaCreateWorkspaceDialog
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup alignItemWithTrigger={false}>
-                  <SelectItem value={DEFAULT_AGENT_SELECTION_VALUE}>
-                    <span className="text-xs text-muted-foreground">{copy.defaultAgentOption}</span>
+                  <SelectItem
+                    value={DEFAULT_AGENT_SELECTION_VALUE}
+                    data-testid="orca-workspace-agent-option-default"
+                  >
+                    {effectiveDefaultAgent ? (
+                      (() => {
+                        const defaultLabel =
+                          resolveWorkspaceAgentDisplayLabel(effectiveDefaultAgent);
+                        return (
+                          <span className="inline-flex min-w-0 w-full items-center gap-2">
+                            <WorkspaceAgentIcon
+                              agent={effectiveDefaultAgent}
+                              displayLabel={defaultLabel}
+                              indicatorBackground="var(--popover)"
+                            />
+                            <span className="shrink-0 text-xs text-muted-foreground">
+                              {copy.defaultAgentOption}
+                            </span>
+                            <span className="truncate text-xs font-medium text-foreground/85">
+                              · {defaultLabel}
+                            </span>
+                          </span>
+                        );
+                      })()
+                    ) : (
+                      <span className="text-xs text-muted-foreground">
+                        {copy.defaultAgentOption}
+                      </span>
+                    )}
                   </SelectItem>
                   {availableAgents.map((agent) => {
-                    const displayLabel = resolveWorkspaceAgentLabel(agent);
+                    const displayLabel = resolveWorkspaceAgentDisplayLabel(agent);
+                    const showAccentDot = shouldShowInlineAccentDot(agent, displayLabel);
+                    const statusBadge = !agent.online
+                      ? resolveAgentUnavailableBadge(agent, copy)
+                      : null;
+                    const statusDescription = !agent.online
+                      ? (agent.statusMessage ?? statusBadge ?? undefined)
+                      : undefined;
                     return (
-                      <SelectItem key={agent.id} value={agent.id}>
-                        <span className="inline-flex min-w-0 items-center gap-2">
-                          <AgentBrandLogo
-                            provider={agent.driverKind}
-                            online={agent.online}
-                            size={14}
+                      <SelectItem
+                        key={agent.id}
+                        value={agent.id}
+                        data-testid={`orca-workspace-agent-option-${agent.providerInstanceId}`}
+                        data-agent-instance-id={agent.providerInstanceId}
+                        data-agent-online={agent.online ? "true" : "false"}
+                        data-provider-accent-color={agent.accentColor}
+                        aria-description={statusDescription}
+                      >
+                        <span className="inline-flex min-w-0 w-full items-center gap-2">
+                          <WorkspaceAgentIcon
+                            agent={agent}
+                            displayLabel={displayLabel}
+                            indicatorBackground="var(--popover)"
                           />
-                          <span className="truncate text-xs font-medium">
-                            {displayLabel} (Chat)
+                          {showAccentDot ? (
+                            <span
+                              aria-hidden
+                              data-testid="orca-workspace-agent-accent-dot"
+                              className="size-1.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: agent.accentColor }}
+                            />
+                          ) : null}
+                          <span
+                            className={cn(
+                              "truncate text-xs font-medium",
+                              !agent.online && "text-muted-foreground",
+                            )}
+                          >
+                            {displayLabel}
                           </span>
                           {agent.modelLabel ? (
                             <span className="truncate text-xs text-muted-foreground">
                               · {agent.modelLabel}
                             </span>
                           ) : null}
+                          <span className="ms-auto flex shrink-0 items-center gap-1.5">
+                            {statusBadge ? (
+                              <span
+                                data-testid="orca-workspace-agent-unavailable-badge"
+                                className={cn(
+                                  "rounded-sm px-1 py-0.5 text-3xs font-medium leading-none",
+                                  agent.status === "error"
+                                    ? "bg-destructive/12 text-destructive"
+                                    : "bg-warning/12 text-warning-foreground",
+                                )}
+                              >
+                                {statusBadge}
+                              </span>
+                            ) : null}
+                            <span
+                              aria-hidden
+                              data-testid="orca-workspace-agent-status-dot"
+                              className={cn(
+                                "size-1.5 shrink-0 rounded-full",
+                                agent.online
+                                  ? "bg-success"
+                                  : agent.status === "error"
+                                    ? "bg-destructive"
+                                    : "bg-warning",
+                              )}
+                            />
+                          </span>
                         </span>
                       </SelectItem>
                     );
