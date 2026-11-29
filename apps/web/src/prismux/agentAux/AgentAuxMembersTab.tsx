@@ -7,7 +7,7 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 
 import {
   formatAuxBoardMemberHandle,
@@ -26,6 +26,7 @@ import {
   type AgentAuxViewModel,
 } from "./agentAux.logic";
 import { AgentMemberAvatar } from "./SwarmBeeSprite";
+import { useAuxScrollTopFade } from "./useAuxScrollTopFade";
 
 export interface AgentAuxMembersTabProps {
   readonly model: AgentAuxViewModel;
@@ -51,6 +52,7 @@ export const AgentAuxMembersTab = memo(function AgentAuxMembersTab({
   const [retiredExpanded, setRetiredExpanded] = useState(false);
   const [expandedStepIds, setExpandedStepIds] = useState<ReadonlySet<string>>(() => new Set());
 
+  const membersScrollRef = useRef<HTMLDivElement | null>(null);
   const teamMembers = useMemo(() => model.members.filter((m) => !m.isSystem), [model.members]);
 
   const normalizedQuery = search.trim().toLowerCase();
@@ -351,9 +353,11 @@ export const AgentAuxMembersTab = memo(function AgentAuxMembersTab({
     );
   };
 
+  const scrolledFromTop = useAuxScrollTopFade(membersScrollRef);
+
   return (
     <div className="pmx-aux-members-root" data-aux-section="members">
-      {/* Sticky Member Search */}
+      {/* Fixed Member Search (flex: none, ZERO sticky, ZERO nested backdrop-filter) */}
       <div className="pmx-aux-toolbar">
         <label className="pmx-aux-search">
           <SearchIcon className="size-3.5 shrink-0" aria-hidden="true" />
@@ -377,73 +381,80 @@ export const AgentAuxMembersTab = memo(function AgentAuxMembersTab({
         </label>
       </div>
 
-      {!hasAnyMatch ? (
-        <div className="pmx-aux-empty-inline">
-          <p>{s.membersEmptySearch}</p>
-        </div>
-      ) : (
-        <div className="pmx-aux-members-stack">
-          {/* Section 1: Pinned Coordinator separated by hairline */}
-          {coordinator && coordVisible ? (
-            <section className="pmx-aux-coord-section" data-testid="aux-members-coordinator">
-              {renderMemberRow(coordinator)}
-            </section>
-          ) : null}
+      {/* Independent Scrollable Members List (physically below `.pmx-aux-toolbar`) */}
+      <div
+        ref={membersScrollRef}
+        className="pmx-aux-members-scroll pmx-aux-fade-scroll"
+        data-aux-scrolled-top={scrolledFromTop ? "1" : "0"}
+      >
+        {!hasAnyMatch ? (
+          <div className="pmx-aux-empty-inline">
+            <p>{s.membersEmptySearch}</p>
+          </div>
+        ) : (
+          <div className="pmx-aux-members-stack">
+            {/* Section 1: Pinned Coordinator separated by hairline */}
+            {coordinator && coordVisible ? (
+              <section className="pmx-aux-coord-section" data-testid="aux-members-coordinator">
+                {renderMemberRow(coordinator)}
+              </section>
+            ) : null}
 
-          {/* Section 2: Working / Active Members */}
-          {activeMembers.length > 0 ? (
-            <section className="pmx-aux-member-group" data-testid="aux-members-active">
-              <div className="pmx-aux-section-head">
-                <h3>{s.membersActiveHeading}</h3>
-                <span>{activeMembers.length}</span>
-              </div>
-              <div className="flex flex-col gap-1">
-                {activeMembers.map((m) => renderMemberRow(m))}
-              </div>
-            </section>
-          ) : null}
-
-          {/* Section 3: Standby / Team Members */}
-          {standbyMembers.length > 0 ? (
-            <section className="pmx-aux-member-group" data-testid="aux-members-standby">
-              <div className="pmx-aux-section-head">
-                <h3>{model.finished ? s.membersTeamHeading : s.membersStandbyHeading}</h3>
-                <span>{standbyMembers.length}</span>
-              </div>
-              <div className="flex flex-col gap-1">
-                {standbyMembers.map((m) => renderMemberRow(m))}
-              </div>
-            </section>
-          ) : null}
-
-          {/* Section 4: Collapsible Retired Members */}
-          {retiredMembers.length > 0 ? (
-            <section className="pmx-aux-retired-section" data-testid="aux-members-retired">
-              <button
-                type="button"
-                className="pmx-aux-retired-toggle"
-                aria-expanded={effectiveRetiredOpen}
-                onClick={() => setRetiredExpanded((v) => !v)}
-              >
-                <ChevronDownIcon
-                  className={
-                    effectiveRetiredOpen
-                      ? "size-3.5 shrink-0 transition-transform"
-                      : "size-3.5 shrink-0 -rotate-90 transition-transform"
-                  }
-                />
-                <span>{s.membersRetiredHeading}</span>
-                <span className="pmx-aux-retired-count">{retiredMembers.length}</span>
-              </button>
-              {effectiveRetiredOpen ? (
-                <div className="mt-1 flex flex-col gap-1">
-                  {retiredMembers.map((m) => renderMemberRow(m, true))}
+            {/* Section 2: Working / Active Members */}
+            {activeMembers.length > 0 ? (
+              <section className="pmx-aux-member-group" data-testid="aux-members-active">
+                <div className="pmx-aux-section-head">
+                  <h3>{s.membersActiveHeading}</h3>
+                  <span>{activeMembers.length}</span>
                 </div>
-              ) : null}
-            </section>
-          ) : null}
-        </div>
-      )}
+                <div className="flex flex-col gap-1">
+                  {activeMembers.map((m) => renderMemberRow(m))}
+                </div>
+              </section>
+            ) : null}
+
+            {/* Section 3: Standby / Team Members */}
+            {standbyMembers.length > 0 ? (
+              <section className="pmx-aux-member-group" data-testid="aux-members-standby">
+                <div className="pmx-aux-section-head">
+                  <h3>{model.finished ? s.membersTeamHeading : s.membersStandbyHeading}</h3>
+                  <span>{standbyMembers.length}</span>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {standbyMembers.map((m) => renderMemberRow(m))}
+                </div>
+              </section>
+            ) : null}
+
+            {/* Section 4: Collapsible Retired Members */}
+            {retiredMembers.length > 0 ? (
+              <section className="pmx-aux-retired-section" data-testid="aux-members-retired">
+                <button
+                  type="button"
+                  className="pmx-aux-retired-toggle"
+                  aria-expanded={effectiveRetiredOpen}
+                  onClick={() => setRetiredExpanded((v) => !v)}
+                >
+                  <ChevronDownIcon
+                    className={
+                      effectiveRetiredOpen
+                        ? "size-3.5 shrink-0 transition-transform"
+                        : "size-3.5 shrink-0 -rotate-90 transition-transform"
+                    }
+                  />
+                  <span>{s.membersRetiredHeading}</span>
+                  <span className="pmx-aux-retired-count">{retiredMembers.length}</span>
+                </button>
+                {effectiveRetiredOpen ? (
+                  <div className="mt-1 flex flex-col gap-1">
+                    {retiredMembers.map((m) => renderMemberRow(m, true))}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+          </div>
+        )}
+      </div>
     </div>
   );
 });

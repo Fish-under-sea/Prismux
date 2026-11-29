@@ -1,6 +1,7 @@
 import { ArrowDownIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import {
   formatAuxBoardMemberHandle,
   formatAuxBoardStatusTag,
@@ -17,6 +18,7 @@ import {
 } from "./agentAux.logic";
 import { AgentAuxMarkdown } from "./AgentAuxMarkdown";
 import { AgentMemberAvatar } from "./SwarmBeeSprite";
+import { AUX_SCROLL_TOP_FADE_THRESHOLD_PX } from "./useAuxScrollTopFade";
 
 export interface AgentAuxBoardTabProps {
   readonly model: AgentAuxViewModel;
@@ -25,7 +27,7 @@ export interface AgentAuxBoardTabProps {
   readonly flashSeq: number | null;
   readonly onJumpSeq: (seq: number) => void;
   readonly onClearFlash: () => void;
-  readonly scrollContainerRef: React.RefObject<HTMLDivElement | null>;
+  readonly scrollContainerRef?: React.RefObject<HTMLDivElement | null> | undefined;
 }
 
 const BOARD_INITIAL_WINDOW = 60;
@@ -49,9 +51,22 @@ export const AgentAuxBoardTab = memo(function AgentAuxBoardTab({
   const [autoFollow, setAutoFollow] = useState(true);
   const [windowSize, setWindowSize] = useState(BOARD_INITIAL_WINDOW);
   const [scrolledUp, setScrolledUp] = useState(false);
+  const [scrolledFromTop, setScrolledFromTop] = useState(false);
   const [seenLatestSeq, setSeenLatestSeq] = useState(model.headSeq);
 
+  const feedScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastScrolledTopRef = useRef(false);
+  const lastScrolledUpRef = useRef(false);
+  const lastScrollTopPosRef = useRef(0);
+  const isJumpingToBottomRef = useRef(false);
   const prevMsgLenRef = useRef(model.messages.length);
+
+  const setFeedScrollNode = (node: HTMLDivElement | null) => {
+    feedScrollRef.current = node;
+    if (scrollContainerRef) {
+      scrollContainerRef.current = node;
+    }
+  };
 
   const teamMembers = useMemo(() => model.members.filter((m) => !m.isSystem), [model.members]);
   const memberByName = useMemo(
@@ -155,41 +170,76 @@ export const AgentAuxBoardTab = memo(function AgentAuxBoardTab({
     return visibleMessages.filter((m) => m.seq > seenLatestSeq).length;
   }, [scrolledUp, visibleMessages, seenLatestSeq]);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to host container scroll position to toggle jump-to-latest pill
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to passive board scroll position to toggle jump-to-latest pill and top fade mask
   useEffect(() => {
-    const el = scrollContainerRef.current;
+    const el = feedScrollRef.current;
     if (!el) return;
     const onScroll = () => {
-      const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-      const isUp = dist > 72;
-      setScrolledUp(isUp);
+      const currentTop = el.scrollTop;
+      const nextTop = currentTop > AUX_SCROLL_TOP_FADE_THRESHOLD_PX;
+      if (nextTop !== lastScrolledTopRef.current) {
+        lastScrolledTopRef.current = nextTop;
+        setScrolledFromTop(nextTop);
+      }
+      const dist = el.scrollHeight - currentTop - el.clientHeight;
+      if (isJumpingToBottomRef.current) {
+        if (dist <= 8 || currentTop < lastScrollTopPosRef.current - 2) {
+          isJumpingToBottomRef.current = false;
+        }
+      }
+      lastScrollTopPosRef.current = currentTop;
+
+      const isUp = isJumpingToBottomRef.current ? false : dist > 72;
+      if (isUp !== lastScrolledUpRef.current) {
+        lastScrolledUpRef.current = isUp;
+        setScrolledUp(isUp);
+      }
       if (!isUp) {
-        setSeenLatestSeq(model.headSeq);
+        setSeenLatestSeq((prev) => (prev === model.headSeq ? prev : model.headSeq));
       }
     };
+    const syncTopFade = () => {
+      const nextTop = el.scrollTop > AUX_SCROLL_TOP_FADE_THRESHOLD_PX;
+      if (nextTop !== lastScrolledTopRef.current) {
+        lastScrolledTopRef.current = nextTop;
+        setScrolledFromTop(nextTop);
+      }
+    };
+    syncTopFade();
     el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, [scrollContainerRef, model.headSeq]);
+    const unobserve = observeResize(el, syncTopFade);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      unobserve();
+    };
+  }, [model.headSeq]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- imperative DOM scroll-to-bottom when auto-following new board messages
   useEffect(() => {
     const grew = model.messages.length > prevMsgLenRef.current;
     prevMsgLenRef.current = model.messages.length;
     if (!grew || !autoFollow || scrolledUp) return;
-    const el = scrollContainerRef.current;
+    const el = feedScrollRef.current;
     if (!el) return;
     const raf = window.requestAnimationFrame(() => {
+      isJumpingToBottomRef.current = false;
       el.scrollTop = el.scrollHeight;
+      lastScrollTopPosRef.current = el.scrollTop;
+      const nextTop = el.scrollTop > AUX_SCROLL_TOP_FADE_THRESHOLD_PX;
+      if (nextTop !== lastScrolledTopRef.current) {
+        lastScrolledTopRef.current = nextTop;
+        setScrolledFromTop(nextTop);
+      }
       setSeenLatestSeq(model.headSeq);
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [model.messages.length, model.headSeq, autoFollow, scrolledUp, scrollContainerRef]);
+  }, [model.messages.length, model.headSeq, autoFollow, scrolledUp]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- imperative scrollIntoView + highlight timeout for jumped #seq message
   useEffect(() => {
     if (flashSeq === null) return;
     const timer = window.setTimeout(() => {
-      const container = scrollContainerRef.current;
+      const container = feedScrollRef.current;
       const target = container?.querySelector<HTMLElement>(`[data-aux-seq="${flashSeq}"]`);
       if (target && typeof target.scrollIntoView === "function") {
         target.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -200,17 +250,21 @@ export const AgentAuxBoardTab = memo(function AgentAuxBoardTab({
       window.clearTimeout(timer);
       window.clearTimeout(clearTimer);
     };
-  }, [flashSeq, onClearFlash, scrollContainerRef]);
+  }, [flashSeq, onClearFlash]);
 
   const jumpToBottom = useCallback(() => {
-    const el = scrollContainerRef.current;
+    const el = feedScrollRef.current;
     if (el) {
+      const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+      lastScrollTopPosRef.current = el.scrollTop;
+      isJumpingToBottomRef.current = dist > 8;
       el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     }
     setAutoFollow(true);
+    lastScrolledUpRef.current = false;
     setScrolledUp(false);
     setSeenLatestSeq(model.headSeq);
-  }, [scrollContainerRef, model.headSeq]);
+  }, [model.headSeq]);
 
   const clearAllFilters = useCallback(() => {
     setSearch("");
@@ -273,7 +327,7 @@ export const AgentAuxBoardTab = memo(function AgentAuxBoardTab({
 
   return (
     <div className="pmx-aux-board-root" data-aux-section="board">
-      {/* Sticky Search, Channels & Collapsible Filters (ZERO nested backdrop-filter!) */}
+      {/* Fixed Search, Channels & Collapsible Filters (flex: none, ZERO sticky, ZERO nested backdrop-filter!) */}
       <div className="pmx-aux-toolbar">
         <div className="pmx-aux-search-row">
           <label className="pmx-aux-search">
@@ -440,143 +494,152 @@ export const AgentAuxBoardTab = memo(function AgentAuxBoardTab({
         ) : null}
       </div>
 
-      {/* Load Earlier Pagination */}
-      {hiddenEarlierCount > 0 ? (
-        <button
-          type="button"
-          className="pmx-aux-earlier-btn"
-          onClick={() => setWindowSize((n) => n + BOARD_PAGE_STEP)}
-        >
-          {formatAuxShowEarlier(hiddenEarlierCount, model.locale)}
-        </button>
-      ) : null}
+      {/* Independent Scrollable Board Feed (physically below `.pmx-aux-toolbar`) */}
+      <div
+        ref={setFeedScrollNode}
+        className="pmx-aux-board-scroll pmx-aux-fade-scroll"
+        data-aux-scrolled-top={scrolledFromTop ? "1" : "0"}
+      >
+        {/* Load Earlier Pagination */}
+        {hiddenEarlierCount > 0 ? (
+          <button
+            type="button"
+            className="pmx-aux-earlier-btn"
+            onClick={() => setWindowSize((n) => n + BOARD_PAGE_STEP)}
+          >
+            {formatAuxShowEarlier(hiddenEarlierCount, model.locale)}
+          </button>
+        ) : null}
 
-      {/* Message Feed */}
-      {displayedMessages.length === 0 ? (
-        <div className="pmx-aux-empty-inline">
-          <p>{hasActiveFilters ? s.boardEmptyFiltered : s.boardEmpty}</p>
-          {hasActiveFilters ? (
-            <button type="button" className="pmx-aux-btn mt-2" onClick={clearAllFilters}>
-              {s.boardClearFilters}
-            </button>
-          ) : null}
-        </div>
-      ) : (
-        <div className="pmx-aux-feed" data-testid="aux-board-feed">
-          {displayedMessages.map((msg) => {
-            const sender = memberByName.get(msg.agent);
-            const isSwarmBee =
-              model.useBees &&
-              (sender ? sender.sourceKind !== "acp-delegated" : msg.sourceKind !== "acp-delegated");
-            const isAbsorbedAcp =
-              model.useBees &&
-              (msg.sourceKind === "acp-delegated" || sender?.sourceKind === "acp-delegated");
-            const showUnreadDivider = firstUnreadSeq !== null && msg.seq === firstUnreadSeq;
-            const clockStr = formatAuxClockTime(msg.ts, msg.time);
+        {/* Message Feed */}
+        {displayedMessages.length === 0 ? (
+          <div className="pmx-aux-empty-inline">
+            <p>{hasActiveFilters ? s.boardEmptyFiltered : s.boardEmpty}</p>
+            {hasActiveFilters ? (
+              <button type="button" className="pmx-aux-btn mt-2" onClick={clearAllFilters}>
+                {s.boardClearFilters}
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="pmx-aux-feed" data-testid="aux-board-feed">
+            {displayedMessages.map((msg) => {
+              const sender = memberByName.get(msg.agent);
+              const isSwarmBee =
+                model.useBees &&
+                (sender
+                  ? sender.sourceKind !== "acp-delegated"
+                  : msg.sourceKind !== "acp-delegated");
+              const isAbsorbedAcp =
+                model.useBees &&
+                (msg.sourceKind === "acp-delegated" || sender?.sourceKind === "acp-delegated");
+              const showUnreadDivider = firstUnreadSeq !== null && msg.seq === firstUnreadSeq;
+              const clockStr = formatAuxClockTime(msg.ts, msg.time);
 
-            return (
-              <div key={`${msg.seq}-${msg.agent}`}>
-                {showUnreadDivider ? (
-                  <div className="pmx-aux-unread-divider" data-testid="aux-unread-divider">
-                    <span>{s.boardNewDivider}</span>
-                  </div>
-                ) : null}
-                <article
-                  data-aux-seq={msg.seq}
-                  className={[
-                    "pmx-aux-msg",
-                    !model.useBees ? "pmx-aux-msg--bare" : "",
-                    msg.isUnread ? "pmx-aux-msg--unread" : "",
-                    msg.isDirectToYou ? "pmx-aux-msg--direct" : "",
-                    isAbsorbedAcp ? "pmx-aux-msg--acp" : "",
-                    flashSeq === msg.seq ? "pmx-aux-msg--flash" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                >
-                  <div
-                    className={
-                      isSwarmBee
-                        ? "pmx-aux-msg-avatar pmx-aux-msg-avatar--bee"
-                        : "pmx-aux-msg-avatar"
-                    }
-                  >
-                    <AgentMemberAvatar
-                      useBees={isSwarmBee}
-                      providerBrand={
-                        msg.providerBrand ?? sender?.providerBrand ?? model.providerBrand
-                      }
-                      name={msg.agent}
-                      displayName={sender?.displayName ?? msg.agent}
-                      status={sender?.status ?? "done"}
-                      color={msg.color ?? sender?.color}
-                      size="xs"
-                      showStatusDot={false}
-                      isCoordinator={sender?.isCoordinator ?? msg.agent === "coordinator"}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="pmx-aux-msg-head">
-                      <div className="pmx-aux-msg-who">
-                        <button
-                          type="button"
-                          className="pmx-aux-msg-author"
-                          data-aux-member-id={msg.agent}
-                          onClick={() =>
-                            onChangeSenderFilter(senderFilter === msg.agent ? "" : msg.agent)
-                          }
-                        >
-                          {displayMemberHandle(msg.agent)}
-                        </button>
-                        {isAbsorbedAcp ? (
-                          <span className="pmx-aux-acp-badge">{s.acpDelegatedBadge}</span>
-                        ) : null}
-                        {renderRecipients(msg)}
-                        {msg.channel && msg.channel !== "main" ? (
-                          <span className="pmx-aux-channel-tag">#{msg.channel}</span>
-                        ) : null}
-                      </div>
-                      <span className="pmx-aux-msg-meta">
-                        <button
-                          type="button"
-                          className="pmx-aux-msg-seq-link"
-                          onClick={() => onJumpSeq(msg.seq)}
-                        >
-                          #{msg.seq}
-                        </button>
-                        {clockStr ? (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span>{clockStr}</span>
-                          </>
-                        ) : null}
-                      </span>
+              return (
+                <div key={`${msg.seq}-${msg.agent}`}>
+                  {showUnreadDivider ? (
+                    <div className="pmx-aux-unread-divider" data-testid="aux-unread-divider">
+                      <span>{s.boardNewDivider}</span>
                     </div>
-
-                    <div className="pmx-aux-msg-body">
-                      <AgentAuxMarkdown
-                        text={msg.text}
-                        knownNames={knownNames}
-                        maxSeq={model.headSeq || visibleMessages.length}
-                        mentions={msg.mentions}
-                        all={msg.all}
-                        stripLeadingMentions
-                        clamp
-                        locale={model.locale}
-                        onJumpSeq={onJumpSeq}
-                        onClickMention={(name) =>
-                          onChangeSenderFilter(senderFilter === name ? "" : name)
+                  ) : null}
+                  <article
+                    data-aux-seq={msg.seq}
+                    className={[
+                      "pmx-aux-msg",
+                      !model.useBees ? "pmx-aux-msg--bare" : "",
+                      msg.isUnread ? "pmx-aux-msg--unread" : "",
+                      msg.isDirectToYou ? "pmx-aux-msg--direct" : "",
+                      isAbsorbedAcp ? "pmx-aux-msg--acp" : "",
+                      flashSeq === msg.seq ? "pmx-aux-msg--flash" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    <div
+                      className={
+                        isSwarmBee
+                          ? "pmx-aux-msg-avatar pmx-aux-msg-avatar--bee"
+                          : "pmx-aux-msg-avatar"
+                      }
+                    >
+                      <AgentMemberAvatar
+                        useBees={isSwarmBee}
+                        providerBrand={
+                          msg.providerBrand ?? sender?.providerBrand ?? model.providerBrand
                         }
-                        {...(msg.screenshots ? { screenshots: msg.screenshots } : {})}
+                        name={msg.agent}
+                        displayName={sender?.displayName ?? msg.agent}
+                        status={sender?.status ?? "done"}
+                        color={msg.color ?? sender?.color}
+                        size="xs"
+                        showStatusDot={false}
+                        isCoordinator={sender?.isCoordinator ?? msg.agent === "coordinator"}
                       />
                     </div>
-                  </div>
-                </article>
-              </div>
-            );
-          })}
-        </div>
-      )}
+                    <div className="min-w-0 flex-1">
+                      <div className="pmx-aux-msg-head">
+                        <div className="pmx-aux-msg-who">
+                          <button
+                            type="button"
+                            className="pmx-aux-msg-author"
+                            data-aux-member-id={msg.agent}
+                            onClick={() =>
+                              onChangeSenderFilter(senderFilter === msg.agent ? "" : msg.agent)
+                            }
+                          >
+                            {displayMemberHandle(msg.agent)}
+                          </button>
+                          {isAbsorbedAcp ? (
+                            <span className="pmx-aux-acp-badge">{s.acpDelegatedBadge}</span>
+                          ) : null}
+                          {renderRecipients(msg)}
+                          {msg.channel && msg.channel !== "main" ? (
+                            <span className="pmx-aux-channel-tag">#{msg.channel}</span>
+                          ) : null}
+                        </div>
+                        <span className="pmx-aux-msg-meta">
+                          <button
+                            type="button"
+                            className="pmx-aux-msg-seq-link"
+                            onClick={() => onJumpSeq(msg.seq)}
+                          >
+                            #{msg.seq}
+                          </button>
+                          {clockStr ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{clockStr}</span>
+                            </>
+                          ) : null}
+                        </span>
+                      </div>
+
+                      <div className="pmx-aux-msg-body">
+                        <AgentAuxMarkdown
+                          text={msg.text}
+                          knownNames={knownNames}
+                          maxSeq={model.headSeq || visibleMessages.length}
+                          mentions={msg.mentions}
+                          all={msg.all}
+                          stripLeadingMentions
+                          clamp
+                          locale={model.locale}
+                          onJumpSeq={onJumpSeq}
+                          onClickMention={(name) =>
+                            onChangeSenderFilter(senderFilter === name ? "" : name)
+                          }
+                          {...(msg.screenshots ? { screenshots: msg.screenshots } : {})}
+                        />
+                      </div>
+                    </div>
+                  </article>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Floating Jump-to-Latest Pill when scrolled up */}
       {scrolledUp ? (

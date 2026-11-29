@@ -1,6 +1,6 @@
 import type { ThreadId } from "@prismux/core-contracts";
 import { ChevronRightIcon, RefreshCwIcon } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { AgentBrandLogo } from "../agentBrand";
 import {
@@ -19,7 +19,22 @@ import { AgentAuxGraphTab } from "./AgentAuxGraphTab";
 import { AgentAuxMembersTab } from "./AgentAuxMembersTab";
 import { AgentAuxOverviewTab } from "./AgentAuxOverviewTab";
 import { SwarmMiniBeeGlyph } from "./SwarmBeeSprite";
+import { useAuxScrollTopFade } from "./useAuxScrollTopFade";
 import "./agentAux.css";
+
+function AuxFadeScrollContainer(props: { readonly children: ReactNode }) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrolledTop = useAuxScrollTopFade(scrollRef);
+  return (
+    <div
+      ref={scrollRef}
+      className="pmx-aux-scroll pmx-aux-fade-scroll"
+      data-aux-scrolled-top={scrolledTop ? "1" : "0"}
+    >
+      {props.children}
+    </div>
+  );
+}
 
 export interface AgentAuxOverviewEntryData {
   readonly active: boolean;
@@ -139,8 +154,6 @@ export function AgentAuxPanel(props: AgentAuxPanelProps) {
   const [boardSenderFilter, setBoardSenderFilter] = useState("");
   const [flashSeq, setFlashSeq] = useState<number | null>(null);
 
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-
   const effectiveModel = useMemo<AgentAuxViewModel | null>(() => {
     if (!model) return null;
     if (model.locale === resolvedLocale) return model;
@@ -179,11 +192,13 @@ export function AgentAuxPanel(props: AgentAuxPanelProps) {
             <h2 className="pmx-aux-title">{s.panelEmptyHeader}</h2>
           </div>
         </div>
-        <div className="pmx-aux-scroll flex flex-col items-center justify-center text-center">
-          <p className="text-[13.5px] font-medium text-foreground">{s.panelEmptyTitle}</p>
-          <p className="mt-1.5 max-w-[260px] text-[12px] text-muted-foreground">
-            {s.panelEmptyBody}
-          </p>
+        <div className="pmx-aux-body">
+          <div className="pmx-aux-scroll flex flex-col items-center justify-center text-center">
+            <p className="text-[13.5px] font-medium text-foreground">{s.panelEmptyTitle}</p>
+            <p className="mt-1.5 max-w-[260px] text-[12px] text-muted-foreground">
+              {s.panelEmptyBody}
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -270,17 +285,19 @@ export function AgentAuxPanel(props: AgentAuxPanelProps) {
         </nav>
       </header>
 
-      {/* Scrollable Active Tab Body */}
-      <div ref={scrollRef} className="pmx-aux-scroll">
+      {/* Clipped Flex-Column Tab Body (each tab owns its own scroll area below fixed headers/toolbars) */}
+      <div className="pmx-aux-body">
         {activeTab === "overview" ? (
-          <AgentAuxOverviewTab
-            model={effectiveModel}
-            selectedTeamMember={selectedTeamMember}
-            onSelectTeamMember={setSelectedTeamMember}
-            onJumpSeq={handleJumpSeq}
-            onOpenMemberPosts={handleOpenMemberPosts}
-            onSwitchToMembers={() => setSelectedTab("members")}
-          />
+          <AuxFadeScrollContainer key="overview">
+            <AgentAuxOverviewTab
+              model={effectiveModel}
+              selectedTeamMember={selectedTeamMember}
+              onSelectTeamMember={setSelectedTeamMember}
+              onJumpSeq={handleJumpSeq}
+              onOpenMemberPosts={handleOpenMemberPosts}
+              onSwitchToMembers={() => setSelectedTab("members")}
+            />
+          </AuxFadeScrollContainer>
         ) : null}
 
         {activeTab === "board" ? (
@@ -291,7 +308,6 @@ export function AgentAuxPanel(props: AgentAuxPanelProps) {
             flashSeq={flashSeq}
             onJumpSeq={handleJumpSeq}
             onClearFlash={handleClearFlash}
-            scrollContainerRef={scrollRef}
           />
         ) : null}
 
@@ -305,53 +321,57 @@ export function AgentAuxPanel(props: AgentAuxPanelProps) {
         ) : null}
 
         {activeTab === "graph" ? (
-          <AgentAuxGraphTab
-            model={effectiveModel}
-            onJumpSeq={handleJumpSeq}
-            onOpenMemberPosts={handleOpenMemberPosts}
-          />
+          <AuxFadeScrollContainer key="graph">
+            <AgentAuxGraphTab
+              model={effectiveModel}
+              onJumpSeq={handleJumpSeq}
+              onOpenMemberPosts={handleOpenMemberPosts}
+            />
+          </AuxFadeScrollContainer>
         ) : null}
 
         {activeTab === "tasks" ? (
-          <div className="pmx-aux-stack" data-aux-section="tasks">
-            {effectiveModel.tasks.length === 0 ? (
-              <div className="pmx-aux-empty-inline">
-                <p>{s.tasksEmpty}</p>
-              </div>
-            ) : (
-              effectiveModel.tasks.map((task) => (
-                <div key={task.id} className="pmx-aux-task-card">
-                  <div className="flex items-start justify-between gap-2">
-                    <strong className="text-[13px] font-semibold text-foreground">
-                      {task.subject}
-                    </strong>
-                    <span className={`pmx-aux-badge pmx-aux-badge--${task.status}`}>
-                      {formatAuxTaskStatusLabel(task.status, effectiveModel.locale)}
-                    </span>
-                  </div>
-                  {task.description ? (
-                    <p className="text-[12px] text-muted-foreground">{task.description}</p>
-                  ) : null}
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                    {task.owner ? (
-                      <span>
-                        {s.tasksOwnerPrefix}@{task.owner}
-                      </span>
-                    ) : null}
-                    {task.progressLabel ? (
-                      <span className="font-mono">{task.progressLabel}</span>
-                    ) : null}
-                    {task.blockedBy.map((dep) => (
-                      <span key={dep} className="pmx-aux-badge pmx-aux-badge--blocked">
-                        {s.tasksBlockedByPrefix}
-                        {dep}
-                      </span>
-                    ))}
-                  </div>
+          <AuxFadeScrollContainer key="tasks">
+            <div className="pmx-aux-stack" data-aux-section="tasks">
+              {effectiveModel.tasks.length === 0 ? (
+                <div className="pmx-aux-empty-inline">
+                  <p>{s.tasksEmpty}</p>
                 </div>
-              ))
-            )}
-          </div>
+              ) : (
+                effectiveModel.tasks.map((task) => (
+                  <div key={task.id} className="pmx-aux-task-card">
+                    <div className="flex items-start justify-between gap-2">
+                      <strong className="text-[13px] font-semibold text-foreground">
+                        {task.subject}
+                      </strong>
+                      <span className={`pmx-aux-badge pmx-aux-badge--${task.status}`}>
+                        {formatAuxTaskStatusLabel(task.status, effectiveModel.locale)}
+                      </span>
+                    </div>
+                    {task.description ? (
+                      <p className="text-[12px] text-muted-foreground">{task.description}</p>
+                    ) : null}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                      {task.owner ? (
+                        <span>
+                          {s.tasksOwnerPrefix}@{task.owner}
+                        </span>
+                      ) : null}
+                      {task.progressLabel ? (
+                        <span className="font-mono">{task.progressLabel}</span>
+                      ) : null}
+                      {task.blockedBy.map((dep) => (
+                        <span key={dep} className="pmx-aux-badge pmx-aux-badge--blocked">
+                          {s.tasksBlockedByPrefix}
+                          {dep}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </AuxFadeScrollContainer>
         ) : null}
       </div>
     </div>

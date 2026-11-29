@@ -1060,4 +1060,376 @@ describe("AgentAuxPanel real-Chrome browser verification", () => {
     expect(acpScreen.container.querySelectorAll(".pmx-aux-hv-beam-g")).toHaveLength(0);
     expect(acpScreen.container.querySelectorAll("animateMotion")).toHaveLength(0);
   });
+
+  it("physically clips Board, Members, and Overview scroll areas below glass headers/toolbars with smooth top fade mask and preserves autoFollow, jumpToBottom, and flashSeq", async () => {
+    using _theme = useThemeGuard();
+    const baseTs = 1_760_000_000_000;
+
+    const buildScrollableModel = (messageCount: number) => {
+      const members = [
+        {
+          name: "coordinator",
+          role: "coordinator",
+          model: "claude-opus-4-6-high",
+          conversationId: "scroll-root",
+          status: "working" as const,
+          waitSince: 0,
+          killed: false,
+          roleWorker: false,
+          narrator: false,
+          steps: 42,
+          posts: 4,
+          unread: 0,
+          lastReadSeq: messageCount,
+          lastPostSeq: messageCount,
+          lastPostTime: "10:55",
+          lastPostTs: baseTs + messageCount * 60_000,
+          transcriptMtime: baseTs + messageCount * 60_000,
+          activity: "协调各轨道并验证液态玻璃滚动裁剪与顶缘羽化",
+          activityKind: "thinking" as const,
+          wakeMode: "mentions",
+          replied: false,
+          replyAsk: "",
+          failure: null,
+        },
+        ...Array.from({ length: 10 }, (_, idx) => ({
+          name: `worker-${idx + 1}`,
+          role: "worker",
+          model: idx % 2 === 0 ? "claude-sonnet-4-5" : "gemini-2.5-pro",
+          conversationId: `scroll-w-${idx + 1}`,
+          status: (idx < 4 ? "working" : "waiting") as "working" | "waiting",
+          waitSince: 0,
+          killed: false,
+          roleWorker: false,
+          narrator: false,
+          steps: 10 + idx,
+          posts: 2,
+          unread: 0,
+          lastReadSeq: messageCount,
+          lastPostSeq: idx + 1,
+          lastPostTime: `10:${String(10 + idx).padStart(2, "0")}`,
+          lastPostTs: baseTs + (idx + 1) * 60_000,
+          transcriptMtime: baseTs + (idx + 1) * 60_000,
+          activity: idx < 4 ? `正在验证模块 #${idx + 1} 液态玻璃独立滚区` : "",
+          activityKind: (idx < 4 ? "tool" : "") as "tool" | "",
+          wakeMode: "mentions",
+          replied: false,
+          replyAsk: "",
+          failure: null,
+          workspaceMode: "share" as const,
+          workspace: `C:\\Users\\Fish\\.gemini\\antigravity\\worktrees\\worker-${idx + 1}`,
+        })),
+      ];
+
+      const messages = Array.from({ length: messageCount }, (_, idx) => {
+        const seq = idx + 1;
+        const sender = seq % 3 === 1 ? "coordinator" : `worker-${((seq - 1) % 8) + 1}`;
+        const target = sender === "coordinator" ? `worker-${((seq - 1) % 8) + 1}` : "coordinator";
+        return {
+          seq,
+          agent: sender,
+          text:
+            seq === messageCount
+              ? `@${target} 最终汇总消息 #${seq}，请回溯 #1 核对初始指令与滚区边界`
+              : `@${target} 第 ${seq} 条协同看板进展汇报：检查工具栏下方独立滚动、羽化遮罩与零穿帮效果。`,
+          time: `10:${String(10 + seq).padStart(2, "0")}`,
+          ts: baseTs + seq * 60_000,
+          mentions: [target],
+          all: false,
+        };
+      });
+
+      const workstreams = Array.from({ length: 8 }, (_, idx) => ({
+        id: `ws-scroll-${idx + 1}`,
+        title: `液态玻璃轨道 #${idx + 1} 滚动与羽化核验`,
+        state: (idx < 5 ? "running" : "done") as "running" | "done",
+        owners: [`worker-${idx + 1}`],
+        note: `正在校验第 ${idx + 1} 项玻璃裁剪细节`,
+        refs: [{ seq: idx + 1 }],
+      }));
+
+      return buildAgentAuxViewModel({
+        provider: "antigravity",
+        threadId: "thread-glass-scroll-check" as ThreadId,
+        locale: "zh",
+        daemonSnapshot: {
+          ok: true,
+          active: true,
+          hasLiveWork: true,
+          kind: "agy-swarm",
+          title: "Swarm 玻璃滚动零穿帮验收",
+          activationKey: "agy-swarm:scroll-root",
+          updatedAt: baseTs + messageCount * 60_000,
+          swarm: {
+            id: "scroll-root",
+            title: "Swarm 玻璃滚动零穿帮验收",
+            selfMember: "coordinator",
+            head: messageCount,
+            channels: ["ui-glass"],
+            members,
+            messages,
+            edges: [
+              { from: "coordinator", to: "worker-1", count: 3, direct: 3, viaAll: 0 },
+              { from: "worker-1", to: "coordinator", count: 2, direct: 2, viaAll: 0 },
+            ],
+            plan: {
+              goal: {
+                title: "彻底根治看板与成员工具栏下方液态玻璃穿帮",
+                line: "固定顶栏 + 独立滚区 + 顶部提前羽化淡出",
+              },
+              tasks: {},
+              threads: [],
+            },
+            view: {
+              goal: {
+                title: "彻底根治看板与成员工具栏下方液态玻璃穿帮",
+                line: "固定顶栏 + 独立滚区 + 顶部提前羽化淡出",
+              },
+              headline: "全 Tab 独立滚区与羽化验证中",
+              workstreams,
+              threads: [
+                {
+                  id: "t-glass-1",
+                  title: "看板独立滚区改造",
+                  goal: "物理隔离工具栏与消息滚区",
+                  now: "验证羽化遮罩与跳至最新",
+                  workstreams: workstreams.slice(0, 4).map((w) => w.id),
+                },
+                {
+                  id: "t-glass-2",
+                  title: "成员与概览同步改造",
+                  goal: "确保全部视图零穿帮",
+                  now: "检查顶栏下边界几何关系",
+                  workstreams: workstreams.slice(4).map((w) => w.id),
+                },
+              ],
+              attention: [],
+            },
+            systemAttention: [],
+          },
+        },
+      });
+    };
+
+    const getMaskImage = (el: HTMLElement): string => {
+      const cs = getComputedStyle(el);
+      return cs.maskImage && cs.maskImage !== "none" ? cs.maskImage : cs.webkitMaskImage || "none";
+    };
+
+    await page.viewport(900, 700);
+    document.documentElement.classList.add("dark");
+    document.documentElement.dataset.pmxGlass = "1";
+    document.documentElement.style.setProperty("--pmx-accent", "#22c55e");
+    document.body.style.margin = "0";
+
+    const container = document.createElement("div");
+    container.style.cssText =
+      "width:390px;height:520px;margin:20px;border-radius:14px;overflow:hidden;border:1px solid rgba(255,255,255,0.14);background:rgba(20,22,28,0.72);";
+
+    const initialModel = buildScrollableModel(16);
+    await using screen = await render(
+      <AgentAuxPanel model={initialModel} initialTab="board" locale="zh" onRefresh={vi.fn()} />,
+      { container, router: false },
+    );
+
+    const pane = screen.container.querySelector<HTMLElement>(".pmx-aux-pane")!;
+    const header = screen.container.querySelector<HTMLElement>(".pmx-aux-header")!;
+    const boardToolbar = screen.container.querySelector<HTMLElement>(".pmx-aux-toolbar")!;
+    const boardScroll = screen.container.querySelector<HTMLElement>(".pmx-aux-board-scroll")!;
+
+    expect(pane).toBeTruthy();
+    expect(header).toBeTruthy();
+    expect(boardToolbar).toBeTruthy();
+    expect(boardScroll).toBeTruthy();
+
+    // 1. Structural separation & zero nested backdrop-filter on Board tab
+    expect(getComputedStyle(pane).backdropFilter).toBe("none");
+    expect(getComputedStyle(header).backdropFilter).toBe("none");
+    expect(getComputedStyle(boardToolbar).backdropFilter).toBe("none");
+    expect(getComputedStyle(boardToolbar).position).not.toBe("sticky");
+    expect(boardScroll.scrollHeight).toBeGreaterThan(boardScroll.clientHeight + 120);
+
+    const headerRect = header.getBoundingClientRect();
+    const toolbarRect = boardToolbar.getBoundingClientRect();
+    const boardScrollRect = boardScroll.getBoundingClientRect();
+    expect(toolbarRect.top).toBeGreaterThanOrEqual(headerRect.bottom - 0.5);
+    expect(boardScrollRect.top).toBeGreaterThanOrEqual(toolbarRect.bottom - 0.5);
+
+    // 2. Top of list (scrollTop === 0): NO fade mask so first card stays 100% crisp
+    expect(boardScroll.scrollTop).toBe(0);
+    expect(boardScroll.dataset.auxScrolledTop).not.toBe("1");
+    expect(getMaskImage(boardScroll)).toBe("none");
+
+    // 3. Scroll down: data-aux-scrolled-top="1" + soft top fade mask + strict non-overlap + zero bleed behind toolbar
+    await act(() => {
+      boardScroll.scrollTop = 215;
+      boardScroll.dispatchEvent(new Event("scroll"));
+    });
+    expect(boardScroll.dataset.auxScrolledTop).toBe("1");
+    const boardMask = getMaskImage(boardScroll);
+    expect(boardMask).toContain("linear-gradient");
+    expect(boardMask).toContain("rgba(0, 0, 0, 0)");
+
+    const scrolledToolbarRect = boardToolbar.getBoundingClientRect();
+    const scrolledBoardRect = boardScroll.getBoundingClientRect();
+    expect(scrolledBoardRect.top).toBeGreaterThanOrEqual(scrolledToolbarRect.bottom - 0.5);
+
+    // Physical hit-test at toolbar center confirms zero message cards bleed behind glass toolbar
+    const tbCenterX = scrolledToolbarRect.left + scrolledToolbarRect.width / 2;
+    const tbCenterY = scrolledToolbarRect.top + scrolledToolbarRect.height / 2;
+    const hitElsAtBoardToolbar = document.elementsFromPoint(tbCenterX, tbCenterY);
+    expect(hitElsAtBoardToolbar.some((el) => el.closest(".pmx-aux-msg, .pmx-aux-feed"))).toBe(
+      false,
+    );
+
+    // Expanding filter drawer keeps scroll container cleanly below expanded toolbar
+    const filterToggle =
+      screen.container.querySelector<HTMLButtonElement>(".pmx-aux-filter-toggle")!;
+    await act(() => {
+      filterToggle.click();
+    });
+    expect(boardScroll.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      boardToolbar.getBoundingClientRect().bottom - 0.5,
+    );
+    await act(() => {
+      filterToggle.click();
+    });
+
+    // 4. Floating jump-to-latest pill works cleanly when scrolled up
+    const jumpBtn = screen.container.querySelector<HTMLButtonElement>(".pmx-aux-jump-btn");
+    expect(jumpBtn).toBeTruthy();
+    await act(() => {
+      jumpBtn!.click();
+    });
+    await expect
+      .poll(() => boardScroll.scrollHeight - boardScroll.scrollTop - boardScroll.clientHeight)
+      .toBeLessThanOrEqual(4);
+    expect(screen.container.querySelector(".pmx-aux-jump-btn")).toBeNull();
+    expect(boardScroll.dataset.auxScrolledTop).toBe("1");
+
+    // 5. autoFollow advances inner board scroll to bottom when a new message arrives
+    const nextModel = buildScrollableModel(17);
+    await screen.rerender(
+      <AgentAuxPanel model={nextModel} initialTab="board" locale="zh" onRefresh={vi.fn()} />,
+    );
+    await expect
+      .poll(() => boardScroll.scrollHeight - boardScroll.scrollTop - boardScroll.clientHeight)
+      .toBeLessThanOrEqual(4);
+    expect(boardScroll.dataset.auxScrolledTop).toBe("1");
+
+    // 6. flashSeq jumps smoothly to target message (#1) inside inner scroll without entering toolbar
+    const seqRefBtn = Array.from(
+      screen.container.querySelectorAll<HTMLButtonElement>(".pmx-aux-seq-pill"),
+    ).find((b) => b.textContent?.trim() === "#1");
+    expect(seqRefBtn).toBeTruthy();
+    await act(() => {
+      seqRefBtn!.click();
+    });
+    const flashedMsg = screen.container.querySelector<HTMLElement>('[data-aux-seq="1"]');
+    expect(flashedMsg?.classList.contains("pmx-aux-msg--flash")).toBe(true);
+    await expect
+      .poll(
+        () => flashedMsg!.getBoundingClientRect().top - boardToolbar.getBoundingClientRect().bottom,
+      )
+      .toBeGreaterThanOrEqual(-0.5);
+    expect(flashedMsg!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      boardScroll.getBoundingClientRect().top - 0.5,
+    );
+
+    // 7. Returning to scrollTop === 0 removes top fade mask
+    await act(() => {
+      boardScroll.scrollTop = 0;
+      boardScroll.dispatchEvent(new Event("scroll"));
+    });
+    expect(boardScroll.dataset.auxScrolledTop).not.toBe("1");
+    expect(getMaskImage(boardScroll)).toBe("none");
+
+    // 8. Members Tab: same physical separation, top fade mask, and zero bleed behind toolbar
+    const membersTab = screen.container.querySelector<HTMLButtonElement>(
+      '[data-aux-tab="members"]',
+    )!;
+    await act(() => {
+      membersTab.click();
+    });
+    const membersToolbar = screen.container.querySelector<HTMLElement>(".pmx-aux-toolbar")!;
+    const membersScroll = screen.container.querySelector<HTMLElement>(".pmx-aux-members-scroll")!;
+    expect(membersToolbar).toBeTruthy();
+    expect(membersScroll).toBeTruthy();
+    expect(getComputedStyle(membersToolbar).position).not.toBe("sticky");
+    expect(getComputedStyle(membersToolbar).backdropFilter).toBe("none");
+    expect(membersScroll.scrollHeight).toBeGreaterThan(membersScroll.clientHeight + 80);
+
+    const mToolbarRect = membersToolbar.getBoundingClientRect();
+    const mScrollRect = membersScroll.getBoundingClientRect();
+    expect(mToolbarRect.top).toBeGreaterThanOrEqual(header.getBoundingClientRect().bottom - 0.5);
+    expect(mScrollRect.top).toBeGreaterThanOrEqual(mToolbarRect.bottom - 0.5);
+    expect(membersScroll.dataset.auxScrolledTop).not.toBe("1");
+    expect(getMaskImage(membersScroll)).toBe("none");
+
+    await act(() => {
+      membersScroll.scrollTop = 160;
+      membersScroll.dispatchEvent(new Event("scroll"));
+    });
+    expect(membersScroll.dataset.auxScrolledTop).toBe("1");
+    expect(getMaskImage(membersScroll)).toContain("linear-gradient");
+    expect(membersScroll.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      membersToolbar.getBoundingClientRect().bottom - 0.5,
+    );
+    const mtbCenterX = mToolbarRect.left + mToolbarRect.width / 2;
+    const mtbCenterY = mToolbarRect.top + mToolbarRect.height / 2;
+    expect(
+      document
+        .elementsFromPoint(mtbCenterX, mtbCenterY)
+        .some((el) => el.closest(".pmx-aux-member-row")),
+    ).toBe(false);
+
+    await act(() => {
+      membersScroll.scrollTop = 0;
+      membersScroll.dispatchEvent(new Event("scroll"));
+    });
+    expect(membersScroll.dataset.auxScrolledTop).not.toBe("1");
+    expect(getMaskImage(membersScroll)).toBe("none");
+
+    // 9. Overview Tab: independent scroll strictly below header with top fade mask
+    const overviewTab = screen.container.querySelector<HTMLButtonElement>(
+      '[data-aux-tab="overview"]',
+    )!;
+    await act(() => {
+      overviewTab.click();
+    });
+    const overviewScroll = screen.container.querySelector<HTMLElement>(".pmx-aux-scroll")!;
+    expect(overviewScroll).toBeTruthy();
+    expect(overviewScroll.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      header.getBoundingClientRect().bottom - 0.5,
+    );
+    expect(overviewScroll.dataset.auxScrolledTop).not.toBe("1");
+    expect(getMaskImage(overviewScroll)).toBe("none");
+
+    await act(() => {
+      overviewScroll.scrollTop = 140;
+      overviewScroll.dispatchEvent(new Event("scroll"));
+    });
+    expect(overviewScroll.dataset.auxScrolledTop).toBe("1");
+    expect(getMaskImage(overviewScroll)).toContain("linear-gradient");
+    const hdrRect = header.getBoundingClientRect();
+    expect(
+      document
+        .elementsFromPoint(hdrRect.left + hdrRect.width / 2, hdrRect.top + hdrRect.height / 2)
+        .some((el) => el.closest(".pmx-aux-card")),
+    ).toBe(false);
+
+    // 10. Verify zero nested backdrop-filter across all 4 theme states (light, dark, light-glass, dark-glass)
+    for (const [isDark, isGlass] of [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ] as const) {
+      document.documentElement.classList.toggle("dark", isDark);
+      if (isGlass) document.documentElement.dataset.pmxGlass = "1";
+      else delete document.documentElement.dataset.pmxGlass;
+      expect(getComputedStyle(pane).backdropFilter).toBe("none");
+      expect(getComputedStyle(header).backdropFilter).toBe("none");
+    }
+  });
 });
