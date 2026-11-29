@@ -18,6 +18,7 @@ import * as EffectAcpErrors from "@prismux/effect-acp/errors";
 
 import {
   createTurnContextInjectionTracker,
+  mergeContextInjectionSkills,
   type ContextInjectionSkillEntry,
 } from "@prismux/provider-core/server/contextInjectionTracker";
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
@@ -159,6 +160,7 @@ export function makeAntigravityAcpAdapterFlavor(
 ): AcpAdapterV2Flavor {
   const { profileDirectory } = options;
   const contextInjectionTracker = createTurnContextInjectionTracker();
+  const discoveredSkillsByThread = new Map<string, ReadonlyArray<ContextInjectionSkillEntry>>();
   const seenChildUsageBySession = new Map<
     string,
     Map<
@@ -320,7 +322,8 @@ export function makeAntigravityAcpAdapterFlavor(
     // Strictly read-only observation of standard local markdown rules & official discoveredSkills (zero state.vscdb/Keyring/Cookie access).
     readTurnContextInjections: Effect.fn("AntigravityAdapterV2.readTurnContextInjections")(
       function* ({ providerThreadId, cwd, turnInput }) {
-        const discoveredSkills =
+        const threadKey = String(providerThreadId);
+        const rawDiscoveredSkills =
           options.getDiscoveredSkills === undefined
             ? undefined
             : yield* options
@@ -330,8 +333,24 @@ export function makeAntigravityAcpAdapterFlavor(
                     Effect.succeed([] as ReadonlyArray<ContextInjectionSkillEntry>),
                   ),
                 );
+        // Monotonically union discovered skills per thread so transient empty refreshes or
+        // snapshot errors never shrink the catalog and ping-pong `skill-catalog` across turns.
+        const previousSkills = discoveredSkillsByThread.get(threadKey);
+        const mergedSkills =
+          rawDiscoveredSkills === undefined && previousSkills === undefined
+            ? undefined
+            : mergeContextInjectionSkills(previousSkills, rawDiscoveredSkills);
+        if (mergedSkills !== undefined && mergedSkills.length > 0) {
+          if (discoveredSkillsByThread.has(threadKey)) {
+            discoveredSkillsByThread.delete(threadKey);
+          } else if (discoveredSkillsByThread.size >= 512) {
+            const oldest = discoveredSkillsByThread.keys().next().value;
+            if (oldest !== undefined) discoveredSkillsByThread.delete(oldest);
+          }
+          discoveredSkillsByThread.set(threadKey, mergedSkills);
+        }
         return contextInjectionTracker.observeTurn({
-          providerThreadId: String(providerThreadId),
+          providerThreadId: threadKey,
           agent: "antigravity",
           cwd,
           homeDir: options.homeDir ?? (yield* HostProcess.HomeDirectory),
@@ -341,7 +360,9 @@ export function makeAntigravityAcpAdapterFlavor(
           runtimeMode: turnInput.runtimePolicy.runtimeMode,
           interactionMode: turnInput.runtimePolicy.interactionMode,
           model: turnInput.modelSelection.model,
-          ...(discoveredSkills === undefined ? {} : { discoveredSkills }),
+          alreadyHasTurns:
+            turnInput.providerTurnOrdinal > 1 || turnInput.nativeThreadHasTurns === true,
+          ...(mergedSkills === undefined ? {} : { discoveredSkills: mergedSkills }),
         });
       },
     ),

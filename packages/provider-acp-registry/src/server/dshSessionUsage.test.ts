@@ -1266,6 +1266,77 @@ describe("dshSessionUsage", () => {
       ]);
     });
 
+    it("produces canonical order-independent skill-catalog digests when DSH logs reordered skills across turns", () => {
+      const root = createTempDir("prismux-dsh-ctx-canonical-");
+      const cwd = "D:/Proj/DshCanonical";
+      const projectKey = encodeDshProjectKey(cwd);
+      const sessionDir = NodePath.join(root, "sessions", projectKey, "sess-canon");
+      NodeFS.mkdirSync(sessionDir, { recursive: true });
+      const filePath = NodePath.join(sessionDir, "session.v4.jsonl.zstd");
+
+      const header = compressFrame([
+        { seq: 0, type: "session", version: 4, id: "sess-canon", cwd },
+      ]);
+      NodeFS.writeFileSync(filePath, header);
+
+      const watcher = makeDshTurnUsageWatcher({
+        dshHome: root,
+        sessionId: "sess-canon",
+        cwd,
+        settleWaitMs: 0,
+      });
+
+      const twoRecords = compressFrame([
+        {
+          seq: 5,
+          type: "user/message",
+          time: 1_794_083_300_000,
+          data: {
+            id: "msg-cat-1",
+            role: "user",
+            source: {
+              kind: "skill-catalog",
+              form: "catalog",
+              entries: [
+                { name: "zeta", description: "Zeta skill" },
+                { name: "alpha", description: "Alpha skill" },
+              ],
+            },
+            content: [{ type: "text", text: "raw order 1" }],
+          },
+        },
+        {
+          seq: 12,
+          type: "user/message",
+          time: 1_794_083_305_000,
+          data: {
+            id: "msg-cat-2",
+            role: "user",
+            source: {
+              kind: "skill-catalog",
+              form: "catalog",
+              entries: [
+                { name: "alpha", description: "Alpha skill" },
+                { name: "zeta", description: "Zeta skill" },
+                { name: "ALPHA", description: "" },
+              ],
+            },
+            content: [{ type: "text", text: "raw order 2 different formatting" }],
+          },
+        },
+      ]);
+      NodeFS.writeFileSync(filePath, Buffer.concat([header, twoRecords]));
+
+      const injections = watcher.readContextInjections();
+      expect(injections).toHaveLength(2);
+      expect(injections[0]?.entries).toEqual([
+        { name: "alpha", description: "Alpha skill" },
+        { name: "zeta", description: "Zeta skill" },
+      ]);
+      expect(injections[1]?.entries).toEqual(injections[0]?.entries);
+      expect(injections[1]?.digest).toBe(injections[0]?.digest);
+    });
+
     it("preserves ~99% cache hit when gateway logs inclusive usage.inputTokens and aggregates native DSH subagent child sessions without double-counting scans", async () => {
       const root = createTempDir("prismux-dsh-cache-subagents-");
       const cwd = "D:/Proj/CacheSub";

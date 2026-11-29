@@ -452,4 +452,113 @@ describe("TurnContextInjectionTracker", () => {
     expect(turnA3[0]?.supersedesPrevious).toBe(true);
     expect(turnA3[0]?.statusLabel).toBe("已更新");
   });
+
+  it("silently seeds baseline on cold restart when alreadyHasTurns is true and still emits genuine updates later", () => {
+    const root = createTempDir("prismux-ctx-cold-restart-");
+    const homeDir = NodePath.join(root, "home");
+    const workspaceDir = NodePath.join(root, "repo");
+    const skillDir = NodePath.join(workspaceDir, ".codex", "skills", "plan-helper");
+    NodeFS.mkdirSync(NodePath.join(workspaceDir, ".git"), { recursive: true });
+    NodeFS.mkdirSync(skillDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(workspaceDir, "AGENTS.md"), "# Rules v1\n");
+    NodeFS.writeFileSync(
+      NodePath.join(skillDir, "SKILL.md"),
+      [
+        "---",
+        "name: plan-helper",
+        "description: First line of plain multiline",
+        "  continuation line without block scalar.",
+        "---",
+      ].join("\n"),
+    );
+
+    const tracker = createTurnContextInjectionTracker();
+    // Simulate Turn 2 on an existing thread after server/adapter restart (empty in-memory tracker).
+    const seededTurn = tracker.observeTurn({
+      providerThreadId: "pt-restarted",
+      agent: "codex",
+      cwd: workspaceDir,
+      homeDir,
+      env: {},
+      model: "gpt-5.4",
+      alreadyHasTurns: true,
+    });
+    expect(seededTurn).toEqual([]);
+
+    // Turn 3 with unchanged workspace emits nothing.
+    const unchangedTurn = tracker.observeTurn({
+      providerThreadId: "pt-restarted",
+      agent: "codex",
+      cwd: workspaceDir,
+      homeDir,
+      env: {},
+      model: "gpt-5.4",
+      alreadyHasTurns: true,
+    });
+    expect(unchangedTurn).toEqual([]);
+
+    // Turn 4 with a real AGENTS.md edit emits a single "已更新" replacement.
+    NodeFS.writeFileSync(NodePath.join(workspaceDir, "AGENTS.md"), "# Rules v2\n");
+    const updatedTurn = tracker.observeTurn({
+      providerThreadId: "pt-restarted",
+      agent: "codex",
+      cwd: workspaceDir,
+      homeDir,
+      env: {},
+      model: "gpt-5.4",
+      alreadyHasTurns: true,
+    });
+    expect(updatedTurn).toHaveLength(1);
+    expect(updatedTurn[0]?.sourceKind).toBe("agent-instructions");
+    expect(updatedTurn[0]?.supersedesPrevious).toBe(true);
+    expect(updatedTurn[0]?.statusLabel).toBe("已更新");
+
+    // Verify plain multiline YAML description folded cleanly on a fresh thread.
+    const freshTurn = tracker.observeTurn({
+      providerThreadId: "pt-fresh-multiline",
+      agent: "codex",
+      cwd: workspaceDir,
+      homeDir,
+      env: {},
+      model: "gpt-5.4",
+    });
+    const catalog = freshTurn.find((item) => item.sourceKind === "skill-catalog");
+    expect(catalog?.entries).toEqual([
+      {
+        name: "plan-helper",
+        description: "First line of plain multiline continuation line without block scalar.",
+      },
+    ]);
+  });
+
+  it("canonicalizes Windows drive-letter casing in runtime-context working-directory across turns", () => {
+    const tracker = createTurnContextInjectionTracker({
+      isDirectory: (p) => p.toLowerCase() === "d:\\repo",
+      isFile: () => false,
+      listEntryNames: () => [],
+      readFilePrefix: () => undefined,
+    });
+    const turn1 = tracker.observeTurn({
+      providerThreadId: "pt-win-case",
+      agent: "antigravity",
+      cwd: "d:\\repo",
+      homeDir: "C:\\Users\\Dev",
+      env: {},
+      platform: "win32",
+      model: "gemini-3",
+    });
+    expect(turn1.map((item) => item.sourceKind)).toEqual(["runtime-context"]);
+    expect(turn1[0]?.sections?.[0]).toEqual({ name: "working-directory", text: "D:\\repo" });
+
+    const turn2 = tracker.observeTurn({
+      providerThreadId: "pt-win-case",
+      agent: "antigravity",
+      cwd: "D:\\repo",
+      homeDir: "C:\\Users\\Dev",
+      env: {},
+      platform: "win32",
+      model: "gemini-3",
+    });
+    expect(turn2).toEqual([]);
+  });
 });

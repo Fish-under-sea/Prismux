@@ -3969,7 +3969,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   threadId: turnInput.threadId,
                   providerTurn,
                 });
-                if (!continuation) {
+                if (
+                  !continuation &&
+                  !turnInput.resume &&
+                  turnInput.restartContinuationOfRunId === undefined
+                ) {
                   const observedInjections = contextInjectionTracker.observeTurn({
                     providerThreadId: String(turnInput.providerThread.id),
                     agent: "pi",
@@ -3981,6 +3985,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                     runtimeMode: turnInput.runtimePolicy.runtimeMode,
                     interactionMode: turnInput.runtimePolicy.interactionMode,
                     model: turnInput.modelSelection.model,
+                    alreadyHasTurns:
+                      turnInput.providerTurnOrdinal > 1 || turnInput.nativeThreadHasTurns === true,
                   });
                   for (const injection of observedInjections) {
                     const nativeItemId = `context-injection:${providerTurn.id}:${injection.sourceKey}:${injection.digest.slice(0, 12)}`;

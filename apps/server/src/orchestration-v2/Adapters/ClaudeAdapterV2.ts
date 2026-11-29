@@ -7317,7 +7317,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           context: ActiveClaudeTurnContext,
           occurredAt?: DateTime.Utc,
         ) {
-          if (isClaudeProviderContinuationTurn(context.input) || context.input.resume) {
+          if (
+            isClaudeProviderContinuationTurn(context.input) ||
+            context.input.resume ||
+            context.input.restartContinuationOfRunId !== undefined
+          ) {
             return;
           }
           const discoveredSkills = mergeClaudeDiscoveredSkills(
@@ -7335,6 +7339,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             runtimeMode: context.input.runtimePolicy.runtimeMode,
             interactionMode: context.input.runtimePolicy.interactionMode,
             model: context.input.modelSelection.model,
+            alreadyHasTurns:
+              context.input.providerTurnOrdinal > 1 || context.input.nativeThreadHasTurns === true,
             ...(discoveredSkills.length > 0 ? { discoveredSkills } : {}),
           });
           if (observed.length === 0) return;
@@ -13664,7 +13670,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                             current === null ||
                             current.nativeThreadId !== context.nativeThreadId ||
                             isClaudeProviderContinuationTurn(current.input) ||
-                            current.input.resume
+                            current.input.resume ||
+                            current.input.restartContinuationOfRunId !== undefined
                           ) {
                             return;
                           }

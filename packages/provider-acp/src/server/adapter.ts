@@ -2344,6 +2344,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
+  const emittedContextDigestsByThread = new Map<string, Map<string, string>>();
+  const getThreadContextDigests = (providerThreadId: string): Map<string, string> => {
+    const existing = emittedContextDigestsByThread.get(providerThreadId);
+    if (existing !== undefined) {
+      emittedContextDigestsByThread.delete(providerThreadId);
+      emittedContextDigestsByThread.set(providerThreadId, existing);
+      return existing;
+    }
+    if (emittedContextDigestsByThread.size >= 512) {
+      const oldest = emittedContextDigestsByThread.keys().next().value;
+      if (oldest !== undefined) emittedContextDigestsByThread.delete(oldest);
+    }
+    const created = new Map<string, string>();
+    emittedContextDigestsByThread.set(providerThreadId, created);
+    return created;
+  };
 
   const readCapabilities = Effect.gen(function* () {
     if (flavor.supportsNativeGoals === undefined) return flavor.capabilities;
@@ -5279,11 +5295,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           context: ActiveAcpTurn,
           injections: ReadonlyArray<AcpTurnContextInjection> | undefined,
         ) {
-          if (injections === undefined || injections.length === 0) return;
+          if (
+            injections === undefined ||
+            injections.length === 0 ||
+            context.input.resume === true ||
+            context.input.restartContinuationOfRunId !== undefined
+          ) {
+            return;
+          }
+          const threadDigests = getThreadContextDigests(String(context.input.providerThread.id));
           for (const injection of injections) {
             const dedupeKey = injection.nativeId ?? `${injection.sourceKey}:${injection.digest}`;
             if (context.emittedContextInjectionKeys.has(dedupeKey)) continue;
             context.emittedContextInjectionKeys.add(dedupeKey);
+            if (threadDigests.get(injection.sourceKey) === injection.digest) continue;
+            threadDigests.set(injection.sourceKey, injection.digest);
             const nativeItemId =
               injection.nativeId !== undefined
                 ? `${context.nativeThreadId}:ctx:${injection.nativeId}`
@@ -10202,7 +10228,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               threadId: turnInput.threadId,
               providerTurn: runningTurn,
             });
-            if (!isContinuationTurn && flavor.readTurnContextInjections !== undefined) {
+            if (
+              !isContinuationTurn &&
+              !turnInput.resume &&
+              turnInput.restartContinuationOfRunId === undefined &&
+              flavor.readTurnContextInjections !== undefined
+            ) {
               const observedInjections = yield* flavor
                 .readTurnContextInjections({
                   providerThreadId: turnInput.providerThread.id,

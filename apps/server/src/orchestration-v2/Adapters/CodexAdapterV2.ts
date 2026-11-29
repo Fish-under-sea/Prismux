@@ -2749,10 +2749,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               nativeThreadId == null
                 ? undefined
                 : (yield* Ref.get(additionalContextByThread)).get(nativeThreadId);
-            const prismuxInstructions =
+            // Exclude prompt-keyword-volatile `prismux_*` runtime/orchestration sections (keeping
+            // `prismux_workspace` and caller-supplied appContext) so changing prompt wording across
+            // turns never churns `runtime-context` into repeated "已更新" emissions.
+            const stableAdditionalEntries =
               additionalContext === undefined
-                ? undefined
+                ? []
                 : Object.entries(additionalContext)
+                    .filter(([key]) => key === "prismux_workspace" || !key.startsWith("prismux_"))
+                    .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+            const prismuxInstructions =
+              stableAdditionalEntries.length === 0
+                ? undefined
+                : stableAdditionalEntries
                     .map(([key, entry]) => `${key}: ${entry.value}`)
                     .join("\n\n");
             const observedInjections = contextInjectionTracker.observeTurn({
@@ -2766,6 +2775,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               runtimeMode: context.input.runtimePolicy.runtimeMode,
               interactionMode: context.input.runtimePolicy.interactionMode,
               model: context.input.modelSelection.model,
+              alreadyHasTurns:
+                input.turnInput.providerTurnOrdinal > 1 ||
+                input.turnInput.nativeThreadHasTurns === true,
               ...(prismuxInstructions ? { prismuxInstructions } : {}),
             });
             for (const injection of observedInjections) {

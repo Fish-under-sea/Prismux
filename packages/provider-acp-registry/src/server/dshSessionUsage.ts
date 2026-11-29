@@ -16,7 +16,10 @@ import type {
   TurnTokenUsage,
 } from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
-import type { TrackedContextInjectionPayload } from "@prismux/provider-core/server/contextInjectionTracker";
+import {
+  mergeContextInjectionSkills,
+  type TrackedContextInjectionPayload,
+} from "@prismux/provider-core/server/contextInjectionTracker";
 import { totalTokens, type UsageRecord } from "@prismux/provider-core/server/usage";
 
 import { resolveDshDesktopHome } from "./dshLocal.ts";
@@ -974,19 +977,26 @@ function parseDshContextInjectionRecord(
 
   if (sourceKind === "skill-catalog") {
     const rawEntries = Array.isArray(source.entries) ? source.entries : [];
-    const entries: Array<OrchestrationV2ContextInjectionCatalogEntry> = [];
+    const parsedEntries: Array<OrchestrationV2ContextInjectionCatalogEntry> = [];
     for (const rawEntry of rawEntries) {
       const entry = asRecord(rawEntry);
       if (entry === undefined) continue;
       const name = asTrimmedString(entry.name);
       if (name === undefined) continue;
-      entries.push({
+      parsedEntries.push({
         name,
         description: typeof entry.description === "string" ? entry.description.trim() : "",
       });
-      if (entries.length >= DSH_MAX_SKILL_CATALOG_ENTRIES) break;
     }
-    const digest = sha256Hex(JSON.stringify([entries, content ?? ""]));
+    const entries: ReadonlyArray<OrchestrationV2ContextInjectionCatalogEntry> =
+      mergeContextInjectionSkills(parsedEntries)
+        .slice(0, DSH_MAX_SKILL_CATALOG_ENTRIES)
+        .map((entry) => ({
+          name: entry.name,
+          description: entry.description ?? "",
+        }));
+    const digest =
+      entries.length > 0 ? sha256Hex(JSON.stringify(entries)) : sha256Hex(content ?? "");
     return {
       seq,
       ...(timestampMs === undefined ? {} : { timestampMs }),

@@ -547,7 +547,14 @@ export const AntigravityDriver: ProviderDriver<
       getDiscoveredSkills: (cwd) =>
         provider.snapshot.getSnapshot.pipe(
           Effect.map((snapshot) => {
-            const workspace = snapshot.workspaceSnapshots?.find((entry) => entry.cwd === cwd);
+            const normalizeCwd = (value: string) => {
+              const trimmed = value.trim().replace(/[\\/]+$/u, "");
+              return hostPlatform === "win32" ? trimmed.toLowerCase() : trimmed;
+            };
+            const targetCwd = normalizeCwd(cwd);
+            const workspace = snapshot.workspaceSnapshots?.find(
+              (entry) => normalizeCwd(entry.cwd) === targetCwd,
+            );
             const skills = workspace?.skills ?? snapshot.skills ?? [];
             return skills
               .filter((skill) => skill.enabled)

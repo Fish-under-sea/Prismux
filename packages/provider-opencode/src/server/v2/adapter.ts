@@ -4514,7 +4514,20 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.active = turn;
       state.sessionScopedBackground = false;
       yield* emitProviderTurn(state, turn, providerTurn);
-      if (!isContinuation(turnInput) && !turnInput.resume) {
+      if (
+        !isContinuation(turnInput) &&
+        !turnInput.resume &&
+        turnInput.restartContinuationOfRunId === undefined
+      ) {
+        // Observe stable runtime instructions without prompt-keyword-dependent sections so
+        // changing message wording across turns never churns `runtime-context` into "已更新".
+        const stableRuntimeInstructions = buildRuntimeInstructions({
+          harness: "OpenCode",
+          model: turnInput.modelSelection.model,
+          runtimePolicy: turnInput.runtimePolicy,
+          pullRequestLinking: false,
+          isSubagent: turnInput.appThread.lineage.relationshipToParent === "subagent",
+        });
         const observedInjections = contextInjectionTracker.observeTurn({
           providerThreadId: String(turnInput.providerThread.id),
           agent: "opencode",
@@ -4526,7 +4539,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           runtimeMode: turnInput.runtimePolicy.runtimeMode,
           interactionMode: turnInput.runtimePolicy.interactionMode,
           model: turnInput.modelSelection.model,
-          ...(state.instructions ? { prismuxInstructions: state.instructions } : {}),
+          alreadyHasTurns:
+            turnInput.providerTurnOrdinal > 1 || turnInput.nativeThreadHasTurns === true,
+          ...(stableRuntimeInstructions ? { prismuxInstructions: stableRuntimeInstructions } : {}),
         });
         for (const injection of observedInjections) {
           const nativeId = `context-injection:${providerTurn.id}:${injection.sourceKey}:${injection.digest.slice(0, 12)}`;

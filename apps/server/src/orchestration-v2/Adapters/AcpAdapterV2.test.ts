@@ -2347,6 +2347,144 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live(
+    "deduplicates unchanged context_injection digests across turns even when watcher nativeIds differ and emits updates only when digest changes",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-ctx-cross-turn");
+        const threadId = ThreadId.make("thread-acp-ctx-cross-turn");
+        let turnCall = 0;
+        const turnInjections = [
+          [
+            {
+              nativeId: "dsh-ctx:10:skill-catalog",
+              sourceKey: "skill-catalog",
+              sourceKind: "skill-catalog" as const,
+              form: "catalog" as const,
+              label: "skill-catalog",
+              sourcePath: null,
+              statusLabel: "已载入",
+              digest: "digest-skill-v1",
+              baseline: true,
+              entries: [{ name: "tdd", description: "TDD skill" }],
+              content: "tdd: TDD skill",
+            },
+          ],
+          // Turn 2: new nativeId/seq from watcher, IDENTICAL digest -> must be skipped!
+          [
+            {
+              nativeId: "dsh-ctx:25:skill-catalog",
+              sourceKey: "skill-catalog",
+              sourceKind: "skill-catalog" as const,
+              form: "catalog" as const,
+              label: "skill-catalog",
+              sourcePath: null,
+              statusLabel: "已载入",
+              digest: "digest-skill-v1",
+              entries: [{ name: "tdd", description: "TDD skill" }],
+              content: "tdd: TDD skill",
+            },
+          ],
+          // Turn 3: genuine digest change -> must emit once!
+          [
+            {
+              nativeId: "dsh-ctx:40:skill-catalog",
+              sourceKey: "skill-catalog",
+              sourceKind: "skill-catalog" as const,
+              form: "catalog" as const,
+              label: "skill-catalog",
+              sourcePath: null,
+              statusLabel: "已更新",
+              digest: "digest-skill-v2",
+              supersedesPrevious: true,
+              entries: [
+                { name: "tdd", description: "TDD skill" },
+                { name: "debug", description: "Debug skill" },
+              ],
+              content: "tdd: TDD skill\ndebug: Debug skill",
+            },
+          ],
+        ] as const;
+
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            watchTurnUsage: () => {
+              const current = turnInjections[Math.min(turnCall, turnInjections.length - 1)]!;
+              turnCall += 1;
+              return Effect.succeed({
+                sampleLive: () => Effect.undefined,
+                readContextInjections: () => Effect.succeed(current),
+                collectFinal: () => Effect.succeed({ contextInjections: current }),
+              });
+            },
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          providerSessionId: ProviderSessionId.make("session-acp-ctx-cross-turn"),
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(eventQueue, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        const runAndCollectCtx = (ordinal: number) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            yield* runtime.startTurn(
+              makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal }),
+            );
+            const items: Array<
+              Extract<OrchestrationV2TurnItem, { readonly type: "context_injection" }>
+            > = [];
+            for (;;) {
+              const event = yield* Queue.take(eventQueue);
+              if (
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "context_injection"
+              ) {
+                items.push(event.turnItem);
+              }
+              if (event.type === "turn.terminal") break;
+            }
+            return items;
+          });
+
+        const turn1Ctx = yield* runAndCollectCtx(1);
+        assert.lengthOf(turn1Ctx, 1);
+        assert.equal(turn1Ctx[0]?.digest, "digest-skill-v1");
+
+        const turn2Ctx = yield* runAndCollectCtx(2);
+        assert.lengthOf(turn2Ctx, 0);
+
+        const turn3Ctx = yield* runAndCollectCtx(3);
+        assert.lengthOf(turn3Ctx, 1);
+        assert.equal(turn3Ctx[0]?.digest, "digest-skill-v2");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live.each(["details", "none"] as const)(
     "fails the turn on an ACP v2 idle error with %s, settles its open tool, and accepts the next prompt",
     (details) =>

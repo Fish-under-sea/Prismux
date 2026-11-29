@@ -70,7 +70,7 @@ function defaultIsFile(filePath: string): boolean {
 
 function defaultListEntryNames(dirPath: string): ReadonlyArray<string> {
   try {
-    return NodeFS.readdirSync(dirPath).toSorted((left, right) => left.localeCompare(right));
+    return NodeFS.readdirSync(dirPath).toSorted((left, right) => compareCodepoints(left, right));
   } catch {
     return [];
   }
@@ -120,6 +120,12 @@ export interface TrackedContextInjectionInput {
   readonly includeTimeContext?: boolean | undefined;
   readonly now?: Date | undefined;
   readonly timeZone?: string | undefined;
+  /**
+   * When true and this `providerThreadId` has no in-memory tracking state yet (e.g. after server
+   * restart, adapter reload, or LRU eviction), silently seed baseline digests instead of
+   * re-emitting duplicate `baseline: true` ("已载入") items on Turn 2+.
+   */
+  readonly alreadyHasTurns?: boolean | undefined;
 }
 
 export interface TrackedContextInjectionPayload {
@@ -605,6 +611,24 @@ function parseSkillFrontmatterBasic(
           }
           continue;
         }
+        if (key === "description" && rawValue.length > 0) {
+          const continuationLines: Array<string> = [rawValue];
+          while (index + 1 < end) {
+            const nextLine = lines[index + 1] ?? "";
+            if (nextLine.trim().length === 0) break;
+            if (!/^[ \t]+/u.test(nextLine)) break;
+            continuationLines.push(nextLine.trim());
+            index += 1;
+          }
+          const combined = continuationLines
+            .join(" ")
+            .replace(/^["']|["']$/gu, "")
+            .trim();
+          if (combined.length > 0) {
+            description = combined;
+          }
+          continue;
+        }
         const raw = rawValue.replace(/^["']|["']$/gu, "");
         if (key === "name" && raw.length > 0 && !/\s/u.test(raw)) {
           name = raw;
@@ -890,12 +914,18 @@ export function createTurnContextInjectionTracker(
     const trimmedCwd = input.cwd?.trim();
     const cwdExists =
       trimmedCwd !== undefined && trimmedCwd.length > 0 && fs.isDirectory(trimmedCwd);
-    const resolvedCwd = cwdExists ? pathApi.resolve(trimmedCwd) : undefined;
+    const rawResolvedCwd = cwdExists ? pathApi.resolve(trimmedCwd) : undefined;
+    const resolvedCwd =
+      rawResolvedCwd !== undefined && platform === "win32"
+        ? rawResolvedCwd.replace(/^([a-z]):/u, (_, drive: string) => `${drive.toUpperCase()}:`)
+        : rawResolvedCwd;
     const workspaceRoot =
       resolvedCwd !== undefined
         ? findGitRoot(resolvedCwd, homeDir, platform, pathApi, fs)
         : undefined;
 
+    const isColdExistingThread =
+      !threads.has(input.providerThreadId) && input.alreadyHasTurns === true;
     const state = getOrCreateState(input.providerThreadId);
     const emitted: Array<TrackedContextInjectionPayload> = [];
 
@@ -984,24 +1014,26 @@ export function createTurnContextInjectionTracker(
     if (fileChanges.length > 0) {
       const isBaseline = !state.hasEmittedInstructions;
       state.hasEmittedInstructions = true;
-      const digest = sha256Hex(
-        JSON.stringify(fileChanges.map((change) => [change.action, change.path, change.digest])),
-      );
-      const rawContent = contentChunks.join("\n\n").trim();
-      const content =
-        rawContent.length > 0 ? truncateUtf8(rawContent, MAX_COMBINED_CONTENT_BYTES) : null;
-      emitted.push({
-        sourceKey: "agent-instructions",
-        sourceKind: "agent-instructions",
-        form: "instructions",
-        label: formatInstructionLabel(fileChanges),
-        sourcePath: fileChanges[0]?.path ?? null,
-        statusLabel: formatInstructionStatusLabel(fileChanges, isBaseline),
-        digest,
-        ...(isBaseline ? { baseline: true } : { supersedesPrevious: true }),
-        files: fileChanges,
-        content,
-      });
+      if (!isColdExistingThread) {
+        const digest = sha256Hex(
+          JSON.stringify(fileChanges.map((change) => [change.action, change.path, change.digest])),
+        );
+        const rawContent = contentChunks.join("\n\n").trim();
+        const content =
+          rawContent.length > 0 ? truncateUtf8(rawContent, MAX_COMBINED_CONTENT_BYTES) : null;
+        emitted.push({
+          sourceKey: "agent-instructions",
+          sourceKind: "agent-instructions",
+          form: "instructions",
+          label: formatInstructionLabel(fileChanges),
+          sourcePath: fileChanges[0]?.path ?? null,
+          statusLabel: formatInstructionStatusLabel(fileChanges, isBaseline),
+          digest,
+          ...(isBaseline ? { baseline: true } : { supersedesPrevious: true }),
+          files: fileChanges,
+          content,
+        });
+      }
     }
 
     // 2. Runtime context snapshot (only when cwd actually exists on disk or Prismux instructions are present).
@@ -1054,21 +1086,23 @@ export function createTurnContextInjectionTracker(
       if (previousRuntimeDigest !== runtimeDigest) {
         const isFirst = previousRuntimeDigest === undefined;
         state.digestsBySourceKey.set("runtime-context", runtimeDigest);
-        const content = runtimeSections
-          .map((section) => `${section.name}: ${section.text}`)
-          .join("\n");
-        emitted.push({
-          sourceKey: "runtime-context",
-          sourceKind: "runtime-context",
-          form: "snapshot",
-          label: "runtime-context",
-          sourcePath: resolvedCwd ?? null,
-          statusLabel: isFirst ? "已载入" : "已更新",
-          digest: runtimeDigest,
-          ...(isFirst ? { baseline: true } : { supersedesPrevious: true }),
-          sections: runtimeSections,
-          content: truncateUtf8(content, MAX_COMBINED_CONTENT_BYTES),
-        });
+        if (!isColdExistingThread) {
+          const content = runtimeSections
+            .map((section) => `${section.name}: ${section.text}`)
+            .join("\n");
+          emitted.push({
+            sourceKey: "runtime-context",
+            sourceKind: "runtime-context",
+            form: "snapshot",
+            label: "runtime-context",
+            sourcePath: resolvedCwd ?? null,
+            statusLabel: isFirst ? "已载入" : "已更新",
+            digest: runtimeDigest,
+            ...(isFirst ? { baseline: true } : { supersedesPrevious: true }),
+            sections: runtimeSections,
+            content: truncateUtf8(content, MAX_COMBINED_CONTENT_BYTES),
+          });
+        }
       }
     }
 
@@ -1090,21 +1124,25 @@ export function createTurnContextInjectionTracker(
       if (previousCatalogDigest !== catalogDigest) {
         const isFirst = previousCatalogDigest === undefined;
         state.digestsBySourceKey.set("skill-catalog", catalogDigest);
-        const content = skillEntries
-          .map((entry) => (entry.description ? `${entry.name}: ${entry.description}` : entry.name))
-          .join("\n");
-        emitted.push({
-          sourceKey: "skill-catalog",
-          sourceKind: "skill-catalog",
-          form: "catalog",
-          label: "skill-catalog",
-          sourcePath: null,
-          statusLabel: isFirst ? "已载入" : "已更新",
-          digest: catalogDigest,
-          ...(isFirst ? { baseline: true } : { supersedesPrevious: true }),
-          entries: skillEntries,
-          content: truncateUtf8(content, MAX_COMBINED_CONTENT_BYTES),
-        });
+        if (!isColdExistingThread) {
+          const content = skillEntries
+            .map((entry) =>
+              entry.description ? `${entry.name}: ${entry.description}` : entry.name,
+            )
+            .join("\n");
+          emitted.push({
+            sourceKey: "skill-catalog",
+            sourceKind: "skill-catalog",
+            form: "catalog",
+            label: "skill-catalog",
+            sourcePath: null,
+            statusLabel: isFirst ? "已载入" : "已更新",
+            digest: catalogDigest,
+            ...(isFirst ? { baseline: true } : { supersedesPrevious: true }),
+            entries: skillEntries,
+            content: truncateUtf8(content, MAX_COMBINED_CONTENT_BYTES),
+          });
+        }
       }
     }
 
@@ -1125,18 +1163,20 @@ export function createTurnContextInjectionTracker(
       if (previousTimeDigest !== timeDigest) {
         const isFirst = previousTimeDigest === undefined;
         state.digestsBySourceKey.set("time-context", timeDigest);
-        emitted.push({
-          sourceKey: "time-context",
-          sourceKind: "time-context",
-          form: "snapshot",
-          label: "time-context",
-          sourcePath: null,
-          statusLabel: isFirst ? "已载入" : "已更新",
-          digest: timeDigest,
-          ...(isFirst ? { baseline: true } : { supersedesPrevious: true }),
-          sections: timeSections,
-          content: timeSections[0]!.text,
-        });
+        if (!isColdExistingThread) {
+          emitted.push({
+            sourceKey: "time-context",
+            sourceKind: "time-context",
+            form: "snapshot",
+            label: "time-context",
+            sourcePath: null,
+            statusLabel: isFirst ? "已载入" : "已更新",
+            digest: timeDigest,
+            ...(isFirst ? { baseline: true } : { supersedesPrevious: true }),
+            sections: timeSections,
+            content: timeSections[0]!.text,
+          });
+        }
       }
     }
 
