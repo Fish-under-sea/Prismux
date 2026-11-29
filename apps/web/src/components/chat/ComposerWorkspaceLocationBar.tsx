@@ -40,10 +40,7 @@ import {
 import { memo, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
-import {
-  composerDraftHasUserContent,
-  useComposerDraftStore,
-} from "~/composerDraftStore";
+import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useScratchProject } from "~/hooks/useScratchProject";
@@ -89,10 +86,11 @@ import {
 export type ComposerLocationBarVariant = "top-tray" | "below";
 
 const FOOTER_META_BUTTON_CLASS =
-  "inline-flex h-6 min-w-0 max-w-44 shrink cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-normal text-foreground/82 transition-colors outline-none hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/25 dark:text-foreground/78 dark:hover:bg-white/10 dark:hover:text-foreground [[data-pmx-wallpaper='1']_&]:[text-shadow:0_1px_2px_rgba(0,0,0,0.28)] [[data-pmx-wallpaper-visible='1']_&]:[text-shadow:0_1px_2px_rgba(0,0,0,0.28)] [[data-pmx-glass='1']_&]:[text-shadow:0_1px_2px_rgba(0,0,0,0.22)]";
+  // oxlint-disable-next-line shadcn/no-arbitrary-values -- wallpaper/glass legibility text-shadow has no theme token
+  "inline-flex h-6 min-w-0 max-w-44 shrink cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs font-normal text-foreground/82 transition-colors outline-none hover:bg-accent/70 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/25 dark:text-foreground/78 dark:hover:bg-white/10 dark:hover:text-foreground [[data-pmx-wallpaper='1']_&]:[text-shadow:0_1px_2px_rgba(0,0,0,0.28)] [[data-pmx-wallpaper-visible='1']_&]:[text-shadow:0_1px_2px_rgba(0,0,0,0.28)] [[data-pmx-glass='1']_&]:[text-shadow:0_1px_2px_rgba(0,0,0,0.22)]";
 
 const TOP_TRAY_PILL_BUTTON_CLASS =
-  "inline-flex h-6 min-w-0 max-w-52 shrink cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground/86 transition-colors outline-none hover:bg-foreground/[0.06] hover:text-foreground data-popup-open:bg-foreground/[0.08] data-popup-open:text-foreground focus-visible:ring-1 focus-visible:ring-foreground/25 dark:text-foreground/84 dark:hover:bg-white/10 dark:data-popup-open:bg-white/12 dark:hover:text-foreground";
+  "inline-flex h-6 min-w-0 max-w-52 shrink cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-foreground/86 transition-colors outline-none hover:bg-foreground/[0.06] hover:text-foreground data-popup-open:bg-foreground/[0.08] data-popup-open:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-foreground/25 dark:text-foreground/84 dark:hover:bg-white/10 dark:data-popup-open:bg-white/12 dark:hover:text-foreground";
 
 export interface ComposerWorkspaceLocationBarViewProps {
   readonly variant?: ComposerLocationBarVariant | undefined;
@@ -222,7 +220,7 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
                       aria-hidden="true"
                       className={cn(
                         "size-1.5 shrink-0 rounded-full",
-                        env.connected ? "bg-emerald-500" : "bg-muted-foreground/40",
+                        env.connected ? "bg-success" : "bg-muted-foreground/40",
                       )}
                     />
                   </span>
@@ -342,7 +340,7 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
                     <span className="truncate text-xs font-medium text-foreground">
                       {project.title}
                     </span>
-                    <span className="truncate text-[11px] text-muted-foreground">
+                    <span className="truncate text-2xs text-muted-foreground">
                       {envSuffix
                         ? `${envSuffix} · ${abbreviateWorkspacePath(project.workspaceRoot)}`
                         : abbreviateWorkspacePath(project.workspaceRoot)}
@@ -363,7 +361,7 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
                 />
                 <span className="flex min-w-0 flex-1 items-center gap-1.5">
                   <span className="truncate">{gt("No project")}</span>
-                  <span className="text-[11px] font-mono text-muted-foreground">~</span>
+                  <span className="text-2xs font-mono text-muted-foreground">~</span>
                 </span>
                 {workspace.isHomeOrScratch ? (
                   <CheckIcon className="size-3.5 shrink-0 text-foreground" aria-hidden="true" />
@@ -481,7 +479,8 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
               ) : branchOptions.length > 0 ? (
                 branchOptions.map((option) => {
                   const isActive =
-                    option.name === branch.branchName || (branch.branchName === null && option.current);
+                    option.name === branch.branchName ||
+                    (branch.branchName === null && option.current);
                   return (
                     <MenuItem
                       key={option.name}
@@ -494,7 +493,10 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
                         {option.name}
                       </span>
                       {isActive ? (
-                        <CheckIcon className="size-3.5 shrink-0 text-foreground" aria-hidden="true" />
+                        <CheckIcon
+                          className="size-3.5 shrink-0 text-foreground"
+                          aria-hidden="true"
+                        />
                       ) : null}
                     </MenuItem>
                   );
@@ -528,24 +530,11 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
     <div
       data-composer-location-bar="true"
       data-composer-location-variant={variant}
-      className={cn(
-        "flex min-w-0 shrink items-center",
-        isTopTray ? "gap-1" : "gap-1",
-        className,
-      )}
+      className={cn("flex min-w-0 shrink items-center gap-1", className)}
     >
-      {isTopTray ? (
-        <>
-          {workspaceMenuNode}
-          {branchMenuNode}
-          {hostMenuNode}
-        </>
-      ) : (
-        <>
-          {hostMenuNode}
-          {workspaceMenuNode}
-        </>
-      )}
+      {hostMenuNode}
+      {workspaceMenuNode}
+      {isTopTray ? branchMenuNode : null}
     </div>
   );
 }
@@ -564,12 +553,8 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
   const allProjects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const handleNewThread = useNewThreadHandler();
-  const {
-    scratchEnvironmentId,
-    scratchWorkspaceRootFor,
-    openScratchProject,
-    startScratchThread,
-  } = useScratchProject();
+  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject, startScratchThread } =
+    useScratchProject();
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
   const switchRef = useAtomCommand(vcsEnvironment.switchRef, { reportFailure: false });
   const [isPickingFolder, setIsPickingFolder] = useState(false);
@@ -579,9 +564,7 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
   const routeThreadRef = routeTarget?.kind === "server" ? routeTarget.threadRef : null;
   const activeServerThread = useQuietThreadShell(routeThreadRef);
   const draftSession = useComposerDraftStore((store) =>
-    routeDraftId !== null
-      ? (store.draftThreadsByThreadKey[routeDraftId] ?? null)
-      : null,
+    routeDraftId !== null ? (store.draftThreadsByThreadKey[routeDraftId] ?? null) : null,
   );
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const setLogicalProjectDraftThreadId = useComposerDraftStore(
@@ -689,10 +672,10 @@ export const ComposerWorkspaceLocationBar = memo(function ComposerWorkspaceLocat
   });
 
   const branchOptions: readonly ComposerBranchOption[] = (branchListQuery.data?.refs ?? []).map(
-    (ref) => ({
-      name: ref.name,
-      current: ref.current,
-      isRemote: ref.isRemote === true,
+    (item) => ({
+      name: item.name,
+      current: item.current,
+      isRemote: item.isRemote === true,
     }),
   );
 
