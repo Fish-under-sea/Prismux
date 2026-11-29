@@ -14,36 +14,64 @@ import {
 } from "@prismux/core-shared/shell";
 
 const BARE_DSH_COMMAND_PATTERN = /^dsh(?:\.cmd|\.bat|\.exe)?$/iu;
-const DSH_DESKTOP_EXE_PATTERN = /^(?:dsh\s+next|dsh|deepseek\s+harness)(?:\.exe)?$/iu;
-const DSH_UNINSTALL_ENTRY_PATTERN = /\b(?:dsh(?:\s+next)?|deepseek\s+harness)\b/iu;
+const DSH_DESKTOP_EXE_PATTERN =
+  /^(?:dsh(?:\s+(?:next|desktop(?:\s+beta)?)|-desktop(?:-(?:next|beta))?)?|deepseek[\s-]+harness)(?:\.exe)?$/iu;
+const DSH_UNINSTALL_ENTRY_PATTERN =
+  /\b(?:dsh(?:\s+(?:next|desktop(?:\s+beta)?))?|deepseek\s+harness)\b/iu;
 const WINDOWS_UNINSTALLER_EXE_PATTERN = /(?:uninstall|uninst|setup|update|squirrel)/iu;
 const WINDOWS_COMMON_DRIVES = ["C:", "D:", "E:", "F:"] as const;
 const WINDOWS_DSH_DRIVE_SUBDIRS = [
-  "DSH NEXT",
-  "Program Files\\DSH NEXT",
-  "Programs\\DSH NEXT",
   "DeepSeek Harness",
   "Program Files\\DeepSeek Harness",
   "Programs\\DeepSeek Harness",
+  "DSH NEXT",
+  "Program Files\\DSH NEXT",
+  "Programs\\DSH NEXT",
+  "DSH Desktop Beta",
+  "Program Files\\DSH Desktop Beta",
+  "Programs\\DSH Desktop Beta",
+  "DSH Desktop",
+  "Program Files\\DSH Desktop",
+  "Programs\\DSH Desktop",
   "DSH",
 ] as const;
-const DSH_HOME_APP_FOLDERS = ["DSH NEXT", "DSH", "DeepSeek Harness"] as const;
+const DSH_NEXT_HOME_APP_FOLDERS = [
+  "DSH NEXT",
+  "DSH Desktop Beta",
+  "DSH",
+  "DeepSeek Harness",
+] as const;
+const DSH_STABLE_DATA_DIR_APP_FOLDERS = ["DSH Desktop", "dsh-desktop"] as const;
 const DSH_ENTRY_SCRIPT_PATTERN =
-  /(?:^|[\\/])(?:resources[\\/]app\.asar[\\/]lib[\\/]desktop-cli\.js|@deepseek-ai[\\/]dsh[\\/]lib[\\/]bin\.js)$/iu;
-const DSH_ASAR_BOOTSTRAP_ENTRIES = [
+  /(?:^|[\\/])(?:resources[\\/]app(?:\.asar)?[\\/]lib[\\/]desktop-cli\.js|@deepseek-ai[\\/]dsh-desktop-host[\\/]lib[\\/]cli\.js|@deepseek-ai[\\/]dsh[\\/]lib[\\/]bin\.js|dsh[\\/](?:current[\\/])?lib[\\/]bin\.js)$/iu;
+const DSH_DESKTOP_BOOTSTRAP_ENTRIES = [
   "lib/desktop-cli.js",
+  "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js",
+  "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js",
   "node_modules/@deepseek-ai/dsh/lib/bin.js",
 ] as const;
 const MAX_ASAR_HEADER_BYTES = 64 * 1024 * 1024;
 const WINDOWS_DSH_DESKTOP_CANDIDATES = [
-  { folder: "DSH NEXT", executable: "DSH NEXT.exe" },
-  { folder: "DSH", executable: "DSH.exe" },
   { folder: "DeepSeek Harness", executable: "DeepSeek Harness.exe" },
+  { folder: "DSH NEXT", executable: "DSH NEXT.exe" },
+  { folder: "DSH Desktop Beta", executable: "DSH Desktop Beta.exe" },
+  { folder: "DSH Desktop", executable: "DSH Desktop.exe" },
+  { folder: "DSH", executable: "DSH.exe" },
 ] as const;
 const MACOS_DSH_DESKTOP_CANDIDATES = [
-  { bundle: "DSH NEXT.app", executable: "DSH NEXT" },
-  { bundle: "DSH.app", executable: "DSH" },
   { bundle: "DeepSeek Harness.app", executable: "DeepSeek Harness" },
+  { bundle: "DSH NEXT.app", executable: "DSH NEXT" },
+  { bundle: "DSH Desktop Beta.app", executable: "DSH Desktop Beta" },
+  { bundle: "DSH Desktop.app", executable: "DSH Desktop" },
+  { bundle: "DSH.app", executable: "DSH" },
+] as const;
+const LINUX_DSH_DESKTOP_CANDIDATES = [
+  { folder: "DeepSeek Harness", executable: "deepseek-harness" },
+  { folder: "DeepSeek Harness", executable: "DeepSeek Harness" },
+  { folder: "DSH NEXT", executable: "dsh-desktop-next" },
+  { folder: "DSH Desktop Beta", executable: "dsh-desktop-beta" },
+  { folder: "DSH Desktop", executable: "dsh-desktop" },
+  { folder: "DSH", executable: "dsh-desktop" },
 ] as const;
 
 // pnpm/npm global `.cmd` shims commonly invoke `"%_prog%" ... "%~dp0\..." %*`, `"%_prog%" "%dp0%\..." %*`, or `node "%~dp0\..." %*`.
@@ -97,6 +125,10 @@ function defaultReadTextFile(filePath: string): string | undefined {
 }
 
 const DSH_ASAR_PACKAGE_JSON_CANDIDATES = [
+  "dsh/node_modules/@deepseek-ai/dsh/package.json",
+  "dsh/node_modules/@deepseek-ai/dsh-desktop-host/package.json",
+  "dsh/node_modules/@deepseek-ai/dsh-acp/package.json",
+  "dsh/package.json",
   "node_modules/@deepseek-ai/dsh/package.json",
   "node_modules/@deepseek-ai/dsh-acp/package.json",
   "package.json",
@@ -104,7 +136,7 @@ const DSH_ASAR_PACKAGE_JSON_CANDIDATES = [
 const MAX_ASAR_TEXT_ENTRY_BYTES = 4 * 1024 * 1024;
 const DSH_SEMVER_PATTERN = /\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\b/u;
 const DSH_PACKAGE_NAME_PATTERN =
-  /^(?:@deepseek-ai\/dsh(?:-[a-z0-9-]+)?|dsh|deepseek-harness)$/iu;
+  /^(?:@deepseek-ai\/dsh(?:-[a-z0-9-]+)?|dsh|dsh-desktop(?:-next|-beta)?|dsh-plugin-desktop(?:-beta)?|deepseek-harness)$/iu;
 
 interface AsarFileLeaf {
   readonly size: number;
@@ -287,11 +319,7 @@ export interface ResolveDshInstalledVersionInput {
   readonly platform?: NodeJS.Platform | undefined;
   readonly fs?: Partial<DshVersionResolutionFs> | undefined;
   readonly runVersionCommand?:
-    | ((
-        command: string,
-        args: ReadonlyArray<string>,
-        env: NodeJS.ProcessEnv,
-      ) => string | undefined)
+    | ((command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) => string | undefined)
     | undefined;
 }
 
@@ -346,8 +374,33 @@ function resolveDshVersionWalkingParents(
 ): string | undefined {
   let cursor = startDir;
   for (let depth = 0; depth <= 3; depth += 1) {
-    const candidates: ReadonlyArray<{ readonly filePath: string; readonly requireDshName: boolean }> = [
+    const candidates: ReadonlyArray<{
+      readonly filePath: string;
+      readonly requireDshName: boolean;
+    }> = [
       { filePath: pathApi.join(cursor, "package.json"), requireDshName: true },
+      {
+        filePath: pathApi.join(
+          cursor,
+          "dsh",
+          "node_modules",
+          "@deepseek-ai",
+          "dsh",
+          "package.json",
+        ),
+        requireDshName: false,
+      },
+      {
+        filePath: pathApi.join(
+          cursor,
+          "dsh",
+          "node_modules",
+          "@deepseek-ai",
+          "dsh-desktop-host",
+          "package.json",
+        ),
+        requireDshName: false,
+      },
       {
         filePath: pathApi.join(cursor, "node_modules", "@deepseek-ai", "dsh", "package.json"),
         requireDshName: false,
@@ -531,12 +584,17 @@ export function isDshEntryScriptArg(arg: string): boolean {
 
 /**
  * Returns true when a local ACP spawn launches DeepSeek Harness (`dsh`), either directly,
- * through an unwrapped npm/pnpm Node script (`@deepseek-ai/dsh/lib/bin.js`), or through
- * packaged DSH Desktop (`DSH NEXT.exe --expose-internals .../resources/app.asar/lib/desktop-cli.js`).
+ * through an unwrapped npm/pnpm Node script (`@deepseek-ai/dsh/lib/bin.js`), through official
+ * DeepSeek Harness Desktop (`.../app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js`),
+ * or through packaged DSH NEXT / DSH Desktop Beta / DSH Desktop (`resources/app[.asar]/lib/desktop-cli.js`).
  */
 export function isDeepSeekHarnessSpawn(commandPath: string, args: ReadonlyArray<string>): boolean {
   const basename = commandPath.trim().split(/[\\/]/u).at(-1) ?? "";
-  return BARE_DSH_COMMAND_PATTERN.test(basename) || args.some(isDshEntryScriptArg);
+  return (
+    BARE_DSH_COMMAND_PATTERN.test(basename) ||
+    DSH_DESKTOP_EXE_PATTERN.test(basename) ||
+    args.some(isDshEntryScriptArg)
+  );
 }
 
 /**
@@ -559,80 +617,195 @@ export function findDeepSeekCliArgStart(args: ReadonlyArray<string>): number {
   return 0;
 }
 
+/**
+ * Normalizes bare `dsh acp [...]` shorthand into canonical `dsh --profile acp [...]` so every
+ * DeepSeek Harness CLI & Desktop version (including pre-shorthand `<0.2.1` builds and shims with
+ * `DSH_DESKTOP_DEFAULT_PROFILE=desktop`) boots the ACP profile deterministically.
+ */
+export function normalizeDeepSeekCliArgs(args: ReadonlyArray<string>): ReadonlyArray<string> {
+  const cliStart = findDeepSeekCliArgStart(args);
+  const cliArgs = args.slice(cliStart);
+  if (cliArgs[0] !== "acp") {
+    return args;
+  }
+  const alreadyHasProfile = cliArgs.some(
+    (arg) => arg === "--profile" || arg.startsWith("--profile="),
+  );
+  if (alreadyHasProfile) {
+    return args;
+  }
+  return [...args.slice(0, cliStart), "--profile", "acp", ...cliArgs.slice(1)];
+}
+
+type DshDesktopFlavor = "official" | "next" | "beta" | "stable" | "unknown";
+
+function classifyDshDesktopFlavor(hint: string | undefined): DshDesktopFlavor {
+  if (!hint) return "unknown";
+  const normalized = hint.trim().toLowerCase();
+  if (normalized.includes("dsh next") || normalized.includes("dsh-desktop-next")) return "next";
+  if (normalized.includes("dsh desktop beta") || normalized.includes("dsh-desktop-beta")) {
+    return "beta";
+  }
+  if (normalized.includes("dsh desktop") || /(?:^|[\\/])dsh-desktop(?:\.exe)?$/u.test(normalized)) {
+    return "stable";
+  }
+  if (
+    normalized.includes("deepseek harness") ||
+    normalized.includes("deepseek-harness") ||
+    normalized.includes("dsh-desktop-host")
+  ) {
+    return "official";
+  }
+  return "unknown";
+}
+
+function readJsonDirectoryField(
+  filePath: string,
+  field: "home" | "activeHome",
+  fs: Pick<LocalAcpResolutionFs, "isDirectory" | "readTextFile">,
+): string | undefined {
+  const raw = fs.readTextFile(filePath);
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as Readonly<Record<string, unknown>>;
+    const value = parsed[field];
+    if (typeof value === "string" && value.trim().length > 0) {
+      const candidate = value.trim();
+      if (fs.isDirectory(candidate)) return candidate;
+    }
+  } catch {}
+  return undefined;
+}
+
 export function resolveDshDesktopHome(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
   fs: Pick<LocalAcpResolutionFs, "isDirectory" | "readTextFile"> = DEFAULT_FS,
+  preferredAppHint?: string,
 ): string | undefined {
   if (readEnvValue(env, "DSH_HOME", platform) !== undefined) {
     return undefined;
   }
   const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
-  const lastHomeConfigCandidates: Array<string> = [];
+  let configBaseDir: string | undefined;
   let fallbackDotDshDir: string | undefined;
   if (platform === "win32") {
     const userProfile = readEnvValue(env, "USERPROFILE", platform);
-    const appData =
+    configBaseDir =
       readEnvValue(env, "APPDATA", platform) ??
       (userProfile ? path.join(userProfile, "AppData", "Roaming") : undefined);
-    if (appData) {
-      for (const appFolder of DSH_HOME_APP_FOLDERS) {
-        lastHomeConfigCandidates.push(
-          path.join(appData, appFolder, "home", "desktop-next-last-home.json"),
-        );
-      }
-    }
     if (userProfile) {
       fallbackDotDshDir = path.join(userProfile, ".dsh");
     }
   } else if (platform === "darwin") {
     const home = readEnvValue(env, "HOME", platform);
     if (home) {
-      for (const appFolder of DSH_HOME_APP_FOLDERS) {
-        lastHomeConfigCandidates.push(
-          path.join(
-            home,
-            "Library",
-            "Application Support",
-            appFolder,
-            "home",
-            "desktop-next-last-home.json",
-          ),
-        );
-      }
+      configBaseDir = path.join(home, "Library", "Application Support");
       fallbackDotDshDir = path.join(home, ".dsh");
     }
   } else {
     const home = readEnvValue(env, "HOME", platform);
-    const xdgConfigHome =
+    configBaseDir =
       readEnvValue(env, "XDG_CONFIG_HOME", platform) ??
       (home ? path.join(home, ".config") : undefined);
-    if (xdgConfigHome) {
-      for (const appFolder of DSH_HOME_APP_FOLDERS) {
-        lastHomeConfigCandidates.push(
-          path.join(xdgConfigHome, appFolder, "home", "desktop-next-last-home.json"),
-        );
-      }
-    }
     if (home) {
       fallbackDotDshDir = path.join(home, ".dsh");
     }
   }
-  for (const configPath of lastHomeConfigCandidates) {
-    const raw = fs.readTextFile(configPath);
-    if (!raw) continue;
-    try {
-      const parsed = JSON.parse(raw) as { readonly home?: unknown };
-      if (typeof parsed.home === "string" && parsed.home.trim().length > 0) {
-        const candidate = parsed.home.trim();
-        if (fs.isDirectory(candidate)) return candidate;
-      }
-    } catch {}
+
+  const nextLocatorsFor = (
+    folder: string,
+  ): ReadonlyArray<{ readonly filePath: string; readonly field: "home" }> =>
+    configBaseDir
+      ? [
+          {
+            filePath: path.join(configBaseDir, folder, "home", "desktop-next-location.json"),
+            field: "home",
+          },
+          {
+            filePath: path.join(configBaseDir, folder, "home", "desktop-next-last-home.json"),
+            field: "home",
+          },
+        ]
+      : [];
+
+  const stableLocators: ReadonlyArray<{ readonly filePath: string; readonly field: "activeHome" }> =
+    configBaseDir
+      ? DSH_STABLE_DATA_DIR_APP_FOLDERS.map((folder) => ({
+          filePath: path.join(configBaseDir, folder, "data-directory", "state.json"),
+          field: "activeHome" as const,
+        }))
+      : [];
+
+  const nextEnvHome = readEnvValue(env, "DSH_DESKTOP_NEXT_HOME", platform);
+  const resolvedNextEnvHome = nextEnvHome && fs.isDirectory(nextEnvHome) ? nextEnvHome : undefined;
+  const resolvedDotDsh =
+    fallbackDotDshDir && fs.isDirectory(fallbackDotDshDir) ? fallbackDotDshDir : undefined;
+
+  const checkLocators = (
+    locators: ReadonlyArray<{ readonly filePath: string; readonly field: "home" | "activeHome" }>,
+  ): string | undefined => {
+    for (const locator of locators) {
+      const hit = readJsonDirectoryField(locator.filePath, locator.field, fs);
+      if (hit !== undefined) return hit;
+    }
+    return undefined;
+  };
+
+  const flavor = classifyDshDesktopFlavor(preferredAppHint);
+  if (flavor === "official") {
+    // Official DeepSeek Harness Desktop strictly uses `DSH_HOME` -> `~/.dsh` (never hijacked by stale DSH NEXT markers).
+    return (
+      checkLocators(nextLocatorsFor("DeepSeek Harness")) ??
+      resolvedDotDsh ??
+      checkLocators([
+        ...nextLocatorsFor("DSH NEXT"),
+        ...nextLocatorsFor("DSH Desktop Beta"),
+        ...stableLocators,
+        ...nextLocatorsFor("DSH"),
+      ]) ??
+      resolvedNextEnvHome
+    );
   }
-  if (fallbackDotDshDir && fs.isDirectory(fallbackDotDshDir)) {
-    return fallbackDotDshDir;
+  if (flavor === "next") {
+    return checkLocators(nextLocatorsFor("DSH NEXT")) ?? resolvedNextEnvHome ?? resolvedDotDsh;
   }
-  return undefined;
+  if (flavor === "beta") {
+    return (
+      checkLocators(nextLocatorsFor("DSH Desktop Beta")) ?? resolvedNextEnvHome ?? resolvedDotDsh
+    );
+  }
+  if (flavor === "stable") {
+    return checkLocators(stableLocators) ?? resolvedDotDsh;
+  }
+
+  // Generic / shared discovery (usage scanner, skills scanner, unknown desktop name):
+  const allLocators: Array<{ readonly filePath: string; readonly field: "home" | "activeHome" }> =
+    [];
+  for (const folder of DSH_NEXT_HOME_APP_FOLDERS) {
+    allLocators.push(...nextLocatorsFor(folder));
+  }
+  allLocators.push(...stableLocators);
+  return checkLocators(allLocators) ?? resolvedNextEnvHome ?? resolvedDotDsh;
+}
+
+/**
+ * Validates that a DSH Desktop bootstrap script actually exists — either inside an Electron
+ * `app.asar` archive (checked via `hasAsarEntry`) or as a regular unpacked file on disk.
+ */
+export function isValidDshBootstrapPath(
+  bootstrapPath: string,
+  fs: Pick<LocalAcpResolutionFs, "isFile" | "hasAsarEntry"> = DEFAULT_FS,
+): boolean {
+  const trimmed = bootstrapPath.trim();
+  if (trimmed.length === 0) return false;
+  const asarMatch = /^(.*?[\\/]app\.asar)[\\/](.+)$/iu.exec(trimmed);
+  if (asarMatch?.[1] && asarMatch[2]) {
+    const relativeEntry = asarMatch[2].replaceAll("\\", "/").replace(/^\/+/u, "");
+    if (relativeEntry.length === 0) return false;
+    return fs.hasAsarEntry(asarMatch[1], relativeEntry) || fs.isFile(trimmed);
+  }
+  return fs.isFile(trimmed);
 }
 
 function resolveDshBootstrapForExecutable(
@@ -643,13 +816,22 @@ function resolveDshBootstrapForExecutable(
   if (!fs.isFile(executablePath)) return undefined;
   const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
   const appDir = path.dirname(executablePath);
-  const asarPath =
+  const resourcesDir =
     platform === "darwin"
-      ? path.join(path.dirname(appDir), "Resources", "app.asar")
-      : path.join(appDir, "resources", "app.asar");
-  for (const relativeEntry of DSH_ASAR_BOOTSTRAP_ENTRIES) {
+      ? path.join(path.dirname(appDir), "Resources")
+      : path.join(appDir, "resources");
+  const asarPath = path.join(resourcesDir, "app.asar");
+  for (const relativeEntry of DSH_DESKTOP_BOOTSTRAP_ENTRIES) {
     if (fs.hasAsarEntry(asarPath, relativeEntry)) {
       return path.join(asarPath, ...relativeEntry.split("/"));
+    }
+  }
+  // Support `asar: false` unpacked Desktop builds (e.g. DSH Desktop Stable `dsh-plugin-desktop`).
+  const unpackedAppDir = path.join(resourcesDir, "app");
+  for (const relativeEntry of DSH_DESKTOP_BOOTSTRAP_ENTRIES) {
+    const unpackedCandidate = path.join(unpackedAppDir, ...relativeEntry.split("/"));
+    if (fs.isFile(unpackedCandidate)) {
+      return unpackedCandidate;
     }
   }
   return undefined;
@@ -664,10 +846,16 @@ function buildDshDesktopSpawn(input: {
   readonly fs: LocalAcpResolutionFs;
 }): LocalAcpSpawnResolution {
   const alreadyBootstrapped = input.commandArgs.some(isDshEntryScriptArg);
-  const args = alreadyBootstrapped
+  const rawArgs = alreadyBootstrapped
     ? [...input.commandArgs]
     : ["--expose-internals", input.bootstrapPath, ...input.commandArgs];
-  const dshHome = resolveDshDesktopHome(input.env, input.platform, input.fs);
+  const args = normalizeDeepSeekCliArgs(rawArgs);
+  const dshHome = resolveDshDesktopHome(
+    input.env,
+    input.platform,
+    input.fs,
+    `${input.executablePath}\n${input.bootstrapPath}`,
+  );
   // Clear DSH_DESKTOP_DEFAULT_PROFILE so packaged desktop-cli.js never rewrites `acp` into `--profile desktop acp`.
   const env = withEnvOverrides(input.env, input.platform, {
     ELECTRON_RUN_AS_NODE: "1",
@@ -751,18 +939,38 @@ export function resolvePackagedDshDesktopSpawn(input: {
   const probeDriveRoots = input.probeDriveRoots === true;
   const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
 
-  // 1. Honor explicit DSH Desktop launcher env vars if present and valid.
+  // 1. Honor explicit DSH Desktop launcher env vars ONLY after verifying both executable & bootstrap exist.
   const explicitApp = readEnvValue(env, "DSH_DESKTOP_APP_EXECUTABLE", platform);
   const explicitBootstrap = readEnvValue(env, "DSH_DESKTOP_DSH_BOOTSTRAP", platform);
-  if (explicitApp && explicitBootstrap && fs.isFile(explicitApp)) {
-    return buildDshDesktopSpawn({
-      executablePath: explicitApp,
-      bootstrapPath: explicitBootstrap,
-      commandArgs: input.commandArgs,
-      env,
-      platform,
-      fs,
-    });
+  if (explicitApp) {
+    if (!fs.isFile(explicitApp)) {
+      return undefined;
+    }
+    if (explicitBootstrap) {
+      if (!isValidDshBootstrapPath(explicitBootstrap, fs)) {
+        return undefined;
+      }
+      return buildDshDesktopSpawn({
+        executablePath: explicitApp,
+        bootstrapPath: explicitBootstrap,
+        commandArgs: input.commandArgs,
+        env,
+        platform,
+        fs,
+      });
+    }
+    const inferredBootstrap = resolveDshBootstrapForExecutable(explicitApp, platform, fs);
+    if (inferredBootstrap !== undefined) {
+      return buildDshDesktopSpawn({
+        executablePath: explicitApp,
+        bootstrapPath: inferredBootstrap,
+        commandArgs: input.commandArgs,
+        env,
+        platform,
+        fs,
+      });
+    }
+    return undefined;
   }
 
   const useCache = usingDefaultHostFs && input.queryRegistry === undefined;
@@ -855,6 +1063,16 @@ export function resolvePackagedDshDesktopSpawn(input: {
         }
       }
     }
+  } else {
+    const linuxRoots = [
+      "/opt",
+      ...(home ? [path.join(home, ".local", "opt"), path.join(home, "Applications")] : []),
+    ];
+    for (const root of linuxRoots) {
+      for (const candidate of LINUX_DSH_DESKTOP_CANDIDATES) {
+        candidateExecutables.push(path.join(root, candidate.folder, candidate.executable));
+      }
+    }
   }
 
   const seenExecutables = new Set<string>();
@@ -895,6 +1113,44 @@ function isDshDesktopInternalCmdShim(contents: string): boolean {
     contents.includes("%DSH_DESKTOP_APP_EXECUTABLE%") &&
     contents.includes("%DSH_DESKTOP_DSH_BOOTSTRAP%")
   );
+}
+
+// Official DeepSeek Harness Desktop (`resources/runtime/cli/bin/dsh.cmd`) launches its Electron binary
+// with `ELECTRON_RUN_AS_NODE=1` and `--expose-internals "%~dp0...\app.asar\dsh\node_modules\@deepseek-ai\dsh-desktop-host\lib\cli.js" %*`.
+const DSH_DESKTOP_OFFICIAL_CMD_SHIM =
+  /"%(?:~dp0|dp0%)[\\/]?([^"\r\n]+\.exe)"\s+((?:--[^"\r\n\s]+\s+)*)"%(?:~dp0|dp0%)[\\/]?([^"\r\n]+\.(?:c|m)?js)"\s+%\*/iu;
+
+function unwrapDshDesktopOfficialCmdShim(input: {
+  readonly shimPath: string;
+  readonly contents: string;
+  readonly commandArgs: ReadonlyArray<string>;
+  readonly env: NodeJS.ProcessEnv;
+  readonly fs: LocalAcpResolutionFs;
+}): LocalAcpSpawnResolution | undefined {
+  if (!/ELECTRON_RUN_AS_NODE\s*=\s*1/iu.test(input.contents)) {
+    return undefined;
+  }
+  const match = DSH_DESKTOP_OFFICIAL_CMD_SHIM.exec(input.contents);
+  if (!match?.[1] || !match[3]) return undefined;
+  const path = NodePath.win32;
+  const shimDir = path.dirname(input.shimPath);
+  const executablePath = path.resolve(shimDir, match[1]);
+  const bootstrapPath = path.resolve(shimDir, match[3]);
+  if (!input.fs.isFile(executablePath) || !isValidDshBootstrapPath(bootstrapPath, input.fs)) {
+    return undefined;
+  }
+  const exeBasename = path.basename(executablePath);
+  if (!isDshEntryScriptArg(bootstrapPath) && !DSH_DESKTOP_EXE_PATTERN.test(exeBasename)) {
+    return undefined;
+  }
+  return buildDshDesktopSpawn({
+    executablePath,
+    bootstrapPath,
+    commandArgs: input.commandArgs,
+    env: input.env,
+    platform: "win32",
+    fs: input.fs,
+  });
 }
 
 function unwrapPnpmNodeCmdShim(input: {
@@ -1029,6 +1285,16 @@ export function unwrapWindowsLocalCmdShim(input: {
       ...(input.probeDriveRoots !== undefined ? { probeDriveRoots: input.probeDriveRoots } : {}),
     });
   }
+  const officialDesktopShim = unwrapDshDesktopOfficialCmdShim({
+    shimPath: input.shimPath,
+    contents,
+    commandArgs: input.commandArgs,
+    env: input.env,
+    fs,
+  });
+  if (officialDesktopShim !== undefined) {
+    return officialDesktopShim;
+  }
   return (
     unwrapPnpmNodeCmdShim({
       shimPath: input.shimPath,
@@ -1110,9 +1376,27 @@ function resolveBareCommandInFallbackDirs(input: {
   return undefined;
 }
 
+function finalizeLocalAcpSpawn(
+  resolution: LocalAcpSpawnResolution,
+  knownDsh = false,
+): LocalAcpSpawnResolution {
+  if (!knownDsh && !isDeepSeekHarnessSpawn(resolution.command, resolution.args)) {
+    return resolution;
+  }
+  const normalizedArgs = normalizeDeepSeekCliArgs(resolution.args);
+  if (normalizedArgs === resolution.args) {
+    return resolution;
+  }
+  return {
+    ...resolution,
+    args: normalizedArgs,
+  };
+}
+
 /**
  * Resolves a local ACP spawn (`PATH`, Windows `.cmd`/`.bat` unwrap, standard CLI bin dir
- * fallback, and packaged DSH Desktop auto-discovery across Uninstall Registry & drive roots).
+ * fallback, and packaged DSH Desktop auto-discovery across Official DeepSeek Harness Desktop,
+ * DSH NEXT, DSH Desktop Beta, DSH Desktop Stable, Uninstall Registry, & drive roots).
  */
 export function resolveLocalAcpSpawn(input: {
   readonly commandPath: string;
@@ -1141,28 +1425,58 @@ export function resolveLocalAcpSpawn(input: {
         ...(input.probeDriveRoots !== undefined ? { probeDriveRoots: input.probeDriveRoots } : {}),
       });
       if (unwrapped !== undefined) {
-        return unwrapped;
+        return finalizeLocalAcpSpawn(unwrapped, isBareDshCommand(executable));
+      }
+      if (isBareDshCommand(executable)) {
+        const fallbackAfterBrokenShim =
+          resolveBareCommandInFallbackDirs({
+            baseName: "dsh",
+            commandArgs: input.commandArgs,
+            platform: input.platform,
+            env: input.env,
+            resolveExecutable: input.resolveExecutable,
+            ...(input.fs ? { fs: input.fs } : {}),
+            ...(input.queryRegistry ? { queryRegistry: input.queryRegistry } : {}),
+            ...(input.probeDriveRoots !== undefined
+              ? { probeDriveRoots: input.probeDriveRoots }
+              : {}),
+          }) ??
+          resolvePackagedDshDesktopSpawn({
+            commandArgs: input.commandArgs,
+            platform: input.platform,
+            env: input.env,
+            ...(input.fs ? { fs: input.fs } : {}),
+            ...(input.queryRegistry ? { queryRegistry: input.queryRegistry } : {}),
+            ...(input.probeDriveRoots !== undefined
+              ? { probeDriveRoots: input.probeDriveRoots }
+              : {}),
+          });
+        if (fallbackAfterBrokenShim !== undefined) {
+          return finalizeLocalAcpSpawn(fallbackAfterBrokenShim, true);
+        }
       }
     }
     const basename = resolved.split(/[\\/]/u).at(-1) ?? "";
     if (DSH_DESKTOP_EXE_PATTERN.test(basename)) {
       const bootstrapPath = resolveDshBootstrapForExecutable(resolved, input.platform, fs);
       if (bootstrapPath !== undefined) {
-        return buildDshDesktopSpawn({
-          executablePath: resolved,
-          bootstrapPath,
-          commandArgs: input.commandArgs,
-          env: input.env,
-          platform: input.platform,
-          fs,
-        });
+        return finalizeLocalAcpSpawn(
+          buildDshDesktopSpawn({
+            executablePath: resolved,
+            bootstrapPath,
+            commandArgs: input.commandArgs,
+            env: input.env,
+            platform: input.platform,
+            fs,
+          }),
+        );
       }
     }
-    return {
+    return finalizeLocalAcpSpawn({
       command: resolved,
       args: input.commandArgs,
       env: input.env,
-    };
+    });
   }
 
   if (isBareDshCommand(executable)) {
@@ -1177,9 +1491,9 @@ export function resolveLocalAcpSpawn(input: {
       ...(input.probeDriveRoots !== undefined ? { probeDriveRoots: input.probeDriveRoots } : {}),
     });
     if (cliFallback !== undefined) {
-      return cliFallback;
+      return finalizeLocalAcpSpawn(cliFallback, true);
     }
-    return resolvePackagedDshDesktopSpawn({
+    const desktopSpawn = resolvePackagedDshDesktopSpawn({
       commandArgs: input.commandArgs,
       platform: input.platform,
       env: input.env,
@@ -1187,10 +1501,11 @@ export function resolveLocalAcpSpawn(input: {
       ...(input.queryRegistry ? { queryRegistry: input.queryRegistry } : {}),
       ...(input.probeDriveRoots !== undefined ? { probeDriveRoots: input.probeDriveRoots } : {}),
     });
+    return desktopSpawn ? finalizeLocalAcpSpawn(desktopSpawn, true) : undefined;
   }
 
   if (!executable.includes("/") && !executable.includes("\\")) {
-    return resolveBareCommandInFallbackDirs({
+    const fallback = resolveBareCommandInFallbackDirs({
       baseName: executable,
       commandArgs: input.commandArgs,
       platform: input.platform,
@@ -1200,6 +1515,7 @@ export function resolveLocalAcpSpawn(input: {
       ...(input.queryRegistry ? { queryRegistry: input.queryRegistry } : {}),
       ...(input.probeDriveRoots !== undefined ? { probeDriveRoots: input.probeDriveRoots } : {}),
     });
+    return fallback ? finalizeLocalAcpSpawn(fallback) : undefined;
   }
 
   return undefined;

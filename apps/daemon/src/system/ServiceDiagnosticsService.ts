@@ -270,6 +270,7 @@ export function getDefaultCliExtraDirs(
       join(localAppData, "agy", "bin"),
       join(localAppData, "Microsoft", "WinGet", "Links"),
       join(localAppData, "Volta", "bin"),
+      join(localAppData, "Programs", "DeepSeek Harness", "resources", "runtime", "cli", "bin"),
       join(localAppData, "DSH NEXT", "bin"),
       join(localAppData, "Programs", "nodejs")
     );
@@ -434,22 +435,41 @@ async function execSafeCli(
 
 const DSH_ASAR_BOOTSTRAP_ENTRIES = [
   "lib/desktop-cli.js",
+  "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js",
+  "dsh/node_modules/@deepseek-ai/dsh/lib/bin.js",
   "node_modules/@deepseek-ai/dsh/lib/bin.js"
 ] as const;
 
 const WINDOWS_DSH_DESKTOP_CANDIDATES = [
+  { folder: "DeepSeek Harness", executable: "DeepSeek Harness.exe" },
   { folder: "DSH NEXT", executable: "DSH NEXT.exe" },
-  { folder: "DSH", executable: "DSH.exe" },
-  { folder: "DeepSeek Harness", executable: "DeepSeek Harness.exe" }
+  { folder: "DSH Desktop Beta", executable: "DSH Desktop Beta.exe" },
+  { folder: "DSH Desktop", executable: "DSH Desktop.exe" },
+  { folder: "DSH", executable: "DSH.exe" }
 ] as const;
 
 const MACOS_DSH_DESKTOP_CANDIDATES = [
+  { bundle: "DeepSeek Harness.app", executable: "DeepSeek Harness" },
   { bundle: "DSH NEXT.app", executable: "DSH NEXT" },
-  { bundle: "DSH.app", executable: "DSH" },
-  { bundle: "DeepSeek Harness.app", executable: "DeepSeek Harness" }
+  { bundle: "DSH Desktop Beta.app", executable: "DSH Desktop Beta" },
+  { bundle: "DSH Desktop.app", executable: "DSH Desktop" },
+  { bundle: "DSH.app", executable: "DSH" }
+] as const;
+
+const LINUX_DSH_DESKTOP_CANDIDATES = [
+  { folder: "DeepSeek Harness", executable: "deepseek-harness" },
+  { folder: "DeepSeek Harness", executable: "DeepSeek Harness" },
+  { folder: "DSH NEXT", executable: "dsh-desktop-next" },
+  { folder: "DSH Desktop Beta", executable: "dsh-desktop-beta" },
+  { folder: "DSH Desktop", executable: "dsh-desktop" },
+  { folder: "DSH", executable: "dsh-desktop" }
 ] as const;
 
 const DSH_ASAR_PACKAGE_JSON_CANDIDATES = [
+  "dsh/node_modules/@deepseek-ai/dsh/package.json",
+  "dsh/node_modules/@deepseek-ai/dsh-desktop-host/package.json",
+  "dsh/node_modules/@deepseek-ai/dsh-acp/package.json",
+  "dsh/package.json",
   "node_modules/@deepseek-ai/dsh/package.json",
   "node_modules/@deepseek-ai/dsh-acp/package.json",
   "package.json"
@@ -457,7 +477,8 @@ const DSH_ASAR_PACKAGE_JSON_CANDIDATES = [
 
 const MAX_ASAR_PACKAGE_JSON_BYTES = 4 * 1024 * 1024;
 const DSH_SEMVER_RE = /\bv?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\b/;
-const DSH_PACKAGE_NAME_RE = /^(?:@deepseek-ai\/dsh(?:-[a-z0-9-]+)?|dsh|deepseek-harness)$/i;
+const DSH_PACKAGE_NAME_RE =
+  /^(?:@deepseek-ai\/dsh(?:-[a-z0-9-]+)?|dsh|dsh-desktop(?:-next|-beta)?|dsh-plugin-desktop(?:-beta)?|deepseek-harness)$/i;
 
 export function isPlaceholderDshVersion(version: string | null | undefined): boolean {
   if (typeof version !== "string") return true;
@@ -625,11 +646,19 @@ export function resolveDshInstalledVersionFastSync(options: {
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? homedir();
 
-  // 1. Direct ASAR path from bootstrapPath
+  // 1. Direct ASAR or unpacked resources/app path from bootstrapPath
   if (options.bootstrapPath) {
-    const asarMatch = /^(.*?[\\/]app\.asar)(?:[\\/]|$)/i.exec(options.bootstrapPath.trim());
+    const trimmedBootstrap = options.bootstrapPath.trim();
+    const asarMatch = /^(.*?[\\/]app\.asar)(?:[\\/]|$)/i.exec(trimmedBootstrap);
     if (asarMatch?.[1]) {
       const version = readDshVersionFromAsarOrAppDirSync(asarMatch[1]);
+      if (version) return version;
+    }
+    const unpackedAppMatch = /^(.*?[\\/]resources[\\/]app)(?:[\\/]|$)/i.exec(trimmedBootstrap);
+    if (unpackedAppMatch?.[1]) {
+      const version = readDshVersionFromAsarOrAppDirSync(
+        join(dirname(unpackedAppMatch[1]), "app.asar")
+      );
       if (version) return version;
     }
   }
@@ -679,6 +708,15 @@ export function resolveDshInstalledVersionFastSync(options: {
     const asarMatch = /^(.*?[\\/]app\.asar)(?:[\\/]|$)/i.exec(packaged.bootstrapPath);
     if (asarMatch?.[1]) {
       const version = readDshVersionFromAsarOrAppDirSync(asarMatch[1]);
+      if (version) return version;
+    }
+    const unpackedAppMatch = /^(.*?[\\/]resources[\\/]app)(?:[\\/]|$)/i.exec(
+      packaged.bootstrapPath
+    );
+    if (unpackedAppMatch?.[1]) {
+      const version = readDshVersionFromAsarOrAppDirSync(
+        join(dirname(unpackedAppMatch[1]), "app.asar")
+      );
       if (version) return version;
     }
   }
@@ -739,16 +777,23 @@ const WINDOWS_UNINSTALL_REGISTRY_KEYS = [
 
 const WINDOWS_COMMON_DRIVES = ["C:", "D:", "E:", "F:"] as const;
 const WINDOWS_DSH_DRIVE_SUBDIRS = [
-  "DSH NEXT",
-  "Program Files\\DSH NEXT",
-  "Programs\\DSH NEXT",
   "DeepSeek Harness",
   "Program Files\\DeepSeek Harness",
   "Programs\\DeepSeek Harness",
+  "DSH NEXT",
+  "Program Files\\DSH NEXT",
+  "Programs\\DSH NEXT",
+  "DSH Desktop Beta",
+  "Program Files\\DSH Desktop Beta",
+  "Programs\\DSH Desktop Beta",
+  "DSH Desktop",
+  "Program Files\\DSH Desktop",
+  "Programs\\DSH Desktop",
   "DSH"
 ] as const;
 const WINDOWS_UNINSTALLER_EXE_RE = /(?:uninstall|uninst|setup|update|squirrel)/i;
-const DSH_UNINSTALL_MATCH_RE = /\b(?:dsh(?:\s+next)?|deepseek\s+harness)\b/i;
+const DSH_UNINSTALL_MATCH_RE =
+  /\b(?:dsh(?:\s+(?:next|desktop(?:\s+beta)?))?|deepseek\s+harness)\b/i;
 const ANTIGRAVITY_UNINSTALL_MATCH_RE = /^(?:google\s+)?antigravity(?:\s|$)/i;
 
 interface DaemonWindowsUninstallEntry {
@@ -1182,6 +1227,77 @@ function buildAgyDiscoveryCacheKey(
   ].join("|");
 }
 
+function isValidDshBootstrapPathSync(bootstrapPath: string): boolean {
+  const trimmed = bootstrapPath.trim();
+  if (trimmed.length === 0) return false;
+  const asarMatch = /^(.*?[\\/]app\.asar)[\\/](.+)$/i.exec(trimmed);
+  if (asarMatch?.[1] && asarMatch[2]) {
+    const rel = asarMatch[2].replace(/\\/g, "/").replace(/^\/+/, "");
+    return rel.length > 0 && (hasAsarEntrySync(asarMatch[1], rel) || isExistingFile(trimmed));
+  }
+  return isExistingFile(trimmed);
+}
+
+async function isValidDshBootstrapPathAsync(bootstrapPath: string): Promise<boolean> {
+  const trimmed = bootstrapPath.trim();
+  if (trimmed.length === 0) return false;
+  const asarMatch = /^(.*?[\\/]app\.asar)[\\/](.+)$/i.exec(trimmed);
+  if (asarMatch?.[1] && asarMatch[2]) {
+    const rel = asarMatch[2].replace(/\\/g, "/").replace(/^\/+/, "");
+    return (
+      rel.length > 0 &&
+      ((await hasAsarEntryAsync(asarMatch[1], rel)) || (await isExistingFileAsync(trimmed)))
+    );
+  }
+  return isExistingFileAsync(trimmed);
+}
+
+function resolveDshDesktopBootstrapSync(
+  executablePath: string,
+  platform: NodeJS.Platform
+): string | null {
+  const appDir = dirname(executablePath);
+  const resourcesDir =
+    platform === "darwin" ? resolve(appDir, "..", "Resources") : join(appDir, "resources");
+  const asarPath = join(resourcesDir, "app.asar");
+  for (const entry of DSH_ASAR_BOOTSTRAP_ENTRIES) {
+    if (hasAsarEntrySync(asarPath, entry)) {
+      return join(asarPath, ...entry.split("/"));
+    }
+  }
+  const unpackedAppDir = join(resourcesDir, "app");
+  for (const entry of DSH_ASAR_BOOTSTRAP_ENTRIES) {
+    const candidate = join(unpackedAppDir, ...entry.split("/"));
+    if (isExistingFile(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+async function resolveDshDesktopBootstrapAsync(
+  executablePath: string,
+  platform: NodeJS.Platform
+): Promise<string | null> {
+  const appDir = dirname(executablePath);
+  const resourcesDir =
+    platform === "darwin" ? resolve(appDir, "..", "Resources") : join(appDir, "resources");
+  const asarPath = join(resourcesDir, "app.asar");
+  for (const entry of DSH_ASAR_BOOTSTRAP_ENTRIES) {
+    if (await hasAsarEntryAsync(asarPath, entry)) {
+      return join(asarPath, ...entry.split("/"));
+    }
+  }
+  const unpackedAppDir = join(resourcesDir, "app");
+  for (const entry of DSH_ASAR_BOOTSTRAP_ENTRIES) {
+    const candidate = join(unpackedAppDir, ...entry.split("/"));
+    if (await isExistingFileAsync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 export function findPackagedDshDesktopCli(
   env: Record<string, string | undefined> = process.env,
   platform: NodeJS.Platform = process.platform,
@@ -1212,9 +1328,25 @@ export function findPackagedDshDesktopCli(
 
   const explicitApp = readEnv("DSH_DESKTOP_APP_EXECUTABLE");
   const explicitBootstrap = readEnv("DSH_DESKTOP_DSH_BOOTSTRAP");
-  if (explicitApp && explicitBootstrap && isExistingFile(explicitApp)) {
-    const found = { executablePath: explicitApp, bootstrapPath: explicitBootstrap };
-    if (useCache) setTtlCached(packagedDshCache, cacheKey, found, true);
+  if (explicitApp) {
+    if (!isExistingFile(explicitApp)) {
+      if (useCache) setTtlCached(packagedDshCache, cacheKey, null, false);
+      return null;
+    }
+    if (explicitBootstrap) {
+      if (!isValidDshBootstrapPathSync(explicitBootstrap)) {
+        if (useCache) setTtlCached(packagedDshCache, cacheKey, null, false);
+        return null;
+      }
+      const found = { executablePath: explicitApp, bootstrapPath: explicitBootstrap };
+      if (useCache) setTtlCached(packagedDshCache, cacheKey, found, true);
+      return found;
+    }
+    const inferredBootstrap = resolveDshDesktopBootstrapSync(explicitApp, platform);
+    const found = inferredBootstrap
+      ? { executablePath: explicitApp, bootstrapPath: inferredBootstrap }
+      : null;
+    if (useCache) setTtlCached(packagedDshCache, cacheKey, found, found !== null);
     return found;
   }
 
@@ -1227,18 +1359,9 @@ export function findPackagedDshDesktopCli(
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
       if (!isExistingFile(executablePath)) continue;
-      const appDir = dirname(executablePath);
-      const asarPath =
-        platform === "darwin"
-          ? resolve(appDir, "..", "Resources", "app.asar")
-          : join(appDir, "resources", "app.asar");
-      for (const entry of DSH_ASAR_BOOTSTRAP_ENTRIES) {
-        if (hasAsarEntrySync(asarPath, entry)) {
-          return {
-            executablePath,
-            bootstrapPath: join(asarPath, ...entry.split("/"))
-          };
-        }
+      const bootstrapPath = resolveDshDesktopBootstrapSync(executablePath, platform);
+      if (bootstrapPath) {
+        return { executablePath, bootstrapPath };
       }
     }
     return null;
@@ -1269,6 +1392,13 @@ export function findPackagedDshDesktopCli(
         fastCandidates.push(
           join(root, candidate.bundle, "Contents", "MacOS", candidate.executable)
         );
+      }
+    }
+  } else {
+    const home = readEnv("HOME") || homeDir;
+    for (const root of ["/opt", join(home, ".local", "opt"), join(home, "Applications")]) {
+      for (const candidate of LINUX_DSH_DESKTOP_CANDIDATES) {
+        fastCandidates.push(join(root, candidate.folder, candidate.executable));
       }
     }
   }
@@ -1351,9 +1481,25 @@ export async function findPackagedDshDesktopCliAsync(
 
   const explicitApp = readEnv("DSH_DESKTOP_APP_EXECUTABLE");
   const explicitBootstrap = readEnv("DSH_DESKTOP_DSH_BOOTSTRAP");
-  if (explicitApp && explicitBootstrap && (await isExistingFileAsync(explicitApp))) {
-    const found = { executablePath: explicitApp, bootstrapPath: explicitBootstrap };
-    if (useCache) setTtlCached(packagedDshCache, cacheKey, found, true);
+  if (explicitApp) {
+    if (!(await isExistingFileAsync(explicitApp))) {
+      if (useCache) setTtlCached(packagedDshCache, cacheKey, null, false);
+      return null;
+    }
+    if (explicitBootstrap) {
+      if (!(await isValidDshBootstrapPathAsync(explicitBootstrap))) {
+        if (useCache) setTtlCached(packagedDshCache, cacheKey, null, false);
+        return null;
+      }
+      const found = { executablePath: explicitApp, bootstrapPath: explicitBootstrap };
+      if (useCache) setTtlCached(packagedDshCache, cacheKey, found, true);
+      return found;
+    }
+    const inferredBootstrap = await resolveDshDesktopBootstrapAsync(explicitApp, platform);
+    const found = inferredBootstrap
+      ? { executablePath: explicitApp, bootstrapPath: inferredBootstrap }
+      : null;
+    if (useCache) setTtlCached(packagedDshCache, cacheKey, found, found !== null);
     return found;
   }
 
@@ -1366,18 +1512,9 @@ export async function findPackagedDshDesktopCliAsync(
       if (seen.has(dedupeKey)) continue;
       seen.add(dedupeKey);
       if (!(await isExistingFileAsync(executablePath))) continue;
-      const appDir = dirname(executablePath);
-      const asarPath =
-        platform === "darwin"
-          ? resolve(appDir, "..", "Resources", "app.asar")
-          : join(appDir, "resources", "app.asar");
-      for (const entry of DSH_ASAR_BOOTSTRAP_ENTRIES) {
-        if (await hasAsarEntryAsync(asarPath, entry)) {
-          return {
-            executablePath,
-            bootstrapPath: join(asarPath, ...entry.split("/"))
-          };
-        }
+      const bootstrapPath = await resolveDshDesktopBootstrapAsync(executablePath, platform);
+      if (bootstrapPath) {
+        return { executablePath, bootstrapPath };
       }
     }
     return null;
@@ -1408,6 +1545,13 @@ export async function findPackagedDshDesktopCliAsync(
         fastCandidates.push(
           join(root, candidate.bundle, "Contents", "MacOS", candidate.executable)
         );
+      }
+    }
+  } else {
+    const home = readEnv("HOME") || homeDir;
+    for (const root of ["/opt", join(home, ".local", "opt"), join(home, "Applications")]) {
+      for (const candidate of LINUX_DSH_DESKTOP_CANDIDATES) {
+        fastCandidates.push(join(root, candidate.folder, candidate.executable));
       }
     }
   }

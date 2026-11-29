@@ -1276,6 +1276,7 @@ function resolveKnownWindowsCliDirs(env: NodeJS.ProcessEnv): ReadonlyArray<strin
             `${localAppData}\\pnpm`,
             `${localAppData}\\agy\\bin`,
             `${localAppData}\\Microsoft\\WinGet\\Links`,
+            `${localAppData}\\Programs\\DeepSeek Harness\\resources\\runtime\\cli\\bin`,
             `${localAppData}\\DSH NEXT\\bin`,
           ]
         : []),
@@ -1388,7 +1389,10 @@ function defaultRunWindowsRegQuery(args: ReadonlyArray<string>): string | undefi
 
 function normalizeWindowsUninstallDir(rawDir: string | undefined): string | undefined {
   if (!rawDir) return undefined;
-  const cleaned = rawDir.trim().replace(/^"+|"+$/gu, "").replace(/\//gu, "\\");
+  const cleaned = rawDir
+    .trim()
+    .replace(/^"+|"+$/gu, "")
+    .replace(/\//gu, "\\");
   if (!/^[A-Za-z]:\\/u.test(cleaned)) return undefined;
   const trimmed = cleaned.length > 3 ? cleaned.replace(/\\+$/u, "") : cleaned;
   if (/^[A-Za-z]:\\Windows\\(?:System32|SysWOW64)$/iu.test(trimmed)) {
@@ -1415,7 +1419,10 @@ function extractDirFromExecutableCommand(raw: string | undefined): string | unde
     candidatePath = exeMatch?.[1]?.trim();
   }
   if (!candidatePath) {
-    const withoutIconIndex = trimmed.replace(/,-?\d+$/u, "").replace(/^"+|"+$/gu, "").trim();
+    const withoutIconIndex = trimmed
+      .replace(/,-?\d+$/u, "")
+      .replace(/^"+|"+$/gu, "")
+      .trim();
     if (/^[A-Za-z]:[\\/]/u.test(withoutIconIndex)) {
       candidatePath = withoutIconIndex;
     }
@@ -1441,7 +1448,9 @@ export function extractWindowsUninstallInstallDirs(
   return dedupeDirectoryList(dirs, "win32");
 }
 
-export function parseWindowsUninstallRegOutput(stdout: string): ReadonlyArray<WindowsUninstallEntry> {
+export function parseWindowsUninstallRegOutput(
+  stdout: string,
+): ReadonlyArray<WindowsUninstallEntry> {
   const entries = new Map<string, { subkey: string; values: Record<string, string> }>();
   let currentSubkey: string | undefined;
   const valueLineRe = /^\s{2,}(.+?)\s{4,}(REG_[A-Z0-9_]+)(?:\s{4,}(.*))?$/u;
@@ -1488,23 +1497,25 @@ function mergeUninstallEntry(
 ): WindowsUninstallEntry {
   return {
     subkey: base.subkey,
-    ...(incoming.displayName ?? base.displayName
+    ...((incoming.displayName ?? base.displayName)
       ? { displayName: incoming.displayName ?? base.displayName }
       : {}),
-    ...(incoming.installLocation ?? base.installLocation
+    ...((incoming.installLocation ?? base.installLocation)
       ? { installLocation: incoming.installLocation ?? base.installLocation }
       : {}),
-    ...(incoming.uninstallString ?? base.uninstallString
+    ...((incoming.uninstallString ?? base.uninstallString)
       ? { uninstallString: incoming.uninstallString ?? base.uninstallString }
       : {}),
-    ...(incoming.quietUninstallString ?? base.quietUninstallString
+    ...((incoming.quietUninstallString ?? base.quietUninstallString)
       ? { quietUninstallString: incoming.quietUninstallString ?? base.quietUninstallString }
       : {}),
-    ...(incoming.displayIcon ?? base.displayIcon
+    ...((incoming.displayIcon ?? base.displayIcon)
       ? { displayIcon: incoming.displayIcon ?? base.displayIcon }
       : {}),
-    ...(incoming.comments ?? base.comments ? { comments: incoming.comments ?? base.comments } : {}),
-    ...(incoming.publisher ?? base.publisher
+    ...((incoming.comments ?? base.comments)
+      ? { comments: incoming.comments ?? base.comments }
+      : {}),
+    ...((incoming.publisher ?? base.publisher)
       ? { publisher: incoming.publisher ?? base.publisher }
       : {}),
   };
@@ -1617,12 +1628,14 @@ const ANTIGRAVITY_UNINSTALL_NAME_PATTERN = /^(?:google\s+)?antigravity(?:\s|$)/i
  * and standard desktop install roots, returning only directories where an actual `agy`
  * executable exists. Cross-drive root probing (`C:`..`F:`) is opt-in via `probeDriveRoots: true`.
  */
-export function findWindowsAntigravityCliDirs(options: {
-  readonly env: NodeJS.ProcessEnv;
-  readonly isFile?: (filePath: string) => boolean;
-  readonly queryRegistry?: WindowsRegistryQueryRunner;
-  readonly probeDriveRoots?: boolean;
-} = { env: process.env }): ReadonlyArray<string> {
+export function findWindowsAntigravityCliDirs(
+  options: {
+    readonly env: NodeJS.ProcessEnv;
+    readonly isFile?: (filePath: string) => boolean;
+    readonly queryRegistry?: WindowsRegistryQueryRunner;
+    readonly probeDriveRoots?: boolean;
+  } = { env: process.env },
+): ReadonlyArray<string> {
   const isFile = options.isFile ?? isFileSync;
   const usingDefaultHostFs = options.isFile === undefined;
   const probeDriveRoots = options.probeDriveRoots === true;
@@ -1732,7 +1745,9 @@ export function resolveAgentExecutableInDirs(input: {
   const isFile =
     input.isFile ??
     ((filePath: string) =>
-      input.platform === "win32" ? isFileSync(filePath) : isFileSync(filePath) && canExecuteFile(filePath));
+      input.platform === "win32"
+        ? isFileSync(filePath)
+        : isFileSync(filePath) && canExecuteFile(filePath));
   const candidates =
     input.platform === "win32"
       ? /\.(?:exe|cmd|bat|com)$/iu.test(command)
@@ -1811,10 +1826,7 @@ export function resolveAgentExecutableWithFallback(input: {
   }
 
   const fallbackDirs = [...resolveKnownAgentCliDirs(input.env, input.platform)];
-  if (
-    input.platform === "win32" &&
-    /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/iu.test(command)
-  ) {
+  if (input.platform === "win32" && /^(?:agy|antigravity)(?:\.(?:exe|cmd|bat))?$/iu.test(command)) {
     fallbackDirs.push(
       ...findWindowsAntigravityCliDirs({
         env: input.env,

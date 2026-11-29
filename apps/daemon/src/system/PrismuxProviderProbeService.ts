@@ -98,7 +98,7 @@ export const PRISMUX_PROBE_PROVIDER_SPECS: readonly ProviderProbeSpec[] = [
     args: ["--version"],
     diagId: "provider.dsh",
     diagName: `${CANONICAL_PROVIDER_DISPLAY_NAMES.dsh} CLI (dsh · ACP)`,
-    fixAction: `检查本机 ${CANONICAL_PROVIDER_DISPLAY_NAMES.dsh} (DSH NEXT) 或 dsh CLI 安装`,
+    fixAction: `检查本机 ${CANONICAL_PROVIDER_DISPLAY_NAMES.dsh}（官方 Desktop / DSH NEXT / DSH Desktop / dsh CLI）安装`,
     fixCommand: "dsh --version",
   },
   {

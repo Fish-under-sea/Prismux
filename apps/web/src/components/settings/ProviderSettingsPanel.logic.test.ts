@@ -252,11 +252,7 @@ describe("provider configuration deletion logic", () => {
   });
 
   it("falls back selection cleanly when deleting selected, trailing, unselected, or final rows", () => {
-    const rows = [
-      { instanceId: codexId },
-      { instanceId: claudeId },
-      { instanceId: antigravityId },
-    ];
+    const rows = [{ instanceId: codexId }, { instanceId: claudeId }, { instanceId: antigravityId }];
 
     // Deleting middle selected item advances to the next item.
     expect(resolveNextSelectedProviderInstanceId(rows, claudeId, claudeId)).toBe(antigravityId);
@@ -415,7 +411,7 @@ describe("provider configuration deletion logic", () => {
       config: {
         source: "local",
         commandPath: "dsh",
-        commandArgs: ["acp"],
+        commandArgs: ["--profile", "acp"],
         homepageUrl: DSH_DEFAULT_HOMEPAGE_URL,
       },
     });
@@ -428,7 +424,11 @@ describe("provider configuration deletion logic", () => {
           driver: acpDriver,
           displayName: "My DSH",
           enabled: true,
-          config: { source: "local", commandPath: "D:\\DSH\\dsh.exe", commandArgs: ["acp", "--fast"] },
+          config: {
+            source: "local",
+            commandPath: "D:\\DSH\\dsh.exe",
+            commandArgs: ["acp", "--fast"],
+          },
         },
       }),
     ).toEqual({
