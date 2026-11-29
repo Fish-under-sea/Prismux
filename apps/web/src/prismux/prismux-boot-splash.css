@@ -377,8 +377,8 @@ html:not(.dark) .pmx-brand-sub {
 }
 
 .pmx-brand-hairline {
-  margin-top: 2px;
-  width: clamp(200px, 24vw, 330px);
+  margin-top: 4px;
+  width: clamp(132px, 14vw, 196px);
   height: 1px;
   background: linear-gradient(
     90deg,

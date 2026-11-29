@@ -1080,8 +1080,8 @@
       }
 
       .pmx-brand-hairline {
-        margin-top: 2px;
-        width: clamp(200px, 24vw, 330px);
+        margin-top: 4px;
+        width: clamp(132px, 14vw, 196px);
         height: 1px;
         background: linear-gradient(
           90deg,
@@ -1633,9 +1633,6 @@
           <div class="pmx-brand-title-row">
             <h1 class="pmx-brand-wordmark">Prismux</h1>
           </div>
-          <div class="pmx-brand-sub" data-pmx-boot-subtitle="true">
-            Multi-Agent Workbench · One Prism, Eight Agents
-          </div>
           <div class="pmx-brand-hairline" aria-hidden="true"></div>
         </div>
       </header>
@@ -1817,18 +1814,6 @@
 
         // Pre-React cold-start localization matching runtime.ts + client-runtime/locales.
         const SUPPORTED_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
-        const SUBTITLES = {
-          en: "Multi-Agent Workbench · One Prism, Eight Agents",
-          zh: "多智能体工作台 · 一棱镜，八智能体",
-          ja: "マルチエージェント・ワークベンチ · ひとつのプリズム、8つのエージェント",
-          ko: "멀티 에이전트 워크벤치 · 하나의 프리즘, 여덟 에이전트",
-          de: "Multi-Agenten-Workbench · Ein Prisma, acht Agenten",
-          es: "Banco de trabajo multiagente · Un prisma, ocho agentes",
-          fr: "Atelier multi-agents · Un prisme, huit agents",
-          "pt-BR": "Bancada multiagente · Um prisma, oito agentes",
-          ru: "Мультиагентная среда · Одна призма, восемь агентов",
-          sv: "Multiagent-arbetsbänk · Ett prisma, åtta agenter",
-        };
         const LOADING_LABELS = {
           en: "Prismux loading",
           zh: "Prismux 正在加载",
@@ -2017,8 +2002,6 @@
         };
 
         const bootLocale = detectBootLocale();
-        const subEl = splash.querySelector('[data-pmx-boot-subtitle="true"]');
-        if (subEl) subEl.textContent = SUBTITLES[bootLocale] || SUBTITLES.en;
         splash.setAttribute("aria-label", LOADING_LABELS[bootLocale] || LOADING_LABELS.en);
         const cubeEl = splash.querySelector('[data-pmx-logo-cube="true"]');
         if (cubeEl) cubeEl.setAttribute("aria-label", CUBE_LABELS[bootLocale] || CUBE_LABELS.en);

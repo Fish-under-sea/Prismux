@@ -505,7 +505,12 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       defaultLocale: "en",
       locales: ["en", "zh"],
       loadTranslations: async (locale) =>
-        locale === "zh" ? { "3588331e2b5a0744": "多智能体工作台 · 一棱镜，八智能体" } : {},
+        locale === "zh"
+          ? {
+              "79ccb2115aa3b4b4": "Prismux 正在加载",
+              aea4cb3b64c17881: "Prismux 加载立方体",
+            }
+          : {},
       cacheExpiryTime: null,
     });
     const zhSnap = await getTranslationsSnapshot("zh");
@@ -519,9 +524,9 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(enHtml).toContain('id="pmx-gl-canvas"');
     expect(enHtml).toContain('id="pmx-fg-canvas"');
     expect(enHtml).toContain('<h1 class="pmx-brand-wordmark">Prismux</h1>');
-    expect(enHtml).toContain(
-      'data-pmx-boot-subtitle="true">Multi-Agent Workbench · One Prism, Eight Agents</div>',
-    );
+    expect(enHtml).not.toContain('data-pmx-boot-subtitle="true"');
+    expect(enHtml).not.toContain("pmx-brand-sub");
+    expect(enHtml).toContain('aria-label="Prismux loading"');
     expect(enHtml).toContain('data-pmx-boot-cube-corner="true"');
     expect(enHtml).toContain('data-pmx-logo-cube="true"');
     expect(enHtml).not.toContain("pmx-brand-chip");
@@ -536,9 +541,8 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       </GTProvider>,
     );
     expect(zhHtml).toContain('<h1 class="pmx-brand-wordmark">Prismux</h1>');
-    expect(zhHtml).toContain(
-      'data-pmx-boot-subtitle="true">多智能体工作台 · 一棱镜，八智能体</div>',
-    );
+    expect(zhHtml).not.toContain('data-pmx-boot-subtitle="true"');
+    expect(zhHtml).toContain('aria-label="Prismux 正在加载"');
   });
 
   it("inlines V4.2 #pmx-boot-splash in index.html with all 10 locale fallbacks, file:// rewrite, and cold-start Chinese detection", () => {
@@ -547,7 +551,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(html).toContain('id="pmx-gl-canvas"');
     expect(html).toContain('id="pmx-fg-canvas"');
     expect(html).toContain('<h1 class="pmx-brand-wordmark">Prismux</h1>');
-    expect(html).toContain('data-pmx-boot-subtitle="true"');
+    expect(html).not.toContain('data-pmx-boot-subtitle="true"');
     expect(html).toContain("pmx-boot-cube-corner");
     expect(html).not.toContain("data:image/webp;base64");
     for (const agent of PRISMUX_BOOT_AGENTS) {
@@ -565,7 +569,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     const bootScript = inlineScripts.at(-1)!;
     expect(bootScript).toContain("prismux:boot-locale");
     expect(bootScript).toContain("prismux:client-settings:v1");
-    expect(bootScript).toContain("多智能体工作台 · 一棱镜，八智能体");
+    expect(bootScript).toContain("Prismux 正在加载");
 
     const runBootScript = (opts: {
       bootLocale?: string;
@@ -621,7 +625,6 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
 
     // 1. Persisted prismux:boot-locale takes priority
     const env1 = runBootScript({ bootLocale: "zh", navigatorLanguages: ["en-US"] });
-    expect(env1.subtitleEl.textContent).toBe("多智能体工作台 · 一棱镜，八智能体");
     expect(env1.nodesById.get(PRISMUX_BOOT_SPLASH_ID)?.getAttribute("aria-label")).toBe(
       "Prismux 正在加载",
     );
@@ -632,7 +635,9 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       clientSettings: { language: "zh" },
       navigatorLanguages: ["en-US"],
     });
-    expect(env2.subtitleEl.textContent).toBe("多智能体工作台 · 一棱镜，八智能体");
+    expect(env2.nodesById.get(PRISMUX_BOOT_SPLASH_ID)?.getAttribute("aria-label")).toBe(
+      "Prismux 正在加载",
+    );
     env2.win.__pmxBootSplashDispose?.();
 
     // 3. Fallback when "system" -> timezone / desktopBridge / navigator.languages
@@ -641,7 +646,9 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       navigatorLanguages: ["en-US"],
       timeZone: "Asia/Shanghai",
     });
-    expect(env3.subtitleEl.textContent).toBe("多智能体工作台 · 一棱镜，八智能体");
+    expect(env3.nodesById.get(PRISMUX_BOOT_SPLASH_ID)?.getAttribute("aria-label")).toBe(
+      "Prismux 正在加载",
+    );
     env3.win.__pmxBootSplashDispose?.();
 
     const env4 = runBootScript({
@@ -650,8 +657,8 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       timeZone: "America/New_York",
       protocol: "file:",
     });
-    expect(env4.subtitleEl.textContent).toBe(
-      "マルチエージェント・ワークベンチ · ひとつのプリズム、8つのエージェント",
+    expect(env4.nodesById.get(PRISMUX_BOOT_SPLASH_ID)?.getAttribute("aria-label")).toBe(
+      "Prismux を読み込み中",
     );
     expect(env4.imgEls[0]?.getAttribute("src")).toBe("./prismux-logo.png");
     expect(env4.imgEls[1]?.getAttribute("src")).toBe("./boot-agents/glm.webp");
@@ -705,7 +712,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     const dispose = showPrismuxBootSplashPreview(600);
     const previewNode = env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID);
     expect(previewNode).not.toBeNull();
-    expect(previewNode?.innerHTML).toContain('data-pmx-boot-subtitle="true"');
+    expect(previewNode?.innerHTML).not.toContain('data-pmx-boot-subtitle="true"');
     expect(previewNode?.innerHTML).toContain('data-pmx-cube-face="6"');
     expect(previewNode?.innerHTML).not.toContain("pmx-brand-chip");
     // Advance two rAF ticks so the stage paints Canvas 2D fallback frames
@@ -748,7 +755,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     void dispose;
   });
 
-  it("persists prismux:boot-locale and updates active #pmx-boot-splash subtitle when runtime activates a locale", async () => {
+  it("persists prismux:boot-locale and updates active #pmx-boot-splash aria-label when runtime activates a locale", async () => {
     const env = createMockDomEnvironment();
     env.win.localStorage = env.localStorageMock;
     env.storageMap.set("prismux:client-settings:v1", JSON.stringify({ language: "zh" }));
@@ -770,8 +777,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
           locale === "zh"
             ? {
                 zh: {
-                  "Multi-Agent Workbench · One Prism, Eight Agents":
-                    "多智能体工作台 · 一棱镜，八智能体",
+                  "Prismux loading": "Prismux 正在加载",
                 },
               }
             : {},
@@ -791,8 +797,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
       loadTranslations: async (locale) =>
         locale === "zh"
           ? {
-              "Multi-Agent Workbench · One Prism, Eight Agents":
-                "多智能体工作台 · 一棱镜，八智能体",
+              "Prismux loading": "Prismux 正在加载",
             }
           : {},
       cacheExpiryTime: null,
@@ -800,8 +805,8 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     const cache = getReactI18nCache();
     const origLookup = cache.lookupTranslation.bind(cache);
     vi.spyOn(cache, "lookupTranslation").mockImplementation((locale, source, opts) =>
-      locale === "zh" && source === "Multi-Agent Workbench · One Prism, Eight Agents"
-        ? ("多智能体工作台 · 一棱镜，八智能体" as typeof source)
+      locale === "zh" && source === "Prismux loading"
+        ? ("Prismux 正在加载" as typeof source)
         : origLookup(locale, source, opts),
     );
 
@@ -809,6 +814,6 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     await whenLocaleReady();
 
     expect(env.storageMap.get("prismux:boot-locale")).toBe("zh");
-    expect(env.subtitleEl.textContent).toBe("多智能体工作台 · 一棱镜，八智能体");
+    expect(splash.getAttribute("aria-label")).toBe("Prismux 正在加载");
   });
 });

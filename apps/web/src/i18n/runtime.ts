@@ -55,17 +55,18 @@ function activateLocale(locale: string): void {
     }
   } catch {}
   if (typeof document !== "undefined") {
-    const bootSubtitle = document.querySelector?.(
-      '#pmx-boot-splash [data-pmx-boot-subtitle="true"]',
-    );
-    if (bootSubtitle) {
-      const localized = m(msg("Multi-Agent Workbench · One Prism, Eight Agents"));
-      if (
-        locale === DEFAULT_LOCALE ||
-        localized !== "Multi-Agent Workbench · One Prism, Eight Agents" ||
-        !bootSubtitle.textContent?.trim()
-      ) {
-        bootSubtitle.textContent = localized;
+    const bootSplash = document.getElementById?.("pmx-boot-splash");
+    if (bootSplash) {
+      const loadingLabel = m(msg("Prismux loading"));
+      if (locale === DEFAULT_LOCALE || loadingLabel !== "Prismux loading") {
+        bootSplash.setAttribute("aria-label", loadingLabel);
+      }
+    }
+    const bootCube = document.querySelector?.('#pmx-boot-splash [data-pmx-logo-cube="true"]');
+    if (bootCube) {
+      const cubeLabel = m(msg("Prismux loading cube"));
+      if (locale === DEFAULT_LOCALE || cubeLabel !== "Prismux loading cube") {
+        bootCube.setAttribute("aria-label", cubeLabel);
       }
     }
   }

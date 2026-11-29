@@ -1684,7 +1684,6 @@ export interface PrismuxBootSplashViewProps {
  * 8 Celestial Crescent sprites, upper-left brand lockup, and 44px corner 3D cube.
  */
 export function PrismuxBootSplashView({
-  subtitle,
   cubeSize = 44,
   logoSrc,
   leaving = false,
@@ -1694,7 +1693,6 @@ export function PrismuxBootSplashView({
   const gt = useGT();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const resolvedLogoSrc = logoSrc ?? resolvePrismuxLogoSrc();
-  const resolvedSubtitle = subtitle ?? gt("Multi-Agent Workbench · One Prism, Eight Agents");
   const resolvedAriaLabel = ariaLabel ?? gt("Prismux loading");
   const resolvedCubeAriaLabel = gt("Prismux loading cube");
 
@@ -1778,9 +1776,6 @@ export function PrismuxBootSplashView({
         <div className="pmx-brand-text">
           <div className="pmx-brand-title-row">
             <h1 className="pmx-brand-wordmark">Prismux</h1>
-          </div>
-          <div className="pmx-brand-sub" data-pmx-boot-subtitle="true">
-            {resolvedSubtitle}
           </div>
           <div className="pmx-brand-hairline" aria-hidden="true" />
         </div>
@@ -1919,7 +1914,6 @@ function buildBootSplashElement(logoSrc: string): HTMLDivElement {
   overlay.setAttribute("role", "status");
   overlay.setAttribute("aria-label", m(msg("Prismux loading")));
 
-  const subtitleText = escapeHtmlAttr(m(msg("Multi-Agent Workbench · One Prism, Eight Agents")));
   const cubeAria = escapeHtmlAttr(m(msg("Prismux loading cube")));
   const escapedLogoSrc = escapeHtmlAttr(logoSrc);
 
@@ -1955,7 +1949,6 @@ function buildBootSplashElement(logoSrc: string): HTMLDivElement {
     `<div class="pmx-brand-badge"><img class="pmx-brand-logo-img" src="${escapedLogoSrc}" alt="Prismux" draggable="false" /></div>` +
     `<div class="pmx-brand-text">` +
     `<div class="pmx-brand-title-row"><h1 class="pmx-brand-wordmark">Prismux</h1></div>` +
-    `<div class="pmx-brand-sub" data-pmx-boot-subtitle="true">${subtitleText}</div>` +
     `<div class="pmx-brand-hairline" aria-hidden="true"></div>` +
     `</div>` +
     `</header>` +
