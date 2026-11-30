@@ -3,11 +3,15 @@ import * as Effect from "effect/Effect";
 
 export const TOOL_SEARCH = "tool_search";
 
-/** What a deferring client lists before it searches. Pi's extension declares the same three. */
+/** What a deferring client lists before it searches. Pi's extension declares the same core set. */
 const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "orchestrator_capabilities",
   "delegate_task",
   "task_status",
+  "prismux_memory_search",
+  "prismux_memory_save",
+  "prismux_memory_forget",
+  "prismux_memory_context",
   TOOL_SEARCH,
 ]);
 
@@ -47,6 +51,7 @@ const score = (tool: ListedTool, terms: ReadonlyArray<string>) => {
 export const make = (
   tools: () => ReadonlyArray<ListedTool>,
   announceListChanged: () => Effect.Effect<void>,
+  isToolEnabled?: (toolName: string) => Effect.Effect<boolean>,
 ) => {
   const loaded = new Map<string, Set<string>>();
   const load = (providerSessionId: string, names: ReadonlyArray<string>) => {
@@ -65,8 +70,12 @@ export const make = (
         .toLowerCase()
         .split(/[^a-z0-9_]+/u)
         .filter(Boolean);
-      const found = tools()
-        .filter((tool) => tool.name !== TOOL_SEARCH)
+      const candidates = tools().filter((tool) => tool.name !== TOOL_SEARCH);
+      const visibleCandidates =
+        isToolEnabled === undefined
+          ? candidates
+          : yield* Effect.filter(candidates, (tool) => isToolEnabled(tool.name));
+      const found = visibleCandidates
         .map((tool) => ({ tool, score: score(tool, terms) }))
         .filter((match) => match.score > 0)
         .sort((a, b) => b.score - a.score)

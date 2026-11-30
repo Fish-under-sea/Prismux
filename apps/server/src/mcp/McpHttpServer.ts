@@ -93,6 +93,9 @@ import {
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
+import * as MemoryDaemonClient from "../memory/MemoryDaemonClient.ts";
+import { MEMORY_TOOL_NAMES, MemoryToolkit } from "./toolkits/memory/tools.ts";
+import * as MemoryHandlers from "./toolkits/memory/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
@@ -1302,6 +1305,8 @@ export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandl
 
 const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
+export const layerMemoryToolkit = toolkitRegistration(MemoryToolkit, MemoryHandlers.layer);
+
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
@@ -1395,16 +1400,22 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerMemoryToolkit,
 );
 
 const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    const memoryClient = yield* Effect.serviceOption(MemoryDaemonClient.MemoryDaemonClient);
     return McpToolExposure.make(
       () =>
         server.tools.map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
       () => server.notifications["notifications/tools/list_changed"]({}),
+      (toolName) =>
+        MEMORY_TOOL_NAMES.has(toolName) && Option.isSome(memoryClient)
+          ? memoryClient.value.isMcpToolsEnabled()
+          : Effect.succeed(true),
     );
   }),
 );
@@ -1413,13 +1424,20 @@ const layerToolExposure = Layer.effect(
  * A provider session that sends `MCP_TOOL_EXPOSURE_HEADER: deferred` lists only
  * the direct tools and what its `tool_search` calls loaded. Calls are never
  * gated, and every other client lists everything but `tool_search`.
+ * Memory tools are additionally gated by the daemon's `mcpToolsEnabled` toggle (0 injection when off).
  */
 const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
     const exposure = yield* McpToolExposure.McpToolExposure;
+    const memoryClient = yield* Effect.serviceOption(MemoryDaemonClient.MemoryDaemonClient);
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
+      if (MEMORY_TOOL_NAMES.has(target) && Option.isSome(memoryClient)) {
+        if (!(yield* memoryClient.value.isMcpToolsEnabled())) {
+          return false;
+        }
+      }
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
       if (headers[MCP_TOOL_EXPOSURE_HEADER] !== "deferred" || providerSessionId === undefined) {

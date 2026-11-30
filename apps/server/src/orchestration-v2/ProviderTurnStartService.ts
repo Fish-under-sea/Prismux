@@ -41,6 +41,11 @@ import {
 } from "./Adapters/ClaudeAdapterV2.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as MemoryDaemonClient from "../memory/MemoryDaemonClient.ts";
+import {
+  prepareTurnMemoryRecall,
+  type TurnMemoryRecallPlan,
+} from "../memory/TurnMemoryRecall.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -305,6 +310,7 @@ export const layer: Layer.Layer<
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const memoryClientOption = yield* Effect.serviceOption(MemoryDaemonClient.MemoryDaemonClient);
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -2100,6 +2106,17 @@ export const layer: Layer.Layer<
       let promptDroppedOnTerminal = false;
       const inlineDeliveryLock = yield* Semaphore.make(1);
       const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
+      const nativeThreadHasTurns =
+        nativeInputRunIds.size > 0 ||
+        (legacyInputRunIds.size > 0 &&
+          sameNativeThread &&
+          !acceptedAttempts.some((source) => source.nativeThreadId !== undefined));
+      const canAttemptMemoryRecall =
+        Option.isSome(memoryClientOption) &&
+        memoryClientOption.value.isConfigured() &&
+        !slashCommand &&
+        userText.trim().length > 0 &&
+        !(manualResume && unsentResumeMessage === undefined);
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const delivery = yield* deliverContextHandoffs({
@@ -2126,6 +2143,33 @@ export const layer: Layer.Layer<
             sideChatHandoff === undefined || compact || slashCommand
               ? ""
               : sideChatHandoff.summaryText;
+          let memoryRecall: TurnMemoryRecallPlan = { text: "", injection: null };
+          if (
+            Option.isSome(memoryClientOption) &&
+            canAttemptMemoryRecall &&
+            !compact &&
+            !slashCommand &&
+            !(turnInput.resume && userText === "")
+          ) {
+            const projectOption = yield* projects
+              .getById(projection.thread.projectId, { includeDeleted: true })
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            const memoryContextBoundary = contextBoundaryOrdinal({
+              runs: projection.runs,
+              turnItems: projection.turnItems,
+            });
+            memoryRecall = yield* prepareTurnMemoryRecall({
+              memoryClient: memoryClientOption.value,
+              thread: projection.thread,
+              workspaceRoot: Option.getOrUndefined(projectOption)?.workspaceRoot,
+              projectTitle: Option.getOrUndefined(projectOption)?.title,
+              contextBoundary: memoryContextBoundary,
+              userText,
+              nativeThreadHasTurns,
+              compact,
+              slashCommand,
+            }).pipe(Effect.catchCause(() => Effect.succeed({ text: "", injection: null })));
+          }
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>
@@ -2135,7 +2179,7 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [delivery.context, sideChatContext, memoryRecall.text, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -2200,6 +2244,65 @@ export const layer: Layer.Layer<
               yield* Effect.forEach(
                 [
                   delivery.delivered,
+                  ...(memoryRecall.injection === null
+                    ? []
+                    : [
+                        Effect.gen(function* () {
+                          const injected = memoryRecall.injection!;
+                          const injectedAt = yield* DateTime.now;
+                          const memoryTurnItemId = idAllocator.derive.runSignalTurnItem({
+                            runId: run.id,
+                            signal: "memory-recall",
+                          });
+                          const memoryTurnItem: OrchestrationV2TurnItem = {
+                            id: memoryTurnItemId,
+                            threadId: projection.thread.id,
+                            runId: run.id,
+                            nodeId: rootNode.id,
+                            providerThreadId: runningProviderThread.id,
+                            providerTurnId: null,
+                            nativeItemRef: null,
+                            parentItemId: null,
+                            ordinal: yield* turnItemPositions.allocate({
+                              threadId: projection.thread.id,
+                              turnItemId: memoryTurnItemId,
+                              runId: run.id,
+                              runOrdinal: run.ordinal,
+                              placement: "run_start",
+                            }),
+                            status: "completed",
+                            title: injected.label,
+                            startedAt: injectedAt,
+                            completedAt: injectedAt,
+                            updatedAt: injectedAt,
+                            type: "context_injection",
+                            sourceKind: "runtime-context",
+                            form: "catalog",
+                            label: injected.label,
+                            statusLabel: injected.statusLabel,
+                            baseline: injected.baseline,
+                            supersedesPrevious: injected.supersedesPrevious,
+                            entries: injected.entries,
+                            content: injected.content,
+                          };
+                          yield* eventSink.write({
+                            events: [
+                              {
+                                id: yield* idAllocator.allocate.event({
+                                  threadId: projection.thread.id,
+                                }),
+                                type: "turn-item.updated",
+                                threadId: projection.thread.id,
+                                runId: run.id,
+                                nodeId: rootNode.id,
+                                providerInstanceId: run.providerInstanceId,
+                                occurredAt: injectedAt,
+                                payload: memoryTurnItem,
+                              },
+                            ],
+                          });
+                        }),
+                      ]),
                   ...(sideChatContext === "" ||
                   sideChatHandoff === undefined ||
                   nativeThreadId == null
@@ -2238,9 +2341,10 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
-        ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+      const deliverySession =
+        carriesPendingContext || canAttemptMemoryRecall
+          ? makeDeliverySession(session, startWithHandoffs)
+          : session;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -2268,11 +2372,7 @@ export const layer: Layer.Layer<
               .map((turn) => turn.ordinal),
           ) + 1,
         resume: manualResume && unsentResumeMessage === undefined,
-        nativeThreadHasTurns:
-          nativeInputRunIds.size > 0 ||
-          (legacyInputRunIds.size > 0 &&
-            sameNativeThread &&
-            !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
+        nativeThreadHasTurns,
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
