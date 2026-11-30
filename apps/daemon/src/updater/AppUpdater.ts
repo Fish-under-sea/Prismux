@@ -186,8 +186,12 @@ export function selectSoftwareChecksumAsset<T extends { name: string }>(
 }
 const SPLIT_7Z_EXE_RE = /^(.+\.exe)\.7z\.(\d{3})$/i;
 const DEFAULT_MAX_REDIRECTS = 6;
-const DEFAULT_MAX_RETRIES = 3;
-const DEFAULT_RETRY_DELAYS_MS = [250, 750, 1500];
+const DEFAULT_MAX_RETRIES = 5;
+const DEFAULT_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+const DEFAULT_STREAM_STALL_TIMEOUT_MS = 30_000;
+const SPLIT_PART_CONCURRENCY = 3;
+const SINGLE_ASSET_RANGE_CONCURRENCY = 4;
+const SINGLE_ASSET_RANGE_MIN_BYTES = 16 * 1024 * 1024;
 const DEFAULT_EXTRACT_TIMEOUT_MS = 180_000;
 const DOWNLOAD_PROGRESS_MAX_PERCENT = 90;
 const SPLIT_EXTRACT_END_PERCENT = 95;
@@ -1272,6 +1276,8 @@ export function openHttpWithRedirects(
             return;
           }
 
+          // Clear handshake timeout once response headers arrive; active body streams use a per-chunk stall watchdog.
+          req.setTimeout(0);
           resolvePromise({
             statusCode,
             headers: res.headers,
@@ -2464,7 +2470,17 @@ export class AppUpdater {
         const fallbackPartPath = `${fallbackTargetPath}.part`;
 
         resetProgressThrottle();
-        emitInitialHandshakeProgress(activeAsset);
+        emitProgress({
+          stage: "downloading",
+          phase: "downloading",
+          bytesDownloaded: 0,
+          totalBytes: activeAsset.totalBytes ?? activeAsset.sizeBytes ?? null,
+          percent: 0,
+          source: activeAsset.source,
+          partName: activeAsset.name,
+          message: `主源 ${fallbackSource === "gitee" ? "GitHub" : "Gitee"} 连接多次中断，正在切换至备用源 ${fallbackSource === "gitee" ? "Gitee" : "GitHub"}...`,
+          updatedAt: Date.now()
+        });
 
         const fallbackResult = await this.executeAssetDownload({
           asset: activeAsset,
@@ -3311,9 +3327,28 @@ export class AppUpdater {
 
         let bytesWrittenThisAttempt = 0;
         let streamError: unknown = null;
+        const stallTimeoutMs =
+          this.policy.timeoutMs < 5_000
+            ? this.policy.timeoutMs
+            : Math.max(this.policy.timeoutMs * 2, DEFAULT_STREAM_STALL_TIMEOUT_MS);
+        let stallTimer: ReturnType<typeof setTimeout> | null = null;
+        const armStallWatchdog = () => {
+          if (stallTimer !== null) {
+            this.timers.clearTimeout(stallTimer);
+          }
+          stallTimer = this.timers.setTimeout(() => {
+            response.stream.destroy(
+              new RetryableTransferError(
+                `Download stream stalled for ${stallTimeoutMs}ms with 0 bytes (${params.url}).`
+              )
+            );
+          }, stallTimeoutMs);
+        };
 
         try {
+          armStallWatchdog();
           for await (const chunk of response.stream) {
+            armStallWatchdog();
             const buf = Buffer.isBuffer(chunk)
               ? chunk
               : Buffer.from(chunk as Uint8Array);
@@ -3329,6 +3364,11 @@ export class AppUpdater {
           }
         } catch (err) {
           streamError = err;
+        } finally {
+          if (stallTimer !== null) {
+            this.timers.clearTimeout(stallTimer);
+            stallTimer = null;
+          }
         }
 
         if (streamError !== null) {
@@ -3374,7 +3414,10 @@ export class AppUpdater {
     throw new Error(`Exhausted retries while downloading ${params.url}`);
   }
 
-  private async probeRemoteAssetSize(url: string): Promise<number | null> {
+  private async probeRemoteAssetCapabilities(url: string): Promise<{
+    sizeBytes: number | null;
+    acceptsRanges: boolean;
+  }> {
     const headTimeoutMs = Math.min(this.policy.timeoutMs, HEAD_SIZE_PROBE_TIMEOUT_MS);
     try {
       const response = await openHttpWithRedirects(
@@ -3388,13 +3431,18 @@ export class AppUpdater {
       );
       response.stream.resume();
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        return null;
+        return { sizeBytes: null, acceptsRanges: false };
       }
+      const acceptRangesHeader = response.headers["accept-ranges"];
+      const acceptRangesStr = Array.isArray(acceptRangesHeader)
+        ? acceptRangesHeader.join(",").toLowerCase()
+        : String(acceptRangesHeader ?? "").toLowerCase();
+      const acceptsRanges = acceptRangesStr.includes("bytes");
       const fromLength = parsePositiveIntegerHeader(
         response.headers["content-length"]
       );
       if (fromLength !== null) {
-        return fromLength;
+        return { sizeBytes: fromLength, acceptsRanges };
       }
       const contentRange = parseContentRangeHeader(
         response.headers["content-range"]
@@ -3405,10 +3453,209 @@ export class AppUpdater {
         Number.isSafeInteger(contentRange.total) &&
         contentRange.total > 0
       ) {
-        return contentRange.total;
+        return { sizeBytes: contentRange.total, acceptsRanges: true };
       }
-      return null;
+      return { sizeBytes: null, acceptsRanges };
     } catch {
+      return { sizeBytes: null, acceptsRanges: false };
+    }
+  }
+
+  private async probeRemoteAssetSize(url: string): Promise<number | null> {
+    const info = await this.probeRemoteAssetCapabilities(url);
+    return info.sizeBytes;
+  }
+
+  private async downloadRangeSegmentWithResume(params: {
+    url: string;
+    segPath: string;
+    rangeStart: number;
+    rangeEnd: number;
+    maxRetries: number;
+    retryDelaysMs: number[];
+    onProgress: (writtenBytes: number) => void;
+  }): Promise<number> {
+    const expectedSegBytes = params.rangeEnd - params.rangeStart + 1;
+    for (let attempt = 0; attempt <= params.maxRetries; attempt += 1) {
+      try {
+        const existing = existsSync(params.segPath) ? statSync(params.segPath).size : 0;
+        if (existing === expectedSegBytes) {
+          params.onProgress(expectedSegBytes);
+          return expectedSegBytes;
+        }
+        const offsetInSeg = existing > 0 && existing < expectedSegBytes ? existing : 0;
+        if (existing > expectedSegBytes) {
+          rmSync(params.segPath, { force: true });
+        }
+        const reqStart = params.rangeStart + offsetInSeg;
+        const response = await openHttpWithRedirects(
+          params.url,
+          { range: `bytes=${reqStart}-${params.rangeEnd}` },
+          this.policy.timeoutMs,
+          this.maxRedirects,
+          "GET",
+          true,
+          this.getHttpSecurityOptions()
+        );
+        if (response.statusCode !== 206) {
+          response.stream.resume();
+          throw new Error(`Range segment expected HTTP 206, got ${response.statusCode}`);
+        }
+        const contentRange = parseContentRangeHeader(response.headers["content-range"]);
+        if (contentRange !== null && contentRange.start !== reqStart) {
+          response.stream.resume();
+          throw new RetryableTransferError(
+            `Segment Content-Range start ${contentRange.start} mismatched ${reqStart}.`
+          );
+        }
+
+        const writeStream = createWriteStream(params.segPath, {
+          flags: offsetInSeg > 0 ? "a" : "w"
+        });
+        let bytesWrittenThisAttempt = 0;
+        let streamError: unknown = null;
+        const stallTimeoutMs =
+          this.policy.timeoutMs < 5_000
+            ? this.policy.timeoutMs
+            : Math.max(this.policy.timeoutMs * 2, DEFAULT_STREAM_STALL_TIMEOUT_MS);
+        let stallTimer: ReturnType<typeof setTimeout> | null = null;
+        const armStallWatchdog = () => {
+          if (stallTimer !== null) {
+            this.timers.clearTimeout(stallTimer);
+          }
+          stallTimer = this.timers.setTimeout(() => {
+            response.stream.destroy(
+              new RetryableTransferError(
+                `Range segment stalled for ${stallTimeoutMs}ms (${params.url}).`
+              )
+            );
+          }, stallTimeoutMs);
+        };
+
+        try {
+          armStallWatchdog();
+          for await (const chunk of response.stream) {
+            armStallWatchdog();
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+            if (buf.length === 0) continue;
+            await writeChunkToStream(writeStream, buf);
+            bytesWrittenThisAttempt += buf.length;
+            params.onProgress(offsetInSeg + bytesWrittenThisAttempt);
+          }
+        } catch (err) {
+          streamError = err;
+        } finally {
+          if (stallTimer !== null) {
+            this.timers.clearTimeout(stallTimer);
+            stallTimer = null;
+          }
+        }
+
+        if (streamError !== null) {
+          await closeWriteStream(writeStream);
+          throw streamError;
+        }
+        await endWriteStream(writeStream);
+
+        const totalSeg = offsetInSeg + bytesWrittenThisAttempt;
+        if (!response.stream.complete || totalSeg !== expectedSegBytes) {
+          throw new RetryableTransferError(
+            `Truncated range segment: expected ${expectedSegBytes} bytes, got ${totalSeg}.`
+          );
+        }
+        params.onProgress(totalSeg);
+        return totalSeg;
+      } catch (error) {
+        if (attempt < params.maxRetries && isRetryableDownloadError(error)) {
+          const delayMs =
+            params.retryDelaysMs[Math.min(attempt, params.retryDelaysMs.length - 1)] ?? 1_000;
+          await sleepMs(delayMs);
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new Error(`Exhausted retries for range segment ${params.rangeStart}-${params.rangeEnd}`);
+  }
+
+  private async tryParallelRangeDownload(params: {
+    url: string;
+    partPath: string;
+    expectedSizeHint: number | null;
+    maxRetries: number;
+    retryDelaysMs: number[];
+    onChunkProgress: (bytesWrittenTotal: number, fileTotalHint: number | null) => void;
+  }): Promise<{ bytes: number; resumedFromBytes: number } | null> {
+    if (existsSync(params.partPath) && statSync(params.partPath).size > 0) {
+      // Existing monolithic .part file present: continue resuming via single-stream path
+      return null;
+    }
+    const hint = params.expectedSizeHint;
+    if (hint !== null && hint < SINGLE_ASSET_RANGE_MIN_BYTES) {
+      return null;
+    }
+    const probe = await this.probeRemoteAssetCapabilities(params.url);
+    const totalBytes = probe.sizeBytes ?? hint;
+    if (!probe.acceptsRanges || totalBytes === null || totalBytes < SINGLE_ASSET_RANGE_MIN_BYTES) {
+      return null;
+    }
+
+    const segCount = SINGLE_ASSET_RANGE_CONCURRENCY;
+    const chunkSize = Math.ceil(totalBytes / segCount);
+    const segPaths: string[] = [];
+    const segProgress: number[] = Array.from({ length: segCount }, () => 0);
+
+    try {
+      await Promise.all(
+        Array.from({ length: segCount }, (_, idx) => {
+          const rangeStart = idx * chunkSize;
+          const rangeEnd = Math.min(totalBytes - 1, rangeStart + chunkSize - 1);
+          const segPath = `${params.partPath}.seg${idx}`;
+          segPaths[idx] = segPath;
+          return this.downloadRangeSegmentWithResume({
+            url: params.url,
+            segPath,
+            rangeStart,
+            rangeEnd,
+            maxRetries: params.maxRetries,
+            retryDelaysMs: params.retryDelaysMs,
+            onProgress: (written) => {
+              segProgress[idx] = written;
+              const sum = segProgress.reduce((a, b) => a + b, 0);
+              params.onChunkProgress(sum, totalBytes);
+            }
+          });
+        })
+      );
+
+      const merged = createWriteStream(params.partPath, { flags: "w" });
+      try {
+        for (const segPath of segPaths) {
+          await new Promise<void>((resolvePipe, rejectPipe) => {
+            const reader = createReadStream(segPath);
+            reader.on("error", rejectPipe);
+            reader.on("end", () => resolvePipe());
+            reader.pipe(merged, { end: false });
+          });
+        }
+        await endWriteStream(merged);
+      } catch (mergeErr) {
+        await closeWriteStream(merged);
+        rmSync(params.partPath, { force: true });
+        throw mergeErr;
+      } finally {
+        for (const segPath of segPaths) {
+          rmSync(segPath, { force: true });
+        }
+      }
+
+      const finalSize = statSync(params.partPath).size;
+      params.onChunkProgress(finalSize, totalBytes);
+      return { bytes: finalSize, resumedFromBytes: 0 };
+    } catch {
+      for (const segPath of segPaths) {
+        rmSync(segPath, { force: true });
+      }
       return null;
     }
   }
@@ -3430,39 +3677,52 @@ export class AppUpdater {
     );
 
     let lastDownloadPercent = 0;
-    const transfer = await this.streamDownloadFileWithResume({
+    const handleChunkProgress = (bytesDownloaded: number, totalBytes: number | null) => {
+      const rawPercent = computeWeightedDownloadPercent(
+        bytesDownloaded,
+        totalBytes,
+        DOWNLOAD_PROGRESS_MAX_PERCENT
+      );
+      const percent =
+        rawPercent !== null
+          ? Math.max(lastDownloadPercent, rawPercent)
+          : null;
+      if (percent !== null) {
+        lastDownloadPercent = percent;
+      }
+      params.onProgress({
+        stage: "downloading",
+        phase: "downloading",
+        bytesDownloaded,
+        totalBytes,
+        percent,
+        source: params.asset.source,
+        partName: params.asset.name,
+        message: `正在下载 ${params.asset.name}...`,
+        updatedAt: Date.now()
+      });
+    };
+
+    const parallelTransfer = await this.tryParallelRangeDownload({
       url: effectiveDownloadUrl,
       partPath: params.partPath,
       expectedSizeHint: params.asset.sizeBytes ?? null,
       maxRetries: params.maxRetries,
       retryDelaysMs: params.retryDelaysMs,
-      checkCompleteDigest: params.expectedSha256,
-      onChunkProgress: (bytesDownloaded, totalBytes) => {
-        const rawPercent = computeWeightedDownloadPercent(
-          bytesDownloaded,
-          totalBytes,
-          DOWNLOAD_PROGRESS_MAX_PERCENT
-        );
-        const percent =
-          rawPercent !== null
-            ? Math.max(lastDownloadPercent, rawPercent)
-            : null;
-        if (percent !== null) {
-          lastDownloadPercent = percent;
-        }
-        params.onProgress({
-          stage: "downloading",
-          phase: "downloading",
-          bytesDownloaded,
-          totalBytes,
-          percent,
-          source: params.asset.source,
-          partName: params.asset.name,
-          message: `正在下载 ${params.asset.name}...`,
-          updatedAt: Date.now()
-        });
-      }
+      onChunkProgress: handleChunkProgress
     });
+
+    const transfer =
+      parallelTransfer ??
+      (await this.streamDownloadFileWithResume({
+        url: effectiveDownloadUrl,
+        partPath: params.partPath,
+        expectedSizeHint: params.asset.sizeBytes ?? null,
+        maxRetries: params.maxRetries,
+        retryDelaysMs: params.retryDelaysMs,
+        checkCompleteDigest: params.expectedSha256,
+        onChunkProgress: handleChunkProgress
+      }));
 
     if (!existsSync(params.partPath)) {
       throw new Error(
@@ -3618,22 +3878,79 @@ export class AppUpdater {
     }
 
     let totalArchiveBytes = computeTotalArchiveBytes();
-    let completedPartsBytes = 0;
     let totalResumedBytes = 0;
     let lastDownloadPercent = 0;
-    const downloadedPartPaths: string[] = [];
+    const partDownloadedBytes: number[] = Array.from({ length: parts.length }, () => 0);
+    const partCompleted: boolean[] = Array.from({ length: parts.length }, () => false);
+    const downloadedPartPaths: string[] = Array.from({ length: parts.length }, () => "");
+    const pendingIndices: number[] = [];
 
+    const emitSplitAggregateProgress = (
+      activePartIndex: number,
+      activePartName: string,
+      customMessage?: string
+    ) => {
+      const aggregateBytes = partDownloadedBytes.reduce((sum, n) => sum + n, 0);
+      const completedCount = partCompleted.filter(Boolean).length;
+      let weightedPercent: number;
+      if (totalArchiveBytes !== null && totalArchiveBytes > 0) {
+        weightedPercent = roundPercent1(
+          (aggregateBytes / totalArchiveBytes) * DOWNLOAD_PROGRESS_MAX_PERCENT,
+          0,
+          DOWNLOAD_PROGRESS_MAX_PERCENT
+        );
+      } else {
+        let sumFrac = 0;
+        for (let idx = 0; idx < parts.length; idx += 1) {
+          if (partCompleted[idx]) {
+            sumFrac += 1;
+          } else {
+            const pTotal = knownPartSizes[idx] ?? null;
+            const pBytes = partDownloadedBytes[idx] ?? 0;
+            sumFrac +=
+              pTotal !== null && pTotal > 0
+                ? Math.max(0, Math.min(1, pBytes / pTotal))
+                : pBytes > 0
+                  ? Math.min(0.95, 1 - 1 / (1 + pBytes / (32 * 1024 * 1024)))
+                  : 0;
+          }
+        }
+        weightedPercent = roundPercent1(
+          (sumFrac / Math.max(1, parts.length)) * DOWNLOAD_PROGRESS_MAX_PERCENT,
+          0,
+          DOWNLOAD_PROGRESS_MAX_PERCENT
+        );
+      }
+      const percent = Math.max(lastDownloadPercent, weightedPercent);
+      lastDownloadPercent = percent;
+      const concurrentRemaining = parts.length - completedCount;
+      const activeWorkers = Math.min(SPLIT_PART_CONCURRENCY, Math.max(1, concurrentRemaining));
+      params.onProgress({
+        stage: "downloading",
+        phase: "downloading",
+        bytesDownloaded: aggregateBytes,
+        totalBytes: totalArchiveBytes,
+        percent,
+        source: params.asset.source,
+        currentPart: Math.min(parts.length, Math.max(completedCount, activePartIndex + 1)),
+        totalParts: parts.length,
+        partName: activePartName,
+        message:
+          customMessage ??
+          (activeWorkers > 1
+            ? `正在 ${activeWorkers} 路并发下载分卷（已完成 ${completedCount}/${parts.length}）...`
+            : `正在下载分卷 ${activePartIndex + 1}/${parts.length} (${activePartName})...`),
+        updatedAt: Date.now()
+      });
+    };
+
+    // Phase 1: reuse any already-completed valid split volumes (exact size + SHA-256).
     for (let i = 0; i < parts.length; i += 1) {
       const part = parts[i]!;
       const safePartName = sanitizeAssetFileName(part.name);
       const finalPartPath = join(workDir, safePartName);
-      const tempPartPath = `${finalPartPath}.part`;
-      const effectivePartUrl =
-        part.effectiveUrl ??
-        this.resolveSourceUrl(part.url, params.asset.source);
       const expectedPartSize = knownPartSizes[i] ?? null;
 
-      // Reuse already-completed split volume ONLY if exact size and SHA-256 match.
       let canReusePart = false;
       if (
         existsSync(finalPartPath) &&
@@ -3648,105 +3965,74 @@ export class AppUpdater {
         }
       }
       if (canReusePart && expectedPartSize !== null) {
-        completedPartsBytes += expectedPartSize;
+        partDownloadedBytes[i] = expectedPartSize;
+        partCompleted[i] = true;
         totalResumedBytes += expectedPartSize;
-        downloadedPartPaths.push(finalPartPath);
-        const reusedPercent = Math.max(
-          lastDownloadPercent,
-          roundPercent1(
-            ((i + 1) / parts.length) * DOWNLOAD_PROGRESS_MAX_PERCENT,
-            0,
-            DOWNLOAD_PROGRESS_MAX_PERCENT
-          )
+        downloadedPartPaths[i] = finalPartPath;
+        emitSplitAggregateProgress(
+          i,
+          safePartName,
+          `已复用分卷 ${i + 1}/${parts.length} (${safePartName})`
         );
-        lastDownloadPercent = reusedPercent;
-        params.onProgress({
-          stage: "downloading",
-          phase: "downloading",
-          bytesDownloaded: completedPartsBytes,
-          totalBytes: totalArchiveBytes,
-          percent: reusedPercent,
-          source: params.asset.source,
-          currentPart: i + 1,
-          totalParts: parts.length,
-          partName: safePartName,
-          message: `已复用分卷 ${i + 1}/${parts.length} (${safePartName})`,
-          updatedAt: Date.now()
-        });
-        continue;
-      }
-
-      const partBaseOffset = completedPartsBytes;
-      const transfer = await this.streamDownloadFileWithResume({
-        url: effectivePartUrl,
-        partPath: tempPartPath,
-        expectedSizeHint: expectedPartSize,
-        maxRetries: params.maxRetries,
-        retryDelaysMs: params.retryDelaysMs,
-        onChunkProgress: (partBytes, partTotal) => {
-          if (partTotal !== null && Number.isFinite(partTotal) && partTotal > 0) {
-            knownPartSizes[i] = partTotal;
-            totalArchiveBytes = computeTotalArchiveBytes();
-          }
-          const effectivePartTotal =
-            partTotal !== null && Number.isFinite(partTotal) && partTotal > 0
-              ? partTotal
-              : knownPartSizes[i] ?? null;
-          const aggregateBytes = partBaseOffset + partBytes;
-          const weightedPercent = computeSplitPartWeightedPercent(
-            i,
-            parts.length,
-            partBytes,
-            effectivePartTotal
-          );
-          const percent = Math.max(lastDownloadPercent, weightedPercent);
-          lastDownloadPercent = percent;
-          params.onProgress({
-            stage: "downloading",
-            phase: "downloading",
-            bytesDownloaded: aggregateBytes,
-            totalBytes: totalArchiveBytes,
-            percent,
-            source: params.asset.source,
-            currentPart: i + 1,
-            totalParts: parts.length,
-            partName: safePartName,
-            message: `正在下载分卷 ${i + 1}/${parts.length} (${safePartName})...`,
-            updatedAt: Date.now()
-          });
-        }
-      });
-
-      rmSync(finalPartPath, { force: true });
-      renameSync(tempPartPath, finalPartPath);
-      knownPartSizes[i] = transfer.bytes;
-      totalArchiveBytes = computeTotalArchiveBytes();
-      completedPartsBytes += transfer.bytes;
-      totalResumedBytes += transfer.resumedFromBytes;
-      downloadedPartPaths.push(finalPartPath);
-
-      const partEndPercent = roundPercent1(
-        ((i + 1) / parts.length) * DOWNLOAD_PROGRESS_MAX_PERCENT,
-        0,
-        DOWNLOAD_PROGRESS_MAX_PERCENT
-      );
-      if (lastDownloadPercent < partEndPercent) {
-        lastDownloadPercent = partEndPercent;
-        params.onProgress({
-          stage: "downloading",
-          phase: "downloading",
-          bytesDownloaded: completedPartsBytes,
-          totalBytes: totalArchiveBytes,
-          percent: partEndPercent,
-          source: params.asset.source,
-          currentPart: i + 1,
-          totalParts: parts.length,
-          partName: safePartName,
-          message: `已完成分卷 ${i + 1}/${parts.length} (${safePartName})`,
-          updatedAt: Date.now()
-        });
+      } else {
+        pendingIndices.push(i);
       }
     }
+
+    // Phase 2: download remaining split volumes concurrently (up to SPLIT_PART_CONCURRENCY workers)
+    // to bypass per-connection mirror throttling while preserving per-part resume & retry.
+    let nextQueueCursor = 0;
+    const workerCount = Math.min(SPLIT_PART_CONCURRENCY, pendingIndices.length);
+    const runWorker = async () => {
+      while (nextQueueCursor < pendingIndices.length) {
+        const i = pendingIndices[nextQueueCursor]!;
+        nextQueueCursor += 1;
+        const part = parts[i]!;
+        const safePartName = sanitizeAssetFileName(part.name);
+        const finalPartPath = join(workDir, safePartName);
+        const tempPartPath = `${finalPartPath}.part`;
+        const effectivePartUrl =
+          part.effectiveUrl ??
+          this.resolveSourceUrl(part.url, params.asset.source);
+        const expectedPartSize = knownPartSizes[i] ?? null;
+
+        const transfer = await this.streamDownloadFileWithResume({
+          url: effectivePartUrl,
+          partPath: tempPartPath,
+          expectedSizeHint: expectedPartSize,
+          maxRetries: params.maxRetries,
+          retryDelaysMs: params.retryDelaysMs,
+          onChunkProgress: (partBytes, partTotal) => {
+            if (partTotal !== null && Number.isFinite(partTotal) && partTotal > 0) {
+              knownPartSizes[i] = partTotal;
+              totalArchiveBytes = computeTotalArchiveBytes();
+            }
+            partDownloadedBytes[i] = partBytes;
+            emitSplitAggregateProgress(i, safePartName);
+          }
+        });
+
+        rmSync(finalPartPath, { force: true });
+        renameSync(tempPartPath, finalPartPath);
+        knownPartSizes[i] = transfer.bytes;
+        totalArchiveBytes = computeTotalArchiveBytes();
+        partDownloadedBytes[i] = transfer.bytes;
+        partCompleted[i] = true;
+        totalResumedBytes += transfer.resumedFromBytes;
+        downloadedPartPaths[i] = finalPartPath;
+        emitSplitAggregateProgress(
+          i,
+          safePartName,
+          `已完成分卷 ${i + 1}/${parts.length} (${safePartName})`
+        );
+      }
+    };
+
+    if (workerCount > 0) {
+      await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    }
+
+    const completedPartsBytes = partDownloadedBytes.reduce((sum, n) => sum + n, 0);
 
     // Pre-extract gate 1: verify SHA-256 of EVERY .7z.001..N volume BEFORE invoking 7za.exe.
     for (let i = 0; i < downloadedPartPaths.length; i += 1) {

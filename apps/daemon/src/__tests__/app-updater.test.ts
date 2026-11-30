@@ -1084,23 +1084,17 @@ test("AppUpdater probes Gitee 3-part split-7z sizes via HEAD when JSON omits siz
       }
     }
 
-    const part1Progress = progressLog.filter((p) => p.stage === "downloading" && p.currentPart === 1 && p.bytesDownloaded > 0);
-    const part2Progress = progressLog.filter((p) => p.stage === "downloading" && p.currentPart === 2 && p.bytesDownloaded > 0);
-    const part3Progress = progressLog.filter((p) => p.stage === "downloading" && p.currentPart === 3 && p.bytesDownloaded > 0);
+    const downloadingProgress = progressLog.filter((p) => p.stage === "downloading" && p.bytesDownloaded > 0);
     const extractingProgress = progressLog.filter((p) => p.stage === "extracting");
     const verifyingProgress = progressLog.filter((p) => p.stage === "verifying");
     const readyProgress = progressLog.filter((p) => p.stage === "ready");
 
-    // HEAD probe resolved exact totalArchiveBytes before part 1 chunks even started.
-    assert.ok(part1Progress.length > 0 && part1Progress.every((p) => p.totalBytes === totalArchiveBytes));
-    assert.ok(part1Progress.some((p) => (p.percent ?? 0) > 0 && (p.percent ?? 0) < 30));
-    assert.equal(Math.max(...part1Progress.map((p) => p.percent ?? 0)), 30);
-
-    assert.ok(part2Progress.some((p) => (p.percent ?? 0) > 30 && (p.percent ?? 0) < 60));
-    assert.equal(Math.max(...part2Progress.map((p) => p.percent ?? 0)), 60);
-
-    assert.ok(part3Progress.some((p) => (p.percent ?? 0) > 60 && (p.percent ?? 0) < 90));
-    assert.equal(Math.max(...part3Progress.map((p) => p.percent ?? 0)), 90);
+    // HEAD probe resolved exact totalArchiveBytes before parallel split-part chunks even started.
+    assert.ok(downloadingProgress.length > 0 && downloadingProgress.every((p) => p.totalBytes === totalArchiveBytes));
+    assert.ok(downloadingProgress.some((p) => (p.percent ?? 0) > 0 && (p.percent ?? 0) < 45));
+    assert.ok(downloadingProgress.some((p) => (p.percent ?? 0) >= 45 && (p.percent ?? 0) < 90));
+    assert.equal(Math.max(...downloadingProgress.map((p) => p.percent ?? 0)), 90);
+    assert.equal(Math.max(...downloadingProgress.map((p) => p.bytesDownloaded)), totalArchiveBytes);
 
     assert.ok(extractingProgress.some((p) => p.percent === 90));
     assert.ok(extractingProgress.some((p) => p.percent === 95));
@@ -1238,18 +1232,13 @@ test("AppUpdater keeps smooth monotonic 0->30->60->90->95->99.9->100% progress e
       }
     }
 
-    const p1 = progressLog.filter((p) => p.stage === "downloading" && p.currentPart === 1);
-    const p2 = progressLog.filter((p) => p.stage === "downloading" && p.currentPart === 2);
-    const p3 = progressLog.filter((p) => p.stage === "downloading" && p.currentPart === 3);
-
-    assert.ok(p1.some((p) => (p.percent ?? 0) > 0 && (p.percent ?? 0) < 30));
-    assert.equal(Math.max(...p1.map((p) => p.percent ?? 0)), 30);
-    assert.ok(p2.some((p) => (p.percent ?? 0) > 30 && (p.percent ?? 0) < 60));
-    assert.equal(Math.max(...p2.map((p) => p.percent ?? 0)), 60);
-    assert.ok(p3.some((p) => (p.percent ?? 0) > 60 && (p.percent ?? 0) < 90));
-    assert.equal(Math.max(...p3.map((p) => p.percent ?? 0)), 90);
-    // By part 3, all 3 part sizes are known (via GET Content-Length + Content-Range) -> exact totalBytes!
-    assert.ok(p3.some((p) => p.totalBytes === totalArchiveBytes));
+    const downloading = progressLog.filter((p) => p.stage === "downloading" && p.bytesDownloaded > 0);
+    assert.ok(downloading.length > 0);
+    assert.ok(downloading.some((p) => (p.percent ?? 0) > 0 && (p.percent ?? 0) < 45));
+    assert.ok(downloading.some((p) => (p.percent ?? 0) >= 45 && (p.percent ?? 0) < 90));
+    assert.equal(Math.max(...downloading.map((p) => p.percent ?? 0)), 90);
+    // Once all 3 parallel GETs report Content-Length / Content-Range -> exact totalBytes!
+    assert.ok(downloading.some((p) => p.totalBytes === totalArchiveBytes));
 
     assert.equal(progressLog[progressLog.length - 1]?.stage, "ready");
     assert.equal(progressLog[progressLog.length - 1]?.percent, 100);
