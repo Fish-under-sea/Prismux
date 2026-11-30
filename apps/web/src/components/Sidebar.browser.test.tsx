@@ -5,6 +5,7 @@ import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@prismux/client-runtime/state/shell";
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   type LocalApi,
@@ -24,8 +25,18 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import {
+  readThreadShell,
+  readThreadShells,
+  useProjects,
+  useServerConfigs,
+  useQuietThreadShells,
+} from "../state/entities";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { readLocalApi } from "../localApi";
@@ -65,6 +76,7 @@ vi.mock("../commandPaletteBus", () => ({
 vi.mock("./sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
+  SidebarRailMonogramButton: () => null,
 }));
 
 function project(id: string): Project {
@@ -460,5 +472,211 @@ describe("sidebar settled pagination", () => {
     const loadedRows = screen.container.querySelectorAll("[data-thread-item]").length;
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
+  });
+});
+
+describe("sidebar project folder context menu remove project", () => {
+  it("shows destructive Remove project item after Project settings and disables it in read-only environments", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    stack.defer(() => {
+      vi.mocked(readLocalApi).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useEnvironmentsWithScope).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: false,
+    });
+
+    const activeProject = project("alpha");
+    const activeThread = threadShell(activeProject.id, 0);
+    const threadRef = { environmentId: activeProject.environmentId, threadId: activeThread.id };
+    const show = vi.fn().mockResolvedValueOnce("remove-project").mockResolvedValue(null);
+    const confirm = vi.fn().mockResolvedValue(false);
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show },
+      dialogs: { confirm },
+    } as unknown as LocalApi);
+    vi.mocked(useServerConfigs).mockReturnValue(new Map());
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([activeThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([activeProject.environmentId]));
+    vi.mocked(readEnvironmentScope).mockReturnValue(true);
+
+    const tree = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(tree());
+
+    const folderRow = screen.container.querySelector<HTMLElement>('[data-sidebar-row^="folder:"]');
+    expect(folderRow).not.toBeNull();
+    await userEvent.click(folderRow!, { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(1));
+
+    const writableItems = show.mock.lastCall?.[0] as Array<Record<string, unknown>>;
+    const settingsIdx = writableItems.findIndex((item) => item.id === "project-settings");
+    const removeIdx = writableItems.findIndex((item) => item.id === "remove-project");
+    expect(settingsIdx).toBeGreaterThan(-1);
+    expect(removeIdx).toBe(settingsIdx + 1);
+    expect(writableItems[removeIdx]).toMatchObject({
+      id: "remove-project",
+      label: "Remove project",
+      icon: "trash",
+      destructive: true,
+      separatorBefore: true,
+      disabled: false,
+    });
+    // Choosing "remove-project" opens the shared SSOT destructive confirmation dialog
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.lastCall?.[1]).toEqual({ variant: "destructive" });
+
+    // Read-only environment disables Remove project automatically
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set());
+    vi.mocked(readEnvironmentScope).mockReturnValue(false);
+    await screen.rerender(tree());
+    await userEvent.click(folderRow!, { button: "right" });
+    await vi.waitFor(() => expect(show).toHaveBeenCalledTimes(2));
+    const readOnlyItems = show.mock.lastCall?.[0] as Array<Record<string, unknown>>;
+    const readOnlyRemove = readOnlyItems.find((item) => item.id === "remove-project");
+    expect(readOnlyRemove).toMatchObject({
+      id: "remove-project",
+      destructive: true,
+      disabled: true,
+    });
+  });
+});
+
+describe("sidebar settled archive all", () => {
+  it("renders sibling Archive all button on settled-header without nested buttons, skips shelf toggle on click, and hides when no archivable settled threads exist", async () => {
+    using stack = new DisposableStack();
+    stack.defer(() => {
+      vi.mocked(readLocalApi).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+      vi.mocked(useEnvironmentsWithScope).mockReset();
+      vi.mocked(readEnvironmentScope).mockReset();
+      vi.mocked(readThreadShell).mockReset();
+      vi.mocked(readThreadShells).mockReset();
+    });
+
+    const activeProject = project("settled-proj");
+    const activeThread = threadShell(activeProject.id, 1);
+    const settledOne = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("settled-a"),
+      title: "Settled A",
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+    });
+    const settledTwo = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("settled-b"),
+      title: "Settled B",
+      settledOverride: "settled",
+      settledAt: "2026-01-02T00:00:00.000Z",
+    });
+    const allThreads = [activeThread, settledOne, settledTwo];
+
+    const confirm = vi.fn().mockResolvedValue(false);
+    vi.mocked(readLocalApi).mockReturnValue({
+      contextMenu: { show: vi.fn().mockResolvedValue(null) },
+      dialogs: { confirm },
+    } as unknown as LocalApi);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(allThreads);
+    vi.mocked(readThreadShells).mockReturnValue(allThreads);
+    vi.mocked(readThreadShell).mockImplementation(
+      (ref) =>
+        allThreads.find(
+          (candidate) =>
+            candidate.environmentId === ref.environmentId && candidate.id === ref.threadId,
+        ) ?? null,
+    );
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: { environmentId: activeProject.environmentId, threadId: activeThread.id },
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: { environmentId: activeProject.environmentId, threadId: activeThread.id },
+    });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+            environment: { capabilities: { projectOrganization: true } },
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set([activeProject.environmentId]));
+    vi.mocked(readEnvironmentScope).mockImplementation(
+      (envId, scope) =>
+        envId === activeProject.environmentId && scope === AuthOrchestrationOperateScope,
+    );
+
+    const tree = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(tree());
+
+    const shelfToggle = screen.container.querySelector<HTMLButtonElement>(
+      '[data-testid="sidebar-settled-shelf-toggle"]',
+    )!;
+    const archiveAllBtn = screen.container.querySelector<HTMLButtonElement>(
+      '[data-testid="sidebar-settled-archive-all"]',
+    )!;
+    expect(shelfToggle).not.toBeNull();
+    expect(archiveAllBtn).not.toBeNull();
+    // Sibling action — NEVER nested inside the collapse toggle <button>
+    expect(shelfToggle.contains(archiveAllBtn)).toBe(false);
+    expect(archiveAllBtn.closest("button")).toBe(archiveAllBtn);
+    expect(archiveAllBtn.className).toContain("focus-visible:ring-inset");
+
+    // Clicking Archive all does NOT toggle settled shelf expansion
+    const expandedBefore = shelfToggle.getAttribute("aria-expanded");
+    await userEvent.click(archiveAllBtn);
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(shelfToggle.getAttribute("aria-expanded")).toBe(expandedBefore);
+
+    // When read-only (no archivable settled threads), button disappears cleanly
+    vi.mocked(useEnvironmentsWithScope).mockReturnValue(new Set());
+    vi.mocked(readEnvironmentScope).mockReturnValue(false);
+    await screen.rerender(tree());
+    expect(
+      screen.container.querySelector('[data-testid="sidebar-settled-archive-all"]'),
+    ).toBeNull();
   });
 });

@@ -5,7 +5,11 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@prismux/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@prismux/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@prismux/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@prismux/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@prismux/client-runtime/state/models";
 import {
@@ -25,6 +29,10 @@ import { msg } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { pinOrderKeyBetween } from "../components/Sidebar.logic";
+import {
+  collectDelegatedChildThreadRefs,
+  groupDelegatedChildThreadsByParent,
+} from "../components/sidebar/delegatedThreadTree.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { closeWorkspaceTabsForThread } from "../lib/ephemeralNewThread";
 import { navigateToEphemeralNewSession } from "../settleAndAdvance";
@@ -309,6 +317,26 @@ function threadOperationFailure(target: ScopedThreadRef) {
       );
 }
 
+export interface ArchiveThreadsBatchOptions {
+  /** Number of additional older settled threads not yet loaded into the current sidebar page. */
+  readonly hiddenSettledCount?: number | undefined;
+  /** Optional pre-collected delegated child thread refs to archive alongside the primary targets. */
+  readonly childTargets?: ReadonlyArray<ScopedThreadRef> | undefined;
+  /** Skip the confirmation dialog (useful for tests or callers that already confirmed). */
+  readonly skipConfirm?: boolean | undefined;
+}
+
+export interface ArchiveThreadsBatchResult {
+  readonly cancelled: boolean;
+  readonly archived: ReadonlyArray<ScopedThreadRef>;
+  readonly skippedRunningCount: number;
+  readonly skippedUnauthorizedCount: number;
+  readonly failed: ReadonlyArray<{
+    readonly threadRef: ScopedThreadRef;
+    readonly error: unknown;
+  }>;
+}
+
 export function useThreadActions() {
   const archiveThreadMutation = useOrchestrationCommand(threadEnvironment.archive, {
     reportFailure: false,
@@ -474,6 +502,360 @@ export function useThreadActions() {
 
     closeWorkspaceTabsForThread(threadRef, { includePinned: true });
     return archiveResult;
+  };
+
+  const archiveThreadsBatch = async (
+    targets: ReadonlyArray<ScopedThreadRef>,
+    opts: ArchiveThreadsBatchOptions = {},
+  ): Promise<ArchiveThreadsBatchResult> => {
+    const seenKeys = new Set<string>();
+    const archivableParents: Array<{
+      readonly threadRef: ScopedThreadRef;
+      readonly thread: NonNullable<ReturnType<typeof readThreadShell>>;
+      readonly isChild: false;
+    }> = [];
+    let skippedRunningCount = 0;
+    let skippedUnauthorizedCount = 0;
+
+    for (const target of targets) {
+      const key = scopedThreadKey(target);
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      const resolved = resolveThreadTarget(target);
+      if (!resolved) continue;
+      if (!threadRuntimeCanArchive(resolved.thread.runtime)) {
+        skippedRunningCount += 1;
+        continue;
+      }
+      if (!readEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope)) {
+        skippedUnauthorizedCount += 1;
+        continue;
+      }
+      archivableParents.push({
+        threadRef: resolved.threadRef,
+        thread: resolved.thread,
+        isChild: false,
+      });
+    }
+
+    if (archivableParents.length === 0) {
+      return {
+        cancelled: false,
+        archived: [],
+        skippedRunningCount,
+        skippedUnauthorizedCount,
+        failed: [],
+      };
+    }
+
+    const loadedShells = readThreadShells();
+    const delegatedByParent =
+      loadedShells.length > 0 ? groupDelegatedChildThreadsByParent(loadedShells) : null;
+    const candidateChildRefs: ScopedThreadRef[] = [...(opts.childTargets ?? [])];
+    if (delegatedByParent && delegatedByParent.size > 0) {
+      for (const parent of archivableParents) {
+        candidateChildRefs.push(
+          ...collectDelegatedChildThreadRefs(scopedThreadKey(parent.threadRef), delegatedByParent),
+        );
+      }
+    }
+
+    const archivableChildren: Array<{
+      readonly threadRef: ScopedThreadRef;
+      readonly thread: NonNullable<ReturnType<typeof readThreadShell>>;
+      readonly isChild: true;
+    }> = [];
+    for (const childRef of candidateChildRefs) {
+      const key = scopedThreadKey(childRef);
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+
+      const resolved = resolveThreadTarget(childRef);
+      if (!resolved) continue;
+      if (!threadRuntimeCanArchive(resolved.thread.runtime)) {
+        skippedRunningCount += 1;
+        continue;
+      }
+      if (!readEnvironmentScope(childRef.environmentId, AuthOrchestrationOperateScope)) {
+        skippedUnauthorizedCount += 1;
+        continue;
+      }
+      archivableChildren.push({
+        threadRef: resolved.threadRef,
+        thread: resolved.thread,
+        isChild: true,
+      });
+    }
+
+    const localApi = readLocalApi();
+    const hiddenSettledCount = Math.max(0, opts.hiddenSettledCount ?? 0);
+    if (!opts.skipConfirm && localApi) {
+      const confirmLines = [
+        hiddenSettledCount > 0
+          ? m(
+              msg(
+                "{count, plural, one {Archive the {count} currently loaded settled thread? ({hidden} older unloaded threads will remain.)} other {Archive the {count} currently loaded settled threads? ({hidden} older unloaded threads will remain.)}}",
+                { count: archivableParents.length, hidden: hiddenSettledCount },
+              ),
+            )
+          : m(
+              msg(
+                "{count, plural, one {Archive {count} settled thread?} other {Archive all {count} settled threads?}}",
+                { count: archivableParents.length },
+              ),
+            ),
+        m(msg("You can restore them later in Settings → Projects & Archive.")),
+        ...(archivableChildren.length > 0
+          ? [
+              m(
+                msg(
+                  "{count, plural, one {Also archives {count} delegated subagent thread.} other {Also archives {count} delegated subagent threads.}}",
+                  { count: archivableChildren.length },
+                ),
+              ),
+            ]
+          : []),
+      ];
+      const confirmed = await settlePromise(() => localApi.dialogs.confirm(confirmLines.join("\n")));
+      if (confirmed._tag === "Failure" || !confirmed.value) {
+        return {
+          cancelled: true,
+          archived: [],
+          skippedRunningCount,
+          skippedUnauthorizedCount,
+          failed: [],
+        };
+      }
+    }
+
+    const requestingRouteHref = router.state.location.href;
+    const currentRouteThreadRef = getCurrentRouteThreadRef();
+    const executionEntries = [...archivableChildren, ...archivableParents];
+    const archivedEntries: Array<{
+      readonly threadRef: ScopedThreadRef;
+      readonly thread: NonNullable<ReturnType<typeof readThreadShell>>;
+      readonly isChild: boolean;
+    }> = [];
+    const failed: Array<{ readonly threadRef: ScopedThreadRef; readonly error: unknown }> = [];
+
+    for (const entry of executionEntries) {
+      const latestShell = readThreadShell(entry.threadRef) ?? entry.thread;
+      if (!threadRuntimeCanArchive(latestShell.runtime)) {
+        skippedRunningCount += 1;
+        continue;
+      }
+      if (!readEnvironmentScope(entry.threadRef.environmentId, AuthOrchestrationOperateScope)) {
+        skippedUnauthorizedCount += 1;
+        continue;
+      }
+
+      const result = await archiveThreadMutation({
+        environmentId: entry.threadRef.environmentId,
+        input: { threadId: entry.threadRef.threadId },
+      });
+      if (result._tag === "Failure") {
+        if (isAtomCommandInterrupted(result)) {
+          break;
+        }
+        failed.push({
+          threadRef: entry.threadRef,
+          error: squashAtomCommandFailure(result),
+        });
+        continue;
+      }
+      archivedEntries.push({
+        threadRef: entry.threadRef,
+        thread: latestShell,
+        isChild: entry.isChild,
+      });
+    }
+
+    if (archivedEntries.length > 0) {
+      const nowIso = new Date().toISOString();
+      const affectedEnvironments = new Set<EnvironmentId>();
+      let archivedCurrentEntry: (typeof archivedEntries)[number] | null = null;
+
+      for (const entry of archivedEntries) {
+        affectedEnvironments.add(entry.threadRef.environmentId);
+        expireThreadUndos(entry.threadRef, LIST_PLACEMENT_UNDO_KINDS);
+        ThreadUndo.invalidate("archive", scopedThreadKey(entry.threadRef));
+        const wokeAt = threadWokeAt(entry.thread, { now: nowIso });
+        if (wokeAt !== null) {
+          markThreadVisited(scopedThreadKey(entry.threadRef), wokeAt);
+        }
+        if (
+          currentRouteThreadRef !== null &&
+          currentRouteThreadRef.environmentId === entry.threadRef.environmentId &&
+          currentRouteThreadRef.threadId === entry.threadRef.threadId
+        ) {
+          archivedCurrentEntry = entry;
+        }
+      }
+
+      for (const environmentId of affectedEnvironments) {
+        refreshArchivedThreadsForEnvironment(environmentId);
+      }
+
+      if (archivedCurrentEntry && router.state.location.href === requestingRouteHref) {
+        await settlePromise(() =>
+          handleNewThread(
+            scopeProjectRef(
+              archivedCurrentEntry.thread.environmentId,
+              archivedCurrentEntry.thread.projectId,
+            ),
+            { replace: true, ephemeral: true },
+          ),
+        );
+      }
+
+      for (const entry of archivedEntries) {
+        closeWorkspaceTabsForThread(entry.threadRef, { includePinned: true });
+      }
+
+      const archivedParentCount = archivedEntries.filter((entry) => !entry.isChild).length;
+      const archivedChildCount = archivedEntries.length - archivedParentCount;
+      const summaryCount = archivedParentCount > 0 ? archivedParentCount : archivedEntries.length;
+      const batchClaims = archivedEntries.map((entry) => ({
+        entry,
+        claim: ThreadUndo.begin("archive", scopedThreadKey(entry.threadRef)),
+      }));
+      let undoTriggered = false;
+
+      const undoBatch = async () => {
+        const activeClaims = batchClaims.filter(({ claim }) => claim.isCurrent());
+        for (const { claim } of activeClaims) {
+          claim.finish();
+        }
+        if (activeClaims.length === 0) return;
+
+        const restoredEnvs = new Set<EnvironmentId>();
+        let restoredCount = 0;
+        let restoredCurrentRef: ScopedThreadRef | null = null;
+        let firstUndoError: unknown = null;
+
+        await Promise.all(
+          activeClaims.map(async ({ entry }) => {
+            const result = await unarchiveThreadMutation({
+              environmentId: entry.threadRef.environmentId,
+              input: { threadId: entry.threadRef.threadId },
+            });
+            if (result._tag === "Success") {
+              restoredCount += 1;
+              restoredEnvs.add(entry.threadRef.environmentId);
+              if (
+                archivedCurrentEntry &&
+                archivedCurrentEntry.threadRef.environmentId === entry.threadRef.environmentId &&
+                archivedCurrentEntry.threadRef.threadId === entry.threadRef.threadId
+              ) {
+                restoredCurrentRef = entry.threadRef;
+              }
+            } else if (!isAtomCommandInterrupted(result)) {
+              firstUndoError ??= squashAtomCommandFailure(result);
+            }
+          }),
+        );
+
+        for (const environmentId of restoredEnvs) {
+          refreshArchivedThreadsForEnvironment(environmentId);
+        }
+
+        if (restoredCurrentRef !== null) {
+          const targetRef: ScopedThreadRef = restoredCurrentRef;
+          await settlePromise(() =>
+            router.navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(targetRef),
+            }),
+          );
+        }
+
+        if (restoredCount > 0) {
+          announce(
+            m(
+              msg(
+                "Undid archive of {count, plural, one {{count} thread} other {{count} threads}}",
+                { count: restoredCount },
+              ),
+            ),
+          );
+        }
+
+        if (firstUndoError !== null) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: m(msg("Failed to undo archive")),
+              description: thrownErrorMessage(firstUndoError, m) ?? m(msg("An error occurred.")),
+            }),
+          );
+        }
+      };
+
+      const toastId = toastManager.add({
+        type: "success",
+        title: m(
+          msg(
+            "{count, plural, one {Archived {count} settled thread} other {Archived {count} settled threads}}",
+            { count: summaryCount },
+          ),
+        ),
+        ...(archivedChildCount > 0
+          ? {
+              description: m(
+                msg(
+                  "{count, plural, one {Includes {count} delegated subagent thread.} other {Includes {count} delegated subagent threads.}}",
+                  { count: archivedChildCount },
+                ),
+              ),
+            }
+          : {}),
+        actionProps: {
+          children: m(msg("Undo")),
+          onClick: () => {
+            if (undoTriggered) return;
+            undoTriggered = true;
+            toastManager.close(toastId);
+            void undoBatch();
+          },
+        },
+        data: {
+          onClose: () => {
+            for (const { claim } of batchClaims) {
+              claim.finish();
+            }
+          },
+        },
+      });
+    }
+
+    if (failed.length > 0) {
+      const firstMessage =
+        thrownErrorMessage(failed[0]!.error, m) ?? m(msg("An error occurred."));
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(
+            msg(
+              "{count, plural, one {Failed to archive {count} thread} other {Failed to archive {count} threads}}",
+              { count: failed.length },
+            ),
+          ),
+          description:
+            failed.length > 1
+              ? m(msg("{message} (+{more} more)", { message: firstMessage, more: failed.length - 1 }))
+              : firstMessage,
+        }),
+      );
+    }
+
+    return {
+      cancelled: false,
+      archived: archivedEntries.map((entry) => entry.threadRef),
+      skippedRunningCount,
+      skippedUnauthorizedCount,
+      failed,
+    };
   };
 
   const deleteThread = async (
@@ -1061,6 +1443,7 @@ export function useThreadActions() {
 
   return {
     archiveThread,
+    archiveThreadsBatch,
     unarchiveThread,
     deleteThread,
     confirmAndDeleteThread,

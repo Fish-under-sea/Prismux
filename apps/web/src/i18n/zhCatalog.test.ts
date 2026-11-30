@@ -737,4 +737,54 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Prismux loading"))).toBe("Prismux 正在加载");
     expect(m(msg("Prismux loading cube"))).toBe("Prismux 加载立方体");
   });
+
+  it("translates settled batch archive copy into Simplified Chinese", () => {
+    expect(m(msg("Archive all"))).toBe("一键归档");
+    expect(
+      m(
+        msg(
+          "{count, plural, one {Archive {count} settled thread?} other {Archive all {count} settled threads?}}",
+        ),
+        { count: 3 },
+      ),
+    ).toBe("确认将当前 3 个已收尾会话一键归档？");
+    expect(
+      m(
+        msg(
+          "{count, plural, one {Archive the {count} currently loaded settled thread? ({hidden} older unloaded threads will remain.)} other {Archive the {count} currently loaded settled threads? ({hidden} older unloaded threads will remain.)}}",
+        ),
+        { count: 25, hidden: 12 },
+      ),
+    ).toBe("确认将当前已加载的 25 个已收尾会话一键归档？（另有 12 个更早的未加载会话暂不受影响。）");
+    expect(m(msg("You can restore them later in Settings → Projects & Archive."))).toBe(
+      "归档后可在「设置 → 项目与归档」中恢复。",
+    );
+    expect(
+      m(
+        msg(
+          "{count, plural, one {Archived {count} settled thread} other {Archived {count} settled threads}}",
+        ),
+        { count: 4 },
+      ),
+    ).toBe("已归档 4 个已收尾会话");
+    expect(
+      m(
+        msg(
+          "{count, plural, one {Includes {count} delegated subagent thread.} other {Includes {count} delegated subagent threads.}}",
+        ),
+        { count: 2 },
+      ),
+    ).toBe("包含 2 个委派子代理会话。");
+    expect(
+      m(
+        msg(
+          "{count, plural, one {Failed to archive {count} thread} other {Failed to archive {count} threads}}",
+        ),
+        { count: 1 },
+      ),
+    ).toBe("有 1 个会话归档失败");
+    expect(m(msg("{message} (+{more} more)"), { message: "Timeout", more: 2 })).toBe(
+      "Timeout（另有 2 项失败）",
+    );
+  });
 });

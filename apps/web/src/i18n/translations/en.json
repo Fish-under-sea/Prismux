@@ -13259,5 +13259,13 @@
   "3588331e2b5a0744": "Multi-Agent Workbench · One Prism, Eight Agents",
   "79ccb2115aa3b4b4": "Prismux loading",
   "aea4cb3b64c17881": "Prismux loading cube",
-  "f5ac20bb247a2647": "Quit and Restart App"
+  "f5ac20bb247a2647": "Quit and Restart App",
+  "d05b9a83ab6dffc0": "Archive all",
+  "5eab8b9a21af3f59": "{count, plural, one {Archive {count} settled thread?} other {Archive all {count} settled threads?}}",
+  "1ca3f7a7ed0503b9": "{count, plural, one {Archive the {count} currently loaded settled thread? ({hidden} older unloaded threads will remain.)} other {Archive the {count} currently loaded settled threads? ({hidden} older unloaded threads will remain.)}}",
+  "719b676b6e14de6a": "You can restore them later in Settings → Projects & Archive.",
+  "35d81b9f4007f651": "{count, plural, one {Archived {count} settled thread} other {Archived {count} settled threads}}",
+  "9e3d8b12be2eb858": "{count, plural, one {Includes {count} delegated subagent thread.} other {Includes {count} delegated subagent threads.}}",
+  "a54ff90785bc20e2": "{count, plural, one {Failed to archive {count} thread} other {Failed to archive {count} threads}}",
+  "0ee1fe2e1ab78f21": "{message} (+{more} more)"
 }

@@ -70,7 +70,7 @@ import {
   type OlderSettledScope,
 } from "@prismux/client-runtime/state/threads";
 
-import { ChevronDownIcon, MessageSquareIcon, PlusIcon } from "lucide-react";
+import { ArchiveIcon, ChevronDownIcon, Loader2Icon, MessageSquareIcon, PlusIcon } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -126,6 +126,7 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNewProject } from "../hooks/useNewProject";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
+import { useProjectRemoval } from "../hooks/useProjectRemoval";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { registerCommands } from "../shortcuts/dispatcher";
@@ -158,7 +159,11 @@ import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
@@ -698,6 +703,7 @@ function useSidebarThreads(input: {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
     },
+    visibleSettledThreads,
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
@@ -1023,6 +1029,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     reorderActiveThread,
     markThreadUnread,
     archiveThread,
+    archiveThreadsBatch,
     deleteThread,
   } = useThreadActions();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -1370,6 +1377,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     canPinProjectGroup: canPinProject,
     setProjectGroupPinned,
   } = useProjectPin();
+  const { canRemoveProjectGroup, removeProjectGroup } = useProjectRemoval();
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
     void handleNewThread(scopeProjectRef(group.environmentId, group.id));
@@ -1396,6 +1404,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ]
                 : []),
               { id: "project-settings", label: gt("Project settings"), icon: "settings" },
+              {
+                id: "remove-project",
+                label: gt("Remove project"),
+                icon: "trash",
+                destructive: true,
+                separatorBefore: true,
+                disabled: !canRemoveProjectGroup(group),
+              },
             ],
             position,
             source,
@@ -1415,6 +1431,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return;
           case "project-settings":
             openProjectSettings(group);
+            return;
+          case "remove-project":
+            void removeProjectGroup(group);
             return;
         }
       })();
@@ -1445,6 +1464,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleWorkingShelf,
     projectFolders,
     toggleProjectFolder,
+    visibleSettledThreads,
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
@@ -2746,6 +2766,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
         }),
       );
+    }
+  });
+
+  const [archivingSettledBatch, setArchivingSettledBatch] = useState(false);
+  const archivingSettledBatchRef = useRef(false);
+  const settledEnvironmentRefs = [
+    ...new Set(visibleSettledThreads.map((thread) => thread.environmentId)),
+  ].map((environmentId) => ({ environmentId }));
+  const settledOperableEnvironments = useEnvironmentsWithScope(
+    settledEnvironmentRefs,
+    AuthOrchestrationOperateScope,
+  );
+  const archivableSettledThreads = visibleSettledThreads.filter(
+    (thread) =>
+      threadRuntimeCanArchive(thread.runtime) &&
+      settledOperableEnvironments.has(thread.environmentId),
+  );
+  const handleArchiveAllSettled = useStableCallback(async () => {
+    if (archivingSettledBatchRef.current || archivableSettledThreads.length === 0) return;
+    archivingSettledBatchRef.current = true;
+    setArchivingSettledBatch(true);
+    try {
+      const targets = archivableSettledThreads.map((thread) =>
+        scopeThreadRef(thread.environmentId, thread.id),
+      );
+      const childTargets = targets.flatMap((ref) =>
+        collectDelegatedChildThreadRefs(
+          scopedThreadKey(ref),
+          delegatedChildrenByParentRef.current,
+        ),
+      );
+      await archiveThreadsBatch(targets, {
+        hiddenSettledCount,
+        childTargets,
+      });
+    } finally {
+      archivingSettledBatchRef.current = false;
+      setArchivingSettledBatch(false);
     }
   });
 
@@ -4474,6 +4532,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   expanded: settledShelfExpanded,
                                   onToggle: toggleSettledShelf,
                                 }}
+                                trailingAction={
+                                  archivableSettledThreads.length > 0 || archivingSettledBatch ? (
+                                    <button
+                                      type="button"
+                                      data-testid="sidebar-settled-archive-all"
+                                      data-sidebar-action-for="shelf:settled"
+                                      disabled={archivingSettledBatch}
+                                      aria-busy={archivingSettledBatch || undefined}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        void handleArchiveAllSettled();
+                                      }}
+                                      className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 disabled:cursor-default disabled:opacity-60"
+                                    >
+                                      {archivingSettledBatch ? (
+                                        <Loader2Icon aria-hidden className="size-3 animate-spin" />
+                                      ) : (
+                                        <ArchiveIcon aria-hidden className="size-3" />
+                                      )}
+                                      <span>{gt("Archive all")}</span>
+                                    </button>
+                                  ) : undefined
+                                }
                               />,
                             );
                             break;
