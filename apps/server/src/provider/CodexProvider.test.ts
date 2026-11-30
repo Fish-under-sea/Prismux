@@ -447,13 +447,16 @@ it("restores Fast and Ultra Fast speed tiers for flagship GPT models when Codex 
   );
 });
 
-it("strips ELECTRON_RUN_AS_NODE from codexAppServerEnvironment without injecting an originator override", () => {
+it("strips ELECTRON_RUN_AS_NODE and PRISMUX_DAEMON_TOKEN from codexAppServerEnvironment without injecting an originator override", () => {
   const env = codexAppServerEnvironment({
     ELECTRON_RUN_AS_NODE: "1",
+    PRISMUX_DAEMON_TOKEN: "secret-loopback-token",
     CUSTOM_FLAG: "yes",
   });
   assert.strictEqual(env.ELECTRON_RUN_AS_NODE, undefined);
   assert.strictEqual(Object.prototype.hasOwnProperty.call(env, "ELECTRON_RUN_AS_NODE"), true);
+  assert.strictEqual(env.PRISMUX_DAEMON_TOKEN, undefined);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(env, "PRISMUX_DAEMON_TOKEN"), true);
   assert.strictEqual(
     Object.prototype.hasOwnProperty.call(env, "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"),
     false,
@@ -464,9 +467,11 @@ it("strips ELECTRON_RUN_AS_NODE from codexAppServerEnvironment without injecting
   const withExplicitOriginator = codexAppServerEnvironment({
     CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "custom_originator",
     ELECTRON_RUN_AS_NODE: "1",
+    PRISMUX_DAEMON_TOKEN: "secret-loopback-token",
   });
   assert.strictEqual(withExplicitOriginator.CODEX_INTERNAL_ORIGINATOR_OVERRIDE, "custom_originator");
   assert.strictEqual(withExplicitOriginator.ELECTRON_RUN_AS_NODE, undefined);
+  assert.strictEqual(withExplicitOriginator.PRISMUX_DAEMON_TOKEN, undefined);
 });
 
 it("identifies Codex app-server initialize handshake with native Codex CLI clientInfo", () => {

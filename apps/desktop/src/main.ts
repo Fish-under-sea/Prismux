@@ -16,6 +16,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -47,6 +48,7 @@ import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
 import * as DesktopAssets from "./app/DesktopAssets.ts";
 import * as DesktopPrimaryPaste from "./app/DesktopPrimaryPaste.ts";
 import * as DesktopBackendConfiguration from "./backend/DesktopBackendConfiguration.ts";
+import * as DesktopBackendManager from "./backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "./backend/DesktopBackendPool.ts";
 import * as DesktopLocalEnvironmentAuth from "./backend/DesktopLocalEnvironmentAuth.ts";
 import * as DesktopNetworkInterfaces from "./backend/DesktopNetworkInterfaces.ts";
@@ -680,8 +682,31 @@ const installPrismuxDispatchIpcBridge = Effect.fn("desktop.prismux.dispatchIpcBr
   );
 });
 
+const prepareLoopbackDaemonCredentials = Effect.fn(
+  "desktop.prismux.prepareLoopbackDaemonCredentials",
+)(function* () {
+  const net = yield* NetService.NetService;
+  const random = yield* SecureRandom.SecureRandom;
+  const portResult = yield* net.reserveLoopbackPort("127.0.0.1").pipe(Effect.option);
+  if (Option.isNone(portResult)) {
+    return;
+  }
+  const tokenBytes = yield* random.randomBytes(32);
+  const token = Hex.encode(tokenBytes);
+  DesktopBackendManager.setLoopbackDaemonCredentials({
+    url: `http://127.0.0.1:${portResult.value}`,
+    token,
+  });
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      DesktopBackendManager.setLoopbackDaemonCredentials(null);
+    }),
+  );
+});
+
 const mainProgram = Effect.scoped(
   Effect.gen(function* () {
+    yield* prepareLoopbackDaemonCredentials();
     yield* installPrismuxDispatchIpcBridge();
     yield* DesktopApp.program;
   }),

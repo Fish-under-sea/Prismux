@@ -72,6 +72,7 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
           CLAUDE_CODE_MESSAGING_SOCKET: "/tmp/host-claude.sock",
           CLAUDE_EFFORT: "high",
           ELECTRON_RUN_AS_NODE: "1",
+          PRISMUX_DAEMON_TOKEN: "secret-loopback-token",
           KEEP: "1",
         };
         const hostWithEntrypoint = {

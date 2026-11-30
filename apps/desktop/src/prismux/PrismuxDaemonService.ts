@@ -24,6 +24,7 @@ import * as NetService from "@prismux/core-shared/Net";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { makeComponentLogger } from "../app/DesktopObservability.ts";
+import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
@@ -625,14 +626,30 @@ const make = Effect.gen(function* () {
         }
         const entryPath = entryOption.value;
 
-        const portResult = yield* net.reserveLoopbackPort(DAEMON_HOST).pipe(Effect.option);
-        if (Option.isNone(portResult)) {
-          yield* logDaemonWarning("failed to reserve loopback port for prismux daemon");
-          return;
+        const preReserved = DesktopBackendManager.getLoopbackDaemonCredentials();
+        const preReservedPort =
+          preReserved !== null ? Number.parseInt(new URL(preReserved.url).port, 10) : Number.NaN;
+        let port: number;
+        let token: string;
+        if (
+          preReserved !== null &&
+          Number.isInteger(preReservedPort) &&
+          preReservedPort > 0 &&
+          preReservedPort <= 65535 &&
+          preReserved.token.length > 0
+        ) {
+          port = preReservedPort;
+          token = preReserved.token;
+        } else {
+          const portResult = yield* net.reserveLoopbackPort(DAEMON_HOST).pipe(Effect.option);
+          if (Option.isNone(portResult)) {
+            yield* logDaemonWarning("failed to reserve loopback port for prismux daemon");
+            return;
+          }
+          port = portResult.value;
+          const tokenBytes = yield* random.randomBytes(32);
+          token = Hex.encode(tokenBytes);
         }
-        const port = portResult.value;
-        const tokenBytes = yield* random.randomBytes(32);
-        const token = Hex.encode(tokenBytes);
         const baseUrl = `http://${DAEMON_HOST}:${port}`;
 
         const args: string[] = [

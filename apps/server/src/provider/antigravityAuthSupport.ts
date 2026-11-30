@@ -22,6 +22,7 @@ const localCliRemovedEnvironmentKeys = new Set([
   "AGY_CLI_DISABLE_AUTO_UPDATE",
   "PYTHONUNBUFFERED",
   "ELECTRON_RUN_AS_NODE",
+  "PRISMUX_DAEMON_TOKEN",
   // An inherited pipe whose owner exited makes Electron-as-Node print Crashpad errors to stderr.
   "CHROME_CRASHPAD_PIPE_NAME",
 ]);

@@ -353,13 +353,16 @@ class SpawnWorker {
     this.children.set(id, child);
     this.launching++;
     this.syncRef();
+    const rawEnv = rest.env ?? { ...process.env };
+    const { PRISMUX_DAEMON_TOKEN: _daemonToken, ...sanitizedEnv } = rawEnv;
     this.post({
       type: "spawn",
       id,
       command,
       args: [...args],
-      // A worker's process.env is a copy from when it started; children get the server's current one.
-      options: { ...rest, stdio, env: rest.env ?? { ...process.env } },
+      // A worker's process.env is a copy from when it started; children get the server's current one
+      // minus host-only loopback daemon credentials.
+      options: { ...rest, stdio, env: sanitizedEnv },
     });
     return child;
   }

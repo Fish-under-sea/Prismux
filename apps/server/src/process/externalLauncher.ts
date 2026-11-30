@@ -886,8 +886,13 @@ const launchAndUnref = Effect.fn("externalLauncher.launchAndUnref")(function* (
   onError: (cause: unknown) => ExternalLauncherError,
 ): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  // Inherited ELECTRON_RUN_AS_NODE would make Electron apps opened by this launcher run as Node and exit.
-  const { ELECTRON_RUN_AS_NODE: _runAsNode, ...env } = yield* HostProcess.Environment;
+  // Inherited ELECTRON_RUN_AS_NODE would make Electron apps opened by this launcher run as Node and exit,
+  // and PRISMUX_DAEMON_TOKEN is strictly internal to the embedded server.
+  const {
+    ELECTRON_RUN_AS_NODE: _runAsNode,
+    PRISMUX_DAEMON_TOKEN: _daemonToken,
+    ...env
+  } = yield* HostProcess.Environment;
   const command = ChildProcess.make(launch.command, launch.args, {
     ...launch.options,
     env: { ...env, ...launch.options.env },

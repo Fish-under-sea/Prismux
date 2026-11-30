@@ -345,6 +345,109 @@ const closeRun = (
 };
 
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+export interface LoopbackDaemonCredentials {
+  readonly url: string;
+  readonly token: string;
+}
+
+let activeLoopbackDaemonCredentials: LoopbackDaemonCredentials | null = null;
+
+/**
+ * Validates that a Prismux Daemon URL is strictly bound to IPv4 loopback (`http://127.0.0.1:<port>`).
+ * Rejects wildcard hosts, hostnames, LAN IPs, non-HTTP schemes, credentials, and query/hash payloads.
+ */
+export function normalizeLoopbackDaemonUrl(rawUrl: string | undefined): string | null {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== "http:" ||
+      parsed.hostname !== "127.0.0.1" ||
+      parsed.username.length > 0 ||
+      parsed.password.length > 0 ||
+      parsed.search.length > 0 ||
+      parsed.hash.length > 0 ||
+      (parsed.pathname !== "" && parsed.pathname !== "/")
+    ) {
+      return null;
+    }
+    const portNum = Number.parseInt(parsed.port, 10);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      return null;
+    }
+    return `http://127.0.0.1:${portNum}`;
+  } catch {
+    return null;
+  }
+}
+
+export function setLoopbackDaemonCredentials(credentials: LoopbackDaemonCredentials | null): void {
+  if (credentials === null) {
+    activeLoopbackDaemonCredentials = null;
+    return;
+  }
+  const normalizedUrl = normalizeLoopbackDaemonUrl(credentials.url);
+  const trimmedToken = credentials.token.trim();
+  if (normalizedUrl === null || trimmedToken.length === 0) {
+    activeLoopbackDaemonCredentials = null;
+    return;
+  }
+  activeLoopbackDaemonCredentials = {
+    url: normalizedUrl,
+    token: trimmedToken,
+  };
+}
+
+export function getLoopbackDaemonCredentials(): LoopbackDaemonCredentials | null {
+  return activeLoopbackDaemonCredentials;
+}
+
+/**
+ * Injects loopback-only `PRISMUX_DAEMON_URL` (`127.0.0.1`) and `PRISMUX_DAEMON_TOKEN`
+ * exclusively into the local embedded `apps/server` process environment (`fd3` bootstrap),
+ * while stripping them from non-local/WSL launches and rejecting non-`127.0.0.1` URLs.
+ */
+export function buildBackendSpawnEnv(
+  options: Pick<DesktopBackendStartConfig, "env" | "bootstrapDelivery" | "httpBaseUrl">,
+  credentialsOverride?: LoopbackDaemonCredentials | null,
+): Record<string, string | undefined> {
+  const nextEnv: Record<string, string | undefined> = { ...options.env };
+  const isLocalEmbeddedServer =
+    options.bootstrapDelivery === "fd3" && LOOPBACK_HOSTNAMES.has(options.httpBaseUrl.hostname);
+
+  if (!isLocalEmbeddedServer) {
+    delete nextEnv.PRISMUX_DAEMON_URL;
+    delete nextEnv.PRISMUX_DAEMON_TOKEN;
+    return nextEnv;
+  }
+
+  const candidate =
+    credentialsOverride !== undefined
+      ? credentialsOverride
+      : (activeLoopbackDaemonCredentials ??
+        (typeof options.env.PRISMUX_DAEMON_URL === "string" &&
+        typeof options.env.PRISMUX_DAEMON_TOKEN === "string"
+          ? {
+              url: options.env.PRISMUX_DAEMON_URL,
+              token: options.env.PRISMUX_DAEMON_TOKEN,
+            }
+          : null));
+
+  const normalizedUrl = candidate ? normalizeLoopbackDaemonUrl(candidate.url) : null;
+  const trimmedToken = candidate ? candidate.token.trim() : "";
+
+  if (normalizedUrl !== null && trimmedToken.length > 0) {
+    nextEnv.PRISMUX_DAEMON_URL = normalizedUrl;
+    nextEnv.PRISMUX_DAEMON_TOKEN = trimmedToken;
+  } else {
+    nextEnv.PRISMUX_DAEMON_URL = undefined;
+    nextEnv.PRISMUX_DAEMON_TOKEN = undefined;
+  }
+  return nextEnv;
+}
 // Windows takes about a second to fail a refused connection to a non-loopback address such as a
 // WSL distro IP, so one sequential poller notices readiness up to a second late.
 const STAGGERED_READINESS_POLLERS = 4;
@@ -479,7 +582,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
   }
   const command = ChildProcess.make(options.executablePath, options.args, {
     cwd: options.cwd,
-    env: options.env,
+    env: buildBackendSpawnEnv(options),
     extendEnv: options.extendEnv,
     stdin: options.bootstrapDelivery === "stdin" ? bootstrapStream : "ignore",
     stdout: options.captureOutput ? "pipe" : "inherit",

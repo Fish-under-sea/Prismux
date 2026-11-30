@@ -701,6 +701,7 @@ export const codexAppServerEnvironment = (
     ...environment,
   };
   next.ELECTRON_RUN_AS_NODE = undefined;
+  next.PRISMUX_DAEMON_TOKEN = undefined;
   return next;
 };
 

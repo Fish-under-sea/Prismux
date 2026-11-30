@@ -78,7 +78,9 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (Prismux itself, VS Code) would run as Node and exit.
+  // PRISMUX_DAEMON_TOKEN must never leak to external coding agents.
   delete baseEnvironment.ELECTRON_RUN_AS_NODE;
+  delete baseEnvironment.PRISMUX_DAEMON_TOKEN;
   const environment = yield* mergeProviderInstanceEnvironment(instanceEnvironment, baseEnvironment);
   const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))
     .CLAUDE_CODE_ENTRYPOINT;

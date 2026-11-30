@@ -789,4 +789,56 @@ describe("DesktopBackendManager", () => {
       assert.isTrue(yield* Deferred.isDone(teardownFinished));
     }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it("injects strictly 127.0.0.1 daemon credentials only into local fd3 server spawns and strips WSL/non-loopback", () => {
+    try {
+      assert.equal(
+        DesktopBackendManager.normalizeLoopbackDaemonUrl("http://127.0.0.1:4199/"),
+        "http://127.0.0.1:4199",
+      );
+      assert.equal(DesktopBackendManager.normalizeLoopbackDaemonUrl("http://0.0.0.0:4199"), null);
+      assert.equal(DesktopBackendManager.normalizeLoopbackDaemonUrl("http://localhost:4199"), null);
+      assert.equal(DesktopBackendManager.normalizeLoopbackDaemonUrl("https://127.0.0.1:4199"), null);
+      assert.equal(DesktopBackendManager.normalizeLoopbackDaemonUrl("http://192.168.1.5:4199"), null);
+
+      DesktopBackendManager.setLoopbackDaemonCredentials({
+        url: "http://127.0.0.1:4199",
+        token: "secret-loopback-token",
+      });
+
+      const localEnv = DesktopBackendManager.buildBackendSpawnEnv({
+        env: { FOO: "bar" },
+        bootstrapDelivery: "fd3",
+        httpBaseUrl: new URL("http://127.0.0.1:3773"),
+      });
+      assert.equal(localEnv.PRISMUX_DAEMON_URL, "http://127.0.0.1:4199");
+      assert.equal(localEnv.PRISMUX_DAEMON_TOKEN, "secret-loopback-token");
+      assert.equal(localEnv.FOO, "bar");
+
+      const wslEnv = DesktopBackendManager.buildBackendSpawnEnv({
+        env: {
+          FOO: "bar",
+          PRISMUX_DAEMON_URL: "http://127.0.0.1:4199",
+          PRISMUX_DAEMON_TOKEN: "secret-loopback-token",
+        },
+        bootstrapDelivery: "stdin",
+        httpBaseUrl: new URL("http://172.20.10.2:3773"),
+      });
+      assert.equal(wslEnv.PRISMUX_DAEMON_URL, undefined);
+      assert.equal(wslEnv.PRISMUX_DAEMON_TOKEN, undefined);
+
+      const badOverrideEnv = DesktopBackendManager.buildBackendSpawnEnv(
+        {
+          env: { FOO: "bar" },
+          bootstrapDelivery: "fd3",
+          httpBaseUrl: new URL("http://127.0.0.1:3773"),
+        },
+        { url: "http://192.168.1.99:4199", token: "secret" },
+      );
+      assert.equal(badOverrideEnv.PRISMUX_DAEMON_URL, undefined);
+      assert.equal(badOverrideEnv.PRISMUX_DAEMON_TOKEN, undefined);
+    } finally {
+      DesktopBackendManager.setLoopbackDaemonCredentials(null);
+    }
+  });
 });

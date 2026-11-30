@@ -38,6 +38,7 @@ describe("Antigravity compliant local-cli process environment", () => {
       agy_cli_disable_auto_update: "0",
       PYTHONUNBUFFERED: "0",
       ELECTRON_RUN_AS_NODE: "1",
+      PRISMUX_DAEMON_TOKEN: "secret-loopback-token",
       CHROME_CRASHPAD_PIPE_NAME: "\\\\.\\pipe\\crashpad_50144_ZUJNJELFHHXPBIRT",
       chrome_crashpad_pipe_name: "\\\\.\\pipe\\crashpad_stale_alias",
       CUSTOM_SETTING: "keep-this",
@@ -71,6 +72,7 @@ describe("Antigravity compliant local-cli process environment", () => {
     expect(spawn.env?.BROWSER).toBeUndefined();
     expect(spawn.env?.AGY_ACP_FORCE_FILE_STORAGE).toBeUndefined();
     expect(spawn.env?.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    expect(spawn.env?.PRISMUX_DAEMON_TOKEN).toBeUndefined();
     expect(spawn.env?.CHROME_CRASHPAD_PIPE_NAME).toBeUndefined();
   });
 
