@@ -25,6 +25,41 @@ export type GlassRegionId = "surface" | "card" | "overlay" | "control";
 
 export type ThinkingGlassMode = "off" | "glass" | "native";
 
+export type ThinkingIndicatorMode = "default" | "custom";
+
+export interface ThinkingIndicatorConfig {
+  /** 'default' uses built-in PRTS neuron icon; 'custom' uses user-imported compressed GIF. */
+  mode: ThinkingIndicatorMode;
+  /** Display height in px inside WorkingTimelineRow (28-48, default 36). */
+  displaySizePx: number;
+  /** Enables `image-rendering: pixelated` for crisp small/pixel-art sprites (auto-true for <= 64px). */
+  pixelCrisp: boolean;
+  /** Content-hash revision identifier for Daemon-persisted asset cache busting ('' when unset). */
+  revision: string;
+  /** Optimized GIF width in px (0 when unset). */
+  width: number;
+  /** Optimized GIF height in px (0 when unset). */
+  height: number;
+  /** Original uploaded GIF width in px (0 when unset). */
+  originalWidth: number;
+  /** Original uploaded GIF height in px (0 when unset). */
+  originalHeight: number;
+  /** Original uploaded GIF byte size (0 when unset). */
+  originalBytes: number;
+  /** Optimized GIF byte size (0 when unset). */
+  optimizedBytes: number;
+  /** Optimized frame count (0 when unset). */
+  frameCount: number;
+  /** Original frame count before deduplication / frame throttling. */
+  originalFrameCount?: number;
+  /** Total loop animation duration in ms. */
+  durationMs?: number;
+  /** Bounded pure-Web offline fallback GIF data URL (never persisted to Daemon appearance.json). */
+  inlineGifDataUrl?: string;
+  /** Bounded pure-Web offline fallback static first-frame PNG data URL. */
+  inlineStaticDataUrl?: string;
+}
+
 export type SidebarCornerRadius = "native" | 6 | 12 | 20;
 
 export type GlassSurfaceId =
@@ -204,6 +239,10 @@ export interface AppearanceConfig {
   caretColor: string;
   /** Independent light/dark text palettes and global/code font families. */
   typography: AppearanceTypography;
+  /** Skip the 5s Prismux boot splash immediately on cold start (0ms fast-path, 0 LLM token overhead). */
+  skipBootSplash: boolean;
+  /** Custom animated GIF indicator shown beside "正在处理，用时 X秒 ···" in the chat timeline. */
+  thinkingIndicator: ThinkingIndicatorConfig;
 }
 
 export type DeepPartialAppearanceConfig = {
@@ -223,7 +262,9 @@ export type DeepPartialAppearanceConfig = {
                 codeFontFamily?: string;
                 fontWeight?: number;
               }
-            : AppearanceConfig[K];
+            : K extends "thinkingIndicator"
+              ? Partial<ThinkingIndicatorConfig>
+              : AppearanceConfig[K];
 };
 
 export const WB_THEME_FORMAT = "prismux.wb-theme" as const;
@@ -513,6 +554,30 @@ export const GLASS_THEME_BASE_META: readonly GlassThemeBaseDescriptor[] = [
   },
 ] as const;
 
+export const THINKING_INDICATOR_LIMITS = {
+  displaySizeMin: 28,
+  displaySizeMax: 48,
+  defaultDisplaySizePx: 36,
+  maxUploadBytes: 15 * 1024 * 1024,
+  maxStoredGifBytes: 512 * 1024,
+  targetBudgetBytes: 320 * 1024,
+  maxInlineDataUrlChars: 480 * 1024,
+} as const;
+
+export const DEFAULT_THINKING_INDICATOR_CONFIG: ThinkingIndicatorConfig = {
+  mode: "default",
+  displaySizePx: THINKING_INDICATOR_LIMITS.defaultDisplaySizePx,
+  pixelCrisp: false,
+  revision: "",
+  width: 0,
+  height: 0,
+  originalWidth: 0,
+  originalHeight: 0,
+  originalBytes: 0,
+  optimizedBytes: 0,
+  frameCount: 0,
+};
+
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   themeMode: "glass",
   glassBasePolarity: "dark",
@@ -578,4 +643,6 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
     fontFamily: "",
     codeFontFamily: "",
   },
+  skipBootSplash: false,
+  thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
 };

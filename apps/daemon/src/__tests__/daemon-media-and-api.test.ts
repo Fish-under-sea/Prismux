@@ -3819,3 +3819,189 @@ test("Web wallpaper bridge deduplicates and caps pausedRafQueue and prunes close
     "actively playing detached Audio must stay tracked"
   );
 });
+
+test("Appearance skipBootSplash persistence and /v1/appearance/thinking-gif PUT/GET/static/ETag/DELETE lifecycle", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "prismux-thinking-gif-"));
+  tempDirs.push(dataDir);
+
+  // Minimal valid 2x2 GIF89a and 1x1 PNG buffers
+  const validGif = Buffer.from(
+    "R0lGODlhAgACAIABAP8AAP///yH5BAEAAAEALAAAAAACAAIAAAICRFIAOw==",
+    "base64"
+  );
+  const validPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64"
+  );
+
+  const authToken = "thinking-gif-test-token";
+  const daemon1 = new PrismuxDaemon({
+    headless: true,
+    host: "127.0.0.1",
+    port: 0,
+    dataDir,
+    authToken
+  });
+  const ready1 = await daemon1.start();
+
+  try {
+    // 1. Default appearance has skipBootSplash=false and default thinkingIndicator (displaySizePx=36)
+    const initialRes = await fetch(`${ready1.httpUrl}/v1/appearance`, {
+      headers: { Authorization: `Bearer ${authToken}` }
+    });
+    assert.equal(initialRes.status, 200);
+    const initialJson = (await initialRes.json()) as Record<string, unknown>;
+    assert.equal(initialJson["skipBootSplash"], false);
+    const initThinking = initialJson["thinkingIndicator"] as Record<string, unknown>;
+    assert.equal(initThinking["mode"], "default");
+    assert.equal(initThinking["displaySizePx"], 36);
+
+    // 2. GET before upload returns 404
+    const missingRes = await fetch(
+      `${ready1.httpUrl}/v1/appearance/thinking-gif?token=${encodeURIComponent(authToken)}`
+    );
+    assert.equal(missingRes.status, 404);
+
+    // 3. Reject invalid GIF magic (PNG uploaded as GIF) with 400
+    const badMagicRes = await fetch(`${ready1.httpUrl}/v1/appearance/thinking-gif`, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        Authorization: `Bearer ${authToken}`
+      },
+      body: JSON.stringify({ gifBase64: validPng.toString("base64") })
+    });
+    assert.equal(badMagicRes.status, 400);
+
+    // 4. Reject oversized GIF (> 512 KB) with 413
+    const hugeGif = Buffer.alloc(520 * 1024, 0);
+    hugeGif.write("GIF89a", 0, "ascii");
+    hugeGif.writeUInt16LE(16, 6);
+    hugeGif.writeUInt16LE(16, 8);
+    const oversizedRes = await fetch(`${ready1.httpUrl}/v1/appearance/thinking-gif`, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        Authorization: `Bearer ${authToken}`
+      },
+      body: JSON.stringify({ gifBase64: hugeGif.toString("base64") })
+    });
+    assert.equal(oversizedRes.status, 413);
+
+    // 5. Upload valid GIF + static PNG -> persisted atomically on disk & updates appearance.json
+    const uploadRes = await fetch(`${ready1.httpUrl}/v1/appearance/thinking-gif`, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        Authorization: `Bearer ${authToken}`
+      },
+      body: JSON.stringify({
+        gifBase64: validGif.toString("base64"),
+        staticPngBase64: validPng.toString("base64"),
+        originalWidth: 320,
+        originalHeight: 320,
+        originalBytes: 1_200_000,
+        frameCount: 18,
+        originalFrameCount: 48,
+        durationMs: 1200,
+        displaySizePx: 44,
+        pixelCrisp: true
+      })
+    });
+    assert.equal(uploadRes.status, 200);
+    const uploadJson = (await uploadRes.json()) as Record<string, unknown>;
+    assert.equal(uploadJson["ok"], true);
+    const uploadedIndicator = uploadJson["thinkingIndicator"] as Record<string, unknown>;
+    assert.equal(uploadedIndicator["mode"], "custom");
+    assert.equal(uploadedIndicator["width"], 2);
+    assert.equal(uploadedIndicator["height"], 2);
+    assert.equal(uploadedIndicator["displaySizePx"], 44);
+    assert.equal(uploadedIndicator["pixelCrisp"], true);
+    assert.equal(uploadedIndicator["frameCount"], 18);
+    const revision = uploadedIndicator["revision"] as string;
+    assert.ok(typeof revision === "string" && revision.length >= 8);
+
+    // 6. GET animated GIF & static PNG via query token, verify headers + ETag 304
+    const getGifRes = await fetch(
+      `${ready1.httpUrl}/v1/appearance/thinking-gif?v=${encodeURIComponent(revision)}&token=${encodeURIComponent(authToken)}`
+    );
+    assert.equal(getGifRes.status, 200);
+    assert.equal(getGifRes.headers.get("content-type"), "image/gif");
+    assert.match(getGifRes.headers.get("cache-control") ?? "", /immutable/);
+    const etag = getGifRes.headers.get("etag");
+    assert.ok(etag);
+    const fetchedGifBytes = Buffer.from(await getGifRes.arrayBuffer());
+    assert.deepEqual(fetchedGifBytes, validGif);
+
+    const notModifiedRes = await fetch(
+      `${ready1.httpUrl}/v1/appearance/thinking-gif?v=${encodeURIComponent(revision)}&token=${encodeURIComponent(authToken)}`,
+      { headers: { "if-none-match": etag } }
+    );
+    assert.equal(notModifiedRes.status, 304);
+
+    const getStaticRes = await fetch(
+      `${ready1.httpUrl}/v1/appearance/thinking-gif/static?v=${encodeURIComponent(revision)}&token=${encodeURIComponent(authToken)}`
+    );
+    assert.equal(getStaticRes.status, 200);
+    assert.equal(getStaticRes.headers.get("content-type"), "image/png");
+    const fetchedPngBytes = Buffer.from(await getStaticRes.arrayBuffer());
+    assert.deepEqual(fetchedPngBytes, validPng);
+
+    // 7. Persist skipBootSplash = true via PUT /v1/appearance
+    const putSkipRes = await fetch(`${ready1.httpUrl}/v1/appearance`, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        Authorization: `Bearer ${authToken}`
+      },
+      body: JSON.stringify({ skipBootSplash: true })
+    });
+    assert.equal(putSkipRes.status, 200);
+    const putSkipJson = (await putSkipRes.json()) as Record<string, unknown>;
+    assert.equal(putSkipJson["skipBootSplash"], true);
+  } finally {
+    await daemon1.stop();
+  }
+
+  // 8. Restart daemon on same dataDir -> skipBootSplash & thinkingIndicator & disk assets survive
+  const daemon2 = new PrismuxDaemon({
+    headless: true,
+    host: "127.0.0.1",
+    port: 0,
+    dataDir,
+    authToken
+  });
+  const ready2 = await daemon2.start();
+  cleanups.push(async () => {
+    await daemon2.stop();
+  });
+
+  const persistedRes = await fetch(`${ready2.httpUrl}/v1/appearance`, {
+    headers: { Authorization: `Bearer ${authToken}` }
+  });
+  assert.equal(persistedRes.status, 200);
+  const persistedJson = (await persistedRes.json()) as Record<string, unknown>;
+  assert.equal(persistedJson["skipBootSplash"], true);
+  const persistedIndicator = persistedJson["thinkingIndicator"] as Record<string, unknown>;
+  assert.equal(persistedIndicator["mode"], "custom");
+  assert.equal(persistedIndicator["displaySizePx"], 44);
+  assert.equal(persistedIndicator["pixelCrisp"], true);
+
+  // 9. DELETE /v1/appearance/thinking-gif removes disk files and resets indicator to default
+  const deleteRes = await fetch(`${ready2.httpUrl}/v1/appearance/thinking-gif`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${authToken}` }
+  });
+  assert.equal(deleteRes.status, 200);
+  const deleteJson = (await deleteRes.json()) as Record<string, unknown>;
+  assert.equal(deleteJson["deleted"], true);
+  const resetIndicator = deleteJson["thinkingIndicator"] as Record<string, unknown>;
+  assert.equal(resetIndicator["mode"], "default");
+  assert.equal(resetIndicator["revision"], "");
+  assert.equal(resetIndicator["displaySizePx"], 44);
+
+  const afterDeleteRes = await fetch(
+    `${ready2.httpUrl}/v1/appearance/thinking-gif?token=${encodeURIComponent(authToken)}`
+  );
+  assert.equal(afterDeleteRes.status, 404);
+});

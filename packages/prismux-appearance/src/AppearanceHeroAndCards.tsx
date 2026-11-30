@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState, type ChangeEvent, type ReactNod
 import {
   DEFAULT_APPEARANCE_CONFIG,
   DEFAULT_GLASS_ZONES,
+  DEFAULT_THINKING_INDICATOR_CONFIG,
   DEFAULT_TYPOGRAPHY_FALLBACKS,
   GLASS_REGION_LIMITS,
   GLASS_THEME_BASE_META,
@@ -30,9 +31,24 @@ import {
   serializeWbThemeSnapshot,
 } from "./themeSnapshot.js";
 import { normalizeHex } from "./colorUtils.js";
+import { BootSplashCard, type BootSplashCardProps } from "./BootSplashCard.js";
 import { CelestialThemeCapsule } from "./CelestialThemeCapsule.js";
 import { FloatingColorPopover } from "./FloatingColorPopover.js";
 import { GlassZoneConfigurator } from "./GlassZoneConfigurator.js";
+import {
+  ThinkingIndicatorCard,
+  type ThinkingGifResolvedUrls,
+  type ThinkingIndicatorCardProps,
+} from "./ThinkingIndicatorCard.js";
+import type { ThinkingGifOptimizationResult } from "./thinkingGifOptimizer.js";
+
+export {
+  BootSplashCard,
+  ThinkingIndicatorCard,
+  type BootSplashCardProps,
+  type ThinkingGifResolvedUrls,
+  type ThinkingIndicatorCardProps,
+};
 
 export type ActiveColorPickerSlot =
   | { kind: "accent" }
@@ -1722,6 +1738,8 @@ function createFactoryDefaultAppearance(): AppearanceConfig {
       light: { ...DEFAULT_APPEARANCE_CONFIG.typography.light },
       dark: { ...DEFAULT_APPEARANCE_CONFIG.typography.dark },
     },
+    skipBootSplash: DEFAULT_APPEARANCE_CONFIG.skipBootSplash,
+    thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
   };
 }
 
@@ -1901,33 +1919,7 @@ export function ThemeSnapshotCard({
 
   const handleReset = () => {
     setErrorMessage("");
-    onChange({
-      ...DEFAULT_APPEARANCE_CONFIG,
-      glassRegions: {
-        surface: { ...DEFAULT_APPEARANCE_CONFIG.glassRegions.surface },
-        card: { ...DEFAULT_APPEARANCE_CONFIG.glassRegions.card },
-        overlay: { ...DEFAULT_APPEARANCE_CONFIG.glassRegions.overlay },
-        control: { ...DEFAULT_APPEARANCE_CONFIG.glassRegions.control },
-      },
-      perSurfaceOverrides: {},
-      glassZones: {
-        shellFrame: { ...DEFAULT_GLASS_ZONES.shellFrame },
-        rightSidebar: { ...DEFAULT_GLASS_ZONES.rightSidebar },
-        mainCanvas: { ...DEFAULT_GLASS_ZONES.mainCanvas },
-        workPanels: { ...DEFAULT_GLASS_ZONES.workPanels },
-        composer: { ...DEFAULT_GLASS_ZONES.composer },
-        overlays: { ...DEFAULT_GLASS_ZONES.overlays },
-        userBubble: { ...DEFAULT_GLASS_ZONES.userBubble },
-        overviewPanel: { ...DEFAULT_GLASS_ZONES.overviewPanel },
-      },
-      sidebarSquareCorners: { ...DEFAULT_APPEARANCE_CONFIG.sidebarSquareCorners },
-      uiColorCustom: { ...DEFAULT_APPEARANCE_CONFIG.uiColorCustom },
-      typography: {
-        ...DEFAULT_APPEARANCE_CONFIG.typography,
-        light: { ...DEFAULT_APPEARANCE_CONFIG.typography.light },
-        dark: { ...DEFAULT_APPEARANCE_CONFIG.typography.dark },
-      },
-    });
+    onChange(createFactoryDefaultAppearance());
     setStatusMessage("已恢复出厂外观默认配置。");
   };
 
@@ -1988,6 +1980,16 @@ export interface AppearanceHeroAndCardsProps {
   showCornersCard?: boolean;
   showUiColorsCard?: boolean;
   showSnapshotCard?: boolean;
+  showThinkingIndicatorCard?: boolean;
+  showBootSplashCard?: boolean;
+  thinkingGifUrls?: ThinkingGifResolvedUrls | null;
+  defaultThinkingIconSrc?: string;
+  defaultThinkingStaticSrc?: string;
+  onUploadThinkingGif?: (
+    result: ThinkingGifOptimizationResult,
+  ) => Promise<AppearanceConfig | void> | AppearanceConfig | void;
+  onResetThinkingGif?: () => Promise<AppearanceConfig | void> | AppearanceConfig | void;
+  onPreviewBootSplash?: () => void;
   systemFonts?: readonly string[];
   systemFontsLoading?: boolean;
   onRefreshSystemFonts?: () => void;
@@ -2000,7 +2002,8 @@ export interface AppearanceHeroAndCardsProps {
 
 /**
  * Composable Prismux Appearance stack coordinating a single shared FloatingColorPopover across
- * ThemeHeroCard, LiquidGlassCard, UiColorsCard, TypographyCard, and ThemeSnapshotCard.
+ * ThemeHeroCard, LiquidGlassCard, ThinkingIndicatorCard, BootSplashCard, UiColorsCard,
+ * TypographyCard, and ThemeSnapshotCard.
  */
 export function AppearanceHeroAndCards({
   config,
@@ -2011,6 +2014,14 @@ export function AppearanceHeroAndCards({
   showCornersCard: _deprecatedShowCornersCard = false,
   showUiColorsCard = true,
   showSnapshotCard = true,
+  showThinkingIndicatorCard = true,
+  showBootSplashCard = true,
+  thinkingGifUrls = null,
+  defaultThinkingIconSrc,
+  defaultThinkingStaticSrc,
+  onUploadThinkingGif,
+  onResetThinkingGif,
+  onPreviewBootSplash,
   systemFonts = [],
   systemFontsLoading = false,
   onRefreshSystemFonts,
@@ -2140,6 +2151,28 @@ export function AppearanceHeroAndCards({
         onRefreshSystemFonts={onRefreshSystemFonts}
         showUiColorsAndCaret={!showUiColorsCard}
       />
+
+      {showThinkingIndicatorCard ? (
+        <ThinkingIndicatorCard
+          config={config}
+          onChange={onChange}
+          thinkingGifUrls={thinkingGifUrls}
+          defaultThinkingIconSrc={defaultThinkingIconSrc}
+          defaultThinkingStaticSrc={defaultThinkingStaticSrc}
+          onUploadThinkingGif={onUploadThinkingGif}
+          onResetThinkingGif={onResetThinkingGif}
+          compact={size === "compact"}
+        />
+      ) : null}
+
+      {showBootSplashCard ? (
+        <BootSplashCard
+          config={config}
+          onChange={onChange}
+          onPreviewBootSplash={onPreviewBootSplash}
+          compact={size === "compact"}
+        />
+      ) : null}
 
       {showSnapshotCard ? (
         <ThemeSnapshotCard

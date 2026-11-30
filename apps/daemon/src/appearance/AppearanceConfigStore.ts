@@ -14,7 +14,24 @@ export type GlassThemeBase =
   | "ocean-caustics"
   | "gilded-lunar";
 export type ThinkingGlassMode = "off" | "glass" | "native";
+export type ThinkingIndicatorMode = "default" | "custom";
 export type SidebarCornerRadius = "native" | 6 | 12 | 20;
+
+export interface PersistedThinkingIndicatorConfig {
+  mode: ThinkingIndicatorMode;
+  displaySizePx: number;
+  pixelCrisp: boolean;
+  revision: string;
+  width: number;
+  height: number;
+  originalWidth: number;
+  originalHeight: number;
+  originalBytes: number;
+  optimizedBytes: number;
+  frameCount: number;
+  originalFrameCount?: number;
+  durationMs?: number;
+}
 
 export interface GlassRegionConfig {
   op: number;
@@ -179,6 +196,8 @@ export interface PersistedAppearanceConfig {
   uiColorCustom: UiCustomColors;
   caretColor: string;
   typography: AppearanceTypography;
+  skipBootSplash: boolean;
+  thinkingIndicator: PersistedThinkingIndicatorConfig;
   wallpaper: PersistedWallpaperState;
 }
 
@@ -267,6 +286,85 @@ function normalizeGlassThemeBase(value: unknown, fallback: GlassThemeBase): Glas
 
 function normalizeThinkingMode(value: unknown, fallback: ThinkingGlassMode): ThinkingGlassMode {
   return value === "off" || value === "glass" || value === "native" ? value : fallback;
+}
+
+const SAFE_THINKING_REVISION_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export function createDefaultThinkingIndicatorConfig(): PersistedThinkingIndicatorConfig {
+  return {
+    mode: "default",
+    displaySizePx: 36,
+    pixelCrisp: false,
+    revision: "",
+    width: 0,
+    height: 0,
+    originalWidth: 0,
+    originalHeight: 0,
+    originalBytes: 0,
+    optimizedBytes: 0,
+    frameCount: 0
+  };
+}
+
+function normalizeThinkingIndicator(
+  raw: unknown,
+  fallback: PersistedThinkingIndicatorConfig
+): PersistedThinkingIndicatorConfig {
+  if (!isPlainRecord(raw)) {
+    return { ...fallback };
+  }
+  const mode: ThinkingIndicatorMode =
+    raw["mode"] === "custom" || raw["mode"] === "default" ? raw["mode"] : fallback.mode;
+  const displaySizePx = Math.round(
+    clampNumber(raw["displaySizePx"], 28, 48, fallback.displaySizePx)
+  );
+  const pixelCrisp = readBoolean(raw["pixelCrisp"], fallback.pixelCrisp);
+  const revisionRaw = raw["revision"];
+  const revision =
+    revisionRaw === undefined
+      ? fallback.revision
+      : typeof revisionRaw === "string" && SAFE_THINKING_REVISION_RE.test(revisionRaw.trim())
+        ? revisionRaw.trim()
+        : "";
+  const width = Math.round(clampNumber(raw["width"], 0, 4096, fallback.width));
+  const height = Math.round(clampNumber(raw["height"], 0, 4096, fallback.height));
+  const originalWidth = Math.round(
+    clampNumber(raw["originalWidth"], 0, 16384, fallback.originalWidth)
+  );
+  const originalHeight = Math.round(
+    clampNumber(raw["originalHeight"], 0, 16384, fallback.originalHeight)
+  );
+  const originalBytes = Math.round(
+    clampNumber(raw["originalBytes"], 0, 30 * 1024 * 1024, fallback.originalBytes)
+  );
+  const optimizedBytes = Math.round(
+    clampNumber(raw["optimizedBytes"], 0, 1024 * 1024, fallback.optimizedBytes)
+  );
+  const frameCount = Math.round(clampNumber(raw["frameCount"], 0, 2000, fallback.frameCount));
+  const originalFrameCount =
+    raw["originalFrameCount"] !== undefined
+      ? Math.round(clampNumber(raw["originalFrameCount"], 0, 10000, fallback.originalFrameCount ?? 0))
+      : fallback.originalFrameCount;
+  const durationMs =
+    raw["durationMs"] !== undefined
+      ? Math.round(clampNumber(raw["durationMs"], 0, 600_000, fallback.durationMs ?? 0))
+      : fallback.durationMs;
+
+  return {
+    mode,
+    displaySizePx,
+    pixelCrisp,
+    revision,
+    width,
+    height,
+    originalWidth,
+    originalHeight,
+    originalBytes,
+    optimizedBytes,
+    frameCount,
+    ...(originalFrameCount !== undefined && originalFrameCount > 0 ? { originalFrameCount } : {}),
+    ...(durationMs !== undefined && durationMs > 0 ? { durationMs } : {})
+  };
 }
 
 function normalizeCornerRadius(
@@ -493,6 +591,8 @@ export function createDefaultAppearanceConfig(): PersistedAppearanceConfig {
       fontFamily: "",
       codeFontFamily: ""
     },
+    skipBootSplash: false,
+    thinkingIndicator: createDefaultThinkingIndicatorConfig(),
     wallpaper: {
       selectedId: null,
       playing: true,
@@ -789,7 +889,7 @@ export function mergeAppearanceConfig(
   const fontWeightRaw = typoRaw["fontWeight"];
   const nextFontWeight =
     typeof fontWeightRaw === "number" && Number.isFinite(fontWeightRaw)
-      ? clampNumber(fontWeightRaw, 100, 900, 400)
+      ? Math.round(clampNumber(fontWeightRaw, 300, 700, 400))
       : base.typography.fontWeight;
 
   const rightCornerRaw = rawPatch["rightSidebarCornerRadius"];
@@ -965,6 +1065,11 @@ export function mergeAppearanceConfig(
       ),
       ...(nextFontWeight !== undefined ? { fontWeight: nextFontWeight } : {})
     },
+    skipBootSplash: readBoolean(rawPatch["skipBootSplash"], base.skipBootSplash),
+    thinkingIndicator:
+      "thinkingIndicator" in rawPatch
+        ? normalizeThinkingIndicator(rawPatch["thinkingIndicator"], base.thinkingIndicator)
+        : base.thinkingIndicator,
     wallpaper: {
       selectedId: nextSelectedId,
       ...(nextSelectedWallpaperType !== undefined
@@ -1182,13 +1287,15 @@ function writeJsonAtomic(filePath: string, payload: unknown): void {
  * Atomic, corruption-tolerant persistence manager for `<dataDir>/appearance.json`.
  */
 export class AppearanceConfigStore {
+  readonly dataDir: string;
   readonly filePath: string;
   private cached: PersistedAppearanceConfig | null = null;
   private recoveredAtLoad = false;
   private legacyAdvancedEnginePending = false;
 
   constructor(options: AppearanceConfigStoreOptions) {
-    this.filePath = NodePath.join(NodePath.resolve(options.dataDir), "appearance.json");
+    this.dataDir = NodePath.resolve(options.dataDir);
+    this.filePath = NodePath.join(this.dataDir, "appearance.json");
   }
 
   isLegacyAdvancedEngineMigrationPending(): boolean {

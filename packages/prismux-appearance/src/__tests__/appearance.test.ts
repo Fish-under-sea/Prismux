@@ -77,7 +77,12 @@ import {
   InlineAppearanceStudio,
   type InlineAppearanceStudioProps,
 } from "../InlineAppearanceStudio.js";
-import { LiquidGlassCard, ThemePaletteCard } from "../AppearanceHeroAndCards.js";
+import {
+  BootSplashCard,
+  LiquidGlassCard,
+  ThemePaletteCard,
+  ThinkingIndicatorCard,
+} from "../AppearanceHeroAndCards.js";
 import {
   exportWbThemeSnapshot,
   importWbThemeSnapshot,
@@ -4899,5 +4904,117 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
         `ThemePaletteCard omitted systemAccent should match polarity default ${expectedDefault} in ${mode}`,
       );
     }
+  });
+
+  it("renders synced BootSplashCard and ThinkingIndicatorCard in both full settings and compact InlineAppearanceStudio with reduced-motion static PNG source & .wb-theme stripping", () => {
+    const noop = () => {};
+    const customConfig = normalizeAppearanceConfig({
+      skipBootSplash: true,
+      thinkingIndicator: {
+        mode: "custom",
+        displaySizePx: 40,
+        pixelCrisp: true,
+        revision: "rev-abc123",
+        width: 48,
+        height: 48,
+        originalWidth: 480,
+        originalHeight: 480,
+        originalBytes: 1_820_000,
+        optimizedBytes: 64_000,
+        frameCount: 24,
+        inlineGifDataUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+        inlineStaticDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      },
+    });
+    const urls = {
+      animatedUrl: "http://127.0.0.1:49200/v1/appearance/thinking-gif?v=rev-abc123",
+      staticUrl: "http://127.0.0.1:49200/v1/appearance/thinking-gif/static?v=rev-abc123",
+    };
+
+    const fullThinkingHtml = renderToStaticMarkup(
+      createElement(ThinkingIndicatorCard, {
+        config: customConfig,
+        onChange: noop,
+        thinkingGifUrls: urls,
+      }),
+    );
+    const fullBootHtml = renderToStaticMarkup(
+      createElement(BootSplashCard, {
+        config: customConfig,
+        onChange: noop,
+      }),
+    );
+    const inlineHtml = renderToStaticMarkup(
+      createElement(InlineAppearanceStudio, {
+        config: customConfig,
+        onChange: noop,
+        thinkingGifUrls: urls,
+      }),
+    );
+
+    for (const [label, html] of [
+      ["ThinkingIndicatorCard", fullThinkingHtml],
+      ["InlineAppearanceStudio", inlineHtml],
+    ] as const) {
+      assert.ok(html.includes('data-pmx-thinking-indicator-section="1"'), `${label} missing section`);
+      assert.ok(html.includes('data-pmx-thinking-preview-bar="1"'), `${label} missing preview bar`);
+      assert.ok(html.includes("正在处理，用时"), `${label} missing preview status text`);
+      assert.ok(
+        html.includes('media="(prefers-reduced-motion: reduce)"'),
+        `${label} missing reduced-motion <source>`,
+      );
+      assert.ok(html.includes(urls.animatedUrl), `${label} missing custom animated URL`);
+      assert.ok(html.includes(urls.staticUrl), `${label} missing custom static PNG URL`);
+      assert.ok(html.includes("image-rendering:pixelated"), `${label} missing pixel-crisp style`);
+      assert.ok(html.includes("height:40px"), `${label} missing live displaySizePx`);
+      assert.ok(html.includes("max-width:66px"), `${label} missing proportional max-width`);
+      assert.ok(html.includes("24 帧"), `${label} missing compression stats summary`);
+      assert.ok(html.includes("像素锐利"), `${label} missing pixel-crisp badge/label`);
+      assert.ok(html.includes('data-pmx-thinking-reset="1"'), `${label} missing reset button`);
+    }
+
+    for (const [label, html] of [
+      ["BootSplashCard", fullBootHtml],
+      ["InlineAppearanceStudio", inlineHtml],
+    ] as const) {
+      assert.ok(html.includes('data-pmx-boot-splash-section="1"'), `${label} missing boot section`);
+      assert.ok(
+        html.includes('data-pmx-skip-boot-splash-toggle="1"'),
+        `${label} missing auto-skip toggle`,
+      );
+      assert.ok(html.includes('aria-checked="true"'), `${label} toggle must reflect skipBootSplash=true`);
+      assert.ok(html.includes('data-pmx-preview-boot-splash="1"'), `${label} missing 5s preview button`);
+      assert.ok(html.includes("预览开屏演播（5s）"), `${label} missing preview button label`);
+    }
+
+    // Verify .wb-theme export/import strips non-portable binary/revision fields while keeping portable preferences
+    const exported = exportWbThemeSnapshot(customConfig, { name: "Test Theme" });
+    assert.equal(exported.appearance.skipBootSplash, true);
+    assert.equal(exported.appearance.thinkingIndicator.mode, "default");
+    assert.equal(exported.appearance.thinkingIndicator.displaySizePx, 40);
+    assert.equal(exported.appearance.thinkingIndicator.pixelCrisp, true);
+    assert.equal(exported.appearance.thinkingIndicator.revision, "");
+    assert.equal(exported.appearance.thinkingIndicator.inlineGifDataUrl, undefined);
+    assert.equal(exported.appearance.thinkingIndicator.inlineStaticDataUrl, undefined);
+
+    const parsed = importWbThemeSnapshot(JSON.stringify(exported));
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.snapshot.appearance.skipBootSplash, true);
+      assert.equal(parsed.snapshot.appearance.thinkingIndicator.displaySizePx, 40);
+      assert.equal(parsed.snapshot.appearance.thinkingIndicator.pixelCrisp, true);
+      assert.equal(parsed.strippedFields.length, 0);
+    }
+
+    // Verify CSS rules stay free of @media (prefers-color-scheme) overrides
+    const cardsCss = fs.readFileSync(
+      new URL("../../src/styles/appearance-cards.css", import.meta.url),
+      "utf8",
+    );
+    const cardsCssWithoutComments = cardsCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    assert.ok(
+      !cardsCssWithoutComments.includes("prefers-color-scheme"),
+      "appearance-cards.css must not use @media (prefers-color-scheme) rules",
+    );
   });
 });

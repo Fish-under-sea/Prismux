@@ -14,9 +14,15 @@ import {
   setThemeModeWithGlassAutoWake,
 } from "./glassEngine.js";
 import { normalizeHex } from "./colorUtils.js";
+import { BootSplashCard } from "./BootSplashCard.js";
 import { CelestialThemeCapsule } from "./CelestialThemeCapsule.js";
 import { FloatingColorPopover } from "./FloatingColorPopover.js";
 import { GlassZoneConfigurator } from "./GlassZoneConfigurator.js";
+import {
+  ThinkingIndicatorCard,
+  type ThinkingGifResolvedUrls,
+} from "./ThinkingIndicatorCard.js";
+import type { ThinkingGifOptimizationResult } from "./thinkingGifOptimizer.js";
 
 export interface InlineAppearanceStudioProps {
   config: AppearanceConfig;
@@ -28,6 +34,20 @@ export interface InlineAppearanceStudioProps {
   onThemeModeChange?: (mode: ThemeMode) => void;
   /** Host OS system accent hex color (used when `accentMode === 'system'`). */
   systemAccent?: string;
+  /** Resolved Daemon or offline URLs for custom thinking indicator GIF + reduced-motion static PNG. */
+  thinkingGifUrls?: ThinkingGifResolvedUrls | null;
+  /** Optional built-in default PRTS animated icon URL for preview. */
+  defaultThinkingIconSrc?: string;
+  /** Optional built-in default PRTS static icon URL for reduced-motion preview. */
+  defaultThinkingStaticSrc?: string;
+  /** Host upload callback for compressed custom thinking GIF. */
+  onUploadThinkingGif?: (
+    result: ThinkingGifOptimizationResult,
+  ) => Promise<AppearanceConfig | void> | AppearanceConfig | void;
+  /** Host reset/delete callback for custom thinking GIF. */
+  onResetThinkingGif?: () => Promise<AppearanceConfig | void> | AppearanceConfig | void;
+  /** Host trigger to replay the 5s boot splash choreography. */
+  onPreviewBootSplash?: () => void;
   /** Callback for top-left "← 返回壁纸" button; omitted hides the back button. */
   onBack?: () => void;
   /** Label for the top back button (defaults to `'返回壁纸'`). */
@@ -85,6 +105,12 @@ export function InlineAppearanceStudio({
   onChange,
   onThemeModeChange,
   systemAccent = "",
+  thinkingGifUrls = null,
+  defaultThinkingIconSrc,
+  defaultThinkingStaticSrc,
+  onUploadThinkingGif,
+  onResetThinkingGif,
+  onPreviewBootSplash,
   onBack,
   backLabel = "返回壁纸",
   title = "外观与玻璃",
@@ -437,6 +463,26 @@ export function InlineAppearanceStudio({
             }
           />
         </section>
+
+        {/* Section 4: Custom Thinking Indicator GIF (synced with /settings/appearance) */}
+        <ThinkingIndicatorCard
+          config={config}
+          onChange={onChange}
+          thinkingGifUrls={thinkingGifUrls}
+          defaultThinkingIconSrc={defaultThinkingIconSrc}
+          defaultThinkingStaticSrc={defaultThinkingStaticSrc}
+          onUploadThinkingGif={onUploadThinkingGif}
+          onResetThinkingGif={onResetThinkingGif}
+          compact
+        />
+
+        {/* Section 5: 5s Boot Splash Auto-Skip & Preview (synced with /settings/appearance) */}
+        <BootSplashCard
+          config={config}
+          onChange={onChange}
+          onPreviewBootSplash={onPreviewBootSplash}
+          compact
+        />
       </div>
 
       {/* Optional Footer Shortcut */}

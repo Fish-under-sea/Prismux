@@ -1,5 +1,6 @@
 import {
   DEFAULT_APPEARANCE_CONFIG,
+  DEFAULT_THINKING_INDICATOR_CONFIG,
   WB_THEME_FORMAT,
   WB_THEME_VERSION,
   type AppearanceConfig,
@@ -54,6 +55,8 @@ const ALLOWED_APPEARANCE_KEYS = new Set<keyof AppearanceConfig>([
   'uiColorCustom',
   'caretColor',
   'typography',
+  'skipBootSplash',
+  'thinkingIndicator',
 ]);
 
 const SENSITIVE_OR_PATH_KEY_RE =
@@ -182,6 +185,12 @@ export function exportWbThemeSnapshot(
         fontFamily: safeFontFamily,
         codeFontFamily: safeCodeFontFamily,
       },
+      // Strip machine-local GIF binary/revision state while preserving portable display preferences.
+      thinkingIndicator: {
+        ...DEFAULT_THINKING_INDICATOR_CONFIG,
+        displaySizePx: cleanConfig.thinkingIndicator.displaySizePx,
+        pixelCrisp: cleanConfig.thinkingIndicator.pixelCrisp,
+      },
     },
   };
 }
@@ -264,10 +273,34 @@ export function importWbThemeSnapshot(rawInput: string | unknown): WbThemeParseO
     strippedFields,
   );
 
-  const appearance = normalizeAppearanceConfig(
+  const normalizedAppearance = normalizeAppearanceConfig(
     sanitizedAppearanceObj as DeepPartialAppearanceConfig,
     DEFAULT_APPEARANCE_CONFIG,
   );
+  // Strip any inline binary payloads or local revision pointers on import so themes remain portable.
+  const rawThinking = isRecord(sanitizedAppearanceObj.thinkingIndicator)
+    ? sanitizedAppearanceObj.thinkingIndicator
+    : null;
+  if (rawThinking) {
+    for (const nonPortableKey of ['inlineGifDataUrl', 'inlineStaticDataUrl', 'revision']) {
+      const val = rawThinking[nonPortableKey];
+      if (typeof val === 'string' && val.trim().length > 0) {
+        strippedFields.push(
+          hasAppearanceWrapper
+            ? `appearance.thinkingIndicator.${nonPortableKey}`
+            : `thinkingIndicator.${nonPortableKey}`,
+        );
+      }
+    }
+  }
+  const appearance: AppearanceConfig = {
+    ...normalizedAppearance,
+    thinkingIndicator: {
+      ...DEFAULT_THINKING_INDICATOR_CONFIG,
+      displaySizePx: normalizedAppearance.thinkingIndicator.displaySizePx,
+      pixelCrisp: normalizedAppearance.thinkingIndicator.pixelCrisp,
+    },
+  };
 
   const name =
     sanitizeMetaString(parsed.name, 'name', strippedFields, 80) || '导入的主题预设';

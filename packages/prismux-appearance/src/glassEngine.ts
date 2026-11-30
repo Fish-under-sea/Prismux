@@ -1,6 +1,7 @@
 import {
   DEFAULT_APPEARANCE_CONFIG,
   DEFAULT_GLASS_ZONES,
+  DEFAULT_THINKING_INDICATOR_CONFIG,
   DEFAULT_TYPOGRAPHY_FALLBACKS,
   GLASS_PRESETS,
   GLASS_REGION_LIMITS,
@@ -9,6 +10,7 @@ import {
   GLASS_ZONE_IDS,
   GLASS_ZONE_LIMITS,
   GLASS_ZONE_META,
+  THINKING_INDICATOR_LIMITS,
   type AccentMode,
   type AppearanceConfig,
   type BaseThemePolarity,
@@ -30,6 +32,8 @@ import {
   type SidebarSquareCorners,
   type ThemeMode,
   type ThinkingGlassMode,
+  type ThinkingIndicatorConfig,
+  type ThinkingIndicatorMode,
 } from "./types.js";
 import {
   clampNumber,
@@ -153,6 +157,10 @@ const VALID_ACCENT_MODES = new Set<AccentMode>(["system", "custom"]);
 const VALID_GLASS_PRESETS = new Set<GlassPreset>(["off", "light", "balanced", "clear", "custom"]);
 const VALID_GLASS_THEME_BASES = new Set<GlassThemeBase>(GLASS_THEME_BASE_IDS);
 const VALID_THINKING_MODES = new Set<ThinkingGlassMode>(["off", "glass", "native"]);
+const VALID_THINKING_INDICATOR_MODES = new Set<ThinkingIndicatorMode>(["default", "custom"]);
+const SAFE_THINKING_REVISION_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const SAFE_INLINE_GIF_DATA_URL_RE = /^data:image\/gif;base64,[A-Za-z0-9+/=]+$/;
+const SAFE_INLINE_STATIC_DATA_URL_RE = /^data:image\/(?:png|gif);base64,[A-Za-z0-9+/=]+$/;
 const VALID_CORNER_RADII = new Set<SidebarCornerRadius>(["native", 6, 12, 20]);
 const VALID_SURFACE_IDS: readonly GlassSurfaceId[] = [
   "leftSidebar",
@@ -429,6 +437,112 @@ function sanitizeGlassZones(
   };
 }
 
+function sanitizeNonNegInt(raw: unknown, fallback: number, max: number): number {
+  if (raw === undefined || raw === null) return fallback;
+  const num = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.round(clampNumber(num, 0, max));
+}
+
+function sanitizeThinkingRevision(raw: unknown, fallback: string): string {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  return SAFE_THINKING_REVISION_RE.test(trimmed) ? trimmed : "";
+}
+
+function sanitizeInlineDataUrl(
+  raw: unknown,
+  fallback: string | undefined,
+  pattern: RegExp,
+): string | undefined {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > THINKING_INDICATOR_LIMITS.maxInlineDataUrlChars) return undefined;
+  return pattern.test(trimmed) ? trimmed : undefined;
+}
+
+/**
+ * Normalizes and validates custom Thinking Indicator configuration with strict bounds and
+ * sanitized revision / offline data-URL constraints.
+ */
+export function normalizeThinkingIndicatorConfig(
+  raw?: Partial<ThinkingIndicatorConfig> | null,
+  base: ThinkingIndicatorConfig = DEFAULT_THINKING_INDICATOR_CONFIG,
+): ThinkingIndicatorConfig {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const mode: ThinkingIndicatorMode =
+    src.mode && VALID_THINKING_INDICATOR_MODES.has(src.mode) ? src.mode : base.mode;
+  const displaySizeRaw =
+    src.displaySizePx !== undefined && Number.isFinite(Number(src.displaySizePx))
+      ? Number(src.displaySizePx)
+      : base.displaySizePx;
+  const displaySizePx = Math.round(
+    clampNumber(
+      displaySizeRaw,
+      THINKING_INDICATOR_LIMITS.displaySizeMin,
+      THINKING_INDICATOR_LIMITS.displaySizeMax,
+    ),
+  );
+  const pixelCrisp =
+    typeof src.pixelCrisp === "boolean" ? src.pixelCrisp : Boolean(base.pixelCrisp);
+  const revision = sanitizeThinkingRevision(src.revision, base.revision);
+  const width = sanitizeNonNegInt(src.width, base.width, 4096);
+  const height = sanitizeNonNegInt(src.height, base.height, 4096);
+  const originalWidth = sanitizeNonNegInt(src.originalWidth, base.originalWidth, 16384);
+  const originalHeight = sanitizeNonNegInt(src.originalHeight, base.originalHeight, 16384);
+  const originalBytes = sanitizeNonNegInt(
+    src.originalBytes,
+    base.originalBytes,
+    THINKING_INDICATOR_LIMITS.maxUploadBytes * 2,
+  );
+  const optimizedBytes = sanitizeNonNegInt(
+    src.optimizedBytes,
+    base.optimizedBytes,
+    THINKING_INDICATOR_LIMITS.maxStoredGifBytes * 2,
+  );
+  const frameCount = sanitizeNonNegInt(src.frameCount, base.frameCount, 2000);
+  const originalFrameCount =
+    src.originalFrameCount !== undefined
+      ? sanitizeNonNegInt(src.originalFrameCount, base.originalFrameCount ?? 0, 10000)
+      : base.originalFrameCount;
+  const durationMs =
+    src.durationMs !== undefined
+      ? sanitizeNonNegInt(src.durationMs, base.durationMs ?? 0, 600_000)
+      : base.durationMs;
+  const inlineGifDataUrl = sanitizeInlineDataUrl(
+    src.inlineGifDataUrl,
+    base.inlineGifDataUrl,
+    SAFE_INLINE_GIF_DATA_URL_RE,
+  );
+  const inlineStaticDataUrl = sanitizeInlineDataUrl(
+    src.inlineStaticDataUrl,
+    base.inlineStaticDataUrl,
+    SAFE_INLINE_STATIC_DATA_URL_RE,
+  );
+
+  return {
+    mode,
+    displaySizePx,
+    pixelCrisp,
+    revision,
+    width,
+    height,
+    originalWidth,
+    originalHeight,
+    originalBytes,
+    optimizedBytes,
+    frameCount,
+    ...(originalFrameCount !== undefined && originalFrameCount > 0 ? { originalFrameCount } : {}),
+    ...(durationMs !== undefined && durationMs > 0 ? { durationMs } : {}),
+    ...(inlineGifDataUrl ? { inlineGifDataUrl } : {}),
+    ...(inlineStaticDataUrl ? { inlineStaticDataUrl } : {}),
+  };
+}
+
 /**
  * Merges and validates any partial config onto a base AppearanceConfig (defaulting to factory defaults).
  */
@@ -670,6 +784,13 @@ export function normalizeAppearanceConfig(
     ...(fontWeight !== undefined ? { fontWeight } : {}),
   };
 
+  const skipBootSplash =
+    typeof src.skipBootSplash === "boolean" ? src.skipBootSplash : Boolean(base.skipBootSplash);
+  const thinkingIndicator = normalizeThinkingIndicatorConfig(
+    src.thinkingIndicator,
+    base.thinkingIndicator ?? DEFAULT_THINKING_INDICATOR_CONFIG,
+  );
+
   return {
     themeMode,
     glassBasePolarity,
@@ -698,6 +819,8 @@ export function normalizeAppearanceConfig(
     uiColorCustom,
     caretColor,
     typography,
+    skipBootSplash,
+    thinkingIndicator,
   };
 }
 
@@ -1533,6 +1656,7 @@ const MANAGED_ROOT_ATTRS: readonly string[] = [
   "data-pmx-reduced-transparency",
   "data-pmx-wallpaper",
   "data-pmx-wallpaper-visible",
+  "data-pmx-skip-boot-splash",
   "data-prismux-theme",
   "data-prismux-mode",
   "data-prismux-glass",
@@ -1758,6 +1882,7 @@ export function applyPrismuxAppearanceToDocument(
     syncAttr(el, "data-pmx-custom-font-mono", cfg.typography.codeFontFamily ? "1" : null);
     syncAttr(el, "data-pmx-gpu", gpuFlag);
     syncAttr(el, "data-pmx-reduced-transparency", reducedTransFlag);
+    syncAttr(el, "data-pmx-skip-boot-splash", cfg.skipBootSplash ? "1" : null);
     syncAttr(el, "data-pmx-wallpaper", wallpaperFlag);
     syncAttr(el, "data-pmx-wallpaper-visible", wallpaperFlag);
 

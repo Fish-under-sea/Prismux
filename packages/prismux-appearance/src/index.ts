@@ -2,6 +2,7 @@ export {
   DEFAULT_APPEARANCE_CONFIG,
   DEFAULT_GLASS_ZONES,
   DEFAULT_QUICK_SWATCHES,
+  DEFAULT_THINKING_INDICATOR_CONFIG,
   DEFAULT_TYPOGRAPHY_FALLBACKS,
   GLASS_PRESETS,
   GLASS_REGION_LIMITS,
@@ -11,6 +12,7 @@ export {
   GLASS_ZONE_IDS,
   GLASS_ZONE_LIMITS,
   GLASS_ZONE_META,
+  THINKING_INDICATOR_LIMITS,
   WB_THEME_FORMAT,
   WB_THEME_VERSION,
   type AccentMode,
@@ -38,6 +40,8 @@ export {
   type ThemeMode,
   type ThemeTypographyPalette,
   type ThinkingGlassMode,
+  type ThinkingIndicatorConfig,
+  type ThinkingIndicatorMode,
   type UiCustomColors,
   type WbThemeImportError,
   type WbThemeImportResult,
@@ -104,6 +108,7 @@ export {
   getTypographyFallbackPalette,
   isGlassVisuallyActive,
   normalizeAppearanceConfig,
+  normalizeThinkingIndicatorConfig,
   resetAllGlassZones,
   resetGlassZone,
   resolveAppearanceRuntime,
@@ -121,6 +126,31 @@ export {
   type ResolvedSurfaceGlass,
   type StyleDeclarationLike,
 } from './glassEngine.js';
+
+export {
+  THINKING_GIF_DEFAULT_MAX_SQUARE,
+  THINKING_GIF_DEFAULT_MAX_WIDE,
+  THINKING_GIF_MAX_FRAMES,
+  THINKING_GIF_MAX_STORED_BYTES,
+  THINKING_GIF_MAX_UPLOAD_BYTES,
+  THINKING_GIF_PIXEL_CRISP_THRESHOLD,
+  THINKING_GIF_TARGET_BUDGET_BYTES,
+  ThinkingGifOptimizationError,
+  base64ToBytes,
+  bytesToBase64,
+  computeOptimalThinkingGifDimensions,
+  decodeGifFrames,
+  encodeGif89a,
+  formatThinkingGifStatsSummary,
+  optimizeThinkingGif,
+  validateGifInput,
+  type DecodedGif,
+  type DecodedGifFrame,
+  type EncodedGifFrameInput,
+  type ThinkingGifOptimizationErrorCode,
+  type ThinkingGifOptimizationResult,
+  type ThinkingGifOptimizeOptions,
+} from './thinkingGifOptimizer.js';
 
 export {
   exportWbThemeSnapshot,
@@ -148,6 +178,17 @@ export {
   InlineAppearanceStudio,
   type InlineAppearanceStudioProps,
 } from './InlineAppearanceStudio.js';
+
+export {
+  BootSplashCard,
+  type BootSplashCardProps,
+} from './BootSplashCard.js';
+
+export {
+  ThinkingIndicatorCard,
+  type ThinkingGifResolvedUrls,
+  type ThinkingIndicatorCardProps,
+} from './ThinkingIndicatorCard.js';
 
 export {
   AppearanceHeroAndCards,

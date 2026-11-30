@@ -46,6 +46,10 @@ import {
 } from "@prismux/protocol";
 import { WebSocket, WebSocketServer } from "ws";
 import type { AppearanceConfigStore } from "../appearance/AppearanceConfigStore.js";
+import {
+  handleThinkingGifHttpRoute,
+  isThinkingGifRoute,
+} from "../appearance/ThinkingGifAssetStore.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { HandoffEngine, HandoffTranscriptMessage } from "../handoff/HandoffEngine.js";
 import type { LifecycleHookBus } from "../hooks/LifecycleHookBus.js";
@@ -1527,6 +1531,18 @@ export class DaemonRpcServer {
       }
       writeJsonResponse(res, 200, { ok: true, ...updated });
       return true;
+    }
+
+    if (isThinkingGifRoute(pathname)) {
+      return await handleThinkingGifHttpRoute({
+        req,
+        res,
+        method,
+        pathname,
+        appearanceStore: this.appearanceStore,
+        authenticate: (allowQueryToken) =>
+          this.authenticateHttpRequest(req, res, requestUrl, allowQueryToken),
+      });
     }
 
     if (method === "GET" && pathname === "/v1/chief") {
