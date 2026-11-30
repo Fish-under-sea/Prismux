@@ -2,7 +2,7 @@
 import * as NodeOS from "node:os";
 import * as NodeWorkerThreads from "node:worker_threads";
 
-import type { CachedFile } from "./usageScanCache.ts";
+import type { CachedFile } from "./usageTranscriptTypes.ts";
 
 export interface WorkerExtractTranscriptRequest {
   readonly kind: "extractTranscript";

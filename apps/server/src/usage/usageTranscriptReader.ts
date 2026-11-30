@@ -18,32 +18,20 @@ import * as Schema from "effect/Schema";
 
 import { createTranscriptJsonReader } from "../project/AgentSessionJson.ts";
 import { extractTranscriptWithWorker } from "./usageScanWorker.ts";
+import {
+  GUARD_LENGTH,
+  type TranscriptFile,
+  type TranscriptParsePosition,
+  type TranscriptParseResult,
+} from "./usageTranscriptTypes.ts";
 
-export interface TranscriptFile {
-  readonly path: string;
-  readonly size: number;
-  readonly mtimeMs: number;
-}
+export {
+  GUARD_LENGTH,
+  type TranscriptFile,
+  type TranscriptParsePosition,
+  type TranscriptParseResult,
+};
 
-/** Resume only if bytes before resumeOffset match the guard hash; rewritten files would corrupt totals. */
-export interface TranscriptParsePosition {
-  readonly resumeOffset: number;
-  readonly guardLength: number;
-  readonly guardHash: number;
-  readonly state: unknown;
-}
-
-export interface TranscriptParseResult {
-  readonly records: readonly UsageRecord[];
-  /** Unterminated tail records stay outside records/position so the next scan rereads them. */
-  readonly tailRecords: readonly UsageRecord[];
-  /** Includes tentative tail diagnostics; position.state only includes committed lines. */
-  readonly malformedRecords: number;
-  readonly position: TranscriptParsePosition;
-  readonly resumed: boolean;
-}
-
-export const GUARD_LENGTH = 64;
 const STREAMING_THRESHOLD_BYTES = 8 * 1024 * 1024;
 const WORKER_MIN_FILE_BYTES = 128 * 1024;
 const READ_CHUNK_BYTES = 256 * 1024;

@@ -1027,6 +1027,36 @@ export const make = Effect.gen(function* () {
     for (const { provider, dir, walked } of fromMemory ? [] : scannedDirs) {
       if (walked === undefined) continue;
       const within = withinDir(dir);
+      const isMember = (filePath: string): boolean => {
+        const entry = fileCache.get(filePath);
+        return entry !== undefined && entry.provider === provider && within(filePath);
+      };
+
+      // O(N + W) zero-allocation fast path: verify existing relative order in `fileCache`
+      // before allocating Sets/Arrays or rebuilding the cache Map.
+      let walkIdx = 0;
+      while (walkIdx < walked.length && !isMember(walked[walkIdx]!)) {
+        walkIdx += 1;
+      }
+      let memberCount = 0;
+      let alreadyOrdered = true;
+      for (const [filePath, entry] of fileCache) {
+        if (entry.provider !== provider || !within(filePath)) continue;
+        memberCount += 1;
+        if (walkIdx < walked.length) {
+          if (filePath === walked[walkIdx]) {
+            walkIdx += 1;
+            while (walkIdx < walked.length && !isMember(walked[walkIdx]!)) {
+              walkIdx += 1;
+            }
+          } else {
+            alreadyOrdered = false;
+            break;
+          }
+        }
+      }
+      if (alreadyOrdered && (memberCount < 2 || walkIdx >= walked.length)) continue;
+
       const saved = [...fileCache.keys()];
       const members = new Set(
         saved.filter(

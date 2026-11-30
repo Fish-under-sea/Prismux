@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, join, posix } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { basename } from "node:path";
 import {
   OBSIDIAN_CURATED_KINDS,
   isValidMemoryNamespace,
@@ -15,24 +15,14 @@ import {
   type ObsidianImportPlanResponse,
   type ObsidianImportPlanStats
 } from "@prismux/protocol";
-import { parseObsidianMarkdown, type ParsedObsidianNote } from "./ObsidianImporter.js";
+import {
+  collectObsidianMarkdownFiles,
+  normalizeObsidianWorkspaceFolder,
+  parseObsidianMarkdown,
+  resolveObsidianNoteNamespace,
+  type ParsedObsidianNote
+} from "./ObsidianImporter.js";
 import type { MemoryStore } from "./types.js";
-
-const IGNORED_DIRECTORY_NAMES = new Set([
-  ".obsidian",
-  ".trash",
-  ".git",
-  "node_modules",
-  ".smart-env",
-  ".stversions"
-]);
-
-const PRIVATE_TOP_DIRECTORIES = new Set([
-  "daily",
-  "journal",
-  "inbox",
-  "private"
-]);
 
 const MAX_PLAN_NOTES_FOR_AGENT = 48;
 const MAX_NOTE_DIGEST_CHARS = 1800;
@@ -167,71 +157,6 @@ export function redactSensitiveCredentials(rawText: string): SecretRedactionResu
   }
 
   return { text, count };
-}
-
-function normalizeWorkspaceFolder(folderName: string): string {
-  const slug = folderName
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}_-]+/gu, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug.length > 0 ? slug : "default";
-}
-
-function resolveNamespaceForNote(
-  posixRelPath: string,
-  explicitNamespace: MemoryNamespace | undefined,
-  frontmatterNamespace: string | undefined,
-  warnings: string[]
-): MemoryNamespace {
-  if (explicitNamespace !== undefined) {
-    return explicitNamespace;
-  }
-  if (frontmatterNamespace !== undefined) {
-    if (isValidMemoryNamespace(frontmatterNamespace)) {
-      return frontmatterNamespace;
-    }
-    warnings.push(
-      `Ignored invalid frontmatter namespace "${frontmatterNamespace}" in ${posixRelPath}.`
-    );
-  }
-  const segments = posixRelPath.split("/").filter((s) => s.length > 0);
-  if (segments.length <= 1) {
-    return "private/chief";
-  }
-  const topDir = segments[0]!;
-  if (PRIVATE_TOP_DIRECTORIES.has(topDir.toLowerCase())) {
-    return "private/chief";
-  }
-  return `workspace/${normalizeWorkspaceFolder(topDir)}`;
-}
-
-async function collectMarkdownFiles(
-  rootDir: string,
-  relDir: string,
-  results: Array<{ absPath: string; posixRelPath: string }>
-): Promise<void> {
-  const currentDir = relDir.length > 0 ? join(rootDir, ...relDir.split("/")) : rootDir;
-  const dirEntries = await readdir(currentDir, { withFileTypes: true });
-  dirEntries.sort((a, b) => a.name.localeCompare(b.name));
-
-  for (const entry of dirEntries) {
-    const childRel = relDir.length > 0 ? posix.join(relDir, entry.name) : entry.name;
-    if (entry.isDirectory()) {
-      if (IGNORED_DIRECTORY_NAMES.has(entry.name.toLowerCase())) {
-        continue;
-      }
-      await collectMarkdownFiles(rootDir, childRel, results);
-      continue;
-    }
-    if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
-      results.push({
-        absPath: join(currentDir, entry.name),
-        posixRelPath: childRel
-      });
-    }
-  }
 }
 
 function cleanMarkdownFormatting(raw: string): string {
@@ -604,7 +529,7 @@ export function curateNotesWithStructuredFallback(
             );
 
       const folderTag = note.sourceFile.includes("/")
-        ? normalizeWorkspaceFolder(note.sourceFile.split("/")[0]!)
+        ? normalizeObsidianWorkspaceFolder(note.sourceFile.split("/")[0]!)
         : null;
       const tags = [
         ...new Set([
@@ -786,9 +711,7 @@ export async function planObsidianImport(
     throw new Error(`Obsidian vaultPath is not a directory: "${vaultPath}"`);
   }
 
-  const files: Array<{ absPath: string; posixRelPath: string }> = [];
-  await collectMarkdownFiles(vaultPath, "", files);
-  files.sort((a, b) => a.posixRelPath.localeCompare(b.posixRelPath));
+  const files = await collectObsidianMarkdownFiles(vaultPath);
 
   const warnings: string[] = [];
   const digests: ScannedObsidianNoteDigest[] = [];
@@ -834,7 +757,7 @@ export async function planObsidianImport(
       continue;
     }
 
-    const namespace = resolveNamespaceForNote(
+    const namespace = resolveObsidianNoteNamespace(
       file.posixRelPath,
       explicitNamespace,
       parsed.frontmatter.namespace,

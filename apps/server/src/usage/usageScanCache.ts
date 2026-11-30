@@ -8,7 +8,13 @@ import * as Schema from "effect/Schema";
 
 import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
-import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
+import {
+  GUARD_LENGTH,
+  type CachedFile,
+  type ScanCache,
+} from "./usageTranscriptTypes.ts";
+
+export type { CachedFile, ScanCache };
 
 export const USAGE_SCAN_CACHE_VERSION = 17 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
@@ -36,20 +42,6 @@ export const LEGACY_SCAN_CACHE_FILE_NAMES = [
 ] as const;
 
 const SPEEDS: readonly UsageSpeed[] = ["standard", "fast", "ultrafast"];
-
-export interface CachedFile {
-  readonly size: number;
-  readonly mtimeMs: number;
-  readonly provider: UsageProviderKind;
-  readonly records: readonly UsageRecord[];
-  /** Unterminated tail records stay separate because incremental parsing rereads them. */
-  readonly tailRecords: readonly UsageRecord[];
-  /** Whole-file count, including diagnostics from the tentative tail. */
-  readonly malformedRecords: number;
-  readonly position: TranscriptParsePosition;
-}
-
-export type ScanCache = Map<string, CachedFile>;
 
 type SerializedRecord = readonly [
   timestampMs: number,

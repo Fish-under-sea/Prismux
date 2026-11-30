@@ -10,19 +10,28 @@ import {
 } from "@prismux/protocol";
 import type { MemoryStore, ObsidianVaultImporter } from "./types.js";
 
-const IGNORED_DIRECTORY_NAMES = new Set([
+/** Single source of truth for directory names ignored while scanning Obsidian vaults. */
+export const OBSIDIAN_IGNORED_DIRECTORY_NAMES: ReadonlySet<string> = new Set([
   ".obsidian",
   ".trash",
   ".git",
-  "node_modules"
+  "node_modules",
+  ".smart-env",
+  ".stversions"
 ]);
 
-const PRIVATE_TOP_DIRECTORIES = new Set([
+/** Single source of truth for top-level Obsidian vault folders mapped to `private/chief`. */
+export const OBSIDIAN_PRIVATE_TOP_DIRECTORIES: ReadonlySet<string> = new Set([
   "daily",
   "journal",
   "inbox",
   "private"
 ]);
+
+export interface ScannedObsidianVaultFile {
+  readonly absPath: string;
+  readonly posixRelPath: string;
+}
 
 export interface ObsidianImporterOptions {
   defaultKind?: MemoryKind;
@@ -276,7 +285,7 @@ export function parseObsidianMarkdown(
   };
 }
 
-function normalizeWorkspaceFolder(folderName: string): string {
+export function normalizeObsidianWorkspaceFolder(folderName: string): string {
   const slug = folderName
     .trim()
     .toLowerCase()
@@ -286,7 +295,7 @@ function normalizeWorkspaceFolder(folderName: string): string {
   return slug.length > 0 ? slug : "default";
 }
 
-function resolveNamespaceForRelPath(
+export function resolveObsidianNoteNamespace(
   posixRelPath: string,
   targetNamespace: MemoryNamespace | undefined,
   frontmatterNamespace: string | undefined,
@@ -311,17 +320,18 @@ function resolveNamespaceForRelPath(
   }
 
   const topDir = segments[0]!;
-  if (PRIVATE_TOP_DIRECTORIES.has(topDir.toLowerCase())) {
+  if (OBSIDIAN_PRIVATE_TOP_DIRECTORIES.has(topDir.toLowerCase())) {
     return "private/chief";
   }
 
-  return `workspace/${normalizeWorkspaceFolder(topDir)}`;
+  return `workspace/${normalizeObsidianWorkspaceFolder(topDir)}`;
 }
 
-async function collectMarkdownFiles(
+async function walkObsidianMarkdownFiles(
   rootDir: string,
   relDir: string,
-  results: Array<{ absPath: string; posixRelPath: string }>
+  results: ScannedObsidianVaultFile[],
+  ignoredDirectoryNames: ReadonlySet<string>
 ): Promise<void> {
   const currentDir = relDir.length > 0 ? join(rootDir, ...relDir.split("/")) : rootDir;
   const dirEntries = await readdir(currentDir, { withFileTypes: true });
@@ -330,10 +340,10 @@ async function collectMarkdownFiles(
   for (const entry of dirEntries) {
     const childRel = relDir.length > 0 ? posix.join(relDir, entry.name) : entry.name;
     if (entry.isDirectory()) {
-      if (IGNORED_DIRECTORY_NAMES.has(entry.name.toLowerCase())) {
+      if (ignoredDirectoryNames.has(entry.name.toLowerCase())) {
         continue;
       }
-      await collectMarkdownFiles(rootDir, childRel, results);
+      await walkObsidianMarkdownFiles(rootDir, childRel, results, ignoredDirectoryNames);
       continue;
     }
 
@@ -344,6 +354,20 @@ async function collectMarkdownFiles(
       });
     }
   }
+}
+
+/**
+ * Recursively collects all `.md` files under an Obsidian vault root in deterministic
+ * `posixRelPath` order, skipping directories in `OBSIDIAN_IGNORED_DIRECTORY_NAMES`.
+ */
+export async function collectObsidianMarkdownFiles(
+  rootDir: string,
+  ignoredDirectoryNames: ReadonlySet<string> = OBSIDIAN_IGNORED_DIRECTORY_NAMES
+): Promise<ScannedObsidianVaultFile[]> {
+  const results: ScannedObsidianVaultFile[] = [];
+  await walkObsidianMarkdownFiles(rootDir, "", results, ignoredDirectoryNames);
+  results.sort((a, b) => a.posixRelPath.localeCompare(b.posixRelPath));
+  return results;
 }
 
 /**
@@ -381,9 +405,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
       throw new Error(`Obsidian vaultPath is not a directory: "${request.vaultPath}"`);
     }
 
-    const files: Array<{ absPath: string; posixRelPath: string }> = [];
-    await collectMarkdownFiles(request.vaultPath, "", files);
-    files.sort((a, b) => a.posixRelPath.localeCompare(b.posixRelPath));
+    const files = await collectObsidianMarkdownFiles(request.vaultPath);
 
     let scannedFiles = 0;
     let importedEntries = 0;
@@ -441,7 +463,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
         }
       }
 
-      const namespace = resolveNamespaceForRelPath(
+      const namespace = resolveObsidianNoteNamespace(
         file.posixRelPath,
         request.targetNamespace,
         parsed.frontmatter.namespace,
