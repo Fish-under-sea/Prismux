@@ -1351,12 +1351,13 @@ export function PrismuxPluginCenterView({
             输入 npm 包名或导入本地扩展包，安装全程不依赖本地 Git 且自动禁用安装脚本。
           </p>
 
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             <Input
               nativeInput
               size="sm"
+              font="mono"
               aria-label="npm 包名或 Tarball 地址"
-              className="flex-1 font-mono"
+              className="min-w-[200px] flex-1"
               placeholder="例如：prismux-plugin-notion 或 .tgz 地址"
               value={npmInput}
               onChange={(event) => setNpmInput(event.target.value)}
@@ -1388,6 +1389,7 @@ export function PrismuxPluginCenterView({
             </div>
             <Button
               size="sm"
+              className="shrink-0"
               disabled={busyKey !== null || npmInput.trim().length === 0}
               onClick={() => {
                 void executeNpmInstall(npmInput, networkPreference, false);
@@ -1410,6 +1412,7 @@ export function PrismuxPluginCenterView({
             <Button
               size="sm"
               variant="outline"
+              className="shrink-0"
               data-testid="plugin-local-archive-btn"
               disabled={busyKey !== null}
               onClick={() => {

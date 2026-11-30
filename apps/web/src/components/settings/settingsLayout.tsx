@@ -288,7 +288,9 @@ export function SettingsSection({
             ) : null}
           </div>
           {headerAction ? (
-            <div className="flex min-h-6 min-w-6 items-center justify-end">{headerAction}</div>
+            <div className="flex min-h-6 min-w-6 shrink-0 flex-wrap items-center justify-end gap-2">
+              {headerAction}
+            </div>
           ) : null}
         </div>
       )}
@@ -608,7 +610,7 @@ export function SettingsRow({
           ) : null}
         </div>
         {renderedControl ? (
-          <div className="flex w-full min-w-0 shrink-0 items-center gap-2 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]]:min-w-40">
+          <div className="flex w-full min-w-0 shrink-0 flex-wrap items-center gap-2.5 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:flex-nowrap @min-[32rem]/settings-row:justify-end @min-[32rem]/settings-row:[&_[data-slot=select-trigger]:not([data-compact-select])]:min-w-40">
             {renderedControl}
           </div>
         ) : null}

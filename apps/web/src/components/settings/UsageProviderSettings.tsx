@@ -138,7 +138,7 @@ export function UsageProviderSettings({
                   }
                   control={
                     !readOnly ? (
-                      <div className="flex items-center gap-2">
+                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                         <Button
                           size="xs"
                           variant="ghost"

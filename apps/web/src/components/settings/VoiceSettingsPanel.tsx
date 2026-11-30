@@ -1725,7 +1725,7 @@ export function VoiceSettingsPanel() {
                   : gt("Where your speech is turned into text.")
               }
               control={
-                <div className="flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto">
+                <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:flex-nowrap">
                   <Select
                     value={
                       isWindows && !appleSpeechAvailable && destination.device

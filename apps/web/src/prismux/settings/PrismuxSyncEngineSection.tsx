@@ -1237,7 +1237,7 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
             }
             description="将加密快照同步至指定私有仓库，无需安装本地 Git。"
             control={
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2.5">
                 {!github.enabled && isGithubDirty ? (
                   <Button
                     type="button"
@@ -1387,7 +1387,7 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
             }
             description="支持坚果云、Nextcloud 与 Alist 等标准 WebDAV 网盘。"
             control={
-              <div className="flex items-center gap-2">
+              <div className="flex shrink-0 items-center gap-2.5">
                 {!webdav.enabled && isWebdavDirty ? (
                   <Button
                     type="button"
@@ -1519,7 +1519,7 @@ export const PrismuxSyncEngineSection = memo(function PrismuxSyncEngineSection({
           }
           description="兼容 Cloudflare R2、AWS S3、阿里云 OSS 与自建对象存储。"
           control={
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2.5">
               {!s3.enabled && isS3Dirty ? (
                 <Button
                   type="button"

@@ -889,7 +889,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
       id="prismux-memory-engine"
       title="本地混合记忆库"
       headerAction={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Badge variant={isHybridReady ? "success" : "warning"} size="sm">
             {isHybridReady ? "语义 + 全文混合检索" : "全文检索模式"}
           </Badge>
@@ -1266,8 +1266,11 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
         title="新会话自动召回相关长期记忆"
         description="新会话首轮自动检索本地记忆库并冻结注入上下文（保持 KV-Cache 前缀复用），后续轮次仅变更时追加增量。"
         control={
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="w-32">
+          <div
+            data-pmx-memory-autorecall-controls=""
+            className="flex shrink-0 flex-wrap items-center justify-end gap-3"
+          >
+            <div data-pmx-memory-recall-budget-wrap="" className="min-w-[160px] shrink-0">
               <Select
                 modal={false}
                 value={String(runtimeConfig.maxRecallChars)}
@@ -1282,6 +1285,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
               >
                 <SelectTrigger
                   size="sm"
+                  className="w-full min-w-[160px]"
                   aria-label="自动召回字符预算上限"
                   data-pmx-memory-recall-budget=""
                 >
@@ -1316,12 +1320,12 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
         description="支持关键词/语义检索或留空浏览最近记忆，并可按三域与命名空间筛选、编辑条目。"
       >
         <div className="mt-2.5 space-y-3 pb-2">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             <Input
               nativeInput
               size="sm"
               data-pmx-memory-search-input=""
-              className="flex-1"
+              className="min-w-[200px] flex-1"
               placeholder="输入关键词或语义查询语句（留空则按时间列出最近记忆）…"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
@@ -1354,7 +1358,10 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
                 </SelectPopup>
               </Select>
             </div>
-            <div className="w-full sm:w-28">
+            <div
+              data-pmx-memory-limit-wrap=""
+              className="w-full shrink-0 sm:w-auto sm:min-w-[116px]"
+            >
               <Select
                 modal={false}
                 value={searchLimit}
@@ -1364,7 +1371,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
                   void executeSearchMemory({ limit: v });
                 }}
               >
-                <SelectTrigger size="sm">
+                <SelectTrigger size="sm" className="w-full min-w-[116px]">
                   <SelectValue>前 {searchLimit} 条</SelectValue>
                 </SelectTrigger>
                 <SelectPopup alignItemWithTrigger={false}>
@@ -1376,6 +1383,7 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
             </div>
             <Button
               size="sm"
+              className="shrink-0"
               data-pmx-memory-search-button=""
               disabled={searchingMemory}
               onClick={() => {

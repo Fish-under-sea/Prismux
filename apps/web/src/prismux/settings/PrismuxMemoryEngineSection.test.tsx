@@ -488,6 +488,24 @@ describe("PrismuxMemoryEngineSection runtime observability & switches", () => {
       expect(statusBar?.textContent).toContain("最近召回命中 3/4");
       expect(statusBar?.textContent).toContain("单文件 SQLite 红线");
 
+      // Regression guard: recall budget Select container must never use narrow w-32 that collides with Switch
+      const autoRecallControls = container.querySelector("[data-pmx-memory-autorecall-controls]");
+      const recallBudgetWrap = container.querySelector("[data-pmx-memory-recall-budget-wrap]");
+      const recallBudgetTrigger = container.querySelector("[data-pmx-memory-recall-budget]");
+      const searchLimitWrap = container.querySelector("[data-pmx-memory-limit-wrap]");
+      expect(autoRecallControls).not.toBeNull();
+      expect(autoRecallControls?.getAttribute("class")).toContain("shrink-0");
+      expect(autoRecallControls?.getAttribute("class")).toContain("justify-end");
+      expect(autoRecallControls?.getAttribute("class")).toContain("gap-3");
+      expect(recallBudgetWrap).not.toBeNull();
+      expect(recallBudgetWrap?.getAttribute("class")).toContain("min-w-[160px]");
+      expect(recallBudgetWrap?.getAttribute("class")).toContain("shrink-0");
+      expect(recallBudgetWrap?.getAttribute("class")).not.toContain("w-32");
+      expect(recallBudgetTrigger?.getAttribute("class")).toContain("min-w-[160px]");
+      expect(searchLimitWrap).not.toBeNull();
+      expect(searchLimitWrap?.getAttribute("class")).toContain("sm:min-w-[116px]");
+      expect(searchLimitWrap?.getAttribute("class")).not.toContain("sm:w-28");
+
       // Toggle MCP switch OFF
       await act(async () => {
         switchHandlers.get("mcp")?.(false);

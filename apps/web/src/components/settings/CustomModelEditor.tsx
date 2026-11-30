@@ -257,7 +257,11 @@ export function CustomModelEditor({
             updateDescriptor(descriptor.key, { type: value === "boolean" ? "boolean" : "select" })
           }
         >
-          <SelectTrigger size="compact" className="w-24" aria-label={gt("Option type")}>
+          <SelectTrigger
+            size="compact"
+            className="w-28 min-w-0 shrink-0"
+            aria-label={gt("Option type")}
+          >
             <SelectValue>
               {descriptor.type === "boolean"
                 ? gt("Toggle", { $context: "noun, on/off option type" })
