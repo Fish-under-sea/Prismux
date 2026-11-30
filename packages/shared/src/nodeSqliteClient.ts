@@ -220,6 +220,12 @@ try {
   if (workerData.requireWal && mode !== "wal") {
     throw Object.assign(new Error("database uses journal_mode " + mode + ", not wal"), { code: ${JSON.stringify(NOT_WAL)} });
   }
+  if (workerData.readOnly) {
+    // Keep reader sort/temp tables in memory with a 16 MiB page cache per reader worker.
+    // Force mmap_size = 0 on Windows to avoid NTFS mapping locks blocking WAL checkpoint/vacuum.
+    const readerMmapPragma = process.platform === "win32" ? "PRAGMA mmap_size = 0;" : "PRAGMA mmap_size = 67108864;";
+    next.exec("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000; " + readerMmapPragma);
+  }
   db = next;
   parentPort.postMessage({ type: "ready" });
 } catch (error) {

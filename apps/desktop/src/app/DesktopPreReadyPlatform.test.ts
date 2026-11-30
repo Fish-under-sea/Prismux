@@ -252,55 +252,53 @@ describe("DesktopPreReadyPlatform", () => {
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
 
-  it.effect(
-    "acquires a synchronous pre-ready layer before an asynchronous startup layer",
-    () =>
-      Effect.gen(function* () {
-        class AsyncLayer extends Context.Service<AsyncLayer, { readonly ready: true }>()(
-          "@prismux/desktop/app/DesktopPreReadyPlatform.test/AsyncLayer",
-        ) {}
+  it.effect("acquires a synchronous pre-ready layer before an asynchronous startup layer", () =>
+    Effect.gen(function* () {
+      class AsyncLayer extends Context.Service<AsyncLayer, { readonly ready: true }>()(
+        "@prismux/desktop/app/DesktopPreReadyPlatform.test/AsyncLayer",
+      ) {}
 
-        const events: Array<string> = [];
-        registerSchemesMock.mockImplementation(() => {
-          events.push("pre-ready");
-        });
+      const events: Array<string> = [];
+      registerSchemesMock.mockImplementation(() => {
+        events.push("pre-ready");
+      });
 
-        const layerPreReady = DesktopPreReadyPlatform.layer.pipe(
-          Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
-        );
+      const layerPreReady = DesktopPreReadyPlatform.layer.pipe(
+        Layer.provide(Layer.succeed(HostProcess.Platform, "darwin")),
+      );
 
-        const layerAsync = Layer.effect(
-          AsyncLayer,
-          Effect.promise(() => Promise.resolve()).pipe(
-            Effect.map(() => {
-              events.push("async");
-              return { ready: true as const };
-            }),
-          ),
-        );
+      const layerAsync = Layer.effect(
+        AsyncLayer,
+        Effect.promise(() => Promise.resolve()).pipe(
+          Effect.map(() => {
+            events.push("async");
+            return { ready: true as const };
+          }),
+        ),
+      );
 
-        const layerRuntime = layerAsync.pipe(
-          Layer.flatMap((asyncContext) => Layer.succeedContext(asyncContext)),
-          Layer.provideMerge(layerPreReady),
-        );
+      const layerRuntime = layerAsync.pipe(
+        Layer.flatMap((asyncContext) => Layer.succeedContext(asyncContext)),
+        Layer.provideMerge(layerPreReady),
+      );
 
-        const result = yield* Effect.all({
-          async: AsyncLayer,
-          preReady: DesktopPreReadyPlatform.DesktopPreReadyElectronOptions,
-        }).pipe(Effect.provide(layerRuntime));
+      const result = yield* Effect.all({
+        async: AsyncLayer,
+        preReady: DesktopPreReadyPlatform.DesktopPreReadyElectronOptions,
+      }).pipe(Effect.provide(layerRuntime));
 
-        assert.deepEqual(result, {
-          async: { ready: true },
-          preReady: {
-            linux: null,
-            linuxPasswordStoreCommandLine: null,
-          },
-        });
-        assert.deepEqual(events, ["pre-ready", "async"]);
-        assert.equal(registerSchemesMock.mock.calls.length, 1);
-        assert.deepEqual(appendSwitchMock.mock.calls, [["disk-cache-size", "268435456"]]);
-        assert.equal(setDesktopNameMock.mock.calls.length, 0);
-      }),
+      assert.deepEqual(result, {
+        async: { ready: true },
+        preReady: {
+          linux: null,
+          linuxPasswordStoreCommandLine: null,
+        },
+      });
+      assert.deepEqual(events, ["pre-ready", "async"]);
+      assert.equal(registerSchemesMock.mock.calls.length, 1);
+      assert.deepEqual(appendSwitchMock.mock.calls, [["disk-cache-size", "268435456"]]);
+      assert.equal(setDesktopNameMock.mock.calls.length, 0);
+    }),
   );
 
   it.effect(
@@ -343,5 +341,74 @@ describe("DesktopPreReadyPlatform", () => {
         yield* DesktopPreReadyPlatform.make;
         assert.equal(appendSwitchMock.mock.calls.length, 0);
       }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
+  it.effect(
+    "skips rewriting Linux icon and desktop entry when on-disk contents are unchanged",
+    () => {
+      vi.stubEnv("VITE_DEV_SERVER_URL", "");
+      getSwitchValueMock.mockReturnValue("");
+      const iconSource = "/tmp/.mount_T3/resources/app.asar/apps/desktop/prod-resources/icon.png";
+      const iconPath = "/xdg/icons/io.prismux.desktop.desktop.png";
+      const desktopEntryPath = "/xdg/applications/io.prismux.desktop.desktop";
+      let sourceIconBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3]);
+      const files = new Map<string, string | Buffer>();
+
+      readFileSyncMock.mockImplementation((target: string) => {
+        if (target === iconSource) return sourceIconBytes;
+        const stored = files.get(target);
+        if (stored !== undefined) return stored;
+        throw new Error("ENOENT");
+      });
+      writeFileSyncMock.mockImplementation((target: string, contents: string | Buffer) => {
+        files.set(target, Buffer.isBuffer(contents) ? Buffer.from(contents) : String(contents));
+      });
+
+      const runLaunch = (appImagePath: string) =>
+        Layer.build(
+          DesktopPreReadyPlatform.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+            Layer.provide(
+              DesktopConfig.layerTest({
+                XDG_DATA_HOME: "/xdg",
+                APPIMAGE: appImagePath,
+              }),
+            ),
+          ),
+        );
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          // 1st launch: writes both icon and .desktop entry.
+          yield* runLaunch("/Applications/Prismux-1.AppImage");
+          assert.deepEqual(
+            writeFileSyncMock.mock.calls.map(([target]) => target),
+            [iconPath, desktopEntryPath],
+          );
+
+          // 2nd launch with identical inputs: skips both writes completely.
+          writeFileSyncMock.mockClear();
+          yield* runLaunch("/Applications/Prismux-1.AppImage");
+          assert.deepEqual(writeFileSyncMock.mock.calls, []);
+
+          // 3rd launch with updated AppImage path: only rewrites .desktop, skips unchanged icon.
+          writeFileSyncMock.mockClear();
+          yield* runLaunch("/Applications/Prismux-2.AppImage");
+          assert.deepEqual(
+            writeFileSyncMock.mock.calls.map(([target]) => target),
+            [desktopEntryPath],
+          );
+
+          // 4th launch with updated icon bytes: only rewrites icon, skips unchanged .desktop.
+          writeFileSyncMock.mockClear();
+          sourceIconBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 9, 9, 9, 9]);
+          yield* runLaunch("/Applications/Prismux-2.AppImage");
+          assert.deepEqual(
+            writeFileSyncMock.mock.calls.map(([target]) => target),
+            [iconPath],
+          );
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
+    },
   );
 });

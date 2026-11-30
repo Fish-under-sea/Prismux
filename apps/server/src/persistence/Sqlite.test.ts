@@ -242,3 +242,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 });
+
+it.effect(
+  "configures writer connection with 32 MiB cache_size and keeps mmap_size disabled on Windows",
+  () => {
+    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-pragma-"));
+    const dbPath = NodePath.join(tempDir, "state.sqlite");
+
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const tempStore = yield* sql<{ readonly temp_store: number }>`PRAGMA temp_store`;
+      const cacheSize = yield* sql<{ readonly cache_size: number }>`PRAGMA cache_size`;
+      const mmapSize = yield* sql<{ readonly mmap_size: number }>`PRAGMA mmap_size`;
+      assert.equal(tempStore[0]?.temp_store, 2);
+      assert.equal(cacheSize[0]?.cache_size, -32000);
+      if ((yield* HostProcess.Platform) === "win32") {
+        assert.equal(mmapSize[0]?.mmap_size, 0);
+      }
+    }).pipe(
+      Effect.provide(
+        SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+      ),
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+    );
+  },
+);

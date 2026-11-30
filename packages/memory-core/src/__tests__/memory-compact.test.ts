@@ -126,3 +126,87 @@ test("SqliteMemoryStore configures 64 MiB journal_size_limit, INCREMENTAL auto_v
     await rm(tempRoot, { recursive: true, force: true });
   }
 });
+
+test("SqliteMemoryStore creates partial & recall indexes, configures memory temp_store/cache_size, and purges multiple tombstones in compact()", async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), "prismux-mem-indexes-"));
+  const dbPath = join(tempRoot, "data", "memory.db");
+  const store = new SqliteMemoryStore({
+    dbPath,
+    machineId: "index-test-1",
+    embeddingDimensions: 4,
+    enableWal: true,
+    loadVectorExtension: false
+  });
+
+  try {
+    await store.initialize();
+
+    // Verify all three idempotent performance indexes exist and are utilized by SQLite query plans.
+    const verifyDb = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const indexRows = verifyDb
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_memory_ns_active_updated', 'idx_memory_deleted_at', 'idx_memory_recall_updated')"
+        )
+        .all() as Array<{ name: string }>;
+      const indexNames = new Set(indexRows.map((row) => row.name));
+      assert.equal(indexNames.has("idx_memory_ns_active_updated"), true);
+      assert.equal(indexNames.has("idx_memory_deleted_at"), true);
+      assert.equal(indexNames.has("idx_memory_recall_updated"), true);
+
+      const activePlan = verifyDb
+        .prepare(
+          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries WHERE namespace = 'private/chief' AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 20"
+        )
+        .all() as Array<{ detail: string }>;
+      assert.ok(
+        activePlan.some((row) => row.detail.includes("idx_memory_ns_active_updated")),
+        `expected idx_memory_ns_active_updated in plan: ${JSON.stringify(activePlan)}`
+      );
+
+      const deletedPlan = verifyDb
+        .prepare(
+          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries WHERE deleted_at IS NOT NULL AND deleted_at < 1000"
+        )
+        .all() as Array<{ detail: string }>;
+      assert.ok(
+        deletedPlan.some((row) => row.detail.includes("idx_memory_deleted_at")),
+        `expected idx_memory_deleted_at in plan: ${JSON.stringify(deletedPlan)}`
+      );
+
+      const recallPlan = verifyDb
+        .prepare(
+          "EXPLAIN QUERY PLAN SELECT rowid FROM memory_recall_snapshots ORDER BY updated_at DESC LIMIT 10"
+        )
+        .all() as Array<{ detail: string }>;
+      assert.ok(
+        recallPlan.some((row) => row.detail.includes("idx_memory_recall_updated")),
+        `expected idx_memory_recall_updated in plan: ${JSON.stringify(recallPlan)}`
+      );
+    } finally {
+      verifyDb.close();
+    }
+
+    // Verify compact() purges multiple expired tombstones cleanly with hoisted prepared statements.
+    const now = 1_780_000_000_000;
+    const dayMs = 24 * 60 * 60 * 1000;
+    for (let i = 0; i < 5; i += 1) {
+      const entry = await store.upsert({
+        namespace: "private/chief",
+        kind: "fact",
+        title: `Expired-${i}`,
+        content: `UniqueExpiredToken${i} content to purge from FTS5`,
+        machineId: "index-test-1"
+      });
+      await store.softDelete(entry.id, now - (40 + i) * dayMs);
+    }
+
+    const compactRes = await store.compact({ nowMs: now });
+    assert.equal(compactRes.purgedTombstones, 5);
+    const remaining = await store.listEntries("owner_chief", { includeDeleted: true });
+    assert.equal(remaining.length, 0);
+  } finally {
+    await store.close();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});

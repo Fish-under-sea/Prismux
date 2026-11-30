@@ -6,6 +6,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as NodeSqliteClient from "@prismux/core-shared/nodeSqliteClient";
 
 import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
@@ -85,6 +86,12 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       // Keep statement journals and sort spills off the disk.
       // Large statements and open savepoints can increase peak memory use.
       yield* sql`PRAGMA temp_store = MEMORY;`;
+      // 32 MiB page cache for the primary writer connection.
+      yield* sql`PRAGMA cache_size = -32000;`;
+      // Keep mmap_size disabled on Windows to avoid NTFS mapping locks blocking WAL truncation/vacuum.
+      if ((yield* HostProcess.Platform) === "win32") {
+        yield* sql`PRAGMA mmap_size = 0;`;
+      }
       // PASSIVE checkpoints retain peak WAL size until the last connection closes.
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
       yield* migrate;

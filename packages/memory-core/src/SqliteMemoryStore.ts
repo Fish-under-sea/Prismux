@@ -245,7 +245,7 @@ export class SqliteMemoryStore implements MemoryStore {
         db.exec("PRAGMA journal_mode = WAL;");
       }
       db.exec(
-        `PRAGMA journal_size_limit = ${MEMORY_DB_JOURNAL_SIZE_LIMIT_BYTES}; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;`
+        `PRAGMA journal_size_limit = ${MEMORY_DB_JOURNAL_SIZE_LIMIT_BYTES}; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;`
       );
 
       db.exec(`
@@ -272,6 +272,14 @@ export class SqliteMemoryStore implements MemoryStore {
         CREATE INDEX IF NOT EXISTS idx_memory_ns_updated
           ON memory_entries(namespace, updated_at DESC);
 
+        CREATE INDEX IF NOT EXISTS idx_memory_ns_active_updated
+          ON memory_entries(namespace, updated_at DESC)
+          WHERE deleted_at IS NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_memory_deleted_at
+          ON memory_entries(deleted_at)
+          WHERE deleted_at IS NOT NULL;
+
         CREATE INDEX IF NOT EXISTS idx_memory_ns_source_ref
           ON memory_entries(namespace, source_ref);
 
@@ -294,6 +302,9 @@ export class SqliteMemoryStore implements MemoryStore {
           updated_at INTEGER NOT NULL,
           PRIMARY KEY (session_id, caller_scope)
         );
+
+        CREATE INDEX IF NOT EXISTS idx_memory_recall_updated
+          ON memory_recall_snapshots(updated_at DESC);
       `);
 
       this.vecEnabled = false;
@@ -857,11 +868,15 @@ export class SqliteMemoryStore implements MemoryStore {
         )
         .all(tombstoneCutoff) as Array<{ id?: unknown }>;
 
-      for (const row of expiredRows) {
-        if (typeof row.id !== "string" || row.id.length === 0) continue;
-        db.prepare("DELETE FROM memory_fts WHERE id = ?").run(row.id);
-        if (this.vecEnabled) {
-          db.prepare("DELETE FROM memory_vec WHERE id = ?").run(row.id);
+      if (expiredRows.length > 0) {
+        const deleteFtsStatement = db.prepare("DELETE FROM memory_fts WHERE id = ?");
+        const deleteVecStatement = this.vecEnabled
+          ? db.prepare("DELETE FROM memory_vec WHERE id = ?")
+          : null;
+        for (const row of expiredRows) {
+          if (typeof row.id !== "string" || row.id.length === 0) continue;
+          deleteFtsStatement.run(row.id);
+          deleteVecStatement?.run(row.id);
         }
       }
 

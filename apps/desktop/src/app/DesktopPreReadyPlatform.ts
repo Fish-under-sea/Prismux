@@ -24,12 +24,12 @@ const WINDOWS_HEVC_DECODER_FEATURE = "PlatformHEVCDecoderSupport";
 export const DEFAULT_DISK_CACHE_SIZE_BYTES = 268_435_456;
 
 function parseFeatureListNames(value: string | null): ReadonlyArray<string> {
-  return (value ?? "")
-    .split(",")
-    .flatMap((entry) => entry.trim().match(/^\*?([^<:]+)/)?.[1] ?? []);
+  return (value ?? "").split(",").flatMap((entry) => entry.trim().match(/^\*?([^<:]+)/)?.[1] ?? []);
 }
 
-export function resolveWindowsEnableFeaturesSwitch(existingEnableFeatures: string | null): string | null {
+export function resolveWindowsEnableFeaturesSwitch(
+  existingEnableFeatures: string | null,
+): string | null {
   if (parseFeatureListNames(existingEnableFeatures).includes(WINDOWS_HEVC_DECODER_FEATURE)) {
     return null;
   }
@@ -123,7 +123,6 @@ export const make = Effect.gen(function* () {
           ),
           "applications",
         );
-        NodeFS.mkdirSync(applicationsDir, { recursive: true });
         const iconPath = Electron.app.isPackaged
           ? NodePath.posix.join(
               applicationsDir,
@@ -134,29 +133,47 @@ export const make = Effect.gen(function* () {
           : undefined;
         if (iconPath !== undefined) {
           try {
-            NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
-            // Electron's copyFileSync from app.asar extracts to a temp file it never deletes.
-            NodeFS.writeFileSync(
-              iconPath,
-              NodeFS.readFileSync(
-                NodePath.posix.join(
-                  Electron.app.getAppPath(),
-                  "apps/desktop/prod-resources/icon.png",
-                ),
+            const sourceIconBytes = NodeFS.readFileSync(
+              NodePath.posix.join(
+                Electron.app.getAppPath(),
+                "apps/desktop/prod-resources/icon.png",
               ),
             );
+            let iconUnchanged = false;
+            if (Buffer.isBuffer(sourceIconBytes)) {
+              try {
+                const existingIconBytes = NodeFS.readFileSync(iconPath);
+                iconUnchanged =
+                  Buffer.isBuffer(existingIconBytes) &&
+                  existingIconBytes.length === sourceIconBytes.length &&
+                  existingIconBytes.equals(sourceIconBytes);
+              } catch {}
+            }
+            if (!iconUnchanged) {
+              NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
+              // Electron's copyFileSync from app.asar extracts to a temp file it never deletes.
+              NodeFS.writeFileSync(iconPath, sourceIconBytes);
+            }
           } catch {}
         }
         const desktopEntryPath = NodePath.posix.join(applicationsDir, linux.linuxDesktopEntryName);
+        let existingDesktopEntry: string | undefined;
+        try {
+          const rawExisting = NodeFS.readFileSync(desktopEntryPath, "utf8");
+          if (typeof rawExisting === "string") {
+            existingDesktopEntry = rawExisting;
+          }
+        } catch {}
         const { appImagePath } = linuxDesktopEntryConfig;
         if (
           Option.isSome(appImagePath) &&
           Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
-          Option.contains(linuxDesktopEntryConfig.relaunchedByUpdater, "true")
+          Option.contains(linuxDesktopEntryConfig.relaunchedByUpdater, "true") &&
+          existingDesktopEntry !== undefined
         ) {
           try {
             const replacedPath = replacedVersionedAppImagePath({
-              previousEntry: NodeFS.readFileSync(desktopEntryPath, "utf8"),
+              previousEntry: existingDesktopEntry,
               appImagePath: appImagePath.value,
             });
             // Relative, so the pair survives a moved folder; symlink never overwrites a file.
@@ -165,25 +182,25 @@ export const make = Effect.gen(function* () {
             }
           } catch {}
         }
-        NodeFS.writeFileSync(
-          desktopEntryPath,
-          renderUrlHandlerDesktopEntry({
-            displayName: resolveDesktopAppBranding({
-              isDevelopment: linux.isDevelopment,
-              appVersion: Electron.app.getVersion(),
-            }).displayName,
-            execTarget:
-              Option.getOrUndefined(
-                Option.orElse(
-                  linuxDesktopEntryConfig.launcherPath,
-                  () => linuxDesktopEntryConfig.appImagePath,
-                ),
-              ) ?? process.execPath,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
-            ...(iconPath === undefined ? {} : { iconPath }),
-          }),
-          "utf8",
-        );
+        const nextDesktopEntry = renderUrlHandlerDesktopEntry({
+          displayName: resolveDesktopAppBranding({
+            isDevelopment: linux.isDevelopment,
+            appVersion: Electron.app.getVersion(),
+          }).displayName,
+          execTarget:
+            Option.getOrUndefined(
+              Option.orElse(
+                linuxDesktopEntryConfig.launcherPath,
+                () => linuxDesktopEntryConfig.appImagePath,
+              ),
+            ) ?? process.execPath,
+          scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+          ...(iconPath === undefined ? {} : { iconPath }),
+        });
+        if (existingDesktopEntry !== nextDesktopEntry) {
+          NodeFS.mkdirSync(applicationsDir, { recursive: true });
+          NodeFS.writeFileSync(desktopEntryPath, nextDesktopEntry, "utf8");
+        }
       } catch {}
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);

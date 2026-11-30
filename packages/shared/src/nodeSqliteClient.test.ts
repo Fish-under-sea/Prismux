@@ -22,6 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 import type * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
 
+import * as HostProcess from "./HostProcess.ts";
 import * as SqliteClient from "./nodeSqliteClient.ts";
 
 const startedWorkers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
@@ -1030,4 +1031,38 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
       assert.deepEqual(yield* sql`SELECT COUNT(*) FROM blobs`.values, [[23]]);
     }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "configures reader workers with temp_store=MEMORY, 16 MiB cache_size, and platform-safe mmap_size",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sqlite-reader-pragma-" });
+      const filename = path.join(directory, "state.sqlite");
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL`;
+      }).pipe(Effect.provide(SqliteClient.layer({ filename })));
+
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const pragmas = yield* SqliteClient.readOnly(
+          Effect.gen(function* () {
+            const tempStore = yield* sql<{ readonly temp_store: number }>`PRAGMA temp_store`;
+            const cacheSize = yield* sql<{ readonly cache_size: number }>`PRAGMA cache_size`;
+            const mmapSize = yield* sql<{ readonly mmap_size: number }>`PRAGMA mmap_size`;
+            return {
+              tempStore: tempStore[0]?.temp_store,
+              cacheSize: cacheSize[0]?.cache_size,
+              mmapSize: mmapSize[0]?.mmap_size,
+            };
+          }),
+        );
+        assert.equal(pragmas.tempStore, 2);
+        assert.equal(pragmas.cacheSize, -16000);
+        assert.equal(pragmas.mmapSize, (yield* HostProcess.Platform) === "win32" ? 0 : 67108864);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorker: true })));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
