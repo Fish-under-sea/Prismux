@@ -449,13 +449,17 @@ export function InlineAppearanceStudio({
         </section>
 
         {/* Section 3: Unified 8-Zone Configurator (Shell Frame & Right Feature Sidebar pinned first) */}
-        <section className="pmx-inline-section">
+        <section
+          className="pmx-inline-section"
+          data-disabled-cross-scope={!isGlassMode ? "true" : undefined}
+        >
           <GlassZoneConfigurator
             config={config}
             onChange={onChange}
             compact
             showSaturation
             disabled={!isGlassMode}
+            className={!isGlassMode ? "pmx-disabled-cross-scope" : undefined}
             disabledReason={
               !isGlassMode
                 ? "当前为非玻璃模式，切至「玻璃」即可实时调节各分区通透度与模糊。"

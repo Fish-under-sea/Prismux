@@ -59,6 +59,66 @@ const DISPLAY_SIZE_PRESETS: ReadonlyArray<{ px: number; label: string }> = [
   { px: 44, label: "醒目 44px" },
 ];
 
+const CUSTOM_GIF_DISABLED_REASON = "未导入自定义 GIF，请先上传";
+
+function DisabledCrossIcon({
+  compact = false,
+  variant = "badge",
+}: {
+  compact?: boolean;
+  variant?: "badge" | "thumb";
+}) {
+  if (variant === "thumb") {
+    return (
+      <span
+        className="pmx-disabled-cross-thumb-icon"
+        aria-hidden="true"
+        data-pmx-disabled-cross-icon="1"
+      >
+        <svg
+          width={10}
+          height={10}
+          viewBox="0 0 12 12"
+          fill="none"
+          className="pmx-disabled-cross-svg"
+        >
+          <path
+            d="M3 3L9 9M9 3L3 9"
+            stroke="#ef4444"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </svg>
+      </span>
+    );
+  }
+
+  const size = compact ? 13 : 14;
+  return (
+    <span
+      className="pmx-disabled-cross-badge"
+      aria-hidden="true"
+      data-pmx-disabled-cross-icon="1"
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 14 14"
+        fill="none"
+        className="pmx-disabled-cross-svg"
+      >
+        <circle cx="7" cy="7" r="6" fill="currentColor" />
+        <path
+          d="M4.6 4.6L9.4 9.4M9.4 4.6L4.6 9.4"
+          stroke="#ffffff"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
+  );
+}
+
 function DefaultPrtsGlyph({ sizePx }: { sizePx: number }) {
   return (
     <svg
@@ -157,27 +217,30 @@ export function ThinkingIndicatorCard({
 
   const handleModeChange = useCallback(
     (nextMode: ThinkingIndicatorMode) => {
+      if (processing) return;
       if (nextMode === "custom" && !hasCustomAsset) return;
       setErrorMessage("");
       updateIndicator({ mode: nextMode });
     },
-    [hasCustomAsset, updateIndicator],
+    [hasCustomAsset, processing, updateIndicator],
   );
 
   const handleSizeChange = useCallback(
     (px: number) => {
+      if (!hasCustomAsset || processing) return;
       const clamped = Math.max(
         THINKING_INDICATOR_LIMITS.displaySizeMin,
         Math.min(THINKING_INDICATOR_LIMITS.displaySizeMax, Math.round(px)),
       );
       updateIndicator({ displaySizePx: clamped });
     },
-    [updateIndicator],
+    [hasCustomAsset, processing, updateIndicator],
   );
 
   const handleTogglePixelCrisp = useCallback(() => {
+    if (!hasCustomAsset || processing) return;
     updateIndicator({ pixelCrisp: !indicator.pixelCrisp });
-  }, [indicator.pixelCrisp, updateIndicator]);
+  }, [hasCustomAsset, indicator.pixelCrisp, processing, updateIndicator]);
 
   const processGifFile = useCallback(
     async (file: File) => {
@@ -274,6 +337,7 @@ export function ThinkingIndicatorCard({
   );
 
   const handleReset = useCallback(async () => {
+    if (processing || (!hasCustomAsset && indicator.mode === "default")) return;
     setErrorMessage("");
     setStatusMessage("");
     setProcessing(true);
@@ -296,7 +360,7 @@ export function ThinkingIndicatorCard({
     } finally {
       setProcessing(false);
     }
-  }, [config, onChange, onResetThinkingGif]);
+  }, [config, hasCustomAsset, indicator.mode, onChange, onResetThinkingGif, processing]);
 
   const previewHeight = showingCustom ? indicator.displaySizePx : 32;
   const previewMaxWidth = Math.round(indicator.displaySizePx * 1.65);
@@ -406,31 +470,65 @@ export function ThinkingIndicatorCard({
     </div>
   );
 
+  const customModeDisabled = !hasCustomAsset || processing;
+  const customControlsDisabled = !hasCustomAsset || processing;
+  const resetDisabled = processing || (!hasCustomAsset && indicator.mode === "default");
+  const resetDisabledReason = processing
+    ? "正在处理动图，请稍候"
+    : "当前已是默认 PRTS 图标，未导入自定义 GIF";
+
   const renderControls = () => (
     <div className="pmx-thinking-controls">
+      {!hasCustomAsset ? (
+        <div
+          className="pmx-thinking-disabled-banner"
+          role="note"
+          data-pmx-thinking-disabled-hint="1"
+        >
+          <DisabledCrossIcon compact />
+          <span>{CUSTOM_GIF_DISABLED_REASON}；导入后将自动解锁动图尺寸与像素锐利选项。</span>
+        </div>
+      ) : null}
+
       {/* Mode switch */}
       <div className="pmx-thinking-row">
         <span className="pmx-thinking-lbl">展示来源</span>
-        <div className="seg pmx-thinking-seg" role="group" aria-label="思考态图标来源">
+        <div
+          className="seg pmx-thinking-segmented pmx-thinking-seg"
+          role="group"
+          aria-label="思考态图标来源"
+        >
           <button
             type="button"
             className={indicator.mode === "default" ? "on" : ""}
             aria-pressed={indicator.mode === "default"}
+            disabled={processing}
             data-pmx-thinking-mode="default"
             onClick={() => handleModeChange("default")}
           >
-            默认 PRTS
+            <span>默认 PRTS</span>
           </button>
           <button
             type="button"
-            className={indicator.mode === "custom" ? "on" : ""}
-            aria-pressed={indicator.mode === "custom"}
-            disabled={!hasCustomAsset}
-            aria-label={hasCustomAsset ? "自定义动图" : "自定义动图（请先导入一张 GIF 动图）"}
+            className={[
+              indicator.mode === "custom" && !customModeDisabled ? "on" : "",
+              customModeDisabled ? "pmx-disabled-cross" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            aria-pressed={indicator.mode === "custom" && !customModeDisabled}
+            disabled={customModeDisabled}
+            aria-disabled={customModeDisabled ? "true" : undefined}
+            data-disabled-cross={customModeDisabled ? "true" : undefined}
+            data-disabled-reason={customModeDisabled ? CUSTOM_GIF_DISABLED_REASON : undefined}
+            aria-label={
+              customModeDisabled ? `自定义动图（${CUSTOM_GIF_DISABLED_REASON}）` : "自定义动图"
+            }
             data-pmx-thinking-mode="custom"
             onClick={() => handleModeChange("custom")}
           >
-            自定义动图
+            {customModeDisabled ? <DisabledCrossIcon compact={compact} /> : null}
+            <span>自定义动图</span>
           </button>
         </div>
       </div>
@@ -438,19 +536,40 @@ export function ThinkingIndicatorCard({
       {/* Size presets */}
       <div className="pmx-thinking-row">
         <span className="pmx-thinking-lbl">展示尺寸</span>
-        <div className="seg pmx-thinking-seg" role="group" aria-label="思考态动图尺寸预设">
+        <div
+          className="seg pmx-thinking-segmented pmx-thinking-seg"
+          role="group"
+          aria-label="思考态动图尺寸预设"
+        >
           {DISPLAY_SIZE_PRESETS.map((preset) => {
-            const active = indicator.displaySizePx === preset.px;
+            const active = hasCustomAsset && indicator.displaySizePx === preset.px;
             return (
               <button
                 key={preset.px}
                 type="button"
-                className={active ? "on" : ""}
-                aria-pressed={active}
+                className={[
+                  active && !customControlsDisabled ? "on" : "",
+                  customControlsDisabled ? "pmx-disabled-cross" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                aria-pressed={active && !customControlsDisabled}
+                disabled={customControlsDisabled}
+                aria-disabled={customControlsDisabled ? "true" : undefined}
+                data-disabled-cross={customControlsDisabled ? "true" : undefined}
+                data-disabled-reason={
+                  customControlsDisabled ? CUSTOM_GIF_DISABLED_REASON : undefined
+                }
+                aria-label={
+                  customControlsDisabled
+                    ? `${preset.label}（${CUSTOM_GIF_DISABLED_REASON}）`
+                    : preset.label
+                }
                 data-pmx-thinking-size-preset={preset.px}
                 onClick={() => handleSizeChange(preset.px)}
               >
-                {compact ? `${preset.px}px` : preset.label}
+                {customControlsDisabled ? <DisabledCrossIcon compact={compact} /> : null}
+                <span>{compact ? `${preset.px}px` : preset.label}</span>
               </button>
             );
           })}
@@ -458,7 +577,17 @@ export function ThinkingIndicatorCard({
       </div>
 
       {/* Micro-adjust size slider */}
-      <label className="pmx-gz-slider-row">
+      <label
+        className={[
+          "pmx-gz-slider-row",
+          "pmx-thinking-slider-row",
+          customControlsDisabled ? "pmx-disabled-cross" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        data-disabled-cross={customControlsDisabled ? "true" : undefined}
+        data-disabled-reason={customControlsDisabled ? CUSTOM_GIF_DISABLED_REASON : undefined}
+      >
         <span className="pmx-gz-slider-lbl">尺寸微调</span>
         <input
           type="range"
@@ -466,12 +595,22 @@ export function ThinkingIndicatorCard({
           min={THINKING_INDICATOR_LIMITS.displaySizeMin}
           max={THINKING_INDICATOR_LIMITS.displaySizeMax}
           step={2}
-          aria-label="思考态动图展示高度"
+          disabled={customControlsDisabled}
+          aria-disabled={customControlsDisabled ? "true" : undefined}
+          data-disabled-cross={customControlsDisabled ? "true" : undefined}
+          aria-label={
+            customControlsDisabled
+              ? `思考态动图展示高度（${CUSTOM_GIF_DISABLED_REASON}）`
+              : "思考态动图展示高度"
+          }
           data-pmx-thinking-size-slider="1"
           value={indicator.displaySizePx}
           onChange={(e) => handleSizeChange(Number(e.target.value))}
         />
-        <output className="rv">{indicator.displaySizePx}px</output>
+        <output className="rv pmx-thinking-slider-val">
+          {customControlsDisabled ? <DisabledCrossIcon compact /> : null}
+          <span>{indicator.displaySizePx}px</span>
+        </output>
       </label>
 
       {/* Pixel crisp switch */}
@@ -479,20 +618,34 @@ export function ThinkingIndicatorCard({
         <div className="pmx-boot-toggle-meta">
           <span className="pmx-boot-toggle-lbl">像素锐利模式</span>
           <span className="pmx-boot-toggle-note">
-            ≤ 64px 像素风小人自动开启，保持清晰像素边缘不糊化
+            {customControlsDisabled
+              ? `${CUSTOM_GIF_DISABLED_REASON}；≤ 64px 像素风小人导入后将自动开启`
+              : "≤ 64px 像素风小人自动开启，保持清晰像素边缘不糊化"}
           </span>
         </div>
         <button
           type="button"
           role="switch"
           aria-checked={indicator.pixelCrisp}
-          aria-label="像素锐利模式"
+          disabled={customControlsDisabled}
+          aria-disabled={customControlsDisabled ? "true" : undefined}
+          data-disabled-cross={customControlsDisabled ? "true" : undefined}
+          data-disabled-reason={customControlsDisabled ? CUSTOM_GIF_DISABLED_REASON : undefined}
+          aria-label={
+            customControlsDisabled
+              ? `像素锐利模式（${CUSTOM_GIF_DISABLED_REASON}）`
+              : "像素锐利模式"
+          }
           data-pmx-thinking-pixel-crisp="1"
           data-checked={indicator.pixelCrisp ? "1" : "0"}
-          className="pmx-switch"
+          className={["pmx-switch", customControlsDisabled ? "pmx-disabled-cross" : ""]
+            .filter(Boolean)
+            .join(" ")}
           onClick={handleTogglePixelCrisp}
         >
-          <span className="pmx-switch-thumb" aria-hidden="true" />
+          <span className="pmx-switch-thumb" aria-hidden="true">
+            {customControlsDisabled ? <DisabledCrossIcon variant="thumb" /> : null}
+          </span>
         </button>
       </div>
 
@@ -505,12 +658,26 @@ export function ThinkingIndicatorCard({
         ) : null}
         <button
           type="button"
-          className="pbtn sm"
-          disabled={processing || (!hasCustomAsset && indicator.mode === "default")}
+          className={[
+            "pbtn",
+            "sm",
+            "pmx-pbtn-with-cross",
+            resetDisabled ? "pmx-disabled-cross" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          disabled={resetDisabled}
+          aria-disabled={resetDisabled ? "true" : undefined}
+          data-disabled-cross={resetDisabled ? "true" : undefined}
+          data-disabled-reason={resetDisabled ? resetDisabledReason : undefined}
+          aria-label={
+            resetDisabled ? `恢复默认 PRTS 图标（${resetDisabledReason}）` : "恢复默认 PRTS 图标"
+          }
           data-pmx-thinking-reset="1"
           onClick={() => void handleReset()}
         >
-          恢复默认 PRTS 图标
+          {resetDisabled ? <DisabledCrossIcon compact={compact} /> : null}
+          <span>恢复默认 PRTS 图标</span>
         </button>
       </div>
     </div>

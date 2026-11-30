@@ -23,7 +23,7 @@ function triggerGlobalBootSplashPreview(): void {
 }
 
 /**
- * Boot Splash choreography controls ("自动跳过开屏动画" switch + 5s live preview button).
+ * Boot Splash choreography controls ("跳过星河开屏动画（回归极简开屏）" switch + 5s live preview button).
  * Pure host visual control with 0 LLM token overhead; bidirectionally synced across
  * `/settings/appearance` and the right `InlineAppearanceStudio` sidebar.
  */
@@ -62,20 +62,22 @@ export function BootSplashCard({
         <div className="pmx-inline-section__head">
           <span className="pmx-inline-section__title">开屏演播</span>
           <span className="pmx-inline-section__hint">
-            {skipEnabled ? "已自动跳过" : "5s 完整演播"}
+            {skipEnabled ? "极简开屏" : "5s 星河演播"}
           </span>
         </div>
 
         <div className="pmx-boot-toggle-row">
           <div className="pmx-boot-toggle-meta">
-            <span className="pmx-boot-toggle-lbl">自动跳过开屏动画</span>
-            <span className="pmx-boot-toggle-note">冷启动 0ms 直达工作台，可随时手动预览</span>
+            <span className="pmx-boot-toggle-lbl">跳过星河开屏动画（回归极简开屏）</span>
+            <span className="pmx-boot-toggle-note">
+              勾选后冷启动回归最初的极简轻量开屏画面并瞬时进入工作台，仍可随时点击下方按钮预览。
+            </span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={skipEnabled}
-            aria-label="自动跳过开屏动画"
+            aria-label="跳过星河开屏动画（回归极简开屏）"
             data-pmx-skip-boot-splash-toggle="1"
             data-checked={skipEnabled ? "1" : "0"}
             className="pmx-switch"
@@ -108,26 +110,26 @@ export function BootSplashCard({
         <div className="ilook-box-head">
           <span className="ilook-box-title">开屏演播与启动体验</span>
           <span className="ilook-box-note">
-            冷启动默认呈现 5 秒星河棱镜八光束分幕演播；点击画面或按 Esc 仅跳过本次，不会改写下方开关。
+            冷启动默认呈现 5 秒高帧三棱镜星河演播；点击画面或按 Esc 仅跳过本次，不会改写下方开关。
           </span>
         </div>
         <span className="ilook-hero-badge" data-pmx-boot-splash-badge="1">
-          {skipEnabled ? "已开启自动跳过" : "5s 完整演播"}
+          {skipEnabled ? "已回归极简开屏" : "5s 星河演播"}
         </span>
       </div>
 
       <div className="pmx-boot-toggle-row">
         <div className="pmx-boot-toggle-meta">
-          <span className="pmx-boot-toggle-lbl">自动跳过开屏动画</span>
+          <span className="pmx-boot-toggle-lbl">跳过星河开屏动画（回归极简开屏）</span>
           <span className="pmx-boot-toggle-note">
-            开启后冷启动将在初始化 WebGL2 前 0ms 同步直达工作台；在「减少动态效果」系统偏好下也会自动静默加速。
+            勾选后冷启动将回归最初的极简轻量开屏画面并瞬时进入工作台；关闭时呈现 5 秒高帧三棱镜星河演播（仍可随时点击下方按钮预览）。
           </span>
         </div>
         <button
           type="button"
           role="switch"
           aria-checked={skipEnabled}
-          aria-label="自动跳过开屏动画"
+          aria-label="跳过星河开屏动画（回归极简开屏）"
           data-pmx-skip-boot-splash-toggle="1"
           data-checked={skipEnabled ? "1" : "0"}
           className="pmx-switch"

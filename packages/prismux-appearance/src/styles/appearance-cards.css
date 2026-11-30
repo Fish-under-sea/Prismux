@@ -3258,12 +3258,15 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
   flex: none;
   display: inline-flex;
   align-items: center;
-  width: 40px;
-  height: 22px;
+  width: 42px;
+  height: 24px;
   padding: 2px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   background: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 2.5px rgba(0, 0, 0, 0.34),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
   cursor: pointer;
   box-sizing: border-box;
   transition:
@@ -3272,22 +3275,48 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
     box-shadow 160ms ease;
 }
 
+.pmx-appearance .pmx-switch::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 2px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.8);
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
 :root[data-pmx-theme="light"] .pmx-appearance .pmx-switch,
 html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx-switch,
 .pmx-light .pmx-appearance .pmx-switch,
 .tb-light .pmx-appearance .pmx-switch {
-  border-color: rgba(15, 23, 42, 0.24);
-  background: rgba(15, 23, 42, 0.12);
+  border-color: rgba(15, 23, 42, 0.18);
+  background: rgba(15, 23, 42, 0.14);
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.18),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.65);
 }
 
 .pmx-appearance .pmx-switch[data-checked="1"],
 .pmx-appearance .pmx-switch[aria-checked="true"] {
-  border-color: var(--dock-accent, var(--pmx-accent, #5e9bff));
-  background: var(--dock-accent, var(--pmx-accent, #5e9bff));
+  border-color: color-mix(in srgb, var(--pmx-accent, #3b82f6) 58%, rgba(255, 255, 255, 0.32));
+  background: color-mix(in srgb, var(--pmx-accent, #3b82f6) 76%, #0b0f17 24%);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.22),
+    inset 0 0 0 1px color-mix(in srgb, var(--pmx-accent, #3b82f6) 45%, rgba(255, 255, 255, 0.35));
+}
+
+.pmx-appearance .pmx-switch[data-checked="1"]:not(:disabled)::before,
+.pmx-appearance .pmx-switch[aria-checked="true"]:not(:disabled)::before {
+  opacity: 1;
 }
 
 .pmx-appearance .pmx-switch:hover:not(:disabled) {
-  filter: brightness(1.08);
+  filter: brightness(1.06);
 }
 
 .pmx-appearance .pmx-switch:focus-visible {
@@ -3296,24 +3325,96 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx
 }
 
 .pmx-appearance .pmx-switch:disabled {
-  opacity: 0.48;
+  opacity: 0.56;
   cursor: not-allowed;
 }
 
+.pmx-appearance .pmx-switch.pmx-disabled-cross,
+.pmx-appearance .pmx-switch[data-disabled-cross="true"] {
+  opacity: 1;
+  border-color: rgba(239, 68, 68, 0.44);
+  background: rgba(239, 68, 68, 0.1);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+  cursor: not-allowed;
+}
+
+:root[data-pmx-theme="light"] .pmx-appearance .pmx-switch.pmx-disabled-cross,
+:root[data-pmx-theme="light"] .pmx-appearance .pmx-switch[data-disabled-cross="true"],
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  .pmx-switch.pmx-disabled-cross,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  .pmx-switch[data-disabled-cross="true"],
+.pmx-light .pmx-appearance .pmx-switch.pmx-disabled-cross,
+.pmx-light .pmx-appearance .pmx-switch[data-disabled-cross="true"],
+.tb-light .pmx-appearance .pmx-switch.pmx-disabled-cross,
+.tb-light .pmx-appearance .pmx-switch[data-disabled-cross="true"] {
+  border-color: rgba(220, 38, 38, 0.4);
+  background: rgba(239, 68, 68, 0.09);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.12);
+}
+
+.pmx-appearance .pmx-switch.pmx-disabled-cross::before,
+.pmx-appearance .pmx-switch[data-disabled-cross="true"]::before {
+  opacity: 0;
+}
+
 .pmx-appearance .pmx-switch-thumb {
-  display: block;
-  width: 16px;
-  height: 16px;
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
   border-radius: 999px;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.36);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: #f1f5f9;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.38),
+    0 0.5px 1px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  box-sizing: border-box;
   transform: translateX(0);
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+:root[data-pmx-theme="light"] .pmx-appearance .pmx-switch-thumb,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx-switch-thumb,
+.pmx-light .pmx-appearance .pmx-switch-thumb,
+.tb-light .pmx-appearance .pmx-switch-thumb {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.1);
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.26),
+    0 0.5px 1px rgba(15, 23, 42, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
 }
 
 .pmx-appearance .pmx-switch[data-checked="1"] .pmx-switch-thumb,
 .pmx-appearance .pmx-switch[aria-checked="true"] .pmx-switch-thumb {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.08);
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.38),
+    0 0.5px 1px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
   transform: translateX(18px);
+}
+
+.pmx-appearance .pmx-switch.pmx-disabled-cross .pmx-switch-thumb,
+.pmx-appearance .pmx-switch[data-disabled-cross="true"] .pmx-switch-thumb {
+  background: #ffffff;
+  border-color: rgba(239, 68, 68, 0.38);
+  box-shadow:
+    0 1px 2.5px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
 }
 
 .pmx-appearance .pmx-boot-toggle-row {
@@ -3589,7 +3690,7 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
 .pmx-appearance .pmx-thinking-controls {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 10px;
   min-width: 0;
 }
 
@@ -3598,24 +3699,319 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 8px 12px;
   min-width: 0;
 }
 
 .pmx-appearance .pmx-thinking-lbl {
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
   color: var(--dock-fg, var(--fg));
   flex: none;
+  white-space: nowrap;
 }
 
+/* Compact, symmetric segmented capsule — fits content evenly with zero trailing empty void */
+.pmx-appearance .pmx-thinking-segmented,
 .pmx-appearance .pmx-thinking-seg {
-  flex: 1 1 160px;
-  max-width: 280px;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: center;
+  flex: 0 1 auto;
+  width: fit-content;
+  max-width: 100%;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  box-sizing: border-box;
 }
 
+.pmx-appearance .pmx-thinking-segmented > button,
+.pmx-appearance .pmx-thinking-seg > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 5px 12px;
+  border-radius: 999px;
+  text-align: center;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.pmx-appearance .pmx-thinking-card.is-compact .pmx-thinking-row {
+  gap: 6px 8px;
+}
+
+.pmx-appearance .pmx-thinking-card.is-compact .pmx-thinking-segmented,
 .pmx-appearance .pmx-thinking-card.is-compact .pmx-thinking-seg {
+  gap: 2px;
+  padding: 2px;
   max-width: 100%;
+}
+
+.pmx-appearance .pmx-thinking-card.is-compact .pmx-thinking-segmented > button,
+.pmx-appearance .pmx-thinking-card.is-compact .pmx-thinking-seg > button {
+  padding: 4px 8px;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+/* Refined active pill surface: high contrast & soft rim even under high-saturation accents */
+.pmx-appearance .pmx-thinking-segmented > button.on:not(:disabled),
+.pmx-appearance .pmx-thinking-segmented > button[aria-pressed="true"]:not(:disabled),
+html.dark[data-pmx-glass="1"] .pmx-appearance .pmx-thinking-segmented > button.on:not(:disabled),
+html.dark[data-pmx-glass="1"]
+  .pmx-appearance
+  .pmx-thinking-segmented
+  > button[aria-pressed="true"]:not(:disabled),
+html[data-pmx-theme="dark"][data-pmx-glass="1"]
+  .pmx-appearance
+  .pmx-thinking-segmented
+  > button.on:not(:disabled),
+html[data-pmx-theme="dark"][data-pmx-glass="1"]
+  .pmx-appearance
+  .pmx-thinking-segmented
+  > button[aria-pressed="true"]:not(:disabled) {
+  background: color-mix(in srgb, var(--pmx-accent, #5e9bff) 22%, #131926);
+  border-color: color-mix(in srgb, var(--pmx-accent, #5e9bff) 54%, rgba(255, 255, 255, 0.24));
+  color: #f8fafc;
+  font-weight: 600;
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 0 1px color-mix(in srgb, var(--pmx-accent, #5e9bff) 22%, transparent);
+}
+
+:root[data-pmx-theme="light"] .pmx-appearance .pmx-thinking-segmented > button.on:not(:disabled),
+:root[data-pmx-theme="light"]
+  .pmx-appearance
+  .pmx-thinking-segmented
+  > button[aria-pressed="true"]:not(:disabled),
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  .pmx-thinking-segmented
+  > button.on:not(:disabled),
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  .pmx-thinking-segmented
+  > button[aria-pressed="true"]:not(:disabled),
+html:not(.dark)[data-pmx-glass="1"]
+  .pmx-appearance
+  .pmx-thinking-segmented
+  > button.on:not(:disabled),
+html:not(.dark)[data-pmx-glass="1"]
+  .pmx-appearance
+  .pmx-thinking-segmented
+  > button[aria-pressed="true"]:not(:disabled),
+html[data-pmx-theme="light"][data-pmx-glass="1"]
+  .pmx-appearance
+  .pmx-thinking-segmented
+  > button.on:not(:disabled),
+html[data-pmx-theme="light"][data-pmx-glass="1"]
+  .pmx-appearance
+  .pmx-thinking-segmented
+  > button[aria-pressed="true"]:not(:disabled),
+.pmx-light .pmx-appearance .pmx-thinking-segmented > button.on:not(:disabled),
+.pmx-light .pmx-appearance .pmx-thinking-segmented > button[aria-pressed="true"]:not(:disabled),
+.tb-light .pmx-appearance .pmx-thinking-segmented > button.on:not(:disabled),
+.tb-light .pmx-appearance .pmx-thinking-segmented > button[aria-pressed="true"]:not(:disabled) {
+  background: color-mix(in srgb, var(--pmx-accent, #005fb8) 13%, #ffffff);
+  border-color: color-mix(in srgb, var(--pmx-accent, #005fb8) 48%, rgba(15, 23, 42, 0.16));
+  color: #0f172a;
+  font-weight: 600;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.pmx-appearance .pmx-thinking-slider-row {
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+}
+
+.pmx-appearance .pmx-thinking-slider-val {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: auto;
+  min-width: 44px;
+  white-space: nowrap;
+}
+
+/* ── Standardized Disabled Red-Cross Indicator (.pmx-disabled-cross / [data-disabled-cross="true"]) ── */
+.pmx-appearance .pmx-disabled-cross,
+.pmx-appearance [data-disabled-cross="true"] {
+  cursor: not-allowed;
+}
+
+.pmx-appearance button.pmx-disabled-cross:not(.pmx-switch),
+.pmx-appearance button[data-disabled-cross="true"]:not(.pmx-switch),
+.pmx-appearance .seg > button.pmx-disabled-cross,
+.pmx-appearance .seg > button[data-disabled-cross="true"],
+.pmx-appearance .pbtn.pmx-disabled-cross,
+.pmx-appearance .pbtn[data-disabled-cross="true"] {
+  opacity: 1;
+  color: rgba(203, 213, 225, 0.56);
+  border-color: rgba(239, 68, 68, 0.34);
+  background: rgba(239, 68, 68, 0.08);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+:root[data-pmx-theme="light"] .pmx-appearance button.pmx-disabled-cross:not(.pmx-switch),
+:root[data-pmx-theme="light"] .pmx-appearance button[data-disabled-cross="true"]:not(.pmx-switch),
+:root[data-pmx-theme="light"] .pmx-appearance .seg > button.pmx-disabled-cross,
+:root[data-pmx-theme="light"] .pmx-appearance .seg > button[data-disabled-cross="true"],
+:root[data-pmx-theme="light"] .pmx-appearance .pbtn.pmx-disabled-cross,
+:root[data-pmx-theme="light"] .pmx-appearance .pbtn[data-disabled-cross="true"],
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  button.pmx-disabled-cross:not(.pmx-switch),
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  button[data-disabled-cross="true"]:not(.pmx-switch),
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  .seg
+  > button.pmx-disabled-cross,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  .seg
+  > button[data-disabled-cross="true"],
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  .pbtn.pmx-disabled-cross,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  .pbtn[data-disabled-cross="true"],
+.pmx-light .pmx-appearance button.pmx-disabled-cross:not(.pmx-switch),
+.pmx-light .pmx-appearance button[data-disabled-cross="true"]:not(.pmx-switch),
+.pmx-light .pmx-appearance .seg > button.pmx-disabled-cross,
+.pmx-light .pmx-appearance .seg > button[data-disabled-cross="true"],
+.pmx-light .pmx-appearance .pbtn.pmx-disabled-cross,
+.pmx-light .pmx-appearance .pbtn[data-disabled-cross="true"],
+.tb-light .pmx-appearance button.pmx-disabled-cross:not(.pmx-switch),
+.tb-light .pmx-appearance button[data-disabled-cross="true"]:not(.pmx-switch),
+.tb-light .pmx-appearance .seg > button.pmx-disabled-cross,
+.tb-light .pmx-appearance .seg > button[data-disabled-cross="true"],
+.tb-light .pmx-appearance .pbtn.pmx-disabled-cross,
+.tb-light .pmx-appearance .pbtn[data-disabled-cross="true"] {
+  color: rgba(71, 85, 105, 0.68);
+  border-color: rgba(220, 38, 38, 0.34);
+  background: rgba(239, 68, 68, 0.06);
+}
+
+.pmx-appearance .pmx-thinking-slider-row.pmx-disabled-cross .rng:disabled,
+.pmx-appearance .pmx-thinking-slider-row[data-disabled-cross="true"] .rng:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.pmx-appearance .pmx-thinking-slider-row.pmx-disabled-cross .pmx-thinking-slider-val,
+.pmx-appearance .pmx-thinking-slider-row[data-disabled-cross="true"] .pmx-thinking-slider-val {
+  color: var(--dock-muted, var(--g4));
+}
+
+.pmx-appearance .pmx-disabled-cross-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  line-height: 0;
+  color: #ef4444;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.25));
+}
+
+:root[data-pmx-theme="light"] .pmx-appearance .pmx-disabled-cross-badge,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  .pmx-disabled-cross-badge,
+.pmx-light .pmx-appearance .pmx-disabled-cross-badge,
+.tb-light .pmx-appearance .pmx-disabled-cross-badge {
+  color: #dc2626;
+  filter: none;
+}
+
+.pmx-appearance .pmx-thinking-card.is-compact .pmx-disabled-cross-badge {
+  width: 13px;
+  height: 13px;
+}
+
+.pmx-appearance .pmx-disabled-cross-thumb-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  line-height: 0;
+}
+
+.pmx-appearance .pmx-disabled-cross-svg {
+  display: block;
+  flex: none;
+}
+
+.pmx-appearance .pmx-pbtn-with-cross {
+  gap: 6px;
+}
+
+.pmx-appearance .pmx-thinking-disabled-banner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: rgba(239, 68, 68, 0.09);
+  color: #fecaca;
+  font-size: 11.5px;
+  line-height: 1.42;
+}
+
+:root[data-pmx-theme="light"] .pmx-appearance .pmx-thinking-disabled-banner,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
+  .pmx-appearance
+  .pmx-thinking-disabled-banner,
+.pmx-light .pmx-appearance .pmx-thinking-disabled-banner,
+.tb-light .pmx-appearance .pmx-thinking-disabled-banner {
+  border-color: rgba(220, 38, 38, 0.26);
+  background: rgba(239, 68, 68, 0.07);
+  color: #991b1b;
+}
+
+/* Scoped disabled red-cross markers for compact InlineAppearanceStudio disabled zone controls */
+.pmx-appearance .pmx-disabled-cross-scope button:disabled {
+  border-color: rgba(239, 68, 68, 0.3);
+  cursor: not-allowed;
+}
+
+.pmx-appearance .pmx-disabled-cross-scope .pmx-gz-expand-btn:disabled,
+.pmx-appearance .pmx-disabled-cross-scope .pmx-gz-header-actions .pbtn:disabled {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pmx-appearance .pmx-disabled-cross-scope .pmx-gz-expand-btn:disabled::before,
+.pmx-appearance .pmx-disabled-cross-scope .pmx-gz-header-actions .pbtn:disabled::before {
+  content: "×";
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  flex: none;
 }
 
 .pmx-appearance .pmx-thinking-footer {
@@ -3647,6 +4043,7 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
   .pmx-appearance .pmx-theme-base-pill,
   .pmx-appearance .pmx-theme-base-check,
   .pmx-appearance .pmx-switch,
+  .pmx-appearance .pmx-switch::before,
   .pmx-appearance .pmx-switch-thumb,
   .pmx-appearance .pmx-thinking-dropzone {
     transition-duration: 0.01ms !important;
@@ -3661,9 +4058,14 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
   .pmx-appearance .pmx-theme-base-pill.on,
   .pmx-appearance .pmx-switch,
   .pmx-appearance .pmx-thinking-preview-wrap,
-  .pmx-appearance .pmx-thinking-dropzone {
+  .pmx-appearance .pmx-thinking-dropzone,
+  .pmx-appearance .pmx-thinking-disabled-banner {
     border: 1px solid CanvasText;
     background: Canvas;
     color: CanvasText;
+  }
+
+  .pmx-appearance .pmx-disabled-cross-badge {
+    color: GrayText;
   }
 }

@@ -5017,4 +5017,238 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       "appearance-cards.css must not use @media (prefers-color-scheme) rules",
     );
   });
+
+  it("renders red-cross disabled markers before custom GIF import, clears them after import, enforces compact segmented pills & layered .pmx-switch CSS, and aligns minimal boot splash copy", () => {
+    const noop = () => {};
+
+    // 1. Default config (no custom GIF imported): all custom-dependent controls disabled with red cross
+    const defaultGlassCfg = normalizeAppearanceConfig({
+      themeMode: "glass",
+      skipBootSplash: false,
+    });
+    const defaultFullHtml = renderToStaticMarkup(
+      createElement(ThinkingIndicatorCard, {
+        config: defaultGlassCfg,
+        onChange: noop,
+      }),
+    );
+    const defaultInlineHtml = renderToStaticMarkup(
+      createElement(InlineAppearanceStudio, {
+        config: defaultGlassCfg,
+        onChange: noop,
+      }),
+    );
+
+    for (const [label, html] of [
+      ["ThinkingIndicatorCard(default)", defaultFullHtml],
+      ["InlineAppearanceStudio(default)", defaultInlineHtml],
+    ] as const) {
+      // Compact segmented capsule class applied to both mode and size rows
+      assert.ok(
+        (html.match(/pmx-thinking-segmented/g) ?? []).length >= 2,
+        `${label} must apply pmx-thinking-segmented to both mode and size segmented controls`,
+      );
+      // Inline explanation banner shown when no custom GIF is imported
+      assert.ok(
+        html.includes('data-pmx-thinking-disabled-hint="1"'),
+        `${label} must render disabled reason hint when no custom GIF is imported`,
+      );
+      assert.ok(
+        html.includes("未导入自定义 GIF，请先上传"),
+        `${label} must state explicit upload reason for disabled controls`,
+      );
+      // Default PRTS mode stays enabled without red cross
+      assert.match(
+        html,
+        /<button[^>]*data-pmx-thinking-mode="default"[^>]*>/,
+        `${label} must render default PRTS mode button`,
+      );
+      const defaultModeTag =
+        html.match(/<button[^>]*data-pmx-thinking-mode="default"[^>]*>/)?.[0] ?? "";
+      assert.equal(
+        defaultModeTag.includes('data-disabled-cross="true"'),
+        false,
+        `${label} default PRTS button must not show red cross`,
+      );
+      // Custom mode button disabled + red cross
+      assert.match(
+        html,
+        /<button[^>]*class="[^"]*pmx-disabled-cross[^"]*"[^>]*disabled=""[^>]*aria-disabled="true"[^>]*data-disabled-cross="true"[^>]*data-pmx-thinking-mode="custom"[^>]*><span class="pmx-disabled-cross-badge"[^>]*data-pmx-disabled-cross-icon="1"/,
+        `${label} custom GIF mode button must be disabled with data-disabled-cross="true" and red cross icon`,
+      );
+      // All 3 size presets disabled + red cross
+      for (const px of [28, 36, 44]) {
+        assert.match(
+          html,
+          new RegExp(
+            `<button[^>]*class="[^"]*pmx-disabled-cross[^"]*"[^>]*disabled=""[^>]*aria-disabled="true"[^>]*data-disabled-cross="true"[^>]*data-pmx-thinking-size-preset="${px}"[^>]*><span class="pmx-disabled-cross-badge"[^>]*data-pmx-disabled-cross-icon="1"`,
+          ),
+          `${label} size preset ${px}px must be disabled with red cross before GIF import`,
+        );
+      }
+      // Size slider disabled + red cross
+      assert.match(
+        html,
+        /<input[^>]*disabled=""[^>]*aria-disabled="true"[^>]*data-disabled-cross="true"[^>]*data-pmx-thinking-size-slider="1"/,
+        `${label} size slider must be disabled with data-disabled-cross="true" before GIF import`,
+      );
+      // Pixel crisp switch disabled + red cross inside thumb
+      assert.match(
+        html,
+        /<button[^>]*role="switch"[^>]*disabled=""[^>]*aria-disabled="true"[^>]*data-disabled-cross="true"[^>]*data-pmx-thinking-pixel-crisp="1"[^>]*class="[^"]*pmx-switch[^"]*pmx-disabled-cross[^"]*"[^>]*><span class="pmx-switch-thumb"[^>]*><span class="pmx-disabled-cross-thumb-icon"[^>]*data-pmx-disabled-cross-icon="1"/,
+        `${label} pixel-crisp switch must be disabled with red cross inside thumb before GIF import`,
+      );
+      // Reset button disabled + red cross
+      assert.match(
+        html,
+        /<button[^>]*class="[^"]*pmx-disabled-cross[^"]*"[^>]*disabled=""[^>]*aria-disabled="true"[^>]*data-disabled-cross="true"[^>]*data-pmx-thinking-reset="1"[^>]*><span class="pmx-disabled-cross-badge"[^>]*data-pmx-disabled-cross-icon="1"/,
+        `${label} reset button must be disabled with red cross before GIF import`,
+      );
+    }
+
+    // Non-glass mode in InlineAppearanceStudio annotates disabled zone scope; glass mode clears it
+    const nonGlassInlineHtml = renderToStaticMarkup(
+      createElement(InlineAppearanceStudio, {
+        config: normalizeAppearanceConfig({ themeMode: "dark" }),
+        onChange: noop,
+      }),
+    );
+    assert.ok(nonGlassInlineHtml.includes('data-disabled-cross-scope="true"'));
+    assert.ok(nonGlassInlineHtml.includes("pmx-disabled-cross-scope"));
+    assert.equal(defaultInlineHtml.includes('data-disabled-cross-scope="true"'), false);
+
+    // 2. Imported custom GIF unlocks all controls and removes every red cross marker
+    const importedCfg = normalizeAppearanceConfig({
+      themeMode: "glass",
+      skipBootSplash: true,
+      thinkingIndicator: {
+        mode: "custom",
+        displaySizePx: 36,
+        pixelCrisp: true,
+        revision: "rev-imported-1",
+        width: 48,
+        height: 48,
+        originalWidth: 128,
+        originalHeight: 128,
+        originalBytes: 120_000,
+        optimizedBytes: 24_000,
+        frameCount: 12,
+        inlineGifDataUrl:
+          "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+        inlineStaticDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      },
+    });
+    const importedFullHtml = renderToStaticMarkup(
+      createElement(ThinkingIndicatorCard, {
+        config: importedCfg,
+        onChange: noop,
+      }),
+    );
+    const importedInlineHtml = renderToStaticMarkup(
+      createElement(InlineAppearanceStudio, {
+        config: importedCfg,
+        onChange: noop,
+      }),
+    );
+
+    for (const [label, html] of [
+      ["ThinkingIndicatorCard(imported)", importedFullHtml],
+      ["InlineAppearanceStudio(imported)", importedInlineHtml],
+    ] as const) {
+      assert.equal(
+        html.includes('data-disabled-cross="true"'),
+        false,
+        `${label} must clear all data-disabled-cross attributes after custom GIF import`,
+      );
+      assert.equal(
+        html.includes('data-pmx-disabled-cross-icon="1"'),
+        false,
+        `${label} must remove all red cross icons after custom GIF import`,
+      );
+      assert.equal(
+        html.includes('data-pmx-thinking-disabled-hint="1"'),
+        false,
+        `${label} must hide disabled banner after custom GIF import`,
+      );
+      assert.match(
+        html,
+        /<button[^>]*aria-pressed="true"[^>]*data-pmx-thinking-mode="custom"/,
+        `${label} custom mode must be active and enabled after import`,
+      );
+      assert.match(
+        html,
+        /<button[^>]*aria-pressed="true"[^>]*data-pmx-thinking-size-preset="36"/,
+        `${label} 36px preset must be active and enabled after import`,
+      );
+    }
+
+    // 3. Minimal boot splash copy alignment (both skipBootSplash=false and skipBootSplash=true)
+    const bootDefaultHtml = renderToStaticMarkup(
+      createElement(BootSplashCard, { config: defaultGlassCfg, onChange: noop }),
+    );
+    const bootSkipHtml = renderToStaticMarkup(
+      createElement(BootSplashCard, { config: importedCfg, onChange: noop }),
+    );
+    for (const [label, html] of [
+      ["BootSplashCard(off)", bootDefaultHtml],
+      ["BootSplashCard(on)", bootSkipHtml],
+      ["InlineAppearanceStudio(off)", defaultInlineHtml],
+      ["InlineAppearanceStudio(on)", importedInlineHtml],
+    ] as const) {
+      assert.ok(
+        html.includes("跳过星河开屏动画（回归极简开屏）"),
+        `${label} must show minimal boot splash fallback switch title`,
+      );
+      assert.ok(
+        html.includes("最初的极简轻量开屏画面并瞬时进入工作台"),
+        `${label} must explain returning to the original minimal boot splash`,
+      );
+    }
+    assert.ok(bootDefaultHtml.includes("5s 星河演播"));
+    assert.ok(bootSkipHtml.includes("已回归极简开屏"));
+    assert.ok(defaultInlineHtml.includes("5s 星河演播"));
+    assert.ok(importedInlineHtml.includes("极简开屏"));
+
+    // 4. CSS contract checks: compact segmented capsule, red-cross styles, and layered non-flat .pmx-switch
+    const cardsCss = fs.readFileSync(
+      new URL("../../src/styles/appearance-cards.css", import.meta.url),
+      "utf8",
+    );
+    const cardsCssNoComments = cardsCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    assert.equal(
+      (cardsCssNoComments.match(/\{/g) ?? []).length,
+      (cardsCssNoComments.match(/\}/g) ?? []).length,
+      "appearance-cards.css braces must stay balanced",
+    );
+    assert.equal(
+      cardsCssNoComments.includes("prefers-color-scheme"),
+      false,
+      "appearance-cards.css must never use prefers-color-scheme",
+    );
+    // Compact segmented capsule uses inline-grid equal columns + fit-content (no trailing empty void)
+    assert.match(
+      cardsCss,
+      /\.pmx-appearance\s+\.pmx-thinking-segmented[\s\S]*?display:\s*inline-grid;[\s\S]*?grid-auto-flow:\s*column;[\s\S]*?grid-auto-columns:\s*minmax\(0,\s*1fr\);[\s\S]*?width:\s*fit-content;/,
+    );
+    assert.equal(
+      cardsCss.includes("flex: 1 1 160px;\n  max-width: 280px;"),
+      false,
+      "must remove legacy wide 280px flex track that caused trailing empty void",
+    );
+    // Disabled red-cross CSS classes & cursor: not-allowed
+    assert.match(
+      cardsCss,
+      /\.pmx-appearance\s+\.pmx-disabled-cross,[\s\S]*?\[data-disabled-cross="true"\][\s\S]*?cursor:\s*not-allowed;/,
+    );
+    assert.match(cardsCss, /\.pmx-appearance\s+\.pmx-disabled-cross-badge[\s\S]*?color:\s*#ef4444;/);
+    // Layered non-flat .pmx-switch track + opaque white 3D thumb
+    assert.match(
+      cardsCss,
+      /\.pmx-appearance\s+\.pmx-switch\[data-checked="1"\][\s\S]*?background:\s*color-mix\(in srgb,\s*var\(--pmx-accent,\s*#3b82f6\)\s*76%,\s*#0b0f17\s*24%\);/,
+    );
+    assert.match(
+      cardsCss,
+      /\.pmx-appearance\s+\.pmx-switch\[data-checked="1"\]\s+\.pmx-switch-thumb[\s\S]*?background:\s*#ffffff;[\s\S]*?border-color:\s*rgba\(0,\s*0,\s*0,\s*0\.08\);[\s\S]*?box-shadow:\s*0 1px 3px rgba\(0,\s*0,\s*0,\s*0\.38\)/,
+    );
+  });
 });
