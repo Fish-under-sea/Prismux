@@ -14,8 +14,20 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { getRouter } from "../../router";
-import type { DaemonOfficialQuotaSummaryResponse } from "../daemonClient";
+import {
+  prismuxDaemonClient,
+  type DaemonOfficialQuotaSummaryResponse,
+  type DaemonSystemPortsResponse,
+} from "../daemonClient";
 import { PrismuxStatusBar, STATUS_BAR_USAGE_AUTO_REFRESH_INTERVAL_MS } from "../PrismuxStatusBar";
+import { PrismuxTelemetryProvider } from "../PrismuxTelemetryContext";
+import {
+  INITIAL_PORTS_SCAN_STATE,
+  PORTS_ACTIVE_POLL_INTERVAL_MS,
+  PORTS_REFRESH_POLICY_COPY,
+  type PortsScanState,
+} from "./portsPolling";
+import { PortsStatusPopover } from "./PortsStatusPopover";
 import {
   aggregateQuotaSummary,
   QUOTA_PREFS_STORAGE_KEY,
@@ -105,7 +117,7 @@ describe("PrismuxStatusBar (browser)", () => {
     await using screen = await render(
       <ResourcesStatusPopover
         raw={{
-          collectedAt: Date.now(),
+          collectedAt: Date.parse("2026-11-30T12:00:00Z"),
           totalCpuPercent: 8.7,
           totalMemoryBytes: 620 * 1024 * 1024,
           desktop: { pid: 1000, cpuPercent: 7.4, memoryBytes: 420 * 1024 * 1024, processCount: 2 },
@@ -720,6 +732,155 @@ describe("PrismuxStatusBar (browser)", () => {
     expect(quotaPopover.textContent).toContain("37%");
     expect(quotaScreen.getByTestId("quota-last-refreshed-at").element().textContent).toContain(
       "最近刷新 20:16:22",
+    );
+  });
+
+  it("auto-scans listening ports on startup without clicking and renders last-updated timestamp & refresh policy in PortsStatusPopover", async () => {
+    window.localStorage.removeItem(STATUS_BAR_VISIBILITY_STORAGE_KEY);
+    const fetchPortsSpy = vi.spyOn(prismuxDaemonClient, "fetchSystemPorts").mockResolvedValue({
+      ok: true,
+      ports: [
+        {
+          port: 5173,
+          pid: 4101,
+          processName: "vite",
+          cwd: "D:\\Fish-code\\AGY\\Prismux",
+          scope: "workspace",
+          protected: false,
+        },
+        {
+          port: 8080,
+          pid: 4102,
+          processName: "node",
+          scope: "external",
+          protected: false,
+        },
+      ],
+    } as DaemonSystemPortsResponse);
+
+    try {
+      const rootRoute = createRootRoute({
+        component: () => (
+          <PrismuxTelemetryProvider daemonReady occluded={false}>
+            <PrismuxStatusBar />
+          </PrismuxTelemetryProvider>
+        ),
+      });
+      const router = createRouter({
+        routeTree: rootRoute,
+        history: createMemoryHistory({ initialEntries: ["/"] }),
+      });
+
+      await using screen = await render(<RouterProvider router={router} />);
+      const portsTrigger = screen.getByTestId("status-bar-ports-trigger");
+      await expect.element(portsTrigger).toBeVisible();
+
+      // Without any click, background startup auto-scan updates pill to Ports (2) after the 1.2s non-blocking yield.
+      await vi.waitFor(
+        () => {
+          expect(portsTrigger.element().textContent).toContain("Ports (2)");
+        },
+        { timeout: 4_000 },
+      );
+      expect(fetchPortsSpy).toHaveBeenCalledTimes(1);
+
+      // Opening the popover immediately displays header timestamp, 5s live cadence, startup trigger, and full policy hint.
+      await userEvent.click(portsTrigger);
+      await expect.element(page.getByTestId("prismux-ports-popover")).toBeVisible();
+      expect(page.getByTestId("ports-last-updated-at").element().textContent).toMatch(
+        /^最近更新 \d{2}:\d{2}:\d{2}$/,
+      );
+      expect(page.getByTestId("ports-active-cadence").element().textContent).toContain("5s 实时");
+      expect(page.getByTestId("ports-last-trigger").element().textContent).toContain("启动自扫");
+      expect(page.getByTestId("ports-policy-hint").element().textContent).toBe(
+        PORTS_REFRESH_POLICY_COPY.zh,
+      );
+    } finally {
+      fetchPortsSpy.mockRestore();
+    }
+  });
+
+  it("renders PortsStatusPopover awaiting, scanning, updated HH:mm:ss, cross-day MM/DD HH:mm, and English bilingual copy accurately", async () => {
+    const baseNow = new Date(2026, 10, 30, 19, 45, 10).getTime();
+    const afterRefreshTs = new Date(2026, 10, 30, 19, 45, 28).getTime();
+
+    function PortsHarness() {
+      const [scanState, setScanState] = useState<PortsScanState>(INITIAL_PORTS_SCAN_STATE);
+      return (
+        <PortsStatusPopover
+          state={scanState}
+          activeWorkspaceRoot="D:\\Fish-code\\AGY\\Prismux"
+          daemonReady
+          now={afterRefreshTs}
+          locale="zh"
+          onRefresh={async () => {
+            setScanState({
+              ports: [
+                {
+                  port: 3000,
+                  pid: 9001,
+                  processName: "next-server",
+                  cwd: "D:\\Fish-code\\AGY\\Prismux",
+                  scope: "workspace",
+                  protected: false,
+                },
+              ],
+              loading: false,
+              error: null,
+              failureStreak: 0,
+              lastScannedAt: afterRefreshTs,
+              lastTrigger: "manual",
+              activeIntervalMs: PORTS_ACTIVE_POLL_INTERVAL_MS,
+            });
+          }}
+          onKillPort={async () => ({ ok: true })}
+          onOpenUrl={() => {}}
+        />
+      );
+    }
+
+    await using zhScreen = await render(<PortsHarness />);
+    expect(zhScreen.getByTestId("ports-last-updated-at").element().textContent).toBe(
+      "等待首次扫描",
+    );
+    expect(zhScreen.getByTestId("ports-policy-hint").element().textContent).toBe(
+      PORTS_REFRESH_POLICY_COPY.zh,
+    );
+
+    await userEvent.click(zhScreen.getByTestId("ports-refresh-button"));
+    expect(zhScreen.getByTestId("ports-last-updated-at").element().textContent).toBe(
+      "最近更新 19:45:28",
+    );
+    expect(zhScreen.getByTestId("ports-active-cadence").element().textContent).toContain("5s 实时");
+    expect(zhScreen.getByTestId("ports-last-trigger").element().textContent).toContain("手动扫描");
+
+    // Verify English bilingual rendering + cross-day MM/DD HH:mm format.
+    const prevDayTs = new Date(2026, 10, 29, 22, 15, 0).getTime();
+    await using enScreen = await render(
+      <PortsStatusPopover
+        state={{
+          ports: [],
+          loading: false,
+          error: null,
+          failureStreak: 0,
+          lastScannedAt: prevDayTs,
+          lastTrigger: "popover",
+          activeIntervalMs: PORTS_ACTIVE_POLL_INTERVAL_MS,
+        }}
+        activeWorkspaceRoot={null}
+        daemonReady
+        now={baseNow}
+        locale="en"
+        onRefresh={async () => {}}
+        onKillPort={async () => ({ ok: true })}
+        onOpenUrl={() => {}}
+      />,
+    );
+    expect(enScreen.getByTestId("ports-last-updated-at").element().textContent).toBe(
+      "Updated 11/29 22:15",
+    );
+    expect(enScreen.getByTestId("ports-policy-hint").element().textContent).toBe(
+      PORTS_REFRESH_POLICY_COPY.en,
     );
   });
 });

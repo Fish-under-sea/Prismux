@@ -54,6 +54,7 @@ import type {
 import { useOptionalPrismuxRuntime } from "./PrismuxRuntimeProvider";
 import { useOptionalPrismuxTelemetry } from "./PrismuxTelemetryContext";
 import { KeepAwakeStatusPopover } from "./statusBar/KeepAwakeStatusPopover";
+import { INITIAL_PORTS_SCAN_STATE } from "./statusBar/portsPolling";
 import { PortsStatusPopover } from "./statusBar/PortsStatusPopover";
 import {
   aggregateQuotaSummary,
@@ -746,7 +747,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     shouldPollResources,
   ]);
 
-  // Gate Ports polling in PrismuxTelemetryProvider strictly on Ports popover open.
+  // Sync Ports popover open state into PrismuxTelemetryProvider (5s active when open, 30s idle when closed).
   useEffect(() => {
     setPortsPopoverOpen?.(portsOpen);
     return () => {
@@ -1236,19 +1237,15 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
     }
   };
 
-  const handlePortsOpenChange = useCallback(
-    (open: boolean) => {
-      setPortsOpen(open);
-      if (open) {
-        setUsageOpen(false);
-        setQuotaOpen(false);
-        void refreshSystemPortsAction?.(activeWorkspaceRoot ?? undefined);
-      } else {
-        setOverridePortsWorkspace(null);
-      }
-    },
-    [activeWorkspaceRoot, refreshSystemPortsAction],
-  );
+  const handlePortsOpenChange = useCallback((open: boolean) => {
+    setPortsOpen(open);
+    if (open) {
+      setUsageOpen(false);
+      setQuotaOpen(false);
+    } else {
+      setOverridePortsWorkspace(null);
+    }
+  }, []);
 
   const handleResourcesOpenChange = useCallback(
     (open: boolean) => {
@@ -1605,15 +1602,7 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
                 className={STATUS_POPOVER_POPUP_CLASS}
               >
                 <PortsStatusPopover
-                  state={
-                    activePortsState ?? {
-                      ports: [],
-                      loading: false,
-                      error: null,
-                      failureStreak: 0,
-                      lastScannedAt: null,
-                    }
-                  }
+                  state={activePortsState ?? INITIAL_PORTS_SCAN_STATE}
                   activeWorkspaceRoot={activeWorkspaceRoot}
                   daemonReady={Boolean(runtime?.daemonInfo.ready)}
                   onRefresh={() =>

@@ -1,7 +1,31 @@
 import type { DaemonSystemPortEntryDto } from "../daemonClient";
+import { formatLastRefreshedTime } from "./statusBarUsage";
 
-export const PORTS_POLL_INTERVAL_MS = 30_000;
+/** Non-blocking cold-start yield before automatic startup port scan so boot & splash stay silky smooth. */
+export const PORTS_STARTUP_DELAY_MS = 1_200;
+/** Active real-time tracking cadence while the Ports popover is open and window is visible. */
+export const PORTS_ACTIVE_POLL_INTERVAL_MS = 5_000;
+/** Low-power background cadence while the Ports popover is closed and window is visible. */
+export const PORTS_IDLE_POLL_INTERVAL_MS = 30_000;
+/** Backward-compatible alias for the idle background poll interval (30s). */
+export const PORTS_POLL_INTERVAL_MS = PORTS_IDLE_POLL_INTERVAL_MS;
+/** Opening the Ports popover triggers an immediate refresh only if last scan is at least this old. */
+export const PORTS_POPOVER_STALE_MS = 5_000;
+/** Returning from hidden/occluded triggers an automatic catch-up scan if last scan is at least this old. */
+export const PORTS_RESUME_STALE_MS = 30_000;
 export const PORTS_FAILURE_CLEAR_THRESHOLD = 2;
+
+export type PortsScanTrigger = "startup" | "popover" | "interval" | "resume" | "manual" | "kill";
+
+export type PortsStatusLocale = "zh" | "en";
+
+/* oxlint-disable prismux/no-untranslated-copy -- locale-switched bilingual (zh/en) Prismux status-bar ports copy */
+export const PORTS_REFRESH_POLICY_COPY: Readonly<Record<PortsStatusLocale, string>> = Object.freeze(
+  {
+    zh: "启动自动扫 · 展开浮层 5s 实时 · 后台 30s 节能（最小化暂停）",
+    en: "Auto-scan on launch · 5s live when open · 30s idle (paused when hidden)",
+  },
+);
 
 export interface PortsScanState {
   readonly ports: readonly DaemonSystemPortEntryDto[];
@@ -9,6 +33,8 @@ export interface PortsScanState {
   readonly error: string | null;
   readonly failureStreak: number;
   readonly lastScannedAt: number | null;
+  readonly lastTrigger: PortsScanTrigger | null;
+  readonly activeIntervalMs: number;
 }
 
 export const INITIAL_PORTS_SCAN_STATE: PortsScanState = Object.freeze({
@@ -17,12 +43,93 @@ export const INITIAL_PORTS_SCAN_STATE: PortsScanState = Object.freeze({
   error: null,
   failureStreak: 0,
   lastScannedAt: null,
+  lastTrigger: null,
+  activeIntervalMs: PORTS_IDLE_POLL_INTERVAL_MS,
 });
 
+export function resolvePortsLocale(languageSetting?: string | null): PortsStatusLocale {
+  if (typeof languageSetting === "string") {
+    const normalized = languageSetting.trim().toLowerCase();
+    if (normalized === "en" || normalized.startsWith("en-")) {
+      return "en";
+    }
+  }
+  return "zh";
+}
+
+export function formatPortsLastUpdated(
+  state: Pick<PortsScanState, "loading" | "lastScannedAt">,
+  locale: PortsStatusLocale = "zh",
+  now = Date.now(),
+): string {
+  if (state.loading) {
+    return locale === "en" ? "Scanning…" : "正在扫描…";
+  }
+  const formatted = formatLastRefreshedTime(state.lastScannedAt, now);
+  if (formatted) {
+    return locale === "en" ? `Updated ${formatted}` : `最近更新 ${formatted}`;
+  }
+  return locale === "en" ? "Awaiting first scan" : "等待首次扫描";
+}
+
+export function formatPortsTriggerLabel(
+  trigger: PortsScanTrigger | null | undefined,
+  locale: PortsStatusLocale = "zh",
+): string | null {
+  if (!trigger) return null;
+  if (locale === "en") {
+    switch (trigger) {
+      case "startup":
+        return "Launch";
+      case "popover":
+        return "Popover";
+      case "interval":
+        return "Scheduled";
+      case "resume":
+        return "Resume";
+      case "manual":
+        return "Manual";
+      case "kill":
+        return "Kill";
+    }
+  }
+  switch (trigger) {
+    case "startup":
+      return "启动自扫";
+    case "popover":
+      return "展开浮层";
+    case "interval":
+      return "定时同步";
+    case "resume":
+      return "恢复前台";
+    case "manual":
+      return "手动扫描";
+    case "kill":
+      return "终止进程";
+  }
+}
+
+export function formatPortsCadenceLabel(
+  activeIntervalMs: number,
+  locale: PortsStatusLocale = "zh",
+): string {
+  if (!Number.isFinite(activeIntervalMs) || activeIntervalMs <= 0) {
+    return locale === "en" ? "Paused" : "已暂停";
+  }
+  const seconds = Math.max(1, Math.round(activeIntervalMs / 1_000));
+  if (activeIntervalMs <= PORTS_ACTIVE_POLL_INTERVAL_MS) {
+    return locale === "en" ? `${seconds}s live` : `${seconds}s 实时`;
+  }
+  return locale === "en" ? `${seconds}s idle` : `${seconds}s 节能`;
+}
+/* oxlint-enable prismux/no-untranslated-copy */
+
 export function applyPortsScanSuccess(
-  _prev: PortsScanState,
+  prev: PortsScanState,
   ports: readonly DaemonSystemPortEntryDto[],
   now = Date.now(),
+  trigger?: PortsScanTrigger | null,
+  activeIntervalMs?: number,
 ): PortsScanState {
   return {
     ports: [...ports],
@@ -30,6 +137,8 @@ export function applyPortsScanSuccess(
     error: null,
     failureStreak: 0,
     lastScannedAt: now,
+    lastTrigger: trigger !== undefined ? trigger : prev.lastTrigger,
+    activeIntervalMs: activeIntervalMs ?? prev.activeIntervalMs,
   };
 }
 
@@ -42,6 +151,7 @@ export function applyPortsScanFailure(
   prev: PortsScanState,
   errorMessage: string,
   threshold = PORTS_FAILURE_CLEAR_THRESHOLD,
+  activeIntervalMs?: number,
 ): PortsScanState {
   const failureStreak = prev.failureStreak + 1;
   return {
@@ -50,6 +160,8 @@ export function applyPortsScanFailure(
     error: errorMessage,
     failureStreak,
     lastScannedAt: prev.lastScannedAt,
+    lastTrigger: prev.lastTrigger,
+    activeIntervalMs: activeIntervalMs ?? prev.activeIntervalMs,
   };
 }
 
@@ -58,7 +170,16 @@ export interface PortsPollingControllerOptions {
   readonly getWorkspace?: () => string | undefined;
   readonly isPaused: () => boolean;
   readonly onStateChange: (state: PortsScanState) => void;
+  /** Idle background polling interval when popover is closed (default: 30_000ms). */
   readonly intervalMs?: number;
+  /** Active real-time polling interval when popover is open & visible (default: 5_000ms). */
+  readonly activeIntervalMs?: number;
+  /** Non-blocking cold-start yield before automatic startup scan (default: 1_200ms). */
+  readonly startupDelayMs?: number;
+  /** Minimum staleness before opening popover triggers an immediate scan (default: 5_000ms). */
+  readonly popoverStaleMs?: number;
+  /** Minimum staleness before resuming from hidden/occluded triggers catch-up scan (default: 30_000ms). */
+  readonly resumeStaleMs?: number;
   readonly failureClearThreshold?: number;
   readonly now?: () => number;
 }
@@ -67,21 +188,31 @@ export interface PortsPollingController {
   start(): void;
   stop(): void;
   setPaused(paused: boolean): void;
-  refreshNow(workspaceOverride?: string): Promise<void>;
+  setPopoverOpen(open: boolean, workspaceOverride?: string): void;
+  refreshNow(workspaceOverride?: string, trigger?: PortsScanTrigger): Promise<void>;
   getState(): PortsScanState;
 }
 
 export function createPortsPollingController(
   options: PortsPollingControllerOptions,
 ): PortsPollingController {
-  const intervalMs = Math.max(1000, options.intervalMs ?? PORTS_POLL_INTERVAL_MS);
+  const idleIntervalMs = Math.max(1_000, options.intervalMs ?? PORTS_IDLE_POLL_INTERVAL_MS);
+  const activeIntervalMs = Math.max(
+    1_000,
+    options.activeIntervalMs ?? PORTS_ACTIVE_POLL_INTERVAL_MS,
+  );
+  const startupDelayMs = Math.max(0, options.startupDelayMs ?? PORTS_STARTUP_DELAY_MS);
+  const popoverStaleMs = Math.max(0, options.popoverStaleMs ?? PORTS_POPOVER_STALE_MS);
+  const resumeStaleMs = Math.max(0, options.resumeStaleMs ?? PORTS_RESUME_STALE_MS);
   const failureThreshold = options.failureClearThreshold ?? PORTS_FAILURE_CLEAR_THRESHOLD;
   const nowFn = options.now ?? (() => Date.now());
 
-  let state: PortsScanState = INITIAL_PORTS_SCAN_STATE;
-  let timer: ReturnType<typeof setInterval> | null = null;
   let started = false;
   let paused = options.isPaused();
+  let popoverOpen = false;
+  let startupDone = false;
+  let startupTimer: ReturnType<typeof setTimeout> | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
   let inflight: Promise<void> | null = null;
   /**
    * Generation guard modeled after Orca `ports/WorkspacePortScanner.tsx`:
@@ -90,37 +221,87 @@ export function createPortsPollingController(
    */
   let generation = 0;
 
+  const resolveTargetIntervalMs = () => (popoverOpen ? activeIntervalMs : idleIntervalMs);
+  const resolveReportedIntervalMs = () => (paused ? 0 : resolveTargetIntervalMs());
+
+  let state: PortsScanState = {
+    ...INITIAL_PORTS_SCAN_STATE,
+    activeIntervalMs: resolveReportedIntervalMs(),
+  };
+
   const commit = (next: PortsScanState) => {
     state = next;
     options.onStateChange(state);
   };
 
-  const runScan = async (workspaceOverride?: string): Promise<void> => {
+  const syncReportedInterval = () => {
+    const nextInterval = resolveReportedIntervalMs();
+    if (state.activeIntervalMs !== nextInterval) {
+      commit({ ...state, activeIntervalMs: nextInterval });
+    }
+  };
+
+  const clearStartupTimer = () => {
+    if (startupTimer !== null) {
+      clearTimeout(startupTimer);
+      startupTimer = null;
+    }
+  };
+
+  const clearPollTimer = () => {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const clearAllTimers = () => {
+    clearStartupTimer();
+    clearPollTimer();
+  };
+
+  const runScan = async (trigger: PortsScanTrigger, workspaceOverride?: string): Promise<void> => {
     if (inflight) return inflight;
 
     const scanGeneration = generation;
     const task = (async () => {
-      commit({ ...state, loading: true });
+      commit({
+        ...state,
+        loading: true,
+        activeIntervalMs: resolveReportedIntervalMs(),
+      });
       try {
         const workspace = workspaceOverride ?? options.getWorkspace?.();
         const ports = await options.fetcher(workspace);
         if (scanGeneration !== generation) {
           return;
         }
-        if (!started && workspaceOverride === undefined) {
+        if (
+          !started &&
+          workspaceOverride === undefined &&
+          trigger !== "manual" &&
+          trigger !== "kill"
+        ) {
           return;
         }
         // Reachable empty scan clears immediately (streak resets to 0), matching Orca.
-        commit(applyPortsScanSuccess(state, ports, nowFn()));
+        commit(applyPortsScanSuccess(state, ports, nowFn(), trigger, resolveReportedIntervalMs()));
       } catch (err) {
         if (scanGeneration !== generation) {
           return;
         }
-        if (!started && workspaceOverride === undefined) {
+        if (
+          !started &&
+          workspaceOverride === undefined &&
+          trigger !== "manual" &&
+          trigger !== "kill"
+        ) {
           return;
         }
         const message = err instanceof Error ? err.message : String(err);
-        commit(applyPortsScanFailure(state, message, failureThreshold));
+        commit(
+          applyPortsScanFailure(state, message, failureThreshold, resolveReportedIntervalMs()),
+        );
       }
     })().finally(() => {
       if (inflight === task) {
@@ -132,20 +313,34 @@ export function createPortsPollingController(
     return task;
   };
 
-  const clearTimer = () => {
-    if (timer !== null) {
-      clearInterval(timer);
-      timer = null;
-    }
+  const ensurePollTimer = () => {
+    clearPollTimer();
+    if (!started || paused) return;
+    const cadence = resolveTargetIntervalMs();
+    pollTimer = setInterval(() => {
+      if (!started || paused || options.isPaused()) return;
+      void runScan("interval");
+    }, cadence);
   };
 
-  const ensureTimer = () => {
-    clearTimer();
-    if (!started || paused) return;
-    timer = setInterval(() => {
-      if (paused || options.isPaused()) return;
-      void runScan();
-    }, intervalMs);
+  const scheduleStartupScan = () => {
+    clearStartupTimer();
+    if (!started || paused || startupDone) return;
+
+    const executeStartup = () => {
+      startupTimer = null;
+      if (!started || paused || options.isPaused() || startupDone) return;
+      startupDone = true;
+      void runScan("startup");
+      ensurePollTimer();
+    };
+
+    if (startupDelayMs <= 0) {
+      executeStartup();
+      return;
+    }
+
+    startupTimer = setTimeout(executeStartup, startupDelayMs);
   };
 
   return {
@@ -154,33 +349,116 @@ export function createPortsPollingController(
       started = true;
       generation += 1;
       paused = options.isPaused();
-      if (!paused) {
-        void runScan();
+      syncReportedInterval();
+
+      if (paused) {
+        clearAllTimers();
+        return;
       }
-      ensureTimer();
+
+      if (popoverOpen) {
+        startupDone = true;
+        clearStartupTimer();
+        const isStale =
+          state.lastScannedAt === null || nowFn() - state.lastScannedAt >= popoverStaleMs;
+        if (isStale) {
+          void runScan("popover");
+        }
+        ensurePollTimer();
+        return;
+      }
+
+      if (!startupDone) {
+        scheduleStartupScan();
+      } else {
+        ensurePollTimer();
+      }
     },
+
     stop() {
       started = false;
       generation += 1;
       inflight = null;
-      clearTimer();
+      clearAllTimers();
+      if (state.loading) {
+        commit({ ...state, loading: false });
+      }
     },
+
     setPaused(nextPaused: boolean) {
       if (paused === nextPaused) return;
       paused = nextPaused;
       if (paused) {
         generation += 1;
         inflight = null;
-        clearTimer();
-      } else if (started) {
-        generation += 1;
-        void runScan();
-        ensureTimer();
+        clearAllTimers();
+        if (state.loading || state.activeIntervalMs !== 0) {
+          commit({ ...state, loading: false, activeIntervalMs: 0 });
+        }
+        return;
+      }
+
+      syncReportedInterval();
+      if (!started) return;
+
+      generation += 1;
+      if (state.lastScannedAt === null) {
+        const trigger: PortsScanTrigger = popoverOpen
+          ? "popover"
+          : !startupDone
+            ? "startup"
+            : "resume";
+        startupDone = true;
+        clearStartupTimer();
+        void runScan(trigger);
+        ensurePollTimer();
+        return;
+      }
+
+      const staleThreshold = popoverOpen ? popoverStaleMs : resumeStaleMs;
+      const elapsed = nowFn() - state.lastScannedAt;
+      if (elapsed >= staleThreshold) {
+        void runScan("resume");
+      }
+      ensurePollTimer();
+    },
+
+    setPopoverOpen(nextOpen: boolean, workspaceOverride?: string) {
+      if (popoverOpen === nextOpen) return;
+      popoverOpen = nextOpen;
+      syncReportedInterval();
+
+      if (!started || paused) {
+        if (nextOpen) {
+          clearStartupTimer();
+        }
+        return;
+      }
+
+      if (nextOpen) {
+        clearStartupTimer();
+        startupDone = true;
+        const isStale =
+          state.lastScannedAt === null || nowFn() - state.lastScannedAt >= popoverStaleMs;
+        if (isStale) {
+          void runScan("popover", workspaceOverride);
+        }
+        ensurePollTimer();
+      } else {
+        ensurePollTimer();
       }
     },
-    refreshNow(workspaceOverride?: string) {
-      return runScan(workspaceOverride);
+
+    refreshNow(workspaceOverride?: string, trigger: PortsScanTrigger = "manual") {
+      clearStartupTimer();
+      startupDone = true;
+      const task = runScan(trigger, workspaceOverride);
+      if (started && !paused) {
+        ensurePollTimer();
+      }
+      return task;
     },
+
     getState() {
       return state;
     },

@@ -227,6 +227,7 @@ describe("portsPolling occlusion pause and 2-failure debounce", () => {
       isPaused: () => hidden,
       onStateChange: (s) => states.push(s.ports.length),
       intervalMs: PORTS_POLL_INTERVAL_MS,
+      startupDelayMs: 0,
     });
 
     controller.start();
@@ -1772,6 +1773,7 @@ describe("statusBarResources and PrismuxDaemonClient unified APIs", () => {
   });
 
   it("renders PortsStatusPopover and ResourcesStatusPopover cleanly with workspace grouping and protected guard", () => {
+    const sampleNow = new Date(2026, 10, 30, 14, 30, 5).getTime();
     const portsHtml = renderToStaticMarkup(
       createElement(PortsStatusPopover, {
         state: {
@@ -1796,10 +1798,13 @@ describe("statusBarResources and PrismuxDaemonClient unified APIs", () => {
           loading: false,
           error: null,
           failureStreak: 0,
-          lastScannedAt: Date.now(),
+          lastScannedAt: sampleNow,
+          lastTrigger: "startup",
+          activeIntervalMs: 5_000,
         },
         activeWorkspaceRoot: "D:\\Fish-code\\AGY\\Prismux",
         daemonReady: true,
+        now: sampleNow,
         onRefresh: async () => {},
         onKillPort: async () => ({ ok: true }),
         onOpenUrl: () => {},
@@ -1809,6 +1814,8 @@ describe("statusBarResources and PrismuxDaemonClient unified APIs", () => {
     expect(portsHtml).toContain("PID 4321");
     expect(portsHtml).toContain("当前工作区端口（1）");
     expect(portsHtml).toContain("外部进程端口（1）");
+    expect(portsHtml).toContain("最近更新 14:30:05");
+    expect(portsHtml).toContain("启动自动扫 · 展开浮层 5s 实时 · 后台 30s 节能（最小化暂停）");
     expect(portsHtml).toContain('data-pmx-glass-zone="overlays"');
     expect(portsHtml).toContain('data-pmx-status-popover="1"');
 
@@ -2021,6 +2028,7 @@ describe("Issue #10 Orca & OMP parity mechanisms", () => {
       fetcher,
       isPaused: () => false,
       onStateChange: () => {},
+      startupDelayMs: 0,
     });
 
     controller.start();

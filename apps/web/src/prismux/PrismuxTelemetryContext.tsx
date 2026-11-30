@@ -16,10 +16,18 @@ import {
   type DaemonSystemResourcesResponse,
 } from "./daemonClient";
 import {
+  applyPortsScanFailure,
+  applyPortsScanSuccess,
   createPortsPollingController,
   INITIAL_PORTS_SCAN_STATE,
+  PORTS_ACTIVE_POLL_INTERVAL_MS,
+  PORTS_IDLE_POLL_INTERVAL_MS,
+  PORTS_POPOVER_STALE_MS,
+  PORTS_RESUME_STALE_MS,
+  PORTS_STARTUP_DELAY_MS,
   type PortsPollingController,
   type PortsScanState,
+  type PortsScanTrigger,
 } from "./statusBar/portsPolling";
 
 export interface PrismuxTelemetryContextValue {
@@ -117,7 +125,7 @@ export interface PrismuxTelemetryProviderProps {
 
 /**
  * Isolated context for volatile host/port/resource telemetry.
- * Gates port polling strictly to when the Ports popover is open and removes duplicate 30s polls.
+ * Runs one adaptive PortsPollingController when Daemon is ready (1.2s startup yield, 5s open, 30s idle, paused when hidden).
  */
 export function PrismuxTelemetryProvider({
   daemonReady,
@@ -126,7 +134,7 @@ export function PrismuxTelemetryProvider({
   children,
 }: PrismuxTelemetryProviderProps) {
   const [portsState, setPortsState] = useState<PortsScanState>(INITIAL_PORTS_SCAN_STATE);
-  const [portsPopoverOpen, setPortsPopoverOpen] = useState<boolean>(false);
+  const [portsPopoverOpen, setPortsPopoverOpenState] = useState<boolean>(false);
   const [systemResources, setSystemResources] = useState<DaemonSystemResourcesResponse | null>(
     null,
   );
@@ -134,47 +142,48 @@ export function PrismuxTelemetryProvider({
   const [resourcesError, setResourcesError] = useState<string | null>(null);
 
   const portsControllerRef = useRef<PortsPollingController | null>(null);
+  const portsPopoverOpenRef = useRef<boolean>(false);
+  const occludedRef = useRef<boolean>(occluded);
 
   const isCurrentlyPaused = useStableCallback(
     () =>
-      occluded || (typeof document !== "undefined" && document.visibilityState === "hidden"),
+      occludedRef.current ||
+      (typeof document !== "undefined" && document.visibilityState === "hidden"),
+  );
+
+  const setPortsPopoverOpen = useStableCallback((open: boolean) => {
+    portsPopoverOpenRef.current = open;
+    setPortsPopoverOpenState((prev) => (prev === open ? prev : open));
+    portsControllerRef.current?.setPopoverOpen(open);
+  });
+
+  const refreshSystemPortsInternal = useStableCallback(
+    async (workspace?: string, trigger: PortsScanTrigger = "manual"): Promise<void> => {
+      const controller = portsControllerRef.current;
+      if (controller) {
+        await controller.refreshNow(workspace, trigger);
+        return;
+      }
+      if (!daemonReady) return;
+      try {
+        const res = await prismuxDaemonClient.fetchSystemPorts(workspace);
+        const list = Array.isArray(res?.ports) ? res.ports : [];
+        setPortsState((prev) => applyPortsScanSuccess(prev, list, Date.now(), trigger));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setPortsState((prev) => applyPortsScanFailure(prev, message));
+      }
+    },
   );
 
   const refreshSystemPorts = useStableCallback(async (workspace?: string): Promise<void> => {
-    const controller = portsControllerRef.current;
-    if (controller) {
-      await controller.refreshNow(workspace);
-      return;
-    }
-    if (!daemonReady) return;
-    try {
-      const res = await prismuxDaemonClient.fetchSystemPorts(workspace);
-      const list = Array.isArray(res?.ports) ? res.ports : [];
-      setPortsState({
-        ports: list,
-        loading: false,
-        error: null,
-        failureStreak: 0,
-        lastScannedAt: Date.now(),
-      });
-    } catch (err) {
-      setPortsState((prev) => {
-        const nextStreak = prev.failureStreak + 1;
-        return {
-          ports: nextStreak >= 2 ? [] : prev.ports,
-          loading: false,
-          error: err instanceof Error ? err.message : String(err),
-          failureStreak: nextStreak,
-          lastScannedAt: prev.lastScannedAt,
-        };
-      });
-    }
+    await refreshSystemPortsInternal(workspace, "manual");
   });
 
   const killSystemPort = useStableCallback(
     async (pid: number): Promise<DaemonKillSystemPortResponse> => {
       const result = await prismuxDaemonClient.killSystemPort(pid);
-      void refreshSystemPorts();
+      void refreshSystemPortsInternal(undefined, "kill");
       return result;
     },
   );
@@ -210,9 +219,9 @@ export function PrismuxTelemetryProvider({
     },
   );
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- manages imperative PortsPollingController lifecycle gated on popover open
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- manages imperative PortsPollingController lifecycle keyed on daemon readiness
   useEffect(() => {
-    if (!daemonReady || !portsPopoverOpen) {
+    if (!daemonReady) {
       portsControllerRef.current?.stop();
       portsControllerRef.current = null;
       return;
@@ -225,8 +234,14 @@ export function PrismuxTelemetryProvider({
       },
       isPaused: () => isCurrentlyPaused(),
       onStateChange: (next) => setPortsState(next),
+      startupDelayMs: PORTS_STARTUP_DELAY_MS,
+      activeIntervalMs: PORTS_ACTIVE_POLL_INTERVAL_MS,
+      intervalMs: PORTS_IDLE_POLL_INTERVAL_MS,
+      popoverStaleMs: PORTS_POPOVER_STALE_MS,
+      resumeStaleMs: PORTS_RESUME_STALE_MS,
     });
     portsControllerRef.current = controller;
+    controller.setPopoverOpen(portsPopoverOpenRef.current);
     controller.start();
 
     return () => {
@@ -235,13 +250,24 @@ export function PrismuxTelemetryProvider({
         portsControllerRef.current = null;
       }
     };
-  }, [daemonReady, isCurrentlyPaused, portsPopoverOpen]);
+  }, [daemonReady, isCurrentlyPaused]);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- pauses imperative PortsPollingController when host window is occluded
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- pauses imperative PortsPollingController when host window is occluded or hidden
   useEffect(() => {
-    const isHidden =
-      occluded || (typeof document !== "undefined" && document.visibilityState === "hidden");
-    portsControllerRef.current?.setPaused(isHidden);
+    occludedRef.current = occluded;
+    const syncPaused = () => {
+      portsControllerRef.current?.setPaused(
+        occluded || (typeof document !== "undefined" && document.visibilityState === "hidden"),
+      );
+    };
+    syncPaused();
+    if (typeof document === "undefined" || typeof document.addEventListener !== "function") {
+      return;
+    }
+    document.addEventListener("visibilitychange", syncPaused);
+    return () => {
+      document.removeEventListener("visibilitychange", syncPaused);
+    };
   }, [occluded]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs non-reactive mirror consumed by legacy runtime context getters
@@ -286,6 +312,7 @@ export function PrismuxTelemetryProvider({
     [
       portsState,
       portsPopoverOpen,
+      setPortsPopoverOpen,
       refreshSystemPorts,
       killSystemPort,
       systemResources,
