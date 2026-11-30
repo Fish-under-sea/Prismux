@@ -1891,4 +1891,105 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     assert.match(stageSrc, /snap\.retainedWallpaper/);
     assert.match(stageSrc, /healedExternalOcclusion/);
   });
+
+  it("P2-A: refreshLibrary(adapter, false) skips redundant override params after initial sync and only resends on real config change", async () => {
+    const calls: Array<{
+      forceRefresh?: boolean;
+      steamRootOverride?: string;
+      customDir?: string;
+      wouldTriggerRescan: boolean;
+    }> = [];
+
+    const mockAdapter = {
+      listWallpapers: async (opts?: {
+        forceRefresh?: boolean;
+        steamRootOverride?: string;
+        customDir?: string;
+      }) => {
+        const wouldTriggerRescan =
+          Boolean(opts?.forceRefresh) ||
+          opts?.steamRootOverride !== undefined ||
+          opts?.customDir !== undefined;
+        calls.push({ ...opts, wouldTriggerRescan });
+        return {
+          wallpapers: sampleWallpapers.slice(0, 2),
+          steamRoots: [opts?.steamRootOverride || "D:\\Steam"],
+          customDir: opts?.customDir || "D:\\CustomWallpapers",
+          error: null,
+        };
+      },
+    };
+
+    const store = createWallpaperStore({
+      includeBuiltins: false,
+      storage: createMemoryStorage(),
+      settings: {
+        steamRootOverride: "D:\\Steam",
+        customWallpaperDir: "D:\\CustomWallpapers",
+      },
+    });
+
+    // 1. Offline-empty first reply must NOT mark overrides as synced
+    let offlineCalls = 0;
+    await store.refreshLibrary(
+      {
+        listWallpapers: async (opts) => {
+          offlineCalls += 1;
+          assert.equal(opts?.steamRootOverride, "D:\\Steam");
+          assert.equal(opts?.customDir, "D:\\CustomWallpapers");
+          return { wallpapers: [], steamRoots: [], customDir: "", error: null };
+        },
+      },
+      false,
+    );
+    assert.equal(offlineCalls, 1);
+
+    // 2. First successful sync passes initial configured overrides so upstream stays in sync
+    await store.refreshLibrary(mockAdapter, false);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]?.forceRefresh, false);
+    assert.equal(calls[0]?.steamRootOverride, "D:\\Steam");
+    assert.equal(calls[0]?.customDir, "D:\\CustomWallpapers");
+    assert.equal(calls[0]?.wouldTriggerRescan, true);
+
+    // 3. Subsequent non-forced refreshes with unchanged settings omit overrides -> 0 rescans!
+    await store.refreshLibrary(mockAdapter, false);
+    await store.refreshLibrary(mockAdapter, false);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[1]?.steamRootOverride, undefined);
+    assert.equal(calls[1]?.customDir, undefined);
+    assert.equal(calls[1]?.wouldTriggerRescan, false);
+    assert.equal(calls[2]?.wouldTriggerRescan, false);
+
+    // 4. Changing steamRootOverride passes ONLY the changed override
+    store.setSetting("steamRootOverride", "E:\\SteamLibrary");
+    await store.refreshLibrary(mockAdapter, false);
+    assert.equal(calls.length, 4);
+    assert.equal(calls[3]?.steamRootOverride, "E:\\SteamLibrary");
+    assert.equal(calls[3]?.customDir, undefined);
+    assert.equal(calls[3]?.wouldTriggerRescan, true);
+
+    // 5. Next non-forced refresh returns to cached inventory hit
+    await store.refreshLibrary(mockAdapter, false);
+    assert.equal(calls[4]?.wouldTriggerRescan, false);
+
+    // 6. Clearing steamRootOverride back to "" passes empty string so Daemon clears override
+    store.setSetting("steamRootOverride", "");
+    await store.refreshLibrary(mockAdapter, false);
+    assert.equal(calls[5]?.steamRootOverride, "");
+    assert.equal(calls[5]?.wouldTriggerRescan, true);
+
+    // 7. Subsequent non-forced refresh again skips rescan
+    await store.refreshLibrary(mockAdapter, false);
+    assert.equal(calls[6]?.steamRootOverride, undefined);
+    assert.equal(calls[6]?.wouldTriggerRescan, false);
+
+    // 8. Explicit forceRefresh=true always triggers rescan with current non-empty overrides
+    await store.refreshLibrary(mockAdapter, true);
+    assert.equal(calls[7]?.forceRefresh, true);
+    assert.equal(calls[7]?.customDir, "D:\\CustomWallpapers");
+    assert.equal(calls[7]?.wouldTriggerRescan, true);
+
+    store.dispose();
+  });
 });

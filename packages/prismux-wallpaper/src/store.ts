@@ -739,6 +739,9 @@ export function createWallpaperStore(options: CreateWallpaperStoreOptions = {}):
   const listeners = new Set<() => void>();
   let rotationTimer: ReturnType<typeof setInterval> | null = null;
   let refreshSeq = 0;
+  let hasSyncedLibraryOnce = false;
+  let lastSyncedSteamRootOverride = "";
+  let lastSyncedCustomWallpaperDir = "";
 
   const emit = (): void => {
     for (const listener of listeners) {
@@ -1331,15 +1334,38 @@ export function createWallpaperStore(options: CreateWallpaperStoreOptions = {}):
     async refreshLibrary(adapter, forceRefresh = true) {
       if (!adapter?.listWallpapers && !adapter?.refreshSteamLibrary) return;
       const seq = ++refreshSeq;
+      const currentSteamOverride = snapshot.settings.steamRootOverride.trim();
+      const currentCustomDir = snapshot.settings.customWallpaperDir.trim();
+      const steamOverrideChanged = hasSyncedLibraryOnce
+        ? currentSteamOverride !== lastSyncedSteamRootOverride
+        : currentSteamOverride.length > 0;
+      const customDirChanged = hasSyncedLibraryOnce
+        ? currentCustomDir !== lastSyncedCustomWallpaperDir
+        : currentCustomDir.length > 0;
+
+      const listOpts: {
+        forceRefresh: boolean;
+        steamRootOverride?: string;
+        customDir?: string;
+      } = { forceRefresh };
+      if (forceRefresh || steamOverrideChanged) {
+        if (currentSteamOverride.length > 0 || steamOverrideChanged) {
+          listOpts.steamRootOverride = currentSteamOverride;
+        }
+      }
+      if (forceRefresh || customDirChanged) {
+        if (currentCustomDir.length > 0 || customDirChanged) {
+          listOpts.customDir = currentCustomDir;
+        }
+      }
+
       commit({ ...snapshot, loading: true, inventoryError: null }, false);
       try {
         const res = adapter.listWallpapers
-          ? await adapter.listWallpapers({
-              forceRefresh,
-              steamRootOverride: snapshot.settings.steamRootOverride || undefined,
-              customDir: snapshot.settings.customWallpaperDir || undefined,
-            })
-          : await adapter.refreshSteamLibrary!(snapshot.settings.steamRootOverride || undefined);
+          ? await adapter.listWallpapers(listOpts)
+          : await adapter.refreshSteamLibrary!(
+              forceRefresh || steamOverrideChanged ? currentSteamOverride || undefined : undefined,
+            );
         if (seq !== refreshSeq) {
           return;
         }
@@ -1376,6 +1402,9 @@ export function createWallpaperStore(options: CreateWallpaperStoreOptions = {}):
           );
           return;
         }
+        hasSyncedLibraryOnce = true;
+        lastSyncedSteamRootOverride = currentSteamOverride;
+        lastSyncedCustomWallpaperDir = currentCustomDir;
         store.setWallpapers(res.wallpapers, {
           steamRoots: res.steamRoots,
           customDir: res.customDir,
