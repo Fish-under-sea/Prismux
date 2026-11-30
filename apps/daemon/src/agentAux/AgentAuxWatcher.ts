@@ -2,24 +2,18 @@ import { watch as watchFs, type FSWatcher } from "node:fs";
 import type {
   AgentAuxInspectQuery,
   AgentAuxInspectResponse,
-  AgentAuxService
-} from "./AgentAuxService.js";
+  AgentAuxInspectable,
+  AgentAuxWatchListener,
+  AgentAuxWatcherOptions
+} from "./AgentAuxTypes.js";
+
+export type { AgentAuxWatchListener, AgentAuxWatcherOptions };
 
 export const MAX_WATCHED_DIRS = 16;
 export const MAX_SUBSCRIBERS_PER_DIR = 8;
 export const DEFAULT_WATCH_DEBOUNCE_MS = 250;
 export const DEFAULT_IDLE_GRACE_MS = 5_000;
 export const DEFAULT_PROMOTE_POLL_MS = 3_000;
-
-export interface AgentAuxWatcherOptions {
-  readonly debounceMs?: number;
-  readonly idleGraceMs?: number;
-  readonly promotePollMs?: number;
-  readonly maxWatchedDirs?: number;
-  readonly maxSubscribersPerDir?: number;
-}
-
-export type AgentAuxWatchListener = (snapshot: AgentAuxInspectResponse) => void;
 
 interface SubscriptionEntry {
   readonly id: number;
@@ -49,7 +43,7 @@ interface DirWatchPoolEntry {
  * Strictly read-only; never touches `state.vscdb`, Keyring, OAuth, or Cookies.
  */
 export class AgentAuxWatcher {
-  private readonly service: AgentAuxService;
+  private readonly service: AgentAuxInspectable;
   private readonly debounceMs: number;
   private readonly idleGraceMs: number;
   private readonly promotePollMs: number;
@@ -61,7 +55,7 @@ export class AgentAuxWatcher {
   private nextSubscriptionId = 1;
   private disposed = false;
 
-  constructor(service: AgentAuxService, options: AgentAuxWatcherOptions = {}) {
+  constructor(service: AgentAuxInspectable, options: AgentAuxWatcherOptions = {}) {
     this.service = service;
     this.debounceMs = Math.max(20, options.debounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS);
     this.idleGraceMs = Math.max(0, options.idleGraceMs ?? DEFAULT_IDLE_GRACE_MS);

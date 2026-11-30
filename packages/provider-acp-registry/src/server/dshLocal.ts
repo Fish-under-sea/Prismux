@@ -144,6 +144,105 @@ interface AsarFileLeaf {
   readonly unpacked?: boolean;
 }
 
+interface CachedAsarHeader {
+  readonly mtimeMs: number;
+  readonly size: number;
+  readonly headerSize: number;
+  readonly header: { readonly files?: Record<string, unknown> };
+}
+
+const MAX_ASAR_HEADER_CACHE_ENTRIES = 32;
+const asarHeaderCache = new Map<string, CachedAsarHeader>();
+let asarHeaderCacheParses = 0;
+let asarHeaderCacheHits = 0;
+
+/** Clears the in-process `(asarPath, mtimeMs, size)` parsed ASAR header cache. */
+export function clearAsarHeaderCache(): void {
+  asarHeaderCache.clear();
+  asarHeaderCacheParses = 0;
+  asarHeaderCacheHits = 0;
+}
+
+/** Returns diagnostic counters for the in-process ASAR header cache. */
+export function getAsarHeaderCacheStats(): {
+  readonly parses: number;
+  readonly hits: number;
+  readonly size: number;
+} {
+  return {
+    parses: asarHeaderCacheParses,
+    hits: asarHeaderCacheHits,
+    size: asarHeaderCache.size,
+  };
+}
+
+function readAsarHeaderCachedSync(asarPath: string): CachedAsarHeader | undefined {
+  let stat: NodeFS.Stats;
+  try {
+    stat = NodeFS.statSync(asarPath);
+  } catch {
+    return undefined;
+  }
+  if (!stat.isFile()) {
+    return undefined;
+  }
+  const cacheKey = NodePath.resolve(asarPath);
+  const cached = asarHeaderCache.get(cacheKey);
+  if (cached !== undefined && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    asarHeaderCacheHits += 1;
+    asarHeaderCache.delete(cacheKey);
+    asarHeaderCache.set(cacheKey, cached);
+    return cached;
+  }
+
+  let fd: number | undefined;
+  try {
+    fd = NodeFS.openSync(asarPath, "r");
+    const prefix = Buffer.alloc(16);
+    if (NodeFS.readSync(fd, prefix, 0, 16, 0) < 16) return undefined;
+    const headerSize = prefix.readUInt32LE(4);
+    const jsonSize = prefix.readUInt32LE(12);
+    if (
+      headerSize === 0 ||
+      jsonSize === 0 ||
+      jsonSize > MAX_ASAR_HEADER_BYTES ||
+      headerSize < jsonSize
+    ) {
+      return undefined;
+    }
+    const jsonBuffer = Buffer.alloc(jsonSize);
+    if (NodeFS.readSync(fd, jsonBuffer, 0, jsonSize, 16) < jsonSize) return undefined;
+    const header = JSON.parse(jsonBuffer.toString("utf8")) as {
+      readonly files?: Record<string, unknown>;
+    };
+    asarHeaderCacheParses += 1;
+    const entry: CachedAsarHeader = {
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      headerSize,
+      header,
+    };
+    if (asarHeaderCache.has(cacheKey)) {
+      asarHeaderCache.delete(cacheKey);
+    } else if (asarHeaderCache.size >= MAX_ASAR_HEADER_CACHE_ENTRIES) {
+      const oldestKey = asarHeaderCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        asarHeaderCache.delete(oldestKey);
+      }
+    }
+    asarHeaderCache.set(cacheKey, entry);
+    return entry;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        NodeFS.closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
 function lookupAsarLeafInHeader(
   parsed: { readonly files?: Record<string, unknown> },
   relativeEntry: string,
@@ -178,47 +277,33 @@ function lookupAsarLeafInHeader(
 /**
  * Reads a UTF-8 text entry (such as `package.json`) directly from an Electron `app.asar`
  * archive — or from an unpacked/mock directory at `asarPath` — with zero subprocesses.
+ * Caches parsed ASAR headers by `(asarPath, mtimeMs, size)` so multi-candidate probes
+ * never re-parse the archive header JSON.
  */
 export function readAsarTextEntrySync(asarPath: string, relativeEntry: string): string | undefined {
   const directPath = NodePath.join(asarPath, ...relativeEntry.split("/"));
   if (defaultIsFile(directPath)) {
     return defaultReadTextFile(directPath);
   }
-  if (!defaultIsFile(asarPath)) {
+  const cachedHeader = readAsarHeaderCachedSync(asarPath);
+  if (cachedHeader === undefined) {
     return undefined;
   }
+  const leaf = lookupAsarLeafInHeader(cachedHeader.header, relativeEntry);
+  if (leaf === undefined) return undefined;
+  if (leaf.unpacked === true) {
+    const unpackedPath = NodePath.join(`${asarPath}.unpacked`, ...relativeEntry.split("/"));
+    return defaultIsFile(unpackedPath) ? defaultReadTextFile(unpackedPath) : undefined;
+  }
+  if (leaf.size > MAX_ASAR_TEXT_ENTRY_BYTES || leaf.offset === undefined) {
+    return undefined;
+  }
+  const relOffset = Number(leaf.offset);
+  if (!Number.isSafeInteger(relOffset) || relOffset < 0) return undefined;
+  const dataOffset = 8 + cachedHeader.headerSize + relOffset;
   let fd: number | undefined;
   try {
     fd = NodeFS.openSync(asarPath, "r");
-    const prefix = Buffer.alloc(16);
-    if (NodeFS.readSync(fd, prefix, 0, 16, 0) < 16) return undefined;
-    const headerSize = prefix.readUInt32LE(4);
-    const jsonSize = prefix.readUInt32LE(12);
-    if (
-      headerSize === 0 ||
-      jsonSize === 0 ||
-      jsonSize > MAX_ASAR_HEADER_BYTES ||
-      headerSize < jsonSize
-    ) {
-      return undefined;
-    }
-    const jsonBuffer = Buffer.alloc(jsonSize);
-    if (NodeFS.readSync(fd, jsonBuffer, 0, jsonSize, 16) < jsonSize) return undefined;
-    const parsed = JSON.parse(jsonBuffer.toString("utf8")) as {
-      readonly files?: Record<string, unknown>;
-    };
-    const leaf = lookupAsarLeafInHeader(parsed, relativeEntry);
-    if (leaf === undefined) return undefined;
-    if (leaf.unpacked === true) {
-      const unpackedPath = NodePath.join(`${asarPath}.unpacked`, ...relativeEntry.split("/"));
-      return defaultIsFile(unpackedPath) ? defaultReadTextFile(unpackedPath) : undefined;
-    }
-    if (leaf.size > MAX_ASAR_TEXT_ENTRY_BYTES || leaf.offset === undefined) {
-      return undefined;
-    }
-    const relOffset = Number(leaf.offset);
-    if (!Number.isSafeInteger(relOffset) || relOffset < 0) return undefined;
-    const dataOffset = 8 + headerSize + relOffset;
     const payload = Buffer.alloc(leaf.size);
     if (NodeFS.readSync(fd, payload, 0, leaf.size, dataOffset) < leaf.size) return undefined;
     return payload.toString("utf8");
@@ -237,37 +322,18 @@ export function readAsarTextEntrySync(asarPath: string, relativeEntry: string): 
  * Checks whether `relativeEntry` (POSIX slash path) exists inside an Electron `app.asar`
  * archive — or inside an unpacked/mock directory at `asarPath` — in both Electron and plain
  * Node.js (where `fs.statSync(".../app.asar/lib/desktop-cli.js")` fails with `ENOTDIR`).
+ * Caches parsed ASAR headers by `(asarPath, mtimeMs, size)`.
  */
 export function hasAsarEntrySync(asarPath: string, relativeEntry: string): boolean {
   const directPath = NodePath.join(asarPath, ...relativeEntry.split("/"));
   if (defaultIsFile(directPath)) {
     return true;
   }
-  if (!defaultIsFile(asarPath)) {
+  const cachedHeader = readAsarHeaderCachedSync(asarPath);
+  if (cachedHeader === undefined) {
     return false;
   }
-  let fd: number | undefined;
-  try {
-    fd = NodeFS.openSync(asarPath, "r");
-    const prefix = Buffer.alloc(16);
-    if (NodeFS.readSync(fd, prefix, 0, 16, 0) < 16) return false;
-    const jsonSize = prefix.readUInt32LE(12);
-    if (jsonSize === 0 || jsonSize > MAX_ASAR_HEADER_BYTES) return false;
-    const jsonBuffer = Buffer.alloc(jsonSize);
-    if (NodeFS.readSync(fd, jsonBuffer, 0, jsonSize, 16) < jsonSize) return false;
-    const parsed = JSON.parse(jsonBuffer.toString("utf8")) as {
-      readonly files?: Record<string, unknown>;
-    };
-    return lookupAsarLeafInHeader(parsed, relativeEntry) !== undefined;
-  } catch {
-    return false;
-  } finally {
-    if (fd !== undefined) {
-      try {
-        NodeFS.closeSync(fd);
-      } catch {}
-    }
-  }
+  return lookupAsarLeafInHeader(cachedHeader.header, relativeEntry) !== undefined;
 }
 
 /**

@@ -18,8 +18,10 @@ import { AcpRegistrySettings } from "../settings.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import { probeAcpRegistryConfiguration } from "./probe.ts";
 import {
+  clearAsarHeaderCache,
   clearPackagedDshDesktopCacheForTests,
   findDeepSeekCliArgStart,
+  getAsarHeaderCacheStats,
   hasAsarEntrySync,
   isDeepSeekHarnessSpawn,
   isPlaceholderDshVersion,
@@ -1192,6 +1194,59 @@ rl.on("line", (line) => {
       "--profile",
       "acp",
     ]);
+  });
+
+  it("caches parsed app.asar headers by (asarPath, mtimeMs, size) across repeated probes and invalidates on update", () => {
+    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-asar-cache-"));
+    const buildAsar = (pkgVersion: string): Buffer => {
+      const payload = Buffer.from(
+        JSON.stringify({ name: "@deepseek-ai/dsh", version: pkgVersion }),
+        "utf8",
+      );
+      const headerJson = Buffer.from(
+        JSON.stringify({
+          files: {
+            lib: { files: { "desktop-cli.js": { size: 0, offset: "0" } } },
+            "package.json": { size: payload.length, offset: "0" },
+          },
+        }),
+        "utf8",
+      );
+      const aligned = Math.ceil(headerJson.length / 4) * 4;
+      const prefix = Buffer.alloc(16 + aligned);
+      prefix.writeUInt32LE(4, 0);
+      prefix.writeUInt32LE(aligned + 8, 4);
+      prefix.writeUInt32LE(aligned + 4, 8);
+      prefix.writeUInt32LE(headerJson.length, 12);
+      headerJson.copy(prefix, 16);
+      return Buffer.concat([prefix, payload]);
+    };
+
+    try {
+      clearAsarHeaderCache();
+      const asarPath = NodePath.join(tempDir, "app.asar");
+      NodeFS.writeFileSync(asarPath, buildAsar("2.5.0"));
+
+      // First probe parses header once; subsequent missing/hit probes reuse the cached header JSON.
+      expect(hasAsarEntrySync(asarPath, "lib/desktop-cli.js")).toBe(true);
+      expect(hasAsarEntrySync(asarPath, "missing/entry-1.js")).toBe(false);
+      expect(hasAsarEntrySync(asarPath, "missing/entry-2.js")).toBe(false);
+      expect(hasAsarEntrySync(asarPath, "package.json")).toBe(true);
+      expect(getAsarHeaderCacheStats()).toEqual({ parses: 1, hits: 3, size: 1 });
+
+      // Reading package.json hits the cached header without re-parsing header JSON.
+      const pkgText = readAsarTextEntrySync(asarPath, "package.json");
+      expect(pkgText).toContain("2.5.0");
+      expect(getAsarHeaderCacheStats()).toEqual({ parses: 1, hits: 4, size: 1 });
+
+      // Updating the archive with a different size/mtime invalidates the cached header cleanly.
+      const updatedBuf = buildAsar("2.6.0-beta.1");
+      NodeFS.writeFileSync(asarPath, updatedBuf);
+      expect(readAsarTextEntrySync(asarPath, "package.json")).toContain("2.6.0-beta.1");
+      expect(getAsarHeaderCacheStats()).toEqual({ parses: 2, hits: 4, size: 1 });
+    } finally {
+      NodeFS.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   it("discovers Official DeepSeek Harness Desktop installed in custom D:\\DSH when app.asar only carries dsh/node_modules/@deepseek-ai/dsh/lib/bin.js", () => {

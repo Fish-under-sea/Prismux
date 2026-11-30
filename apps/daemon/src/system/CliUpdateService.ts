@@ -11,7 +11,7 @@ import type { AppUpdater } from "../updater/AppUpdater.js";
 import {
   defaultCliProbe,
   type CliProbeResult
-} from "./ServiceDiagnosticsService.js";
+} from "./CliBinaryDiscovery.js";
 import {
   buildSafeCliSpawnSpec,
   findExecutableOnPath,

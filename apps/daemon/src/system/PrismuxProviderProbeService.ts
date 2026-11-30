@@ -26,7 +26,7 @@ import {
   locateCliBinaryFastSync,
   resolveDshInstalledVersionFastSync,
   type CliProbeResult,
-} from "./ServiceDiagnosticsService.js";
+} from "./CliBinaryDiscovery.js";
 import {
   findExecutableOnPath,
   refreshWindowsEnvironmentFromRegistry,
