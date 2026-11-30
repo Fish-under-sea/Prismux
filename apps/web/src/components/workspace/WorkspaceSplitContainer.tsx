@@ -21,6 +21,7 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   lazy,
   memo,
+  startTransition,
   Suspense,
   useCallback,
   useEffect,
@@ -42,6 +43,7 @@ import {
   destroyEphemeralNewSessionIfUnused,
   openEphemeralNewSession,
   purgeAllEphemeralNewSessions,
+  reclaimUnusedPlaceholderSessions,
 } from "../../lib/ephemeralNewThread";
 import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -1348,9 +1350,17 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     const isRouteChanged = lastSyncedRouteKeyRef.current !== routeKey;
     lastSyncedRouteKeyRef.current = routeKey;
     if (shownTarget.kind === "server") {
-      // Switching to any existing server conversation immediately destroys untouched ephemeral drafts & tabs.
-      purgeAllEphemeralNewSessions();
-    } else if (!routeDraftIsEphemeral) {
+      // Switching to any existing server conversation immediately reclaims all untouched placeholder new sessions & tabs.
+      reclaimUnusedPlaceholderSessions();
+    } else if (routeDraftIsEphemeral) {
+      // Auto-created ephemeral new sessions (boot/fallback) stay out of the top tab bar
+      // until the user actually types in the composer or sends a command.
+      useWorkspaceTabsStore.getState().purgeEphemeralDraftTabs({
+        draftIds: [shownTarget.draftId],
+        lookup: getLiveComposerDraftStateLookup(),
+      });
+      return;
+    } else {
       purgeAllEphemeralNewSessions({ excludeDraftIds: [shownTarget.draftId] });
     }
     const { applied: pendingBinding, shouldClear } = resolvePendingDraftBindingForSync({
@@ -1787,10 +1797,13 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       const store = useWorkspaceTabsStore.getState();
       const targetTab = store.tabs[tabId];
       if (paneId === store.primaryPaneId && targetTab?.kind === "thread") {
-        purgeAllEphemeralNewSessions();
+        reclaimUnusedPlaceholderSessions();
       }
       useWorkspaceTabsStore.getState().activateTab(paneId, tabId);
-      navigateToTabIfPrimaryRoute(paneId, useWorkspaceTabsStore.getState().tabs[tabId]);
+      const latestTab = useWorkspaceTabsStore.getState().tabs[tabId];
+      startTransition(() => {
+        navigateToTabIfPrimaryRoute(paneId, latestTab);
+      });
     },
     [navigateToTabIfPrimaryRoute],
   );

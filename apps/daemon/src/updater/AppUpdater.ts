@@ -190,9 +190,48 @@ const DEFAULT_MAX_RETRIES = 5;
 const DEFAULT_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 const DEFAULT_STREAM_STALL_TIMEOUT_MS = 30_000;
 const SPLIT_PART_CONCURRENCY = 3;
-const SINGLE_ASSET_RANGE_CONCURRENCY = 4;
+const SINGLE_ASSET_RANGE_CONCURRENCY = 8;
+const DYNAMIC_RANGE_CHUNK_BYTES = 4 * 1024 * 1024;
 const SINGLE_ASSET_RANGE_MIN_BYTES = 16 * 1024 * 1024;
+const FILE_WRITE_HIGH_WATER_MARK = 256 * 1024;
+const THROUGHPUT_PROBE_MAX_BYTES = 512 * 1024;
+const THROUGHPUT_PROBE_MIN_BYTES = 32 * 1024;
+const THROUGHPUT_PROBE_TIMEOUT_MS = 2_500;
 const DEFAULT_EXTRACT_TIMEOUT_MS = 180_000;
+
+/**
+ * Computes a weighted 0..100 source selection score combining measured download throughput (75%)
+ * and handshake latency (25%). Higher is better.
+ * When `throughputBps` is unavailable (null/0), returns the latency-only sub-score so callers
+ * can still rank sources deterministically.
+ */
+export function computeWeightedSourceScore(
+  latencyMs: number | null | undefined,
+  throughputBps: number | null | undefined
+): number | null {
+  const validLatency =
+    typeof latencyMs === "number" && Number.isFinite(latencyMs) && latencyMs >= 0
+      ? latencyMs
+      : null;
+  const validBps =
+    typeof throughputBps === "number" && Number.isFinite(throughputBps) && throughputBps > 0
+      ? throughputBps
+      : null;
+
+  if (validLatency === null && validBps === null) {
+    return null;
+  }
+
+  // Latency sub-score (0..100): 0ms -> 100, 200ms -> 50, 800ms -> 20
+  const latencyScore = validLatency !== null ? 100 / (1 + validLatency / 200) : 50;
+  if (validBps === null) {
+    return Math.round(latencyScore * 100) / 100;
+  }
+
+  // Throughput sub-score (0..100): scales smoothly up to 10 MiB/s = 100
+  const throughputScore = Math.min(100, (validBps / (10 * 1024 * 1024)) * 100);
+  return Math.round((throughputScore * 0.75 + latencyScore * 0.25) * 100) / 100;
+}
 const DOWNLOAD_PROGRESS_MAX_PERCENT = 90;
 const SPLIT_EXTRACT_END_PERCENT = 95;
 const VERIFY_MAX_PERCENT = 99.9;
@@ -1192,7 +1231,8 @@ export function openHttpWithRedirects(
   maxRedirects: number,
   method: "GET" | "HEAD" = "GET",
   followRedirects = true,
-  security: UpdaterHttpSecurityOptions = {}
+  security: UpdaterHttpSecurityOptions = {},
+  customAgent?: http.Agent | https.Agent | false
 ): Promise<HttpOpenedResponse> {
   const attemptOpen = (
     targetUrl: string,
@@ -1210,15 +1250,25 @@ export function openHttpWithRedirects(
       }
 
       const transport = parsedUrl.protocol === "https:" ? https : http;
+      const effectiveAgent =
+        customAgent !== undefined && customAgent !== false
+          ? parsedUrl.protocol === "https:"
+            ? customAgent instanceof https.Agent
+              ? customAgent
+              : false
+            : customAgent instanceof http.Agent && !(customAgent instanceof https.Agent)
+              ? customAgent
+              : false
+          : false;
       const req = transport.request(
         parsedUrl,
         {
           method,
-          agent: false,
+          agent: effectiveAgent,
           headers: {
             "user-agent": `Mozilla/5.0 (compatible; Prismux-Updater/${DEFAULT_APP_VERSION})`,
             "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
-            connection: "close",
+            ...(effectiveAgent === false ? { connection: "close" } : {}),
             ...currentHeaders
           }
         },
@@ -2029,11 +2079,31 @@ export class AppUpdater {
       probeGitee()
     ]);
 
+    const ghScore = computeWeightedSourceScore(
+      githubProbe.latencyMs,
+      githubProbe.throughputBps
+    );
+    const giteeScore = computeWeightedSourceScore(
+      giteeProbe.latencyMs,
+      giteeProbe.throughputBps
+    );
+    githubProbe.weightedScore = ghScore;
+    giteeProbe.weightedScore = giteeScore;
+
     let recommendedSource: UpdateSourceId = "github";
     if (githubProbe.reachable && giteeProbe.reachable) {
-      const ghLatency = githubProbe.latencyMs ?? Number.POSITIVE_INFINITY;
-      const giteeLatency = giteeProbe.latencyMs ?? Number.POSITIVE_INFINITY;
-      recommendedSource = giteeLatency < ghLatency ? "gitee" : "github";
+      const bothHaveThroughput =
+        typeof githubProbe.throughputBps === "number" &&
+        githubProbe.throughputBps > 0 &&
+        typeof giteeProbe.throughputBps === "number" &&
+        giteeProbe.throughputBps > 0;
+      if (bothHaveThroughput && ghScore !== null && giteeScore !== null) {
+        recommendedSource = giteeScore > ghScore ? "gitee" : "github";
+      } else {
+        const ghLatency = githubProbe.latencyMs ?? Number.POSITIVE_INFINITY;
+        const giteeLatency = giteeProbe.latencyMs ?? Number.POSITIVE_INFINITY;
+        recommendedSource = giteeLatency < ghLatency ? "gitee" : "github";
+      }
     } else if (giteeProbe.reachable && !githubProbe.reachable) {
       recommendedSource = "gitee";
     } else if (githubProbe.reachable && !giteeProbe.reachable) {
@@ -2678,6 +2748,99 @@ export class AppUpdater {
     }
   }
 
+  private extractSampleAssetUrlFromReleaseBody(
+    bodyText: string,
+    source: UpdateSourceId
+  ): string | null {
+    const trimmed = bodyText.trim();
+    if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      for (const rel of list) {
+        if (!isRecord(rel) || !Array.isArray(rel.assets)) continue;
+        let fallbackUrl: string | null = null;
+        for (const rawAsset of rel.assets) {
+          if (!isRecord(rawAsset)) continue;
+          const rawUrl =
+            typeof rawAsset.browser_download_url === "string"
+              ? rawAsset.browser_download_url.trim()
+              : "";
+          const name = typeof rawAsset.name === "string" ? rawAsset.name.toLowerCase() : "";
+          if (!rawUrl) continue;
+          if (name.endsWith(".exe") || SPLIT_7Z_EXE_RE.test(name)) {
+            return this.resolveSourceUrl(rawUrl, source);
+          }
+          if (!fallbackUrl && !name.endsWith(".txt") && !name.endsWith(".json")) {
+            fallbackUrl = this.resolveSourceUrl(rawUrl, source);
+          }
+        }
+        if (fallbackUrl) return fallbackUrl;
+      }
+    } catch {
+      // Non-JSON body
+    }
+    return null;
+  }
+
+  private async probeAssetThroughputBps(
+    sampleUrl: string,
+    source: UpdateSourceId,
+    timeoutMs: number
+  ): Promise<number | null> {
+    const budgetMs = Math.min(timeoutMs, THROUGHPUT_PROBE_TIMEOUT_MS);
+    try {
+      const reqHeaders: Record<string, string> =
+        source === "github"
+          ? { range: `bytes=0-${THROUGHPUT_PROBE_MAX_BYTES - 1}` }
+          : {};
+      const response = await openHttpWithRedirects(
+        sampleUrl,
+        reqHeaders,
+        budgetMs,
+        this.maxRedirects,
+        "GET",
+        true,
+        this.getHttpSecurityOptions()
+      );
+      if (response.statusCode !== 200 && response.statusCode !== 206) {
+        response.stream.resume();
+        return null;
+      }
+      const startedAt = performance.now();
+      let received = 0;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        timer = this.timers.setTimeout(() => {
+          response.stream.destroy();
+        }, budgetMs);
+        for await (const chunk of response.stream) {
+          const len = Buffer.isBuffer(chunk) ? chunk.length : (chunk as Uint8Array).byteLength;
+          received += len;
+          if (received >= THROUGHPUT_PROBE_MAX_BYTES) {
+            response.stream.destroy();
+            break;
+          }
+        }
+      } catch {
+        // Intentional stream abort once sample cap or budget expires
+      } finally {
+        if (timer !== null) {
+          this.timers.clearTimeout(timer);
+        }
+      }
+      const elapsedSec = Math.max(0.005, (performance.now() - startedAt) / 1000);
+      if (received < THROUGHPUT_PROBE_MIN_BYTES) {
+        return null;
+      }
+      return Math.round(received / elapsedSec);
+    } catch {
+      return null;
+    }
+  }
+
   private async probeSingleSource(
     source: UpdateSourceId,
     url: string,
@@ -2697,15 +2860,44 @@ export class AppUpdater {
         followRedirects,
         this.getHttpSecurityOptions()
       );
-      response.stream.resume();
       const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
       const reachable = response.statusCode >= 200 && response.statusCode < 400;
+
+      let throughputBps: number | null = null;
+      if (reachable && method === "GET") {
+        let bodyChunks: Buffer[] = [];
+        let bodyBytes = 0;
+        const maxBodyBytes = 256 * 1024;
+        try {
+          for await (const chunk of response.stream) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+            if (bodyBytes + buf.length <= maxBodyBytes) {
+              bodyChunks.push(buf);
+              bodyBytes += buf.length;
+            } else {
+              response.stream.destroy();
+              break;
+            }
+          }
+        } catch {
+          // Ignore body truncation
+        }
+        const bodyText = Buffer.concat(bodyChunks).toString("utf8");
+        const sampleAssetUrl = this.extractSampleAssetUrlFromReleaseBody(bodyText, source);
+        if (sampleAssetUrl !== null) {
+          throughputBps = await this.probeAssetThroughputBps(sampleAssetUrl, source, timeoutMs);
+        }
+      } else {
+        response.stream.resume();
+      }
+
       return {
         source,
         url,
         reachable,
         statusCode: response.statusCode,
         latencyMs,
+        throughputBps,
         ...(reachable ? {} : { error: `HTTP ${response.statusCode}` })
       };
     } catch (error) {
@@ -2715,6 +2907,7 @@ export class AppUpdater {
         reachable: false,
         statusCode: null,
         latencyMs: null,
+        throughputBps: null,
         error: error instanceof Error ? error.message : String(error)
       };
     }
@@ -3322,7 +3515,8 @@ export class AppUpdater {
         params.onChunkProgress(currentOffset, totalBytesForProgress);
 
         const writeStream = createWriteStream(params.partPath, {
-          flags: appendMode ? "a" : "w"
+          flags: appendMode ? "a" : "w",
+          highWaterMark: FILE_WRITE_HIGH_WATER_MARK
         });
 
         let bytesWrittenThisAttempt = 0;
@@ -3417,6 +3611,7 @@ export class AppUpdater {
   private async probeRemoteAssetCapabilities(url: string): Promise<{
     sizeBytes: number | null;
     acceptsRanges: boolean;
+    finalUrl: string;
   }> {
     const headTimeoutMs = Math.min(this.policy.timeoutMs, HEAD_SIZE_PROBE_TIMEOUT_MS);
     try {
@@ -3431,7 +3626,7 @@ export class AppUpdater {
       );
       response.stream.resume();
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        return { sizeBytes: null, acceptsRanges: false };
+        return { sizeBytes: null, acceptsRanges: false, finalUrl: url };
       }
       const acceptRangesHeader = response.headers["accept-ranges"];
       const acceptRangesStr = Array.isArray(acceptRangesHeader)
@@ -3442,7 +3637,7 @@ export class AppUpdater {
         response.headers["content-length"]
       );
       if (fromLength !== null) {
-        return { sizeBytes: fromLength, acceptsRanges };
+        return { sizeBytes: fromLength, acceptsRanges, finalUrl: response.finalUrl };
       }
       const contentRange = parseContentRangeHeader(
         response.headers["content-range"]
@@ -3453,11 +3648,11 @@ export class AppUpdater {
         Number.isSafeInteger(contentRange.total) &&
         contentRange.total > 0
       ) {
-        return { sizeBytes: contentRange.total, acceptsRanges: true };
+        return { sizeBytes: contentRange.total, acceptsRanges: true, finalUrl: response.finalUrl };
       }
-      return { sizeBytes: null, acceptsRanges };
+      return { sizeBytes: null, acceptsRanges, finalUrl: response.finalUrl };
     } catch {
-      return { sizeBytes: null, acceptsRanges: false };
+      return { sizeBytes: null, acceptsRanges: false, finalUrl: url };
     }
   }
 
@@ -3468,14 +3663,17 @@ export class AppUpdater {
 
   private async downloadRangeSegmentWithResume(params: {
     url: string;
+    fallbackUrl?: string;
     segPath: string;
     rangeStart: number;
     rangeEnd: number;
     maxRetries: number;
     retryDelaysMs: number[];
+    agent?: http.Agent | https.Agent;
     onProgress: (writtenBytes: number) => void;
   }): Promise<number> {
     const expectedSegBytes = params.rangeEnd - params.rangeStart + 1;
+    let activeUrl = params.url;
     for (let attempt = 0; attempt <= params.maxRetries; attempt += 1) {
       try {
         const existing = existsSync(params.segPath) ? statSync(params.segPath).size : 0;
@@ -3489,14 +3687,25 @@ export class AppUpdater {
         }
         const reqStart = params.rangeStart + offsetInSeg;
         const response = await openHttpWithRedirects(
-          params.url,
+          activeUrl,
           { range: `bytes=${reqStart}-${params.rangeEnd}` },
           this.policy.timeoutMs,
           this.maxRedirects,
           "GET",
           true,
-          this.getHttpSecurityOptions()
+          this.getHttpSecurityOptions(),
+          params.agent
         );
+        if (
+          (response.statusCode === 403 || response.statusCode === 404) &&
+          params.fallbackUrl &&
+          activeUrl !== params.fallbackUrl
+        ) {
+          // Signed direct URL may have expired; fall back to original release URL to refresh signature.
+          response.stream.resume();
+          activeUrl = params.fallbackUrl;
+          throw new RetryableTransferError(`Signed URL returned ${response.statusCode}; refreshing redirect.`);
+        }
         if (response.statusCode !== 206) {
           response.stream.resume();
           throw new Error(`Range segment expected HTTP 206, got ${response.statusCode}`);
@@ -3510,7 +3719,8 @@ export class AppUpdater {
         }
 
         const writeStream = createWriteStream(params.segPath, {
-          flags: offsetInSeg > 0 ? "a" : "w"
+          flags: offsetInSeg > 0 ? "a" : "w",
+          highWaterMark: FILE_WRITE_HIGH_WATER_MARK
         });
         let bytesWrittenThisAttempt = 0;
         let streamError: unknown = null;
@@ -3526,7 +3736,7 @@ export class AppUpdater {
           stallTimer = this.timers.setTimeout(() => {
             response.stream.destroy(
               new RetryableTransferError(
-                `Range segment stalled for ${stallTimeoutMs}ms (${params.url}).`
+                `Range segment stalled for ${stallTimeoutMs}ms (${activeUrl}).`
               )
             );
           }, stallTimeoutMs);
@@ -3600,39 +3810,60 @@ export class AppUpdater {
       return null;
     }
 
-    const segCount = SINGLE_ASSET_RANGE_CONCURRENCY;
-    const chunkSize = Math.ceil(totalBytes / segCount);
-    const segPaths: string[] = [];
-    const segProgress: number[] = Array.from({ length: segCount }, () => 0);
+    // Dynamic work-stealing 4 MiB chunks across 8 Keep-Alive workers on the resolved direct URL
+    // (eliminates redundant 302 redirects and prevents single slow-slice tail latency).
+    const chunkCount = Math.ceil(totalBytes / DYNAMIC_RANGE_CHUNK_BYTES);
+    const segPaths: string[] = Array.from(
+      { length: chunkCount },
+      (_, idx) => `${params.partPath}.seg${idx}`
+    );
+    const segProgress: number[] = Array.from({ length: chunkCount }, () => 0);
+    const directUrl = probe.finalUrl || params.url;
+    const isHttps = directUrl.startsWith("https:");
+    const poolAgent = isHttps
+      ? new https.Agent({ keepAlive: true, maxSockets: SINGLE_ASSET_RANGE_CONCURRENCY + 4 })
+      : new http.Agent({ keepAlive: true, maxSockets: SINGLE_ASSET_RANGE_CONCURRENCY + 4 });
+
+    let nextChunkIdx = 0;
+    const workerCount = Math.min(SINGLE_ASSET_RANGE_CONCURRENCY, chunkCount);
 
     try {
-      await Promise.all(
-        Array.from({ length: segCount }, (_, idx) => {
-          const rangeStart = idx * chunkSize;
-          const rangeEnd = Math.min(totalBytes - 1, rangeStart + chunkSize - 1);
-          const segPath = `${params.partPath}.seg${idx}`;
-          segPaths[idx] = segPath;
-          return this.downloadRangeSegmentWithResume({
-            url: params.url,
-            segPath,
+      const runChunkWorker = async () => {
+        while (nextChunkIdx < chunkCount) {
+          const idx = nextChunkIdx;
+          nextChunkIdx += 1;
+          const rangeStart = idx * DYNAMIC_RANGE_CHUNK_BYTES;
+          const rangeEnd = Math.min(totalBytes - 1, rangeStart + DYNAMIC_RANGE_CHUNK_BYTES - 1);
+          await this.downloadRangeSegmentWithResume({
+            url: directUrl,
+            fallbackUrl: params.url,
+            segPath: segPaths[idx]!,
             rangeStart,
             rangeEnd,
             maxRetries: params.maxRetries,
             retryDelaysMs: params.retryDelaysMs,
+            agent: poolAgent,
             onProgress: (written) => {
               segProgress[idx] = written;
               const sum = segProgress.reduce((a, b) => a + b, 0);
               params.onChunkProgress(sum, totalBytes);
             }
           });
-        })
-      );
+        }
+      };
 
-      const merged = createWriteStream(params.partPath, { flags: "w" });
+      await Promise.all(Array.from({ length: workerCount }, () => runChunkWorker()));
+
+      const merged = createWriteStream(params.partPath, {
+        flags: "w",
+        highWaterMark: FILE_WRITE_HIGH_WATER_MARK
+      });
       try {
         for (const segPath of segPaths) {
           await new Promise<void>((resolvePipe, rejectPipe) => {
-            const reader = createReadStream(segPath);
+            const reader = createReadStream(segPath, {
+              highWaterMark: FILE_WRITE_HIGH_WATER_MARK
+            });
             reader.on("error", rejectPipe);
             reader.on("end", () => resolvePipe());
             reader.pipe(merged, { end: false });
@@ -3657,6 +3888,8 @@ export class AppUpdater {
         rmSync(segPath, { force: true });
       }
       return null;
+    } finally {
+      poolAgent.destroy();
     }
   }
 

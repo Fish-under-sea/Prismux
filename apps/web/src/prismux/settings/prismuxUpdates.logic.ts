@@ -17,7 +17,21 @@ export interface SourceProbeView {
   readonly reachable: boolean;
   readonly statusCode: number | null;
   readonly latencyMs: number | null;
+  readonly throughputBps?: number | null;
+  readonly weightedScore?: number | null;
   readonly error?: string;
+}
+
+export function formatProbeSpeed(throughputBps: number | null | undefined): string | null {
+  if (typeof throughputBps !== "number" || !Number.isFinite(throughputBps) || throughputBps <= 0) {
+    return null;
+  }
+  const mbps = throughputBps / (1024 * 1024);
+  if (mbps >= 1) {
+    return `${mbps.toFixed(mbps >= 10 ? 1 : 2)} MB/s`;
+  }
+  const kbps = throughputBps / 1024;
+  return `${Math.round(kbps)} KB/s`;
 }
 
 export interface ProbeReportView {
@@ -181,6 +195,8 @@ export function parseProbeReport(raw: unknown): ProbeReportView | null {
       reachable: asBoolean(s.reachable, false),
       statusCode: asNullableNumber(s.statusCode),
       latencyMs: asNullableNumber(s.latencyMs),
+      throughputBps: asNullableNumber(s.throughputBps),
+      weightedScore: asNullableNumber(s.weightedScore),
       ...(typeof s.error === "string" ? { error: s.error } : {}),
     });
   }

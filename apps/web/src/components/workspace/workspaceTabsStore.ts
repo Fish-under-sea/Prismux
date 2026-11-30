@@ -173,6 +173,8 @@ export interface PurgeEphemeralDraftTabsOptions {
   readonly excludeTabIds?: ReadonlyArray<string> | ReadonlySet<string> | undefined;
   readonly paneId?: string | null | undefined;
   readonly lookup?: WorkspaceDraftStateLookup | null | undefined;
+  /** When true, also reclaim untouched unpinned placeholder draft/agent tabs with no user content. */
+  readonly includeUnusedDrafts?: boolean | undefined;
 }
 
 export interface PromoteDraftTabMetadata {
@@ -748,7 +750,10 @@ export function purgeEphemeralDraftTabsInState(
       if (!tab) continue;
       if (tab.draftId && excludeDraftIds?.has(tab.draftId)) continue;
       if (targetDraftIds && (!tab.draftId || !targetDraftIds.has(tab.draftId))) continue;
-      if (isEphemeralDraftTab(tab, lookup)) {
+      if (
+        isEphemeralDraftTab(tab, lookup) ||
+        (options?.includeUnusedDrafts === true && !tab.pinned && isUnusedDraftTab(tab, lookup))
+      ) {
         removedIds.add(tabId);
       }
     }
@@ -1618,6 +1623,57 @@ function findGroupOwnerPaneId(
     }
   }
   return null;
+}
+
+function createDebouncedWorkspaceStorage(
+  rawStorage: Storage | null,
+): ReturnType<typeof resolveStorage> {
+  const base = resolveStorage(rawStorage);
+  // Keep Vitest / non-browser environments synchronous so storage assertions remain deterministic.
+  const isBrowserRuntime =
+    typeof window !== "undefined" &&
+    typeof window.setTimeout === "function" &&
+    !(import.meta as { env?: { VITEST?: unknown } }).env?.VITEST;
+  if (!isBrowserRuntime) {
+    return base;
+  }
+  const pendingWrites = new Map<string, string>();
+  let flushTimer: number | null = null;
+  const flush = () => {
+    if (flushTimer !== null) {
+      window.clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    for (const [k, v] of pendingWrites) {
+      try {
+        base.setItem(k, v);
+      } catch {
+        // Ignore quota / storage errors
+      }
+    }
+    pendingWrites.clear();
+  };
+  window.addEventListener("pagehide", flush);
+  window.addEventListener("beforeunload", flush);
+  return {
+    getItem(name) {
+      if (pendingWrites.has(name)) {
+        return pendingWrites.get(name) ?? null;
+      }
+      return base.getItem(name);
+    },
+    setItem(name, value) {
+      pendingWrites.set(name, value);
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+      }
+      flushTimer = window.setTimeout(flush, 150);
+    },
+    removeItem(name) {
+      pendingWrites.delete(name);
+      base.removeItem(name);
+    },
+  };
 }
 
 export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
@@ -3594,7 +3650,9 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsStore>()(
     {
       name: WORKSPACE_TABS_STORAGE_KEY,
       storage: createJSONStorage(() =>
-        resolveStorage(typeof globalThis !== "undefined" ? globalThis.localStorage : null),
+        createDebouncedWorkspaceStorage(
+          typeof globalThis !== "undefined" ? globalThis.localStorage : null,
+        ),
       ),
       partialize: (state): WorkspaceTabsStateData =>
         stripEphemeralTabsForPersistence(state, getSafeLiveComposerDraftStateLookup()),

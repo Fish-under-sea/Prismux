@@ -105,6 +105,48 @@ export function purgeAllEphemeralNewSessions(options?: {
   });
 }
 
+/**
+ * Reclaims all untouched empty placeholder new sessions & tabs (both auto-created `ephemeral`
+ * drafts and empty unpinned placeholder draft/agent tabs with no typed text or attachments)
+ * when switching to an existing server conversation.
+ */
+export function reclaimUnusedPlaceholderSessions(options?: {
+  readonly excludeDraftIds?: ReadonlyArray<DraftId> | ReadonlySet<string> | undefined;
+}): ReadonlyArray<DraftId> {
+  const draftStore = useComposerDraftStore.getState();
+  const tabsStore = useWorkspaceTabsStore.getState();
+  const lookup = getLiveComposerDraftStateLookup();
+  const excludeSet = options?.excludeDraftIds ? new Set<string>(options.excludeDraftIds) : null;
+
+  // Step 1: Remove both ephemeral tabs and untouched unpinned empty draft/agent placeholder tabs.
+  tabsStore.purgeEphemeralDraftTabs({
+    excludeDraftIds: options?.excludeDraftIds,
+    includeUnusedDrafts: true,
+    lookup,
+  });
+
+  // Step 2: Purge ephemeral draft sessions first, then clear any remaining untouched empty drafts.
+  const purged = new Set<DraftId>(
+    draftStore.purgeEphemeralDrafts({
+      excludeDraftIds: options?.excludeDraftIds,
+    }),
+  );
+
+  const latestDraftStore = useComposerDraftStore.getState();
+  for (const draftKey of Object.keys(latestDraftStore.draftThreadsByThreadKey)) {
+    const draftId = DraftId.make(draftKey);
+    if (excludeSet?.has(draftId) || purged.has(draftId)) continue;
+    const session = latestDraftStore.getDraftSession(draftId);
+    if (!session || session.promotedTo) continue;
+    if (latestDraftStore.getPromotedDraftRedirect(draftId)) continue;
+    if (composerDraftHasUserContent(latestDraftStore.getComposerDraft(draftId))) continue;
+    latestDraftStore.clearDraftThread(draftId);
+    purged.add(draftId);
+  }
+
+  return [...purged];
+}
+
 export interface OpenEphemeralNewSessionInput {
   readonly preferredProjectRef?: ScopedProjectRef | null | undefined;
   readonly resolveFallbackProject?:
@@ -154,23 +196,8 @@ export async function openEphemeralNewSession(
     return null;
   }
 
-  // Ensure the primary pane holds the ephemeral tab even when handleNewThread reused the current route.
-  const tabsStore = useWorkspaceTabsStore.getState();
-  const primaryPane = tabsStore.panes[tabsStore.primaryPaneId];
-  const hasTabForDraft = Object.values(tabsStore.tabs).some(
-    (tab) => tab.kind === "draft" && tab.draftId === opened.draftId,
-  );
-  if (primaryPane && (primaryPane.tabIds.length === 0 || !hasTabForDraft)) {
-    tabsStore.syncRouteTarget({
-      target: { kind: "draft", draftId: opened.draftId },
-      environmentId: projectRef.environmentId,
-      threadId: opened.threadId,
-      ephemeral: true,
-      activate: true,
-      draftLookup: getLiveComposerDraftStateLookup(),
-    });
-  }
-
+  // Auto-created ephemeral new sessions intentionally stay out of the top tab bar until
+  // the user actually types in the composer or sends a command.
   return opened;
 }
 

@@ -104,6 +104,10 @@ export interface SourceEndpointProbe {
   reachable: boolean;
   statusCode: number | null;
   latencyMs: number | null;
+  /** Measured download throughput in bytes/sec from a lightweight sample probe (null if unavailable). */
+  throughputBps?: number | null;
+  /** Weighted selection score combining throughput (75%) and latency (25%), higher is better. */
+  weightedScore?: number | null;
   error?: string;
 }
 

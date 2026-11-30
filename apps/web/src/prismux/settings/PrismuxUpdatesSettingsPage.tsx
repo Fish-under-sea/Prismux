@@ -65,6 +65,7 @@ import {
   buildUpdaterStageSteps,
   describeUpdaterProgressStage,
   extractReleaseNotesHighlights,
+  formatProbeSpeed,
   formatProgressPercentDisplay,
   formatUpdaterStageWeightHint,
   parseCheckResult,
@@ -901,7 +902,7 @@ export function PrismuxUpdatesSettingsPage({
         {probe ? (
           <div className="space-y-2 border-t border-border/50 px-4 py-3 sm:px-5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">线路测速结果</span>
+              <span className="font-medium text-foreground">线路测速结果（延迟 + 实测速率加权）</span>
               <span>
                 推荐：
                 <strong className="text-foreground">
@@ -910,35 +911,39 @@ export function PrismuxUpdatesSettingsPage({
               </span>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              {probe.sources.map((src) => (
-                <div
-                  key={src.source}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-foreground/[0.03] px-3 py-2 text-xs dark:bg-white/[0.04]"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 font-medium text-foreground">
-                      <GlobeIcon className="size-3.5 text-muted-foreground" />
-                      <span>{src.source === "gitee" ? "Gitee" : "GitHub"}</span>
-                      {probe.recommendedSource === src.source ? (
-                        <Badge variant="info" size="sm">
-                          推荐
-                        </Badge>
-                      ) : null}
-                    </div>
-                  </div>
-                  <Badge
-                    variant={src.reachable ? "success" : "destructive"}
-                    size="sm"
-                    className="shrink-0 tabular-nums"
+              {probe.sources.map((src) => {
+                const speedLabel = formatProbeSpeed(src.throughputBps);
+                const latencyLabel =
+                  src.latencyMs !== null ? `${Math.round(src.latencyMs)} ms` : null;
+                const metricText = src.reachable
+                  ? [latencyLabel, speedLabel].filter(Boolean).join(" · ") || "可达"
+                  : "不可达";
+                return (
+                  <div
+                    key={src.source}
+                    className="flex items-center justify-between gap-2 rounded-lg bg-foreground/[0.03] px-3 py-2 text-xs dark:bg-white/[0.04]"
                   >
-                    {src.reachable
-                      ? src.latencyMs !== null
-                        ? `${Math.round(src.latencyMs)} ms`
-                        : "可达"
-                      : "不可达"}
-                  </Badge>
-                </div>
-              ))}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-medium text-foreground">
+                        <GlobeIcon className="size-3.5 text-muted-foreground" />
+                        <span>{src.source === "gitee" ? "Gitee" : "GitHub"}</span>
+                        {probe.recommendedSource === src.source ? (
+                          <Badge variant="info" size="sm">
+                            推荐
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </div>
+                    <Badge
+                      variant={src.reachable ? "success" : "destructive"}
+                      size="sm"
+                      className="shrink-0 tabular-nums"
+                    >
+                      {metricText}
+                    </Badge>
+                  </div>
+                );
+              })}
             </div>
           </div>
         ) : null}

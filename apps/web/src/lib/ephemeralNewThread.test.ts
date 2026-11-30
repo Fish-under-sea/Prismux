@@ -12,6 +12,7 @@ import {
   destroyEphemeralNewSessionIfUnused,
   openEphemeralNewSession,
   purgeAllEphemeralNewSessions,
+  reclaimUnusedPlaceholderSessions,
   shouldDestroyEphemeralDraftOnRouteLeave,
 } from "./ephemeralNewThread";
 
@@ -223,12 +224,12 @@ describe("ephemeralNewThread", () => {
     });
     expect(onFallbackHome).not.toHaveBeenCalled();
 
-    // Primary pane was empty -> openEphemeralNewSession ensures an ephemeral tab exists.
+    // Auto-created ephemeral new sessions intentionally stay out of the top tab bar until
+    // the user actually types in the composer or sends a command.
     const tabsState = useWorkspaceTabsStore.getState();
     const primaryPane = tabsState.panes[DEFAULT_PRIMARY_PANE_ID]!;
-    expect(primaryPane.tabIds).toHaveLength(1);
-    expect(tabsState.tabs[primaryPane.activeTabId!]?.draftId).toBe(openedDraftId);
-    expect(tabsState.tabs[primaryPane.activeTabId!]?.ephemeral).toBe(true);
+    expect(primaryPane.tabIds).toHaveLength(0);
+    expect(useComposerDraftStore.getState().getDraftSession(openedDraftId)?.ephemeral).toBe(true);
 
     // Scratch fallback path when preferredProjectRef is null.
     useWorkspaceTabsStore.getState().resetWorkspace();
@@ -311,10 +312,11 @@ describe("ephemeralNewThread", () => {
       onFallbackHome: vi.fn(),
     });
     expect(useComposerDraftStore.getState().getDraftSession(ephDraft1)?.ephemeral).toBe(true);
-    expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toHaveLength(1);
+    // Untouched auto-created new session does NOT create a top tab bar placeholder.
+    expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toHaveLength(0);
 
-    // User clicks existing Thread B without typing -> ephemeral draft & tab are both destroyed!
-    purgeAllEphemeralNewSessions();
+    // User clicks existing Thread B without typing -> ephemeral draft is destroyed cleanly!
+    reclaimUnusedPlaceholderSessions();
     const threadBTab = useWorkspaceTabsStore.getState().syncRouteTarget({
       target: { kind: "server", threadRef: scopeThreadRef(ENV_LOCAL, THREAD_B) },
       title: "已有会话 B",
@@ -324,7 +326,22 @@ describe("ephemeralNewThread", () => {
       threadBTab,
     ]);
 
-    // Now close Thread B (last tab again), land on ephemeral draft 2, type text -> solidifies!
+    // Also verify switching to an existing thread reclaims untouched non-ephemeral placeholder draft tabs.
+    const manualEmptyDraft = DraftId.make("draft-manual-empty-1");
+    useComposerDraftStore.getState().setProjectDraftThreadId(PROJECT_A_REF, manualEmptyDraft, {
+      threadId: ThreadId.make("thread-manual-empty-1"),
+    });
+    const manualEmptyTab = useWorkspaceTabsStore.getState().openTab({
+      kind: "draft",
+      title: "Antigravity",
+      draftId: manualEmptyDraft,
+    });
+    expect(useWorkspaceTabsStore.getState().tabs[manualEmptyTab]).toBeDefined();
+    reclaimUnusedPlaceholderSessions();
+    expect(useWorkspaceTabsStore.getState().tabs[manualEmptyTab]).toBeUndefined();
+    expect(useComposerDraftStore.getState().getDraftSession(manualEmptyDraft)).toBeNull();
+
+    // Now close Thread B (last tab again), land on ephemeral draft 2, type text -> solidifies & enters tab bar!
     useWorkspaceTabsStore.getState().closeTab(threadBTab, DEFAULT_PRIMARY_PANE_ID);
     const ephDraft2 = DraftId.make("draft-close-last-2");
     const ephThread2 = ThreadId.make("thread-close-last-2");
@@ -333,13 +350,16 @@ describe("ephemeralNewThread", () => {
       handleNewThread: makeHandler(ephDraft2, ephThread2),
       onFallbackHome: vi.fn(),
     });
-    const draft2TabId =
-      useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId ?? "";
-    expect(draft2TabId).not.toBe("");
+    expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.tabIds).toHaveLength(0);
     useComposerDraftStore.getState().setPrompt(ephDraft2, "已输入的新需求");
+    const draft2TabId = useWorkspaceTabsStore.getState().syncRouteTarget({
+      target: { kind: "draft", draftId: ephDraft2 },
+      title: "新会话",
+    })!;
+    expect(draft2TabId).not.toBe("");
 
-    // Switching to Thread A MUST preserve the solidified draft and its tab!
-    purgeAllEphemeralNewSessions();
+    // Switching to Thread A MUST preserve the solidified draft (user typed content) and its tab!
+    reclaimUnusedPlaceholderSessions();
     const threadATab = useWorkspaceTabsStore.getState().syncRouteTarget({
       target: { kind: "server", threadRef: scopeThreadRef(ENV_LOCAL, THREAD_A) },
       title: "已有会话 A",
