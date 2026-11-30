@@ -47,8 +47,10 @@ export const NERONET_ATTRIBUTION: NeroNetAttributionInfo = {
     "NeroNet 与腾讯无任何关联；以非官方方式接入 QQ 可能违反服务条款并存在账号受限风险，建议使用专用小号并自行评估承担风险。"
 };
 
+export type NeroNetAssetPlatform = "win-x64" | "linux-x64" | "linux-x64-with-node";
+
 export interface NeroNetReleaseAssetSpec {
-  readonly platform: "win-x64" | "linux-x64";
+  readonly platform: NeroNetAssetPlatform;
   readonly version: string;
   readonly fileName: string;
   readonly downloadUrl: string;
@@ -56,7 +58,7 @@ export interface NeroNetReleaseAssetSpec {
 }
 
 export const NERONET_RELEASE_ASSETS: Readonly<
-  Record<"win-x64" | "linux-x64", NeroNetReleaseAssetSpec>
+  Record<NeroNetAssetPlatform, NeroNetReleaseAssetSpec>
 > = {
   "win-x64": {
     platform: "win-x64",
@@ -70,6 +72,13 @@ export const NERONET_RELEASE_ASSETS: Readonly<
     version: NERONET_VERSION,
     fileName: `NeroNet-${NERONET_VERSION}-linux-x64.tar.gz`,
     downloadUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/NeroNet-${NERONET_VERSION}-linux-x64.tar.gz`,
+    checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`
+  },
+  "linux-x64-with-node": {
+    platform: "linux-x64-with-node",
+    version: NERONET_VERSION,
+    fileName: `NeroNet-${NERONET_VERSION}-linux-x64-with-node.tar.gz`,
+    downloadUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/NeroNet-${NERONET_VERSION}-linux-x64-with-node.tar.gz`,
     checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`
   }
 };
@@ -144,7 +153,7 @@ export interface NeroNetStatusProbe {
 
 export interface NeroNetInstallProgress {
   readonly active: boolean;
-  readonly platform: "win-x64" | "linux-x64" | null;
+  readonly platform: NeroNetAssetPlatform | null;
   readonly phase: "idle" | "downloading" | "verifying" | "extracting" | "done" | "error";
   readonly percent: number;
   readonly downloadedBytes: number;

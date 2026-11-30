@@ -221,6 +221,7 @@ export function QqBotPluginWorkspace() {
   const [logLevelFilter, setLogLevelFilter] = useState<"all" | "info" | "warn" | "error">("all");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [wslManualHint, setWslManualHint] = useState<string | null>(null);
 
   // Editable OneBot routing form state
   const [ownerQqId, setOwnerQqId] = useState("10001");
@@ -387,11 +388,43 @@ export function QqBotPluginWorkspace() {
     });
   };
 
-  const handleInstallNeroNet = async (platform: "win-x64" | "linux-x64") => {
+  const handleInstallNeroNet = async (platform: "win-x64" | "linux-x64" | "linux-x64-with-node") => {
     await runAction(`install:${platform}`, async () => {
       await postJson(`${API_BASE}/runtime/install`, { platform });
       await loadEnvironment();
       setFeedback({ tone: "ok", text: `NeroNet ${attribution.recommendedVersion} (${platform}) 下载并校验完成！` });
+    });
+  };
+
+  const handleInstallWindowsQq = async () => {
+    await runAction("install-win-qq", async () => {
+      const res = await postJson<{ message?: string; downloadUrl?: string }>(
+        `${API_BASE}/deps/install-win-qq`,
+        { launchInstaller: true },
+      );
+      await loadEnvironment();
+      setFeedback({
+        tone: "ok",
+        text: res.message ?? "已启动官方 Windows QQ 下载与安装流程。",
+      });
+    });
+  };
+
+  const handleProvisionWsl = async () => {
+    await runAction("provision-wsl", async () => {
+      setWslManualHint(null);
+      const res = await postJson<{ ok?: boolean; message?: string; manualHint?: string }>(
+        `${API_BASE}/deps/provision-wsl`,
+        { distro: wslDistroInput.trim() || envReport?.selectedWslReport?.distro || "" },
+      );
+      await loadEnvironment();
+      if (res.manualHint) {
+        setWslManualHint(res.manualHint);
+      }
+      setFeedback({
+        tone: res.ok === false ? "error" : "ok",
+        text: res.message ?? "WSL 依赖补齐流程已完成。",
+      });
     });
   };
 
@@ -650,28 +683,94 @@ export function QqBotPluginWorkspace() {
                       ? { label: "当前不可用", cls: "bg-muted text-muted-foreground border-border/60" }
                       : { label: "检测中…", cls: "bg-muted text-muted-foreground border-border/60" };
 
+              const needsWinQq =
+                (card.mode === "win-local" || card.mode === "win-isolated") &&
+                envReport !== null &&
+                !envReport.windowsQqExecutable &&
+                envReport.runningQqProcesses.length === 0;
+              const needsWinNeroNet =
+                (card.mode === "win-local" || card.mode === "win-isolated") &&
+                status !== null &&
+                !status.runtime.runtimeInstalled.winX64;
+              const needsWslProvision =
+                card.mode === "wsl-linux" &&
+                availability?.readiness === "needs_setup";
+
               return (
-                <button
+                <div
                   key={card.mode}
-                  type="button"
+                  role="button"
+                  tabIndex={0}
                   data-qq-mode-card={card.mode}
+                  data-selected={selected ? "true" : "false"}
                   aria-pressed={selected}
-                  disabled={busyAction !== null}
-                  onClick={() => void handleSelectMode(card.mode)}
-                  className={cn(
-                    "pmx-step-card flex cursor-pointer flex-col gap-2.5 rounded-2xl p-4 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  onClick={() => {
+                    if (busyAction === null) void handleSelectMode(card.mode);
+                  }}
+                  onKeyDown={(e) => {
+                    if ((e.key === "Enter" || e.key === " ") && busyAction === null) {
+                      e.preventDefault();
+                      void handleSelectMode(card.mode);
+                    }
+                  }}
+                  style={
                     selected
-                      ? "border-primary/60 ring-1 ring-inset ring-primary/35"
-                      : "hover:border-foreground/25",
+                      ? {
+                          borderColor: "var(--pmx-accent, var(--primary))",
+                          borderWidth: "1.5px",
+                          backgroundImage:
+                            "linear-gradient(145deg, color-mix(in srgb, var(--pmx-accent, var(--primary)) 16%, transparent) 0%, color-mix(in srgb, var(--pmx-accent, var(--primary)) 4%, transparent) 55%, transparent 100%)",
+                          boxShadow:
+                            "0 0 0 1px color-mix(in srgb, var(--pmx-accent, var(--primary)) 42%, transparent), 0 10px 28px -14px color-mix(in srgb, var(--pmx-accent, var(--primary)) 55%, transparent)",
+                        }
+                      : undefined
+                  }
+                  className={cn(
+                    "pmx-step-card relative flex cursor-pointer flex-col gap-2.5 overflow-hidden rounded-2xl p-4 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    !selected && "opacity-85 hover:opacity-100 hover:border-foreground/25",
                   )}
                 >
+                  {selected ? (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-3 start-0 w-[3px] rounded-r-full"
+                      style={{ backgroundColor: "var(--pmx-accent, var(--primary))" }}
+                    />
+                  ) : null}
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="flex size-8 items-center justify-center rounded-lg bg-primary/12 text-primary">
+                      <span
+                        className="flex size-8 items-center justify-center rounded-lg transition-colors"
+                        style={
+                          selected
+                            ? {
+                                backgroundColor: "color-mix(in srgb, var(--pmx-accent, var(--primary)) 22%, transparent)",
+                                color: "var(--pmx-accent-text, var(--primary))",
+                              }
+                            : {
+                                backgroundColor: "color-mix(in srgb, var(--foreground) 8%, transparent)",
+                                color: "var(--muted-foreground)",
+                              }
+                        }
+                      >
                         <Icon className="size-4" />
                       </span>
                       <div>
-                        <div className="text-sm font-semibold text-foreground">{card.title}</div>
+                        <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                          <span>{card.title}</span>
+                          {selected ? (
+                            <span
+                              data-mode-selected-badge="true"
+                              className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none"
+                              style={{
+                                backgroundColor: "var(--pmx-accent, var(--primary))",
+                                color: "var(--pmx-accent-ink, #090d0b)",
+                              }}
+                            >
+                              ✓ 已选
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="text-[11px] text-muted-foreground">{card.badge}</div>
                       </div>
                     </div>
@@ -681,21 +780,71 @@ export function QqBotPluginWorkspace() {
                   </div>
                   <p className="text-xs leading-relaxed text-muted-foreground">{card.desc}</p>
                   {availability ? (
-                    <div className="mt-auto border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
+                    <div className="mt-auto space-y-2 border-t border-border/50 pt-2.5 text-[11px] text-muted-foreground">
                       <div>{availability.summary}</div>
                       {availability.blockers.length > 0 ? (
-                        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-amber-400/90">
+                        <ul className="list-disc space-y-0.5 pl-4 text-amber-400/90">
                           {availability.blockers.map((b) => (
                             <li key={b}>{b}</li>
                           ))}
                         </ul>
                       ) : null}
+                      {needsWinQq || needsWinNeroNet || needsWslProvision ? (
+                        <div
+                          className="flex flex-wrap gap-1.5 pt-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {needsWinQq ? (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={busyAction !== null}
+                              onClick={() => void handleInstallWindowsQq()}
+                            >
+                              <DownloadCloudIcon className="size-3" />
+                              {busyAction === "install-win-qq" ? "下载官方 QQ 中…" : "联网下载官方 Windows QQ"}
+                            </Button>
+                          ) : null}
+                          {needsWinNeroNet ? (
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={busyAction !== null || !settings?.licenseAccepted}
+                              onClick={() => void handleInstallNeroNet("win-x64")}
+                            >
+                              <DownloadCloudIcon className="size-3" />
+                              下载 NeroNet 运行时
+                            </Button>
+                          ) : null}
+                          {needsWslProvision ? (
+                            <Button
+                              size="xs"
+                              variant="default"
+                              disabled={busyAction !== null || !settings?.licenseAccepted}
+                              onClick={() => void handleProvisionWsl()}
+                            >
+                              <DownloadCloudIcon className="size-3" />
+                              {busyAction === "provision-wsl"
+                                ? "自动补齐 WSL 依赖中…"
+                                : "一键补齐 WSL 全部依赖"}
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
-                </button>
+                </div>
               );
             })}
           </div>
+          {wslManualHint ? (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">
+              <div className="font-semibold">WSL 需要 sudo 权限完成系统包安装，请复制执行：</div>
+              <pre className="mt-1.5 overflow-x-auto rounded bg-black/30 p-2 font-mono text-[11px] select-text">
+                {wslManualHint}
+              </pre>
+            </div>
+          ) : null}
         </section>
 
         {/* Main Dual-Column Workbench */}

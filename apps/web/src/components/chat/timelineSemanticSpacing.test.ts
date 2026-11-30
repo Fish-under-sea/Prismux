@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import { MessageId, PlanId, RunId } from "@prismux/core-contracts";
-import { assignTimelineSemanticGaps, type MessagesTimelineRow } from "./MessagesTimeline.logic";
+import {
+  assignTimelineSemanticGaps,
+  deriveMessagesTimelineRows,
+  hoistExpandedTurnFoldWorkAboveTerminalAssistant,
+  type MessagesTimelineRow,
+} from "./MessagesTimeline.logic";
 
 function makeMessageRow(
   id: string,
@@ -118,5 +123,119 @@ describe("assignTimelineSemanticGaps (two-tier semantic rhythm)", () => {
     expect(spaced[0]?.semanticTrailingGap).toBe("none");
     expect(spaced[1]?.semanticTrailingGap).toBe("thinking");
     expect(spaced[2]?.semanticTrailingGap).toBe("none");
+  });
+
+  it("hoists expanded inTurnFold/handoff steps above the terminal assistant reply and excludes late post-reply handoff from turn duration", () => {
+    const runId = RunId.make("run-handoff-bug");
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        {
+          id: "u-1",
+          kind: "message",
+          createdAt: "2026-11-30T07:23:00.000Z",
+          message: {
+            id: MessageId.make("u-1"),
+            role: "user",
+            text: "test",
+            runId: null,
+            createdAt: "2026-11-30T07:23:00.000Z",
+            updatedAt: "2026-11-30T07:23:00.000Z",
+            streaming: false,
+          },
+        },
+        {
+          id: "r-1",
+          kind: "work",
+          createdAt: "2026-11-30T07:23:01.000Z",
+          entry: {
+            id: "r-1",
+            createdAt: "2026-11-30T07:23:01.000Z",
+            runId,
+            label: "Thought",
+            detail: "Thinking quickly",
+            tone: "thinking",
+            itemType: "reasoning",
+          },
+        },
+        {
+          id: "a-1",
+          kind: "message",
+          createdAt: "2026-11-30T07:23:04.000Z",
+          message: {
+            id: MessageId.make("a-1"),
+            role: "assistant",
+            text: "test 收到，链路正常。",
+            runId,
+            createdAt: "2026-11-30T07:23:04.000Z",
+            updatedAt: "2026-11-30T07:23:05.000Z",
+            streaming: false,
+          },
+        },
+        // Context handoff triggered 7 hours 14 minutes later on the same thread
+        {
+          id: "handoff-late",
+          kind: "event",
+          createdAt: "2026-11-30T14:37:00.000Z",
+          projectedItem: {
+            sourceThreadId: "t-1",
+            sourceItemId: "handoff-late",
+            item: {
+              id: "handoff-late",
+              type: "handoff",
+              runId,
+              status: "completed",
+            },
+          } as never,
+        },
+      ],
+      latestRun: null,
+      runningRunId: null,
+      isWorking: false,
+      runlessWorkActive: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      expandedRunIds: new Set([runId]),
+      collapsedRunIds: new Set(),
+      expandedAttemptIds: new Set(),
+      expandedWorkGroupIds: new Set(),
+      collapsedWorkGroupIds: new Set(),
+      pendingApprovalRequestIds: new Set(),
+      supportsConversationRollback: false,
+      workStepsDisplay: "standard",
+      locale: "zh-CN",
+    });
+
+    const foldRow = rows.find((r) => r.kind === "turn-fold");
+    expect(foldRow?.kind).toBe("turn-fold");
+    if (foldRow?.kind === "turn-fold") {
+      // Must be ~5 seconds, NOT 7小时14分!
+      expect(foldRow.label).not.toContain("小时");
+      expect(foldRow.label).toContain("5秒");
+    }
+
+    const assistantIdx = rows.findIndex(
+      (r) => r.kind === "message" && r.message.role === "assistant",
+    );
+    expect(assistantIdx).toBeGreaterThan(0);
+    // No work or work-toggle row may dangle below the terminal assistant reply
+    const rowsAfterAssistant = rows.slice(assistantIdx + 1);
+    expect(
+      rowsAfterAssistant.some((r) => r.kind === "work" || r.kind === "work-toggle"),
+    ).toBe(false);
+
+    // Direct helper check
+    const rawOrder: MessagesTimelineRow[] = [
+      makeMessageRow("a-end", "assistant", { showAssistantMeta: true }),
+      {
+        kind: "work",
+        id: "w-late",
+        createdAt: "2026-11-30T14:37:00.000Z",
+        groupedEntries: [],
+        isExpandedToolGroup: true,
+        inTurnFold: true,
+      },
+    ];
+    const hoisted = hoistExpandedTurnFoldWorkAboveTerminalAssistant(rawOrder);
+    expect(hoisted.map((r) => r.id)).toEqual(["w-late", "a-end"]);
   });
 });

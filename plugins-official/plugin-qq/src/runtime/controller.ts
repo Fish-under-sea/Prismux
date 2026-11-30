@@ -5,11 +5,17 @@ import { join, resolve } from "node:path";
 import {
   buildQqEnvironmentReport,
   detectWindowsQqExecutable,
+  detectWindowsQqExecutableFromRegistry,
+  inspectWslDistroDependencies,
   listRunningWindowsQqProcesses,
   probeNeroNetStatusEndpoint
 } from "./environment.js";
 import { QqLogRingBuffer } from "./logRingBuffer.js";
 import { NeroNetRuntimeManager } from "./neronetManager.js";
+import {
+  downloadAndLaunchWindowsQqInstaller,
+  provisionWslDependencies
+} from "./provisioner.js";
 import {
   captureWindowsQqWindowQr,
   captureWslXvfbQr,
@@ -346,7 +352,7 @@ export class QqRuntimeController {
     return listRunningWindowsQqProcesses();
   }
 
-  async installRuntime(platform: "win-x64" | "linux-x64"): Promise<{
+  async installRuntime(platform: "win-x64" | "linux-x64" | "linux-x64-with-node"): Promise<{
     ok: boolean;
     installedDir: string;
     archivePath: string;
@@ -362,7 +368,7 @@ export class QqRuntimeController {
     this.lastError = null;
     try {
       const result = await this.neronet.installPlatformRuntime(platform, {
-        skipExtract: platform === "linux-x64"
+        skipExtract: platform !== "win-x64"
       });
       this.phase = "stopped";
       this.statusMessage = `NeroNet ${NERONET_VERSION} (${platform}) 已安装就绪`;
@@ -372,6 +378,83 @@ export class QqRuntimeController {
       this.phase = "error";
       this.lastError = msg;
       this.statusMessage = `运行时安装失败：${msg}`;
+      throw err;
+    }
+  }
+
+  async installWindowsQq(options?: { launchInstaller?: boolean }) {
+    this.assertActive();
+    this.phase = "installing";
+    this.statusMessage = "正在联网获取官方 Windows NTQQ 安装包…";
+    this.lastError = null;
+    try {
+      const result = await downloadAndLaunchWindowsQqInstaller({
+        runtimeDataDir: this.runtimeDataDir,
+        logs: this.logs,
+        launchInstaller: options?.launchInstaller,
+        onProgress: (_pct, message) => {
+          this.statusMessage = message;
+        }
+      });
+      this.phase = "stopped";
+      this.statusMessage = result.message;
+      return result;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.phase = "error";
+      this.lastError = msg;
+      this.statusMessage = `下载 Windows QQ 失败：${msg}`;
+      throw err;
+    }
+  }
+
+  async provisionWsl(distroOverride?: string) {
+    this.assertActive();
+    if (!this.settings.licenseAccepted) {
+      throw new Error(
+        `请先确认 ${NERONET_ATTRIBUTION.projectName} 的 ${NERONET_ATTRIBUTION.licenseName} 非商业许可与风控须知。`
+      );
+    }
+    const env = await this.detectEnvironment();
+    const distro =
+      distroOverride?.trim() ||
+      this.settings.wslDistro.trim() ||
+      env.selectedWslReport?.distro ||
+      env.wslDistros[0]?.name ||
+      "";
+    if (!distro) {
+      throw new Error("未检测到可用的 WSL2 发行版，请先安装 Ubuntu 等 WSL2 Linux 发行版。");
+    }
+    if (distro !== this.settings.wslDistro) {
+      this.updateSettings({ wslDistro: distro });
+    }
+    const depReport =
+      env.selectedWslReport?.distro === distro
+        ? env.selectedWslReport
+        : await inspectWslDistroDependencies(distro);
+
+    this.phase = "installing";
+    this.statusMessage = `正在为 WSL (${distro}) 自动补齐 Linux QQ / Xvfb / NeroNet 依赖…`;
+    this.lastError = null;
+    try {
+      const res = await provisionWslDependencies({
+        distro,
+        neronet: this.neronet,
+        logs: this.logs,
+        hasNode24InWsl: depReport.hasNode24,
+        hasXvfb: depReport.hasXvfb,
+        hasLinuxQq: depReport.hasLinuxQq,
+        hasNeroNet: depReport.hasNeroNet,
+        toWslPath: toWslMountPath
+      });
+      this.phase = "stopped";
+      this.statusMessage = res.message;
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.phase = "error";
+      this.lastError = msg;
+      this.statusMessage = `WSL 依赖部署失败：${msg}`;
       throw err;
     }
   }
@@ -596,9 +679,11 @@ export class QqRuntimeController {
     if (!this.neronet.isWinInstalled()) {
       throw new Error("尚未安装 NeroNet Windows 运行时，请先点击「一键下载 NeroNet 运行时」。");
     }
-    const qqExe = detectWindowsQqExecutable(this.settings.winIsolatedQqPath);
+    const qqExe =
+      detectWindowsQqExecutable(this.settings.winIsolatedQqPath) ??
+      (await detectWindowsQqExecutableFromRegistry());
     if (!qqExe) {
-      throw new Error("未检测到 NTQQ 可执行文件，请在下方设置本机或便携版 QQ.exe 路径。");
+      throw new Error("未检测到 NTQQ 可执行文件，请点击「联网下载官方 Windows QQ」或在下方指定 QQ.exe 路径。");
     }
 
     // Record all existing personal QQ PIDs BEFORE launching our isolated sandbox process

@@ -202,12 +202,19 @@ export function SettingsPluginSidebarFooter({
   return (
     <div
       data-settings-plugin-footer="true"
-      className={cn(
-        "shrink-0 border-t border-sidebar-border/60 p-2.5",
-        compactRail && "px-1.5 py-2",
-      )}
+      className={cn("relative shrink-0", compactRail ? "p-1.5" : "pt-1")}
     >
-      <div className="flex flex-col gap-2">
+      {/* Decorative soft gradient top edge instead of a harsh horizontal divider */}
+      <div
+        aria-hidden="true"
+        data-plugin-footer-top-rim="true"
+        className="pointer-events-none mx-3 h-px"
+        style={{
+          background:
+            "linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--pmx-accent, var(--primary)) 42%, var(--sidebar-border)) 50%, transparent 100%)",
+        }}
+      />
+      <div className="flex flex-col">
         {entries.map((entry) => {
           const isActive =
             pathname === entry.routePath || pathname.startsWith(`${entry.routePath}/`);
@@ -224,7 +231,7 @@ export function SettingsPluginSidebarFooter({
                   ? "bg-destructive"
                   : "bg-muted-foreground/55";
 
-          const cardButton = (
+          const dockButton = (
             <button
               key={entry.pluginId}
               type="button"
@@ -234,29 +241,39 @@ export function SettingsPluginSidebarFooter({
               onClick={() => {
                 void navigate({ to: entry.routePath as never });
               }}
-              className={cn(
-                "group/plugin-card relative flex w-full cursor-pointer items-center gap-3 overflow-hidden rounded-xl border text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                compactRail ? "justify-center p-2" : "px-3 py-3",
+              style={
                 isActive
-                  ? "border-primary/45 bg-sidebar-row-selected shadow-sm ring-1 ring-inset ring-primary/25"
-                  : "border-sidebar-border/75 bg-sidebar-accent/35 hover:border-sidebar-border hover:bg-sidebar-row-hover",
-                "[[data-pmx-glass='1']_&]:border-foreground/14 [[data-pmx-glass='1']_&]:bg-foreground/[0.045] [[data-pmx-glass='1']_&]:hover:border-foreground/24 [[data-pmx-glass='1']_&]:hover:bg-foreground/[0.08]",
-                isActive &&
-                  "[[data-pmx-glass='1']_&]:border-primary/50 [[data-pmx-glass='1']_&]:bg-primary/12",
+                  ? {
+                      background:
+                        "linear-gradient(180deg, color-mix(in srgb, var(--pmx-accent, var(--primary)) 16%, transparent) 0%, color-mix(in srgb, var(--pmx-accent, var(--primary)) 7%, transparent) 100%)",
+                      boxShadow:
+                        "inset 0 1px 0 color-mix(in srgb, var(--pmx-accent, var(--primary)) 35%, transparent)",
+                    }
+                  : {
+                      background:
+                        "linear-gradient(180deg, color-mix(in srgb, var(--sidebar-foreground) 4%, transparent) 0%, transparent 100%)",
+                    }
+              }
+              className={cn(
+                "group/plugin-dock relative flex w-full cursor-pointer items-center gap-3 overflow-hidden text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                compactRail
+                  ? "justify-center rounded-xl p-2 hover:bg-sidebar-row-hover"
+                  : "rounded-b-[inherit] px-4 py-3.5 hover:bg-sidebar-row-hover/85",
               )}
             >
               {isActive && !compactRail ? (
                 <span
                   aria-hidden="true"
-                  className="absolute inset-y-2.5 start-0.5 w-0.5 rounded-full bg-primary"
+                  className="absolute inset-y-2.5 start-0 w-[3px] rounded-r-full"
+                  style={{ backgroundColor: "var(--pmx-accent, var(--primary))" }}
                 />
               ) : null}
-              <span className="relative flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/60 bg-background/70 shadow-xs">
+              <span className="relative flex size-9 shrink-0 items-center justify-center rounded-full bg-background/55 ring-1 ring-inset ring-foreground/10">
                 {entry.icon === "prismux-app" ? (
                   <img
                     src={logoSrc}
                     alt={entry.title}
-                    className="size-6 rounded-sm object-contain select-none"
+                    className="size-7 rounded-full object-cover select-none"
                     draggable={false}
                   />
                 ) : (
@@ -266,7 +283,7 @@ export function SettingsPluginSidebarFooter({
                   aria-hidden="true"
                   data-plugin-status-tone={summary.tone}
                   className={cn(
-                    "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-background",
+                    "absolute right-0 bottom-0 size-2.5 rounded-full ring-2 ring-background",
                     statusDotClass,
                   )}
                 />
@@ -275,18 +292,18 @@ export function SettingsPluginSidebarFooter({
                 <>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
-                      <span className="truncate text-sm font-semibold tracking-wide text-sidebar-foreground">
+                      <span className="truncate text-[13.5px] font-semibold tracking-wide text-sidebar-foreground">
                         {entry.title}
                       </span>
-                      <span className="rounded bg-foreground/[0.07] px-1 py-0.5 font-mono text-[10px] leading-none text-sidebar-muted-foreground">
+                      <span className="rounded-full bg-foreground/[0.08] px-1.5 py-0.5 font-mono text-[10px] leading-none text-sidebar-muted-foreground">
                         插件
                       </span>
                     </span>
-                    <span className="mt-0.5 block truncate text-[11px] leading-4 text-sidebar-muted-foreground">
+                    <span className="mt-0.5 block truncate text-[11.5px] leading-4 text-sidebar-muted-foreground">
                       {summary.label}
                     </span>
                   </span>
-                  <ChevronRightIcon className="size-4 shrink-0 text-sidebar-muted-foreground/70 transition-transform duration-150 group-hover/plugin-card:translate-x-0.5 group-hover/plugin-card:text-sidebar-foreground" />
+                  <ChevronRightIcon className="size-4 shrink-0 text-sidebar-muted-foreground/65 transition-transform duration-150 group-hover/plugin-dock:translate-x-0.5 group-hover/plugin-dock:text-sidebar-foreground" />
                 </>
               ) : null}
             </button>
@@ -295,7 +312,7 @@ export function SettingsPluginSidebarFooter({
           if (compactRail) {
             return (
               <Tooltip key={entry.pluginId}>
-                <TooltipTrigger render={cardButton} />
+                <TooltipTrigger render={dockButton} />
                 <TooltipPopup side="right">
                   {entry.title} · {summary.label}
                 </TooltipPopup>
@@ -303,7 +320,7 @@ export function SettingsPluginSidebarFooter({
             );
           }
 
-          return cardButton;
+          return dockButton;
         })}
       </div>
     </div>

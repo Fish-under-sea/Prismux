@@ -9,10 +9,12 @@ import {
   buildWinIsolatedSandboxSpec,
   buildWinLocalLaunchSpec,
   buildWslLaunchSpec,
+  buildWslProvisionScript,
   decodeWslOutput,
   manifest,
   NERONET_ATTRIBUTION,
   NeroNetRuntimeManager,
+  parseRainbowConfigJson,
   parseSha256Sums,
   parseWslListVerbose,
   QqLogRingBuffer,
@@ -206,5 +208,27 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     } finally {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     }
+  });
+
+  test("parses upstream QQ rainbow metadata and generates idempotent WSL provisioning script", () => {
+    const parsed = parseRainbowConfigJson(
+      'var params = {"ntVersion":"9.9.17","ntDownloadX64Url":"https://dldir1.qq.com/qqfile/qq/QQNT/Windows/QQ.exe"};'
+    );
+    assert.equal(parsed?.["ntVersion"], "9.9.17");
+    assert.equal(
+      parsed?.["ntDownloadX64Url"],
+      "https://dldir1.qq.com/qqfile/qq/QQNT/Windows/QQ.exe"
+    );
+
+    const script = buildWslProvisionScript({
+      wslNeroNetTarballPath: "/mnt/c/Users/Test/neronet.tar.gz",
+      linuxQqDebUrl: "https://dldir1.qq.com/qqfile/qq/QQNT/Linux/QQ.deb",
+      installXvfb: true,
+      installLinuxQq: true,
+      installNeroNet: true
+    });
+    assert.match(script, /xvfb imagemagick/);
+    assert.match(script, /linuxqq\.deb/);
+    assert.match(script, /tar -xzf '\/mnt\/c\/Users\/Test\/neronet\.tar\.gz'/);
   });
 });

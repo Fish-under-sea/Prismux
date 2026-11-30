@@ -1481,25 +1481,48 @@ function deriveTurnFolds(input: {
     const isLatestInterruptedTurn =
       input.latestRun?.runId === runId && input.latestRun.status === "interrupted";
     // A turn cut short by a steer leaves trailing work entries behind its
-    // terminal message — take whichever ended last. A subagent card after it was
-    // spawned by background work once the turn settled, so it adds no turn time.
-    const lateSubagentIds = new Set(
-      group.entries.flatMap((entry, index) =>
-        index > terminalEntryIndex &&
-        entry.kind === "event" &&
-        entry.projectedItem.item.type === "subagent"
-          ? [entry.id]
-          : [],
-      ),
+    // terminal message — take whichever ended last. Late subagent / handoff / notification
+    // entries appearing after the terminal assistant reply (whether raw `event` or DSH-converged
+    // `work`) happen after the turn settled (sometimes hours later on reconnect/model switch)
+    // and must NEVER inflate the turn's elapsed duration.
+    const latePostTerminalIds = new Set(
+      group.entries.flatMap((entry, index) => {
+        if (index <= terminalEntryIndex) return [];
+        const isPostTerminalEvent =
+          entry.kind === "event" &&
+          (entry.projectedItem.item.type === "subagent" ||
+            entry.projectedItem.item.type === "handoff" ||
+            entry.projectedItem.item.type === "notification");
+        const isPostTerminalDshWork =
+          entry.kind === "work" &&
+          (entry.entry.itemType === "subagent" ||
+            entry.entry.itemType === "handoff" ||
+            entry.entry.itemType === "notification" ||
+            entry.entry.projectedItem?.item.type === "subagent" ||
+            entry.entry.projectedItem?.item.type === "handoff" ||
+            entry.entry.projectedItem?.item.type === "notification");
+        return isPostTerminalEvent || isPostTerminalDshWork ? [entry.id] : [];
+      }),
     );
+    const nonHandoffStartEntry =
+      group.entries.find((entry) => {
+        if (entry.kind === "event" && entry.projectedItem.item.type === "handoff") return false;
+        if (
+          entry.kind === "work" &&
+          (entry.entry.itemType === "handoff" || entry.entry.projectedItem?.item.type === "handoff")
+        ) {
+          return false;
+        }
+        return true;
+      }) ?? firstEntry;
     const lastTurnEntry =
-      group.entries.findLast((entry) => !lateSubagentIds.has(entry.id)) ?? lastEntry;
+      group.entries.findLast((entry) => !latePostTerminalIds.has(entry.id)) ?? lastEntry;
     const lastEntryEnd = timelineEntryEnd(lastTurnEntry);
     const elapsedMs =
       input.latestRun?.runId === runId && input.latestRun.startedAt && input.latestRun.completedAt
         ? computeElapsedMs(input.latestRun.startedAt, input.latestRun.completedAt)
         : computeElapsedMs(
-            group.startBoundary ?? firstEntry.createdAt,
+            group.startBoundary ?? nonHandoffStartEntry.createdAt,
             maxIsoTimestamp(group.terminalEntry?.message.updatedAt ?? null, lastEntryEnd) ??
               lastEntryEnd,
           );
@@ -1553,7 +1576,7 @@ function deriveTurnFolds(input: {
       const segmentMs = computeElapsedMs(
         steer.createdAt,
         entries
-          .filter((entry) => !lateSubagentIds.has(entry.id))
+          .filter((entry) => !latePostTerminalIds.has(entry.id))
           .map(timelineEntryEnd)
           .reduce<string | null>(maxIsoTimestamp, null) ?? steer.createdAt,
       );
@@ -1589,6 +1612,88 @@ function deriveTurnFolds(input: {
     }
   }
   return { foldsByAnchorEntryId, bottomCompletedTurnRunId };
+}
+
+function isInTurnFoldWorkRow(row: MessagesTimelineRow): boolean {
+  return (
+    (row.kind === "work" || row.kind === "work-toggle" || row.kind === "work-live") &&
+    row.inTurnFold === true
+  );
+}
+
+/**
+ * In DSH work-steps mode, when an expanded TurnFold contains work entries (such as a post-reply
+ * context handoff or settled background step) whose raw timeline position fell after the turn's
+ * terminal assistant message, hoist those `inTurnFold` rows immediately above the terminal
+ * assistant message so all steps render coherently under the TurnFold header and never dangle
+ * underneath the response body and action bar.
+ */
+export function hoistExpandedTurnFoldWorkAboveTerminalAssistant(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+): MessagesTimelineRow[] {
+  if (rows.length < 2) return [...rows];
+  const output: MessagesTimelineRow[] = [];
+  let i = 0;
+
+  while (i < rows.length) {
+    const row = rows[i]!;
+    if (
+      row.kind === "message" &&
+      row.message.role === "assistant" &&
+      row.showAssistantMeta
+    ) {
+      // Look ahead for trailing inTurnFold work rows (or trailing handoff work groups) belonging to this turn
+      const hoisted: MessagesTimelineRow[] = [];
+      let j = i + 1;
+      while (j < rows.length) {
+        const next = rows[j]!;
+        if (next.kind === "message" || next.kind === "turn-fold" || next.kind === "attempt-fold") {
+          break;
+        }
+        if (isInTurnFoldWorkRow(next)) {
+          hoisted.push(next);
+          j += 1;
+          continue;
+        }
+        // Also catch a trailing non-inTurnFold handoff-only work/work-toggle dangling right under a completed reply
+        const followingWork = rows[j + 1];
+        if (
+          next.kind === "work-toggle" &&
+          followingWork?.kind === "work" &&
+          followingWork.groupedEntries.every(
+            (e) => e.itemType === "handoff" || e.projectedItem?.item.type === "handoff",
+          )
+        ) {
+          hoisted.push({ ...next, inTurnFold: true }, { ...followingWork, inTurnFold: true });
+          j += 2;
+          continue;
+        }
+        if (
+          next.kind === "work" &&
+          next.groupedEntries.length > 0 &&
+          next.groupedEntries.every(
+            (e) => e.itemType === "handoff" || e.projectedItem?.item.type === "handoff",
+          )
+        ) {
+          hoisted.push({ ...next, inTurnFold: true });
+          j += 1;
+          continue;
+        }
+        break;
+      }
+
+      if (hoisted.length > 0) {
+        output.push(...hoisted, row);
+        i = j;
+        continue;
+      }
+    }
+
+    output.push(row);
+    i += 1;
+  }
+
+  return output;
 }
 
 function attachTrailingToolGroupsToAssistant(
@@ -2950,8 +3055,11 @@ export function deriveMessagesTimelineRows(
     appendWorkingRow({ showDividerAbove: hasStepAboveInActiveTurn });
   }
 
+  const hoistedRows =
+    dshPolicy !== null ? hoistExpandedTurnFoldWorkAboveTerminalAssistant(nextRows) : nextRows;
+
   const result = attachTrailingToolGroupsToAssistant(
-    attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
+    attachCreatedThreadSummaries(hoistedRows, timelineEntries, collapsedFoldMemberIds),
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {

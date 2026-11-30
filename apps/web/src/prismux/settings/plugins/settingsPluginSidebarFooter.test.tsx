@@ -88,5 +88,7 @@ describe("SettingsPluginSidebarFooter (plugin isolation & QQBOT footer card)", (
     expect(html).toContain('src="/prismux-logo.png"');
     expect(html).toContain('data-settings-plugin-entry="qq"');
     expect(html).toContain('data-active="true"');
+    expect(html).toContain('data-plugin-footer-top-rim="true"');
+    expect(html).not.toContain("border-t ");
   });
 });

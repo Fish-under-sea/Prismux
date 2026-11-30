@@ -17,6 +17,7 @@ import { promisify } from "node:util";
 import {
   NERONET_RELEASE_ASSETS,
   NERONET_VERSION,
+  type NeroNetAssetPlatform,
   type NeroNetInstallProgress,
   type NeroNetReleaseAssetSpec
 } from "./types.js";
@@ -175,11 +176,19 @@ export class NeroNetRuntimeManager {
     return this.runtimeRoot;
   }
 
-  getPlatformDir(platform: "win-x64" | "linux-x64"): string {
+  getPlatformDir(platform: NeroNetAssetPlatform): string {
     return resolve(this.runtimeRoot, `${platform}-${NERONET_VERSION}`);
   }
 
   getCachedLinuxTarballPath(): string {
+    const withNode = resolve(
+      this.runtimeRoot,
+      "downloads",
+      NERONET_RELEASE_ASSETS["linux-x64-with-node"].fileName
+    );
+    if (existsSync(withNode) && statSync(withNode).size > 1024) {
+      return withNode;
+    }
     return resolve(this.runtimeRoot, "downloads", NERONET_RELEASE_ASSETS["linux-x64"].fileName);
   }
 
@@ -201,7 +210,7 @@ export class NeroNetRuntimeManager {
   }
 
   async installPlatformRuntime(
-    platform: "win-x64" | "linux-x64",
+    platform: NeroNetAssetPlatform,
     options?: {
       assetOverride?: Partial<NeroNetReleaseAssetSpec>;
       skipExtract?: boolean;

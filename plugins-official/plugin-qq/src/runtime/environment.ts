@@ -54,6 +54,47 @@ export function parseWslListVerbose(rawText: string): WslDistroInfo[] {
   return distros;
 }
 
+export async function detectWindowsQqExecutableFromRegistry(): Promise<string | null> {
+  if (process.platform !== "win32") return null;
+  const psScript = `
+$keys = @(
+  'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\QQ',
+  'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\QQ',
+  'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\QQ',
+  'HKLM:\\SOFTWARE\\WOW6432Node\\Tencent\\QQNT',
+  'HKCU:\\SOFTWARE\\Tencent\\QQNT'
+)
+foreach ($k in $keys) {
+  if (Test-Path $k) {
+    $p = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue
+    foreach ($field in @('InstallLocation', 'Install', 'UninstallString', 'DisplayIcon')) {
+      $val = $p.$field
+      if ($val) {
+        $clean = ($val -replace '"','').Split(',')[0].Trim()
+        if ($clean -match 'QQ\\.exe$' -and (Test-Path $clean)) { Write-Output $clean; exit 0 }
+        $dir = if (Test-Path $clean -PathType Container) { $clean } else { Split-Path -Parent $clean }
+        if ($dir) {
+          $exe = Join-Path $dir 'QQ.exe'
+          if (Test-Path $exe) { Write-Output $exe; exit 0 }
+        }
+      }
+    }
+  }
+}
+`.trim();
+  try {
+    const { stdout } = await execFileAsync(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", psScript],
+      { windowsHide: true, timeout: 6_000 }
+    );
+    const found = stdout.trim().split(/\r?\n/)[0]?.trim();
+    return found && existsSync(found) ? found : null;
+  } catch {
+    return null;
+  }
+}
+
 export function detectWindowsQqExecutable(customPath?: string): string | null {
   if (customPath && customPath.trim().length > 0 && existsSync(customPath.trim())) {
     return customPath.trim();
@@ -274,13 +315,15 @@ export async function buildQqEnvironmentReport(options: {
   preferredWslDistro?: string;
 }): Promise<QqEnvironmentReport> {
   const isWin = process.platform === "win32";
-  const [runningQqProcesses, wslInfo] = await Promise.all([
+  const [runningQqProcesses, wslInfo, registryQqExecutable] = await Promise.all([
     isWin ? listRunningWindowsQqProcesses() : Promise.resolve([]),
-    isWin ? listWslDistros() : Promise.resolve({ available: false, distros: [] })
+    isWin ? listWslDistros() : Promise.resolve({ available: false, distros: [] }),
+    isWin ? detectWindowsQqExecutableFromRegistry() : Promise.resolve(null)
   ]);
 
   const windowsQqExecutable =
     detectWindowsQqExecutable(options.customQqPath) ??
+    registryQqExecutable ??
     runningQqProcesses.find((p) => p.executablePath.length > 0)?.executablePath ??
     null;
 

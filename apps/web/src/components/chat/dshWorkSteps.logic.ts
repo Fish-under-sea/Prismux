@@ -606,9 +606,11 @@ export function classifyWorkEntryActivity(entry: WorkLogEntry): DshActivityCateg
   ) {
     return "questions";
   }
+  if (entry.itemType === "handoff" || entry.projectedItem?.item.type === "handoff") {
+    return "context";
+  }
   if (
     entry.itemType === "subagent" ||
-    entry.itemType === "handoff" ||
     entry.structuredPayload?.type === "notification" ||
     entry.itemType === "notification" ||
     entry.projectedItem?.item.type === "thread_created"

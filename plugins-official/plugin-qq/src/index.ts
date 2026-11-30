@@ -63,7 +63,7 @@ function readBundledManifestVersion(fallback: string): string {
 
 export const manifest: PluginManifest = {
   id: "qq",
-  version: readBundledManifestVersion("0.2.7-rc.1"),
+  version: readBundledManifestVersion("0.2.7-rc.2"),
   realms: ["daemon", "ui"],
   permissions: [
     "network:outbound",
@@ -514,10 +514,25 @@ export function applyWithOptions(
     ctx.registerRoute?.(
       "POST",
       "/plugins/qq/runtime/install",
-      async (body?: { platform?: "win-x64" | "linux-x64" }) => {
-        const platform = body?.platform === "linux-x64" ? "linux-x64" : "win-x64";
+      async (body?: { platform?: "win-x64" | "linux-x64" | "linux-x64-with-node" }) => {
+        const platform =
+          body?.platform === "linux-x64" || body?.platform === "linux-x64-with-node"
+            ? body.platform
+            : "win-x64";
         return runtime.getController().installRuntime(platform);
       }
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/deps/install-win-qq",
+      async (body?: { launchInstaller?: boolean }) =>
+        runtime.getController().installWindowsQq({ launchInstaller: body?.launchInstaller })
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/deps/provision-wsl",
+      async (body?: { distro?: string }) =>
+        runtime.getController().provisionWsl(body?.distro)
     );
     ctx.registerRoute?.(
       "POST",
