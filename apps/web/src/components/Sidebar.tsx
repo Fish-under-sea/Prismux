@@ -72,7 +72,6 @@ import {
 
 import { ArchiveIcon, ChevronDownIcon, Loader2Icon, MessageSquareIcon, PlusIcon } from "lucide-react";
 import {
-  startTransition,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -132,10 +131,8 @@ import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { planPostSettleNavigation, registerSettleAndAdvance } from "../settleAndAdvance";
-import {
-  closeWorkspaceTabsForThread,
-  reclaimUnusedPlaceholderSessions,
-} from "../lib/ephemeralNewThread";
+import { closeWorkspaceTabsForThread } from "../lib/ephemeralNewThread";
+import { prefetchThreadSnapshot } from "../state/threads";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -1534,7 +1531,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   })();
 
   const navigateToThread = (threadRef: ScopedThreadRef) => {
-    reclaimUnusedPlaceholderSessions();
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
@@ -1542,14 +1538,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isMobile) {
       setOpenMobile(false);
     }
-    let navPromise: ReturnType<typeof router.navigate> | undefined;
-    startTransition(() => {
-      navPromise = router.navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(threadRef),
-      });
+    // Navigate directly FIRST; once the route commits to /$environmentId/$threadId,
+    // WorkspaceSplitContainer + DraftRouteLifecycleGuard atomically reclaim any untouched
+    // placeholder new sessions without risking a `<Navigate to="/">` hijack.
+    return router.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(threadRef),
     });
-    return navPromise;
   };
 
   const handleThreadFileDrop = async (threadRef: ScopedThreadRef, files: File[]) => {
@@ -4052,7 +4047,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         ? "bg-primary"
                         : null;
                   return (
-                    <li key={threadKey} className="list-none">
+                    <li
+                      key={threadKey}
+                      className="list-none"
+                      onMouseEnter={() =>
+                        prefetchThreadSnapshot(threadRef.environmentId, threadRef.threadId)
+                      }
+                    >
                       <SidebarRailMonogramButton
                         icon={
                           project ? (

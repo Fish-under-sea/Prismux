@@ -4,7 +4,7 @@ import { parseThreadKey, threadKey } from "@prismux/client-runtime/state/entitie
 import { visibilityParentKey } from "@prismux/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@prismux/core-contracts";
 import * as Option from "effect/Option";
-import { Navigate, useNavigate } from "@tanstack/react-router";
+import { Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
@@ -59,6 +59,7 @@ export function ThreadRouteView({
   background?: boolean;
 }) {
   const navigate = useNavigate();
+  const isRouterPending = useRouterState({ select: (state) => state.status === "pending" });
   const draftId = target.kind === "draft" ? target.draftId : null;
   const draftSession = useComposerDraftStore((store) =>
     draftId === null ? null : store.getDraftSession(draftId),
@@ -205,7 +206,7 @@ export function ThreadRouteView({
           replace
         />
       );
-    } else {
+    } else if (!isRouterPending) {
       redirect = <Navigate to="/" replace />;
     }
   } else if (hiddenByTagFilter) {

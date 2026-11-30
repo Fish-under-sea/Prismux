@@ -45,6 +45,7 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { AgentBrandLogo } from "../../prismux/agentBrand";
 import { OverviewPanelIcon } from "../../prismux/PrismuxWallpaperBridge";
+import { prefetchThreadSnapshot } from "../../state/threads";
 import {
   Menu,
   MenuItem,
@@ -1762,9 +1763,27 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
             onCloseTab(pane.id, tab.id);
           }
         }}
+        onMouseEnter={() => {
+          if (tab.kind === "thread" && tab.environmentId && tab.threadId) {
+            prefetchThreadSnapshot(tab.environmentId, tab.threadId);
+          }
+        }}
         onMouseDown={(event) => {
           if (event.button === 1) {
             event.preventDefault();
+            return;
+          }
+          if (
+            event.button === 0 &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.shiftKey &&
+            !event.altKey
+          ) {
+            const targetEl = event.target as HTMLElement | null;
+            if (!targetEl?.closest("button")) {
+              onActivateTab(pane.id, tab.id);
+            }
           }
         }}
         className={cn(
@@ -1777,7 +1796,11 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
             : "border-transparent bg-transparent text-muted-foreground hover:bg-foreground/6 hover:text-foreground dark:hover:bg-foreground/8 [[data-pmx-glass='1']_&]:hover:bg-card/45",
           dropIntentForTab === "group" && "ring-2 ring-inset ring-primary bg-primary/14",
         )}
-        onClick={() => onActivateTab(pane.id, tab.id)}
+        onClick={() => {
+          if (!isActive) {
+            onActivateTab(pane.id, tab.id);
+          }
+        }}
       >
         {dropIntentForTab === "before" ? (
           <span

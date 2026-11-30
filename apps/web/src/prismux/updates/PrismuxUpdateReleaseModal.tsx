@@ -520,7 +520,7 @@ export function PrismuxUpdateReleaseModal() {
                         {speedText && progress?.stage === "downloading" ? (
                           <span
                             data-testid="prismux-update-modal-speed"
-                            className="rounded-md border border-primary/25 bg-primary/[0.09] px-1.5 py-0.5 font-mono text-3xs font-medium text-foreground tabular-nums dark:border-primary/35 dark:bg-primary/[0.16] [[data-pmx-glass='1']_&]:border-primary/40 [[data-pmx-glass='1']_&]:bg-primary/[0.20]"
+                            className="inline-flex min-w-[5rem] items-center justify-center rounded-md border border-primary/25 bg-primary/[0.09] px-1.5 py-0.5 font-mono text-3xs font-medium text-foreground tabular-nums dark:border-primary/35 dark:bg-primary/[0.16] [[data-pmx-glass='1']_&]:border-primary/40 [[data-pmx-glass='1']_&]:bg-primary/[0.20]"
                           >
                             {speedText}
                           </span>
@@ -528,9 +528,9 @@ export function PrismuxUpdateReleaseModal() {
                         {progress?.totalParts && progress.totalParts > 1 ? (
                           <span
                             data-testid="prismux-update-modal-part"
-                            className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-primary/[0.09] px-1.5 py-0.5 font-mono text-3xs font-medium text-foreground tabular-nums dark:border-primary/35 dark:bg-primary/[0.16] [[data-pmx-glass='1']_&]:border-primary/40 [[data-pmx-glass='1']_&]:bg-primary/[0.20]"
+                            className="inline-flex min-w-[5.25rem] items-center justify-center gap-1 rounded-md border border-primary/25 bg-primary/[0.09] px-1.5 py-0.5 font-mono text-3xs font-medium text-foreground tabular-nums dark:border-primary/35 dark:bg-primary/[0.16] [[data-pmx-glass='1']_&]:border-primary/40 [[data-pmx-glass='1']_&]:bg-primary/[0.20]"
                           >
-                            <LayersIcon className="size-3 text-primary" />
+                            <LayersIcon className="size-3 shrink-0 text-primary" />
                             分卷 {progress.currentPart ?? 1}/{progress.totalParts}
                           </span>
                         ) : null}

@@ -2,6 +2,7 @@ import { useAtomMount } from "@effect/atom-react";
 import { asLaunchingThread } from "@prismux/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
+import { prefetchThreadSnapshot } from "../../state/threads";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -1926,6 +1927,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   isFileDragOver && "ring-1 ring-inset ring-primary/70",
                   isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
                 )}
+                onMouseEnter={() => prefetchThreadSnapshot(thread.environmentId, thread.id)}
                 onClick={handleClick}
                 onDoubleClick={handleDoubleClick}
                 onKeyDown={handleKeyDown}
@@ -2159,6 +2161,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   // Lines titles up with the folder name, past its chevron and icon.
                   inFolder && "ps-9",
                 )}
+                onMouseEnter={() => prefetchThreadSnapshot(thread.environmentId, thread.id)}
                 onClick={handleClick}
                 onDoubleClick={handleDoubleClick}
                 onKeyDown={handleKeyDown}
@@ -2380,6 +2383,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               data-testid="sidebar-row-card"
               aria-busy={isRegeneratingTitle || undefined}
               className={rowSurfaceClassName}
+              onMouseEnter={() => prefetchThreadSnapshot(thread.environmentId, thread.id)}
               onClick={handleClick}
               onDoubleClick={handleDoubleClick}
               onKeyDown={handleKeyDown}

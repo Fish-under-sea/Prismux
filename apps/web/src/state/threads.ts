@@ -18,6 +18,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
 
@@ -62,6 +63,50 @@ export function useEnvironmentThread(
   );
   const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
   return state;
+}
+
+/**
+ * Keeps a server thread's live state atom mounted in `appAtomRegistry` so switching to that tab
+ * reads its projection synchronously on Frame 0 (zero cold load, zero empty-frame flash).
+ */
+export function mountThreadStateAtom(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): () => void {
+  return appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId));
+}
+
+const PREFETCH_THREAD_HOLD_MS = 4_000;
+const activeThreadPrefetches = new Map<
+  string,
+  { readonly unmount: () => void; timer: ReturnType<typeof setTimeout> }
+>();
+
+/**
+ * Speculatively warms a thread's state atom & 5-minute resume cache on pointer hover / focus
+ * so clicking a sidebar row or tab paints the conversation immediately ("秒切").
+ */
+export function prefetchThreadSnapshot(
+  environmentId: EnvironmentId | null | undefined,
+  threadId: ThreadId | null | undefined,
+): void {
+  if (!environmentId || !threadId) return;
+  const key = `${environmentId}:${threadId}`;
+  const existing = activeThreadPrefetches.get(key);
+  if (existing) {
+    clearTimeout(existing.timer);
+    existing.timer = setTimeout(() => {
+      activeThreadPrefetches.delete(key);
+      existing.unmount();
+    }, PREFETCH_THREAD_HOLD_MS);
+    return;
+  }
+  const unmount = appAtomRegistry.mount(environmentThreads.stateAtom(environmentId, threadId));
+  const timer = setTimeout(() => {
+    activeThreadPrefetches.delete(key);
+    unmount();
+  }, PREFETCH_THREAD_HOLD_MS);
+  activeThreadPrefetches.set(key, { unmount, timer });
 }
 
 const isRunning = (status: string) =>

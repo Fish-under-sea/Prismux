@@ -21,7 +21,6 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   lazy,
   memo,
-  startTransition,
   Suspense,
   useCallback,
   useEffect,
@@ -130,6 +129,7 @@ import {
   type SplitDropZone,
   type SplitPaneEdges,
 } from "./splitAnything.logic";
+import { mountThreadStateAtom } from "../../state/threads";
 import { WorkspaceTabBar } from "./WorkspaceTabBar";
 import {
   PrismuxStageFrame,
@@ -1792,20 +1792,57 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     ],
   );
 
+  // Keep up to 6 most-recently-active open server thread tabs mounted in appAtomRegistry
+  // so switching between open tabs renders synchronously on Frame 0 ("秒切", zero empty-frame flash).
+  const warmOpenThreadKeys = useMemo(() => {
+    const serverTabs = Object.values(tabs)
+      .filter(
+        (tab): tab is WorkspaceTab & { environmentId: EnvironmentId; threadId: ThreadId } =>
+          tab.kind === "thread" && Boolean(tab.environmentId) && Boolean(tab.threadId),
+      )
+      .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
+      .slice(0, 6);
+    return serverTabs.map((tab) => `${tab.environmentId}\u0000${tab.threadId}`);
+  }, [tabs]);
+  const warmOpenThreadSignature = warmOpenThreadKeys.join("\n");
+  useEffect(() => {
+    if (!warmOpenThreadSignature) return;
+    const unmounts: Array<() => void> = [];
+    for (const pair of warmOpenThreadSignature.split("\n")) {
+      const sep = pair.indexOf("\u0000");
+      if (sep <= 0) continue;
+      const envId = pair.slice(0, sep) as EnvironmentId;
+      const tId = pair.slice(sep + 1) as ThreadId;
+      unmounts.push(mountThreadStateAtom(envId, tId));
+    }
+    return () => {
+      for (const unmount of unmounts) {
+        unmount();
+      }
+    };
+  }, [warmOpenThreadSignature]);
+
   const handleActivateTab = useCallback(
     (paneId: string, tabId: string) => {
       const store = useWorkspaceTabsStore.getState();
       const targetTab = store.tabs[tabId];
+      // Only strip non-active placeholder tabs before navigation; NEVER delete the currently
+      // active route's draftId before router.navigate commits (otherwise ThreadRouteView's
+      // `<Navigate to="/" replace />` would hijack and cancel the switch back to a blank draft!).
       if (paneId === store.primaryPaneId && targetTab?.kind === "thread") {
-        reclaimUnusedPlaceholderSessions();
+        const currentRouteDraftId = shownTarget?.kind === "draft" ? shownTarget.draftId : null;
+        store.purgeEphemeralDraftTabs({
+          excludeTabIds: [tabId],
+          ...(currentRouteDraftId ? { excludeDraftIds: [currentRouteDraftId] } : {}),
+          includeUnusedDrafts: true,
+          lookup: getLiveComposerDraftStateLookup(),
+        });
       }
       useWorkspaceTabsStore.getState().activateTab(paneId, tabId);
       const latestTab = useWorkspaceTabsStore.getState().tabs[tabId];
-      startTransition(() => {
-        navigateToTabIfPrimaryRoute(paneId, latestTab);
-      });
+      navigateToTabIfPrimaryRoute(paneId, latestTab);
     },
-    [navigateToTabIfPrimaryRoute],
+    [navigateToTabIfPrimaryRoute, shownTarget],
   );
 
   const handleCloseTab = useCallback(

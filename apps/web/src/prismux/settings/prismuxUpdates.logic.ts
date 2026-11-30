@@ -500,7 +500,7 @@ export function formatUpdaterStageWeightHint(
         ? progress.totalParts
         : 3;
     const perPart = Math.round((90 / partsCount) * 10) / 10;
-    return `分卷下载 0–90%（每卷 ${perPart}%） · 合并解压 90–95% · SHA-256 校验 95–100%`;
+    return `${partsCount} 路并发下载 0–90%（每卷 ${perPart}%） · 合并解压 90–95% · SHA-256 校验 95–100%`;
   }
   return "安装包下载 0–90% · SHA-256 校验 90–100%";
 }
@@ -552,6 +552,16 @@ export function buildUpdaterStageSteps(
 export function describeUpdaterProgressStage(progress: UpdateProgressView | null): string {
   if (!progress) return "正在连接下载源…";
   if (progress.stage === "downloading") {
+    // Prefer stable concurrent summary / reconnect notice from Daemon to prevent high-FPS title jitter.
+    if (
+      progress.message &&
+      (progress.message.includes("并发") ||
+        progress.message.includes("连接波动") ||
+        progress.message.includes("补齐") ||
+        progress.message.includes("备用源"))
+    ) {
+      return progress.message;
+    }
     if (progress.currentPart !== null && progress.totalParts !== null && progress.totalParts > 1) {
       const partLabel = progress.partName ? ` (${progress.partName})` : "";
       return `正在下载分卷 ${progress.currentPart}/${progress.totalParts}${partLabel}`;

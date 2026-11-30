@@ -3818,41 +3818,78 @@ export class AppUpdater {
       (_, idx) => `${params.partPath}.seg${idx}`
     );
     const segProgress: number[] = Array.from({ length: chunkCount }, () => 0);
-    const directUrl = probe.finalUrl || params.url;
+    const directUrlInitial = probe.finalUrl || params.url;
+    let directUrl = directUrlInitial;
     const isHttps = directUrl.startsWith("https:");
     const poolAgent = isHttps
       ? new https.Agent({ keepAlive: true, maxSockets: SINGLE_ASSET_RANGE_CONCURRENCY + 4 })
       : new http.Agent({ keepAlive: true, maxSockets: SINGLE_ASSET_RANGE_CONCURRENCY + 4 });
 
-    let nextChunkIdx = 0;
-    const workerCount = Math.min(SINGLE_ASSET_RANGE_CONCURRENCY, chunkCount);
+    let maxReportedBytes = 0;
+    const reportAggregate = () => {
+      const sum = segProgress.reduce((a, b) => a + b, 0);
+      if (sum > maxReportedBytes) {
+        maxReportedBytes = sum;
+      }
+      params.onChunkProgress(maxReportedBytes, totalBytes);
+    };
 
-    try {
+    const runQueuePass = async (
+      queue: number[],
+      concurrency: number,
+      urlForPass: string
+    ): Promise<number[]> => {
+      let cursor = 0;
+      const failed: number[] = [];
+      const workerCount = Math.min(concurrency, queue.length);
       const runChunkWorker = async () => {
-        while (nextChunkIdx < chunkCount) {
-          const idx = nextChunkIdx;
-          nextChunkIdx += 1;
+        while (cursor < queue.length) {
+          const idx = queue[cursor]!;
+          cursor += 1;
           const rangeStart = idx * DYNAMIC_RANGE_CHUNK_BYTES;
           const rangeEnd = Math.min(totalBytes - 1, rangeStart + DYNAMIC_RANGE_CHUNK_BYTES - 1);
-          await this.downloadRangeSegmentWithResume({
-            url: directUrl,
-            fallbackUrl: params.url,
-            segPath: segPaths[idx]!,
-            rangeStart,
-            rangeEnd,
-            maxRetries: params.maxRetries,
-            retryDelaysMs: params.retryDelaysMs,
-            agent: poolAgent,
-            onProgress: (written) => {
-              segProgress[idx] = written;
-              const sum = segProgress.reduce((a, b) => a + b, 0);
-              params.onChunkProgress(sum, totalBytes);
-            }
-          });
+          try {
+            await this.downloadRangeSegmentWithResume({
+              url: urlForPass,
+              fallbackUrl: params.url,
+              segPath: segPaths[idx]!,
+              rangeStart,
+              rangeEnd,
+              maxRetries: params.maxRetries,
+              retryDelaysMs: params.retryDelaysMs,
+              agent: poolAgent,
+              onProgress: (written) => {
+                segProgress[idx] = written;
+                reportAggregate();
+              }
+            });
+          } catch {
+            // Preserve all already-downloaded sibling chunks; collect failed chunk for recovery pass.
+            failed.push(idx);
+          }
         }
       };
-
       await Promise.all(Array.from({ length: workerCount }, () => runChunkWorker()));
+      return failed;
+    };
+
+    try {
+      const allChunks = Array.from({ length: chunkCount }, (_, i) => i);
+      let failedChunks = await runQueuePass(allChunks, SINGLE_ASSET_RANGE_CONCURRENCY, directUrl);
+
+      // Up to 2 targeted recovery passes for failed chunks ONLY (refreshes signed URL, preserves 100% of completed .segN files).
+      for (let round = 0; round < 2 && failedChunks.length > 0; round += 1) {
+        await sleepMs(1_200 * (round + 1));
+        const refreshed = await this.probeRemoteAssetCapabilities(params.url);
+        directUrl = refreshed.finalUrl || params.url;
+        failedChunks = await runQueuePass(failedChunks, 2, directUrl);
+      }
+
+      if (failedChunks.length > 0) {
+        throw new Error(
+          `Parallel range download still missing ${failedChunks.length}/${chunkCount} chunks after recovery.`
+        );
+      }
 
       const merged = createWriteStream(params.partPath, {
         flags: "w",
@@ -4113,6 +4150,7 @@ export class AppUpdater {
     let totalArchiveBytes = computeTotalArchiveBytes();
     let totalResumedBytes = 0;
     let lastDownloadPercent = 0;
+    let maxReportedBytes = 0;
     const partDownloadedBytes: number[] = Array.from({ length: parts.length }, () => 0);
     const partCompleted: boolean[] = Array.from({ length: parts.length }, () => false);
     const downloadedPartPaths: string[] = Array.from({ length: parts.length }, () => "");
@@ -4124,11 +4162,14 @@ export class AppUpdater {
       customMessage?: string
     ) => {
       const aggregateBytes = partDownloadedBytes.reduce((sum, n) => sum + n, 0);
+      if (aggregateBytes > maxReportedBytes) {
+        maxReportedBytes = aggregateBytes;
+      }
       const completedCount = partCompleted.filter(Boolean).length;
       let weightedPercent: number;
       if (totalArchiveBytes !== null && totalArchiveBytes > 0) {
         weightedPercent = roundPercent1(
-          (aggregateBytes / totalArchiveBytes) * DOWNLOAD_PROGRESS_MAX_PERCENT,
+          (maxReportedBytes / totalArchiveBytes) * DOWNLOAD_PROGRESS_MAX_PERCENT,
           0,
           DOWNLOAD_PROGRESS_MAX_PERCENT
         );
@@ -4158,21 +4199,24 @@ export class AppUpdater {
       lastDownloadPercent = percent;
       const concurrentRemaining = parts.length - completedCount;
       const activeWorkers = Math.min(SPLIT_PART_CONCURRENCY, Math.max(1, concurrentRemaining));
+      // Keep currentPart strictly monotonic (completedCount + 1, clamped to parts.length)
+      // and avoid oscillating partName across concurrent workers so the header never jitters.
+      const stableCurrentPart = Math.min(parts.length, completedCount + (concurrentRemaining > 0 ? 1 : 0));
       params.onProgress({
         stage: "downloading",
         phase: "downloading",
-        bytesDownloaded: aggregateBytes,
+        bytesDownloaded: maxReportedBytes,
         totalBytes: totalArchiveBytes,
         percent,
         source: params.asset.source,
-        currentPart: Math.min(parts.length, Math.max(completedCount, activePartIndex + 1)),
+        currentPart: stableCurrentPart,
         totalParts: parts.length,
-        partName: activePartName,
+        ...(activeWorkers > 1 ? {} : { partName: activePartName }),
         message:
           customMessage ??
           (activeWorkers > 1
-            ? `正在 ${activeWorkers} 路并发下载分卷（已完成 ${completedCount}/${parts.length}）...`
-            : `正在下载分卷 ${activePartIndex + 1}/${parts.length} (${activePartName})...`),
+            ? `正在 ${activeWorkers} 路并发下载安装包（已完成 ${completedCount}/${parts.length} 卷）`
+            : `正在并发补齐最后分卷（已完成 ${completedCount}/${parts.length} 卷）`),
         updatedAt: Date.now()
       });
     };
@@ -4212,57 +4256,96 @@ export class AppUpdater {
       }
     }
 
-    // Phase 2: download remaining split volumes concurrently (up to SPLIT_PART_CONCURRENCY workers)
-    // to bypass per-connection mirror throttling while preserving per-part resume & retry.
+    const downloadSingleSplitPart = async (i: number) => {
+      const part = parts[i]!;
+      const safePartName = sanitizeAssetFileName(part.name);
+      const finalPartPath = join(workDir, safePartName);
+      const tempPartPath = `${finalPartPath}.part`;
+      const effectivePartUrl =
+        part.effectiveUrl ??
+        this.resolveSourceUrl(part.url, params.asset.source);
+      const expectedPartSize = knownPartSizes[i] ?? null;
+
+      const transfer = await this.streamDownloadFileWithResume({
+        url: effectivePartUrl,
+        partPath: tempPartPath,
+        expectedSizeHint: expectedPartSize,
+        maxRetries: params.maxRetries,
+        retryDelaysMs: params.retryDelaysMs,
+        onChunkProgress: (partBytes, partTotal) => {
+          if (partTotal !== null && Number.isFinite(partTotal) && partTotal > 0) {
+            knownPartSizes[i] = partTotal;
+            totalArchiveBytes = computeTotalArchiveBytes();
+          }
+          partDownloadedBytes[i] = partBytes;
+          emitSplitAggregateProgress(i, safePartName);
+        }
+      });
+
+      rmSync(finalPartPath, { force: true });
+      renameSync(tempPartPath, finalPartPath);
+      knownPartSizes[i] = transfer.bytes;
+      totalArchiveBytes = computeTotalArchiveBytes();
+      partDownloadedBytes[i] = transfer.bytes;
+      partCompleted[i] = true;
+      totalResumedBytes += transfer.resumedFromBytes;
+      downloadedPartPaths[i] = finalPartPath;
+      const doneCount = partCompleted.filter(Boolean).length;
+      emitSplitAggregateProgress(
+        i,
+        safePartName,
+        doneCount >= parts.length
+          ? `全部 ${parts.length} 个分卷下载完成，准备校验合并…`
+          : `正在并发下载安装包（已完成 ${doneCount}/${parts.length} 卷）`
+      );
+    };
+
+    // Phase 2: download remaining split volumes concurrently (up to SPLIT_PART_CONCURRENCY workers).
+    // Isolate per-part errors so sibling volumes finish and lock to disk instead of throwing away progress.
     let nextQueueCursor = 0;
+    const failedPartIndices: number[] = [];
+    const failedPartErrors = new Map<number, unknown>();
     const workerCount = Math.min(SPLIT_PART_CONCURRENCY, pendingIndices.length);
     const runWorker = async () => {
       while (nextQueueCursor < pendingIndices.length) {
         const i = pendingIndices[nextQueueCursor]!;
         nextQueueCursor += 1;
-        const part = parts[i]!;
-        const safePartName = sanitizeAssetFileName(part.name);
-        const finalPartPath = join(workDir, safePartName);
-        const tempPartPath = `${finalPartPath}.part`;
-        const effectivePartUrl =
-          part.effectiveUrl ??
-          this.resolveSourceUrl(part.url, params.asset.source);
-        const expectedPartSize = knownPartSizes[i] ?? null;
-
-        const transfer = await this.streamDownloadFileWithResume({
-          url: effectivePartUrl,
-          partPath: tempPartPath,
-          expectedSizeHint: expectedPartSize,
-          maxRetries: params.maxRetries,
-          retryDelaysMs: params.retryDelaysMs,
-          onChunkProgress: (partBytes, partTotal) => {
-            if (partTotal !== null && Number.isFinite(partTotal) && partTotal > 0) {
-              knownPartSizes[i] = partTotal;
-              totalArchiveBytes = computeTotalArchiveBytes();
-            }
-            partDownloadedBytes[i] = partBytes;
-            emitSplitAggregateProgress(i, safePartName);
-          }
-        });
-
-        rmSync(finalPartPath, { force: true });
-        renameSync(tempPartPath, finalPartPath);
-        knownPartSizes[i] = transfer.bytes;
-        totalArchiveBytes = computeTotalArchiveBytes();
-        partDownloadedBytes[i] = transfer.bytes;
-        partCompleted[i] = true;
-        totalResumedBytes += transfer.resumedFromBytes;
-        downloadedPartPaths[i] = finalPartPath;
-        emitSplitAggregateProgress(
-          i,
-          safePartName,
-          `已完成分卷 ${i + 1}/${parts.length} (${safePartName})`
-        );
+        try {
+          await downloadSingleSplitPart(i);
+        } catch (err) {
+          failedPartIndices.push(i);
+          failedPartErrors.set(i, err);
+        }
       }
     };
 
     if (workerCount > 0) {
       await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    }
+
+    // Phase 2.5: Clean single-connection recovery for any volume dropped by mirror concurrency limits
+    // (after sibling workers finished and released connection slots — avoids discarding completed parts!).
+    if (failedPartIndices.length > 0) {
+      const recoveryDelayMs = Math.min(1_500, params.retryDelaysMs[0] ?? 1_500);
+      await sleepMs(recoveryDelayMs);
+      for (const idx of failedPartIndices) {
+        const safePartName = sanitizeAssetFileName(parts[idx]!.name);
+        emitSplitAggregateProgress(
+          idx,
+          safePartName,
+          `分卷 ${idx + 1}/${parts.length} 连接波动，正在单路稳定补齐…`
+        );
+        try {
+          await downloadSingleSplitPart(idx);
+          failedPartErrors.delete(idx);
+        } catch (err) {
+          failedPartErrors.set(idx, err);
+        }
+      }
+      if (failedPartErrors.size > 0) {
+        const firstErr = failedPartErrors.values().next().value;
+        throw firstErr instanceof Error ? firstErr : new Error(String(firstErr));
+      }
     }
 
     const completedPartsBytes = partDownloadedBytes.reduce((sum, n) => sum + n, 0);
