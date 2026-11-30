@@ -1525,6 +1525,9 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
   );
 
   const wallpaperHost = useMemo<WallpaperHostAdapter>(() => {
+    let lastSyncedSteamRootOverride: string | undefined;
+    let lastSyncedCustomDir: string | undefined;
+
     const fetchInventory = async (opts?: {
       forceRefresh?: boolean;
       steamRootOverride?: string;
@@ -1546,15 +1549,32 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         };
       }
       try {
+        const normalizedSteamOverride =
+          opts?.steamRootOverride !== undefined ? opts.steamRootOverride.trim() : undefined;
+        const normalizedCustomDir =
+          opts?.customDir !== undefined ? opts.customDir.trim() : undefined;
+        const steamOverrideChanged =
+          normalizedSteamOverride !== undefined &&
+          normalizedSteamOverride !== lastSyncedSteamRootOverride;
+        const customDirChanged =
+          normalizedCustomDir !== undefined && normalizedCustomDir !== lastSyncedCustomDir;
         const shouldRescan =
-          Boolean(opts?.forceRefresh) ||
-          opts?.steamRootOverride !== undefined ||
-          opts?.customDir !== undefined;
+          Boolean(opts?.forceRefresh) || steamOverrideChanged || customDirChanged;
         const customDirs =
-          opts?.customDir && opts.customDir.trim().length > 0 ? [opts.customDir.trim()] : undefined;
+          normalizedCustomDir && normalizedCustomDir.length > 0
+            ? [normalizedCustomDir]
+            : undefined;
         const res = shouldRescan
-          ? await prismuxDaemonClient.rescanWallpapers(customDirs, opts?.steamRootOverride)
+          ? await prismuxDaemonClient.rescanWallpapers(customDirs, normalizedSteamOverride)
           : await prismuxDaemonClient.getWallpaperInventory();
+        if (normalizedSteamOverride !== undefined) {
+          lastSyncedSteamRootOverride = normalizedSteamOverride;
+        }
+        if (normalizedCustomDir !== undefined) {
+          lastSyncedCustomDir = normalizedCustomDir;
+        } else if (typeof res?.customWallpaperDir === "string") {
+          lastSyncedCustomDir = res.customWallpaperDir.trim();
+        }
         const items = Array.isArray(res?.items)
           ? res.items.map((item) => mapDaemonWallpaperItem(item, prismuxDaemonClient))
           : [];

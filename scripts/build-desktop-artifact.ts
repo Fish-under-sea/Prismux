@@ -2794,10 +2794,11 @@ const withRepoBinOnPath = (
 };
 
 const PRISMUX_DAEMON_WORKSPACE_PACKAGES = [
-  "protocol",
-  "cordis-kernel",
-  "memory-core",
-  "sync-vault",
+  { sourceDir: "protocol", packageName: "protocol" },
+  { sourceDir: "cordis-kernel", packageName: "cordis-kernel" },
+  { sourceDir: "memory-core", packageName: "memory-core" },
+  { sourceDir: "sync-vault", packageName: "sync-vault" },
+  { sourceDir: "prismux-wallpaper", packageName: "wallpaper" },
 ] as const;
 
 const copyPrismuxJsTree = Effect.fn("desktopArtifact.copyPrismuxJsTree")(function* (
@@ -3129,11 +3130,11 @@ const stagePrismuxDaemon = Effect.fn("desktopArtifact.stagePrismuxDaemon")(funct
 
   // Stage into a separate non-node_modules source folder so electron-builder copies it into
   // resources/prismux-daemon/node_modules without filtering (strictly excludes plugins-official/*).
-  for (const pkgName of PRISMUX_DAEMON_WORKSPACE_PACKAGES) {
-    const sourcePkgRoot = path.join(prismuxRoot, "packages", pkgName);
+  for (const pkg of PRISMUX_DAEMON_WORKSPACE_PACKAGES) {
+    const sourcePkgRoot = path.join(prismuxRoot, "packages", pkg.sourceDir);
     const sourcePkgJson = path.join(sourcePkgRoot, "package.json");
     const sourcePkgDist = path.join(sourcePkgRoot, "dist");
-    const targetPkgRoot = path.join(input.depsTargetDir, "@prismux", pkgName);
+    const targetPkgRoot = path.join(input.depsTargetDir, "@prismux", pkg.packageName);
     if (yield* fs.exists(sourcePkgDist).pipe(Effect.orElseSucceed(() => false))) {
       yield* fs.makeDirectory(targetPkgRoot, { recursive: true });
       yield* fs.copyFile(sourcePkgJson, path.join(targetPkgRoot, "package.json"));

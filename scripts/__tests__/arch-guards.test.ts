@@ -390,6 +390,7 @@ NodeTest.describe("Architecture Governance Guards", () => {
     const zeroRuntimeCycleRoots = [
       "apps/daemon/src",
       "packages/memory-core/src",
+      "packages/prismux-appearance/src",
       "packages/prismux-wallpaper/src",
       "packages/cordis-kernel/src",
       "packages/sync-vault/src",
@@ -491,6 +492,31 @@ NodeTest.describe("Architecture Governance Guards", () => {
         false,
         "scanDshUsageFiles must reuse stat returned by findBestSessionFileInDirAsync without redundant NodeFSP.stat()"
       );
+    });
+
+    NodeTest.it("WallpaperMediaService.ts HTTP serving path contains no synchronous FS calls", () => {
+      const source = stripCommentsPreservingStrings(
+        NodeFS.readFileSync(
+          NodePath.resolve(REPO_ROOT, "apps/daemon/src/wallpapers/WallpaperMediaService.ts"),
+          "utf8"
+        )
+      );
+      for (const forbidden of [
+        "realpathSync",
+        "statSync",
+        "lstatSync",
+        "readFileSync",
+        "readdirSync",
+        "existsSync",
+        "openSync",
+        "readSync"
+      ] as const) {
+        NodeAssert.equal(
+          new RegExp(`\\b${forbidden}\\b`).test(source),
+          false,
+          `WallpaperMediaService.ts must not call synchronous "${forbidden}"`
+        );
+      }
     });
   });
 
