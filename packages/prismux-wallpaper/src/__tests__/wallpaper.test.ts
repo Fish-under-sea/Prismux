@@ -1992,4 +1992,39 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
 
     store.dispose();
   });
+
+  it("unifies wallpaper SwitchRow and bool user-prop toggles with non-flat sculpted track & opaque 3D thumb", async () => {
+    const testDir = dirname(fileURLToPath(import.meta.url));
+    const pkgRoot = join(testDir, "..", "..");
+    const [controlsSrc, drillSrc, panelCss] = await Promise.all([
+      readFile(join(pkgRoot, "src", "renderers", "controls.tsx"), "utf8"),
+      readFile(join(pkgRoot, "src", "renderers", "UserPropsDrillPanel.tsx"), "utf8"),
+      readFile(join(pkgRoot, "src", "styles", "wallpaper-panel.css"), "utf8"),
+    ]);
+
+    // Markup: SwitchRow & bool user-props both render accessible switch role + unified pill structure
+    assert.match(controlsSrc, /role="switch"/);
+    assert.match(controlsSrc, /aria-checked=\{checked\}/);
+    assert.match(drillSrc, /className="pmx-wp-switch"/);
+    assert.match(drillSrc, /role="switch"/);
+    assert.match(drillSrc, /className="pmx-wp-switch-track"/);
+    assert.match(drillSrc, /className="pmx-wp-switch-thumb"/);
+
+    // Stylesheet: balanced braces, zero prefers-color-scheme, layered non-flat ON track, recessed OFF grooves, opaque white thumb
+    const cssNoComments = panelCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    assert.equal(cssNoComments.includes("prefers-color-scheme"), false);
+    assert.equal(
+      (cssNoComments.match(/\{/g) ?? []).length,
+      (cssNoComments.match(/\}/g) ?? []).length,
+    );
+    assert.match(panelCss, /\.pmx-wp-switch-track::before/);
+    assert.match(
+      panelCss,
+      /color-mix\(\s*in srgb,\s*var\(--pmx-accent, var\(--pmx-wp-accent, #3b82f6\)\) 76%,\s*#0b0f17 24%\s*\)/,
+    );
+    assert.match(panelCss, /\.pmx-wp-switch input:disabled \+ \.pmx-wp-switch-track/);
+    assert.match(panelCss, /background-color:\s*#ffffff !important;/);
+    assert.match(panelCss, /background-color:\s*#f1f5f9 !important;/);
+    assert.match(panelCss, /@media \(forced-colors: active\)[\s\S]*\.pmx-wp-switch-thumb/);
+  });
 });

@@ -96,13 +96,20 @@ export function UserPropsDrillPanel({ store, adapter }: UserPropsDrillPanelProps
         let control;
         if (p.ptype === "bool") {
           control = (
-            <input
-              type="checkbox"
-              className="pmx-wp-props__check"
-              checked={p.value === true}
-              aria-label={p.text}
-              onChange={(e) => handleInput(p, e.target.checked)}
-            />
+            <label className="pmx-wp-switch">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-checked={p.value === true}
+                className="pmx-wp-props__check"
+                checked={p.value === true}
+                aria-label={p.text}
+                onChange={(e) => handleInput(p, e.target.checked)}
+              />
+              <span className="pmx-wp-switch-track" aria-hidden="true">
+                <span className="pmx-wp-switch-thumb" aria-hidden="true" />
+              </span>
+            </label>
           );
         } else if (p.ptype === "color") {
           control = (

@@ -272,15 +272,22 @@ export function OverviewDisplayPrefsMenuSection(props: {
         <span className="truncate">显示已结束项</span>
         <span
           aria-hidden
+          data-slot="switch"
+          data-size="sm"
+          data-overview-switch-track="1"
+          data-checked={props.prefs.showCompleted ? "" : undefined}
+          data-unchecked={props.prefs.showCompleted ? undefined : ""}
           className={cn(
-            "inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors",
-            props.prefs.showCompleted ? "bg-primary/90" : "bg-foreground/15 dark:bg-white/20",
+            "relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full p-0.5 transition-all duration-200 motion-reduce:transition-none",
+            props.prefs.showCompleted ? "bg-primary" : "bg-foreground/15 dark:bg-white/15",
           )}
         >
           <span
+            data-slot="switch-thumb"
+            data-overview-switch-thumb="1"
             className={cn(
-              "block size-3 rounded-full bg-white shadow-xs transition-transform",
-              props.prefs.showCompleted && "translate-x-3",
+              "relative z-10 block size-3.5 rounded-full bg-white shadow-xs transition-transform duration-200 motion-reduce:transition-none",
+              props.prefs.showCompleted ? "translate-x-3.5" : "translate-x-0",
             )}
           />
         </span>

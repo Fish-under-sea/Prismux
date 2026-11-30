@@ -891,9 +891,14 @@ export function DeclarativeGlassRenderer({
               disabled={node.disabled || isReadOnly}
               className="pmx-decl-switch"
               data-checked={isChecked ? '1' : '0'}
+              data-pmx-switch-track="decl"
               onClick={handleToggle}
             >
-              <span className="pmx-decl-switch-thumb" aria-hidden="true" />
+              <span
+                className="pmx-decl-switch-thumb"
+                data-pmx-switch-thumb="decl"
+                aria-hidden="true"
+              />
             </button>
           </div>
         );

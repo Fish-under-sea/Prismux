@@ -199,13 +199,15 @@ export function SwitchRow({
       <label className="pmx-wp-switch">
         <input
           type="checkbox"
+          role="switch"
+          aria-checked={checked}
           checked={checked}
           disabled={disabled}
           aria-label={label}
           onChange={(e) => onChange(e.target.checked)}
         />
-        <span className="pmx-wp-switch-track">
-          <span className="pmx-wp-switch-thumb" />
+        <span className="pmx-wp-switch-track" aria-hidden="true">
+          <span className="pmx-wp-switch-thumb" aria-hidden="true" />
         </span>
       </label>
     </div>
