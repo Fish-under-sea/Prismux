@@ -287,6 +287,9 @@ importers:
       '@prismux/sync-vault':
         specifier: workspace:*
         version: link:../../packages/sync-vault
+      '@prismux/wallpaper':
+        specifier: workspace:*
+        version: link:../../packages/prismux-wallpaper
       ws:
         specifier: 8.22.0
         version: 8.22.0

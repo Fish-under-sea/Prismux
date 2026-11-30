@@ -1,5 +1,6 @@
 import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 const { Buffer } = NodeBuffer;
@@ -68,6 +69,7 @@ const MAX_PKG_MAGIC_LEN = 64;
 const MAX_PKG_ENTRIES = 100_000;
 const MAX_ENTRY_NAME_LEN = 4_096;
 const MAX_JSON_ENTRY_BYTES = 2 * 1024 * 1024;
+const HEADER_CHUNK_BYTES = 64 * 1024;
 const TEX_HEADER_PROBE_BYTES = 512;
 const TEX_FLAG_VIDEO_MP4 = 32;
 
@@ -189,105 +191,31 @@ function parseSceneVec3(
   return [vec[0]!, vec[1]!, vec[2] ?? fallback[2]];
 }
 
-function readExactBytes(
-  fd: number,
-  offset: number,
-  length: number
-): Buffer | null {
-  if (length <= 0 || offset < 0) {
-    return null;
-  }
-  const buf = Buffer.allocUnsafe(length);
-  let totalRead = 0;
-  while (totalRead < length) {
-    const got = readSync(fd, buf, totalRead, length - totalRead, offset + totalRead);
-    if (got <= 0) {
-      return null;
-    }
-    totalRead += got;
-  }
-  return buf;
-}
-
-function readLengthPrefixedString(
-  fd: number,
-  offset: number,
-  fileSize: number,
-  maxLen: number
-): { value: string; nextOffset: number } | null {
-  if (offset < 0 || offset + 4 > fileSize) {
-    return null;
-  }
-  const lenBuf = readExactBytes(fd, offset, 4);
-  if (!lenBuf) {
-    return null;
-  }
-  const strLen = lenBuf.readInt32LE(0);
-  if (strLen <= 0 || strLen > maxLen || offset + 4 + strLen > fileSize) {
-    return null;
-  }
-  const strBuf = readExactBytes(fd, offset + 4, strLen);
-  if (!strBuf) {
-    return null;
-  }
-  return {
-    value: strBuf.toString("utf8"),
-    nextOffset: offset + 4 + strLen
-  };
+interface PrefetchWindow {
+  fileStart: number;
+  buf: Buffer;
 }
 
 interface ParsedPkgHeader {
   magic: string;
   dataBase: number;
   entries: SteamScenePkgEntry[];
+  prefetch: PrefetchWindow;
 }
 
-function readPkgHeaderIndex(fd: number, fileSize: number): ParsedPkgHeader | null {
-  if (fileSize < 16) {
-    return null;
-  }
-  const magicRes = readLengthPrefixedString(fd, 0, fileSize, MAX_PKG_MAGIC_LEN);
-  if (!magicRes || !magicRes.value.startsWith("PKGV")) {
-    return null;
-  }
-  if (magicRes.nextOffset + 4 > fileSize) {
-    return null;
-  }
-  const countBuf = readExactBytes(fd, magicRes.nextOffset, 4);
-  if (!countBuf) {
-    return null;
-  }
-  const entryCount = countBuf.readInt32LE(0);
-  if (entryCount < 0 || entryCount > MAX_PKG_ENTRIES) {
-    return null;
-  }
+interface RawPkgEntry {
+  name: string;
+  offset: number;
+  length: number;
+}
 
-  let cursor = magicRes.nextOffset + 4;
-  const rawEntries: Array<{ name: string; offset: number; length: number }> = [];
-
-  for (let i = 0; i < entryCount; i += 1) {
-    const nameRes = readLengthPrefixedString(fd, cursor, fileSize, MAX_ENTRY_NAME_LEN);
-    if (!nameRes) {
-      return null;
-    }
-    if (nameRes.nextOffset + 8 > fileSize) {
-      return null;
-    }
-    const metaBuf = readExactBytes(fd, nameRes.nextOffset, 8);
-    if (!metaBuf) {
-      return null;
-    }
-    const offset = metaBuf.readUInt32LE(0);
-    const length = metaBuf.readUInt32LE(4);
-    rawEntries.push({
-      name: nameRes.value,
-      offset,
-      length
-    });
-    cursor = nameRes.nextOffset + 8;
-  }
-
-  const dataBase = cursor;
+function finalizeParsedPkgHeader(
+  magic: string,
+  dataBase: number,
+  fileSize: number,
+  rawEntries: readonly RawPkgEntry[],
+  prefetch: PrefetchWindow
+): ParsedPkgHeader {
   const entries: SteamScenePkgEntry[] = [];
   for (const item of rawEntries) {
     const absStart = dataBase + item.offset;
@@ -302,12 +230,266 @@ function readPkgHeaderIndex(fd: number, fileSize: number): ParsedPkgHeader | nul
       length: item.length
     });
   }
+  return { magic, dataBase, entries, prefetch };
+}
 
-  return {
-    magic: magicRes.value,
-    dataBase,
-    entries
+function readFromPrefetch(
+  prefetch: PrefetchWindow,
+  offset: number,
+  length: number
+): Buffer | null {
+  const relStart = offset - prefetch.fileStart;
+  if (relStart >= 0 && relStart + length <= prefetch.buf.length) {
+    return prefetch.buf.subarray(relStart, relStart + length);
+  }
+  return null;
+}
+
+function readExactBytesSync(
+  fd: number,
+  offset: number,
+  length: number,
+  prefetch?: PrefetchWindow
+): Buffer | null {
+  if (length <= 0 || offset < 0) {
+    return null;
+  }
+  if (prefetch) {
+    const cached = readFromPrefetch(prefetch, offset, length);
+    if (cached) {
+      return cached;
+    }
+  }
+  const buf = Buffer.allocUnsafe(length);
+  let totalRead = 0;
+  while (totalRead < length) {
+    const got = readSync(fd, buf, totalRead, length - totalRead, offset + totalRead);
+    if (got <= 0) {
+      return null;
+    }
+    totalRead += got;
+  }
+  return buf;
+}
+
+async function readExactBytesAsync(
+  fh: NodeFSP.FileHandle,
+  offset: number,
+  length: number,
+  prefetch?: PrefetchWindow
+): Promise<Buffer | null> {
+  if (length <= 0 || offset < 0) {
+    return null;
+  }
+  if (prefetch) {
+    const cached = readFromPrefetch(prefetch, offset, length);
+    if (cached) {
+      return cached;
+    }
+  }
+  const buf = Buffer.allocUnsafe(length);
+  let totalRead = 0;
+  while (totalRead < length) {
+    const { bytesRead } = await fh.read(
+      buf,
+      totalRead,
+      length - totalRead,
+      offset + totalRead
+    );
+    if (bytesRead <= 0) {
+      return null;
+    }
+    totalRead += bytesRead;
+  }
+  return buf;
+}
+
+/**
+ * Buffered 64 KB chunked header index reader (sync).
+ * Reads typical 500-entry `scene.pkg` headers in a single `readSync` syscall
+ * instead of 3 syscalls per entry (~99.9% syscall reduction).
+ */
+function readPkgHeaderIndexSync(fd: number, fileSize: number): ParsedPkgHeader | null {
+  if (fileSize < 16) {
+    return null;
+  }
+  let buf: Buffer = Buffer.alloc(0);
+  let pos = 0;
+  let eofOffset = 0;
+
+  const ensureBytes = (needed: number): boolean => {
+    while (buf.length - pos < needed) {
+      const remaining = fileSize - eofOffset;
+      if (remaining <= 0) {
+        return false;
+      }
+      const deficit = needed - (buf.length - pos);
+      const chunkLen = Math.min(remaining, Math.max(HEADER_CHUNK_BYTES, deficit));
+      const chunk = Buffer.allocUnsafe(chunkLen);
+      let totalGot = 0;
+      while (totalGot < chunkLen) {
+        const got = readSync(fd, chunk, totalGot, chunkLen - totalGot, eofOffset + totalGot);
+        if (got <= 0) {
+          return false;
+        }
+        totalGot += got;
+      }
+      eofOffset += totalGot;
+      const unconsumed = pos < buf.length ? buf.subarray(pos) : Buffer.alloc(0);
+      buf = unconsumed.length > 0 ? Buffer.concat([unconsumed, chunk]) : chunk;
+      pos = 0;
+    }
+    return true;
   };
+
+  const readStr = (maxLen: number): string | null => {
+    if (!ensureBytes(4)) {
+      return null;
+    }
+    const strLen = buf.readInt32LE(pos);
+    pos += 4;
+    const absCursor = eofOffset - (buf.length - pos);
+    if (strLen <= 0 || strLen > maxLen || absCursor + strLen > fileSize) {
+      return null;
+    }
+    if (!ensureBytes(strLen)) {
+      return null;
+    }
+    const value = buf.subarray(pos, pos + strLen).toString("utf8");
+    pos += strLen;
+    return value;
+  };
+
+  const magic = readStr(MAX_PKG_MAGIC_LEN);
+  if (!magic || !magic.startsWith("PKGV")) {
+    return null;
+  }
+  if (!ensureBytes(4)) {
+    return null;
+  }
+  const entryCount = buf.readInt32LE(pos);
+  pos += 4;
+  if (entryCount < 0 || entryCount > MAX_PKG_ENTRIES) {
+    return null;
+  }
+
+  const rawEntries: RawPkgEntry[] = [];
+  for (let i = 0; i < entryCount; i += 1) {
+    const name = readStr(MAX_ENTRY_NAME_LEN);
+    if (!name) {
+      return null;
+    }
+    if (!ensureBytes(8)) {
+      return null;
+    }
+    const offset = buf.readUInt32LE(pos);
+    const length = buf.readUInt32LE(pos + 4);
+    pos += 8;
+    rawEntries.push({ name, offset, length });
+  }
+
+  const dataBase = eofOffset - (buf.length - pos);
+  return finalizeParsedPkgHeader(magic, dataBase, fileSize, rawEntries, {
+    fileStart: eofOffset - buf.length,
+    buf
+  });
+}
+
+/**
+ * Buffered 64 KB chunked header index reader (async, zero blocking syscalls).
+ */
+async function readPkgHeaderIndexAsync(
+  fh: NodeFSP.FileHandle,
+  fileSize: number
+): Promise<ParsedPkgHeader | null> {
+  if (fileSize < 16) {
+    return null;
+  }
+  let buf: Buffer = Buffer.alloc(0);
+  let pos = 0;
+  let eofOffset = 0;
+
+  const ensureBytes = async (needed: number): Promise<boolean> => {
+    while (buf.length - pos < needed) {
+      const remaining = fileSize - eofOffset;
+      if (remaining <= 0) {
+        return false;
+      }
+      const deficit = needed - (buf.length - pos);
+      const chunkLen = Math.min(remaining, Math.max(HEADER_CHUNK_BYTES, deficit));
+      const chunk = Buffer.allocUnsafe(chunkLen);
+      let totalGot = 0;
+      while (totalGot < chunkLen) {
+        const { bytesRead } = await fh.read(
+          chunk,
+          totalGot,
+          chunkLen - totalGot,
+          eofOffset + totalGot
+        );
+        if (bytesRead <= 0) {
+          return false;
+        }
+        totalGot += bytesRead;
+      }
+      eofOffset += totalGot;
+      const unconsumed = pos < buf.length ? buf.subarray(pos) : Buffer.alloc(0);
+      buf = unconsumed.length > 0 ? Buffer.concat([unconsumed, chunk]) : chunk;
+      pos = 0;
+    }
+    return true;
+  };
+
+  const readStr = async (maxLen: number): Promise<string | null> => {
+    if (!(await ensureBytes(4))) {
+      return null;
+    }
+    const strLen = buf.readInt32LE(pos);
+    pos += 4;
+    const absCursor = eofOffset - (buf.length - pos);
+    if (strLen <= 0 || strLen > maxLen || absCursor + strLen > fileSize) {
+      return null;
+    }
+    if (!(await ensureBytes(strLen))) {
+      return null;
+    }
+    const value = buf.subarray(pos, pos + strLen).toString("utf8");
+    pos += strLen;
+    return value;
+  };
+
+  const magic = await readStr(MAX_PKG_MAGIC_LEN);
+  if (!magic || !magic.startsWith("PKGV")) {
+    return null;
+  }
+  if (!(await ensureBytes(4))) {
+    return null;
+  }
+  const entryCount = buf.readInt32LE(pos);
+  pos += 4;
+  if (entryCount < 0 || entryCount > MAX_PKG_ENTRIES) {
+    return null;
+  }
+
+  const rawEntries: RawPkgEntry[] = [];
+  for (let i = 0; i < entryCount; i += 1) {
+    const name = await readStr(MAX_ENTRY_NAME_LEN);
+    if (!name) {
+      return null;
+    }
+    if (!(await ensureBytes(8))) {
+      return null;
+    }
+    const offset = buf.readUInt32LE(pos);
+    const length = buf.readUInt32LE(pos + 4);
+    pos += 8;
+    rawEntries.push({ name, offset, length });
+  }
+
+  const dataBase = eofOffset - (buf.length - pos);
+  return finalizeParsedPkgHeader(magic, dataBase, fileSize, rawEntries, {
+    fileStart: eofOffset - buf.length,
+    buf
+  });
 }
 
 function readNullTerminatedAscii(
@@ -401,28 +583,13 @@ interface InspectedTexMedia {
   height: number | null;
 }
 
-function inspectTexEntry(
-  fd: number,
-  fileSize: number,
-  dataBase: number,
-  entry: SteamScenePkgEntry
+function parseTexProbeBuffer(
+  hdr: Buffer,
+  entry: SteamScenePkgEntry,
+  entryStart: number,
+  entryEnd: number,
+  fileSize: number
 ): InspectedTexMedia | null {
-  if (isMaskTexturePath(entry.normalizedName) || entry.length < 48) {
-    return null;
-  }
-
-  const entryStart = dataBase + entry.offset;
-  const entryEnd = entryStart + entry.length;
-  if (entryStart < dataBase || entryEnd > fileSize) {
-    return null;
-  }
-
-  const probeLen = Math.min(entry.length, TEX_HEADER_PROBE_BYTES);
-  const hdr = readExactBytes(fd, entryStart, probeLen);
-  if (!hdr) {
-    return null;
-  }
-
   const texv = readNullTerminatedAscii(hdr, 0);
   if (!texv || !texv.value.startsWith("TEXV")) {
     return null;
@@ -527,11 +694,8 @@ function inspectTexEntry(
     return null;
   }
 
-  const headSlice =
-    cursor + 16 <= hdr.length
-      ? hdr.subarray(cursor, cursor + 16)
-      : readExactBytes(fd, byteStart, Math.min(16, byteLen));
-  if (!headSlice) {
+  const headSlice = hdr.subarray(cursor, Math.min(hdr.length, cursor + Math.min(16, byteLen)));
+  if (headSlice.length < 4) {
     return null;
   }
 
@@ -569,24 +733,9 @@ function inspectTexEntry(
   };
 }
 
-function readTexHeaderDimensions(
-  fd: number,
-  fileSize: number,
-  dataBase: number,
-  entry: SteamScenePkgEntry
+function parseTexHeaderDimensionsBuffer(
+  hdr: Buffer
 ): { width: number; height: number } | null {
-  if (isMaskTexturePath(entry.normalizedName) || entry.length < 48) {
-    return null;
-  }
-  const entryStart = dataBase + entry.offset;
-  const entryEnd = entryStart + entry.length;
-  if (entryStart < dataBase || entryEnd > fileSize) {
-    return null;
-  }
-  const hdr = readExactBytes(fd, entryStart, Math.min(entry.length, 96));
-  if (!hdr) {
-    return null;
-  }
   const texv = readNullTerminatedAscii(hdr, 0);
   if (!texv || !texv.value.startsWith("TEXV")) {
     return null;
@@ -608,15 +757,92 @@ function readTexHeaderDimensions(
   return width > 0 && height > 0 ? { width, height } : null;
 }
 
-function readJsonEntry(
+function inspectTexEntrySync(
   fd: number,
-  dataBase: number,
-  entry: SteamScenePkgEntry | undefined
-): unknown {
-  if (!entry || entry.length <= 0 || entry.length > MAX_JSON_ENTRY_BYTES) {
+  fileSize: number,
+  header: ParsedPkgHeader,
+  entry: SteamScenePkgEntry
+): InspectedTexMedia | null {
+  if (isMaskTexturePath(entry.normalizedName) || entry.length < 48) {
     return null;
   }
-  const buf = readExactBytes(fd, dataBase + entry.offset, entry.length);
+  const entryStart = header.dataBase + entry.offset;
+  const entryEnd = entryStart + entry.length;
+  if (entryStart < header.dataBase || entryEnd > fileSize) {
+    return null;
+  }
+  const probeLen = Math.min(entry.length, TEX_HEADER_PROBE_BYTES);
+  const hdr = readExactBytesSync(fd, entryStart, probeLen, header.prefetch);
+  if (!hdr) {
+    return null;
+  }
+  return parseTexProbeBuffer(hdr, entry, entryStart, entryEnd, fileSize);
+}
+
+async function inspectTexEntryAsync(
+  fh: NodeFSP.FileHandle,
+  fileSize: number,
+  header: ParsedPkgHeader,
+  entry: SteamScenePkgEntry
+): Promise<InspectedTexMedia | null> {
+  if (isMaskTexturePath(entry.normalizedName) || entry.length < 48) {
+    return null;
+  }
+  const entryStart = header.dataBase + entry.offset;
+  const entryEnd = entryStart + entry.length;
+  if (entryStart < header.dataBase || entryEnd > fileSize) {
+    return null;
+  }
+  const probeLen = Math.min(entry.length, TEX_HEADER_PROBE_BYTES);
+  const hdr = await readExactBytesAsync(fh, entryStart, probeLen, header.prefetch);
+  if (!hdr) {
+    return null;
+  }
+  return parseTexProbeBuffer(hdr, entry, entryStart, entryEnd, fileSize);
+}
+
+function readTexHeaderDimensionsSync(
+  fd: number,
+  fileSize: number,
+  header: ParsedPkgHeader,
+  entry: SteamScenePkgEntry
+): { width: number; height: number } | null {
+  if (isMaskTexturePath(entry.normalizedName) || entry.length < 48) {
+    return null;
+  }
+  const entryStart = header.dataBase + entry.offset;
+  const entryEnd = entryStart + entry.length;
+  if (entryStart < header.dataBase || entryEnd > fileSize) {
+    return null;
+  }
+  const hdr = readExactBytesSync(fd, entryStart, Math.min(entry.length, 96), header.prefetch);
+  return hdr ? parseTexHeaderDimensionsBuffer(hdr) : null;
+}
+
+async function readTexHeaderDimensionsAsync(
+  fh: NodeFSP.FileHandle,
+  fileSize: number,
+  header: ParsedPkgHeader,
+  entry: SteamScenePkgEntry
+): Promise<{ width: number; height: number } | null> {
+  if (isMaskTexturePath(entry.normalizedName) || entry.length < 48) {
+    return null;
+  }
+  const entryStart = header.dataBase + entry.offset;
+  const entryEnd = entryStart + entry.length;
+  if (entryStart < header.dataBase || entryEnd > fileSize) {
+    return null;
+  }
+  const hdr = await readExactBytesAsync(
+    fh,
+    entryStart,
+    Math.min(entry.length, 96),
+    header.prefetch
+  );
+  return hdr ? parseTexHeaderDimensionsBuffer(hdr) : null;
+}
+
+function parseJsonBuffer(buf: Buffer | null): unknown {
   if (!buf) {
     return null;
   }
@@ -625,6 +851,46 @@ function readJsonEntry(
   } catch {
     return null;
   }
+}
+
+function readJsonEntrySync(
+  fd: number,
+  header: ParsedPkgHeader,
+  entry: SteamScenePkgEntry | undefined,
+  cache: Map<string, unknown>
+): unknown {
+  if (!entry || entry.length <= 0 || entry.length > MAX_JSON_ENTRY_BYTES) {
+    return null;
+  }
+  const key = entry.normalizedName.toLowerCase();
+  if (cache.has(key)) {
+    return cache.get(key);
+  }
+  const parsed = parseJsonBuffer(
+    readExactBytesSync(fd, header.dataBase + entry.offset, entry.length, header.prefetch)
+  );
+  cache.set(key, parsed);
+  return parsed;
+}
+
+async function readJsonEntryAsync(
+  fh: NodeFSP.FileHandle,
+  header: ParsedPkgHeader,
+  entry: SteamScenePkgEntry | undefined,
+  cache: Map<string, unknown>
+): Promise<unknown> {
+  if (!entry || entry.length <= 0 || entry.length > MAX_JSON_ENTRY_BYTES) {
+    return null;
+  }
+  const key = entry.normalizedName.toLowerCase();
+  if (cache.has(key)) {
+    return cache.get(key);
+  }
+  const parsed = parseJsonBuffer(
+    await readExactBytesAsync(fh, header.dataBase + entry.offset, entry.length, header.prefetch)
+  );
+  cache.set(key, parsed);
+  return parsed;
 }
 
 function extractEffectTags(rawEffects: unknown): string[] {
@@ -665,10 +931,274 @@ function getAudioMimeForEntry(normalizedPath: string): string | null {
   return AUDIO_MIME_BY_EXT[ext] ?? null;
 }
 
+// ── Shared pure Scene analysis helpers (Puppet & DXT safety redlines) ───────
+
+type ResolvedObjectImage =
+  | { kind: "none" }
+  | { kind: "puppet" }
+  | { kind: "tex"; entry: SteamScenePkgEntry };
+
+function buildEntryLookup(entries: readonly SteamScenePkgEntry[]): (relPath: string) => SteamScenePkgEntry | undefined {
+  const entriesByLower = new Map<string, SteamScenePkgEntry>();
+  for (const entry of entries) {
+    const key = entry.normalizedName.toLowerCase();
+    if (!entriesByLower.has(key)) {
+      entriesByLower.set(key, entry);
+    }
+  }
+  return (relPath: string): SteamScenePkgEntry | undefined =>
+    entriesByLower.get(normalizeEntryPath(relPath).toLowerCase());
+}
+
+function resolveTexEntryFromTextureRef(
+  rawTexRef: string,
+  lookupEntry: (relPath: string) => SteamScenePkgEntry | undefined
+): SteamScenePkgEntry | undefined {
+  const clean = normalizeEntryPath(rawTexRef);
+  if (clean.length === 0) {
+    return undefined;
+  }
+  const hasTexExt = clean.toLowerCase().endsWith(".tex");
+  const candidates = hasTexExt
+    ? [clean, `materials/${clean}`]
+    : [`materials/${clean}.tex`, `${clean}.tex`, `materials/${clean}`, clean];
+  for (const candidate of candidates) {
+    const hit = lookupEntry(candidate);
+    if (hit && !isMaskTexturePath(hit.normalizedName)) {
+      return hit;
+    }
+  }
+  return undefined;
+}
+
+function resolveTexFromMaterialJson(
+  matJson: unknown,
+  lookupEntry: (relPath: string) => SteamScenePkgEntry | undefined
+): SteamScenePkgEntry | undefined {
+  if (!isPlainRecord(matJson) || !Array.isArray(matJson["passes"])) {
+    return undefined;
+  }
+  for (const pass of matJson["passes"]) {
+    if (!isPlainRecord(pass) || !Array.isArray(pass["textures"])) {
+      continue;
+    }
+    for (const texRef of pass["textures"]) {
+      if (typeof texRef !== "string" || texRef.trim().length === 0) {
+        continue;
+      }
+      const found = resolveTexEntryFromTextureRef(texRef, lookupEntry);
+      if (found) {
+        return found;
+      }
+    }
+  }
+  return undefined;
+}
+
+function extractOrthoProjection(sceneJson: Record<string, unknown>): {
+  orthoWidth: number;
+  orthoHeight: number;
+} {
+  let orthoWidth = 0;
+  let orthoHeight = 0;
+  const general = sceneJson["general"];
+  if (isPlainRecord(general) && isPlainRecord(general["orthogonalprojection"])) {
+    const ortho = general["orthogonalprojection"];
+    const w = parseSceneNumber(ortho["width"], 0);
+    const h = parseSceneNumber(ortho["height"], 0);
+    if (w > 0 && h > 0) {
+      orthoWidth = Math.round(w);
+      orthoHeight = Math.round(h);
+    }
+  }
+  return { orthoWidth, orthoHeight };
+}
+
+function isUnsupportedBackdropCoverage(
+  rawObj: Record<string, unknown>,
+  texDims: { width: number; height: number } | null,
+  scaleX: number,
+  scaleY: number,
+  orthoWidth: number,
+  orthoHeight: number
+): boolean {
+  const fallbackW = texDims?.width ?? (orthoWidth > 0 ? orthoWidth : 0);
+  const fallbackH = texDims?.height ?? (orthoHeight > 0 ? orthoHeight : 0);
+  const [rawW, rawH] = parseSceneVec2(rawObj["size"], [fallbackW, fallbackH]);
+  const effectiveW = rawW > 0 ? rawW : fallbackW;
+  const effectiveH = rawH > 0 ? rawH : fallbackH;
+  const coveredW = effectiveW * Math.abs(scaleX);
+  const coveredH = effectiveH * Math.abs(scaleY);
+  const coveredArea = coveredW * coveredH;
+  const orthoArea = orthoWidth > 0 && orthoHeight > 0 ? orthoWidth * orthoHeight : 0;
+  return (
+    (orthoArea > 0 && coveredArea >= orthoArea * 0.6) ||
+    (orthoArea === 0 && coveredW >= 512 && coveredH >= 512)
+  );
+}
+
+function buildSceneLayerFromObject(
+  rawObj: Record<string, unknown>,
+  texEntry: SteamScenePkgEntry,
+  asset: SteamSceneAssetSlice,
+  scaleX: number,
+  scaleY: number,
+  alpha: number,
+  orthoWidth: number,
+  orthoHeight: number
+): SteamSceneLayer {
+  const fallbackW = asset.width ?? (orthoWidth > 0 ? orthoWidth : 1920);
+  const fallbackH = asset.height ?? (orthoHeight > 0 ? orthoHeight : 1080);
+  const [sizeW, sizeH] = parseSceneVec2(rawObj["size"], [fallbackW, fallbackH]);
+  const effectiveW = sizeW > 0 ? sizeW : fallbackW;
+  const effectiveH = sizeH > 0 ? sizeH : fallbackH;
+
+  const baseOrthoW = orthoWidth > 0 ? orthoWidth : effectiveW;
+  const baseOrthoH = orthoHeight > 0 ? orthoHeight : effectiveH;
+  const [originX, originY] = parseSceneVec3(rawObj["origin"], [
+    baseOrthoW / 2,
+    baseOrthoH / 2,
+    0
+  ]);
+  const [, , angleZ] = parseSceneVec3(rawObj["angles"], [0, 0, 0]);
+  const [parallaxX, parallaxY] = parseSceneVec2(rawObj["parallaxDepth"], [0, 0]);
+  const effects = extractEffectTags(rawObj["effects"]);
+
+  const layerName =
+    typeof rawObj["name"] === "string" && rawObj["name"].trim().length > 0
+      ? rawObj["name"].trim()
+      : texEntry.normalizedName;
+
+  return {
+    name: layerName,
+    assetIndex: asset.index,
+    kind: asset.kind === "video" ? "video" : "image",
+    originX,
+    originY,
+    width: effectiveW,
+    height: effectiveH,
+    scaleX,
+    scaleY,
+    angleZ,
+    alpha,
+    parallaxX,
+    parallaxY,
+    effects
+  };
+}
+
+/**
+ * Enforces Puppet bone-mesh & GPU-compressed DXT backdrop fallback redlines.
+ * Returns `true` when the scene must fall back cleanly to `preview.gif`/`preview.jpg`.
+ */
+function shouldFallbackToPreview(
+  layers: readonly SteamSceneLayer[],
+  skippedPuppetLayerCount: number,
+  skippedUnsupportedBackdropCount: number,
+  orthoWidth: number,
+  orthoHeight: number
+): boolean {
+  const hasDecodedVideoLayer = layers.some((layer) => layer.kind === "video");
+  // Protect against rendering disassembled skeletal puppet UV atlases as flat 2D sprites
+  if (skippedPuppetLayerCount > 0 && !hasDecodedVideoLayer) {
+    return true;
+  }
+  // Protect against rendering partial overlays over black void when primary backdrop uses unsupported GPU compression (e.g. DXT1/DXT5)
+  if (skippedUnsupportedBackdropCount > 0 && !hasDecodedVideoLayer) {
+    const orthoArea = orthoWidth > 0 && orthoHeight > 0 ? orthoWidth * orthoHeight : 0;
+    const hasFullFrameOpaqueImage =
+      orthoArea > 0 &&
+      layers.some(
+        (layer) =>
+          layer.kind === "image" &&
+          layer.alpha >= 0.99 &&
+          layer.width * Math.abs(layer.scaleX) * (layer.height * Math.abs(layer.scaleY)) >=
+            orthoArea * 0.85
+      );
+    if (!hasFullFrameOpaqueImage) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function finalizeSceneManifest(
+  pkgPath: string,
+  fileSize: number,
+  mtimeMs: number,
+  header: ParsedPkgHeader,
+  orthoWidthIn: number,
+  orthoHeightIn: number,
+  layers: SteamSceneLayer[],
+  assets: SteamSceneAssetSlice[],
+  orderedSoundEntries: SteamScenePkgEntry[],
+  seenSoundKeys: Set<string>,
+  addSoundEntry: (entry: SteamScenePkgEntry | undefined) => void
+): SteamScenePackageManifest | null {
+  if (layers.length === 0) {
+    return null;
+  }
+
+  for (const entry of header.entries) {
+    if (entry.normalizedName.toLowerCase().startsWith("sounds/")) {
+      addSoundEntry(entry);
+    }
+  }
+  // keep seenSoundKeys referenced cleanly via addSoundEntry
+  void seenSoundKeys;
+
+  const sounds: SteamSceneSound[] = [];
+  for (const soundEntry of orderedSoundEntries) {
+    const mimeType = getAudioMimeForEntry(soundEntry.normalizedName);
+    if (!mimeType) {
+      continue;
+    }
+    const slice: SteamSceneAssetSlice = {
+      index: assets.length,
+      entryName: soundEntry.normalizedName,
+      kind: "audio",
+      mimeType,
+      byteStart: header.dataBase + soundEntry.offset,
+      byteLength: soundEntry.length,
+      width: null,
+      height: null
+    };
+    assets.push(slice);
+    sounds.push({
+      name: soundEntry.normalizedName,
+      assetIndex: slice.index,
+      mimeType
+    });
+  }
+
+  const primaryLayer = layers[0]!;
+  let orthoWidth = orthoWidthIn;
+  let orthoHeight = orthoHeightIn;
+  if (orthoWidth <= 0 || orthoHeight <= 0) {
+    orthoWidth = Math.max(1, Math.round(primaryLayer.width));
+    orthoHeight = Math.max(1, Math.round(primaryLayer.height));
+  }
+
+  return {
+    pkgPath,
+    pkgMagic: header.magic,
+    pkgFileSize: fileSize,
+    pkgMtimeMs: mtimeMs,
+    orthoWidth,
+    orthoHeight,
+    width: orthoWidth,
+    height: orthoHeight,
+    hasVideo: layers.some((layer) => layer.kind === "video"),
+    layers,
+    sounds,
+    assets
+  };
+}
+
 /**
  * Inspects a Steam Wallpaper Engine `scene.pkg` archive strictly using bounded
- * `openSync` + `readSync` header/index probes (never loading the entire archive
- * into memory) and extracts renderable image/video layers and audio slices.
+ * chunked header/index probes (never loading the entire archive into memory)
+ * and extracts renderable image/video layers and audio slices.
  */
 export function inspectSteamScenePackage(
   pkgPath: string
@@ -682,24 +1212,13 @@ export function inspectSteamScenePackage(
     const fileSize = stats.size;
     fd = openSync(pkgPath, "r");
 
-    const header = readPkgHeaderIndex(fd, fileSize);
+    const header = readPkgHeaderIndexSync(fd, fileSize);
     if (!header) {
       return null;
     }
 
-    const entriesByLower = new Map<string, SteamScenePkgEntry>();
-    for (const entry of header.entries) {
-      const key = entry.normalizedName.toLowerCase();
-      if (!entriesByLower.has(key)) {
-        entriesByLower.set(key, entry);
-      }
-    }
-
-    const lookupEntry = (relPath: string): SteamScenePkgEntry | undefined => {
-      const norm = normalizeEntryPath(relPath).toLowerCase();
-      return entriesByLower.get(norm);
-    };
-
+    const lookupEntry = buildEntryLookup(header.entries);
+    const jsonCache = new Map<string, unknown>();
     const assets: SteamSceneAssetSlice[] = [];
     const texAssetByKey = new Map<string, SteamSceneAssetSlice | null>();
 
@@ -710,7 +1229,7 @@ export function inspectSteamScenePackage(
       if (texAssetByKey.has(key)) {
         return texAssetByKey.get(key) ?? null;
       }
-      const inspected = inspectTexEntry(fd!, fileSize, header.dataBase, entry);
+      const inspected = inspectTexEntrySync(fd!, fileSize, header, entry);
       if (!inspected) {
         texAssetByKey.set(key, null);
         return null;
@@ -724,70 +1243,27 @@ export function inspectSteamScenePackage(
       return slice;
     };
 
-    const resolveTexEntryFromTextureRef = (
-      rawTexRef: string
-    ): SteamScenePkgEntry | undefined => {
-      const clean = normalizeEntryPath(rawTexRef);
-      if (clean.length === 0) {
-        return undefined;
-      }
-      const hasTexExt = clean.toLowerCase().endsWith(".tex");
-      const candidates = hasTexExt
-        ? [clean, `materials/${clean}`]
-        : [`materials/${clean}.tex`, `${clean}.tex`, `materials/${clean}`, clean];
-      for (const candidate of candidates) {
-        const hit = lookupEntry(candidate);
-        if (hit && !isMaskTexturePath(hit.normalizedName)) {
-          return hit;
-        }
-      }
-      return undefined;
-    };
-
     const resolveTexEntryFromMaterialPath = (
       materialPath: string
     ): SteamScenePkgEntry | undefined => {
       const matEntry = lookupEntry(materialPath);
-      const matJson = readJsonEntry(fd!, header.dataBase, matEntry);
-      if (!isPlainRecord(matJson) || !Array.isArray(matJson["passes"])) {
-        return undefined;
-      }
-      for (const pass of matJson["passes"]) {
-        if (!isPlainRecord(pass) || !Array.isArray(pass["textures"])) {
-          continue;
-        }
-        for (const texRef of pass["textures"]) {
-          if (typeof texRef !== "string" || texRef.trim().length === 0) {
-            continue;
-          }
-          const found = resolveTexEntryFromTextureRef(texRef);
-          if (found) {
-            return found;
-          }
-        }
-      }
-      return undefined;
+      const matJson = readJsonEntrySync(fd!, header, matEntry, jsonCache);
+      return resolveTexFromMaterialJson(matJson, lookupEntry);
     };
-
-    type ResolvedObjectImage =
-      | { kind: "none" }
-      | { kind: "puppet" }
-      | { kind: "tex"; entry: SteamScenePkgEntry };
 
     const resolveObjectImage = (imageRef: string): ResolvedObjectImage => {
       const clean = normalizeEntryPath(imageRef);
       if (clean.length === 0) {
         return { kind: "none" };
       }
-      const lower = clean.toLowerCase();
-      if (lower.endsWith(".tex")) {
+      if (clean.toLowerCase().endsWith(".tex")) {
         const direct = lookupEntry(clean);
         return direct && !isMaskTexturePath(direct.normalizedName)
           ? { kind: "tex", entry: direct }
           : { kind: "none" };
       }
       const entry = lookupEntry(clean);
-      const json = readJsonEntry(fd!, header.dataBase, entry);
+      const json = readJsonEntrySync(fd!, header, entry, jsonCache);
       if (!isPlainRecord(json)) {
         return { kind: "none" };
       }
@@ -801,13 +1277,13 @@ export function inspectSteamScenePackage(
       if (typeof json["material"] === "string" && json["material"].trim().length > 0) {
         texEntry = resolveTexEntryFromMaterialPath(json["material"]);
       } else if (Array.isArray(json["passes"])) {
-        texEntry = resolveTexEntryFromMaterialPath(clean);
+        texEntry = resolveTexFromMaterialJson(json, lookupEntry);
       }
       return texEntry ? { kind: "tex", entry: texEntry } : { kind: "none" };
     };
 
     const sceneEntry = lookupEntry("scene.json");
-    const sceneJson = readJsonEntry(fd, header.dataBase, sceneEntry);
+    const sceneJson = readJsonEntrySync(fd, header, sceneEntry, jsonCache);
 
     let orthoWidth = 0;
     let orthoHeight = 0;
@@ -821,8 +1297,7 @@ export function inspectSteamScenePackage(
       if (!entry || entry.length <= 0) {
         return;
       }
-      const mime = getAudioMimeForEntry(entry.normalizedName);
-      if (!mime) {
+      if (!getAudioMimeForEntry(entry.normalizedName)) {
         return;
       }
       const key = entry.normalizedName.toLowerCase();
@@ -834,17 +1309,7 @@ export function inspectSteamScenePackage(
     };
 
     if (isPlainRecord(sceneJson)) {
-      const general = sceneJson["general"];
-      if (isPlainRecord(general) && isPlainRecord(general["orthogonalprojection"])) {
-        const ortho = general["orthogonalprojection"];
-        const w = parseSceneNumber(ortho["width"], 0);
-        const h = parseSceneNumber(ortho["height"], 0);
-        if (w > 0 && h > 0) {
-          orthoWidth = Math.round(w);
-          orthoHeight = Math.round(h);
-        }
-      }
-
+      ({ orthoWidth, orthoHeight } = extractOrthoProjection(sceneJson));
       const objects = sceneJson["objects"];
       if (Array.isArray(objects)) {
         for (const rawObj of objects) {
@@ -852,7 +1317,6 @@ export function inspectSteamScenePackage(
             continue;
           }
 
-          // Collect referenced sound entries even on non-visual objects
           const rawSound = unwrapSceneValue(rawObj["sound"]);
           if (Array.isArray(rawSound)) {
             for (const s of rawSound) {
@@ -868,16 +1332,13 @@ export function inspectSteamScenePackage(
           if (typeof imageRef !== "string" || imageRef.trim().length === 0) {
             continue;
           }
-
           if (!parseSceneBoolean(rawObj["visible"], true)) {
             continue;
           }
-
           const alpha = Math.max(0, Math.min(1, parseSceneNumber(rawObj["alpha"], 1)));
           if (alpha <= 0) {
             continue;
           }
-
           const [scaleX, scaleY] = parseSceneVec3(rawObj["scale"], [1, 1, 1]);
           if (scaleX === 0 || scaleY === 0) {
             continue;
@@ -894,88 +1355,48 @@ export function inspectSteamScenePackage(
           const texEntry = resolvedImage.entry;
           const asset = getOrInspectTex(texEntry);
           if (!asset || (asset.kind !== "image" && asset.kind !== "video")) {
-            const texDims = readTexHeaderDimensions(fd, fileSize, header.dataBase, texEntry);
-            const fallbackW = texDims?.width ?? (orthoWidth > 0 ? orthoWidth : 0);
-            const fallbackH = texDims?.height ?? (orthoHeight > 0 ? orthoHeight : 0);
-            const [rawW, rawH] = parseSceneVec2(rawObj["size"], [fallbackW, fallbackH]);
-            const effectiveW = rawW > 0 ? rawW : fallbackW;
-            const effectiveH = rawH > 0 ? rawH : fallbackH;
-            const coveredW = effectiveW * Math.abs(scaleX);
-            const coveredH = effectiveH * Math.abs(scaleY);
-            const coveredArea = coveredW * coveredH;
-            const orthoArea = orthoWidth > 0 && orthoHeight > 0 ? orthoWidth * orthoHeight : 0;
+            const texDims = readTexHeaderDimensionsSync(fd, fileSize, header, texEntry);
             if (
-              (orthoArea > 0 && coveredArea >= orthoArea * 0.6) ||
-              (orthoArea === 0 && coveredW >= 512 && coveredH >= 512)
+              isUnsupportedBackdropCoverage(
+                rawObj,
+                texDims,
+                scaleX,
+                scaleY,
+                orthoWidth,
+                orthoHeight
+              )
             ) {
               skippedUnsupportedBackdropCount += 1;
             }
             continue;
           }
 
-          const fallbackW = asset.width ?? (orthoWidth > 0 ? orthoWidth : 1920);
-          const fallbackH = asset.height ?? (orthoHeight > 0 ? orthoHeight : 1080);
-          const [sizeW, sizeH] = parseSceneVec2(rawObj["size"], [fallbackW, fallbackH]);
-          const effectiveW = sizeW > 0 ? sizeW : fallbackW;
-          const effectiveH = sizeH > 0 ? sizeH : fallbackH;
-
-          const baseOrthoW = orthoWidth > 0 ? orthoWidth : effectiveW;
-          const baseOrthoH = orthoHeight > 0 ? orthoHeight : effectiveH;
-          const [originX, originY] = parseSceneVec3(rawObj["origin"], [
-            baseOrthoW / 2,
-            baseOrthoH / 2,
-            0
-          ]);
-          const [, , angleZ] = parseSceneVec3(rawObj["angles"], [0, 0, 0]);
-          const [parallaxX, parallaxY] = parseSceneVec2(rawObj["parallaxDepth"], [0, 0]);
-          const effects = extractEffectTags(rawObj["effects"]);
-
-          const layerName =
-            typeof rawObj["name"] === "string" && rawObj["name"].trim().length > 0
-              ? rawObj["name"].trim()
-              : texEntry.normalizedName;
-
-          layers.push({
-            name: layerName,
-            assetIndex: asset.index,
-            kind: asset.kind,
-            originX,
-            originY,
-            width: effectiveW,
-            height: effectiveH,
-            scaleX,
-            scaleY,
-            angleZ,
-            alpha,
-            parallaxX,
-            parallaxY,
-            effects
-          });
+          layers.push(
+            buildSceneLayerFromObject(
+              rawObj,
+              texEntry,
+              asset,
+              scaleX,
+              scaleY,
+              alpha,
+              orthoWidth,
+              orthoHeight
+            )
+          );
         }
       }
     }
 
-    // Protect against rendering disassembled skeletal puppet UV atlases as flat 2D sprites
-    const hasDecodedVideoLayer = layers.some((layer) => layer.kind === "video");
-    if (skippedPuppetLayerCount > 0 && !hasDecodedVideoLayer) {
+    if (
+      shouldFallbackToPreview(
+        layers,
+        skippedPuppetLayerCount,
+        skippedUnsupportedBackdropCount,
+        orthoWidth,
+        orthoHeight
+      )
+    ) {
       return null;
-    }
-
-    // Protect against rendering partial overlays over black void when primary backdrop uses unsupported GPU compression (e.g. DXT1/DXT5)
-    if (skippedUnsupportedBackdropCount > 0 && !hasDecodedVideoLayer) {
-      const orthoArea = orthoWidth > 0 && orthoHeight > 0 ? orthoWidth * orthoHeight : 0;
-      const hasFullFrameOpaqueImage =
-        orthoArea > 0 &&
-        layers.some(
-          (layer) =>
-            layer.kind === "image" &&
-            layer.alpha >= 0.99 &&
-            layer.width * Math.abs(layer.scaleX) * (layer.height * Math.abs(layer.scaleY)) >=
-              orthoArea * 0.85
-        );
-      if (!hasFullFrameOpaqueImage) {
-        return null;
-      }
     }
 
     // Fallback: if scene.json yielded no renderable layers, pick the largest non-mask .tex asset
@@ -1029,67 +1450,305 @@ export function inspectSteamScenePackage(
       }
     }
 
-    if (layers.length === 0) {
-      return null;
-    }
-
-    // Collect any remaining sounds/* audio entries inside the package
-    for (const entry of header.entries) {
-      if (entry.normalizedName.toLowerCase().startsWith("sounds/")) {
-        addSoundEntry(entry);
-      }
-    }
-
-    const sounds: SteamSceneSound[] = [];
-    for (const soundEntry of orderedSoundEntries) {
-      const mimeType = getAudioMimeForEntry(soundEntry.normalizedName);
-      if (!mimeType) {
-        continue;
-      }
-      const slice: SteamSceneAssetSlice = {
-        index: assets.length,
-        entryName: soundEntry.normalizedName,
-        kind: "audio",
-        mimeType,
-        byteStart: header.dataBase + soundEntry.offset,
-        byteLength: soundEntry.length,
-        width: null,
-        height: null
-      };
-      assets.push(slice);
-      sounds.push({
-        name: soundEntry.normalizedName,
-        assetIndex: slice.index,
-        mimeType
-      });
-    }
-
-    const primaryLayer = layers[0]!;
-    if (orthoWidth <= 0 || orthoHeight <= 0) {
-      orthoWidth = Math.max(1, Math.round(primaryLayer.width));
-      orthoHeight = Math.max(1, Math.round(primaryLayer.height));
-    }
-
-    return {
+    return finalizeSceneManifest(
       pkgPath,
-      pkgMagic: header.magic,
-      pkgFileSize: fileSize,
-      pkgMtimeMs: stats.mtimeMs,
+      fileSize,
+      stats.mtimeMs,
+      header,
       orthoWidth,
       orthoHeight,
-      width: orthoWidth,
-      height: orthoHeight,
-      hasVideo: layers.some((layer) => layer.kind === "video"),
       layers,
-      sounds,
-      assets
-    };
+      assets,
+      orderedSoundEntries,
+      seenSoundKeys,
+      addSoundEntry
+    );
   } catch {
     return null;
   } finally {
     if (fd !== undefined) {
       try {
         closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
+  }
+}
+
+/**
+ * Non-blocking async version of `inspectSteamScenePackage` using 64 KB chunked
+ * `fs/promises` reads with zero synchronous syscalls on the Daemon event loop.
+ * Strictly enforces identical Puppet bone-mesh and DXT backdrop fallback rules.
+ */
+export async function inspectSteamScenePackageAsync(
+  pkgPath: string
+): Promise<SteamScenePackageManifest | null> {
+  let fh: NodeFSP.FileHandle | undefined;
+  try {
+    fh = await NodeFSP.open(pkgPath, "r");
+    const stats = await fh.stat();
+    if (!stats.isFile() || stats.size < 16) {
+      return null;
+    }
+    const fileSize = stats.size;
+
+    const header = await readPkgHeaderIndexAsync(fh, fileSize);
+    if (!header) {
+      return null;
+    }
+
+    const lookupEntry = buildEntryLookup(header.entries);
+    const jsonCache = new Map<string, unknown>();
+    const assets: SteamSceneAssetSlice[] = [];
+    const texAssetByKey = new Map<string, SteamSceneAssetSlice | null>();
+
+    const getOrInspectTex = async (
+      entry: SteamScenePkgEntry
+    ): Promise<SteamSceneAssetSlice | null> => {
+      const key = entry.normalizedName.toLowerCase();
+      if (texAssetByKey.has(key)) {
+        return texAssetByKey.get(key) ?? null;
+      }
+      const inspected = await inspectTexEntryAsync(fh!, fileSize, header, entry);
+      if (!inspected) {
+        texAssetByKey.set(key, null);
+        return null;
+      }
+      const slice: SteamSceneAssetSlice = {
+        index: assets.length,
+        ...inspected
+      };
+      assets.push(slice);
+      texAssetByKey.set(key, slice);
+      return slice;
+    };
+
+    const resolveTexEntryFromMaterialPath = async (
+      materialPath: string
+    ): Promise<SteamScenePkgEntry | undefined> => {
+      const matEntry = lookupEntry(materialPath);
+      const matJson = await readJsonEntryAsync(fh!, header, matEntry, jsonCache);
+      return resolveTexFromMaterialJson(matJson, lookupEntry);
+    };
+
+    const resolveObjectImage = async (imageRef: string): Promise<ResolvedObjectImage> => {
+      const clean = normalizeEntryPath(imageRef);
+      if (clean.length === 0) {
+        return { kind: "none" };
+      }
+      if (clean.toLowerCase().endsWith(".tex")) {
+        const direct = lookupEntry(clean);
+        return direct && !isMaskTexturePath(direct.normalizedName)
+          ? { kind: "tex", entry: direct }
+          : { kind: "none" };
+      }
+      const entry = lookupEntry(clean);
+      const json = await readJsonEntryAsync(fh!, header, entry, jsonCache);
+      if (!isPlainRecord(json)) {
+        return { kind: "none" };
+      }
+      if (json["solidlayer"] === true) {
+        return { kind: "none" };
+      }
+      if (typeof json["puppet"] === "string" && json["puppet"].trim().length > 0) {
+        return { kind: "puppet" };
+      }
+      let texEntry: SteamScenePkgEntry | undefined;
+      if (typeof json["material"] === "string" && json["material"].trim().length > 0) {
+        texEntry = await resolveTexEntryFromMaterialPath(json["material"]);
+      } else if (Array.isArray(json["passes"])) {
+        texEntry = resolveTexFromMaterialJson(json, lookupEntry);
+      }
+      return texEntry ? { kind: "tex", entry: texEntry } : { kind: "none" };
+    };
+
+    const sceneEntry = lookupEntry("scene.json");
+    const sceneJson = await readJsonEntryAsync(fh, header, sceneEntry, jsonCache);
+
+    let orthoWidth = 0;
+    let orthoHeight = 0;
+    let skippedPuppetLayerCount = 0;
+    let skippedUnsupportedBackdropCount = 0;
+    const layers: SteamSceneLayer[] = [];
+    const orderedSoundEntries: SteamScenePkgEntry[] = [];
+    const seenSoundKeys = new Set<string>();
+
+    const addSoundEntry = (entry: SteamScenePkgEntry | undefined) => {
+      if (!entry || entry.length <= 0) {
+        return;
+      }
+      if (!getAudioMimeForEntry(entry.normalizedName)) {
+        return;
+      }
+      const key = entry.normalizedName.toLowerCase();
+      if (seenSoundKeys.has(key)) {
+        return;
+      }
+      seenSoundKeys.add(key);
+      orderedSoundEntries.push(entry);
+    };
+
+    if (isPlainRecord(sceneJson)) {
+      ({ orthoWidth, orthoHeight } = extractOrthoProjection(sceneJson));
+      const objects = sceneJson["objects"];
+      if (Array.isArray(objects)) {
+        for (const rawObj of objects) {
+          if (!isPlainRecord(rawObj)) {
+            continue;
+          }
+
+          const rawSound = unwrapSceneValue(rawObj["sound"]);
+          if (Array.isArray(rawSound)) {
+            for (const s of rawSound) {
+              if (typeof s === "string") {
+                addSoundEntry(lookupEntry(s));
+              }
+            }
+          } else if (typeof rawSound === "string") {
+            addSoundEntry(lookupEntry(rawSound));
+          }
+
+          const imageRef = unwrapSceneValue(rawObj["image"]);
+          if (typeof imageRef !== "string" || imageRef.trim().length === 0) {
+            continue;
+          }
+          if (!parseSceneBoolean(rawObj["visible"], true)) {
+            continue;
+          }
+          const alpha = Math.max(0, Math.min(1, parseSceneNumber(rawObj["alpha"], 1)));
+          if (alpha <= 0) {
+            continue;
+          }
+          const [scaleX, scaleY] = parseSceneVec3(rawObj["scale"], [1, 1, 1]);
+          if (scaleX === 0 || scaleY === 0) {
+            continue;
+          }
+
+          const resolvedImage = await resolveObjectImage(imageRef);
+          if (resolvedImage.kind === "puppet") {
+            skippedPuppetLayerCount += 1;
+            continue;
+          }
+          if (resolvedImage.kind !== "tex") {
+            continue;
+          }
+          const texEntry = resolvedImage.entry;
+          const asset = await getOrInspectTex(texEntry);
+          if (!asset || (asset.kind !== "image" && asset.kind !== "video")) {
+            const texDims = await readTexHeaderDimensionsAsync(fh, fileSize, header, texEntry);
+            if (
+              isUnsupportedBackdropCoverage(
+                rawObj,
+                texDims,
+                scaleX,
+                scaleY,
+                orthoWidth,
+                orthoHeight
+              )
+            ) {
+              skippedUnsupportedBackdropCount += 1;
+            }
+            continue;
+          }
+
+          layers.push(
+            buildSceneLayerFromObject(
+              rawObj,
+              texEntry,
+              asset,
+              scaleX,
+              scaleY,
+              alpha,
+              orthoWidth,
+              orthoHeight
+            )
+          );
+        }
+      }
+    }
+
+    if (
+      shouldFallbackToPreview(
+        layers,
+        skippedPuppetLayerCount,
+        skippedUnsupportedBackdropCount,
+        orthoWidth,
+        orthoHeight
+      )
+    ) {
+      return null;
+    }
+
+    if (layers.length === 0) {
+      let bestSlice: SteamSceneAssetSlice | null = null;
+      let bestScore = -1;
+
+      for (const entry of header.entries) {
+        if (
+          !entry.normalizedName.toLowerCase().endsWith(".tex") ||
+          isMaskTexturePath(entry.normalizedName)
+        ) {
+          continue;
+        }
+        const slice = await getOrInspectTex(entry);
+        if (!slice || (slice.kind !== "image" && slice.kind !== "video")) {
+          continue;
+        }
+        const area = (slice.width ?? 0) * (slice.height ?? 0);
+        const videoBonus = slice.kind === "video" ? 1e12 : 0;
+        const score = videoBonus + area + slice.byteLength / 1e6;
+        if (score > bestScore) {
+          bestScore = score;
+          bestSlice = slice;
+        }
+      }
+
+      if (bestSlice) {
+        const fallbackW = bestSlice.width ?? (orthoWidth > 0 ? orthoWidth : 1920);
+        const fallbackH = bestSlice.height ?? (orthoHeight > 0 ? orthoHeight : 1080);
+        if (orthoWidth <= 0 || orthoHeight <= 0) {
+          orthoWidth = fallbackW;
+          orthoHeight = fallbackH;
+        }
+        layers.push({
+          name: bestSlice.entryName,
+          assetIndex: bestSlice.index,
+          kind: bestSlice.kind === "video" ? "video" : "image",
+          originX: orthoWidth / 2,
+          originY: orthoHeight / 2,
+          width: orthoWidth,
+          height: orthoHeight,
+          scaleX: 1,
+          scaleY: 1,
+          angleZ: 0,
+          alpha: 1,
+          parallaxX: 0,
+          parallaxY: 0,
+          effects: []
+        });
+      }
+    }
+
+    return finalizeSceneManifest(
+      pkgPath,
+      fileSize,
+      stats.mtimeMs,
+      header,
+      orthoWidth,
+      orthoHeight,
+      layers,
+      assets,
+      orderedSoundEntries,
+      seenSoundKeys,
+      addSoundEntry
+    );
+  } catch {
+    return null;
+  } finally {
+    if (fh !== undefined) {
+      try {
+        await fh.close();
       } catch {
         // ignore close failure
       }

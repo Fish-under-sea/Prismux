@@ -26,6 +26,7 @@
     "@prismux/cordis-kernel": "workspace:*",
     "@prismux/memory-core": "workspace:*",
     "@prismux/sync-vault": "workspace:*",
+    "@prismux/wallpaper": "workspace:*",
     "ws": "^8.18.0"
   },
   "devDependencies": {
