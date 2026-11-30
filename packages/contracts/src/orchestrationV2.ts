@@ -1562,7 +1562,7 @@ const OrchestrationV2PlanArtifactBaseFields = {
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   nodeId: NodeId,
-  status: Schema.Literals(["draft", "active", "completed", "superseded"]),
+  status: Schema.Literals(["draft", "active", "completed", "superseded", "stale"]),
   detailInTurnItem: Schema.optional(Schema.Literal(true)),
 } as const;
 

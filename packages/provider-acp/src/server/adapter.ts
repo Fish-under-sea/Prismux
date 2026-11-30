@@ -1997,6 +1997,7 @@ interface ActiveAcpTurn {
         readonly nativeItemId: string;
         readonly ordinal: number;
       };
+      lastUpdatedRunId: ActiveAcpTurn["input"]["runId"];
       latest: OrchestrationV2PlanArtifact | null;
     }
   >;
@@ -5419,6 +5420,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 nativeItemId,
                 ordinal: yield* resolveItemOrdinal(context, nativeItemId),
               },
+              lastUpdatedRunId: context.input.runId,
               latest: null,
             };
           }
@@ -5485,8 +5487,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             };
           }
           planState.latest = plan;
+          if (update.kind !== "removed") {
+            planState.lastUpdatedRunId = context.input.runId;
+          }
           plans.set(update.nativePlanId, planState);
-          const completed = plan.status === "completed" || plan.status === "superseded";
+          const completed =
+            plan.status === "completed" || plan.status === "superseded" || plan.status === "stale";
           const nodeKind = plan.kind === "todo_list" ? "todo_list" : "plan";
           yield* emitProviderEvent({
             type: "node.updated",
@@ -9109,6 +9115,108 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
+        const terminalizeOpenTodoPlans = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          settledStatus: "completed" | "interrupted" | "failed" | "cancelled",
+          now: DateTime.Utc,
+        ) {
+          const terminalStatus =
+            settledStatus === "interrupted" || settledStatus === "cancelled"
+              ? ("interrupted" as const)
+              : settledStatus === "failed"
+                ? ("failed" as const)
+                : ("completed" as const);
+          const seenPlanIds = new Set<OrchestrationV2PlanArtifact["id"]>();
+          const planMaps = [context.plans, plansBySessionId.get(context.nativeThreadId)];
+          for (const planMap of planMaps) {
+            if (planMap === undefined) continue;
+            for (const planState of planMap.values()) {
+              if (seenPlanIds.has(planState.id)) continue;
+              seenPlanIds.add(planState.id);
+              const latest = planState.latest;
+              if (
+                latest === null ||
+                latest.kind !== "todo_list" ||
+                latest.status !== "active" ||
+                (planState.origin.runId !== context.input.runId &&
+                  planState.lastUpdatedRunId !== context.input.runId)
+              ) {
+                continue;
+              }
+              const allStepsCompleted =
+                latest.steps.length > 0 &&
+                latest.steps.every((step) => step.status === "completed");
+              if (allStepsCompleted) continue;
+
+              const { origin } = planState;
+              const nodeId = providerNodeId(origin.nativeItemId);
+              const turnItemId = providerTurnItemId(origin.nativeItemId);
+              const nativeItemRef = {
+                driver,
+                nativeId: origin.nativeItemId,
+                strength: "weak" as const,
+              };
+              const stalePlan: OrchestrationV2PlanArtifact = {
+                ...latest,
+                status: "stale",
+              };
+              planState.latest = stalePlan;
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver,
+                node: {
+                  id: nodeId,
+                  threadId: context.input.threadId,
+                  runId: origin.runId,
+                  parentNodeId: origin.rootNodeId,
+                  rootNodeId: origin.rootNodeId,
+                  kind: "todo_list",
+                  status: terminalStatus,
+                  countsForRun: false,
+                  providerThreadId: origin.providerThreadId,
+                  providerTurnId: origin.providerTurnId,
+                  nativeItemRef,
+                  runtimeRequestId: null,
+                  checkpointScopeId: null,
+                  startedAt: planState.startedAt,
+                  completedAt: now,
+                },
+              });
+              yield* emitProviderEvent({
+                type: "plan.updated",
+                driver,
+                plan: stalePlan,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  id: turnItemId,
+                  threadId: context.input.threadId,
+                  runId: origin.runId,
+                  nodeId,
+                  providerThreadId: origin.providerThreadId,
+                  providerTurnId: origin.providerTurnId,
+                  nativeItemRef,
+                  parentItemId: null,
+                  ordinal: origin.ordinal,
+                  status: terminalStatus,
+                  title: null,
+                  startedAt: planState.startedAt,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "todo_list" as const,
+                  planId: planState.id,
+                  steps: stalePlan.steps,
+                  ...(stalePlan.explanation === undefined
+                    ? {}
+                    : { explanation: stalePlan.explanation }),
+                },
+              });
+            }
+          }
+        });
+
         /**
          * `cancelAfterPromptStarts`: waits until the agent started the prompt or the
          * bound passed since `session/prompt` (since Stop, if none was sent). False
@@ -9242,6 +9350,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* markSessionCompacted(context.nativeThreadId);
           }
           const now = yield* DateTime.now;
+          yield* terminalizeOpenTodoPlans(context, settledStatus, now);
           if (
             compactsContext &&
             isCompactionMessage(context.input.message) &&

@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -19,6 +20,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  type PlanId,
   type ProviderSessionId,
   type ProviderThreadId,
   type ProviderTurnId,
@@ -156,6 +158,112 @@ export function selectInheritedBackgroundTurnItems(input: {
 }
 
 type SubagentTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }>;
+type TodoListPlanArtifact = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
+type TodoListTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "todo_list" }>;
+
+type OpenRunOwnedTodoPlanProjection = {
+  readonly plans: ReadonlyMap<PlanId, TodoListPlanArtifact>;
+  readonly nodes: ReadonlyMap<NodeId, OrchestrationV2ExecutionNode>;
+  readonly turnItems: ReadonlyMap<TurnItemId, TodoListTurnItem>;
+};
+
+function emptyOpenRunOwnedTodoPlanProjection(): OpenRunOwnedTodoPlanProjection {
+  return {
+    plans: new Map(),
+    nodes: new Map(),
+    turnItems: new Map(),
+  };
+}
+
+function isTodoListAllCompleted(steps: TodoListPlanArtifact["steps"]): boolean {
+  return steps.length > 0 && steps.every((step) => step.status === "completed");
+}
+
+function todoPlanTerminalRowStatus(
+  status: ProviderTerminalEvent["status"],
+): "completed" | "failed" | "interrupted" {
+  return status === "interrupted" || status === "cancelled"
+    ? "interrupted"
+    : status === "failed"
+      ? "failed"
+      : "completed";
+}
+
+const terminalizeOpenRunOwnedTodoPlans = Effect.fn(
+  "RunExecutionService.terminalizeOpenRunOwnedTodoPlans",
+)(function* (input: {
+  readonly run: OrchestrationV2Run;
+  readonly open: OpenRunOwnedTodoPlanProjection;
+  readonly status: ProviderTerminalEvent["status"];
+  readonly completedAt: DateTime.Utc;
+  readonly allocateEventId: () => Effect.Effect<EventId, IdAllocator.IdAllocatorV2AllocationError>;
+}): Effect.fn.Return<
+  ReadonlyArray<OrchestrationV2DomainEvent>,
+  IdAllocator.IdAllocatorV2AllocationError
+> {
+  const events: Array<OrchestrationV2DomainEvent> = [];
+  const terminalRowStatus = todoPlanTerminalRowStatus(input.status);
+  for (const plan of input.open.plans.values()) {
+    if (
+      plan.kind !== "todo_list" ||
+      plan.status !== "active" ||
+      isTodoListAllCompleted(plan.steps)
+    ) {
+      continue;
+    }
+    const openNode = input.open.nodes.get(plan.nodeId);
+    if (openNode !== undefined && isOpenExecutionNodeStatus(openNode.status)) {
+      events.push({
+        id: yield* input.allocateEventId(),
+        type: "node.updated",
+        threadId: openNode.threadId,
+        runId: openNode.runId ?? input.run.id,
+        nodeId: openNode.id,
+        providerInstanceId: input.run.providerInstanceId,
+        occurredAt: input.completedAt,
+        payload: {
+          ...openNode,
+          status: terminalRowStatus,
+          completedAt: input.completedAt,
+        },
+      });
+    }
+    events.push({
+      id: yield* input.allocateEventId(),
+      type: "plan.updated",
+      threadId: plan.threadId,
+      runId: plan.runId ?? input.run.id,
+      nodeId: plan.nodeId,
+      providerInstanceId: input.run.providerInstanceId,
+      occurredAt: input.completedAt,
+      payload: {
+        ...plan,
+        status: "stale",
+      },
+    });
+    for (const turnItem of input.open.turnItems.values()) {
+      if (turnItem.planId !== plan.id || isSettledTurnItemStatus(turnItem.status)) {
+        continue;
+      }
+      events.push({
+        id: yield* input.allocateEventId(),
+        type: "turn-item.updated",
+        threadId: turnItem.threadId,
+        runId: turnItem.runId ?? input.run.id,
+        ...(turnItem.nodeId === null ? {} : { nodeId: turnItem.nodeId }),
+        providerInstanceId: input.run.providerInstanceId,
+        occurredAt: input.completedAt,
+        payload: {
+          ...turnItem,
+          status: terminalRowStatus,
+          completedAt: input.completedAt,
+          updatedAt: input.completedAt,
+        },
+      });
+    }
+  }
+  return events;
+});
 
 // Tool calls that only a live provider process can end.
 const processBoundToolCallTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
@@ -741,6 +849,7 @@ export const layer: Layer.Layer<
         readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
         readonly openRunOwnedSubagents?: OpenRunOwnedSubagentProjection;
         readonly openRunOwnedSubagentsTerminal?: ProviderTerminalEvent;
+        readonly openRunOwnedTodoPlans?: OpenRunOwnedTodoPlanProjection;
         // Root turn snapshot written with the run when T3 ends the run itself.
         readonly abandonedProviderTurn?: OrchestrationV2ProviderTurn;
         // Stored root tool calls still open when the provider runtime was lost; nothing else ends them.
@@ -846,6 +955,16 @@ export const layer: Layer.Layer<
                 allocateEventId,
               })
             : [];
+        const staleTodoPlanEvents =
+          input.openRunOwnedTodoPlans !== undefined && input.openRunOwnedTodoPlans.plans.size > 0
+            ? yield* terminalizeOpenRunOwnedTodoPlans({
+                run: input.run,
+                open: input.openRunOwnedTodoPlans,
+                status: input.terminal.status,
+                completedAt,
+                allocateEventId,
+              })
+            : [];
         const persistedStatus =
           input.terminal.status === "completed" ? "waiting" : input.terminal.status;
         // Omit delegatedCompletion; the startup snapshot must not overwrite newer acknowledgements, successors, or Stop barriers.
@@ -895,6 +1014,7 @@ export const layer: Layer.Layer<
               : [],
           events: [
             ...cascadedSubagentEvents,
+            ...staleTodoPlanEvents,
             ...(yield* interruptLostToolCalls({
               run: input.run,
               toolCalls: input.lostToolCalls ?? [],
@@ -1286,6 +1406,7 @@ export const layer: Layer.Layer<
           ReadonlySet<OrchestrationV2TurnItem["id"]>
         >(new Set(inheritedBackgroundTurnItemsById.keys()));
         const openRunOwnedSubagents = yield* Ref.make(emptyOpenRunOwnedSubagentProjection());
+        const openRunOwnedTodoPlans = yield* Ref.make(emptyOpenRunOwnedTodoPlanProjection());
         // Open tool calls on the root thread, to end from their stored rows if the runtime is lost.
         const openRootToolCalls = new Set<TurnItemId>();
         // The last stored root snapshot still reports background work, by flag or task roster.
@@ -1312,6 +1433,7 @@ export const layer: Layer.Layer<
           }
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
+          const openTodoPlans = yield* Ref.get(openRunOwnedTodoPlans);
           const writeTerminal = Effect.fnUntraced(
             function* (settledTerminal: ProviderTerminalEvent) {
               const restoredHandoffs =
@@ -1347,6 +1469,7 @@ export const layer: Layer.Layer<
                   : { loadRunInterruptReason: input.loadRunInterruptReason }),
                 openRunOwnedSubagents: openSubagents,
                 openRunOwnedSubagentsTerminal: terminal,
+                openRunOwnedTodoPlans: openTodoPlans,
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
@@ -1369,6 +1492,7 @@ export const layer: Layer.Layer<
           if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
             yield* writeTerminal(terminal);
           }
+          yield* Ref.set(openRunOwnedTodoPlans, emptyOpenRunOwnedTodoPlanProjection());
           if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());
             idleFlushClosed = true;
@@ -1554,7 +1678,33 @@ export const layer: Layer.Layer<
               });
             }
           }
+          if (event.type === "plan.updated") {
+            if (event.plan.kind === "todo_list" && event.plan.threadId === input.run.threadId) {
+              const todoPlan = event.plan;
+              yield* Ref.update(openRunOwnedTodoPlans, (current) => {
+                const plans = new Map(current.plans);
+                if (todoPlan.status === "active" && !isTodoListAllCompleted(todoPlan.steps)) {
+                  plans.set(todoPlan.id, todoPlan);
+                } else {
+                  plans.delete(todoPlan.id);
+                }
+                return { ...current, plans };
+              });
+            }
+          }
           if (event.type === "node.updated") {
+            if (event.node.kind === "todo_list" && event.node.threadId === input.run.threadId) {
+              const todoNode = event.node;
+              yield* Ref.update(openRunOwnedTodoPlans, (current) => {
+                const nodes = new Map(current.nodes);
+                if (isOpenExecutionNodeStatus(todoNode.status)) {
+                  nodes.set(todoNode.id, todoNode);
+                } else {
+                  nodes.delete(todoNode.id);
+                }
+                return { ...current, nodes };
+              });
+            }
             const belongsToRootSubagent =
               event.node.kind === "subagent" && event.node.runId === input.run.id;
             const belongsToOwnedChildThread =
@@ -1638,6 +1788,21 @@ export const layer: Layer.Layer<
                   turnItems.set(subagentItem.subagentId, subagentItem);
                 }
                 return { ...withLink, turnItems };
+              });
+            }
+            if (
+              event.turnItem.type === "todo_list" &&
+              event.turnItem.threadId === input.run.threadId
+            ) {
+              const todoItem = event.turnItem;
+              yield* Ref.update(openRunOwnedTodoPlans, (current) => {
+                const turnItems = new Map(current.turnItems);
+                if (isSettledTurnItemStatus(todoItem.status)) {
+                  turnItems.delete(todoItem.id);
+                } else {
+                  turnItems.set(todoItem.id, todoItem);
+                }
+                return { ...current, turnItems };
               });
             }
           }
@@ -2164,6 +2329,7 @@ export const layer: Layer.Layer<
                       : null;
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
                   const openSubagents = yield* Ref.get(openRunOwnedSubagents);
+                  const openTodoPlans = yield* Ref.get(openRunOwnedTodoPlans);
                   const droppedPrompt =
                     (yield* Ref.get(terminalEvent))?.promptDropped === true ||
                     rootProviderTurn?.promptDropped === true;
@@ -2195,6 +2361,7 @@ export const layer: Layer.Layer<
                       expectedStatus: "running",
                     },
                     openRunOwnedSubagents: openSubagents,
+                    openRunOwnedTodoPlans: openTodoPlans,
                     ...(abandonedProviderTurn === null ? {} : { abandonedProviderTurn }),
                     ...(recoveredHandoffs === undefined
                       ? {}
@@ -2358,8 +2525,11 @@ export const layer: Layer.Layer<
               Effect.flatMap((providerThread) =>
                 Ref.get(latestTurnItemOrdinal).pipe(
                   Effect.flatMap((latestItemOrdinal) =>
-                    Ref.get(openRunOwnedSubagents).pipe(
-                      Effect.flatMap((openSubagents) =>
+                    Effect.all([
+                      Ref.get(openRunOwnedSubagents),
+                      Ref.get(openRunOwnedTodoPlans),
+                    ]).pipe(
+                      Effect.flatMap(([openSubagents, openTodoPlans]) =>
                         writeFinalRunEvents({
                           run: input.run,
                           rootNode: input.rootNode,
@@ -2371,6 +2541,7 @@ export const layer: Layer.Layer<
                             expectedStatus: "running",
                           },
                           openRunOwnedSubagents: openSubagents,
+                          openRunOwnedTodoPlans: openTodoPlans,
                           terminal: makeFailedTerminalEvent(
                             makeProviderFailure({
                               cause: Cause.squash(cause),

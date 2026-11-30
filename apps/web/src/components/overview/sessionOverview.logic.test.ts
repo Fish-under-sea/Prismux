@@ -525,6 +525,107 @@ describe("sessionOverview.logic", () => {
     expect(parsedAll.items[1]?.status).toBe("running");
   });
 
+  it("filters stale and settled-run unfinished todo_list goals in activeOnly mode and marks them unsynced when showing all", () => {
+    const stalePlanProjection = createBaseProjection({
+      runs: [
+        {
+          id: RunId.make("run-settled"),
+          ordinal: 1,
+          status: "completed",
+        },
+      ] as unknown as OrchestrationV2ThreadProjection["runs"],
+      plans: [
+        {
+          id: PlanId.make("plan-stale"),
+          runId: RunId.make("run-settled"),
+          kind: "todo_list",
+          status: "stale",
+          steps: [
+            { id: "s1", text: "排查根因", status: "running" },
+            { id: "s2", text: "补齐测试", status: "pending" },
+          ],
+        },
+      ] as unknown as OrchestrationV2ThreadProjection["plans"],
+      turnItems: [
+        {
+          id: TurnItemId.make("item-stale-todo"),
+          runId: RunId.make("run-settled"),
+          type: "todo_list",
+          planId: PlanId.make("plan-stale"),
+          steps: [
+            { id: "s1", text: "排查根因", status: "running" },
+            { id: "s2", text: "补齐测试", status: "pending" },
+          ],
+        },
+      ] as unknown as OrchestrationV2ThreadProjection["turnItems"],
+    });
+
+    const staleActiveOnly = extractOverviewGoals({
+      projection: stalePlanProjection,
+      activeOnly: true,
+    });
+    expect(staleActiveOnly.items).toEqual([]);
+    expect(staleActiveOnly.totalCount).toBe(0);
+    expect(staleActiveOnly.completedCount).toBe(0);
+    expect(staleActiveOnly.allCompleted).toBe(false);
+    expect(staleActiveOnly.stale).toBe(true);
+    expect(staleActiveOnly.statusLabel).toBe("未同步（运行已结束）");
+
+    const staleShowAll = extractOverviewGoals({
+      projection: stalePlanProjection,
+      activeOnly: false,
+    });
+    expect(staleShowAll.items).toHaveLength(2);
+    expect(staleShowAll.completedCount).toBe(0);
+    expect(staleShowAll.totalCount).toBe(2);
+    expect(staleShowAll.allCompleted).toBe(false);
+    expect(staleShowAll.stale).toBe(true);
+    expect(staleShowAll.statusLabel).toBe("未同步（运行已结束）");
+    expect(staleShowAll.items.every((item) => item.status !== "completed")).toBe(true);
+    expect(staleShowAll.items.every((item) => item.status !== "running")).toBe(true);
+
+    // Legacy statev2.sqlite row: status still "active" while its owning run is completed.
+    const legacyProjection = createBaseProjection({
+      runs: [
+        {
+          id: RunId.make("run-legacy"),
+          ordinal: 1,
+          status: "completed",
+        },
+      ] as unknown as OrchestrationV2ThreadProjection["runs"],
+      plans: [
+        {
+          id: PlanId.make("plan-legacy-active"),
+          runId: RunId.make("run-legacy"),
+          kind: "todo_list",
+          status: "active",
+          steps: [
+            { id: "s1", text: "步骤 1", status: "completed" },
+            { id: "s2", text: "步骤 2", status: "running" },
+            { id: "s3", text: "步骤 3", status: "pending" },
+          ],
+        },
+      ] as unknown as OrchestrationV2ThreadProjection["plans"],
+    });
+
+    const legacyActiveOnly = extractOverviewGoals({
+      projection: legacyProjection,
+      activeOnly: true,
+    });
+    expect(legacyActiveOnly.items).toEqual([]);
+    expect(legacyActiveOnly.totalCount).toBe(0);
+    expect(legacyActiveOnly.completedCount).toBe(1);
+    expect(legacyActiveOnly.allCompleted).toBe(false);
+    expect(legacyActiveOnly.stale).toBe(true);
+
+    const legacyShowAll = extractOverviewGoals({ projection: legacyProjection, activeOnly: false });
+    expect(legacyShowAll.items).toHaveLength(3);
+    expect(legacyShowAll.completedCount).toBe(1);
+    expect(legacyShowAll.totalCount).toBe(3);
+    expect(legacyShowAll.allCompleted).toBe(false);
+    expect(legacyShowAll.stale).toBe(true);
+  });
+
   it("extracts artifacts, always skipping superseded plans and hiding completed plans by default", () => {
     const projection = createBaseProjection({
       plans: [
@@ -669,7 +770,12 @@ describe("sessionOverview.logic", () => {
     const projection = createBaseProjection({
       messages: [
         { id: MessageId.make("u1"), role: "user", text: "帮我重构右侧概览面板", attachments: [] },
-        { id: MessageId.make("a1"), role: "assistant", text: "好的，已规划 8 大区块。", attachments: [] },
+        {
+          id: MessageId.make("a1"),
+          role: "assistant",
+          text: "好的，已规划 8 大区块。",
+          attachments: [],
+        },
       ] as unknown as OrchestrationV2ThreadProjection["messages"],
     });
     const summary = buildSideQuestionContextSummary({

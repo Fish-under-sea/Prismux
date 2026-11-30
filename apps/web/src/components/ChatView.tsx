@@ -4418,6 +4418,7 @@ export default function ChatView(props: ChatViewProps) {
                         variant="dock"
                         plans={serverProjection?.plans}
                         turnItems={serverProjection?.turnItems}
+                        runs={serverProjection?.runs}
                         turnStartedAtMs={
                           activeWorkStartedAt && Number.isFinite(Date.parse(activeWorkStartedAt))
                             ? Date.parse(activeWorkStartedAt)

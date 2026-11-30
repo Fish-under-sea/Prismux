@@ -12177,4 +12177,170 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
     }),
   );
+
+  it.effect(
+    "retains the latest run's stale todo_list in snapshot windows but stops dragging it after a newer run",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("thread:stale-todo-window");
+        const projectId = ProjectId.make("project:stale-todo-window");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const modelSelection = { instanceId: providerInstanceId, model: "gpt-5.4" } as const;
+        const now = DateTime.makeUnsafe("2026-11-30T00:00:00.000Z");
+
+        yield* store.apply({
+          id: EventId.make("event:stale-todo-window:thread"),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: threadId,
+            projectId,
+            title: "Stale Todo Window",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: threadId,
+            },
+            forkedFrom: null,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+            lastVisitedAt: null,
+            archivedAt: null,
+            deletedAt: null,
+            settledOverride: null,
+            settledAt: null,
+          },
+        });
+
+        const addRun = (ordinal: number) => {
+          const runId = RunId.make(`run:stale-todo-window:${ordinal}`);
+          const rootNodeId = NodeId.make(`node:stale-todo-window:root:${ordinal}`);
+          const itemId = TurnItemId.make(`item:stale-todo-window:msg:${ordinal}`);
+          return Effect.gen(function* () {
+            yield* store.apply({
+              id: EventId.make(`event:stale-todo-window:run:${ordinal}`),
+              type: "run.created",
+              threadId,
+              runId,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal,
+                providerInstanceId,
+                modelSelection,
+                providerThreadId: null,
+                userMessageId: MessageId.make(`message:stale-todo-window:user:${ordinal}`),
+                rootNodeId,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            });
+            yield* store.apply({
+              id: EventId.make(`event:stale-todo-window:item:${ordinal}`),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              occurredAt: now,
+              payload: {
+                id: itemId,
+                type: "assistant_message",
+                threadId,
+                runId,
+                nodeId: rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: ordinal * 10,
+                status: "completed",
+                title: null,
+                messageId: MessageId.make(`message:stale-todo-window:assistant:${ordinal}`),
+                text: `Reply ${ordinal}`,
+                streaming: false,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+            return { runId, rootNodeId };
+          });
+        };
+
+        const run1 = yield* addRun(1);
+        const run2 = yield* addRun(2);
+        const legacyActivePlanId = PlanId.make("plan:stale-todo-window:legacy-active");
+        const stalePlanId = PlanId.make("plan:stale-todo-window:stale");
+        yield* store.apply({
+          id: EventId.make("event:stale-todo-window:plan:legacy"),
+          type: "plan.updated",
+          threadId,
+          runId: run1.runId,
+          nodeId: NodeId.make("node:stale-todo-window:todo:1"),
+          occurredAt: now,
+          payload: {
+            id: legacyActivePlanId,
+            threadId,
+            runId: run1.runId,
+            nodeId: NodeId.make("node:stale-todo-window:todo:1"),
+            status: "active",
+            kind: "todo_list",
+            steps: [{ id: "1", text: "Old unfinished step", status: "pending" }],
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:stale-todo-window:plan:stale"),
+          type: "plan.updated",
+          threadId,
+          runId: run2.runId,
+          nodeId: NodeId.make("node:stale-todo-window:todo:2"),
+          occurredAt: now,
+          payload: {
+            id: stalePlanId,
+            threadId,
+            runId: run2.runId,
+            nodeId: NodeId.make("node:stale-todo-window:todo:2"),
+            status: "stale",
+            kind: "todo_list",
+            steps: [{ id: "1", text: "Run 2 unsynced step", status: "running" }],
+          },
+        });
+
+        // While run2 is the latest run, its stale todo_list remains readable in the latest window.
+        const latestWindow = (yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 1 }))
+          .projection;
+        assert.deepEqual(
+          latestWindow.plans.map((plan) => ({ id: plan.id, status: plan.status })),
+          [{ id: stalePlanId, status: "stale" }],
+        );
+
+        // Once run3 executes without a todo_list, run2's stale plan (and run1's legacy active plan)
+        // must not be dragged into run3's non-adjacent window.
+        yield* addRun(3);
+        const afterNewRunWindow = (yield* store.getThreadSnapshotWindow(threadId, { rowLimit: 1 }))
+          .projection;
+        assert.deepEqual(
+          afterNewRunWindow.plans.map((plan) => plan.id),
+          [],
+        );
+      }),
+  );
 });

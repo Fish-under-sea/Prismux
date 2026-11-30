@@ -1,6 +1,7 @@
 import {
   MessageId,
   NodeId,
+  PlanId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -1018,5 +1019,74 @@ describe("threadHistoryPaging", () => {
       markdown: "",
       detailInTurnItem: true,
     });
+  });
+
+  it("keeps the latest run's stale todo_list readable without dragging older stale or settled-run active plans into non-adjacent windows", () => {
+    const run1 = RunId.make("run-stale-1");
+    const run2 = RunId.make("run-stale-2");
+    const run3 = RunId.make("run-stale-3");
+    const rows = Array.from({ length: 6 }, (_, index) => {
+      const row = makeRow(index);
+      const runId = index < 2 ? run1 : index < 4 ? run2 : run3;
+      return { ...row, item: { ...row.item, runId } };
+    });
+
+    // Case 1: Latest run (run2) owns a stale todo_list whose turn item is outside the 1-row tail.
+    const latestStaleProjection = {
+      ...makeProjection(rows.slice(0, 4)),
+      runs: [
+        { id: run1, ordinal: 1, status: "completed", startedAt: NOW },
+        { id: run2, ordinal: 2, status: "completed", startedAt: NOW },
+      ],
+      plans: [
+        {
+          id: PlanId.make("plan-run1-legacy-active"),
+          threadId: THREAD,
+          runId: run1,
+          nodeId: NodeId.make("node-run1-todo"),
+          status: "active",
+          kind: "todo_list",
+          steps: [{ id: "1", text: "Legacy old step", status: "pending" }],
+        },
+        {
+          id: PlanId.make("plan-run2-stale"),
+          threadId: THREAD,
+          runId: run2,
+          nodeId: NodeId.make("node-run2-todo"),
+          status: "stale",
+          kind: "todo_list",
+          steps: [{ id: "1", text: "Latest stale step", status: "running" }],
+        },
+      ],
+    } as unknown as ReturnType<typeof makeProjection>;
+
+    const latestBounded = buildBoundedThreadProjection({
+      projection: latestStaleProjection,
+      snapshotSequence: 9,
+      policy: { maxItems: 1, maxEncodedBytes: 10_000_000 },
+    });
+    expect(latestBounded.projection.plans.map((plan) => plan.id)).toEqual([
+      PlanId.make("plan-run2-stale"),
+    ]);
+    expect(latestBounded.projection.plans[0]?.status).toBe("stale");
+
+    // Case 2: A newer run (run3) has executed without a todo_list; older stale & legacy-active
+    // plans from run1/run2 must not be dragged into run3's non-adjacent window.
+    const newerRunProjection = {
+      ...makeProjection(rows),
+      runs: [
+        { id: run1, ordinal: 1, status: "completed", startedAt: NOW },
+        { id: run2, ordinal: 2, status: "completed", startedAt: NOW },
+        { id: run3, ordinal: 3, status: "completed", startedAt: NOW },
+      ],
+      plans: latestStaleProjection.plans,
+    } as unknown as ReturnType<typeof makeProjection>;
+
+    const newerBounded = buildBoundedThreadProjection({
+      projection: newerRunProjection,
+      snapshotSequence: 10,
+      policy: { maxItems: 1, maxEncodedBytes: 10_000_000 },
+    });
+    expect(newerBounded.projection.plans).toEqual([]);
   });
 });

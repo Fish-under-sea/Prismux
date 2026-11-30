@@ -2,6 +2,7 @@ import {
   CheckCircle2Icon,
   ChevronRightIcon,
   MinusCircleIcon,
+  PauseCircleIcon,
   XCircleIcon,
 } from "lucide-react";
 import { memo, useEffect, useId, useState } from "react";
@@ -14,6 +15,7 @@ import {
   extractTodoChecklistFromTurnItem,
   extractTodoChecklistFromWorkEntry,
   type AgyTodoChecklistSnapshot,
+  type AgyTodoRunLike,
   type AgyTodoStep,
   type AgyTodoTurnItemLike,
 } from "./AgyTodoChecklist.logic";
@@ -35,10 +37,12 @@ export function AgyProgressRing({
   progressRatio,
   allCompleted,
   hasFailed = false,
+  isStale = false,
 }: {
   readonly progressRatio: number;
   readonly allCompleted: boolean;
   readonly hasFailed?: boolean | undefined;
+  readonly isStale?: boolean | undefined;
 }) {
   const clamped = Math.max(0, Math.min(1, progressRatio));
   const dashOffset = RING_CIRCUMFERENCE * (1 - clamped);
@@ -50,11 +54,13 @@ export function AgyProgressRing({
         "size-3.5 shrink-0",
         allCompleted
           ? "text-success-foreground"
-          : hasFailed
-            ? "text-destructive"
-            : "text-primary",
+          : isStale
+            ? "text-warning-foreground/75"
+            : hasFailed
+              ? "text-destructive"
+              : "text-primary",
       )}
-      data-agy-progress-ring={allCompleted ? "completed" : "active"}
+      data-agy-progress-ring={allCompleted ? "completed" : isStale ? "stale" : "active"}
     >
       <circle
         cx="8"
@@ -126,8 +132,10 @@ export function AgyFourDotActivityIcon() {
 
 function AgyStepRow({
   step,
+  isStale = false,
 }: {
   readonly step: AgyTodoStep;
+  readonly isStale?: boolean | undefined;
 }) {
   return (
     <li
@@ -144,7 +152,15 @@ function AgyStepRow({
           className="mt-0.5 size-3.5 shrink-0 text-success-foreground"
         />
       ) : step.status === "in_progress" ? (
-        <AgyFourDotActivityIcon />
+        isStale ? (
+          <PauseCircleIcon
+            aria-hidden="true"
+            data-agy-step-indicator="stale_in_progress"
+            className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/70"
+          />
+        ) : (
+          <AgyFourDotActivityIcon />
+        )
       ) : step.status === "failed" ? (
         <XCircleIcon
           aria-hidden="true"
@@ -167,7 +183,8 @@ function AgyStepRow({
       <span
         className={cn(
           "min-w-0 flex-1 break-words",
-          step.status === "in_progress" && "font-semibold text-foreground",
+          step.status === "in_progress" &&
+            (isStale ? "text-foreground/75" : "font-semibold text-foreground"),
           step.status === "completed" && "text-muted-foreground",
           step.status === "pending" && "text-foreground/80",
           step.status === "failed" && "font-medium text-destructive",
@@ -186,6 +203,8 @@ export interface AgyTodoChecklistProps {
   readonly plans?: ReadonlyArray<OrchestrationV2PlanArtifact> | null | undefined;
   readonly turnItems?: ReadonlyArray<AgyTodoTurnItemLike> | null | undefined;
   readonly workEntries?: ReadonlyArray<WorkLogEntry> | null | undefined;
+  readonly runs?: ReadonlyArray<AgyTodoRunLike> | null | undefined;
+  readonly latestRunId?: string | null | undefined;
   readonly turnItem?: AgyTodoTurnItemLike | null | undefined;
   readonly workEntry?: WorkLogEntry | null | undefined;
   readonly turnStartedAtMs?: number | null | undefined;
@@ -201,6 +220,8 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
   plans,
   turnItems,
   workEntries,
+  runs,
+  latestRunId,
   turnItem,
   workEntry,
   turnStartedAtMs,
@@ -213,6 +234,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const timing = {
+    runs,
     turnStartedAtMs,
     nowMs,
     isTurnWorking,
@@ -228,12 +250,14 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
               plans,
               turnItems,
               workEntries,
+              latestRunId,
               ...timing,
             });
 
   const shouldTick =
     variant === "dock" &&
     snapshot !== null &&
+    !snapshot.isStale &&
     snapshot.hasActiveWork &&
     typeof turnStartedAtMs === "number" &&
     Number.isFinite(turnStartedAtMs);
@@ -251,7 +275,15 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     };
   }, [shouldTick, turnStartedAtMs]);
 
-  const toggleScope = `${threadKey ?? ""}:${variant === "dock" && snapshot?.allCompleted ? "done" : "open"}`;
+  const scopeBucket =
+    variant === "dock"
+      ? snapshot?.allCompleted
+        ? "done"
+        : snapshot?.isStale
+          ? "stale"
+          : "open"
+      : "open";
+  const toggleScope = `${threadKey ?? ""}:${snapshot?.planId ?? ""}:${scopeBucket}`;
   const [overrideState, setOverrideState] = useState<{
     readonly scope: string;
     readonly open: boolean;
@@ -263,22 +295,31 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
 
   const autoExpanded =
     defaultOpen ??
-    (variant === "inline" ? true : snapshot.inProgressCount > 0 || snapshot.hasActiveWork);
+    (variant === "inline"
+      ? true
+      : snapshot.isStale
+        ? false
+        : snapshot.inProgressCount > 0 || snapshot.hasActiveWork);
   const effectiveOverride = overrideState?.scope === toggleScope ? overrideState.open : null;
   const expanded = effectiveOverride ?? autoExpanded;
-  const activePreviewStep = snapshot.steps.find((step) => step.status === "in_progress");
+  const activePreviewStep = snapshot.isStale
+    ? undefined
+    : snapshot.steps.find((step) => step.status === "in_progress");
 
   return (
     <section
       aria-label={AGY_TODO_COPY_ZH.regionName}
       data-agy-todo-checklist={variant}
       data-agy-todo-state={
-        snapshot.allCompleted ? "completed" : snapshot.hasActiveWork ? "active" : "idle"
+        snapshot.allCompleted
+          ? "completed"
+          : snapshot.isStale
+            ? "stale"
+            : snapshot.hasActiveWork
+              ? "active"
+              : "idle"
       }
-      className={cn(
-        variant === "dock" ? "space-y-1.5" : "mt-1 mb-1 ml-1 space-y-1.5",
-        className,
-      )}
+      className={cn(variant === "dock" ? "space-y-1.5" : "mt-1 mb-1 ml-1 space-y-1.5", className)}
     >
       {/* AGY Header Toggle Pill: 已进行 2m > ◔ 4/7 步 */}
       <div className="flex min-w-0 items-center gap-2">
@@ -301,7 +342,11 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
             data-agy-todo-elapsed="true"
             className={cn(
               "shrink-0 text-xs font-medium",
-              snapshot.hasActiveWork ? "text-primary" : "text-muted-foreground",
+              snapshot.hasActiveWork
+                ? "text-primary"
+                : snapshot.isStale
+                  ? "text-warning-foreground/85"
+                  : "text-muted-foreground",
             )}
           >
             {snapshot.elapsedLabelZh}
@@ -318,10 +363,14 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
             progressRatio={snapshot.progressRatio}
             allCompleted={snapshot.allCompleted}
             hasFailed={snapshot.failedCount > 0}
+            isStale={snapshot.isStale}
           />
           <span
             data-agy-todo-counter="true"
-            className="shrink-0 text-xs font-medium tabular-nums text-foreground"
+            className={cn(
+              "shrink-0 text-xs font-medium tabular-nums",
+              snapshot.isStale ? "text-muted-foreground" : "text-foreground",
+            )}
           >
             {snapshot.stepCountLabelZh}
           </span>
@@ -340,11 +389,21 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
         aria-hidden={!expanded}
         className={cn(
           "grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
-          expanded ? "grid-rows-[1fr] opacity-100" : "pointer-events-none grid-rows-[0fr] opacity-0",
+          expanded
+            ? "grid-rows-[1fr] opacity-100"
+            : "pointer-events-none grid-rows-[0fr] opacity-0",
         )}
       >
         <div className="min-h-0 overflow-hidden">
           <div data-agy-todo-card="true" className={cn(AGY_CARD_SURFACE_CLASS, "overflow-hidden")}>
+            {snapshot.isStale ? (
+              <div
+                data-agy-todo-stale-notice="true"
+                className="border-b border-border/45 bg-muted/35 px-3.5 py-1.5 text-2xs text-muted-foreground [[data-pmx-glass='1']_&]:border-foreground/12 [[data-pmx-glass='1']_&]:bg-foreground/[0.04]"
+              >
+                {AGY_TODO_COPY_ZH.staleNotice}
+              </div>
+            ) : null}
             {snapshot.explanation ? (
               <div className="border-b border-border/45 bg-muted/30 px-3.5 py-1.5 text-2xs text-muted-foreground [[data-pmx-glass='1']_&]:border-foreground/12 [[data-pmx-glass='1']_&]:bg-foreground/[0.04]">
                 {snapshot.explanation}
@@ -352,7 +411,11 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
             ) : null}
             <ul role="list" className="max-h-52 space-y-0.5 overflow-y-auto px-2.5 py-2">
               {snapshot.steps.map((step) => (
-                <AgyStepRow key={`${step.id}:${step.title}`} step={step} />
+                <AgyStepRow
+                  key={`${step.id}:${step.title}`}
+                  step={step}
+                  isStale={snapshot.isStale}
+                />
               ))}
             </ul>
           </div>

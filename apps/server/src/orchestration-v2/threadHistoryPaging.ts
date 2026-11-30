@@ -664,6 +664,14 @@ export function boundedTimelineEncodedBytes(input: {
   return total;
 }
 
+const ACTIVE_PLAN_RUN_STATUSES = new Set<string>([
+  "queued",
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
 export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
@@ -672,6 +680,20 @@ export function buildBoundedThreadProjection(input: {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
   const runOrdinals = new Map(input.projection.runs.map((run) => [run.id, run.ordinal]));
+  const runStatuses = new Map(input.projection.runs.map((run) => [run.id, run.status]));
+  let maxEffectiveRunOrdinal = -1;
+  for (const run of input.projection.runs) {
+    if (run.status === "cancelled" && run.startedAt === null) continue;
+    if (typeof run.ordinal === "number" && run.ordinal > maxEffectiveRunOrdinal) {
+      maxEffectiveRunOrdinal = run.ordinal;
+    }
+  }
+  const isLiveActivePlan = (plan: (typeof input.projection.plans)[number]): boolean => {
+    if (plan.status !== "active") return false;
+    if (plan.kind !== "todo_list" || plan.runId === null) return true;
+    const runStatus = runStatuses.get(plan.runId);
+    return runStatus === undefined || ACTIVE_PLAN_RUN_STATUSES.has(runStatus);
+  };
   let latestTodoList: (typeof input.projection.plans)[number] | undefined;
   let latestTodoListOrdinal = -1;
   for (const plan of input.projection.plans) {
@@ -686,10 +708,17 @@ export function buildBoundedThreadProjection(input: {
       latestTodoListOrdinal = ordinal;
     }
   }
+  if (
+    latestTodoList !== undefined &&
+    latestTodoList.status === "stale" &&
+    maxEffectiveRunOrdinal > latestTodoListOrdinal
+  ) {
+    latestTodoList = undefined;
+  }
   const controlProjection = {
     ...input.projection,
     plans: input.projection.plans.filter(
-      (plan) => plan.status === "active" || plan.id === latestTodoList?.id,
+      (plan) => isLiveActivePlan(plan) || plan.id === latestTodoList?.id,
     ),
     contextHandoffs: input.projection.contextHandoffs.filter(
       (handoff) => handoff.status === "pending" || handoff.status === "ready",
@@ -752,12 +781,12 @@ export function buildBoundedThreadProjection(input: {
   const plans = input.projection.plans
     .filter(
       (plan) =>
-        plan.status === "active" ||
+        isLiveActivePlan(plan) ||
         plan.id === latestTodoList?.id ||
         visiblePlanIds.has(String(plan.id)),
     )
     .map((plan) =>
-      plan.status === "active" || plan.id === latestTodoList?.id
+      isLiveActivePlan(plan) || plan.id === latestTodoList?.id
         ? plan
         : plan.kind === "proposed_plan"
           ? { ...plan, markdown: "", detailInTurnItem: true as const }

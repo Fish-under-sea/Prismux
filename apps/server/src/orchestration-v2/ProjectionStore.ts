@@ -4073,7 +4073,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         const cohortPlanIds = cohortJson("planId");
         const cohortCheckpointIds = cohortJson("checkpointId");
         const cohortHandoffIds = cohortJson("contextHandoffId");
-        // A newer completion must keep an older active list from resurfacing after paging.
+        // A newer completion or stale settlement must keep an older active list from resurfacing
+        // after paging, while an older stale plan must not be dragged into a newer run's window.
         const [latestTodoList] =
           window === undefined ||
           (fields !== undefined &&
@@ -4088,7 +4089,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 readonly last_plan_id: string;
               }>`
                 WITH latest_owner AS MATERIALIZED (
-                  SELECT plan.plan_id, owner.run_id, owner.provider_thread_id
+                  SELECT plan.plan_id, owner.run_id, owner.ordinal, owner.provider_thread_id
                   FROM orchestration_v2_projection_plans AS plan
                   INNER JOIN orchestration_v2_projection_runs AS owner
                     ON owner.thread_id = plan.thread_id AND owner.run_id = plan.run_id
@@ -4096,30 +4097,56 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                     AND plan.kind = 'todo_list' AND plan.status <> 'superseded'
                   ORDER BY owner.ordinal DESC, plan.plan_id DESC
                   LIMIT 1
+                ),
+                selected AS (
+                  SELECT COALESCE(CASE WHEN EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_plans
+                    WHERE thread_id = ${threadId} AND run_id = owner.run_id
+                      AND kind = 'todo_list' AND status <> 'superseded'
+                      AND plan_id <> owner.plan_id
+                  ) THEN (
+                    -- Plan UUIDs cannot order replacements within a run.
+                    SELECT plan.plan_id
+                    FROM orchestration_v2_projection_turn_items AS item
+                    CROSS JOIN orchestration_v2_projection_plans AS plan
+                      ON plan.plan_id = json_extract(item.payload_json, '$.planId')
+                    WHERE item.run_id = owner.run_id AND item.thread_id = ${threadId}
+                      AND item.type = 'todo_list'
+                      AND plan.run_id = owner.run_id AND plan.thread_id = ${threadId}
+                      AND plan.kind = 'todo_list' AND plan.status <> 'superseded'
+                    ORDER BY item.ordinal DESC
+                    LIMIT 1
+                  ) END, owner.plan_id) AS plan_id,
+                  owner.run_id,
+                  owner.ordinal AS run_ordinal,
+                  owner.provider_thread_id,
+                  (
+                    SELECT MAX(plan_id) FROM orchestration_v2_projection_plans
+                    WHERE thread_id = ${threadId} AND run_id = owner.run_id
+                  ) AS last_plan_id
+                  FROM latest_owner AS owner
                 )
-                SELECT COALESCE(CASE WHEN EXISTS (
-                  SELECT 1 FROM orchestration_v2_projection_plans
-                  WHERE thread_id = ${threadId} AND run_id = owner.run_id
-                    AND kind = 'todo_list' AND status <> 'superseded'
-                    AND plan_id <> owner.plan_id
-                ) THEN (
-                  -- Plan UUIDs cannot order replacements within a run.
-                  SELECT plan.plan_id
-                  FROM orchestration_v2_projection_turn_items AS item
-                  CROSS JOIN orchestration_v2_projection_plans AS plan
-                    ON plan.plan_id = json_extract(item.payload_json, '$.planId')
-                  WHERE item.run_id = owner.run_id AND item.thread_id = ${threadId}
-                    AND item.type = 'todo_list'
-                    AND plan.run_id = owner.run_id AND plan.thread_id = ${threadId}
-                    AND plan.kind = 'todo_list' AND plan.status <> 'superseded'
-                  ORDER BY item.ordinal DESC
-                  LIMIT 1
-                ) END, owner.plan_id) AS plan_id, owner.run_id, owner.provider_thread_id,
-                (
-                  SELECT MAX(plan_id) FROM orchestration_v2_projection_plans
-                  WHERE thread_id = ${threadId} AND run_id = owner.run_id
-                ) AS last_plan_id
-                FROM latest_owner AS owner
+                SELECT
+                  selected.plan_id,
+                  selected.run_id,
+                  selected.provider_thread_id,
+                  selected.last_plan_id
+                FROM selected
+                INNER JOIN orchestration_v2_projection_plans AS selected_plan
+                  ON selected_plan.thread_id = ${threadId}
+                    AND selected_plan.plan_id = selected.plan_id
+                WHERE NOT (
+                  selected_plan.status = 'stale'
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS newer
+                    WHERE newer.thread_id = ${threadId}
+                      AND newer.ordinal > selected.run_ordinal
+                      AND NOT (
+                        newer.status = 'cancelled'
+                        AND json_extract(newer.payload_json, '$.startedAt') IS NULL
+                      )
+                  )
+                )
               `;
 
         const [

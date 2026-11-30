@@ -4191,7 +4191,8 @@ describe("AcpAdapterV2", () => {
           ).flatMap((event) => (event.type === "plan.updated" ? [event.plan] : []));
         });
       const first = yield* run(1);
-      assert.equal(first.length, 6);
+      // 6 live updates + 3 unfinished active plans settled to stale at turn end.
+      assert.equal(first.length, 9);
       assert.equal(first[0]!.id, first[1]!.id);
       assert.equal(first[1]!.id, first[2]!.id);
       assert.equal(first[1]!.kind, "todo_list");
@@ -4199,12 +4200,20 @@ describe("AcpAdapterV2", () => {
         "Replacement",
       ]);
       assert.equal(first[2]!.status, "superseded");
+      assert.deepEqual(
+        first.slice(6).map((plan) => plan.status),
+        ["stale", "stale", "stale"],
+      );
       const second = yield* run(2);
-      assert.equal(second.length, 3);
+      // 3 live updates + 2 unfinished active plans settled to stale at turn end.
+      assert.equal(second.length, 5);
       assert.notEqual(first[5]!.id, second[2]!.id);
       const removed = second.find((p) => p.id === first[3]!.id && p.status === "superseded");
       const replacement = second.find(
-        (p) => p.kind === "todo_list" && p.steps.some((s) => s.text === "New contents"),
+        (p) =>
+          p.kind === "todo_list" &&
+          p.status === "active" &&
+          p.steps.some((s) => s.text === "New contents"),
       );
       assert.isDefined(
         removed,
@@ -4218,6 +4227,10 @@ describe("AcpAdapterV2", () => {
         replacement?.id,
         first[4]!.id,
         "the same session plan must be replaced, not duplicated",
+      );
+      assert.deepEqual(
+        second.slice(3).map((plan) => plan.status),
+        ["stale", "stale"],
       );
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
@@ -12326,6 +12339,185 @@ describe("AcpAdapterV2", () => {
         { nativeId: "call-monitor-no-cmd", status: "completed", input: "" },
       ]);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "marks unfinished active todo_list plans stale and settles their node and turn_item on turn end without falsifying steps",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdateHandler: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let promptStarted = yield* Deferred.make<void>();
+        let promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const instanceId = ProviderInstanceId.make("acp-test-stale-todo-plan");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: () =>
+                  Effect.gen(function* () {
+                    yield* Deferred.succeed(promptStarted, undefined);
+                    return yield* Deferred.await(promptGate);
+                  }),
+              }),
+            }),
+          },
+          selfInvocation,
+        });
+        const threadId = ThreadId.make("thread-acp-stale-todo-plan");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-stale-todo-plan"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        const sessionId = "mock-session-1";
+
+        const collectUntilTerminal = () =>
+          Effect.gen(function* () {
+            const batch: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            while (true) {
+              const event = yield* Queue.take(events);
+              batch.push(event);
+              if (event.type === "turn.terminal") break;
+            }
+            return batch;
+          });
+
+        // Turn 1: Unfinished 0/5 todo_list -> normal end_turn settles plan as stale and closes node/turnItem as completed.
+        yield* runtime.startTurn(
+          makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal: 1 }),
+        );
+        yield* Deferred.await(promptStarted);
+        yield* sessionUpdateHandler!({
+          sessionId,
+          update: {
+            sessionUpdate: "plan",
+            entries: [
+              { content: "Inspect logs", priority: "high", status: "in_progress" },
+              { content: "Patch adapter", priority: "high", status: "pending" },
+              { content: "Patch projection", priority: "medium", status: "pending" },
+              { content: "Patch UI", priority: "medium", status: "pending" },
+              { content: "Run tests", priority: "low", status: "pending" },
+            ],
+          },
+        });
+        yield* Deferred.succeed(promptGate, { stopReason: "end_turn" });
+
+        const turn1Events = yield* collectUntilTerminal();
+        const turn1Plans = turn1Events.flatMap((e) => (e.type === "plan.updated" ? [e.plan] : []));
+        const turn1TodoNodes = turn1Events.flatMap((e) =>
+          e.type === "node.updated" && e.node.kind === "todo_list" ? [e.node] : [],
+        );
+        const turn1TodoItems = turn1Events.flatMap((e) =>
+          e.type === "turn_item.updated" && e.turnItem.type === "todo_list" ? [e.turnItem] : [],
+        );
+
+        const lastTurn1Plan = turn1Plans.at(-1);
+        assert.equal(lastTurn1Plan?.status, "stale");
+        assert.ok(lastTurn1Plan?.kind === "todo_list");
+        assert.deepEqual(
+          lastTurn1Plan.kind === "todo_list" ? lastTurn1Plan.steps.map((s) => s.status) : [],
+          ["running", "pending", "pending", "pending", "pending"],
+          "must preserve original step statuses and never fabricate completed steps",
+        );
+        assert.equal(turn1TodoNodes.at(-1)?.status, "completed");
+        assert.isNotNull(turn1TodoNodes.at(-1)?.completedAt);
+        assert.equal(turn1TodoItems.at(-1)?.status, "completed");
+        assert.isNotNull(turn1TodoItems.at(-1)?.completedAt);
+
+        // Turn 2: All steps completed -> stays completed, never downgraded to stale.
+        promptStarted = yield* Deferred.make<void>();
+        promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        yield* runtime.startTurn(
+          makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal: 2 }),
+        );
+        yield* Deferred.await(promptStarted);
+        yield* sessionUpdateHandler!({
+          sessionId,
+          update: {
+            sessionUpdate: "plan",
+            entries: [
+              { content: "Step A", priority: "high", status: "completed" },
+              { content: "Step B", priority: "high", status: "completed" },
+            ],
+          },
+        });
+        yield* Deferred.succeed(promptGate, { stopReason: "end_turn" });
+
+        const turn2Events = yield* collectUntilTerminal();
+        const turn2Plans = turn2Events.flatMap((e) => (e.type === "plan.updated" ? [e.plan] : []));
+        assert.equal(turn2Plans.length, 1);
+        assert.equal(turn2Plans[0]?.status, "completed");
+
+        // Turn 3: Cancelled turn with unfinished todo_list -> plan stale, node & turnItem interrupted.
+        promptStarted = yield* Deferred.make<void>();
+        promptGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        yield* runtime.startTurn(
+          makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal: 3 }),
+        );
+        yield* Deferred.await(promptStarted);
+        yield* sessionUpdateHandler!({
+          sessionId,
+          update: {
+            sessionUpdate: "plan",
+            entries: [
+              { content: "Step 1", priority: "high", status: "completed" },
+              { content: "Step 2", priority: "high", status: "in_progress" },
+            ],
+          },
+        });
+        yield* Deferred.succeed(promptGate, { stopReason: "cancelled" });
+
+        const turn3Events = yield* collectUntilTerminal();
+        const turn3Plans = turn3Events.flatMap((e) => (e.type === "plan.updated" ? [e.plan] : []));
+        const turn3TodoNodes = turn3Events.flatMap((e) =>
+          e.type === "node.updated" && e.node.kind === "todo_list" ? [e.node] : [],
+        );
+        const turn3TodoItems = turn3Events.flatMap((e) =>
+          e.type === "turn_item.updated" && e.turnItem.type === "todo_list" ? [e.turnItem] : [],
+        );
+        const lastTurn3Plan = turn3Plans.at(-1);
+        assert.equal(lastTurn3Plan?.status, "stale");
+        assert.deepEqual(
+          lastTurn3Plan?.kind === "todo_list" ? lastTurn3Plan.steps.map((s) => s.status) : [],
+          ["completed", "running"],
+        );
+        assert.equal(turn3TodoNodes.at(-1)?.status, "interrupted");
+        assert.isNotNull(turn3TodoNodes.at(-1)?.completedAt);
+        assert.equal(turn3TodoItems.at(-1)?.status, "interrupted");
+        assert.isNotNull(turn3TodoItems.at(-1)?.completedAt);
+      }).pipe(Effect.provide(layerTest)),
   );
 });
 

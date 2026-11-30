@@ -6,6 +6,7 @@ import {
   CommandId,
   MessageId,
   NodeId,
+  PlanId,
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ContextHandoff,
@@ -5326,4 +5327,304 @@ it.effect("drops a child's held text once the child is handed to another run", (
 
     assert.deepEqual(yield* Ref.get(staleWrites), []);
   }),
+);
+
+it.effect(
+  "marks an unfinished active todo_list plan stale on run settlement when an adapter omits stale closure",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-11-30T00:00:00.000Z");
+      const finalizedEvents = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
+      const planId = PlanId.make("plan:run-exec-stale:open");
+      const todoNodeId = NodeId.make("node:run-exec-stale:todo");
+      const todoItemId = TurnItemId.make("item:run-exec-stale:todo");
+      const steps = [
+        { id: "s1", text: "Read codebase", status: "running" as const },
+        { id: "s2", text: "Write fix", status: "pending" as const },
+      ];
+
+      yield* runBackgroundItemScenario(
+        "stale-todo-defense",
+        (ids) => [
+          {
+            type: "node.updated",
+            driver,
+            node: {
+              id: todoNodeId,
+              threadId: ids.threadId,
+              runId: ids.runId,
+              parentNodeId: ids.rootNodeId,
+              rootNodeId: ids.rootNodeId,
+              kind: "todo_list",
+              status: "running",
+              countsForRun: false,
+              providerThreadId: ids.providerThreadId,
+              providerTurnId: ids.rootProviderTurnId,
+              nativeItemRef: null,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+          {
+            type: "plan.updated",
+            driver,
+            plan: {
+              id: planId,
+              threadId: ids.threadId,
+              runId: ids.runId,
+              nodeId: todoNodeId,
+              status: "active",
+              kind: "todo_list",
+              steps,
+            },
+          },
+          {
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: todoItemId,
+              threadId: ids.threadId,
+              runId: ids.runId,
+              nodeId: todoNodeId,
+              providerThreadId: ids.providerThreadId,
+              providerTurnId: ids.rootProviderTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "running",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "todo_list",
+              planId,
+              steps,
+            },
+          },
+          rootTerminalEvent(ids, "completed"),
+        ],
+        {
+          onFinalized: (events) => Ref.set(finalizedEvents, events),
+        },
+      );
+
+      const written = yield* Ref.get(finalizedEvents);
+      const stalePlanEvent = written.find(
+        (event): event is Extract<OrchestrationV2DomainEvent, { readonly type: "plan.updated" }> =>
+          event.type === "plan.updated" && event.payload.id === planId,
+      );
+      assert.isDefined(stalePlanEvent);
+      assert.equal(stalePlanEvent!.payload.status, "stale");
+      assert.deepEqual(
+        stalePlanEvent!.payload.kind === "todo_list"
+          ? stalePlanEvent!.payload.steps.map((s) => s.status)
+          : [],
+        ["running", "pending"],
+      );
+      const closedNodeEvent = written.find(
+        (event): event is Extract<OrchestrationV2DomainEvent, { readonly type: "node.updated" }> =>
+          event.type === "node.updated" && event.payload.id === todoNodeId,
+      );
+      assert.equal(closedNodeEvent?.payload.status, "completed");
+      assert.isNotNull(closedNodeEvent?.payload.completedAt);
+      const closedItemEvent = written.find(
+        (
+          event,
+        ): event is Extract<OrchestrationV2DomainEvent, { readonly type: "turn-item.updated" }> =>
+          event.type === "turn-item.updated" && event.payload.id === todoItemId,
+      );
+      assert.equal(closedItemEvent?.payload.status, "completed");
+      assert.isNotNull(closedItemEvent?.payload.completedAt);
+    }),
+);
+
+it.effect(
+  "does not emit duplicate stale plan events when the adapter already settled the todo_list",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-11-30T00:00:00.000Z");
+      const finalizedEvents = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
+      const planId = PlanId.make("plan:run-exec-stale:already-closed");
+      const todoNodeId = NodeId.make("node:run-exec-stale:already-closed");
+      const todoItemId = TurnItemId.make("item:run-exec-stale:already-closed");
+      const steps = [{ id: "s1", text: "Step", status: "pending" as const }];
+
+      yield* runBackgroundItemScenario(
+        "stale-todo-already-settled",
+        (ids) => [
+          {
+            type: "plan.updated",
+            driver,
+            plan: {
+              id: planId,
+              threadId: ids.threadId,
+              runId: ids.runId,
+              nodeId: todoNodeId,
+              status: "active",
+              kind: "todo_list",
+              steps,
+            },
+          },
+          {
+            type: "plan.updated",
+            driver,
+            plan: {
+              id: planId,
+              threadId: ids.threadId,
+              runId: ids.runId,
+              nodeId: todoNodeId,
+              status: "stale",
+              kind: "todo_list",
+              steps,
+            },
+          },
+          {
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: todoItemId,
+              threadId: ids.threadId,
+              runId: ids.runId,
+              nodeId: todoNodeId,
+              providerThreadId: ids.providerThreadId,
+              providerTurnId: ids.rootProviderTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "todo_list",
+              planId,
+              steps,
+            },
+          },
+          rootTerminalEvent(ids, "completed"),
+        ],
+        {
+          onFinalized: (events) => Ref.set(finalizedEvents, events),
+        },
+      );
+
+      const written = yield* Ref.get(finalizedEvents);
+      assert.isFalse(written.some((event) => event.type === "plan.updated"));
+    }),
+);
+
+it.effect(
+  "marks an unfinished active todo_list plan stale when the provider stream fails mid-run",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-11-30T00:00:00.000Z");
+      const planId = PlanId.make("plan:run-exec-stale:crash");
+      const todoNodeId = NodeId.make("node:run-exec-stale:crash");
+      const todoItemId = TurnItemId.make("item:run-exec-stale:crash");
+      const steps = [{ id: "s1", text: "In-flight task", status: "running" as const }];
+
+      const { finalEvents } = yield* captureRootRunTermination({
+        key: "stale-todo-stream-crash",
+        shouldFinalizeRun: () => Effect.succeed(true),
+        events: (ids) =>
+          Stream.fromIterable<ProviderAdapter.ProviderAdapterV2Event>([
+            {
+              type: "node.updated",
+              driver,
+              node: {
+                id: todoNodeId,
+                threadId: ids.threadId,
+                runId: ids.runId,
+                parentNodeId: ids.rootNodeId,
+                rootNodeId: ids.rootNodeId,
+                kind: "todo_list",
+                status: "running",
+                countsForRun: false,
+                providerThreadId: ids.providerThreadId,
+                providerTurnId: ids.rootProviderTurnId,
+                nativeItemRef: null,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+            {
+              type: "plan.updated",
+              driver,
+              plan: {
+                id: planId,
+                threadId: ids.threadId,
+                runId: ids.runId,
+                nodeId: todoNodeId,
+                status: "active",
+                kind: "todo_list",
+                steps,
+              },
+            },
+            {
+              type: "turn_item.updated",
+              driver,
+              turnItem: {
+                id: todoItemId,
+                threadId: ids.threadId,
+                runId: ids.runId,
+                nodeId: todoNodeId,
+                providerThreadId: ids.providerThreadId,
+                providerTurnId: ids.rootProviderTurnId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "running",
+                title: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                type: "todo_list",
+                planId,
+                steps,
+              },
+            },
+          ]).pipe(
+            Stream.concat(
+              Stream.fail(
+                new ProviderAdapter.ProviderAdapterEventStreamError({
+                  driver,
+                  providerSessionId: ProviderSessionId.make("session:stale-todo-stream-crash"),
+                  cause: "provider process crashed",
+                }),
+              ),
+            ),
+          ),
+      });
+
+      const stalePlanEvent = finalEvents.find(
+        (event): event is Extract<OrchestrationV2DomainEvent, { readonly type: "plan.updated" }> =>
+          event.type === "plan.updated" && event.payload.id === planId,
+      );
+      assert.isDefined(stalePlanEvent);
+      assert.equal(stalePlanEvent!.payload.status, "stale");
+      assert.deepEqual(
+        stalePlanEvent!.payload.kind === "todo_list"
+          ? stalePlanEvent!.payload.steps.map((s) => s.status)
+          : [],
+        ["running"],
+      );
+      const closedNodeEvent = finalEvents.find(
+        (event): event is Extract<OrchestrationV2DomainEvent, { readonly type: "node.updated" }> =>
+          event.type === "node.updated" && event.payload.id === todoNodeId,
+      );
+      assert.equal(closedNodeEvent?.payload.status, "failed");
+      assert.isNotNull(closedNodeEvent?.payload.completedAt);
+      const closedItemEvent = finalEvents.find(
+        (
+          event,
+        ): event is Extract<OrchestrationV2DomainEvent, { readonly type: "turn-item.updated" }> =>
+          event.type === "turn-item.updated" && event.payload.id === todoItemId,
+      );
+      assert.equal(closedItemEvent?.payload.status, "failed");
+      assert.isNotNull(closedItemEvent?.payload.completedAt);
+    }),
 );

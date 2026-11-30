@@ -28,11 +28,12 @@ function makePlan(
   status: OrchestrationV2PlanArtifact["status"],
   steps: ReadonlyArray<{ id: string; text: string; status: "pending" | "running" | "completed" }>,
   explanation?: string,
+  runId: string = "run-1",
 ): OrchestrationV2PlanArtifact {
   return {
     id: PlanId.make(id),
     threadId: ThreadId.make("thread-1"),
-    runId: RunId.make("run-1"),
+    runId: RunId.make(runId),
     nodeId: NodeId.make("node-1"),
     kind: "todo_list",
     status,
@@ -227,5 +228,161 @@ describe("AgyTodoChecklist.logic", () => {
     expect(html).not.toContain("bg-black");
     expect(html).not.toContain("bg-white");
     expect(html).not.toContain("text-white");
+  });
+
+  it("marks explicit stale plans and legacy active plans on terminal runs as stale without falsifying progress", () => {
+    const steps = [
+      { id: "1", text: "检查日志", status: "running" as const },
+      { id: "2", text: "修改适配器", status: "pending" as const },
+      { id: "3", text: "修改投影", status: "pending" as const },
+      { id: "4", text: "修改前端", status: "pending" as const },
+      { id: "5", text: "运行验证", status: "pending" as const },
+    ];
+    const stalePlan = makePlan("plan-stale", "stale", steps, undefined, "run-1");
+    const legacyActivePlan = makePlan("plan-legacy", "active", steps, undefined, "run-1");
+    const completedRun = { id: RunId.make("run-1"), status: "completed" as const, ordinal: 1 };
+
+    const explicitStale = extractActiveTodoChecklist({
+      plans: [stalePlan],
+      runs: [completedRun],
+      turnStartedAtMs: 1_000_000,
+      nowMs: 1_125_000,
+      isTurnWorking: false,
+    });
+    expect(explicitStale).not.toBeNull();
+    expect(explicitStale?.isStale).toBe(true);
+    expect(explicitStale?.hasActiveWork).toBe(false);
+    expect(explicitStale?.allCompleted).toBe(false);
+    expect(explicitStale?.completedCount).toBe(0);
+    expect(explicitStale?.inProgressCount).toBe(1);
+    expect(explicitStale?.totalCount).toBe(5);
+    expect(explicitStale?.elapsedLabelZh).toBe("计划未同步（运行已结束）");
+    expect(explicitStale?.stepCountLabelZh).toBe("0/5 步");
+    expect(explicitStale?.summaryPillZh).toBe("计划未同步（运行已结束） · 0/5 步");
+
+    // Legacy statev2.sqlite thread: plan is still stored as "active" even though run completed.
+    const legacyStale = extractActiveTodoChecklist({
+      plans: [legacyActivePlan],
+      runs: [completedRun],
+      isTurnWorking: false,
+    });
+    expect(legacyStale?.isStale).toBe(true);
+    expect(legacyStale?.hasActiveWork).toBe(false);
+    expect(legacyStale?.completedCount).toBe(0);
+    expect(legacyStale?.totalCount).toBe(5);
+    expect(legacyStale?.elapsedLabelZh).toBe("计划未同步（运行已结束）");
+  });
+
+  it("blocks Priority 2/3 fallthrough and hides stale plans from Dock once a newer run starts", () => {
+    const steps = [
+      { id: "1", text: "旧轮步骤一", status: "running" as const },
+      { id: "2", text: "旧轮步骤二", status: "pending" as const },
+    ];
+    const stalePlan = makePlan("plan-run1", "stale", steps, undefined, "run-1");
+    const sameRoundTodoItem: OrchestrationV2TurnItem = {
+      ...makeBaseTurnItem("item-todo-run1"),
+      runId: RunId.make("run-1"),
+      type: "todo_list",
+      planId: PlanId.make("plan-run1"),
+      steps,
+    };
+    const sameRoundDynamicTool: OrchestrationV2TurnItem = {
+      ...makeBaseTurnItem("item-dyn-run1"),
+      runId: RunId.make("run-1"),
+      type: "dynamic_tool",
+      toolName: "todo_write",
+      input: { todos: [{ content: "旧轮步骤一", status: "in_progress" }] },
+    };
+    const run1 = { id: RunId.make("run-1"), status: "completed" as const, ordinal: 1 };
+    const run2 = { id: RunId.make("run-2"), status: "completed" as const, ordinal: 2 };
+    const unstartedCancelledRun2 = {
+      id: RunId.make("run-2"),
+      status: "cancelled" as const,
+      ordinal: 2,
+      startedAt: null,
+    };
+
+    // Same round: Priority 1 stale plan wins, no fallthrough to Priority 2/3.
+    const latestSameRound = extractActiveTodoChecklist({
+      plans: [stalePlan],
+      turnItems: [sameRoundTodoItem, sameRoundDynamicTool],
+      runs: [run1],
+      isTurnWorking: false,
+    });
+    expect(latestSameRound?.source).toBe("plan");
+    expect(latestSameRound?.isStale).toBe(true);
+
+    // Unstarted cancelled run 2 does not hide run 1's stale plan.
+    const withUnstartedCancel = extractActiveTodoChecklist({
+      plans: [stalePlan],
+      turnItems: [sameRoundTodoItem, sameRoundDynamicTool],
+      runs: [run1, unstartedCancelledRun2],
+      isTurnWorking: false,
+    });
+    expect(withUnstartedCancel?.isStale).toBe(true);
+
+    // Newer effective run 2 exists: Dock returns null and must NOT fall through to Priority 2/3.
+    const afterNewerRun = extractActiveTodoChecklist({
+      plans: [stalePlan],
+      turnItems: [sameRoundTodoItem, sameRoundDynamicTool],
+      runs: [run1, run2],
+      isTurnWorking: false,
+    });
+    expect(afterNewerRun).toBeNull();
+
+    // Newer active run 2 with its own todo_list wins regardless of plan array order.
+    const run2Running = { id: RunId.make("run-2"), status: "running" as const, ordinal: 2 };
+    const run2Plan = makePlan(
+      "plan-run2",
+      "active",
+      [{ id: "1", text: "新轮步骤", status: "running" }],
+      undefined,
+      "run-2",
+    );
+    const newerActive = extractActiveTodoChecklist({
+      plans: [run2Plan, stalePlan],
+      runs: [run1, run2Running],
+      isTurnWorking: true,
+    });
+    expect(newerActive?.planId).toBe("plan-run2");
+    expect(newerActive?.isStale).toBe(false);
+    expect(newerActive?.hasActiveWork).toBe(true);
+  });
+
+  it("renders Scheme A collapsed stale Dock without 4-dot pulsing animation and with restrained snapshot notice", () => {
+    const stalePlan = makePlan(
+      "plan-stale-ui",
+      "stale",
+      [
+        { id: "1", text: "检查日志", status: "running" },
+        { id: "2", text: "运行测试", status: "pending" },
+      ],
+      undefined,
+      "run-1",
+    );
+    const completedRun = { id: RunId.make("run-1"), status: "completed" as const, ordinal: 1 };
+
+    const html = renderToStaticMarkup(
+      createElement(AgyTodoChecklist, {
+        variant: "dock",
+        plans: [stalePlan],
+        runs: [completedRun],
+        isTurnWorking: false,
+        turnStartedAtMs: 1_000_000,
+      }),
+    );
+
+    expect(html).toContain('data-agy-todo-state="stale"');
+    expect(html).toContain('data-agy-progress-ring="stale"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('data-disclosure-panel="closed"');
+    expect(html).toContain("计划未同步（运行已结束）");
+    expect(html).toContain("0/2 步");
+    expect(html).toContain("运行已结束，模型未更新最终任务状态，以下为结束前快照");
+    expect(html).toContain('data-agy-step-indicator="stale_in_progress"');
+    expect(html).not.toContain('data-agy-step-indicator="in_progress"');
+    expect(html).not.toContain("animate-pulse");
+    expect(html).toContain("检查日志");
+    expect(html).toContain("运行测试");
   });
 });

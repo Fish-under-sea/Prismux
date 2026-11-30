@@ -1,6 +1,7 @@
 import type {
   OrchestrationV2PlanArtifact,
   OrchestrationV2PlanStep,
+  OrchestrationV2Run,
 } from "@prismux/core-contracts";
 import type { WorkLogEntry } from "../../session-logic";
 
@@ -12,11 +13,17 @@ export interface AgyTodoStep {
   readonly status: AgyTodoStepStatus;
 }
 
+export type AgyTodoRunLike = Pick<OrchestrationV2Run, "id" | "status" | "ordinal"> & {
+  readonly startedAt?: OrchestrationV2Run["startedAt"] | undefined;
+};
+
 /** Structural turn-item slice accepted by `extractActiveTodoChecklist` (supports both full `OrchestrationV2TurnItem` and lightweight `ThreadStructureTurnItem`). */
 export type AgyTodoTurnItemLike =
   | {
       readonly id: string;
       readonly type: "todo_list";
+      readonly runId?: string | null | undefined;
+      readonly status?: string | undefined;
       readonly planId: string;
       readonly steps: ReadonlyArray<OrchestrationV2PlanStep>;
       readonly explanation?: string | undefined;
@@ -24,6 +31,8 @@ export type AgyTodoTurnItemLike =
   | {
       readonly id: string;
       readonly type: "dynamic_tool";
+      readonly runId?: string | null | undefined;
+      readonly status?: string | undefined;
       readonly title?: string | null | undefined;
       readonly toolName?: string | null | undefined;
       readonly input?: unknown;
@@ -32,12 +41,16 @@ export type AgyTodoTurnItemLike =
   | {
       readonly id: string;
       readonly type: string;
+      readonly runId?: string | null | undefined;
+      readonly status?: string | undefined;
     };
 
 export interface AgyTodoChecklistInput {
   readonly plans?: ReadonlyArray<OrchestrationV2PlanArtifact> | null | undefined;
   readonly turnItems?: ReadonlyArray<AgyTodoTurnItemLike> | null | undefined;
   readonly workEntries?: ReadonlyArray<WorkLogEntry> | null | undefined;
+  readonly runs?: ReadonlyArray<AgyTodoRunLike> | null | undefined;
+  readonly latestRunId?: string | null | undefined;
   readonly turnStartedAtMs?: number | null | undefined;
   readonly nowMs?: number | undefined;
   readonly isTurnWorking?: boolean | undefined;
@@ -56,6 +69,7 @@ export interface AgyTodoChecklistSnapshot {
   readonly totalCount: number;
   readonly progressRatio: number;
   readonly allCompleted: boolean;
+  readonly isStale: boolean;
   readonly hasActiveWork: boolean;
   readonly elapsedLabelZh: string;
   readonly stepCountLabelZh: string;
@@ -64,7 +78,111 @@ export interface AgyTodoChecklistSnapshot {
 
 export const AGY_TODO_COPY_ZH = {
   regionName: "任务进度清单",
+  staleLabel: "计划未同步（运行已结束）",
+  staleNotice: "运行已结束，模型未更新最终任务状态，以下为结束前快照",
 } as const;
+
+export type TodoPlanStaleTarget =
+  | Pick<OrchestrationV2PlanArtifact, "status" | "runId">
+  | {
+      readonly status?: OrchestrationV2PlanArtifact["status"] | undefined;
+      readonly runId?: string | null | undefined;
+    }
+  | string
+  | null
+  | undefined;
+
+export function isRunStatusActive(status: string | null | undefined): boolean {
+  return (
+    status === "queued" ||
+    status === "preparing" ||
+    status === "starting" ||
+    status === "running" ||
+    status === "waiting"
+  );
+}
+
+export function isTodoPlanStale(
+  planOrRunId: TodoPlanStaleTarget,
+  runs?: ReadonlyArray<AgyTodoRunLike> | null | undefined,
+  isTurnWorking?: boolean | undefined,
+  allCompleted?: boolean | undefined,
+): boolean {
+  if (allCompleted === true) return false;
+  const status =
+    typeof planOrRunId === "object" && planOrRunId !== null ? planOrRunId.status : undefined;
+  if (status === "stale") return true;
+  if (status === "completed" || status === "superseded") return false;
+  const runId =
+    typeof planOrRunId === "string"
+      ? planOrRunId
+      : typeof planOrRunId === "object" && planOrRunId !== null
+        ? (planOrRunId.runId ?? null)
+        : null;
+  if (runId !== null && runs && runs.length > 0) {
+    const owningRun = runs.find((run) => String(run.id) === String(runId));
+    if (owningRun !== undefined) {
+      return !isRunStatusActive(owningRun.status);
+    }
+  }
+  if (isTurnWorking === false) {
+    return true;
+  }
+  if (runs && runs.length > 0 && isTurnWorking !== true) {
+    const hasActiveRun = runs.some((run) => isRunStatusActive(run.status));
+    if (!hasActiveRun) return true;
+  }
+  return false;
+}
+
+function isEffectiveRun(run: AgyTodoRunLike): boolean {
+  return !(run.status === "cancelled" && run.startedAt === null);
+}
+
+function shouldHideStalePlanForNewerRun(input: {
+  readonly runId: string | null | undefined;
+  readonly runs?: ReadonlyArray<AgyTodoRunLike> | null | undefined;
+  readonly latestRunId?: string | null | undefined;
+  readonly isTurnWorking?: boolean | undefined;
+}): boolean {
+  const runs = input.runs ?? [];
+  const effectiveRuns = runs.filter(isEffectiveRun);
+  if (input.runId == null) {
+    return input.isTurnWorking === true;
+  }
+  const runIdStr = String(input.runId);
+  if (input.latestRunId != null && String(input.latestRunId) !== runIdStr) {
+    const latestRun = runs.find((run) => String(run.id) === String(input.latestRunId));
+    if (latestRun === undefined || isEffectiveRun(latestRun)) {
+      return true;
+    }
+  }
+  if (effectiveRuns.length === 0) return false;
+  const owningRun = runs.find((run) => String(run.id) === runIdStr);
+  if (owningRun === undefined) {
+    return true;
+  }
+  let maxOrdinal = -1;
+  for (const run of effectiveRuns) {
+    if (typeof run.ordinal === "number" && run.ordinal > maxOrdinal) {
+      maxOrdinal = run.ordinal;
+    }
+  }
+  return maxOrdinal > owningRun.ordinal;
+}
+
+function areTodoStepsAllCompleted(steps: ReadonlyArray<AgyTodoStep>): boolean {
+  if (steps.length === 0) return false;
+  let completedCount = 0;
+  for (const step of steps) {
+    if (step.status === "completed") {
+      completedCount += 1;
+    } else if (step.status !== "skipped") {
+      return false;
+    }
+  }
+  return completedCount > 0;
+}
 
 const TODO_DYNAMIC_TOOL_NAMES = new Set([
   "todo",
@@ -109,7 +227,10 @@ export function isTodoDynamicToolName(raw: string | null | undefined): boolean {
 
 export function normalizeAgyTodoStepStatus(raw: unknown): AgyTodoStepStatus {
   if (typeof raw !== "string") return "pending";
-  const normalized = raw.trim().toLowerCase().replace(/[\s-]+/gu, "_");
+  const normalized = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/gu, "_");
   switch (normalized) {
     case "completed":
     case "complete":
@@ -275,6 +396,7 @@ function buildSnapshot(input: {
   readonly planId?: string | undefined;
   readonly explanation?: string | undefined;
   readonly steps: ReadonlyArray<AgyTodoStep>;
+  readonly isStale?: boolean | undefined;
   readonly turnStartedAtMs?: number | null | undefined;
   readonly nowMs?: number | undefined;
   readonly isTurnWorking?: boolean | undefined;
@@ -313,14 +435,16 @@ function buildSnapshot(input: {
     failedCount === 0 &&
     completedCount + skippedCount === totalCount &&
     completedCount > 0;
-  const hasActiveWork = inProgressCount > 0 || (input.isTurnWorking === true && !allCompleted);
+  const isStale = input.isStale === true && !allCompleted;
+  const hasActiveWork = isStale
+    ? false
+    : inProgressCount > 0 || (input.isTurnWorking === true && !allCompleted);
 
   let elapsedLabelZh: string;
-  if (hasActiveWork) {
-    if (
-      typeof input.turnStartedAtMs === "number" &&
-      Number.isFinite(input.turnStartedAtMs)
-    ) {
+  if (isStale) {
+    elapsedLabelZh = AGY_TODO_COPY_ZH.staleLabel;
+  } else if (hasActiveWork) {
+    if (typeof input.turnStartedAtMs === "number" && Number.isFinite(input.turnStartedAtMs)) {
       const nowMs = input.nowMs ?? Date.now();
       elapsedLabelZh = formatAgyElapsedZh(Math.max(0, nowMs - input.turnStartedAtMs));
     } else {
@@ -350,6 +474,7 @@ function buildSnapshot(input: {
     totalCount,
     progressRatio,
     allCompleted,
+    isStale,
     hasActiveWork,
     elapsedLabelZh,
     stepCountLabelZh,
@@ -360,17 +485,27 @@ function buildSnapshot(input: {
 export function extractTodoChecklistFromTurnItem(
   item: AgyTodoTurnItemLike,
   options?: {
+    readonly runs?: ReadonlyArray<AgyTodoRunLike> | null | undefined;
     readonly turnStartedAtMs?: number | null | undefined;
     readonly nowMs?: number | undefined;
     readonly isTurnWorking?: boolean | undefined;
   },
 ): AgyTodoChecklistSnapshot | null {
   if (item.type === "todo_list" && "steps" in item && Array.isArray(item.steps)) {
+    const steps = mapPlanSteps(item.steps);
+    if (steps.length === 0) return null;
+    const stale = isTodoPlanStale(
+      { runId: item.runId },
+      options?.runs,
+      options?.isTurnWorking,
+      areTodoStepsAllCompleted(steps),
+    );
     return buildSnapshot({
       source: "turn_item",
       planId: String(item.planId),
       explanation: item.explanation,
-      steps: mapPlanSteps(item.steps),
+      steps,
+      isStale: stale,
       ...options,
     });
   }
@@ -382,11 +517,18 @@ export function extractTodoChecklistFromTurnItem(
     const parsed =
       extractDynamicTodoPayload(dynamicItem.input) ?? extractDynamicTodoPayload(dynamicItem.output);
     if (!parsed) return null;
+    const stale = isTodoPlanStale(
+      { runId: dynamicItem.runId },
+      options?.runs,
+      options?.isTurnWorking,
+      areTodoStepsAllCompleted(parsed.steps),
+    );
     return buildSnapshot({
       source: "dynamic_tool",
       planId: String(dynamicItem.id),
       explanation: parsed.explanation,
       steps: parsed.steps,
+      isStale: stale,
       ...options,
     });
   }
@@ -396,6 +538,7 @@ export function extractTodoChecklistFromTurnItem(
 export function extractTodoChecklistFromWorkEntry(
   entry: WorkLogEntry,
   options?: {
+    readonly runs?: ReadonlyArray<AgyTodoRunLike> | null | undefined;
     readonly turnStartedAtMs?: number | null | undefined;
     readonly nowMs?: number | undefined;
     readonly isTurnWorking?: boolean | undefined;
@@ -416,13 +559,38 @@ export function extractTodoChecklistFromWorkEntry(
   if (!toolMatch) return null;
   const parsed = extractDynamicTodoPayload(entry.toolData);
   if (!parsed) return null;
+  const stale = isTodoPlanStale(
+    null,
+    options?.runs,
+    options?.isTurnWorking,
+    areTodoStepsAllCompleted(parsed.steps),
+  );
   return buildSnapshot({
     source: "dynamic_tool",
     planId: entry.id,
     explanation: parsed.explanation,
     steps: parsed.steps,
+    isStale: stale,
     ...options,
   });
+}
+
+function selectLatestByRunOrdinal<T>(
+  items: ReadonlyArray<T>,
+  getRunId: (item: T) => string | null | undefined,
+  runOrdinals: ReadonlyMap<string, number>,
+): T | undefined {
+  let best: T | undefined;
+  let bestOrdinal = Number.NEGATIVE_INFINITY;
+  for (const item of items) {
+    const runId = getRunId(item);
+    const ordinal = runId != null ? (runOrdinals.get(String(runId)) ?? -1) : -1;
+    if (best === undefined || ordinal >= bestOrdinal) {
+      best = item;
+      bestOrdinal = ordinal;
+    }
+  }
+  return best;
 }
 
 /**
@@ -435,35 +603,96 @@ export function extractActiveTodoChecklist(
   input: AgyTodoChecklistInput,
 ): AgyTodoChecklistSnapshot | null {
   const timing = {
+    runs: input.runs,
     turnStartedAtMs: input.turnStartedAtMs,
     nowMs: input.nowMs,
     isTurnWorking: input.isTurnWorking,
   };
-
-  // Priority 1: Latest non-superseded todo_list plan
-  const plans = input.plans ?? [];
-  for (let index = plans.length - 1; index >= 0; index -= 1) {
-    const plan = plans[index];
-    if (plan && plan.kind === "todo_list" && plan.status !== "superseded" && plan.steps.length > 0) {
-      const snapshot = buildSnapshot({
-        source: "plan",
-        planId: String(plan.id),
-        explanation: plan.explanation,
-        steps: mapPlanSteps(plan.steps),
-        ...timing,
-      });
-      if (snapshot) return snapshot;
+  const runs = input.runs ?? [];
+  const runOrdinals = new Map<string, number>();
+  for (const run of runs) {
+    if (typeof run.ordinal === "number") {
+      runOrdinals.set(String(run.id), run.ordinal);
     }
   }
 
-  // Priority 2: Latest todo_list turn item
-  const turnItems = input.turnItems ?? [];
-  for (let index = turnItems.length - 1; index >= 0; index -= 1) {
-    const item = turnItems[index];
-    if (item && item.type === "todo_list" && "steps" in item && item.steps.length > 0) {
-      const snapshot = extractTodoChecklistFromTurnItem(item, timing);
-      if (snapshot) return snapshot;
+  // Priority 1: Latest non-superseded todo_list plan (strict barrier against Priority 2/3 fallthrough)
+  const plans = input.plans ?? [];
+  const supersededPlanIds = new Set<string>();
+  const todoPlans: Array<Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>> = [];
+  for (const plan of plans) {
+    if (!plan || plan.kind !== "todo_list") continue;
+    if (plan.status === "superseded") {
+      supersededPlanIds.add(String(plan.id));
+      continue;
     }
+    if (plan.steps.length > 0) {
+      todoPlans.push(plan);
+    }
+  }
+  const latestPlan = selectLatestByRunOrdinal(todoPlans, (plan) => plan.runId, runOrdinals);
+  if (latestPlan !== undefined) {
+    const steps = mapPlanSteps(latestPlan.steps);
+    if (steps.length > 0) {
+      const stale = isTodoPlanStale(
+        latestPlan,
+        input.runs,
+        input.isTurnWorking,
+        areTodoStepsAllCompleted(steps),
+      );
+      if (
+        stale &&
+        shouldHideStalePlanForNewerRun({
+          runId: latestPlan.runId,
+          runs: input.runs,
+          latestRunId: input.latestRunId,
+          isTurnWorking: input.isTurnWorking,
+        })
+      ) {
+        return null;
+      }
+      return buildSnapshot({
+        source: "plan",
+        planId: String(latestPlan.id),
+        explanation: latestPlan.explanation,
+        steps,
+        isStale: stale,
+        ...timing,
+      });
+    }
+    return null;
+  }
+
+  // Priority 2: Latest non-superseded todo_list turn item (blocks fallthrough to Priority 3)
+  const turnItems = input.turnItems ?? [];
+  const todoTurnItems: Array<Extract<AgyTodoTurnItemLike, { readonly type: "todo_list" }>> = [];
+  for (const item of turnItems) {
+    if (
+      item &&
+      item.type === "todo_list" &&
+      "steps" in item &&
+      item.steps.length > 0 &&
+      !supersededPlanIds.has(String(item.planId))
+    ) {
+      todoTurnItems.push(item);
+    }
+  }
+  const latestTodoItem = selectLatestByRunOrdinal(todoTurnItems, (item) => item.runId, runOrdinals);
+  if (latestTodoItem !== undefined) {
+    const snapshot = extractTodoChecklistFromTurnItem(latestTodoItem, timing);
+    if (!snapshot) return null;
+    if (
+      snapshot.isStale &&
+      shouldHideStalePlanForNewerRun({
+        runId: latestTodoItem.runId,
+        runs: input.runs,
+        latestRunId: input.latestRunId,
+        isTurnWorking: input.isTurnWorking,
+      })
+    ) {
+      return null;
+    }
+    return snapshot;
   }
 
   // Priority 3: Fallback structured dynamic_tool payloads in turnItems & workEntries
@@ -471,7 +700,20 @@ export function extractActiveTodoChecklist(
     const item = turnItems[index];
     if (item && item.type === "dynamic_tool") {
       const snapshot = extractTodoChecklistFromTurnItem(item, timing);
-      if (snapshot) return snapshot;
+      if (snapshot) {
+        if (
+          snapshot.isStale &&
+          shouldHideStalePlanForNewerRun({
+            runId: item.runId,
+            runs: input.runs,
+            latestRunId: input.latestRunId,
+            isTurnWorking: input.isTurnWorking,
+          })
+        ) {
+          return null;
+        }
+        return snapshot;
+      }
     }
   }
 
@@ -480,7 +722,21 @@ export function extractActiveTodoChecklist(
     const entry = workEntries[index];
     if (!entry) continue;
     const snapshot = extractTodoChecklistFromWorkEntry(entry, timing);
-    if (snapshot) return snapshot;
+    if (snapshot) {
+      const entryRunId = entry.structuredPayload?.runId ?? entry.projectedItem?.item?.runId ?? null;
+      if (
+        snapshot.isStale &&
+        shouldHideStalePlanForNewerRun({
+          runId: entryRunId,
+          runs: input.runs,
+          latestRunId: input.latestRunId,
+          isTurnWorking: input.isTurnWorking,
+        })
+      ) {
+        return null;
+      }
+      return snapshot;
+    }
   }
 
   return null;

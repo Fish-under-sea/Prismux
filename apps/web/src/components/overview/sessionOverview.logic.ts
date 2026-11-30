@@ -12,6 +12,7 @@ import type {
 } from "@prismux/core-contracts";
 import type { KnownTerminalSession } from "@prismux/client-runtime/state/terminal";
 import { formatSubagentDisplayTitle } from "@prismux/client-runtime/state/subagent-display";
+import { isTodoPlanStale } from "../chat/AgyTodoChecklist.logic";
 import { normalizeBtwDisplayTitle } from "../chat/btwMode";
 
 export const DEFAULT_OVERVIEW_SECTION_LIMIT = 4;
@@ -22,9 +23,8 @@ const DEFAULT_CONTEXT_SUMMARY_MAX_CHARS = 1_800;
 
 export type OverviewSectionLimitMode = "auto" | 2 | 3 | 5 | 8;
 
-export const OVERVIEW_SECTION_LIMIT_OPTIONS: ReadonlyArray<OverviewSectionLimitMode> = Object.freeze(
-  ["auto", 2, 3, 5, 8],
-);
+export const OVERVIEW_SECTION_LIMIT_OPTIONS: ReadonlyArray<OverviewSectionLimitMode> =
+  Object.freeze(["auto", 2, 3, 5, 8]);
 
 export interface OverviewDisplayPrefs {
   readonly limitMode: OverviewSectionLimitMode;
@@ -135,6 +135,8 @@ export interface OverviewGoalsSummary {
   readonly completedCount: number;
   readonly totalCount: number;
   readonly allCompleted: boolean;
+  readonly stale?: boolean;
+  readonly statusLabel?: string;
 }
 
 export interface OverviewArtifactItem {
@@ -289,11 +291,7 @@ const DEFAULT_FILE_BADGE: FileTypeBadgeInfo = {
 };
 
 export function normalizeRepoRelativePath(raw: string): string {
-  return raw
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/^\.\//, "")
-    .replace(/\/+/g, "/");
+  return raw.trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+/g, "/");
 }
 
 export function splitRelativePath(raw: string): {
@@ -406,7 +404,9 @@ export function computeFloatingOverviewClearance(input: {
   readonly containerHeightPx?: number | null | undefined;
 }): FloatingOverviewClearance {
   const safeTopInset =
-    typeof input.topInsetPx === "number" && Number.isFinite(input.topInsetPx) && input.topInsetPx > 0
+    typeof input.topInsetPx === "number" &&
+    Number.isFinite(input.topInsetPx) &&
+    input.topInsetPx > 0
       ? Math.ceil(input.topInsetPx)
       : 0;
   const topPx = OVERVIEW_FLOATING_TOP_GAP_PX + safeTopInset;
@@ -424,7 +424,10 @@ export function computeFloatingOverviewClearance(input: {
     typeof input.containerHeightPx === "number" &&
     Number.isFinite(input.containerHeightPx) &&
     input.containerHeightPx > 0
-      ? Math.max(0, Math.floor(input.containerHeightPx - effectiveComposerHeightPx - verticalReservePx))
+      ? Math.max(
+          0,
+          Math.floor(input.containerHeightPx - effectiveComposerHeightPx - verticalReservePx),
+        )
       : 0;
 
   return {
@@ -620,10 +623,17 @@ export function extractOverviewModifiedFiles(input: {
 export function resolveOverviewDiffStats(input: {
   readonly diffStats?: OverviewDiffStats | null | undefined;
   readonly gitStatus?: VcsStatusResult | null | undefined;
-  readonly branchDiffTotals?: { readonly insertions: number; readonly deletions: number } | null | undefined;
+  readonly branchDiffTotals?:
+    | { readonly insertions: number; readonly deletions: number }
+    | null
+    | undefined;
   readonly modifiedFiles?: ReadonlyArray<OverviewModifiedFileItem> | undefined;
 }): { readonly insertions: number; readonly deletions: number; readonly fileCount: number } {
-  const fileCount = input.modifiedFiles?.length ?? input.diffStats?.files?.length ?? input.gitStatus?.workingTree.files.length ?? 0;
+  const fileCount =
+    input.modifiedFiles?.length ??
+    input.diffStats?.files?.length ??
+    input.gitStatus?.workingTree.files.length ??
+    0;
 
   if (input.diffStats) {
     return {
@@ -794,7 +804,8 @@ export function extractOverviewSideQuestions(input: {
       linkedThreadIds.add(record.linkedSideThreadId);
     }
     const derivedStatus: SideQuestionStatus =
-      linkedShell && (linkedShell.activityRunStatus === "running" || linkedShell.status === "running")
+      linkedShell &&
+      (linkedShell.activityRunStatus === "running" || linkedShell.status === "running")
         ? "pending"
         : record.status;
 
@@ -1000,9 +1011,12 @@ function parseMarkdownChecklistItems(markdown: string): ReadonlyArray<OverviewGo
   return items;
 }
 
+const OVERVIEW_STALE_GOAL_LABEL_ZH = "未同步（运行已结束）";
+
 function finalizeOverviewGoals(
   allItems: ReadonlyArray<OverviewGoalItem>,
   activeOnly: boolean,
+  options?: { readonly stale?: boolean },
 ): OverviewGoalsSummary {
   const rawTotal = allItems.length;
   if (rawTotal === 0) {
@@ -1010,6 +1024,29 @@ function finalizeOverviewGoals(
   }
   const completedCount = allItems.filter((item) => item.status === "completed").length;
   const allCompleted = completedCount === rawTotal;
+  const stale = options?.stale === true && !allCompleted;
+  if (stale) {
+    if (activeOnly) {
+      return {
+        items: [],
+        completedCount,
+        totalCount: 0,
+        allCompleted: false,
+        stale: true,
+        statusLabel: OVERVIEW_STALE_GOAL_LABEL_ZH,
+      };
+    }
+    return {
+      items: allItems.map((item) =>
+        item.status === "running" ? { ...item, status: "pending" as const } : item,
+      ),
+      completedCount,
+      totalCount: rawTotal,
+      allCompleted: false,
+      stale: true,
+      statusLabel: OVERVIEW_STALE_GOAL_LABEL_ZH,
+    };
+  }
   if (activeOnly) {
     if (allCompleted) {
       return { items: [], completedCount, totalCount: 0, allCompleted: true };
@@ -1039,32 +1076,75 @@ export function extractOverviewGoals(input: {
     return { items: [], completedCount: 0, totalCount: 0, allCompleted: false };
   }
 
-  // 1. Structured todo_list from projection.plans (latest active/completed non-superseded)
-  const todoPlans = projection.plans.filter(
-    (plan): plan is Extract<(typeof projection.plans)[number], { readonly kind: "todo_list" }> =>
-      plan.kind === "todo_list" && plan.status !== "superseded",
-  );
-  const latestTodoPlan = todoPlans.at(-1);
+  const runOrdinals = new Map<string, number>();
+  for (const run of projection.runs) {
+    if (typeof run.ordinal === "number") {
+      runOrdinals.set(String(run.id), run.ordinal);
+    }
+  }
+  const supersededPlanIds = new Set<string>();
+  let latestTodoPlan:
+    | Extract<(typeof projection.plans)[number], { readonly kind: "todo_list" }>
+    | undefined;
+  let latestTodoPlanOrdinal = Number.NEGATIVE_INFINITY;
+  for (const plan of projection.plans) {
+    if (plan.kind !== "todo_list") continue;
+    if (plan.status === "superseded") {
+      supersededPlanIds.add(String(plan.id));
+      continue;
+    }
+    if (plan.steps.length === 0) continue;
+    const ordinal = plan.runId != null ? (runOrdinals.get(String(plan.runId)) ?? -1) : -1;
+    if (latestTodoPlan === undefined || ordinal >= latestTodoPlanOrdinal) {
+      latestTodoPlan = plan;
+      latestTodoPlanOrdinal = ordinal;
+    }
+  }
+
+  // 1. Structured todo_list from projection.plans (latest active/completed/stale non-superseded)
   if (latestTodoPlan && latestTodoPlan.steps.length > 0) {
     const items: OverviewGoalItem[] = latestTodoPlan.steps.map((step) => ({
       id: step.id,
       text: step.text,
       status: step.status,
     }));
-    return finalizeOverviewGoals(items, activeOnly);
+    const allCompleted = items.every((item) => item.status === "completed");
+    const stale = isTodoPlanStale(latestTodoPlan, projection.runs, undefined, allCompleted);
+    return finalizeOverviewGoals(items, activeOnly, { stale });
   }
 
-  // 2. Fallback to latest todo_list turn item
-  for (let i = projection.turnItems.length - 1; i >= 0; i -= 1) {
-    const item = projection.turnItems[i];
-    if (item?.type === "todo_list" && item.steps.length > 0) {
-      const items: OverviewGoalItem[] = item.steps.map((step) => ({
-        id: step.id,
-        text: step.text,
-        status: step.status,
-      }));
-      return finalizeOverviewGoals(items, activeOnly);
+  // 2. Fallback to latest non-superseded todo_list turn item
+  let latestTodoItem:
+    | Extract<(typeof projection.turnItems)[number], { readonly type: "todo_list" }>
+    | undefined;
+  let latestTodoItemOrdinal = Number.NEGATIVE_INFINITY;
+  for (const item of projection.turnItems) {
+    if (
+      item?.type === "todo_list" &&
+      item.steps.length > 0 &&
+      !supersededPlanIds.has(String(item.planId))
+    ) {
+      const ordinal = item.runId != null ? (runOrdinals.get(String(item.runId)) ?? -1) : -1;
+      if (latestTodoItem === undefined || ordinal >= latestTodoItemOrdinal) {
+        latestTodoItem = item;
+        latestTodoItemOrdinal = ordinal;
+      }
     }
+  }
+  if (latestTodoItem) {
+    const items: OverviewGoalItem[] = latestTodoItem.steps.map((step) => ({
+      id: step.id,
+      text: step.text,
+      status: step.status,
+    }));
+    const allCompleted = items.every((item) => item.status === "completed");
+    const stale = isTodoPlanStale(
+      { runId: latestTodoItem.runId },
+      projection.runs,
+      undefined,
+      allCompleted,
+    );
+    return finalizeOverviewGoals(items, activeOnly, { stale });
   }
 
   // 3. Fallback to Markdown checklist inside latest proposed_plan
@@ -1556,9 +1636,7 @@ export function createSideQuestionRecord(input: {
   readonly nowIso?: string;
 }): SideQuestionRecord {
   const nowIso = input.nowIso ?? new Date().toISOString();
-  const id =
-    input.id ??
-    `sq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const id = input.id ?? `sq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   return {
     id,
     title: deriveSideQuestionTitle(input.question),
