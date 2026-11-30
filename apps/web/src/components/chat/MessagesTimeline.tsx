@@ -96,8 +96,10 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
   timelineTurnFoldRunIdsByEntryId,
   liveAnswerPreview,
+  resolveSemanticTrailingGap,
   type MessagesTimelineRow,
   type TimelineLatestRun,
+  type TimelineSemanticGap,
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
@@ -1650,7 +1652,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   });
-  const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
+  const renderItem = ({ item, index }: { item: MessagesTimelineRow; index: number }) => (
     <TimelineRowCtx value={sharedState}>
       <div
         className="messages-timeline-row-frame"
@@ -1664,7 +1666,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
           data-timeline-root="true"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
-            <TimelineRowContent row={item} />
+            <TimelineRowContent
+              row={item}
+              trailingGap={resolveSemanticTrailingGap(item, rows[index + 1])}
+            />
           </AudioPreviewUnmountContext>
         </div>
       </div>
@@ -1913,7 +1918,23 @@ function getItemType(item: MessagesTimelineRow) {
     : `message:${item.message.id}`;
 }
 
-const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+const TIMELINE_TRAILING_GAP_CLASS: Readonly<Record<string, string>> = {
+  none: "pb-0",
+  compact: "pb-1",
+  attached: "pb-[var(--gap-attached)]",
+  thinking: "pb-[var(--gap-thinking)]",
+  artifact: "pb-[var(--gap-artifact)]",
+  "intra-turn": "pb-[var(--gap-intra-turn)]",
+  turn: "pb-[var(--gap-turn)]",
+};
+
+const TimelineRowContent = memo(function TimelineRowContent({
+  row,
+  trailingGap: trailingGapProp,
+}: {
+  row: TimelineRow;
+  trailingGap?: TimelineSemanticGap;
+}) {
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isSubagentGroup = row.kind === "event" && row.projectedItem.item.type === "subagent";
   const isWorkLogRow =
@@ -1929,29 +1950,18 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
     (row.kind === "work" || row.kind === "work-toggle" || row.kind === "work-live") &&
     row.inTurnFold === true;
 
+  const trailingGap =
+    trailingGapProp ??
+    row.semanticTrailingGap ??
+    (isWorkLogRow && row.continuesWorkLog ? "none" : "thinking");
+
   return (
     <div
       className={cn(
-        isWorkLogRow || isSubagentGroup
-          ? isInTurnFoldWorkRow
-            ? "ml-2 border-l border-border/45 pl-3 [[data-pmx-glass='1']_&]:border-foreground/15"
-            : undefined
-          : row.kind === "turn-fold" || row.kind === "working"
-            ? "pb-1.5"
-            : row.kind === "message" && row.groupedWithNext
-              ? "pb-1"
-              : (row.kind === "message" &&
-                    row.message.role === "assistant" &&
-                    !row.showAssistantMeta) ||
-                  row.kind === "worktree-setup" ||
-                  row.kind === "event" ||
-                  row.kind === "attempt-fold" ||
-                  row.kind === "html-render" ||
-                  row.kind === "sent-message" ||
-                  row.kind === "mcp-app" ||
-                  row.kind === "viewed-images"
-                ? "pb-2"
-                : "pb-4",
+        TIMELINE_TRAILING_GAP_CLASS[trailingGap] ?? "pb-[var(--gap-thinking)]",
+        (isWorkLogRow || isSubagentGroup) && isInTurnFoldWorkRow
+          ? "ml-2 border-l border-border/45 pl-3 [[data-pmx-glass='1']_&]:border-foreground/15"
+          : undefined,
         (row.kind === "message" && row.message.role === "assistant") ||
           row.kind === "assistant-meta"
           ? "group/assistant"
@@ -1959,6 +1969,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       )}
       data-timeline-row-id={row.id}
       data-timeline-row-kind={row.kind}
+      data-timeline-trailing-gap={trailingGap}
       data-in-turn-fold={isInTurnFoldWorkRow ? "true" : undefined}
       data-message-id={
         row.kind === "message" || row.kind === "assistant-meta" ? row.message.id : undefined
@@ -2176,24 +2187,33 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
         data-scroll-anchor-ignore
         onClick={toggle}
         aria-busy={loading}
-        className="pmx-turn-fold-trigger pmx-hairline-b box-border flex w-full min-w-0 cursor-pointer select-none items-center pb-2 text-left text-sm leading-6 text-muted-foreground transition-colors duration-100 ease-out hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none"
+        className="pmx-turn-fold-trigger group/turn-fold box-border inline-flex max-w-full min-w-0 cursor-pointer select-none items-center gap-2 rounded-lg border border-border/50 bg-muted/25 px-2.5 py-1 text-left text-xs leading-5 text-muted-foreground transition-colors duration-150 ease-out hover:border-border/80 hover:bg-muted/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 motion-reduce:transition-none [[data-pmx-glass='1']_&]:border-foreground/12 [[data-pmx-glass='1']_&]:bg-foreground/[0.045] [[data-pmx-glass='1']_&]:hover:border-foreground/20 [[data-pmx-glass='1']_&]:hover:bg-foreground/[0.08]"
       >
-        <span className="inline-flex min-w-0 items-baseline truncate leading-6">
+        <span
+          aria-hidden="true"
+          className="size-1.5 shrink-0 rounded-full opacity-80 transition-transform duration-150 group-hover/turn-fold:scale-110"
+          style={{
+            backgroundColor: error ? "var(--destructive)" : "var(--pmx-accent-text)",
+          }}
+        />
+        <span className="inline-flex min-w-0 items-baseline gap-1 truncate">
           {row.labelPrefix !== undefined && row.durationNumber ? (
             <>
-              <span>{row.labelPrefix}</span>
-              <span className="font-mono tabular-nums">{row.durationNumber}</span>
+              <span className="font-medium text-foreground/85">{row.labelPrefix}</span>
+              <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums text-muted-foreground">
+                {row.durationNumber}
+              </span>
             </>
           ) : (
-            <span>{row.label}</span>
+            <span className="font-medium text-foreground/85">{row.label}</span>
           )}
-          {error ? <span className="truncate"> · {error}</span> : null}
+          {error ? <span className="truncate text-destructive"> · {error}</span> : null}
         </span>
         <ChevronDownIcon
           aria-hidden="true"
           data-disclosure-chevron="true"
           className={cn(
-            "ml-1 size-3.5 shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
+            "size-3.5 shrink-0 text-muted-foreground/80 transition-transform duration-200 ease-out group-hover/turn-fold:text-foreground motion-reduce:transition-none",
             row.expanded && "rotate-180",
           )}
         />

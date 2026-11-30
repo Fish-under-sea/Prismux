@@ -1,0 +1,865 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  buildQqEnvironmentReport,
+  detectWindowsQqExecutable,
+  listRunningWindowsQqProcesses,
+  probeNeroNetStatusEndpoint
+} from "./environment.js";
+import { QqLogRingBuffer } from "./logRingBuffer.js";
+import { NeroNetRuntimeManager } from "./neronetManager.js";
+import {
+  captureWindowsQqWindowQr,
+  captureWslXvfbQr,
+  hideWindowsQqWindow
+} from "./qrCapture.js";
+import {
+  DEFAULT_QQ_MODE_SETTINGS,
+  NERONET_ATTRIBUTION,
+  NERONET_VERSION,
+  type NeroNetStatusProbe,
+  type QqControllerSnapshot,
+  type QqEnvironmentReport,
+  type QqLifecyclePhase,
+  type QqModeRuntimeSettings,
+  type QqQrSessionSnapshot,
+  type QqRuntimeMode
+} from "./types.js";
+
+export interface WinLocalLaunchSpec {
+  readonly executable: string;
+  readonly args: readonly string[];
+  readonly cwd: string;
+  readonly statusPort: number;
+  readonly wsPort: number;
+}
+
+export interface WinIsolatedSandboxSpec {
+  readonly instanceRoot: string;
+  readonly userProfileDir: string;
+  readonly appDataDir: string;
+  readonly localAppDataDir: string;
+  readonly tempDir: string;
+  readonly neronetHomeDir: string;
+  readonly qqExecutable: string;
+  readonly excludedPersonalPids: readonly number[];
+  readonly env: Record<string, string>;
+  readonly statusPort: number;
+  readonly wsPort: number;
+  readonly httpPort: number;
+  readonly webUiPort: number;
+}
+
+export interface WslLaunchSpec {
+  readonly distro: string;
+  readonly display: string;
+  readonly script: string;
+  readonly statusPort: number;
+  readonly wsPort: number;
+  readonly httpPort: number;
+}
+
+export function buildWinLocalLaunchSpec(options: {
+  neronetWinDir: string;
+  nodeExecutable?: string;
+  botPid?: number | null;
+  adminPid?: number | null;
+  statusPort?: number;
+  wsPort?: number;
+}): WinLocalLaunchSpec {
+  const scriptPath = join(options.neronetWinDir, "scripts", "Start-NeroNet.ps1");
+  const args: string[] = [
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    scriptPath,
+    "-WaitSeconds",
+    "5"
+  ];
+  if (options.nodeExecutable && options.nodeExecutable.trim().length > 0) {
+    args.push("-NodePath", options.nodeExecutable.trim());
+  }
+  if (typeof options.botPid === "number" && Number.isInteger(options.botPid) && options.botPid > 0) {
+    args.push("-BotPid", String(options.botPid));
+  }
+  if (
+    typeof options.adminPid === "number" &&
+    Number.isInteger(options.adminPid) &&
+    options.adminPid > 0 &&
+    options.adminPid !== options.botPid
+  ) {
+    args.push("-AdminPid", String(options.adminPid));
+  }
+  return {
+    executable: "powershell.exe",
+    args,
+    cwd: options.neronetWinDir,
+    statusPort: options.statusPort ?? 5100,
+    wsPort: options.wsPort ?? 3001
+  };
+}
+
+export function buildWinIsolatedSandboxSpec(options: {
+  pluginRuntimeDataDir: string;
+  qqExecutable: string;
+  excludedPersonalPids: readonly number[];
+  baseEnv?: NodeJS.ProcessEnv;
+  statusPort?: number;
+  wsPort?: number;
+  httpPort?: number;
+  webUiPort?: number;
+}): WinIsolatedSandboxSpec {
+  const instanceRoot = resolve(options.pluginRuntimeDataDir, "instances", "win-isolated");
+  const userProfileDir = resolve(instanceRoot, "profile");
+  const appDataDir = resolve(instanceRoot, "appdata");
+  const localAppDataDir = resolve(instanceRoot, "localappdata");
+  const tempDir = resolve(instanceRoot, "temp");
+  const neronetHomeDir = resolve(instanceRoot, "neronet-data");
+  const baseEnv = options.baseEnv ?? process.env;
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (typeof value === "string") {
+      env[key] = value;
+    }
+  }
+  // Redirect Windows user-profile & AppData roots so the isolated NTQQ instance never collides with personal QQ.
+  env["USERPROFILE"] = userProfileDir;
+  env["HOME"] = userProfileDir;
+  env["APPDATA"] = appDataDir;
+  env["LOCALAPPDATA"] = localAppDataDir;
+  env["TEMP"] = tempDir;
+  env["TMP"] = tempDir;
+  env["PRISMUX_QQ_ISOLATED"] = "1";
+
+  return {
+    instanceRoot,
+    userProfileDir,
+    appDataDir,
+    localAppDataDir,
+    tempDir,
+    neronetHomeDir,
+    qqExecutable: options.qqExecutable,
+    excludedPersonalPids: [...new Set(options.excludedPersonalPids.filter((p) => p > 0))],
+    env,
+    statusPort: options.statusPort ?? 5110,
+    wsPort: options.wsPort ?? 3011,
+    httpPort: options.httpPort ?? 3010,
+    webUiPort: options.webUiPort ?? 5109
+  };
+}
+
+export function buildWslLaunchSpec(options: {
+  distro: string;
+  display?: string;
+  statusPort?: number;
+  wsPort?: number;
+  httpPort?: number;
+  cachedWindowsTarballPath?: string | null;
+}): WslLaunchSpec {
+  const display =
+    options.display && /^:\d{1,3}$/.test(options.display.trim()) ? options.display.trim() : ":99";
+  const statusPort = options.statusPort ?? 5120;
+  const wsPort = options.wsPort ?? 3021;
+  const httpPort = options.httpPort ?? 3020;
+
+  const lines: string[] = [
+    "set -e",
+    "WORKDIR=\"$HOME/.prismux-qq-wsl\"",
+    "mkdir -p \"$WORKDIR/neronet\" \"$WORKDIR/data\" \"$WORKDIR/logs\"",
+    `export DISPLAY=${display}`,
+    `if ! pgrep -f "Xvfb ${display}" >/dev/null 2>&1; then`,
+    `  Xvfb ${display} -screen 0 1024x768x24 -nolisten tcp >"$WORKDIR/logs/xvfb.log" 2>&1 &`,
+    "  sleep 1",
+    "fi",
+    "if [ -x \"$WORKDIR/neronet/start.sh\" ]; then",
+    `  export NERONET_STATUS_PORT=${statusPort}`,
+    `  export NERONET_ONEBOT_WS_PORT=${wsPort}`,
+    `  export NERONET_ONEBOT_HTTP_PORT=${httpPort}`,
+    "  cd \"$WORKDIR/neronet\"",
+    "  exec bash ./start.sh",
+    "else",
+    "  echo 'NERONET_WSL_NOT_INSTALLED' >&2",
+    "  exit 12",
+    "fi"
+  ];
+
+  return {
+    distro: options.distro.trim(),
+    display,
+    script: lines.join("\n"),
+    statusPort,
+    wsPort,
+    httpPort
+  };
+}
+
+export function toWslMountPath(windowsPath: string): string | null {
+  const match = /^([A-Za-z]):[\\/](.*)$/.exec(windowsPath.trim());
+  if (!match) return null;
+  const drive = match[1]!.toLowerCase();
+  const rest = match[2]!.replace(/\\/g, "/");
+  return `/mnt/${drive}/${rest}`;
+}
+
+export interface QqRuntimeControllerOptions {
+  readonly pluginDataDir?: string;
+  readonly onReadyForOneBot?: (wsUrl: string, selfId: string | null) => Promise<void> | void;
+}
+
+export class QqRuntimeController {
+  private readonly runtimeDataDir: string;
+  private readonly settingsFilePath: string;
+  private readonly logs: QqLogRingBuffer;
+  private readonly neronet: NeroNetRuntimeManager;
+  private readonly onReadyForOneBot?: (wsUrl: string, selfId: string | null) => Promise<void> | void;
+
+  private settings: QqModeRuntimeSettings;
+  private phase: QqLifecyclePhase = "stopped";
+  private statusMessage = "未启动（请选择运行模式并点击启动）";
+  private lastError: string | null = null;
+  private botUin: string | null = null;
+  private neronetProbe: NeroNetStatusProbe | null = null;
+  private managedChild: ChildProcess | null = null;
+  private isolatedQqChild: ChildProcess | null = null;
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private disposed = false;
+  private oneBotConnectedForRun = false;
+  private isolatedWindowHidden = false;
+  private qr: QqQrSessionSnapshot;
+
+  constructor(options?: QqRuntimeControllerOptions) {
+    const baseDir =
+      options?.pluginDataDir && options.pluginDataDir.trim().length > 0
+        ? resolve(options.pluginDataDir, "runtime-data")
+        : resolve(homedir(), ".prismux", "plugins", "qq", "runtime-data");
+    this.runtimeDataDir = baseDir;
+    this.settingsFilePath = resolve(this.runtimeDataDir, "mode-settings.json");
+    this.logs = new QqLogRingBuffer(400);
+    this.neronet = new NeroNetRuntimeManager(this.runtimeDataDir, this.logs);
+    this.onReadyForOneBot = options?.onReadyForOneBot;
+    this.settings = this.loadPersistedSettings();
+    this.qr = {
+      phase: "idle",
+      mode: this.settings.activeMode,
+      imageDataUrl: null,
+      message: "点击「启动实例」后即可在此同步扫码登录界面。",
+      updatedAt: Date.now(),
+      expiresAt: null,
+      targetPid: null,
+      hintAutoLogin: this.settings.activeMode === "wsl-linux"
+    };
+  }
+
+  getRuntimeDataDir(): string {
+    return this.runtimeDataDir;
+  }
+
+  getNeroNetManager(): NeroNetRuntimeManager {
+    return this.neronet;
+  }
+
+  getLogBuffer(): QqLogRingBuffer {
+    return this.logs;
+  }
+
+  getSettings(): QqModeRuntimeSettings {
+    return { ...this.settings };
+  }
+
+  getSnapshot(): QqControllerSnapshot {
+    return {
+      phase: this.phase,
+      activeMode: this.settings.activeMode,
+      statusMessage: this.statusMessage,
+      lastError: this.lastError,
+      managedPid: this.managedChild?.pid ?? null,
+      isolatedQqPid: this.isolatedQqChild?.pid ?? null,
+      botUin: this.botUin,
+      neronetProbe: this.neronetProbe ? { ...this.neronetProbe } : null,
+      installProgress: this.neronet.getProgress(),
+      qr: { ...this.qr },
+      settings: { ...this.settings },
+      attribution: NERONET_ATTRIBUTION,
+      runtimeInstalled: {
+        winX64: this.neronet.isWinInstalled(),
+        linuxX64Cached: this.neronet.isLinuxTarballCached()
+      }
+    };
+  }
+
+  updateSettings(patch: Partial<QqModeRuntimeSettings>): QqModeRuntimeSettings {
+    const nextMode: QqRuntimeMode =
+      patch.activeMode === "win-local" ||
+      patch.activeMode === "win-isolated" ||
+      patch.activeMode === "wsl-linux"
+        ? patch.activeMode
+        : this.settings.activeMode;
+
+    this.settings = {
+      ...this.settings,
+      ...patch,
+      activeMode: nextMode
+    };
+    if (this.phase === "stopped") {
+      this.qr = {
+        ...this.qr,
+        mode: nextMode,
+        hintAutoLogin: nextMode === "wsl-linux"
+      };
+    }
+    this.persistSettings();
+    return this.getSettings();
+  }
+
+  acceptLicense(accepted = true): QqModeRuntimeSettings {
+    this.settings = {
+      ...this.settings,
+      licenseAccepted: accepted,
+      licenseAcceptedAt: accepted ? Date.now() : null,
+      licenseAcceptedVersion: accepted ? NERONET_VERSION : null
+    };
+    this.persistSettings();
+    if (accepted) {
+      this.logs.push(
+        "info",
+        "compliance",
+        `已确认 ${NERONET_ATTRIBUTION.projectName} (${NERONET_ATTRIBUTION.licenseName}) 非商业许可与账号风险须知。`
+      );
+    }
+    return this.getSettings();
+  }
+
+  async detectEnvironment(): Promise<QqEnvironmentReport> {
+    return buildQqEnvironmentReport({
+      neronetWinInstalled: this.neronet.isWinInstalled(),
+      neronetWinDir: this.neronet.getPlatformDir("win-x64"),
+      customQqPath: this.settings.winIsolatedQqPath,
+      preferredWslDistro: this.settings.wslDistro
+    });
+  }
+
+  async listProcesses() {
+    return listRunningWindowsQqProcesses();
+  }
+
+  async installRuntime(platform: "win-x64" | "linux-x64"): Promise<{
+    ok: boolean;
+    installedDir: string;
+    archivePath: string;
+    sha256: string;
+  }> {
+    if (!this.settings.licenseAccepted) {
+      throw new Error(
+        `请先阅读并确认 ${NERONET_ATTRIBUTION.projectName} 的 ${NERONET_ATTRIBUTION.licenseName} 非商业许可与风控须知后再下载运行时。`
+      );
+    }
+    this.phase = "installing";
+    this.statusMessage = `正在按需下载并校验 NeroNet ${NERONET_VERSION} (${platform})…`;
+    this.lastError = null;
+    try {
+      const result = await this.neronet.installPlatformRuntime(platform, {
+        skipExtract: platform === "linux-x64"
+      });
+      this.phase = "stopped";
+      this.statusMessage = `NeroNet ${NERONET_VERSION} (${platform}) 已安装就绪`;
+      return { ok: true, ...result };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.phase = "error";
+      this.lastError = msg;
+      this.statusMessage = `运行时安装失败：${msg}`;
+      throw err;
+    }
+  }
+
+  async startMode(requestedMode?: QqRuntimeMode): Promise<QqControllerSnapshot> {
+    this.assertActive();
+    const mode = requestedMode ?? this.settings.activeMode;
+    if (mode !== this.settings.activeMode) {
+      this.updateSettings({ activeMode: mode });
+    }
+    if (!this.settings.licenseAccepted) {
+      throw new Error(
+        `启动前请先确认 ${NERONET_ATTRIBUTION.projectName} (${NERONET_ATTRIBUTION.licenseName}) 许可协议与风险提示。`
+      );
+    }
+
+    await this.stopMode();
+    this.oneBotConnectedForRun = false;
+    this.isolatedWindowHidden = false;
+    this.lastError = null;
+    this.phase = "starting";
+    this.statusMessage = `正在启动 ${mode} 模式…`;
+    this.qr = {
+      phase: "preparing",
+      mode,
+      imageDataUrl: null,
+      message: "正在初始化运行实例与扫码通道…",
+      updatedAt: Date.now(),
+      expiresAt: null,
+      targetPid: null,
+      hintAutoLogin: mode === "wsl-linux"
+    };
+
+    try {
+      if (mode === "win-local") {
+        await this.startWinLocalMode();
+      } else if (mode === "win-isolated") {
+        await this.startWinIsolatedMode();
+      } else {
+        await this.startWslLinuxMode();
+      }
+      this.startStatusPolling(mode);
+      return this.getSnapshot();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.phase = "error";
+      this.lastError = msg;
+      this.statusMessage = `启动失败：${msg}`;
+      this.qr = {
+        ...this.qr,
+        phase: "error",
+        message: msg,
+        updatedAt: Date.now()
+      };
+      this.logs.push("error", mode, `启动失败：${msg}`);
+      throw err;
+    }
+  }
+
+  async stopMode(): Promise<QqControllerSnapshot> {
+    this.clearPollTimer();
+    this.phase = "stopping";
+    this.statusMessage = "正在优雅停止 QQBot 实例…";
+
+    if (this.managedChild) {
+      const child = this.managedChild;
+      this.managedChild = null;
+      this.terminateChild(child, "neronet");
+    }
+    if (this.isolatedQqChild) {
+      const qqChild = this.isolatedQqChild;
+      this.isolatedQqChild = null;
+      this.terminateChild(qqChild, "isolated-qq");
+    }
+
+    this.phase = "stopped";
+    this.statusMessage = "实例已停止";
+    this.botUin = null;
+    this.neronetProbe = null;
+    this.oneBotConnectedForRun = false;
+    this.qr = {
+      phase: "idle",
+      mode: this.settings.activeMode,
+      imageDataUrl: null,
+      message: "实例已停止，点击「启动实例」重新接入。",
+      updatedAt: Date.now(),
+      expiresAt: null,
+      targetPid: null,
+      hintAutoLogin: this.settings.activeMode === "wsl-linux"
+    };
+    this.logs.push("info", "controller", "已停止所有受管子进程并释放状态轮询器。");
+    return this.getSnapshot();
+  }
+
+  async refreshQrCapture(): Promise<QqQrSessionSnapshot> {
+    this.assertActive();
+    const mode = this.settings.activeMode;
+
+    if (this.phase === "ready") {
+      this.qr = {
+        phase: "online",
+        mode,
+        imageDataUrl: null,
+        message: this.botUin ? `QQ 账号 ${this.botUin} 已在线就绪` : "机器人 QQ 已在线就绪",
+        updatedAt: Date.now(),
+        expiresAt: null,
+        targetPid: this.isolatedQqChild?.pid ?? this.settings.winLocalBotPid,
+        hintAutoLogin: mode === "wsl-linux"
+      };
+      return { ...this.qr };
+    }
+
+    if (mode === "wsl-linux") {
+      if (!this.settings.wslDistro.trim()) {
+        this.qr = {
+          phase: "unavailable",
+          mode,
+          imageDataUrl: null,
+          message: "请先选择目标 WSL2 发行版并启动 WSL 实例。",
+          updatedAt: Date.now(),
+          expiresAt: null,
+          targetPid: null,
+          hintAutoLogin: true
+        };
+        return { ...this.qr };
+      }
+      const cap = await captureWslXvfbQr(this.settings.wslDistro, this.settings.wslDisplay);
+      this.qr = {
+        phase: cap.ok ? "qr_ready" : "unavailable",
+        mode,
+        imageDataUrl: cap.imageDataUrl,
+        message: cap.message,
+        updatedAt: Date.now(),
+        expiresAt: cap.ok ? Date.now() + 90_000 : null,
+        targetPid: null,
+        hintAutoLogin: true
+      };
+      return { ...this.qr };
+    }
+
+    let targetPid =
+      mode === "win-isolated"
+        ? (this.isolatedQqChild?.pid ?? null)
+        : this.settings.winLocalBotPid;
+
+    if (!targetPid && mode === "win-local") {
+      const procs = await listRunningWindowsQqProcesses();
+      const filtered = procs.filter((p) => p.pid !== this.settings.winLocalAdminPid);
+      if (filtered.length === 1) {
+        targetPid = filtered[0]!.pid;
+      }
+    }
+
+    if (!targetPid) {
+      this.qr = {
+        phase: "unavailable",
+        mode,
+        imageDataUrl: null,
+        message:
+          mode === "win-isolated"
+            ? "独立隔离 QQ 进程尚未启动，请先点击「启动实例」。"
+            : "未定位到单一本机 QQ 窗口；请在本机打开机器人 QQ 并在下方选择进程号后刷新。",
+        updatedAt: Date.now(),
+        expiresAt: null,
+        targetPid: null,
+        hintAutoLogin: false
+      };
+      return { ...this.qr };
+    }
+
+    const cap = await captureWindowsQqWindowQr(targetPid);
+    this.qr = {
+      phase: cap.ok ? "qr_ready" : "unavailable",
+      mode,
+      imageDataUrl: cap.imageDataUrl,
+      message: cap.message,
+      updatedAt: Date.now(),
+      expiresAt: cap.ok ? Date.now() + 90_000 : null,
+      targetPid,
+      hintAutoLogin: false
+    };
+    return { ...this.qr };
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    await this.stopMode();
+  }
+
+  private async startWinLocalMode(): Promise<void> {
+    if (process.platform !== "win32") {
+      throw new Error("模式一（本机 Windows QQ）仅支持 Windows 宿主机。");
+    }
+    if (!this.neronet.isWinInstalled()) {
+      throw new Error("尚未安装 NeroNet Windows 运行时，请先点击「一键下载 NeroNet 运行时」。");
+    }
+    const launch = buildWinLocalLaunchSpec({
+      neronetWinDir: this.neronet.getPlatformDir("win-x64"),
+      nodeExecutable: process.execPath,
+      botPid: this.settings.winLocalBotPid,
+      adminPid: this.settings.winLocalAdminPid,
+      statusPort: this.settings.winLocalStatusPort,
+      wsPort: this.settings.winLocalWsPort
+    });
+    this.logs.push("info", "win-local", `正在启动 NeroNet 本机挂载：${launch.executable} ${launch.args.join(" ")}`);
+    const child = spawn(launch.executable, [...launch.args], {
+      cwd: launch.cwd,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    this.attachChildListeners(child, "win-local");
+    this.managedChild = child;
+    this.phase = "waiting_login";
+    this.statusMessage = "已拉起 NeroNet，正在检测本机 QQ 登录与就绪状态…";
+  }
+
+  private async startWinIsolatedMode(): Promise<void> {
+    if (process.platform !== "win32") {
+      throw new Error("模式二（无 WSL 独立隔离实例）仅支持 Windows 宿主机。");
+    }
+    if (!this.neronet.isWinInstalled()) {
+      throw new Error("尚未安装 NeroNet Windows 运行时，请先点击「一键下载 NeroNet 运行时」。");
+    }
+    const qqExe = detectWindowsQqExecutable(this.settings.winIsolatedQqPath);
+    if (!qqExe) {
+      throw new Error("未检测到 NTQQ 可执行文件，请在下方设置本机或便携版 QQ.exe 路径。");
+    }
+
+    // Record all existing personal QQ PIDs BEFORE launching our isolated sandbox process
+    const existingProcs = await listRunningWindowsQqProcesses();
+    const excludedPids = existingProcs.map((p) => p.pid);
+    const sandbox = buildWinIsolatedSandboxSpec({
+      pluginRuntimeDataDir: this.runtimeDataDir,
+      qqExecutable: qqExe,
+      excludedPersonalPids: excludedPids,
+      statusPort: this.settings.winIsolatedStatusPort,
+      wsPort: this.settings.winIsolatedWsPort,
+      httpPort: this.settings.winIsolatedHttpPort,
+      webUiPort: this.settings.winIsolatedWebUiPort
+    });
+
+    mkdirSync(sandbox.userProfileDir, { recursive: true });
+    mkdirSync(sandbox.appDataDir, { recursive: true });
+    mkdirSync(sandbox.localAppDataDir, { recursive: true });
+    mkdirSync(sandbox.tempDir, { recursive: true });
+    mkdirSync(sandbox.neronetHomeDir, { recursive: true });
+
+    this.logs.push(
+      "info",
+      "win-isolated",
+      `已构建独立沙箱目录 (${sandbox.instanceRoot})，自动排除个人 QQ PID: [${excludedPids.join(", ") || "无"}]`
+    );
+
+    const qqChild = spawn(sandbox.qqExecutable, [], {
+      cwd: sandbox.instanceRoot,
+      env: sandbox.env,
+      windowsHide: false,
+      stdio: "ignore"
+    });
+    this.isolatedQqChild = qqChild;
+    qqChild.on("exit", (code) => {
+      if (this.isolatedQqChild === qqChild) {
+        this.isolatedQqChild = null;
+      }
+      this.logs.push("warn", "win-isolated", `独立隔离 QQ 进程已退出 (code=${code ?? "null"})`);
+    });
+
+    const isolatedPid = qqChild.pid ?? null;
+    const launch = buildWinLocalLaunchSpec({
+      neronetWinDir: this.neronet.getPlatformDir("win-x64"),
+      nodeExecutable: process.execPath,
+      botPid: isolatedPid,
+      adminPid: excludedPids[0] ?? null,
+      statusPort: sandbox.statusPort,
+      wsPort: sandbox.wsPort
+    });
+
+    const child = spawn(launch.executable, [...launch.args], {
+      cwd: launch.cwd,
+      env: {
+        ...process.env,
+        NERONET_STATUS_PORT: String(sandbox.statusPort),
+        NERONET_ONEBOT_WS_PORT: String(sandbox.wsPort),
+        NERONET_ONEBOT_HTTP_PORT: String(sandbox.httpPort),
+        NERONET_WEBUI_PORT: String(sandbox.webUiPort)
+      },
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    this.attachChildListeners(child, "win-isolated");
+    this.managedChild = child;
+    this.phase = "waiting_login";
+    this.statusMessage = `已拉起独立隔离 QQ (PID ${isolatedPid ?? "?"})，等待扫码登录…`;
+  }
+
+  private async startWslLinuxMode(): Promise<void> {
+    if (process.platform !== "win32") {
+      throw new Error("WSL2 模式仅支持 Windows 宿主机。");
+    }
+    const distro = this.settings.wslDistro.trim();
+    if (!distro) {
+      throw new Error("请先在设置中选择要使用的 WSL2 Linux 发行版。");
+    }
+    const spec = buildWslLaunchSpec({
+      distro,
+      display: this.settings.wslDisplay,
+      statusPort: this.settings.wslStatusPort,
+      wsPort: this.settings.wslWsPort,
+      httpPort: this.settings.wslHttpPort,
+      cachedWindowsTarballPath: this.neronet.isLinuxTarballCached()
+        ? this.neronet.getCachedLinuxTarballPath()
+        : null
+    });
+    this.logs.push("info", "wsl-linux", `正在 WSL (${spec.distro}) 中启动 Xvfb ${spec.display} 与 NeroNet Linux…`);
+    const child = spawn("wsl.exe", ["-d", spec.distro, "--", "bash", "-lc", spec.script], {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    this.attachChildListeners(child, "wsl-linux");
+    this.managedChild = child;
+    this.phase = "waiting_login";
+    this.statusMessage = `WSL (${spec.distro}) 实例启动中，等待 Xvfb 扫码登录…`;
+  }
+
+  private attachChildListeners(child: ChildProcess, source: string): void {
+    child.stdout?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8").trim();
+      if (text) {
+        for (const line of text.split(/\r?\n/)) {
+          if (line.trim()) this.logs.push("info", source, line);
+        }
+      }
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8").trim();
+      if (text) {
+        for (const line of text.split(/\r?\n/)) {
+          if (line.trim()) this.logs.push("warn", source, line);
+        }
+      }
+    });
+    child.on("error", (err) => {
+      this.lastError = err.message;
+      this.logs.push("error", source, `子进程异常：${err.message}`);
+    });
+    child.on("exit", (code) => {
+      if (this.managedChild === child) {
+        this.managedChild = null;
+      }
+      this.logs.push("info", source, `启动脚本退出 (code=${code ?? "null"})`);
+    });
+  }
+
+  private startStatusPolling(mode: QqRuntimeMode): void {
+    this.clearPollTimer();
+    const statusPort =
+      mode === "win-isolated"
+        ? this.settings.winIsolatedStatusPort
+        : mode === "wsl-linux"
+          ? this.settings.wslStatusPort
+          : this.settings.winLocalStatusPort;
+    const wsPort =
+      mode === "win-isolated"
+        ? this.settings.winIsolatedWsPort
+        : mode === "wsl-linux"
+          ? this.settings.wslWsPort
+          : this.settings.winLocalWsPort;
+
+    const poll = async (): Promise<void> => {
+      if (this.disposed || this.phase === "stopped" || this.phase === "stopping") return;
+      const probe = await probeNeroNetStatusEndpoint(statusPort);
+      this.neronetProbe = probe;
+      if (probe.ready) {
+        this.phase = "ready";
+        this.botUin = probe.selfId ?? this.botUin;
+        this.statusMessage = this.botUin
+          ? `已就绪 · 机器人 QQ ${this.botUin} 在线`
+          : "已就绪 · OneBot v11 运行中";
+        this.qr = {
+          phase: "online",
+          mode,
+          imageDataUrl: null,
+          message: this.statusMessage,
+          updatedAt: Date.now(),
+          expiresAt: null,
+          targetPid: this.isolatedQqChild?.pid ?? this.settings.winLocalBotPid,
+          hintAutoLogin: mode === "wsl-linux"
+        };
+        if (
+          mode === "win-isolated" &&
+          this.settings.winIsolatedAutoHideOnReady &&
+          !this.isolatedWindowHidden &&
+          this.isolatedQqChild?.pid
+        ) {
+          this.isolatedWindowHidden = await hideWindowsQqWindow(this.isolatedQqChild.pid);
+          if (this.isolatedWindowHidden) {
+            this.logs.push("info", "win-isolated", "登录成功，已自动将隔离 QQ 窗口最小化至后台。");
+          }
+        }
+        if (!this.oneBotConnectedForRun) {
+          this.oneBotConnectedForRun = true;
+          try {
+            await this.onReadyForOneBot?.(`ws://127.0.0.1:${wsPort}`, this.botUin);
+          } catch (err) {
+            this.logs.push(
+              "warn",
+              "onebot",
+              `自动衔接 OneBot WS 失败：${err instanceof Error ? err.message : String(err)}`
+            );
+          }
+        }
+      } else if (probe.waitingForLogin) {
+        this.phase = "waiting_login";
+        this.statusMessage = "等待扫码登录机器人 QQ…";
+      } else if (probe.reachable) {
+        this.phase = "starting";
+        this.statusMessage = probe.reason ? `初始化中：${probe.reason}` : `状态：${probe.state}`;
+      }
+    };
+
+    void poll();
+    this.pollTimer = setInterval(() => {
+      void poll();
+    }, 3000);
+    if (typeof this.pollTimer.unref === "function") {
+      this.pollTimer.unref();
+    }
+  }
+
+  private clearPollTimer(): void {
+    if (this.pollTimer !== null) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  private terminateChild(child: ChildProcess, label: string): void {
+    try {
+      if (!child.killed) {
+        child.kill("SIGTERM");
+      }
+    } catch (err) {
+      this.logs.push(
+        "warn",
+        label,
+        `终止子进程时出现告警：${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  private loadPersistedSettings(): QqModeRuntimeSettings {
+    try {
+      if (!existsSync(this.settingsFilePath)) {
+        return { ...DEFAULT_QQ_MODE_SETTINGS };
+      }
+      const raw = JSON.parse(readFileSync(this.settingsFilePath, "utf8")) as Partial<QqModeRuntimeSettings>;
+      return {
+        ...DEFAULT_QQ_MODE_SETTINGS,
+        ...raw,
+        activeMode:
+          raw.activeMode === "win-local" ||
+          raw.activeMode === "win-isolated" ||
+          raw.activeMode === "wsl-linux"
+            ? raw.activeMode
+            : DEFAULT_QQ_MODE_SETTINGS.activeMode
+      };
+    } catch {
+      return { ...DEFAULT_QQ_MODE_SETTINGS };
+    }
+  }
+
+  private persistSettings(): void {
+    try {
+      mkdirSync(this.runtimeDataDir, { recursive: true });
+      writeFileSync(this.settingsFilePath, `${JSON.stringify(this.settings, null, 2)}\n`, "utf8");
+    } catch (err) {
+      this.logs.push(
+        "warn",
+        "settings",
+        `写入模式配置失败：${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  private assertActive(): void {
+    if (this.disposed) {
+      throw new Error("QqRuntimeController has been disposed.");
+    }
+  }
+}

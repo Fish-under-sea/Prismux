@@ -33,9 +33,20 @@ import {
   type QqRouteResult
 } from "./router.js";
 
+import {
+  QqRuntimeController,
+  type QqControllerSnapshot,
+  type QqEnvironmentReport,
+  type QqLogEntry,
+  type QqModeRuntimeSettings,
+  type QqQrSessionSnapshot,
+  type QqRuntimeMode
+} from "./runtime/index.js";
+
 export * from "./onebot.js";
 export * from "./pacing.js";
 export * from "./router.js";
+export * from "./runtime/index.js";
 
 function readBundledManifestVersion(fallback: string): string {
   try {
@@ -52,18 +63,30 @@ function readBundledManifestVersion(fallback: string): string {
 
 export const manifest: PluginManifest = {
   id: "qq",
-  version: readBundledManifestVersion("0.2.6-rc.6"),
+  version: readBundledManifestVersion("0.2.7-rc.1"),
   realms: ["daemon", "ui"],
   permissions: [
     "network:outbound",
     "network:inbound",
     "memory:social-qq",
-    "hooks:subscribe"
+    "hooks:subscribe",
+    "ui:panel",
+    "fs:read",
+    "fs:write",
+    "pty:spawn"
   ],
   modelVisible: false,
   behaviors: {
     autostart: true,
     supportsLoopbackTest: true
+  },
+  settingsEntry: {
+    slot: "settings-sidebar-footer",
+    title: "QQBOT",
+    subtitle: "三模式 OneBot v11 秘书与群聊桥接",
+    icon: "prismux-app",
+    routeSlug: "qq",
+    statusRoute: "/v1/plugins/runtime/qq/status"
   }
 };
 
@@ -85,6 +108,7 @@ export interface QqPluginRuntimeOptions {
   daemonToken?: string;
   daemonDispatcher?: QqDaemonDispatcher;
   defaultWorkspacePath?: string;
+  pluginDataDir?: string;
   onOwnerNotification?: (record: QqOwnerNotificationRecord) => Promise<void> | void;
 }
 
@@ -96,6 +120,7 @@ export interface QqPluginStatusSnapshot {
   loopbackHistoryCount: number;
   activeTimers: number;
   notificationCount: number;
+  runtime: QqControllerSnapshot;
 }
 
 const DEFAULT_QQ_CONNECTION_CONFIG: OneBotConnectionConfig = {
@@ -103,7 +128,7 @@ const DEFAULT_QQ_CONNECTION_CONFIG: OneBotConnectionConfig = {
   wsUrl: "ws://127.0.0.1:3001",
   ownerQqId: "10001",
   authorizedGroups: [],
-  implementation: "napcat"
+  implementation: "neronet"
 };
 
 const runtimeByContext = new WeakMap<PluginContext, QqPluginRuntime>();
@@ -121,6 +146,7 @@ export class QqPluginRuntime {
   private readonly pacingEngine: GroupPacingEngine;
   private readonly router: QqMessageRouter;
   private readonly loopback: OneBotLoopbackHarness;
+  private readonly controller: QqRuntimeController;
   private readonly notifications: QqOwnerNotificationRecord[] = [];
   private readonly onOwnerNotification?: (
     record: QqOwnerNotificationRecord
@@ -157,10 +183,28 @@ export class QqPluginRuntime {
       defaultWorkspacePath: options?.defaultWorkspacePath
     });
     this.loopback = new OneBotLoopbackHarness(this.router);
+    this.controller = new QqRuntimeController({
+      pluginDataDir: options?.pluginDataDir ?? ctx.dataDir,
+      onReadyForOneBot: async (wsUrl, selfId) => {
+        if (this.disposed) return;
+        this.config = {
+          ...this.config,
+          wsUrl,
+          implementation: "neronet",
+          ...(selfId ? { botQqId: selfId } : {})
+        };
+        this.router.updateConfig(this.config);
+        await this.connectTransport();
+      }
+    });
   }
 
   isDisposed(): boolean {
     return this.disposed;
+  }
+
+  getController(): QqRuntimeController {
+    return this.controller;
   }
 
   getRouter(): QqMessageRouter {
@@ -187,8 +231,48 @@ export class QqPluginRuntime {
       config: sanitizeOneBotConfig(this.config),
       loopbackHistoryCount: this.loopback.getTranscript().length,
       activeTimers: this.pacingEngine.getActiveTimerCount(),
-      notificationCount: this.notifications.length
+      notificationCount: this.notifications.length,
+      runtime: this.controller.getSnapshot()
     };
+  }
+
+  async detectEnvironment(): Promise<QqEnvironmentReport> {
+    this.assertActive();
+    return this.controller.detectEnvironment();
+  }
+
+  async startMode(mode?: QqRuntimeMode): Promise<QqControllerSnapshot> {
+    this.assertActive();
+    return this.controller.startMode(mode);
+  }
+
+  async stopMode(): Promise<QqControllerSnapshot> {
+    this.assertActive();
+    if (this.wsBridge !== null) {
+      const bridge = this.wsBridge;
+      this.wsBridge = null;
+      await bridge.close();
+    }
+    return this.controller.stopMode();
+  }
+
+  updateModeSettings(patch: Partial<QqModeRuntimeSettings>): QqModeRuntimeSettings {
+    this.assertActive();
+    return this.controller.updateSettings(patch);
+  }
+
+  acceptLicense(accepted = true): QqModeRuntimeSettings {
+    this.assertActive();
+    return this.controller.acceptLicense(accepted);
+  }
+
+  async refreshQr(): Promise<QqQrSessionSnapshot> {
+    this.assertActive();
+    return this.controller.refreshQrCapture();
+  }
+
+  getLogs(options?: { level?: QqLogEntry["level"]; limit?: number }): QqLogEntry[] {
+    return this.controller.getLogBuffer().list(options);
   }
 
   async probePorts(options?: OneBotPortProbeOptions): Promise<OneBotPortProbeResult> {
@@ -346,6 +430,7 @@ export class QqPluginRuntime {
       return;
     }
     this.disposed = true;
+    await this.controller.dispose();
     this.pacingEngine.dispose();
     this.loopback.dispose();
     this.notifications.length = 0;
@@ -373,6 +458,90 @@ export function applyWithOptions(
 
   if (ctx.realm === "daemon") {
     ctx.registerRoute?.("GET", "/plugins/qq/status", () => runtime.getStatus());
+    ctx.registerRoute?.("GET", "/plugins/qq/env-detect", async () => runtime.detectEnvironment());
+    ctx.registerRoute?.("GET", "/plugins/qq/processes", async () => ({
+      ok: true,
+      processes: await runtime.getController().listProcesses()
+    }));
+    ctx.registerRoute?.("GET", "/plugins/qq/qr", () => ({
+      ok: true,
+      qr: runtime.getController().getSnapshot().qr
+    }));
+    ctx.registerRoute?.("POST", "/plugins/qq/qr/refresh", async () => ({
+      ok: true,
+      qr: await runtime.refreshQr()
+    }));
+    ctx.registerRoute?.(
+      "GET",
+      "/plugins/qq/logs",
+      (_body?: unknown, meta?: { query?: Record<string, string> }) => {
+        const rawLevel = meta?.query?.["level"];
+        const level =
+          rawLevel === "info" || rawLevel === "warn" || rawLevel === "error"
+            ? rawLevel
+            : undefined;
+        const limitRaw = meta?.query?.["limit"];
+        const limit = limitRaw ? Number.parseInt(limitRaw, 10) : 200;
+        return {
+          ok: true,
+          logs: runtime.getLogs({
+            ...(level ? { level } : {}),
+            ...(Number.isFinite(limit) && limit > 0 ? { limit } : {})
+          })
+        };
+      }
+    );
+    ctx.registerRoute?.("POST", "/plugins/qq/logs/clear", () => {
+      runtime.getController().getLogBuffer().clear();
+      return { ok: true };
+    });
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/license/accept",
+      (body?: { accepted?: boolean }) => ({
+        ok: true,
+        settings: runtime.acceptLicense(body?.accepted !== false)
+      })
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/mode/settings",
+      (body?: Partial<QqModeRuntimeSettings>) => ({
+        ok: true,
+        settings: runtime.updateModeSettings(body ?? {})
+      })
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/runtime/install",
+      async (body?: { platform?: "win-x64" | "linux-x64" }) => {
+        const platform = body?.platform === "linux-x64" ? "linux-x64" : "win-x64";
+        return runtime.getController().installRuntime(platform);
+      }
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/mode/start",
+      async (body?: { mode?: QqRuntimeMode }) => ({
+        ok: true,
+        runtime: await runtime.startMode(body?.mode)
+      })
+    );
+    ctx.registerRoute?.("POST", "/plugins/qq/mode/stop", async () => ({
+      ok: true,
+      runtime: await runtime.stopMode()
+    }));
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/mode/restart",
+      async (body?: { mode?: QqRuntimeMode }) => {
+        await runtime.stopMode();
+        return {
+          ok: true,
+          runtime: await runtime.startMode(body?.mode)
+        };
+      }
+    );
     ctx.registerRoute?.(
       "POST",
       "/plugins/qq/probe",

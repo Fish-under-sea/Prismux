@@ -99,7 +99,11 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsScopeNotice>
     );
   }
-  if (SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || pathname === "/settings/projects") {
+  if (
+    SETTINGS_DEVICE_ONLY_PATHS.has(pathname) ||
+    pathname === "/settings/projects" ||
+    pathname.startsWith("/settings/plugin/")
+  ) {
     return children;
   }
   if (scope.kind === "unavailable")
@@ -166,7 +170,9 @@ function SettingsRouteLayout() {
     <SettingsScopeProvider
       search={rawSearch}
       singleEnvironment={pathname === "/settings/providers" || pathname === "/settings/secrets"}
-      deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
+      deviceOnly={
+        SETTINGS_DEVICE_ONLY_PATHS.has(pathname) || pathname.startsWith("/settings/plugin/")
+      }
       onChange={(next) => {
         // Send every axis so retain middleware recognizes "all" as an explicit target.
         void navigate({

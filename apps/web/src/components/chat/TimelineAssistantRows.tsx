@@ -98,13 +98,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           />
         ) : null}
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (
-          <div className="mt-1.5 flex">
+          <div className="mt-[var(--gap-attached)] flex">
             <AssistantStatusBadge status="interrupted" />
           </div>
         ) : null}
         {row.showAssistantMeta ? (
           <AssistantMessageMeta
-            className="mt-1.5"
+            className="mt-[var(--gap-attached)]"
             projectedItem={row.projectedItem}
             message={row.message}
             showCopyButton={row.showAssistantCopyButton}
@@ -189,10 +189,11 @@ function AssistantForkButton({
               );
             }}
             aria-label={gt("Fork from this response")}
+            className="pmx-action-icon-btn"
           />
         }
       >
-        <GitForkIcon className={cn("size-3", busy && "animate-pulse")} />
+        <GitForkIcon className={cn("size-3.5", busy && "animate-pulse")} />
       </TooltipTrigger>
       <TooltipPopup side="top">
         <T>Fork from this response</T>
@@ -209,7 +210,6 @@ export function AssistantMetaTimelineRow({
   return (
     <div className="px-1">
       <AssistantMessageMeta
-        className="mt-0.5"
         projectedItem={row.projectedItem}
         message={row.message}
         showCopyButton={row.showAssistantCopyButton}
@@ -243,6 +243,7 @@ function AssistantMessageMeta({
 
   return (
     <div
+      data-message-actions="assistant"
       className={cn(
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
         keepVisible
@@ -254,17 +255,19 @@ function AssistantMessageMeta({
       {projectedItem && projectedItem.item.status !== "completed" ? (
         <AssistantStatusBadge status={projectedItem.item.status} />
       ) : null}
-      <AssistantCopyButton
-        message={message}
-        showCopyButton={showCopyButton}
-        streaming={copyStreaming}
-      />
-      {projectedItem?.item.type === "assistant_message" ? (
-        <AssistantForkButton projectedItem={projectedItem} />
-      ) : null}
-      {!message.streaming && projectedItem ? (
-        <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
-      ) : null}
+      <div className="pmx-message-actions">
+        <AssistantCopyButton
+          message={message}
+          showCopyButton={showCopyButton}
+          streaming={copyStreaming}
+        />
+        {projectedItem?.item.type === "assistant_message" ? (
+          <AssistantForkButton projectedItem={projectedItem} />
+        ) : null}
+        {!message.streaming && projectedItem ? (
+          <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
+        ) : null}
+      </div>
       {turnUsage ? <TurnUsagePill usage={turnUsage} locale={ctx.locale} /> : null}
       {!message.streaming && (
         <Tooltip>
@@ -323,10 +326,11 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
             variant="ghost-muted"
             onClick={reply}
             aria-label={gt("Reply to this response")}
+            className="pmx-action-icon-btn"
           />
         }
       >
-        <ReplyIcon className="size-3" />
+        <ReplyIcon className="size-3.5" />
       </TooltipTrigger>
       <TooltipPopup side="top">
         <T>Reply to this response</T>
@@ -362,7 +366,13 @@ function AssistantCopyButton({
     return null;
   }
 
-  return <MessageCopyButton text={assistantCopyState.text ?? ""} variant="ghost" />;
+  return (
+    <MessageCopyButton
+      text={assistantCopyState.text ?? ""}
+      variant="ghost"
+      className="pmx-action-icon-btn"
+    />
+  );
 }
 
 export function ProposedPlanTimelineRow({
@@ -533,39 +543,41 @@ function AssistantChangedFilesSectionInner({
   );
 
   return (
-    <ChangedFilesCard
-      runId={turnSummary.runId}
-      files={checkpointFiles}
-      totals={turnChanges(turnSummary).totals}
-      groups={groups}
-      allDirectoriesExpanded={allDirectoriesExpanded}
-      resolvedTheme={resolvedTheme}
-      onToggleAllDirectories={() =>
-        setExpanded(routeThreadKey, turnSummary.runId, !allDirectoriesExpanded)
-      }
-      onOpenTurnDiff={onOpenTurnDiff}
-      onFileContextMenu={(filePath, event, group) => {
-        const repositoryCwd = group && repositoryCwdByGroupKey.get(group.key);
-        onFileContextMenu(
-          repositoryCwd === undefined
-            ? {
-                environmentId: ctx.activeThreadEnvironmentId,
-                filePath,
-                workspaceRoot: ctx.workspaceRoot,
-                repositoryRoot:
-                  repositoryRoot ??
-                  (thread?.worktreePath == null
-                    ? activeProject?.repositoryIdentity?.rootPath
-                    : undefined),
-              }
-            : {
-                environmentId: ctx.activeThreadEnvironmentId,
-                filePath,
-                workspaceRoot: repositoryCwd,
-              },
-          event,
-        );
-      }}
-    />
+    <div className="mt-[var(--gap-artifact)]">
+      <ChangedFilesCard
+        runId={turnSummary.runId}
+        files={checkpointFiles}
+        totals={turnChanges(turnSummary).totals}
+        groups={groups}
+        allDirectoriesExpanded={allDirectoriesExpanded}
+        resolvedTheme={resolvedTheme}
+        onToggleAllDirectories={() =>
+          setExpanded(routeThreadKey, turnSummary.runId, !allDirectoriesExpanded)
+        }
+        onOpenTurnDiff={onOpenTurnDiff}
+        onFileContextMenu={(filePath, event, group) => {
+          const repositoryCwd = group && repositoryCwdByGroupKey.get(group.key);
+          onFileContextMenu(
+            repositoryCwd === undefined
+              ? {
+                  environmentId: ctx.activeThreadEnvironmentId,
+                  filePath,
+                  workspaceRoot: ctx.workspaceRoot,
+                  repositoryRoot:
+                    repositoryRoot ??
+                    (thread?.worktreePath == null
+                      ? activeProject?.repositoryIdentity?.rootPath
+                      : undefined),
+                }
+              : {
+                  environmentId: ctx.activeThreadEnvironmentId,
+                  filePath,
+                  workspaceRoot: repositoryCwd,
+                },
+            event,
+          );
+        }}
+      />
+    </div>
   );
 }

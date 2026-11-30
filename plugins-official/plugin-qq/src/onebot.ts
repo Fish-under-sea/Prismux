@@ -6,7 +6,7 @@ import type { PluginCredentialsHandle } from "@prismux/protocol";
 export const DEFAULT_ONEBOT_PORTS = [3001, 3002, 5700, 6700, 8080, 8081] as const;
 export const ONEBOT_ACCESS_TOKEN_CREDENTIAL_KEY = "onebot_access_token" as const;
 
-export type OneBotImplementation = "napcat" | "lagrange" | "generic";
+export type OneBotImplementation = "neronet" | "napcat" | "lagrange" | "generic";
 
 export interface OneBotConnectionConfig {
   mode: "forward-ws" | "reverse-ws";
@@ -164,6 +164,23 @@ export function buildOneBotAdapterPreset(
 ): OneBotAdapterPreset {
   const host = options?.host?.trim() || "127.0.0.1";
   const reversePath = options?.reversePath?.trim() || "/onebot/v11/ws";
+
+  if (implementation === "neronet") {
+    const defaultPort = mode === "forward-ws" ? 3001 : 8080;
+    const port = options?.port ?? defaultPort;
+    return {
+      implementation,
+      mode,
+      defaultPort,
+      wsUrl:
+        mode === "forward-ws"
+          ? `ws://${host}:${port}`
+          : `ws://${host}:${port}${reversePath}`,
+      reversePath,
+      authHeaderFormat: "bearer",
+      notes: "NeroNet OneBot v11 WebSocket adapter preset"
+    };
+  }
 
   if (implementation === "napcat") {
     const defaultPort = mode === "forward-ws" ? 3001 : 8080;

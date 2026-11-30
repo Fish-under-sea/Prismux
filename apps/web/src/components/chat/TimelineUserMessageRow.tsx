@@ -317,7 +317,10 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
   const bodyMounted = expanded || ctx.findActive;
 
   return (
-    <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
+    <div
+      className="group flex flex-col items-end gap-[var(--gap-attached)]"
+      data-user-message-attribution="automation"
+    >
       {row.message.inputIntent === "steer" ||
       row.message.inputIntent === "promoted_queued_to_steer" ? (
         <UserMessageIntentMarker
@@ -869,7 +872,10 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           {formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
         </TooltipPopup>
       </Tooltip>
-      <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
+      <div
+        data-message-actions="user"
+        className={cn("pmx-message-actions", floatActions && "flex-wrap justify-end")}
+      >
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
@@ -884,6 +890,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 }
               : {})}
             variant="ghost"
+            className="pmx-action-icon-btn"
           />
         )}
       </div>
@@ -893,7 +900,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     !mediaOnly && !fileCardsOnly && !audioOnly && userMessage.attribution !== "guest";
   return (
     <div
-      className="group @container flex flex-col items-end gap-1"
+      className="group @container flex flex-col items-end gap-[var(--gap-attached)]"
       data-user-message-attribution={folded ? "agent" : undefined}
     >
       {userMessage.attribution === "prismux" ? (
@@ -1117,7 +1124,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       {!folded || expanded ? (
         <div
           className={cn(
-            "flex w-full max-w-[80%] justify-end pe-1",
+            "flex w-full max-w-[80%] justify-end",
             floatActions && "@min-[37rem]:hidden",
             ACTIONS_REVEAL_CLASS_NAME,
           )}
@@ -1190,10 +1197,11 @@ function RevertUserMessageButton({
             disabled={activity.isRevertingCheckpoint || activity.isWorking}
             onClick={() => ctx.onRevertToTurnCount(turnCount, messageId)}
             aria-label={gt("Edit from here")}
+            className="pmx-action-icon-btn"
           />
         }
       >
-        <PencilIcon className="size-3" />
+        <PencilIcon className="size-3.5" />
       </TooltipTrigger>
       <TooltipPopup side="top">
         <T>Edit from here</T>

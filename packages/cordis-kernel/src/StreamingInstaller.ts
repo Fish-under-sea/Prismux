@@ -1460,6 +1460,54 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
     );
   }
 
+  let settingsEntry: PluginManifest["settingsEntry"];
+  const rawSettingsEntry = raw["settingsEntry"];
+  if (rawSettingsEntry !== undefined) {
+    if (!isPlainRecord(rawSettingsEntry)) {
+      throw new Error("plugin.manifest.json field \"settingsEntry\" must be an object.");
+    }
+    const slot = rawSettingsEntry["slot"];
+    const title = rawSettingsEntry["title"];
+    const routeSlug = rawSettingsEntry["routeSlug"];
+    if (slot !== "settings-sidebar-footer") {
+      throw new Error(
+        `plugin.manifest.json settingsEntry.slot only supports "settings-sidebar-footer", got "${String(slot)}".`
+      );
+    }
+    if (typeof title !== "string" || title.trim().length === 0 || title.length > 64) {
+      throw new Error("plugin.manifest.json settingsEntry.title must be a non-empty string (<= 64 chars).");
+    }
+    if (
+      typeof routeSlug !== "string" ||
+      !/^[a-z0-9][a-z0-9-]{0,63}$/.test(routeSlug.trim())
+    ) {
+      throw new Error(
+        `plugin.manifest.json settingsEntry.routeSlug must match /^[a-z0-9][a-z0-9-]{0,63}$/, got "${String(routeSlug)}".`
+      );
+    }
+    const subtitle =
+      typeof rawSettingsEntry["subtitle"] === "string" && rawSettingsEntry["subtitle"].trim().length > 0
+        ? rawSettingsEntry["subtitle"].trim().slice(0, 120)
+        : undefined;
+    const icon =
+      rawSettingsEntry["icon"] === "prismux-app" || rawSettingsEntry["icon"] === "puzzle"
+        ? rawSettingsEntry["icon"]
+        : undefined;
+    const statusRoute =
+      typeof rawSettingsEntry["statusRoute"] === "string" &&
+      rawSettingsEntry["statusRoute"].trim().startsWith("/")
+        ? rawSettingsEntry["statusRoute"].trim().slice(0, 160)
+        : undefined;
+    settingsEntry = {
+      slot: "settings-sidebar-footer",
+      title: title.trim(),
+      routeSlug: routeSlug.trim(),
+      ...(subtitle !== undefined ? { subtitle } : {}),
+      ...(icon !== undefined ? { icon } : {}),
+      ...(statusRoute !== undefined ? { statusRoute } : {})
+    };
+  }
+
   return {
     id,
     version: versionRaw.trim(),
@@ -1469,6 +1517,7 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
     behaviors: isPlainRecord(raw["behaviors"])
       ? (raw["behaviors"] as PluginManifest["behaviors"])
       : undefined,
+    ...(settingsEntry !== undefined ? { settingsEntry } : {}),
     ...(uiRaw === "components" ? { ui: "components" as const } : {})
   } as PluginManifest;
 }

@@ -51,7 +51,11 @@ export const MessageCopyButton = memo(function MessageCopyButton({
           />
         }
       >
-        {isCopied ? <CheckIcon className="size-3 text-primary" /> : <Icon className="size-3" />}
+        {isCopied ? (
+          <CheckIcon className="size-3.5 text-primary" />
+        ) : (
+          <Icon className="size-3.5" />
+        )}
       </TooltipTrigger>
       <TooltipPopup>
         <p>{label}</p>

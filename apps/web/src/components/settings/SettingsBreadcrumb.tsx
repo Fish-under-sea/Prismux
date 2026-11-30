@@ -17,6 +17,13 @@ const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
 
 export function settingsBreadcrumbLabel(pathname: string): string | null {
   const normalizedPathname = pathname.replace(/\/+$/, "") || "/";
+  if (normalizedPathname === "/settings/plugin/qq") {
+    return "QQBOT";
+  }
+  if (normalizedPathname.startsWith("/settings/plugin/")) {
+    const slug = normalizedPathname.slice("/settings/plugin/".length).trim();
+    return slug ? slug.toUpperCase() : null;
+  }
   return SETTINGS_BREADCRUMB_LABELS[normalizedPathname] ?? null;
 }
 

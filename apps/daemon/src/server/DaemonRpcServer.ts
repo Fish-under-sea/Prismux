@@ -2263,6 +2263,98 @@ export class DaemonRpcServer {
       return true;
     }
 
+    if (pathname.startsWith("/v1/plugins/runtime/")) {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        writeJsonResponse(res, 403, {
+          ok: false,
+          code: "FORBIDDEN_CALLER_SCOPE",
+          error: "Only owner_chief scope may invoke plugin runtime routes.",
+        });
+        return true;
+      }
+      const runtimeMatch = /^\/v1\/plugins\/runtime\/([a-z0-9][a-z0-9._-]{0,63})(\/.*)$/i.exec(
+        pathname,
+      );
+      if (!runtimeMatch) {
+        writeJsonResponse(res, 404, {
+          ok: false,
+          code: "PLUGIN_ROUTE_NOT_FOUND",
+          error: `Invalid plugin runtime route "${pathname}".`,
+        });
+        return true;
+      }
+      const targetPluginId = runtimeMatch[1]!;
+      const subPath = runtimeMatch[2]!;
+      if (!this.pluginHost || !this.pluginHost.isMounted(targetPluginId)) {
+        writeJsonResponse(res, 404, {
+          ok: false,
+          code: "PLUGIN_NOT_MOUNTED",
+          error: `Plugin "${targetPluginId}" is not installed or not enabled.`,
+        });
+        return true;
+      }
+      const upperMethod = method.toUpperCase();
+      if (
+        upperMethod !== "GET" &&
+        upperMethod !== "POST" &&
+        upperMethod !== "PUT" &&
+        upperMethod !== "DELETE"
+      ) {
+        writeJsonResponse(res, 405, {
+          ok: false,
+          code: "METHOD_NOT_ALLOWED",
+          error: `Method "${upperMethod}" is not supported for plugin runtime routes.`,
+        });
+        return true;
+      }
+      const canonicalPluginPath = `/plugins/${targetPluginId}${subPath}`;
+      const matched = this.pluginHost.matchRoute(upperMethod, canonicalPluginPath);
+      if (!matched || matched.pluginId !== targetPluginId || typeof matched.handler !== "function") {
+        writeJsonResponse(res, 404, {
+          ok: false,
+          code: "PLUGIN_ROUTE_NOT_FOUND",
+          error: `Route ${upperMethod} ${canonicalPluginPath} is not registered on plugin "${targetPluginId}".`,
+        });
+        return true;
+      }
+      const parsedBody =
+        upperMethod === "POST" || upperMethod === "PUT" || upperMethod === "DELETE"
+          ? await readJsonBody(req)
+          : undefined;
+      const queryRecord: Record<string, string> = {};
+      for (const [k, v] of requestUrl.searchParams.entries()) {
+        queryRecord[k] = v;
+      }
+      const routeHandler = matched.handler as (
+        body: unknown,
+        meta?: {
+          method: string;
+          pathname: string;
+          pluginId: string;
+          query: Record<string, string>;
+        },
+      ) => Promise<unknown> | unknown;
+      const output = await routeHandler(parsedBody, {
+        method: upperMethod,
+        pathname: canonicalPluginPath,
+        pluginId: targetPluginId,
+        query: queryRecord,
+      });
+      if (
+        isRecord(output) &&
+        typeof output["statusCode"] === "number" &&
+        "body" in output &&
+        Object.keys(output).length <= 3
+      ) {
+        writeJsonResponse(res, output["statusCode"], output["body"]);
+      } else {
+        writeJsonResponse(res, 200, output ?? { ok: true });
+      }
+      return true;
+    }
+
     if (method === "PUT" && pathname === "/v1/updater/policy") {
       if (this.authenticateHttpRequest(req, res) === null) return true;
       const rawBody = await readJsonBody(req);

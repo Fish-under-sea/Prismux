@@ -37,6 +37,7 @@ import { PluginCreatorGuideModal } from "./PluginCreatorGuideModal";
 import { PluginDetailDrawer } from "./PluginDetailDrawer";
 import { PluginRollbackDialog } from "./PluginRollbackDialog";
 import { PluginTrustAuditModal } from "./PluginTrustAuditModal";
+import { dispatchPrismuxPluginsChanged } from "./SettingsPluginSidebarFooter";
 import {
   CATEGORY_LABELS,
   DEFAULT_GROUP_DISPLAY_LIMIT,
@@ -265,6 +266,7 @@ export function PrismuxPluginCenterView({
       ]);
       setCatalogRaw(parseCatalogPluginsPayload(catalogRes));
       setInstalledRaw(parseInstalledPluginsPayload(installedRes));
+      dispatchPrismuxPluginsChanged();
       if (updaterRes !== null) {
         setRegistryOverride(parsePluginRegistryOverrideFromUpdaterStatus(updaterRes));
       }

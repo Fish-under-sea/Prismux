@@ -1,16 +1,28 @@
 {
   "id": "qq",
-  "version": "0.2.6-rc.6",
+  "version": "0.2.7-rc.1",
   "realms": ["daemon", "ui"],
   "permissions": [
     "network:outbound",
     "network:inbound",
     "memory:social-qq",
-    "hooks:subscribe"
+    "hooks:subscribe",
+    "ui:panel",
+    "fs:read",
+    "fs:write",
+    "pty:spawn"
   ],
   "modelVisible": false,
   "behaviors": {
     "autostart": true,
     "supportsLoopbackTest": true
+  },
+  "settingsEntry": {
+    "slot": "settings-sidebar-footer",
+    "title": "QQBOT",
+    "subtitle": "三模式 OneBot v11 秘书与群聊桥接",
+    "icon": "prismux-app",
+    "routeSlug": "qq",
+    "statusRoute": "/v1/plugins/runtime/qq/status"
   }
 }

@@ -47,6 +47,15 @@ export interface PluginBehaviors {
   supportsLoopbackTest?: boolean;
 }
 
+export interface PluginSettingsEntrySpec {
+  slot: "settings-sidebar-footer";
+  title: string;
+  subtitle?: string;
+  icon?: "prismux-app" | "puzzle";
+  routeSlug: string;
+  statusRoute?: string;
+}
+
 export interface PluginManifest {
   id: string;
   version: string;
@@ -54,6 +63,7 @@ export interface PluginManifest {
   permissions: PluginPermission[];
   modelVisible: boolean;
   behaviors?: PluginBehaviors;
+  settingsEntry?: PluginSettingsEntrySpec;
 }
 
 export interface PluginPackageEngines {
@@ -126,6 +136,8 @@ export interface PluginContext {
   readonly manifest: PluginManifest;
   readonly realm: PluginRealm;
   readonly distribution: PluginDistribution;
+  /** Isolated install/storage root directory owned exclusively by this plugin. */
+  readonly dataDir?: string;
   effect(disposable: PluginDisposable): void;
   credentials: PluginCredentialsHandle;
   logger: PluginLogger;

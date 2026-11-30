@@ -66,6 +66,7 @@ import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.v
 import { Route as ChatSettingsWallpaperRouteImport } from './routes/_chat.settings.wallpaper'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
+import { Route as ChatSettingsPluginPluginIdRouteImport } from './routes/_chat.settings.plugin.$pluginId'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
 const ChatRoute = ChatRouteImport.update({
@@ -359,6 +360,12 @@ const ThreadsEnvironmentIdThreadIdRoute =
     path: '/threads/$environmentId/$threadId',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ChatSettingsPluginPluginIdRoute =
+  ChatSettingsPluginPluginIdRouteImport.update({
+    id: '/plugin/$pluginId',
+    path: '/plugin/$pluginId',
+    getParentRoute: () => ChatSettingsRoute,
+  } as any)
 const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport.update(
     {
@@ -425,6 +432,7 @@ export interface FileRoutesByFullPath {
   '/settings/wallpaper': typeof ChatSettingsWallpaperRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/settings/plugin/$pluginId': typeof ChatSettingsPluginPluginIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -484,6 +492,7 @@ export interface FileRoutesByTo {
   '/settings/wallpaper': typeof ChatSettingsWallpaperRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/settings/plugin/$pluginId': typeof ChatSettingsPluginPluginIdRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -545,6 +554,7 @@ export interface FileRoutesById {
   '/_chat/settings/wallpaper': typeof ChatSettingsWallpaperRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/_chat/settings/plugin/$pluginId': typeof ChatSettingsPluginPluginIdRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -606,6 +616,7 @@ export interface FileRouteTypes {
     | '/settings/wallpaper'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/settings/plugin/$pluginId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -665,6 +676,7 @@ export interface FileRouteTypes {
     | '/settings/wallpaper'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/settings/plugin/$pluginId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -725,6 +737,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/wallpaper'
     | '/_chat/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/_chat/settings/plugin/$pluginId'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -1141,6 +1154,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ThreadsEnvironmentIdThreadIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_chat/settings/plugin/$pluginId': {
+      id: '/_chat/settings/plugin/$pluginId'
+      path: '/plugin/$pluginId'
+      fullPath: '/settings/plugin/$pluginId'
+      preLoaderRoute: typeof ChatSettingsPluginPluginIdRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': {
       id: '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
       path: '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
@@ -1187,6 +1207,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsVoiceRoute: typeof ChatSettingsVoiceRoute
   ChatSettingsWallpaperRoute: typeof ChatSettingsWallpaperRoute
   ChatSettingsWorktreesRoute: typeof ChatSettingsWorktreesRoute
+  ChatSettingsPluginPluginIdRoute: typeof ChatSettingsPluginPluginIdRoute
 }
 
 const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
@@ -1225,6 +1246,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsVoiceRoute: ChatSettingsVoiceRoute,
   ChatSettingsWallpaperRoute: ChatSettingsWallpaperRoute,
   ChatSettingsWorktreesRoute: ChatSettingsWorktreesRoute,
+  ChatSettingsPluginPluginIdRoute: ChatSettingsPluginPluginIdRoute,
 }
 
 const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(

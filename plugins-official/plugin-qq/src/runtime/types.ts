@@ -1,0 +1,229 @@
+export type QqRuntimeMode = "win-local" | "win-isolated" | "wsl-linux";
+
+export type QqLifecyclePhase =
+  | "stopped"
+  | "installing"
+  | "starting"
+  | "waiting_login"
+  | "ready"
+  | "stopping"
+  | "error";
+
+export type QqQrPhase =
+  | "idle"
+  | "preparing"
+  | "qr_ready"
+  | "waiting_confirm"
+  | "online"
+  | "expired"
+  | "unavailable"
+  | "error";
+
+export interface NeroNetAttributionInfo {
+  readonly projectName: string;
+  readonly repositoryUrl: string;
+  readonly licenseName: string;
+  readonly licenseUrl: string;
+  readonly eulaUrl: string;
+  readonly requiredNotice: string;
+  readonly recommendedVersion: string;
+  readonly nonCommercialSummary: string;
+  readonly riskNotice: string;
+}
+
+export const NERONET_VERSION = "2.1.1" as const;
+
+export const NERONET_ATTRIBUTION: NeroNetAttributionInfo = {
+  projectName: "RinkaSK/NeroNet",
+  repositoryUrl: "https://github.com/RinkaSK/NeroNet",
+  licenseName: "PolyForm Noncommercial License 1.0.0",
+  licenseUrl: "https://github.com/RinkaSK/NeroNet/blob/main/LICENSE",
+  eulaUrl: "https://github.com/RinkaSK/NeroNet/blob/main/EULA.md",
+  requiredNotice: "Required Notice: Copyright 2026 NeroNet 项目组",
+  recommendedVersion: NERONET_VERSION,
+  nonCommercialSummary:
+    "NeroNet 仅按需下载至插件隔离目录运行，不包含在 Prismux MIT 主源码或桌面安装包内。依据 PolyForm Noncommercial License 1.0.0，仅限个人、学习、研究与非商业用途使用。",
+  riskNotice:
+    "NeroNet 与腾讯无任何关联；以非官方方式接入 QQ 可能违反服务条款并存在账号受限风险，建议使用专用小号并自行评估承担风险。"
+};
+
+export interface NeroNetReleaseAssetSpec {
+  readonly platform: "win-x64" | "linux-x64";
+  readonly version: string;
+  readonly fileName: string;
+  readonly downloadUrl: string;
+  readonly checksumsUrl: string;
+}
+
+export const NERONET_RELEASE_ASSETS: Readonly<
+  Record<"win-x64" | "linux-x64", NeroNetReleaseAssetSpec>
+> = {
+  "win-x64": {
+    platform: "win-x64",
+    version: NERONET_VERSION,
+    fileName: `NeroNet-${NERONET_VERSION}-win-x64.zip`,
+    downloadUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/NeroNet-${NERONET_VERSION}-win-x64.zip`,
+    checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`
+  },
+  "linux-x64": {
+    platform: "linux-x64",
+    version: NERONET_VERSION,
+    fileName: `NeroNet-${NERONET_VERSION}-linux-x64.tar.gz`,
+    downloadUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/NeroNet-${NERONET_VERSION}-linux-x64.tar.gz`,
+    checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`
+  }
+};
+
+export interface QqProcessInfo {
+  readonly pid: number;
+  readonly name: string;
+  readonly windowTitle: string;
+  readonly executablePath: string;
+  readonly memoryMb: number;
+}
+
+export interface WslDistroInfo {
+  readonly name: string;
+  readonly state: string;
+  readonly version: number;
+  readonly isDefault: boolean;
+}
+
+export interface WslDependencyReport {
+  readonly distro: string;
+  readonly hasNode24: boolean;
+  readonly nodeVersion: string | null;
+  readonly hasXvfb: boolean;
+  readonly hasLinuxQq: boolean;
+  readonly hasCaptureTool: boolean;
+  readonly hasNeroNet: boolean;
+}
+
+export interface QqModeAvailability {
+  readonly mode: QqRuntimeMode;
+  readonly available: boolean;
+  readonly readiness: "ready" | "needs_setup" | "unavailable";
+  readonly summary: string;
+  readonly blockers: readonly string[];
+}
+
+export interface QqEnvironmentReport {
+  readonly platform: string;
+  readonly checkedAt: number;
+  readonly nodeVersion: string;
+  readonly windowsQqExecutable: string | null;
+  readonly runningQqProcesses: readonly QqProcessInfo[];
+  readonly neronetWinInstalled: boolean;
+  readonly neronetWinDir: string;
+  readonly wslAvailable: boolean;
+  readonly wslDistros: readonly WslDistroInfo[];
+  readonly selectedWslReport: WslDependencyReport | null;
+  readonly modes: Readonly<Record<QqRuntimeMode, QqModeAvailability>>;
+}
+
+export interface QqQrSessionSnapshot {
+  readonly phase: QqQrPhase;
+  readonly mode: QqRuntimeMode;
+  readonly imageDataUrl: string | null;
+  readonly message: string;
+  readonly updatedAt: number;
+  readonly expiresAt: number | null;
+  readonly targetPid: number | null;
+  readonly hintAutoLogin: boolean;
+}
+
+export interface NeroNetStatusProbe {
+  readonly reachable: boolean;
+  readonly ready: boolean;
+  readonly waitingForLogin: boolean;
+  readonly state: string;
+  readonly reason: string | null;
+  readonly selfId: string | null;
+  readonly rawStatusCode: number | null;
+}
+
+export interface NeroNetInstallProgress {
+  readonly active: boolean;
+  readonly platform: "win-x64" | "linux-x64" | null;
+  readonly phase: "idle" | "downloading" | "verifying" | "extracting" | "done" | "error";
+  readonly percent: number;
+  readonly downloadedBytes: number;
+  readonly totalBytes: number;
+  readonly message: string;
+  readonly error?: string;
+}
+
+export interface QqModeRuntimeSettings {
+  readonly activeMode: QqRuntimeMode;
+  /** Mode 1 (win-local) process selection */
+  readonly winLocalBotPid: number | null;
+  readonly winLocalAdminPid: number | null;
+  readonly winLocalStatusPort: number;
+  readonly winLocalWsPort: number;
+  /** Mode 2 (win-isolated, no WSL) sandbox settings */
+  readonly winIsolatedQqPath: string;
+  readonly winIsolatedStatusPort: number;
+  readonly winIsolatedWsPort: number;
+  readonly winIsolatedHttpPort: number;
+  readonly winIsolatedWebUiPort: number;
+  readonly winIsolatedAutoHideOnReady: boolean;
+  /** Mode 3 (wsl-linux) settings */
+  readonly wslDistro: string;
+  readonly wslDisplay: string;
+  readonly wslStatusPort: number;
+  readonly wslWsPort: number;
+  readonly wslHttpPort: number;
+  /** Compliance */
+  readonly licenseAccepted: boolean;
+  readonly licenseAcceptedAt: number | null;
+  readonly licenseAcceptedVersion: string | null;
+}
+
+export const DEFAULT_QQ_MODE_SETTINGS: QqModeRuntimeSettings = {
+  activeMode: "win-local",
+  winLocalBotPid: null,
+  winLocalAdminPid: null,
+  winLocalStatusPort: 5100,
+  winLocalWsPort: 3001,
+  winIsolatedQqPath: "",
+  winIsolatedStatusPort: 5110,
+  winIsolatedWsPort: 3011,
+  winIsolatedHttpPort: 3010,
+  winIsolatedWebUiPort: 5109,
+  winIsolatedAutoHideOnReady: true,
+  wslDistro: "",
+  wslDisplay: ":99",
+  wslStatusPort: 5120,
+  wslWsPort: 3021,
+  wslHttpPort: 3020,
+  licenseAccepted: false,
+  licenseAcceptedAt: null,
+  licenseAcceptedVersion: null
+};
+
+export interface QqLogEntry {
+  readonly id: number;
+  readonly timestamp: number;
+  readonly level: "info" | "warn" | "error";
+  readonly source: string;
+  readonly message: string;
+}
+
+export interface QqControllerSnapshot {
+  readonly phase: QqLifecyclePhase;
+  readonly activeMode: QqRuntimeMode;
+  readonly statusMessage: string;
+  readonly lastError: string | null;
+  readonly managedPid: number | null;
+  readonly isolatedQqPid: number | null;
+  readonly botUin: string | null;
+  readonly neronetProbe: NeroNetStatusProbe | null;
+  readonly installProgress: NeroNetInstallProgress;
+  readonly qr: QqQrSessionSnapshot;
+  readonly settings: QqModeRuntimeSettings;
+  readonly attribution: NeroNetAttributionInfo;
+  readonly runtimeInstalled: {
+    readonly winX64: boolean;
+    readonly linuxX64Cached: boolean;
+  };
+}

@@ -77,6 +77,7 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { SettingsPluginSidebarFooter } from "../../prismux/settings/plugins/SettingsPluginSidebarFooter";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -712,6 +713,12 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
           </div>
         </SidebarGroup>
       </SidebarContent>
+      {!isSearching ? (
+        <SettingsPluginSidebarFooter
+          pathname={pathname}
+          compactRail={isCompactRail && !compactSearchOpen}
+        />
+      ) : null}
     </nav>
   );
 }

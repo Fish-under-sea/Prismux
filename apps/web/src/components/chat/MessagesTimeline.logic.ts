@@ -585,8 +585,18 @@ export type TimelineLatestRun = Pick<
 
 const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
+export type TimelineSemanticGap =
+  | "none"
+  | "compact"
+  | "attached"
+  | "thinking"
+  | "artifact"
+  | "intra-turn"
+  | "turn";
+
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
   readonly continuesWorkLog?: boolean;
+  readonly semanticTrailingGap?: TimelineSemanticGap;
 };
 
 type MessagesTimelineRowContent =
@@ -2956,6 +2966,126 @@ export function deriveMessagesTimelineRows(
     if (!groupedWithNext && !groupedWithPrevious) return row;
     return { ...row, groupedWithNext, groupedWithPrevious, continuesSteer };
   });
+}
+
+function isTimelineArtifactRow(row: MessagesTimelineRow | undefined): boolean {
+  if (row === undefined) return false;
+  return (
+    row.kind === "proposed-plan" ||
+    row.kind === "html-render" ||
+    row.kind === "mcp-app" ||
+    row.kind === "worktree-setup" ||
+    row.kind === "viewed-images" ||
+    row.kind === "attempt-fold"
+  );
+}
+
+function isTimelineThinkingOrStepsRow(row: MessagesTimelineRow | undefined): boolean {
+  if (row === undefined) return false;
+  return (
+    row.kind === "thinking" ||
+    row.kind === "turn-fold" ||
+    row.kind === "work" ||
+    row.kind === "work-toggle" ||
+    row.kind === "work-live" ||
+    row.kind === "working"
+  );
+}
+
+function isTimelineAssistantProseRow(row: MessagesTimelineRow | undefined): boolean {
+  if (row === undefined) return false;
+  return (
+    (row.kind === "message" && row.message.role === "assistant") ||
+    row.kind === "sent-message"
+  );
+}
+
+function isTimelineNewUserTurnRow(row: MessagesTimelineRow | undefined): boolean {
+  return (
+    row !== undefined &&
+    row.kind === "message" &&
+    row.message.role === "user" &&
+    row.groupedWithPrevious !== true
+  );
+}
+
+/**
+ * Assigns two-tier semantic trailing spacing to every virtualized timeline row:
+ * - Cross-turn boundary (end of one turn -> next user turn): 40px (`turn`)
+ * - Intra-turn user prompt -> assistant response: 16px (`intra-turn`)
+ * - Prose <-> bordered artifact/plan/app card: 14px (`artifact`)
+ * - Thinking/work-steps disclosure <-> assistant prose: 8px (`thinking`)
+ * - Attached elements (prose -> detached action bar, grouped user messages): 6px (`attached`)
+ * - Contiguous work-log entries: 0px (`none`)
+ */
+export function assignTimelineSemanticGaps(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+): MessagesTimelineRow[] {
+  if (rows.length === 0) return [];
+  return rows.map((row, index) => {
+    const next = rows[index + 1];
+    const gap = resolveSemanticTrailingGap(row, next);
+    if (row.semanticTrailingGap === gap) return row;
+    return { ...row, semanticTrailingGap: gap };
+  });
+}
+
+export function resolveSemanticTrailingGap(
+  row: MessagesTimelineRow,
+  next: MessagesTimelineRow | undefined,
+): TimelineSemanticGap {
+  if (next === undefined) {
+    return "none";
+  }
+
+  // Grouped consecutive messages sent by the user stay tightly attached (6px).
+  if (row.kind === "message" && row.message.role === "user" && row.groupedWithNext) {
+    return "attached";
+  }
+
+  // Distinct Q&A turn boundary: give generous 40px breathing room before the next user turn.
+  if (isTimelineNewUserTurnRow(next)) {
+    return "turn";
+  }
+
+  // Contiguous work-log rows collapse to 0px so step groups stack seamlessly.
+  if (row.continuesWorkLog) {
+    return "none";
+  }
+
+  // User prompt -> same-turn assistant response / steps / cards.
+  if (row.kind === "message" && row.message.role === "user") {
+    return "intra-turn";
+  }
+
+  // Detached assistant action/meta bar directly attached beneath its assistant body (6px).
+  if (next.kind === "assistant-meta") {
+    return "attached";
+  }
+
+  // Bordered generated cards (plans, HTML renders, MCP apps, worktree setup, viewed images) <-> prose/meta (14px).
+  if (isTimelineArtifactRow(row) || isTimelineArtifactRow(next)) {
+    return "artifact";
+  }
+
+  // Thinking fold / work-steps block <-> assistant prose (8px).
+  if (
+    (isTimelineThinkingOrStepsRow(row) && isTimelineAssistantProseRow(next)) ||
+    (isTimelineAssistantProseRow(row) && isTimelineThinkingOrStepsRow(next))
+  ) {
+    return "thinking";
+  }
+
+  // Consecutive thinking/turn-fold headers leading into expanded work items.
+  if (row.kind === "turn-fold" && "inTurnFold" in next && next.inTurnFold === true) {
+    return "compact";
+  }
+
+  if (isTimelineThinkingOrStepsRow(row) || isTimelineThinkingOrStepsRow(next)) {
+    return "thinking";
+  }
+
+  return "thinking";
 }
 
 function timelineRowIsOwnUserMessage(

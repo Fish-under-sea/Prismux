@@ -396,7 +396,7 @@ function ExpandedWorkGroupEntries({
     <WorkGroupViewCtx value={groupView}>
       <div
         data-work-group-depth="2"
-        className="pmx-disclosure-enter relative mt-0.5 mb-1.5 ml-2 min-w-0 border-l border-border/45 pl-3 [[data-pmx-glass='1']_&]:border-foreground/15"
+        className="pmx-disclosure-enter pmx-work-steps-drawer min-w-0 border-l border-border/45 pl-3 [[data-pmx-glass='1']_&]:border-foreground/15"
       >
         <WorkLogList>
           <div
@@ -411,7 +411,7 @@ function ExpandedWorkGroupEntries({
             style={{ maxHeight: "min(400px, 50vh)" }}
             className="pmx-process-drawer-body scroll-py-6 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
           >
-            <div ref={contentRef} className="flex min-w-0 flex-col gap-1 py-0.5">
+            <div ref={contentRef} className="flex min-w-0 flex-col gap-1.5 py-0.5">
               {entries.map((item) => (
                 <SimpleWorkEntryRow
                   key={item.id}

@@ -89,6 +89,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
 
 :root {
   --app-scrollbar-width: 8px;
+  /* Two-tier semantic chat timeline rhythm + negative-margin action bar alignment */
+  --gap-attached: 6px;
+  --gap-thinking: 8px;
+  --gap-artifact: 14px;
+  --gap-intra-turn: 16px;
+  --gap-turn: 40px;
   --appearance-contrast-base: 100%;
   --appearance-contrast-boost: 0%;
   --appearance-contrast-border-boost: 0%;
@@ -1070,6 +1076,46 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(prismux-
 
   .messages-timeline-row-frame {
     padding-inline: 0;
+  }
+
+  /* Non-virtualized conversation container fallback using semantic turn spacing */
+  .chat-thread {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-turn);
+  }
+
+  /* Message action bar: 8px button padding (~32x32px hit area) + -8px inline negative margin for optical edge alignment */
+  .pmx-message-actions {
+    --btn-pad: 8px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-inline: calc(var(--btn-pad) * -1);
+  }
+
+  .pmx-message-actions .pmx-action-icon-btn {
+    padding: var(--btn-pad);
+    min-width: 32px;
+    min-height: 32px;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+  }
+
+  /* Upgraded work-steps drawer container (single-layer subtle surface, zero nested blur) */
+  .pmx-work-steps-drawer {
+    position: relative;
+    margin-top: 4px;
+    margin-bottom: 2px;
+    margin-left: 7px;
+    border-left: 1.5px solid color-mix(in srgb, var(--contrast-border) 82%, transparent);
+    padding-left: 12px;
+  }
+
+  html[data-pmx-glass="1"] .pmx-work-steps-drawer,
+  html [data-pmx-glass="1"] .pmx-work-steps-drawer {
+    border-left-color: color-mix(in srgb, var(--pmx-accent-text, var(--contrast-foreground)) 32%, transparent);
   }
 
   .settings-slider {
@@ -2604,7 +2650,7 @@ html[data-pmx-glass="1"] .pmx-hairline-divider {
 }
 
 .pmx-turn-fold-trigger {
-  height: 33px;
+  min-height: 30px;
 }
 
 .pmx-step-card {

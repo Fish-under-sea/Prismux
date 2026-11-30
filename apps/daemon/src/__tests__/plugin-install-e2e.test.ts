@@ -358,6 +358,16 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   assert.match(qqInstalled.sourceUsed ?? "", /^gitee-release:/);
   assert.ok(existsSync(join(dataDir, "plugins", "qq", ".prismux-install.json")));
 
+  // Verify mounted plugin exposes isolated /v1/plugins/runtime/qq/status route
+  const qqStatusActiveRes = await fetch(`${ready.httpUrl}/v1/plugins/runtime/qq/status`, {
+    headers: authHeaders
+  });
+  assert.equal(qqStatusActiveRes.status, 200);
+  const qqStatusBody = (await qqStatusActiveRes.json()) as {
+    runtime?: { attribution?: { projectName?: string } };
+  };
+  assert.equal(qqStatusBody.runtime?.attribution?.projectName, "RinkaSK/NeroNet");
+
   const disableQqRes = await fetch(`${ready.httpUrl}/v1/plugins/disable`, {
     method: "POST",
     headers: authHeaders,
@@ -365,6 +375,12 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   });
   assert.equal(disableQqRes.status, 200);
   assert.equal(((await disableQqRes.json()) as { mounted: boolean }).mounted, false);
+
+  // Disabled plugin runtime route must immediately return 404 (zero residue)
+  const qqStatusDisabledRes = await fetch(`${ready.httpUrl}/v1/plugins/runtime/qq/status`, {
+    headers: authHeaders
+  });
+  assert.equal(qqStatusDisabledRes.status, 404);
 
   const enableQqRes = await fetch(`${ready.httpUrl}/v1/plugins/enable`, {
     method: "POST",
@@ -374,6 +390,11 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   assert.equal(enableQqRes.status, 200);
   assert.equal(((await enableQqRes.json()) as { mounted: boolean }).mounted, true);
 
+  const qqStatusReenabledRes = await fetch(`${ready.httpUrl}/v1/plugins/runtime/qq/status`, {
+    headers: authHeaders
+  });
+  assert.equal(qqStatusReenabledRes.status, 200);
+
   const uninstallQqRes = await fetch(`${ready.httpUrl}/v1/plugins/uninstall`, {
     method: "POST",
     headers: authHeaders,
@@ -381,6 +402,10 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   });
   assert.equal(uninstallQqRes.status, 200);
   assert.equal(existsSync(join(dataDir, "plugins", "qq")), false);
+  const qqStatusUninstalledRes = await fetch(`${ready.httpUrl}/v1/plugins/runtime/qq/status`, {
+    headers: authHeaders
+  });
+  assert.equal(qqStatusUninstalledRes.status, 404);
   assert.deepEqual(daemon.pluginHost.getActiveResourceCounts(), {
     routes: 0,
     hooks: 0,

@@ -11,7 +11,7 @@ import { cn } from "../../lib/utils";
 
 const GroupedRows = createContext(false);
 
-/** Groups may span virtualized timeline items. Each part owns its trailing space. */
+/** Groups may span virtualized timeline items. Outer timeline rows own semantic trailing gaps. */
 export function WorkLogBlock({
   layout = "standalone",
   continues = false,
@@ -27,8 +27,8 @@ export function WorkLogBlock({
         continues || layout === "group-header"
           ? "pb-0"
           : layout === "group-content"
-            ? "pb-1"
-            : "pb-2"
+            ? "pb-0.5"
+            : "pb-0"
       }
     >
       {children}

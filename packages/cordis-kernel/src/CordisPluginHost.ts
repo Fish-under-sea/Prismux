@@ -287,6 +287,21 @@ export class CordisPluginHost {
     return Array.from(this.routes.values());
   }
 
+  getRoutesForPlugin(pluginId: string): readonly RegisteredRouteEntry[] {
+    if (!this.isMounted(pluginId)) {
+      return [];
+    }
+    return Array.from(this.routes.values()).filter((entry) => entry.pluginId === pluginId);
+  }
+
+  matchRoute(method: HttpRouteMethod, path: string): RegisteredRouteEntry | undefined {
+    const entry = this.routes.get(`${method} ${path}`);
+    if (entry === undefined || !this.isMounted(entry.pluginId)) {
+      return undefined;
+    }
+    return entry;
+  }
+
   getHooks(event?: LifecycleHookEvent): readonly RegisteredPluginHookEntry[] {
     const all = Array.from(this.hooks.values());
     if (event === undefined) {
@@ -533,6 +548,7 @@ export class CordisPluginHost {
       manifest: module.manifest,
       realm: this.realm,
       distribution: record.distribution,
+      ...(record.installPath ? { dataDir: record.installPath } : {}),
       credentials,
       logger,
 
