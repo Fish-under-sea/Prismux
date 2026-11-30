@@ -27,9 +27,13 @@
     sans-serif;
   opacity: 1;
   transition:
-    opacity 380ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 600ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
   -webkit-font-smoothing: antialiased;
+}
+
+html[data-pmx-skip-boot-splash="1"] #pmx-boot-splash:not([data-pmx-boot-preview="true"]) {
+  display: none !important;
 }
 
 html:not(.dark) #pmx-boot-splash,
@@ -49,6 +53,11 @@ html:not(.dark) .pmx-boot-splash-overlay {
   opacity: 0;
   transform: scale(1.022);
   pointer-events: none;
+}
+
+#pmx-boot-splash.pmx-boot-splash-skipping,
+.pmx-boot-splash-overlay.pmx-boot-splash-skipping {
+  transition-duration: 180ms;
 }
 
 /* Never obscure the startup recovery screen if bootstrap fails before React mounts. */
@@ -111,8 +120,8 @@ body:has(#boot-error) #pmx-boot-splash {
 #pmx-boot-splash.is-ready .pmx-agent-float,
 .pmx-boot-splash-overlay.is-ready .pmx-agent-float {
   animation:
-    pmx-agent-emerge 0.56s cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 0.42s) forwards,
-    pmx-agent-drift var(--float-dur, 5.5s) ease-in-out calc(var(--delay, 0.42s) + 0.58s) infinite;
+    pmx-agent-emerge 0.68s cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 1.12s) forwards,
+    pmx-agent-drift var(--float-dur, 5.5s) ease-in-out calc(var(--delay, 1.12s) + 0.7s) infinite;
 }
 
 @keyframes pmx-agent-emerge {
@@ -280,7 +289,7 @@ html:not(.dark) .pmx-brand-badge {
 
 #pmx-boot-splash.is-ready .pmx-brand-badge,
 .pmx-boot-splash-overlay.is-ready .pmx-brand-badge {
-  animation: pmx-brand-in 0.54s cubic-bezier(0.16, 1, 0.3, 1) 0.42s forwards;
+  animation: pmx-brand-in 0.62s cubic-bezier(0.16, 1, 0.3, 1) 0.86s forwards;
 }
 
 .pmx-brand-logo-img {
@@ -310,7 +319,7 @@ html:not(.dark) .pmx-brand-badge {
 
 #pmx-boot-splash.is-ready .pmx-brand-title-row,
 .pmx-boot-splash-overlay.is-ready .pmx-brand-title-row {
-  animation: pmx-brand-in 0.54s cubic-bezier(0.16, 1, 0.3, 1) 0.48s forwards;
+  animation: pmx-brand-in 0.62s cubic-bezier(0.16, 1, 0.3, 1) 0.98s forwards;
 }
 
 .pmx-brand-wordmark {
@@ -346,7 +355,7 @@ html:not(.dark) .pmx-brand-wordmark {
 
 #pmx-boot-splash.is-ready .pmx-brand-wordmark,
 .pmx-boot-splash-overlay.is-ready .pmx-brand-wordmark {
-  animation: pmx-word-glint 3s ease-in-out 0.85s infinite alternate;
+  animation: pmx-word-glint 3s ease-in-out 1.6s infinite alternate;
 }
 
 .pmx-brand-sub {
@@ -402,7 +411,7 @@ html:not(.dark) .pmx-brand-hairline {
 
 #pmx-boot-splash.is-ready .pmx-brand-hairline,
 .pmx-boot-splash-overlay.is-ready .pmx-brand-hairline {
-  animation: pmx-rule-grow 0.52s cubic-bezier(0.16, 1, 0.3, 1) 0.7s forwards;
+  animation: pmx-rule-grow 0.6s cubic-bezier(0.16, 1, 0.3, 1) 1.16s forwards;
 }
 
 @keyframes pmx-brand-in {
@@ -696,6 +705,99 @@ html:not(.dark) .pmx-brand-hairline {
   }
 }
 
+/* Layer 4b: Quiet Bottom-Left 5s Progress Hairline & Manual Skip Hint */
+.pmx-boot-skip-dock {
+  position: absolute;
+  left: clamp(32px, 3.8vw, 56px);
+  bottom: 36px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  opacity: 0;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+#pmx-boot-splash.is-ready .pmx-boot-skip-dock,
+.pmx-boot-splash-overlay.is-ready .pmx-boot-skip-dock {
+  animation: pmx-skip-dock-in 0.55s cubic-bezier(0.16, 1, 0.3, 1) 1.05s forwards;
+}
+
+.pmx-boot-progress-track {
+  width: clamp(148px, 16vw, 208px);
+  height: 2px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(248, 250, 252, 0.16);
+}
+
+html:not(.dark) .pmx-boot-progress-track {
+  background: rgba(15, 23, 42, 0.14);
+}
+
+.pmx-boot-progress-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, #38bdf8 0%, #818cf8 55%, #f472b6 100%);
+}
+
+#pmx-boot-splash.is-ready .pmx-boot-progress-fill,
+.pmx-boot-splash-overlay.is-ready .pmx-boot-progress-fill {
+  animation: pmx-boot-progress-sweep var(--pmx-boot-duration-ms, 5000ms) linear 0s forwards;
+}
+
+.pmx-boot-skip-hint {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: rgba(226, 232, 240, 0.68);
+  transition: color 180ms ease;
+}
+
+html:not(.dark) .pmx-boot-skip-hint {
+  color: rgba(30, 41, 59, 0.66);
+}
+
+.pmx-boot-skip-dock:hover .pmx-boot-skip-hint {
+  color: rgba(248, 250, 252, 0.94);
+}
+
+html:not(.dark) .pmx-boot-skip-dock:hover .pmx-boot-skip-hint {
+  color: rgba(15, 23, 42, 0.92);
+}
+
+@keyframes pmx-skip-dock-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pmx-boot-progress-sweep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@media (max-width: 640px) {
+  .pmx-boot-skip-dock {
+    left: 24px;
+    bottom: 24px;
+  }
+}
+
 /* Reduced Motion: Calm Static Degradation */
 @media (prefers-reduced-motion: reduce) {
   #pmx-boot-splash,
@@ -714,7 +816,11 @@ html:not(.dark) .pmx-brand-hairline {
   #pmx-boot-splash .pmx-brand-hairline,
   .pmx-boot-splash-overlay .pmx-brand-hairline,
   #pmx-boot-splash .pmx-brand-wordmark,
-  .pmx-boot-splash-overlay .pmx-brand-wordmark {
+  .pmx-boot-splash-overlay .pmx-brand-wordmark,
+  #pmx-boot-splash .pmx-boot-skip-dock,
+  .pmx-boot-splash-overlay .pmx-boot-skip-dock,
+  #pmx-boot-splash .pmx-boot-progress-fill,
+  .pmx-boot-splash-overlay .pmx-boot-progress-fill {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
@@ -752,7 +858,11 @@ html:not(.dark) .pmx-brand-hairline {
 #pmx-boot-splash.is-reduced-motion .pmx-brand-hairline,
 .pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-hairline,
 #pmx-boot-splash.is-reduced-motion .pmx-brand-wordmark,
-.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-wordmark {
+.pmx-boot-splash-overlay.is-reduced-motion .pmx-brand-wordmark,
+#pmx-boot-splash.is-reduced-motion .pmx-boot-skip-dock,
+.pmx-boot-splash-overlay.is-reduced-motion .pmx-boot-skip-dock,
+#pmx-boot-splash.is-reduced-motion .pmx-boot-progress-fill,
+.pmx-boot-splash-overlay.is-reduced-motion .pmx-boot-progress-fill {
   animation: none !important;
   opacity: 1 !important;
   transform: none !important;

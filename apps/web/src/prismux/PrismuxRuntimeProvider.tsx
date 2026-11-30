@@ -1,14 +1,19 @@
 import {
   DEFAULT_APPEARANCE_CONFIG,
+  DEFAULT_THINKING_INDICATOR_CONFIG,
   applyPrismuxAppearanceToDocument,
+  bytesToBase64,
   installPrismuxFloatingScrollbars,
   installPrismuxShellCutout,
   normalizeAppearanceConfig,
+  normalizeThinkingIndicatorConfig,
   resolveBasePolarity,
   setThemeModeWithGlassAutoWake,
   type AppearanceConfig,
   type DeepPartialAppearanceConfig,
   type ThemeMode,
+  type ThinkingGifOptimizationResult,
+  type ThinkingGifResolvedUrls,
 } from "@prismux/appearance";
 import {
   createBlobUrlRegistry,
@@ -126,6 +131,9 @@ export interface PrismuxRuntimeContextValue {
   appearance: AppearanceConfig;
   setAppearance: (next: AppearanceConfig | ((prev: AppearanceConfig) => AppearanceConfig)) => void;
   setThemeMode: (mode: ThemeMode) => void;
+  thinkingGifUrls: ThinkingGifResolvedUrls | null;
+  uploadThinkingGif: (result: ThinkingGifOptimizationResult) => Promise<AppearanceConfig>;
+  resetThinkingGif: () => Promise<AppearanceConfig>;
   wallpaperStore: WallpaperStore;
   wallpaperHost: WallpaperHostAdapter;
   occluded: boolean;
@@ -183,6 +191,21 @@ function readLocalJson<T>(key: string): T | null {
   } catch {
     return null;
   }
+}
+
+function sanitizeAppearanceForStorage(
+  cfg: AppearanceConfig,
+  stripInlineBinary: boolean,
+): AppearanceConfig {
+  if (!stripInlineBinary) {
+    return cfg;
+  }
+  const { inlineGifDataUrl: _gif, inlineStaticDataUrl: _png, ...cleanIndicator } =
+    cfg.thinkingIndicator;
+  return {
+    ...cfg,
+    thinkingIndicator: cleanIndicator,
+  };
 }
 
 function writeLocalJson(key: string, value: unknown): void {
@@ -810,7 +833,14 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
 
   const scheduleDaemonSave = useCallback(
     (nextAppearance: AppearanceConfig, nextWallpaper: WallpaperSettingsState) => {
-      writeLocalJson(APPEARANCE_STORAGE_KEY, nextAppearance);
+      const hasDiskBackedThinkingGif =
+        Boolean(nextAppearance.thinkingIndicator.revision) &&
+        !nextAppearance.thinkingIndicator.revision.startsWith("inline-");
+      const storageSafeAppearance = sanitizeAppearanceForStorage(
+        nextAppearance,
+        daemonReadyRef.current || hasDiskBackedThinkingGif,
+      );
+      writeLocalJson(APPEARANCE_STORAGE_KEY, storageSafeAppearance);
       writeLocalJson(WALLPAPER_STORAGE_KEY, nextWallpaper);
       if (!daemonReadyRef.current || !hydratedFromDaemonRef.current) {
         return;
@@ -822,7 +852,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         saveTimerRef.current = null;
         void prismuxDaemonClient
           .saveAppearance({
-            ...nextAppearance,
+            ...sanitizeAppearanceForStorage(nextAppearance, true),
             wallpaper: nextWallpaper,
           })
           .catch(() => {
@@ -949,6 +979,103 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     [commitAppearance],
   );
 
+  const thinkingGifUrls: ThinkingGifResolvedUrls | null = (() => {
+    const ti = appearance.thinkingIndicator;
+    if (ti.inlineGifDataUrl) {
+      return {
+        animatedUrl: ti.inlineGifDataUrl,
+        staticUrl: ti.inlineStaticDataUrl || ti.inlineGifDataUrl,
+      };
+    }
+    if (ti.revision && !ti.revision.startsWith("inline-") && daemonInfo.ready) {
+      return prismuxDaemonClient.buildThinkingGifUrls(ti.revision);
+    }
+    return null;
+  })();
+
+  const uploadThinkingGif = async (
+    result: ThinkingGifOptimizationResult,
+  ): Promise<AppearanceConfig> => {
+    const gifBase64 = bytesToBase64(result.gifBytes);
+    const staticPngBase64 = bytesToBase64(result.staticPngBytes);
+    const info = await prismuxDaemonClient
+      .getConnectionInfo()
+      .catch(() => prismuxDaemonClient.getCachedConnectionInfo());
+
+    if (info.ready) {
+      const res = await prismuxDaemonClient.uploadThinkingGif({
+        gifBase64,
+        staticPngBase64,
+        width: result.width,
+        height: result.height,
+        originalWidth: result.originalWidth,
+        originalHeight: result.originalHeight,
+        originalBytes: result.originalBytes,
+        optimizedBytes: result.optimizedBytes,
+        frameCount: result.frameCount,
+        pixelCrisp: result.pixelCrisp,
+        displaySizePx: appearanceRef.current.thinkingIndicator.displaySizePx,
+      });
+      const {
+        inlineGifDataUrl: _gif,
+        inlineStaticDataUrl: _png,
+        ...restIndicator
+      } = appearanceRef.current.thinkingIndicator;
+      const nextConfig = normalizeAppearanceConfig({
+        ...appearanceRef.current,
+        thinkingIndicator: normalizeThinkingIndicatorConfig({
+          ...restIndicator,
+          mode: "custom",
+          pixelCrisp: result.pixelCrisp,
+          revision: res.revision || `rev-${Date.now().toString(36)}`,
+          width: result.width,
+          height: result.height,
+          originalWidth: result.originalWidth,
+          originalHeight: result.originalHeight,
+          originalBytes: result.originalBytes,
+          optimizedBytes: result.optimizedBytes,
+          frameCount: result.frameCount,
+        }),
+      });
+      commitAppearance(nextConfig);
+      return nextConfig;
+    }
+
+    // Pure-Web offline fallback: bounded compressed data URLs only when Daemon is unavailable.
+    const nextConfig = normalizeAppearanceConfig({
+      ...appearanceRef.current,
+      thinkingIndicator: normalizeThinkingIndicatorConfig({
+        ...appearanceRef.current.thinkingIndicator,
+        mode: "custom",
+        pixelCrisp: result.pixelCrisp,
+        revision: `inline-${Date.now().toString(36)}`,
+        width: result.width,
+        height: result.height,
+        originalWidth: result.originalWidth,
+        originalHeight: result.originalHeight,
+        originalBytes: result.originalBytes,
+        optimizedBytes: result.optimizedBytes,
+        frameCount: result.frameCount,
+        inlineGifDataUrl: `data:image/gif;base64,${gifBase64}`,
+        inlineStaticDataUrl: `data:image/png;base64,${staticPngBase64}`,
+      }),
+    });
+    commitAppearance(nextConfig);
+    return nextConfig;
+  };
+
+  const resetThinkingGif = async (): Promise<AppearanceConfig> => {
+    if (daemonReadyRef.current) {
+      await prismuxDaemonClient.deleteThinkingGif().catch(() => undefined);
+    }
+    const nextConfig = normalizeAppearanceConfig({
+      ...appearanceRef.current,
+      thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
+    });
+    commitAppearance(nextConfig);
+    return nextConfig;
+  };
+
   // Subscribe to wallpaperStore changes → mirror shared appearance fields back into AppearanceConfig + persist.
   useEffect(() => {
     const unsubscribe = wallpaperStore.subscribe(() => {
@@ -1061,6 +1188,10 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       reducedTransparency,
       syncDarkClass: false,
     });
+    if (typeof window !== "undefined") {
+      (window as unknown as { __pmxSkipBootSplash?: boolean }).__pmxSkipBootSplash =
+        appearance.skipBootSplash;
+    }
     syncBrowserChromeTheme();
     // Defense-in-depth for Issue #4: in non-glass Light/Dark modes, Prismux's
     // syncBrowserChromeTheme() stamps an inline background-color on html/body
@@ -1738,6 +1869,9 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       appearance,
       setAppearance,
       setThemeMode,
+      thinkingGifUrls,
+      uploadThinkingGif,
+      resetThinkingGif,
       wallpaperStore,
       wallpaperHost,
       occluded,
@@ -1774,6 +1908,9 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       appearance,
       setAppearance,
       setThemeMode,
+      thinkingGifUrls,
+      uploadThinkingGif,
+      resetThinkingGif,
       wallpaperStore,
       wallpaperHost,
       occluded,

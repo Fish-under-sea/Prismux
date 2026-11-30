@@ -1431,6 +1431,12 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     expect(fallbackHtml).toContain('data-prts-neuron-fallback="true"');
     expect(fallbackHtml).toContain("var(--pmx-accent-text)");
     expect(fallbackHtml).not.toContain("<img");
+
+    // 8. Adaptive row height (`min-h-8 py-0.5`) supports taller custom thinking GIFs without clipping
+    expect(zhTimedHtml).toContain("min-h-8");
+    expect(zhTimedHtml).toContain("py-0.5");
+    expect(nonDshTimedHtml).toContain("min-h-8");
+    expect(nonDshTimedHtml).toContain("py-0.5");
   });
 
   // Reference MessageId to verify contract import stays clean if extended later

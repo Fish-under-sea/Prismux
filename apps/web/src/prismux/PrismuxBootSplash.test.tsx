@@ -19,15 +19,19 @@ import {
   PRISMUX_BOOT_LETTER_DELAYS_SEC,
   PRISMUX_BOOT_PRISM_X,
   PRISMUX_BOOT_PRISM_Y,
+  PRISMUX_BOOT_SPLASH_DEFAULT_PREVIEW_MS,
   PRISMUX_BOOT_SPLASH_FADE_MS,
   PRISMUX_BOOT_SPLASH_ID,
   PRISMUX_BOOT_SPLASH_LETTERS,
+  PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS,
   PRISMUX_BOOT_SPLASH_MIN_DURATION_MS,
   PRISMUX_BOOT_SPLASH_SUBTITLE,
   PrismuxBootSplashView,
   PrismuxLogoCubeSpinner,
   PrismuxPrismLoader,
+  readSkipBootSplashPreference,
   resolveBootAgentSrc,
+  resolveBootSplashSkipHint,
   resolvePrismuxLogoSrc,
   showPrismuxBootSplashPreview,
 } from "./PrismuxBootSplash";
@@ -38,6 +42,7 @@ const WEB_ROOT = NodePath.resolve(__dirname, "../..");
 function createMockDomEnvironment(options?: {
   readonly protocol?: string;
   readonly webgl2Supported?: boolean;
+  readonly reducedMotion?: boolean;
 }) {
   const nodesById = new Map<string, MockElement>();
   const windowListeners = new Map<string, Set<unknown>>();
@@ -68,6 +73,7 @@ function createMockDomEnvironment(options?: {
   }
 
   const webglSpy = {
+    getContextCalls: vi.fn(),
     loseContext: vi.fn(),
     deleteProgram: vi.fn(),
     deleteShader: vi.fn(),
@@ -156,6 +162,7 @@ function createMockDomEnvironment(options?: {
       if (selector === "#pmx-fg-canvas") return [fgCanvas];
       if (selector.includes("pmx-brand-lockup")) return [brandLockup];
       if (selector === '[data-pmx-boot-subtitle="true"]') return [subtitleEl];
+      if (selector === '[data-pmx-boot-skip-hint="true"]') return [skipHintEl];
       if (selector === '[data-pmx-logo-cube="true"]') return [cubeEl];
       if (selector === ".pmx-agent") return agentEls;
       if (selector === "img") return imgEls;
@@ -163,6 +170,7 @@ function createMockDomEnvironment(options?: {
     }
     getContext(kind: string) {
       if (kind === "webgl2") {
+        webglSpy.getContextCalls();
         if (options?.webgl2Supported === false) return null;
         return {
           VERTEX_SHADER: 1,
@@ -209,6 +217,8 @@ function createMockDomEnvironment(options?: {
   brandLockup.id = "pmx-brand-lockup";
   const subtitleEl = new MockElement();
   subtitleEl.textContent = PRISMUX_BOOT_SPLASH_SUBTITLE;
+  const skipHintEl = new MockElement();
+  skipHintEl.textContent = "Click or press Esc to skip";
   const cubeEl = new MockElement();
   const agentEls = PRISMUX_BOOT_AGENTS.map((ag) => {
     const el = new MockElement();
@@ -269,10 +279,11 @@ function createMockDomEnvironment(options?: {
     location: { protocol: string };
     localStorage: typeof localStorageMock;
     desktopBridge?: { getSystemLocale: () => string };
+    __pmxSkipBootSplash?: boolean;
     __pmxBootSplashStartedAt?: number;
     __pmxBootSplashDispose?: () => void;
     __prismuxShowBootSplash?: (durationMs?: number) => () => void;
-    matchMedia: () => {
+    matchMedia: (query?: string) => {
       matches: boolean;
       addEventListener: ReturnType<typeof vi.fn>;
       removeEventListener: ReturnType<typeof vi.fn>;
@@ -287,7 +298,13 @@ function createMockDomEnvironment(options?: {
     devicePixelRatio: 1,
     location: { protocol: options?.protocol ?? "http:" },
     localStorage: localStorageMock,
-    matchMedia: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+    matchMedia: (query?: string) => ({
+      matches:
+        Boolean(options?.reducedMotion) &&
+        (!query || query.includes("prefers-reduced-motion")),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
     requestAnimationFrame: (cb: (t: number) => void) => {
       rafCounter += 1;
       const id = rafCounter;
@@ -329,6 +346,7 @@ function createMockDomEnvironment(options?: {
     localStorageMock,
     storageMap,
     subtitleEl,
+    skipHintEl,
     cubeEl,
     imgEls,
     webglSpy,
@@ -527,6 +545,9 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(enHtml).not.toContain('data-pmx-boot-subtitle="true"');
     expect(enHtml).not.toContain("pmx-brand-sub");
     expect(enHtml).toContain('aria-label="Prismux loading"');
+    expect(enHtml).toContain('data-pmx-boot-skip-dock="true"');
+    expect(enHtml).toContain('data-pmx-boot-progress-fill="true"');
+    expect(enHtml).toContain("Click or press Esc to skip");
     expect(enHtml).toContain('data-pmx-boot-cube-corner="true"');
     expect(enHtml).toContain('data-pmx-logo-cube="true"');
     expect(enHtml).not.toContain("pmx-brand-chip");
@@ -543,6 +564,9 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(zhHtml).toContain('<h1 class="pmx-brand-wordmark">Prismux</h1>');
     expect(zhHtml).not.toContain('data-pmx-boot-subtitle="true"');
     expect(zhHtml).toContain('aria-label="Prismux 正在加载"');
+    expect(zhHtml).toContain("点击或按 Esc 跳过");
+    expect(resolveBootSplashSkipHint("zh")).toBe("点击或按 Esc 跳过");
+    expect(resolveBootSplashSkipHint("en")).toBe("Click or press Esc to skip");
   });
 
   it("inlines V4.2 #pmx-boot-splash in index.html with all 10 locale fallbacks, file:// rewrite, and cold-start Chinese detection", () => {
@@ -665,7 +689,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     env4.win.__pmxBootSplashDispose?.();
   });
 
-  it("enforces 1250ms minimum duration, 380ms fade, Canvas 2D fallback, and zero-leak cleanup on dismissal", async () => {
+  it("enforces 5000ms 4-act choreography, 600ms soft fade-out (4.4s->5.0s), Canvas 2D fallback, and zero-leak cleanup on dismissal", async () => {
     vi.useFakeTimers();
     const env = createMockDomEnvironment({ webgl2Supported: false });
     let now = 100;
@@ -675,8 +699,10 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     vi.stubGlobal("HTMLImageElement", env.MockElement);
     vi.stubGlobal("Element", env.MockElement);
 
-    expect(PRISMUX_BOOT_SPLASH_MIN_DURATION_MS).toBe(1250);
-    expect(PRISMUX_BOOT_SPLASH_FADE_MS).toBe(380);
+    expect(PRISMUX_BOOT_SPLASH_MIN_DURATION_MS).toBe(5000);
+    expect(PRISMUX_BOOT_SPLASH_DEFAULT_PREVIEW_MS).toBe(5000);
+    expect(PRISMUX_BOOT_SPLASH_FADE_MS).toBe(600);
+    expect(PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS).toBe(180);
 
     // Seed cold-start splash and test dispose hook cleanup
     const coldDisposeSpy = vi.fn();
@@ -691,28 +717,32 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     // Flush the lifecycle's initial rAF callback so dismissPrismuxBootSplash schedules its timer.
     vi.advanceTimersByTime(16);
 
-    // Still visible before 1250ms (started at 0, lifecycle scheduled at 100 -> 1150ms remaining)
-    vi.advanceTimersByTime(PRISMUX_BOOT_SPLASH_MIN_DURATION_MS - 150);
+    // Total 5000ms with 600ms fade -> fade begins at 4400ms (started at 0, scheduled at 100 -> 4300ms remaining)
+    const fadeStartMs = PRISMUX_BOOT_SPLASH_MIN_DURATION_MS - PRISMUX_BOOT_SPLASH_FADE_MS;
+    vi.advanceTimersByTime(fadeStartMs - 150);
     expect(initialSplash.classList.contains("pmx-boot-splash-leaving")).toBe(false);
     expect(env.nodesById.has(PRISMUX_BOOT_SPLASH_ID)).toBe(true);
 
-    // Leaving starts at 1250ms
+    // Leaving starts at 4400ms
     vi.advanceTimersByTime(150);
     expect(initialSplash.classList.contains("pmx-boot-splash-leaving")).toBe(true);
     expect(initialSplash.dataset.pmxBootSplashState).toBe("leaving");
 
-    // Removed after 380ms fade and cold-start disposer called
+    // Removed after 600ms fade (5000ms total) and cold-start disposer called
     vi.advanceTimersByTime(PRISMUX_BOOT_SPLASH_FADE_MS);
     expect(env.nodesById.has(PRISMUX_BOOT_SPLASH_ID)).toBe(false);
     expect(initialSplash.removed).toBe(true);
     expect(coldDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(env.windowListeners.get("keydown")?.size ?? 0).toBe(0);
 
     // Now test preview mount with Canvas 2D fallback (webgl2Supported=false)
-    now = 3000;
-    const dispose = showPrismuxBootSplashPreview(600);
+    now = 6000;
+    const dispose = showPrismuxBootSplashPreview(1200);
     const previewNode = env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID);
     expect(previewNode).not.toBeNull();
+    expect(previewNode?.dataset.pmxBootPreview).toBe("true");
     expect(previewNode?.innerHTML).not.toContain('data-pmx-boot-subtitle="true"');
+    expect(previewNode?.innerHTML).toContain('data-pmx-boot-skip-dock="true"');
     expect(previewNode?.innerHTML).toContain('data-pmx-cube-face="6"');
     expect(previewNode?.innerHTML).not.toContain("pmx-brand-chip");
     // Advance two rAF ticks so the stage paints Canvas 2D fallback frames
@@ -720,13 +750,16 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(env.canvas2dSpy.fillRect).toHaveBeenCalled();
     expect(env.windowListeners.get("resize")?.size).toBe(1);
     expect(env.windowListeners.get("pointermove")?.size).toBe(1);
+    expect(env.windowListeners.get("keydown")?.size).toBe(1);
 
+    // 1200ms total - 600ms fade = 600ms hold -> 568ms left after 32ms
     vi.advanceTimersByTime(568);
     expect(previewNode?.classList.contains("pmx-boot-splash-leaving")).toBe(true);
     vi.advanceTimersByTime(PRISMUX_BOOT_SPLASH_FADE_MS);
     expect(env.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
     expect(env.windowListeners.get("resize")?.size ?? 0).toBe(0);
     expect(env.windowListeners.get("pointermove")?.size ?? 0).toBe(0);
+    expect(env.windowListeners.get("keydown")?.size ?? 0).toBe(0);
     expect(env.activeRafIds.size).toBe(0);
 
     // Also verify WebGL2 context/program/VAO cleanup on immediate dismiss
@@ -735,7 +768,7 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     const glEnv = createMockDomEnvironment({ webgl2Supported: true });
     vi.stubGlobal("document", glEnv.doc);
     vi.stubGlobal("window", glEnv.win);
-    vi.stubGlobal("performance", { now: () => 5000 });
+    vi.stubGlobal("performance", { now: () => 8000 });
     vi.stubGlobal("HTMLImageElement", glEnv.MockElement);
     vi.stubGlobal("Element", glEnv.MockElement);
 
@@ -751,8 +784,116 @@ describe("PrismuxBootSplash V4.2 composition, i18n, MIT attribution & lifecycle"
     expect(glEnv.webglSpy.loseContext).toHaveBeenCalled();
     expect(glEnv.windowListeners.get("resize")?.size ?? 0).toBe(0);
     expect(glEnv.windowListeners.get("pointermove")?.size ?? 0).toBe(0);
+    expect(glEnv.windowListeners.get("keydown")?.size ?? 0).toBe(0);
     expect(glEnv.activeRafIds.size).toBe(0);
     void dispose;
+  });
+
+  it("removes #pmx-boot-splash in 0ms before WebGL2 when skipBootSplash is true, while allowing manual preview and temporary click/Esc skip without mutating storage", async () => {
+    const html = NodeFS.readFileSync(NodePath.join(WEB_ROOT, "index.html"), "utf8");
+    const inlineScripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+    const bootScript = inlineScripts.at(-1)!;
+
+    // 1. Inline index.html boot script short-circuits at 0ms without touching WebGL2 or RAF
+    const skipEnv = createMockDomEnvironment({ webgl2Supported: true });
+    const splashEl = new skipEnv.MockElement();
+    splashEl.id = PRISMUX_BOOT_SPLASH_ID;
+    skipEnv.body.appendChild(splashEl);
+    skipEnv.storageMap.set("prismux.appearance.v1", JSON.stringify({ skipBootSplash: true }));
+    const rafSpy = vi.fn(() => 1);
+    NodeVM.runInNewContext(bootScript, {
+      window: skipEnv.win,
+      document: skipEnv.doc,
+      navigator: { languages: ["zh-CN"], language: "zh-CN" },
+      Intl: { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: "Asia/Shanghai" }) }) },
+      performance: { now: () => 0 },
+      requestAnimationFrame: rafSpy,
+      cancelAnimationFrame: vi.fn(),
+      HTMLImageElement: skipEnv.MockElement,
+      Element: skipEnv.MockElement,
+      MutationObserver: undefined,
+      Float32Array,
+      Math,
+    });
+    expect(splashEl.removed).toBe(true);
+    expect(skipEnv.nodesById.has(PRISMUX_BOOT_SPLASH_ID)).toBe(false);
+    expect(skipEnv.webglSpy.getContextCalls).not.toHaveBeenCalled();
+    expect(rafSpy).not.toHaveBeenCalled();
+
+    // 2. Runtime dismissPrismuxBootSplash short-circuits at 0ms when skipBootSplash=true,
+    //    while showPrismuxBootSplashPreview still displays cleanly.
+    vi.useFakeTimers();
+    const rtEnv = createMockDomEnvironment({ webgl2Supported: false });
+    rtEnv.storageMap.set("prismux.appearance.v1", JSON.stringify({ skipBootSplash: true }));
+    const coldSplash = new rtEnv.MockElement();
+    coldSplash.id = PRISMUX_BOOT_SPLASH_ID;
+    rtEnv.body.appendChild(coldSplash);
+    vi.stubGlobal("document", rtEnv.doc);
+    vi.stubGlobal("window", rtEnv.win);
+    vi.stubGlobal("performance", { now: () => 0 });
+    vi.stubGlobal("HTMLImageElement", rtEnv.MockElement);
+    vi.stubGlobal("Element", rtEnv.MockElement);
+
+    expect(readSkipBootSplashPreference()).toBe(true);
+    await dismissPrismuxBootSplash();
+    expect(coldSplash.removed).toBe(true);
+    expect(rtEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
+
+    // Manual preview MUST still render even when skipBootSplash is true
+    const stopPreview = showPrismuxBootSplashPreview(5000);
+    const previewEl = rtEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID);
+    expect(previewEl).not.toBeNull();
+    expect(previewEl?.dataset.pmxBootPreview).toBe("true");
+    stopPreview();
+    await dismissPrismuxBootSplash({ immediate: true });
+
+    // 3. Temporary click and Escape skip fast-dismiss without mutating localStorage
+    const persistedBefore = JSON.stringify({ skipBootSplash: false, themeMode: "dark" });
+    rtEnv.storageMap.set("prismux.appearance.v1", persistedBefore);
+    rtEnv.doc.documentElement.dataset.pmxSkipBootSplash = "0";
+    rtEnv.win.__pmxSkipBootSplash = false;
+
+    const previewClick = showPrismuxBootSplashPreview(5000);
+    const clickTarget = rtEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)!;
+    expect(clickTarget).not.toBeNull();
+    for (const handler of clickTarget.listeners.get("click") ?? []) {
+      (handler as () => void)();
+    }
+    expect(clickTarget.classList.contains("pmx-boot-splash-skipping")).toBe(true);
+    expect(clickTarget.classList.contains("pmx-boot-splash-leaving")).toBe(true);
+    vi.advanceTimersByTime(PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS);
+    expect(rtEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
+    expect(rtEnv.storageMap.get("prismux.appearance.v1")).toBe(persistedBefore);
+    void previewClick;
+
+    const previewEsc = showPrismuxBootSplashPreview(5000);
+    const escTarget = rtEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)!;
+    for (const handler of rtEnv.windowListeners.get("keydown") ?? []) {
+      (handler as (ev: { key: string }) => void)({ key: "Escape" });
+    }
+    expect(escTarget.classList.contains("pmx-boot-splash-skipping")).toBe(true);
+    vi.advanceTimersByTime(PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS);
+    expect(rtEnv.doc.getElementById(PRISMUX_BOOT_SPLASH_ID)).toBeNull();
+    expect(rtEnv.storageMap.get("prismux.appearance.v1")).toBe(persistedBefore);
+    expect(rtEnv.windowListeners.get("keydown")?.size ?? 0).toBe(0);
+    void previewEsc;
+
+    // 4. prefers-reduced-motion: reduce fast-tracks dismissal instead of blocking 5s
+    const rmEnv = createMockDomEnvironment({ webgl2Supported: false, reducedMotion: true });
+    const rmSplash = new rmEnv.MockElement();
+    rmSplash.id = PRISMUX_BOOT_SPLASH_ID;
+    rmEnv.body.appendChild(rmSplash);
+    rmEnv.win.__pmxBootSplashStartedAt = 0;
+    vi.stubGlobal("document", rmEnv.doc);
+    vi.stubGlobal("window", rmEnv.win);
+    vi.stubGlobal("performance", { now: () => 0 });
+
+    const rmDone = dismissPrismuxBootSplash();
+    vi.advanceTimersByTime(60);
+    expect(rmSplash.classList.contains("pmx-boot-splash-leaving")).toBe(true);
+    vi.advanceTimersByTime(120);
+    await rmDone;
+    expect(rmSplash.removed).toBe(true);
   });
 
   it("persists prismux:boot-locale and updates active #pmx-boot-splash aria-label when runtime activates a locale", async () => {

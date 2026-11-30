@@ -307,14 +307,27 @@
                 ? appearanceMode
                 : baseAppearance;
           let prismuxSavedThemeMode = null;
+          let prismuxSkipBootSplash = false;
           try {
             const prismuxRaw = JSON.parse(
               window.localStorage.getItem(PRISMUX_APPEARANCE_STORAGE_KEY) ?? "null",
             );
-            if (isRecord(prismuxRaw) && typeof prismuxRaw.themeMode === "string") {
-              prismuxSavedThemeMode = prismuxRaw.themeMode;
+            if (isRecord(prismuxRaw)) {
+              if (typeof prismuxRaw.themeMode === "string") {
+                prismuxSavedThemeMode = prismuxRaw.themeMode;
+              }
+              if (prismuxRaw.skipBootSplash === true) {
+                prismuxSkipBootSplash = true;
+              }
             }
           } catch {}
+          if (prismuxSkipBootSplash) {
+            document.documentElement.dataset.pmxSkipBootSplash = "1";
+            window.__pmxSkipBootSplash = true;
+          } else {
+            delete document.documentElement.dataset.pmxSkipBootSplash;
+            window.__pmxSkipBootSplash = false;
+          }
           const hasExplicitLightPreference =
             prismuxSavedThemeMode === "light" ||
             (prismuxSavedThemeMode === null &&
@@ -740,9 +753,13 @@
           sans-serif;
         opacity: 1;
         transition:
-          opacity 380ms cubic-bezier(0.22, 1, 0.36, 1),
-          transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+          opacity 600ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 600ms cubic-bezier(0.22, 1, 0.36, 1);
         -webkit-font-smoothing: antialiased;
+      }
+
+      html[data-pmx-skip-boot-splash="1"] #pmx-boot-splash:not([data-pmx-boot-preview="true"]) {
+        display: none !important;
       }
 
       html:not(.dark) #pmx-boot-splash {
@@ -755,6 +772,10 @@
         opacity: 0;
         transform: scale(1.022);
         pointer-events: none;
+      }
+
+      #pmx-boot-splash.pmx-boot-splash-skipping {
+        transition-duration: 180ms;
       }
 
       body:has(#boot-error) #pmx-boot-splash {
@@ -814,8 +835,8 @@
 
       #pmx-boot-splash.is-ready .pmx-agent-float {
         animation:
-          pmx-agent-emerge 0.56s cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 0.42s) forwards,
-          pmx-agent-drift var(--float-dur, 5.5s) ease-in-out calc(var(--delay, 0.42s) + 0.58s)
+          pmx-agent-emerge 0.68s cubic-bezier(0.16, 1, 0.3, 1) var(--delay, 1.12s) forwards,
+          pmx-agent-drift var(--float-dur, 5.5s) ease-in-out calc(var(--delay, 1.12s) + 0.7s)
             infinite;
       }
 
@@ -986,7 +1007,7 @@
       }
 
       #pmx-boot-splash.is-ready .pmx-brand-badge {
-        animation: pmx-brand-in 0.54s cubic-bezier(0.16, 1, 0.3, 1) 0.42s forwards;
+        animation: pmx-brand-in 0.62s cubic-bezier(0.16, 1, 0.3, 1) 0.86s forwards;
       }
 
       .pmx-brand-logo-img {
@@ -1015,7 +1036,7 @@
       }
 
       #pmx-boot-splash.is-ready .pmx-brand-title-row {
-        animation: pmx-brand-in 0.54s cubic-bezier(0.16, 1, 0.3, 1) 0.48s forwards;
+        animation: pmx-brand-in 0.62s cubic-bezier(0.16, 1, 0.3, 1) 0.98s forwards;
       }
 
       .pmx-brand-wordmark {
@@ -1050,7 +1071,7 @@
       }
 
       #pmx-boot-splash.is-ready .pmx-brand-wordmark {
-        animation: pmx-word-glint 3s ease-in-out 0.85s infinite alternate;
+        animation: pmx-word-glint 3s ease-in-out 1.6s infinite alternate;
       }
 
       .pmx-brand-sub {
@@ -1104,7 +1125,7 @@
       }
 
       #pmx-boot-splash.is-ready .pmx-brand-hairline {
-        animation: pmx-rule-grow 0.52s cubic-bezier(0.16, 1, 0.3, 1) 0.7s forwards;
+        animation: pmx-rule-grow 0.6s cubic-bezier(0.16, 1, 0.3, 1) 1.16s forwards;
       }
 
       @keyframes pmx-brand-in {
@@ -1253,6 +1274,96 @@
         }
       }
 
+      .pmx-boot-skip-dock {
+        position: absolute;
+        left: clamp(32px, 3.8vw, 56px);
+        bottom: 36px;
+        z-index: 5;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 7px;
+        opacity: 0;
+        pointer-events: auto;
+        cursor: pointer;
+      }
+
+      #pmx-boot-splash.is-ready .pmx-boot-skip-dock {
+        animation: pmx-skip-dock-in 0.55s cubic-bezier(0.16, 1, 0.3, 1) 1.05s forwards;
+      }
+
+      .pmx-boot-progress-track {
+        width: clamp(148px, 16vw, 208px);
+        height: 2px;
+        border-radius: 999px;
+        overflow: hidden;
+        background: rgba(248, 250, 252, 0.16);
+      }
+
+      html:not(.dark) .pmx-boot-progress-track {
+        background: rgba(15, 23, 42, 0.14);
+      }
+
+      .pmx-boot-progress-fill {
+        width: 100%;
+        height: 100%;
+        border-radius: 999px;
+        transform-origin: left center;
+        transform: scaleX(0);
+        background: linear-gradient(90deg, #38bdf8 0%, #818cf8 55%, #f472b6 100%);
+      }
+
+      #pmx-boot-splash.is-ready .pmx-boot-progress-fill {
+        animation: pmx-boot-progress-sweep var(--pmx-boot-duration-ms, 5000ms) linear 0s forwards;
+      }
+
+      .pmx-boot-skip-hint {
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+        color: rgba(226, 232, 240, 0.68);
+        transition: color 180ms ease;
+      }
+
+      html:not(.dark) .pmx-boot-skip-hint {
+        color: rgba(30, 41, 59, 0.66);
+      }
+
+      .pmx-boot-skip-dock:hover .pmx-boot-skip-hint {
+        color: rgba(248, 250, 252, 0.94);
+      }
+
+      html:not(.dark) .pmx-boot-skip-dock:hover .pmx-boot-skip-hint {
+        color: rgba(15, 23, 42, 0.92);
+      }
+
+      @keyframes pmx-skip-dock-in {
+        from {
+          opacity: 0;
+          transform: translateY(4px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      @keyframes pmx-boot-progress-sweep {
+        from {
+          transform: scaleX(0);
+        }
+        to {
+          transform: scaleX(1);
+        }
+      }
+
+      @media (max-width: 640px) {
+        .pmx-boot-skip-dock {
+          left: 24px;
+          bottom: 24px;
+        }
+      }
+
       @media (prefers-reduced-motion: reduce) {
         #pmx-boot-splash {
           transition-duration: 120ms;
@@ -1263,7 +1374,9 @@
         #pmx-boot-splash .pmx-brand-title-row,
         #pmx-boot-splash .pmx-brand-sub,
         #pmx-boot-splash .pmx-brand-hairline,
-        #pmx-boot-splash .pmx-brand-wordmark {
+        #pmx-boot-splash .pmx-brand-wordmark,
+        #pmx-boot-splash .pmx-boot-skip-dock,
+        #pmx-boot-splash .pmx-boot-progress-fill {
           animation: none !important;
           opacity: 1 !important;
           transform: none !important;
@@ -1281,7 +1394,9 @@
       #pmx-boot-splash.is-reduced-motion .pmx-brand-title-row,
       #pmx-boot-splash.is-reduced-motion .pmx-brand-sub,
       #pmx-boot-splash.is-reduced-motion .pmx-brand-hairline,
-      #pmx-boot-splash.is-reduced-motion .pmx-brand-wordmark {
+      #pmx-boot-splash.is-reduced-motion .pmx-brand-wordmark,
+      #pmx-boot-splash.is-reduced-motion .pmx-boot-skip-dock,
+      #pmx-boot-splash.is-reduced-motion .pmx-boot-progress-fill {
         animation: none !important;
         opacity: 1 !important;
         transform: none !important;
@@ -1329,7 +1444,7 @@
             --ac: #ff386b;
             --ac-light: #e11d48;
             --ac-rgb: 255, 56, 107;
-            --delay: 0.44s;
+            --delay: 1.12s;
             --enter-x: -35.1px;
             --enter-y: 58.2px;
             --float-dur: 5.4s;
@@ -1367,7 +1482,7 @@
             --ac: #ff7828;
             --ac-light: #ea580c;
             --ac-rgb: 255, 120, 40;
-            --delay: 0.5s;
+            --delay: 1.22s;
             --enter-x: -51.5px;
             --enter-y: 44.4px;
             --float-dur: 6.1s;
@@ -1405,7 +1520,7 @@
             --ac: #ffd038;
             --ac-light: #d97706;
             --ac-rgb: 255, 208, 56;
-            --delay: 0.56s;
+            --delay: 1.32s;
             --enter-x: -59.5px;
             --enter-y: 32.8px;
             --float-dur: 5.8s;
@@ -1443,7 +1558,7 @@
             --ac: #2ceaa3;
             --ac-light: #059669;
             --ac-rgb: 44, 234, 163;
-            --delay: 0.4s;
+            --delay: 1.06s;
             --enter-x: -66.7px;
             --enter-y: 13.3px;
             --float-dur: 5.2s;
@@ -1481,7 +1596,7 @@
             --ac: #14d8ff;
             --ac-light: #0284c7;
             --ac-rgb: 20, 216, 255;
-            --delay: 0.52s;
+            --delay: 1.26s;
             --enter-x: -67.6px;
             --enter-y: 7.4px;
             --float-dur: 5.6s;
@@ -1519,7 +1634,7 @@
             --ac: #5276ff;
             --ac-light: #2563eb;
             --ac-rgb: 82, 118, 255;
-            --delay: 0.64s;
+            --delay: 1.44s;
             --enter-x: -68px;
             --enter-y: 1px;
             --float-dur: 6.4s;
@@ -1557,7 +1672,7 @@
             --ac: #a855f7;
             --ac-light: #7c3aed;
             --ac-rgb: 168, 85, 247;
-            --delay: 0.6s;
+            --delay: 1.38s;
             --enter-x: -59.2px;
             --enter-y: -33.4px;
             --float-dur: 5s;
@@ -1595,7 +1710,7 @@
             --ac: #f464d8;
             --ac-light: #c026d3;
             --ac-rgb: 244, 100, 216;
-            --delay: 0.54s;
+            --delay: 1.18s;
             --enter-x: -46.2px;
             --enter-y: -49.9px;
             --float-dur: 5.9s;
@@ -1636,6 +1751,15 @@
           <div class="pmx-brand-hairline" aria-hidden="true"></div>
         </div>
       </header>
+
+      <div class="pmx-boot-skip-dock" data-pmx-boot-skip-dock="true">
+        <div class="pmx-boot-progress-track" aria-hidden="true">
+          <div class="pmx-boot-progress-fill" data-pmx-boot-progress-fill="true"></div>
+        </div>
+        <div class="pmx-boot-skip-hint" data-pmx-boot-skip-hint="true">
+          Click or press Esc to skip
+        </div>
+      </div>
 
       <div class="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">
         <div
@@ -1805,12 +1929,35 @@
     </div>
     <script>
       (() => {
+        const splash = document.getElementById("pmx-boot-splash");
+        if (!splash) return;
+
+        // 0ms fast-path: skip splash synchronously before initializing WebGL2 or RAF.
+        const shouldAutoSkipSplash = () => {
+          if (window.__pmxSkipBootSplash === true) return true;
+          if (document.documentElement?.dataset?.pmxSkipBootSplash === "1") return true;
+          try {
+            const raw = window.localStorage?.getItem("prismux.appearance.v1");
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed && typeof parsed === "object" && parsed.skipBootSplash === true) {
+                return true;
+              }
+            }
+          } catch {}
+          return false;
+        };
+        if (shouldAutoSkipSplash()) {
+          window.__pmxSkipBootSplash = true;
+          window.__pmxBootSplashDispose = undefined;
+          splash.remove();
+          return;
+        }
+
         window.__pmxBootSplashStartedAt =
           typeof performance !== "undefined" && typeof performance.now === "function"
             ? performance.now()
             : Date.now();
-        const splash = document.getElementById("pmx-boot-splash");
-        if (!splash) return;
 
         // Pre-React cold-start localization matching runtime.ts + client-runtime/locales.
         const SUPPORTED_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
@@ -1837,6 +1984,18 @@
           "pt-BR": "Cubo de carregamento do Prismux",
           ru: "Куб загрузки Prismux",
           sv: "Prismux-laddningskub",
+        };
+        const SKIP_HINTS = {
+          en: "Click or press Esc to skip",
+          zh: "点击或按 Esc 跳过",
+          ja: "クリックまたは Esc でスキップ",
+          ko: "클릭하거나 Esc를 눌러 건너뛰기",
+          de: "Klicken oder Esc zum Überspringen",
+          es: "Haz clic o pulsa Esc para omitir",
+          fr: "Cliquez ou appuyez sur Échap pour passer",
+          "pt-BR": "Clique ou pressione Esc para pular",
+          ru: "Нажмите или клавишу Esc, чтобы пропустить",
+          sv: "Klicka eller tryck Esc för att hoppa över",
         };
         const TIMEZONE_TO_LOCALE = {
           "asia/shanghai": "zh",
@@ -2005,6 +2164,10 @@
         splash.setAttribute("aria-label", LOADING_LABELS[bootLocale] || LOADING_LABELS.en);
         const cubeEl = splash.querySelector('[data-pmx-logo-cube="true"]');
         if (cubeEl) cubeEl.setAttribute("aria-label", CUBE_LABELS[bootLocale] || CUBE_LABELS.en);
+        const skipHintEl = splash.querySelector('[data-pmx-boot-skip-hint="true"]');
+        if (skipHintEl) {
+          skipHintEl.textContent = SKIP_HINTS[bootLocale] || SKIP_HINTS.en;
+        }
 
         // File protocol asset path resolution & fallback handling.
         if (window.location?.protocol === "file:") {
@@ -2052,7 +2215,7 @@
             glowRgba: "255, 56, 107",
             x: 0.435,
             y: 0.175,
-            beamDelay: 0.24,
+            beamDelay: 0.9,
             depth: 0.42,
           },
           {
@@ -2064,7 +2227,7 @@
             glowRgba: "255, 120, 40",
             x: 0.655,
             y: 0.17,
-            beamDelay: 0.27,
+            beamDelay: 0.97,
             depth: 0.5,
           },
           {
@@ -2076,7 +2239,7 @@
             glowRgba: "255, 208, 56",
             x: 0.895,
             y: 0.18,
-            beamDelay: 0.3,
+            beamDelay: 1.04,
             depth: 0.46,
           },
           {
@@ -2088,7 +2251,7 @@
             glowRgba: "44, 234, 163",
             x: 0.51,
             y: 0.495,
-            beamDelay: 0.33,
+            beamDelay: 1.11,
             depth: 0.78,
           },
           {
@@ -2100,7 +2263,7 @@
             glowRgba: "20, 216, 255",
             x: 0.715,
             y: 0.5,
-            beamDelay: 0.36,
+            beamDelay: 1.18,
             depth: 0.84,
           },
           {
@@ -2112,7 +2275,7 @@
             glowRgba: "82, 118, 255",
             x: 0.9,
             y: 0.55,
-            beamDelay: 0.39,
+            beamDelay: 1.25,
             depth: 0.58,
           },
           {
@@ -2124,7 +2287,7 @@
             glowRgba: "168, 85, 247",
             x: 0.685,
             y: 0.825,
-            beamDelay: 0.42,
+            beamDelay: 1.32,
             depth: 0.72,
           },
           {
@@ -2136,7 +2299,7 @@
             glowRgba: "244, 100, 216",
             x: 0.45,
             y: 0.82,
-            beamDelay: 0.45,
+            beamDelay: 1.39,
             depth: 0.68,
           },
         ];
@@ -2385,9 +2548,9 @@
             vec2 pCenter = vec2(0.195 * asp, 0.560 + lev) + par * 0.45;
             float pRayScale = 0.258;
             vec2 rayUV = vec2((q.x - pCenter.x) / pRayScale, -(q.y - pCenter.y) / pRayScale);
-            float awake = u_reduced > 0.5 ? 1.0 : clamp01(el / 0.72);
+            float awake = u_reduced > 0.5 ? 1.0 : clamp01(el / 0.88);
             float enterScale = mix(0.72, 1.0, 1.0 - pow(1.0 - awake, 5.0));
-            float prismAlpha = u_reduced > 0.5 ? 1.0 : smoothstep(0.01, 0.26, el);
+            float prismAlpha = u_reduced > 0.5 ? 1.0 : smoothstep(0.02, 0.36, el);
             vec2 strikePt = pCenter + vec2(-0.088, 0.008);
             vec2 dispExit = pCenter + vec2(0.068, -0.004);
             vec3 opticalLight = vec3(0.0);
@@ -2403,7 +2566,7 @@
             }
             float pHalo = exp(-dot(q - pCenter, q - pCenter) * 20.0) * prismAlpha;
             opticalLight += mix(vec3(0.20, 0.44, 0.94), vec3(0.16, 0.38, 0.84) * 0.18, u_light) * pHalo * 0.36;
-            float beamProg = u_reduced > 0.5 ? 1.0 : easeOutExpo(el / 0.30);
+            float beamProg = u_reduced > 0.5 ? 1.0 : easeOutExpo(max(0.0, el - 0.14) / 0.68);
             if (beamProg > 0.01) {
               vec2 laserStart = vec2(-0.04 * asp, pCenter.y + 0.042) + par * 0.22;
               vec2 laserEnd = mix(laserStart, strikePt + vec2(0.018, -0.002), beamProg);
@@ -2420,7 +2583,7 @@
             float fbmAura = fbm(vec2(q.x * 3.0 - tLive * 0.40, q.y * 4.8 + tLive * 0.14));
             for (int i = 0; i < 8; i++) {
               vec4 bm = u_beams[i];
-              float tNorm = u_reduced > 0.5 ? 1.0 : (el - bm.z) / 0.50;
+              float tNorm = u_reduced > 0.5 ? 1.0 : (el - bm.z) / 0.68;
               if (tNorm <= 0.0) continue;
               float prog = easeOutCubic(tNorm);
               vec2 anchor = vec2(bm.x * asp, bm.y) + par * (0.45 + float(i) * 0.03);
@@ -2453,7 +2616,7 @@
               }
               opticalLight += rib + rayCol * halo + mix(rayCol, vec3(1.0), 0.65) * comet;
             }
-            float strikeAge = u_reduced > 0.5 ? 99.0 : (el - 0.22);
+            float strikeAge = u_reduced > 0.5 ? 99.0 : (el - 0.78);
             if (strikeAge > 0.0) {
               float burst = strikeAge < 0.9 ? exp(-strikeAge * 3.6) : 0.0;
               float shimmer = 0.88 + 0.12 * sin(tLive * 3.0);
@@ -2556,7 +2719,7 @@
                 color = mix(color, mix(glassDark, glassLight, u_light), mix(0.88, 1.0, max(bevelRim1, F1)) * prismAlpha * edgeCov);
               }
             }
-            color += mix(vec3(0.84, 0.95, 1.0) * 0.48, vec3(0.95, 0.98, 1.0) * 0.28, u_light) * exp(-dot(q - dispExit, q - dispExit) * 320.0) * prismAlpha * clamp01((el - 0.24) * 4.0);
+            color += mix(vec3(0.84, 0.95, 1.0) * 0.48, vec3(0.95, 0.98, 1.0) * 0.28, u_light) * exp(-dot(q - dispExit, q - dispExit) * 320.0) * prismAlpha * clamp01((el - 0.82) * 3.2);
             vec2 vDist = (vUv - 0.5) * vec2(1.06, 1.12);
             if (u_light < 0.5) { color *= smoothstep(1.20, 0.18, length(vDist) * 0.84); color = acesFilmic(color * 1.12); }
             else { color *= mix(1.0, 0.955, smoothstep(0.28, 0.90, length(vDist))); color = clamp(color, 0.0, 1.0); }
@@ -2721,7 +2884,7 @@
           const dispY = pCenterY - 0.004 * vh;
           fallbackCtx.save();
           fallbackCtx.globalCompositeOperation = isLight ? "source-over" : "screen";
-          const inProg = reducedMotion ? 1 : easeOutExpo(elapsed / 0.3);
+          const inProg = reducedMotion ? 1 : easeOutExpo(Math.max(0, elapsed - 0.14) / 0.68);
           if (inProg > 0.01) {
             const sx = -0.04 * vw + parX * 0.22;
             const sy = pCenterY + 0.042 * vh + parY * 0.22;
@@ -2737,7 +2900,7 @@
           }
           for (let i = 0; i < AGENTS.length; i++) {
             const ag = AGENTS[i];
-            const tNorm = reducedMotion ? 1 : (elapsed - ag.beamDelay) / 0.5;
+            const tNorm = reducedMotion ? 1 : (elapsed - ag.beamDelay) / 0.68;
             if (tNorm <= 0) continue;
             const prog = easeOutCubic(tNorm);
             const fy = dispY + (i / 7 - 0.5) * 0.072 * vh;
@@ -2793,7 +2956,7 @@
           const asp = vw / Math.max(1, vh);
           const pCenterPxX = PRISM_X * vw + parX * 0.45;
           const pCenterPxY = PRISM_Y * vh + parY * 0.45;
-          const inProg = reducedMotion ? 1 : clamp01(elapsed / 0.3);
+          const inProg = reducedMotion ? 1 : clamp01(Math.max(0, elapsed - 0.14) / 0.68);
           if (inProg > 0.08) {
             const startX = -0.04 * vw + parX * 0.22;
             const startY = (PRISM_Y + 0.042) * vh + parY * 0.22;
@@ -2823,7 +2986,7 @@
           const dispY = pCenterPxY - 0.004 * vh;
           for (const m of MOTES) {
             const ag = AGENTS[m.beamIdx];
-            const bProg = reducedMotion ? 1 : clamp01((elapsed - ag.beamDelay) / 0.5);
+            const bProg = reducedMotion ? 1 : clamp01((elapsed - ag.beamDelay) / 0.68);
             if (bProg <= 0.14) continue;
             if (!reducedMotion) {
               m.t += m.speed * dt;
@@ -2944,8 +3107,37 @@
           });
         });
 
+        // Temporary one-shot manual skip (click or Escape) — never mutates global skipBootSplash config.
+        let manualSkipTimer = 0;
+        const triggerManualSkip = () => {
+          if (disposed || splash.classList.contains("pmx-boot-splash-leaving")) return;
+          splash.classList.add("pmx-boot-splash-skipping");
+          splash.classList.add("pmx-boot-splash-leaving");
+          if (splash.dataset) splash.dataset.pmxBootSplashState = "leaving";
+          if (typeof setTimeout === "function") {
+            manualSkipTimer = setTimeout(() => {
+              manualSkipTimer = 0;
+              window.__pmxBootSplashDispose?.();
+              splash.remove();
+            }, reducedMotion ? 40 : 180);
+          } else {
+            window.__pmxBootSplashDispose?.();
+            splash.remove();
+          }
+        };
+        const onSplashClick = () => {
+          triggerManualSkip();
+        };
+        const onSplashKeyDown = (e) => {
+          if (e && e.key === "Escape") {
+            triggerManualSkip();
+          }
+        };
+
         window.addEventListener("resize", resize, { passive: true });
         window.addEventListener("pointermove", onPointerMove, { passive: true });
+        window.addEventListener("keydown", onSplashKeyDown);
+        splash.addEventListener("click", onSplashClick);
         glCanvas?.addEventListener("webglcontextlost", onContextLost);
         mediaQuery?.addEventListener?.("change", onMotionChange);
 
@@ -2980,12 +3172,18 @@
         window.__pmxBootSplashDispose = () => {
           if (disposed) return;
           disposed = true;
+          if (manualSkipTimer && typeof clearTimeout === "function") {
+            clearTimeout(manualSkipTimer);
+            manualSkipTimer = 0;
+          }
           if (rafId && typeof cancelAnimationFrame === "function") {
             cancelAnimationFrame(rafId);
             rafId = 0;
           }
           window.removeEventListener("resize", resize);
           window.removeEventListener("pointermove", onPointerMove);
+          window.removeEventListener("keydown", onSplashKeyDown);
+          splash.removeEventListener("click", onSplashClick);
           glCanvas?.removeEventListener("webglcontextlost", onContextLost);
           mediaQuery?.removeEventListener?.("change", onMotionChange);
           for (const off of agentListeners) off();

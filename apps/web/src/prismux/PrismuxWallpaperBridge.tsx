@@ -13,11 +13,16 @@ import {
 } from "@prismux/wallpaper";
 import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 
+import {
+  PRTS_NEURON_ICON_DATA_URL,
+  PRTS_NEURON_STATIC_DATA_URL,
+} from "../components/chat/prtsNeuronIcon";
 import { PopoverCreateHandle, PopoverTrigger } from "../components/ui/popover";
 import { Toggle } from "../components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 import type { ThreadPanelPresentation } from "../rightPanelLayout";
+import { showPrismuxBootSplashPreview } from "./PrismuxBootSplash";
 import { PrismuxChiefStatusPill } from "./PrismuxChiefStatusPill";
 import type { PrismuxDaemonClient } from "./daemonClient";
 import { usePrismuxRuntime } from "./PrismuxRuntimeProvider";
@@ -374,8 +379,17 @@ export const PrismuxWallpaperBackdrop = memo(function PrismuxWallpaperBackdrop()
  * `InlineAppearanceStudio` (zero route navigation) for live 6-zone glass tuning against Z-0.
  */
 export const PrismuxWallpaperQuickPanel = memo(function PrismuxWallpaperQuickPanel() {
-  const { appearance, setAppearance, setThemeMode, daemon, wallpaperStore, wallpaperHost } =
-    usePrismuxRuntime();
+  const {
+    appearance,
+    setAppearance,
+    setThemeMode,
+    thinkingGifUrls,
+    uploadThinkingGif,
+    resetThinkingGif,
+    daemon,
+    wallpaperStore,
+    wallpaperHost,
+  } = usePrismuxRuntime();
 
   // oxlint-disable-next-line prismux/no-manual-memo -- preserves stable WallpaperHostAdapter identity for downstream @prismux/wallpaper effects across renders
   const engineAwareHost = useMemo(
@@ -388,6 +402,14 @@ export const PrismuxWallpaperQuickPanel = memo(function PrismuxWallpaperQuickPan
       config={appearance}
       onChange={setAppearance}
       onThemeModeChange={setThemeMode}
+      thinkingGifUrls={thinkingGifUrls}
+      defaultThinkingIconSrc={PRTS_NEURON_ICON_DATA_URL}
+      defaultThinkingStaticSrc={PRTS_NEURON_STATIC_DATA_URL}
+      onUploadThinkingGif={uploadThinkingGif}
+      onResetThinkingGif={resetThinkingGif}
+      onPreviewBootSplash={() => {
+        showPrismuxBootSplashPreview(5000);
+      }}
       onBack={onBack}
       // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chinese workbench copy verified by PrismuxWallpaperBridge.test.tsx
       backLabel="返回壁纸"

@@ -3,12 +3,14 @@ import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, ImageIcon } from "lucide-react";
 import {
+  BootSplashCard,
   FloatingColorPopover,
   LiquidGlassCard,
   SidebarCornersCard,
   ThemeHeroCard,
   ThemePaletteCard,
   ThemeSnapshotActions,
+  ThinkingIndicatorCard,
   TypographyCard,
   type ActiveColorPickerSlot,
   type AppearanceConfig,
@@ -16,6 +18,10 @@ import {
 } from "@prismux/appearance";
 import { useWallpaperStore } from "@prismux/wallpaper";
 
+import {
+  PRTS_NEURON_ICON_DATA_URL,
+  PRTS_NEURON_STATIC_DATA_URL,
+} from "../../components/chat/prtsNeuronIcon";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { toastManager } from "../../components/ui/toast";
@@ -24,6 +30,7 @@ import {
   type SettingsSegmentedTabItem,
 } from "../../components/settings/SettingsSegmentedTabs";
 import { TypographySection } from "../../components/settings/TypographySettings";
+import { showPrismuxBootSplashPreview } from "../PrismuxBootSplash";
 import { usePrismuxRuntime } from "../PrismuxRuntimeProvider";
 
 function isSamePickerSlot(a: ActiveColorPickerSlot | null, b: ActiveColorPickerSlot): boolean {
@@ -47,7 +54,14 @@ export const APPEARANCE_TAB_IDS = {
 } as const;
 
 export const APPEARANCE_TAB_HASH_ANCHORS = {
-  theme: ["prismux-appearance", "color-scheme", "theme", "panel-animations"] as const,
+  theme: [
+    "prismux-appearance",
+    "color-scheme",
+    "theme",
+    "panel-animations",
+    "thinking-indicator",
+    "boot-splash",
+  ] as const,
   glass: ["liquid-glass", "glass-zones", "sidebar-corners"] as const,
   typography: [
     "typography",
@@ -70,7 +84,14 @@ export function PrismuxAppearanceIntegration({
 } = {}) {
   const gt = useGT();
   const navigate = useNavigate();
-  const { appearance, setAppearance, wallpaperStore } = usePrismuxRuntime();
+  const {
+    appearance,
+    setAppearance,
+    thinkingGifUrls,
+    uploadThinkingGif,
+    resetThinkingGif,
+    wallpaperStore,
+  } = usePrismuxRuntime();
   const wallpaperSnap = useWallpaperStore(wallpaperStore);
   const [pickerReq, setPickerReq] = useState<ColorPickerOpenRequest | null>(null);
 
@@ -224,6 +245,28 @@ export function PrismuxAppearanceIntegration({
             activeSlot={pickerReq?.slot ?? null}
             onOpenColorPicker={handleOpenColorPicker}
           />
+
+          <div id="thinking-indicator">
+            <ThinkingIndicatorCard
+              config={appearance}
+              onChange={handleAppearanceChange}
+              thinkingGifUrls={thinkingGifUrls}
+              defaultThinkingIconSrc={PRTS_NEURON_ICON_DATA_URL}
+              defaultThinkingStaticSrc={PRTS_NEURON_STATIC_DATA_URL}
+              onUploadThinkingGif={uploadThinkingGif}
+              onResetThinkingGif={resetThinkingGif}
+            />
+          </div>
+
+          <div id="boot-splash">
+            <BootSplashCard
+              config={appearance}
+              onChange={handleAppearanceChange}
+              onPreviewBootSplash={() => {
+                showPrismuxBootSplashPreview(5000);
+              }}
+            />
+          </div>
 
           {themeAdvancedSlot}
         </div>

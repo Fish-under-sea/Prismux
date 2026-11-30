@@ -6,9 +6,9 @@
  */
 /* oxlint-disable shadcn/no-unknown-classes -- scoped boot splash styles live in ./prismux-boot-splash.css */
 
-import { msg, useGT } from "gt-react";
+import { msg, useGT, useLocale } from "gt-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { m } from "~/i18n/messages";
+import { getActiveLocale, m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import "./prismux-boot-splash.css";
 
@@ -20,11 +20,46 @@ export const PRISMUX_BOOT_LETTER_DELAYS_SEC = [
   0.1, 0.205, 0.31, 0.415, 0.521, 0.626, 0.731,
 ] as const;
 export const PRISMUX_BOOT_CUBE_FACE_INDICES = [1, 2, 3, 4, 5, 6] as const;
-export const PRISMUX_BOOT_SPLASH_MIN_DURATION_MS = 1250;
-export const PRISMUX_BOOT_SPLASH_FADE_MS = 380;
-export const PRISMUX_BOOT_SPLASH_DEFAULT_PREVIEW_MS = 1800;
+export const PRISMUX_BOOT_SPLASH_MIN_DURATION_MS = 5000;
+export const PRISMUX_BOOT_SPLASH_FADE_MS = 600;
+export const PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS = 180;
+export const PRISMUX_BOOT_SPLASH_DEFAULT_PREVIEW_MS = 5000;
 export const PRISMUX_BOOT_PRISM_X = 0.195;
 export const PRISMUX_BOOT_PRISM_Y = 0.56;
+const PRISMUX_APPEARANCE_STORAGE_KEY = "prismux.appearance.v1";
+
+export const PRISMUX_BOOT_SKIP_HINTS: Readonly<Record<string, string>> = {
+  en: "Click or press Esc to skip",
+  zh: "点击或按 Esc 跳过",
+  "zh-TW": "點擊或按 Esc 跳過",
+  ja: "クリックまたは Esc でスキップ",
+  ko: "클릭하거나 Esc를 눌러 건너뛰기",
+  de: "Klicken oder Esc drücken zum Überspringen",
+  fr: "Cliquez ou appuyez sur Échap pour passer",
+  es: "Haz clic o pulsa Esc para omitir",
+  "pt-BR": "Clique ou pressione Esc para pular",
+  ru: "Нажмите или нажмите Esc, чтобы пропустить",
+};
+
+export function resolveBootSplashSkipHint(locale?: string): string {
+  const raw = (locale ?? getActiveLocale() ?? "en").trim();
+  if (raw in PRISMUX_BOOT_SKIP_HINTS) {
+    return PRISMUX_BOOT_SKIP_HINTS[raw]!;
+  }
+  const lower = raw.toLowerCase();
+  if (lower.startsWith("zh-tw") || lower.startsWith("zh-hk") || lower.startsWith("zh-hant")) {
+    return PRISMUX_BOOT_SKIP_HINTS["zh-TW"]!;
+  }
+  if (lower.startsWith("zh")) return PRISMUX_BOOT_SKIP_HINTS.zh!;
+  if (lower.startsWith("ja")) return PRISMUX_BOOT_SKIP_HINTS.ja!;
+  if (lower.startsWith("ko")) return PRISMUX_BOOT_SKIP_HINTS.ko!;
+  if (lower.startsWith("de")) return PRISMUX_BOOT_SKIP_HINTS.de!;
+  if (lower.startsWith("fr")) return PRISMUX_BOOT_SKIP_HINTS.fr!;
+  if (lower.startsWith("es")) return PRISMUX_BOOT_SKIP_HINTS.es!;
+  if (lower.startsWith("pt")) return PRISMUX_BOOT_SKIP_HINTS["pt-BR"]!;
+  if (lower.startsWith("ru")) return PRISMUX_BOOT_SKIP_HINTS.ru!;
+  return PRISMUX_BOOT_SKIP_HINTS.en!;
+}
 
 export interface BootAgentDescriptor {
   readonly id: string;
@@ -61,8 +96,8 @@ export const PRISMUX_BOOT_AGENTS: ReadonlyArray<BootAgentDescriptor> = [
     scale: 0.88,
     z: 2,
     depth: 0.42,
-    revealDelay: 0.44,
-    beamDelay: 0.24,
+    revealDelay: 1.12,
+    beamDelay: 0.9,
     floatDur: 5.4,
     floatPhase: 0.1,
     width: 433,
@@ -81,8 +116,8 @@ export const PRISMUX_BOOT_AGENTS: ReadonlyArray<BootAgentDescriptor> = [
     scale: 0.88,
     z: 3,
     depth: 0.5,
-    revealDelay: 0.5,
-    beamDelay: 0.27,
+    revealDelay: 1.22,
+    beamDelay: 0.97,
     floatDur: 6.1,
     floatPhase: 1.4,
     width: 411,
@@ -101,8 +136,8 @@ export const PRISMUX_BOOT_AGENTS: ReadonlyArray<BootAgentDescriptor> = [
     scale: 0.9,
     z: 2,
     depth: 0.46,
-    revealDelay: 0.56,
-    beamDelay: 0.3,
+    revealDelay: 1.32,
+    beamDelay: 1.04,
     floatDur: 5.8,
     floatPhase: 2.3,
     width: 491,
@@ -121,8 +156,8 @@ export const PRISMUX_BOOT_AGENTS: ReadonlyArray<BootAgentDescriptor> = [
     scale: 0.92,
     z: 5,
     depth: 0.78,
-    revealDelay: 0.4,
-    beamDelay: 0.33,
+    revealDelay: 1.06,
+    beamDelay: 1.11,
     floatDur: 5.2,
     floatPhase: 0.8,
     width: 462,
@@ -141,8 +176,8 @@ export const PRISMUX_BOOT_AGENTS: ReadonlyArray<BootAgentDescriptor> = [
     scale: 0.92,
     z: 5,
     depth: 0.84,
-    revealDelay: 0.52,
-    beamDelay: 0.36,
+    revealDelay: 1.26,
+    beamDelay: 1.18,
     floatDur: 5.6,
     floatPhase: 1.9,
     width: 520,
@@ -161,8 +196,8 @@ export const PRISMUX_BOOT_AGENTS: ReadonlyArray<BootAgentDescriptor> = [
     scale: 0.91,
     z: 3,
     depth: 0.58,
-    revealDelay: 0.64,
-    beamDelay: 0.39,
+    revealDelay: 1.44,
+    beamDelay: 1.25,
     floatDur: 6.4,
     floatPhase: 3.1,
     width: 473,
@@ -181,8 +216,8 @@ export const PRISMUX_BOOT_AGENTS: ReadonlyArray<BootAgentDescriptor> = [
     scale: 0.89,
     z: 4,
     depth: 0.72,
-    revealDelay: 0.6,
-    beamDelay: 0.42,
+    revealDelay: 1.38,
+    beamDelay: 1.32,
     floatDur: 5.0,
     floatPhase: 2.7,
     width: 436,
@@ -201,8 +236,8 @@ export const PRISMUX_BOOT_AGENTS: ReadonlyArray<BootAgentDescriptor> = [
     scale: 0.89,
     z: 4,
     depth: 0.68,
-    revealDelay: 0.54,
-    beamDelay: 0.45,
+    revealDelay: 1.18,
+    beamDelay: 1.39,
     floatDur: 5.9,
     floatPhase: 0.5,
     width: 453,
@@ -214,6 +249,7 @@ declare global {
   interface Window {
     __pmxBootSplashStartedAt?: number;
     __pmxBootSplashDispose?: (() => void) | undefined;
+    __pmxSkipBootSplash?: boolean;
     __prismuxShowBootSplash?: (durationMs?: number) => () => void;
   }
 }
@@ -553,10 +589,10 @@ export const PRISMUX_BOOT_FS_SRC = `#version 300 es
     float pRayScale = 0.258;
     vec2 rayUV = vec2((q.x - pCenter.x) / pRayScale, -(q.y - pCenter.y) / pRayScale);
 
-    float awake = u_reduced > 0.5 ? 1.0 : clamp01(el / 0.72);
+    float awake = u_reduced > 0.5 ? 1.0 : clamp01(el / 0.88);
     float easeOutQuint = 1.0 - pow(1.0 - awake, 5.0);
     float enterScale = mix(0.72, 1.0, easeOutQuint);
-    float prismAlpha = u_reduced > 0.5 ? 1.0 : smoothstep(0.01, 0.26, el);
+    float prismAlpha = u_reduced > 0.5 ? 1.0 : smoothstep(0.02, 0.36, el);
 
     vec2 strikePt = pCenter + vec2(-0.088, 0.008);
     vec2 dispExit = pCenter + vec2(0.068, -0.004);
@@ -581,7 +617,7 @@ export const PRISMUX_BOOT_FS_SRC = `#version 300 es
     float pHalo = exp(-dot(q - pCenter, q - pCenter) * 20.0) * prismAlpha;
     opticalLight += mix(vec3(0.20, 0.44, 0.94), vec3(0.16, 0.38, 0.84) * 0.18, u_light) * pHalo * 0.36;
 
-    float beamProg = u_reduced > 0.5 ? 1.0 : easeOutExpo(el / 0.30);
+    float beamProg = u_reduced > 0.5 ? 1.0 : easeOutExpo(max(0.0, el - 0.14) / 0.68);
     if (beamProg > 0.01) {
       vec2 laserStart = vec2(-0.04 * asp, pCenter.y + 0.042) + par * 0.22;
       vec2 laserEnd = mix(laserStart, strikePt + vec2(0.018, -0.002), beamProg);
@@ -603,7 +639,7 @@ export const PRISMUX_BOOT_FS_SRC = `#version 300 es
     float fbmAura = fbm(vec2(q.x * 3.0 - tLive * 0.40, q.y * 4.8 + tLive * 0.14));
     for (int i = 0; i < 8; i++) {
       vec4 bm = u_beams[i];
-      float tNorm = u_reduced > 0.5 ? 1.0 : (el - bm.z) / 0.50;
+      float tNorm = u_reduced > 0.5 ? 1.0 : (el - bm.z) / 0.68;
       if (tNorm <= 0.0) continue;
       float prog = easeOutCubic(tNorm);
 
@@ -652,7 +688,7 @@ export const PRISMUX_BOOT_FS_SRC = `#version 300 es
       opticalLight += rib + rayCol * halo + mix(rayCol, vec3(1.0), 0.65) * comet;
     }
 
-    float strikeAge = u_reduced > 0.5 ? 99.0 : (el - 0.22);
+    float strikeAge = u_reduced > 0.5 ? 99.0 : (el - 0.78);
     if (strikeAge > 0.0) {
       float burst = strikeAge < 0.9 ? exp(-strikeAge * 3.6) : 0.0;
       float shimmer = 0.88 + 0.12 * sin(tLive * 3.0);
@@ -809,7 +845,7 @@ export const PRISMUX_BOOT_FS_SRC = `#version 300 es
       }
     }
 
-    float exitKiss = exp(-dot(q - dispExit, q - dispExit) * 320.0) * prismAlpha * clamp01((el - 0.24) * 4.0);
+    float exitKiss = exp(-dot(q - dispExit, q - dispExit) * 320.0) * prismAlpha * clamp01((el - 0.82) * 3.2);
     color += mix(vec3(0.84, 0.95, 1.0) * 0.48, vec3(0.95, 0.98, 1.0) * 0.28, u_light) * exitKiss;
 
     vec2 vDist = (vUv - 0.5) * vec2(1.06, 1.12);
@@ -988,7 +1024,7 @@ function renderCanvas2DFallback(
   ctx.save();
   ctx.globalCompositeOperation = isLight ? "source-over" : "screen";
 
-  const inProg = reducedMotion ? 1 : easeOutExpo(elapsed / 0.3);
+  const inProg = reducedMotion ? 1 : easeOutExpo(Math.max(0, elapsed - 0.14) / 0.68);
   if (inProg > 0.01) {
     const startX = -0.04 * vw + parX * 0.22;
     const startY = pCenterY + 0.042 * vh + parY * 0.22;
@@ -1012,7 +1048,7 @@ function renderCanvas2DFallback(
 
   for (let i = 0; i < PRISMUX_BOOT_AGENTS.length; i++) {
     const ag = PRISMUX_BOOT_AGENTS[i]!;
-    const tNorm = reducedMotion ? 1 : (elapsed - ag.beamDelay) / 0.5;
+    const tNorm = reducedMotion ? 1 : (elapsed - ag.beamDelay) / 0.68;
     if (tNorm <= 0) continue;
     const prog = easeOutCubic(tNorm);
     const facetY = dispY + (i / 7 - 0.5) * 0.072 * vh;
@@ -1320,7 +1356,7 @@ export function mountPrismuxBootStage(root: HTMLElement): () => void {
     const pCenterPxX = PRISMUX_BOOT_PRISM_X * vw + parX * 0.45;
     const pCenterPxY = PRISMUX_BOOT_PRISM_Y * vh + parY * 0.45;
 
-    const inProg = reducedMotion ? 1 : clamp01(elapsed / 0.3);
+    const inProg = reducedMotion ? 1 : clamp01(Math.max(0, elapsed - 0.14) / 0.68);
     if (inProg > 0.08) {
       const startX = -0.04 * vw + parX * 0.22;
       const startY = (PRISMUX_BOOT_PRISM_Y + 0.042) * vh + parY * 0.22;
@@ -1348,7 +1384,7 @@ export function mountPrismuxBootStage(root: HTMLElement): () => void {
 
     for (const mParticle of motes) {
       const ag = PRISMUX_BOOT_AGENTS[mParticle.beamIdx]!;
-      const bProg = reducedMotion ? 1 : clamp01((elapsed - ag.beamDelay) / 0.5);
+      const bProg = reducedMotion ? 1 : clamp01((elapsed - ag.beamDelay) / 0.68);
       if (bProg <= 0.14) continue;
 
       if (!reducedMotion) {
@@ -1691,10 +1727,12 @@ export function PrismuxBootSplashView({
   ariaLabel,
 }: PrismuxBootSplashViewProps) {
   const gt = useGT();
+  const locale = useLocale();
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const resolvedLogoSrc = logoSrc ?? resolvePrismuxLogoSrc();
   const resolvedAriaLabel = ariaLabel ?? gt("Prismux loading");
   const resolvedCubeAriaLabel = gt("Prismux loading cube");
+  const resolvedSkipHint = resolveBootSplashSkipHint(locale);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- manages imperative WebGL2/Canvas2D boot stage RAF loop and window listeners until unmount
   useEffect(() => {
@@ -1781,6 +1819,15 @@ export function PrismuxBootSplashView({
         </div>
       </header>
 
+      <div className="pmx-boot-skip-dock" data-pmx-boot-skip-dock="true">
+        <div className="pmx-boot-progress-track" aria-hidden="true">
+          <div className="pmx-boot-progress-fill" data-pmx-boot-progress-fill="true" />
+        </div>
+        <div className="pmx-boot-skip-hint" data-pmx-boot-skip-hint="true">
+          {resolvedSkipHint}
+        </div>
+      </div>
+
       <div className="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">
         <PrismuxLogoCubeSpinner
           size={cubeSize}
@@ -1794,6 +1841,17 @@ export function PrismuxBootSplashView({
 
 let activeDelayTimer: ReturnType<typeof setTimeout> | null = null;
 let activeRemoveTimer: ReturnType<typeof setTimeout> | null = null;
+let activeManualSkipCleanup: (() => void) | null = null;
+
+function clearManualSkipListeners(): void {
+  if (activeManualSkipCleanup !== null) {
+    const cleanup = activeManualSkipCleanup;
+    activeManualSkipCleanup = null;
+    try {
+      cleanup();
+    } catch {}
+  }
+}
 
 function clearBootSplashTimers(): void {
   if (activeDelayTimer !== null) {
@@ -1804,6 +1862,62 @@ function clearBootSplashTimers(): void {
     clearTimeout(activeRemoveTimer);
     activeRemoveTimer = null;
   }
+}
+
+/**
+ * Reads persisted `skipBootSplash` flag from `localStorage["prismux.appearance.v1"]` or DOM dataset.
+ */
+export function readSkipBootSplashPreference(): boolean {
+  if (typeof document !== "undefined" && document.documentElement?.dataset?.pmxSkipBootSplash === "1") {
+    return true;
+  }
+  if (typeof window !== "undefined") {
+    if (window.__pmxSkipBootSplash === true) {
+      return true;
+    }
+    try {
+      const raw = window.localStorage?.getItem(PRISMUX_APPEARANCE_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { skipBootSplash?: unknown };
+        if (parsed && typeof parsed === "object" && parsed.skipBootSplash === true) {
+          return true;
+        }
+      }
+    } catch {}
+  }
+  return false;
+}
+
+function bindManualSkipListeners(splash: HTMLElement): void {
+  clearManualSkipListeners();
+  if (typeof window === "undefined") return;
+
+  const triggerSkip = () => {
+    const current = document.getElementById(PRISMUX_BOOT_SPLASH_ID);
+    if (!current || current.classList?.contains("pmx-boot-splash-leaving")) return;
+    current.classList?.add("pmx-boot-splash-skipping");
+    void dismissPrismuxBootSplash({
+      minDisplayMs: 0,
+      fadeDurationMs: prefersReducedMotion() ? 40 : PRISMUX_BOOT_SPLASH_MANUAL_SKIP_FADE_MS,
+    });
+  };
+
+  const onClick = () => {
+    triggerSkip();
+  };
+  const onKeyDown = (event: Event) => {
+    const key = (event as KeyboardEvent).key;
+    if (key === "Escape") {
+      triggerSkip();
+    }
+  };
+
+  splash.addEventListener?.("click", onClick);
+  window.addEventListener?.("keydown", onKeyDown);
+  activeManualSkipCleanup = () => {
+    splash.removeEventListener?.("click", onClick);
+    window.removeEventListener?.("keydown", onKeyDown);
+  };
 }
 
 function prefersReducedMotion(): boolean {
@@ -1827,8 +1941,9 @@ export interface DismissBootSplashOptions {
 }
 
 /**
- * Smoothly dismisses `#pmx-boot-splash` after ensuring minimum reveal timing
- * (`1250ms` default), cleans up RAF/WebGL2/listeners, and removes it from the DOM.
+ * Smoothly dismisses `#pmx-boot-splash` after ensuring the full 5s choreography
+ * (`5000ms` total including `600ms` soft fade-out, or 0ms short-circuit when `skipBootSplash`
+ * is enabled, or fast static degradation under `prefers-reduced-motion: reduce`).
  */
 export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {}): Promise<void> {
   if (typeof document === "undefined") {
@@ -1837,7 +1952,22 @@ export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {})
   const splash = document.getElementById(PRISMUX_BOOT_SPLASH_ID);
   if (!splash) {
     clearBootSplashTimers();
+    clearManualSkipListeners();
     disposeBootSplashRuntime(null);
+    return Promise.resolve();
+  }
+
+  const isPreview = splash.dataset?.pmxBootPreview === "true";
+  if (
+    !options.immediate &&
+    options.minDisplayMs === undefined &&
+    !isPreview &&
+    readSkipBootSplashPreference()
+  ) {
+    clearBootSplashTimers();
+    clearManualSkipListeners();
+    disposeBootSplashRuntime(splash);
+    splash.remove();
     return Promise.resolve();
   }
 
@@ -1858,10 +1988,15 @@ export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {})
       ? window.__pmxBootSplashStartedAt
       : null;
   const elapsed = startedAt !== null ? Math.max(0, nowMs() - startedAt) : minDisplayMs;
-  const remainingMs = Math.max(0, Math.round(minDisplayMs - elapsed));
+  const fadeStartTargetMs =
+    fadeDurationMs > 0 && minDisplayMs >= fadeDurationMs
+      ? minDisplayMs - fadeDurationMs
+      : minDisplayMs;
+  const remainingMs = Math.max(0, Math.round(fadeStartTargetMs - elapsed));
 
   return new Promise<void>((resolve) => {
     const finalizeRemoval = (node: HTMLElement) => {
+      clearManualSkipListeners();
       disposeBootSplashRuntime(node);
       node.remove();
       resolve();
@@ -1871,6 +2006,7 @@ export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {})
       activeDelayTimer = null;
       const current = document.getElementById(PRISMUX_BOOT_SPLASH_ID);
       if (!current) {
+        clearManualSkipListeners();
         disposeBootSplashRuntime(null);
         resolve();
         return;
@@ -1892,6 +2028,7 @@ export function dismissPrismuxBootSplash(options: DismissBootSplashOptions = {})
     if (remainingMs <= 0) {
       startFadeOut();
     } else {
+      bindManualSkipListeners(splash);
       activeDelayTimer = setTimeout(startFadeOut, remainingMs);
     }
   });
@@ -1905,16 +2042,21 @@ function escapeHtmlAttr(value: string): string {
     .replaceAll(">", "&gt;");
 }
 
-function buildBootSplashElement(logoSrc: string): HTMLDivElement {
+function buildBootSplashElement(logoSrc: string, durationMs: number): HTMLDivElement {
   const overlay = document.createElement("div");
   overlay.id = PRISMUX_BOOT_SPLASH_ID;
   overlay.className = "pmx-boot-splash-overlay";
   overlay.dataset.pmxBootSplash = "true";
   overlay.dataset.pmxBootSplashState = "visible";
+  overlay.dataset.pmxBootPreview = "true";
   overlay.setAttribute("role", "status");
   overlay.setAttribute("aria-label", m(msg("Prismux loading")));
+  if (Number.isFinite(durationMs) && durationMs > 0) {
+    overlay.style?.setProperty?.("--pmx-boot-duration-ms", `${Math.round(durationMs)}ms`);
+  }
 
   const cubeAria = escapeHtmlAttr(m(msg("Prismux loading cube")));
+  const skipHintText = escapeHtmlAttr(resolveBootSplashSkipHint());
   const escapedLogoSrc = escapeHtmlAttr(logoSrc);
 
   const agentsHtml = PRISMUX_BOOT_AGENTS.map((agent) => {
@@ -1952,6 +2094,10 @@ function buildBootSplashElement(logoSrc: string): HTMLDivElement {
     `<div class="pmx-brand-hairline" aria-hidden="true"></div>` +
     `</div>` +
     `</header>` +
+    `<div class="pmx-boot-skip-dock" data-pmx-boot-skip-dock="true">` +
+    `<div class="pmx-boot-progress-track" aria-hidden="true"><div class="pmx-boot-progress-fill" data-pmx-boot-progress-fill="true"></div></div>` +
+    `<div class="pmx-boot-skip-hint" data-pmx-boot-skip-hint="true">${skipHintText}</div>` +
+    `</div>` +
     `<div class="pmx-boot-cube-corner" data-pmx-boot-cube-corner="true">` +
     `<div class="pmx-boot-cube" data-pmx-logo-cube="true" role="img" aria-label="${cubeAria}">` +
     facesHtml +
@@ -1997,16 +2143,18 @@ export function showPrismuxBootSplashPreview(
     return () => {};
   }
   clearBootSplashTimers();
+  clearManualSkipListeners();
   const existing = document.getElementById(PRISMUX_BOOT_SPLASH_ID);
   disposeBootSplashRuntime(existing);
   existing?.remove();
 
-  const overlay = buildBootSplashElement(resolvePrismuxLogoSrc());
+  const overlay = buildBootSplashElement(resolvePrismuxLogoSrc(), durationMs);
   if (typeof window !== "undefined") {
     window.__pmxBootSplashStartedAt = nowMs();
   }
   document.body.appendChild(overlay);
   mountPrismuxBootStage(overlay);
+  bindManualSkipListeners(overlay);
 
   if (Number.isFinite(durationMs) && durationMs > 0) {
     void dismissPrismuxBootSplash({ minDisplayMs: durationMs });
@@ -2028,6 +2176,10 @@ export function installPrismuxBootSplashLifecycle(): void {
   const scheduleDismiss = () => {
     void dismissPrismuxBootSplash();
   };
+  if (readSkipBootSplashPreference()) {
+    scheduleDismiss();
+    return;
+  }
   if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
     window.requestAnimationFrame(() => {
       scheduleDismiss();

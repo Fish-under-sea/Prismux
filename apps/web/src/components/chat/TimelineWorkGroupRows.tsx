@@ -10,6 +10,7 @@ import {
 import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
+import { useOptionalPrismuxRuntime } from "~/prismux/PrismuxRuntimeProvider";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -453,14 +454,73 @@ function PrtsNeuronFallbackSvg() {
 }
 
 export function PrtsNeuronWorkingIcon({
-  animatedSrc = PRTS_NEURON_ICON_DATA_URL,
-  staticSrc = PRTS_NEURON_STATIC_DATA_URL,
+  animatedSrc,
+  staticSrc,
 }: {
   readonly animatedSrc?: string;
   readonly staticSrc?: string;
 } = {}) {
+  const runtime = useOptionalPrismuxRuntime();
   const [failed, setFailed] = useState(false);
-  const showFallback = failed || animatedSrc.trim().length === 0;
+  const [customFailedUrl, setCustomFailedUrl] = useState<string | null>(null);
+
+  const hasExplicitSrc = animatedSrc !== undefined;
+  const ti = runtime?.appearance.thinkingIndicator;
+  const customAnimatedUrl =
+    !hasExplicitSrc && ti?.mode === "custom"
+      ? (runtime?.thinkingGifUrls?.animatedUrl || ti.inlineGifDataUrl || "")
+      : "";
+  const customStaticUrl =
+    !hasExplicitSrc && ti?.mode === "custom"
+      ? (runtime?.thinkingGifUrls?.staticUrl || ti.inlineStaticDataUrl || customAnimatedUrl)
+      : "";
+  const useCustomGif = Boolean(customAnimatedUrl) && customFailedUrl !== customAnimatedUrl;
+
+  if (useCustomGif) {
+    const displaySizePx = Math.max(28, Math.min(48, Math.round(ti?.displaySizePx ?? 36)));
+    const maxWidthPx = Math.round(displaySizePx * 1.65);
+    const pixelCrisp = Boolean(ti?.pixelCrisp);
+    return (
+      <span
+        data-prts-neuron-slot="true"
+        data-thinking-indicator-mode="custom"
+        aria-hidden="true"
+        className="relative inline-flex shrink-0 items-center justify-center overflow-visible"
+        style={{
+          minHeight: `${displaySizePx}px`,
+          minWidth: `${Math.min(displaySizePx, 32)}px`,
+        }}
+      >
+        <picture className="pointer-events-none inline-flex items-center justify-center overflow-visible bg-transparent">
+          {customStaticUrl ? (
+            <source media="(prefers-reduced-motion: reduce)" srcSet={customStaticUrl} />
+          ) : null}
+          <img
+            src={customAnimatedUrl}
+            alt=""
+            aria-hidden="true"
+            data-prts-neuron-icon="true"
+            data-thinking-custom-gif="true"
+            data-pixel-crisp={pixelCrisp ? "true" : "false"}
+            draggable={false}
+            onError={() => setCustomFailedUrl(customAnimatedUrl)}
+            className="block shrink-0 bg-transparent object-contain select-none"
+            style={{
+              height: `${displaySizePx}px`,
+              width: "auto",
+              maxWidth: `${maxWidthPx}px`,
+              imageRendering: pixelCrisp ? "pixelated" : undefined,
+              filter: "drop-shadow(0 1px 2px rgba(0, 0, 0, 0.22))",
+            }}
+          />
+        </picture>
+      </span>
+    );
+  }
+
+  const resolvedAnimatedSrc = animatedSrc ?? PRTS_NEURON_ICON_DATA_URL;
+  const resolvedStaticSrc = staticSrc ?? PRTS_NEURON_STATIC_DATA_URL;
+  const showFallback = failed || resolvedAnimatedSrc.trim().length === 0;
 
   return (
     <span
@@ -472,9 +532,9 @@ export function PrtsNeuronWorkingIcon({
         <PrtsNeuronFallbackSvg />
       ) : (
         <picture className="pointer-events-none flex size-8 items-center justify-center overflow-visible bg-transparent">
-          <source media="(prefers-reduced-motion: reduce)" srcSet={staticSrc} />
+          <source media="(prefers-reduced-motion: reduce)" srcSet={resolvedStaticSrc} />
           <img
-            src={animatedSrc}
+            src={resolvedAnimatedSrc}
             alt=""
             aria-hidden="true"
             data-prts-neuron-icon="true"
@@ -544,7 +604,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         ) : null}
         <div
           data-running-status-bar="true"
-          className="flex h-8 min-w-0 items-center gap-2 px-0.5 text-xs leading-5 font-medium tabular-nums"
+          className="flex min-h-8 min-w-0 items-center gap-2 px-0.5 py-0.5 text-xs leading-5 font-medium tabular-nums"
           style={{ color: "var(--pmx-accent-text)" }}
         >
           <PrtsNeuronWorkingIcon />
@@ -572,7 +632,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     <div data-running-status="true" className="border-b border-border/60 pb-2 pt-1">
       <div
         data-running-status-bar="true"
-        className="flex h-8 min-w-0 items-center gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums"
+        className="flex min-h-8 min-w-0 items-center gap-2 px-1 py-0.5 text-sm leading-relaxed text-muted-foreground tabular-nums"
       >
         <PrtsNeuronWorkingIcon />
         <RunningStatusShimmerLabel>{label}</RunningStatusShimmerLabel>

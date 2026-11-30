@@ -11,6 +11,7 @@ import { cdp, page } from "vite-plus/test/browser";
 
 import "@prismux/appearance/styles.css";
 import "~/index.css";
+import { PrismuxRuntimeProvider } from "~/prismux/PrismuxRuntimeProvider";
 import { act, render } from "../../../test/render";
 import { resolveWorkStepsPolicy } from "./dshWorkSteps.logic";
 import { PRTS_NEURON_ICON_DATA_URL, PRTS_NEURON_STATIC_DATA_URL } from "./prtsNeuronIcon";
@@ -492,6 +493,112 @@ describe("WorkingTimelineRow PRTS neuron icon & smooth GPU shimmer browser verif
         .poll(() => document.querySelector('[data-prts-neuron-fallback="true"]'))
         .not.toBeNull();
       expect(document.querySelector('img[data-prts-neuron-icon="true"]')).toBeNull();
+    }
+  });
+
+  it("renders custom thinking GIF from appearance config with adaptive height, pixel-crisp rendering, reduced-motion static PNG source, and graceful fallback to PRTS icon on error", async () => {
+    initializeGT({ defaultLocale: "zh", locales: ["en", "zh"] });
+    await page.viewport(960, 480);
+    const session = cdp();
+    const prevStorage = window.localStorage.getItem("prismux.appearance.v1");
+    using _cleanup = {
+      [Symbol.dispose]() {
+        if (prevStorage === null) {
+          window.localStorage.removeItem("prismux.appearance.v1");
+        } else {
+          window.localStorage.setItem("prismux.appearance.v1", prevStorage);
+        }
+        clearPrismuxAppearanceFromDocument(document);
+      },
+    };
+
+    const customStaticPng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
+    window.localStorage.setItem(
+      "prismux.appearance.v1",
+      JSON.stringify(
+        normalizeAppearanceConfig({
+          themeMode: "dark",
+          thinkingIndicator: {
+            mode: "custom",
+            displaySizePx: 44,
+            pixelCrisp: true,
+            revision: "inline-test-rev",
+            width: 64,
+            height: 64,
+            originalWidth: 64,
+            originalHeight: 64,
+            originalBytes: 1024,
+            optimizedBytes: 512,
+            frameCount: 4,
+            inlineGifDataUrl: PRTS_NEURON_ICON_DATA_URL,
+            inlineStaticDataUrl: customStaticPng,
+          },
+        }),
+      ),
+    );
+
+    try {
+      await using _screen = await render(
+        <PrismuxRuntimeProvider>
+          <WorkingRowHarness
+            row={{
+              kind: "working",
+              id: "working-custom-gif",
+              createdAt: "2026-11-26T10:00:00.000Z",
+              dshStyle: true,
+              showDividerAbove: true,
+            }}
+          />
+        </PrismuxRuntimeProvider>,
+        { router: "/" },
+      );
+
+      const bar = document.querySelector<HTMLElement>('[data-running-status-bar="true"]')!;
+      const img = document.querySelector<HTMLImageElement>('img[data-thinking-custom-gif="true"]')!;
+      expect(bar).not.toBeNull();
+      expect(img).not.toBeNull();
+
+      await expect.poll(() => img.complete && img.naturalWidth > 0).toBe(true);
+      expect(img.dataset.pixelCrisp).toBe("true");
+      expect(getComputedStyle(img).imageRendering).toBe("pixelated");
+
+      // Bar grows smoothly to accommodate 44px sprite with zero clipping
+      const barRect = bar.getBoundingClientRect();
+      const imgRect = img.getBoundingClientRect();
+      expect(imgRect.height).toBeGreaterThanOrEqual(43.5);
+      expect(imgRect.height).toBeLessThanOrEqual(44.5);
+      expect(barRect.height).toBeGreaterThanOrEqual(44);
+      expect(imgRect.top).toBeGreaterThanOrEqual(barRect.top - 0.5);
+      expect(imgRect.bottom).toBeLessThanOrEqual(barRect.bottom + 0.5);
+
+      // Reduced motion switches seamlessly to static PNG source
+      await session.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+      });
+      await expect.poll(() => img.currentSrc).toBe(customStaticPng);
+
+      await session.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+      });
+
+      // Dispatching error on custom GIF gracefully falls back to built-in PRTS neuron icon
+      await act(async () => {
+        img.dispatchEvent(new Event("error"));
+      });
+
+      await expect
+        .poll(() => document.querySelector('img[data-thinking-custom-gif="true"]'))
+        .toBeNull();
+      const fallbackPrtsImg = document.querySelector<HTMLImageElement>(
+        'img[data-prts-neuron-icon="true"]',
+      );
+      expect(fallbackPrtsImg).not.toBeNull();
+      expect(fallbackPrtsImg?.src).toBe(PRTS_NEURON_ICON_DATA_URL);
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+      });
     }
   });
 });

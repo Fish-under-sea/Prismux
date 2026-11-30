@@ -95,6 +95,36 @@ export interface DaemonSystemFontsResponse {
   cached?: boolean;
 }
 
+export interface DaemonThinkingGifUploadPayload {
+  gifBase64: string;
+  staticPngBase64?: string;
+  width?: number;
+  height?: number;
+  originalWidth?: number;
+  originalHeight?: number;
+  originalBytes?: number;
+  optimizedBytes?: number;
+  frameCount?: number;
+  pixelCrisp?: boolean;
+  displaySizePx?: number;
+}
+
+export interface DaemonThinkingGifUploadResponse {
+  ok: boolean;
+  revision: string;
+  animatedUrl: string;
+  staticUrl: string;
+  thinkingIndicator?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface DaemonThinkingGifDeleteResponse {
+  ok: boolean;
+  removed?: boolean;
+  thinkingIndicator?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 export interface DaemonChiefSlotDto {
   threadId: string;
   provider: string;
@@ -1598,6 +1628,39 @@ export class PrismuxDaemonClient {
     return this.requestJson<T>("/v1/appearance", {
       method: "PUT",
       body: JSON.stringify(payload),
+    });
+  }
+
+  buildThinkingGifUrls(revision?: string): { animatedUrl: string; staticUrl: string } {
+    const base = this.cachedInfo.baseUrl ? normalizeBaseUrl(this.cachedInfo.baseUrl) : "";
+    const token = this.cachedInfo.token;
+    const params = new URLSearchParams();
+    if (revision && revision.trim().length > 0) {
+      params.set("v", revision.trim());
+    }
+    if (token) {
+      params.set("token", token);
+    }
+    const query = params.toString();
+    const suffix = query ? `?${query}` : "";
+    return {
+      animatedUrl: `${base}/v1/appearance/thinking-gif${suffix}`,
+      staticUrl: `${base}/v1/appearance/thinking-gif/static${suffix}`,
+    };
+  }
+
+  uploadThinkingGif(
+    payload: DaemonThinkingGifUploadPayload,
+  ): Promise<DaemonThinkingGifUploadResponse> {
+    return this.requestJson<DaemonThinkingGifUploadResponse>("/v1/appearance/thinking-gif", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  }
+
+  deleteThinkingGif(): Promise<DaemonThinkingGifDeleteResponse> {
+    return this.requestJson<DaemonThinkingGifDeleteResponse>("/v1/appearance/thinking-gif", {
+      method: "DELETE",
     });
   }
 
