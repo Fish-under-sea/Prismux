@@ -52,7 +52,7 @@ function readBundledManifestVersion(fallback: string): string {
 
 export const manifest: PluginManifest = {
   id: "qq",
-  version: readBundledManifestVersion("0.2.6-rc.4"),
+  version: readBundledManifestVersion("0.2.6-rc.5"),
   realms: ["daemon", "ui"],
   permissions: [
     "network:outbound",

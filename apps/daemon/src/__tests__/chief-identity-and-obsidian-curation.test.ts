@@ -334,7 +334,7 @@ describe("Chief custom identity, independent AGENTS.md & Obsidian Agent curation
       // 5c. Verify structured-fallback Obsidian plan formats provider display label (respecting override) and reports fallbackReason + warnings
       const fallbackBusiness = new DaemonBusinessService({
         dataDir,
-        hostVersion: "0.2.6-rc.4",
+        hostVersion: "0.2.6-rc.5",
         machineId: "test-machine",
         chiefManager,
         handoffEngine,
