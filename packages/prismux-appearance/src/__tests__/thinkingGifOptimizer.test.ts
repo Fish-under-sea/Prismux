@@ -471,4 +471,74 @@ describe("thinkingGifOptimizer pure-TS GIF compression engine", () => {
     });
     assert.match(summary, /480×480.*→ 96×96.*节省 97%.*24 帧/);
   });
+
+  it("rejects malformed oversized local Image Descriptor frames (65535x65535) without OOM and handles single-frame GIF87a & fully transparent GIFs", () => {
+    // 1. 34-byte malformed GIF: logical canvas 10x10, local Image Descriptor 65535x65535
+    const bomb = new Uint8Array([
+      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
+      0x0a, 0x00, 0x0a, 0x00, // logical 10x10
+      0x80, 0x00, 0x00, // GCT 2 colors
+      0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+      0x2c, // Image Descriptor
+      0x00, 0x00, 0x00, 0x00, // left=0, top=0
+      0xff, 0xff, 0xff, 0xff, // frameW=65535, frameH=65535
+      0x00, // packed
+      0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
+    ]);
+    assert.throws(
+      () => decodeGifFrames(bomb),
+      (err: unknown) =>
+        err instanceof ThinkingGifOptimizationError && err.code === "INVALID_GIF_DIMENSIONS",
+    );
+
+    // 2. Single-frame GIF87a (no NETSCAPE2.0, no GCE)
+    const gif89 = buildRawTestGif({
+      width: 16,
+      height: 16,
+      gct: [0, 0, 0, 40, 200, 120],
+      frames: [
+        {
+          left: 0,
+          top: 0,
+          width: 16,
+          height: 16,
+          disposal: 0,
+          transparentIndex: -1,
+          delayCs: 10,
+          pixels: new Array(256).fill(1),
+        },
+      ],
+    });
+    const gif87a = new Uint8Array(gif89);
+    gif87a[4] = 0x37; // '7' -> GIF87a
+    const singleRes = optimizeThinkingGif(gif87a);
+    assert.equal(singleRes.frameCount, 1);
+    assert.equal(singleRes.width, 16);
+    assert.equal(singleRes.height, 16);
+    assert.equal(singleRes.pixelCrisp, true);
+
+    // 3. Fully transparent 32x32 GIF must optimize cleanly without crashing smartTrim
+    const transparentGif = buildRawTestGif({
+      width: 32,
+      height: 32,
+      gct: [0, 0, 0, 255, 255, 255],
+      frames: [
+        {
+          left: 0,
+          top: 0,
+          width: 32,
+          height: 32,
+          disposal: 2,
+          transparentIndex: 0,
+          delayCs: 10,
+          pixels: new Array(32 * 32).fill(0),
+        },
+      ],
+    });
+    const transparentRes = optimizeThinkingGif(transparentGif);
+    assert.equal(transparentRes.frameCount, 1);
+    assert.equal(transparentRes.trimmed, false);
+    assert.ok(transparentRes.gifBytes.length > 0);
+    assert.ok(transparentRes.staticPngBytes.length > 0);
+  });
 });

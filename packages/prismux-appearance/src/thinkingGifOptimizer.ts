@@ -8,6 +8,9 @@ export const THINKING_GIF_DEFAULT_MAX_WIDE = 128;
 export const THINKING_GIF_PIXEL_CRISP_THRESHOLD = 64;
 export const THINKING_GIF_MAX_FRAMES = 72;
 const MAX_DECODED_DIMENSION = 8192;
+const MAX_SINGLE_FRAME_PIXELS = 4096 * 4096;
+const MAX_TOTAL_DECODED_BYTES = 256 * 1024 * 1024;
+const MAX_WORKING_DECODE_DIMENSION = 512;
 const MAX_DECODED_FRAMES = 600;
 const SMART_TRIM_ALPHA_THRESHOLD = 12;
 const SMART_TRIM_PADDING_PX = 2;
@@ -207,7 +210,8 @@ export function validateGifInput(
     width <= 0 ||
     height <= 0 ||
     width > MAX_DECODED_DIMENSION ||
-    height > MAX_DECODED_DIMENSION
+    height > MAX_DECODED_DIMENSION ||
+    width * height > MAX_SINGLE_FRAME_PIXELS
   ) {
     throw new ThinkingGifOptimizationError(
       "INVALID_GIF_DIMENSIONS",
@@ -383,7 +387,10 @@ function skipSubBlocks(bytes: Uint8Array, startPos: number): number {
  */
 export function decodeGifFrames(
   rawInput: Uint8Array | ArrayBuffer,
-  options?: { readonly maxUploadBytes?: number },
+  options?: {
+    readonly maxUploadBytes?: number;
+    readonly maxWorkingDimension?: number;
+  },
 ): DecodedGif {
   const bytes = toUint8Array(rawInput);
   const { version, width: logicalWidth, height: logicalHeight } = validateGifInput(
@@ -406,9 +413,20 @@ export function decodeGifFrames(
     pos += gctBytes;
   }
 
+  const maxWorkDim = options?.maxWorkingDimension ?? 0;
+  let storedWidth = logicalWidth;
+  let storedHeight = logicalHeight;
+  if (maxWorkDim > 0 && (logicalWidth > maxWorkDim || logicalHeight > maxWorkDim)) {
+    const scale = Math.min(maxWorkDim / logicalWidth, maxWorkDim / logicalHeight);
+    storedWidth = Math.max(1, Math.round(logicalWidth * scale));
+    storedHeight = Math.max(1, Math.round(logicalHeight * scale));
+  }
+  const needsPreDownscale = storedWidth !== logicalWidth || storedHeight !== logicalHeight;
+
   const fallbackPalette = new Uint8Array([0, 0, 0, 255, 255, 255]);
   const canvas = new Uint8ClampedArray(logicalWidth * logicalHeight * 4);
   const frames: DecodedGifFrame[] = [];
+  let totalDecodedBytes = 0;
 
   let disposal = 0;
   let transparentIndex = -1;
@@ -453,6 +471,19 @@ export function decodeGifFrames(
       const frameH = readU16LE(bytes, pos + 6);
       const imgPacked = bytes[pos + 8] ?? 0;
       pos += 9;
+
+      if (
+        frameW <= 0 ||
+        frameH <= 0 ||
+        frameW > MAX_DECODED_DIMENSION ||
+        frameH > MAX_DECODED_DIMENSION ||
+        frameW * frameH > MAX_SINGLE_FRAME_PIXELS
+      ) {
+        throw new ThinkingGifOptimizationError(
+          "INVALID_GIF_DIMENSIONS",
+          `GIF 局部帧尺寸异常（${frameW}×${frameH}），无法解析。`,
+        );
+      }
 
       const hasLct = (imgPacked & 0x80) !== 0;
       const interlaced = (imgPacked & 0x40) !== 0;
@@ -504,10 +535,21 @@ export function decodeGifFrames(
         }
       }
 
+      const frameRgba = needsPreDownscale
+        ? resampleRgbaPremultiplied(canvas, logicalWidth, logicalHeight, storedWidth, storedHeight)
+        : new Uint8ClampedArray(canvas);
+      totalDecodedBytes += frameRgba.byteLength;
+      if (totalDecodedBytes > MAX_TOTAL_DECODED_BYTES) {
+        throw new ThinkingGifOptimizationError(
+          "FILE_TOO_LARGE",
+          "GIF 解码帧像素总量超出安全上限，请裁剪分辨率或缩短时长后再导入。",
+        );
+      }
+
       frames.push({
-        width: logicalWidth,
-        height: logicalHeight,
-        rgba: new Uint8ClampedArray(canvas),
+        width: storedWidth,
+        height: storedHeight,
+        rgba: frameRgba,
         delayMs,
       });
 
@@ -551,8 +593,8 @@ export function decodeGifFrames(
 
   return {
     version,
-    width: logicalWidth,
-    height: logicalHeight,
+    width: storedWidth,
+    height: storedHeight,
     frames,
   };
 }
@@ -1563,9 +1605,13 @@ export function optimizeThinkingGif(
   const maxWidePx = options.maxWidePx ?? THINKING_GIF_DEFAULT_MAX_WIDE;
   const maxFrames = options.maxFrames ?? THINKING_GIF_MAX_FRAMES;
 
-  const decoded = decodeGifFrames(bytes, { maxUploadBytes });
-  const originalWidth = decoded.width;
-  const originalHeight = decoded.height;
+  const headerInfo = validateGifInput(bytes, maxUploadBytes);
+  const decoded = decodeGifFrames(bytes, {
+    maxUploadBytes,
+    maxWorkingDimension: MAX_WORKING_DECODE_DIMENSION,
+  });
+  const originalWidth = headerInfo.width;
+  const originalHeight = headerInfo.height;
   const originalFrameCount = decoded.frames.length;
 
   const trimmedResult =

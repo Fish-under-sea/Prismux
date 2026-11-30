@@ -1,6 +1,7 @@
 import {
   DEFAULT_APPEARANCE_CONFIG,
   DEFAULT_THINKING_INDICATOR_CONFIG,
+  THINKING_GIF_MAX_STORED_BYTES,
   applyPrismuxAppearanceToDocument,
   bytesToBase64,
   installPrismuxFloatingScrollbars,
@@ -979,7 +980,7 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     [commitAppearance],
   );
 
-  const thinkingGifUrls: ThinkingGifResolvedUrls | null = (() => {
+  const thinkingGifUrls: ThinkingGifResolvedUrls | null = useMemo(() => {
     const ti = appearance.thinkingIndicator;
     if (ti.inlineGifDataUrl) {
       return {
@@ -991,43 +992,25 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       return prismuxDaemonClient.buildThinkingGifUrls(ti.revision);
     }
     return null;
-  })();
+  }, [
+    appearance.thinkingIndicator.inlineGifDataUrl,
+    appearance.thinkingIndicator.inlineStaticDataUrl,
+    appearance.thinkingIndicator.revision,
+    daemonInfo.ready,
+  ]);
 
-  const uploadThinkingGif = async (
-    result: ThinkingGifOptimizationResult,
-  ): Promise<AppearanceConfig> => {
-    const gifBase64 = bytesToBase64(result.gifBytes);
-    const staticPngBase64 = bytesToBase64(result.staticPngBytes);
-    const info = await prismuxDaemonClient
-      .getConnectionInfo()
-      .catch(() => prismuxDaemonClient.getCachedConnectionInfo());
+  const uploadThinkingGif = useCallback(
+    async (result: ThinkingGifOptimizationResult): Promise<AppearanceConfig> => {
+      const gifBase64 = bytesToBase64(result.gifBytes);
+      const staticPngBase64 = bytesToBase64(result.staticPngBytes);
+      const info = await prismuxDaemonClient
+        .getConnectionInfo()
+        .catch(() => prismuxDaemonClient.getCachedConnectionInfo());
 
-    if (info.ready) {
-      const res = await prismuxDaemonClient.uploadThinkingGif({
-        gifBase64,
-        staticPngBase64,
-        width: result.width,
-        height: result.height,
-        originalWidth: result.originalWidth,
-        originalHeight: result.originalHeight,
-        originalBytes: result.originalBytes,
-        optimizedBytes: result.optimizedBytes,
-        frameCount: result.frameCount,
-        pixelCrisp: result.pixelCrisp,
-        displaySizePx: appearanceRef.current.thinkingIndicator.displaySizePx,
-      });
-      const {
-        inlineGifDataUrl: _gif,
-        inlineStaticDataUrl: _png,
-        ...restIndicator
-      } = appearanceRef.current.thinkingIndicator;
-      const nextConfig = normalizeAppearanceConfig({
-        ...appearanceRef.current,
-        thinkingIndicator: normalizeThinkingIndicatorConfig({
-          ...restIndicator,
-          mode: "custom",
-          pixelCrisp: result.pixelCrisp,
-          revision: res.revision || `rev-${Date.now().toString(36)}`,
+      if (info.ready) {
+        const res = await prismuxDaemonClient.uploadThinkingGif({
+          gifBase64,
+          staticPngBase64,
           width: result.width,
           height: result.height,
           originalWidth: result.originalWidth,
@@ -1035,46 +1018,86 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
           originalBytes: result.originalBytes,
           optimizedBytes: result.optimizedBytes,
           frameCount: result.frameCount,
+          pixelCrisp: result.pixelCrisp,
+          displaySizePx: appearanceRef.current.thinkingIndicator.displaySizePx,
+        });
+        const resolvedRevision =
+          (typeof res.revision === "string" && res.revision.trim()) ||
+          (typeof res.meta?.revision === "string" && res.meta.revision.trim()) ||
+          (typeof res.thinkingIndicator?.revision === "string" &&
+            res.thinkingIndicator.revision.trim()) ||
+          `rev-${Date.now().toString(36)}`;
+        const {
+          inlineGifDataUrl: _gif,
+          inlineStaticDataUrl: _png,
+          ...restIndicator
+        } = appearanceRef.current.thinkingIndicator;
+        const nextConfig = normalizeAppearanceConfig({
+          ...appearanceRef.current,
+          thinkingIndicator: normalizeThinkingIndicatorConfig({
+            ...restIndicator,
+            mode: "custom",
+            pixelCrisp: result.pixelCrisp,
+            revision: resolvedRevision,
+            width: result.width,
+            height: result.height,
+            originalWidth: result.originalWidth,
+            originalHeight: result.originalHeight,
+            originalBytes: result.originalBytes,
+            optimizedBytes: result.optimizedBytes,
+            frameCount: result.frameCount,
+          }),
+        });
+        commitAppearance(nextConfig);
+        return nextConfig;
+      }
+
+      if (result.gifBytes.length > THINKING_GIF_MAX_STORED_BYTES) {
+        throw new Error(
+          `压缩后的 GIF 体积（${Math.round(result.gifBytes.length / 1024)} KB）超过离线存储上限（${Math.round(THINKING_GIF_MAX_STORED_BYTES / 1024)} KB）。`,
+        );
+      }
+
+      // Pure-Web offline fallback: bounded compressed data URLs only when Daemon is unavailable.
+      const nextConfig = normalizeAppearanceConfig({
+        ...appearanceRef.current,
+        thinkingIndicator: normalizeThinkingIndicatorConfig({
+          ...appearanceRef.current.thinkingIndicator,
+          mode: "custom",
+          pixelCrisp: result.pixelCrisp,
+          revision: `inline-${Date.now().toString(36)}`,
+          width: result.width,
+          height: result.height,
+          originalWidth: result.originalWidth,
+          originalHeight: result.originalHeight,
+          originalBytes: result.originalBytes,
+          optimizedBytes: result.optimizedBytes,
+          frameCount: result.frameCount,
+          inlineGifDataUrl: `data:image/gif;base64,${gifBase64}`,
+          inlineStaticDataUrl: `data:image/png;base64,${staticPngBase64}`,
         }),
       });
       commitAppearance(nextConfig);
       return nextConfig;
-    }
+    },
+    [commitAppearance],
+  );
 
-    // Pure-Web offline fallback: bounded compressed data URLs only when Daemon is unavailable.
-    const nextConfig = normalizeAppearanceConfig({
-      ...appearanceRef.current,
-      thinkingIndicator: normalizeThinkingIndicatorConfig({
-        ...appearanceRef.current.thinkingIndicator,
-        mode: "custom",
-        pixelCrisp: result.pixelCrisp,
-        revision: `inline-${Date.now().toString(36)}`,
-        width: result.width,
-        height: result.height,
-        originalWidth: result.originalWidth,
-        originalHeight: result.originalHeight,
-        originalBytes: result.originalBytes,
-        optimizedBytes: result.optimizedBytes,
-        frameCount: result.frameCount,
-        inlineGifDataUrl: `data:image/gif;base64,${gifBase64}`,
-        inlineStaticDataUrl: `data:image/png;base64,${staticPngBase64}`,
-      }),
-    });
-    commitAppearance(nextConfig);
-    return nextConfig;
-  };
-
-  const resetThinkingGif = async (): Promise<AppearanceConfig> => {
+  const resetThinkingGif = useCallback(async (): Promise<AppearanceConfig> => {
     if (daemonReadyRef.current) {
       await prismuxDaemonClient.deleteThinkingGif().catch(() => undefined);
     }
+    const prevDisplaySizePx = appearanceRef.current.thinkingIndicator.displaySizePx;
     const nextConfig = normalizeAppearanceConfig({
       ...appearanceRef.current,
-      thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
+      thinkingIndicator: {
+        ...DEFAULT_THINKING_INDICATOR_CONFIG,
+        displaySizePx: prevDisplaySizePx,
+      },
     });
     commitAppearance(nextConfig);
     return nextConfig;
-  };
+  }, [commitAppearance]);
 
   // Subscribe to wallpaperStore changes → mirror shared appearance fields back into AppearanceConfig + persist.
   useEffect(() => {
@@ -1561,9 +1584,11 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         const shouldRescan =
           Boolean(opts?.forceRefresh) || steamOverrideChanged || customDirChanged;
         const customDirs =
-          normalizedCustomDir && normalizedCustomDir.length > 0
-            ? [normalizedCustomDir]
-            : undefined;
+          normalizedCustomDir === undefined
+            ? undefined
+            : normalizedCustomDir.length > 0
+              ? [normalizedCustomDir]
+              : [];
         const res = shouldRescan
           ? await prismuxDaemonClient.rescanWallpapers(customDirs, normalizedSteamOverride)
           : await prismuxDaemonClient.getWallpaperInventory();

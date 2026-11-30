@@ -366,7 +366,8 @@ function sendBinaryAssetResponse(
   if (typeof ifNoneMatch === "string" && ifNoneMatch.trim() === asset.etag) {
     res.writeHead(304, {
       etag: asset.etag,
-      "cache-control": "public, max-age=31536000, immutable"
+      "cache-control": "public, max-age=31536000, immutable",
+      "cross-origin-resource-policy": "cross-origin"
     });
     res.end();
     return;
@@ -377,7 +378,8 @@ function sendBinaryAssetResponse(
     "content-length": String(asset.bytes.length),
     "cache-control": "public, max-age=31536000, immutable",
     etag: asset.etag,
-    "x-content-type-options": "nosniff"
+    "x-content-type-options": "nosniff",
+    "cross-origin-resource-policy": "cross-origin"
   });
   if (method === "HEAD") {
     res.end();
@@ -542,11 +544,15 @@ export async function handleThinkingGifHttpRoute(
         thinkingIndicator: nextIndicatorPatch
       });
 
+      const animatedUrl = `${THINKING_GIF_PATH}?v=${encodeURIComponent(meta.revision)}`;
+      const staticUrl = `${THINKING_GIF_STATIC_PATH}?v=${encodeURIComponent(meta.revision)}`;
       writeJsonResponse(res, 200, {
         ok: true,
+        revision: meta.revision,
+        animatedUrl,
+        gifUrl: animatedUrl,
+        staticUrl,
         thinkingIndicator: updated.thinkingIndicator,
-        gifUrl: `${THINKING_GIF_PATH}?v=${encodeURIComponent(meta.revision)}`,
-        staticUrl: `${THINKING_GIF_STATIC_PATH}?v=${encodeURIComponent(meta.revision)}`,
         meta
       });
       return true;
@@ -589,6 +595,7 @@ export async function handleThinkingGifHttpRoute(
       writeJsonResponse(res, 200, {
         ok: true,
         deleted: removed,
+        removed,
         thinkingIndicator: updated.thinkingIndicator
       });
       return true;

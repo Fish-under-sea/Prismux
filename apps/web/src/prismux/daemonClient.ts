@@ -111,15 +111,24 @@ export interface DaemonThinkingGifUploadPayload {
 
 export interface DaemonThinkingGifUploadResponse {
   ok: boolean;
-  revision: string;
-  animatedUrl: string;
-  staticUrl: string;
+  revision?: string;
+  animatedUrl?: string;
+  gifUrl?: string;
+  staticUrl?: string;
+  meta?: {
+    revision?: string;
+    width?: number;
+    height?: number;
+    gifBytes?: number;
+    staticPngBytes?: number;
+  };
   thinkingIndicator?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
 export interface DaemonThinkingGifDeleteResponse {
   ok: boolean;
+  deleted?: boolean;
   removed?: boolean;
   thinkingIndicator?: Record<string, unknown>;
   [key: string]: unknown;
