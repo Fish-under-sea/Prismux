@@ -554,7 +554,10 @@ describe("WorkspaceTabBar smooth horizontal scroll (browser)", () => {
   });
 });
 
-function StoreBackedTabBarHarness(props: { readonly widthPx?: number }) {
+function StoreBackedTabBarHarness(props: {
+  readonly widthPx?: number;
+  readonly onHostDoubleClick?: () => void;
+}) {
   const layout = useWorkspaceTabsStore((state) => state.layout);
   const panes = useWorkspaceTabsStore((state) => state.panes);
   const tabs = useWorkspaceTabsStore((state) => state.tabs);
@@ -569,6 +572,7 @@ function StoreBackedTabBarHarness(props: { readonly widthPx?: number }) {
       <div
         data-testid="store-tabbar-host"
         style={{ width: `${props.widthPx ?? 640}px` }}
+        onDoubleClick={props.onHostDoubleClick}
         className="overflow-hidden border border-border bg-sidebar"
       >
         <WorkspaceTabBar
@@ -675,7 +679,7 @@ function contrastFromComputed(fg: string, bg: string): number {
 }
 
 describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () => {
-  it("renders expanded top-line group, collapses to active-ringed pill, opens vertical-stripe popover with tab activation, new-tab, and inline edit", async () => {
+  it("supports zero-delay left-click expand/collapse, anti-bounce double-click without titlebar bubble, unified right-click/keyboard manage popover, and zero chevron or false overflow arrow", async () => {
     await page.viewport(1280, 720);
     const hadDark = document.documentElement.classList.contains("dark");
     const prevGlass = document.documentElement.getAttribute("data-pmx-glass");
@@ -697,7 +701,10 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
         color: "blue",
       })!;
 
-    await using screen = await render(<StoreBackedTabBarHarness widthPx={720} />);
+    const onTabBarDblClick = vi.fn();
+    await using screen = await render(
+      <StoreBackedTabBarHarness widthPx={720} onHostDoubleClick={onTabBarDblClick} />,
+    );
 
     // 1. Expanded group renders badge, continuous top color line, and WCAG >= 4.5:1 capsule contrast with zero nested blur
     const badge = document.querySelector<HTMLButtonElement>(
@@ -706,12 +713,21 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
     const topLine = document.querySelector<HTMLElement>(
       `[data-workspace-tab-group-line="${groupId}"]`,
     )!;
+    const viewport = document.querySelector<HTMLDivElement>(
+      '[data-workspace-tabstrip-viewport="pane-main"]',
+    )!;
+    const indicator = document.querySelector<HTMLElement>(
+      '[data-workspace-active-indicator="pane-main"]',
+    )!;
     expect(badge).not.toBeNull();
     expect(topLine).not.toBeNull();
     expect(badge.getAttribute("data-collapsed")).toBe("false");
+    expect(badge.getAttribute("aria-expanded")).toBe("true");
     expect(badge.textContent).toContain("前端组");
     expect(getComputedStyle(badge).backdropFilter).toBe("none");
     expect(badge.className).toContain("[-webkit-app-region:no-drag]");
+    // Active indicator is isolated inside an overflow-hidden clipping layer so shrinking never widens scrollWidth.
+    expect(indicator.parentElement?.className).toContain("overflow-hidden");
 
     const badgeStyle = getComputedStyle(badge);
     expect(
@@ -724,13 +740,15 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
     const topLineRect = topLine.getBoundingClientRect();
     expect(topLineRect.width).toBeGreaterThan(groupWrapperRect.width - 16);
 
-    // 2. Left-click expanded badge collapses group -> pill retains active ring/dot & count
+    // 2. Left-click expanded badge collapses group -> pill retains active dot & count, has NO trailing chevron, and NEVER triggers false `>` overflow button
+    useWorkspaceTabsStore.getState().activateTab(DEFAULT_PRIMARY_PANE_ID, t2!);
     await userEvent.click(badge);
-    await vi.waitFor(() => {
-      const collapsedBadge = document.querySelector<HTMLElement>(
+    const collapsedBtn = await vi.waitFor(() => {
+      const collapsedBadge = document.querySelector<HTMLButtonElement>(
         `[data-workspace-tab-group-badge="${groupId}"]`,
       );
       expect(collapsedBadge?.getAttribute("data-collapsed")).toBe("true");
+      expect(collapsedBadge?.getAttribute("aria-expanded")).toBe("false");
       expect(collapsedBadge?.getAttribute("data-has-active-tab")).toBe("true");
       expect(collapsedBadge?.textContent).toContain("· 2");
       expect(document.querySelector(`[data-workspace-tab="${t1}"]`)).toBeNull();
@@ -738,20 +756,36 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
       expect(
         document.querySelector(`[data-workspace-tab-group-active-dot="${groupId}"]`),
       ).not.toBeNull();
+      return collapsedBadge!;
+    });
+    // Zero chevron icon inside collapsed capsule (only stacked tab preview icons exist inside the icon stack)
+    expect(collapsedBtn.querySelector("svg.lucide-chevron-down")).toBeNull();
+    // Zero false overflow arrow after collapsing from rightmost grouped tab
+    await vi.waitFor(() => {
+      expect(viewport.getAttribute("data-can-scroll-left")).toBe("false");
+      expect(viewport.getAttribute("data-can-scroll-right")).toBe("false");
+      const rightBtn = document.querySelector<HTMLButtonElement>(
+        '[data-workspace-tabstrip-scroll-right="pane-main"]',
+      )!;
+      expect(rightBtn.getAttribute("aria-hidden")).toBe("true");
     });
 
-    // 3. Left-click collapsed capsule opens vertical-stripe Popover portaled to document.body
-    const collapsedBtn = document.querySelector<HTMLButtonElement>(
-      `[data-workspace-tab-group-badge="${groupId}"]`,
-    )!;
-    await userEvent.click(collapsedBtn);
+    // 3. Right-click collapsed capsule opens unified vertical-stripe Popover portaled to document.body
+    collapsedBtn.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: collapsedBtn.getBoundingClientRect().left + 12,
+        clientY: collapsedBtn.getBoundingClientRect().top + 10,
+      }),
+    );
 
-    let popover: HTMLElement | null = null;
-    await vi.waitFor(() => {
-      popover = document.querySelector<HTMLElement>(
+    const popover = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>(
         `[data-workspace-tab-group-popover="${groupId}"]`,
       );
-      expect(popover).not.toBeNull();
+      expect(el).not.toBeNull();
+      return el!;
     });
     expect(document.querySelector(`[data-workspace-tabbar="pane-main"]`)!.contains(popover)).toBe(
       false,
@@ -761,18 +795,49 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
     )!;
     expect(stripe).not.toBeNull();
     expect(stripe.getBoundingClientRect().height).toBeGreaterThan(80);
+    // Unified panel has inline title input + 8 colors + member list + bottom actions (with "展开分组" & "关闭整组")
+    expect(
+      document.querySelector(`[data-workspace-tab-group-title-input="${groupId}"]`),
+    ).not.toBeNull();
+    expect(
+      document.querySelectorAll("[data-workspace-tab-group-color-option]").length,
+    ).toBe(8);
+    expect(
+      document.querySelector('[data-workspace-tab-group-action="toggle-collapse"]')?.textContent,
+    ).toContain("展开分组");
+    expect(
+      document.querySelector('[data-workspace-tab-group-action="close-group"]'),
+    ).not.toBeNull();
 
-    // Activate t2 inside collapsed popover
-    const rowT2 = document.querySelector<HTMLElement>(
-      `[data-workspace-tab-group-popover-tab="${t2}"] button`,
+    // Inline rename & change color to emerald directly in unified popover
+    const titleInput = document.querySelector<HTMLInputElement>(
+      `[data-workspace-tab-group-title-input="${groupId}"]`,
     )!;
-    await userEvent.click(rowT2);
+    await userEvent.clear(titleInput);
+    await userEvent.type(titleInput, "核心发布组");
+    await userEvent.click(
+      document.querySelector<HTMLElement>('[data-workspace-tab-group-color-option="emerald"]')!,
+    );
     await vi.waitFor(() => {
-      expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(t2);
+      expect(collapsedBtn.textContent).toContain("核心发布组");
+      expect(collapsedBtn.getAttribute("data-group-color")).toBe("emerald");
     });
 
-    // Re-open collapsed popover and click `+ 在组中新建标签页`, then close the newly added tab via popover ×
-    await userEvent.click(collapsedBtn);
+    // Activate t1 inside unified popover (also closes popover)
+    const rowT1 = document.querySelector<HTMLElement>(
+      `[data-workspace-tab-group-popover-tab="${t1}"] button`,
+    )!;
+    await userEvent.click(rowT1);
+    await vi.waitFor(() => {
+      expect(useWorkspaceTabsStore.getState().panes[DEFAULT_PRIMARY_PANE_ID]?.activeTabId).toBe(t1);
+      expect(document.querySelector(`[data-workspace-tab-group-popover="${groupId}"]`)).toBeNull();
+    });
+
+    // Re-open unified popover via Shift+F10 keyboard shortcut and add new tab in group, then close it via row ×
+    collapsedBtn.focus();
+    collapsedBtn.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }),
+    );
     await vi.waitFor(() => {
       expect(
         document.querySelector(`[data-workspace-tab-group-popover="${groupId}"]`),
@@ -788,7 +853,9 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
     const addedTabId = useWorkspaceTabsStore
       .getState()
       .panes[DEFAULT_PRIMARY_PANE_ID]!.tabIds.find((id) => id !== t1 && id !== t2 && id !== t3)!;
-    await userEvent.click(collapsedBtn);
+    collapsedBtn.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
     await vi.waitFor(() => {
       expect(
         document.querySelector(`[data-workspace-tab-group-popover-close-tab="${addedTabId}"]`),
@@ -803,41 +870,67 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
       expect(collapsedBtn.textContent).toContain("· 2");
     });
 
-    // Click `编辑组` inline inside still-open popover -> rename & change color to emerald
-    await userEvent.click(
-      document.querySelector<HTMLElement>('[data-workspace-tab-group-action="edit"]')!,
-    );
-    const titleInput = await vi.waitFor(() => {
-      const input = document.querySelector<HTMLInputElement>(
-        `[data-workspace-tab-group-title-input="${groupId}"]`,
-      );
-      expect(input).not.toBeNull();
-      return input!;
-    });
-    await userEvent.clear(titleInput);
-    await userEvent.type(titleInput, "核心发布组");
-    await userEvent.click(
-      document.querySelector<HTMLElement>('[data-workspace-tab-group-color-option="emerald"]')!,
-    );
-
-    await vi.waitFor(() => {
-      expect(collapsedBtn.textContent).toContain("核心发布组");
-      expect(collapsedBtn.getAttribute("data-group-color")).toBe("emerald");
-    });
-
-    // Double-click collapsed pill directly expands the group
+    // Dismiss popover before testing click / double-click expand & collapse
     await userEvent.click(screen.getByTestId("store-tabbar-host"), { position: { x: 2, y: 2 } });
     await vi.waitFor(() => {
       expect(document.querySelector(`[data-workspace-tab-group-popover="${groupId}"]`)).toBeNull();
     });
-    collapsedBtn.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+
+    // 4. Left-click collapsed pill immediately expands the group (no popover opens!)
+    await userEvent.click(collapsedBtn);
     await vi.waitFor(() => {
       const expanded = document.querySelector<HTMLElement>(
         `[data-workspace-tab-group-badge="${groupId}"]`,
       );
       expect(expanded?.getAttribute("data-collapsed")).toBe("false");
       expect(document.querySelector(`[data-workspace-tab="${t1}"]`)).not.toBeNull();
+      expect(document.querySelector(`[data-workspace-tab-group-popover="${groupId}"]`)).toBeNull();
     });
+
+    // 5. Real double-click on expanded badge stably collapses without bouncing back OR bubbling dblclick to host titlebar
+    onTabBarDblClick.mockClear();
+    const expandedBadgeForDbl = document.querySelector<HTMLButtonElement>(
+      `[data-workspace-tab-group-badge="${groupId}"]`,
+    )!;
+    await userEvent.dblClick(expandedBadgeForDbl);
+    await vi.waitFor(() => {
+      const current = document.querySelector<HTMLElement>(
+        `[data-workspace-tab-group-badge="${groupId}"]`,
+      );
+      expect(current?.getAttribute("data-collapsed")).toBe("true");
+      expect(document.querySelector(`[data-workspace-tab="${t1}"]`)).toBeNull();
+    });
+    expect(onTabBarDblClick).not.toHaveBeenCalled();
+
+    // 6. Real double-click on collapsed pill stably expands without bouncing back OR bubbling dblclick
+    const collapsedForDbl = document.querySelector<HTMLButtonElement>(
+      `[data-workspace-tab-group-badge="${groupId}"]`,
+    )!;
+    await userEvent.dblClick(collapsedForDbl);
+    await vi.waitFor(() => {
+      const current = document.querySelector<HTMLElement>(
+        `[data-workspace-tab-group-badge="${groupId}"]`,
+      );
+      expect(current?.getAttribute("data-collapsed")).toBe("false");
+      expect(document.querySelector(`[data-workspace-tab="${t1}"]`)).not.toBeNull();
+    });
+    expect(onTabBarDblClick).not.toHaveBeenCalled();
+
+    // 7. Synthetic bare dblclick after 350ms cooldown still collapses cleanly
+    using _advanceNow = vi.spyOn(performance, "now").mockReturnValue(1_000_000);
+    const expandedForBareDbl = document.querySelector<HTMLButtonElement>(
+      `[data-workspace-tab-group-badge="${groupId}"]`,
+    )!;
+    const bareDblEvent = new MouseEvent("dblclick", { bubbles: true, cancelable: true });
+    expandedForBareDbl.dispatchEvent(bareDblEvent);
+    expect(bareDblEvent.defaultPrevented).toBe(true);
+    await vi.waitFor(() => {
+      const current = document.querySelector<HTMLElement>(
+        `[data-workspace-tab-group-badge="${groupId}"]`,
+      );
+      expect(current?.getAttribute("data-collapsed")).toBe("true");
+    });
+    expect(onTabBarDblClick).not.toHaveBeenCalled();
   });
 
   it("supports real drag-and-drop 3-state intent (group merge, before/after reorder, badge drop, group badge drag) and triggers overflow scroll with many tabs", async () => {
@@ -1171,7 +1264,7 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
       expect(useWorkspaceTabsStore.getState().tabs[t1!]?.groupId).toBeUndefined();
     });
 
-    // 2. Right-click expanded group badge -> opens edit popover and verifies `取消分组`
+    // 2. Right-click expanded group badge -> opens unified manage popover (with member list & "收起分组") and verifies `取消分组`
     const groupBadge = document.querySelector<HTMLElement>(
       `[data-workspace-tab-group-badge="${createdGroupId}"]`,
     )!;
@@ -1187,8 +1280,14 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
 
     await vi.waitFor(() => {
       expect(
-        document.querySelector(`[data-workspace-tab-group-edit-popover="${createdGroupId}"]`),
+        document.querySelector(`[data-workspace-tab-group-popover="${createdGroupId}"]`),
       ).not.toBeNull();
+      expect(
+        document.querySelector(`[data-workspace-tab-group-popover-tab="${t2}"]`),
+      ).not.toBeNull();
+      expect(
+        document.querySelector('[data-workspace-tab-group-action="toggle-collapse"]')?.textContent,
+      ).toContain("收起分组");
     });
     await userEvent.click(
       document.querySelector<HTMLElement>('[data-workspace-tab-group-action="ungroup"]')!,
@@ -1272,7 +1371,7 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
     });
 
     // 3. Collapse the group -> redesigned collapsed pill shows active dot cleanly without double dots,
-    //    and clicking the hover "移出分组" button inside the collapsed popover immediately splits t1 out of the group!
+    //    and right-clicking the pill -> clicking "移出分组" inside the unified popover immediately splits t1 out of the group!
     useWorkspaceTabsStore.getState().activateTab(DEFAULT_PRIMARY_PANE_ID, t1!);
     useWorkspaceTabsStore.getState().toggleTabGroupCollapsed(groupId!);
     const collapsedBadge = await vi.waitFor(() => {
@@ -1286,7 +1385,14 @@ describe("WorkspaceTabBar browser-grade tab groups & drag-drop (browser)", () =>
       collapsedBadge.querySelectorAll(`[data-workspace-tab-group-active-dot="${groupId}"]`).length,
     ).toBe(1);
 
-    await userEvent.click(collapsedBadge);
+    collapsedBadge.dispatchEvent(
+      new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: collapsedBadge.getBoundingClientRect().left + 10,
+        clientY: collapsedBadge.getBoundingClientRect().top + 10,
+      }),
+    );
     const ungroupRowBtn = await vi.waitFor(() => {
       const btn = document.querySelector<HTMLElement>(
         `[data-workspace-tab-group-popover-ungroup-tab="${t1}"]`,

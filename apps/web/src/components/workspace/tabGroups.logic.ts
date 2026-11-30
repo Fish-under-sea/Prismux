@@ -731,3 +731,50 @@ export function computeTabStripDragScrollDelta(
 
   return 0;
 }
+
+export const TAB_STRIP_SCROLL_EDGE_EPSILON_PX = 3;
+
+export interface TabStripScrollEdgeMetrics {
+  readonly scrollLeft: number;
+  readonly scrollWidth: number;
+  readonly clientWidth: number;
+  readonly contentRectWidth?: number | null | undefined;
+  readonly viewportRectWidth?: number | null | undefined;
+}
+
+export interface TabStripScrollEdgeState {
+  readonly left: boolean;
+  readonly right: boolean;
+}
+
+/**
+ * Computes whether a horizontal tab strip viewport genuinely overflows left/right.
+ * Combines integer `scrollWidth - clientWidth` with sub-pixel `getBoundingClientRect()` width
+ * difference using a >3px threshold to prevent false-positive `>` arrows on high-DPI displays.
+ */
+export function computeTabStripScrollEdges(
+  metrics: TabStripScrollEdgeMetrics,
+  epsilonPx = TAB_STRIP_SCROLL_EDGE_EPSILON_PX,
+): TabStripScrollEdgeState {
+  const intMaxScroll = Math.max(0, metrics.scrollWidth - metrics.clientWidth);
+  const hasRectWidths =
+    typeof metrics.contentRectWidth === "number" &&
+    Number.isFinite(metrics.contentRectWidth) &&
+    metrics.contentRectWidth > 0 &&
+    typeof metrics.viewportRectWidth === "number" &&
+    Number.isFinite(metrics.viewportRectWidth) &&
+    metrics.viewportRectWidth > 0;
+  const rectMaxScroll = hasRectWidths
+    ? Math.max(0, metrics.contentRectWidth! - metrics.viewportRectWidth!)
+    : intMaxScroll;
+  const effectiveMaxScroll = hasRectWidths ? Math.min(intMaxScroll, rectMaxScroll) : intMaxScroll;
+
+  if (effectiveMaxScroll <= epsilonPx) {
+    return { left: false, right: false };
+  }
+
+  return {
+    left: metrics.scrollLeft > epsilonPx,
+    right: effectiveMaxScroll - metrics.scrollLeft > epsilonPx,
+  };
+}

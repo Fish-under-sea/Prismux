@@ -2,7 +2,6 @@
 import {
   ArrowRightLeftIcon,
   CheckIcon,
-  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   Columns2Icon,
@@ -17,7 +16,6 @@ import {
   MessageSquarePlusIcon,
   Minimize2Icon,
   MoreHorizontalIcon,
-  PencilIcon,
   PlusIcon,
   RotateCcwIcon,
   Rows2Icon,
@@ -31,10 +29,13 @@ import {
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
   type DragEvent as ReactDragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type Ref,
 } from "react";
@@ -54,7 +55,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Popover, PopoverPopup } from "../ui/popover";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   dispatchSplitDragEvent,
@@ -69,9 +70,11 @@ import {
   buildPaneTabRenderItems,
   computeReorderTargetIndex,
   computeTabStripDragScrollDelta,
+  computeTabStripScrollEdges,
   getTabGroupColorMeta,
   getTabGroupColorTokens,
   resolveTabDropIntent,
+  TAB_STRIP_SCROLL_EDGE_EPSILON_PX,
   WORKSPACE_TAB_GROUP_COLORS,
   type TabDropIntent,
   type TabGroupSurfaceMode,
@@ -89,7 +92,8 @@ import {
 
 export { WORKSPACE_TAB_DRAG_MIME };
 
-const SCROLL_EDGE_EPSILON = 1;
+const SCROLL_EDGE_EPSILON = TAB_STRIP_SCROLL_EDGE_EPSILON_PX;
+const GROUP_TOGGLE_DOUBLE_CLICK_COOLDOWN_MS = 350;
 const TAB_STRIP_EDGE_FADE_PX = 28;
 const TAB_SCROLL_EDGE_CLEARANCE_PX = 36;
 const WHEEL_SMOOTH_TAU_MS = 48;
@@ -139,8 +143,6 @@ type TabDropTargetState =
 
 interface GroupPopoverState {
   readonly groupId: string;
-  readonly mode: "list" | "edit";
-  readonly source: "collapsed-click" | "badge-context";
   readonly anchorEl: HTMLElement | null;
 }
 
@@ -220,20 +222,28 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+function readMonotonicNowMs(): number {
+  return performance.now();
+}
+
 function clampScrollLeft(value: number, maxScrollLeft: number): number {
   if (maxScrollLeft <= 0) return 0;
   return Math.max(0, Math.min(maxScrollLeft, value));
 }
 
-function measureScrollEdges(viewport: HTMLElement): ScrollEdgeState {
-  const maxScrollLeft = viewport.scrollWidth - viewport.clientWidth;
-  if (maxScrollLeft <= SCROLL_EDGE_EPSILON) {
-    return { left: false, right: false };
-  }
-  return {
-    left: viewport.scrollLeft > SCROLL_EDGE_EPSILON,
-    right: viewport.scrollLeft < maxScrollLeft - SCROLL_EDGE_EPSILON,
-  };
+function measureScrollEdges(viewport: HTMLElement, tabList: HTMLElement | null): ScrollEdgeState {
+  const viewportRect = viewport.getBoundingClientRect();
+  const listRect = tabList?.getBoundingClientRect() ?? null;
+  return computeTabStripScrollEdges(
+    {
+      scrollLeft: viewport.scrollLeft,
+      scrollWidth: viewport.scrollWidth,
+      clientWidth: viewport.clientWidth,
+      contentRectWidth: listRect?.width ?? null,
+      viewportRectWidth: viewportRect.width,
+    },
+    SCROLL_EDGE_EPSILON,
+  );
 }
 
 function buildScrollEdgeMaskStyle(
@@ -416,14 +426,17 @@ function renderTabLeadingIcon(tab: WorkspaceTab): ReactNode {
   }
 }
 
-interface TabGroupEditorContentProps {
+interface TabGroupManagePopoverContentProps {
   readonly group: WorkspaceTabGroup;
+  readonly groupTabs: ReadonlyArray<WorkspaceTab>;
+  readonly activeTabId: string | null;
   readonly surfaceMode: TabGroupSurfaceMode;
-  readonly showBackButton: boolean;
-  readonly onBack?: (() => void) | undefined;
   readonly onUpdateGroup: (
     patch: Partial<Pick<WorkspaceTabGroup, "title" | "color" | "collapsed">>,
   ) => void;
+  readonly onActivateMemberTab: (tabId: string) => void;
+  readonly onRemoveMemberFromGroup: (tabId: string) => void;
+  readonly onCloseMemberTab: (tabId: string) => void;
   readonly onNewTabInGroup: () => void;
   readonly onToggleCollapsed: () => void;
   readonly onUngroup: () => void;
@@ -431,39 +444,33 @@ interface TabGroupEditorContentProps {
   readonly onClosePopover: () => void;
 }
 
-function TabGroupEditorContent(props: TabGroupEditorContentProps) {
+function TabGroupManagePopoverContent(props: TabGroupManagePopoverContentProps) {
   const {
     group,
+    groupTabs,
+    activeTabId,
     surfaceMode,
-    showBackButton,
-    onBack,
     onUpdateGroup,
+    onActivateMemberTab,
+    onRemoveMemberFromGroup,
+    onCloseMemberTab,
     onNewTabInGroup,
     onToggleCollapsed,
     onUngroup,
     onCloseGroup,
     onClosePopover,
   } = props;
+  const tokens = getTabGroupColorTokens(group.color, surfaceMode);
 
   return (
     <div
       data-workspace-tab-group-editor={group.id}
-      className="flex flex-col gap-2 p-1"
+      className="flex flex-col gap-1.5 p-1"
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >
-      <div className="flex items-center gap-1.5">
-        {showBackButton && onBack ? (
-          <button
-            type="button"
-            aria-label="返回标签清单"
-            data-workspace-tab-group-action="back-to-list"
-            onClick={onBack}
-            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <ChevronLeftIcon className="size-3.5" aria-hidden />
-          </button>
-        ) : null}
+      {/* Top inline rename + 8-color dot palette */}
+      <div className="flex flex-col gap-2">
         <input
           type="text"
           value={group.title}
@@ -485,46 +492,119 @@ function TabGroupEditorContent(props: TabGroupEditorContentProps) {
               onClosePopover();
             }
           }}
-          className="h-7 min-w-0 flex-1 rounded-md border border-border/75 bg-background/80 px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+          className="h-7 min-w-0 w-full rounded-md border border-border/75 bg-background/80 px-2 text-xs text-foreground outline-none placeholder:text-muted-foreground/75 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         />
-      </div>
 
-      <div
-        role="radiogroup"
-        aria-label="选择标签组颜色"
-        className="grid grid-cols-8 gap-1 px-0.5 py-0.5"
-      >
-        {WORKSPACE_TAB_GROUP_COLORS.map((colorOption) => {
-          const meta = getTabGroupColorMeta(colorOption);
-          const colorTokens = getTabGroupColorTokens(colorOption, surfaceMode);
-          const selected = group.color === colorOption;
-          return (
-            <button
-              key={colorOption}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              aria-label={meta.colorName}
-              data-workspace-tab-group-color-option={colorOption}
-              onClick={() => onUpdateGroup({ color: colorOption })}
-              style={{
-                backgroundColor: colorTokens.swatchBg,
-                boxShadow: selected
-                  ? `0 0 0 2px var(--background), 0 0 0 3.5px ${colorTokens.ringBorder}`
-                  : undefined,
-              }}
-              className="flex size-5 cursor-pointer items-center justify-center rounded-full outline-none transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none"
-            >
-              {selected ? (
-                <CheckIcon className="size-3" style={{ color: colorTokens.pillFg }} aria-hidden />
-              ) : null}
-            </button>
-          );
-        })}
+        <div
+          role="radiogroup"
+          aria-label="选择标签组颜色"
+          className="grid grid-cols-8 gap-1 px-0.5 py-0.5"
+        >
+          {WORKSPACE_TAB_GROUP_COLORS.map((colorOption) => {
+            const meta = getTabGroupColorMeta(colorOption);
+            const colorTokens = getTabGroupColorTokens(colorOption, surfaceMode);
+            const selected = group.color === colorOption;
+            return (
+              <button
+                key={colorOption}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                aria-label={meta.colorName}
+                data-workspace-tab-group-color-option={colorOption}
+                onClick={() => onUpdateGroup({ color: colorOption })}
+                style={{
+                  backgroundColor: colorTokens.swatchBg,
+                  boxShadow: selected
+                    ? `0 0 0 2px var(--background), 0 0 0 3.5px ${colorTokens.ringBorder}`
+                    : undefined,
+                }}
+                className="flex size-5 cursor-pointer items-center justify-center rounded-full outline-none transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none"
+              >
+                {selected ? (
+                  <CheckIcon className="size-3" style={{ color: colorTokens.pillFg }} aria-hidden />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="my-0.5 h-px bg-border/65" />
 
+      {/* Middle member tabs list */}
+      <div className="flex flex-col gap-0.5">
+        <div className="flex items-center justify-between gap-2 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span
+              aria-hidden
+              style={{ backgroundColor: tokens.swatchBg }}
+              className="size-2 shrink-0 rounded-full"
+            />
+            <span className="truncate">组内标签</span>
+          </span>
+          <span className="shrink-0 tabular-nums">{groupTabs.length} 项</span>
+        </div>
+
+        <div className="flex max-h-52 flex-col gap-0.5 overflow-y-auto py-0.5">
+          {groupTabs.map((memberTab) => {
+            const memberActive = activeTabId === memberTab.id;
+            return (
+              <div
+                key={memberTab.id}
+                data-workspace-tab-group-popover-tab={memberTab.id}
+                data-active={memberActive ? "true" : "false"}
+                className={cn(
+                  "group/row flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors",
+                  memberActive
+                    ? "bg-accent/75 font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground",
+                )}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onActivateMemberTab(memberTab.id);
+                    onClosePopover();
+                  }}
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  {renderTabLeadingIcon(memberTab)}
+                  <span className="min-w-0 flex-1 truncate">{memberTab.title}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`将「${memberTab.title}」移出分组`}
+                  data-workspace-tab-group-popover-ungroup-tab={memberTab.id}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onRemoveMemberFromGroup(memberTab.id);
+                  }}
+                  className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground/75 opacity-60 outline-none transition-opacity hover:bg-foreground/12 hover:text-foreground hover:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <FolderMinusIcon className="size-3" aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`关闭标签页 ${memberTab.title}`}
+                  data-workspace-tab-group-popover-close-tab={memberTab.id}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onCloseMemberTab(memberTab.id);
+                  }}
+                  className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground/75 opacity-60 outline-none transition-opacity hover:bg-foreground/12 hover:text-foreground hover:opacity-100 group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                >
+                  <XIcon className="size-3" aria-hidden />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="my-0.5 h-px bg-border/65" />
+
+      {/* Bottom group actions */}
       <div className="flex flex-col gap-0.5">
         <button
           type="button"
@@ -553,7 +633,7 @@ function TabGroupEditorContent(props: TabGroupEditorContentProps) {
           ) : (
             <Minimize2Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
           )}
-          <span>{group.collapsed ? "展开分组" : "折叠分组"}</span>
+          <span>{group.collapsed ? "展开分组" : "收起分组"}</span>
         </button>
 
         <button
@@ -644,6 +724,9 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
   const tabElementsRef = useRef(new Map<string, HTMLDivElement>());
   const groupBadgeElementsRef = useRef(new Map<string, HTMLButtonElement>());
   const localDragPayloadRef = useRef<SplitDragPayload | null>(null);
+  const lastGroupToggleRef = useRef<{ readonly groupId: string; readonly at: number } | null>(
+    null,
+  );
   const lastRevealedRef = useRef<RevealTrackingState>({
     initialized: false,
     tabId: null,
@@ -704,6 +787,58 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
       return;
     }
     useWorkspaceTabsStore.getState().toggleTabGroupCollapsed(groupId);
+  };
+
+  const openGroupManagePopover = (groupId: string, anchorEl: HTMLElement | null) => {
+    setTabContextMenu(null);
+    setGroupPopover({
+      groupId,
+      anchorEl,
+    });
+  };
+
+  const handleGroupBadgeClick = (
+    event: ReactMouseEvent<HTMLButtonElement>,
+    groupId: string,
+  ) => {
+    event.stopPropagation();
+    // Ignore the second click of a native double-click so rapid double-clicks never bounce back.
+    if (event.detail > 1) {
+      return;
+    }
+    setGroupPopover(null);
+    setTabContextMenu(null);
+    lastGroupToggleRef.current = { groupId, at: readMonotonicNowMs() };
+    handleToggleTabGroupCollapsed(groupId);
+  };
+
+  const handleGroupBadgeDoubleClick = (
+    event: ReactMouseEvent<HTMLButtonElement>,
+    groupId: string,
+  ) => {
+    // Prevent text selection AND stop bubbling to Electron's drag-region titlebar maximize handler.
+    event.preventDefault();
+    event.stopPropagation();
+    const last = lastGroupToggleRef.current;
+    const now = readMonotonicNowMs();
+    if (last && last.groupId === groupId && now - last.at <= GROUP_TOGGLE_DOUBLE_CLICK_COOLDOWN_MS) {
+      return;
+    }
+    setGroupPopover(null);
+    setTabContextMenu(null);
+    lastGroupToggleRef.current = { groupId, at: now };
+    handleToggleTabGroupCollapsed(groupId);
+  };
+
+  const handleGroupBadgeKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    groupId: string,
+  ) => {
+    if ((event.shiftKey && event.key === "F10") || event.key === "ContextMenu") {
+      event.preventDefault();
+      event.stopPropagation();
+      openGroupManagePopover(groupId, event.currentTarget);
+    }
   };
 
   const handleAddTabToGroup = (tabId: string, groupId: string, insertIndex?: number) => {
@@ -813,7 +948,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     if (!viewport || !tabList) return;
 
     const syncEdges = () => {
-      const next = measureScrollEdges(viewport);
+      const next = measureScrollEdges(viewport, tabList);
       setScrollEdges((prev) =>
         prev.left === next.left && prev.right === next.right ? prev : next,
       );
@@ -950,6 +1085,63 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     };
   }, []);
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- synchronously clamps scrollLeft and re-measures indicator/overflow edges on expand/collapse before paint to eliminate transient false '>' arrows
+  useLayoutEffect(() => {
+    const viewport = scrollViewportRef.current;
+    const tabList = tabListRef.current;
+    if (!viewport || !tabList) return;
+
+    const maxScrollLeft = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+    if (maxScrollLeft <= SCROLL_EDGE_EPSILON) {
+      cancelWheelKinetic(wheelKineticRef.current);
+      if (viewport.scrollLeft !== 0) {
+        viewport.scrollLeft = 0;
+      }
+    } else {
+      const clamped = clampScrollLeft(viewport.scrollLeft, maxScrollLeft);
+      if (clamped !== viewport.scrollLeft) {
+        viewport.scrollLeft = clamped;
+      }
+    }
+
+    const activeId = pane.activeTabId;
+    const activeTab = activeId ? (tabs.find((tab) => tab.id === activeId) ?? null) : null;
+    const activeTabEl = activeId ? (tabElementsRef.current.get(activeId) ?? null) : null;
+    const activeCollapsedBadgeEl =
+      !activeTabEl && activeTab?.groupId && tabGroups[activeTab.groupId]?.collapsed
+        ? (groupBadgeElementsRef.current.get(activeTab.groupId) ?? null)
+        : null;
+    const indicatorTargetEl = activeTabEl ?? activeCollapsedBadgeEl;
+    const activeGroup =
+      activeTab?.groupId && tabGroups[activeTab.groupId] ? tabGroups[activeTab.groupId]! : null;
+    const indicatorColor = activeGroup
+      ? getTabGroupColorTokens(activeGroup.color, surfaceMode).lineColor
+      : undefined;
+    const nextBounds = measureActiveIndicatorBounds(indicatorTargetEl, tabList);
+    setActiveIndicator((prev) => {
+      if (!nextBounds) return prev === null ? prev : null;
+      if (
+        prev &&
+        Math.abs(prev.left - nextBounds.left) < 0.5 &&
+        Math.abs(prev.width - nextBounds.width) < 0.5 &&
+        prev.color === indicatorColor
+      ) {
+        return prev;
+      }
+      return {
+        left: nextBounds.left,
+        width: nextBounds.width,
+        animate: prev !== null,
+        ...(indicatorColor ? { color: indicatorColor } : {}),
+      };
+    });
+
+    const nextEdges = measureScrollEdges(viewport, tabList);
+    setScrollEdges((prev) =>
+      prev.left === nextEdges.left && prev.right === nextEdges.right ? prev : nextEdges,
+    );
+  }, [pane.activeTabId, tabs, tabGroups, surfaceMode]);
+
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- reveals newly activated or reordered tabs inside the unmasked viewport and glides the GPU active indicator to the active tab geometry
   useEffect(() => {
     const viewport = scrollViewportRef.current;
@@ -991,7 +1183,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
     const frameId = requestAnimationFrame(() => {
       const currentViewport = scrollViewportRef.current;
       if (!currentViewport) return;
-      const nextEdges = measureScrollEdges(currentViewport);
+      const nextEdges = measureScrollEdges(currentViewport, tabListRef.current);
       setScrollEdges((prev) =>
         prev.left === nextEdges.left && prev.right === nextEdges.right ? prev : nextEdges,
       );
@@ -1086,7 +1278,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
       viewport.scrollLeft = clampScrollLeft(viewport.scrollLeft + delta, maxScrollLeft);
     }
     if (behavior === "auto") {
-      const next = measureScrollEdges(viewport);
+      const next = measureScrollEdges(viewport, tabListRef.current);
       setScrollEdges((prev) =>
         prev.left === next.left && prev.right === next.right ? prev : next,
       );
@@ -1450,10 +1642,10 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
       }
     : undefined;
 
-  const activeBadgeEditGroup =
-    groupPopover && groupPopover.source === "badge-context"
-      ? (tabGroups[groupPopover.groupId] ?? null)
-      : null;
+  const activeGroupPopoverGroup = groupPopover ? (tabGroups[groupPopover.groupId] ?? null) : null;
+  const activeGroupPopoverTabs = activeGroupPopoverGroup
+    ? tabs.filter((candidate) => candidate.groupId === activeGroupPopoverGroup.id)
+    : [];
 
   const renderTabNode = (
     tab: WorkspaceTab,
@@ -1688,6 +1880,7 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
       >
         <div
           data-workspace-tabstrip-shell={pane.id}
+          onDoubleClick={(event) => event.stopPropagation()}
           className="relative flex min-w-0 max-w-full shrink items-center [-webkit-app-region:no-drag]"
         >
           <div className="pointer-events-none absolute inset-y-0 left-0 z-20 flex items-center pl-0.5">
@@ -1725,22 +1918,27 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
               aria-label="工作区标签页"
               className="relative flex w-max items-center gap-1"
             >
-              <span
+              <div
                 aria-hidden
-                data-workspace-active-indicator={pane.id}
-                data-visible={activeIndicator ? "true" : "false"}
-                style={activeIndicatorStyle}
-                className={cn(
-                  "pointer-events-none absolute bottom-0 left-0 z-10 h-[2px] origin-left rounded-full will-change-transform",
-                  isFocused
-                    ? "bg-primary/90 [[data-pmx-glass='1']_&]:bg-primary"
-                    : "bg-foreground/40 [[data-pmx-glass='1']_&]:bg-foreground/50",
-                  activeIndicator?.animate
-                    ? "transition-[transform,width,opacity] duration-200 ease-out"
-                    : "transition-none",
-                  "motion-reduce:transition-none",
-                )}
-              />
+                className="pointer-events-none absolute inset-0 overflow-hidden"
+              >
+                <span
+                  aria-hidden
+                  data-workspace-active-indicator={pane.id}
+                  data-visible={activeIndicator ? "true" : "false"}
+                  style={activeIndicatorStyle}
+                  className={cn(
+                    "pointer-events-none absolute bottom-0 left-0 z-10 h-[2px] origin-left rounded-full will-change-transform",
+                    isFocused
+                      ? "bg-primary/90 [[data-pmx-glass='1']_&]:bg-primary"
+                      : "bg-foreground/40 [[data-pmx-glass='1']_&]:bg-foreground/50",
+                    activeIndicator?.animate
+                      ? "transition-[transform,width,opacity] duration-200 ease-out"
+                      : "transition-none",
+                    "motion-reduce:transition-none",
+                  )}
+                />
+              </div>
 
               {renderItems.map((item) => {
                 if (item.kind === "tab") {
@@ -1857,22 +2055,14 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                         onDrop={(event) =>
                           handleDropOnGroupBadge(event, group, startIndex, groupTabs.length)
                         }
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setGroupPopover(null);
-                          handleToggleTabGroupCollapsed(group.id);
-                        }}
+                        onClick={(event) => handleGroupBadgeClick(event, group.id)}
+                        onDoubleClick={(event) => handleGroupBadgeDoubleClick(event, group.id)}
                         onContextMenu={(event) => {
                           event.preventDefault();
                           event.stopPropagation();
-                          setTabContextMenu(null);
-                          setGroupPopover({
-                            groupId: group.id,
-                            mode: "edit",
-                            source: "badge-context",
-                            anchorEl: event.currentTarget,
-                          });
+                          openGroupManagePopover(group.id, event.currentTarget);
                         }}
+                        onKeyDown={(event) => handleGroupBadgeKeyDown(event, group.id)}
                         className="relative mr-0.5 inline-flex h-5.5 max-w-[120px] shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 text-2xs font-semibold leading-none outline-none transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [-webkit-app-region:no-drag]"
                       >
                         {badgeDropIntent === "before" ? (
@@ -1908,10 +2098,8 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                   );
                 }
 
-                // Collapsed tab group pill (redesigned frosted glass card with left stripe, stacked icons & count pill)
-                const isCollapsedPopoverOpen =
-                  groupPopover?.groupId === group.id && groupPopover.source === "collapsed-click";
-                const popoverMode = isCollapsedPopoverOpen ? groupPopover.mode : "list";
+                // Collapsed tab group pill: left-click / double-click immediately expands;
+                // right-click / Shift+F10 / ContextMenu opens the unified portaled manage popover.
                 const collapsedLeadLabel = trimmedTitle || groupTabs[0]?.title.trim() || "分组";
                 const stackedPreviewTabs = groupTabs.slice(0, 2);
 
@@ -1923,368 +2111,141 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                     data-collapsed="true"
                     className="relative flex h-7 shrink-0 items-center"
                   >
-                    <Popover
-                      open={isCollapsedPopoverOpen}
-                      onOpenChange={(nextOpen) => {
-                        if (!nextOpen) {
-                          setGroupPopover((prev) =>
-                            prev?.groupId === group.id && prev.source === "collapsed-click"
-                              ? null
-                              : prev,
-                          );
+                    <button
+                      ref={(node) => {
+                        if (node) {
+                          groupBadgeElementsRef.current.set(group.id, node);
                         } else {
-                          setTabContextMenu(null);
-                          setGroupPopover({
-                            groupId: group.id,
-                            mode: "list",
-                            source: "collapsed-click",
-                            anchorEl: groupBadgeElementsRef.current.get(group.id) ?? null,
-                          });
+                          groupBadgeElementsRef.current.delete(group.id);
                         }
                       }}
-                    >
-                      <PopoverTrigger
-                        render={
-                          <button
-                            ref={(node) => {
-                              if (node) {
-                                groupBadgeElementsRef.current.set(group.id, node);
-                              } else {
-                                groupBadgeElementsRef.current.delete(group.id);
-                              }
-                            }}
-                            type="button"
-                            data-workspace-tab-group-badge={group.id}
-                            data-group-color={group.color}
-                            data-collapsed="true"
-                            data-has-active-tab={item.hasActiveTab ? "true" : "false"}
-                            data-drop-intent={badgeDropIntent ?? undefined}
-                            aria-label={`${groupAriaLabel}（${groupTabs.length} 个标签页）`}
-                            style={{
-                              backgroundColor:
-                                surfaceMode === "light" || surfaceMode === "glass-light"
-                                  ? `color-mix(in srgb, ${tokens.lineColor} 12%, var(--card))`
-                                  : `color-mix(in srgb, ${tokens.lineColor} 18%, var(--card))`,
-                              boxShadow:
-                                badgeDropIntent === "into"
-                                  ? `inset 0 0 0 2px ${tokens.ringBorder}`
-                                  : item.hasActiveTab
-                                    ? `inset 0 0 0 1px color-mix(in srgb, ${tokens.lineColor} 70%, transparent)`
-                                    : `inset 0 0 0 1px color-mix(in srgb, ${tokens.lineColor} 38%, transparent)`,
-                            }}
-                            draggable
-                            onDragStart={(event) => {
-                              const payload: SplitDragPayload = {
-                                kind: "pane-tab-group",
-                                groupId: group.id,
-                                fromPaneId: pane.id,
-                              };
-                              localDragPayloadRef.current = payload;
-                              writeSplitDragDataTransfer(event.dataTransfer, payload);
-                              useWorkspaceTabsStore.getState().setActiveDrag(payload);
-                              dispatchSplitDragEvent(true, payload);
-                            }}
-                            onDragEnd={() => {
-                              finishDragSession();
-                            }}
-                            onDragOver={(event) => {
-                              if (!canAcceptDrag(event)) return;
-                              event.preventDefault();
-                              event.stopPropagation();
-                              event.dataTransfer.dropEffect = "move";
-                              updateDragAutoScroll(event.clientX);
-                              if (!dropActive) setDropActive(true);
-                              const livePayload = resolveLiveDragPayload(event);
-                              if (
-                                livePayload?.kind === "pane-tab-group" &&
-                                livePayload.groupId === group.id &&
-                                livePayload.fromPaneId === pane.id
-                              ) {
-                                return;
-                              }
-                              const nextIntent =
-                                livePayload?.kind === "pane-tab-group"
-                                  ? resolveTabDropIntent({
-                                      rect: event.currentTarget.getBoundingClientRect(),
-                                      clientX: event.clientX,
-                                      allowGroup: false,
-                                    }) === "after"
-                                    ? "after"
-                                    : "before"
-                                  : "into";
-                              setTabDropTarget((prev) =>
-                                prev?.kind === "group-badge" &&
-                                prev.groupId === group.id &&
-                                prev.intent === nextIntent
-                                  ? prev
-                                  : { kind: "group-badge", groupId: group.id, intent: nextIntent },
-                              );
-                            }}
-                            onDrop={(event) =>
-                              handleDropOnGroupBadge(event, group, startIndex, groupTabs.length)
-                            }
-                            onDoubleClick={(event) => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              setGroupPopover(null);
-                              handleToggleTabGroupCollapsed(group.id);
-                            }}
-                            onContextMenu={(event) => {
-                              event.preventDefault();
-                              event.stopPropagation();
-                              setTabContextMenu(null);
-                              setGroupPopover({
-                                groupId: group.id,
-                                mode: "edit",
-                                source: "collapsed-click",
-                                anchorEl: event.currentTarget,
-                              });
-                            }}
-                            className="group/collapsed-pill relative inline-flex h-7 max-w-[184px] shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg pr-2 pl-2.5 text-xs font-medium leading-none text-foreground outline-none transition-[background-color,box-shadow] duration-150 hover:brightness-105 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [-webkit-app-region:no-drag]"
-                          />
+                      type="button"
+                      data-workspace-tab-group-badge={group.id}
+                      data-group-color={group.color}
+                      data-collapsed="true"
+                      data-has-active-tab={item.hasActiveTab ? "true" : "false"}
+                      data-drop-intent={badgeDropIntent ?? undefined}
+                      aria-label={`${groupAriaLabel}（${groupTabs.length} 个标签页）`}
+                      aria-expanded="false"
+                      style={{
+                        backgroundColor:
+                          surfaceMode === "light" || surfaceMode === "glass-light"
+                            ? `color-mix(in srgb, ${tokens.lineColor} 12%, var(--card))`
+                            : `color-mix(in srgb, ${tokens.lineColor} 18%, var(--card))`,
+                        boxShadow:
+                          badgeDropIntent === "into"
+                            ? `inset 0 0 0 2px ${tokens.ringBorder}`
+                            : item.hasActiveTab
+                              ? `inset 0 0 0 1px color-mix(in srgb, ${tokens.lineColor} 70%, transparent)`
+                              : `inset 0 0 0 1px color-mix(in srgb, ${tokens.lineColor} 38%, transparent)`,
+                      }}
+                      draggable
+                      onDragStart={(event) => {
+                        const payload: SplitDragPayload = {
+                          kind: "pane-tab-group",
+                          groupId: group.id,
+                          fromPaneId: pane.id,
+                        };
+                        localDragPayloadRef.current = payload;
+                        writeSplitDragDataTransfer(event.dataTransfer, payload);
+                        useWorkspaceTabsStore.getState().setActiveDrag(payload);
+                        dispatchSplitDragEvent(true, payload);
+                      }}
+                      onDragEnd={() => {
+                        finishDragSession();
+                      }}
+                      onDragOver={(event) => {
+                        if (!canAcceptDrag(event)) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        event.dataTransfer.dropEffect = "move";
+                        updateDragAutoScroll(event.clientX);
+                        if (!dropActive) setDropActive(true);
+                        const livePayload = resolveLiveDragPayload(event);
+                        if (
+                          livePayload?.kind === "pane-tab-group" &&
+                          livePayload.groupId === group.id &&
+                          livePayload.fromPaneId === pane.id
+                        ) {
+                          return;
                         }
-                      >
+                        const nextIntent =
+                          livePayload?.kind === "pane-tab-group"
+                            ? resolveTabDropIntent({
+                                rect: event.currentTarget.getBoundingClientRect(),
+                                clientX: event.clientX,
+                                allowGroup: false,
+                              }) === "after"
+                              ? "after"
+                              : "before"
+                            : "into";
+                        setTabDropTarget((prev) =>
+                          prev?.kind === "group-badge" &&
+                          prev.groupId === group.id &&
+                          prev.intent === nextIntent
+                            ? prev
+                            : { kind: "group-badge", groupId: group.id, intent: nextIntent },
+                        );
+                      }}
+                      onDrop={(event) =>
+                        handleDropOnGroupBadge(event, group, startIndex, groupTabs.length)
+                      }
+                      onClick={(event) => handleGroupBadgeClick(event, group.id)}
+                      onDoubleClick={(event) => handleGroupBadgeDoubleClick(event, group.id)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        openGroupManagePopover(group.id, event.currentTarget);
+                      }}
+                      onKeyDown={(event) => handleGroupBadgeKeyDown(event, group.id)}
+                      className="group/collapsed-pill relative inline-flex h-7 max-w-[184px] shrink-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg px-2.5 text-xs font-medium leading-none text-foreground outline-none transition-[background-color,box-shadow] duration-150 hover:brightness-105 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none [-webkit-app-region:no-drag]"
+                    >
+                      <span
+                        aria-hidden
+                        style={{ backgroundColor: tokens.lineColor }}
+                        className="pointer-events-none absolute top-0 bottom-0 left-0 w-[3px]"
+                      />
+                      {badgeDropIntent === "before" ? (
                         <span
                           aria-hidden
+                          className="pointer-events-none absolute top-0.5 bottom-0.5 -left-1 z-30 w-0.5 rounded-full bg-primary"
+                        />
+                      ) : null}
+                      {badgeDropIntent === "after" ? (
+                        <span
+                          aria-hidden
+                          className="pointer-events-none absolute top-0.5 bottom-0.5 -right-1 z-30 w-0.5 rounded-full bg-primary"
+                        />
+                      ) : null}
+                      {item.hasActiveTab ? (
+                        <span
+                          aria-hidden
+                          data-workspace-tab-group-active-dot={group.id}
                           style={{ backgroundColor: tokens.lineColor }}
-                          className="pointer-events-none absolute top-0 bottom-0 left-0 w-[3px]"
+                          className="size-1.5 shrink-0 rounded-full"
                         />
-                        {badgeDropIntent === "before" ? (
+                      ) : null}
+                      <span aria-hidden className="flex shrink-0 items-center -space-x-1">
+                        {stackedPreviewTabs.map((previewTab) => (
                           <span
-                            aria-hidden
-                            className="pointer-events-none absolute top-0.5 bottom-0.5 -left-1 z-30 w-0.5 rounded-full bg-primary"
-                          />
-                        ) : null}
-                        {badgeDropIntent === "after" ? (
-                          <span
-                            aria-hidden
-                            className="pointer-events-none absolute top-0.5 bottom-0.5 -right-1 z-30 w-0.5 rounded-full bg-primary"
-                          />
-                        ) : null}
-                        {item.hasActiveTab ? (
-                          <span
-                            aria-hidden
-                            data-workspace-tab-group-active-dot={group.id}
-                            style={{ backgroundColor: tokens.lineColor }}
-                            className="size-1.5 shrink-0 rounded-full"
-                          />
-                        ) : null}
-                        <span aria-hidden className="flex shrink-0 items-center -space-x-1">
-                          {stackedPreviewTabs.map((previewTab) => (
-                            <span
-                              key={previewTab.id}
-                              className="flex size-4 items-center justify-center rounded-full bg-background/85 ring-1 ring-border/60 dark:bg-card/90"
-                            >
-                              {renderTabLeadingIcon(previewTab)}
-                            </span>
-                          ))}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate">{collapsedLeadLabel}</span>
-                        <span
-                          style={{
-                            backgroundColor: tokens.pillBg,
-                            color: tokens.pillFg,
-                          }}
-                          className="inline-flex h-4 shrink-0 items-center rounded-full px-1.5 text-3xs font-semibold leading-none tabular-nums"
-                        >
-                          · {groupTabs.length}
-                        </span>
-                        <ChevronDownIcon
-                          aria-hidden
-                          className={cn(
-                            "size-3 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none",
-                            isCollapsedPopoverOpen && "rotate-180",
-                          )}
-                        />
-                      </PopoverTrigger>
-
-                      <PopoverPopup
-                        align="start"
-                        side="bottom"
-                        sideOffset={6}
-                        padding="none"
-                        width="sm"
-                        data-workspace-tab-group-popover={group.id}
+                            key={previewTab.id}
+                            className="flex size-4 items-center justify-center rounded-full bg-background/85 ring-1 ring-border/60 dark:bg-card/90"
+                          >
+                            {renderTabLeadingIcon(previewTab)}
+                          </span>
+                        ))}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{collapsedLeadLabel}</span>
+                      <span
+                        style={{
+                          backgroundColor: tokens.pillBg,
+                          color: tokens.pillFg,
+                        }}
+                        className="inline-flex h-4 shrink-0 items-center rounded-full px-1.5 text-3xs font-semibold leading-none tabular-nums"
                       >
-                        <div
-                          className="flex w-full items-stretch"
-                          onPointerDown={(event) => event.stopPropagation()}
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          <div
-                            aria-hidden
-                            data-workspace-tab-group-popover-stripe={group.id}
-                            style={{ backgroundColor: tokens.lineColor }}
-                            className="w-1 shrink-0"
-                          />
-
-                          <div className="flex min-w-0 flex-1 flex-col p-1.5">
-                            {popoverMode === "edit" ? (
-                              <TabGroupEditorContent
-                                group={group}
-                                surfaceMode={surfaceMode}
-                                showBackButton
-                                onBack={() =>
-                                  setGroupPopover((prev) =>
-                                    prev ? { ...prev, mode: "list" } : null,
-                                  )
-                                }
-                                onUpdateGroup={(patch) => handleUpdateTabGroup(group.id, patch)}
-                                onNewTabInGroup={() => handleOpenTabInGroup(group.id)}
-                                onToggleCollapsed={() => handleToggleTabGroupCollapsed(group.id)}
-                                onUngroup={() => handleUngroupTabGroup(group.id)}
-                                onCloseGroup={() => handleCloseTabGroup(group.id)}
-                                onClosePopover={() => setGroupPopover(null)}
-                              />
-                            ) : (
-                              <>
-                                <div className="flex items-center justify-between gap-2 px-2 py-1 text-2xs font-medium text-muted-foreground">
-                                  <span className="flex min-w-0 items-center gap-1.5">
-                                    <span
-                                      aria-hidden
-                                      style={{ backgroundColor: tokens.swatchBg }}
-                                      className="size-2 shrink-0 rounded-full"
-                                    />
-                                    <span className="truncate text-foreground">
-                                      {trimmedTitle || "未命名组"}
-                                    </span>
-                                  </span>
-                                  <span className="shrink-0 tabular-nums">
-                                    {groupTabs.length} 项
-                                  </span>
-                                </div>
-
-                                <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto py-0.5">
-                                  {groupTabs.map((memberTab) => {
-                                    const memberActive = pane.activeTabId === memberTab.id;
-                                    return (
-                                      <div
-                                        key={memberTab.id}
-                                        data-workspace-tab-group-popover-tab={memberTab.id}
-                                        data-active={memberActive ? "true" : "false"}
-                                        className={cn(
-                                          "group/row flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors",
-                                          memberActive
-                                            ? "bg-accent/75 font-medium text-foreground"
-                                            : "text-muted-foreground hover:bg-foreground/[0.07] hover:text-foreground",
-                                        )}
-                                      >
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            onActivateTab(pane.id, memberTab.id);
-                                            setGroupPopover(null);
-                                          }}
-                                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                                        >
-                                          {renderTabLeadingIcon(memberTab)}
-                                          <span className="min-w-0 flex-1 truncate">
-                                            {memberTab.title}
-                                          </span>
-                                        </button>
-                                        <button
-                                          type="button"
-                                          aria-label={`将「${memberTab.title}」移出分组`}
-                                          data-workspace-tab-group-popover-ungroup-tab={
-                                            memberTab.id
-                                          }
-                                          onClick={(event) => {
-                                            event.stopPropagation();
-                                            handleRemoveTabFromGroup(memberTab.id);
-                                          }}
-                                          className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground/75 opacity-0 outline-none transition-opacity hover:bg-foreground/12 hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                                        >
-                                          <FolderMinusIcon className="size-3" aria-hidden />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          aria-label={`关闭标签页 ${memberTab.title}`}
-                                          data-workspace-tab-group-popover-close-tab={memberTab.id}
-                                          onClick={(event) => {
-                                            event.stopPropagation();
-                                            onCloseTab(pane.id, memberTab.id);
-                                          }}
-                                          className="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground/75 opacity-0 outline-none transition-opacity hover:bg-foreground/12 hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-                                        >
-                                          <XIcon className="size-3" aria-hidden />
-                                        </button>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-
-                                <div className="my-1 h-px bg-border/65" />
-
-                                <button
-                                  type="button"
-                                  data-workspace-tab-group-action="new-tab"
-                                  onClick={() => {
-                                    handleOpenTabInGroup(group.id);
-                                    setGroupPopover(null);
-                                  }}
-                                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                >
-                                  <PlusIcon
-                                    className="size-3.5 shrink-0 text-muted-foreground"
-                                    aria-hidden
-                                  />
-                                  <span>在组中新建标签页</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  data-workspace-tab-group-action="edit"
-                                  onClick={() =>
-                                    setGroupPopover((prev) =>
-                                      prev ? { ...prev, mode: "edit" } : null,
-                                    )
-                                  }
-                                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                >
-                                  <PencilIcon
-                                    className="size-3.5 shrink-0 text-muted-foreground"
-                                    aria-hidden
-                                  />
-                                  <span>编辑组</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  data-workspace-tab-group-action="expand"
-                                  onClick={() => {
-                                    handleToggleTabGroupCollapsed(group.id);
-                                    setGroupPopover(null);
-                                  }}
-                                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                >
-                                  <Maximize2Icon
-                                    className="size-3.5 shrink-0 text-muted-foreground"
-                                    aria-hidden
-                                  />
-                                  <span>展开分组</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  data-workspace-tab-group-action="ungroup"
-                                  onClick={() => {
-                                    handleUngroupTabGroup(group.id);
-                                    setGroupPopover(null);
-                                  }}
-                                  className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-foreground/[0.08] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                                >
-                                  <UngroupIcon
-                                    className="size-3.5 shrink-0 text-muted-foreground"
-                                    aria-hidden
-                                  />
-                                  <span>取消分组</span>
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </PopoverPopup>
-                    </Popover>
+                        · {groupTabs.length}
+                      </span>
+                    </button>
                   </div>
                 );
               })}
@@ -2362,8 +2323,8 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
         </div>
       </div>
 
-      {/* Portaled Group Edit Popover for Expanded Group Badge Right-Click */}
-      {activeBadgeEditGroup ? (
+      {/* Unified Portaled Group Manage Popover (Right-Click / Shift+F10 / ContextMenu on Collapsed Pill or Expanded Badge) */}
+      {activeGroupPopoverGroup && activeGroupPopoverTabs.length > 0 ? (
         <Popover
           open
           onOpenChange={(nextOpen) => {
@@ -2377,27 +2338,38 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
             padding="none"
             width="sm"
             anchor={groupPopover?.anchorEl ?? undefined}
-            data-workspace-tab-group-edit-popover={activeBadgeEditGroup.id}
+            data-workspace-tab-group-popover={activeGroupPopoverGroup.id}
           >
             <div className="flex w-full items-stretch">
               <div
                 aria-hidden
+                data-workspace-tab-group-popover-stripe={activeGroupPopoverGroup.id}
                 style={{
-                  backgroundColor: getTabGroupColorTokens(activeBadgeEditGroup.color, surfaceMode)
-                    .lineColor,
+                  backgroundColor: getTabGroupColorTokens(
+                    activeGroupPopoverGroup.color,
+                    surfaceMode,
+                  ).lineColor,
                 }}
                 className="w-1 shrink-0"
               />
               <div className="min-w-0 flex-1 p-1.5">
-                <TabGroupEditorContent
-                  group={activeBadgeEditGroup}
+                <TabGroupManagePopoverContent
+                  group={activeGroupPopoverGroup}
+                  groupTabs={activeGroupPopoverTabs}
+                  activeTabId={pane.activeTabId}
                   surfaceMode={surfaceMode}
-                  showBackButton={false}
-                  onUpdateGroup={(patch) => handleUpdateTabGroup(activeBadgeEditGroup.id, patch)}
-                  onNewTabInGroup={() => handleOpenTabInGroup(activeBadgeEditGroup.id)}
-                  onToggleCollapsed={() => handleToggleTabGroupCollapsed(activeBadgeEditGroup.id)}
-                  onUngroup={() => handleUngroupTabGroup(activeBadgeEditGroup.id)}
-                  onCloseGroup={() => handleCloseTabGroup(activeBadgeEditGroup.id)}
+                  onUpdateGroup={(patch) =>
+                    handleUpdateTabGroup(activeGroupPopoverGroup.id, patch)
+                  }
+                  onActivateMemberTab={(tabId) => onActivateTab(pane.id, tabId)}
+                  onRemoveMemberFromGroup={(tabId) => handleRemoveTabFromGroup(tabId)}
+                  onCloseMemberTab={(tabId) => onCloseTab(pane.id, tabId)}
+                  onNewTabInGroup={() => handleOpenTabInGroup(activeGroupPopoverGroup.id)}
+                  onToggleCollapsed={() =>
+                    handleToggleTabGroupCollapsed(activeGroupPopoverGroup.id)
+                  }
+                  onUngroup={() => handleUngroupTabGroup(activeGroupPopoverGroup.id)}
+                  onCloseGroup={() => handleCloseTabGroup(activeGroupPopoverGroup.id)}
                   onClosePopover={() => setGroupPopover(null)}
                 />
               </div>
