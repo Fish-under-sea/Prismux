@@ -130,15 +130,32 @@ function FileSearchField({
   );
 }
 
+const EMPTY_PROJECT_ENTRIES: readonly ProjectEntry[] = Object.freeze([]);
+
+interface BuiltTreeEntries {
+  readonly entries: readonly ProjectEntry[];
+  readonly entryKinds: ReadonlyMap<string, ProjectEntry["kind"]>;
+  readonly treePaths: readonly string[];
+  readonly directoryPaths: readonly string[];
+  readonly expandableDirectoryPaths: readonly string[];
+}
+
+const treeEntriesCache = new WeakMap<
+  readonly ProjectEntry[],
+  WeakMap<readonly ProjectEntry[], BuiltTreeEntries>
+>();
+
 function buildTreeEntries(
   directoryEntries: readonly ProjectEntry[],
-  searchEntries: readonly ProjectEntry[],
-  searchPending: boolean,
-  query: string,
-) {
+  effectiveSearchEntries: readonly ProjectEntry[],
+): BuiltTreeEntries {
+  const bySearch = treeEntriesCache.get(directoryEntries);
+  const cached = bySearch?.get(effectiveSearchEntries);
+  if (cached !== undefined) return cached;
+
   const result = new Map(directoryEntries.map((entry) => [entry.path, entry]));
-  if (query.trim() && !searchPending) {
-    for (const entry of searchEntries) {
+  if (effectiveSearchEntries.length > 0) {
+    for (const entry of effectiveSearchEntries) {
       if (!result.has(entry.path)) result.set(entry.path, entry);
       const segments = entry.path.split("/");
       for (let index = 1; index < segments.length; index++) {
@@ -157,7 +174,20 @@ function buildTreeEntries(
   // Expanding a folder lists it, and an ignored one such as `node_modules` can hold tens of
   // thousands, so expand all skips ignored folders. They still open by hand.
   const expandableDirectoryPaths = directories.filter((entry) => !entry.ignored).map(treePath);
-  return { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths };
+  const built: BuiltTreeEntries = {
+    entries,
+    entryKinds,
+    treePaths,
+    directoryPaths,
+    expandableDirectoryPaths,
+  };
+  let nextBySearch = bySearch;
+  if (nextBySearch === undefined) {
+    nextBySearch = new WeakMap();
+    treeEntriesCache.set(directoryEntries, nextBySearch);
+  }
+  nextBySearch.set(effectiveSearchEntries, built);
+  return built;
 }
 
 export default function FileBrowserPanel({
@@ -196,8 +226,11 @@ export default function FileBrowserPanel({
     undefined,
     messages,
   );
+  const effectiveSearchEntries =
+    query.trim().length > 0 && !pathSearch.isPending ? pathSearch.entries : EMPTY_PROJECT_ENTRIES;
   const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =
-    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);
+    buildTreeEntries(directoryEntries, effectiveSearchEntries);
+  const treeStyle = pierreTreeStyle(resolvedTheme);
   const entryKindsRef = useRef(entryKinds);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
@@ -655,7 +688,7 @@ export default function FileBrowserPanel({
           model={model}
           aria-label={gt("{projectName} files", { projectName })}
           className="min-h-0 flex-1 overflow-hidden"
-          style={pierreTreeStyle(resolvedTheme)}
+          style={treeStyle}
           onPointerOver={titleClippedPierreTreeRow}
         />
       )}

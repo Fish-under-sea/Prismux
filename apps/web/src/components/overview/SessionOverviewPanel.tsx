@@ -41,6 +41,7 @@ import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { useThreadDiscoveredPorts } from "~/portDiscoveryState";
 import { prismuxDaemonClient } from "~/prismux/daemonClient";
+import { useOptionalPrismuxRuntime } from "~/prismux/PrismuxRuntimeProvider";
 import {
   AgentAuxOverviewEntryButton,
   type AgentAuxOverviewEntryData,
@@ -131,7 +132,33 @@ import {
 const EMPTY_ASSET_RESOURCES: ReadonlyArray<AssetResource> = Object.freeze([]);
 const EMPTY_THREAD_SHELLS: ReadonlyArray<OrchestrationV2ThreadShell> = Object.freeze([]);
 const EMPTY_SCHEDULED_TASKS: ReadonlyArray<ScheduledTask> = Object.freeze([]);
+const EMPTY_DAEMON_PTYS: ReadonlyArray<DaemonPtySessionItem> = Object.freeze([]);
 const DAEMON_PTY_POLL_INTERVAL_MS = 15_000;
+
+export function areDaemonPtySessionsEqual(
+  prev: ReadonlyArray<DaemonPtySessionItem>,
+  next: ReadonlyArray<DaemonPtySessionItem>,
+): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let index = 0; index < prev.length; index += 1) {
+    const left = prev[index]!;
+    const right = next[index]!;
+    if (
+      left.id !== right.id ||
+      left.title !== right.title ||
+      left.command !== right.command ||
+      left.cwd !== right.cwd ||
+      left.pid !== right.pid ||
+      left.alive !== right.alive ||
+      left.stale !== right.stale ||
+      left.group !== right.group
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export interface SessionOverviewPanelProps {
   readonly density?: "full" | "compact" | "essential";
@@ -338,19 +365,29 @@ function parseDaemonPtySessionsPayload(raw: unknown): DaemonPtySessionItem[] {
   return parsed;
 }
 
-function useDaemonPtySessions(
+export function useDaemonPtySessions(
   override: ReadonlyArray<DaemonPtySessionItem> | undefined,
 ): ReadonlyArray<DaemonPtySessionItem> {
-  const [sessions, setSessions] = useState<ReadonlyArray<DaemonPtySessionItem>>([]);
+  const runtime = useOptionalPrismuxRuntime();
+  const occluded = runtime?.occluded === true;
+  const [sessions, setSessions] = useState<ReadonlyArray<DaemonPtySessionItem>>(EMPTY_DAEMON_PTYS);
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- polls daemon PTY list on a 15s timer while visible and unoccluded, pausing when hidden/occluded
   useEffect(() => {
-    if (override !== undefined) return;
+    if (override !== undefined || occluded) return;
     let disposed = false;
+    let inFlight = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const isDocumentHidden = () =>
+      typeof document !== "undefined" && document.visibilityState === "hidden";
 
     const load = async () => {
+      if (disposed || inFlight || isDocumentHidden()) return;
+      inFlight = true;
       try {
         const info = await prismuxDaemonClient.getConnectionInfo(false);
-        if (!info.ready || !info.baseUrl || disposed) return;
+        if (!info.ready || !info.baseUrl || disposed || isDocumentHidden()) return;
         let next: DaemonPtySessionItem[] = [];
         try {
           const rpcResp = await prismuxDaemonClient.requestJson<unknown>("/v1/rpc", {
@@ -372,22 +409,56 @@ function useDaemonPtySessions(
           }
         }
         if (!disposed) {
-          setSessions(next);
+          setSessions((previous) =>
+            areDaemonPtySessionsEqual(previous, next) ? previous : next,
+          );
         }
       } catch {
         // Daemon unavailable in standalone/browser test mode.
+      } finally {
+        inFlight = false;
       }
     };
 
-    void load();
-    const timer = setInterval(() => {
+    const stopTimer = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+
+    const startPolling = () => {
+      if (disposed || isDocumentHidden()) return;
       void load();
-    }, DAEMON_PTY_POLL_INTERVAL_MS);
+      if (timer === null) {
+        timer = setInterval(() => {
+          void load();
+        }, DAEMON_PTY_POLL_INTERVAL_MS);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (isDocumentHidden()) {
+        stopTimer();
+      } else {
+        startPolling();
+      }
+    };
+
+    if (!isDocumentHidden()) {
+      startPolling();
+    }
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
     return () => {
       disposed = true;
-      clearInterval(timer);
+      stopTimer();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
     };
-  }, [override]);
+  }, [override, occluded]);
 
   return override ?? sessions;
 }

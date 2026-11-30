@@ -275,3 +275,58 @@ it("reloads a removed folder when it reappears under the same name", async () =>
   expect(state.view.entries).toEqual([folder, { path: "src/new.ts", kind: "file" }]);
   expect(state.view.isPending).toBe(false);
 });
+
+it("retains in-flight directory results and stable callbacks across parent re-renders", async () => {
+  const state = setup();
+  let observed!: ReturnType<typeof useDirectoryEntries>;
+  function RerenderableProbe(props: { readonly tick: number }) {
+    const result = useDirectoryEntries(EnvironmentId.make("files-test"), "/workspace");
+    useEffect(() => {
+      observed = result;
+    });
+    return <span data-tick={props.tick} />;
+  }
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <RerenderableProbe tick={0} />
+    </RegistryContext.Provider>,
+    { router: false },
+  );
+
+  const initialLoad = observed.load;
+  const initialRefresh = observed.refresh;
+
+  // Trigger multiple parent re-renders while the initial root request is still in flight.
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <RerenderableProbe tick={1} />
+    </RegistryContext.Provider>,
+  );
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <RerenderableProbe tick={2} />
+    </RegistryContext.Provider>,
+  );
+
+  expect(observed.load).toBe(initialLoad);
+  expect(observed.refresh).toBe(initialRefresh);
+  expect(state.calls).toHaveLength(1);
+
+  // Settling the in-flight request must NOT be dropped by spurious effect cleanup.
+  const folder = { path: "src", kind: "directory" } as const;
+  await state.settle(0, [folder]);
+  expect(observed.entries).toEqual([folder]);
+  expect(observed.isPending).toBe(false);
+
+  // Unrelated re-render keeps entries, load, and refresh referentially stable.
+  const entriesAfterLoad = observed.entries;
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <RerenderableProbe tick={3} />
+    </RegistryContext.Provider>,
+  );
+  expect(observed.entries).toBe(entriesAfterLoad);
+  expect(observed.load).toBe(initialLoad);
+  expect(observed.refresh).toBe(initialRefresh);
+});

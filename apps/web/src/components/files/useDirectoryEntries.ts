@@ -7,12 +7,43 @@ import { msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 
+interface DirectorySnapshot {
+  readonly entries: readonly ProjectEntry[];
+  readonly reachableDirectories: ReadonlySet<string>;
+  readonly ready: boolean;
+}
+
+const EMPTY_DIRECTORY_SNAPSHOT: DirectorySnapshot = {
+  entries: Object.freeze([]),
+  reachableDirectories: new Set([""]),
+  ready: false,
+};
+
+function collectVisibleEntries(
+  directories: ReadonlyMap<string, readonly ProjectEntry[]>,
+): DirectorySnapshot {
+  const entries: ProjectEntry[] = [];
+  const reachableDirectories = new Set<string>([""]);
+  const visit = (path: string) => {
+    for (const entry of directories.get(path) ?? []) {
+      entries.push(entry);
+      if (entry.kind === "directory") {
+        reachableDirectories.add(entry.path);
+        visit(entry.path);
+      }
+    }
+  };
+  visit("");
+  return { entries, reachableDirectories, ready: directories.has("") };
+}
+
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
-  const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
+  const [snapshot, setSnapshot] = useState<DirectorySnapshot>(EMPTY_DIRECTORY_SNAPSHOT);
   const [errors, setErrors] = useState(new Map<string, string>());
   const [pending, setPending] = useState(1);
   const [loadingDirectories, setLoadingDirectories] = useState<ReadonlySet<string>>(
@@ -28,99 +59,117 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const active = useRef(true);
   const running = useRef(0);
   const waiting = useRef<Array<() => void>>([]);
+  const scopeKey = `${environmentId}\0${cwd}`;
+  const activeScopeKey = useRef(scopeKey);
+  const requestGeneration = useRef(0);
 
-  const startRequest = (directoryPath: string, refresh: boolean): Promise<void> => {
-    loaded.current.add(directoryPath);
-    requested.current.add(directoryPath);
-    const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
-    const detached = detachedRequests.current.get(directoryPath);
-    const request = (async () => {
-      // A shared query still waiting would join the removed folder's read.
-      if (detached) await detached;
-      if (running.current >= 4) await new Promise<void>((resolve) => waiting.current.push(resolve));
-      else running.current++;
-      const result = active.current
-        ? await executeAtomQuery(appAtomRegistry, atom, {
-            refresh: true,
-            reportFailure: false,
-            reportDefect: false,
-          })
-        : undefined;
-      const next = waiting.current.shift();
-      if (next) next();
-      else running.current--;
-      return result;
-    })()
-      .then((result) => {
-        // A request is dropped from `requests` when its folder disappears, so its read is stale.
-        if (!active.current || !result || requests.current.get(directoryPath) !== request) return;
-        if (result._tag === "Success") {
-          const children = result.value.entries.filter(
-            (entry) =>
-              entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))) === directoryPath,
-          );
-          const next = new Map(listings.current).set(directoryPath, children);
-          const childDirectories = new Set(
-            children.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
-          );
-          const prefix = directoryPath === "" ? "" : `${directoryPath}/`;
-          const removed = [...requested.current].filter((path) => {
-            if (path === directoryPath || !path.startsWith(prefix)) return false;
-            const slash = path.indexOf("/", prefix.length);
-            return !childDirectories.has(slash === -1 ? path : path.slice(0, slash));
-          });
-          for (const path of removed) {
-            next.delete(path);
-            loaded.current.delete(path);
-            requested.current.delete(path);
-            const detachedRequest = requests.current.get(path);
-            if (detachedRequest) detachedRequests.current.set(path, detachedRequest);
-            requests.current.delete(path);
-            followUpRefreshes.current.delete(path);
+  const startRequest = useStableCallback(
+    (directoryPath: string, refresh: boolean): Promise<void> => {
+      const generation = requestGeneration.current;
+      loaded.current.add(directoryPath);
+      requested.current.add(directoryPath);
+      const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
+      const detached = detachedRequests.current.get(directoryPath);
+      const request = (async () => {
+        // A shared query still waiting would join the removed folder's read.
+        if (detached) await detached;
+        if (running.current >= 4)
+          await new Promise<void>((resolve) => waiting.current.push(resolve));
+        else running.current++;
+        const result =
+          active.current && requestGeneration.current === generation
+            ? await executeAtomQuery(appAtomRegistry, atom, {
+                refresh: true,
+                reportFailure: false,
+                reportDefect: false,
+              })
+            : undefined;
+        const next = waiting.current.shift();
+        if (next) next();
+        else running.current--;
+        return result;
+      })()
+        .then((result) => {
+          // A request is dropped from `requests` when its folder disappears, so its read is stale.
+          if (
+            !active.current ||
+            requestGeneration.current !== generation ||
+            !result ||
+            requests.current.get(directoryPath) !== request
+          ) {
+            return;
           }
-          listings.current = next;
-          setDirectories(next);
-          if (removed.length > 0)
-            setLoadingDirectories((previous) => {
-              const remaining = new Set(previous);
-              for (const path of removed) remaining.delete(path);
+          if (result._tag === "Success") {
+            const children = result.value.entries.filter(
+              (entry) =>
+                entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))) === directoryPath,
+            );
+            const next = new Map(listings.current).set(directoryPath, children);
+            const childDirectories = new Set(
+              children.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
+            );
+            const prefix = directoryPath === "" ? "" : `${directoryPath}/`;
+            const removed = [...requested.current].filter((path) => {
+              if (path === directoryPath || !path.startsWith(prefix)) return false;
+              const slash = path.indexOf("/", prefix.length);
+              return !childDirectories.has(slash === -1 ? path : path.slice(0, slash));
+            });
+            for (const path of removed) {
+              next.delete(path);
+              loaded.current.delete(path);
+              requested.current.delete(path);
+              const detachedRequest = requests.current.get(path);
+              if (detachedRequest) detachedRequests.current.set(path, detachedRequest);
+              requests.current.delete(path);
+              followUpRefreshes.current.delete(path);
+            }
+            listings.current = next;
+            setSnapshot(collectVisibleEntries(next));
+            if (removed.length > 0)
+              setLoadingDirectories((previous) => {
+                const remaining = new Set(previous);
+                for (const path of removed) remaining.delete(path);
+                return remaining;
+              });
+            setErrors((previous) => {
+              const remaining = new Map(previous);
+              for (const path of [directoryPath, ...removed]) remaining.delete(path);
               return remaining;
             });
-          setErrors((previous) => {
-            const remaining = new Map(previous);
-            for (const path of [directoryPath, ...removed]) remaining.delete(path);
-            return remaining;
-          });
-        } else {
-          loaded.current.delete(directoryPath);
-          const cause = Cause.squash(result.cause);
-          setErrors((previous) =>
-            new Map(previous).set(
-              directoryPath,
-              thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")),
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (detachedRequests.current.get(directoryPath) === request)
-          detachedRequests.current.delete(directoryPath);
-        const current = requests.current.get(directoryPath) === request;
-        if (current) requests.current.delete(directoryPath);
-        if (!active.current) return;
-        setPending((count) => count - 1);
-        if (!refresh && current)
-          setLoadingDirectories((previous) => {
-            const next = new Set(previous);
-            next.delete(directoryPath);
-            return next;
-          });
-      });
-    requests.current.set(directoryPath, request);
-    return request;
-  };
+          } else {
+            loaded.current.delete(directoryPath);
+            const cause = Cause.squash(result.cause);
+            setErrors((previous) =>
+              new Map(previous).set(
+                directoryPath,
+                thrownErrorMessage(cause, m) ?? m(msg("Unable to load folder.")),
+              ),
+            );
+          }
+        })
+        .finally(() => {
+          if (detachedRequests.current.get(directoryPath) === request)
+            detachedRequests.current.delete(directoryPath);
+          const current = requests.current.get(directoryPath) === request;
+          if (current) requests.current.delete(directoryPath);
+          if (!active.current || requestGeneration.current !== generation) return;
+          setPending((count) => Math.max(0, count - 1));
+          if (!refresh && current)
+            setLoadingDirectories((previous) => {
+              const next = new Set(previous);
+              next.delete(directoryPath);
+              return next;
+            });
+        });
+      requests.current.set(directoryPath, request);
+      return request;
+    },
+  );
 
-  const load = function loadDirectory(directoryPath: string, refresh = false): Promise<void> {
+  const load = useStableCallback(function loadDirectory(
+    directoryPath: string,
+    refresh: boolean = false,
+  ): Promise<void> {
     const existing = requests.current.get(directoryPath);
     if (existing) {
       if (!refresh) return existing;
@@ -140,16 +189,30 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     setPending((count) => count + 1);
     if (!refresh) setLoadingDirectories((previous) => new Set(previous).add(directoryPath));
     return startRequest(directoryPath, refresh);
-  };
+  });
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- starts the root directory read on mount and marks the hook inactive so late reads are ignored
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- starts the root directory read on mount/scope change and marks the hook inactive only on unmount or scope change
   useEffect(() => {
     active.current = true;
+    if (activeScopeKey.current !== scopeKey) {
+      activeScopeKey.current = scopeKey;
+      requestGeneration.current += 1;
+      listings.current = new Map();
+      requests.current = new Map();
+      detachedRequests.current = new Map();
+      followUpRefreshes.current = new Map();
+      loaded.current = new Set();
+      requested.current = new Set();
+      setSnapshot(EMPTY_DIRECTORY_SNAPSHOT);
+      setErrors(new Map());
+      setLoadingDirectories(new Set([""]));
+      setPending(1);
+    }
     if (!requests.current.has("") && !loaded.current.has("")) void startRequest("", false);
     return () => {
       active.current = false;
     };
-  }, [startRequest]);
+  }, [scopeKey, startRequest]);
 
   // A folder read fails at once while its environment is unreachable; read it again once a new
   // session is up rather than leaving the error until someone retries by hand.
@@ -160,35 +223,24 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     for (const path of errors.keys()) void load(path);
   });
 
-  const entries: ProjectEntry[] = [];
-  const visit = (path: string) => {
-    for (const entry of directories.get(path) ?? []) {
-      entries.push(entry);
-      if (entry.kind === "directory") visit(entry.path);
-    }
-  };
-  visit("");
-
-  const reachableDirectories = new Set([
-    "",
-    ...entries.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
-  ]);
-
-  const refresh = () => {
-    const paths = [...requested.current].filter((path) => reachableDirectories.has(path));
+  const refresh = useStableCallback(() => {
+    const { reachableDirectories: currentReachable } = collectVisibleEntries(listings.current);
+    const paths = [...requested.current].filter((path) => currentReachable.has(path));
     for (const path of paths) {
       if (!active.current) break;
       void load(path, true);
     }
-  };
+  });
+
+  const error = [...errors].find(([path]) => snapshot.reachableDirectories.has(path))?.[1] ?? null;
 
   return {
-    entries,
+    entries: snapshot.entries,
     load,
     refresh,
     isPending: pending > 0,
     loadingDirectories,
-    ready: directories.has(""),
-    error: [...errors].find(([path]) => reachableDirectories.has(path))?.[1] ?? null,
+    ready: snapshot.ready,
+    error,
   };
 }

@@ -122,6 +122,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
 });
 
 import {
+  areDaemonPtySessionsEqual,
   OverviewDisplayPrefsMenuSection,
   SessionOverviewPanel,
   type SessionOverviewPanelProps,
@@ -849,5 +850,25 @@ describe("SessionOverviewPanel SSR & Component Markup", () => {
     expect(openCanvas.layout.chat.insetEnd).toBe(0);
     expect(openCanvas.layout.chat.width).toBe(openCanvas.layout.composer.width);
     expect(openCanvas.layout.chat.left).toBe(openCanvas.layout.composer.left);
+  });
+
+  it("detects shallow structural equality for daemon PTY session lists", () => {
+    const base = [
+      {
+        id: "pty-1",
+        title: "vp dev",
+        command: "pnpm dev",
+        cwd: "/work/prismux",
+        pid: 1234,
+        alive: true,
+        stale: false,
+        group: "workspace",
+      },
+    ];
+    expect(areDaemonPtySessionsEqual(base, [{ ...base[0]! }])).toBe(true);
+    expect(areDaemonPtySessionsEqual([], [])).toBe(true);
+    expect(areDaemonPtySessionsEqual(base, [{ ...base[0]!, alive: false }])).toBe(false);
+    expect(areDaemonPtySessionsEqual(base, [{ ...base[0]!, pid: 9999 }])).toBe(false);
+    expect(areDaemonPtySessionsEqual(base, [])).toBe(false);
   });
 });
