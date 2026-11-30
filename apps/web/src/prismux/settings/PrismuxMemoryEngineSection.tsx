@@ -4,7 +4,9 @@ import {
   AlertTriangleIcon,
   ArrowRightIcon,
   CheckIcon,
+  CpuIcon,
   DatabaseIcon,
+  HistoryIcon,
   PencilIcon,
   PlusIcon,
   SearchIcon,
@@ -38,6 +40,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../../components/ui/select";
+import { Switch } from "../../components/ui/switch";
 import { cn } from "../../lib/utils";
 import {
   PrismuxDaemonError,
@@ -119,6 +122,35 @@ export function resolveMemoryNamespacesForFilter(input: {
   return { namespaces: matched };
 }
 
+export interface MemoryRuntimeConfigView {
+  readonly mcpToolsEnabled: boolean;
+  readonly autoRecallEnabled: boolean;
+  readonly maxRecallChars: number;
+}
+
+export interface MemoryRecallHitSummaryView {
+  readonly id: string;
+  readonly namespace: string;
+  readonly kind: string;
+  readonly title: string;
+}
+
+export interface MemoryRecallStatsView {
+  readonly totalRecalls: number;
+  readonly hitCount: number;
+  readonly lastRecallAt: number | null;
+  readonly lastSessionId: string | null;
+  readonly lastHitEntries: readonly MemoryRecallHitSummaryView[];
+}
+
+export const DEFAULT_MEMORY_RUNTIME_CONFIG: MemoryRuntimeConfigView = {
+  mcpToolsEnabled: true,
+  autoRecallEnabled: true,
+  maxRecallChars: 2400,
+};
+
+export const MEMORY_RECALL_BUDGET_OPTIONS: readonly number[] = [800, 1200, 1600, 2000, 2400];
+
 export interface MemoryStatsView {
   readonly callerScope: string;
   readonly totalEntries: number;
@@ -130,6 +162,8 @@ export interface MemoryStatsView {
   readonly latestUpdatedAt: number | null;
   readonly dbPath: string;
   readonly dbSizeBytes: number | null;
+  readonly runtimeConfig: MemoryRuntimeConfigView;
+  readonly recallStats: MemoryRecallStatsView;
 }
 
 interface MemoryHitView {
@@ -254,7 +288,54 @@ export function normalizeMemoryKind(raw: string): DaemonMemoryKind {
   }
 }
 
-function parseMemoryStatsResponse(raw: unknown): MemoryStatsView {
+function clampRecallBudgetChars(raw: unknown, fallback = 2400): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return fallback;
+  return Math.max(400, Math.min(2400, Math.floor(raw)));
+}
+
+export function parseMemoryRuntimeConfigResponse(
+  raw: unknown,
+  fallback: MemoryRuntimeConfigView = DEFAULT_MEMORY_RUNTIME_CONFIG,
+): MemoryRuntimeConfigView {
+  const root = asRecord(raw);
+  const cfg = asRecord(root?.config) ?? root;
+  return {
+    mcpToolsEnabled: asBoolean(cfg?.mcpToolsEnabled, fallback.mcpToolsEnabled),
+    autoRecallEnabled: asBoolean(cfg?.autoRecallEnabled, fallback.autoRecallEnabled),
+    maxRecallChars: clampRecallBudgetChars(cfg?.maxRecallChars, fallback.maxRecallChars),
+  };
+}
+
+function parseMemoryRecallStats(raw: unknown): MemoryRecallStatsView {
+  const rec = asRecord(raw);
+  const rawEntries = Array.isArray(rec?.lastHitEntries) ? rec.lastHitEntries : [];
+  const lastHitEntries: MemoryRecallHitSummaryView[] = [];
+  for (const item of rawEntries) {
+    const entry = asRecord(item);
+    if (!entry) continue;
+    const title = asString(entry.title).trim();
+    const id = asString(entry.id).trim();
+    if (!title && !id) continue;
+    lastHitEntries.push({
+      id,
+      namespace: asString(entry.namespace, "private/chief"),
+      kind: asString(entry.kind, "fact"),
+      title: title || "(无标题)",
+    });
+  }
+  return {
+    totalRecalls: asNumber(rec?.totalRecalls, 0),
+    hitCount: asNumber(rec?.hitCount, 0),
+    lastRecallAt: asNullableNumber(rec?.lastRecallAt),
+    lastSessionId:
+      typeof rec?.lastSessionId === "string" && rec.lastSessionId.trim().length > 0
+        ? rec.lastSessionId.trim()
+        : null,
+    lastHitEntries,
+  };
+}
+
+export function parseMemoryStatsResponse(raw: unknown): MemoryStatsView {
   const root = asRecord(raw);
   const vectorSearchEnabled = asBoolean(root?.vectorSearchEnabled, false);
   const sqliteVecLoaded = asBoolean(root?.sqliteVecLoaded, vectorSearchEnabled);
@@ -275,6 +356,8 @@ function parseMemoryStatsResponse(raw: unknown): MemoryStatsView {
     latestUpdatedAt: typeof root?.latestUpdatedAt === "number" ? root.latestUpdatedAt : null,
     dbPath: asString(root?.dbPath, "~/.prismux/data/memory.db"),
     dbSizeBytes: asNullableNumber(root?.dbSizeBytes ?? root?.sizeBytes),
+    runtimeConfig: parseMemoryRuntimeConfigResponse(root?.runtimeConfig),
+    recallStats: parseMemoryRecallStats(root?.recallStats),
   };
 }
 
@@ -342,6 +425,10 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
   const [memoryStats, setMemoryStats] = useState<MemoryStatsView | null>(
     () => memoryStatsCache.get(daemon as object) ?? null,
   );
+  const [runtimeConfig, setRuntimeConfig] = useState<MemoryRuntimeConfigView>(
+    () => memoryStatsCache.get(daemon as object)?.runtimeConfig ?? DEFAULT_MEMORY_RUNTIME_CONFIG,
+  );
+  const [savingRuntimeConfig, setSavingRuntimeConfig] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDomain, setSelectedDomain] = useState<MemoryDomainFilter>("all");
   const [selectedNamespace, setSelectedNamespace] = useState("all");
@@ -381,6 +468,8 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
   const searchSeqRef = useRef(0);
   const memoryStatsRef = useRef<MemoryStatsView | null>(memoryStats);
   memoryStatsRef.current = memoryStats;
+  const runtimeConfigRef = useRef<MemoryRuntimeConfigView>(runtimeConfig);
+  runtimeConfigRef.current = runtimeConfig;
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
   const selectedDomainRef = useRef(selectedDomain);
@@ -400,8 +489,10 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
       const parsed = parseMemoryStatsResponse(res);
       memoryStatsCache.set(daemon as object, parsed);
       memoryStatsRef.current = parsed;
+      runtimeConfigRef.current = parsed.runtimeConfig;
       startTransition(() => {
         setMemoryStats(parsed);
+        setRuntimeConfig(parsed.runtimeConfig);
       });
       return parsed;
     } catch (err) {
@@ -729,7 +820,69 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
     [daemon, executeSearchMemory, loadMemoryStats, onError, onStatus],
   );
 
+  const handleUpdateRuntimeConfig = useCallback(
+    async (patch: Partial<MemoryRuntimeConfigView>) => {
+      const previous = runtimeConfigRef.current;
+      const optimistic: MemoryRuntimeConfigView = {
+        mcpToolsEnabled: patch.mcpToolsEnabled ?? previous.mcpToolsEnabled,
+        autoRecallEnabled: patch.autoRecallEnabled ?? previous.autoRecallEnabled,
+        maxRecallChars: clampRecallBudgetChars(
+          patch.maxRecallChars ?? previous.maxRecallChars,
+          previous.maxRecallChars,
+        ),
+      };
+      runtimeConfigRef.current = optimistic;
+      setRuntimeConfig(optimistic);
+      setSavingRuntimeConfig(true);
+      setLocalError(null);
+      setLocalNotice(null);
+      try {
+        const res = await daemon.requestJson<unknown>("/v1/memory/config", {
+          method: "PUT",
+          body: JSON.stringify(optimistic),
+        });
+        const persisted = parseMemoryRuntimeConfigResponse(res, optimistic);
+        runtimeConfigRef.current = persisted;
+        setRuntimeConfig(persisted);
+        const currentStats = memoryStatsRef.current;
+        if (currentStats) {
+          const nextStats: MemoryStatsView = { ...currentStats, runtimeConfig: persisted };
+          memoryStatsRef.current = nextStats;
+          memoryStatsCache.set(daemon as object, nextStats);
+          setMemoryStats(nextStats);
+        }
+        const msg = "已保存记忆中枢运行时配置。";
+        setLocalNotice(msg);
+        onStatus?.(msg);
+      } catch (err) {
+        runtimeConfigRef.current = previous;
+        setRuntimeConfig(previous);
+        const message = err instanceof Error ? err.message : String(err);
+        setLocalError(`更新记忆运行配置失败：${message}`);
+        onError?.(message);
+      } finally {
+        setSavingRuntimeConfig(false);
+      }
+    },
+    [daemon, onError, onStatus],
+  );
+
   const isHybridReady = memoryStats?.retrievalMode === "fts5+sqlite-vec";
+  const isMemoryConnected = memoryStats !== null;
+  const recallStats = memoryStats?.recallStats ?? {
+    totalRecalls: 0,
+    hitCount: 0,
+    lastRecallAt: null,
+    lastSessionId: null,
+    lastHitEntries: [],
+  };
+  const lastRecallFormatted = formatMemoryTimestamp(recallStats.lastRecallAt);
+  const recallBudgetOptions = useMemo(() => {
+    if (MEMORY_RECALL_BUDGET_OPTIONS.includes(runtimeConfig.maxRecallChars)) {
+      return MEMORY_RECALL_BUDGET_OPTIONS;
+    }
+    return [...MEMORY_RECALL_BUDGET_OPTIONS, runtimeConfig.maxRecallChars].sort((a, b) => a - b);
+  }, [runtimeConfig.maxRecallChars]);
 
   return (
     <SettingsSection
@@ -756,8 +909,123 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
         </div>
       }
     >
-      {/* Compact single-line KPI & vector status strip (Layer 2 borderless tint, zero nested bordered cards) */}
+      {/* Compact runtime connection strip + KPI strip (Layer 2 borderless tint, zero nested bordered cards) */}
       <div className="space-y-3 px-4 py-3.5 sm:px-5">
+        <div
+          data-pmx-memory-runtime-status=""
+          data-memory-connected={isMemoryConnected ? "true" : "false"}
+          data-memory-mcp-enabled={runtimeConfig.mcpToolsEnabled ? "true" : "false"}
+          data-memory-autorecall-enabled={runtimeConfig.autoRecallEnabled ? "true" : "false"}
+          className="space-y-2 rounded-lg bg-foreground/[0.03] px-3.5 py-2.5 text-xs dark:bg-white/[0.04]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <span className="font-medium text-foreground">运行态接入状态</span>
+              <span
+                className="inline-flex items-center gap-1.5"
+                title={memoryStats?.dbPath ?? "~/.prismux/data/memory.db"}
+              >
+                <span
+                  className={cn(
+                    "size-2 shrink-0 rounded-full",
+                    isMemoryConnected ? "bg-emerald-500" : "bg-muted-foreground/50",
+                  )}
+                  aria-hidden="true"
+                />
+                <span className="font-mono text-[11px] text-foreground">
+                  {isMemoryConnected ? "memory.db 已连接" : "memory.db 待连接"}
+                </span>
+              </span>
+              <span className="text-border" aria-hidden="true">
+                ·
+              </span>
+              <span
+                className="inline-flex items-center gap-1 text-[11px]"
+                title="内置 MCP 工具：prismux_memory_search / save / forget / context"
+              >
+                <CpuIcon
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    runtimeConfig.mcpToolsEnabled
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-muted-foreground",
+                  )}
+                />
+                <span
+                  className={cn(
+                    runtimeConfig.mcpToolsEnabled
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {runtimeConfig.mcpToolsEnabled ? "MCP 4 工具就绪" : "MCP 工具已关闭"}
+                </span>
+              </span>
+              <span className="text-border" aria-hidden="true">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-1 text-[11px]">
+                <HistoryIcon
+                  className={cn(
+                    "size-3.5 shrink-0",
+                    runtimeConfig.autoRecallEnabled
+                      ? "text-primary"
+                      : "text-muted-foreground",
+                  )}
+                />
+                <span
+                  className={cn(
+                    runtimeConfig.autoRecallEnabled
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {runtimeConfig.autoRecallEnabled
+                    ? `自动召回 · ≤ ${runtimeConfig.maxRecallChars} 字符`
+                    : "自动召回已关闭"}
+                </span>
+              </span>
+            </div>
+
+            <span
+              data-pmx-memory-recall-stats=""
+              className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-muted-foreground"
+            >
+              <span>
+                {recallStats.totalRecalls > 0
+                  ? `最近召回命中 ${recallStats.hitCount}/${recallStats.totalRecalls}`
+                  : "暂无会话召回记录"}
+              </span>
+              {lastRecallFormatted ? <span>· {lastRecallFormatted}</span> : null}
+            </span>
+          </div>
+
+          {recallStats.lastHitEntries.length > 0 ? (
+            <div
+              data-pmx-memory-last-hits=""
+              className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground"
+            >
+              <span>最近命中：</span>
+              {recallStats.lastHitEntries.slice(0, 4).map((entry) => (
+                <Badge
+                  key={entry.id || `${entry.namespace}-${entry.title}`}
+                  variant="secondary"
+                  size="sm"
+                  className="max-w-48 truncate font-normal"
+                  title={`${entry.title} (${entry.namespace})`}
+                >
+                  {entry.title}
+                </Badge>
+              ))}
+              {recallStats.lastHitEntries.length > 4 ? (
+                <span className="font-mono text-[10px]">
+                  +{recallStats.lastHitEntries.length - 4}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
         <div
           data-memory-retrieval-mode={memoryStats?.retrievalMode ?? "unknown"}
           data-pmx-memory-kpi-strip=""
@@ -974,6 +1242,72 @@ export const PrismuxMemoryEngineSection = memo(function PrismuxMemoryEngineSecti
           </div>
         ) : null}
       </div>
+
+      {/* Persisted runtime integration switches */}
+      <SettingsRow
+        id="memory-mcp-tools"
+        title="向对话智能体开放记忆 MCP 工具"
+        description="开启后向对话代理开放 prismux_memory_search / save / forget / context 四项内置工具；关闭后零工具注入。"
+        control={
+          <Switch
+            aria-label="向对话智能体开放记忆 MCP 工具"
+            data-pmx-memory-mcp-switch=""
+            checked={runtimeConfig.mcpToolsEnabled}
+            disabled={savingRuntimeConfig}
+            onCheckedChange={(checked) => {
+              void handleUpdateRuntimeConfig({ mcpToolsEnabled: checked });
+            }}
+          />
+        }
+      />
+
+      <SettingsRow
+        id="memory-auto-recall"
+        title="新会话自动召回相关长期记忆"
+        description="新会话首轮自动检索本地记忆库并冻结注入上下文（保持 KV-Cache 前缀复用），后续轮次仅变更时追加增量。"
+        control={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="w-32">
+              <Select
+                modal={false}
+                value={String(runtimeConfig.maxRecallChars)}
+                disabled={savingRuntimeConfig || !runtimeConfig.autoRecallEnabled}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  const parsed = Number.parseInt(value, 10);
+                  if (Number.isFinite(parsed)) {
+                    void handleUpdateRuntimeConfig({ maxRecallChars: parsed });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label="自动召回字符预算上限"
+                  data-pmx-memory-recall-budget=""
+                >
+                  <SelectValue>上限 {runtimeConfig.maxRecallChars} 字</SelectValue>
+                </SelectTrigger>
+                <SelectPopup alignItemWithTrigger={false}>
+                  {recallBudgetOptions.map((budget) => (
+                    <SelectItem key={budget} value={String(budget)}>
+                      上限 {budget} 字
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            <Switch
+              aria-label="新会话自动召回相关长期记忆"
+              data-pmx-memory-autorecall-switch=""
+              checked={runtimeConfig.autoRecallEnabled}
+              disabled={savingRuntimeConfig}
+              onCheckedChange={(checked) => {
+                void handleUpdateRuntimeConfig({ autoRecallEnabled: checked });
+              }}
+            />
+          </div>
+        }
+      />
 
       {/* Real-time hybrid search & browse with namespace filter */}
       <SettingsRow
