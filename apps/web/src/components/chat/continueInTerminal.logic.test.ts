@@ -13,6 +13,8 @@ import {
   extractResumableProviderSessionId,
   isContinuationAgentAllowed,
   markdownFenceFor,
+  orderContinuationCandidates,
+  resolveContinuationCandidateBrandProvider,
 } from "./continueInTerminal.logic";
 
 describe("continueInTerminal.logic", () => {
@@ -157,5 +159,100 @@ describe("continueInTerminal.logic", () => {
       defaultInstanceId: null,
     });
     expect(initial?.instanceId).toBe("codex-main");
+  });
+
+  it("orders continuation candidates to match the Add Provider 2-column grid (Antigravity, Codex, Claude, DSH, OpenCode, Pi, then others)", () => {
+    const shuffled = [
+      { instanceId: "custom-zeta", driver: "acpRegistry", label: "Zeta Custom", installed: true, config: { source: "local", commandPath: "zeta" } },
+      { instanceId: "codex-main", driver: "codex", label: "Codex", installed: true },
+      { instanceId: "claude-work", driver: "claudeAgent", label: "Claude Work", installed: true },
+      { instanceId: "opencode-main", driver: "opencode", label: "OpenCode", installed: true },
+      { instanceId: "gemini-cli", driver: "gemini", label: "Gemini CLI", installed: false },
+      { instanceId: "antigravity-main", driver: "antigravity", label: "Antigravity", installed: true },
+      { instanceId: "pi-main", driver: "pi", label: "Pi", installed: false },
+      { instanceId: "claude-personal", driver: "claude", label: "Claude Personal", installed: true },
+      {
+        instanceId: "dsh-local",
+        driver: "acpRegistry",
+        label: "DeepSeek Harness",
+        installed: true,
+        config: { source: "local", commandPath: "C:\\tools\\dsh.exe" },
+      },
+      { instanceId: "dsh-official", driver: "dsh", label: "DSH", installed: true },
+    ];
+
+    const ordered = orderContinuationCandidates(shuffled);
+    expect(ordered.map((c) => c.instanceId)).toEqual([
+      "antigravity-main",
+      "codex-main",
+      "claude-work",
+      "claude-personal",
+      "dsh-local",
+      "dsh-official",
+      "opencode-main",
+      "pi-main",
+      "custom-zeta",
+      "gemini-cli",
+    ]);
+
+    // Standard 6 providers land in exact 2-column grid rows:
+    // Row 1: Antigravity | Codex
+    // Row 2: Claude      | DSH (acpRegistry)
+    // Row 3: OpenCode    | Pi
+    const standardSix = orderContinuationCandidates([
+      { instanceId: "codex", driver: "codex", label: "Codex", installed: true },
+      { instanceId: "claude", driver: "claudeAgent", label: "Claude", installed: true },
+      { instanceId: "opencode", driver: "opencode", label: "OpenCode", installed: true },
+      { instanceId: "antigravity", driver: "antigravity", label: "Antigravity", installed: true },
+      { instanceId: "pi", driver: "pi", label: "Pi", installed: true },
+      {
+        instanceId: "my-acp-dsh",
+        driver: "acpRegistry",
+        label: "DSH",
+        installed: true,
+        config: { agentId: "deepseek-harness-acp" },
+      },
+    ]);
+    expect(standardSix.map((c) => c.instanceId)).toEqual([
+      "antigravity",
+      "codex",
+      "claude",
+      "my-acp-dsh",
+      "opencode",
+      "pi",
+    ]);
+  });
+
+  it("resolves official vendor brand logos for both native drivers and acpRegistry agents", () => {
+    expect(
+      resolveContinuationCandidateBrandProvider({
+        instanceId: "dsh-local",
+        driver: "acpRegistry",
+        label: "DeepSeek Harness",
+        config: { source: "local", commandPath: "dsh" },
+      }),
+    ).toBe("dsh");
+    expect(
+      resolveContinuationCandidateBrandProvider({
+        instanceId: "antigravity-1",
+        driver: "antigravity",
+        label: "Antigravity",
+      }),
+    ).toBe("antigravity");
+    expect(
+      resolveContinuationCandidateBrandProvider({
+        instanceId: "claude-1",
+        driver: "claudeAgent",
+        label: "Claude",
+      }),
+    ).toBe("claudeAgent");
+    expect(
+      resolveContinuationCandidateBrandProvider({
+        instanceId: "custom-1",
+        driver: "acpRegistry",
+        label: "Custom Bot",
+        config: { source: "local", commandPath: "my-bot" },
+      }),
+    ).toBe("Custom Bot");
   });
 });

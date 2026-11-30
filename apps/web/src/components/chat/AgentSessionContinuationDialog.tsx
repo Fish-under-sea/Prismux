@@ -22,6 +22,7 @@ import {
 } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
+import { AgentBrandLogo } from "../../prismux/agentBrand";
 import { AgentInstallPrompt } from "../settings/AgentInstallPrompt";
 import {
   resolveAgentCliMeta,
@@ -33,6 +34,8 @@ import {
   chooseInitialContinuationAgent,
   hasFullAgentSessionContext,
   isContinuationAgentAllowed,
+  orderContinuationCandidates,
+  resolveContinuationCandidateBrandProvider,
   type AgentSessionContinuationContextMode,
   type AgentSessionContinuationSource,
   type ContinuationAgentCandidate,
@@ -104,8 +107,10 @@ export function AgentSessionContinuationDialog({
     return () => window.clearTimeout(timer);
   }, [starting]);
 
+  const orderedCandidates = orderContinuationCandidates(candidates);
+
   const sourceCandidate =
-    candidates.find((c) => c.instanceId === sourceInstanceId) ??
+    orderedCandidates.find((c) => c.instanceId === sourceInstanceId) ??
     (source?.sourceDriver
       ? {
           instanceId: sourceInstanceId ?? source.sourceDriver,
@@ -115,12 +120,12 @@ export function AgentSessionContinuationDialog({
         }
       : null);
 
-  const filteredCandidates = candidates.filter((candidate) =>
+  const filteredCandidates = orderedCandidates.filter((candidate) =>
     isContinuationAgentAllowed(candidate, sourceCandidate, avoidSourceFamily),
   );
 
   const onlySourceFamilyAvailable =
-    avoidSourceFamily && candidates.length > 0 && filteredCandidates.length === 0;
+    avoidSourceFamily && orderedCandidates.length > 0 && filteredCandidates.length === 0;
 
   const selectedCandidate =
     filteredCandidates.find((c) => c.instanceId === selectedInstanceId) ??
@@ -264,7 +269,14 @@ export function AgentSessionContinuationDialog({
                           : "flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/60 px-3 py-2 text-left text-xs text-foreground/90 transition-colors hover:bg-muted/40 outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       }
                     >
-                      <span className="truncate">{candidate.label}</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <AgentBrandLogo
+                          provider={resolveContinuationCandidateBrandProvider(candidate)}
+                          size={15}
+                          className="shrink-0"
+                        />
+                        <span className="truncate">{candidate.label}</span>
+                      </span>
                       <Badge
                         variant={candidate.installed ? "success" : "secondary"}
                         size="sm"

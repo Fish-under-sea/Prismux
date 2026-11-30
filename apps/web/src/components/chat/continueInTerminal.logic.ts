@@ -1,4 +1,5 @@
 import type { ProjectScript } from "@prismux/core-contracts";
+import { resolveAcpAgentBrandKey, resolveAgentBrandId } from "../../prismux/agentBrand";
 import {
   buildContinueInTerminalCommand,
   resolveAgentCliProcessFamily,
@@ -179,6 +180,121 @@ export function buildAgentSessionContinuationPrompt(
   );
 
   return sections.join("\n");
+}
+
+export const CONTINUATION_AGENT_MAIN_ORDER = [
+  "antigravity",
+  "codex",
+  "claude",
+  "dsh",
+  "opencode",
+  "pi",
+] as const;
+
+type ContinuationMainOrderFamily = (typeof CONTINUATION_AGENT_MAIN_ORDER)[number];
+
+function readCandidateConfigString(config: unknown, key: string): string | null {
+  if (config === null || typeof config !== "object") return null;
+  const value = (config as Record<string, unknown>)[key];
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+}
+
+function normalizeContinuationOrderFamily(
+  raw: string | null | undefined,
+): ContinuationMainOrderFamily | null {
+  if (!raw) return null;
+  const key = raw.trim().toLowerCase();
+  if (!key) return null;
+  if (key === "antigravity" || key === "agy") return "antigravity";
+  if (key === "codex") return "codex";
+  if (key === "claude" || key === "claudeagent" || key === "claude-code") return "claude";
+  if (key === "dsh") return "dsh";
+  if (key === "opencode") return "opencode";
+  if (key === "pi") return "pi";
+  return null;
+}
+
+function resolveContinuationOrderRank(
+  candidate: Pick<ContinuationAgentCandidate, "driver" | "instanceId" | "label" | "config">,
+): number {
+  const fromProcessFamily = normalizeContinuationOrderFamily(
+    resolveAgentCliProcessFamily(candidate),
+  );
+  if (fromProcessFamily !== null) {
+    return CONTINUATION_AGENT_MAIN_ORDER.indexOf(fromProcessFamily);
+  }
+
+  const acpBrand = resolveAcpAgentBrandKey({
+    agentId: readCandidateConfigString(candidate.config, "agentId"),
+    commandPath: readCandidateConfigString(candidate.config, "commandPath"),
+    instanceId: candidate.instanceId,
+    displayName: candidate.label,
+  });
+  const fromAcpBrand = normalizeContinuationOrderFamily(acpBrand);
+  if (fromAcpBrand !== null) {
+    return CONTINUATION_AGENT_MAIN_ORDER.indexOf(fromAcpBrand);
+  }
+
+  const fromDriverBrand = normalizeContinuationOrderFamily(resolveAgentBrandId(candidate.driver));
+  if (fromDriverBrand !== null) {
+    return CONTINUATION_AGENT_MAIN_ORDER.indexOf(fromDriverBrand);
+  }
+
+  const fromLabelBrand = normalizeContinuationOrderFamily(resolveAgentBrandId(candidate.label));
+  if (fromLabelBrand !== null) {
+    return CONTINUATION_AGENT_MAIN_ORDER.indexOf(fromLabelBrand);
+  }
+
+  return CONTINUATION_AGENT_MAIN_ORDER.length;
+}
+
+/**
+ * Orders hand-off targets to match the "Add Provider" 2-column grid
+ * (`antigravity`, `codex`, `claude`, `dsh`, `opencode`, `pi`, then others stably).
+ */
+export function orderContinuationCandidates<
+  T extends Pick<ContinuationAgentCandidate, "driver" | "instanceId" | "label" | "config">,
+>(candidates: ReadonlyArray<T>): ReadonlyArray<T> {
+  return candidates
+    .map((candidate, originalIndex) => ({
+      candidate,
+      rank: resolveContinuationOrderRank(candidate),
+      originalIndex,
+    }))
+    .toSorted((left, right) => left.rank - right.rank || left.originalIndex - right.originalIndex)
+    .map((entry) => entry.candidate);
+}
+
+/**
+ * Resolves the canonical brand identifier to pass into `<AgentBrandLogo />` for a hand-off
+ * candidate, ensuring `acpRegistry` entries (such as local DSH or registry agents) display their
+ * real vendor brand mark instead of a generic ACP monogram.
+ */
+export function resolveContinuationCandidateBrandProvider(
+  candidate: Pick<ContinuationAgentCandidate, "driver" | "instanceId" | "label" | "config">,
+): string {
+  const driverBrand = resolveAgentBrandId(candidate.driver);
+  if (driverBrand !== "acp" && driverBrand !== "custom") {
+    return candidate.driver;
+  }
+
+  const acpBrand = resolveAcpAgentBrandKey({
+    agentId: readCandidateConfigString(candidate.config, "agentId"),
+    commandPath: readCandidateConfigString(candidate.config, "commandPath"),
+    instanceId: candidate.instanceId,
+    displayName: candidate.label,
+  });
+  if (acpBrand !== null) {
+    return acpBrand;
+  }
+
+  const processFamily = resolveAgentCliProcessFamily(candidate);
+  const familyBrand = resolveAgentBrandId(processFamily);
+  if (familyBrand !== "acp" && familyBrand !== "custom") {
+    return familyBrand;
+  }
+
+  return candidate.label.trim() || candidate.driver;
 }
 
 /**
