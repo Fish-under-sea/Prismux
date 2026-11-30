@@ -37,11 +37,15 @@ describe("Switch non-flat sculpted design & glass protection", () => {
     expect(checkedHtml).toContain("dark:data-unchecked:bg-[#f1f5f9]");
     expect(checkedHtml).toContain("0_1px_3px_rgba(0,0,0,0.38)");
 
-    // Track ON uses semantic bg-primary + sculpted depth glaze + inner bevel + micro ON indicator
+    // Track ON uses semantic bg-primary + sculpted depth glaze + inner bevel + centered white ON bar (never --pmx-accent-ink black / double-translate)
     expect(checkedHtml).toContain("data-checked:bg-primary");
     expect(checkedHtml).toContain("data-checked:[background-image:linear-gradient(");
     expect(checkedHtml).toContain("data-checked:shadow-[inset_0_1px_2px_rgba(0,0,0,0.26)");
-    expect(checkedHtml).toContain("data-checked:not-data-[mixed]:before:opacity-80");
+    expect(checkedHtml).toContain("before:inset-y-0");
+    expect(checkedHtml).toContain("before:my-auto");
+    expect(checkedHtml).toContain("before:bg-white/85");
+    expect(checkedHtml).not.toContain("before:-translate-y-1/2");
+    expect(checkedHtml).not.toContain("var(--pmx-accent-ink");
 
     // Track OFF uses frosted recessed groove for both Light & Dark/Glass modes
     expect(uncheckedHtml).toContain("data-unchecked:bg-[rgba(15,23,42,0.14)]");
@@ -71,11 +75,13 @@ describe("Switch non-flat sculpted design & glass protection", () => {
     // Every .bg-background stripping rule excludes switch & switch-thumb
     expect(glassBridgeCss).toContain(':not([data-slot="switch"]):not([data-slot="switch-thumb"])');
 
-    // Explicit opaque white thumb protection + sculpted ON track + left ON bar + declarative switch unification
+    // Explicit opaque white thumb protection + sculpted ON track + centered white ON bar + declarative switch unification
     expect(glassBridgeCss).toContain(
       'html[data-pmx-glass="1"] [data-slot="switch"] [data-slot="switch-thumb"]',
     );
     expect(glassBridgeCss).toContain('html [data-slot="switch"]::before');
+    expect(glassBridgeCss).toContain("background: rgba(255, 255, 255, 0.86);");
+    expect(glassBridgeCss).not.toMatch(/\[data-slot="switch"\]::before[\s\S]*?--pmx-accent-ink/);
     expect(glassBridgeCss).toContain("background-color: #ffffff !important;");
     expect(glassBridgeCss).toContain("background-color: #f1f5f9 !important;");
     expect(glassBridgeCss).toContain(

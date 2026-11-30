@@ -254,21 +254,40 @@ export function formatQuotaUpdatedAgo(
   return `更新于 ${days} 天前`;
 }
 
-function selectPrimaryAgentWindow(windows: readonly QuotaWindowItem[]): QuotaWindowItem | null {
+function isAntigravityGeminiWindow(win: QuotaWindowItem): boolean {
+  const id = win.id.toLowerCase();
+  const group = win.group.toLowerCase();
+  const shortLabel = win.shortLabel.toLowerCase();
+  const detailLabel = win.detailLabel.toLowerCase();
+  const combined = `${id} ${group} ${shortLabel} ${detailLabel}`;
+  if (combined.includes("claude") || combined.includes("gpt")) {
+    return false;
+  }
+  return id.startsWith("gemini") || group.includes("gemini") || shortLabel.includes("gemini");
+}
+
+function selectPrimaryAgentWindow(
+  windows: readonly QuotaWindowItem[],
+  brandProvider?: string,
+): QuotaWindowItem | null {
   if (windows.length === 0) return null;
+  // Compact mode for Antigravity MUST display Gemini quota only (never Claude/GPT, even if Claude/GPT hits 100%).
+  const candidates =
+    brandProvider === "antigravity" ? windows.filter(isAntigravityGeminiWindow) : windows;
+  if (candidates.length === 0) return null;
   // Critical short windows take immediate visibility priority.
-  const critical = windows
+  const critical = candidates
     .filter((w) => w.usedPercent >= QUOTA_CRITICAL_USED_PERCENT)
     .sort((a, b) => b.usedPercent - a.usedPercent);
   if (critical[0]) {
     return critical[0];
   }
   // Prefer weekly window (matches Fig 1 `Gemini 周 7%` & Fig 4 `6天 14小时 7%`), highest used first.
-  const weeklyWindows = windows.filter((w) => w.window === "weekly");
+  const weeklyWindows = candidates.filter((w) => w.window === "weekly");
   if (weeklyWindows.length > 0) {
     return [...weeklyWindows].sort((a, b) => b.usedPercent - a.usedPercent)[0] ?? weeklyWindows[0]!;
   }
-  return [...windows].sort((a, b) => b.usedPercent - a.usedPercent)[0] ?? windows[0]!;
+  return [...candidates].sort((a, b) => b.usedPercent - a.usedPercent)[0] ?? candidates[0]!;
 }
 
 function findSoonestFutureResetMs(windows: readonly QuotaWindowItem[], now: number): number | null {
@@ -703,7 +722,7 @@ export function aggregateQuotaSummary(
         typeof agy.fetchedAt === "number" ? agy.fetchedAt : (daemonQuota?.fetchedAt ?? null),
       remainingCredits: hydratedCredits,
       windows,
-      primaryWindow: selectPrimaryAgentWindow(windows),
+      primaryWindow: selectPrimaryAgentWindow(windows, "antigravity"),
       soonestResetAtMs: findSoonestFutureResetMs(windows, now),
     });
   }
@@ -770,7 +789,7 @@ export function aggregateQuotaSummary(
       fetchedAt: Number.isFinite(checkedAtMs) ? checkedAtMs : null,
       remainingCredits: null,
       windows,
-      primaryWindow: selectPrimaryAgentWindow(windows),
+      primaryWindow: selectPrimaryAgentWindow(windows, provider.driver),
       soonestResetAtMs: findSoonestFutureResetMs(windows, now),
     });
   }
@@ -881,12 +900,19 @@ export function buildQuotaStatusBarDisplay(
   let overallTone: QuotaTone = "normal";
 
   for (const agent of summary.availableAgents) {
-    const primaryWin = agent.primaryWindow ?? agent.windows[0] ?? null;
-    if (!primaryWin) continue;
+    const primaryWin =
+      agent.primaryWindow ??
+      (agent.brandProvider === "antigravity" ? null : (agent.windows[0] ?? null));
+    if (!primaryWin) {
+      if (prefs.viewMode !== "detailed" || agent.windows.length === 0) continue;
+    }
 
-    const selectedWindows = prefs.viewMode === "detailed" ? agent.windows : [primaryWin];
+    const selectedWindows =
+      prefs.viewMode === "detailed" ? agent.windows : primaryWin ? [primaryWin] : [];
+    const barSourceWin = primaryWin ?? agent.windows[0];
+    if (!barSourceWin || selectedWindows.length === 0) continue;
     const windows: QuotaStatusBarWindowItem[] = [];
-    let segmentTone: QuotaTone = primaryWin.tone;
+    let segmentTone: QuotaTone = barSourceWin.tone;
 
     for (const win of selectedWindows) {
       const displayPercent = getQuotaDisplayPercent(win, prefs.percentMode);
@@ -908,8 +934,8 @@ export function buildQuotaStatusBarDisplay(
       brandProvider: agent.brandProvider,
       displayName: agent.displayName,
       tone: segmentTone,
-      barWidthPercent: getQuotaBarWidthPercent(primaryWin, prefs.percentMode),
-      primaryPercent: getQuotaDisplayPercent(primaryWin, prefs.percentMode),
+      barWidthPercent: getQuotaBarWidthPercent(barSourceWin, prefs.percentMode),
+      primaryPercent: getQuotaDisplayPercent(barSourceWin, prefs.percentMode),
       windows,
       summaryText: windows.map((w) => w.text).join(" · "),
     });

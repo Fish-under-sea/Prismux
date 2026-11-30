@@ -890,13 +890,15 @@ html[data-pmx-theme='light'] .pmx-wp-card-divider {
 .pmx-wp-switch-track::before {
   content: "";
   position: absolute;
-  top: 50%;
+  top: 0;
+  bottom: 0;
   left: 6px;
+  margin-top: auto;
+  margin-bottom: auto;
   width: 2px;
   height: 6px;
   border-radius: 999px;
-  transform: translateY(-50%);
-  background: color-mix(in srgb, var(--pmx-wp-accent-ink, #ffffff) 78%, transparent);
+  background: rgba(255, 255, 255, 0.86);
   opacity: 0;
   pointer-events: none;
   transition: opacity 150ms ease;
@@ -952,7 +954,7 @@ html[data-pmx-theme="light"] .pmx-wp-switch input:checked + .pmx-wp-switch-track
 }
 
 .pmx-wp-switch input:checked + .pmx-wp-switch-track::before {
-  opacity: 0.8;
+  opacity: 1;
 }
 
 .pmx-wp-switch:hover input:checked:not(:disabled) + .pmx-wp-switch-track {

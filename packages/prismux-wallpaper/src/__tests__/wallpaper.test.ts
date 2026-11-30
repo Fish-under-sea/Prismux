@@ -2018,6 +2018,7 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
       (cssNoComments.match(/\}/g) ?? []).length,
     );
     assert.match(panelCss, /\.pmx-wp-switch-track::before/);
+    assert.match(panelCss, /\.pmx-wp-switch-track::before[\s\S]*?background:\s*rgba\(255, 255, 255, 0\.86\)/);
     assert.match(
       panelCss,
       /color-mix\(\s*in srgb,\s*var\(--pmx-accent, var\(--pmx-wp-accent, #3b82f6\)\) 76%,\s*#0b0f17 24%\s*\)/,

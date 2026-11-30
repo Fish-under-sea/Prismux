@@ -22,8 +22,8 @@ function Switch({
         // ON track: layered sculpted accent fill (preserves semantic bg-primary while tempering neon saturation with a depth glaze + luminous inner bevel)
         "data-checked:bg-primary data-checked:[background-image:linear-gradient(180deg,rgba(11,15,23,0.28)_0%,rgba(11,15,23,0.18)_58%,rgba(255,255,255,0.08)_100%)] data-checked:shadow-[inset_0_1px_2px_rgba(0,0,0,0.26),inset_0_0_0_1px_color-mix(in_srgb,var(--pmx-accent,var(--primary))_45%,rgba(255,255,255,0.35))]",
         "not-data-disabled:hover:data-checked:brightness-[1.06]",
-        // Restrained left micro ON bar for non-color-only state reinforcement
-        "before:pointer-events-none before:absolute before:top-1/2 before:left-[6px] before:h-[7px] before:w-[2px] before:-translate-y-1/2 before:rounded-full before:bg-[color-mix(in_srgb,var(--pmx-accent-ink,#ffffff)_78%,transparent)] before:opacity-0 before:transition-opacity before:duration-150 motion-reduce:before:transition-none data-checked:not-data-[mixed]:before:opacity-80",
+        // Centered white micro ON bar (matching .pmx-appearance .pmx-switch; uses inset-y-0 + my-auto to avoid Tailwind v4 translate + CSS transform double-offset)
+        "before:pointer-events-none before:absolute before:inset-y-0 before:left-[6px] before:my-auto before:h-[7px] before:w-[2px] before:rounded-full before:bg-white/85 before:opacity-0 before:transition-opacity before:duration-150 motion-reduce:before:transition-none data-checked:not-data-[mixed]:before:opacity-100",
         // Mixed (indeterminate) track: neutral recessed groove
         "data-[mixed]:bg-[rgba(15,23,42,0.18)] data-[mixed]:[background-image:none] data-[mixed]:shadow-[inset_0_1px_2px_rgba(15,23,42,0.16),inset_0_0_0_1px_rgba(15,23,42,0.24)] dark:data-[mixed]:bg-[rgba(255,255,255,0.16)] dark:data-[mixed]:shadow-[inset_0_1px_2px_rgba(0,0,0,0.34),inset_0_0_0_1px_rgba(255,255,255,0.26)]",
         // Disabled state

@@ -1320,6 +1320,30 @@ describe("quotaStatus.logic & QuotaStatusPopover 3-view parity (Fig 1/3/4/5)", (
     });
     expect(compactUsed?.segments[0]?.windows.map((w) => w.text)).toEqual(["Gemini 周 7%"]);
 
+    // Regression: even when Claude/GPT 5h hits 100% (critical), AGY compact mode MUST display Gemini only
+    const claudeExhaustedSummary = aggregateQuotaSummary(
+      {
+        ...daemonQuota,
+        antigravity: {
+          ...daemonQuota.antigravity,
+          windows: daemonQuota.antigravity.windows.map((w) =>
+            w.id === "claude-gpt:5h" ? { ...w, usedPercent: 100, remainingPercent: 0 } : w,
+          ),
+        },
+      },
+      upstreamProviders,
+      now,
+    );
+    expect(buildQuotaStatusBarPill(claudeExhaustedSummary, "used")?.text).toBe("已用 Gemini 周 7%");
+    const compactWhenClaudeExhausted = buildQuotaStatusBarDisplay(claudeExhaustedSummary, {
+      viewMode: "compact",
+      percentMode: "used",
+    });
+    expect(compactWhenClaudeExhausted?.segments[0]?.windows.map((w) => w.text)).toEqual([
+      "Gemini 周 7%",
+    ]);
+    expect(compactWhenClaudeExhausted?.fullText).not.toContain("Claude/GPT");
+
     const emptySummary = aggregateQuotaSummary(null, [], now);
     expect(
       buildQuotaStatusBarDisplay(emptySummary, { viewMode: "detailed", percentMode: "used" }),
