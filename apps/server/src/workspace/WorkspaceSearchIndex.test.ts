@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFSP from "node:fs/promises";
 import {
   FileFinder,
   type FileItem,
@@ -9,7 +11,10 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
-import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@prismux/core-shared/projectFavicon";
+import {
+  PROJECT_FAVICON_EXTENSIONS,
+  isProjectFaviconPath,
+} from "@prismux/core-shared/projectFavicon";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { ChildProcessSpawner } from "effect/process";
@@ -22,6 +27,11 @@ import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, readdir: vi.fn(actual.readdir) };
+});
 
 const testLayer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
@@ -571,11 +581,13 @@ it.effect("reads symlinks again after the watcher reports a change", () =>
       notifyWatchers([{ kind: "modified", path: path.join(cwd, "a.ts") }]);
       const afterEdit = yield* listedPaths(searchIndex);
       notifyWatchers([{ kind: "created", path: path.join(cwd, "new-link.ts") }]);
+      yield* TestClock.adjust("500 millis");
       const afterNotice = yield* listedPaths(searchIndex);
       // fff reports a link replaced in place as modified.
       yield* fileSystem.remove(path.join(cwd, "new-link.ts"));
       yield* fileSystem.symlink(outside, path.join(cwd, "new-link.ts"));
       notifyWatchers([{ kind: "modified", path: path.join(cwd, "new-link.ts") }]);
+      yield* TestClock.adjust("500 millis");
       const afterReplace = yield* listedPaths(searchIndex);
 
       expect(concurrent).toEqual(Array.from({ length: 8 }, () => ["old-link.ts"]));
@@ -583,7 +595,8 @@ it.effect("reads symlinks again after the watcher reports a change", () =>
       expect(afterEdit).toEqual(["old-link.ts"]);
       expect(afterNotice).toEqual(["new-link.ts"]);
       expect(afterReplace).toEqual([]);
-      expect(directorySearch).toHaveBeenCalledTimes(3);
+      // Incremental directory refresh avoids re-listing every indexed directory via directorySearch.
+      expect(directorySearch).toHaveBeenCalledTimes(1);
     }),
   ).pipe(Effect.provide(testLayer)),
 );
@@ -616,6 +629,7 @@ it.effect("answers from the last symlink scan while a slow rescan runs", () =>
       holdIgnoreChecks = true;
       yield* fileSystem.symlink("a.ts", path.join(cwd, "new-link.ts"));
       notifyWatchers([{ kind: "created", path: path.join(cwd, "new-link.ts") }]);
+      yield* TestClock.adjust("500 millis");
       const duringRescan = yield* Effect.forkChild(listedPaths(searchIndex));
       yield* TestClock.adjust("1 second");
       expect(yield* Fiber.join(duringRescan)).toEqual(["old-link.ts"]);
@@ -816,19 +830,102 @@ it.live.each([
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
-it.effect("degrades cleanly with WorkspaceSearchIndexCreateFailed when ffi-rs / @ff-labs/fff-node cannot load", () =>
+it.effect(
+  "degrades cleanly with WorkspaceSearchIndexCreateFailed when ffi-rs / @ff-labs/fff-node cannot load",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const error = yield* WorkspaceSearchIndex.make("/workspace/missing-fff").pipe(
+          Effect.provideService(WorkspaceSearchIndex.FffModuleLoaderRef, () => {
+            throw new Error("Cannot find module 'ffi-rs'");
+          }),
+          Effect.flip,
+        );
+
+        expect(error).toBeInstanceOf(WorkspaceSearchIndex.WorkspaceSearchIndexCreateFailed);
+        expect(error._tag).toBe("WorkspaceSearchIndexCreateFailed");
+        expect(error.reason).toContain("Cannot find module 'ffi-rs'");
+      }),
+    ).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "incrementally rescans only affected parent directories on watch events and debounces bursts within 500ms",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "prismux-symlink-inc-" });
+        for (const dir of ["dir-a", "dir-b", "dir-c"]) {
+          yield* fileSystem.makeDirectory(path.join(cwd, dir), { recursive: true });
+          yield* fileSystem.writeFileString(path.join(cwd, dir, "file.ts"), "");
+        }
+        const readdirMock = vi.mocked(NodeFSP.readdir);
+        const { directorySearch, notifyWatchers } = fakeSymlinkFinder(["dir-a", "dir-b", "dir-c"]);
+
+        const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
+        readdirMock.mockClear();
+        expect(yield* listedPaths(searchIndex)).toEqual([]);
+        expect(directorySearch).toHaveBeenCalledTimes(1);
+        expect(readdirMock.mock.calls.length).toBe(4);
+
+        // Zero-overhead fast path: 0 symlinks and no new watch events triggers zero readdir calls.
+        readdirMock.mockClear();
+        expect(yield* listedPaths(searchIndex)).toEqual([]);
+        expect((yield* searchIndex.search("file", 10)).entries).toEqual([]);
+        expect(readdirMock).not.toHaveBeenCalled();
+        expect(directorySearch).toHaveBeenCalledTimes(1);
+
+        // Burst of creates inside dir-a is debounced for 500ms and only rescans dir-a (never dir-b/dir-c).
+        notifyWatchers([{ kind: "created", path: path.join(cwd, "dir-a", "one.ts") }]);
+        expect(yield* listedPaths(searchIndex)).toEqual([]);
+        expect(readdirMock).not.toHaveBeenCalled();
+
+        yield* TestClock.adjust("300 millis");
+        notifyWatchers([{ kind: "created", path: path.join(cwd, "dir-a", "two.ts") }]);
+        yield* TestClock.adjust("300 millis");
+        expect(yield* listedPaths(searchIndex)).toEqual([]);
+        expect(readdirMock).not.toHaveBeenCalled();
+
+        yield* TestClock.adjust("200 millis");
+        expect(yield* listedPaths(searchIndex)).toEqual([]);
+        expect(directorySearch).toHaveBeenCalledTimes(1);
+        expect(readdirMock.mock.calls.map(([target]) => String(target))).toEqual([
+          path.join(cwd, "dir-a"),
+        ]);
+
+        // .gitignore / .ignore change still triggers full re-evaluation after debounce.
+        readdirMock.mockClear();
+        notifyWatchers([{ kind: "modified", path: path.join(cwd, ".gitignore") }]);
+        yield* TestClock.adjust("500 millis");
+        expect(yield* listedPaths(searchIndex)).toEqual([]);
+        expect(directorySearch).toHaveBeenCalledTimes(2);
+        expect(readdirMock.mock.calls.length).toBe(4);
+      }),
+    ).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("reuses unwatched symlink scan for 20 seconds before expiring", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const error = yield* WorkspaceSearchIndex.make("/workspace/missing-fff").pipe(
-        Effect.provideService(WorkspaceSearchIndex.FffModuleLoaderRef, () => {
-          throw new Error("Cannot find module 'ffi-rs'");
-        }),
-        Effect.flip,
-      );
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "prismux-symlink-ttl-" });
+      yield* fileSystem.makeDirectory(path.join(cwd, "src"));
+      const { directorySearch } = fakeSymlinkFinder(["src"], { watchFailures: 1 });
 
-      expect(error).toBeInstanceOf(WorkspaceSearchIndex.WorkspaceSearchIndexCreateFailed);
-      expect(error._tag).toBe("WorkspaceSearchIndexCreateFailed");
-      expect(error.reason).toContain("Cannot find module 'ffi-rs'");
+      const searchIndex = yield* WorkspaceSearchIndex.make(cwd);
+      expect(yield* listedPaths(searchIndex)).toEqual([]);
+      expect(directorySearch).toHaveBeenCalledTimes(1);
+
+      yield* TestClock.adjust("19 seconds");
+      expect(yield* listedPaths(searchIndex)).toEqual([]);
+      expect(directorySearch).toHaveBeenCalledTimes(1);
+
+      yield* TestClock.adjust("1 second");
+      expect(yield* listedPaths(searchIndex)).toEqual([]);
+      expect(directorySearch).toHaveBeenCalledTimes(2);
     }),
   ).pipe(Effect.provide(testLayer)),
 );

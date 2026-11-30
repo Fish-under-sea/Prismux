@@ -32,7 +32,10 @@ import type {
   ProjectSearchEntriesResult,
 } from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
-import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@prismux/core-shared/projectFavicon";
+import {
+  PROJECT_FAVICON_EXTENSIONS,
+  isProjectFaviconPath,
+} from "@prismux/core-shared/projectFavicon";
 import { scoreSubsequenceMatch } from "@prismux/core-shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -71,11 +74,20 @@ const GIT_GREP_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const CONTENT_LINE_MAX_LENGTH = 512;
 const SYMLINK_SCAN_CONCURRENCY = 16;
 // A scan no watcher can invalidate is reused this long, so typing does not rescan every folder.
-const UNWATCHED_SYMLINK_SCAN_TTL_MS = 2_000;
+const UNWATCHED_SYMLINK_SCAN_TTL_MS = 20_000;
+// Coalesce bursts of filesystem watch events before incrementally refreshing affected directories.
+const SYMLINK_WATCH_DEBOUNCE_MS = 500;
 // A rescan that outlasts this leaves the read on the previous scan.
 const SYMLINK_RESCAN_WAIT = "5 millis";
 // Each page is a synchronous native call; small pages let searches run between them.
 const SYMLINK_DIRECTORY_PAGE_SIZE = 1_000;
+const EMPTY_SYMLINK_RESULT: {
+  readonly entries: ReadonlyArray<ProjectEntry>;
+  readonly linkPaths: ReadonlySet<string>;
+} = {
+  entries: [],
+  linkPaths: new Set(),
+};
 
 export class WorkspaceSearchIndexCreateFailed extends Schema.TaggedError<WorkspaceSearchIndexCreateFailed>()(
   "WorkspaceSearchIndexCreateFailed",
@@ -429,8 +441,9 @@ const scanDirectory = Effect.fn("WorkspaceSearchIndex.scanDirectory")(function* 
 ) {
   // Effect's readDirectory returns bare names; one lstat per child would cost far more.
   const children = yield* Effect.promise(() =>
-    NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => []),
+    NodeFSP.readdir(path.join(cwd, directory), { withFileTypes: true }).catch(() => undefined),
   );
+  if (children === undefined) return undefined;
   const links: ProjectEntry[] = [];
   const linkPaths: string[] = [];
   let isRepository = false;
@@ -1028,82 +1041,180 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       .map((relativePath) => (repository ? `${repository}/${relativePath}` : relativePath));
   });
 
-  const scanSymlinkEntries = Effect.fn("WorkspaceSearchIndex.scanSymlinkEntries")(function* () {
-    const indexComplete = !(yield* isScanning);
-    const directories = yield* listIndexedDirectories();
-    const scanned = yield* Effect.forEach(
-      ["", ...directories],
-      (directory) => scanDirectory(fileSystem, path, cwd, root, directory),
-      { concurrency: SYMLINK_SCAN_CONCURRENCY },
-    );
-    const candidates = scanned.flatMap((directory) => directory.links);
-    const linkPaths = new Set(scanned.flatMap((directory) => directory.linkPaths));
-    if (candidates.length === 0) return { entries: candidates, linkPaths, indexComplete };
+  const clock = yield* Clock.Clock;
+  const scannedDirectories = new Map<string, ScannedDirectory>();
 
-    const ignoreFiles = scanned
-      .flatMap(({ directory, ignoreFile }) =>
-        ignoreFile === undefined ? [] : [{ directory, file: parseIgnoreFile(ignoreFile) }],
-      )
-      .toSorted((left, right) => right.directory.length - left.directory.length);
-    const decisions = new Map(
-      candidates.map((entry) => [entry.path, decideByIgnoreFiles(entry, ignoreFiles)]),
-    );
-    const repositories = [
-      "",
-      ...scanned.flatMap(({ directory, isRepository }) =>
-        isRepository && directory ? [directory] : [],
-      ),
-    ].toSorted((left, right) => right.length - left.length);
-    const entriesByRepository = Map.groupBy(
-      candidates.filter((entry) => decisions.get(entry.path) === undefined),
-      (entry) =>
-        repositories.find(
-          (repository) => isWithin(entry.path, repository) && entry.path !== repository,
-        ) ?? "",
-    );
-    const ignored = new Set(
-      (yield* Effect.forEach(
-        entriesByRepository,
-        ([repository, entries]) => listGitIgnored(repository, entries),
-        { concurrency: 4 },
-      )).flat(),
-    );
-    return {
-      entries: candidates.filter((entry) =>
-        decisions.get(entry.path) === undefined
-          ? !ignored.has(entry.path)
-          : decisions.get(entry.path) === "included",
-      ),
-      linkPaths,
-      indexComplete,
-    };
+  const evaluateScannedDirectories = Effect.fn("WorkspaceSearchIndex.evaluateScannedDirectories")(
+    function* (scanned: ReadonlyMap<string, ScannedDirectory>, indexComplete: boolean) {
+      const allScanned = [...scanned.values()];
+      const candidates = allScanned.flatMap((directory) => directory.links);
+      const linkPaths = new Set(allScanned.flatMap((directory) => directory.linkPaths));
+      if (candidates.length === 0) return { entries: candidates, linkPaths, indexComplete };
+
+      const ignoreFiles = allScanned
+        .flatMap(({ directory, ignoreFile }) =>
+          ignoreFile === undefined ? [] : [{ directory, file: parseIgnoreFile(ignoreFile) }],
+        )
+        .toSorted((left, right) => right.directory.length - left.directory.length);
+      const decisions = new Map(
+        candidates.map((entry) => [entry.path, decideByIgnoreFiles(entry, ignoreFiles)]),
+      );
+      const repositories = [
+        "",
+        ...allScanned.flatMap(({ directory, isRepository }) =>
+          isRepository && directory ? [directory] : [],
+        ),
+      ].toSorted((left, right) => right.length - left.length);
+      const entriesByRepository = Map.groupBy(
+        candidates.filter((entry) => decisions.get(entry.path) === undefined),
+        (entry) =>
+          repositories.find(
+            (repository) => isWithin(entry.path, repository) && entry.path !== repository,
+          ) ?? "",
+      );
+      const ignored = new Set(
+        (yield* Effect.forEach(
+          entriesByRepository,
+          ([repository, entries]) => listGitIgnored(repository, entries),
+          { concurrency: 4 },
+        )).flat(),
+      );
+      return {
+        entries: candidates.filter((entry) =>
+          decisions.get(entry.path) === undefined
+            ? !ignored.has(entry.path)
+            : decisions.get(entry.path) === "included",
+        ),
+        linkPaths,
+        indexComplete,
+      };
+    },
+  );
+
+  const scanSymlinkEntries = Effect.fn("WorkspaceSearchIndex.scanSymlinkEntries")(function* (
+    fullScan: boolean,
+    directoriesToRescan: ReadonlyArray<string>,
+  ) {
+    const indexComplete = !(yield* isScanning);
+    if (fullScan) {
+      const directories = yield* listIndexedDirectories();
+      const scanned = yield* Effect.forEach(
+        ["", ...directories],
+        (directory) => scanDirectory(fileSystem, path, cwd, root, directory),
+        { concurrency: SYMLINK_SCAN_CONCURRENCY },
+      );
+      scannedDirectories.clear();
+      for (const entry of scanned) {
+        if (entry !== undefined) scannedDirectories.set(entry.directory, entry);
+      }
+    } else if (directoriesToRescan.length > 0) {
+      const scanned = yield* Effect.forEach(
+        directoriesToRescan,
+        (directory) =>
+          scanDirectory(fileSystem, path, cwd, root, directory).pipe(
+            Effect.map((entry) => ({ directory, entry })),
+          ),
+        { concurrency: SYMLINK_SCAN_CONCURRENCY },
+      );
+      for (const { directory, entry } of scanned) {
+        if (entry === undefined) {
+          scannedDirectories.delete(directory);
+        } else {
+          scannedDirectories.set(directory, entry);
+        }
+      }
+    }
+    return yield* evaluateScannedDirectories(scannedDirectories, indexComplete);
   });
 
   // One scan runs at a time and outlives the reads that started it. Only the first read waits for
-  // it in full: after that a change or expiry marks the result stale, and reads wait briefly for
-  // the rescan before answering from the last finished one, so file churn cannot stall search.
+  // it in full: after that a change or expiry marks affected folders dirty, and reads wait briefly
+  // for the rescan before answering from the last finished one, so file churn cannot stall search.
   type SymlinkScan = Effect.Success<ReturnType<typeof scanSymlinkEntries>>;
   let lastSymlinkScan: SymlinkScan | undefined;
   let lastSymlinkScanExpiresAt: number | undefined;
   let pendingSymlinkScan: Deferred.Deferred<SymlinkScan> | undefined;
-  let symlinkScanStale = false;
+  let fullSymlinkScanRequired = true;
+  const dirtySymlinkDirectories = new Set<string>();
+  let symlinkWatchDebounceUntil: number | undefined;
   let knownLinkPaths: ReadonlySet<string> = new Set();
   const invalidateSymlinkScan = () => {
-    symlinkScanStale = true;
+    fullSymlinkScanRequired = true;
+    dirtySymlinkDirectories.clear();
+    symlinkWatchDebounceUntil = undefined;
+  };
+  const toRelativePosixPath = (absolutePath: string): string | undefined => {
+    for (const base of [cwd, root]) {
+      const relative = path.relative(base, absolutePath);
+      if (
+        relative === "" ||
+        (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+      ) {
+        return trimDirectorySeparator(toPosixPath(relative, hostIsWindows));
+      }
+    }
+    return undefined;
   };
   const isKnownLink = (absolutePath: string) =>
     [cwd, root].some((base) =>
       knownLinkPaths.has(toPosixPath(path.relative(base, absolutePath), hostIsWindows)),
     );
   const onWatchBatch = (events: ReadonlyArray<WatchEvent>) => {
-    // fff reports a link replaced in place as `modified`, so edits to known links count too.
-    const editsOnly = events.every(
-      (event) =>
-        event.kind === "modified" &&
-        !/(^|[\\/])\.(git)?ignore$/.test(event.path) &&
-        !isKnownLink(event.path),
-    );
-    if (!editsOnly) invalidateSymlinkScan();
+    let changed = false;
+    for (const event of events) {
+      const isIgnoreFile =
+        /(^|[\\/])\.(git)?ignore$/.test(event.path) ||
+        /(^|[\\/])\.git[\\/]info[\\/]exclude$/.test(event.path);
+      if (isIgnoreFile) {
+        fullSymlinkScanRequired = true;
+        dirtySymlinkDirectories.clear();
+        changed = true;
+        continue;
+      }
+      // fff reports a link replaced in place as `modified`, so edits to known links count too.
+      if (event.kind === "modified" && !isKnownLink(event.path)) {
+        continue;
+      }
+      const relativePath = toRelativePosixPath(event.path);
+      if (relativePath === undefined) {
+        fullSymlinkScanRequired = true;
+        dirtySymlinkDirectories.clear();
+        changed = true;
+        continue;
+      }
+      if (
+        relativePath === ".git" ||
+        relativePath.startsWith(".git/") ||
+        relativePath.includes("/.git/")
+      ) {
+        continue;
+      }
+      if (fullSymlinkScanRequired) {
+        changed = true;
+        continue;
+      }
+      const parentDirectory = relativePath === "" ? "" : (parentPathOf(relativePath) ?? "");
+      if (parentDirectory === "" || !isIgnoredPath(ignoredPaths, parentDirectory, hostIsWindows)) {
+        dirtySymlinkDirectories.add(parentDirectory);
+        changed = true;
+      }
+      if (relativePath !== "" && event.kind !== "modified") {
+        if (scannedDirectories.has(relativePath)) {
+          dirtySymlinkDirectories.add(relativePath);
+          changed = true;
+        }
+        const descendantPrefix = `${relativePath}/`;
+        for (const cachedDirectory of scannedDirectories.keys()) {
+          if (cachedDirectory.startsWith(descendantPrefix)) {
+            dirtySymlinkDirectories.add(cachedDirectory);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) {
+      symlinkWatchDebounceUntil = clock.currentTimeMillisUnsafe() + SYMLINK_WATCH_DEBOUNCE_MS;
+    }
   };
   // fff refuses subscriptions until its watcher is up, which can trail the initial scan, so
   // each read retries until one is in place. Subscribing waits on fff's picker lock, which its
@@ -1120,13 +1231,17 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   });
   const indexScope = yield* Effect.scope;
   const startSymlinkScan = Effect.fn("WorkspaceSearchIndex.startSymlinkScan")(function* () {
-    symlinkScanStale = false;
+    const fullScan = fullSymlinkScanRequired || lastSymlinkScan === undefined;
+    const directoriesToRescan = fullScan ? [] : [...dirtySymlinkDirectories];
+    fullSymlinkScanRequired = false;
+    dirtySymlinkDirectories.clear();
+    symlinkWatchDebounceUntil = undefined;
     const done = yield* Deferred.make<SymlinkScan>();
     pendingSymlinkScan = done;
     yield* Effect.gen(function* () {
       // Subscribing before the scan starts means no change during it goes unseen.
       const watched = yield* ensureWatching();
-      const result = yield* scanSymlinkEntries();
+      const result = yield* scanSymlinkEntries(fullScan, directoriesToRescan);
       lastSymlinkScan = result;
       knownLinkPaths = result.linkPaths;
       // Without a watcher, or before fff has seen every folder, the result is kept only briefly.
@@ -1146,15 +1261,47 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return done;
   });
   const listSymlinkEntries = Effect.fn("WorkspaceSearchIndex.listSymlinkEntries")(function* () {
+    // Zero-overhead fast path: watched, complete, known 0 symlinks, no pending events.
+    if (
+      lastSymlinkScan !== undefined &&
+      pendingSymlinkScan === undefined &&
+      lastSymlinkScanExpiresAt === undefined &&
+      !fullSymlinkScanRequired &&
+      dirtySymlinkDirectories.size === 0 &&
+      lastSymlinkScan.linkPaths.size === 0 &&
+      lastSymlinkScan.entries.length === 0
+    ) {
+      return EMPTY_SYMLINK_RESULT;
+    }
+
+    let now: number | undefined;
+    const currentTime = () =>
+      now !== undefined
+        ? Effect.succeed(now)
+        : Clock.currentTimeMillis.pipe(
+            Effect.tap((timestamp) =>
+              Effect.sync(() => {
+                now = timestamp;
+              }),
+            ),
+          );
+
     if (
       lastSymlinkScanExpiresAt !== undefined &&
-      (yield* Clock.currentTimeMillis) >= lastSymlinkScanExpiresAt
+      (yield* currentTime()) >= lastSymlinkScanExpiresAt
     ) {
-      symlinkScanStale = true;
+      fullSymlinkScanRequired = true;
+      dirtySymlinkDirectories.clear();
+      symlinkWatchDebounceUntil = undefined;
     }
-    const pending =
-      pendingSymlinkScan ??
-      (lastSymlinkScan === undefined || symlinkScanStale ? yield* startSymlinkScan() : undefined);
+
+    const hasDirty = fullSymlinkScanRequired || dirtySymlinkDirectories.size > 0;
+    const debounceElapsed =
+      symlinkWatchDebounceUntil === undefined ||
+      (yield* currentTime()) >= symlinkWatchDebounceUntil;
+    const needsScan = lastSymlinkScan === undefined || (hasDirty && debounceElapsed);
+
+    const pending = pendingSymlinkScan ?? (needsScan ? yield* startSymlinkScan() : undefined);
     let result = lastSymlinkScan;
     if (pending && result === undefined) {
       result = yield* Deferred.await(pending);
@@ -1164,6 +1311,15 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     }
     if (result === undefined)
       return yield* Effect.die("The symlink scan finished without a result.");
+    if (result.linkPaths.size === 0 && result.entries.length === 0) {
+      return EMPTY_SYMLINK_RESULT;
+    }
+    if (ignoredPaths.size === 0) {
+      return {
+        entries: result.entries,
+        linkPaths: result.linkPaths,
+      };
+    }
     return {
       // Git's ignore rules hide a link the same way searchVisible hides the files it indexes.
       entries: result.entries.filter(

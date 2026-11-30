@@ -3,8 +3,10 @@ import * as NodeFSP from "node:fs/promises";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -121,11 +123,18 @@ export class WorkspaceEntries extends Context.Service<
 /** Ignored files offered for copying; more than this is a build folder, not config. */
 const IGNORED_FILES_LIMIT = 200;
 
+/** Max concurrent `lstat` calls when sizing ignored files. */
+const IGNORED_FILES_STAT_CONCURRENCY = 16;
+
 /** Paths sent to one `git check-ignore` call when labelling a folder's children. */
 const IGNORE_CHECK_CHUNK_SIZE = 1000;
 
 /** Children classified at once when listing a folder; each symlink costs a realpath and a stat. */
 const SYMLINK_RESOLVE_BATCH_SIZE = 64;
+
+/** Short TTL cache for nested git worktree roots per normalized workspace cwd. */
+const NESTED_WORKTREE_ROOTS_TTL_MS = 20_000;
+const NESTED_WORKTREE_ROOTS_CACHE_CAPACITY = 256;
 
 const resolveBrowseTarget = Effect.fn("WorkspaceEntries.resolveBrowseTarget")(function* (
   input: FilesystemBrowseInput,
@@ -201,11 +210,25 @@ export const make = Effect.gen(function* () {
     lastSearchedAt.set(indexKey, now);
   };
 
+  interface CachedWorktreeRoots {
+    readonly realCwd: string;
+    readonly worktreeRoots: ReadonlyArray<string>;
+    readonly cachedAt: number;
+    readonly expiresAt: number;
+  }
+  const nestedWorktreeRootsCache = new Map<string, CachedWorktreeRoots>();
+  const nestedWorktreeRootsInFlight = new Map<
+    string,
+    Deferred.Deferred<CachedWorktreeRoots | undefined>
+  >();
+
   const refresh: WorkspaceEntries["Service"]["refresh"] = Effect.fn("WorkspaceEntries.refresh")(
     function* (cwd) {
       const normalizedCwd = yield* normalizeWorkspaceRoot(cwd).pipe(
         Effect.orElseSucceed(() => cwd),
       );
+      nestedWorktreeRootsCache.delete(cwd);
+      nestedWorktreeRootsCache.delete(normalizedCwd);
       for (const variant of WorkspaceSearchIndex.WORKSPACE_SEARCH_INDEX_VARIANTS) {
         const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, variant);
         if (!(yield* RcMap.has(workspaceSearchIndexes.rcMap, indexKey))) {
@@ -338,6 +361,100 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const loadNestedWorktreeRoots = Effect.fn("WorkspaceEntries.loadNestedWorktreeRoots")(function* (
+    cwd: string,
+  ): Effect.fn.Return<CachedWorktreeRoots> {
+    while (true) {
+      const now = yield* Clock.currentTimeMillis;
+      const cached = nestedWorktreeRootsCache.get(cwd);
+      if (cached !== undefined && now >= cached.cachedAt && now < cached.expiresAt) {
+        return cached;
+      }
+      const existing = nestedWorktreeRootsInFlight.get(cwd);
+      if (existing !== undefined) {
+        const shared = yield* Deferred.await(existing);
+        if (shared !== undefined) return shared;
+        continue;
+      }
+      const deferred = yield* Deferred.make<CachedWorktreeRoots | undefined>();
+      nestedWorktreeRootsInFlight.set(cwd, deferred);
+      return yield* Effect.gen(function* () {
+        const listWorktrees = (args: ReadonlyArray<string>) =>
+          vcsProcess
+            .run({
+              operation: "WorkspaceEntries.listWorktrees",
+              command: "git",
+              args: ["worktree", "list", "--porcelain", ...args],
+              cwd,
+              allowNonZeroExit: true,
+              timeoutMs: 5_000,
+            })
+            .pipe(
+              Effect.map((result) => (result.exitCode === 0 ? result.stdout : undefined)),
+              Effect.orElseSucceed(() => undefined),
+            );
+        // Only NUL framing keeps a newline in a worktree path. Pre-2.36 Git rejects `-z`.
+        const listed =
+          (yield* listWorktrees(["-z"])) ?? (yield* listWorktrees([]))?.replaceAll("\n", "\0");
+        const realCwd =
+          listed === undefined
+            ? cwd
+            : yield* Effect.promise(() => NodeFSP.realpath(cwd).catch(() => cwd));
+        const worktreeRoots =
+          listed === undefined
+            ? []
+            : listed.split("\0\0").flatMap((record) => {
+                const fields = record.split("\0");
+                const worktree = fields.find((field) => field.startsWith("worktree "));
+                // A `prunable` record's directory is gone; another checkout may now sit there.
+                if (worktree === undefined || fields.some((field) => field.startsWith("prunable")))
+                  return [];
+                const root = worktree.slice("worktree ".length);
+                const relativeRoot = path.relative(realCwd, root);
+                return relativeRoot === "" ||
+                  relativeRoot === ".." ||
+                  relativeRoot.startsWith(`..${path.sep}`) ||
+                  path.isAbsolute(relativeRoot)
+                  ? []
+                  : [relativeRoot.split(path.sep).join("/")];
+              });
+        const completedAt = yield* Clock.currentTimeMillis;
+        return {
+          realCwd,
+          worktreeRoots,
+          cachedAt: completedAt,
+          expiresAt: completedAt + NESTED_WORKTREE_ROOTS_TTL_MS,
+        } satisfies CachedWorktreeRoots;
+      }).pipe(
+        Effect.onExit((exit) =>
+          Effect.gen(function* () {
+            if (nestedWorktreeRootsInFlight.get(cwd) === deferred) {
+              nestedWorktreeRootsInFlight.delete(cwd);
+            }
+            if (Exit.isSuccess(exit)) {
+              const entry = exit.value;
+              if (nestedWorktreeRootsCache.size >= NESTED_WORKTREE_ROOTS_CACHE_CAPACITY) {
+                for (const [key, value] of nestedWorktreeRootsCache) {
+                  if (entry.cachedAt < value.cachedAt || entry.cachedAt >= value.expiresAt) {
+                    nestedWorktreeRootsCache.delete(key);
+                  }
+                }
+                if (nestedWorktreeRootsCache.size >= NESTED_WORKTREE_ROOTS_CACHE_CAPACITY) {
+                  const oldestKey = nestedWorktreeRootsCache.keys().next().value;
+                  if (oldestKey !== undefined) nestedWorktreeRootsCache.delete(oldestKey);
+                }
+              }
+              nestedWorktreeRootsCache.set(cwd, entry);
+              yield* Deferred.succeed(deferred, entry);
+            } else {
+              yield* Deferred.succeed(deferred, undefined);
+            }
+          }),
+        ),
+      );
+    }
+  });
+
   // The index skips gitignored folders, where agents often put worktrees (`.worktrees/x`).
   // A path relative to such a worktree is found only when it names an existing file exactly.
   const findNestedWorktreeFiles = Effect.fn("WorkspaceEntries.findNestedWorktreeFiles")(function* (
@@ -360,39 +477,8 @@ export const make = Effect.gen(function* () {
     ) {
       return [];
     }
-    const listWorktrees = (args: ReadonlyArray<string>) =>
-      vcsProcess
-        .run({
-          operation: "WorkspaceEntries.listWorktrees",
-          command: "git",
-          args: ["worktree", "list", "--porcelain", ...args],
-          cwd,
-          allowNonZeroExit: true,
-          timeoutMs: 5_000,
-        })
-        .pipe(
-          Effect.map((result) => (result.exitCode === 0 ? result.stdout : undefined)),
-          Effect.orElseSucceed(() => undefined),
-        );
-    // Only NUL framing keeps a newline in a worktree path. Pre-2.36 Git rejects `-z`.
-    const listed =
-      (yield* listWorktrees(["-z"])) ?? (yield* listWorktrees([]))?.replaceAll("\n", "\0");
-    if (listed === undefined) return [];
-    const realCwd = yield* Effect.promise(() => NodeFSP.realpath(cwd).catch(() => cwd));
-    const worktreeRoots = listed.split("\0\0").flatMap((record) => {
-      const fields = record.split("\0");
-      const worktree = fields.find((field) => field.startsWith("worktree "));
-      // A `prunable` record's directory is gone; another checkout may now sit there.
-      if (worktree === undefined || fields.some((field) => field.startsWith("prunable"))) return [];
-      const root = worktree.slice("worktree ".length);
-      const relativeRoot = path.relative(realCwd, root);
-      return relativeRoot === "" ||
-        relativeRoot === ".." ||
-        relativeRoot.startsWith(`..${path.sep}`) ||
-        path.isAbsolute(relativeRoot)
-        ? []
-        : [relativeRoot.split(path.sep).join("/")];
-    });
+    const { realCwd, worktreeRoots } = yield* loadNestedWorktreeRoots(cwd);
+    if (worktreeRoots.length === 0) return [];
     const matches = yield* Effect.promise(() =>
       Promise.all(
         worktreeRoots.map(async (relativeRoot) => {
@@ -636,16 +722,17 @@ export const make = Effect.gen(function* () {
         (entry) => entry.length > 0 && !entry.endsWith("/") && entry.toLowerCase().includes(query),
       )
       .toSorted();
-    const files = yield* Effect.promise(() =>
-      Promise.all(
-        paths.slice(0, IGNORED_FILES_LIMIT).map(async (relativePath) => {
+    const files = yield* Effect.forEach(
+      paths.slice(0, IGNORED_FILES_LIMIT),
+      (relativePath) =>
+        Effect.promise(async () => {
           // lstat: a symlink usually points outside the workspace, where reads refuse to go.
           const stat = await NodeFSP.lstat(path.join(normalizedCwd, relativePath)).catch(
             () => null,
           );
           return stat?.isFile() ? { path: relativePath, byteLength: stat.size } : null;
         }),
-      ),
+      { concurrency: IGNORED_FILES_STAT_CONCURRENCY },
     );
     return {
       files: files.filter((file) => file !== null),

@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - readdir with file types avoids stat(file/.git) on regular files
+import * as NodeFSP from "node:fs/promises";
+
 import {
   PROJECT_TRACKED_FOLDERS_MAX,
   type ProjectId,
@@ -15,8 +18,11 @@ import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { fromLenientJson } from "@prismux/core-shared/schemaJson";
 import { LEGACY_T3_PROJECT_FILE_NAME, PRISMUX_PROJECT_FILE_NAME } from "@prismux/core-contracts";
 import { parsePrismuxProjectFile } from "@prismux/core-shared/prismuxProjectFile";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -81,6 +87,28 @@ const DETECTION_CONCURRENCY = 8;
 const FOLDER_NAME_MAX = 128;
 const boundedName = (name: string) => name.slice(0, FOLDER_NAME_MAX).trim();
 const CODE_WORKSPACE_EXTENSION = ".code-workspace";
+const DISCOVER_FOLDERS_CACHE_TTL_MS = 5_000;
+const DISCOVER_FOLDERS_CACHE_CAPACITY = 512;
+const SKIPPED_SCAN_DIRECTORY_NAMES: ReadonlySet<string> = new Set([
+  "node_modules",
+  "dist",
+  "target",
+  "build",
+  "out",
+  "coverage",
+  "vendor",
+  ".work",
+  "venv",
+  "__pycache__",
+]);
+
+const shouldScanChildDirectoryName = (name: string): boolean =>
+  !name.startsWith(".") && !SKIPPED_SCAN_DIRECTORY_NAMES.has(name);
+
+const compareDirentName = (
+  left: { readonly name: string },
+  right: { readonly name: string },
+): number => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
 
 const decodeCodeWorkspace = Schema.decodeUnknownEffect(
   fromLenientJson(
@@ -135,13 +163,16 @@ const folderProbes = Effect.gen(function* () {
     );
 
   const childFolders = (folder: string) =>
-    fileSystem.readDirectory(folder).pipe(
-      Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      Effect.map((names) =>
-        names
-          .filter((name) => !name.startsWith(".") && name !== "node_modules")
-          .toSorted()
-          .map((name) => path.join(folder, name)),
+    Effect.promise(() => NodeFSP.readdir(folder, { withFileTypes: true }).catch(() => [])).pipe(
+      Effect.map((entries) =>
+        entries
+          .filter(
+            (entry) =>
+              (entry.isDirectory() || entry.isSymbolicLink()) &&
+              shouldScanChildDirectoryName(entry.name),
+          )
+          .toSorted(compareDirentName)
+          .map((entry) => path.join(folder, entry.name)),
       ),
     );
 
@@ -188,22 +219,25 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
-  const names = (yield* fileSystem
-    .readDirectory(root)
-    .pipe(
-      Effect.mapError(
-        () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
-      ),
-    )).toSorted();
-  const codeWorkspaceFile = names.find((name) => name.endsWith(CODE_WORKSPACE_EXTENSION)) ?? null;
+  const rootEntries = (yield* Effect.tryPromise({
+    try: () => NodeFSP.readdir(root, { withFileTypes: true }),
+    catch: () =>
+      new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
+  })).toSorted(compareDirentName);
+  const codeWorkspaceFile =
+    rootEntries.find((entry) => entry.name.endsWith(CODE_WORKSPACE_EXTENSION))?.name ?? null;
   const listed =
     codeWorkspaceFile === null ? null : yield* readCodeWorkspaceFolders(root, codeWorkspaceFile);
   // A worktree of another repository is that repository's, so only folders with their own
   // history are offered. A plain child is looked into once: wrappers keep repositories under
   // folders such as `src` or `packages`.
   const children = yield* Effect.forEach(
-    names.filter((name) => !name.startsWith(".") && name !== "node_modules"),
-    (name) => {
+    rootEntries.filter(
+      (entry) =>
+        (entry.isDirectory() || entry.isSymbolicLink()) && shouldScanChildDirectoryName(entry.name),
+    ),
+    (entry) => {
+      const name = entry.name;
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {
         if (yield* ownsHistory(folderPath)) return [{ path: folderPath, name: boundedName(name) }];
@@ -267,18 +301,36 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   };
 });
 
+interface CachedDiscoveredFolders {
+  readonly folders: ReadonlyArray<ProjectTrackedFolder>;
+  readonly cachedAt: number;
+  readonly expiresAt: number;
+}
+
+const discoverFoldersCache = new Map<string, CachedDiscoveredFolders>();
+const discoverFoldersInFlight = new Map<
+  string,
+  Deferred.Deferred<ReadonlyArray<ProjectTrackedFolder> | undefined>
+>();
+
 /**
- * The repositories inside a project folder, read from disk: the ones a scan finds there, less
- * those the project's `t3.json` leaves out. A folder outside it is never found this way, since
- * tracking one grants agents a place they could not reach before.
+ * Clears cached discovered repositories for a resolved workspace root (or all cached roots).
  */
-export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* (
+export const invalidateDiscoverFoldersCache = (workspaceRoot?: string): void => {
+  if (workspaceRoot === undefined) {
+    discoverFoldersCache.clear();
+    return;
+  }
+  discoverFoldersCache.delete(workspaceRoot);
+};
+
+const discoverFoldersUncached = Effect.fn("WorkspaceFolders.discoverUncached")(function* (
   workspaceRoot: string,
+  root: string,
 ): Effect.fn.Return<ReadonlyArray<ProjectTrackedFolder>, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { realPath, ownsHistory } = yield* folderProbes;
-  const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
   const primaryProjectFile = yield* fileSystem
     .readFileString(path.join(root, PRISMUX_PROJECT_FILE_NAME))
     .pipe(Effect.option);
@@ -319,6 +371,65 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
     { concurrency: DETECTION_CONCURRENCY },
   );
   return inside.map((folder) => ({ path: folder.path, name: folder.name, discovered: true }));
+});
+
+/**
+ * The repositories inside a project folder, read from disk with a 5s TTL + singleflight cache:
+ * the ones a scan finds there, less those the project's `prismux.json` / `t3.json` leaves out.
+ * A folder outside it is never found this way, since tracking one grants agents a place they
+ * could not reach before.
+ */
+export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* (
+  workspaceRoot: string,
+): Effect.fn.Return<ReadonlyArray<ProjectTrackedFolder>, never, FileSystem.FileSystem | Path.Path> {
+  const path = yield* Path.Path;
+  const root = path.resolve(expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory));
+  while (true) {
+    const now = yield* Clock.currentTimeMillis;
+    const cached = discoverFoldersCache.get(root);
+    if (cached !== undefined && now >= cached.cachedAt && now < cached.expiresAt) {
+      return cached.folders;
+    }
+    const existing = discoverFoldersInFlight.get(root);
+    if (existing !== undefined) {
+      const shared = yield* Deferred.await(existing);
+      if (shared !== undefined) return shared;
+      continue;
+    }
+    const deferred = yield* Deferred.make<ReadonlyArray<ProjectTrackedFolder> | undefined>();
+    discoverFoldersInFlight.set(root, deferred);
+    return yield* discoverFoldersUncached(workspaceRoot, root).pipe(
+      Effect.onExit((exit) =>
+        Effect.gen(function* () {
+          if (discoverFoldersInFlight.get(root) === deferred) {
+            discoverFoldersInFlight.delete(root);
+          }
+          if (Exit.isSuccess(exit)) {
+            const completedAt = yield* Clock.currentTimeMillis;
+            if (discoverFoldersCache.size >= DISCOVER_FOLDERS_CACHE_CAPACITY) {
+              for (const [key, entry] of discoverFoldersCache) {
+                if (completedAt < entry.cachedAt || completedAt >= entry.expiresAt) {
+                  discoverFoldersCache.delete(key);
+                }
+              }
+              if (discoverFoldersCache.size >= DISCOVER_FOLDERS_CACHE_CAPACITY) {
+                const oldestKey = discoverFoldersCache.keys().next().value;
+                if (oldestKey !== undefined) discoverFoldersCache.delete(oldestKey);
+              }
+            }
+            discoverFoldersCache.set(root, {
+              folders: exit.value,
+              cachedAt: completedAt,
+              expiresAt: completedAt + DISCOVER_FOLDERS_CACHE_TTL_MS,
+            });
+            yield* Deferred.succeed(deferred, exit.value);
+          } else {
+            yield* Deferred.succeed(deferred, undefined);
+          }
+        }),
+      ),
+    );
+  }
 });
 
 /**

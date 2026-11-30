@@ -1,15 +1,25 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { afterEach, assert, it } from "@effect/vitest";
 import { ProjectId, type ProjectTrackedFolder } from "@prismux/core-contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import * as WorkspaceFolders from "./WorkspaceFolders.ts";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, readdir: vi.fn(actual.readdir) };
+});
 
 const projectId = ProjectId.make("project:workspace-folders");
 
@@ -54,6 +64,10 @@ const makeTempDir = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    WorkspaceFolders.invalidateDiscoverFoldersCache();
+  });
   it.effect("scans child repositories and the folders a code-workspace file lists", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -184,6 +198,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         ]);
         yield* fileSystem.makeDirectory(path.join(repository("web"), ".git"), { recursive: true });
         yield* fileSystem.remove(repository("api"), { recursive: true });
+        yield* TestClock.adjust("5 seconds");
         assert.deepEqual(yield* listed, [
           ["docs", path.join(workspaceRoot, "docs")],
           ["web", repository("web")],
@@ -461,5 +476,164 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         );
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
     }),
+  );
+
+  it.effect(
+    "skips ordinary files without stat(file/.git) and skips heavy artifact directories while preserving .code-workspace",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* makeTempDir;
+
+        // Create ordinary files at root and inside nested plain directory
+        for (let i = 0; i < 12; i += 1) {
+          yield* fileSystem.writeFileString(path.join(root, `plain-${i}.ts`), "export {};\n");
+        }
+        yield* fileSystem.makeDirectory(path.join(root, "apps", "web", ".git"), {
+          recursive: true,
+        });
+        yield* fileSystem.writeFileString(path.join(root, "apps", "README.md"), "# apps\n");
+        yield* fileSystem.makeDirectory(path.join(root, "api", ".git"), { recursive: true });
+        yield* fileSystem.makeDirectory(path.join(root, "notes"), { recursive: true });
+
+        // Create heavy artifact directories containing nested .git dirs that must be skipped
+        for (const heavy of [
+          "dist",
+          "target",
+          "build",
+          "out",
+          "coverage",
+          "vendor",
+          ".work",
+          "venv",
+          "__pycache__",
+          "node_modules",
+        ]) {
+          yield* fileSystem.makeDirectory(path.join(root, heavy, "nested-repo", ".git"), {
+            recursive: true,
+          });
+          yield* fileSystem.makeDirectory(path.join(root, "apps", heavy, ".git"), {
+            recursive: true,
+          });
+        }
+
+        yield* fileSystem.writeFileString(
+          path.join(root, "team.code-workspace"),
+          JSON.stringify({ folders: [{ path: "notes", name: "Notes" }] }),
+        );
+
+        const statTargets: string[] = [];
+        const trackingFs = FileSystem.FileSystem.of({
+          ...fileSystem,
+          stat: (target) => {
+            statTargets.push(target);
+            return fileSystem.stat(target);
+          },
+        });
+
+        const scanned = yield* Effect.gen(function* () {
+          const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+          return yield* workspaceFolders.scan({ workspaceRoot: root });
+        }).pipe(
+          Effect.provide(layerFor()),
+          Effect.provideService(FileSystem.FileSystem, trackingFs),
+        );
+
+        assert.deepEqual(
+          scanned.folders.map((folder) => [folder.name, folder.path, folder.source]),
+          [
+            ["Notes", path.join(root, "notes"), "code-workspace"],
+            ["api", path.join(root, "api"), "child"],
+            ["web", path.join(root, "apps", "web"), "child"],
+          ],
+        );
+        // No ordinary file should ever be probed with stat(file/.git).
+        assert.isFalse(statTargets.some((target) => target.includes("plain-")));
+        assert.isFalse(statTargets.some((target) => target.includes("README.md")));
+        // None of the skipped artifact directories should be probed.
+        for (const heavy of [
+          "dist",
+          "target",
+          "build",
+          "out",
+          "coverage",
+          "vendor",
+          ".work",
+          "venv",
+          "__pycache__",
+          "node_modules",
+        ]) {
+          assert.isFalse(
+            statTargets.some((target) => target.split(path.sep).includes(heavy)),
+            `expected ${heavy} not to be stat-probed`,
+          );
+        }
+      }),
+  );
+
+  it.effect(
+    "caches discoverFolders for 5s TTL and deduplicates concurrent calls via singleflight",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* makeTempDir;
+        yield* fileSystem.makeDirectory(path.join(root, "src", "api", ".git"), { recursive: true });
+
+        const readdirMock = vi.mocked(NodeFSP.readdir);
+        const actualReaddir = readdirMock.getMockImplementation()!;
+        let releaseGate!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          releaseGate = resolve;
+        });
+        let rootReaddirCalls = 0;
+        vi.spyOn(NodeFSP, "readdir").mockImplementation((async (
+          target: Parameters<typeof NodeFSP.readdir>[0],
+          options?: Parameters<typeof NodeFSP.readdir>[1],
+        ) => {
+          if (String(target) === root) {
+            rootReaddirCalls += 1;
+            await gate;
+          }
+          return actualReaddir(target, options as never);
+        }) as typeof NodeFSP.readdir);
+
+        // 5 concurrent callers share a single singleflight discovery walk.
+        const concurrentFiber = yield* Effect.forkChild(
+          Effect.all(
+            Array.from({ length: 5 }, () => WorkspaceFolders.discoverFolders(root)),
+            { concurrency: "unbounded" },
+          ),
+        );
+        yield* Effect.yieldNow;
+        releaseGate();
+        const concurrentResults = yield* Fiber.join(concurrentFiber);
+        for (const result of concurrentResults) {
+          assert.deepEqual(
+            result.map((folder) => folder.path),
+            [path.join(root, "src", "api")],
+          );
+        }
+        assert.equal(rootReaddirCalls, 1);
+
+        // Within the 5s TTL window, mutating disk returns cached result without another walk.
+        yield* fileSystem.makeDirectory(path.join(root, "src", "web", ".git"), { recursive: true });
+        const cached = yield* WorkspaceFolders.discoverFolders(root);
+        assert.deepEqual(
+          cached.map((folder) => folder.path),
+          [path.join(root, "src", "api")],
+        );
+        assert.equal(rootReaddirCalls, 1);
+
+        // After 5s TTL expires, disk changes are picked up.
+        yield* TestClock.adjust("5 seconds");
+        const refreshed = yield* WorkspaceFolders.discoverFolders(root);
+        assert.deepEqual(
+          refreshed.map((folder) => folder.path),
+          [path.join(root, "src", "api"), path.join(root, "src", "web")],
+        );
+        assert.equal(rootReaddirCalls, 2);
+      }),
   );
 });

@@ -16,10 +16,11 @@ import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, readdir: vi.fn(actual.readdir) };
+  return { ...actual, readdir: vi.fn(actual.readdir), lstat: vi.fn(actual.lstat) };
 });
 
 const layerTest = Layer.empty.pipe(
@@ -448,6 +449,34 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(listed.files).toContainEqual({ path: "file-205.secret", byteLength: 1 });
       }),
     );
+
+    it.effect("bounds lstat concurrency to 16 when sizing ignored files", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ git: true });
+        yield* writeTextFile(cwd, ".gitignore", "*.secret\n");
+        for (let index = 1; index <= 48; index += 1) {
+          yield* writeTextFile(cwd, `secret-${String(index).padStart(2, "0")}.secret`, "data");
+        }
+        const actualLstat = vi.mocked(NodeFSP.lstat).getMockImplementation()!;
+        let inFlight = 0;
+        let maxInFlight = 0;
+        vi.spyOn(NodeFSP, "lstat").mockImplementation((async (
+          ...args: Parameters<typeof NodeFSP.lstat>
+        ) => {
+          maxInFlight = Math.max(maxInFlight, ++inFlight);
+          try {
+            return await actualLstat(...args);
+          } finally {
+            inFlight -= 1;
+          }
+        }) as typeof NodeFSP.lstat);
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const listed = yield* workspaceEntries.listIgnoredFiles({ cwd });
+        expect(listed.files).toHaveLength(48);
+        expect(maxInFlight).toBeLessThanOrEqual(16);
+      }),
+    );
   });
 
   describe("search", () => {
@@ -711,6 +740,142 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         for (const path of expected) {
           expect(partial.entries.map((entry) => entry.path)).not.toContain(path);
         }
+      }),
+    );
+
+    it.effect(
+      "caches nested worktree roots across repeated slash searches and invalidates on refresh",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTempDir({
+            prefix: "prismux-workspace-worktree-cache-",
+            git: true,
+          });
+          const env = {
+            ...process.env,
+            GIT_AUTHOR_NAME: "Test",
+            GIT_AUTHOR_EMAIL: "test@example.com",
+            GIT_COMMITTER_NAME: "Test",
+            GIT_COMMITTER_EMAIL: "test@example.com",
+          };
+          yield* writeTextFile(cwd, ".gitignore", ".worktrees/\n");
+          yield* git(cwd, ["add", ".gitignore"]);
+          yield* git(cwd, ["commit", "-m", "init"], env);
+          yield* git(cwd, ["worktree", "add", "-b", "wt-cache", ".worktrees/wt-cache"]);
+          yield* writeTextFile(cwd, ".worktrees/wt-cache/src/one.py", "print(1)");
+          yield* writeTextFile(cwd, ".worktrees/wt-cache/src/two.py", "print(2)");
+
+          const baseVcsProcess = yield* VcsProcess.VcsProcess;
+          let worktreeListCalls = 0;
+          const countingVcsLayer = Layer.succeed(
+            VcsProcess.VcsProcess,
+            VcsProcess.VcsProcess.of({
+              run: (input) => {
+                if (input.operation === "WorkspaceEntries.listWorktrees") {
+                  worktreeListCalls += 1;
+                }
+                return baseVcsProcess.run(input);
+              },
+            }),
+          );
+
+          yield* Effect.gen(function* () {
+            const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+            const first = yield* workspaceEntries.search({
+              cwd,
+              query: "src/one.py",
+              limit: 25,
+              kind: "file",
+            });
+            const second = yield* workspaceEntries.search({
+              cwd,
+              query: "src/two.py",
+              limit: 25,
+              kind: "file",
+            });
+            const missing = yield* workspaceEntries.search({
+              cwd,
+              query: "src/missing.py",
+              limit: 25,
+              kind: "file",
+            });
+
+            expect(first.entries).toContainEqual({
+              path: ".worktrees/wt-cache/src/one.py",
+              kind: "file",
+            });
+            expect(second.entries).toContainEqual({
+              path: ".worktrees/wt-cache/src/two.py",
+              kind: "file",
+            });
+            expect(missing.entries).toEqual([]);
+            expect(worktreeListCalls).toBe(1);
+
+            // Explicit refresh invalidates cached worktree roots.
+            yield* workspaceEntries.refresh(cwd);
+            yield* workspaceEntries.search({
+              cwd,
+              query: "src/one.py",
+              limit: 25,
+              kind: "file",
+            });
+            expect(worktreeListCalls).toBe(2);
+
+            // TTL (20s) expires and re-queries worktree roots.
+            yield* TestClock.adjust("20 seconds");
+            yield* workspaceEntries.search({
+              cwd,
+              query: "src/two.py",
+              limit: 25,
+              kind: "file",
+            });
+            expect(worktreeListCalls).toBe(3);
+          }).pipe(
+            Effect.provide(
+              Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(
+                Layer.provide(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer),
+                Layer.provide(WorkspacePaths.layer),
+                Layer.provide(countingVcsLayer),
+              ),
+            ),
+          );
+        }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    it.effect("caches empty worktree roots when no nested worktrees exist", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "prismux-workspace-no-worktree-", git: true });
+        yield* writeTextFile(cwd, "src/index.ts", "export {};");
+
+        const baseVcsProcess = yield* VcsProcess.VcsProcess;
+        let worktreeListCalls = 0;
+        const countingVcsLayer = Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) => {
+              if (input.operation === "WorkspaceEntries.listWorktrees") {
+                worktreeListCalls += 1;
+              }
+              return baseVcsProcess.run(input);
+            },
+          }),
+        );
+
+        yield* Effect.gen(function* () {
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          for (const query of ["src/a.ts", "src/b.ts", "src/c/d.ts"]) {
+            yield* workspaceEntries.search({ cwd, query, limit: 10, kind: "file" });
+          }
+          expect(worktreeListCalls).toBe(1);
+        }).pipe(
+          Effect.provide(
+            Layer.effect(WorkspaceEntries.WorkspaceEntries, WorkspaceEntries.make).pipe(
+              Layer.provide(WorkspaceSearchIndex.WorkspaceSearchIndexMap.layer),
+              Layer.provide(WorkspacePaths.layer),
+              Layer.provide(countingVcsLayer),
+            ),
+          ),
+        );
       }),
     );
 
