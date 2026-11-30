@@ -8,7 +8,11 @@ import {
   EncryptedPluginCredentialStore,
   type CordisPluginModule,
 } from "@prismux/cordis-kernel";
-import { ObsidianVaultImporterImpl, SqliteMemoryStore } from "@prismux/memory-core";
+import {
+  ObsidianVaultImporterImpl,
+  SessionMemoryRecallCache,
+  SqliteMemoryStore,
+} from "@prismux/memory-core";
 import {
   BRAND,
   DEFAULT_APP_VERSION,
@@ -33,6 +37,7 @@ import { DesktopIpcDispatchHub } from "./dispatch/DesktopIpcDispatchHub.js";
 import { TaskDispatchRouter } from "./dispatch/TaskDispatchRouter.js";
 import { HandoffEngine } from "./handoff/HandoffEngine.js";
 import { LifecycleHookBus } from "./hooks/LifecycleHookBus.js";
+import { MemoryHttpService } from "./memory/MemoryHttpHandlers.js";
 import { PersistentPtyPool } from "./pty/PersistentPtyPool.js";
 import { WorktreeSandbox } from "./sandbox/WorktreeSandbox.js";
 import { SubscriptionOrchestrationGuard } from "./security/AntigravityPolicyGuard.js";
@@ -69,6 +74,7 @@ export * from "./dispatch/TaskDispatchRouter.js";
 export * from "./pty/PersistentPtyPool.js";
 export * from "./handoff/HandoffEngine.js";
 export * from "./hooks/LifecycleHookBus.js";
+export * from "./memory/MemoryHttpHandlers.js";
 export * from "./sandbox/WorktreeSandbox.js";
 export * from "./security/AntigravityPolicyGuard.js";
 export * from "./security/AntigravityPolicyStore.js";
@@ -242,6 +248,8 @@ export class PrismuxDaemon {
   readonly pluginInstaller: CordisStreamingInstaller;
   readonly appUpdater: AppUpdater;
   readonly memoryStore: SqliteMemoryStore;
+  readonly memoryRecallCache: SessionMemoryRecallCache;
+  readonly memoryHttpService: MemoryHttpService;
   readonly obsidianImporter: ObsidianVaultImporterImpl;
   readonly syncVault: SyncVaultEngine;
   readonly wallpaperService: WallpaperMediaService;
@@ -366,6 +374,7 @@ export class PrismuxDaemon {
       embeddingDimensions: 768,
       enableWal: true,
     });
+    this.memoryRecallCache = new SessionMemoryRecallCache(this.memoryStore);
     this.obsidianImporter = new ObsidianVaultImporterImpl(this.memoryStore, this.machineId);
     this.handoffEngine = new HandoffEngine({
       onPersistHandoffNote: async (note) => {
@@ -421,6 +430,13 @@ export class PrismuxDaemon {
 
     this.pairingManager = new PairingManager({
       initialAuthToken: options.authToken,
+    });
+
+    this.memoryHttpService = new MemoryHttpService({
+      dataDir: options.dataDir,
+      memoryStore: this.memoryStore,
+      recallCache: this.memoryRecallCache,
+      pairingManager: this.pairingManager,
     });
 
     this.appearanceStore = new AppearanceConfigStore({
@@ -532,6 +548,7 @@ export class PrismuxDaemon {
       onTogglePlugin: (pluginId, enabled) => this.togglePlugin(pluginId, enabled),
       appUpdater: this.appUpdater,
       memoryStore: this.memoryStore,
+      memoryHttpService: this.memoryHttpService,
       obsidianImporter: this.obsidianImporter,
       handoffEngine: this.handoffEngine,
       hookBus: this.hookBus,

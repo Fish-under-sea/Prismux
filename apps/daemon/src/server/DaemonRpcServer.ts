@@ -53,6 +53,7 @@ import {
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { HandoffEngine, HandoffTranscriptMessage } from "../handoff/HandoffEngine.js";
 import type { LifecycleHookBus } from "../hooks/LifecycleHookBus.js";
+import { handleMemoryExtraRoute, MemoryHttpService } from "../memory/MemoryHttpHandlers.js";
 import type { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
 import type { CliUpdateService } from "../system/CliUpdateService.js";
 import type { OfficialQuotaService } from "../system/OfficialQuotaService.js";
@@ -108,6 +109,7 @@ export interface DaemonRpcServerOptions {
   ) => Promise<{ pluginId: string; enabled: boolean }>;
   appUpdater?: AppUpdater;
   memoryStore?: SqliteMemoryStore;
+  memoryHttpService?: MemoryHttpService;
   obsidianImporter?: ObsidianVaultImporterImpl;
   handoffEngine?: HandoffEngine;
   hookBus?: LifecycleHookBus;
@@ -516,6 +518,7 @@ export class DaemonRpcServer {
     | undefined;
   private readonly appUpdater: AppUpdater | undefined;
   private readonly memoryStore: SqliteMemoryStore | undefined;
+  private readonly memoryHttpService: MemoryHttpService | undefined;
   private readonly obsidianImporter: ObsidianVaultImporterImpl | undefined;
   private readonly handoffEngine: HandoffEngine | undefined;
   private readonly hookBus: LifecycleHookBus | undefined;
@@ -566,6 +569,14 @@ export class DaemonRpcServer {
     this.onTogglePlugin = options.onTogglePlugin;
     this.appUpdater = options.appUpdater;
     this.memoryStore = options.memoryStore;
+    this.memoryHttpService =
+      options.memoryHttpService ??
+      (options.memoryStore !== undefined
+        ? new MemoryHttpService({
+            memoryStore: options.memoryStore,
+            pairingManager: options.pairingManager,
+          })
+        : undefined);
     this.obsidianImporter = options.obsidianImporter;
     this.handoffEngine = options.handoffEngine;
     this.hookBus = options.hookBus;
@@ -1672,8 +1683,27 @@ export class DaemonRpcServer {
           "Business routes service is not configured.",
         );
       }
-      const stats = await this.businessService.getMemoryStats(trustedCallerScope);
+      const rawStats = await this.businessService.getMemoryStats(trustedCallerScope);
+      const stats = this.memoryHttpService
+        ? this.memoryHttpService.enrichStatsPayload(rawStats, trustedCallerScope)
+        : rawStats;
       writeJsonResponse(res, 200, stats);
+      return true;
+    }
+
+    if (
+      await handleMemoryExtraRoute({
+        method,
+        pathname,
+        req,
+        res,
+        memoryHttpService: this.memoryHttpService,
+        authenticate: () => this.authenticateHttpRequest(req, res),
+        readJsonBody: () => readJsonBody(req),
+        writeJson: (statusCode, payload) => writeJsonResponse(res, statusCode, payload),
+        onMutated: () => this.diagnosticsService?.clearCache(),
+      })
+    ) {
       return true;
     }
 
