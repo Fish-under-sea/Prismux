@@ -10,6 +10,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -44,11 +45,14 @@ const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
 const VCS_STATUS_CACHE_CAPACITY = 256;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
+const HEAD_WATCH_DEBOUNCE = Duration.millis(150);
+const CHECKOUT_REFRESH_MAX_RETRIES = 6;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.
 const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
   Schedule.modifyDelay(({ duration }) =>
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
   ),
+  Schedule.upTo({ times: CHECKOUT_REFRESH_MAX_RETRIES }),
 );
 const MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH = 128;
 
@@ -259,6 +263,7 @@ const normalizeCwd = (cwd: string) =>
 /** @public */
 export const make = Effect.gen(function* () {
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
+  const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const autoPullPolicy = yield* VcsAutoPullPolicy;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
@@ -811,6 +816,28 @@ export const make = Effect.gen(function* () {
       );
     });
 
+  const waitUntilAutomaticFetchEnabled = Effect.gen(function* () {
+    if (Option.isNone(serverSettingsOption)) {
+      // No settings change stream in scope; stay parked without periodic timer wakeups.
+      return yield* Effect.never;
+    }
+    const serverSettings = serverSettingsOption.value;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const changes = yield* serverSettings.subscribeChanges;
+        // Re-check after subscribing so a settings update before subscription is never missed.
+        if (!Duration.isZero(yield* automaticFetchInterval)) return;
+        yield* changes.pipe(
+          Stream.filterEffect(() =>
+            automaticFetchInterval.pipe(Effect.map((interval) => !Duration.isZero(interval))),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      }),
+    );
+  });
+
   // A subscription owns this loop; keep each poll's spans out of a never-ending parent span.
   const makeRemoteRefreshLoop = Effect.fnUntraced(function* (
     cwd: string,
@@ -820,79 +847,82 @@ export const make = Effect.gen(function* () {
     const consecutiveFailuresRef = yield* Ref.make(0);
     const needsInitialRefreshRef = yield* Ref.make(refreshImmediately);
     const refsAtLocalReadRef = yield* Ref.make<string | null>(null);
-    const refreshRemoteStatusIfEnabled = Effect.gen(function* () {
-      const configuredInterval = yield* automaticFetchInterval;
-      const activeInterval = Duration.isZero(configuredInterval)
-        ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL
-        : configuredInterval;
-      const needsInitialRefresh = yield* Ref.get(needsInitialRefreshRef);
-      if (Duration.isZero(configuredInterval) && !needsInitialRefresh) {
-        return activeInterval;
-      }
+    const refreshRemoteStatusIfEnabled: Effect.Effect<Duration.Duration | null> = Effect.gen(
+      function* () {
+        const configuredInterval = yield* automaticFetchInterval;
+        const activeInterval = Duration.isZero(configuredInterval)
+          ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL
+          : configuredInterval;
+        const needsInitialRefresh = yield* Ref.get(needsInitialRefreshRef);
+        if (Duration.isZero(configuredInterval) && !needsInitialRefresh) {
+          return null;
+        }
 
-      const demandCwds = yield* Ref.get(demandCwdsRef);
-      const shouldRun =
-        needsInitialRefresh ||
-        (yield* Effect.forEach(
-          [...demandCwds.keys()],
-          (demandCwd) =>
-            backgroundPolicy.shouldRunScopeWork({
-              type: "vcs-status",
-              cwd: demandCwd,
-            }),
-          { concurrency: "unbounded" },
-        )).some(Boolean);
-      if (!shouldRun) {
-        return activeInterval;
-      }
+        const demandCwds = yield* Ref.get(demandCwdsRef);
+        const shouldRun =
+          needsInitialRefresh ||
+          (yield* Effect.forEach(
+            [...demandCwds.keys()],
+            (demandCwd) =>
+              backgroundPolicy.shouldRunScopeWork({
+                type: "vcs-status",
+                cwd: demandCwd,
+              }),
+            { concurrency: "unbounded" },
+          )).some(Boolean);
+        if (!shouldRun) {
+          return activeInterval;
+        }
 
-      const exit = yield* refreshRemoteStatus(cwd, {
-        refreshUpstream: !Duration.isZero(configuredInterval),
-        policyCwds: [...demandCwds.keys()],
-        refsAtLocalRead: refsAtLocalReadRef,
-      }).pipe(Effect.exit);
-      if (Exit.isSuccess(exit)) {
-        yield* Ref.set(needsInitialRefreshRef, false);
-        yield* Ref.set(consecutiveFailuresRef, 0);
-        return activeInterval;
-      }
+        const exit = yield* refreshRemoteStatus(cwd, {
+          refreshUpstream: !Duration.isZero(configuredInterval),
+          policyCwds: [...demandCwds.keys()],
+          refsAtLocalRead: refsAtLocalReadRef,
+        }).pipe(Effect.exit);
+        if (Exit.isSuccess(exit)) {
+          yield* Ref.set(needsInitialRefreshRef, false);
+          yield* Ref.set(consecutiveFailuresRef, 0);
+          const latestInterval = yield* automaticFetchInterval;
+          return Duration.isZero(latestInterval) ? null : latestInterval;
+        }
 
-      const interruptionReasons = exit.cause.reasons.filter(Cause.isInterruptReason);
-      if (interruptionReasons.length > 0) {
-        return yield* Effect.failCause(Cause.fromReasons<never>(interruptionReasons));
-      }
+        const interruptionReasons = exit.cause.reasons.filter(Cause.isInterruptReason);
+        if (interruptionReasons.length > 0) {
+          return yield* Effect.failCause(Cause.fromReasons<never>(interruptionReasons));
+        }
 
-      const consecutiveFailures = yield* Ref.updateAndGet(
-        consecutiveFailuresRef,
-        (count) => count + 1,
-      );
-      const nextDelay = remoteRefreshFailureDelay(consecutiveFailures, activeInterval);
-      yield* Effect.logWarning("VCS remote status refresh failed", {
-        cwdLength: cwd.length,
-        ...remoteRefreshFailureDiagnostics(exit.cause),
-        consecutiveFailures,
-        nextDelayMs: Duration.toMillis(nextDelay),
-      });
-      return nextDelay;
-    });
+        const consecutiveFailures = yield* Ref.updateAndGet(
+          consecutiveFailuresRef,
+          (count) => count + 1,
+        );
+        const nextDelay = remoteRefreshFailureDelay(consecutiveFailures, activeInterval);
+        yield* Effect.logWarning("VCS remote status refresh failed", {
+          cwdLength: cwd.length,
+          ...remoteRefreshFailureDiagnostics(exit.cause),
+          consecutiveFailures,
+          nextDelayMs: Duration.toMillis(nextDelay),
+        });
+        return nextDelay;
+      },
+    );
 
     if (!refreshImmediately) {
       const configuredInterval = yield* automaticFetchInterval;
-      yield* Effect.sleep(
-        Duration.isZero(configuredInterval)
-          ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL
-          : configuredInterval,
-      );
+      if (Duration.isZero(configuredInterval)) {
+        yield* waitUntilAutomaticFetchEnabled;
+      } else {
+        yield* Effect.sleep(configuredInterval);
+      }
     }
 
-    return yield* refreshRemoteStatusIfEnabled.pipe(
-      Effect.repeat(
-        Schedule.identity<Duration.Duration>().pipe(
-          Schedule.addDelay(({ output: delay }) => Effect.succeed(delay)),
-        ),
-      ),
-      Effect.asVoid,
-    );
+    while (true) {
+      const nextDelay = yield* refreshRemoteStatusIfEnabled;
+      if (nextDelay === null) {
+        yield* waitUntilAutomaticFetchEnabled;
+        continue;
+      }
+      yield* Effect.sleep(nextDelay);
+    }
   });
 
   const retainRemotePoller = Effect.fn("VcsStatusBroadcaster.retainRemotePoller")(function* (
@@ -1108,6 +1138,14 @@ export const make = Effect.gen(function* () {
     const headPath = yield* workflow.headPath(cwd);
     if (headPath === null) return;
     const headDirectory = path.dirname(headPath);
+    const normalizedHeadDirectory = path.resolve(headDirectory);
+    const headDirectoryName = path.basename(normalizedHeadDirectory);
+    const shouldCheckHeadDirectoryExists = (eventPath: string): boolean => {
+      if (eventPath === "" || eventPath === ".") return true;
+      const base = path.basename(eventPath);
+      if (base === "HEAD" || base === headDirectoryName) return true;
+      return path.resolve(headDirectory, eventPath) === normalizedHeadDirectory;
+    };
     // Git replaces HEAD by renaming HEAD.lock, which a watch on the file itself would lose.
     yield* fs
       .watch(headDirectory, {
@@ -1115,13 +1153,17 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         // On Windows a watch outlives its deleted directory and reports it ~150k times a second.
+        // Only check existence when Remove targets HEAD or the watched directory itself so lockfile
+        // churn (index.lock, HEAD.lock, FETCH_HEAD) does not trigger fs.exists on every git write.
         Stream.takeUntilEffect((event) =>
-          event._tag === "Remove"
+          event._tag === "Remove" && shouldCheckHeadDirectoryExists(event.path)
             ? fs.exists(headDirectory).pipe(Effect.map((exists) => !exists))
             : Effect.succeed(false),
         ),
         Stream.filter((event) => path.basename(event.path) === "HEAD"),
-        // A rebase moves HEAD many times; refresh once for whatever arrived during a refresh.
+        // A rebase moves HEAD many times in quick succession; debounce bursts before spawning git.
+        Stream.debounce(HEAD_WATCH_DEBOUNCE),
+        // Refresh once for whatever arrived while an earlier refresh is still in flight.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
         Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
         // Detailed status waits behind its own reads; the branch keeps up on the stage above.

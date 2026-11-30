@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import { ChildProcessSpawner } from "effect/process";
 import { VcsProcessExitError } from "@prismux/core-contracts";
 
@@ -80,6 +81,7 @@ describe("VcsDriverRegistry", () => {
         assert.equal((yield* registry.detect({ cwd: repoDir }))?.repository.rootPath, repoDir);
 
         yield* fs.remove(path.join(repoDir, ".git"), { recursive: true });
+        yield* TestClock.adjust("1 second");
 
         assert.equal(yield* registry.detect({ cwd: repoDir }), null);
         assert.equal(calls.filter((call) => call === DETECT_COMMAND).length, 2);
@@ -102,6 +104,7 @@ describe("VcsDriverRegistry", () => {
         assert.equal((yield* registry.detect({ cwd: projectDir }))?.repository.rootPath, parentDir);
 
         yield* fs.makeDirectory(path.join(projectDir, ".git"));
+        yield* TestClock.adjust("1 second");
 
         assert.equal(
           (yield* registry.detect({ cwd: projectDir }))?.repository.rootPath,
@@ -177,5 +180,89 @@ describe("VcsDriverRegistry", () => {
       );
       assert.equal(fallbackFailure._tag, "VcsProcessExitError");
     }),
+  );
+
+  it.effect(
+    "debounces readDiskState within a 1s cache window across concurrent and sequential detects",
+    () =>
+      Effect.gen(function* () {
+        const baseFs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const parentDir = yield* baseFs.makeTempDirectoryScoped({ prefix: "t3-vcs-registry-ttl-" });
+        const nestedDir = path.join(parentDir, "apps", "server");
+        yield* baseFs.makeDirectory(path.join(parentDir, ".git"));
+        yield* baseFs.makeDirectory(nestedDir, { recursive: true });
+        const calls: string[] = [];
+        let existsCalls = 0;
+
+        const countingFsLayer = Layer.succeed(
+          FileSystem.FileSystem,
+          FileSystem.FileSystem.of({
+            ...baseFs,
+            exists: (target) => {
+              existsCalls += 1;
+              return baseFs.exists(target);
+            },
+          }),
+        );
+
+        const registryLayer = Layer.effect(
+          VcsDriverRegistry.VcsDriverRegistry,
+          VcsDriverRegistry.make,
+        ).pipe(
+          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, countingFsLayer)),
+          Layer.provide(
+            Layer.mock(VcsProjectConfig.VcsProjectConfig)({
+              resolveKind: (input) => Effect.succeed(input.requestedKind ?? "auto"),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(VcsProcess.VcsProcess)({
+              run: (input) =>
+                Effect.sync(() => {
+                  const command = normalizeGitArgs(input.args).join(" ");
+                  calls.push(command);
+                  if (command === DETECT_COMMAND) {
+                    return processOutput(
+                      `true\n${parentDir}\n${path.relative(input.cwd, path.join(parentDir, ".git"))}\n`,
+                    );
+                  }
+                  return processOutput("");
+                }),
+            }),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const registry = yield* VcsDriverRegistry.VcsDriverRegistry;
+          const initial = yield* registry.detect({ cwd: nestedDir });
+          assert.equal(initial?.repository.rootPath, parentDir);
+          const afterColdDetect = existsCalls;
+          assert.isAbove(afterColdDetect, 0);
+
+          // Concurrent + sequential bursts within 1s reuse cached disk verification (0 new fs.exists).
+          const burst = yield* Effect.all(
+            Array.from({ length: 6 }, () => registry.detect({ cwd: nestedDir })),
+            { concurrency: "unbounded" },
+          );
+          for (const handle of burst) {
+            assert.equal(handle?.repository.rootPath, parentDir);
+          }
+          yield* TestClock.adjust("900 millis");
+          assert.equal(
+            (yield* registry.detect({ cwd: nestedDir }))?.repository.rootPath,
+            parentDir,
+          );
+          assert.equal(existsCalls, afterColdDetect);
+
+          // Once the 1s window elapses, readDiskState runs again.
+          yield* TestClock.adjust("100 millis");
+          assert.equal(
+            (yield* registry.detect({ cwd: nestedDir }))?.repository.rootPath,
+            parentDir,
+          );
+          assert.isAbove(existsCalls, afterColdDetect);
+        }).pipe(Effect.provide(registryLayer));
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

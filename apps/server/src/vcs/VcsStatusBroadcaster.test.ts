@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Scheduler from "effect/Scheduler";
@@ -19,19 +20,21 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import type {
   BackgroundScope,
+  ServerSettings as ServerSettingsType,
   VcsBranchStatus,
   VcsStatusLocalResult,
   VcsStatusRemoteResult,
   VcsStatusResult,
   VcsStatusStreamEvent,
 } from "@prismux/core-contracts";
-import { GitCommandError, GitManagerError } from "@prismux/core-contracts";
+import { DEFAULT_SERVER_SETTINGS, GitCommandError, GitManagerError } from "@prismux/core-contracts";
 import { applyGitStatusStreamEvent } from "@prismux/core-shared/git";
 
 import * as VcsAutomaticFetchInterval from "./VcsAutomaticFetchInterval.ts";
 import * as VcsStatusBroadcaster from "./VcsStatusBroadcaster.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { symlinksSupported } from "@prismux/core-shared/testing/symlinks";
 
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
@@ -1953,13 +1956,13 @@ describe("VcsStatusBroadcaster", () => {
         ).pipe(Effect.forkScoped);
         yield* Deferred.await(subscribed);
 
-        // What `git switch -c repro` does to HEAD, with the test clock never advanced.
+        // What `git switch -c repro` does to HEAD, with only the 150ms debounce window advancing (well below the 30s poller).
         state.currentLocalStatus = { ...baseLocalStatus, isDefaultRef: false, refName: "repro" };
         state.currentRemoteStatus = { ...baseRemoteStatus, hasUpstream: false };
         const lockPath = path.join(gitDir, "HEAD.lock");
         yield* fs.writeFileString(lockPath, "ref: refs/heads/repro\n");
         yield* fs.rename(lockPath, headPath);
-        yield* Deferred.await(checkedOut);
+        yield* awaitDebouncedHeadWatch(Deferred.await(checkedOut));
 
         assert.deepStrictEqual(
           clientStates.filter((status) => status.refName === "repro").map((status) => status.pr),
@@ -1998,7 +2001,9 @@ describe("VcsStatusBroadcaster", () => {
         yield* fs.writeFileString(lockPath, "ref: refs/heads/repro\n");
         yield* fs.rename(lockPath, headPath);
 
-        assert.deepEqual(yield* branches, [{ refName: "repro", isRepo: true }]);
+        assert.deepEqual(yield* awaitDebouncedHeadWatch(branches), [
+          { refName: "repro", isRepo: true },
+        ]);
         assert.equal(state.localStatusCalls, 0);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -2037,11 +2042,15 @@ describe("VcsStatusBroadcaster", () => {
         yield* fs.writeFileString(lockPath, "ref: refs/heads/repro\n");
         yield* fs.rename(lockPath, headPath);
 
-        assert.deepEqual(yield* branches, [{ refName: "repro", isRepo: true }]);
+        assert.deepEqual(yield* awaitDebouncedHeadWatch(branches), [
+          { refName: "repro", isRepo: true },
+        ]);
         state.currentLocalStatus = { ...baseLocalStatus, refName: "second" };
         yield* fs.writeFileString(lockPath, "ref: refs/heads/second\n");
         yield* fs.rename(lockPath, headPath);
-        assert.deepEqual(yield* branches, [{ refName: "second", isRepo: true }]);
+        assert.deepEqual(yield* awaitDebouncedHeadWatch(branches), [
+          { refName: "second", isRepo: true },
+        ]);
         yield* Deferred.succeed(resume, undefined);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -2090,6 +2099,8 @@ describe("VcsStatusBroadcaster", () => {
         state.failLocalStatus = true;
         state.currentLocalStatus = { ...baseLocalStatus, isDefaultRef: false, refName: "repro" };
         yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("150 millis");
         yield* Deferred.await(failed);
         const failedCalls = state.localStatusCalls;
 
@@ -2201,13 +2212,13 @@ describe("VcsStatusBroadcaster", () => {
         assert.strictEqual(state.headPathCalls, 2);
 
         yield* checkout("one");
-        yield* Deferred.await(first.sawRef("one"));
+        yield* awaitDebouncedHeadWatch(Deferred.await(first.sawRef("one")));
         yield* Deferred.await(second.sawRef("one"));
 
         // The replacement belongs to both subscribers, so the second leaving keeps it.
         yield* Fiber.interrupt(second.fiber);
         yield* checkout("two");
-        yield* Deferred.await(first.sawRef("two"));
+        yield* awaitDebouncedHeadWatch(Deferred.await(first.sawRef("two")));
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -2246,6 +2257,8 @@ describe("VcsStatusBroadcaster", () => {
         state.currentLocalStatus = { ...baseLocalStatus, refName: "other" };
         yield* Queue.offer(events, { _tag: "Remove", path: "HEAD.lock" });
         yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("150 millis");
         assert.deepEqual(yield* branches, [{ refName: "other", isRepo: true }]);
 
         // `git worktree remove` deletes the watched directory; Windows keeps reporting it.
@@ -2541,6 +2554,19 @@ it.effect("publishes overlapping branch reads in checkout order", () => {
   }).pipe(Effect.provide(layerTestFor(state)));
 });
 
+// Real fs.watch delivers OS events asynchronously while Stream.debounce sleeps on TestClock.
+// Advance TestClock in small ticks (far below the 30s remote poller) until the debounced event lands.
+const awaitDebouncedHeadWatch = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(effect);
+    const ticker = yield* TestClock.withLive(Effect.sleep("10 millis")).pipe(
+      Effect.andThen(TestClock.adjust("200 millis")),
+      Effect.forever,
+      Effect.forkChild,
+    );
+    return yield* Fiber.join(fiber).pipe(Effect.ensuring(Fiber.interrupt(ticker)));
+  });
+
 it.effect("does not replay older queued branches after a new subscriber snapshot", () => {
   const state = newState();
   return Effect.gen(function* () {
@@ -2573,3 +2599,180 @@ it.effect("does not replay older queued branches after a new subscriber snapshot
     yield* Fiber.join(subscriber);
   }).pipe(Effect.provide(layerTestFor(state)));
 });
+
+it.effect(
+  "watchHead skips fs.exists on git lockfile Remove noise and debounces rapid HEAD bursts within 150ms",
+  () =>
+    Effect.gen(function* () {
+      const gitDir = "/repo/.git";
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      let existsCalls = 0;
+      let branchReadCalls = 0;
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, refName: "main" },
+        currentRemoteStatus: null,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        headPath: `${gitDir}/HEAD`,
+        branchRead: () =>
+          Effect.sync(() => {
+            branchReadCalls += 1;
+            return state.currentLocalStatus.refName;
+          }),
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: () =>
+            Effect.sync(() => {
+              existsCalls += 1;
+              return true;
+            }),
+          watch: (_target, options) =>
+            Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+        }),
+      };
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const branches = yield* Stream.toPull(broadcaster.streamBranchStatus({ cwd: "/repo" }));
+        assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
+        const initialBranchReads = branchReadCalls;
+
+        // Lockfile / git temp file removals must never trigger fs.exists(headDirectory).
+        for (const noise of [
+          "index.lock",
+          "HEAD.lock",
+          "COMMIT_EDITMSG",
+          "FETCH_HEAD",
+          "ORIG_HEAD",
+        ]) {
+          yield* Queue.offer(events, { _tag: "Remove", path: noise });
+        }
+        yield* Effect.yieldNow;
+        assert.equal(existsCalls, 0);
+
+        // Rapid HEAD burst (e.g. git rebase) coalesces into a single debounced refresh after 150ms.
+        for (let step = 1; step <= 6; step += 1) {
+          state.currentLocalStatus = { ...baseLocalStatus, refName: `rebase-${step}` };
+          yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("50 millis");
+        }
+        assert.equal(branchReadCalls, initialBranchReads);
+
+        yield* TestClock.adjust("150 millis");
+        assert.deepEqual(yield* branches, [{ refName: "rebase-6", isRepo: true }]);
+        assert.equal(branchReadCalls, initialBranchReads + 1);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+);
+
+it.effect("caps checkout refresh retries at 6 attempts when local status keeps failing", () =>
+  Effect.gen(function* () {
+    const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: { ...baseLocalStatus, refName: "main" },
+      currentRemoteStatus: null,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      headPath: "/repo/.git/HEAD",
+      fileSystem: FileSystem.makeNoop({
+        realPath: (target) => Effect.succeed(target),
+        exists: () => Effect.succeed(true),
+        watch: (_target, options) =>
+          Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+      }),
+      failLocalStatus: false,
+    };
+
+    yield* Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const subscribed = yield* Deferred.make<void>();
+      yield* Stream.runForEach(
+        broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+        () => Deferred.succeed(subscribed, undefined),
+      ).pipe(Effect.forkScoped);
+      yield* Deferred.await(subscribed);
+      const callsBeforeCheckout = state.localStatusCalls;
+
+      state.failLocalStatus = true;
+      yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("150 millis");
+
+      // Advance well beyond 6 exponential retries (1+2+4+8+16+30 = 61s) to verify retries terminate.
+      for (let tick = 0; tick < 12; tick += 1) {
+        yield* TestClock.adjust("30 seconds");
+      }
+      // 1 initial attempt + 6 retries = 7 total attempts.
+      assert.strictEqual(state.localStatusCalls - callsBeforeCheckout, 7);
+    }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+  }),
+);
+
+it.effect(
+  "parks remote poller without periodic timer wakeups when automaticGitFetchInterval is 0 and resumes on settings change",
+  () =>
+    Effect.gen(function* () {
+      const settingsPubSub = yield* PubSub.unbounded<ServerSettingsType>();
+      let currentInterval = Duration.zero;
+      let intervalReads = 0;
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: baseLocalStatus,
+        currentRemoteStatus: baseRemoteStatus,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        automaticFetchInterval: Effect.sync(() => {
+          intervalReads += 1;
+          return currentInterval;
+        }),
+      };
+
+      const settingsLayer = Layer.mock(ServerSettings.ServerSettingsService)({
+        subscribeChanges: PubSub.subscribe(settingsPubSub).pipe(
+          Effect.map((subscription) => Stream.fromSubscription(subscription)),
+        ),
+      });
+
+      const testLayer = layerTestFor(state).pipe(Layer.provide(settingsLayer));
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        // Pre-populate cached remote status so streamStatus needs no initial refresh.
+        yield* broadcaster.getStatus({ cwd: "/repo" });
+        const subscribed = yield* Deferred.make<void>();
+        const remoteUpdated = yield* Deferred.make<void>();
+        yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
+          Stream.runForEach((event) => {
+            if (event._tag === "snapshot") return Deferred.succeed(subscribed, undefined);
+            if (event._tag === "remoteUpdated") return Deferred.succeed(remoteUpdated, undefined);
+            return Effect.void;
+          }),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(subscribed);
+        yield* Effect.yieldNow;
+        const readsAfterPark = intervalReads;
+        const remoteCallsAfterPark = state.remoteStatusCalls;
+
+        // Advancing hours must not wake the parked poller when automatic fetch is disabled (0).
+        for (let hour = 0; hour < 6; hour += 1) {
+          yield* TestClock.adjust("1 hour");
+        }
+        assert.strictEqual(intervalReads, readsAfterPark);
+        assert.strictEqual(state.remoteStatusCalls, remoteCallsAfterPark);
+
+        // Re-enabling automatic fetch via settings wakes the parked poller immediately.
+        state.currentRemoteStatus = remoteStatusWithPr;
+        currentInterval = Duration.seconds(30);
+        yield* PubSub.publish(settingsPubSub, DEFAULT_SERVER_SETTINGS);
+        yield* Deferred.await(remoteUpdated);
+        assert.strictEqual(state.remoteStatusCalls, remoteCallsAfterPark + 1);
+      }).pipe(Effect.provide(testLayer), Effect.scoped);
+    }),
+);

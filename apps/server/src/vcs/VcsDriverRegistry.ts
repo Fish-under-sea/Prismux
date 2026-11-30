@@ -1,4 +1,5 @@
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -14,8 +15,10 @@ import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 
 const DETECTION_CACHE_CAPACITY = 2_048;
-// Detection costs three git processes per cwd; cached hits still stat disk, so TTL bounds only undetectable changes.
+// Detection costs three git processes per cwd; cached hits re-verify disk periodically, so TTL bounds only undetectable changes.
 const DETECTION_CACHE_TTL = Duration.minutes(5);
+// Short debounce window for readDiskState so concurrent status/localStatus/currentBranch bursts avoid repeated stat walks.
+const DISK_STATE_CACHE_TTL_MS = 1_000;
 
 export interface VcsDriverResolveInput {
   readonly cwd: string;
@@ -141,6 +144,37 @@ export const make = Effect.gen(function* () {
       ).pipe(Effect.map((results) => results.every(Boolean))),
     }).pipe(Effect.orElseSucceed(() => null));
 
+  interface CachedDiskStateVerification {
+    readonly repositoryKey: string;
+    readonly verifiedAt: number;
+    readonly expiresAt: number;
+  }
+  const diskStateVerificationCache = new Map<string, CachedDiskStateVerification>();
+  const diskStateRepositoryKey = (repository: VcsRepositoryIdentity): string =>
+    `${repository.rootPath}\0${repository.metadataPath ?? ""}`;
+  const rememberDiskStateVerified = (
+    key: string,
+    repository: VcsRepositoryIdentity,
+    verifiedAt: number,
+  ) => {
+    if (diskStateVerificationCache.size >= DETECTION_CACHE_CAPACITY) {
+      for (const [entryKey, entry] of diskStateVerificationCache) {
+        if (verifiedAt < entry.verifiedAt || verifiedAt >= entry.expiresAt) {
+          diskStateVerificationCache.delete(entryKey);
+        }
+      }
+      if (diskStateVerificationCache.size >= DETECTION_CACHE_CAPACITY) {
+        const oldestKey = diskStateVerificationCache.keys().next().value;
+        if (oldestKey !== undefined) diskStateVerificationCache.delete(oldestKey);
+      }
+    }
+    diskStateVerificationCache.set(key, {
+      repositoryKey: diskStateRepositoryKey(repository),
+      verifiedAt,
+      expiresAt: verifiedAt + DISK_STATE_CACHE_TTL_MS,
+    });
+  };
+
   const detectionCache = yield* Cache.makeWith<
     string,
     { readonly handle: VcsDriverHandle; readonly gitEntries: ReadonlyArray<boolean> } | null,
@@ -150,8 +184,16 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const input = parseDetectionCacheKey(key);
         const handle = yield* detectResolvedKind(input);
-        if (handle === null) return null;
+        if (handle === null) {
+          diskStateVerificationCache.delete(key);
+          return null;
+        }
         const disk = yield* readDiskState(input.cwd, handle.repository);
+        if (disk?.repositoryOnDisk) {
+          rememberDiskStateVerified(key, handle.repository, yield* Clock.currentTimeMillis);
+        } else {
+          diskStateVerificationCache.delete(key);
+        }
         return { handle, gitEntries: disk?.gitEntries ?? [] };
       }),
     {
@@ -168,15 +210,30 @@ export const make = Effect.gen(function* () {
       const requestedKind = yield* projectConfig.resolveKind(input);
       const key = detectionCacheKey({ cwd: input.cwd, requestedKind });
       const cached = yield* Cache.get(detectionCache, key);
-      if (cached === null) return null;
+      if (cached === null) {
+        diskStateVerificationCache.delete(key);
+        return null;
+      }
+      const now = yield* Clock.currentTimeMillis;
+      const verified = diskStateVerificationCache.get(key);
+      if (
+        verified !== undefined &&
+        verified.repositoryKey === diskStateRepositoryKey(cached.handle.repository) &&
+        now >= verified.verifiedAt &&
+        now < verified.expiresAt
+      ) {
+        return cached.handle;
+      }
       const disk = yield* readDiskState(input.cwd, cached.handle.repository);
       if (
         disk?.repositoryOnDisk &&
         disk.gitEntries.length === cached.gitEntries.length &&
         disk.gitEntries.every((exists, index) => exists === cached.gitEntries[index])
       ) {
+        rememberDiskStateVerified(key, cached.handle.repository, now);
         return cached.handle;
       }
+      diskStateVerificationCache.delete(key);
       yield* Cache.invalidate(detectionCache, key);
       return (yield* Cache.get(detectionCache, key))?.handle ?? null;
     },
