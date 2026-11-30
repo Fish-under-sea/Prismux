@@ -7,6 +7,8 @@ import * as NodeZlib from "node:zlib";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  DSH_USAGE_DISK_CACHE_FILE_NAME,
+  DSH_USAGE_DISK_CACHE_SCHEMA_VERSION,
   decodeDshSessionJsonl,
   dshRateModel,
   encodeDshProjectKey,
@@ -17,6 +19,7 @@ import {
   formatDshModelId,
   makeDshTurnUsageWatcher,
   makeDshUsageFileCache,
+  resolveDefaultDshUsageCachePath,
   resolveDshHomeDir,
   scanDshUsageFiles,
   scanDshUsageRecords,
@@ -1554,6 +1557,237 @@ describe("dshSessionUsage", () => {
         inputTokens: 10_000,
         outputTokens: 250,
       });
+    });
+
+    it("skips sibling scans during polling when no subagent signal exists and probes exact referencedChildIds paths without scanning sibling dirs", async () => {
+      const root = createTempDir("prismux-dsh-async-poll-");
+      const cwd = "D:/Proj/AsyncPoll";
+      const projectKey = encodeDshProjectKey(cwd);
+      const projectDir = NodePath.join(root, "sessions", projectKey);
+      const parentDir = NodePath.join(projectDir, "sess-parent-poll");
+      const unreferencedSiblingDir = NodePath.join(projectDir, "sess-unreferenced-sibling");
+      const refChildDir = NodePath.join(projectDir, "sess-exact-child");
+      NodeFS.mkdirSync(parentDir, { recursive: true });
+      NodeFS.mkdirSync(unreferencedSiblingDir, { recursive: true });
+      NodeFS.mkdirSync(refChildDir, { recursive: true });
+
+      const baseTime = Date.parse("2026-11-27T04:00:00Z");
+      const parentFile = NodePath.join(parentDir, "session.v4.jsonl.zstd");
+      const unreferencedSiblingFile = NodePath.join(
+        unreferencedSiblingDir,
+        "session.v4.jsonl.zstd",
+      );
+      const refChildFile = NodePath.join(refChildDir, "session.v4.jsonl.zstd");
+
+      NodeFS.writeFileSync(
+        parentFile,
+        compressFrame([{ type: "session", version: 4, id: "sess-parent-poll", cwd }]),
+      );
+      // Unreferenced sibling claims parentSessionId="sess-parent-poll" to detect whether a full sibling scan ran.
+      NodeFS.writeFileSync(
+        unreferencedSiblingFile,
+        compressFrame([
+          {
+            type: "session",
+            version: 4,
+            id: "sess-unreferenced-sibling",
+            parentSessionId: "sess-parent-poll",
+            delegationDepth: 1,
+          },
+          {
+            seq: 1,
+            type: "assistant/message",
+            time: baseTime + 1_500,
+            data: {
+              turn: 1,
+              step: 1,
+              usage: { inputTokens: 9_999, outputTokens: 888 },
+              message: { source: { provider: "magpie", model: "group/deepseek" }, content: [] },
+            },
+          },
+        ]),
+      );
+      NodeFS.writeFileSync(
+        refChildFile,
+        compressFrame([
+          {
+            type: "session",
+            version: 4,
+            id: "sess-exact-child",
+            parentSessionId: "sess-parent-poll",
+            delegationDepth: 1,
+          },
+          {
+            seq: 1,
+            type: "assistant/message",
+            time: baseTime + 2_000,
+            data: {
+              turn: 1,
+              step: 1,
+              usage: { inputTokens: 300, cacheReadTokens: 700, outputTokens: 120 },
+              message: { source: { provider: "magpie", model: "group/deepseek" }, content: [] },
+            },
+          },
+        ]),
+      );
+
+      // Pin projectDir mtime in the past so steady-state turns do not trigger un-signaled sibling scans.
+      const pastSec = baseTime / 1_000;
+      NodeFS.utimesSync(projectDir, pastSec, pastSec);
+
+      const watcher = makeDshTurnUsageWatcher({
+        dshHome: root,
+        sessionId: "sess-parent-poll",
+        cwd,
+        settleWaitMs: 0,
+        childScanMinIntervalMs: 60_000,
+      });
+
+      // Repeated polling with no subagent signals does not scan sibling directories.
+      expect(watcher.readTurnDelta()).toBeUndefined();
+      expect(await watcher.readTurnDeltaAsync()).toBeUndefined();
+      expect(await watcher.readTurnDeltaAsync()).toBeUndefined();
+
+      // Appending a step referencing `sess-exact-child` via tool result (without generic subagent tool)
+      // probes ONLY the exact `sess-exact-child` path and skips scanning `sess-unreferenced-sibling`!
+      NodeFS.appendFileSync(
+        parentFile,
+        compressFrame([
+          {
+            seq: 1,
+            type: "assistant/message",
+            time: baseTime + 1_000,
+            data: {
+              turn: 1,
+              step: 1,
+              usage: { inputTokens: 500, outputTokens: 80 },
+              message: {
+                source: { provider: "magpie", model: "group/deepseek" },
+                content: [{ type: "text", text: "spawned" }],
+              },
+            },
+          },
+          {
+            seq: 2,
+            type: "subagent/spawn",
+            time: baseTime + 2_500,
+            data: {
+              childSessionId: "sess-exact-child",
+            },
+          },
+          { seq: 3, type: "turn/end", time: baseTime + 3_000, data: { turn: 1 } },
+        ]),
+      );
+
+      const finalDelta = await watcher.collectFinal();
+      expect(finalDelta?.usage.inputTokens).toBe(500);
+      // Only exact referenced child (1_000 in / 120 out) is counted; unreferenced sibling (9_999 in) was NOT scanned.
+      expect(finalDelta?.usage.otherUsage).toEqual({
+        inputTokens: 1_000,
+        outputTokens: 120,
+      });
+    });
+
+    it("persists scanDshUsageFiles cache to disk by (filePath, mtimeMs, size) and recovers cleanly from corrupt/mismatched cache files", async () => {
+      const root = createTempDir("prismux-dsh-disk-cache-");
+      const cachePath = NodePath.join(root, "cache", DSH_USAGE_DISK_CACHE_FILE_NAME);
+      const sessDir = NodePath.join(root, "sessions", "--D-Proj--", "sess-cached-1");
+      NodeFS.mkdirSync(sessDir, { recursive: true });
+
+      const freshTime = Date.parse("2026-09-01T12:00:00Z");
+      const sessFile = NodePath.join(sessDir, "session.v4.jsonl.zstd");
+      NodeFS.writeFileSync(
+        sessFile,
+        compressFrame([
+          { type: "session", version: 4, id: "sess-cached-1", createdAt: freshTime - 1_000 },
+          {
+            seq: 1,
+            type: "assistant/message",
+            time: freshTime,
+            data: {
+              turn: 1,
+              step: 1,
+              usage: { inputTokens: 400, cacheReadTokens: 1_600, outputTokens: 90 },
+              message: { source: { provider: "magpie", model: "group/deepseek" }, content: [] },
+            },
+          },
+        ]),
+      );
+      const pinnedSec = freshTime / 1_000;
+      NodeFS.utimesSync(sessFile, pinnedSec, pinnedSec);
+      const originalStat = NodeFS.statSync(sessFile);
+
+      // 1. Cold scan parses file once and persists disk cache.
+      const firstFiles = await scanDshUsageFiles({
+        dshHome: root,
+        sinceMs: freshTime - 10_000,
+        cache: makeDshUsageFileCache(),
+        cachePath,
+      });
+      expect(firstFiles.files).toHaveLength(1);
+      expect(firstFiles.files[0]?.records[0]?.totals.uncachedInputTokens).toBe(400);
+      expect(NodeFS.existsSync(cachePath)).toBe(true);
+      const persisted = JSON.parse(NodeFS.readFileSync(cachePath, "utf8")) as {
+        schemaVersion: number;
+        entries: Array<{ filePath: string; mtimeMs: number; size: number }>;
+      };
+      expect(persisted.schemaVersion).toBe(DSH_USAGE_DISK_CACHE_SCHEMA_VERSION);
+      expect(persisted.entries).toHaveLength(1);
+
+      // 2. Simulated restart with a brand-new in-memory cache: overwrite file bytes with zeros while
+      // keeping exact (mtimeMs, size) to prove the persisted disk cache serves records with ZERO zstd decode!
+      const originalBytes = NodeFS.readFileSync(sessFile);
+      NodeFS.writeFileSync(sessFile, Buffer.alloc(originalStat.size, 0));
+      NodeFS.utimesSync(sessFile, pinnedSec, pinnedSec);
+
+      const coldRestartResult = await scanDshUsageFiles({
+        dshHome: root,
+        sinceMs: freshTime - 10_000,
+        cache: makeDshUsageFileCache(),
+        cachePath,
+      });
+      expect(coldRestartResult.files).toEqual(firstFiles.files);
+
+      // 3. Restore valid bytes and verify corrupt JSON + wrong schemaVersion fall back to full scan cleanly.
+      NodeFS.writeFileSync(sessFile, originalBytes);
+      NodeFS.utimesSync(sessFile, pinnedSec, pinnedSec);
+
+      NodeFS.writeFileSync(cachePath, "{corrupt json", "utf8");
+      const recoveredFromCorrupt = await scanDshUsageFiles({
+        dshHome: root,
+        sinceMs: freshTime - 10_000,
+        cache: makeDshUsageFileCache(),
+        cachePath,
+      });
+      expect(recoveredFromCorrupt.files).toEqual(firstFiles.files);
+      expect(
+        (JSON.parse(NodeFS.readFileSync(cachePath, "utf8")) as { schemaVersion: number })
+          .schemaVersion,
+      ).toBe(DSH_USAGE_DISK_CACHE_SCHEMA_VERSION);
+
+      NodeFS.writeFileSync(
+        cachePath,
+        JSON.stringify({ schemaVersion: 999, entries: [] }),
+        "utf8",
+      );
+      const recoveredFromSchemaMismatch = await scanDshUsageFiles({
+        dshHome: root,
+        sinceMs: freshTime - 10_000,
+        cache: makeDshUsageFileCache(),
+        cachePath,
+      });
+      expect(recoveredFromSchemaMismatch.files).toEqual(firstFiles.files);
+
+      // 4. Default cache path resolution respects PRISMUX_DATA_DIR / PRISMUX_HOME and stays disabled under VITEST.
+      expect(
+        resolveDefaultDshUsageCachePath({ PRISMUX_HOME: "D:\\CustomPrismux" }, "win32"),
+      ).toBe(`D:\\CustomPrismux\\cache\\${DSH_USAGE_DISK_CACHE_FILE_NAME}`);
+      expect(
+        resolveDefaultDshUsageCachePath({ VITEST: "true", USERPROFILE: "C:\\Users\\Test" }, "win32"),
+      ).toBeUndefined();
+      expect(
+        resolveDefaultDshUsageCachePath({ USERPROFILE: "C:\\Users\\Test" }, "win32"),
+      ).toBe(`C:\\Users\\Test\\.prismux\\cache\\${DSH_USAGE_DISK_CACHE_FILE_NAME}`);
     });
   });
 });

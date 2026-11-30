@@ -28,11 +28,14 @@ const ZSTD_MAGIC = 0xfd2fb528;
 const MAX_SESSION_FILE_CACHE_ENTRIES = 512;
 const DEFAULT_DSH_USAGE_FILE_CACHE_MAX_ENTRIES = 500;
 const DSH_SCAN_CONCURRENCY = 4;
+const CHILD_DISCOVERY_MIN_INTERVAL_MS = 500;
 const DEFAULT_FINAL_SETTLE_WAIT_MS = 260;
 const FINAL_SETTLE_POLL_INTERVAL_MS = 40;
 const MIN_STEP_DECODE_MS = 50;
 const MAX_PLAUSIBLE_DECODE_TPS = 2_000;
 const MAX_SINGLE_PACKET_OUTPUT_TOKENS = 20;
+export const DSH_USAGE_DISK_CACHE_SCHEMA_VERSION = 1 as const;
+export const DSH_USAGE_DISK_CACHE_FILE_NAME = "dsh-usage-cache-v1.json";
 const zstdDecompressAsync = NodeUtil.promisify(NodeZlib.zstdDecompress);
 
 /** Byte range occupied by one structurally complete RFC 8878 Zstandard frame. */
@@ -448,12 +451,20 @@ function findBestSessionFileInDir(sessionDirPath: string): string | undefined {
   return best?.filePath;
 }
 
-async function findBestSessionFileInDirAsync(sessionDirPath: string): Promise<string | undefined> {
+interface BestSessionFileMatch {
+  readonly filePath: string;
+  readonly stat: NodeFS.Stats;
+}
+
+async function findBestSessionFileInDirAsync(
+  sessionDirPath: string,
+): Promise<BestSessionFileMatch | undefined> {
   for (const preferred of ["session.v4.jsonl.zstd", "session.v4.jsonl"] as const) {
     const candidate = NodePath.join(sessionDirPath, preferred);
     try {
-      if ((await NodeFSP.stat(candidate)).isFile()) {
-        return candidate;
+      const stat = await NodeFSP.stat(candidate);
+      if (stat.isFile()) {
+        return { filePath: candidate, stat };
       }
     } catch {
       // ignore
@@ -465,12 +476,14 @@ async function findBestSessionFileInDirAsync(sessionDirPath: string): Promise<st
   } catch {
     return undefined;
   }
-  let best: SessionLogCandidate | undefined;
+  let best: (SessionLogCandidate & { readonly stat: NodeFS.Stats }) | undefined;
   for (const name of entries) {
     const candidate = parseSessionLogCandidate(sessionDirPath, name);
     if (candidate === undefined) continue;
+    let stat: NodeFS.Stats;
     try {
-      if (!(await NodeFSP.stat(candidate.filePath)).isFile()) continue;
+      stat = await NodeFSP.stat(candidate.filePath);
+      if (!stat.isFile()) continue;
     } catch {
       continue;
     }
@@ -479,10 +492,10 @@ async function findBestSessionFileInDirAsync(sessionDirPath: string): Promise<st
       candidate.version > best.version ||
       (candidate.version === best.version && candidate.compressed && !best.compressed)
     ) {
-      best = candidate;
+      best = { ...candidate, stat };
     }
   }
-  return best?.filePath;
+  return best === undefined ? undefined : { filePath: best.filePath, stat: best.stat };
 }
 
 const sessionFileCache = new Map<string, string>();
@@ -561,6 +574,81 @@ export function findDshSessionFile(
       const found = findBestSessionFileInDir(NodePath.join(sessionsRoot, projectKey, idSegment));
       if (found !== undefined) {
         cacheSessionFile(cacheKey, found);
+        return found;
+      }
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Asynchronous counterpart of `findDshSessionFile`, returning both the matched path and its `Stats`
+ * to avoid redundant `stat` syscalls on hot paths.
+ */
+async function findDshSessionFileAsync(
+  dshHome: string,
+  sessionId: string,
+  cwd?: string,
+): Promise<BestSessionFileMatch | undefined> {
+  const trimmedId = sessionId.trim();
+  if (trimmedId.length === 0) return undefined;
+
+  const sessionsRoot = NodePath.join(dshHome, "sessions");
+  const cacheKey = `${sessionsRoot}\0${trimmedId}`;
+  const cached = sessionFileCache.get(cacheKey);
+  if (cached !== undefined) {
+    try {
+      const stat = await NodeFSP.stat(cached);
+      if (stat.isFile()) {
+        return { filePath: cached, stat };
+      }
+    } catch {
+      sessionFileCache.delete(cacheKey);
+    }
+  }
+
+  const encodedId = encodeDshSegment(trimmedId);
+  const idCandidates = encodedId === trimmedId ? [encodedId] : [encodedId, trimmedId];
+
+  const fastProjectKeys: Array<string> = [];
+  if (cwd && cwd.trim().length > 0) {
+    fastProjectKeys.push(encodeDshProjectKey(cwd.trim()));
+    const resolvedCwd = NodePath.resolve(cwd.trim());
+    const resolvedKey = encodeDshProjectKey(resolvedCwd);
+    if (!fastProjectKeys.includes(resolvedKey)) {
+      fastProjectKeys.push(resolvedKey);
+    }
+  }
+  fastProjectKeys.push("_no-cwd");
+
+  for (const projectKey of fastProjectKeys) {
+    for (const idSegment of idCandidates) {
+      const found = await findBestSessionFileInDirAsync(
+        NodePath.join(sessionsRoot, projectKey, idSegment),
+      );
+      if (found !== undefined) {
+        cacheSessionFile(cacheKey, found.filePath);
+        return found;
+      }
+    }
+  }
+
+  let projectDirs: ReadonlyArray<string>;
+  try {
+    projectDirs = await NodeFSP.readdir(sessionsRoot);
+  } catch {
+    return undefined;
+  }
+  const checkedFast = new Set(fastProjectKeys);
+  for (const projectKey of projectDirs) {
+    if (checkedFast.has(projectKey)) continue;
+    for (const idSegment of idCandidates) {
+      const found = await findBestSessionFileInDirAsync(
+        NodePath.join(sessionsRoot, projectKey, idSegment),
+      );
+      if (found !== undefined) {
+        cacheSessionFile(cacheKey, found.filePath);
         return found;
       }
     }
@@ -1393,6 +1481,7 @@ export interface DshTurnUsageDelta {
 export interface DshTurnUsageWatcher {
   readonly baselineSeq: number;
   readonly readTurnDelta: () => DshTurnUsageDelta | undefined;
+  readonly readTurnDeltaAsync: () => Promise<DshTurnUsageDelta | undefined>;
   readonly readContextInjections: () => ReadonlyArray<DshContextInjectionEvent>;
   readonly collectFinal: () => Promise<DshTurnUsageDelta | undefined>;
 }
@@ -1403,6 +1492,8 @@ export interface MakeDshTurnUsageWatcherInput {
   readonly cwd?: string;
   /** Max wall-clock ms `collectFinal()` may wait for DSH's write-behind batch flush. */
   readonly settleWaitMs?: number;
+  /** Optional minimum interval between sibling directory scans (default 500ms). */
+  readonly childScanMinIntervalMs?: number;
 }
 
 function readDshSessionFileSync(filePath: string): DecodedDshSessionJsonl | undefined {
@@ -1431,6 +1522,24 @@ function sleepRealMs(ms: number): Promise<void> {
   });
 }
 
+async function runBoundedAsync<T, R>(
+  items: ReadonlyArray<T>,
+  concurrency: number,
+  workerFn: (item: T, index: number) => Promise<R>,
+): Promise<Array<R>> {
+  const results: Array<R> = Array.from({ length: items.length });
+  const iterator = items.entries();
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(
+    Array.from({ length: limit }, async () => {
+      for (const [index, item] of iterator) {
+        results[index] = await workerFn(item, index);
+      }
+    }),
+  );
+  return results;
+}
+
 /**
  * Watches a live DSH session's on-disk `session.v4.jsonl.zstd` (or `.jsonl`) log for one
  * turn, capturing the baseline `seq` before `session/prompt` runs and aggregating all newly
@@ -1439,6 +1548,11 @@ function sleepRealMs(ms: number): Promise<void> {
 export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): DshTurnUsageWatcher {
   const { dshHome, sessionId, cwd } = input;
   const settleWaitMs = input.settleWaitMs ?? DEFAULT_FINAL_SETTLE_WAIT_MS;
+  const childScanMinIntervalMs = Math.max(
+    0,
+    input.childScanMinIntervalMs ?? CHILD_DISCOVERY_MIN_INTERVAL_MS,
+  );
+  const turnStartWallClockMs = Date.now();
 
   const initialFile = findDshSessionFile(dshHome, sessionId, cwd);
   let lastStat:
@@ -1448,12 +1562,19 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
   let lastTornFrame = false;
   let lastDelta: DshTurnUsageDelta | undefined;
   let lastDeltaComputedForStat = false;
+  let initialProjectDirMtimeMs: number | undefined;
   if (initialFile !== undefined) {
     try {
       const st = NodeFS.statSync(initialFile);
       if (st.isFile()) {
         lastStat = { filePath: initialFile, mtimeMs: st.mtimeMs, size: st.size };
       }
+    } catch {
+      // ignore
+    }
+    try {
+      const projectDir = NodePath.dirname(NodePath.dirname(initialFile));
+      initialProjectDirMtimeMs = NodeFS.statSync(projectDir).mtimeMs;
     } catch {
       // ignore
     }
@@ -1465,91 +1586,130 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     lastTornFrame = initialDecoded.tornFrame;
   }
   const baselineSeq = lastParsed?.maxSeq ?? 0;
+  const baselineMaxTimestampMs =
+    lastParsed?.steps.reduce((max, step) => Math.max(max, step.timestampMs), 0) ?? 0;
   const childParseCache = new Map<
     string,
     { readonly mtimeMs: number; readonly size: number; readonly parsed: ParsedDshSessionLog }
   >();
   const childBaselineSeqs = new Map<string, number>();
 
-  const readParsedChildFile = (filePath: string): ParsedDshSessionLog | undefined => {
+  type DiscoveredChildLog = { readonly id: string; readonly parsed: ParsedDshSessionLog };
+  let cachedChildLogs: ReadonlyArray<DiscoveredChildLog> = [];
+  let childLogsVersion = 0;
+  let lastComputedChildLogsVersion = -1;
+  let lastChildScanAtMs = 0;
+  let pendingChildRefresh: Promise<void> | undefined;
+  let finalSiblingCheckStatKey: string | undefined;
+
+  const readParsedChildFileAsync = async (
+    filePath: string,
+    prefetchedStat?: NodeFS.Stats,
+  ): Promise<ParsedDshSessionLog | undefined> => {
     let stat: NodeFS.Stats;
-    try {
-      stat = NodeFS.statSync(filePath);
-    } catch {
-      return undefined;
+    if (prefetchedStat !== undefined) {
+      stat = prefetchedStat;
+    } else {
+      try {
+        stat = await NodeFSP.stat(filePath);
+      } catch {
+        return undefined;
+      }
     }
     if (!stat.isFile()) return undefined;
     const cached = childParseCache.get(filePath);
     if (cached !== undefined && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
       return cached.parsed;
     }
-    const decoded = readDshSessionFileSync(filePath);
+    const decoded = await readDshSessionFileAsync(filePath);
     if (decoded === undefined) return undefined;
     const parsed = parseDshSessionRecords(decoded.records, { skipSeededPrefix: true });
     childParseCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, parsed });
     return parsed;
   };
 
-  const discoverDescendantChildLogs = (
+  /**
+   * Asynchronously discovers descendant DSH subagent logs. Probes exact `referencedIds` paths first
+   * and only scans sibling directories under `projectDir` when `options.scanSiblings` is true.
+   */
+  const discoverDescendantChildLogs = async (
     parentFilePath: string | undefined,
     referencedIds: ReadonlyArray<string>,
-  ): ReadonlyArray<{ readonly id: string; readonly parsed: ParsedDshSessionLog }> => {
+    options: { readonly scanSiblings: boolean },
+  ): Promise<ReadonlyArray<DiscoveredChildLog>> => {
     const candidates = new Map<string, ParsedDshSessionLog>();
     const normalizedParent =
       parentFilePath === undefined ? undefined : NodePath.resolve(parentFilePath);
 
-    if (parentFilePath !== undefined) {
-      const parentSessionDir = NodePath.dirname(parentFilePath);
-      const projectDir = NodePath.dirname(parentSessionDir);
-      let entries: ReadonlyArray<NodeFS.Dirent>;
-      try {
-        entries = NodeFS.readdirSync(projectDir, { withFileTypes: true });
-      } catch {
-        entries = [];
-      }
-      const siblingFiles: Array<{
-        readonly entryName: string;
-        readonly candidateFile: string;
-        readonly mtimeMs: number;
-      }> = [];
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const candidateDir = NodePath.join(projectDir, entry.name);
-        const candidateFile = findBestSessionFileInDir(candidateDir);
-        if (candidateFile === undefined) continue;
-        if (
-          normalizedParent !== undefined &&
-          NodePath.resolve(candidateFile) === normalizedParent
-        ) {
-          continue;
-        }
-        let mtimeMs = 0;
-        try {
-          mtimeMs = NodeFS.statSync(candidateFile).mtimeMs;
-        } catch {
-          continue;
-        }
-        siblingFiles.push({ entryName: entry.name, candidateFile, mtimeMs });
-      }
-      // Prioritize newest 64 sibling sessions so active projects with >64 historical sessions never truncate fresh children.
-      siblingFiles.sort((left, right) => right.mtimeMs - left.mtimeMs);
-      for (const item of siblingFiles.slice(0, 64)) {
-        const parsed = readParsedChildFile(item.candidateFile);
-        if (parsed === undefined) continue;
-        const childId = parsed.sessionId ?? item.entryName;
-        if (childId && childId !== sessionId) {
-          candidates.set(childId, parsed);
+    // 1. Prioritize exact `referencedIds` paths before any sibling directory walk.
+    const uniqueRefs = [...new Set(referencedIds)].filter((refId) => refId !== sessionId);
+    if (uniqueRefs.length > 0) {
+      const refMatches = await runBoundedAsync(uniqueRefs, DSH_SCAN_CONCURRENCY, async (refId) => {
+        const refFile = await findDshSessionFileAsync(dshHome, refId, cwd);
+        if (refFile === undefined) return undefined;
+        const parsed = await readParsedChildFileAsync(refFile.filePath, refFile.stat);
+        if (parsed === undefined) return undefined;
+        return { id: parsed.sessionId ?? refId, parsed };
+      });
+      for (const item of refMatches) {
+        if (item !== undefined) {
+          candidates.set(item.id, item.parsed);
         }
       }
     }
 
-    for (const refId of referencedIds) {
-      if (refId === sessionId || candidates.has(refId)) continue;
-      const refFile = findDshSessionFile(dshHome, refId, cwd);
-      if (refFile === undefined) continue;
-      const parsed = readParsedChildFile(refFile);
-      if (parsed !== undefined) {
-        candidates.set(parsed.sessionId ?? refId, parsed);
+    // 2. Scan sibling directories only when needed (async readdir + async stat + async Zstd).
+    if (options.scanSiblings && parentFilePath !== undefined) {
+      const parentSessionDir = NodePath.dirname(parentFilePath);
+      const projectDir = NodePath.dirname(parentSessionDir);
+      let entries: ReadonlyArray<NodeFS.Dirent>;
+      try {
+        entries = await NodeFSP.readdir(projectDir, { withFileTypes: true });
+      } catch {
+        entries = [];
+      }
+      const dirEntries = entries.filter((entry) => entry.isDirectory());
+      const probedSiblings = await runBoundedAsync(
+        dirEntries,
+        DSH_SCAN_CONCURRENCY,
+        async (entry) => {
+          const candidateDir = NodePath.join(projectDir, entry.name);
+          const match = await findBestSessionFileInDirAsync(candidateDir);
+          if (match === undefined) return undefined;
+          if (
+            normalizedParent !== undefined &&
+            NodePath.resolve(match.filePath) === normalizedParent
+          ) {
+            return undefined;
+          }
+          return {
+            entryName: entry.name,
+            candidateFile: match.filePath,
+            stat: match.stat,
+            mtimeMs: match.stat.mtimeMs,
+          };
+        },
+      );
+      const siblingFiles = probedSiblings.filter(
+        (item): item is NonNullable<typeof item> => item !== undefined,
+      );
+      // Prioritize newest 64 sibling sessions so active projects with >64 historical sessions never truncate fresh children.
+      siblingFiles.sort((left, right) => right.mtimeMs - left.mtimeMs);
+      const topSiblings = siblingFiles.slice(0, 64);
+      const parsedSiblings = await runBoundedAsync(
+        topSiblings,
+        DSH_SCAN_CONCURRENCY,
+        async (item) => {
+          const parsed = await readParsedChildFileAsync(item.candidateFile, item.stat);
+          if (parsed === undefined) return undefined;
+          const childId = parsed.sessionId ?? item.entryName;
+          return childId && childId !== sessionId ? { id: childId, parsed } : undefined;
+        },
+      );
+      for (const item of parsedSiblings) {
+        if (item !== undefined && !candidates.has(item.id)) {
+          candidates.set(item.id, item.parsed);
+        }
       }
     }
 
@@ -1575,20 +1735,47 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     return [...matched.entries()].map(([id, parsed]) => ({ id, parsed }));
   };
 
-  if (initialFile !== undefined) {
-    for (const child of discoverDescendantChildLogs(initialFile, [])) {
-      childBaselineSeqs.set(child.id, child.parsed.maxSeq);
-    }
-  }
+  // Only baseline pre-existing child sessions asynchronously when prior turns already had subagent activity.
+  const initialBaselinePromise: Promise<void> | undefined =
+    initialFile !== undefined &&
+    baselineSeq > 0 &&
+    lastParsed !== undefined &&
+    (lastParsed.subagentCallSeqs.length > 0 || lastParsed.referencedChildSessions.length > 0)
+      ? (async () => {
+          const priorRefs = lastParsed.referencedChildSessions.map((entry) => entry.sessionId);
+          const scanSiblings = lastParsed.subagentCallSeqs.length > 0 || priorRefs.length === 0;
+          const priorChildren = await discoverDescendantChildLogs(initialFile, priorRefs, {
+            scanSiblings,
+          });
+          for (const child of priorChildren) {
+            let baseSeq = child.parsed.maxSeq;
+            if (baselineMaxTimestampMs > 0) {
+              const hasNewerStep = child.parsed.steps.some(
+                (step) => step.timestampMs > baselineMaxTimestampMs,
+              );
+              if (hasNewerStep) {
+                baseSeq = child.parsed.steps.reduce(
+                  (max, step) =>
+                    step.timestampMs <= baselineMaxTimestampMs ? Math.max(max, step.seq) : max,
+                  0,
+                );
+              }
+            }
+            childBaselineSeqs.set(child.id, baseSeq);
+          }
+        })().catch(() => {})
+      : undefined;
 
-  const ensureParsed = ():
-    | {
-        readonly filePath: string;
-        readonly parsed: ParsedDshSessionLog;
-        readonly tornFrame: boolean;
-        readonly changed: boolean;
-      }
-    | undefined => {
+  type ParsedParentState = {
+    readonly filePath: string;
+    readonly mtimeMs: number;
+    readonly size: number;
+    readonly parsed: ParsedDshSessionLog;
+    readonly tornFrame: boolean;
+    readonly changed: boolean;
+  };
+
+  const ensureParsed = (): ParsedParentState | undefined => {
     const filePath = findDshSessionFile(dshHome, sessionId, cwd);
     if (filePath === undefined) return undefined;
     let stat: NodeFS.Stats | undefined;
@@ -1604,7 +1791,14 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
       lastStat.mtimeMs === stat.mtimeMs &&
       lastStat.size === stat.size
     ) {
-      return { filePath, parsed: lastParsed, tornFrame: lastTornFrame, changed: false };
+      return {
+        filePath,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        parsed: lastParsed,
+        tornFrame: lastTornFrame,
+        changed: false,
+      };
     }
     const decoded = readDshSessionFileSync(filePath);
     if (decoded === undefined) return undefined;
@@ -1613,24 +1807,59 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     lastParsed = parsed;
     lastTornFrame = decoded.tornFrame;
     lastDeltaComputedForStat = false;
-    return { filePath, parsed, tornFrame: decoded.tornFrame, changed: true };
+    return {
+      filePath,
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      parsed,
+      tornFrame: decoded.tornFrame,
+      changed: true,
+    };
   };
 
-  const readContextInjections = (): ReadonlyArray<DshContextInjectionEvent> => {
-    const state = ensureParsed();
-    if (state === undefined) return [];
-    return state.parsed.contextInjections.filter((entry) => entry.seq > baselineSeq);
+  const ensureParsedAsync = async (): Promise<ParsedParentState | undefined> => {
+    const match = await findDshSessionFileAsync(dshHome, sessionId, cwd);
+    if (match === undefined) return undefined;
+    const { filePath, stat } = match;
+    if (
+      lastStat !== undefined &&
+      lastParsed !== undefined &&
+      lastStat.filePath === filePath &&
+      lastStat.mtimeMs === stat.mtimeMs &&
+      lastStat.size === stat.size
+    ) {
+      return {
+        filePath,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        parsed: lastParsed,
+        tornFrame: lastTornFrame,
+        changed: false,
+      };
+    }
+    const decoded = await readDshSessionFileAsync(filePath);
+    if (decoded === undefined) return undefined;
+    const parsed = parseDshSessionRecords(decoded.records);
+    lastStat = { filePath, mtimeMs: stat.mtimeMs, size: stat.size };
+    lastParsed = parsed;
+    lastTornFrame = decoded.tornFrame;
+    lastDeltaComputedForStat = false;
+    return {
+      filePath,
+      mtimeMs: stat.mtimeMs,
+      size: stat.size,
+      parsed,
+      tornFrame: decoded.tornFrame,
+      changed: true,
+    };
   };
 
-  const readTurnDelta = (): DshTurnUsageDelta | undefined => {
-    const state = ensureParsed();
-    if (state === undefined) return undefined;
-    const { filePath, parsed, tornFrame } = state;
-    const turnReferencedChildIds = parsed.referencedChildSessions
-      .filter((entry) => entry.seq > baselineSeq)
-      .map((entry) => entry.sessionId);
-    const turnHasSubagentCall = parsed.subagentCallSeqs.some((seq) => seq > baselineSeq);
-    const childLogs = discoverDescendantChildLogs(filePath, turnReferencedChildIds);
+  const computeTurnDelta = (
+    state: ParsedParentState,
+    childLogs: ReadonlyArray<DiscoveredChildLog>,
+    turnHasSubagentCall: boolean,
+  ): DshTurnUsageDelta | undefined => {
+    const { parsed, tornFrame } = state;
     let childInputTokens = 0;
     let childOutputTokens = 0;
     let hasNewChildSteps = false;
@@ -1644,13 +1873,18 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
         childOutputTokens += step.outputTokens;
       }
     }
-    if (!state.changed && !hasNewChildSteps && lastDeltaComputedForStat) {
+    if (
+      !state.changed &&
+      lastDeltaComputedForStat &&
+      childLogsVersion === lastComputedChildLogsVersion
+    ) {
       return lastDelta;
     }
     const turnSteps = parsed.steps.filter((step) => step.seq > baselineSeq);
     if (turnSteps.length === 0 && childInputTokens + childOutputTokens === 0) {
       lastDelta = undefined;
       lastDeltaComputedForStat = true;
+      lastComputedChildLogsVersion = childLogsVersion;
       return undefined;
     }
 
@@ -1773,28 +2007,153 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     };
     lastDelta = result;
     lastDeltaComputedForStat = true;
+    lastComputedChildLogsVersion = childLogsVersion;
     return result;
   };
 
+  const scheduleAsyncChildRefresh = (
+    filePath: string,
+    turnReferencedChildIds: ReadonlyArray<string>,
+    scanSiblings: boolean,
+  ): void => {
+    if (pendingChildRefresh !== undefined) return;
+    lastChildScanAtMs = Date.now();
+    pendingChildRefresh = (async () => {
+      if (initialBaselinePromise !== undefined) {
+        await initialBaselinePromise;
+      }
+      const discovered = await discoverDescendantChildLogs(filePath, turnReferencedChildIds, {
+        scanSiblings,
+      });
+      cachedChildLogs = discovered;
+      childLogsVersion += 1;
+    })()
+      .catch(() => {})
+      .finally(() => {
+        pendingChildRefresh = undefined;
+      });
+  };
+
+  const readContextInjections = (): ReadonlyArray<DshContextInjectionEvent> => {
+    const state = ensureParsed();
+    if (state === undefined) return [];
+    return state.parsed.contextInjections.filter((entry) => entry.seq > baselineSeq);
+  };
+
+  const readTurnDelta = (): DshTurnUsageDelta | undefined => {
+    const state = ensureParsed();
+    if (state === undefined) return undefined;
+    const { filePath, parsed } = state;
+    const turnReferencedChildIds = parsed.referencedChildSessions
+      .filter((entry) => entry.seq > baselineSeq)
+      .map((entry) => entry.sessionId);
+    const turnHasSubagentCall = parsed.subagentCallSeqs.some((seq) => seq > baselineSeq);
+    const hasChildSignal =
+      turnHasSubagentCall || turnReferencedChildIds.length > 0 || childBaselineSeqs.size > 0;
+
+    // Never block the main event loop with synchronous sibling scans: kick off async refresh
+    // only when subagent signals exist and either parent changed or min scan interval elapsed.
+    if (
+      hasChildSignal &&
+      (state.changed ||
+        lastChildScanAtMs === 0 ||
+        Date.now() - lastChildScanAtMs >= childScanMinIntervalMs)
+    ) {
+      const scanSiblings = turnReferencedChildIds.length === 0;
+      scheduleAsyncChildRefresh(filePath, turnReferencedChildIds, scanSiblings);
+    }
+
+    return computeTurnDelta(state, cachedChildLogs, turnHasSubagentCall);
+  };
+
+  const readTurnDeltaAsyncInternal = async (options?: {
+    readonly forceFinalSiblingCheck?: boolean;
+  }): Promise<DshTurnUsageDelta | undefined> => {
+    const state = await ensureParsedAsync();
+    if (state === undefined) return undefined;
+    if (initialBaselinePromise !== undefined) {
+      await initialBaselinePromise;
+    }
+    const { filePath, parsed } = state;
+    const turnReferencedChildIds = parsed.referencedChildSessions
+      .filter((entry) => entry.seq > baselineSeq)
+      .map((entry) => entry.sessionId);
+    const turnHasSubagentCall = parsed.subagentCallSeqs.some((seq) => seq > baselineSeq);
+    const hasChildSignal =
+      turnHasSubagentCall || turnReferencedChildIds.length > 0 || childBaselineSeqs.size > 0;
+    const now = Date.now();
+    const intervalElapsed =
+      lastChildScanAtMs === 0 || now - lastChildScanAtMs >= childScanMinIntervalMs;
+
+    if (hasChildSignal && (state.changed || intervalElapsed || options?.forceFinalSiblingCheck)) {
+      const scanSiblings = turnReferencedChildIds.length === 0;
+      lastChildScanAtMs = now;
+      cachedChildLogs = await discoverDescendantChildLogs(filePath, turnReferencedChildIds, {
+        scanSiblings,
+      });
+      childLogsVersion += 1;
+    } else if (!hasChildSignal && options?.forceFinalSiblingCheck === true) {
+      // Once at turn finalization, check if the project directory itself was modified during this
+      // turn (a single async stat) so un-signaled delegated children are still attributed without
+      // ever scanning sibling directories during steady-state turns or 40ms polling loops.
+      const statKey = `${filePath}\0${state.mtimeMs}\0${state.size}`;
+      if (finalSiblingCheckStatKey !== statKey) {
+        finalSiblingCheckStatKey = statKey;
+        const projectDir = NodePath.dirname(NodePath.dirname(filePath));
+        let shouldCheckUnreferencedSiblings = false;
+        try {
+          const dirStat = await NodeFSP.stat(projectDir);
+          if (
+            initialProjectDirMtimeMs === undefined ||
+            dirStat.mtimeMs !== initialProjectDirMtimeMs ||
+            Math.abs(turnStartWallClockMs - initialProjectDirMtimeMs) < 100
+          ) {
+            shouldCheckUnreferencedSiblings = true;
+          }
+        } catch {
+          shouldCheckUnreferencedSiblings = false;
+        }
+        if (shouldCheckUnreferencedSiblings) {
+          lastChildScanAtMs = now;
+          cachedChildLogs = await discoverDescendantChildLogs(filePath, [], {
+            scanSiblings: true,
+          });
+          childLogsVersion += 1;
+        }
+      }
+    }
+
+    return computeTurnDelta(state, cachedChildLogs, turnHasSubagentCall);
+  };
+
+  const readTurnDeltaAsync = (): Promise<DshTurnUsageDelta | undefined> =>
+    readTurnDeltaAsyncInternal();
+
   const collectFinal = async (): Promise<DshTurnUsageDelta | undefined> => {
-    let latest = readTurnDelta();
+    let latest = await readTurnDeltaAsyncInternal();
     if (latest !== undefined && latest.hasTurnEnd && !latest.tornFrame) {
-      return latest;
+      return (await readTurnDeltaAsyncInternal({ forceFinalSiblingCheck: true })) ?? latest;
     }
     if (settleWaitMs <= 0) {
+      if (latest !== undefined) {
+        return (await readTurnDeltaAsyncInternal({ forceFinalSiblingCheck: true })) ?? latest;
+      }
       return latest;
     }
     const deadline = Date.now() + settleWaitMs;
     while (Date.now() < deadline) {
       const remaining = deadline - Date.now();
       await sleepRealMs(Math.min(FINAL_SETTLE_POLL_INTERVAL_MS, Math.max(1, remaining)));
-      const next = readTurnDelta();
+      const next = await readTurnDeltaAsyncInternal();
       if (next !== undefined) {
         latest = next;
         if (next.hasTurnEnd && !next.tornFrame) {
-          return next;
+          return (await readTurnDeltaAsyncInternal({ forceFinalSiblingCheck: true })) ?? next;
         }
       }
+    }
+    if (latest !== undefined) {
+      return (await readTurnDeltaAsyncInternal({ forceFinalSiblingCheck: true })) ?? latest;
     }
     return latest;
   };
@@ -1802,6 +2161,7 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
   return {
     baselineSeq,
     readTurnDelta,
+    readTurnDeltaAsync,
     readContextInjections,
     collectFinal,
   };
@@ -1856,6 +2216,12 @@ export interface ScanDshUsageInput {
   readonly sinceMs?: number;
   readonly untilMs?: number;
   readonly cache?: DshUsageFileCache;
+  /**
+   * Optional persistent disk cache path keyed by `(filePath, mtimeMs, size)`.
+   * Pass `null` to explicitly disable disk persistence. When omitted outside test runners,
+   * defaults to `<prismuxHome>/cache/dsh-usage-cache-v1.json`.
+   */
+  readonly cachePath?: string | null;
 }
 
 export interface DshUsageScannedFile {
@@ -1868,6 +2234,163 @@ export interface DshUsageScanFilesResult {
   readonly missing: boolean;
   readonly error: boolean;
   readonly files: ReadonlyArray<DshUsageScannedFile>;
+}
+
+interface PersistedDshUsageDiskCacheEntry {
+  readonly filePath: string;
+  readonly mtimeMs: number;
+  readonly size: number;
+  readonly records: ReadonlyArray<UsageRecord>;
+}
+
+interface PersistedDshUsageDiskCache {
+  readonly schemaVersion: typeof DSH_USAGE_DISK_CACHE_SCHEMA_VERSION;
+  readonly entries: ReadonlyArray<PersistedDshUsageDiskCacheEntry>;
+}
+
+const hydratedDiskCachePaths = new WeakMap<DshUsageFileCache, Set<string>>();
+
+/**
+ * Resolves the default persistent disk cache file for DSH historical usage scans:
+ * `<PRISMUX_DATA_DIR | PRISMUX_HOME | ~/.prismux>/cache/dsh-usage-cache-v1.json`.
+ * Returns `undefined` inside automated test runners unless `PRISMUX_DATA_DIR` / `PRISMUX_HOME`
+ * is explicitly set so tests never touch the user's real `~/.prismux` directory.
+ */
+export function resolveDefaultDshUsageCachePath(
+  env: NodeJS.ProcessEnv = HostProcess.Environment.defaultValue(),
+  platform: NodeJS.Platform = HostProcess.Platform.defaultValue(),
+): string | undefined {
+  const pathApi = platform === "win32" ? NodePath.win32 : NodePath.posix;
+  const explicitDataDir =
+    readEnvValue(env, "PRISMUX_DATA_DIR", platform) ?? readEnvValue(env, "PRISMUX_HOME", platform);
+  if (explicitDataDir !== undefined) {
+    const resolvedHome = resolveEnvHome(env, platform) ?? NodeOS.homedir();
+    const baseDir = expandTildePath(explicitDataDir, resolvedHome, pathApi);
+    return pathApi.join(baseDir, "cache", DSH_USAGE_DISK_CACHE_FILE_NAME);
+  }
+  const isTestRunner =
+    readEnvValue(env, "VITEST", platform) !== undefined ||
+    readEnvValue(env, "NODE_TEST_CONTEXT", platform) !== undefined ||
+    readEnvValue(env, "NODE_ENV", platform)?.toLowerCase() === "test";
+  if (isTestRunner) {
+    return undefined;
+  }
+  const homeDir = resolveEnvHome(env, platform) ?? NodeOS.homedir();
+  return pathApi.join(homeDir, ".prismux", "cache", DSH_USAGE_DISK_CACHE_FILE_NAME);
+}
+
+function isValidPersistedUsageRecord(value: unknown): value is UsageRecord {
+  const rec = asRecord(value);
+  if (rec === undefined) return false;
+  if (rec.provider !== "dsh") return false;
+  if (typeof rec.timestampMs !== "number" || !Number.isFinite(rec.timestampMs)) return false;
+  if (typeof rec.model !== "string" || typeof rec.sessionId !== "string") return false;
+  if (rec.speed !== "standard" && rec.speed !== "fast" && rec.speed !== "ultrafast") return false;
+  if (rec.reportedCostUsd !== null && typeof rec.reportedCostUsd !== "number") return false;
+  if (rec.dedupeKey !== null && typeof rec.dedupeKey !== "string") return false;
+  const totals = asRecord(rec.totals);
+  if (totals === undefined) return false;
+  return (
+    typeof totals.uncachedInputTokens === "number" &&
+    Number.isFinite(totals.uncachedInputTokens) &&
+    typeof totals.cachedInputTokens === "number" &&
+    Number.isFinite(totals.cachedInputTokens) &&
+    typeof totals.cacheCreationTokens === "number" &&
+    Number.isFinite(totals.cacheCreationTokens) &&
+    typeof totals.outputTokens === "number" &&
+    Number.isFinite(totals.outputTokens) &&
+    typeof totals.reasoningTokens === "number" &&
+    Number.isFinite(totals.reasoningTokens)
+  );
+}
+
+async function loadPersistedDshUsageCacheAsync(
+  cachePath: string,
+): Promise<{ readonly valid: boolean; readonly entries: ReadonlyArray<PersistedDshUsageDiskCacheEntry> }> {
+  let raw: string;
+  try {
+    raw = await NodeFSP.readFile(cachePath, "utf8");
+  } catch {
+    return { valid: false, entries: [] };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    return { valid: false, entries: [] };
+  }
+  const doc = asRecord(parsed);
+  if (
+    doc === undefined ||
+    doc.schemaVersion !== DSH_USAGE_DISK_CACHE_SCHEMA_VERSION ||
+    !Array.isArray(doc.entries)
+  ) {
+    return { valid: false, entries: [] };
+  }
+  const validEntries: Array<PersistedDshUsageDiskCacheEntry> = [];
+  for (const item of doc.entries) {
+    const rec = asRecord(item);
+    if (
+      rec === undefined ||
+      typeof rec.filePath !== "string" ||
+      rec.filePath.length === 0 ||
+      typeof rec.mtimeMs !== "number" ||
+      !Number.isFinite(rec.mtimeMs) ||
+      typeof rec.size !== "number" ||
+      !Number.isFinite(rec.size) ||
+      rec.size < 0 ||
+      !Array.isArray(rec.records)
+    ) {
+      return { valid: false, entries: [] };
+    }
+    const validatedRecords: Array<UsageRecord> = [];
+    for (const r of rec.records) {
+      if (!isValidPersistedUsageRecord(r)) {
+        return { valid: false, entries: [] };
+      }
+      validatedRecords.push(r);
+    }
+    validEntries.push({
+      filePath: rec.filePath,
+      mtimeMs: rec.mtimeMs,
+      size: rec.size,
+      records: validatedRecords,
+    });
+  }
+  return { valid: true, entries: validEntries };
+}
+
+async function savePersistedDshUsageCacheAsync(
+  cachePath: string,
+  cache: DshUsageFileCache,
+): Promise<void> {
+  const allEntries = [...cache.entries()];
+  const boundedEntries =
+    allEntries.length > DEFAULT_DSH_USAGE_FILE_CACHE_MAX_ENTRIES
+      ? allEntries.slice(allEntries.length - DEFAULT_DSH_USAGE_FILE_CACHE_MAX_ENTRIES)
+      : allEntries;
+  const payload: PersistedDshUsageDiskCache = {
+    schemaVersion: DSH_USAGE_DISK_CACHE_SCHEMA_VERSION,
+    entries: boundedEntries.map(([filePath, entry]) => ({
+      filePath,
+      mtimeMs: entry.mtimeMs,
+      size: entry.size,
+      records: entry.records,
+    })),
+  };
+  const dirPath = NodePath.dirname(cachePath);
+  const tempPath = `${cachePath}.${NodeCrypto.randomUUID()}.tmp`;
+  try {
+    await NodeFSP.mkdir(dirPath, { recursive: true });
+    await NodeFSP.writeFile(tempPath, JSON.stringify(payload), "utf8");
+    await NodeFSP.rename(tempPath, cachePath);
+  } catch {
+    try {
+      await NodeFSP.unlink(tempPath);
+    } catch {
+      // ignore cleanup errors
+    }
+  }
 }
 
 const FIRST_PARTY_LITELLM_PREFIXES = new Set([
@@ -1941,7 +2464,8 @@ async function parseDshUsageFileRecordsAsync(
 /**
  * Asynchronously scans `<dshHome>/sessions/*\/*\/session*.jsonl(.zstd)?` for historical DSH usage,
  * returning per-file `UsageRecord` batches suitable for `UsageService` (`kind: "scan"`).
- * Skips files whose `mtimeMs < sinceMs` and reuses bounded-LRU cached parses for unchanged `(mtimeMs, size)`.
+ * Skips files whose `mtimeMs < sinceMs`, reuses the single `stat` returned by file discovery,
+ * and persists unchanged `(filePath, mtimeMs, size)` parses across restarts.
  */
 export async function scanDshUsageFiles(
   input: ScanDshUsageInput,
@@ -1949,7 +2473,42 @@ export async function scanDshUsageFiles(
   const sessionsDir = NodePath.join(input.dshHome, "sessions");
   const sinceMs = input.sinceMs;
   const untilMs = input.untilMs;
-  const cache = input.cache;
+  const resolvedCachePath =
+    input.cachePath === null
+      ? undefined
+      : typeof input.cachePath === "string" && input.cachePath.trim().length > 0
+        ? input.cachePath.trim()
+        : resolveDefaultDshUsageCachePath();
+  const effectiveCache: DshUsageFileCache | undefined =
+    input.cache ?? (resolvedCachePath !== undefined ? makeDshUsageFileCache() : undefined);
+
+  let diskCacheDirty = false;
+  if (resolvedCachePath !== undefined && effectiveCache !== undefined) {
+    let hydratedPaths = hydratedDiskCachePaths.get(effectiveCache);
+    if (hydratedPaths === undefined) {
+      hydratedPaths = new Set<string>();
+      hydratedDiskCachePaths.set(effectiveCache, hydratedPaths);
+    }
+    const normalizedCachePath = NodePath.resolve(resolvedCachePath);
+    if (!hydratedPaths.has(normalizedCachePath)) {
+      hydratedPaths.add(normalizedCachePath);
+      const loaded = await loadPersistedDshUsageCacheAsync(resolvedCachePath);
+      if (loaded.valid) {
+        for (const entry of loaded.entries) {
+          if (!effectiveCache.has(entry.filePath)) {
+            effectiveCache.set(entry.filePath, {
+              mtimeMs: entry.mtimeMs,
+              size: entry.size,
+              records: entry.records,
+            });
+          }
+        }
+      } else {
+        // Missing or corrupt disk cache: fall back cleanly to full scan and rewrite valid cache.
+        diskCacheDirty = true;
+      }
+    }
+  }
 
   let projectEntries: ReadonlyArray<NodeFS.Dirent>;
   try {
@@ -1992,32 +2551,25 @@ export async function scanDshUsageFiles(
   const queue = sessionTargets.entries();
   const worker = async (): Promise<void> => {
     for (const [index, target] of queue) {
-      const bestFile = await findBestSessionFileInDirAsync(target.sessionDirPath);
-      if (bestFile === undefined) continue;
-
-      let stat: NodeFS.Stats;
-      try {
-        stat = await NodeFSP.stat(bestFile);
-      } catch {
-        error = true;
-        continue;
-      }
-      if (!stat.isFile()) continue;
+      const bestMatch = await findBestSessionFileInDirAsync(target.sessionDirPath);
+      if (bestMatch === undefined) continue;
+      const { filePath: bestFile, stat } = bestMatch;
       if (sinceMs !== undefined && stat.mtimeMs < sinceMs) {
         continue;
       }
 
-      const cached = cache?.get(bestFile);
+      const cached = effectiveCache?.get(bestFile);
       let allFileRecords: ReadonlyArray<UsageRecord>;
       if (cached !== undefined && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
         allFileRecords = cached.records;
       } else {
         allFileRecords = await parseDshUsageFileRecordsAsync(bestFile, target.fallbackSessionId);
-        cache?.set(bestFile, {
+        effectiveCache?.set(bestFile, {
           mtimeMs: stat.mtimeMs,
           size: stat.size,
           records: allFileRecords,
         });
+        diskCacheDirty = true;
       }
 
       const filtered =
@@ -2036,6 +2588,10 @@ export async function scanDshUsageFiles(
   await Promise.all(
     Array.from({ length: Math.min(DSH_SCAN_CONCURRENCY, sessionTargets.length) }, worker),
   );
+
+  if (resolvedCachePath !== undefined && effectiveCache !== undefined && diskCacheDirty) {
+    await savePersistedDshUsageCacheAsync(resolvedCachePath, effectiveCache);
+  }
 
   return {
     sessionsDir,
