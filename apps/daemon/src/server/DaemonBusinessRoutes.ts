@@ -8,6 +8,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { registerHooks } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -512,6 +513,59 @@ function updateInstallMetadataEnabledFlag(
   }
 }
 
+const PLUGIN_ESM_GEN_QUERY_KEY = "pmx_plug_gen";
+let pluginEsmCacheBustHookInstalled = false;
+
+/**
+ * Propagates the per-load generation query parameter (`?pmx_plug_gen=...`)
+ * transitively across every relative ESM import inside a dynamically loaded
+ * plugin tree. Without this hook, hot-upgrading a multi-file plugin in-place
+ * reloads only the entry file while its static relative submodules (`./runtime/...`)
+ * still resolve to Node's stale pre-upgrade ESM module cache.
+ */
+function ensurePluginEsmCacheBustHook(): void {
+  if (pluginEsmCacheBustHookInstalled) {
+    return;
+  }
+  pluginEsmCacheBustHookInstalled = true;
+  if (typeof registerHooks !== "function") {
+    return;
+  }
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const parentUrl = context.parentURL;
+      if (!parentUrl || !parentUrl.includes(`${PLUGIN_ESM_GEN_QUERY_KEY}=`)) {
+        return nextResolve(specifier, context);
+      }
+      if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
+        return nextResolve(specifier, context);
+      }
+      const resolved = nextResolve(specifier, context);
+      if (!resolved.url.startsWith("file:")) {
+        return resolved;
+      }
+      try {
+        const parentParsed = new URL(parentUrl);
+        const gen = parentParsed.searchParams.get(PLUGIN_ESM_GEN_QUERY_KEY);
+        if (!gen) {
+          return resolved;
+        }
+        const resolvedParsed = new URL(resolved.url);
+        if (!resolvedParsed.searchParams.has(PLUGIN_ESM_GEN_QUERY_KEY)) {
+          resolvedParsed.searchParams.set(PLUGIN_ESM_GEN_QUERY_KEY, gen);
+          return {
+            ...resolved,
+            url: resolvedParsed.href,
+          };
+        }
+      } catch {
+        // Ignore malformed URLs and keep default Node resolution.
+      }
+      return resolved;
+    },
+  });
+}
+
 async function tryLoadDaemonPluginModule(
   pluginsDir: string,
   record: InstalledPluginRecord,
@@ -553,9 +607,11 @@ async function tryLoadDaemonPluginModule(
       onError?.(`插件入口文件不存在或越界：${relEntry}`);
       return null;
     }
-    const cacheTag = `${record.manifest.version}-${record.installedAt || Date.now()}`;
-    const entryHref = `${pathToFileURL(candidate).href}?v=${encodeURIComponent(cacheTag)}`;
-    const loaded = (await import(entryHref)) as Record<string, unknown>;
+    ensurePluginEsmCacheBustHook();
+    const cacheTag = `${record.manifest.version}-${record.installedAt || Date.now()}-${randomUUID()}`;
+    const entryUrl = pathToFileURL(candidate);
+    entryUrl.searchParams.set(PLUGIN_ESM_GEN_QUERY_KEY, cacheTag);
+    const loaded = (await import(entryUrl.href)) as Record<string, unknown>;
     const modCandidate =
       isPlainRecord(loaded["default"]) && typeof loaded["default"]["apply"] === "function"
         ? loaded["default"]

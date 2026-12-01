@@ -634,3 +634,119 @@ test("mergeOfficialPluginCatalogs prefers newer remote SemVer plugin versions ov
   const noDowngrade = mergeOfficialPluginCatalogs(remote, local);
   assert.equal(noDowngrade.plugins[0]?.version, "0.2.8-rc.1");
 });
+
+test("hot-upgrading a multi-file ESM plugin invalidates transitive relative submodules in the same daemon process", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pmx-esm-hot-upgrade-"));
+  tempDirs.push(dataDir);
+  const authToken = "esm-hot-upgrade-secret";
+  const authHeaders = {
+    Authorization: `Bearer ${authToken}`,
+    "Content-Type": "application/json"
+  };
+
+  const makeMultiFilePluginWb = (version: string, includeProvisionWsl: boolean): Buffer => {
+    const controllerCode = includeProvisionWsl
+      ? `export class DemoController {
+  version() { return "${version}"; }
+  async provisionWsl(distro) { return { ok: true, version: "${version}", distro: distro ?? "Ubuntu-24.04" }; }
+}
+`
+      : `export class DemoController {
+  version() { return "${version}"; }
+}
+`;
+    const indexCode = `import { DemoController } from "./runtime/controller.js";
+export const manifest = {
+  id: "multi-esm-demo",
+  version: "${version}",
+  realms: ["daemon"],
+  permissions: ["network:outbound"],
+  modelVisible: false
+};
+export function apply(ctx) {
+  const ctrl = new DemoController();
+  ctx.registerRoute?.("POST", "/plugins/multi-esm-demo/provision", async (body) => {
+    if (typeof ctrl.provisionWsl !== "function") {
+      throw new TypeError("ctrl.provisionWsl is not a function");
+    }
+    return ctrl.provisionWsl(body?.distro);
+  });
+}
+`;
+    return buildDeterministicTgz({
+      "package.json": JSON.stringify({
+        name: "prismux-plugin-multi-esm-demo",
+        version,
+        type: "module",
+        main: "./dist/index.js",
+        engines: { prismux: ">=0.2.0-0 <1.0.0" }
+      }),
+      "plugin.manifest.json": JSON.stringify({
+        id: "multi-esm-demo",
+        version,
+        realms: ["daemon"],
+        permissions: ["network:outbound"],
+        modelVisible: false
+      }),
+      "dist/index.js": indexCode,
+      "dist/runtime/controller.js": controllerCode
+    });
+  };
+
+  const v1Wb = makeMultiFilePluginWb("1.0.0", false);
+  const v2Wb = makeMultiFilePluginWb("1.1.0", true);
+
+  const daemon = new PrismuxDaemon({
+    headless: true,
+    dataDir,
+    authToken,
+    host: "127.0.0.1",
+    port: 0,
+    hostVersion: "0.2.8-rc.1"
+  });
+  cleanups.push(() => daemon.stop());
+  const ready = await daemon.start();
+
+  // 1. Install & mount v1 (where ./runtime/controller.js lacks provisionWsl)
+  const installV1 = await fetch(`${ready.httpUrl}/v1/plugins/install`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({
+      source: "local-archive",
+      fileName: "multi-esm-demo-1.0.0.wb-plugin",
+      archiveBase64: v1Wb.toString("base64"),
+      confirmedAudit: true
+    })
+  });
+  assert.equal(installV1.status, 200);
+
+  const callV1 = await fetch(`${ready.httpUrl}/v1/plugins/runtime/multi-esm-demo/provision`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({ distro: "Ubuntu-24.04" })
+  });
+  assert.equal(callV1.status, 500);
+
+  // 2. Hot-upgrade in-place to v2 in the SAME running daemon process
+  const installV2 = await fetch(`${ready.httpUrl}/v1/plugins/install`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({
+      source: "local-archive",
+      fileName: "multi-esm-demo-1.1.0.wb-plugin",
+      archiveBase64: v2Wb.toString("base64"),
+      confirmedAudit: true
+    })
+  });
+  assert.equal(installV2.status, 200);
+
+  // 3. Call the upgraded route: ./runtime/controller.js MUST be freshly loaded (not cached v1!)
+  const callV2 = await fetch(`${ready.httpUrl}/v1/plugins/runtime/multi-esm-demo/provision`, {
+    method: "POST",
+    headers: authHeaders,
+    body: JSON.stringify({ distro: "Ubuntu-24.04" })
+  });
+  assert.equal(callV2.status, 200);
+  const v2Body = (await callV2.json()) as { ok: boolean; version: string; distro: string };
+  assert.deepEqual(v2Body, { ok: true, version: "1.1.0", distro: "Ubuntu-24.04" });
+});
