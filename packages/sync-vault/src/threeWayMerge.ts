@@ -119,7 +119,7 @@ export function mergeMemoryRecords<T extends MergeableMemoryRecord>(
     const existing = byId.get(record.id);
     byId.set(
       record.id,
-      existing ? pickPreferredMemoryRecord(existing, record) : structuredClone(record)
+      existing ? pickPreferredMemoryRecord(existing, record) : record
     );
   }
 
@@ -127,13 +127,16 @@ export function mergeMemoryRecords<T extends MergeableMemoryRecord>(
     const existing = byId.get(record.id);
     byId.set(
       record.id,
-      existing ? pickPreferredMemoryRecord(existing, record) : structuredClone(record)
+      existing ? pickPreferredMemoryRecord(existing, record) : record
     );
   }
 
-  return Array.from(byId.values()).sort((a, b) =>
-    a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-  );
+  const result = new Array<T>(byId.size);
+  let idx = 0;
+  for (const winner of byId.values()) {
+    result[idx++] = cloneValue(winner);
+  }
+  return result.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 function usageLedgerTimestamp(entry: UsageLedgerEntry): number {
@@ -152,27 +155,62 @@ export function mergeUsageLedger<T extends UsageLedgerEntry>(
   const byCompositeKey = new Map<string, T>();
 
   const ingest = (entry: T): void => {
-    const compositeKey = JSON.stringify([entry.machineId, entry.entryId]);
+    const compositeKey = `${entry.machineId.length}:${entry.machineId}:${entry.entryId}`;
     const existing = byCompositeKey.get(compositeKey);
     if (!existing) {
-      byCompositeKey.set(compositeKey, structuredClone(entry));
+      byCompositeKey.set(compositeKey, entry);
       return;
     }
     if (usageLedgerTimestamp(entry) > usageLedgerTimestamp(existing)) {
-      byCompositeKey.set(compositeKey, structuredClone(entry));
+      byCompositeKey.set(compositeKey, entry);
     }
   };
 
   for (const item of local) ingest(item);
   for (const item of remote) ingest(item);
 
-  return Array.from(byCompositeKey.values()).sort((a, b) => {
+  const result = new Array<T>(byCompositeKey.size);
+  let idx = 0;
+  for (const winner of byCompositeKey.values()) {
+    result[idx++] = cloneValue(winner);
+  }
+  return result.sort((a, b) => {
     const tsDiff = usageLedgerTimestamp(a) - usageLedgerTimestamp(b);
     if (tsDiff !== 0) return tsDiff;
     if (a.machineId !== b.machineId) {
       return a.machineId < b.machineId ? -1 : 1;
     }
     return a.entryId < b.entryId ? -1 : a.entryId > b.entryId ? 1 : 0;
+  });
+}
+
+const FORBIDDEN_MERGE_KEYS: ReadonlySet<string> = new Set([
+  "__proto__",
+  "constructor",
+  "prototype"
+]);
+
+function hasOwnKey(obj: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function readOwnValue(obj: Record<string, unknown>, key: string): unknown {
+  return hasOwnKey(obj, key) ? obj[key] : undefined;
+}
+
+function setSafeProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown
+): void {
+  if (FORBIDDEN_MERGE_KEYS.has(key)) {
+    return;
+  }
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true
   });
 }
 
@@ -197,11 +235,11 @@ function deepEqual(a: unknown, b: unknown): boolean {
     return true;
   }
   if (isPlainObject(a) && isPlainObject(b)) {
-    const keysA = Object.keys(a);
-    const keysB = Object.keys(b);
+    const keysA = Object.keys(a).filter((k) => !FORBIDDEN_MERGE_KEYS.has(k));
+    const keysB = Object.keys(b).filter((k) => !FORBIDDEN_MERGE_KEYS.has(k));
     if (keysA.length !== keysB.length) return false;
     for (const key of keysA) {
-      if (!Object.prototype.hasOwnProperty.call(b, key)) return false;
+      if (!hasOwnKey(b, key)) return false;
       if (!deepEqual(a[key], b[key])) return false;
     }
     return true;
@@ -210,7 +248,24 @@ function deepEqual(a: unknown, b: unknown): boolean {
 }
 
 function cloneValue<T>(value: T): T {
-  if (value === undefined) return value;
+  if (value === null || value === undefined || typeof value !== "object") {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const out = new Array<unknown>(value.length);
+    for (let i = 0; i < value.length; i += 1) {
+      out[i] = cloneValue(value[i]);
+    }
+    return out as unknown as T;
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) {
+      if (FORBIDDEN_MERGE_KEYS.has(key)) continue;
+      setSafeProperty(out, key, cloneValue(value[key]));
+    }
+    return out as T;
+  }
   return structuredClone(value);
 }
 
@@ -221,36 +276,41 @@ function mergeConfigRecursive(
   pathPrefix: string,
   conflicts: SyncConflict[]
 ): Record<string, unknown> {
-  const keys = new Set<string>([
-    ...Object.keys(base),
-    ...Object.keys(local),
-    ...Object.keys(remote)
-  ]);
+  const keys = new Set<string>();
+  for (const key of Object.keys(base)) {
+    if (!FORBIDDEN_MERGE_KEYS.has(key)) keys.add(key);
+  }
+  for (const key of Object.keys(local)) {
+    if (!FORBIDDEN_MERGE_KEYS.has(key)) keys.add(key);
+  }
+  for (const key of Object.keys(remote)) {
+    if (!FORBIDDEN_MERGE_KEYS.has(key)) keys.add(key);
+  }
   const merged: Record<string, unknown> = {};
 
   for (const key of keys) {
     const fullPath = pathPrefix ? `${pathPrefix}.${key}` : key;
-    const bVal = base[key];
-    const lVal = local[key];
-    const rVal = remote[key];
+    const bVal = readOwnValue(base, key);
+    const lVal = readOwnValue(local, key);
+    const rVal = readOwnValue(remote, key);
 
     if (deepEqual(lVal, rVal)) {
       if (lVal !== undefined) {
-        merged[key] = cloneValue(lVal);
+        setSafeProperty(merged, key, cloneValue(lVal));
       }
       continue;
     }
 
     if (deepEqual(lVal, bVal)) {
       if (rVal !== undefined) {
-        merged[key] = cloneValue(rVal);
+        setSafeProperty(merged, key, cloneValue(rVal));
       }
       continue;
     }
 
     if (deepEqual(rVal, bVal)) {
       if (lVal !== undefined) {
-        merged[key] = cloneValue(lVal);
+        setSafeProperty(merged, key, cloneValue(lVal));
       }
       continue;
     }
@@ -261,12 +321,16 @@ function mergeConfigRecursive(
       isPlainObject(rVal) &&
       (bVal === undefined || isPlainObject(bVal))
     ) {
-      merged[key] = mergeConfigRecursive(
-        isPlainObject(bVal) ? bVal : {},
-        lVal,
-        rVal,
-        fullPath,
-        conflicts
+      setSafeProperty(
+        merged,
+        key,
+        mergeConfigRecursive(
+          isPlainObject(bVal) ? bVal : {},
+          lVal,
+          rVal,
+          fullPath,
+          conflicts
+        )
       );
       continue;
     }
@@ -278,7 +342,7 @@ function mergeConfigRecursive(
       remoteValue: cloneValue(rVal)
     });
     if (lVal !== undefined) {
-      merged[key] = cloneValue(lVal);
+      setSafeProperty(merged, key, cloneValue(lVal));
     }
   }
 
@@ -343,13 +407,13 @@ function filterMachineScopedValue(
     }
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value)) {
-      if (child === undefined) continue;
+      if (FORBIDDEN_MERGE_KEYS.has(key) || child === undefined) continue;
       if (!isMachineScopedAllowed(child, machineId)) {
         continue;
       }
       const filteredChild = filterMachineScopedValue(child, machineId);
       if (filteredChild !== undefined) {
-        out[key] = filteredChild;
+        setSafeProperty(out, key, filteredChild);
       }
     }
     return out;
@@ -557,13 +621,13 @@ function mergeIdKeyedRecordArrays<T extends Record<string, unknown>>(
       : JSON.stringify(item);
   };
   for (const item of local) {
-    byKey.set(getKey(item), structuredClone(item));
+    byKey.set(getKey(item), item);
   }
   for (const item of remote) {
     const key = getKey(item);
     const existing = byKey.get(key);
     if (!existing) {
-      byKey.set(key, structuredClone(item));
+      byKey.set(key, item);
       continue;
     }
     const existingTs =
@@ -571,8 +635,13 @@ function mergeIdKeyedRecordArrays<T extends Record<string, unknown>>(
     const itemTs =
       typeof item["updatedAt"] === "number" ? item["updatedAt"] : 0;
     if (itemTs >= existingTs) {
-      byKey.set(key, structuredClone(item));
+      byKey.set(key, item);
     }
   }
-  return Array.from(byKey.values());
+  const out = new Array<T>(byKey.size);
+  let idx = 0;
+  for (const winner of byKey.values()) {
+    out[idx++] = cloneValue(winner);
+  }
+  return out;
 }

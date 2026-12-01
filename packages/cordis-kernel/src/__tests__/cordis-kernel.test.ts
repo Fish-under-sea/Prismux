@@ -20,6 +20,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import type {
   InstalledPluginRecord,
   OfficialPluginCatalogEntry,
+  PluginCredentialsHandle,
   PluginManifest
 } from "@prismux/protocol";
 import {
@@ -1422,4 +1423,62 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
+});
+
+test("CordisPluginHost: concurrent mount/remount/unmount on same pluginId serializes cleanly with zero residual resources", async () => {
+  const host = new CordisPluginHost("daemon");
+  const credentials: PluginCredentialsHandle = {
+    async get() {
+      return null;
+    },
+    async set() {},
+    async delete() {}
+  };
+
+  let disposeCount = 0;
+  const manifest: PluginManifest = {
+    id: "concurrent-demo",
+    version: "1.0.0",
+    realms: ["daemon"],
+    permissions: ["hooks:subscribe"],
+    modelVisible: false
+  };
+  const record: InstalledPluginRecord = {
+    manifest,
+    packageName: "prismux-plugin-concurrent-demo",
+    distribution: "managed",
+    enabled: true,
+    installPath: "/tmp/concurrent-demo",
+    installedAt: Date.now()
+  };
+
+  const makeModule = (delayMs: number): CordisPluginModule => ({
+    manifest,
+    async apply(ctx) {
+      ctx.registerRoute?.("GET", "/v1/concurrent/status", () => ({ ok: true }));
+      ctx.onHook?.("Notification", () => undefined);
+      ctx.setInterval(() => undefined, 60_000);
+      ctx.effect(() => {
+        disposeCount += 1;
+      });
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs));
+    }
+  });
+
+  await Promise.all([
+    host.mountPlugin(record, makeModule(35), credentials),
+    host.mountPlugin(record, makeModule(20), credentials),
+    host.unmountPlugin("concurrent-demo")
+  ]);
+
+  assert.equal(host.isMounted("concurrent-demo"), false);
+  assert.equal(disposeCount, 2, "both mounted scopes must have been cleanly disposed");
+  assert.deepEqual(host.getActiveResourceCounts(), {
+    routes: 0,
+    hooks: 0,
+    panels: 0,
+    styles: 0,
+    timers: 0,
+    effects: 0
+  });
 });

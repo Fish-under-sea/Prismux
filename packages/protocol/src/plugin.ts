@@ -1,3 +1,4 @@
+import { BRAND } from "./brand.js";
 import type {
   DispatchThreadRequest,
   PrismuxDispatchEnvelope
@@ -12,6 +13,21 @@ import type {
   MemoryQueryRequest,
   MemoryQueryResponse
 } from "./memory.js";
+
+export const PLUGIN_INSTALL_METADATA_FILENAME = ".prismux-install.json" as const;
+
+export function getOfficialPluginArchiveNames(
+  pluginId: string,
+  version: string
+): string[] {
+  const cleanId = pluginId.trim();
+  const cleanVersion = version.trim();
+  const ext = BRAND.pluginArchiveExtension;
+  return [
+    `${BRAND.pluginPrefix}${cleanId}-${cleanVersion}${ext}`,
+    `${cleanId}-${cleanVersion}${ext}`
+  ];
+}
 
 export const OFFICIAL_PLUGIN_IDS = ["qq"] as const;
 
@@ -45,7 +61,6 @@ export type KnownPluginPermission =
   | "fs:write"
   | "ui:panel"
   | "ui:status-bar"
-  | "pet:lease"
   | "notifications:push";
 
 export type PluginPermission = KnownPluginPermission | (string & {});

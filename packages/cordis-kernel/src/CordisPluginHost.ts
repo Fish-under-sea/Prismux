@@ -261,8 +261,29 @@ export class CordisPluginHost {
   private readonly styles = new Map<string, RegisteredStyleEntry>();
   private readonly timers = new Map<string, { entry: RegisteredTimerEntry; cancel: () => void }>();
   private readonly customEffects = new Map<string, Set<string>>();
+  private readonly pluginLocks = new Map<string, Promise<void>>();
 
   private seqCounter = 0;
+
+  private async withPluginLock<T>(pluginId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.pluginLocks.get(pluginId) ?? Promise.resolve();
+    let release!: () => void;
+    const currentGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.catch(() => undefined).then(() => currentGate);
+    this.pluginLocks.set(pluginId, tail);
+
+    await previous.catch(() => undefined);
+    try {
+      return await task();
+    } finally {
+      release();
+      if (this.pluginLocks.get(pluginId) === tail) {
+        this.pluginLocks.delete(pluginId);
+      }
+    }
+  }
 
   constructor(realm: PluginRealm, options?: CordisPluginHostOptions) {
     this.realm = realm;
@@ -509,8 +530,19 @@ export class CordisPluginHost {
     }
 
     const pluginId = record.manifest.id;
+    return this.withPluginLock(pluginId, () =>
+      this.mountPluginLocked(pluginId, record, module, credentials)
+    );
+  }
+
+  private async mountPluginLocked(
+    pluginId: string,
+    record: InstalledPluginRecord,
+    module: PrismuxPluginModule | CordisPluginModule,
+    credentials: PluginCredentialsHandle
+  ): Promise<void> {
     if (this.scopes.has(pluginId)) {
-      await this.unmountPlugin(pluginId);
+      await this.unmountPluginLocked(pluginId);
     }
 
     const scope = new ReversibleEffectScope();
@@ -805,6 +837,10 @@ export class CordisPluginHost {
   }
 
   async unmountPlugin(pluginId: string): Promise<void> {
+    return this.withPluginLock(pluginId, () => this.unmountPluginLocked(pluginId));
+  }
+
+  private async unmountPluginLocked(pluginId: string): Promise<void> {
     const scope = this.scopes.get(pluginId);
     try {
       if (scope !== undefined) {
@@ -821,8 +857,10 @@ export class CordisPluginHost {
   }
 
   async uninstallPlugin(pluginId: string): Promise<void> {
-    await this.unmountPlugin(pluginId);
-    this.records.delete(pluginId);
+    return this.withPluginLock(pluginId, async () => {
+      await this.unmountPluginLocked(pluginId);
+      this.records.delete(pluginId);
+    });
   }
 
   validateManifest(manifest: PluginManifest): boolean {

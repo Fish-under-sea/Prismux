@@ -16,6 +16,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { QqLogRingBuffer } from "./logRingBuffer.js";
 import type { NeroNetRuntimeManager } from "./neronetManager.js";
+import { PLUGIN_QQ_USER_AGENT } from "../version.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -47,7 +48,7 @@ async function fetchSmallText(url: string, timeoutMs = 15_000, maxRedirects = 6)
       const transport = parsed.protocol === "http:" ? http : https;
       const req = transport.get(
         parsed,
-        { headers: { "user-agent": "Prismux-Plugin-QQ/0.2.8" }, timeout: timeoutMs },
+        { headers: { "user-agent": PLUGIN_QQ_USER_AGENT }, timeout: timeoutMs },
         (res) => {
           const code = res.statusCode ?? 0;
           if (code >= 300 && code < 400 && res.headers.location) {
@@ -89,7 +90,7 @@ async function streamDownloadFile(
       const transport = parsed.protocol === "http:" ? http : https;
       const req = transport.get(
         parsed,
-        { headers: { "user-agent": "Prismux-Plugin-QQ/0.2.8" }, timeout: 45_000 },
+        { headers: { "user-agent": PLUGIN_QQ_USER_AGENT }, timeout: 45_000 },
         (res) => {
           const code = res.statusCode ?? 0;
           if (code >= 300 && code < 400 && res.headers.location) {

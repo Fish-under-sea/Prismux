@@ -22,6 +22,21 @@
       "types": "./dist/chief.d.ts",
       "import": "./dist/chief.js"
     },
+    "./declarative-ui": {
+      "@prismux/source": "./src/declarativeUi.ts",
+      "types": "./dist/declarativeUi.d.ts",
+      "import": "./dist/declarativeUi.js"
+    },
+    "./dispatch": {
+      "@prismux/source": "./src/dispatch.ts",
+      "types": "./dist/dispatch.d.ts",
+      "import": "./dist/dispatch.js"
+    },
+    "./providerProbe": {
+      "@prismux/source": "./src/providerProbe.ts",
+      "types": "./dist/providerProbe.d.ts",
+      "import": "./dist/providerProbe.js"
+    },
     "./memory": {
       "@prismux/source": "./src/memory.ts",
       "types": "./dist/memory.d.ts",
@@ -46,6 +61,11 @@
       "@prismux/source": "./src/rpc.ts",
       "types": "./dist/rpc.d.ts",
       "import": "./dist/rpc.js"
+    },
+    "./updater": {
+      "@prismux/source": "./src/updater.ts",
+      "types": "./dist/updater.d.ts",
+      "import": "./dist/updater.js"
     }
   },
   "scripts": {

@@ -1,5 +1,6 @@
 export * from "./brand.js";
 export * from "./chief.js";
+export * from "./declarativeUi.js";
 export * from "./dispatch.js";
 export * from "./providerProbe.js";
 export * from "./memory.js";

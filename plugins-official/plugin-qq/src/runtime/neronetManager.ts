@@ -24,6 +24,7 @@ import {
   type NeroNetReleaseAssetSpec
 } from "./types.js";
 import type { QqLogRingBuffer } from "./logRingBuffer.js";
+import { PLUGIN_QQ_USER_AGENT } from "../version.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -64,7 +65,7 @@ async function downloadFileWithRedirects(
         parsed,
         {
           headers: {
-            "user-agent": "Prismux-Plugin-QQ/0.2.8"
+            "user-agent": PLUGIN_QQ_USER_AGENT
           },
           timeout: 30_000
         },
@@ -124,7 +125,7 @@ async function fetchTextWithRedirects(url: string, maxRedirects = 8): Promise<st
       const req = transport.get(
         parsed,
         {
-          headers: { "user-agent": "Prismux-Plugin-QQ/0.2.8" },
+          headers: { "user-agent": PLUGIN_QQ_USER_AGENT },
           timeout: 20_000
         },
         (res) => {

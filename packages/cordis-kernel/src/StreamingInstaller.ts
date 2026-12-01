@@ -27,6 +27,7 @@ import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import {
   BRAND,
+  PLUGIN_INSTALL_METADATA_FILENAME,
   UPDATE_ENDPOINTS,
   type InstalledPluginRecord,
   type NetworkRoutePreference,
@@ -55,7 +56,7 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 const DEFAULT_MAX_ENTRY_BYTES = 32 * 1024 * 1024;
-const INSTALL_METADATA_FILENAME = ".prismux-install.json";
+const INSTALL_METADATA_FILENAME = PLUGIN_INSTALL_METADATA_FILENAME;
 const SNAPSHOTS_DIR_NAME = ".snapshots";
 const MAX_PLUGIN_SNAPSHOTS = 3;
 const SAFE_PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
@@ -126,7 +127,6 @@ const PERMISSION_LABELS_ZH: Record<string, { labelZh: string; elevated: boolean 
   "fs:write": { labelZh: "写入或修改本地文件系统", elevated: true },
   "ui:panel": { labelZh: "注册工作台分屏面板", elevated: false },
   "ui:status-bar": { labelZh: "注册状态栏与顶部胶囊组件", elevated: false },
-  "pet:lease": { labelZh: "控制桌宠实例租约与演出状态", elevated: false },
   "notifications:push": { labelZh: "推送系统或灵动岛通知卡片", elevated: false }
 };
 

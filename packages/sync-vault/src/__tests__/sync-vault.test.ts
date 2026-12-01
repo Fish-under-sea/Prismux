@@ -1761,3 +1761,76 @@ test("BoringSSL / Electron fallback: scrypt + aes-256-gcm seal/unseal roundtrip 
     BackupDecryptionError
   );
 });
+
+test("threeWayMerge: blocks __proto__, constructor, and prototype pollution across config merge and filtering", () => {
+  const remoteMalicious = JSON.parse(
+    '{"__proto__":{"isAdmin":true},"constructor":{"prototype":{"pwned":1}},"nested":{"__proto__":{"bad":true},"ok":1},"safe":"remote"}'
+  ) as Record<string, unknown>;
+  const base = { safe: "base" };
+  const local = { safe: "base", keepLocal: true };
+
+  const result = mergeConfigObject(base, local, remoteMalicious);
+  assert.equal(result.conflicts.length, 0);
+  assert.equal(({} as Record<string, unknown>)["isAdmin"], undefined);
+  assert.equal(({} as Record<string, unknown>)["pwned"], undefined);
+  assert.equal(({} as Record<string, unknown>)["bad"], undefined);
+  assert.equal(Object.getPrototypeOf(result.merged), Object.prototype);
+  assert.equal(Object.prototype.hasOwnProperty.call(result.merged, "__proto__"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(result.merged, "constructor"), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(result.merged, "prototype"), false);
+  assert.equal(result.merged["safe"], "remote");
+  assert.equal(result.merged["keepLocal"], true);
+  assert.deepEqual(result.merged["nested"], { ok: 1 });
+
+  const filtered = filterInboundPayload(
+    { config: remoteMalicious },
+    DEFAULT_SYNC_DOMAIN_MATRIX,
+    "machine-a"
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(filtered.config ?? {}, "__proto__"),
+    false
+  );
+  assert.equal(({} as Record<string, unknown>)["isAdmin"], undefined);
+});
+
+test("threeWayMerge: large vault merge (10,000 memories + 10,000 usage ledger entries) stays fast and exact", () => {
+  const localMem = Array.from({ length: 10_000 }, (_, i) => ({
+    id: `01J00000000000000000${String(i).padStart(6, "0")}`,
+    namespace: "private/chief",
+    title: `Title ${i}`,
+    content: `Content payload ${i}`,
+    updatedAt: 1000 + i
+  }));
+  const remoteMem = Array.from({ length: 10_000 }, (_, i) => ({
+    id: `01J00000000000000000${String(i + 5_000).padStart(6, "0")}`,
+    namespace: "private/chief",
+    title: `Remote ${i}`,
+    content: `Remote payload ${i}`,
+    updatedAt: 2000 + i
+  }));
+  const localUsage = Array.from({ length: 10_000 }, (_, i) => ({
+    machineId: "m1",
+    entryId: `e-${i}`,
+    totalTokens: 100 + i,
+    updatedAt: 1000 + i
+  }));
+  const remoteUsage = Array.from({ length: 10_000 }, (_, i) => ({
+    machineId: i % 2 === 0 ? "m1" : "m2",
+    entryId: `e-${i}`,
+    totalTokens: 200 + i,
+    updatedAt: 2000 + i
+  }));
+
+  const t0 = performance.now();
+  const mergedMem = mergeMemoryRecords(localMem, remoteMem);
+  const mergedUsage = mergeUsageLedger(localUsage, remoteUsage);
+  const elapsedMs = performance.now() - t0;
+
+  assert.equal(mergedMem.length, 15_000);
+  assert.equal(mergedUsage.length, 15_000);
+  assert.ok(elapsedMs < 5_000, `Expected large merge < 5000ms, got ${elapsedMs.toFixed(1)}ms`);
+  // Mutating original input must not mutate merged output
+  localMem[0]!.title = "MUTATED";
+  assert.equal(mergedMem[0]!.title, "Title 0");
+});

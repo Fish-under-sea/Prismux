@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,8 @@ import {
   parseRainbowConfigJson,
   parseSha256Sums,
   parseWslListVerbose,
+  PLUGIN_QQ_USER_AGENT,
+  PLUGIN_QQ_VERSION,
   pruneStaleWindowsInstallers,
   QqLogRingBuffer,
   QqRuntimeController,
@@ -296,5 +298,62 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     assert.equal(existsSync(staleInstaller), false);
     assert.equal(existsSync(stalePart), false);
     assert.equal(existsSync(userFile), true);
+  });
+
+  test("dynamic User-Agent matches bundled manifest version and settings persist atomically with corrupt backup", () => {
+    assert.equal(PLUGIN_QQ_VERSION, manifest.version);
+    assert.equal(PLUGIN_QQ_USER_AGENT, `Prismux-Plugin-QQ/${manifest.version}`);
+
+    const dir = mkdtempSync(join(tmpdir(), "pmx-qq-atomic-"));
+    tempDirs.push(dir);
+    const runtimeDir = join(dir, "runtime-data");
+    mkdirSync(runtimeDir, { recursive: true });
+    const settingsPath = join(runtimeDir, "mode-settings.json");
+    writeFileSync(settingsPath, "{truncated-corrupt-json", "utf8");
+
+    const controller = new QqRuntimeController({ pluginDataDir: dir });
+    try {
+      // Malformed JSON must leave a `.corrupt.*` backup instead of silently erasing user evidence
+      const backups = readdirSync(runtimeDir).filter((f) =>
+        f.startsWith("mode-settings.json.corrupt.")
+      );
+      assert.ok(backups.length >= 1, "corrupt mode-settings.json should be backed up");
+      assert.equal(readFileSync(join(runtimeDir, backups[0]!), "utf8"), "{truncated-corrupt-json");
+
+      // Saving valid settings uses atomic temp+rename leaving zero leftover `.tmp-*` files
+      controller.updateSettings({ activeMode: "win-isolated", winIsolatedWsPort: 3099 });
+      const tmpLeftovers = readdirSync(runtimeDir).filter((f) => f.startsWith(".tmp-"));
+      assert.equal(tmpLeftovers.length, 0);
+      const saved = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
+      assert.equal(saved["activeMode"], "win-isolated");
+      assert.equal(saved["winIsolatedWsPort"], 3099);
+
+      // Re-loading ignores invalid field types and preserves valid fields
+      writeFileSync(
+        settingsPath,
+        JSON.stringify({
+          activeMode: "wsl-linux",
+          winLocalWsPort: "invalid-port",
+          wslWsPort: 3121,
+          unknownInjectedField: "should-be-dropped"
+        }),
+        "utf8"
+      );
+      const controller2 = new QqRuntimeController({ pluginDataDir: dir });
+      try {
+        const snap = controller2.getSnapshot();
+        assert.equal(snap.settings.activeMode, "wsl-linux");
+        assert.equal(snap.settings.winLocalWsPort, 3001);
+        assert.equal(snap.settings.wslWsPort, 3121);
+        assert.equal(
+          (snap.settings as unknown as Record<string, unknown>)["unknownInjectedField"],
+          undefined
+        );
+      } finally {
+        controller2.dispose();
+      }
+    } finally {
+      controller.dispose();
+    }
   });
 });

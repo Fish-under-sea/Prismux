@@ -143,16 +143,117 @@ export interface ObsidianImportCommitResponse {
   warnings: string[];
 }
 
+export const MEMORY_PRIVATE_CHIEF_NAMESPACE = "private/chief" as const;
+export const QQ_GROUP_SCOPE_PREFIX = "qq_group:" as const;
+export const QQ_GROUP_NAMESPACE_PREFIX = "social/qq-group-" as const;
+export const QQ_GROUP_SCOPE_RE = /^qq_group:[a-zA-Z0-9_-]+$/;
+
+/**
+ * Parses a verified `qq_group:<gid>` caller scope and returns the group ID,
+ * or `null` when the scope is not a valid QQ group scope.
+ */
+export function parseQqGroupScope(scope: string): string | null {
+  if (!scope.startsWith(QQ_GROUP_SCOPE_PREFIX)) {
+    return null;
+  }
+  const groupId = scope.slice(QQ_GROUP_SCOPE_PREFIX.length);
+  if (
+    groupId.length === 0 ||
+    /[\s/\\\0]/.test(groupId) ||
+    groupId.includes("..")
+  ) {
+    return null;
+  }
+  return groupId;
+}
+
+export function isStrictQqGroupScope(scope: string): scope is `qq_group:${string}` {
+  return QQ_GROUP_SCOPE_RE.test(scope);
+}
+
+export function formatQqGroupScope(groupId: string): `qq_group:${string}` {
+  return `${QQ_GROUP_SCOPE_PREFIX}${groupId}`;
+}
+
+export function formatQqGroupNamespace(groupId: string): `social/qq-group-${string}` {
+  return `${QQ_GROUP_NAMESPACE_PREFIX}${groupId}`;
+}
+
+/**
+ * Slices a JS string by UTF-16 code unit bounds without tearing Unicode surrogate
+ * pairs (Emoji / CJK Extension B-F), guaranteeing `result.isWellFormed() === true`.
+ */
+export function sliceUnicodeSafeRange(
+  text: string,
+  start: number,
+  end?: number
+): string {
+  const len = text.length;
+  let s =
+    start < 0
+      ? Math.max(0, len + Math.trunc(start))
+      : Math.min(len, Math.trunc(start));
+  let e =
+    end === undefined
+      ? len
+      : end < 0
+        ? Math.max(0, len + Math.trunc(end))
+        : Math.min(len, Math.trunc(end));
+  if (s >= e) {
+    return "";
+  }
+  if (s > 0 && s < len) {
+    const codeAtStart = text.charCodeAt(s);
+    const codeBeforeStart = text.charCodeAt(s - 1);
+    if (
+      codeAtStart >= 0xdc00 &&
+      codeAtStart <= 0xdfff &&
+      codeBeforeStart >= 0xd800 &&
+      codeBeforeStart <= 0xdbff
+    ) {
+      s += 1;
+    }
+  }
+  if (e > s && e < len) {
+    const codeBeforeEnd = text.charCodeAt(e - 1);
+    const codeAtEnd = text.charCodeAt(e);
+    if (
+      codeBeforeEnd >= 0xd800 &&
+      codeBeforeEnd <= 0xdbff &&
+      codeAtEnd >= 0xdc00 &&
+      codeAtEnd <= 0xdfff
+    ) {
+      e -= 1;
+    }
+  }
+  if (s >= e) {
+    return "";
+  }
+  const sliced = text.slice(s, e);
+  return sliced.isWellFormed() ? sliced : sliced.toWellFormed();
+}
+
+export function sliceUnicodeSafe(text: string, maxCodeUnits: number): string {
+  if (!Number.isFinite(maxCodeUnits) || maxCodeUnits <= 0) {
+    return "";
+  }
+  const limit = Math.trunc(maxCodeUnits);
+  if (text.length <= limit) {
+    return text.isWellFormed() ? text : text.toWellFormed();
+  }
+  return sliceUnicodeSafeRange(text, 0, limit);
+}
+
 export function isValidMemoryNamespace(value: string): value is MemoryNamespace {
-  if (value === "private/chief") {
+  if (value === MEMORY_PRIVATE_CHIEF_NAMESPACE) {
     return true;
   }
   if (value.startsWith("workspace/") && value.length > "workspace/".length) {
     return true;
   }
   if (
-    value.startsWith("social/qq-group-") &&
-    value.length > "social/qq-group-".length
+    value.startsWith(QQ_GROUP_NAMESPACE_PREFIX) &&
+    value.length > QQ_GROUP_NAMESPACE_PREFIX.length
   ) {
     return true;
   }
@@ -170,9 +271,9 @@ export function isScopeAllowedForNamespace(
   if (callerScope === "owner_chief") {
     return true;
   }
-  if (callerScope.startsWith("qq_group:")) {
-    const groupId = callerScope.slice("qq_group:".length);
-    return groupId.length > 0 && namespace === `social/qq-group-${groupId}`;
+  const groupId = parseQqGroupScope(callerScope);
+  if (groupId !== null) {
+    return namespace === formatQqGroupNamespace(groupId);
   }
   return false;
 }

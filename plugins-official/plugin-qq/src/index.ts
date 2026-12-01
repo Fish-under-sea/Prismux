@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import type {
@@ -50,27 +50,22 @@ import {
   type QqRuntimeMode
 } from "./runtime/index.js";
 
+import {
+  backupCorruptConfigFileSync,
+  PLUGIN_QQ_USER_AGENT,
+  PLUGIN_QQ_VERSION,
+  writeFileAtomicSync
+} from "./version.js";
+
 export * from "./onebot.js";
 export * from "./pacing.js";
 export * from "./router.js";
 export * from "./runtime/index.js";
-
-function readBundledManifestVersion(fallback: string): string {
-  try {
-    const raw = readFileSync(new URL("../plugin.manifest.json", import.meta.url), "utf8");
-    const parsed = JSON.parse(raw) as { version?: unknown };
-    if (typeof parsed.version === "string" && parsed.version.trim().length > 0) {
-      return parsed.version.trim();
-    }
-  } catch {
-    // Fallback to static version if manifest file is unavailable.
-  }
-  return fallback;
-}
+export { PLUGIN_QQ_USER_AGENT, PLUGIN_QQ_VERSION };
 
 export const manifest: PluginManifest = {
   id: "qq",
-  version: readBundledManifestVersion("0.2.8-rc.3"),
+  version: PLUGIN_QQ_VERSION,
   realms: ["daemon", "ui"],
   permissions: [
     "network:outbound",
@@ -261,6 +256,7 @@ function loadPersistedOneBotConfig(dataDir: string | undefined): Partial<OneBotC
     }
     return normalized;
   } catch {
+    backupCorruptConfigFileSync(configPath);
     return undefined;
   }
 }
@@ -268,7 +264,6 @@ function loadPersistedOneBotConfig(dataDir: string | undefined): Partial<OneBotC
 function savePersistedOneBotConfig(dataDir: string | undefined, config: OneBotConnectionConfig): void {
   if (!dataDir) return;
   try {
-    mkdirSync(dataDir, { recursive: true });
     // Never persist accessToken in plaintext JSON; tokens belong exclusively in EncryptedPluginCredentialStore.
     const sanitized: Omit<OneBotConnectionConfig, "accessToken"> = {
       mode: config.mode,
@@ -278,7 +273,10 @@ function savePersistedOneBotConfig(dataDir: string | undefined, config: OneBotCo
       authorizedGroups: [...config.authorizedGroups],
       ...(config.implementation ? { implementation: config.implementation } : {})
     };
-    writeFileSync(join(dataDir, ONEBOT_CONFIG_FILENAME), JSON.stringify(sanitized, null, 2), "utf8");
+    writeFileAtomicSync(
+      join(dataDir, ONEBOT_CONFIG_FILENAME),
+      JSON.stringify(sanitized, null, 2)
+    );
   } catch {
     // Non-fatal persistence failure.
   }

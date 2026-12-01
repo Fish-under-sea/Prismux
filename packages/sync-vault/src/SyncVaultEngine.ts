@@ -396,60 +396,74 @@ export class SyncVaultEngine {
 
     let mergedOutcome: FullPayloadMergeResult | undefined;
     let latestEtag = writeResult.etag;
+    let latestDegradedToHead = writeResult.degradedToHead;
+    let latestCommitSha = writeResult.commitSha;
+    let currentLocalPayload = options.localPayload;
+    const maxCleanMergeRetries = options.retryOnCleanMerge === true ? 3 : 0;
 
-    try {
-      const downloaded = await client.download(options.remotePath);
-      latestEtag = downloaded.etag ?? latestEtag;
-      const unsealed = unsealBackupPayload<SyncVaultPayload>(
-        downloaded.data,
-        options.passphrase
-      );
-      const inboundRemote = filterInboundPayload(
-        unsealed.payload,
-        this.matrix,
-        this.machineId
-      );
-      mergedOutcome = mergeSyncPayloads(
-        options.localPayload,
-        inboundRemote,
-        options.baseConfig ?? {}
-      );
-    } catch (err) {
-      if (!(err instanceof SyncHttpError && err.statusCode === 404)) {
-        throw err;
+    for (let attempt = 0; attempt <= maxCleanMergeRetries; attempt += 1) {
+      try {
+        const downloaded = await client.download(options.remotePath);
+        latestEtag = downloaded.etag ?? latestEtag;
+        const unsealed = unsealBackupPayload<SyncVaultPayload>(
+          downloaded.data,
+          options.passphrase
+        );
+        const inboundRemote = filterInboundPayload(
+          unsealed.payload,
+          this.matrix,
+          this.machineId
+        );
+        mergedOutcome = mergeSyncPayloads(
+          currentLocalPayload,
+          inboundRemote,
+          options.baseConfig ?? {}
+        );
+      } catch (err) {
+        if (!(err instanceof SyncHttpError && err.statusCode === 404)) {
+          throw err;
+        }
       }
-    }
 
-    if (
-      options.retryOnCleanMerge === true &&
-      mergedOutcome &&
-      mergedOutcome.conflicts.length === 0
-    ) {
-      const reFiltered = filterOutboundPayload(
-        mergedOutcome.merged,
-        this.matrix,
-        options.targetMachineId
-      );
-      const reSealed = await this.sealPayload(reFiltered, options.passphrase);
-      const retryWrite = await client.uploadConditional(
-        reSealed,
-        latestEtag,
-        options.remotePath
-      );
-      return {
-        channel: kind,
-        ...retryWrite,
-        mergedPayload: mergedOutcome.merged,
-        conflicts: mergedOutcome.conflicts
-      };
+      if (
+        attempt < maxCleanMergeRetries &&
+        mergedOutcome &&
+        mergedOutcome.conflicts.length === 0
+      ) {
+        const reFiltered = filterOutboundPayload(
+          mergedOutcome.merged,
+          this.matrix,
+          options.targetMachineId
+        );
+        const reSealed = await this.sealPayload(reFiltered, options.passphrase);
+        const retryWrite = await client.uploadConditional(
+          reSealed,
+          latestEtag,
+          options.remotePath
+        );
+        latestEtag = retryWrite.etag ?? latestEtag;
+        latestDegradedToHead = retryWrite.degradedToHead ?? latestDegradedToHead;
+        latestCommitSha = retryWrite.commitSha ?? latestCommitSha;
+        if (!retryWrite.conflictDetected) {
+          return {
+            channel: kind,
+            ...retryWrite,
+            mergedPayload: mergedOutcome.merged,
+            conflicts: mergedOutcome.conflicts
+          };
+        }
+        currentLocalPayload = mergedOutcome.merged;
+        continue;
+      }
+      break;
     }
 
     return {
       channel: kind,
       etag: latestEtag,
       conflictDetected: true,
-      degradedToHead: writeResult.degradedToHead,
-      commitSha: writeResult.commitSha,
+      degradedToHead: latestDegradedToHead,
+      commitSha: latestCommitSha,
       mergedPayload: mergedOutcome?.merged,
       conflicts: mergedOutcome?.conflicts
     };

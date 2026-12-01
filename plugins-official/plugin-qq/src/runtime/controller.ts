@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { backupCorruptConfigFileSync, writeFileAtomicSync } from "../version.js";
 import {
   buildQqEnvironmentReport,
   detectWindowsQqExecutable,
@@ -913,26 +914,115 @@ export class QqRuntimeController {
       if (!existsSync(this.settingsFilePath)) {
         return { ...DEFAULT_QQ_MODE_SETTINGS };
       }
-      const raw = JSON.parse(readFileSync(this.settingsFilePath, "utf8")) as Partial<QqModeRuntimeSettings>;
+      const parsed: unknown = JSON.parse(readFileSync(this.settingsFilePath, "utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        backupCorruptConfigFileSync(this.settingsFilePath);
+        return { ...DEFAULT_QQ_MODE_SETTINGS };
+      }
+      const raw = parsed as Record<string, unknown>;
+      const validPort = (v: unknown, fallback: number): number =>
+        typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 65535 ? v : fallback;
+      const validNullablePid = (v: unknown, fallback: number | null): number | null =>
+        v === null
+          ? null
+          : typeof v === "number" && Number.isInteger(v) && v > 0
+            ? v
+            : fallback;
       return {
-        ...DEFAULT_QQ_MODE_SETTINGS,
-        ...raw,
         activeMode:
-          raw.activeMode === "win-local" ||
-          raw.activeMode === "win-isolated" ||
-          raw.activeMode === "wsl-linux"
-            ? raw.activeMode
-            : DEFAULT_QQ_MODE_SETTINGS.activeMode
+          raw["activeMode"] === "win-local" ||
+          raw["activeMode"] === "win-isolated" ||
+          raw["activeMode"] === "wsl-linux"
+            ? raw["activeMode"]
+            : DEFAULT_QQ_MODE_SETTINGS.activeMode,
+        winLocalBotPid: validNullablePid(
+          raw["winLocalBotPid"],
+          DEFAULT_QQ_MODE_SETTINGS.winLocalBotPid
+        ),
+        winLocalAdminPid: validNullablePid(
+          raw["winLocalAdminPid"],
+          DEFAULT_QQ_MODE_SETTINGS.winLocalAdminPid
+        ),
+        winLocalStatusPort: validPort(
+          raw["winLocalStatusPort"],
+          DEFAULT_QQ_MODE_SETTINGS.winLocalStatusPort
+        ),
+        winLocalWsPort: validPort(
+          raw["winLocalWsPort"],
+          DEFAULT_QQ_MODE_SETTINGS.winLocalWsPort
+        ),
+        winIsolatedQqPath:
+          typeof raw["winIsolatedQqPath"] === "string"
+            ? raw["winIsolatedQqPath"]
+            : DEFAULT_QQ_MODE_SETTINGS.winIsolatedQqPath,
+        winIsolatedStatusPort: validPort(
+          raw["winIsolatedStatusPort"],
+          DEFAULT_QQ_MODE_SETTINGS.winIsolatedStatusPort
+        ),
+        winIsolatedWsPort: validPort(
+          raw["winIsolatedWsPort"],
+          DEFAULT_QQ_MODE_SETTINGS.winIsolatedWsPort
+        ),
+        winIsolatedHttpPort: validPort(
+          raw["winIsolatedHttpPort"],
+          DEFAULT_QQ_MODE_SETTINGS.winIsolatedHttpPort
+        ),
+        winIsolatedWebUiPort: validPort(
+          raw["winIsolatedWebUiPort"],
+          DEFAULT_QQ_MODE_SETTINGS.winIsolatedWebUiPort
+        ),
+        winIsolatedAutoHideOnReady:
+          typeof raw["winIsolatedAutoHideOnReady"] === "boolean"
+            ? raw["winIsolatedAutoHideOnReady"]
+            : DEFAULT_QQ_MODE_SETTINGS.winIsolatedAutoHideOnReady,
+        wslDistro:
+          typeof raw["wslDistro"] === "string"
+            ? raw["wslDistro"]
+            : DEFAULT_QQ_MODE_SETTINGS.wslDistro,
+        wslDisplay:
+          typeof raw["wslDisplay"] === "string"
+            ? raw["wslDisplay"]
+            : DEFAULT_QQ_MODE_SETTINGS.wslDisplay,
+        wslStatusPort: validPort(
+          raw["wslStatusPort"],
+          DEFAULT_QQ_MODE_SETTINGS.wslStatusPort
+        ),
+        wslWsPort: validPort(
+          raw["wslWsPort"],
+          DEFAULT_QQ_MODE_SETTINGS.wslWsPort
+        ),
+        wslHttpPort: validPort(
+          raw["wslHttpPort"],
+          DEFAULT_QQ_MODE_SETTINGS.wslHttpPort
+        ),
+        licenseAccepted:
+          typeof raw["licenseAccepted"] === "boolean"
+            ? raw["licenseAccepted"]
+            : DEFAULT_QQ_MODE_SETTINGS.licenseAccepted,
+        licenseAcceptedAt:
+          raw["licenseAcceptedAt"] === null ||
+          (typeof raw["licenseAcceptedAt"] === "number" &&
+            Number.isFinite(raw["licenseAcceptedAt"]))
+            ? raw["licenseAcceptedAt"]
+            : DEFAULT_QQ_MODE_SETTINGS.licenseAcceptedAt,
+        licenseAcceptedVersion:
+          raw["licenseAcceptedVersion"] === null ||
+          typeof raw["licenseAcceptedVersion"] === "string"
+            ? raw["licenseAcceptedVersion"]
+            : DEFAULT_QQ_MODE_SETTINGS.licenseAcceptedVersion
       };
     } catch {
+      backupCorruptConfigFileSync(this.settingsFilePath);
       return { ...DEFAULT_QQ_MODE_SETTINGS };
     }
   }
 
   private persistSettings(): void {
     try {
-      mkdirSync(this.runtimeDataDir, { recursive: true });
-      writeFileSync(this.settingsFilePath, `${JSON.stringify(this.settings, null, 2)}\n`, "utf8");
+      writeFileAtomicSync(
+        this.settingsFilePath,
+        `${JSON.stringify(this.settings, null, 2)}\n`
+      );
     } catch (err) {
       this.logs.push(
         "warn",
