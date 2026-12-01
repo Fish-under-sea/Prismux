@@ -6,19 +6,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import {
+  buildWinIsolatedDeploymentProfile,
   buildWinIsolatedSandboxSpec,
   buildWinLocalLaunchSpec,
+  buildWinStopNeroNetArgs,
   buildWslBashArgs,
   buildWslDependencyProbeScript,
   buildWslLaunchSpec,
   buildWslProvisionScript,
+  buildWslStopNeroNetScript,
   buildWslWorkdirGuardLines,
   buildWslXvfbQrCaptureScript,
   decodeWslOutput,
+  DEFAULT_QQ_MODE_SETTINGS,
   execWslBashScript,
   listWslDistros,
   manifest,
   NERONET_ATTRIBUTION,
+  NERONET_RELEASE_ASSETS,
   NeroNetRuntimeManager,
   normalizeWslScript,
   parseRainbowConfigJson,
@@ -30,6 +35,7 @@ import {
   QqLogRingBuffer,
   QqRuntimeController,
   redactSensitiveLogText,
+  resolveWinNodePathForNeroNet,
   shellQuotePosix,
   toWslMountPath,
   validateWslDistroName,
@@ -295,7 +301,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       installNeroNet: true
     });
     assert.ok(script.includes(`tar -xzf ${quoted} -C "\${WORKDIR:?}/neronet.staging"`));
-    assert.ok(script.includes(`curl -fL 'https://example.com/QQ'\\''s Test/linuxqq.deb' -o "$DEB_TARGET"`));
+    assert.ok(script.includes(`curl -fL --retry 2 --connect-timeout 20 'https://example.com/QQ'\\''s Test/linuxqq.deb' -o "$DEB_TARGET"`));
     assert.ok(script.includes('if [ -z "${WORKDIR:-}" ] || [ "$WORKDIR" = "/" ] || [ "$WORKDIR" = "/.prismux-qq-wsl" ]; then'));
     assert.ok(script.includes("/*/.prismux-qq-wsl) ;;"));
     assert.ok(!script.includes('rm -rf "$WORKDIR/'), "rm -rf must always use ${WORKDIR:?} defense-in-depth");
@@ -489,5 +495,76 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     } finally {
       controller.dispose();
     }
+  });
+
+  test("prevents real-world tri-mode blockers: bundled win node, port 5100 alignment, isolated profile, and graceful stop", () => {
+    // 1. Windows NeroNet asset bundles Node 24 so desktop users without system Node 24 work out of the box
+    assert.match(NERONET_RELEASE_ASSETS["win-x64"].fileName, /win-x64-with-node\.zip$/);
+    assert.equal(DEFAULT_QQ_MODE_SETTINGS.winLocalStatusPort, 5100);
+    assert.equal(DEFAULT_QQ_MODE_SETTINGS.winIsolatedStatusPort, 5100);
+    assert.equal(DEFAULT_QQ_MODE_SETTINGS.wslStatusPort, 5100);
+
+    // 2. Never pass Prismux.exe / electron.exe as -NodePath; prefer bundled node.exe when present
+    const dir = mkdtempSync(join(tmpdir(), "pmx-qq-node-"));
+    tempDirs.push(dir);
+    assert.equal(
+      resolveWinNodePathForNeroNet(dir, "C:\\Users\\Fish\\AppData\\Local\\Programs\\Prismux\\Prismux.exe"),
+      undefined
+    );
+    assert.equal(
+      resolveWinNodePathForNeroNet(dir, "C:\\Program Files\\nodejs\\node.exe"),
+      "C:\\Program Files\\nodejs\\node.exe"
+    );
+    writeFileSync(join(dir, "node.exe"), "stub", "utf8");
+    assert.equal(
+      resolveWinNodePathForNeroNet(dir, "C:\\Program Files\\nodejs\\node.exe"),
+      undefined
+    );
+
+    // 3. Mode 2 generates isolated deployment.json and passes -DeploymentProfile / -HomeDirectory
+    const profile = buildWinIsolatedDeploymentProfile({
+      qqExecutable: "C:\\Program Files\\Tencent\\QQNT\\QQ.exe",
+      neronetWinDir: "C:\\Users\\Test\\.prismux\\plugins\\qq\\runtime-data\\runtimes\\neronet\\win-x64-2.1.1",
+      neronetHomeDir: "C:\\Users\\Test\\.prismux\\plugins\\qq\\runtime-data\\instances\\win-isolated\\neronet-data"
+    });
+    assert.equal(profile["schema"], 1);
+    assert.equal(profile["mode"], "portable");
+    assert.equal(profile["qqExecutable"], "C:\\Program Files\\Tencent\\QQNT\\QQ.exe");
+
+    const mode2Launch = buildWinLocalLaunchSpec({
+      neronetWinDir: dir,
+      deploymentProfile: join(dir, "deployment.json"),
+      homeDirectory: join(dir, "neronet-data"),
+      botPid: 9001
+    });
+    assert.ok(mode2Launch.args.includes("-DeploymentProfile"));
+    assert.ok(mode2Launch.args.includes("-HomeDirectory"));
+
+    // 4. Graceful stop helpers for Windows and WSL
+    const stopWinArgs = buildWinStopNeroNetArgs({
+      neronetWinDir: dir,
+      homeDirectory: join(dir, "neronet-data")
+    });
+    assert.ok(stopWinArgs.some((a) => a.endsWith("Stop-NeroNet.ps1")));
+    assert.ok(stopWinArgs.includes("-HomeDirectory"));
+
+    const stopWsl = buildWslStopNeroNetScript();
+    assert.match(stopWsl, /Refusing unsafe HOME directory/);
+    assert.match(stopWsl, /bash \.\/stop\.sh/);
+
+    // 5. WSL launch waits for X11 socket and passes --wait 5; provisioner runs apt-get update before -f
+    const wslSpec = buildWslLaunchSpec({ distro: "Ubuntu-24.04", display: ":99" });
+    assert.match(wslSpec.script, /\/tmp\/\.X11-unix\/X99/);
+    assert.match(wslSpec.script, /exec bash \.\/start\.sh --wait 5/);
+
+    const provScript = buildWslProvisionScript({
+      wslNeroNetTarballPath: null,
+      linuxQqDebUrl: "https://example.com/linuxqq.deb",
+      installXvfb: false,
+      installLinuxQq: true,
+      installNeroNet: false
+    });
+    assert.match(provScript, /apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -f -y/);
+    assert.match(provScript, /--retry 2/);
   });
 });

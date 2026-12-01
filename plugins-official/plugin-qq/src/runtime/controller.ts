@@ -1,7 +1,8 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { backupCorruptConfigFileSync, writeFileAtomicSync } from "../version.js";
 import {
   buildQqEnvironmentReport,
@@ -22,7 +23,14 @@ import {
   captureWslXvfbQr,
   hideWindowsQqWindow
 } from "./qrCapture.js";
-import { buildWslWorkdirGuardLines, spawnWslBashScript } from "./wslExec.js";
+import {
+  buildWslWorkdirGuardLines,
+  execWslBashScript,
+  spawnWslBashScript
+} from "./wslExec.js";
+
+const execFileAsync = promisify(execFile);
+const NERONET_FIXED_STATUS_PORT = 5100;
 import {
   DEFAULT_QQ_MODE_SETTINGS,
   NERONET_ATTRIBUTION,
@@ -69,11 +77,73 @@ export interface WslLaunchSpec {
   readonly httpPort: number;
 }
 
+/** Returns `undefined` when NeroNet bundles `node.exe` or `execPath` is an Electron host binary. */
+export function resolveWinNodePathForNeroNet(
+  neronetWinDir: string,
+  execPath: string = process.execPath
+): string | undefined {
+  if (existsSync(join(neronetWinDir, "node.exe"))) {
+    return undefined;
+  }
+  const base = basename(execPath).toLowerCase();
+  if (base === "node.exe" || base === "node") {
+    return execPath;
+  }
+  return undefined;
+}
+
+export function buildWinIsolatedDeploymentProfile(options: {
+  qqExecutable: string;
+  neronetWinDir: string;
+  neronetHomeDir: string;
+}): Record<string, unknown> {
+  return {
+    schema: 1,
+    mode: "portable",
+    allowedComputerName: null,
+    qqExecutable: resolve(options.qqExecutable),
+    installRoot: dirname(resolve(options.neronetWinDir)),
+    homeRoot: dirname(resolve(options.neronetHomeDir)),
+    managementHosts: ["127.0.0.1", "::1", "localhost"]
+  };
+}
+
+export function buildWinStopNeroNetArgs(options: {
+  neronetWinDir: string;
+  homeDirectory?: string | null;
+}): string[] {
+  const scriptPath = join(options.neronetWinDir, "scripts", "Stop-NeroNet.ps1");
+  const args: string[] = [
+    "-NoProfile",
+    "-NonInteractive",
+    "-ExecutionPolicy",
+    "Bypass",
+    "-File",
+    scriptPath
+  ];
+  if (options.homeDirectory && options.homeDirectory.trim().length > 0) {
+    args.push("-HomeDirectory", options.homeDirectory.trim());
+  }
+  return args;
+}
+
+export function buildWslStopNeroNetScript(): string {
+  return [
+    ...buildWslWorkdirGuardLines(),
+    "if [ -x \"${WORKDIR:?}/neronet/stop.sh\" ]; then",
+    "  cd \"${WORKDIR:?}/neronet\"",
+    "  bash ./stop.sh",
+    "fi"
+  ].join("\n");
+}
+
 export function buildWinLocalLaunchSpec(options: {
   neronetWinDir: string;
   nodeExecutable?: string;
   botPid?: number | null;
   adminPid?: number | null;
+  deploymentProfile?: string | null;
+  homeDirectory?: string | null;
   statusPort?: number;
   wsPort?: number;
 }): WinLocalLaunchSpec {
@@ -91,6 +161,19 @@ export function buildWinLocalLaunchSpec(options: {
   if (options.nodeExecutable && options.nodeExecutable.trim().length > 0) {
     args.push("-NodePath", options.nodeExecutable.trim());
   }
+  if (
+    options.deploymentProfile &&
+    options.deploymentProfile.trim().length > 0 &&
+    options.homeDirectory &&
+    options.homeDirectory.trim().length > 0
+  ) {
+    args.push(
+      "-DeploymentProfile",
+      options.deploymentProfile.trim(),
+      "-HomeDirectory",
+      options.homeDirectory.trim()
+    );
+  }
   if (typeof options.botPid === "number" && Number.isInteger(options.botPid) && options.botPid > 0) {
     args.push("-BotPid", String(options.botPid));
   }
@@ -106,7 +189,7 @@ export function buildWinLocalLaunchSpec(options: {
     executable: "powershell.exe",
     args,
     cwd: options.neronetWinDir,
-    statusPort: options.statusPort ?? 5100,
+    statusPort: options.statusPort ?? NERONET_FIXED_STATUS_PORT,
     wsPort: options.wsPort ?? 3001
   };
 }
@@ -153,7 +236,7 @@ export function buildWinIsolatedSandboxSpec(options: {
     qqExecutable: options.qqExecutable,
     excludedPersonalPids: [...new Set(options.excludedPersonalPids.filter((p) => p > 0))],
     env,
-    statusPort: options.statusPort ?? 5110,
+    statusPort: options.statusPort ?? NERONET_FIXED_STATUS_PORT,
     wsPort: options.wsPort ?? 3011,
     httpPort: options.httpPort ?? 3010,
     webUiPort: options.webUiPort ?? 5109
@@ -170,7 +253,8 @@ export function buildWslLaunchSpec(options: {
 }): WslLaunchSpec {
   const display =
     options.display && /^:\d{1,3}$/.test(options.display.trim()) ? options.display.trim() : ":99";
-  const statusPort = options.statusPort ?? 5120;
+  const displayNum = display.slice(1);
+  const statusPort = options.statusPort ?? NERONET_FIXED_STATUS_PORT;
   const wsPort = options.wsPort ?? 3021;
   const httpPort = options.httpPort ?? 3020;
 
@@ -178,16 +262,16 @@ export function buildWslLaunchSpec(options: {
     ...buildWslWorkdirGuardLines(),
     "mkdir -p \"${WORKDIR:?}/neronet\" \"${WORKDIR:?}/data\" \"${WORKDIR:?}/logs\"",
     `export DISPLAY=${display}`,
-    `if ! pgrep -f "Xvfb ${display}" >/dev/null 2>&1; then`,
-    `  Xvfb ${display} -screen 0 1024x768x24 -nolisten tcp >"\${WORKDIR:?}/logs/xvfb.log" 2>&1 &`,
-    "  sleep 1",
+    `if [ ! -e "/tmp/.X11-unix/X${displayNum}" ] && ! pgrep -f "Xvfb ${display}" >/dev/null 2>&1; then`,
+    `  setsid Xvfb ${display} -screen 0 1280x800x24 -nolisten tcp >"\${WORKDIR:?}/logs/xvfb.log" 2>&1 </dev/null &`,
+    `  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "/tmp/.X11-unix/X${displayNum}" ] && break; sleep 0.5; done`,
     "fi",
     "if [ -x \"${WORKDIR:?}/neronet/start.sh\" ]; then",
     `  export NERONET_STATUS_PORT=${statusPort}`,
     `  export NERONET_ONEBOT_WS_PORT=${wsPort}`,
     `  export NERONET_ONEBOT_HTTP_PORT=${httpPort}`,
     "  cd \"${WORKDIR:?}/neronet\"",
-    "  exec bash ./start.sh",
+    "  exec bash ./start.sh --wait 5",
     "else",
     "  echo 'NERONET_WSL_NOT_INSTALLED' >&2",
     "  exit 12",
@@ -214,7 +298,11 @@ export function toWslMountPath(windowsPath: string): string | null {
 
 export interface QqRuntimeControllerOptions {
   readonly pluginDataDir?: string;
-  readonly onReadyForOneBot?: (wsUrl: string, selfId: string | null) => Promise<void> | void;
+  readonly onReadyForOneBot?: (
+    wsUrl: string,
+    selfId: string | null,
+    accessToken?: string | null
+  ) => Promise<void> | void;
 }
 
 export class QqRuntimeController {
@@ -222,10 +310,17 @@ export class QqRuntimeController {
   private readonly settingsFilePath: string;
   private readonly logs: QqLogRingBuffer;
   private readonly neronet: NeroNetRuntimeManager;
-  private readonly onReadyForOneBot?: (wsUrl: string, selfId: string | null) => Promise<void> | void;
+  private readonly onReadyForOneBot?: (
+    wsUrl: string,
+    selfId: string | null,
+    accessToken?: string | null
+  ) => Promise<void> | void;
 
   private settings: QqModeRuntimeSettings;
   private phase: QqLifecyclePhase = "stopped";
+  private runningMode: QqRuntimeMode | null = null;
+  private runningIsolatedHomeDir: string | null = null;
+  private runningWslDistro: string | null = null;
   private statusMessage = "未启动（请选择运行模式并点击启动）";
   private lastError: string | null = null;
   private botUin: string | null = null;
@@ -444,6 +539,7 @@ export class QqRuntimeController {
         logs: this.logs,
         hasNode24InWsl: depReport.hasNode24,
         hasXvfb: depReport.hasXvfb,
+        hasCaptureTool: depReport.hasCaptureTool,
         hasLinuxQq: depReport.hasLinuxQq,
         hasNeroNet: depReport.hasNeroNet,
         toWslPath: toWslMountPath
@@ -517,6 +613,13 @@ export class QqRuntimeController {
 
   async stopMode(): Promise<QqControllerSnapshot> {
     this.clearPollTimer();
+    const prevMode = this.runningMode;
+    const prevIsolatedHome = this.runningIsolatedHomeDir;
+    const prevWslDistro = this.runningWslDistro;
+    this.runningMode = null;
+    this.runningIsolatedHomeDir = null;
+    this.runningWslDistro = null;
+
     this.phase = "stopping";
     this.statusMessage = "正在优雅停止 QQBot 实例…";
 
@@ -525,6 +628,11 @@ export class QqRuntimeController {
       this.managedChild = null;
       this.terminateChild(child, "neronet");
     }
+
+    if (prevMode) {
+      await this.stopManagedNeroNetSupervisor(prevMode, prevIsolatedHome, prevWslDistro);
+    }
+
     if (this.isolatedQqChild) {
       const qqChild = this.isolatedQqChild;
       this.isolatedQqChild = null;
@@ -653,9 +761,10 @@ export class QqRuntimeController {
     if (!this.neronet.isWinInstalled()) {
       throw new Error("尚未安装 NeroNet Windows 运行时，请先点击「一键下载 NeroNet 运行时」。");
     }
+    const neronetWinDir = this.neronet.getPlatformDir("win-x64");
     const launch = buildWinLocalLaunchSpec({
-      neronetWinDir: this.neronet.getPlatformDir("win-x64"),
-      nodeExecutable: process.execPath,
+      neronetWinDir,
+      nodeExecutable: resolveWinNodePathForNeroNet(neronetWinDir),
       botPid: this.settings.winLocalBotPid,
       adminPid: this.settings.winLocalAdminPid,
       statusPort: this.settings.winLocalStatusPort,
@@ -664,9 +773,14 @@ export class QqRuntimeController {
     this.logs.push("info", "win-local", `正在启动 NeroNet 本机挂载：${launch.executable} ${launch.args.join(" ")}`);
     const child = spawn(launch.executable, [...launch.args], {
       cwd: launch.cwd,
+      env: {
+        ...process.env,
+        NERONET_ONEBOT_WS_PORT: String(launch.wsPort)
+      },
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"]
     });
+    this.runningMode = "win-local";
     this.attachChildListeners(child, "win-local");
     this.managedChild = child;
     this.phase = "waiting_login";
@@ -690,6 +804,7 @@ export class QqRuntimeController {
     // Record all existing personal QQ PIDs BEFORE launching our isolated sandbox process
     const existingProcs = await listRunningWindowsQqProcesses();
     const excludedPids = existingProcs.map((p) => p.pid);
+    const excludedSet = new Set(excludedPids);
     const sandbox = buildWinIsolatedSandboxSpec({
       pluginRuntimeDataDir: this.runtimeDataDir,
       qqExecutable: qqExe,
@@ -705,6 +820,21 @@ export class QqRuntimeController {
     mkdirSync(sandbox.localAppDataDir, { recursive: true });
     mkdirSync(sandbox.tempDir, { recursive: true });
     mkdirSync(sandbox.neronetHomeDir, { recursive: true });
+
+    const neronetWinDir = this.neronet.getPlatformDir("win-x64");
+    const deploymentProfilePath = join(sandbox.instanceRoot, "deployment.json");
+    writeFileAtomicSync(
+      deploymentProfilePath,
+      `${JSON.stringify(
+        buildWinIsolatedDeploymentProfile({
+          qqExecutable: sandbox.qqExecutable,
+          neronetWinDir,
+          neronetHomeDir: sandbox.neronetHomeDir
+        }),
+        null,
+        2
+      )}\n`
+    );
 
     this.logs.push(
       "info",
@@ -726,10 +856,26 @@ export class QqRuntimeController {
       this.logs.push("warn", "win-isolated", `独立隔离 QQ 进程已退出 (code=${code ?? "null"})`);
     });
 
-    const isolatedPid = qqChild.pid ?? null;
+    // Give NTQQ up to 6s to initialize its main window process so NeroNet does not hit NERONET_NOT_A_QQ_PROCESS.
+    let isolatedPid: number | null = qqChild.pid ?? null;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (this.disposed || this.phase === "stopping" || this.phase === "stopped") {
+        return;
+      }
+      const currentProcs = await listRunningWindowsQqProcesses();
+      const fresh = currentProcs.find((p) => !excludedSet.has(p.pid));
+      if (fresh) {
+        isolatedPid = fresh.pid;
+        break;
+      }
+    }
+
     const launch = buildWinLocalLaunchSpec({
-      neronetWinDir: this.neronet.getPlatformDir("win-x64"),
-      nodeExecutable: process.execPath,
+      neronetWinDir,
+      nodeExecutable: resolveWinNodePathForNeroNet(neronetWinDir),
+      deploymentProfile: deploymentProfilePath,
+      homeDirectory: sandbox.neronetHomeDir,
       botPid: isolatedPid,
       adminPid: excludedPids[0] ?? null,
       statusPort: sandbox.statusPort,
@@ -748,6 +894,8 @@ export class QqRuntimeController {
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"]
     });
+    this.runningMode = "win-isolated";
+    this.runningIsolatedHomeDir = sandbox.neronetHomeDir;
     this.attachChildListeners(child, "win-isolated");
     this.managedChild = child;
     this.phase = "waiting_login";
@@ -777,6 +925,8 @@ export class QqRuntimeController {
       distro: spec.distro,
       script: spec.script
     });
+    this.runningMode = "wsl-linux";
+    this.runningWslDistro = spec.distro;
     this.attachChildListeners(child, "wsl-linux");
     this.managedChild = child;
     this.phase = "waiting_login";
@@ -784,11 +934,22 @@ export class QqRuntimeController {
   }
 
   private attachChildListeners(child: ChildProcess, source: string): void {
+    const recentErrors: string[] = [];
+    const recordErrorLine = (line: string) => {
+      recentErrors.push(line);
+      if (recentErrors.length > 8) recentErrors.shift();
+    };
     child.stdout?.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8").trim();
       if (text) {
         for (const line of text.split(/\r?\n/)) {
-          if (line.trim()) this.logs.push("info", source, line);
+          const trimmed = line.trim();
+          if (trimmed) {
+            this.logs.push("info", source, trimmed);
+            if (/失败|错误|NERONET_|already|没有找到|请先|拒绝/i.test(trimmed)) {
+              recordErrorLine(trimmed);
+            }
+          }
         }
       }
     });
@@ -796,7 +957,11 @@ export class QqRuntimeController {
       const text = chunk.toString("utf8").trim();
       if (text) {
         for (const line of text.split(/\r?\n/)) {
-          if (line.trim()) this.logs.push("warn", source, line);
+          const trimmed = line.trim();
+          if (trimmed) {
+            this.logs.push("warn", source, trimmed);
+            recordErrorLine(trimmed);
+          }
         }
       }
     });
@@ -809,7 +974,96 @@ export class QqRuntimeController {
         this.managedChild = null;
       }
       this.logs.push("info", source, `启动脚本退出 (code=${code ?? "null"})`);
+      if (
+        typeof code === "number" &&
+        code !== 0 &&
+        !this.disposed &&
+        this.phase !== "ready" &&
+        this.phase !== "stopped" &&
+        this.phase !== "stopping"
+      ) {
+        const detail =
+          recentErrors.length > 0
+            ? recentErrors.slice(-3).join(" | ")
+            : `启动脚本异常退出（退出码 ${code}），请查看下方实时日志。`;
+        this.clearPollTimer();
+        this.phase = "error";
+        this.lastError = detail;
+        this.statusMessage = `启动失败：${detail}`;
+        this.qr = {
+          ...this.qr,
+          phase: "error",
+          message: detail,
+          updatedAt: Date.now()
+        };
+      }
     });
+  }
+
+  private async stopManagedNeroNetSupervisor(
+    mode: QqRuntimeMode,
+    isolatedHomeDir: string | null,
+    wslDistro: string | null
+  ): Promise<void> {
+    if (process.platform !== "win32") return;
+    try {
+      if (mode === "wsl-linux") {
+        if (!wslDistro) return;
+        await execWslBashScript({
+          distro: wslDistro,
+          script: buildWslStopNeroNetScript(),
+          timeoutMs: 15_000
+        });
+        return;
+      }
+      if (!this.neronet.isWinInstalled()) return;
+      const neronetWinDir = this.neronet.getPlatformDir("win-x64");
+      const stopArgs = buildWinStopNeroNetArgs({
+        neronetWinDir,
+        homeDirectory: mode === "win-isolated" ? isolatedHomeDir : null
+      });
+      await execFileAsync("powershell.exe", stopArgs, {
+        cwd: neronetWinDir,
+        windowsHide: true,
+        timeout: 15_000
+      });
+    } catch (err) {
+      this.logs.push(
+        "warn",
+        "controller",
+        `优雅停止 NeroNet 后台进程时出现告警：${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  private async readNeroNetLocalToken(mode: QqRuntimeMode): Promise<string | null> {
+    try {
+      if (mode === "wsl-linux") {
+        const distro = this.runningWslDistro ?? this.settings.wslDistro.trim();
+        if (!distro) return null;
+        const { stdout } = await execWslBashScript({
+          distro,
+          script: [
+            ...buildWslWorkdirGuardLines(),
+            "if [ -f \"${WORKDIR:?}/neronet/data/config/local-token\" ]; then",
+            "  cat \"${WORKDIR:?}/neronet/data/config/local-token\"",
+            "fi"
+          ].join("\n"),
+          timeoutMs: 8_000
+        });
+        const tok = stdout.trim();
+        return tok.length > 0 ? tok : null;
+      }
+      const tokenPath =
+        mode === "win-isolated" && this.runningIsolatedHomeDir
+          ? join(this.runningIsolatedHomeDir, "config", "local-token")
+          : join(this.neronet.getPlatformDir("win-x64"), "data", "config", "local-token");
+      if (!existsSync(tokenPath)) return null;
+      const tok = readFileSync(tokenPath, "utf8").trim();
+      return tok.length > 0 ? tok : null;
+    } catch {
+      return null;
+    }
   }
 
   private startStatusPolling(mode: QqRuntimeMode): void {
@@ -829,7 +1083,15 @@ export class QqRuntimeController {
 
     const poll = async (): Promise<void> => {
       if (this.disposed || this.phase === "stopped" || this.phase === "stopping") return;
-      const probe = await probeNeroNetStatusEndpoint(statusPort);
+      let probe = await probeNeroNetStatusEndpoint(statusPort);
+      // NeroNet 2.1.1 hardcodes its readiness HTTP server to port 5100; fall back automatically
+      // if a persisted settings file still specifies legacy 5110/5120 ports.
+      if (!probe.reachable && statusPort !== NERONET_FIXED_STATUS_PORT) {
+        const fallbackProbe = await probeNeroNetStatusEndpoint(NERONET_FIXED_STATUS_PORT);
+        if (fallbackProbe.reachable) {
+          probe = fallbackProbe;
+        }
+      }
       this.neronetProbe = probe;
       if (probe.ready) {
         this.phase = "ready";
@@ -861,7 +1123,8 @@ export class QqRuntimeController {
         if (!this.oneBotConnectedForRun) {
           this.oneBotConnectedForRun = true;
           try {
-            await this.onReadyForOneBot?.(`ws://127.0.0.1:${wsPort}`, this.botUin);
+            const localToken = await this.readNeroNetLocalToken(mode);
+            await this.onReadyForOneBot?.(`ws://127.0.0.1:${wsPort}`, this.botUin, localToken);
           } catch (err) {
             this.logs.push(
               "warn",

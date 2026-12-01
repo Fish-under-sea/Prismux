@@ -438,12 +438,12 @@ export function buildWslProvisionScript(options: {
       "if [ ! -x /opt/QQ/qq ] && ! command -v qq >/dev/null 2>&1; then",
       "  DEB_TARGET=\"${WORKDIR:?}/downloads/linuxqq.deb\"",
       "  if [ \"$(id -u)\" -eq 0 ]; then DEB_TARGET=\"/tmp/prismux-linuxqq.deb\"; fi",
-      `  curl -fL ${quotedUrl} -o "$DEB_TARGET"`,
+      `  curl -fL --retry 2 --connect-timeout 20 ${quotedUrl} -o "$DEB_TARGET"`,
       "  if [ \"$(id -u)\" -eq 0 ]; then",
-      "    dpkg -i \"$DEB_TARGET\" || DEBIAN_FRONTEND=noninteractive apt-get install -f -y",
+      "    dpkg -i \"$DEB_TARGET\" || (apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -f -y)",
       "    rm -f \"$DEB_TARGET\" && apt-get clean",
       "  elif sudo -n true 2>/dev/null; then",
-      "    sudo dpkg -i \"$DEB_TARGET\" || sudo DEBIAN_FRONTEND=noninteractive apt-get install -f -y",
+      "    sudo dpkg -i \"$DEB_TARGET\" || (sudo apt-get update -y && sudo DEBIAN_FRONTEND=noninteractive apt-get install -f -y)",
       "    rm -f \"$DEB_TARGET\" && sudo apt-get clean",
       "  else",
       "    echo 'NEED_SUDO_FOR_QQ: Linux QQ .deb 已下载至 ~/.prismux-qq-wsl/downloads/linuxqq.deb，请在 WSL 终端执行 sudo apt install -y ~/.prismux-qq-wsl/downloads/linuxqq.deb' >&2",
@@ -464,6 +464,7 @@ export async function provisionWslDependencies(options: {
   logs: QqLogRingBuffer;
   hasNode24InWsl: boolean;
   hasXvfb: boolean;
+  hasCaptureTool?: boolean;
   hasLinuxQq: boolean;
   hasNeroNet: boolean;
   toWslPath: (winPath: string) => string | null;
@@ -528,11 +529,12 @@ export async function provisionWslDependencies(options: {
   // Phase B: Install system packages (xvfb, imagemagick, Linux QQ .deb).
   // Prefer `wsl.exe -d <distro> -u root` so standard Ubuntu WSL2 installs finish
   // cleanly in one click without blocking on interactive sudo password prompts.
-  if (!options.hasXvfb || !options.hasLinuxQq) {
+  const needXvfbOrCapture = !options.hasXvfb || options.hasCaptureTool === false;
+  if (needXvfbOrCapture || !options.hasLinuxQq) {
     const sysScript = buildWslProvisionScript({
       wslNeroNetTarballPath: null,
       linuxQqDebUrl,
-      installXvfb: !options.hasXvfb,
+      installXvfb: needXvfbOrCapture,
       installLinuxQq: !options.hasLinuxQq,
       installNeroNet: false
     });

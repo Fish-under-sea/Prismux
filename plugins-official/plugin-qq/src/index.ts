@@ -450,13 +450,18 @@ export class QqPluginRuntime {
     this.loopback = new OneBotLoopbackHarness(this.router);
     this.controller = new QqRuntimeController({
       pluginDataDir: this.pluginDataDir,
-      onReadyForOneBot: async (wsUrl, selfId) => {
+      onReadyForOneBot: async (wsUrl, selfId, accessToken) => {
         if (this.disposed) return;
+        const resolvedToken =
+          accessToken && accessToken.trim().length > 0
+            ? accessToken.trim()
+            : this.config.accessToken;
         this.config = {
           ...this.config,
           wsUrl,
           implementation: "neronet",
-          ...(selfId ? { botQqId: selfId } : {})
+          ...(selfId ? { botQqId: selfId } : {}),
+          ...(resolvedToken ? { accessToken: resolvedToken } : {})
         };
         this.router.updateConfig(this.config);
         await this.connectTransport();

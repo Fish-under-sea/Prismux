@@ -370,7 +370,9 @@ export async function buildQqEnvironmentReport(options: {
     wslBlockers.push("未检测到可用的 WSL2 Linux 发行版");
   } else if (selectedWslReport) {
     if (!selectedWslReport.hasLinuxQq) wslBlockers.push(`WSL (${targetDistro}) 尚未安装 Linux 版官方 QQ`);
-    if (!selectedWslReport.hasXvfb) wslBlockers.push(`WSL (${targetDistro}) 尚未安装 xvfb`);
+    if (!selectedWslReport.hasXvfb || !selectedWslReport.hasCaptureTool) {
+      wslBlockers.push(`WSL (${targetDistro}) 尚未安装 xvfb 或截图工具 (imagemagick)`);
+    }
     if (!selectedWslReport.hasNeroNet) wslBlockers.push(`WSL (${targetDistro}) 尚未部署 NeroNet Linux 运行时`);
   }
 

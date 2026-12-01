@@ -67,7 +67,7 @@ async function downloadFileWithRedirects(
           headers: {
             "user-agent": PLUGIN_QQ_USER_AGENT
           },
-          timeout: 30_000
+          timeout: 60_000
         },
         (res) => {
           const status = res.statusCode ?? 0;

@@ -63,8 +63,8 @@ export const NERONET_RELEASE_ASSETS: Readonly<
   "win-x64": {
     platform: "win-x64",
     version: NERONET_VERSION,
-    fileName: `NeroNet-${NERONET_VERSION}-win-x64.zip`,
-    downloadUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/NeroNet-${NERONET_VERSION}-win-x64.zip`,
+    fileName: `NeroNet-${NERONET_VERSION}-win-x64-with-node.zip`,
+    downloadUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/NeroNet-${NERONET_VERSION}-win-x64-with-node.zip`,
     checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`
   },
   "linux-x64": {
@@ -195,14 +195,14 @@ export const DEFAULT_QQ_MODE_SETTINGS: QqModeRuntimeSettings = {
   winLocalStatusPort: 5100,
   winLocalWsPort: 3001,
   winIsolatedQqPath: "",
-  winIsolatedStatusPort: 5110,
+  winIsolatedStatusPort: 5100,
   winIsolatedWsPort: 3011,
   winIsolatedHttpPort: 3010,
   winIsolatedWebUiPort: 5109,
   winIsolatedAutoHideOnReady: true,
   wslDistro: "",
   wslDisplay: ":99",
-  wslStatusPort: 5120,
+  wslStatusPort: 5100,
   wslWsPort: 3021,
   wslHttpPort: 3020,
   licenseAccepted: false,
