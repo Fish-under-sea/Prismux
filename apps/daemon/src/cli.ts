@@ -163,6 +163,28 @@ export function parseDaemonCliArgs(
   };
 }
 
+const TRANSIENT_PIPE_ERROR_CODES = new Set([
+  "EPIPE",
+  "ECONNRESET",
+  "ERR_STREAM_DESTROYED",
+  "ERR_STREAM_WRITE_AFTER_END"
+]);
+
+export function isTransientPipeError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === "string" && TRANSIENT_PIPE_ERROR_CODES.has(code)) {
+    return true;
+  }
+  const message = (error as { message?: unknown }).message;
+  if (typeof message === "string" && /\b(?:EPIPE|ECONNRESET)\b/.test(message)) {
+    return true;
+  }
+  return false;
+}
+
 export async function runDaemonCli(
   argv: string[] = process.argv.slice(2)
 ): Promise<number> {
@@ -217,8 +239,26 @@ export async function runDaemonCli(
     }
   });
 
+  const handleUncaughtException = (error: unknown) => {
+    if (isTransientPipeError(error)) {
+      const msg = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`[prismux-daemon] ignored transient pipe error: ${msg}\n`);
+      return;
+    }
+    const detail = error instanceof Error ? (error.stack ?? error.message) : String(error);
+    process.stderr.write(`[prismux-daemon] fatal uncaughtException: ${detail}\n`);
+    triggerShutdown();
+  };
+
+  const handleUnhandledRejection = (reason: unknown) => {
+    const msg = reason instanceof Error ? reason.message : String(reason);
+    process.stderr.write(`[prismux-daemon] unhandledRejection: ${msg}\n`);
+  };
+
   process.on("SIGINT", triggerShutdown);
   process.on("SIGTERM", triggerShutdown);
+  process.on("uncaughtException", handleUncaughtException);
+  process.on("unhandledRejection", handleUnhandledRejection);
 
   try {
     const readyInfo = await daemon.start();
@@ -227,6 +267,8 @@ export async function runDaemonCli(
   } finally {
     process.off("SIGINT", triggerShutdown);
     process.off("SIGTERM", triggerShutdown);
+    process.off("uncaughtException", handleUncaughtException);
+    process.off("unhandledRejection", handleUnhandledRejection);
     await daemon.stop();
   }
 

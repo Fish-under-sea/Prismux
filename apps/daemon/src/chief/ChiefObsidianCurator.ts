@@ -1,4 +1,7 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import {
   buildObsidianCurationPrompt,
@@ -12,14 +15,59 @@ import {
   type ChiefProviderKind
 } from "@prismux/protocol";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
+import {
+  findPackagedAntigravityCli,
+  findPackagedDshDesktopCliAsync
+} from "../system/CliBinaryDiscovery.js";
+import {
+  buildSafeCliSpawnSpec,
+  decodeWindowsProcessOutput,
+  findExecutableOnPath
+} from "../system/WindowsEnvRefresh.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
 
-interface CliCommandPlan {
-  readonly command: string;
+export interface ObsidianCuratorInvocation {
+  readonly mode: "cli-stdin" | "acp-single-turn";
+  readonly executablePath: string;
   readonly args: readonly string[];
-  readonly stdinPrompt: string;
+  readonly stdinPrompt?: string;
+  readonly acpPrompt?: string;
+  readonly model?: string;
+  readonly envOverrides?: Record<string, string | undefined>;
+  readonly cwd?: string;
   readonly label: string;
 }
+
+export interface CuratorRunOutcome {
+  readonly ok: boolean;
+  readonly output?: string;
+  readonly error?: string;
+  readonly exitCode?: number | null;
+}
+
+export interface CreateChiefObsidianAgentCuratorOptions {
+  readonly chiefManager?: ChiefThreadManager;
+  readonly enableLocalCli?: boolean;
+  /** Optional dependency overrides for deterministic unit testing. */
+  readonly resolveInvocation?: (input: {
+    provider: ChiefProviderKind;
+    prompt: string;
+    model?: string;
+    cwd: string;
+  }) => Promise<ObsidianCuratorInvocation | { readonly unsupportedReason: string }>;
+  readonly runCli?: (
+    invocation: ObsidianCuratorInvocation,
+    signal: AbortSignal
+  ) => Promise<CuratorRunOutcome>;
+  readonly runAcp?: (
+    invocation: ObsidianCuratorInvocation,
+    signal: AbortSignal
+  ) => Promise<CuratorRunOutcome>;
+}
+
+const MAX_CAPTURED_OUTPUT_BYTES = 512 * 1024;
+const MAX_CAPTURED_STDERR_BYTES = 8 * 1024;
+const SAFE_CUSTOM_BINARY_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
 export function formatProviderDisplay(provider: ChiefProviderKind): string {
   switch (provider) {
@@ -46,139 +94,775 @@ export function formatProviderDisplay(provider: ChiefProviderKind): string {
   }
 }
 
-function buildCliCommandPlan(
-  provider: ChiefProviderKind,
-  prompt: string,
-  model?: string
-): CliCommandPlan | null {
-  const isWin = process.platform === "win32";
-  const ext = (bin: string) => (isWin ? `${bin}.cmd` : bin);
+export function isSupportedObsidianCurationProvider(provider: ChiefProviderKind): boolean {
+  return (
+    provider === "claude-code" ||
+    provider === "codex" ||
+    provider === "gemini" ||
+    provider === "opencode" ||
+    provider === "dsh" ||
+    provider === "antigravity" ||
+    provider === "pi"
+  );
+}
 
-  switch (provider) {
-    case "claude-code":
+function getCuratorCliExtraSearchDirs(): string[] {
+  const dirs: string[] = [];
+  const home = homedir();
+  if (process.platform === "win32") {
+    const appData = process.env["APPDATA"];
+    const localAppData = process.env["LOCALAPPDATA"];
+    const pnpmHome = process.env["PNPM_HOME"];
+    const voltaHome = process.env["VOLTA_HOME"];
+    const nvmSymlink = process.env["NVM_SYMLINK"];
+    const programFiles = process.env["ProgramFiles"];
+    if (appData) dirs.push(join(appData, "npm"));
+    if (localAppData) {
+      dirs.push(join(localAppData, "pnpm"));
+      dirs.push(join(localAppData, "Volta", "bin"));
+      dirs.push(join(localAppData, "Programs", "nodejs"));
+      dirs.push(join(localAppData, "agy", "bin"));
+    }
+    if (pnpmHome) dirs.push(pnpmHome);
+    if (voltaHome) dirs.push(join(voltaHome, "bin"));
+    if (nvmSymlink) dirs.push(nvmSymlink);
+    if (programFiles) dirs.push(join(programFiles, "nodejs"));
+    if (home) {
+      dirs.push(join(home, ".npm-global"));
+      dirs.push(join(home, ".local", "bin"));
+      dirs.push(join(home, ".opencode", "bin"));
+    }
+  } else if (home) {
+    dirs.push(
+      join(home, ".npm-global", "bin"),
+      join(home, ".local", "bin"),
+      join(home, ".pnpm-global", "bin"),
+      join(home, ".opencode", "bin"),
+      "/usr/local/bin",
+      "/opt/homebrew/bin"
+    );
+  }
+  return dirs;
+}
+
+function resolveDshHomeDirForCurator(env: Record<string, string | undefined>): string | undefined {
+  const explicit = env["DSH_HOME"]?.trim();
+  if (explicit && existsSync(explicit)) {
+    return explicit;
+  }
+  const home = homedir();
+  if (process.platform === "win32") {
+    const appData = env["APPDATA"]?.trim() || join(home, "AppData", "Roaming");
+    const candidates = [
+      join(appData, "DSH NEXT"),
+      join(appData, "DSH"),
+      join(appData, "DeepSeek Harness"),
+      join(home, ".dsh")
+    ];
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) {
+        return candidate;
+      }
+    }
+  } else {
+    const dotDsh = join(home, ".dsh");
+    if (existsSync(dotDsh)) {
+      return dotDsh;
+    }
+  }
+  return undefined;
+}
+
+function summarizeErrorDetail(raw: string): string {
+  const firstMeaningful = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (!firstMeaningful) {
+    return "";
+  }
+  return firstMeaningful.length > 160 ? `${firstMeaningful.slice(0, 157)}...` : firstMeaningful;
+}
+
+function killChildTreeSafe(child: ChildProcess): void {
+  try {
+    child.stdin?.destroy();
+  } catch {
+    // ignore stream destroy error
+  }
+  try {
+    if (!child.killed && child.exitCode === null) {
+      child.kill();
+    }
+  } catch {
+    // ignore kill error
+  }
+}
+
+function attachSafePipeErrorGuards(child: ChildProcess): void {
+  child.stdin?.on("error", () => {
+    // Prevent unhandled asynchronous EPIPE / ERR_STREAM_DESTROYED from crashing the daemon.
+  });
+  child.stdout?.on("error", () => {
+    // Ignore transient pipe read errors on child exit.
+  });
+  child.stderr?.on("error", () => {
+    // Ignore transient pipe read errors on child exit.
+  });
+}
+
+function buildCuratorChildEnv(
+  envOverrides?: Record<string, string | undefined>
+): Record<string, string> {
+  const base = sanitizeChildEnv(process.env);
+  if (envOverrides) {
+    for (const [key, value] of Object.entries(envOverrides)) {
+      if (value === undefined) {
+        delete base[key];
+      } else {
+        base[key] = value;
+      }
+    }
+  }
+  base["NO_COLOR"] = "1";
+  base["FORCE_COLOR"] = "0";
+  return base;
+}
+
+/**
+ * Resolves the concrete CLI or headless ACP invocation for any compatible Chief provider,
+ * using `CliBinaryDiscovery` and `findExecutableOnPath` instead of hardcoded `.cmd` assumptions.
+ */
+export async function resolveObsidianCuratorInvocation(input: {
+  readonly provider: ChiefProviderKind;
+  readonly prompt: string;
+  readonly model?: string;
+  readonly cwd: string;
+}): Promise<ObsidianCuratorInvocation | { readonly unsupportedReason: string }> {
+  const extraDirs = getCuratorCliExtraSearchDirs();
+  const display = formatProviderDisplay(input.provider);
+  const model = input.model?.trim() || undefined;
+
+  switch (input.provider) {
+    case "claude-code": {
+      const exe = findExecutableOnPath(["claude"], { extraDirs });
+      if (!exe) {
+        return {
+          unsupportedReason: `未在本机检测到 ${display} CLI（claude），已自动降级为本地结构化语义提炼。`
+        };
+      }
       return {
-        command: ext("claude"),
+        mode: "cli-stdin",
+        executablePath: exe,
         args: [
           "-p",
           "--output-format",
           "text",
+          "--no-session-persistence",
           ...(model ? ["--model", model] : [])
         ],
-        stdinPrompt: prompt,
-        label: CANONICAL_PROVIDER_DISPLAY_NAMES.claudeAgent
+        stdinPrompt: input.prompt,
+        cwd: input.cwd,
+        label: display
       };
-    case "codex":
+    }
+
+    case "codex": {
+      const exe = findExecutableOnPath(["codex"], { extraDirs });
+      if (!exe) {
+        return {
+          unsupportedReason: `未在本机检测到 ${display} CLI（codex），已自动降级为本地结构化语义提炼。`
+        };
+      }
       return {
-        command: ext("codex"),
+        mode: "cli-stdin",
+        executablePath: exe,
         args: [
           "exec",
           "--skip-git-repo-check",
           ...(model ? ["-m", model] : []),
           "-"
         ],
-        stdinPrompt: prompt,
-        label: CANONICAL_PROVIDER_DISPLAY_NAMES.codex
+        stdinPrompt: input.prompt,
+        cwd: input.cwd,
+        label: display
       };
-    case "gemini":
+    }
+
+    case "gemini": {
+      const exe = findExecutableOnPath(["gemini"], { extraDirs });
+      if (!exe) {
+        return {
+          unsupportedReason: `未在本机检测到 ${display} CLI（gemini），已自动降级为本地结构化语义提炼。`
+        };
+      }
+      // Pass large vault prompt via stdin to avoid Windows 8191-character CLI argv limits.
       return {
-        command: ext("gemini"),
-        args: [...(model ? ["-m", model] : []), "-p", prompt],
-        stdinPrompt: "",
-        label: CANONICAL_PROVIDER_DISPLAY_NAMES.gemini
+        mode: "cli-stdin",
+        executablePath: exe,
+        args: [
+          ...(model ? ["-m", model] : []),
+          "-p",
+          "请严格按标准输入中的 Obsidian 笔记摘要完成整理，并仅输出符合要求的 JSON 数组。"
+        ],
+        stdinPrompt: input.prompt,
+        cwd: input.cwd,
+        label: display
       };
-    default:
-      return null;
+    }
+
+    case "opencode": {
+      const exe = findExecutableOnPath(["opencode"], { extraDirs });
+      if (!exe) {
+        return {
+          unsupportedReason: `未在本机检测到 ${display} CLI（opencode），已自动降级为本地结构化语义提炼。`
+        };
+      }
+      return {
+        mode: "cli-stdin",
+        executablePath: exe,
+        args: [
+          "run",
+          ...(model ? ["--model", model] : []),
+          "请严格按标准输入中的 Obsidian 笔记摘要完成整理，并仅输出符合要求的 JSON 数组。"
+        ],
+        stdinPrompt: input.prompt,
+        cwd: input.cwd,
+        label: display
+      };
+    }
+
+    case "pi": {
+      const exe = findExecutableOnPath(["pi"], { extraDirs });
+      if (!exe) {
+        return {
+          unsupportedReason: `未在本机检测到 ${display} CLI（pi），已自动降级为本地结构化语义提炼。`
+        };
+      }
+      return {
+        mode: "cli-stdin",
+        executablePath: exe,
+        args: ["-p", ...(model ? ["--model", model] : [])],
+        stdinPrompt: input.prompt,
+        cwd: input.cwd,
+        label: display
+      };
+    }
+
+    case "dsh": {
+      const standalone = findExecutableOnPath(["dsh"], { extraDirs });
+      const dshHome = resolveDshHomeDirForCurator(process.env);
+      if (standalone) {
+        return {
+          mode: "acp-single-turn",
+          executablePath: standalone,
+          args: ["acp"],
+          acpPrompt: input.prompt,
+          ...(model ? { model } : {}),
+          envOverrides: {
+            DSH_DESKTOP_DEFAULT_PROFILE: undefined,
+            ...(dshHome ? { DSH_HOME: dshHome } : {})
+          },
+          cwd: input.cwd,
+          label: display
+        };
+      }
+      const packaged = await findPackagedDshDesktopCliAsync();
+      if (packaged) {
+        return {
+          mode: "acp-single-turn",
+          executablePath: packaged.executablePath,
+          args: ["--expose-internals", packaged.bootstrapPath, "acp"],
+          acpPrompt: input.prompt,
+          ...(model ? { model } : {}),
+          envOverrides: {
+            ELECTRON_RUN_AS_NODE: "1",
+            DSH_DESKTOP_DEFAULT_PROFILE: undefined,
+            ...(dshHome ? { DSH_HOME: dshHome } : {})
+          },
+          cwd: input.cwd,
+          label: display
+        };
+      }
+      return {
+        unsupportedReason: `未在本机检测到 ${display}（DeepSeek Harness）客户端或 CLI，已自动降级为本地结构化语义提炼。`
+      };
+    }
+
+    case "antigravity": {
+      // Strictly official `agy acp` binary; Obsidian curation is user-triggered only (never cron/unattended).
+      const exe =
+        findExecutableOnPath(["agy"], { extraDirs }) ?? findPackagedAntigravityCli();
+      if (!exe) {
+        return {
+          unsupportedReason: `未在本机检测到官方 ${display} CLI（agy），已自动降级为本地结构化语义提炼。`
+        };
+      }
+      return {
+        mode: "acp-single-turn",
+        executablePath: exe,
+        args: ["acp"],
+        acpPrompt: input.prompt,
+        ...(model ? { model } : {}),
+        cwd: input.cwd,
+        label: display
+      };
+    }
+
+    case "cursor":
+      return {
+        unsupportedReason: `当前主秘书引擎 ${display} 暂不支持无头离线策展通道，已自动降级为本地结构化语义提炼。`
+      };
+
+    default: {
+      // Generic / custom ACP provider fallback: if a matching binary exists on PATH, try headless `acp`.
+      if (SAFE_CUSTOM_BINARY_RE.test(input.provider)) {
+        const exe = findExecutableOnPath([input.provider], { extraDirs });
+        if (exe) {
+          return {
+            mode: "acp-single-turn",
+            executablePath: exe,
+            args: ["acp"],
+            acpPrompt: input.prompt,
+            ...(model ? { model } : {}),
+            cwd: input.cwd,
+            label: display
+          };
+        }
+      }
+      return {
+        unsupportedReason: `当前主秘书引擎 ${display} 暂未检测到可用的离线 CLI/ACP 策展通道，已自动降级为本地结构化语义提炼。`
+      };
+    }
   }
 }
 
-function runCliCaptureStdout(
-  plan: CliCommandPlan,
+/**
+ * Spawns a headless CLI safely with EPIPE-proof stdio guards and stdin prompt delivery.
+ * Never throws unhandled stream errors even if the child exits immediately.
+ */
+export function runSafeCliCapture(
+  invocation: ObsidianCuratorInvocation,
   signal: AbortSignal
-): Promise<string | null> {
-  return new Promise((resolve) => {
+): Promise<CuratorRunOutcome> {
+  return new Promise((resolveOutcome) => {
     if (signal.aborted) {
-      resolve(null);
+      resolveOutcome({ ok: false, error: "已超时中止" });
       return;
     }
 
     let settled = false;
-    const finish = (value: string | null) => {
+    const finish = (outcome: CuratorRunOutcome) => {
       if (settled) return;
       settled = true;
       signal.removeEventListener("abort", onAbort);
-      resolve(value);
+      resolveOutcome(outcome);
     };
 
-    const childEnv = sanitizeChildEnv(process.env);
-    let child;
+    const childEnv = buildCuratorChildEnv(invocation.envOverrides);
+    const spec = buildSafeCliSpawnSpec(invocation.executablePath, invocation.args, {
+      env: childEnv
+    });
+
+    let child: ChildProcess;
     try {
-      child = spawn(plan.command, [...plan.args], {
-        env: childEnv,
+      child = spawn(spec.file, spec.args, {
+        cwd: invocation.cwd,
+        env: spec.env,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
-        shell: process.platform === "win32"
+        windowsVerbatimArguments: spec.windowsVerbatimArguments
       });
-    } catch {
-      finish(null);
+    } catch (error: unknown) {
+      finish({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error)
+      });
       return;
     }
 
+    // CRITICAL: attach error listeners BEFORE any write/end to prevent unhandled EPIPE daemon crashes.
+    attachSafePipeErrorGuards(child);
+
     const onAbort = () => {
-      try {
-        child.kill();
-      } catch {
-        // ignore kill error
-      }
-      finish(null);
+      killChildTreeSafe(child);
+      finish({ ok: false, error: "策展执行超时" });
     };
     signal.addEventListener("abort", onAbort, { once: true });
 
     let stdout = "";
-    const MAX_STDOUT_BYTES = 512 * 1024;
+    let stderr = "";
     child.stdout?.on("data", (chunk: Buffer | string) => {
-      if (stdout.length < MAX_STDOUT_BYTES) {
-        stdout += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (stdout.length < MAX_CAPTURED_OUTPUT_BYTES) {
+        stdout += decodeWindowsProcessOutput(chunk);
+      }
+    });
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      if (stderr.length < MAX_CAPTURED_STDERR_BYTES) {
+        stderr += decodeWindowsProcessOutput(chunk);
       }
     });
 
-    child.on("error", () => finish(null));
+    child.on("error", (err) => {
+      finish({ ok: false, error: err.message });
+    });
+
     child.on("close", (code) => {
-      if (code !== 0 || stdout.trim().length === 0) {
-        finish(null);
+      if (code !== 0) {
+        const detail = summarizeErrorDetail(stderr) || summarizeErrorDetail(stdout);
+        finish({
+          ok: false,
+          exitCode: code,
+          error: detail ? `退出码 ${code ?? "null"}：${detail}` : `退出码 ${code ?? "null"}`
+        });
         return;
       }
-      finish(stdout);
+      if (stdout.trim().length === 0) {
+        const detail = summarizeErrorDetail(stderr);
+        finish({
+          ok: false,
+          exitCode: 0,
+          error: detail ? `返回空输出：${detail}` : "返回空输出"
+        });
+        return;
+      }
+      finish({ ok: true, exitCode: 0, output: stdout });
     });
 
     try {
-      if (plan.stdinPrompt.length > 0) {
-        child.stdin?.write(plan.stdinPrompt, "utf8");
+      const stdinPrompt = invocation.stdinPrompt ?? "";
+      if (stdinPrompt.length > 0 && child.stdin && !child.stdin.destroyed) {
+        child.stdin.write(stdinPrompt, "utf8");
       }
-      child.stdin?.end();
+      if (child.stdin && !child.stdin.destroyed) {
+        child.stdin.end();
+      }
     } catch {
-      // ignore EPIPE if child exited quickly
+      // Synchronous write error ignored; close/error handlers settle cleanly.
+    }
+  });
+}
+
+function extractAcpUpdateText(params: unknown): string {
+  if (!params || typeof params !== "object") return "";
+  const record = params as Record<string, unknown>;
+  const update = record["update"];
+  if (!update || typeof update !== "object") return "";
+  const u = update as Record<string, unknown>;
+  if (u["sessionUpdate"] !== "agent_message_chunk") return "";
+  const content = u["content"];
+  if (content && typeof content === "object") {
+    const c = content as Record<string, unknown>;
+    if (c["type"] === "text" && typeof c["text"] === "string") {
+      return c["text"];
+    }
+  }
+  if (Array.isArray(content)) {
+    let out = "";
+    for (const part of content) {
+      if (part && typeof part === "object") {
+        const p = part as Record<string, unknown>;
+        if (p["type"] === "text" && typeof p["text"] === "string") {
+          out += p["text"];
+        }
+      }
+    }
+    return out;
+  }
+  return "";
+}
+
+/**
+ * Lightweight single-turn headless ACP JSON-RPC 2.0 stdio client:
+ * `initialize -> session/new -> (optional session/set_model) -> session/prompt`.
+ * Zero argv length limits, denies tool permission prompts, and guarantees EPIPE-safe cleanup.
+ */
+export function runHeadlessAcpSingleTurn(
+  invocation: ObsidianCuratorInvocation,
+  signal: AbortSignal
+): Promise<CuratorRunOutcome> {
+  return new Promise((resolveOutcome) => {
+    if (signal.aborted) {
+      resolveOutcome({ ok: false, error: "已超时中止" });
+      return;
+    }
+
+    let settled = false;
+    let child: ChildProcess | undefined;
+    const finish = (outcome: CuratorRunOutcome) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      if (child) {
+        killChildTreeSafe(child);
+      }
+      resolveOutcome(outcome);
+    };
+
+    const childEnv = buildCuratorChildEnv(invocation.envOverrides);
+    const spec = buildSafeCliSpawnSpec(invocation.executablePath, invocation.args, {
+      env: childEnv
+    });
+
+    try {
+      child = spawn(spec.file, spec.args, {
+        cwd: invocation.cwd,
+        env: spec.env,
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        windowsVerbatimArguments: spec.windowsVerbatimArguments
+      });
+    } catch (error: unknown) {
+      finish({
+        ok: false,
+        error: error instanceof Error ? error.message : String(error)
+      });
+      return;
+    }
+
+    attachSafePipeErrorGuards(child);
+
+    const onAbort = () => {
+      finish({ ok: false, error: "ACP 策展执行超时" });
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    const sendRpc = (payload: Record<string, unknown>): boolean => {
+      if (!child?.stdin || child.stdin.destroyed || !child.stdin.writable) {
+        return false;
+      }
+      try {
+        child.stdin.write(`${JSON.stringify(payload)}\n`, "utf8");
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const INIT_ID = 1;
+    const NEW_SESSION_ID = 2;
+    const SET_MODEL_ID = 3;
+    const PROMPT_ID = 4;
+
+    let sessionId: string | null = null;
+    let lineBuffer = "";
+    let collectedText = "";
+    let stderr = "";
+
+    const dispatchPrompt = () => {
+      if (!sessionId) {
+        finish({ ok: false, error: "ACP 会话创建未返回 sessionId" });
+        return;
+      }
+      const sent = sendRpc({
+        jsonrpc: "2.0",
+        id: PROMPT_ID,
+        method: "session/prompt",
+        params: {
+          sessionId,
+          prompt: [{ type: "text", text: invocation.acpPrompt ?? "" }]
+        }
+      });
+      if (!sent) {
+        finish({ ok: false, error: "ACP 写入 prompt 失败（进程已提前退出）" });
+      }
+    };
+
+    const handleRpcMessage = (msg: Record<string, unknown>) => {
+      // Handle incoming agent notifications (`session/update`).
+      if (typeof msg["method"] === "string" && msg["id"] === undefined) {
+        if (msg["method"] === "session/update") {
+          const chunk = extractAcpUpdateText(msg["params"]);
+          if (chunk.length > 0 && collectedText.length < MAX_CAPTURED_OUTPUT_BYTES) {
+            collectedText += chunk;
+          }
+        }
+        return;
+      }
+
+      // Handle server-to-client requests cleanly (reject permission prompts since curation is pure text).
+      if (typeof msg["method"] === "string" && msg["id"] !== undefined) {
+        if (msg["method"] === "session/request_permission") {
+          sendRpc({
+            jsonrpc: "2.0",
+            id: msg["id"],
+            result: { outcome: { outcome: "cancelled" } }
+          });
+        } else {
+          sendRpc({
+            jsonrpc: "2.0",
+            id: msg["id"],
+            error: { code: -32601, message: "Method not supported in headless curation mode" }
+          });
+        }
+        return;
+      }
+
+      const id = msg["id"];
+      const rpcError = msg["error"] as { message?: unknown } | undefined;
+      const result = msg["result"] as Record<string, unknown> | undefined;
+
+      if (id === INIT_ID) {
+        if (rpcError) {
+          finish({
+            ok: false,
+            error: `ACP initialize 失败：${typeof rpcError.message === "string" ? rpcError.message : "未知错误"}`
+          });
+          return;
+        }
+        const sent = sendRpc({
+          jsonrpc: "2.0",
+          id: NEW_SESSION_ID,
+          method: "session/new",
+          params: {
+            cwd: invocation.cwd ?? process.cwd(),
+            mcpServers: []
+          }
+        });
+        if (!sent) {
+          finish({ ok: false, error: "ACP session/new 写入失败" });
+        }
+        return;
+      }
+
+      if (id === NEW_SESSION_ID) {
+        if (rpcError) {
+          finish({
+            ok: false,
+            error: `ACP session/new 失败：${typeof rpcError.message === "string" ? rpcError.message : "未知错误"}`
+          });
+          return;
+        }
+        const sid = typeof result?.["sessionId"] === "string" ? result["sessionId"] : null;
+        if (!sid) {
+          finish({ ok: false, error: "ACP session/new 未返回有效 sessionId" });
+          return;
+        }
+        sessionId = sid;
+        if (invocation.model) {
+          const sent = sendRpc({
+            jsonrpc: "2.0",
+            id: SET_MODEL_ID,
+            method: "session/set_model",
+            params: { sessionId: sid, modelId: invocation.model }
+          });
+          if (!sent) {
+            dispatchPrompt();
+          }
+        } else {
+          dispatchPrompt();
+        }
+        return;
+      }
+
+      if (id === SET_MODEL_ID) {
+        // Best-effort model switch: proceed to prompt even if agent does not implement set_model.
+        dispatchPrompt();
+        return;
+      }
+
+      if (id === PROMPT_ID) {
+        if (rpcError) {
+          finish({
+            ok: false,
+            error: `ACP 推理失败：${typeof rpcError.message === "string" ? rpcError.message : "未知错误"}`
+          });
+          return;
+        }
+        if (collectedText.trim().length > 0) {
+          finish({ ok: true, exitCode: 0, output: collectedText });
+        } else {
+          finish({ ok: false, exitCode: 0, error: "ACP 返回空内容" });
+        }
+      }
+    };
+
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      lineBuffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      const lines = lineBuffer.split(/\r?\n/);
+      lineBuffer = lines.pop() ?? "";
+      for (const rawLine of lines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed || !trimmed.startsWith("{")) continue;
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            handleRpcMessage(parsed as Record<string, unknown>);
+          }
+        } catch {
+          // Ignore non-JSON log lines emitted on stdout by some ACP wrappers.
+        }
+      }
+    });
+
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      if (stderr.length < MAX_CAPTURED_STDERR_BYTES) {
+        stderr += decodeWindowsProcessOutput(chunk);
+      }
+    });
+
+    child.on("error", (err) => {
+      finish({ ok: false, error: err.message });
+    });
+
+    child.on("close", (code) => {
+      if (settled) return;
+      if (collectedText.trim().length > 0 && code === 0) {
+        finish({ ok: true, exitCode: 0, output: collectedText });
+        return;
+      }
+      const detail = summarizeErrorDetail(stderr);
+      finish({
+        ok: false,
+        exitCode: code,
+        error: detail
+          ? `ACP 进程提前退出（代码 ${code ?? "null"}）：${detail}`
+          : `ACP 进程提前退出（代码 ${code ?? "null"}）`
+      });
+    });
+
+    const sentInit = sendRpc({
+      jsonrpc: "2.0",
+      id: INIT_ID,
+      method: "initialize",
+      params: {
+        protocolVersion: 1,
+        clientCapabilities: {}
+      }
+    });
+    if (!sentInit) {
+      finish({ ok: false, error: "无法向 ACP 进程写入初始化握手消息" });
     }
   });
 }
 
 /**
- * Creates a daemon-side Agent curator that attempts to invoke the active Chief CLI
- * in a sanitized child environment (`ELECTRON_RUN_AS_NODE` stripped) with strict AbortSignal
- * timeout, gracefully returning `null` so `planObsidianImport` falls back cleanly offline.
+ * Creates a daemon-side Agent curator that invokes the active Chief Agent via either
+ * EPIPE-safe stdin CLI (`claude-code` / `codex` / `gemini` / `opencode` / `pi`) or
+ * lightweight headless single-turn ACP (`dsh` / `antigravity` / custom ACP),
+ * returning structured diagnostic warnings on failure so `planObsidianImport` degrades cleanly
+ * without ever crashing the daemon.
  */
-export function createChiefObsidianAgentCurator(options: {
-  readonly chiefManager?: ChiefThreadManager;
-  readonly enableLocalCli?: boolean;
-}): ObsidianAgentCurator {
-  return async ({ defaultNamespace, notes, provider, model, signal }) => {
+export function createChiefObsidianAgentCurator(
+  options: CreateChiefObsidianAgentCuratorOptions = {}
+): ObsidianAgentCurator {
+  const resolveInv = options.resolveInvocation ?? resolveObsidianCuratorInvocation;
+  const runCli = options.runCli ?? runSafeCliCapture;
+  const runAcp = options.runAcp ?? runHeadlessAcpSingleTurn;
+
+  return async ({ vaultPath, defaultNamespace, notes, provider, model, signal }) => {
     const slot = options.chiefManager ? safeGetSlot(options.chiefManager) : null;
     const secretaryName = slot?.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME;
     const resolvedProvider: ChiefProviderKind =
       normalizeChiefProviderKind(provider) ?? slot?.activeProvider ?? "claude-code";
     const resolvedModel = model?.trim() || slot?.model;
-    const curatorLabel = `${secretaryName} · ${formatProviderDisplay(resolvedProvider)}`;
+    const display = formatProviderDisplay(resolvedProvider);
+    const curatorLabel = `${secretaryName} · ${display}`;
 
-    if (options.enableLocalCli === false || process.env["PRISMUX_DISABLE_OBSIDIAN_CLI_CURATOR"] === "1") {
+    if (
+      options.enableLocalCli === false ||
+      process.env["PRISMUX_DISABLE_OBSIDIAN_CLI_CURATOR"] === "1"
+    ) {
       return null;
     }
 
@@ -188,19 +872,46 @@ export function createChiefObsidianAgentCurator(options: {
       notes
     });
 
-    const plan = buildCliCommandPlan(resolvedProvider, prompt, resolvedModel);
-    if (!plan) {
-      return null;
+    const invocationOrUnsupported = await resolveInv({
+      provider: resolvedProvider,
+      prompt,
+      ...(resolvedModel ? { model: resolvedModel } : {}),
+      cwd: existsSync(vaultPath) ? vaultPath : process.cwd()
+    });
+
+    if ("unsupportedReason" in invocationOrUnsupported) {
+      return {
+        items: [],
+        curatorLabel,
+        warnings: [invocationOrUnsupported.unsupportedReason]
+      };
     }
 
-    const rawOutput = await runCliCaptureStdout(plan, signal);
-    if (!rawOutput) {
-      return null;
+    const outcome =
+      invocationOrUnsupported.mode === "acp-single-turn"
+        ? await runAcp(invocationOrUnsupported, signal)
+        : await runCli(invocationOrUnsupported, signal);
+
+    if (!outcome.ok || !outcome.output) {
+      const reason = outcome.error
+        ? `主秘书引擎 ${display} 策展失败（${outcome.error}），已自动降级为本地结构化语义提炼。`
+        : `主秘书引擎 ${display} 策展暂不可用，已自动降级为本地结构化语义提炼。`;
+      return {
+        items: [],
+        curatorLabel,
+        warnings: [reason]
+      };
     }
 
-    const proposals = parseAgentCurationJson(rawOutput);
+    const proposals = parseAgentCurationJson(outcome.output);
     if (!proposals || proposals.length === 0) {
-      return null;
+      return {
+        items: [],
+        curatorLabel,
+        warnings: [
+          `主秘书引擎 ${display} 返回内容未包含可解析的结构化 JSON 记忆条目，已自动降级为本地结构化语义提炼。`
+        ]
+      };
     }
 
     return {

@@ -10,7 +10,14 @@ import {
   CHIEF_IDENTITY_HEADER_END,
   ChiefThreadManager,
 } from "../chief/ChiefThreadManager.js";
-import { formatProviderDisplay } from "../chief/ChiefObsidianCurator.js";
+import {
+  createChiefObsidianAgentCurator,
+  formatProviderDisplay,
+  isSupportedObsidianCurationProvider,
+  runHeadlessAcpSingleTurn,
+  runSafeCliCapture,
+} from "../chief/ChiefObsidianCurator.js";
+import { isTransientPipeError } from "../cli.js";
 import { HandoffEngine } from "../handoff/HandoffEngine.js";
 import { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
 import { DaemonBusinessService } from "../server/DaemonBusinessRoutes.js";
@@ -334,7 +341,7 @@ describe("Chief custom identity, independent AGENTS.md & Obsidian Agent curation
       // 5c. Verify structured-fallback Obsidian plan formats provider display label (respecting override) and reports fallbackReason + warnings
       const fallbackBusiness = new DaemonBusinessService({
         dataDir,
-        hostVersion: "0.2.7-rc.2",
+        hostVersion: "0.2.8-rc.1",
         machineId: "test-machine",
         chiefManager,
         handoffEngine,
@@ -471,5 +478,103 @@ describe("Chief custom identity, independent AGENTS.md & Obsidian Agent curation
       ptyPool.dispose();
       await memoryStore.close();
     }
+  });
+
+  it("never crashes on immediate-exit child EPIPE during large stdin writes and supports headless single-turn ACP curation", async () => {
+    // 1. EPIPE resilience: child exits immediately with code 1 while parent writes 192 KB to stdin.
+    const ac1 = new AbortController();
+    const epipeOutcome = await runSafeCliCapture(
+      {
+        mode: "cli-stdin",
+        executablePath: process.execPath,
+        args: ["-e", "process.stderr.write('simulated immediate failure\\n'); process.exit(1);"],
+        stdinPrompt: "x".repeat(192 * 1024),
+        label: "Claude",
+      },
+      ac1.signal,
+    );
+    assert.equal(epipeOutcome.ok, false);
+    assert.ok(
+      typeof epipeOutcome.error === "string" && epipeOutcome.error.includes("退出码 1"),
+      `Expected exit-code diagnostic, got: ${epipeOutcome.error}`,
+    );
+
+    // 2. Headless single-turn ACP mock server (DSH / Antigravity / custom ACP protocol verification).
+    const mockAcpScript = [
+      "const readline = require('node:readline');",
+      "const rl = readline.createInterface({ input: process.stdin });",
+      "const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
+      "rl.on('line', (line) => {",
+      "  const msg = JSON.parse(line);",
+      "  if (msg.method === 'initialize') {",
+      "    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'mock-dsh-acp' } } });",
+      "  } else if (msg.method === 'session/new') {",
+      "    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-curate-1' } });",
+      "  } else if (msg.method === 'session/set_model') {",
+      "    send({ jsonrpc: '2.0', id: msg.id, result: {} });",
+      "  } else if (msg.method === 'session/prompt') {",
+      "    send({ jsonrpc: '2.0', id: 99, method: 'session/request_permission', params: { toolCall: { title: 'fs' } } });",
+      "    const payload = JSON.stringify([{ title: 'DSH 策展测试条目', summary: '通过无头 ACP 协议成功整理笔记。', kind: 'decision', tags: ['dsh', 'acp'], sourceFile: 'note.md' }]);",
+      "    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-curate-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: payload.slice(0, 24) } } } });",
+      "    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-curate-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: payload.slice(24) } } } });",
+      "    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });",
+      "  }",
+      "});",
+    ].join(" ");
+
+    const ac2 = new AbortController();
+    const acpOutcome = await runHeadlessAcpSingleTurn(
+      {
+        mode: "acp-single-turn",
+        executablePath: process.execPath,
+        args: ["-e", mockAcpScript],
+        acpPrompt: "请整理这份 Obsidian 笔记",
+        model: "deepseek-reasoner",
+        label: "DSH",
+      },
+      ac2.signal,
+    );
+    assert.equal(acpOutcome.ok, true, `ACP curation failed: ${acpOutcome.error}`);
+    assert.ok(acpOutcome.output?.includes("DSH 策展测试条目"));
+
+    // 3. End-to-end createChiefObsidianAgentCurator over ACP returns structured proposals.
+    const curator = createChiefObsidianAgentCurator({
+      resolveInvocation: async ({ provider, prompt, model, cwd }) => ({
+        mode: "acp-single-turn",
+        executablePath: process.execPath,
+        args: ["-e", mockAcpScript],
+        acpPrompt: prompt,
+        ...(model ? { model } : {}),
+        cwd,
+        label: formatProviderDisplay(provider),
+      }),
+    });
+    const curated = await curator({
+      vaultPath: process.cwd(),
+      defaultNamespace: "private/chief",
+      notes: [
+        {
+          sourceFile: "note.md",
+          title: "架构决策",
+          namespace: "private/chief",
+          body: "使用无头 ACP 协议统一驱动 DSH 与 Antigravity 策展。",
+          tags: ["acp"],
+          redactedSecretCount: 0,
+        },
+      ],
+      provider: "dsh",
+      model: "deepseek-reasoner",
+      signal: new AbortController().signal,
+    });
+    assert.ok(curated && curated.items.length === 1);
+    assert.equal(curated.items[0]?.title, "DSH 策展测试条目");
+
+    // 4. Verify supported provider coverage & transient pipe error classifier.
+    for (const p of ["claude-code", "codex", "gemini", "opencode", "dsh", "antigravity", "pi"] as const) {
+      assert.equal(isSupportedObsidianCurationProvider(p), true, `${p} should be supported`);
+    }
+    assert.equal(isSupportedObsidianCurationProvider("cursor"), false);
+    assert.equal(isTransientPipeError(Object.assign(new Error("write EPIPE"), { code: "EPIPE" })), true);
+    assert.equal(isTransientPipeError(new Error("fatal syntax error")), false);
   });
 });

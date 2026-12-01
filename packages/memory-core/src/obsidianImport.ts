@@ -888,6 +888,11 @@ export async function planObsidianImport(
           deduplicatedCount += deduped.deduplicatedCount;
           curationSource = "agent";
         }
+      } else if (agentResult?.warnings && agentResult.warnings.length > 0) {
+        if (agentResult.curatorLabel) {
+          curatorLabel = agentResult.curatorLabel;
+        }
+        warnings.push(...agentResult.warnings);
       }
     } catch (error) {
       warnings.push(

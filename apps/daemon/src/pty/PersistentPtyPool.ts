@@ -567,6 +567,12 @@ export class PersistentPtyPool {
     child.stdin.on("error", () => {
       // Ignore EPIPE or stream errors when process exits mid-write.
     });
+    child.stdout.on("error", () => {
+      // Ignore transient pipe read errors on process exit.
+    });
+    child.stderr.on("error", () => {
+      // Ignore transient pipe read errors on process exit.
+    });
 
     child.stdout.on("data", (chunk: Buffer | string) => {
       const text = typeof chunk === "string" ? chunk : stdoutDecoder.write(chunk);

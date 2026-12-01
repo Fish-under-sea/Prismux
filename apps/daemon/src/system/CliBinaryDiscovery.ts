@@ -357,6 +357,9 @@ export async function execSafeCli(
           }
         );
         // Immediately close stdin so Windows .cmd shims / interactive CLIs never block waiting for EOF.
+        child.stdin?.on("error", () => {
+          // Ignore EPIPE when child exits before stdin closes.
+        });
         try {
           child.stdin?.end();
         } catch {
@@ -1995,6 +1998,9 @@ export async function defaultCliProbe(
                     });
                   }
                 );
+                child.stdin?.on("error", () => {
+                  // Ignore EPIPE when child exits before stdin closes.
+                });
                 try {
                   child.stdin?.end();
                 } catch {

@@ -1788,6 +1788,16 @@ function defaultSpawnAgentCli(input: {
       });
     });
 
+    child.stdin?.on("error", () => {
+      // Ignore asynchronous EPIPE / stream errors when child exits quickly during stdin write.
+    });
+    child.stdout?.on("error", () => {
+      // Ignore transient pipe read errors on child exit.
+    });
+    child.stderr?.on("error", () => {
+      // Ignore transient pipe read errors on child exit.
+    });
+
     if (input.stdinPrompt !== undefined) {
       try {
         child.stdin?.write(input.stdinPrompt, "utf8");
