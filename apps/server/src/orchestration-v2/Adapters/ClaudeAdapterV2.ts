@@ -1,5 +1,11 @@
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
+  CLAUDE_PROVIDER,
+  CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+  ClaudeAgentSdkQueryRunner,
+} from "./ClaudeQueryRunner.ts";
+export { CLAUDE_PROVIDER, CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL, ClaudeAgentSdkQueryRunner };
+import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
   toolOutputImages,
@@ -134,7 +140,6 @@ import {
   type ProviderApprovalFullAccessOverride,
   ProviderMcpSignInError,
   type ProviderApprovalOption,
-  ProviderDriverKind,
   type ProviderInstanceId,
   type ProviderRequestKind,
   type ProviderUserInputAnswers,
@@ -150,7 +155,6 @@ import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import * as Cause from "effect/Cause";
 import * as Predicate from "effect/Predicate";
 import * as Clock from "effect/Clock";
-import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -180,6 +184,11 @@ import {
   planClaudeSkillDispatch,
   type ClaudeSkillTarget,
 } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
+import {
+  ClaudeSettingsLaunchArgError,
+  readClaudeLaunchArgSettings,
+} from "../../provider/Drivers/ClaudeLaunchArgSettings.ts";
+export { ClaudeSettingsLaunchArgError, readClaudeLaunchArgSettings };
 import {
   claudeLaunchArgDirectories,
   claudeLaunchArgParseOptions,
@@ -262,10 +271,6 @@ import {
   subagentThreadTitle,
 } from "@prismux/provider-core/server/subagentProjection";
 
-export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
-/** The query exited before the turn attached, so the prompt was never offered. */
-export const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =
-  "Claude provider query ended before the turn could start.";
 const CLAUDE_AGENT_SDK_QUERY_PROTOCOL = "claude-agent-sdk.query" as const;
 
 interface ClaudeCacheCreation {
@@ -874,18 +879,6 @@ export class ClaudeAppendSystemPromptMissingValueError extends Schema.TaggedErro
   }
 }
 
-export class ClaudeSettingsLaunchArgError extends Schema.TaggedError<ClaudeSettingsLaunchArgError>()(
-  "ClaudeSettingsLaunchArgError",
-  {
-    path: Schema.optional(Schema.String),
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
-  override get message(): string {
-    return `Claude could not read the --settings launch argument${this.path === undefined ? "" : ` at ${this.path}`} as a JSON object. Fix it in the Claude launch arguments, then send the message again.`;
-  }
-}
-
 export interface ClaudeAgentSdkQueryRunnerShape {
   readonly allocateSessionId: Effect.Effect<string, ClaudeAgentSdkQueryRunnerError>;
   readonly open: (
@@ -906,11 +899,6 @@ export interface ClaudeAgentSdkQueryRunnerShape {
   ) => Effect.Effect<string | null, ClaudeAgentSdkQueryRunnerError>;
   readonly assertComplete: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
 }
-
-export class ClaudeAgentSdkQueryRunner extends Context.Service<
-  ClaudeAgentSdkQueryRunner,
-  ClaudeAgentSdkQueryRunnerShape
->()("@prismux/server/orchestration-v2/Adapters/ClaudeAdapterV2/ClaudeAgentSdkQueryRunner") {}
 
 export interface ClaudeAgentSdkSessionForkInput {
   readonly sessionId: string;
@@ -1513,17 +1501,15 @@ export function withoutClaudeCanUseToolShadowedWarning<A>(run: () => A): A {
   }
 }
 
-export const layerQueryRunner: Layer.Layer<
-  ClaudeAgentSdkQueryRunner,
+export const makeQueryRunner: Effect.Effect<
+  ClaudeAgentSdkQueryRunnerShape,
   never,
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | Path.Path
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
-> = Layer.effect(
-  ClaudeAgentSdkQueryRunner,
-  Effect.gen(function* () {
+> = Effect.gen(function* () {
     const random = yield* SecureRandom.SecureRandom;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const path = yield* Path.Path;
@@ -2203,8 +2189,9 @@ export const layerQueryRunner: Layer.Layer<
       }),
       assertComplete: Effect.void,
     });
-  }),
-);
+  });
+
+export const layerQueryRunner = Layer.effect(ClaudeAgentSdkQueryRunner, makeQueryRunner);
 
 type ClaudeFlagSettings = Parameters<ClaudeQuery["applyFlagSettings"]>[0];
 
@@ -2593,47 +2580,6 @@ const readClaudeAppendSystemPromptFile = Effect.fnUntraced(function* (input: {
       Effect.mapError((cause) => new ClaudeAppendSystemPromptFileError({ path: filePath, cause })),
     );
 });
-
-const decodeClaudeLaunchArgSettings = Schema.decodeUnknownEffect(
-  fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
-);
-
-/**
- * Reads the --settings launch argument: a value starting with a brace is inline
- * JSON, anything else is a file path that expands a leading ~ and is otherwise
- * relative to the thread's cwd (the project or its worktree).
- * makeClaudeQueryOptions merges the result beneath T3's own settings.
- */
-export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunchArgSettings")(
-  function* (input: {
-    readonly settings: ClaudeSettings | undefined;
-    readonly cwd: string | null;
-    readonly fileSystem: FileSystem.FileSystem;
-    readonly path: Path.Path;
-  }) {
-    if (input.settings === undefined) return undefined;
-    const value = parseCliArgs(input.settings.launchArgs, claudeLaunchArgParseOptions).flags
-      .settings;
-    if (value === undefined) return undefined;
-    const trimmed = value?.trim() ?? "";
-    if (trimmed.length === 0) return yield* new ClaudeSettingsLaunchArgError({});
-    // The CLI also wants a closing brace, but then malformed JSON, secrets included, would
-    // become the file path in the error message.
-    if (trimmed.startsWith("{")) {
-      return (yield* decodeClaudeLaunchArgSettings(trimmed).pipe(
-        Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ cause })),
-      )) as ClaudeSdkSettings;
-    }
-    const filePath = input.path.resolve(
-      input.cwd ?? ".",
-      expandHomePath(trimmed, yield* HostProcess.HomeDirectory),
-    );
-    return (yield* input.fileSystem.readFileString(filePath).pipe(
-      Effect.flatMap(decodeClaudeLaunchArgSettings),
-      Effect.mapError((cause) => new ClaudeSettingsLaunchArgError({ path: filePath, cause })),
-    )) as ClaudeSdkSettings;
-  },
-);
 
 export const CLAUDE_PRISMUX_MCP_TOOL_WILDCARD = "mcp__prismux__*";
 

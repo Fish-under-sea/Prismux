@@ -7,7 +7,6 @@ import {
   ThreadId,
   TurnItemId,
 } from "@prismux/core-contracts";
-import { searchableMessageSegments, searchablePlanSegments } from "@prismux/core-shared/threadFindText";
 import { countThreadSearchOccurrences } from "@prismux/core-shared/threadSearch";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@prismux/core-shared/toolOutput";
 import * as Cache from "effect/Cache";
@@ -98,10 +97,17 @@ function textKey(
   });
 }
 
-function parseText(key: TextKey): readonly string[] {
+type ThreadFindTextModule = typeof import("@prismux/core-shared/threadFindText");
+
+let threadFindTextPromise: Promise<ThreadFindTextModule> | undefined;
+const loadThreadFindText = Effect.promise(
+  () => (threadFindTextPromise ??= import("@prismux/core-shared/threadFindText")),
+);
+
+function parseText(key: TextKey, mod: ThreadFindTextModule): readonly string[] {
   return key.role === "plan"
-    ? searchablePlanSegments(key.text, key.cwd, key.theme)
-    : (searchableMessageSegments(
+    ? mod.searchablePlanSegments(key.text, key.cwd, key.theme)
+    : (mod.searchableMessageSegments(
         {
           role: key.role,
           text: key.text,
@@ -271,7 +277,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     });
   });
   const makeTextCache = (capacity: number) =>
-    Cache.make({ capacity, lookup: (key: TextKey) => Effect.sync(() => parseText(key)) });
+    Cache.make({
+      capacity,
+      lookup: (key: TextKey) => loadThreadFindText.pipe(Effect.map((mod) => parseText(key, mod))),
+    });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
   // and would keep the last searched threads forever. Each search borrows this for its whole
   // stream, and all of it is dropped once Find is idle.

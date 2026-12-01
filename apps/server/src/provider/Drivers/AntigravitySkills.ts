@@ -5,7 +5,9 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { parse as parseYamlDocument } from "yaml";
+
+let yamlPromise: Promise<typeof import("yaml")> | undefined;
+const loadYaml = () => Effect.promise(() => (yamlPromise ??= import("yaml")));
 
 /** Match Python os.path.expanduser: USERPROFILE, then HOMEDRIVE+HOMEPATH on Windows; HOME elsewhere. */
 export function resolveAntigravityUserHome(
@@ -104,7 +106,11 @@ const readIfPresent = <A, R>(
     }),
   );
 
-function parseSkillFrontmatter(contents: string, fileName: string) {
+function parseSkillFrontmatter(
+  contents: string,
+  fileName: string,
+  parseYamlDocument: (source: string) => unknown,
+) {
   const start = contents.indexOf("---");
   if (start === -1) return undefined;
   const end = contents.indexOf("---", start + 3);
@@ -251,6 +257,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     remainingEntries: MAX_SCAN_ENTRIES,
   };
   const skillsByName = new Map<string, ServerProviderSkill>();
+  let parseYamlDocument: ((source: string) => unknown) | undefined;
 
   const addSkillFile = Effect.fn("addAntigravitySkillFile")(function* (
     skillPath: string,
@@ -260,7 +267,10 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     if (fileName.toLowerCase() !== "skill.md" || !fileName.endsWith(".md")) return;
     const contents = yield* readSkillFrontmatter(skillPath, budget);
     if (contents === undefined) return;
-    const skill = parseSkillFrontmatter(contents, fileName);
+    if (!parseYamlDocument) {
+      parseYamlDocument = (yield* loadYaml()).parse;
+    }
+    const skill = parseSkillFrontmatter(contents, fileName, parseYamlDocument);
     if (!skill || skillsByName.has(skill.name)) return;
     skillsByName.set(skill.name, {
       ...skill,

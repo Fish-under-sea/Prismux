@@ -130,6 +130,153 @@ const VALID_ORIGINS: ReadonlySet<UsageLedgerOrigin> = new Set<UsageLedgerOrigin>
 ]);
 
 const AGY_PLACEHOLDER_REPAIR_META_KEY = "agy_placeholder_repair_v1";
+// 500 rows × 23 bind params = 11,500 params (well under SQLite's 32,766 variable limit).
+const UPSERT_RECORDS_BATCH_SIZE = 500;
+const UPSERT_SOURCES_BATCH_SIZE = 200;
+const REPAIR_IN_BATCH_SIZE = 500;
+
+const UPSERT_RECORD_ROW_PLACEHOLDERS = `(${Array.from({ length: 23 }, () => "?").join(",")})`;
+const UPSERT_SOURCE_ROW_PLACEHOLDERS = `(${Array.from({ length: 6 }, () => "?").join(",")})`;
+
+const UPSERT_RECORDS_SQL_PREFIX = `
+  INSERT INTO usage_ledger_records (
+    provider,
+    record_key,
+    source_origin,
+    session_id,
+    thread_id,
+    provider_instance_id,
+    source_dir,
+    timestamp_ms,
+    model,
+    rate_model,
+    catalog_display_name,
+    uncached_input_tokens,
+    cached_input_tokens,
+    cache_creation_tokens,
+    cache_creation_1h_tokens,
+    output_tokens,
+    reasoning_tokens,
+    reported_cost_usd,
+    speed,
+    ttft_ms,
+    duration_ms,
+    first_seen_at_ms,
+    updated_at_ms
+  ) VALUES `;
+
+const UPSERT_RECORDS_SQL_SUFFIX = `
+  ON CONFLICT(provider, record_key) DO UPDATE SET
+    source_origin = CASE
+      WHEN usage_ledger_records.source_origin IN ('transcript', 'scan')
+        THEN usage_ledger_records.source_origin
+      WHEN excluded.source_origin IN ('transcript', 'scan')
+        THEN excluded.source_origin
+      ELSE usage_ledger_records.source_origin
+    END,
+    session_id = CASE
+      WHEN length(usage_ledger_records.session_id) > 0
+        THEN usage_ledger_records.session_id
+      ELSE excluded.session_id
+    END,
+    thread_id = COALESCE(usage_ledger_records.thread_id, excluded.thread_id),
+    provider_instance_id = COALESCE(
+      usage_ledger_records.provider_instance_id,
+      excluded.provider_instance_id
+    ),
+    source_dir = CASE
+      WHEN usage_ledger_records.source_dir NOT LIKE 'ledger://%'
+        AND length(usage_ledger_records.source_dir) > 0
+        THEN usage_ledger_records.source_dir
+      ELSE excluded.source_dir
+    END,
+    timestamp_ms = MIN(usage_ledger_records.timestamp_ms, excluded.timestamp_ms),
+    model = CASE
+      WHEN (usage_ledger_records.model = 'unknown' OR usage_ledger_records.model LIKE 'antigravity-model-%')
+        AND excluded.model != 'unknown'
+        AND excluded.model NOT LIKE 'antigravity-model-%'
+        THEN excluded.model
+      ELSE usage_ledger_records.model
+    END,
+    rate_model = COALESCE(excluded.rate_model, usage_ledger_records.rate_model),
+    catalog_display_name = COALESCE(
+      usage_ledger_records.catalog_display_name,
+      excluded.catalog_display_name
+    ),
+    uncached_input_tokens = MAX(
+      usage_ledger_records.uncached_input_tokens,
+      excluded.uncached_input_tokens
+    ),
+    cached_input_tokens = MAX(
+      usage_ledger_records.cached_input_tokens,
+      excluded.cached_input_tokens
+    ),
+    cache_creation_tokens = MAX(
+      usage_ledger_records.cache_creation_tokens,
+      excluded.cache_creation_tokens
+    ),
+    cache_creation_1h_tokens = MAX(
+      usage_ledger_records.cache_creation_1h_tokens,
+      excluded.cache_creation_1h_tokens
+    ),
+    output_tokens = MAX(usage_ledger_records.output_tokens, excluded.output_tokens),
+    reasoning_tokens = MAX(
+      usage_ledger_records.reasoning_tokens,
+      excluded.reasoning_tokens
+    ),
+    reported_cost_usd = CASE
+      WHEN usage_ledger_records.reported_cost_usd IS NULL THEN excluded.reported_cost_usd
+      WHEN excluded.reported_cost_usd IS NULL THEN usage_ledger_records.reported_cost_usd
+      ELSE MAX(usage_ledger_records.reported_cost_usd, excluded.reported_cost_usd)
+    END,
+    speed = CASE
+      WHEN excluded.speed IS NOT NULL AND excluded.speed != 'standard' THEN excluded.speed
+      ELSE COALESCE(usage_ledger_records.speed, excluded.speed)
+    END,
+    ttft_ms = COALESCE(excluded.ttft_ms, usage_ledger_records.ttft_ms),
+    duration_ms = COALESCE(excluded.duration_ms, usage_ledger_records.duration_ms),
+    updated_at_ms = excluded.updated_at_ms`;
+
+function buildUpsertRecordsSql(rowCount: number): string {
+  return `${UPSERT_RECORDS_SQL_PREFIX}${Array.from(
+    { length: rowCount },
+    () => UPSERT_RECORD_ROW_PLACEHOLDERS,
+  ).join(",")}${UPSERT_RECORDS_SQL_SUFFIX}`;
+}
+
+const UPSERT_RECORDS_FULL_BATCH_SQL = buildUpsertRecordsSql(UPSERT_RECORDS_BATCH_SIZE);
+
+const UPSERT_SOURCES_SQL_PREFIX = `
+  INSERT INTO usage_ledger_sources (
+    provider,
+    resolved_home_path,
+    host_id,
+    volume_id,
+    physical_source_id,
+    last_seen_at_ms
+  ) VALUES `;
+
+const UPSERT_SOURCES_SQL_SUFFIX = `
+  ON CONFLICT(provider, resolved_home_path) DO UPDATE SET
+    host_id = excluded.host_id,
+    volume_id = CASE
+      WHEN length(excluded.volume_id) > 0 THEN excluded.volume_id
+      ELSE usage_ledger_sources.volume_id
+    END,
+    physical_source_id = COALESCE(
+      excluded.physical_source_id,
+      usage_ledger_sources.physical_source_id
+    ),
+    last_seen_at_ms = MAX(usage_ledger_sources.last_seen_at_ms, excluded.last_seen_at_ms)`;
+
+function buildUpsertSourcesSql(rowCount: number): string {
+  return `${UPSERT_SOURCES_SQL_PREFIX}${Array.from(
+    { length: rowCount },
+    () => UPSERT_SOURCE_ROW_PLACEHOLDERS,
+  ).join(",")}${UPSERT_SOURCES_SQL_SUFFIX}`;
+}
+
+const UPSERT_SOURCES_FULL_BATCH_SQL = buildUpsertSourcesSql(UPSERT_SOURCES_BATCH_SIZE);
 
 function toNonNegativeInt(value: number | undefined | null): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
@@ -560,133 +707,49 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
 
     const writeBatch = sql.withTransaction(
-      Effect.forEach(records, (record) => {
-        const normalizedModel = normalizeModelForLedger(record.provider, record.model);
-        const rateModel = record.rateModel?.trim() || null;
-        const catalogDisplayName = record.catalogDisplayName?.trim() || null;
-        const speed = record.speed ?? "standard";
-        return sql`
-          INSERT INTO usage_ledger_records (
-            provider,
-            record_key,
-            source_origin,
-            session_id,
-            thread_id,
-            provider_instance_id,
-            source_dir,
-            timestamp_ms,
-            model,
-            rate_model,
-            catalog_display_name,
-            uncached_input_tokens,
-            cached_input_tokens,
-            cache_creation_tokens,
-            cache_creation_1h_tokens,
-            output_tokens,
-            reasoning_tokens,
-            reported_cost_usd,
-            speed,
-            ttft_ms,
-            duration_ms,
-            first_seen_at_ms,
-            updated_at_ms
-          ) VALUES (
-            ${record.provider},
-            ${record.recordKey},
-            ${record.sourceOrigin},
-            ${record.sessionId},
-            ${record.threadId ?? null},
-            ${record.providerInstanceId ?? null},
-            ${record.sourceDir},
-            ${Math.trunc(record.timestampMs)},
-            ${normalizedModel},
-            ${rateModel},
-            ${catalogDisplayName},
-            ${toNonNegativeInt(record.uncachedInputTokens)},
-            ${toNonNegativeInt(record.cachedInputTokens)},
-            ${toNonNegativeInt(record.cacheCreationTokens)},
-            ${toNonNegativeInt(record.cacheCreation1hTokens)},
-            ${toNonNegativeInt(record.outputTokens)},
-            ${toNonNegativeInt(record.reasoningTokens)},
-            ${toFiniteNullableNumber(record.reportedCostUsd)},
-            ${speed},
-            ${toFiniteNullableNumber(record.ttftMs)},
-            ${toFiniteNullableNumber(record.durationMs)},
-            ${now},
-            ${now}
-          )
-          ON CONFLICT(provider, record_key) DO UPDATE SET
-            source_origin = CASE
-              WHEN usage_ledger_records.source_origin IN ('transcript', 'scan')
-                THEN usage_ledger_records.source_origin
-              WHEN excluded.source_origin IN ('transcript', 'scan')
-                THEN excluded.source_origin
-              ELSE usage_ledger_records.source_origin
-            END,
-            session_id = CASE
-              WHEN length(usage_ledger_records.session_id) > 0
-                THEN usage_ledger_records.session_id
-              ELSE excluded.session_id
-            END,
-            thread_id = COALESCE(usage_ledger_records.thread_id, excluded.thread_id),
-            provider_instance_id = COALESCE(
-              usage_ledger_records.provider_instance_id,
-              excluded.provider_instance_id
-            ),
-            source_dir = CASE
-              WHEN usage_ledger_records.source_dir NOT LIKE 'ledger://%'
-                AND length(usage_ledger_records.source_dir) > 0
-                THEN usage_ledger_records.source_dir
-              ELSE excluded.source_dir
-            END,
-            timestamp_ms = MIN(usage_ledger_records.timestamp_ms, excluded.timestamp_ms),
-            model = CASE
-              WHEN (usage_ledger_records.model = 'unknown' OR usage_ledger_records.model LIKE 'antigravity-model-%')
-                AND excluded.model != 'unknown'
-                AND excluded.model NOT LIKE 'antigravity-model-%'
-                THEN excluded.model
-              ELSE usage_ledger_records.model
-            END,
-            rate_model = COALESCE(excluded.rate_model, usage_ledger_records.rate_model),
-            catalog_display_name = COALESCE(
-              usage_ledger_records.catalog_display_name,
-              excluded.catalog_display_name
-            ),
-            uncached_input_tokens = MAX(
-              usage_ledger_records.uncached_input_tokens,
-              excluded.uncached_input_tokens
-            ),
-            cached_input_tokens = MAX(
-              usage_ledger_records.cached_input_tokens,
-              excluded.cached_input_tokens
-            ),
-            cache_creation_tokens = MAX(
-              usage_ledger_records.cache_creation_tokens,
-              excluded.cache_creation_tokens
-            ),
-            cache_creation_1h_tokens = MAX(
-              usage_ledger_records.cache_creation_1h_tokens,
-              excluded.cache_creation_1h_tokens
-            ),
-            output_tokens = MAX(usage_ledger_records.output_tokens, excluded.output_tokens),
-            reasoning_tokens = MAX(
-              usage_ledger_records.reasoning_tokens,
-              excluded.reasoning_tokens
-            ),
-            reported_cost_usd = CASE
-              WHEN usage_ledger_records.reported_cost_usd IS NULL THEN excluded.reported_cost_usd
-              WHEN excluded.reported_cost_usd IS NULL THEN usage_ledger_records.reported_cost_usd
-              ELSE MAX(usage_ledger_records.reported_cost_usd, excluded.reported_cost_usd)
-            END,
-            speed = CASE
-              WHEN excluded.speed IS NOT NULL AND excluded.speed != 'standard' THEN excluded.speed
-              ELSE COALESCE(usage_ledger_records.speed, excluded.speed)
-            END,
-            ttft_ms = COALESCE(excluded.ttft_ms, usage_ledger_records.ttft_ms),
-            duration_ms = COALESCE(excluded.duration_ms, usage_ledger_records.duration_ms),
-            updated_at_ms = excluded.updated_at_ms
-        `;
-      }, { discard: true }),
+      Effect.gen(function* () {
+        for (let offset = 0; offset < records.length; offset += UPSERT_RECORDS_BATCH_SIZE) {
+          const end = Math.min(records.length, offset + UPSERT_RECORDS_BATCH_SIZE);
+          const count = end - offset;
+          const params = new Array<string | number | null>(count * 23);
+          let p = 0;
+          for (let i = offset; i < end; i += 1) {
+            const record = records[i]!;
+            const normalizedModel = normalizeModelForLedger(record.provider, record.model);
+            const rateModel = record.rateModel?.trim() || null;
+            const catalogDisplayName = record.catalogDisplayName?.trim() || null;
+            const speed = record.speed ?? "standard";
+            params[p++] = record.provider;
+            params[p++] = record.recordKey;
+            params[p++] = record.sourceOrigin;
+            params[p++] = record.sessionId;
+            params[p++] = record.threadId ?? null;
+            params[p++] = record.providerInstanceId ?? null;
+            params[p++] = record.sourceDir;
+            params[p++] = Math.trunc(record.timestampMs);
+            params[p++] = normalizedModel;
+            params[p++] = rateModel;
+            params[p++] = catalogDisplayName;
+            params[p++] = toNonNegativeInt(record.uncachedInputTokens);
+            params[p++] = toNonNegativeInt(record.cachedInputTokens);
+            params[p++] = toNonNegativeInt(record.cacheCreationTokens);
+            params[p++] = toNonNegativeInt(record.cacheCreation1hTokens);
+            params[p++] = toNonNegativeInt(record.outputTokens);
+            params[p++] = toNonNegativeInt(record.reasoningTokens);
+            params[p++] = toFiniteNullableNumber(record.reportedCostUsd);
+            params[p++] = speed;
+            params[p++] = toFiniteNullableNumber(record.ttftMs);
+            params[p++] = toFiniteNullableNumber(record.durationMs);
+            params[p++] = now;
+            params[p++] = now;
+          }
+          const statement =
+            count === UPSERT_RECORDS_BATCH_SIZE
+              ? UPSERT_RECORDS_FULL_BATCH_SQL
+              : buildUpsertRecordsSql(count);
+          yield* sql.unsafe(statement, params);
+        }
+      }),
     );
 
     return yield* writeBatch.pipe(
@@ -707,38 +770,28 @@ export const make = Effect.gen(function* () {
     yield* ensureTables;
     yield* sql
       .withTransaction(
-        Effect.forEach(
-          sources,
-          (source) => sql`
-            INSERT INTO usage_ledger_sources (
-              provider,
-              resolved_home_path,
-              host_id,
-              volume_id,
-              physical_source_id,
-              last_seen_at_ms
-            ) VALUES (
-              ${source.provider},
-              ${source.resolvedHomePath},
-              ${source.hostId},
-              ${source.volumeId},
-              ${source.physicalSourceId ?? null},
-              ${Math.trunc(source.lastSeenAtMs)}
-            )
-            ON CONFLICT(provider, resolved_home_path) DO UPDATE SET
-              host_id = excluded.host_id,
-              volume_id = CASE
-                WHEN length(excluded.volume_id) > 0 THEN excluded.volume_id
-                ELSE usage_ledger_sources.volume_id
-              END,
-              physical_source_id = COALESCE(
-                excluded.physical_source_id,
-                usage_ledger_sources.physical_source_id
-              ),
-              last_seen_at_ms = MAX(usage_ledger_sources.last_seen_at_ms, excluded.last_seen_at_ms)
-          `,
-          { discard: true },
-        ),
+        Effect.gen(function* () {
+          for (let offset = 0; offset < sources.length; offset += UPSERT_SOURCES_BATCH_SIZE) {
+            const end = Math.min(sources.length, offset + UPSERT_SOURCES_BATCH_SIZE);
+            const count = end - offset;
+            const params = new Array<string | number | null>(count * 6);
+            let p = 0;
+            for (let i = offset; i < end; i += 1) {
+              const source = sources[i]!;
+              params[p++] = source.provider;
+              params[p++] = source.resolvedHomePath;
+              params[p++] = source.hostId;
+              params[p++] = source.volumeId;
+              params[p++] = source.physicalSourceId ?? null;
+              params[p++] = Math.trunc(source.lastSeenAtMs);
+            }
+            const statement =
+              count === UPSERT_SOURCES_BATCH_SIZE
+                ? UPSERT_SOURCES_FULL_BATCH_SQL
+                : buildUpsertSourcesSql(count);
+            yield* sql.unsafe(statement, params);
+          }
+        }),
       )
       .pipe(Effect.ignoreCause);
   });
@@ -860,30 +913,40 @@ export const make = Effect.gen(function* () {
 
       const now = yield* Clock.currentTimeMillis;
       let repaired = 0;
-      const updates: Array<{ readonly recordKey: string; readonly resolved: string }> = [];
+      const keysByResolved = new Map<string, Array<string>>();
+      let totalUpdates = 0;
       for (const row of rows) {
         const resolved = resolveAntigravityPlaceholderModel(row.model);
         if (resolved !== null && resolved !== row.model) {
-          updates.push({ recordKey: row.record_key, resolved });
+          let group = keysByResolved.get(resolved);
+          if (group === undefined) {
+            group = [];
+            keysByResolved.set(resolved, group);
+          }
+          group.push(row.record_key);
+          totalUpdates += 1;
         }
       }
-      if (updates.length > 0) {
+      if (totalUpdates > 0) {
         yield* sql
           .withTransaction(
-            Effect.forEach(
-              updates,
-              ({ recordKey, resolved }) => sql`
-                UPDATE usage_ledger_records
-                SET model = ${resolved}, updated_at_ms = ${now}
-                WHERE provider = 'antigravity' AND record_key = ${recordKey}
-              `,
-              { discard: true },
-            ),
+            Effect.gen(function* () {
+              for (const [resolved, recordKeys] of keysByResolved) {
+                for (let offset = 0; offset < recordKeys.length; offset += REPAIR_IN_BATCH_SIZE) {
+                  const slice = recordKeys.slice(offset, offset + REPAIR_IN_BATCH_SIZE);
+                  const placeholders = slice.map(() => "?").join(",");
+                  yield* sql.unsafe(
+                    `UPDATE usage_ledger_records SET model = ?, updated_at_ms = ? WHERE provider = 'antigravity' AND record_key IN (${placeholders})`,
+                    [resolved, now, ...slice],
+                  );
+                }
+              }
+            }),
           )
           .pipe(
             Effect.tap(() =>
               Effect.sync(() => {
-                repaired = updates.length;
+                repaired = totalUpdates;
               }),
             ),
             Effect.ignoreCause,

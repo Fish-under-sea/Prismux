@@ -36,7 +36,7 @@ import { AntigravityUsage } from "../provider/Drivers/AntigravityUsage.ts";
 import {
   readPersistedDshUsageCacheFilesAsync,
   resolveDefaultDshUsageCachePath,
-} from "@prismux/provider-acp-registry/server";
+} from "@prismux/provider-acp-registry/server/dshSessionUsage";
 import type { ProviderDriver } from "@prismux/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@prismux/provider-core/server/instanceEnvironment";
 import type {
@@ -220,6 +220,29 @@ const decodeCachedSources = Schema.decodeUnknownOption(
   }),
 );
 
+const driverConfigDecoders = new WeakMap<
+  Schema.Top,
+  (u: unknown) => Option.Option<unknown>
+>();
+function getDriverConfigDecoder<Config>(
+  schema: Schema.Codec<Config, unknown, never, never>,
+): (u: unknown) => Option.Option<Config> {
+  let decoder = driverConfigDecoders.get(schema);
+  if (decoder === undefined) {
+    decoder = Schema.decodeUnknownOption(schema);
+    driverConfigDecoders.set(schema, decoder);
+  }
+  return decoder as (u: unknown) => Option.Option<Config>;
+}
+
+interface SyncedLedgerFileSnapshot {
+  readonly recordsRef: readonly UsageRecord[];
+  readonly tailRef: readonly UsageRecord[] | undefined;
+  readonly mtimeMs: number | undefined;
+  readonly size: number | undefined;
+  readonly length: number;
+}
+
 export class UsageService extends Context.Service<
   UsageService,
   {
@@ -258,6 +281,8 @@ export const make = Effect.gen(function* () {
   const usageLedgerOption = yield* Effect.serviceOption(UsageLedgerStore);
 
   const fileCache: ScanCache = new Map();
+  // Tracks unchanged transcript/scan files already flushed to SQLite in this service instance.
+  const syncedLedgerFiles = new Map<string, SyncedLedgerFileSnapshot>();
   // Reads from concurrent windows can still hold the original record after it is corrected.
   const resolvedRecords = new WeakMap<UsageRecord, UsageRecord>();
   const correctedRecord = (record: UsageRecord) => resolvedRecords.get(record) ?? record;
@@ -452,7 +477,7 @@ export const make = Effect.gen(function* () {
       // History in an active driver's default home stays counted after instances move elsewhere; readers dedupe shared directories.
       entries.push([ProviderInstanceId.make(driver.driverKind), {}, false]);
     }
-    const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
+    const decodeConfig = getDriverConfigDecoder(driver.configSchema);
     return yield* Effect.forEach(
       entries,
       Effect.fnUntraced(function* ([instanceId, instance, configured]) {
@@ -1302,6 +1327,7 @@ export const make = Effect.gen(function* () {
     const aggregatedLedgerKeys = new Set<string>();
     const liveGranularSessions = new Set<string>();
     const ledgerWriteBatch: Array<UsageLedgerWriteRecord> = [];
+    const pendingSyncedLedgerFiles: Array<readonly [string, SyncedLedgerFileSnapshot]> = [];
     const ledgerSourceBatch: Array<UsageLedgerSourceRow> = [];
     const sourceSessionSets: Array<Set<string>> = [];
     const sourceIndexByKey = new Map<string, number>();
@@ -1332,6 +1358,7 @@ export const make = Effect.gen(function* () {
       const sourceOrigin: UsageLedgerOrigin = transcriptFormats.has(provider)
         ? "transcript"
         : "scan";
+      const isSharedSessionProvider = sharedSessionProviders.has(provider);
 
       let aggregatedInDir = 0;
       for (const file of filesByDir[index] ?? []) {
@@ -1341,6 +1368,32 @@ export const make = Effect.gen(function* () {
           continue;
         }
         scannedFiles += 1;
+
+        const cacheEntry = fileCache.get(file.path);
+        const fileSyncKey = `${provider}\0${dir}\0${file.path}`;
+        const fileSnapshot: SyncedLedgerFileSnapshot = {
+          recordsRef: cacheEntry !== undefined ? cacheEntry.records : file.records,
+          tailRef: cacheEntry?.tailRecords,
+          mtimeMs: cacheEntry?.mtimeMs,
+          size: cacheEntry?.size,
+          length: file.records.length,
+        };
+        const prevSync = syncedLedgerFiles.get(fileSyncKey);
+        const hasCrossFileSession =
+          isSharedSessionProvider &&
+          crossFileSessions.size > 0 &&
+          file.records.some((r) => crossFileSessions.has(r.sessionId));
+        const shouldWriteFileToLedger =
+          trackLedger &&
+          !fromMemory &&
+          (hasCrossFileSession ||
+            prevSync === undefined ||
+            prevSync.recordsRef !== fileSnapshot.recordsRef ||
+            prevSync.tailRef !== fileSnapshot.tailRef ||
+            prevSync.mtimeMs !== fileSnapshot.mtimeMs ||
+            prevSync.size !== fileSnapshot.size ||
+            prevSync.length !== fileSnapshot.length);
+
         const eventOccurrences = new Map<string, number>();
         for (const rawRecord of file.records) {
           aggregatedInDir += 1;
@@ -1351,19 +1404,14 @@ export const make = Effect.gen(function* () {
           let usageRecord = record;
           let fallbackKey: string | undefined;
           let fallbackOccurrence = 0;
-          if (
-            trackLedger ||
-            (sharedSessionProviders.has(record.provider) &&
-              crossFileSessions.has(record.sessionId))
-          ) {
+          const isCrossFileShared =
+            isSharedSessionProvider && crossFileSessions.has(record.sessionId);
+          if (isCrossFileShared || (trackLedger && record.dedupeKey === null)) {
             fallbackKey = formatUsageRecordKey(record);
             fallbackOccurrence = (eventOccurrences.get(fallbackKey) ?? 0) + 1;
             eventOccurrences.set(fallbackKey, fallbackOccurrence);
           }
-          if (
-            sharedSessionProviders.has(record.provider) &&
-            crossFileSessions.has(record.sessionId)
-          ) {
+          if (isCrossFileShared) {
             // Dedupe moved copies but retain repeated equal events within a file, including second-precision timestamps.
             usageRecord = { ...record, dedupeKey: fallbackKey! + ":" + fallbackOccurrence };
           }
@@ -1375,7 +1423,7 @@ export const make = Effect.gen(function* () {
             if (record.sessionId.length > 0) {
               liveGranularSessions.add(`${record.provider}\0${record.sessionId}`);
             }
-            if (!fromMemory) {
+            if (shouldWriteFileToLedger) {
               ledgerWriteBatch.push(
                 recordToLedgerWrite({
                   record: usageRecord,
@@ -1391,6 +1439,9 @@ export const make = Effect.gen(function* () {
             counted = true;
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
           }
+        }
+        if (shouldWriteFileToLedger && !hasCrossFileSession) {
+          pendingSyncedLedgerFiles.push([fileSyncKey, fileSnapshot]);
         }
       }
 
@@ -1450,7 +1501,12 @@ export const make = Effect.gen(function* () {
       const ledger = usageLedgerOption.value;
       if (!fromMemory) {
         if (ledgerWriteBatch.length > 0) {
-          yield* ledger.upsertRecords(ledgerWriteBatch);
+          const written = yield* ledger.upsertRecords(ledgerWriteBatch);
+          if (written === ledgerWriteBatch.length) {
+            for (const [key, snapshot] of pendingSyncedLedgerFiles) {
+              syncedLedgerFiles.set(key, snapshot);
+            }
+          }
         }
         if (ledgerSourceBatch.length > 0) {
           yield* ledger.upsertSources(ledgerSourceBatch);
@@ -1462,6 +1518,7 @@ export const make = Effect.gen(function* () {
       });
       if (ledgerRows.length > 0) {
         let savedSourcesByKey: Map<string, UsageLedgerSourceRow> | undefined;
+        const dirtySourceIndices = new Set<number>();
         let ledgerMerged = 0;
         for (const row of ledgerRows) {
           ledgerMerged += 1;
@@ -1520,12 +1577,15 @@ export const make = Effect.gen(function* () {
           if (row.sessionId.length > 0) {
             targetSessions.add(row.sessionId);
           }
+          dirtySourceIndices.add(targetIdx);
+        }
+        for (const targetIdx of dirtySourceIndices) {
           const currentSource = sources[targetIdx]!;
           sources[targetIdx] = {
             ...currentSource,
             status: currentSource.status === "missing" ? "ok" : currentSource.status,
             message: currentSource.status === "missing" ? null : currentSource.message,
-            distinctSessions: targetSessions.size,
+            distinctSessions: sourceSessionSets[targetIdx]!.size,
           };
         }
       }

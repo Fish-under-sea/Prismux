@@ -1,12 +1,12 @@
 import {
   AcpRegistryDriver,
   type AcpRegistryDriverEnv,
-} from "@prismux/provider-acp-registry/server";
+} from "@prismux/provider-acp-registry/server/driver";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
-import { OpenCodeDriver, type OpenCodeDriverEnv } from "@prismux/provider-opencode/server";
-import { PiDriver, type PiDriverEnv } from "@prismux/provider-pi/server";
+import { OpenCodeDriver, type OpenCodeDriverEnv } from "@prismux/provider-opencode/server/driver";
+import { PiDriver, type PiDriverEnv } from "@prismux/provider-pi/server/driver";
 import type {
   AnyProviderDriver,
   ProviderUsageReaderEnv,

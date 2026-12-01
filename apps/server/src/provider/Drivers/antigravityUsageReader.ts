@@ -1273,10 +1273,17 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     source.parent = a;
     return a;
   };
+  const learnedModelById = new Map<number, string>();
+  for (const [modelId, votes] of modelVotes) {
+    const majority = pickAntigravityMajorityModel(votes);
+    if (majority !== null) {
+      learnedModelById.set(modelId, majority);
+    }
+  }
   let processedCandidates = 0;
   for (const { data, fileIndex } of pending) {
     for (const candidate of data.candidates) {
-      const learned = pickAntigravityMajorityModel(modelVotes.get(candidate.modelId)) ?? undefined;
+      const learned = learnedModelById.get(candidate.modelId);
       const fallback = ANTIGRAVITY_MODEL_IDS[candidate.modelId];
       const model =
         (candidate.modelQuality === 4 ? candidate.record.model : "") ||

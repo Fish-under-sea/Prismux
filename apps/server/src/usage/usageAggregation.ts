@@ -2,7 +2,6 @@
 import type {
   UsageBucket,
   UsageCallLog,
-  UsageCategoryCost,
   UsageDay,
   UsageModelFilter,
   UsageModelSelector,
@@ -11,7 +10,12 @@ import type {
 } from "@prismux/core-contracts";
 
 import { EMPTY_TOTALS, type UsageRecord } from "@prismux/provider-core/server/usage";
-import { cacheSavingsUsd, lookupRate, priceUsage, type RateTable } from "./usagePricing.ts";
+import {
+  lookupRate,
+  priceUsageInto,
+  type MutablePricingOutput,
+  type RateTable,
+} from "./usagePricing.ts";
 
 export const DEFAULT_MAX_USAGE_CALL_LOGS = 500;
 
@@ -178,11 +182,18 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string {
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
+interface MutableCategoryCost {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+}
+
 interface MutableBucket {
   totals: { -readonly [K in keyof UsageTokenTotals]: number };
   costUsd: number;
   cacheSavingsUsd: number;
-  categoryCostUsd: UsageCategoryCost | null;
+  categoryCostUsd: MutableCategoryCost | null;
   fastCostUsd: number;
   ultrafastCostUsd: number;
   speedPremiumUsd: number;
@@ -371,9 +382,13 @@ interface Contribution {
   readonly bucket: MutableBucket | null;
 }
 
-interface PendingCallLog {
+interface PendingCallLogCandidate {
   readonly timestampMs: number;
-  readonly entry: UsageCallLog;
+  readonly seq: number;
+  readonly record: UsageRecord;
+  readonly costUsd: number;
+  readonly timing: UsageRecordTiming | undefined;
+  entry?: UsageCallLog;
 }
 
 function mergeRecordTiming(
@@ -392,9 +407,12 @@ function mergeRecordTiming(
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
   readonly #seen = new Map<string, Contribution>();
-  readonly #callLogs: PendingCallLog[] = [];
+  readonly #callLogCandidates: PendingCallLogCandidate[] = [];
   readonly #callLogOccurrences = new Map<string, number>();
   readonly #maxCallLogs: number;
+  #callLogSeq = 0;
+  #candidatesMonotonicAsc = true;
+  #lastCandidateTimestampMs = -Infinity;
   #minKeptCallLogTimestampMs = -Infinity;
   readonly #toDay: (timestampMs: number) => string;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
@@ -407,6 +425,17 @@ export class UsageAggregator {
     readonly source: string;
     readonly bucket: MutableBucket;
   } | null = null;
+  readonly #pricingOut: MutablePricingOutput = {
+    costUsd: 0,
+    costSource: "unpriced",
+    hasCategoryCost: false,
+    inputCost: 0,
+    cacheReadCost: 0,
+    cacheWriteCost: 0,
+    outputCost: 0,
+    speedPremiumUsd: 0,
+    cacheSavingsUsd: 0,
+  };
   #duplicatesDropped = 0;
   #outOfWindow = 0;
 
@@ -492,26 +521,111 @@ export class UsageAggregator {
     return occurrence === 1 ? base : `${base}#${occurrence}`;
   }
 
-  #trimCallLogs(): void {
-    this.#callLogs.sort(
-      (a, b) => b.timestampMs - a.timestampMs || a.entry.id.localeCompare(b.entry.id),
+  #materializeCandidate(candidate: PendingCallLogCandidate): UsageCallLog {
+    if (candidate.entry === undefined) {
+      candidate.entry = buildUsageCallLog({
+        record: candidate.record,
+        id: this.#callLogId(candidate.record),
+        costUsd: candidate.costUsd,
+        timing: candidate.timing,
+      });
+    }
+    return candidate.entry;
+  }
+
+  #trimTieFlood(): void {
+    // Pathological case: >4K candidates tied at the exact cutoff timestamp; resolve via materialized IDs.
+    if (!this.#candidatesMonotonicAsc) {
+      this.#callLogCandidates.sort((a, b) => a.seq - b.seq);
+    }
+    for (let i = 0; i < this.#callLogCandidates.length; i += 1) {
+      this.#materializeCandidate(this.#callLogCandidates[i]!);
+    }
+    this.#callLogCandidates.sort(
+      (a, b) => b.timestampMs - a.timestampMs || a.entry!.id.localeCompare(b.entry!.id),
     );
-    if (this.#callLogs.length > this.#maxCallLogs) {
-      this.#callLogs.length = this.#maxCallLogs;
+    if (this.#callLogCandidates.length > this.#maxCallLogs) {
+      this.#callLogCandidates.length = this.#maxCallLogs;
     }
-    if (this.#callLogs.length === this.#maxCallLogs && this.#maxCallLogs > 0) {
-      this.#minKeptCallLogTimestampMs = this.#callLogs[this.#maxCallLogs - 1]!.timestampMs;
+    this.#candidatesMonotonicAsc = false;
+    if (this.#callLogCandidates.length === this.#maxCallLogs && this.#maxCallLogs > 0) {
+      this.#minKeptCallLogTimestampMs =
+        this.#callLogCandidates[this.#maxCallLogs - 1]!.timestampMs;
     }
+  }
+
+  #pruneCallLogCandidates(finalPass: boolean): void {
+    const n = this.#callLogCandidates.length;
+    if (n <= this.#maxCallLogs || this.#maxCallLogs === 0) return;
+
+    if (this.#candidatesMonotonicAsc) {
+      const cutoffTs = this.#callLogCandidates[n - this.#maxCallLogs]!.timestampMs;
+      let keepFrom = n - this.#maxCallLogs;
+      while (keepFrom > 0 && this.#callLogCandidates[keepFrom - 1]!.timestampMs >= cutoffTs) {
+        keepFrom -= 1;
+      }
+      if (keepFrom > 0) {
+        this.#callLogCandidates.splice(0, keepFrom);
+        this.#minKeptCallLogTimestampMs = cutoffTs;
+        return;
+      }
+      if (!finalPass) {
+        this.#trimTieFlood();
+      }
+      return;
+    }
+
+    this.#callLogCandidates.sort((a, b) => b.timestampMs - a.timestampMs || a.seq - b.seq);
+    const cutoffTs = this.#callLogCandidates[this.#maxCallLogs - 1]!.timestampMs;
+    let keepEnd = this.#maxCallLogs;
+    while (
+      keepEnd < this.#callLogCandidates.length &&
+      this.#callLogCandidates[keepEnd]!.timestampMs >= cutoffTs
+    ) {
+      keepEnd += 1;
+    }
+    this.#callLogCandidates.length = keepEnd;
+    this.#minKeptCallLogTimestampMs = cutoffTs;
+    if (!finalPass && keepEnd > this.#maxCallLogs * 4) {
+      this.#trimTieFlood();
+    }
+  }
+
+  #finalizeCallLogs(): UsageCallLog[] {
+    if (this.#callLogCandidates.length === 0 || this.#maxCallLogs === 0) return [];
+    this.#pruneCallLogCandidates(true);
+    if (!this.#candidatesMonotonicAsc) {
+      this.#callLogCandidates.sort((a, b) => a.seq - b.seq);
+    }
+    for (let i = 0; i < this.#callLogCandidates.length; i += 1) {
+      this.#materializeCandidate(this.#callLogCandidates[i]!);
+    }
+    this.#callLogCandidates.sort(
+      (a, b) => b.timestampMs - a.timestampMs || a.entry!.id.localeCompare(b.entry!.id),
+    );
+    const limit = Math.min(this.#callLogCandidates.length, this.#maxCallLogs);
+    const result = new Array<UsageCallLog>(limit);
+    for (let i = 0; i < limit; i += 1) {
+      result[i] = this.#callLogCandidates[i]!.entry!;
+    }
+    return result;
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord, timing?: UsageRecordTiming): void {
     const inlineCatalogName = (record as UsageRecord & { readonly catalogDisplayName?: string })
       .catalogDisplayName;
-    const catalogDisplayName =
-      inlineCatalogName ?? this.#options.catalogDisplayName?.(record.provider, record.model);
-    const pricedRecord =
-      catalogDisplayName === undefined ? record : { ...record, catalogDisplayName };
-    const priced = priceUsage(this.#options.rates, pricedRecord, this.#options.priceOverrides);
+    const fallbackCatalogName =
+      inlineCatalogName === undefined
+        ? this.#options.catalogDisplayName?.(record.provider, record.model)
+        : undefined;
+    const priced = this.#pricingOut;
+    priceUsageInto(
+      this.#options.rates,
+      record,
+      priced,
+      this.#options.priceOverrides,
+      fallbackCatalogName,
+    );
 
     const totals = bucket.totals;
     totals.uncachedInputTokens += record.totals.uncachedInputTokens;
@@ -520,27 +634,26 @@ export class UsageAggregator {
     totals.outputTokens += record.totals.outputTokens;
     totals.reasoningTokens += record.totals.reasoningTokens;
     bucket.costUsd += priced.costUsd;
-    if (priced.categoryCostUsd !== null) {
+    if (priced.hasCategoryCost) {
       const sum = bucket.categoryCostUsd;
-      const add = priced.categoryCostUsd;
-      bucket.categoryCostUsd =
-        sum === null
-          ? add
-          : {
-              input: sum.input + add.input,
-              cacheRead: sum.cacheRead + add.cacheRead,
-              cacheWrite: sum.cacheWrite + add.cacheWrite,
-              output: sum.output + add.output,
-            };
+      if (sum === null) {
+        bucket.categoryCostUsd = {
+          input: priced.inputCost,
+          cacheRead: priced.cacheReadCost,
+          cacheWrite: priced.cacheWriteCost,
+          output: priced.outputCost,
+        };
+      } else {
+        sum.input += priced.inputCost;
+        sum.cacheRead += priced.cacheReadCost;
+        sum.cacheWrite += priced.cacheWriteCost;
+        sum.output += priced.outputCost;
+      }
     }
     if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
     if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
     bucket.speedPremiumUsd += priced.speedPremiumUsd;
-    bucket.cacheSavingsUsd += cacheSavingsUsd(
-      this.#options.rates,
-      pricedRecord,
-      this.#options.priceOverrides,
-    );
+    bucket.cacheSavingsUsd += priced.cacheSavingsUsd;
     bucket.records += 1;
     if (priced.costSource === "unpriced") {
       bucket.unpricedRecords += 1;
@@ -553,17 +666,19 @@ export class UsageAggregator {
     if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
 
     if (this.#maxCallLogs > 0 && record.timestampMs >= this.#minKeptCallLogTimestampMs) {
-      this.#callLogs.push({
+      if (record.timestampMs < this.#lastCandidateTimestampMs) {
+        this.#candidatesMonotonicAsc = false;
+      }
+      this.#lastCandidateTimestampMs = record.timestampMs;
+      this.#callLogCandidates.push({
         timestampMs: record.timestampMs,
-        entry: buildUsageCallLog({
-          record,
-          id: this.#callLogId(record),
-          costUsd: priced.costUsd,
-          timing,
-        }),
+        seq: this.#callLogSeq++,
+        record,
+        costUsd: priced.costUsd,
+        timing,
       });
-      if (this.#callLogs.length > this.#maxCallLogs * 4) {
-        this.#trimCallLogs();
+      if (this.#callLogCandidates.length > this.#maxCallLogs * 4) {
+        this.#pruneCallLogCandidates(false);
       }
     }
   }
@@ -630,9 +745,7 @@ export class UsageAggregator {
       if (bucket !== null) this.#accumulate(bucket, record, timing);
     }
     this.#seen.clear();
-    if (this.#callLogs.length > 0) {
-      this.#trimCallLogs();
-    }
+    const callLogs = this.#finalizeCallLogs();
     const buckets: UsageBucket[] = [];
     for (const [key, bucket] of this.#buckets) {
       const [day = "", hourStart = "", provider = "", model = "", sourcePath = ""] =
@@ -680,7 +793,7 @@ export class UsageAggregator {
 
     return {
       buckets,
-      callLogs: this.#callLogs.map((item) => item.entry),
+      callLogs,
       duplicatesDropped: this.#duplicatesDropped,
       outOfWindow: this.#outOfWindow,
     };

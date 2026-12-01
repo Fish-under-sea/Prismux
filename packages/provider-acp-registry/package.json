@@ -26,6 +26,14 @@
     "./server/AcpRegistryRuntimeCoordinator": {
       "types": "./src/server/AcpRegistryRuntimeCoordinator.ts",
       "import": "./src/server/AcpRegistryRuntimeCoordinator.ts"
+    },
+    "./server/driver": {
+      "types": "./src/server/driver.ts",
+      "import": "./src/server/driver.ts"
+    },
+    "./server/dshSessionUsage": {
+      "types": "./src/server/dshSessionUsage.ts",
+      "import": "./src/server/dshSessionUsage.ts"
     }
   },
   "scripts": {

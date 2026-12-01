@@ -68,14 +68,22 @@ export class McpToolExposure extends Context.Service<
   }
 >()("@prismux/server/mcp/McpToolExposure") {}
 
-const score = (tool: ToolCatalogEntry, terms: ReadonlyArray<string>) => {
-  const name = tool.name.toLowerCase();
-  const description = tool.description.toLowerCase();
+interface IndexedToolEntry {
+  readonly description: string;
+  readonly nameLower: string;
+  readonly descriptionLower: string;
+}
+
+const MAX_INDEXED_TOOLS = 512;
+
+const scoreIndexed = (indexed: IndexedToolEntry, terms: ReadonlyArray<string>) => {
+  const { nameLower, descriptionLower } = indexed;
   let total = 0;
-  for (const term of terms) {
-    if (term === name) total += 100;
-    else if (name.includes(term)) total += 3;
-    else if (description.includes(term)) total += 1;
+  for (let i = 0; i < terms.length; i += 1) {
+    const term = terms[i]!;
+    if (term === nameLower) total += 100;
+    else if (nameLower.includes(term)) total += 3;
+    else if (descriptionLower.includes(term)) total += 1;
   }
   return total;
 };
@@ -90,6 +98,40 @@ export const make = (
   ) => Effect.Effect<ToolInvokeOutcome, { readonly code: string; readonly message: string }>,
 ) => {
   const loaded = new Map<string, Set<string>>();
+  // Keyed by tool name + description identity so ephemeral wrapper objects from `tools()` still hit O(1).
+  const indexedByName = new Map<string, IndexedToolEntry>();
+  const getIndexedTool = (tool: ToolCatalogEntry): IndexedToolEntry => {
+    const cached = indexedByName.get(tool.name);
+    if (cached !== undefined && cached.description === tool.description) {
+      return cached;
+    }
+    const next: IndexedToolEntry = {
+      description: tool.description,
+      nameLower: tool.name.toLowerCase(),
+      descriptionLower: tool.description.toLowerCase(),
+    };
+    if (indexedByName.size >= MAX_INDEXED_TOOLS) {
+      indexedByName.clear();
+    }
+    indexedByName.set(tool.name, next);
+    return next;
+  };
+  let cachedRawTools: ReadonlyArray<ToolCatalogEntry> | undefined;
+  let cachedCandidates: ReadonlyArray<ToolCatalogEntry> = [];
+  const getCandidates = (): ReadonlyArray<ToolCatalogEntry> => {
+    const raw = tools();
+    if (raw === cachedRawTools) return cachedCandidates;
+    const filtered: Array<ToolCatalogEntry> = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const tool = raw[i]!;
+      if (tool.name !== TOOL_SEARCH && tool.name !== PRISMUX_INVOKE) {
+        filtered.push(tool);
+      }
+    }
+    cachedRawTools = raw;
+    cachedCandidates = filtered;
+    return filtered;
+  };
   const load = (providerSessionId: string, names: ReadonlyArray<string>) => {
     const listed = loaded.get(providerSessionId) ?? new Set<string>();
     loaded.delete(providerSessionId);
@@ -107,27 +149,33 @@ export const make = (
         .toLowerCase()
         .split(/[^a-z0-9_]+/u)
         .filter(Boolean);
-      const candidates = tools().filter(
-        (tool) => tool.name !== TOOL_SEARCH && tool.name !== PRISMUX_INVOKE,
-      );
+      const candidates = getCandidates();
       const visibleCandidates =
         isToolEnabled === undefined
           ? candidates
           : yield* Effect.filter(candidates, (tool) => isToolEnabled(tool.name));
-      const found = visibleCandidates
-        .map((tool) => ({ tool, score: score(tool, terms) }))
-        .filter((match) => match.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, MAX_RESULTS)
-        .map((match) => match.tool);
-      if (mode === "deferred" && found.length > 0) {
+      const scored: Array<{ readonly tool: ToolCatalogEntry; readonly score: number }> = [];
+      if (terms.length > 0) {
+        for (let i = 0; i < visibleCandidates.length; i += 1) {
+          const tool = visibleCandidates[i]!;
+          const s = scoreIndexed(getIndexedTool(tool), terms);
+          if (s > 0) {
+            scored.push({ tool, score: s });
+          }
+        }
+        scored.sort((a, b) => b.score - a.score);
+        if (scored.length > MAX_RESULTS) {
+          scored.length = MAX_RESULTS;
+        }
+      }
+      if (mode === "deferred" && scored.length > 0) {
         load(
           providerSessionId,
-          found.map((tool) => tool.name),
+          scored.map((match) => match.tool.name),
         );
         yield* announceListChanged();
       }
-      return found.map((tool) =>
+      return scored.map(({ tool }) =>
         mode === "gateway" && tool.inputSchema !== undefined
           ? { name: tool.name, description: tool.description, inputSchema: tool.inputSchema }
           : { name: tool.name, description: tool.description },

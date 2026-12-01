@@ -48,6 +48,8 @@ import {
   isAntigravityTargetProvider,
   type DelegationGuardTargetProvider,
 } from "../../DelegationSubscriptionGuard.ts";
+
+const decodeCloneRepositoryInput = Schema.decodeUnknownEffect(SourceControlCloneRepositoryInput);
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -625,9 +627,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           Effect.gen(function* () {
             if (input.action === "clone") {
               const repositories = yield* Repositories.SourceControlRepositoryService;
-              const cloneInput = yield* Schema.decodeUnknownEffect(
-                SourceControlCloneRepositoryInput,
-              )(input).pipe(
+              const cloneInput = yield* decodeCloneRepositoryInput(input).pipe(
                 Effect.mapError(
                   (err) =>
                     new OrchestratorMcpFailure({

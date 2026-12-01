@@ -172,20 +172,28 @@ export interface DecodedDshSessionJsonl {
 function parseJsonlText(text: string, initialTornFrame: boolean): DecodedDshSessionJsonl {
   let tornFrame = initialTornFrame;
   const records: Array<Record<string, unknown>> = [];
-  const lines = text.split(/\r?\n/u);
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]?.trim();
-    if (!line) continue;
-    try {
-      const parsed = JSON.parse(line) as unknown;
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        records.push(parsed as Record<string, unknown>);
-      }
-    } catch {
-      if (index === lines.length - 1) {
-        tornFrame = true;
+  const len = text.length;
+  let pos = 0;
+  while (pos <= len) {
+    const nl = text.indexOf("\n", pos);
+    const isLast = nl === -1;
+    const rawEnd = isLast ? len : nl;
+    const end = rawEnd > pos && text.charCodeAt(rawEnd - 1) === 13 ? rawEnd - 1 : rawEnd;
+    const line = text.slice(pos, end).trim();
+    if (line.length > 0) {
+      try {
+        const parsed = JSON.parse(line) as unknown;
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          records.push(parsed as Record<string, unknown>);
+        }
+      } catch {
+        if (isLast) {
+          tornFrame = true;
+        }
       }
     }
+    if (isLast) break;
+    pos = nl + 1;
   }
   return { records, tornFrame };
 }
@@ -2630,9 +2638,15 @@ export async function readPersistedDshUsageCacheFilesAsync(
   }));
 }
 
+interface DshSessionScanTarget {
+  readonly sessionDirPath: string;
+  readonly fallbackSessionId: string;
+  readonly preMatched?: BestSessionFileMatch;
+}
+
 async function collectDshSessionTargets(
   rootDir: string,
-  targets: Array<{ readonly sessionDirPath: string; readonly fallbackSessionId: string }>,
+  targets: Array<DshSessionScanTarget>,
   seenDirs: Set<string>,
 ): Promise<{ readonly missing: boolean; readonly error: boolean }> {
   let topEntries: ReadonlyArray<NodeFS.Dirent>;
@@ -2654,7 +2668,11 @@ async function collectDshSessionTargets(
     if (directMatch !== undefined) {
       if (!seenDirs.has(childPath)) {
         seenDirs.add(childPath);
-        targets.push({ sessionDirPath: childPath, fallbackSessionId: entry.name });
+        targets.push({
+          sessionDirPath: childPath,
+          fallbackSessionId: entry.name,
+          preMatched: directMatch,
+        });
       }
       continue;
     }
@@ -2682,11 +2700,8 @@ async function collectDshSessionTargets(
 }
 
 /**
- * Asynchronously scans `<dshHome>/sessions/*\/*\/session*.jsonl(.zstd)?` AND
- * `<dshHome>/dsh-session-archive/**\/session*.jsonl(.zstd)?` for historical DSH usage,
- * returning per-file `UsageRecord` batches suitable for `UsageService` (`kind: "scan"`).
- * Skips files whose `mtimeMs < sinceMs`, reuses the single `stat` returned by file discovery,
- * and persists unchanged `(filePath, mtimeMs, size)` parses across restarts.
+ * Scans `<dshHome>/sessions` and `<dshHome>/dsh-session-archive` for DSH usage records,
+ * skipping files older than `sinceMs` and persisting `(filePath, mtimeMs, size)` cache entries.
  */
 export async function scanDshUsageFiles(
   input: ScanDshUsageInput,
@@ -2732,10 +2747,7 @@ export async function scanDshUsageFiles(
     }
   }
 
-  const sessionTargets: Array<{
-    readonly sessionDirPath: string;
-    readonly fallbackSessionId: string;
-  }> = [];
+  const sessionTargets: Array<DshSessionScanTarget> = [];
   const seenDirs = new Set<string>();
   const liveScan = await collectDshSessionTargets(sessionsDir, sessionTargets, seenDirs);
   const archiveScan = await collectDshSessionTargets(archiveDir, sessionTargets, seenDirs);
@@ -2750,7 +2762,8 @@ export async function scanDshUsageFiles(
   const queue = sessionTargets.entries();
   const worker = async (): Promise<void> => {
     for (const [index, target] of queue) {
-      const bestMatch = await findBestSessionFileInDirAsync(target.sessionDirPath);
+      const bestMatch =
+        target.preMatched ?? (await findBestSessionFileInDirAsync(target.sessionDirPath));
       if (bestMatch === undefined) continue;
       const { filePath: bestFile, stat } = bestMatch;
       if (sinceMs !== undefined && stat.mtimeMs < sinceMs) {

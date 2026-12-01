@@ -343,10 +343,21 @@ function ratesAt(
   const prompt = promptTokens(totals);
   const promptUnavailable =
     contextLengthUnknown === true || (prompt === 0 && totals.outputTokens > 0);
-  const tier =
-    promptUnavailable && rate.defaultLongContextWhenUnknown === true && rate.contextTiers.length > 0
-      ? rate.contextTiers[0]?.rate
-      : rate.contextTiers.find((candidate) => prompt > candidate.thresholdTokens)?.rate;
+  const tiers = rate.contextTiers;
+  let tier: SpeedRates | undefined;
+  if (tiers.length > 0) {
+    if (promptUnavailable && rate.defaultLongContextWhenUnknown === true) {
+      tier = tiers[0]?.rate;
+    } else {
+      for (let i = 0; i < tiers.length; i += 1) {
+        const candidate = tiers[i]!;
+        if (prompt > candidate.thresholdTokens) {
+          tier = candidate.rate;
+          break;
+        }
+      }
+    }
+  }
   if (speed === "standard") return tier ?? rate;
   return tier?.[speed] ?? rate[speed] ?? tier ?? rate;
 }
@@ -385,23 +396,32 @@ const UNPRICEABLE_MODELS = new Set([
 // bounded per table so long-running servers never leak memory on unbounded dynamic model IDs.
 const MAX_RESOLVED_RATES_PER_TABLE = 2_048;
 const resolvedRates = new WeakMap<RateTable, Map<string, ModelRate | null>>();
+let lastLookupTable: RateTable | undefined;
+let lastLookupCache: Map<string, ModelRate | null> | undefined;
 
 export function lookupRate(table: RateTable, model: string): ModelRate | null {
-  let resolved = resolvedRates.get(table);
-  if (resolved === undefined) {
-    resolved = new Map();
-    resolvedRates.set(table, resolved);
+  let resolved: Map<string, ModelRate | null> | undefined;
+  if (table === lastLookupTable) {
+    resolved = lastLookupCache;
+  } else {
+    resolved = resolvedRates.get(table);
+    if (resolved === undefined) {
+      resolved = new Map();
+      resolvedRates.set(table, resolved);
+    }
+    lastLookupTable = table;
+    lastLookupCache = resolved;
   }
-  let rate = resolved.get(model);
+  let rate = resolved!.get(model);
   if (rate === undefined) {
     rate = resolveRate(table, model);
-    if (resolved.size >= MAX_RESOLVED_RATES_PER_TABLE) {
-      const oldestKey = resolved.keys().next().value;
+    if (resolved!.size >= MAX_RESOLVED_RATES_PER_TABLE) {
+      const oldestKey = resolved!.keys().next().value;
       if (oldestKey !== undefined) {
-        resolved.delete(oldestKey);
+        resolved!.delete(oldestKey);
       }
     }
-    resolved.set(model, rate);
+    resolved!.set(model, rate);
   }
   return rate;
 }
@@ -541,7 +561,9 @@ function normalizeWeirdBareModel(raw: string): ReadonlyArray<string> {
   add(qwenJoined);
 
   // Normalize Claude version-first ordering (`claude-5-5-opus` / `claude-4.5-sonnet` -> `claude-opus-5-5`).
-  for (const seed of [...candidates]) {
+  const claudeSeedCount = candidates.length;
+  for (let i = 0; i < claudeSeedCount; i += 1) {
+    const seed = candidates[i]!;
     const claudeReordered = seed.replace(
       /^claude-(\d+(?:[.-]\d+)?)-(opus|sonnet|haiku|fable|mythos)(.*)$/i,
       (_m, ver: string, tier: string, rest: string) =>
@@ -579,7 +601,9 @@ function normalizeWeirdBareModel(raw: string): ReadonlyArray<string> {
   }
 
   // Soft family-tier fallback when a sub-qualifier (e.g. `-max`, `-pro`, `-codex`) isn't individually listed.
-  for (const candidate of [...candidates]) {
+  const qualifierSeedCount = candidates.length;
+  for (let i = 0; i < qualifierSeedCount; i += 1) {
+    const candidate = candidates[i]!;
     const trimmedQualifier = candidate.replace(/-(?:max|pro|plus|codex|chat|instruct)$/i, "");
     if (trimmedQualifier !== candidate && /\d/.test(trimmedQualifier)) {
       add(trimmedQualifier);
@@ -616,13 +640,18 @@ export type PricedRecord = Pick<
   readonly catalogDisplayName?: string;
 };
 
-function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
+function recordRate(
+  table: RateTable,
+  record: PricedRecord,
+  fallbackCatalogDisplayName?: string,
+): ModelRate | null {
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
   if (rate !== null) return rate;
   const direct = lookupRate(table, record.model);
   if (direct !== null) return direct;
-  if (record.catalogDisplayName !== undefined && record.catalogDisplayName.trim().length > 0) {
-    return lookupRate(table, record.catalogDisplayName);
+  const catalogDisplayName = record.catalogDisplayName ?? fallbackCatalogDisplayName;
+  if (catalogDisplayName !== undefined && catalogDisplayName.trim().length > 0) {
+    return lookupRate(table, catalogDisplayName);
   }
   return null;
 }
@@ -634,21 +663,134 @@ export interface PricedUsage {
   readonly speedPremiumUsd: number;
 }
 
-function costByCategory(record: PricedRecord, rates: TokenRates): UsageCategoryCost {
-  const { totals } = record;
-  const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, totals.cacheCreationTokens);
-  return {
-    input: totals.uncachedInputTokens * rates.inputCostPerToken,
-    cacheRead: totals.cachedInputTokens * rates.cacheReadCostPerToken,
-    cacheWrite:
-      (totals.cacheCreationTokens - oneHour) * rates.cacheCreationCostPerToken +
-      oneHour * rates.cacheCreation1hCostPerToken,
-    output: totals.outputTokens * rates.outputCostPerToken,
-  };
+export interface PricedUsageWithSavings extends PricedUsage {
+  readonly cacheSavingsUsd: number;
 }
 
-function sumCategories(cost: UsageCategoryCost): number {
-  return cost.input + cost.cacheRead + cost.cacheWrite + cost.output;
+export interface MutablePricingOutput {
+  costUsd: number;
+  costSource: UsageCostSource;
+  hasCategoryCost: boolean;
+  inputCost: number;
+  cacheReadCost: number;
+  cacheWriteCost: number;
+  outputCost: number;
+  speedPremiumUsd: number;
+  cacheSavingsUsd: number;
+}
+
+/** Zero-allocation pricing kernel for hot aggregators; writes directly into `out`. */
+export function priceUsageInto(
+  table: RateTable,
+  record: PricedRecord,
+  out: MutablePricingOutput,
+  overrides?: RateTable,
+  fallbackCatalogDisplayName?: string,
+): void {
+  const { model, totals, reportedCostUsd } = record;
+  const override =
+    overrides === undefined || overrides.size === 0 ? undefined : overrides.get(model.trim());
+  const reported =
+    override === undefined && reportedCostUsd !== null && Number.isFinite(reportedCostUsd)
+      ? reportedCostUsd
+      : null;
+  const rate = override ?? recordRate(table, record, fallbackCatalogDisplayName);
+  if (rate === null) {
+    out.costUsd = reported ?? 0;
+    out.costSource = reported === null ? "unpriced" : "providerReported";
+    out.hasCategoryCost = false;
+    out.speedPremiumUsd = 0;
+    out.cacheSavingsUsd = 0;
+    return;
+  }
+
+  const rates = ratesAt(
+    rate,
+    record.speed,
+    totals,
+    record.timestampMs,
+    record.contextLengthUnknown,
+  );
+  const savings =
+    totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
+  const oneHour = Math.min(record.cacheCreation1hTokens ?? 0, totals.cacheCreationTokens);
+  const inputCost = totals.uncachedInputTokens * rates.inputCostPerToken;
+  const cacheReadCost = totals.cachedInputTokens * rates.cacheReadCostPerToken;
+  const cacheWriteCost =
+    (totals.cacheCreationTokens - oneHour) * rates.cacheCreationCostPerToken +
+    oneHour * rates.cacheCreation1hCostPerToken;
+  const outputCost = totals.outputTokens * rates.outputCostPerToken;
+  const listCostUsd = inputCost + cacheReadCost + cacheWriteCost + outputCost;
+  if (reported !== null && listCostUsd <= 0) {
+    out.costUsd = reported;
+    out.costSource = "providerReported";
+    out.hasCategoryCost = false;
+    out.speedPremiumUsd = 0;
+    out.cacheSavingsUsd = savings;
+    return;
+  }
+  let premiumUsd = 0;
+  if (record.speed !== "standard") {
+    const stdRates = ratesAt(
+      rate,
+      "standard",
+      totals,
+      record.timestampMs,
+      record.contextLengthUnknown,
+    );
+    const stdCostUsd =
+      totals.uncachedInputTokens * stdRates.inputCostPerToken +
+      totals.cachedInputTokens * stdRates.cacheReadCostPerToken +
+      (totals.cacheCreationTokens - oneHour) * stdRates.cacheCreationCostPerToken +
+      oneHour * stdRates.cacheCreation1hCostPerToken +
+      totals.outputTokens * stdRates.outputCostPerToken;
+    premiumUsd = listCostUsd - stdCostUsd;
+  }
+  const scale = reported === null ? 1 : reported / listCostUsd;
+  out.costUsd = reported ?? listCostUsd;
+  out.costSource = reported === null ? "modelPriced" : "providerReported";
+  out.hasCategoryCost = true;
+  out.inputCost = inputCost * scale;
+  out.cacheReadCost = cacheReadCost * scale;
+  out.cacheWriteCost = cacheWriteCost * scale;
+  out.outputCost = outputCost * scale;
+  out.speedPremiumUsd = premiumUsd * scale;
+  out.cacheSavingsUsd = savings;
+}
+
+/** Single-pass pricing + cache savings so hot aggregators resolve model rates once per record. */
+export function priceUsageWithCacheSavings(
+  table: RateTable,
+  record: PricedRecord,
+  overrides?: RateTable,
+  fallbackCatalogDisplayName?: string,
+): PricedUsageWithSavings {
+  const out: MutablePricingOutput = {
+    costUsd: 0,
+    costSource: "unpriced",
+    hasCategoryCost: false,
+    inputCost: 0,
+    cacheReadCost: 0,
+    cacheWriteCost: 0,
+    outputCost: 0,
+    speedPremiumUsd: 0,
+    cacheSavingsUsd: 0,
+  };
+  priceUsageInto(table, record, out, overrides, fallbackCatalogDisplayName);
+  return {
+    costUsd: out.costUsd,
+    costSource: out.costSource,
+    categoryCostUsd: out.hasCategoryCost
+      ? {
+          input: out.inputCost,
+          cacheRead: out.cacheReadCost,
+          cacheWrite: out.cacheWriteCost,
+          output: out.outputCost,
+        }
+      : null,
+    speedPremiumUsd: out.speedPremiumUsd,
+    cacheSavingsUsd: out.cacheSavingsUsd,
+  };
 }
 
 /** Reasoning tokens are already included in outputTokens; do not charge twice. */
@@ -657,51 +799,12 @@ export function priceUsage(
   record: PricedRecord,
   overrides?: RateTable,
 ): PricedUsage {
-  const { model, totals, reportedCostUsd } = record;
-  const override = overrides?.get(model.trim());
-  const reported =
-    override === undefined && reportedCostUsd !== null && Number.isFinite(reportedCostUsd)
-      ? reportedCostUsd
-      : null;
-  const unsplit = (costUsd: number, costSource: UsageCostSource): PricedUsage => ({
-    costUsd,
-    costSource,
-    categoryCostUsd: null,
-    speedPremiumUsd: 0,
-  });
-  const rate = override ?? recordRate(table, record);
-  if (rate === null) {
-    return reported === null ? unsplit(0, "unpriced") : unsplit(reported, "providerReported");
-  }
-
-  const listCost = costByCategory(
+  const { costUsd, costSource, categoryCostUsd, speedPremiumUsd } = priceUsageWithCacheSavings(
+    table,
     record,
-    ratesAt(rate, record.speed, totals, record.timestampMs, record.contextLengthUnknown),
+    overrides,
   );
-  const listCostUsd = sumCategories(listCost);
-  if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported");
-  const premiumUsd =
-    record.speed === "standard"
-      ? 0
-      : listCostUsd -
-        sumCategories(
-          costByCategory(
-            record,
-            ratesAt(rate, "standard", totals, record.timestampMs, record.contextLengthUnknown),
-          ),
-        );
-  const scale = reported === null ? 1 : reported / listCostUsd;
-  return {
-    costUsd: reported ?? listCostUsd,
-    costSource: reported === null ? "modelPriced" : "providerReported",
-    categoryCostUsd: {
-      input: listCost.input * scale,
-      cacheRead: listCost.cacheRead * scale,
-      cacheWrite: listCost.cacheWrite * scale,
-      output: listCost.output * scale,
-    },
-    speedPremiumUsd: premiumUsd * scale,
-  };
+  return { costUsd, costSource, categoryCostUsd, speedPremiumUsd };
 }
 
 export function cacheSavingsUsd(

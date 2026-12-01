@@ -45,7 +45,7 @@ import { AgentScope } from "@prismux/core-shared/AgentScope";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@prismux/core-shared/shell";
 
-import { acpRegistryManagedBinaryDirectories } from "@prismux/provider-acp-registry/server";
+import { acpRegistryManagedBinaryDirectories } from "@prismux/provider-acp-registry/server/AcpRegistrySupport";
 import { getTerminalLabel } from "@prismux/core-shared/terminalLabels";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

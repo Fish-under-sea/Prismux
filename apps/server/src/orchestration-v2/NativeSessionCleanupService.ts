@@ -2,7 +2,7 @@ import type { ProviderInstanceId, ThreadId } from "@prismux/core-contracts";
 import {
   readDshSingleSessionUsageRecordsAsync,
   resolveDshHomeDir,
-} from "@prismux/provider-acp-registry/server";
+} from "@prismux/provider-acp-registry/server/dshSessionUsage";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

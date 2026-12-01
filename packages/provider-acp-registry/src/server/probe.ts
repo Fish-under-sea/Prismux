@@ -43,7 +43,15 @@ import {
   isAcpThoughtLevelOption,
 } from "@prismux/provider-acp/server/sessionConfig";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
-import * as AcpSessionRuntime from "@prismux/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@prismux/provider-acp/server/AcpSessionRuntime";
+
+let acpSessionRuntimePromise:
+  | Promise<typeof import("@prismux/provider-acp/server/AcpSessionRuntime")>
+  | undefined;
+const loadAcpSessionRuntime = () =>
+  Effect.promise(
+    () => (acpSessionRuntimePromise ??= import("@prismux/provider-acp/server/AcpSessionRuntime")),
+  );
 import {
   findDeepSeekCliArgStart,
   isDeepSeekHarnessSpawn,
@@ -663,8 +671,9 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const runtimeCoordinator = yield* Effect.serviceOption(
         AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator,
       );
+      const acpSessionRuntime = yield* loadAcpSessionRuntime();
       const runtimeContext = yield* Layer.build(
-        AcpSessionRuntime.layer({
+        acpSessionRuntime.layer({
           spawn,
           cwd: input.cwd,
           clientCapabilities: {
@@ -693,7 +702,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
           ),
         ),
       );
-      const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+      const runtime = yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(runtimeContext),
       );
       const commandsRef = yield* Ref.make<AcpRegistryAvailableCommands>(
@@ -950,8 +959,9 @@ const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagem
     const resolved = yield* catalog
       .resolve(input.settings, input.cwd, input.environment)
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
+    const acpSessionRuntime = yield* loadAcpSessionRuntime();
     const runtimeContext = yield* Layer.build(
-      AcpSessionRuntime.layer({
+      acpSessionRuntime.layer({
         spawn: resolved.spawn,
         cwd: input.cwd,
         clientCapabilities: {
@@ -972,7 +982,7 @@ const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagem
         ),
       ),
     );
-    const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+    const runtime = yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(
       Effect.provide(runtimeContext),
     );
     yield* runtime.handleElicitation((request) =>

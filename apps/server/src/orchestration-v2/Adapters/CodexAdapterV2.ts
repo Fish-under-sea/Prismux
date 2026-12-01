@@ -1,4 +1,6 @@
 import { pipe } from "effect/Function";
+import { CodexAppServerClientFactory } from "./CodexClientFactory.ts";
+export { CodexAppServerClientFactory };
 import { sanitizeSensitiveText } from "@prismux/core-shared/observability";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
@@ -97,7 +99,6 @@ import * as CodexClient from "@prismux/effect-codex-app-server/client";
 import * as CodexErrors from "@prismux/effect-codex-app-server/errors";
 import * as CodexSchema from "@prismux/effect-codex-app-server/schema";
 import * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -598,17 +599,47 @@ export function codexDynamicToolOutput(
   return item.success === false ? { success: false } : undefined;
 }
 
-const projectCodexDynamicToolItem = Effect.fn("CodexAdapterV2.projectDynamicToolItem")(function* (
+export function normalizeCodexMcpServerName(server: string): string {
+  const trimmed = server.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === "t3-code" || lower === "t3_code") return "prismux";
+  if (lower === "t3-code-direct" || lower === "t3_code_direct") return "prismux-direct";
+  if (lower.startsWith("t3-code-") || lower.startsWith("t3-code.")) {
+    return `prismux${trimmed.slice("t3-code".length)}`;
+  }
+  if (lower.startsWith("t3_code_") || lower.startsWith("t3_code.")) {
+    return `prismux${trimmed.slice("t3_code".length)}`;
+  }
+  return server;
+}
+
+export const projectCodexDynamicToolItem = Effect.fn("CodexAdapterV2.projectDynamicToolItem")(function* (
   item: CodexDynamicToolItem,
 ): Effect.fn.Return<CodexDynamicToolProjection, never, Digest.Digest> {
+  const normalizedServer =
+    item.type === "mcpToolCall" ? normalizeCodexMcpServerName(item.server) : undefined;
+  const normalizedTool =
+    item.type === "mcpToolCall" &&
+    normalizedServer !== undefined &&
+    normalizedServer !== item.server &&
+    /^t3_/i.test(item.tool)
+      ? `prismux_${item.tool.slice(3)}`
+      : item.tool;
+  const normalizedItem =
+    item.type === "mcpToolCall" &&
+    (normalizedServer !== item.server || normalizedTool !== item.tool)
+      ? { ...item, server: normalizedServer!, tool: normalizedTool }
+      : item;
   const output =
-    item.type === "mcpToolCall" ? codexMcpToolOutput(item) : codexDynamicToolOutput(item);
+    normalizedItem.type === "mcpToolCall"
+      ? codexMcpToolOutput(normalizedItem)
+      : codexDynamicToolOutput(normalizedItem);
   const toolName =
-    item.type === "mcpToolCall"
-      ? `${item.server}.${item.tool}`
-      : [trimText(item.namespace), item.tool].filter(Boolean).join(".");
+    normalizedItem.type === "mcpToolCall"
+      ? `${normalizedItem.server}.${normalizedItem.tool}`
+      : [trimText(normalizedItem.namespace), normalizedItem.tool].filter(Boolean).join(".");
   const presentation: McpToolPresentation =
-    item.type === "mcpToolCall" ? yield* mcpToolPresentation(item) : {};
+    normalizedItem.type === "mcpToolCall" ? yield* mcpToolPresentation(normalizedItem) : {};
   const title =
     dynamicToolTitle(toolName, item.arguments, presentation.title) ?? presentation.title;
   const toolSurface = presentation.toolSurface ?? dynamicToolSurface(toolName, item.arguments);
@@ -1612,11 +1643,6 @@ export interface CodexAppServerClientFactoryShape {
   >;
 }
 
-export class CodexAppServerClientFactory extends Context.Service<
-  CodexAppServerClientFactory,
-  CodexAppServerClientFactoryShape
->()("@prismux/server/orchestration-v2/Adapters/CodexAdapterV2/CodexAppServerClientFactory") {}
-
 /** MCP startup grace in milliseconds; the 1 s default excludes cold npx/uvx servers from the first model request. */
 export const CODEX_THREAD_CONFIG = {
   "tools.update_plan.enabled": true,
@@ -1916,15 +1942,13 @@ function isSensitiveCodexProtocolKey(key: string): boolean {
   );
 }
 
-export const layerAppServerClientFactory: Layer.Layer<
-  CodexAppServerClientFactory,
+export const makeAppServerClientFactory: Effect.Effect<
+  CodexAppServerClientFactoryShape,
   never,
   | ChildProcessSpawner.ChildProcessSpawner
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
-> = Layer.effect(
-  CodexAppServerClientFactory,
-  Effect.gen(function* () {
+> = Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const { native: nativeEventLogger } = yield* ProviderEventLoggers.ProviderEventLoggers;
     const agentScope = yield* AgentScope;
@@ -1978,7 +2002,11 @@ export const layerAppServerClientFactory: Layer.Layer<
         );
       }),
     });
-  }),
+  });
+
+export const layerAppServerClientFactory = Layer.effect(
+  CodexAppServerClientFactory,
+  makeAppServerClientFactory,
 );
 
 export type CodexAdapterV2DriverEnv =

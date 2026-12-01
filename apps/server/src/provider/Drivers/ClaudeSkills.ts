@@ -8,7 +8,9 @@ import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { tokenizeCliArgs } from "@prismux/core-shared/cliArgs";
 import { fromLenientJson } from "@prismux/core-shared/schemaJson";
 import { SKILL_MENTION_PATTERN } from "@prismux/core-shared/composerInlineTokens";
-import { parse as parseYamlDocument } from "yaml";
+
+let yamlPromise: Promise<typeof import("yaml")> | undefined;
+const loadYaml = () => Effect.promise(() => (yamlPromise ??= import("yaml")));
 
 import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
 
@@ -58,7 +60,10 @@ function parseFrontmatterBoolean(value: unknown): boolean | undefined {
   }
 }
 
-function parseSkillFrontmatter(contents: string): SkillFrontmatter {
+function parseSkillFrontmatter(
+  contents: string,
+  parseYamlDocument: (source: string) => unknown,
+): SkillFrontmatter {
   const match = FRONTMATTER_PATTERN.exec(contents);
   if (!match) {
     return { kind: "missing" };
@@ -813,6 +818,7 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
   ];
 
   const skillsByName = new Map<string, ServerProviderSkill>();
+  let parseYamlDocument: ((source: string) => unknown) | undefined;
   for (const root of roots) {
     const singleSkill =
       root.prefix !== undefined &&
@@ -836,7 +842,9 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
         continue;
       }
 
-      const frontmatter = parseSkillFrontmatter(contents);
+      const frontmatter = FRONTMATTER_PATTERN.test(contents)
+        ? parseSkillFrontmatter(contents, (parseYamlDocument ??= (yield* loadYaml()).parse))
+        : ({ kind: "missing" } as const);
       if (frontmatter.kind === "malformed") {
         continue;
       }

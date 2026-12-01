@@ -34,7 +34,15 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { AcpRequestError, AcpTransportError } from "@prismux/effect-acp/errors";
-import * as AcpSessionRuntime from "@prismux/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@prismux/provider-acp/server/AcpSessionRuntime";
+
+let acpSessionRuntimePromise:
+  | Promise<typeof import("@prismux/provider-acp/server/AcpSessionRuntime")>
+  | undefined;
+const loadAcpSessionRuntime = () =>
+  Effect.promise(
+    () => (acpSessionRuntimePromise ??= import("@prismux/provider-acp/server/AcpSessionRuntime")),
+  );
 import {
   collectSessionConfigOptionValues,
   findModelConfigOption,
@@ -319,8 +327,9 @@ const makeAcpRegistryTextGeneration = (input: {
         ? yield* isolateDeepSeekProbeHistory(settings.commandPath, resolved.spawn)
         : resolved.spawn;
 
+      const acpSessionRuntime = yield* loadAcpSessionRuntime();
       const runtimeContext = yield* Layer.build(
-        AcpSessionRuntime.layer({
+        acpSessionRuntime.layer({
           spawn,
           cwd: helperCwd,
           clientCapabilities: {
@@ -342,7 +351,7 @@ const makeAcpRegistryTextGeneration = (input: {
           ),
         ),
       );
-      const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+      const runtime = yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(runtimeContext),
       );
 
@@ -1658,8 +1667,9 @@ export const AcpRegistryDriver: ProviderDriver<
         });
       }
       return Effect.gen(function* () {
+        const acpSessionRuntime = yield* loadAcpSessionRuntime();
         const context = yield* Layer.build(
-          AcpSessionRuntime.layer({
+          acpSessionRuntime.layer({
             spawn,
             cwd: probeCwd,
             authenticateOnAuthRequired: false,
@@ -1679,7 +1689,7 @@ export const AcpRegistryDriver: ProviderDriver<
             ),
           ),
         );
-        return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+        return yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(
           Effect.provide(context),
         );
       }).pipe(

@@ -58,12 +58,24 @@ function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAu
   };
 }
 
-const decodeOrInvalid = <S extends Schema.Top>(schema: S, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(input).pipe(
+const previewSchemaDecoders = new WeakMap<
+  Schema.Top,
+  (input: unknown) => Effect.Effect<unknown, Schema.SchemaError, unknown>
+>();
+const decodeOrInvalid = <S extends Schema.Top>(schema: S, input: unknown) => {
+  let decode = previewSchemaDecoders.get(schema);
+  if (decode === undefined) {
+    decode = Schema.decodeUnknownEffect(schema) as (
+      input: unknown,
+    ) => Effect.Effect<unknown, Schema.SchemaError, unknown>;
+    previewSchemaDecoders.set(schema, decode);
+  }
+  return (decode as ReturnType<typeof Schema.decodeUnknownEffect<S>>)(input).pipe(
     Effect.mapError(
       (cause) => new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
     ),
   );
+};
 
 const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   operation: PreviewAutomationOperation,

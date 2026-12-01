@@ -18,9 +18,16 @@ import {
   isAntigravitySnippetPatch,
   readAntigravityPreEditFile,
 } from "./AntigravityEditLocation.ts";
+import {
+  TOOL_TEXT_LIMIT,
+  TOOL_TEXT_TRUNCATED,
+  boundAntigravityToolText as boundText,
+  copyBoundedText,
+  isCutAntigravityToolText,
+} from "./AntigravityToolText.ts";
 
-const TOOL_TEXT_LIMIT = 8_000;
-const TOOL_TEXT_TRUNCATED = "[Earlier output truncated]\n\n";
+export { boundText as boundAntigravityToolText, isCutAntigravityToolText };
+
 const COMMAND_LINE_TRUNCATED = "\n\n[Command truncated]";
 const QUESTION_LABEL_LIMIT = 512;
 
@@ -115,10 +122,6 @@ export function antigravityApprovalOptions(
   return options;
 }
 
-function copyBoundedText(text: string): string {
-  return Buffer.from(text, "utf16le").toString("utf16le");
-}
-
 function questionLabel(option: EffectAcpSchema.PermissionOption): string {
   const label = option.name.trim() || option.optionId;
   return label.length > QUESTION_LABEL_LIMIT
@@ -178,12 +181,6 @@ export function makeAntigravityUserInputResponse(
   return option ? { outcome: { outcome: "selected", optionId: option.optionId } } : undefined;
 }
 
-function boundText(text: string, limit = TOOL_TEXT_LIMIT): string {
-  return text.length <= limit
-    ? text
-    : copyBoundedText(`${TOOL_TEXT_TRUNCATED}${text.slice(-limit)}`);
-}
-
 function boundCommandText(text: string, limit = TOOL_TEXT_LIMIT): string {
   if (
     text.length <= limit ||
@@ -216,12 +213,6 @@ const COMMAND_TEXT_FIELDS = new Set([
   "output",
   "text",
 ]);
-
-/** Keeps the tail of long tool text, as every bounded tool payload does. */
-export { boundText as boundAntigravityToolText };
-
-/** True when bounding cut some of this text. */
-export const isCutAntigravityToolText = (text: string) => text.includes(TOOL_TEXT_TRUNCATED);
 
 interface ToolPayloadBudget {
   nodes: number;

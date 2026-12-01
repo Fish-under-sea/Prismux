@@ -17,7 +17,15 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "@prismux/effect-acp/errors";
 import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
 
-import * as AcpSessionRuntime from "@prismux/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@prismux/provider-acp/server/AcpSessionRuntime";
+
+let acpSessionRuntimePromise:
+  | Promise<typeof import("@prismux/provider-acp/server/AcpSessionRuntime")>
+  | undefined;
+const loadAcpSessionRuntime = () =>
+  Effect.promise(
+    () => (acpSessionRuntimePromise ??= import("@prismux/provider-acp/server/AcpSessionRuntime")),
+  );
 import {
   acpPermissionDisposition,
   unknownRecord,
@@ -30,7 +38,10 @@ import {
 import { isAcpThoughtLevelOption } from "@prismux/provider-acp/server/sessionConfig";
 import { PRISMUX_MCP_TOOL_NAMES } from "@prismux/core-shared/prismuxMcpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
-import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+
+let antigravityProtocolPromise: Promise<typeof import("./AntigravityProtocol.ts")> | undefined;
+const loadAntigravityProtocol = () =>
+  Effect.promise(() => (antigravityProtocolPromise ??= import("./AntigravityProtocol.ts")));
 
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
@@ -125,8 +136,12 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   EffectAcpErrors.AcpError,
   SecureRandom.SecureRandom | Scope.Scope
 > {
+  const [acpSessionRuntime, antigravityProtocol] = yield* Effect.all([
+    loadAcpSessionRuntime(),
+    loadAntigravityProtocol(),
+  ]);
   const context = yield* Layer.build(
-    AcpSessionRuntime.layer({
+    acpSessionRuntime.layer({
       ...input,
       // Strictly reuse the user's official local `agy` CLI session without invoking in-app OAuth.
       authenticateEagerly: false,
@@ -145,14 +160,14 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
         },
         terminal: false,
       },
-      transformSessionUpdate: normalizeAntigravitySessionUpdate,
+      transformSessionUpdate: antigravityProtocol.normalizeAntigravitySessionUpdate,
     }).pipe(
       Layer.provide(
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, input.childProcessSpawner),
       ),
     ),
   );
-  return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
+  return yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(Effect.provide(context));
 });
 
 export function antigravityPermissionMode(runtimeMode: RuntimeMode): string {

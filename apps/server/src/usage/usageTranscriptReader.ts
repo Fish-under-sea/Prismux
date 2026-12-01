@@ -320,6 +320,31 @@ export function transcriptLineGate(markers: readonly [string, ...string[]]) {
   return (line: Buffer) => needles.some((needle) => line.includes(needle));
 }
 
+interface CompiledStateCodec {
+  readonly decode: (u: unknown) => Option.Option<unknown>;
+  readonly encode: (a: unknown) => unknown;
+}
+const transcriptStateCodecs = new WeakMap<Schema.Top, CompiledStateCodec>();
+function getCompiledStateCodec<State>(
+  schema: Schema.Codec<State, unknown, never, never>,
+): {
+  readonly decode: (u: unknown) => Option.Option<State>;
+  readonly encode: (a: State) => unknown;
+} {
+  let compiled = transcriptStateCodecs.get(schema);
+  if (compiled === undefined) {
+    compiled = {
+      decode: Schema.decodeUnknownOption(schema),
+      encode: Schema.encodeSync(schema) as (a: unknown) => unknown,
+    };
+    transcriptStateCodecs.set(schema, compiled);
+  }
+  return compiled as {
+    readonly decode: (u: unknown) => Option.Option<State>;
+    readonly encode: (a: State) => unknown;
+  };
+}
+
 /** Returns null on read failure; caching it as empty would hide usage until size/mtime changes. */
 export async function readTranscriptRecords<State>(
   filePath: string,
@@ -334,8 +359,9 @@ export async function readTranscriptRecords<State>(
   const streamingThresholdBytes = options?.streamingThresholdBytes ?? STREAMING_THRESHOLD_BYTES;
   const compressed = filePath.endsWith(".jsonl.zst");
   const codec = format.state;
-  const decodeState = codec === undefined ? undefined : Schema.decodeUnknownOption(codec.schema);
-  const encodeState = codec === undefined ? undefined : Schema.encodeSync(codec.schema);
+  const compiledCodec = codec === undefined ? undefined : getCompiledStateCodec(codec.schema);
+  const decodeState = compiledCodec?.decode;
+  const encodeState = compiledCodec?.encode;
   const savedState =
     resumeFrom === undefined || decodeState === undefined || resumeFrom.state === null
       ? Option.none()

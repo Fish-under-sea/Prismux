@@ -24,7 +24,15 @@ import * as ProviderAuthFlow from "@prismux/provider-core/server/providerAuthFlo
 import { normalizeAcpRegistryAuthMethods, normalizeAcpRegistryWebUrl } from "./probe.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
-import * as AcpSessionRuntime from "@prismux/provider-acp/server/AcpSessionRuntime";
+import type * as AcpSessionRuntime from "@prismux/provider-acp/server/AcpSessionRuntime";
+
+let acpSessionRuntimePromise:
+  | Promise<typeof import("@prismux/provider-acp/server/AcpSessionRuntime")>
+  | undefined;
+const loadAcpSessionRuntime = () =>
+  Effect.promise(
+    () => (acpSessionRuntimePromise ??= import("@prismux/provider-acp/server/AcpSessionRuntime")),
+  );
 
 const isAcpRequestError = Schema.is(EffectAcpErrors.AcpRequestError);
 
@@ -104,8 +112,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
     options.makeRuntime ??
     ((spawn) =>
       Effect.gen(function* () {
+        const acpSessionRuntime = yield* loadAcpSessionRuntime();
         const context = yield* Layer.build(
-          AcpSessionRuntime.layer({
+          acpSessionRuntime.layer({
             spawn,
             cwd: options.cwd,
             authenticateOnAuthRequired: false,
@@ -125,7 +134,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             ),
           ),
         );
-        return yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
+        return yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(
           Effect.provide(context),
         );
       }).pipe(

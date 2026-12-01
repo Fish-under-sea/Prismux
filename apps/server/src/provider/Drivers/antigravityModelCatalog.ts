@@ -1,8 +1,6 @@
 /**
- * Single Source of Truth (SSOT) for Antigravity protobuf numeric `modelId` mappings,
- * effort/variant suffix canonicalization, majority-vote model resolution, and rate-model
- * normalization. Shared by `antigravityUsageReader.ts`, `antigravityUsageWorker.ts`,
- * `usagePricing.ts`, and `UsageLedgerStore.ts`.
+ * SSOT for Antigravity numeric `modelId` mappings, suffix canonicalization, majority voting,
+ * and rate-model normalization shared by reader, worker, pricing, and usage ledger.
  */
 
 // Offline fallback & verified numeric model ID map for records without inline names.
@@ -78,30 +76,42 @@ export const ANTIGRAVITY_VARIANT_SUFFIX_RE =
 export const ANTIGRAVITY_EFFORT_LEARN_SUFFIX_RE =
   /-(?:extra-high|extra-low|xhigh|low|medium|high|minimal|tiered|trial)$/;
 
+const MAX_MODEL_MEMO_ENTRIES = 512;
+const rateModelMemo = new Map<string, string>();
+const canonicalLearnedModelMemo = new Map<string, string>();
+const ANTIGRAVITY_PLACEHOLDER_PREFIX_RE = /^antigravity-model-(\d+)$/i;
+
 /** Effort, trial, and routing variants share the base model's price. */
 export function antigravityRateModel(model: string): string {
-  if (model === "gemini-pro-orchestrator") return "gemini-4-carbon";
-  if (model === "gemini-pro-orchestrator-neon") return "gemini-4-neon";
-  if (
+  const cached = rateModelMemo.get(model);
+  if (cached !== undefined) return cached;
+  let result: string;
+  if (model === "gemini-pro-orchestrator") result = "gemini-4-carbon";
+  else if (model === "gemini-pro-orchestrator-neon") result = "gemini-4-neon";
+  else if (
     model === "gemini-pro-orchestrator-argon" ||
     model === "gemini-pro-orchestrator-g1-pro"
   ) {
-    return "gemini-4-argon";
+    result = "gemini-4-argon";
+  } else if (model === "gemini-4-hydrogen-orchestrator") result = "gemini-4-hydrogen";
+  else if (/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)) {
+    result = "gemini-3.5-flash";
+  } else if (model === "gemini-3.7-flash-safety-le") {
+    result = "gemini-3.7-flash";
+  } else {
+    let base = model;
+    for (let i = 0; i < 4; i += 1) {
+      const next = base.replace(ANTIGRAVITY_VARIANT_SUFFIX_RE, "");
+      if (next === base) break;
+      base = next;
+    }
+    result = base === "gemini-3-flash" ? "gemini-3-flash-preview" : base;
   }
-  if (model === "gemini-4-hydrogen-orchestrator") return "gemini-4-hydrogen";
-  if (/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)) {
-    return "gemini-3.5-flash";
+  if (rateModelMemo.size >= MAX_MODEL_MEMO_ENTRIES) {
+    rateModelMemo.clear();
   }
-  if (model === "gemini-3.7-flash-safety-le") {
-    return "gemini-3.7-flash";
-  }
-  let base = model;
-  for (let i = 0; i < 4; i += 1) {
-    const next = base.replace(ANTIGRAVITY_VARIANT_SUFFIX_RE, "");
-    if (next === base) break;
-    base = next;
-  }
-  return base === "gemini-3-flash" ? "gemini-3-flash-preview" : base;
+  rateModelMemo.set(model, result);
+  return result;
 }
 
 export function normalizeAntigravityModelName(name: string): string {
@@ -133,12 +143,18 @@ export function isConcreteAntigravityModel(model: string): boolean {
  * agrees with `gemini-4-neon` instead of poisoning `modelId` to `null`.
  */
 export function canonicalizeAntigravityLearnedModel(model: string): string {
+  const cached = canonicalLearnedModelMemo.get(model);
+  if (cached !== undefined) return cached;
   let canonical = model;
   for (let i = 0; i < 4; i += 1) {
     const next = canonical.replace(ANTIGRAVITY_EFFORT_LEARN_SUFFIX_RE, "");
     if (next === canonical || next.length === 0) break;
     canonical = next;
   }
+  if (canonicalLearnedModelMemo.size >= MAX_MODEL_MEMO_ENTRIES) {
+    canonicalLearnedModelMemo.clear();
+  }
+  canonicalLearnedModelMemo.set(model, canonical);
   return canonical;
 }
 
@@ -171,11 +187,8 @@ export function recordAntigravityModelVote(
 }
 
 /**
- * Picks the strictly leading majority-voted model for `id`, or `null` when
- * there is a tie between genuinely distinct model families (never poisoning static fallbacks).
- * Preserves the exact observed raw variant (e.g. `gemini-9.1-flash-high`) when every vote for
- * the winning family shares that variant, and collapses to the canonical base (e.g.
- * `gemini-4-neon`) when multiple effort variants agree on the same family.
+ * Picks the strict majority-voted model for `id`, or `null` on a tie across distinct families.
+ * Keeps a single observed variant; collapses multiple effort variants to their canonical base.
  */
 export function pickAntigravityMajorityModel(
   counts: ReadonlyMap<string, AntigravityModelVoteBucket> | undefined,
@@ -209,7 +222,12 @@ export function pickAntigravityMajorityModel(
  * canonical model name when present in `ANTIGRAVITY_MODEL_IDS`, or returns `null`.
  */
 export function resolveAntigravityPlaceholderModel(model: string): string | null {
-  const match = /^antigravity-model-(\d+)$/i.exec(model.trim());
+  if (model.length < 19) return null;
+  const trimmed = model.trim();
+  if (trimmed.length < 19) return null;
+  const firstChar = trimmed.charCodeAt(0);
+  if (firstChar !== 97 && firstChar !== 65) return null;
+  const match = ANTIGRAVITY_PLACEHOLDER_PREFIX_RE.exec(trimmed);
   if (!match?.[1]) return null;
   const id = Number.parseInt(match[1], 10);
   if (!Number.isSafeInteger(id) || id <= 0) return null;

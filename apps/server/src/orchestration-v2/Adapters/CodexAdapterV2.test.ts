@@ -2760,13 +2760,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "mcp_servers.prismux": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,
-              http_headers: { Authorization: "Bearer secret-codex-token" },
+              http_headers: {
+                Authorization: "Bearer secret-codex-token",
+                "prismux-tool-exposure": "gateway",
+              },
               disabled_tools: ["prismux_thread_wait", "delegate_task"],
             },
             "mcp_servers.prismux-direct": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,
-              http_headers: { Authorization: "Bearer secret-codex-token" },
+              http_headers: {
+                Authorization: "Bearer secret-codex-token",
+                "prismux-tool-exposure": "gateway",
+              },
               enabled_tools: ["prismux_thread_wait", "delegate_task"],
               omit_tools_from: ["code_mode", "deferred"],
             },
@@ -12977,6 +12983,58 @@ describe("codexDynamicToolOutput", () => {
       { type: "inputAudio", audioUrl: "data:audio/wav;base64,AAAA" },
     ]);
   });
+
+  it.effect("normalizes historical t3-code MCP server keys to prismux during replay projection", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(CodexAdapterV2.normalizeCodexMcpServerName("t3-code"), "prismux");
+      assert.strictEqual(CodexAdapterV2.normalizeCodexMcpServerName("t3_code"), "prismux");
+      assert.strictEqual(
+        CodexAdapterV2.normalizeCodexMcpServerName("t3-code-direct"),
+        "prismux-direct",
+      );
+      assert.strictEqual(CodexAdapterV2.normalizeCodexMcpServerName("github"), "github");
+
+      const legacyCapabilities = yield* CodexAdapterV2.projectCodexDynamicToolItem({
+        type: "mcpToolCall",
+        id: "legacy-mcp-1",
+        server: "t3-code",
+        tool: "orchestrator_capabilities",
+        status: "completed",
+        arguments: {},
+      });
+      assert.strictEqual(legacyCapabilities.toolName, "prismux.orchestrator_capabilities");
+
+      const legacyDirect = yield* CodexAdapterV2.projectCodexDynamicToolItem({
+        type: "mcpToolCall",
+        id: "legacy-mcp-2",
+        server: "t3-code-direct",
+        tool: "delegate_task",
+        status: "completed",
+        arguments: { task: "audit" },
+      });
+      assert.strictEqual(legacyDirect.toolName, "prismux-direct.delegate_task");
+
+      const legacyToolPrefix = yield* CodexAdapterV2.projectCodexDynamicToolItem({
+        type: "mcpToolCall",
+        id: "legacy-mcp-3",
+        server: "t3-code",
+        tool: "t3_thread_wait",
+        status: "completed",
+        arguments: {},
+      });
+      assert.strictEqual(legacyToolPrefix.toolName, "prismux.prismux_thread_wait");
+
+      const thirdParty = yield* CodexAdapterV2.projectCodexDynamicToolItem({
+        type: "mcpToolCall",
+        id: "external-mcp-1",
+        server: "chrome-devtools",
+        tool: "navigate_page",
+        status: "completed",
+        arguments: { url: "https://example.com" },
+      });
+      assert.strictEqual(thirdParty.toolName, "chrome-devtools.navigate_page");
+    }).pipe(Effect.provide(NodeCrypto.layer)),
+  );
 });
 
 describe("CodexAdapterV2 app-server process", () => {
