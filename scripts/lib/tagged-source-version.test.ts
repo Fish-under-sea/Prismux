@@ -53,6 +53,31 @@ it("reports the single stable tag on HEAD unless a release manifest was edited",
   expect(resolve()).toBe("0.1.5");
 });
 
+it("resolves a single RC tag (vX.Y.Z-rc.N) on HEAD while ignoring nightly tags", () => {
+  using repo = makeRoot();
+  for (const relativePath of releasePackageFiles) repo.writeManifest(relativePath, "0.2.8-rc.3");
+  repo.git("init", "--quiet");
+  repo.git("add", ".");
+  repo.git("commit", "--quiet", "--no-gpg-sign", "-m", "source");
+  const resolve = () => resolveTaggedSourceVersion(repo.root, "0.2.8-rc.3");
+
+  repo.git("tag", "v0.2.9-nightly.20261201.1000");
+  expect(resolve()).toBe("0.2.8-rc.3");
+
+  repo.git("tag", "--no-sign", "-a", "v0.2.9-rc.1", "-m", "rc release");
+  expect(resolve()).toBe("0.2.9-rc.1");
+
+  // Editing any desktop release manifest overrides the RC tag.
+  repo.writeManifest("apps/desktop/package.json", "0.2.9-preview.1");
+  expect(resolveTaggedSourceVersion(repo.root, "0.2.9-preview.1")).toBe("0.2.9-preview.1");
+  repo.writeManifest("apps/desktop/package.json", "0.2.8-rc.3");
+  expect(resolve()).toBe("0.2.9-rc.1");
+
+  // Ambiguous multiple release/RC tags on the same commit fall back to manifest version.
+  repo.git("tag", "v0.2.9-rc.2");
+  expect(resolve()).toBe("0.2.8-rc.3");
+});
+
 it("keeps the manifest version in a source archive without Git metadata", () => {
   using repo = makeRoot();
   expect(resolveTaggedSourceVersion(repo.root, "0.1.5")).toBe("0.1.5");

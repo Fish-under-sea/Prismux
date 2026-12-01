@@ -12,7 +12,11 @@ import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 import { fromJsonStringPretty } from "@prismux/core-shared/schemaJson";
 
-import { releasePackageFiles } from "./lib/tagged-source-version.ts";
+import {
+  releasePackageFiles,
+  workspaceAuxiliaryVersionFiles,
+  workspaceVersionPackageFiles,
+} from "./lib/tagged-source-version.ts";
 
 export class ReleasePackageManifestError extends Schema.TaggedError<ReleasePackageManifestError>()(
   "ReleasePackageManifestError",
@@ -24,6 +28,18 @@ export class ReleasePackageManifestError extends Schema.TaggedError<ReleasePacka
 ) {
   override get message(): string {
     return `Failed to ${this.operation} release package manifest '${this.filePath}'.`;
+  }
+}
+
+export class ReleaseVersionDriftError extends Schema.TaggedError<ReleaseVersionDriftError>()(
+  "ReleaseVersionDriftError",
+  {
+    expectedVersion: Schema.String,
+    mismatchedFiles: Schema.Array(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `Release version drift detected (expected '${this.expectedVersion}'): ${this.mismatchedFiles.join(", ")}`;
   }
 }
 
@@ -48,10 +64,15 @@ export class ReleaseGitHubOutputWriteError extends Schema.TaggedError<ReleaseGit
   }
 }
 
-export { releasePackageFiles };
+export { releasePackageFiles, workspaceAuxiliaryVersionFiles, workspaceVersionPackageFiles };
+
+export const RELEASE_VERSION_SYNC_SCOPES = ["desktop-bundle", "workspace"] as const;
+export type ReleaseVersionSyncScope = (typeof RELEASE_VERSION_SYNC_SCOPES)[number];
 
 interface UpdateReleasePackageVersionsOptions {
   readonly rootDir?: string | undefined;
+  readonly scope?: ReleaseVersionSyncScope | undefined;
+  readonly check?: boolean | undefined;
 }
 
 const PackageJsonSchema = Schema.Record(Schema.String, Schema.Unknown);
@@ -59,62 +80,266 @@ const PackageJsonPrettyJson = fromJsonStringPretty(PackageJsonSchema);
 const decodePackageJson = Schema.decodeUnknownEffect(PackageJsonPrettyJson);
 const encodePackageJson = Schema.encodeEffect(PackageJsonPrettyJson);
 
+const BRAND_VERSION_PATTERN =
+  /^(export\s+const\s+DEFAULT_APP_VERSION\s*=\s*")([^"]+)("\s+as\s+const;)/m;
+const PLUGIN_FALLBACK_VERSION_PATTERN = /(readBundledManifestVersion\(\s*")([^"]+)("\s*\))/;
+const CARGO_TOML_VERSION_PATTERN = /^(\[package\][\s\S]*?^version\s*=\s*")([^"]+)(")/m;
+const CARGO_LOCK_VERSION_PATTERN =
+  /(\[\[package\]\]\r?\nname\s*=\s*"prismux-resource-monitor"\r?\nversion\s*=\s*")([^"]+)(")/;
+
+const syncJsonVersionFile = Effect.fn("syncJsonVersionFile")(function* (
+  rootDir: string,
+  relativePath: string,
+  version: string,
+  check: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const filePath = path.join(rootDir, relativePath);
+  const rawText = yield* fs.readFileString(filePath).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ReleasePackageManifestError({
+          operation: "read",
+          filePath,
+          cause,
+        }),
+    ),
+  );
+  const parsed = yield* decodePackageJson(rawText).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ReleasePackageManifestError({
+          operation: "decode",
+          filePath,
+          cause,
+        }),
+    ),
+  );
+  if (parsed.version === version) {
+    return false;
+  }
+  if (check) {
+    return true;
+  }
+
+  const encoded = yield* encodePackageJson({ ...parsed, version }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ReleasePackageManifestError({
+          operation: "encode",
+          filePath,
+          cause,
+        }),
+    ),
+  );
+  yield* fs.writeFileString(filePath, `${encoded}\n`).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ReleasePackageManifestError({
+          operation: "write",
+          filePath,
+          cause,
+        }),
+    ),
+  );
+  return true;
+});
+
+const syncOfficialCatalogVersionFile = Effect.fn("syncOfficialCatalogVersionFile")(function* (
+  rootDir: string,
+  relativePath: string,
+  version: string,
+  check: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const filePath = path.join(rootDir, relativePath);
+  const rawText = yield* fs.readFileString(filePath).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ReleasePackageManifestError({
+          operation: "read",
+          filePath,
+          cause,
+        }),
+    ),
+  );
+  const catalog = yield* decodePackageJson(rawText).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ReleasePackageManifestError({
+          operation: "decode",
+          filePath,
+          cause,
+        }),
+    ),
+  );
+  if (!Array.isArray(catalog.plugins)) {
+    return yield* new ReleasePackageManifestError({
+      operation: "decode",
+      filePath,
+      cause: new Error("Catalog JSON is missing a plugins array."),
+    });
+  }
+
+  let fileChanged = false;
+  const nextPlugins = catalog.plugins.map((entry: unknown) => {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+      return entry;
+    }
+    const record = entry as Record<string, unknown>;
+    if (record.version === version) {
+      return record;
+    }
+    fileChanged = true;
+    return { ...record, version };
+  });
+
+  if (!fileChanged) {
+    return false;
+  }
+  if (check) {
+    return true;
+  }
+
+  const encoded = yield* encodePackageJson({ ...catalog, plugins: nextPlugins }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ReleasePackageManifestError({
+          operation: "encode",
+          filePath,
+          cause,
+        }),
+    ),
+  );
+  yield* fs.writeFileString(filePath, `${encoded}\n`).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ReleasePackageManifestError({
+          operation: "write",
+          filePath,
+          cause,
+        }),
+    ),
+  );
+  return true;
+});
+
+const syncPatternVersionFile = Effect.fn("syncPatternVersionFile")(function* (
+  rootDir: string,
+  relativePath: string,
+  pattern: RegExp,
+  version: string,
+  check: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const filePath = path.join(rootDir, relativePath);
+  const rawText = yield* fs.readFileString(filePath).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ReleasePackageManifestError({
+          operation: "read",
+          filePath,
+          cause,
+        }),
+    ),
+  );
+  const match = pattern.exec(rawText);
+  if (match === null) {
+    return yield* new ReleasePackageManifestError({
+      operation: "decode",
+      filePath,
+      cause: new Error(`Version pattern ${String(pattern)} did not match '${relativePath}'.`),
+    });
+  }
+  if (match[2] === version) {
+    return false;
+  }
+  if (check) {
+    return true;
+  }
+
+  const updatedText = rawText.replace(pattern, `$1${version}$3`);
+  yield* fs.writeFileString(filePath, updatedText).pipe(
+    Effect.mapError(
+      (cause) =>
+        new ReleasePackageManifestError({
+          operation: "write",
+          filePath,
+          cause,
+        }),
+    ),
+  );
+  return true;
+});
+
 export const updateReleasePackageVersions = Effect.fn("updateReleasePackageVersions")(function* (
   version: string,
   options: UpdateReleasePackageVersionsOptions = {},
 ) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const rootDir = path.resolve(options.rootDir ?? process.cwd());
+  const scope: ReleaseVersionSyncScope = options.scope ?? "desktop-bundle";
+  const check = options.check === true;
+  const mismatchedFiles: string[] = [];
   let changed = false;
 
-  for (const relativePath of releasePackageFiles) {
-    const filePath = path.join(rootDir, relativePath);
-    const packageJsonText = yield* fs.readFileString(filePath).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ReleasePackageManifestError({
-            operation: "read",
-            filePath,
-            cause,
-          }),
-      ),
+  const jsonFiles: ReadonlyArray<string> =
+    scope === "workspace"
+      ? [...workspaceVersionPackageFiles, ...workspaceAuxiliaryVersionFiles.pluginManifests]
+      : releasePackageFiles;
+
+  for (const relativePath of jsonFiles) {
+    const fileChanged = yield* syncJsonVersionFile(rootDir, relativePath, version, check);
+    if (fileChanged) {
+      changed = true;
+      mismatchedFiles.push(relativePath);
+    }
+  }
+
+  if (scope === "workspace") {
+    const catalogChanged = yield* syncOfficialCatalogVersionFile(
+      rootDir,
+      workspaceAuxiliaryVersionFiles.pluginCatalog,
+      version,
+      check,
     );
-    const packageJson = yield* decodePackageJson(packageJsonText).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ReleasePackageManifestError({
-            operation: "decode",
-            filePath,
-            cause,
-          }),
-      ),
-    );
-    if (packageJson.version === version) {
-      continue;
+    if (catalogChanged) {
+      changed = true;
+      mismatchedFiles.push(workspaceAuxiliaryVersionFiles.pluginCatalog);
     }
 
-    const packageJsonString = yield* encodePackageJson({ ...packageJson, version }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ReleasePackageManifestError({
-            operation: "encode",
-            filePath,
-            cause,
-          }),
+    const patternTargets: ReadonlyArray<readonly [string, RegExp]> = [
+      [workspaceAuxiliaryVersionFiles.brandModule, BRAND_VERSION_PATTERN],
+      ...workspaceAuxiliaryVersionFiles.pluginSourceFallbacks.map(
+        (relativePath) => [relativePath, PLUGIN_FALLBACK_VERSION_PATTERN] as const,
       ),
-    );
-    yield* fs.writeFileString(filePath, `${packageJsonString}\n`).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ReleasePackageManifestError({
-            operation: "write",
-            filePath,
-            cause,
-          }),
-      ),
-    );
-    changed = true;
+      [workspaceAuxiliaryVersionFiles.cargoToml, CARGO_TOML_VERSION_PATTERN],
+      [workspaceAuxiliaryVersionFiles.cargoLock, CARGO_LOCK_VERSION_PATTERN],
+    ];
+
+    for (const [relativePath, pattern] of patternTargets) {
+      const fileChanged = yield* syncPatternVersionFile(
+        rootDir,
+        relativePath,
+        pattern,
+        version,
+        check,
+      );
+      if (fileChanged) {
+        changed = true;
+        mismatchedFiles.push(relativePath);
+      }
+    }
+  }
+
+  if (check && mismatchedFiles.length > 0) {
+    return yield* new ReleaseVersionDriftError({
+      expectedVersion: version,
+      mismatchedFiles,
+    });
   }
 
   return { changed };
@@ -145,25 +370,37 @@ export const updateReleasePackageVersionsCommand = Command.make(
   "update-release-package-versions",
   {
     version: Argument.String("version").pipe(
-      Argument.withDescription("Release version to write into each releasable package.json."),
+      Argument.withDescription("Release version to write into synchronized workspace manifests."),
     ),
     root: Flag.String("root").pipe(
       Flag.withDescription("Workspace root used to resolve the release package manifests."),
       Flag.optional,
+    ),
+    scope: Flag.Literals("scope", RELEASE_VERSION_SYNC_SCOPES).pipe(
+      Flag.withDescription(
+        "Manifest scope to synchronize: 'workspace' (all 19 versioned files) or 'desktop-bundle' (4 desktop build manifests).",
+      ),
+      Flag.withDefault("workspace"),
+    ),
+    check: Flag.Boolean("check").pipe(
+      Flag.withDescription("Verify all manifests in scope match the target version without writing."),
+      Flag.withDefault(false),
     ),
     githubOutput: Flag.Boolean("github-output").pipe(
       Flag.withDescription("Append changed=<boolean> to GITHUB_OUTPUT."),
       Flag.withDefault(false),
     ),
   },
-  ({ version, root, githubOutput }) =>
+  ({ version, root, scope, check, githubOutput }) =>
     updateReleasePackageVersions(version, {
       rootDir: Option.getOrUndefined(root),
+      scope,
+      check,
     }).pipe(
       Effect.tap(({ changed }) =>
         changed
           ? Effect.void
-          : Console.log("All package.json versions already match release version."),
+          : Console.log("All release version manifests already match release version."),
       ),
       Effect.tap(({ changed }) => (githubOutput ? writeGithubOutput(changed) : Effect.void)),
     ),

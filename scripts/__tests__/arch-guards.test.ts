@@ -525,7 +525,9 @@ NodeTest.describe("Architecture Governance Guards", () => {
       const retiredRules = [
         "no-hermes-unsupported-apis",
         "no-mobile-uniwind-theme-escape-hatches",
-        "no-mobile-pull-request-glyph-literals"
+        "no-mobile-pull-request-glyph-literals",
+        "no-ambiguous-detail-navigation",
+        "require-registered-list-scroll"
       ] as const;
       const indexSource = NodeFS.readFileSync(
         NodePath.resolve(REPO_ROOT, "oxlint-plugin-prismux/index.ts"),
@@ -569,6 +571,232 @@ NodeTest.describe("Architecture Governance Guards", () => {
         /\basync\s+function\s+collectMarkdownFiles\b/.test(obsidianImportSource),
         false,
         "obsidianImport.ts must not duplicate collectMarkdownFiles"
+      );
+    });
+  });
+
+  NodeTest.describe("G-01 Script test gate zero-orphan guard", () => {
+    NodeTest.it("root package.json test:scripts includes every scripts/__tests__/*.test.ts suite", () => {
+      const testsDir = NodePath.resolve(REPO_ROOT, "scripts/__tests__");
+      const diskSuites = NodeFS.readdirSync(testsDir)
+        .filter((name) => name.endsWith(".test.ts"))
+        .sort();
+      NodeAssert.ok(diskSuites.length >= 5, `Expected at least 5 script test suites, found ${diskSuites.length}`);
+
+      const rootPkg = JSON.parse(
+        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "package.json"), "utf8")
+      ) as { scripts?: Record<string, string> };
+      const testScriptsCmd = rootPkg.scripts?.["test:scripts"] ?? "";
+      NodeAssert.ok(testScriptsCmd.length > 0, "Root package.json must define scripts.test:scripts");
+
+      const missingSuites = diskSuites.filter(
+        (suite) => !testScriptsCmd.includes(`scripts/__tests__/${suite}`)
+      );
+      NodeAssert.deepEqual(
+        missingSuites,
+        [],
+        `Orphan test suites under scripts/__tests__/ are disconnected from root package.json test:scripts: ${missingSuites.join(", ")}`
+      );
+
+      const referencedSuites = [
+        ...testScriptsCmd.matchAll(/scripts\/__tests__\/([A-Za-z0-9._-]+\.test\.ts)/g)
+      ].map((m) => m[1]!);
+      for (const ref of referencedSuites) {
+        NodeAssert.equal(
+          NodeFS.existsSync(NodePath.join(testsDir, ref)),
+          true,
+          `test:scripts references missing test file scripts/__tests__/${ref}`
+        );
+      }
+    });
+  });
+
+  NodeTest.describe("Desktop packaging dependency & release ordering guards", () => {
+    NodeTest.it("PRISMUX_DAEMON_WORKSPACE_PACKAGES covers every @prismux/* dependency in apps/daemon/package.json", () => {
+      const daemonPkg = JSON.parse(
+        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "apps/daemon/package.json"), "utf8")
+      ) as { dependencies?: Record<string, string> };
+      const daemonWorkspaceDeps = Object.keys(daemonPkg.dependencies ?? {})
+        .filter((dep) => dep.startsWith("@prismux/"))
+        .map((dep) => dep.slice("@prismux/".length))
+        .sort();
+      NodeAssert.ok(daemonWorkspaceDeps.length > 0, "apps/daemon/package.json should declare @prismux/* deps");
+
+      const buildArtifactSource = stripCommentsPreservingStrings(
+        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "scripts/build-desktop-artifact.ts"), "utf8")
+      );
+      const listMatch = /const\s+PRISMUX_DAEMON_WORKSPACE_PACKAGES\s*=\s*\[([\s\S]*?)\]\s*as\s+const/.exec(
+        buildArtifactSource
+      );
+      NodeAssert.ok(listMatch !== null, "Expected PRISMUX_DAEMON_WORKSPACE_PACKAGES in scripts/build-desktop-artifact.ts");
+
+      const entries = [
+        ...listMatch[1]!.matchAll(/sourceDir:\s*"([^"]+)"\s*,\s*packageName:\s*"([^"]+)"/g)
+      ].map((m) => ({ sourceDir: m[1]!, packageName: m[2]! }));
+      const stagedNames = entries.map((e) => e.packageName).sort();
+
+      const missingFromStager = daemonWorkspaceDeps.filter((dep) => !stagedNames.includes(dep));
+      NodeAssert.deepEqual(
+        missingFromStager,
+        [],
+        `PRISMUX_DAEMON_WORKSPACE_PACKAGES is missing apps/daemon dependencies: ${missingFromStager.join(", ")}`
+      );
+
+      for (const entry of entries) {
+        const pkgJsonPath = NodePath.resolve(REPO_ROOT, "packages", entry.sourceDir, "package.json");
+        NodeAssert.equal(
+          NodeFS.existsSync(pkgJsonPath),
+          true,
+          `PRISMUX_DAEMON_WORKSPACE_PACKAGES points to missing package directory packages/${entry.sourceDir}`
+        );
+        const pkg = JSON.parse(NodeFS.readFileSync(pkgJsonPath, "utf8")) as { name?: string };
+        NodeAssert.equal(
+          pkg.name,
+          `@prismux/${entry.packageName}`,
+          `packages/${entry.sourceDir}/package.json name mismatch for staged package "${entry.packageName}"`
+        );
+      }
+    });
+
+    NodeTest.it("PRISMUX_DAEMON_EXTRA_RESOURCES stages daemon files before prismux-daemon/node_modules", () => {
+      const buildArtifactSource = stripCommentsPreservingStrings(
+        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "scripts/build-desktop-artifact.ts"), "utf8")
+      );
+      const extraMatch = /export\s+const\s+PRISMUX_DAEMON_EXTRA_RESOURCES\s*=\s*\[([\s\S]*?)\]\s*as\s+const/.exec(
+        buildArtifactSource
+      );
+      NodeAssert.ok(extraMatch !== null, "Expected PRISMUX_DAEMON_EXTRA_RESOURCES in scripts/build-desktop-artifact.ts");
+      const block = extraMatch[1]!;
+
+      const daemonIdx = block.indexOf('to: "prismux-daemon"');
+      const depsIdx = block.indexOf('to: "prismux-daemon/node_modules"');
+      NodeAssert.ok(daemonIdx >= 0, 'PRISMUX_DAEMON_EXTRA_RESOURCES must include to: "prismux-daemon"');
+      NodeAssert.ok(depsIdx >= 0, 'PRISMUX_DAEMON_EXTRA_RESOURCES must include to: "prismux-daemon/node_modules"');
+      NodeAssert.ok(
+        daemonIdx < depsIdx,
+        'PRISMUX_DAEMON_EXTRA_RESOURCES must copy "prismux-daemon" before "prismux-daemon/node_modules"'
+      );
+      NodeAssert.ok(
+        block.includes('from: "apps/desktop/prod-resources/prismux-daemon-deps"'),
+        "Daemon dependencies must stage from prismux-daemon-deps to bypass electron-builder default node_modules filtering"
+      );
+    });
+
+    NodeTest.it("scripts/release-all.ts packs official plugins and updates official.json before buildPrismuxDesktop", () => {
+      const releaseAllSource = NodeFS.readFileSync(
+        NodePath.resolve(REPO_ROOT, "scripts/release-all.ts"),
+        "utf8"
+      );
+      const runReleaseBody = extractFunctionBody(
+        releaseAllSource,
+        /\bexport\s+function\s+runReleaseAll\([^)]*\)\s*:\s*ReleaseAllResult\s*\{/
+      );
+      const packIdx = runReleaseBody.indexOf("packPlugin(");
+      const desktopIdx = runReleaseBody.indexOf("buildPrismuxDesktop(");
+      NodeAssert.ok(packIdx >= 0, "runReleaseAll must call packPlugin(");
+      NodeAssert.ok(desktopIdx >= 0, "runReleaseAll must call buildPrismuxDesktop(");
+      NodeAssert.ok(
+        packIdx < desktopIdx,
+        "runReleaseAll must pack official plugins (updating catalog/official.json) before buildPrismuxDesktop"
+      );
+    });
+  });
+
+  NodeTest.describe("CI workflow retired-plugin guard", () => {
+    NodeTest.it("publish-github-packages.yml never builds, packs, or publishes retired official plugins", () => {
+      const catalog = JSON.parse(
+        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "plugins-official/catalog/official.json"), "utf8")
+      ) as {
+        plugins?: Array<{ id: string }>;
+        retiredPlugins?: Array<{ id: string }>;
+      };
+      const retiredIds = (catalog.retiredPlugins ?? []).map((p) => p.id);
+      NodeAssert.ok(retiredIds.length >= 3, "Expected retiredPlugins entries in catalog/official.json");
+      for (const expectedRetired of ["pet", "ssh", "fishdock-hook"]) {
+        NodeAssert.ok(
+          retiredIds.includes(expectedRetired),
+          `catalog/official.json retiredPlugins must keep "${expectedRetired}" listed`
+        );
+      }
+
+      const workflowPath = NodePath.resolve(REPO_ROOT, ".github/workflows/publish-github-packages.yml");
+      const workflowYaml = NodeFS.readFileSync(workflowPath, "utf8");
+      const pruneMarker = "Prune retired official plugin packages";
+      const pruneIdx = workflowYaml.indexOf(pruneMarker);
+      const activeBuildAndPublishSection = pruneIdx >= 0 ? workflowYaml.slice(0, pruneIdx) : workflowYaml;
+
+      for (const retiredId of retiredIds) {
+        NodeAssert.equal(
+          NodeFS.existsSync(NodePath.resolve(REPO_ROOT, `plugins-official/plugin-${retiredId}`)),
+          false,
+          `Retired official plugin directory plugins-official/plugin-${retiredId} must remain deleted`
+        );
+        const escaped = retiredId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        NodeAssert.equal(
+          new RegExp(`(?:@prismux/plugin-${escaped}|plugins-official/plugin-${escaped}|prismux-plugin-${escaped})\\b`).test(
+            activeBuildAndPublishSection
+          ),
+          false,
+          `Active build/pack/publish steps in publish-github-packages.yml must not reference retired plugin "${retiredId}"`
+        );
+        const forLoops = [...activeBuildAndPublishSection.matchAll(/for\s+id\s+in\s+([^;\n]+)/g)];
+        for (const loopMatch of forLoops) {
+          const loopIds = loopMatch[1]!.trim().split(/\s+/);
+          NodeAssert.equal(
+            loopIds.includes(retiredId),
+            false,
+            `publish-github-packages.yml loop "for id in ${loopMatch[1]!.trim()}" must not contain retired plugin "${retiredId}"`
+          );
+        }
+      }
+    });
+  });
+
+  NodeTest.describe("AGY & native CLI identity static compliance guards", () => {
+    NodeTest.it("production runtime sources contain zero forbidden private AGY endpoints, IDE credential theft, or CLI identity spoofing", () => {
+      const scanRoots: string[] = [];
+      for (const parent of ["apps", "packages", "plugins-official"] as const) {
+        const parentDir = NodePath.resolve(REPO_ROOT, parent);
+        if (!NodeFS.existsSync(parentDir)) continue;
+        for (const entry of NodeFS.readdirSync(parentDir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const srcDir = NodePath.join(parentDir, entry.name, "src");
+          if (NodeFS.existsSync(srcDir)) {
+            scanRoots.push(srcDir);
+          }
+        }
+      }
+      NodeAssert.ok(scanRoots.length >= 10, `Expected >= 10 production src directories, found ${scanRoots.length}`);
+
+      const forbiddenPatterns: ReadonlyArray<{ readonly label: string; readonly regex: RegExp }> = [
+        { label: "private cloudcode-pa endpoint", regex: /cloudcode-pa/i },
+        { label: "private v1internal endpoint", regex: /\bv1internal\b/i },
+        { label: "IDE state.vscdb credential theft", regex: /state\.vscdb/i },
+        { label: "private acp_token.json read", regex: /acp_token\.json/i },
+        { label: "Codex originator identity override", regex: /\bCODEX_INTERNAL_ORIGINATOR_OVERRIDE\b/ },
+        {
+          label: "Claude Code hardcoded entrypoint spoofing",
+          regex: /\bCLAUDE_CODE_ENTRYPOINT\s*[:=]\s*["'`]/
+        }
+      ];
+
+      const violations: string[] = [];
+      for (const root of scanRoots) {
+        for (const file of walkProductionTsFiles(root)) {
+          const stripped = stripCommentsPreservingStrings(NodeFS.readFileSync(file, "utf8"));
+          const relPath = NodePath.relative(REPO_ROOT, file).replace(/\\/g, "/");
+          for (const rule of forbiddenPatterns) {
+            if (rule.regex.test(stripped)) {
+              violations.push(`${relPath}: matched forbidden ${rule.label}`);
+            }
+          }
+        }
+      }
+
+      NodeAssert.deepEqual(
+        violations,
+        [],
+        `Detected AGY / native CLI identity compliance violations:\n${violations.join("\n")}`
       );
     });
   });
