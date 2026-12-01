@@ -568,7 +568,7 @@ const CLIPBOARD_SCRIPT = `(() => {
     addEventListener(type, replace);
   }
   // A key's copy was keyed between its dispatch and acknowledgement; older copies are stale.
-  globalThis.takeCopy = (since, until) => {
+  globalThis.__prismuxTakeCopy = (since, until) => {
     while (copies.length > 0 && copies[0].at < since) copies.shift();
     return copies[0] && copies[0].at <= until ? copies.shift().text : "";
   };
@@ -1685,7 +1685,7 @@ const make = Effect.gen(function* () {
           .then(({ executionContextId }) =>
             cdp.send("Runtime.evaluate", {
               contextId: executionContextId,
-              expression: `globalThis.takeCopy?.(${since}, ${until})`,
+              expression: `globalThis.__prismuxTakeCopy?.(${since}, ${until})`,
               returnByValue: true,
             }),
           )

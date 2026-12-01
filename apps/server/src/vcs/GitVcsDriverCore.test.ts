@@ -7036,7 +7036,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* git(cwd, ["rev-parse", "HEAD"]),
         );
         assert.equal(
-          yield* git(cwd, ["config", "branch.feature/parallel.t3-merge-base"]),
+          yield* git(cwd, ["config", "branch.feature/parallel.prismux-merge-base"]),
           initialBranch,
         );
         for (const [configured, expected] of [
@@ -7240,7 +7240,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           assert.equal(yield* git(worktreePath, ["rev-parse", "HEAD"]), commit);
           assert.equal(
-            yield* driver.readConfigValue(cwd, "branch.feature/revision.t3-merge-base"),
+            yield* driver.readConfigValue(cwd, "branch.feature/revision.prismux-merge-base"),
             null,
           );
         }),
@@ -7436,7 +7436,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           });
 
           assert.equal(
-            yield* driver.readConfigValue(cwd, "branch.feature/branch.t3-merge-base"),
+            yield* driver.readConfigValue(cwd, "branch.feature/branch.prismux-merge-base"),
             baseBranch,
           );
         }),
@@ -8055,7 +8055,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "# test\n",
         );
         assert.equal(
-          yield* driver.readConfigValue(worktreePath, "branch.feature/locked-config.t3-merge-base"),
+          yield* driver.readConfigValue(worktreePath, "branch.feature/locked-config.prismux-merge-base"),
           null,
         );
         assert.equal(yield* fileSystem.exists(pathService.join(cwd, ".git/config.lock")), true);
@@ -9681,7 +9681,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.strictEqual(status.branchChanges?.deletions, 0);
         // gh pr create consumes this setting verbatim as the hosted target branch.
         assert.equal(
-          yield* driver.readConfigValue(worktreePath, "branch.feature/from-upstream.t3-merge-base"),
+          yield* driver.readConfigValue(worktreePath, "branch.feature/from-upstream.prismux-merge-base"),
           "release",
         );
         assert.equal(changes.baseRef, "upstream/release");
@@ -9817,7 +9817,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           if (autoSetupMerge) {
             assert.equal(
-              yield* driver.readConfigValue(cwd, "branch.feature/push.t3-merge-base"),
+              yield* driver.readConfigValue(cwd, "branch.feature/push.prismux-merge-base"),
               initialBranch,
             );
             assert.equal(
@@ -9956,7 +9956,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(
           yield* (yield* GitVcsDriver.GitVcsDriver).readConfigValue(
             cwd,
-            "branch.feature/push.t3-merge-base",
+            "branch.feature/push.prismux-merge-base",
           ),
           "release",
         );
@@ -10203,7 +10203,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             `refs/remotes/origin/${publishBranch}`,
           );
           assert.equal(
-            yield* driver.readConfigValue(cwd, `branch.${branch}.t3-merge-base`),
+            yield* driver.readConfigValue(cwd, `branch.${branch}.prismux-merge-base`),
             baseBranch,
           );
           assert.equal(
@@ -10236,6 +10236,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       { upstreamRef: "refs/remotes/origin/main", baseKey: "gh-merge-base" },
       { upstreamRef: "refs/heads/main", baseKey: "gh-merge-base" },
       { upstreamRef: "refs/heads/main", baseKey: "t3-merge-base" },
+      { upstreamRef: "refs/heads/main", baseKey: "prismux-merge-base" },
     ])(
       "keeps a recorded $baseKey when publishing a branch tracking $upstreamRef",
       ({ upstreamRef, baseKey }) =>
@@ -10276,6 +10277,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             yield* driver.readConfigValue(cwd, "branch.feature/y.prismux-merge-base-ref"),
             "refs/heads/release/v2",
           );
+        }),
+    );
+
+    it.effect(
+      "readBranchBase prefers prismux-merge-base over legacy t3-merge-base and gh-merge-base",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* git(cwd, ["checkout", "-b", "feature/base-order"]);
+
+          yield* git(cwd, ["config", "branch.feature/base-order.gh-merge-base", "gh-base"]);
+          assert.equal(yield* driver.readBranchBase(cwd, "feature/base-order"), "gh-base");
+
+          yield* git(cwd, ["config", "branch.feature/base-order.t3-merge-base", "t3-base"]);
+          assert.equal(yield* driver.readBranchBase(cwd, "feature/base-order"), "t3-base");
+
+          yield* git(cwd, ["config", "branch.feature/base-order.prismux-merge-base", "prismux-base"]);
+          assert.equal(yield* driver.readBranchBase(cwd, "feature/base-order"), "prismux-base");
         }),
     );
 

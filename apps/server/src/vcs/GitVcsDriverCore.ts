@@ -71,12 +71,10 @@ import * as ServerConfig from "../config.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-/** T3's record of the branch, named as on the host, that a branch was cut from. */
-const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
-/**
- * Where T3 kept that record before it had a key of its own, for every host alike: the GitHub
- * CLI's key, which branches cut before then still carry instead.
- */
+/** Prismux's record of the branch, named as on the host, that a branch was cut from. */
+const branchBaseConfigKey = (branch: string) => `branch.${branch}.prismux-merge-base`;
+/** Backward-compatible fallback keys written by earlier versions and the GitHub CLI. */
+const legacyT3BranchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
 const legacyBranchBaseConfigKey = (branch: string) => `branch.${branch}.gh-merge-base`;
 // Differently named upstreams are bases, not publish targets; pushing HEAD there would write features to shared branches.
 const isAliasOfUpstreamHead = (branch: string, upstreamBranch: string, upstreamRef: string) =>
@@ -5354,7 +5352,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "GitVcsDriver.readBranchBase",
   )(function* (cwd, branch) {
     const base = yield* readConfigValue(cwd, branchBaseConfigKey(branch));
-    return base ?? (yield* readConfigValue(cwd, legacyBranchBaseConfigKey(branch)));
+    if (base !== null) return base;
+    const legacyT3Base = yield* readConfigValue(cwd, legacyT3BranchBaseConfigKey(branch));
+    return legacyT3Base ?? (yield* readConfigValue(cwd, legacyBranchBaseConfigKey(branch)));
   });
 
   const resolveBranchBase = Effect.fn("GitVcsDriver.resolveBranchBase")(function* (

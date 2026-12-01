@@ -6314,8 +6314,50 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "keep me\n",
         );
         expect(
-          (yield* runGit(repoDir, ["config", "branch.feature/pr-safe.t3-pull-request"])).stdout,
+          (yield* runGit(repoDir, ["config", "branch.feature/pr-safe.prismux-pull-request"])).stdout,
         ).toBe("https://github.com/pingdotgg/codething-mvp/pull/91\n");
+      }),
+  );
+
+  it.effect(
+    "checkedOutPullRequest prefers prismux-pull-request and falls back to legacy t3-pull-request",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("prismux-git-pr-config-");
+        yield* initRepo(repoDir);
+        yield* runGit(repoDir, ["checkout", "-b", "feature/legacy-pr"]);
+        const { manager } = yield* makeManager({});
+
+        const legacyUrl = "https://github.com/example/repo/pull/41";
+        const newUrl = "https://github.com/example/repo/pull/42";
+        yield* runGit(repoDir, ["config", "branch.feature/legacy-pr.t3-pull-request", legacyUrl]);
+        expect(
+          yield* manager.checkedOutPullRequest({
+            cwd: repoDir,
+            branch: "feature/legacy-pr",
+            url: legacyUrl,
+          }),
+        ).toBe(true);
+
+        yield* runGit(repoDir, [
+          "config",
+          "branch.feature/legacy-pr.prismux-pull-request",
+          newUrl,
+        ]);
+        expect(
+          yield* manager.checkedOutPullRequest({
+            cwd: repoDir,
+            branch: "feature/legacy-pr",
+            url: newUrl,
+          }),
+        ).toBe(true);
+        expect(
+          yield* manager.checkedOutPullRequest({
+            cwd: repoDir,
+            branch: "feature/legacy-pr",
+            url: legacyUrl,
+          }),
+        ).toBe(false);
       }),
   );
 

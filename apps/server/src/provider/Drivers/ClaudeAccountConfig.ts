@@ -13,6 +13,10 @@ const ClaudeAccountConfigSchema = Schema.Struct({
   ),
 });
 
+const decodeClaudeAccountConfig = Schema.decodeEffect(
+  Schema.fromJsonString(ClaudeAccountConfigSchema),
+);
+
 export const claudeAccountConfigPath = Effect.fn("claudeAccountConfigPath")(function* (
   configDir: string | undefined,
 ) {
@@ -32,9 +36,7 @@ export const readClaudeOauthAccount = Effect.fn("readClaudeOauthAccount")(
           error.reason._tag === "NotFound" ? Effect.succeed("{}") : Effect.fail(error),
       }),
     );
-    const parsed = yield* Schema.decodeEffect(Schema.fromJsonString(ClaudeAccountConfigSchema))(
-      raw,
-    );
+    const parsed = yield* decodeClaudeAccountConfig(raw);
     return parsed.oauthAccount;
   },
   Effect.orElseSucceed(() => undefined),

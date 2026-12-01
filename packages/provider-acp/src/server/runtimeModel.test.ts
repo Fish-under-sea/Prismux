@@ -1382,6 +1382,66 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
+  it("normalizes historical t3-code server keys across tagged, proxied, Kiro, and qualified MCP calls", () => {
+    const tagged = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "exec-legacy-1",
+      kind: "execute",
+      title: "mcp.t3-code.orchestrator_capabilities",
+      status: "in_progress",
+      rawInput: { server: "t3-code", tool: "orchestrator_capabilities", arguments: {} },
+      _meta: { is_mcp_tool_call: true },
+    });
+    expect(extractMcpToolCallIdentity(tagged)).toEqual({
+      server: "prismux",
+      tool: "orchestrator_capabilities",
+    });
+
+    const proxied = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call-legacy-2",
+      kind: "execute",
+      title: "MCP Tool delegate_task",
+      status: "in_progress",
+      rawInput: {
+        ServerName: "t3-code-direct",
+        ToolName: "delegate_task",
+        Arguments: { prompt: "check" },
+      },
+    });
+    expect(extractMcpToolCallIdentity(proxied)).toEqual({
+      server: "prismux-direct",
+      tool: "delegate_task",
+      input: { prompt: "check" },
+    });
+
+    const kiro = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "kiro-legacy-3",
+      kind: "execute",
+      title: "t3-code::t3_thread_list",
+      status: "in_progress",
+      rawInput: { tool_id: "t3-code::t3_thread_list", arguments: {} },
+      _meta: { kiro: { serverName: "t3-code" } },
+    });
+    expect(extractMcpToolCallIdentity(kiro)).toEqual({
+      server: "prismux",
+      tool: "prismux_thread_list",
+    });
+
+    const qualifiedDirect = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "qualified-legacy-4",
+      kind: "other",
+      title: "mcp__t3-code-direct__delegate_task",
+      status: "in_progress",
+    });
+    expect(extractMcpToolCallIdentity(qualifiedDirect)).toEqual({
+      server: "prismux-direct",
+      tool: "delegate_task",
+    });
+  });
+
   it("recovers server, tool, and arguments from Antigravity call_mcp_tool calls", () => {
     // agy 1.5.12 reaches MCP tools its context budget left out through call_mcp_tool.
     const toolCall = toolCallFromUpdate({

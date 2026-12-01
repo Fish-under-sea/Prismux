@@ -566,6 +566,59 @@ describe("Engine B: LocalNmtEngine (pure local offline NMT)", () => {
     }
   });
 
+  it("sweeps only non-symlink exact-UUID orphan staging dirs for the current model on download", async () => {
+    const stateDir = makeTempStateDir();
+    const externalDir = makeTempStateDir();
+    const manifest = makeTestManifest(TEST_PAYLOADS);
+    const engine = new LocalNmtEngine({
+      stateDir,
+      manifest,
+      fetchImpl: makeMockManifestFetch(TEST_PAYLOADS),
+    });
+
+    const parentDir = NodePath.dirname(engine.modelDir);
+    NodeFS.mkdirSync(parentDir, { recursive: true });
+
+    const orphanUuidDir = NodePath.join(
+      parentDir,
+      `.${LOCAL_NMT_MODEL_ID}.staging-12345678-1234-4234-8234-1234567890ab`,
+    );
+    const nonUuidDir = NodePath.join(parentDir, `.${LOCAL_NMT_MODEL_ID}.staging-user-keep`);
+    const otherModelDir = NodePath.join(
+      parentDir,
+      `.other-model.staging-12345678-1234-4234-8234-1234567890cd`,
+    );
+    const symlinkUuidDir = NodePath.join(
+      parentDir,
+      `.${LOCAL_NMT_MODEL_ID}.staging-abcdefab-1234-4234-8234-1234567890ef`,
+    );
+    const externalSentinel = NodePath.join(externalDir, "sentinel.txt");
+
+    NodeFS.mkdirSync(orphanUuidDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(orphanUuidDir, "partial.bin"), "orphan");
+    NodeFS.mkdirSync(nonUuidDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(nonUuidDir, "keep.txt"), "keep");
+    NodeFS.mkdirSync(otherModelDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(otherModelDir, "other.txt"), "other");
+    NodeFS.writeFileSync(externalSentinel, "do-not-delete");
+    NodeFS.symlinkSync(externalDir, symlinkUuidDir, "junction");
+
+    try {
+      const status = await engine.downloadModel({ mirror: "huggingface" });
+      expect(status.installed).toBe(true);
+      expect(NodeFS.existsSync(orphanUuidDir)).toBe(false);
+      expect(NodeFS.existsSync(nonUuidDir)).toBe(true);
+      expect(NodeFS.existsSync(otherModelDir)).toBe(true);
+      expect(NodeFS.lstatSync(symlinkUuidDir).isSymbolicLink()).toBe(true);
+      expect(NodeFS.readFileSync(externalSentinel, "utf8")).toBe("do-not-delete");
+    } finally {
+      engine.dispose();
+      NodeFS.rmSync(symlinkUuidDir, { force: true });
+      NodeFS.rmSync(stateDir, { recursive: true, force: true });
+      NodeFS.rmSync(externalDir, { recursive: true, force: true });
+    }
+  });
+
   it("fails closed on SHA-256 checksum mismatch and rejects non-HTTPS URLs", async () => {
     const stateDir = makeTempStateDir();
     const manifest = makeTestManifest(TEST_PAYLOADS);

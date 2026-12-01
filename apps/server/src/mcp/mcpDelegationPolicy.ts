@@ -21,12 +21,8 @@ import {
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 
 /**
- * Shared MCP subscription & Antigravity delegation policy gate for toolkit handlers
- * (`prismux_thread_send_attachments`, `prismux_thread_configure`, etc.).
- *
- * Uses `Effect.serviceOption` for `ProviderRegistry` and `ServerSettingsService` so minimal
- * handler unit tests without full server layers still execute cleanly while still blocking
- * canonical Antigravity instance IDs.
+ * Shared MCP subscription & Antigravity delegation policy gate for toolkit handlers.
+ * Uses optional service lookups so minimal unit tests run while still blocking Antigravity IDs.
  */
 export const assertMcpDelegationAllowed = Effect.fn("mcp.assertMcpDelegationAllowed")(function* (
   input: {

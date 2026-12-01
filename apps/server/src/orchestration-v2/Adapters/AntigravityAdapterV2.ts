@@ -319,7 +319,7 @@ export function makeAntigravityAcpAdapterFlavor(
     promptInactivityTimeout: "15 minutes",
     reportsPerTurnPromptUsage: true,
     geminiPromptUsage: true,
-    // Strictly read-only observation of standard local markdown rules & official discoveredSkills (zero state.vscdb/Keyring/Cookie access).
+    // Strictly read-only observation of standard local markdown rules & official discoveredSkills (zero IDE DB/Keyring/Cookie access).
     readTurnContextInjections: Effect.fn("AntigravityAdapterV2.readTurnContextInjections")(
       function* ({ providerThreadId, cwd, turnInput }) {
         const threadKey = String(providerThreadId);

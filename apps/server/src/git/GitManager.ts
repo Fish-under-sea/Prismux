@@ -3502,7 +3502,8 @@ export const make = Effect.gen(function* () {
     };
   }, withBranchPullRequestGitReads);
 
-  const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
+  const checkedOutPullRequestKey = (branch: string) => `branch.${branch}.prismux-pull-request`;
+  const legacyCheckedOutPullRequestKey = (branch: string) => `branch.${branch}.t3-pull-request`;
 
   const branchPullRequest: GitManager["Service"]["branchPullRequest"] = Effect.fn(
     "branchPullRequest",
@@ -3561,9 +3562,13 @@ export const make = Effect.gen(function* () {
   const checkedOutPullRequest: GitManager["Service"]["checkedOutPullRequest"] = Effect.fn(
     "checkedOutPullRequest",
   )(function* ({ cwd, branch, url }) {
-    const checkedOutUrl = yield* gitCore
-      .readConfigValue(cwd, checkedOutPullRequestKey(branch))
-      .pipe(Effect.orElseSucceed(() => null));
+    const checkedOutUrl =
+      (yield* gitCore
+        .readConfigValue(cwd, checkedOutPullRequestKey(branch))
+        .pipe(Effect.orElseSucceed(() => null))) ??
+      (yield* gitCore
+        .readConfigValue(cwd, legacyCheckedOutPullRequestKey(branch))
+        .pipe(Effect.orElseSucceed(() => null)));
     return checkedOutUrl === url;
   });
 

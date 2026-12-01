@@ -3,9 +3,8 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
-import * as EffectAcpSchema from "@prismux/effect-acp/compat";
-import * as EffectAcpSchemaV1 from "@prismux/effect-acp/schema-v1";
+import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
+import type * as EffectAcpSchemaV1 from "@prismux/effect-acp/schema-v1";
 import {
   deriveToolActivityPresentation,
   mergeToolActivityData,
@@ -21,9 +20,67 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// Modes were removed from ACP v2, so the v1 wire schema is the source of truth.
-const isSessionModelState = Schema.is(EffectAcpSchema.SessionModelState);
-const isSessionModeState = Schema.is(EffectAcpSchemaV1.SessionModeState);
+function isJsonValue(value: unknown): boolean {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value))
+  ) {
+    return true;
+  }
+  if (Array.isArray(value)) return value.every(isJsonValue);
+  if (typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).every(isJsonValue);
+  }
+  return false;
+}
+
+function hasValidOptionalMeta(record: Record<string, unknown>): boolean {
+  if (!("_meta" in record)) return true;
+  return (
+    record._meta === null ||
+    (isRecord(record._meta) && Object.values(record._meta).every(isJsonValue))
+  );
+}
+
+function hasValidOptionalDescription(record: Record<string, unknown>): boolean {
+  if (!("description" in record)) return true;
+  return record.description === null || typeof record.description === "string";
+}
+
+function isSessionModelState(value: unknown): value is EffectAcpSchema.SessionModelState {
+  if (!isRecord(value)) return false;
+  if (typeof value.currentModelId !== "string" || !Array.isArray(value.availableModels)) {
+    return false;
+  }
+  if (!hasValidOptionalMeta(value)) return false;
+  return value.availableModels.every(
+    (entry) =>
+      isRecord(entry) &&
+      typeof entry.modelId === "string" &&
+      typeof entry.name === "string" &&
+      hasValidOptionalDescription(entry) &&
+      hasValidOptionalMeta(entry),
+  );
+}
+
+// Modes were removed from ACP v2, so the v1 wire shape is the source of truth.
+function isSessionModeState(value: unknown): value is EffectAcpSchemaV1.SessionModeState {
+  if (!isRecord(value)) return false;
+  if (typeof value.currentModeId !== "string" || !Array.isArray(value.availableModes)) {
+    return false;
+  }
+  if (!hasValidOptionalMeta(value)) return false;
+  return value.availableModes.every(
+    (entry) =>
+      isRecord(entry) &&
+      typeof entry.id === "string" &&
+      typeof entry.name === "string" &&
+      hasValidOptionalDescription(entry) &&
+      hasValidOptionalMeta(entry),
+  );
+}
 
 export interface AcpSessionMode {
   readonly id: string;
@@ -1285,6 +1342,33 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
 
 // Known Prismux inventory gates matches, so server-name separators can stay loose. Kiro titles "@prismux/<tool>".
 const PRISMUX_MCP_SERVER_PATTERN = /^(?:prismux|t3[-_ ]?code)$/i;
+const PRISMUX_MCP_LEGACY_DIRECT_PATTERN = /^t3[-_ ]?code[-_]direct$/i;
+const PRISMUX_MCP_LEGACY_SCOPED_PATTERN = /^t3[-_ ]?code([.:/_-].+)$/i;
+const PRISMUX_MCP_HERMES_SERVER_PATTERN = /^editor_(?:prismux|t3_?code)_[0-9a-f]{8}$/i;
+
+export function normalizeAcpMcpServerName(server: string): string {
+  const trimmed = server.trim();
+  if (
+    PRISMUX_MCP_SERVER_PATTERN.test(trimmed) ||
+    PRISMUX_MCP_HERMES_SERVER_PATTERN.test(trimmed)
+  ) {
+    return "prismux";
+  }
+  if (PRISMUX_MCP_LEGACY_DIRECT_PATTERN.test(trimmed)) return "prismux-direct";
+  const scoped = PRISMUX_MCP_LEGACY_SCOPED_PATTERN.exec(trimmed);
+  if (scoped?.[1] !== undefined) return `prismux${scoped[1]}`;
+  return trimmed;
+}
+
+function normalizeAcpLegacyPrismuxTool(
+  rawServer: string,
+  normalizedServer: string,
+  tool: string,
+): string {
+  return normalizedServer !== rawServer.trim() && /^t3_/i.test(tool)
+    ? `prismux_${tool.slice(3)}`
+    : tool;
+}
 
 const PRISMUX_MCP_TITLE_CALL =
   /^(?:@|mcp[-_]{1,2})?(?:prismux|t3[-_ ]?code)[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
@@ -1314,7 +1398,11 @@ export function extractMcpToolCallIdentity(
   const server = typeof rawInput?.server === "string" ? rawInput.server.trim() : "";
   const tool = typeof rawInput?.tool === "string" ? rawInput.tool.trim() : "";
   if (meta?.is_mcp_tool_call === true && server.length > 0 && tool.length > 0) {
-    return { server, tool };
+    const normalizedServer = normalizeAcpMcpServerName(server);
+    return {
+      server: normalizedServer,
+      tool: normalizeAcpLegacyPrismuxTool(server, normalizedServer, tool),
+    };
   }
   // Antigravity reaches MCP tools its context budget left out through call_mcp_tool, an execute
   // call titled "MCP Tool <tool>" whose rawInput names the server, tool, and arguments.
@@ -1322,7 +1410,12 @@ export function extractMcpToolCallIdentity(
   const proxiedTool = typeof rawInput?.ToolName === "string" ? rawInput.ToolName.trim() : "";
   if (proxiedServer.length > 0 && proxiedTool.length > 0) {
     const input = isRecord(rawInput?.Arguments) ? rawInput.Arguments : undefined;
-    return { server: proxiedServer, tool: proxiedTool, ...(input === undefined ? {} : { input }) };
+    const normalizedServer = normalizeAcpMcpServerName(proxiedServer);
+    return {
+      server: normalizedServer,
+      tool: normalizeAcpLegacyPrismuxTool(proxiedServer, normalizedServer, proxiedTool),
+      ...(input === undefined ? {} : { input }),
+    };
   }
   // Kiro names the server in `_meta.kiro.serverName` and the call in `rawInput.tool_id`
   // ("<server>::<tool>"), with the tool's own input under `rawInput.arguments`.
@@ -1334,7 +1427,12 @@ export function extractMcpToolCallIdentity(
     kiroToolId.startsWith(`${kiroServer}::`) &&
     kiroToolId.length > kiroServer.length + 2
   ) {
-    return { server: kiroServer, tool: kiroToolId.slice(kiroServer.length + 2) };
+    const normalizedServer = normalizeAcpMcpServerName(kiroServer);
+    const kiroTool = kiroToolId.slice(kiroServer.length + 2);
+    return {
+      server: normalizedServer,
+      tool: normalizeAcpLegacyPrismuxTool(kiroServer, normalizedServer, kiroTool),
+    };
   }
   const claudeCode = isRecord(meta?.claudeCode) ? meta.claudeCode : undefined;
   const gooseToolCall = isRecord(meta?.goose)
@@ -1399,8 +1497,13 @@ export function extractMcpToolCallIdentity(
     ) {
       return { server: "prismux", tool: qualified[2] };
     }
-    if (qualified?.[1] && qualified[2] && !PRISMUX_MCP_SERVER_PATTERN.test(qualified[1]))
-      return { server: qualified[1], tool: qualified[2] };
+    if (qualified?.[1] && qualified[2] && !PRISMUX_MCP_SERVER_PATTERN.test(qualified[1])) {
+      const normalizedServer = normalizeAcpMcpServerName(qualified[1]);
+      return {
+        server: normalizedServer,
+        tool: normalizeAcpLegacyPrismuxTool(qualified[1], normalizedServer, qualified[2]),
+      };
+    }
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
     const match =
       PRISMUX_MCP_TITLE_CALL.exec(name) ??
