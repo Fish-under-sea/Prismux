@@ -493,6 +493,22 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     )
   );
 
+  // 8b. Verify canonical "core.status" RPC and backward-compatible "t3.status" alias match
+  const coreStatusResult = await sendWsRpc<{ status: { rpcConnected: boolean; wsUrl: string } }>(
+    wsClientB,
+    "core-status-1",
+    "core.status",
+    {}
+  );
+  const legacyStatusResult = await sendWsRpc<{ status: { rpcConnected: boolean; wsUrl: string } }>(
+    wsClientB,
+    "legacy-status-1",
+    "t3.status",
+    {}
+  );
+  assert.equal(coreStatusResult.status.rpcConnected, true);
+  assert.deepEqual(legacyStatusResult.status, coreStatusResult.status);
+
   // 9. Request graceful shutdown via authenticated RPC and verify exit code 0
   const shutdownResult = await sendWsRpc<{ shuttingDown: boolean }>(
     wsClientB,

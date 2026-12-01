@@ -668,16 +668,13 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     ).toBe("暂无内联 Markdown 正文，可在右侧文件面板打开查看完整文档。");
   });
 
-  it("enforces Prismux brand cleanup across zh.json while preserving T3 Connect relay copy", () => {
+  it("enforces complete Prismux brand cleanup across zh.json (zero T3 Connect / T3 Chat / Cursor Models)", () => {
     const serializedValues = Object.values(zhCatalog).map((value) => JSON.stringify(value));
     const legacyBrandPattern = new RegExp(
-      `${["T3", " Code"].join("")}|T3 Server|T3 server|T3 服务器|T3 主目录|T3 home|Magpie|magpie`,
+      `${["T3", " Code"].join("")}|T3 Connect|t3 connect|T3 Chat|t3 chat|t3\\.chat|T3 Server|T3 server|T3 服务器|T3 主目录|T3 home|Cursor Models|Cursor 模型|Grok,\\s*Composer|claude mcp add --transport http t3|t3 auth pairing create|Magpie|magpie`,
     );
     const residue = serializedValues.filter((entry) => legacyBrandPattern.test(entry));
     expect(residue).toEqual([]);
-
-    const t3ConnectEntries = serializedValues.filter((entry) => entry.includes("T3 Connect"));
-    expect(t3ConnectEntries.length).toBeGreaterThan(100);
 
     expect(m(msg("Open pull requests in Prismux"))).toBe("在 Prismux 中打开 PR");
     expect(m(msg("prismux command"))).toBe("prismux 命令");
@@ -685,6 +682,17 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(m(msg("Drop Prismux or VS Code .json files"))).toBe(
       "拖入 Prismux 或 VS Code .json 文件",
     );
+    expect(m(msg("Minimize to taskbar on close"))).toBe("关闭窗口时最小化到任务栏");
+    const minimizeOnCloseDescEntry = Object.entries(enCatalog).find(
+      ([, value]) =>
+        value ===
+        "When clicking the close button or closing the window, keep the app minimized in the taskbar to prevent accidental exits. Quit from the tray menu or inside the app to exit completely.",
+    );
+    expect(minimizeOnCloseDescEntry).toBeDefined();
+    expect(zhCatalog[minimizeOnCloseDescEntry![0] as keyof typeof zhCatalog]).toBe(
+      "点击右上角关闭按钮或关闭窗口时，保持应用在任务栏最小化运行以防误触；如需彻底退出请从托盘菜单或应用内退出。",
+    );
+    expect(m(msg("Included Models"))).toBe("内置与自动模型");
   });
 
   it("auto-detects supported UI languages by host IANA timezone on default system mode and never overrides explicit user choices", async () => {

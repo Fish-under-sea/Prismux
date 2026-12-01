@@ -8,7 +8,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -96,10 +95,15 @@ export function resolveRustEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS
 }
 
 export function resolveMakensisPath(env: NodeJS.ProcessEnv = process.env): string {
-  const localAppData = env['LOCALAPPDATA'] ?? join(homedir(), 'AppData', 'Local');
+  const configured = env['PRISMUX_MAKENSIS_PATH']?.trim();
+  if (configured && existsSync(configured)) {
+    return configured;
+  }
+  const programFilesX86 = env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
+  const programFiles = env['ProgramFiles'] ?? 'C:\\Program Files';
   const candidates = [
-    join(localAppData, 'FishDockShip', 'nsis-3.13', 'makensis.exe'),
-    'D:\\Fish-code\\工具\\可复用工具集\\nsis-ascii-probe\\makensis.exe',
+    join(programFilesX86, 'NSIS', 'makensis.exe'),
+    join(programFiles, 'NSIS', 'makensis.exe'),
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) {

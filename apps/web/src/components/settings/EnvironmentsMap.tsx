@@ -202,10 +202,12 @@ const ROUTE_STYLES: Record<
   offered: { wire: "text-muted-foreground/50", width: 1, dash: "1 4", pill: "border-dotted" },
 };
 
+const PRISMUX_CONNECT_NAME = "Prismux Connect";
+
 function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
   switch (kind) {
     case "relay":
-      return "T3 Connect";
+      return PRISMUX_CONNECT_NAME;
     case "loopback":
       return gt("This device");
     case "lan":
@@ -2115,7 +2117,7 @@ const FleetScene = memo(function FleetScene({
               {...focusProps(
                 target,
                 rect,
-                gt("{label}, on your T3 Connect account, not added to this app. {status}", {
+                gt("{label}, on your Prismux Connect account, not added to this app. {status}", {
                   label: node.label,
                   status: connectAvailabilityText(node.availability, gt),
                 }),

@@ -136,8 +136,8 @@ export const CURSOR_USAGE_WINDOWS = [
   },
   {
     id: "autoPercentUsed",
-    label: "Cursor Models",
-    description: "Grok, Composer, and Auto use this allowance.",
+    label: "Included Models",
+    description: "Built-in and Auto models use this allowance.",
   },
   {
     id: "apiPercentUsed",

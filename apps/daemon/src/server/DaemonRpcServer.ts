@@ -3437,6 +3437,7 @@ export class DaemonRpcServer {
           };
         }
 
+        case "core.status":
         case "t3.status": {
           return {
             response: {

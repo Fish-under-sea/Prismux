@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  extractPrismuxMcpBareToolName,
   formatPrismuxMcpToolDisplayName,
+  isPrismuxMcpServerName,
+  normalizePrismuxMcpServerKey,
   PRISMUX_MCP_TOOL_NAMES,
   resolvePrismuxMcpSummaryAction,
   resolvePrismuxMcpToolDefinition,
@@ -101,5 +104,59 @@ describe("resolvePrismuxMcpSummaryAction", () => {
       "schedule-update",
     );
     expect(resolvePrismuxMcpSummaryAction("delegate_task", { task: "x" })).toBe("delegate");
+    expect(resolvePrismuxMcpSummaryAction("prismux.prismux_memory_search", {})).toBe("memory-search");
+    expect(resolvePrismuxMcpSummaryAction("prismux_memory_save", {})).toBe("memory-save");
+    expect(resolvePrismuxMcpSummaryAction("prismux_memory_forget", {})).toBe("memory-forget");
+    expect(resolvePrismuxMcpSummaryAction("prismux_memory_context", {})).toBe("memory-context");
+  });
+});
+
+describe("Prismux MCP server alias & bare tool normalization", () => {
+  it("folds all Prismux, prismux-direct, thread-scoped, Hermes, and legacy t3-code server aliases", () => {
+    for (const server of [
+      "prismux",
+      "prismux-direct",
+      "prismux_direct",
+      "t3-code",
+      "t3_code",
+      "t3-code-direct",
+      "t3_code_direct",
+      "t3-code-thread_abc",
+      "prismux-thread_abc",
+      "editor_t3_code_deadbeef",
+      "editor_prismux_1234abcd",
+    ]) {
+      expect(isPrismuxMcpServerName(server), server).toBe(true);
+      expect(normalizePrismuxMcpServerKey(server), server).toBe("prismux");
+    }
+    expect(isPrismuxMcpServerName("github")).toBe(false);
+    expect(normalizePrismuxMcpServerKey("GitHub")).toBe("github");
+  });
+
+  it("extracts canonical bare tool names and normalizes ACP/Hermes legacy display forms", () => {
+    expect(extractPrismuxMcpBareToolName("t3-code.orchestrator_capabilities")).toBe(
+      "orchestrator_capabilities",
+    );
+    expect(extractPrismuxMcpBareToolName("t3-code.delegate_task")).toBe("delegate_task");
+    expect(extractPrismuxMcpBareToolName("t3-code-direct.delegate_task")).toBe("delegate_task");
+    expect(extractPrismuxMcpBareToolName("prismux-direct.delegate_task")).toBe("delegate_task");
+    expect(extractPrismuxMcpBareToolName("mcp_t3-code_delegate_task")).toBe("delegate_task");
+    expect(extractPrismuxMcpBareToolName("mcp__editor_t3_code_deadbeef__t3_invoke")).toBe(
+      "prismux_invoke",
+    );
+    expect(extractPrismuxMcpBareToolName("t3-code.prismux_memory_search")).toBe(
+      "prismux_memory_search",
+    );
+    expect(extractPrismuxMcpBareToolName("mcp__github__list_pull_requests")).toBeNull();
+
+    expect(formatPrismuxMcpToolDisplayName("mcp_t3-code_delegate_task")).toBe(
+      "mcp_prismux_delegate_task",
+    );
+    expect(formatPrismuxMcpToolDisplayName("mcp__editor_t3_code_deadbeef__t3_thread_send")).toBe(
+      "mcp__prismux__prismux_thread_send",
+    );
+    expect(formatPrismuxMcpToolDisplayName("t3 code.orchestrator_capabilities")).toBe(
+      "prismux.orchestrator_capabilities",
+    );
   });
 });

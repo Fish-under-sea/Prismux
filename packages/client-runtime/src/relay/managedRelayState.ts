@@ -205,8 +205,8 @@ function readSessionClerkToken(
 
 const SIGN_IN_BEFORE = {
   deregister: msg("Sign in to Prismux Connect before deregistering an environment."),
-  "link-t3chat": msg("Sign in to Prismux Connect before linking T3 Chat."),
-  "unlink-t3chat": msg("Sign in to Prismux Connect before unlinking T3 Chat."),
+  "link-t3chat": msg("Sign in to Prismux Connect before linking a chat account."),
+  "unlink-t3chat": msg("Sign in to Prismux Connect before unlinking a chat account."),
 };
 
 function requireSessionClerkToken(

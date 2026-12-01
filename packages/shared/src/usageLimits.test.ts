@@ -1194,13 +1194,13 @@ describe("pooled account columns", () => {
       ],
       ids: ["totalPercentUsed", "autoPercentUsed"],
       remaining: [53, 58],
-      label: "Cursor Models",
+      label: "Included Models",
     },
     {
       reports: [[undefined, 14]],
       ids: ["autoPercentUsed"],
       remaining: [86],
-      label: "Cursor Models",
+      label: "Included Models",
     },
     { reports: [[14, undefined]], ids: ["totalPercentUsed"], remaining: [86], label: null },
   ])("preserves Cursor totals and scope for $reports", ({ reports, ids, remaining, label }) => {

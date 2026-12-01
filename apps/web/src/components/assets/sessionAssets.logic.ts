@@ -6,6 +6,7 @@ import type {
 } from "@prismux/core-contracts";
 import type { ThreadStructure } from "@prismux/client-runtime/state/models";
 import { turnItemOutputImages } from "@prismux/client-runtime/work-log/item-detail";
+import { formatPrismuxMcpToolDisplayName } from "@prismux/core-shared/prismuxMcpToolPresentation";
 import { toolOutputImages } from "@prismux/core-shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
@@ -1056,7 +1057,10 @@ export function collectSessionAssets(
         // 2a. Structured tool output images (reuse shared turnItemOutputImages + inline base64 data)
         const imageResources = turnItemOutputImages(item);
         const inlineImages = item.outputOmitted === true ? [] : toolOutputImages(item.output);
-        const toolLabel = item.title?.trim() || item.toolName?.trim() || "Tool image";
+        const normalizedToolName = item.toolName?.trim()
+          ? formatPrismuxMcpToolDisplayName(item.toolName.trim())
+          : null;
+        const toolLabel = item.title?.trim() || normalizedToolName || "Tool image";
 
         imageResources.forEach((resource, idx) => {
           const inline = inlineImages[idx];
@@ -1068,7 +1072,7 @@ export function collectSessionAssets(
           upsert(`tool-img:${item.id}:${idx}`, {
             category: "image",
             title: imageResources.length > 1 ? `${toolLabel} #${idx + 1}` : toolLabel,
-            subtitle: item.toolName ?? null,
+            subtitle: normalizedToolName,
             relativePath: null,
             filePath: null,
             source: "tool",

@@ -88,7 +88,11 @@ export type PrismuxMcpToolSummaryAction =
   | "device"
   | "html-preview"
   | "html-render"
-  | "send-to-user";
+  | "send-to-user"
+  | "memory-search"
+  | "memory-save"
+  | "memory-forget"
+  | "memory-context";
 
 export interface PrismuxMcpToolDefinition {
   readonly displayName: string;
@@ -511,6 +515,10 @@ const PRISMUX_MCP_TOOLS: Readonly<Record<string, PrismuxMcpToolDefinition>> = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  prismux_memory_search: tool(["Search", "Searching", "Searched", "memory"], "memory-search"),
+  prismux_memory_save: tool(["Save", "Saving", "Saved", "to memory"], "memory-save"),
+  prismux_memory_forget: tool(["Forget", "Forgetting", "Forgot", "a memory entry"], "memory-forget"),
+  prismux_memory_context: tool(["Read", "Reading", "Read", "memory context"], "memory-context"),
 };
 
 export const PRISMUX_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(PRISMUX_MCP_TOOLS));
@@ -527,9 +535,39 @@ function normalizeLegacyToolIdUnderPrismuxServer(toolName: string): string {
   return /^t3_/i.test(toolName) ? `prismux_${toolName.slice(3)}` : toolName;
 }
 
+const PRISMUX_THREAD_SCOPED_SERVER_RE = /^(?:prismux|t3[-_ ]?code)-/i;
+const PRISMUX_HERMES_SERVER_RE = /^editor_(?:prismux|t3_?code)_[0-9a-f]{8}$/i;
+
+/**
+ * Returns true when an MCP server identifier refers to Prismux's own MCP server
+ * (including Codex's `prismux-direct`, OpenCode 2 thread-scoped names, Hermes
+ * hashed names, and legacy pre-v0.2.3-rc.3 `t3-code*` aliases).
+ */
+export function isPrismuxMcpServerName(server: string): boolean {
+  const normalized = server.trim().toLowerCase().replace(/\s+/g, "-");
+  if (normalized.length === 0) return false;
+  return (
+    PRISMUX_MCP_SERVER_ALIASES.has(normalized) ||
+    PRISMUX_THREAD_SCOPED_SERVER_RE.test(normalized) ||
+    PRISMUX_HERMES_SERVER_RE.test(normalized)
+  );
+}
+
+/**
+ * Normalizes an MCP server key for grouping and display, folding all Prismux and
+ * legacy `t3-code*` aliases into `"prismux"`.
+ */
+export function normalizePrismuxMcpServerKey(server: string): string {
+  const normalized = server.trim().toLowerCase().replace(/\s+/g, "-");
+  if (normalized.length === 0) return "";
+  return isPrismuxMcpServerName(normalized) ? "prismux" : normalized;
+}
+
 function normalizeLegacyServerName(server: string): string {
-  const lower = server.toLowerCase();
-  if (lower === "t3-code" || lower === "t3_code") return "prismux";
+  const lower = server.trim().toLowerCase().replace(/\s+/g, "-");
+  if (lower === "t3-code" || lower === "t3_code" || PRISMUX_HERMES_SERVER_RE.test(lower)) {
+    return "prismux";
+  }
   if (lower === "t3-code-direct" || lower === "t3_code_direct") return "prismux-direct";
   return server;
 }
@@ -545,15 +583,25 @@ export function formatPrismuxMcpToolDisplayName(toolName: string): string {
   const mcpMatch = /^mcp__(?<server>.+?)__(?<tool>.+)$/i.exec(trimmed);
   if (mcpMatch?.groups?.server && mcpMatch.groups.tool) {
     const { server, tool: rawTool } = mcpMatch.groups;
-    if (PRISMUX_MCP_SERVER_ALIASES.has(server.toLowerCase())) {
+    if (isPrismuxMcpServerName(server)) {
       const normalizedServer = normalizeLegacyServerName(server);
       const normalizedTool = normalizeLegacyToolIdUnderPrismuxServer(rawTool);
       return `mcp__${normalizedServer}__${normalizedTool}`;
     }
   }
 
+  const singleUnderscoreMatch =
+    /^mcp_(?<server>prismux[-_]direct|prismux|t3[-_]code[-_]direct|t3[-_]code)_(?<tool>.+)$/i.exec(
+      trimmed,
+    );
+  if (singleUnderscoreMatch?.groups?.server && singleUnderscoreMatch.groups.tool) {
+    const normalizedServer = normalizeLegacyServerName(singleUnderscoreMatch.groups.server);
+    const normalizedTool = normalizeLegacyToolIdUnderPrismuxServer(singleUnderscoreMatch.groups.tool);
+    return `mcp_${normalizedServer}_${normalizedTool}`;
+  }
+
   const namespaceMatch =
-    /^(?<server>prismux[-_]direct|prismux|t3[-_]code[-_]direct|t3-code|t3_code)(?<sep>[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
+    /^(?<server>prismux[-_]direct|prismux|t3[-_ ]code[-_ ]direct|t3[-_ ]code)(?<sep>[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
       trimmed,
     );
   if (namespaceMatch?.groups?.server && namespaceMatch.groups.sep && namespaceMatch.groups.tool) {
@@ -572,6 +620,52 @@ export function formatPrismuxMcpToolDisplayName(toolName: string): string {
   if (normalizedBare !== trimmed) return normalizedBare;
 
   return toolName;
+}
+
+/**
+ * Extracts the canonical bare tool identifier for a Prismux MCP tool call
+ * (stripping `prismux.` / `prismux-direct.` / `mcp__prismux__` / legacy `t3-code*`
+ * prefixes and normalizing legacy `t3_*` tool names to `prismux_*`).
+ * Returns `null` when `toolName` does not belong to Prismux's MCP server.
+ */
+export function extractPrismuxMcpBareToolName(toolName: string | null | undefined): string | null {
+  if (toolName == null) return null;
+  const trimmed = normalizePrismuxMcpToolLabel(toolName);
+  if (trimmed.length === 0) return null;
+
+  const knownId = resolvePrismuxMcpToolId(trimmed);
+  if (knownId !== null) return knownId;
+
+  const mcpMatch = /^mcp__(?<server>.+?)__(?<tool>.+)$/i.exec(trimmed);
+  if (mcpMatch?.groups?.server && mcpMatch.groups.tool) {
+    return isPrismuxMcpServerName(mcpMatch.groups.server)
+      ? normalizeLegacyToolIdUnderPrismuxServer(mcpMatch.groups.tool)
+      : null;
+  }
+
+  const singleUnderscoreMatch =
+    /^mcp_(?<server>prismux[-_]direct|prismux|t3[-_]code[-_]direct|t3[-_]code)_(?<tool>.+)$/i.exec(
+      trimmed,
+    );
+  if (singleUnderscoreMatch?.groups?.tool) {
+    return normalizeLegacyToolIdUnderPrismuxServer(singleUnderscoreMatch.groups.tool);
+  }
+
+  const namespaceMatch =
+    /^(?<server>prismux[-_]direct|prismux|t3[-_ ]code[-_ ]direct|t3[-_ ]code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
+      trimmed,
+    );
+  if (namespaceMatch?.groups?.tool) {
+    return normalizeLegacyToolIdUnderPrismuxServer(namespaceMatch.groups.tool);
+  }
+
+  const threadScopedMatch = /^(?:prismux|t3-code)-(?<scope>[^_]+)_(?<tool>.+)$/i.exec(trimmed);
+  if (threadScopedMatch?.groups?.tool) {
+    return normalizeLegacyToolIdUnderPrismuxServer(threadScopedMatch.groups.tool);
+  }
+
+  if (/^prismux_[a-z0-9_]+$/i.test(trimmed)) return trimmed;
+  return null;
 }
 
 function normalizePrismuxMcpToolLabel(value: string): string {
@@ -603,15 +697,13 @@ function parsePrismuxMcpToolName(value: string): string | null {
   const mcpMatch = /^mcp__(?<server>.+?)__(?<tool>.+)$/i.exec(label);
   if (mcpMatch?.groups) {
     const { server, tool } = mcpMatch.groups;
-    return server !== undefined &&
-      tool !== undefined &&
-      PRISMUX_MCP_SERVER_ALIASES.has(server.toLowerCase())
+    return server !== undefined && tool !== undefined && isPrismuxMcpServerName(server)
       ? normalizeLegacyPrismuxToolId(tool)
       : null;
   }
 
   const namespaceMatch =
-    /^(?<server>prismux[-_]direct|prismux|t3[-_]code[-_]direct|t3-code|t3_code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
+    /^(?<server>prismux[-_]direct|prismux|t3[-_ ]code[-_ ]direct|t3[-_ ]code)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(
       label,
     );
   if (namespaceMatch?.groups?.tool !== undefined) {

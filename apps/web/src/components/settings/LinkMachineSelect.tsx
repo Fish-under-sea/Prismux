@@ -11,7 +11,7 @@ import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 
-const PRISMUX_CONNECT_NAME = "T3 Connect";
+const PRISMUX_CONNECT_NAME = "Prismux Connect";
 
 /**
  * Shown wherever a link goes to an address this app does not already have for a

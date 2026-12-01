@@ -12,7 +12,13 @@ import type {
 } from "@prismux/core-contracts";
 import type { KnownTerminalSession } from "@prismux/client-runtime/state/terminal";
 import { formatSubagentDisplayTitle } from "@prismux/client-runtime/state/subagent-display";
-import { resolvePrismuxMcpToolDefinition } from "@prismux/core-shared/prismuxMcpToolPresentation";
+import {
+  extractPrismuxMcpBareToolName,
+  formatPrismuxMcpToolDisplayName,
+  normalizePrismuxMcpServerKey,
+  resolvePrismuxMcpToolDefinition,
+  resolvePrismuxMcpToolId,
+} from "@prismux/core-shared/prismuxMcpToolPresentation";
 import { isTodoPlanStale } from "../chat/AgyTodoChecklist.logic";
 import { normalizeBtwDisplayTitle } from "../chat/btwMode";
 
@@ -1607,11 +1613,13 @@ export function extractOverviewUsedSkills(input: {
 }
 
 function normalizeMcpServerKey(raw: string): string {
-  return raw.trim().toLowerCase().replace(/\s+/g, "-");
+  return normalizePrismuxMcpServerKey(raw);
 }
 
 function formatMcpDisplayName(rawTool: string): string {
-  return rawTool.trim().replace(/^prismux_/, "");
+  return formatPrismuxMcpToolDisplayName(rawTool)
+    .trim()
+    .replace(/^(?:prismux|t3)_/i, "");
 }
 
 function extractInjectedMcpServersFromText(text: string): ReadonlyArray<string> {
@@ -1678,17 +1686,25 @@ export function extractOverviewMcpUsage(input: {
   }) => {
     const normKey = normalizeMcpServerKey(entry.key);
     if (!normKey) return;
+    const isPrismux = normKey === "prismux";
+    const resolvedName = isPrismux ? "Prismux" : entry.name.trim() || normKey;
+    const resolvedSource: OverviewMcpServerItem["source"] =
+      isPrismux && entry.source !== "notice" ? "prismux" : entry.source;
     const existing = injectedByKey.get(normKey);
     if (!existing) {
       injectedByKey.set(normKey, {
         id: `mcp-server:${normKey}`,
         key: normKey,
-        name: entry.name.trim() || normKey,
-        source: entry.source,
+        name: resolvedName,
+        source: resolvedSource,
         ...(entry.toolCount !== undefined ? { toolCount: entry.toolCount } : {}),
         ...(entry.statusLabel !== undefined ? { statusLabel: entry.statusLabel } : {}),
       });
       return;
+    }
+    if (isPrismux) {
+      existing.name = "Prismux";
+      if (existing.source !== "notice") existing.source = "prismux";
     }
     if (entry.toolCount !== undefined) {
       existing.toolCount = Math.max(existing.toolCount ?? 0, entry.toolCount);
@@ -1706,12 +1722,18 @@ export function extractOverviewMcpUsage(input: {
     readonly source?: OverviewMcpServerItem["source"];
   }) => {
     const serverKey = normalizeMcpServerKey(entry.serverKey);
-    const toolName = entry.toolName.trim();
+    const isPrismux = serverKey === "prismux";
+    const resolvedServerName = isPrismux ? "Prismux" : entry.serverName.trim() || serverKey;
+    const rawTrimmed = entry.toolName.trim();
+    const toolName = isPrismux
+      ? (extractPrismuxMcpBareToolName(rawTrimmed) ??
+        formatPrismuxMcpToolDisplayName(rawTrimmed).trim().replace(/^t3_/i, "prismux_"))
+      : rawTrimmed;
     if (!serverKey || !toolName) return;
     upsertInjected({
       key: serverKey,
-      name: entry.serverName,
-      source: entry.source ?? (serverKey === "prismux" ? "prismux" : "called"),
+      name: resolvedServerName,
+      source: entry.source ?? (isPrismux ? "prismux" : "called"),
     });
     const callKey = `${serverKey}:${toolName.toLowerCase()}`;
     const mappedStatus: OverviewMcpToolCallItem["status"] =
@@ -1728,7 +1750,7 @@ export function extractOverviewMcpUsage(input: {
       calledByKey.set(callKey, {
         id: `mcp-call:${callKey}`,
         serverKey,
-        serverName: entry.serverName.trim() || serverKey,
+        serverName: resolvedServerName,
         toolName,
         displayName: formatMcpDisplayName(toolName),
         count: 1,
@@ -1827,8 +1849,12 @@ export function extractOverviewMcpUsage(input: {
       continue;
     }
 
-    // 4. Prismux gateway `prismux_invoke` (unwrap inner target tool name)
-    if (rawToolName.toLowerCase() === "prismux_invoke") {
+    // 4. Prismux gateway `prismux_invoke` (including legacy `t3_invoke` / prefixed forms)
+    const canonicalPrismuxToolId = resolvePrismuxMcpToolId(rawToolName);
+    if (
+      rawToolName.toLowerCase() === "prismux_invoke" ||
+      canonicalPrismuxToolId === "prismux_invoke"
+    ) {
       const innerTool = readRecordString(inputRec, ["tool", "toolName", "name"]) ?? "prismux_invoke";
       recordToolCall({
         serverKey: "prismux",
@@ -1840,17 +1866,19 @@ export function extractOverviewMcpUsage(input: {
       continue;
     }
 
-    // 5. Prismux built-in MCP tools (`tool_search`, `prismux_*`, or registered definitions)
+    // 5. Prismux built-in MCP tools (`tool_search`, `prismux_*`, or legacy `t3-code.*` definitions)
+    const prismuxBareTool = extractPrismuxMcpBareToolName(rawToolName);
     if (
       rawToolName.length > 0 &&
       (rawToolName === "tool_search" ||
         rawToolName.startsWith("prismux_") ||
+        prismuxBareTool !== null ||
         resolvePrismuxMcpToolDefinition(rawToolName) !== null)
     ) {
       recordToolCall({
         serverKey: "prismux",
         serverName: "Prismux",
-        toolName: rawToolName,
+        toolName: prismuxBareTool ?? rawToolName,
         status: item.status,
         source: "prismux",
       });

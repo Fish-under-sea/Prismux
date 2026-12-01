@@ -255,6 +255,11 @@ export interface RpcMethodMap {
     };
     result: { slot: ChiefThreadSlotState };
   };
+  "core.status": {
+    params: Record<string, never>;
+    result: { status: T3BridgeStatus };
+  };
+  /** @deprecated Legacy alias kept for backward compatibility; prefer `"core.status"`. */
   "t3.status": {
     params: Record<string, never>;
     result: { status: T3BridgeStatus };

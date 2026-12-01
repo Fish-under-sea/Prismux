@@ -703,6 +703,8 @@ function summaryActionPriority(action: ToolGroupAction | PrismuxMcpToolSummaryAc
     case "attachment-prepare":
     case "attachment-discard":
     case "attachment-send":
+    case "memory-save":
+    case "memory-forget":
       return 0;
     case "other":
     case "update":

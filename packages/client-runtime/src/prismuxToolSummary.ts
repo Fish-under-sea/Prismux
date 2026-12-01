@@ -1804,6 +1804,72 @@ export function summarizePrismuxToolCalls(
           );
       break;
     }
+    case "memory-search": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg("{count, plural, one {Searched memory {count} time} other {Searched memory {count} times}}", {
+              count,
+            }),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to search memory {count} time} other {Tried to search memory {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "memory-save": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg("{count, plural, one {Saved {count} memory entry} other {Saved {count} memory entries}}", {
+              count,
+            }),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to save {count} memory entry} other {Tried to save {count} memory entries}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "memory-forget": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Forgot {count} memory entry} other {Forgot {count} memory entries}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to forget {count} memory entry} other {Tried to forget {count} memory entries}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "memory-context": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg(
+              "{count, plural, one {Read memory context {count} time} other {Read memory context {count} times}}",
+              { count },
+            ),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to read memory context {count} time} other {Tried to read memory context {count} times}}",
+              { count },
+            ),
+          );
+      break;
+    }
   }
   return { label, failedCount };
 }

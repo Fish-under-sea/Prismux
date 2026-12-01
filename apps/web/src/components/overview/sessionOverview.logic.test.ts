@@ -1096,4 +1096,104 @@ describe("sessionOverview.logic", () => {
     expect(isOverviewSectionVisible(loaded, "links")).toBe(true);
     expect(isOverviewSectionVisible(loaded, "usedSkills")).toBe(true);
   });
+
+  it("normalizes historical t3-code.* and prismux-direct.* MCP calls cleanly under Prismux without legacy prefix leakage", () => {
+    const projection = createBaseProjection({
+      turnItems: [
+        {
+          id: TurnItemId.make("ctx-legacy-mcp"),
+          type: "context_injection",
+          sourceKind: "system",
+          label: "MCP servers",
+          content: "<mcp_servers>\n# t3-code\n# prismux-direct\n</mcp_servers>",
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("legacy-caps"),
+          type: "dynamic_tool",
+          toolName: "t3-code.orchestrator_capabilities",
+          input: {},
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("legacy-delegate-1"),
+          type: "dynamic_tool",
+          toolName: "t3-code.delegate_task",
+          input: { task: "audit" },
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("new-delegate-2"),
+          type: "dynamic_tool",
+          toolName: "prismux-direct.delegate_task",
+          input: { task: "verify" },
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("claude-delegate-3"),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__delegate_task",
+          input: { task: "review" },
+          status: "running",
+        } as never,
+        {
+          id: TurnItemId.make("legacy-invoke"),
+          type: "dynamic_tool",
+          toolName: "t3-code.t3_invoke",
+          input: { tool: "t3_thread_send" },
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("memory-tool"),
+          type: "dynamic_tool",
+          toolName: "prismux.prismux_memory_search",
+          input: { query: "theme" },
+          status: "completed",
+        } as never,
+      ],
+    });
+
+    const mcp = extractOverviewMcpUsage({ projection });
+    expect(mcp.injected).toEqual([
+      expect.objectContaining({ key: "prismux", name: "Prismux", source: "prismux" }),
+    ]);
+    expect(mcp.called).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          serverKey: "prismux",
+          serverName: "Prismux",
+          toolName: "delegate_task",
+          displayName: "delegate_task",
+          count: 3,
+          status: "running",
+        }),
+        expect.objectContaining({
+          serverKey: "prismux",
+          serverName: "Prismux",
+          toolName: "orchestrator_capabilities",
+          displayName: "orchestrator_capabilities",
+          count: 1,
+        }),
+        expect.objectContaining({
+          serverKey: "prismux",
+          serverName: "Prismux",
+          toolName: "prismux_thread_send",
+          displayName: "thread_send",
+          count: 1,
+        }),
+        expect.objectContaining({
+          serverKey: "prismux",
+          serverName: "Prismux",
+          toolName: "prismux_memory_search",
+          displayName: "memory_search",
+          count: 1,
+        }),
+      ]),
+    );
+    expect(mcp.totalCallCount).toBe(6);
+    for (const call of mcp.called) {
+      expect(call.displayName).not.toMatch(/t3[-_]?code|prismux[-_]?direct/i);
+      expect(call.toolName).not.toMatch(/t3[-_]?code|prismux[-_]?direct/i);
+    }
+  });
 });

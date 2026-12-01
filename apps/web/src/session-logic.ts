@@ -19,6 +19,7 @@ import {
 } from "@prismux/core-contracts";
 import { extractToolActivityPresentation } from "@prismux/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@prismux/core-shared/toolActivity";
+import { formatPrismuxMcpToolDisplayName } from "@prismux/core-shared/prismuxMcpToolPresentation";
 import { formatReadToolLabel, formatSearchToolLabel } from "@prismux/core-shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@prismux/core-shared/htmlRender";
 import { turnItemDetailRevision } from "@prismux/client-runtime/work-log/item-detail";
@@ -476,6 +477,8 @@ function projectedWorkEntry(
         itemType: "dynamic_tool_call",
         data: { toolName: item.toolName ?? undefined, input: item.input },
       });
+      const displayToolName =
+        item.toolName != null ? formatPrismuxMcpToolDisplayName(item.toolName) : undefined;
       const [readPath] = collectToolFilePaths({ input: item.input });
       return {
         ...common,
@@ -485,11 +488,11 @@ function projectedWorkEntry(
             ? formatReadToolLabel(readPath ?? "", 0, resolve)
             : classified === "search"
               ? (formatSearchToolLabel({ input: item.input }, resolve) ??
-                item.toolName ??
+                displayToolName ??
                 resolve(msg("Tool call", { $context: "noun" })))
-              : (item.toolName ?? resolve(msg("Tool call", { $context: "noun" })))),
+              : (displayToolName ?? resolve(msg("Tool call", { $context: "noun" })))),
         toolTitle:
-          title ?? item.toolName ?? resolve(msg("Tool", { $context: "noun, a tool title" })),
+          title ?? displayToolName ?? resolve(msg("Tool", { $context: "noun, a tool title" })),
         toolData: { input: item.input, output: item.output },
       };
     }
