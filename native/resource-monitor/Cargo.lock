@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "prismux-resource-monitor"
-version = "0.2.8-rc.3"
+version = "0.2.9-rc.1"
 dependencies = [
  "serde",
  "serde_json",
