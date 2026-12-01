@@ -2610,7 +2610,80 @@ async function parseDshUsageFileRecordsAsync(
 }
 
 /**
- * Asynchronously scans `<dshHome>/sessions/*\/*\/session*.jsonl(.zstd)?` for historical DSH usage,
+ * Read-only loader returning all cached DSH usage file entries from `dsh-usage-cache-v1.json`
+ * (including sessions whose files were later deleted from disk), used by Prismux's persistent
+ * usage ledger backfill to rescue historical records without mutating the disk cache.
+ */
+export async function readPersistedDshUsageCacheFilesAsync(
+  cachePath?: string,
+): Promise<ReadonlyArray<DshUsageScannedFile>> {
+  const resolvedPath =
+    typeof cachePath === "string" && cachePath.trim().length > 0
+      ? cachePath.trim()
+      : resolveDefaultDshUsageCachePath();
+  if (resolvedPath === undefined) return [];
+  const loaded = await loadPersistedDshUsageCacheAsync(resolvedPath);
+  if (!loaded.valid) return [];
+  return loaded.entries.map((entry) => ({
+    path: entry.filePath,
+    records: entry.records,
+  }));
+}
+
+async function collectDshSessionTargets(
+  rootDir: string,
+  targets: Array<{ readonly sessionDirPath: string; readonly fallbackSessionId: string }>,
+  seenDirs: Set<string>,
+): Promise<{ readonly missing: boolean; readonly error: boolean }> {
+  let topEntries: ReadonlyArray<NodeFS.Dirent>;
+  try {
+    topEntries = await NodeFSP.readdir(rootDir, { withFileTypes: true });
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+    const missing = code === "ENOENT" || code === "ENOTDIR";
+    return { missing, error: !missing };
+  }
+
+  let error = false;
+  for (const entry of topEntries) {
+    if (!entry.isDirectory()) continue;
+    const childPath = NodePath.join(rootDir, entry.name);
+    // Support both `<root>/<project>/<session>/session*.jsonl(.zstd)` and
+    // flat `<root>/<session>/session*.jsonl(.zstd)` (used by `dsh-session-archive/`).
+    const directMatch = await findBestSessionFileInDirAsync(childPath);
+    if (directMatch !== undefined) {
+      if (!seenDirs.has(childPath)) {
+        seenDirs.add(childPath);
+        targets.push({ sessionDirPath: childPath, fallbackSessionId: entry.name });
+      }
+      continue;
+    }
+
+    let subEntries: ReadonlyArray<NodeFS.Dirent>;
+    try {
+      subEntries = await NodeFSP.readdir(childPath, { withFileTypes: true });
+    } catch {
+      error = true;
+      continue;
+    }
+
+    for (const sessionEntry of subEntries) {
+      if (!sessionEntry.isDirectory()) continue;
+      const sessionDirPath = NodePath.join(childPath, sessionEntry.name);
+      if (seenDirs.has(sessionDirPath)) continue;
+      seenDirs.add(sessionDirPath);
+      targets.push({
+        sessionDirPath,
+        fallbackSessionId: sessionEntry.name,
+      });
+    }
+  }
+  return { missing: false, error };
+}
+
+/**
+ * Asynchronously scans `<dshHome>/sessions/*\/*\/session*.jsonl(.zstd)?` AND
+ * `<dshHome>/dsh-session-archive/**\/session*.jsonl(.zstd)?` for historical DSH usage,
  * returning per-file `UsageRecord` batches suitable for `UsageService` (`kind: "scan"`).
  * Skips files whose `mtimeMs < sinceMs`, reuses the single `stat` returned by file discovery,
  * and persists unchanged `(filePath, mtimeMs, size)` parses across restarts.
@@ -2619,6 +2692,7 @@ export async function scanDshUsageFiles(
   input: ScanDshUsageInput,
 ): Promise<DshUsageScanFilesResult> {
   const sessionsDir = NodePath.join(input.dshHome, "sessions");
+  const archiveDir = NodePath.join(input.dshHome, "dsh-session-archive");
   const sinceMs = input.sinceMs;
   const untilMs = input.untilMs;
   const resolvedCachePath =
@@ -2658,40 +2732,17 @@ export async function scanDshUsageFiles(
     }
   }
 
-  let projectEntries: ReadonlyArray<NodeFS.Dirent>;
-  try {
-    projectEntries = await NodeFSP.readdir(sessionsDir, { withFileTypes: true });
-  } catch (cause) {
-    const code = (cause as NodeJS.ErrnoException | undefined)?.code;
-    const missing = code === "ENOENT" || code === "ENOTDIR";
-    return { sessionsDir, missing, error: !missing, files: [] };
-  }
-
   const sessionTargets: Array<{
     readonly sessionDirPath: string;
     readonly fallbackSessionId: string;
   }> = [];
-  let error = false;
-
-  for (const projectEntry of projectEntries) {
-    if (!projectEntry.isDirectory()) continue;
-    const projectPath = NodePath.join(sessionsDir, projectEntry.name);
-    let sessionEntries: ReadonlyArray<NodeFS.Dirent>;
-    try {
-      sessionEntries = await NodeFSP.readdir(projectPath, { withFileTypes: true });
-    } catch {
-      error = true;
-      continue;
-    }
-
-    for (const sessionEntry of sessionEntries) {
-      if (!sessionEntry.isDirectory()) continue;
-      sessionTargets.push({
-        sessionDirPath: NodePath.join(projectPath, sessionEntry.name),
-        fallbackSessionId: sessionEntry.name,
-      });
-    }
+  const seenDirs = new Set<string>();
+  const liveScan = await collectDshSessionTargets(sessionsDir, sessionTargets, seenDirs);
+  const archiveScan = await collectDshSessionTargets(archiveDir, sessionTargets, seenDirs);
+  if (liveScan.missing && archiveScan.missing) {
+    return { sessionsDir, missing: true, error: false, files: [] };
   }
+  const error = liveScan.error || archiveScan.error;
 
   const results: Array<DshUsageScannedFile | undefined> = Array.from({
     length: sessionTargets.length,
@@ -2747,6 +2798,22 @@ export async function scanDshUsageFiles(
     error,
     files: results.filter((entry): entry is DshUsageScannedFile => entry !== undefined),
   };
+}
+
+/**
+ * Reads all granular `UsageRecord` entries for a single DSH session file (used by
+ * `NativeSessionCleanupService` to flush step-level usage into `UsageLedgerStore`
+ * immediately before deleting the local session directory).
+ */
+export async function readDshSingleSessionUsageRecordsAsync(
+  dshHome: string,
+  sessionId: string,
+  cwd?: string,
+): Promise<{ readonly filePath: string; readonly records: ReadonlyArray<UsageRecord> } | undefined> {
+  const filePath = findDshSessionFile(dshHome, sessionId, cwd);
+  if (filePath === undefined) return undefined;
+  const records = await parseDshUsageFileRecordsAsync(filePath, sessionId.trim());
+  return { filePath, records };
 }
 
 /**

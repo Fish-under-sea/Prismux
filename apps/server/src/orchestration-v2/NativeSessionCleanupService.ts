@@ -1,11 +1,23 @@
 import type { ProviderInstanceId, ThreadId } from "@prismux/core-contracts";
+import {
+  readDshSingleSessionUsageRecordsAsync,
+  resolveDshHomeDir,
+} from "@prismux/provider-acp-registry/server";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import {
+  loadCatalogDisplayNamesFromDir,
+} from "../usage/usageCatalogDisplayNames.ts";
+import {
+  UsageLedgerStore,
+  type UsageLedgerWriteRecord,
+} from "../usage/UsageLedgerStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 export interface DeleteNativeSessionInput {
@@ -29,6 +41,8 @@ export const layer = Layer.effect(
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectService = yield* ProjectService.ProjectService;
+    const usageLedgerOption = yield* Effect.serviceOption(UsageLedgerStore);
+    const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
 
     const resolveCwd = Effect.fn("NativeSessionCleanupService.resolveCwd")(function* (
       input: DeleteNativeSessionInput,
@@ -64,6 +78,58 @@ export const layer = Layer.effect(
           .pipe(Effect.orElseSucceed(() => undefined));
         if (instance === undefined) return;
         const cwd = yield* resolveCwd(input);
+
+        // Flush session usage into the persistent SQLite ledger BEFORE removing upstream session
+        // files so deleted threads/sessions never erase historical token & cost records.
+        if (Option.isSome(usageLedgerOption)) {
+          const ledger = usageLedgerOption.value;
+          yield* Effect.gen(function* () {
+            const catalogLookup = Option.isSome(serverConfigOption)
+              ? yield* Effect.promise(() =>
+                  loadCatalogDisplayNamesFromDir(serverConfigOption.value.providerStatusCacheDir),
+                )
+              : undefined;
+
+            if (instance.driverKind === "acpRegistry") {
+              const dshHome = resolveDshHomeDir();
+              const singleSession = yield* Effect.promise(() =>
+                readDshSingleSessionUsageRecordsAsync(dshHome, nativeSessionId, cwd),
+              );
+              if (singleSession !== undefined && singleSession.records.length > 0) {
+                const writeBatch: Array<UsageLedgerWriteRecord> = singleSession.records.map(
+                  (record, idx) => ({
+                    provider: record.provider,
+                    recordKey:
+                      record.dedupeKey ??
+                      `${record.provider}\0${record.sessionId}\0${record.timestampMs}\0${record.model}\0${record.totals.uncachedInputTokens}:${record.totals.cachedInputTokens}:${record.totals.cacheCreationTokens}:${record.totals.outputTokens}:${record.totals.reasoningTokens}#${idx + 1}`,
+                    sourceOrigin: "scan",
+                    sessionId: record.sessionId,
+                    threadId: input.threadId,
+                    providerInstanceId: input.providerInstanceId,
+                    sourceDir: dshHome,
+                    timestampMs: record.timestampMs,
+                    model: record.model,
+                    rateModel: record.rateModel ?? null,
+                    catalogDisplayName: catalogLookup?.get(record.provider, record.model) ?? null,
+                    uncachedInputTokens: record.totals.uncachedInputTokens,
+                    cachedInputTokens: record.totals.cachedInputTokens,
+                    cacheCreationTokens: record.totals.cacheCreationTokens,
+                    cacheCreation1hTokens: record.cacheCreation1hTokens ?? 0,
+                    outputTokens: record.totals.outputTokens,
+                    reasoningTokens: record.totals.reasoningTokens,
+                    reportedCostUsd: record.reportedCostUsd,
+                    speed: record.speed,
+                    ttftMs: record.ttftMs ?? null,
+                    durationMs: record.durationMs ?? null,
+                  }),
+                );
+                yield* ledger.upsertRecords(writeBatch);
+              }
+            }
+
+            yield* ledger.flushThreadProviderTurns(input.threadId, catalogLookup);
+          }).pipe(Effect.timeout("2 seconds"), Effect.ignoreCause);
+        }
 
         const onCleanupFailure = (cause: unknown) =>
           Effect.logWarning("orchestration-v2.native-session-delete-failed", {

@@ -18,15 +18,18 @@ import {
   type RuntimeRequestId,
   ThreadId,
 } from "@prismux/core-contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@prismux/core-shared/AgentScope";
 import { modelSelectionsEqual } from "@prismux/core-shared/model";
+import * as ServerConfig from "../config.ts";
 import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
@@ -34,6 +37,16 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import {
+  buildLiveTurnLedgerRecord,
+  mapDriverToUsageProvider,
+  UsageLedgerStore,
+} from "../usage/UsageLedgerStore.ts";
+import {
+  buildCatalogDisplayNameLookup,
+  loadCatalogDisplayNamesFromDir,
+  type CatalogDisplayNameLookup,
+} from "../usage/usageCatalogDisplayNames.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@prismux/provider-core/server/IdAllocator";
@@ -258,8 +271,24 @@ export const layer: Layer.Layer<
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const usageLimitResets = yield* UsageLimitResetFallback;
+    const usageLedgerOption = yield* Effect.serviceOption(UsageLedgerStore);
+    const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
+    let cachedCatalog: { readonly loadedAtMs: number; readonly lookup: CatalogDisplayNameLookup } = {
+      loadedAtMs: -Infinity,
+      lookup: buildCatalogDisplayNameLookup([]),
+    };
+    const readCatalogLookup = Effect.gen(function* () {
+      if (Option.isNone(serverConfigOption)) return cachedCatalog.lookup;
+      const now = yield* Clock.currentTimeMillis;
+      if (now - cachedCatalog.loadedAtMs < 5_000) return cachedCatalog.lookup;
+      const lookup = yield* Effect.promise(() =>
+        loadCatalogDisplayNamesFromDir(serverConfigOption.value.providerStatusCacheDir),
+      );
+      cachedCatalog = { loadedAtMs: now, lookup };
+      return lookup;
+    });
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -913,6 +942,35 @@ export const layer: Layer.Layer<
                       ? {}
                       : { context: input.analyticsContext }),
                   });
+                  if (Option.isSome(usageLedgerOption)) {
+                    const catalogLookup = yield* readCatalogLookup;
+                    const usageProvider = mapDriverToUsageProvider(
+                      input.event.driver,
+                      input.providerInstanceId,
+                    );
+                    const modelHint =
+                      providerTurn.turnTokenUsage?.models?.find((m) => m.trim().length > 0) ??
+                      input.analyticsContext?.modelSelection.model;
+                    const fallbackTimestampMs = yield* Clock.currentTimeMillis;
+                    const ledgerRecord = buildLiveTurnLedgerRecord({
+                      driver: input.event.driver,
+                      providerInstanceId: input.providerInstanceId,
+                      providerSessionId: input.providerSessionId,
+                      threadId: input.event.threadId ?? input.threadId,
+                      providerTurn,
+                      modelSelection: input.analyticsContext?.modelSelection,
+                      catalogDisplayName:
+                        modelHint !== undefined
+                          ? catalogLookup.get(usageProvider, modelHint)
+                          : undefined,
+                      fallbackTimestampMs,
+                    });
+                    if (ledgerRecord !== null) {
+                      yield* usageLedgerOption.value
+                        .upsertRecords([ledgerRecord])
+                        .pipe(Effect.ignoreCause);
+                    }
+                  }
                 }),
               ),
               (effect) =>

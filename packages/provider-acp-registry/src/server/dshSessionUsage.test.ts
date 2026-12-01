@@ -20,6 +20,7 @@ import {
   formatDshModelId,
   makeDshTurnUsageWatcher,
   makeDshUsageFileCache,
+  readPersistedDshUsageCacheFilesAsync,
   resolveDefaultDshUsageCachePath,
   resolveDshHomeDir,
   scanDshUsageFiles,
@@ -1829,6 +1830,83 @@ describe("dshSessionUsage", () => {
       expect(deletedLone.deleted).toBe(true);
       expect(NodeFS.existsSync(loneSessionDir)).toBe(false);
       expect(NodeFS.existsSync(loneProjectDir)).toBe(false);
+    });
+  });
+
+  describe("archive directory scanning and persisted cache backfill", () => {
+    it("scans both sessions/ and dsh-session-archive/ (nested and flat) and exports persisted cache records for backfill", async () => {
+      const dshHome = createTempDir("dsh-archive-");
+      const cachePath = NodePath.join(createTempDir("dsh-cache-"), DSH_USAGE_DISK_CACHE_FILE_NAME);
+      const baseNow = Date.parse("2026-11-28T12:00:00Z");
+      const tActive = baseNow - 2_000;
+      const tArchiveNested = baseNow - 4_000;
+      const tArchiveFlat = baseNow - 6_000;
+
+      const writeSession = (dir: string, sessionId: string, time: number, model: string, input: number) => {
+        NodeFS.mkdirSync(dir, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(dir, "session.jsonl.zstd"),
+          compressFrame([
+            { type: "session", version: 4, id: sessionId, createdAt: time - 100 },
+            {
+              seq: 1,
+              type: "step/start",
+              time,
+              data: { turn: 1, step: 1 },
+            },
+            {
+              seq: 2,
+              type: "assistant/message",
+              time: time + 50,
+              data: {
+                turn: 1,
+                step: 1,
+                usage: { inputTokens: input, outputTokens: 25, totalTokens: input + 25 },
+                message: { source: { provider: "magpie", model }, content: [] },
+              },
+            },
+          ]),
+        );
+      };
+
+      const activeDir = NodePath.join(dshHome, "sessions", "proj-a", "sess-active");
+      const archiveNestedDir = NodePath.join(
+        dshHome,
+        "dsh-session-archive",
+        "proj-b",
+        "sess-archived-nested",
+      );
+      const archiveFlatDir = NodePath.join(dshHome, "dsh-session-archive", "sess-archived-flat");
+
+      writeSession(activeDir, "sess-active", tActive, "group/glm", 100);
+      writeSession(archiveNestedDir, "sess-archived-nested", tArchiveNested, "group/deepseek", 200);
+      writeSession(archiveFlatDir, "sess-archived-flat", tArchiveFlat, "deepseek-chat", 300);
+
+      const scan = await scanDshUsageFiles({
+        dshHome,
+        sinceMs: tArchiveFlat - 10_000,
+        cache: makeDshUsageFileCache(),
+        cachePath,
+      });
+
+      const bySession = new Map(
+        scan.files.flatMap((file) =>
+          file.records.map((record) => [record.sessionId, record] as const),
+        ),
+      );
+      expect(bySession.get("sess-active")?.model).toBe("group/glm");
+      expect(bySession.get("sess-archived-nested")?.model).toBe("group/deepseek");
+      expect(bySession.get("sess-archived-flat")?.model).toBe("deepseek-chat");
+
+      // Even after deleting the active session directory, readPersistedDshUsageCacheFilesAsync rescues it.
+      NodeFS.rmSync(activeDir, { recursive: true, force: true });
+      const cachedFiles = await readPersistedDshUsageCacheFilesAsync(cachePath);
+      const rescuedIds = new Set(
+        cachedFiles.flatMap((file) => file.records.map((record) => record.sessionId)),
+      );
+      expect(rescuedIds.has("sess-active")).toBe(true);
+      expect(rescuedIds.has("sess-archived-nested")).toBe(true);
+      expect(rescuedIds.has("sess-archived-flat")).toBe(true);
     });
   });
 });

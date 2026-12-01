@@ -1308,9 +1308,10 @@ describe("UsageService", () => {
           [first, 7],
           [second, 11],
         ] as const) {
-          await NodeFSP.mkdir(dir);
+          const conversationsDir = NodePath.join(dir, "conversations");
+          await NodeFSP.mkdir(conversationsDir, { recursive: true });
           const db = new NodeSqlite.DatabaseSync(
-            NodePath.join(dir, `${NodePath.basename(dir)}.db`),
+            NodePath.join(conversationsDir, `${NodePath.basename(dir)}.db`),
           );
           try {
             db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
@@ -1327,6 +1328,23 @@ describe("UsageService", () => {
             db.prepare("INSERT INTO steps VALUES (?, ?)").run(0, metadata);
           } finally {
             db.close();
+          }
+          // Sibling DBs outside `conversations/` (e.g. brain/state) must never be scanned.
+          const siblingDb = new NodeSqlite.DatabaseSync(NodePath.join(dir, "state.db"));
+          try {
+            siblingDb.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
+            const siblingMeta = new Uint8Array([
+              0x4a,
+              4,
+              0x10,
+              99,
+              0x18,
+              99,
+              ...Buffer.from("420608a087b7d306", "hex"),
+            ]);
+            siblingDb.prepare("INSERT INTO steps VALUES (?, ?)").run(0, siblingMeta);
+          } finally {
+            siblingDb.close();
           }
         }
       });
@@ -1357,7 +1375,7 @@ describe("UsageService", () => {
         [first, 7],
         [second, 11],
       ] as const) {
-        const root = yield* Effect.promise(() => NodeFSP.realpath(dir));
+        const root = yield* Effect.promise(() => NodeFSP.realpath(NodePath.join(dir, "conversations")));
         assert.include(roots, root);
         assert.strictEqual(
           summary.buckets

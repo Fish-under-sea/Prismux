@@ -33,6 +33,10 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import { AntigravityUsage } from "../provider/Drivers/AntigravityUsage.ts";
+import {
+  readPersistedDshUsageCacheFilesAsync,
+  resolveDefaultDshUsageCachePath,
+} from "@prismux/provider-acp-registry/server";
 import type { ProviderDriver } from "@prismux/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@prismux/provider-core/server/instanceEnvironment";
 import type {
@@ -41,7 +45,19 @@ import type {
   UsageRecord,
 } from "@prismux/provider-core/server/usage";
 import { BUNDLED_LITELLM_RATES_DOCUMENT } from "./bundledLitellmRates.ts";
+import {
+  ledgerRowToUsageRecord,
+  UsageLedgerStore,
+  type UsageLedgerOrigin,
+  type UsageLedgerSourceRow,
+  type UsageLedgerWriteRecord,
+} from "./UsageLedgerStore.ts";
 import { canonicalModelFilter, resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
+import {
+  buildCatalogDisplayNameLookup,
+  loadCatalogDisplayNamesFromDir,
+  type CatalogDisplayNameLookup,
+} from "./usageCatalogDisplayNames.ts";
 import {
   createOverrideRateTable,
   mergeRateTables,
@@ -69,7 +85,14 @@ import {
 } from "./usageScanCache.ts";
 import { serializeScanCacheWithWorker } from "./usageScanWorker.ts";
 
-const BUNDLED_LITELLM_RATES: RateTable = parseRateTable(BUNDLED_LITELLM_RATES_DOCUMENT);
+// Parse bundled LiteLLM rates lazily on first usage access instead of module load (cold-start win).
+let cachedBundledLitellmRates: RateTable | null = null;
+function getBundledLitellmRates(): RateTable {
+  if (cachedBundledLitellmRates === null) {
+    cachedBundledLitellmRates = parseRateTable(BUNDLED_LITELLM_RATES_DOCUMENT);
+  }
+  return cachedBundledLitellmRates;
+}
 
 const LITELLM_RATES_URL =
   "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
@@ -147,8 +170,19 @@ const encodeRatesCache = Schema.encodeEffect(Schema.fromJsonString(RatesCacheFil
 
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
-const encodeUsageRecordKey = Schema.encodeSync(ScanCacheJson);
 const CachedSource = Schema.Struct({ dir: Schema.String, volumeId: Schema.String });
+
+/**
+ * Deterministic zero-Schema-overhead key for shared-session dedupe (~7.5x faster than Schema.encodeSync).
+ */
+export function formatUsageRecordKey(record: UsageRecord): string {
+  const t = record.totals;
+  return `${record.provider}\0${record.sessionId}\0${record.timestampMs}\0${record.model}\0${t.uncachedInputTokens}:${t.cachedInputTokens}:${t.cacheCreationTokens}:${t.outputTokens}:${t.reasoningTokens}`;
+}
+
+function formatUsageRecordIdentity(record: UsageRecord): string {
+  return `${formatUsageRecordKey(record)}\0${record.rateModel ?? ""}\0${record.reportedCostUsd ?? ""}\0${record.dedupeKey ?? ""}`;
+}
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
@@ -221,6 +255,7 @@ export const make = Effect.gen(function* () {
     });
   const hostname = yield* HostProcess.Hostname;
   const readerContext = yield* Effect.context<BuiltInUsageReadersEnv>();
+  const usageLedgerOption = yield* Effect.serviceOption(UsageLedgerStore);
 
   const fileCache: ScanCache = new Map();
   // Reads from concurrent windows can still hold the original record after it is corrected.
@@ -281,12 +316,26 @@ export const make = Effect.gen(function* () {
       Effect.map((value) => value.trim() || hostname),
       Effect.orElseSucceed(() => hostname),
     ));
-  let rates: RateTable = BUNDLED_LITELLM_RATES;
+  let rates: RateTable = getBundledLitellmRates();
   let ratesFetchedAtMs: number | null = null;
   let ratesLastFailedAtMs: number | null = null;
-  let ratesStatus: UsagePricing["status"] =
-    BUNDLED_LITELLM_RATES.size > 0 ? "cached" : "unavailable";
+  let ratesStatus: UsagePricing["status"] = rates.size > 0 ? "cached" : "unavailable";
   const ratesLock = yield* Semaphore.make(1);
+
+  const CATALOG_CACHE_TTL_MS = 5_000;
+  let cachedCatalogLookup: { readonly loadedAtMs: number; readonly lookup: CatalogDisplayNameLookup } =
+    { loadedAtMs: -Infinity, lookup: buildCatalogDisplayNameLookup([]) };
+  const readCatalogDisplayNames = Effect.fn("UsageService.readCatalogDisplayNames")(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (now - cachedCatalogLookup.loadedAtMs < CATALOG_CACHE_TTL_MS) {
+      return cachedCatalogLookup.lookup;
+    }
+    const lookup = yield* Effect.promise(() =>
+      loadCatalogDisplayNamesFromDir(config.providerStatusCacheDir),
+    );
+    cachedCatalogLookup = { loadedAtMs: now, lookup };
+    return lookup;
+  });
 
   const pricing = (): UsagePricing => ({
     status: ratesStatus,
@@ -315,7 +364,7 @@ export const make = Effect.gen(function* () {
       Effect.map((saved) => {
         const parsed = parseRateTable(saved.document);
         if (parsed.size === 0) return;
-        rates = mergeRateTables(BUNDLED_LITELLM_RATES, parsed);
+        rates = mergeRateTables(getBundledLitellmRates(), parsed);
         ratesFetchedAtMs = saved.fetchedAtMs;
         ratesStatus = "cached";
       }),
@@ -340,7 +389,7 @@ export const make = Effect.gen(function* () {
       return;
     }
 
-    rates = mergeRateTables(BUNDLED_LITELLM_RATES, fetched.parsed);
+    rates = mergeRateTables(getBundledLitellmRates(), fetched.parsed);
     ratesFetchedAtMs = now;
     ratesLastFailedAtMs = null;
     ratesStatus = "fresh";
@@ -658,17 +707,7 @@ export const make = Effect.gen(function* () {
         failed: true,
       };
 
-    const identity = (record: UsageRecord) =>
-      encodeUsageRecordKey([
-        record.provider,
-        record.sessionId,
-        record.timestampMs,
-        record.model,
-        record.rateModel,
-        record.totals,
-        record.reportedCostUsd,
-        record.dedupeKey,
-      ]);
+    const identity = formatUsageRecordIdentity;
     if (!parsed.resumed && cached !== undefined && cached.provider === provider) {
       // A whole-file re-parse re-emits saved requests unresolved. Keep their saved tier
       // corrections, since the history that resolved them may no longer be available.
@@ -883,6 +922,119 @@ export const make = Effect.gen(function* () {
     return scanned;
   });
 
+  const LEDGER_BACKFILL_META_KEY = "backfill_v1_done";
+
+  const recordToLedgerWrite = (input: {
+    readonly record: UsageRecord;
+    readonly recordKey: string;
+    readonly sourceOrigin: UsageLedgerOrigin;
+    readonly sourceDir: string;
+    readonly catalogLookup: CatalogDisplayNameLookup;
+  }): UsageLedgerWriteRecord => {
+    const { record, recordKey, sourceOrigin, sourceDir, catalogLookup } = input;
+    return {
+      provider: record.provider,
+      recordKey,
+      sourceOrigin,
+      sessionId: record.sessionId,
+      sourceDir,
+      timestampMs: record.timestampMs,
+      model: record.model,
+      rateModel: record.rateModel ?? null,
+      catalogDisplayName: catalogLookup.get(record.provider, record.model) ?? null,
+      uncachedInputTokens: record.totals.uncachedInputTokens,
+      cachedInputTokens: record.totals.cachedInputTokens,
+      cacheCreationTokens: record.totals.cacheCreationTokens,
+      cacheCreation1hTokens: record.cacheCreation1hTokens ?? 0,
+      outputTokens: record.totals.outputTokens,
+      reasoningTokens: record.totals.reasoningTokens,
+      reportedCostUsd: record.reportedCostUsd,
+      speed: record.speed,
+      ttftMs: record.ttftMs ?? null,
+      durationMs: record.durationMs ?? null,
+    };
+  };
+
+  // One-time idempotent historical backfill into `usage_ledger_records` rescuing deleted DSH
+  // sessions from `dsh-usage-cache-v1.json`, `usage-scan-cache`, and `provider_turns`, plus
+  // rewriting any legacy `antigravity-model-<id>` placeholder rows.
+  const ensureLedgerBackfilled = yield* Effect.cached(
+    Effect.gen(function* () {
+      if (Option.isNone(usageLedgerOption)) return;
+      const ledger = usageLedgerOption.value;
+      yield* ledger.repairAntigravityPlaceholders();
+      const alreadyDone = yield* ledger.getMeta(LEDGER_BACKFILL_META_KEY);
+      if (alreadyDone === "1") return;
+
+      const catalogLookup = yield* readCatalogDisplayNames();
+      const backfillBatch: Array<UsageLedgerWriteRecord> = [];
+
+      // 1. Rescue persisted DSH disk cache (`dsh-usage-cache-v1.json`), which may contain
+      //    billions of tokens from sessions already deleted from `~/.dsh/sessions`.
+      const dshCachePath = resolveDefaultDshUsageCachePath(hostEnvironment, hostPlatform);
+      if (dshCachePath !== undefined) {
+        const dshCachedFiles = yield* Effect.promise(() =>
+          readPersistedDshUsageCacheFilesAsync(dshCachePath),
+        ).pipe(Effect.catchCause(() => Effect.succeed([])));
+        for (const cachedFile of dshCachedFiles) {
+          const occ = new Map<string, number>();
+          const sourceDir = path.dirname(cachedFile.path);
+          for (const record of cachedFile.records) {
+            const key = formatUsageRecordKey(record);
+            const count = (occ.get(key) ?? 0) + 1;
+            occ.set(key, count);
+            const recordKey = record.dedupeKey ?? `${key}:${count}`;
+            backfillBatch.push(
+              recordToLedgerWrite({
+                record,
+                recordKey,
+                sourceOrigin: "cache_backfill",
+                sourceDir,
+                catalogLookup,
+              }),
+            );
+          }
+        }
+      }
+
+      // 2. Rescue loaded `usage-scan-cache` transcript records (including already deleted transcripts).
+      yield* ensureScanCacheLoaded;
+      for (const [filePath, entry] of fileCache) {
+        const occ = new Map<string, number>();
+        const sourceDir = path.dirname(filePath);
+        const allRecords =
+          entry.tailRecords.length === 0
+            ? entry.records
+            : [...entry.records, ...entry.tailRecords];
+        for (const raw of allRecords) {
+          const record = correctedRecord(raw);
+          const key = formatUsageRecordKey(record);
+          const count = (occ.get(key) ?? 0) + 1;
+          occ.set(key, count);
+          const recordKey = record.dedupeKey ?? `${key}:${count}`;
+          backfillBatch.push(
+            recordToLedgerWrite({
+              record,
+              recordKey,
+              sourceOrigin: "cache_backfill",
+              sourceDir,
+              catalogLookup,
+            }),
+          );
+        }
+      }
+
+      if (backfillBatch.length > 0) {
+        yield* ledger.upsertRecords(backfillBatch);
+      }
+
+      // 3. Backfill terminal `provider_turns` rows from `statev2.sqlite` (`live_turn` fallback).
+      yield* ledger.backfillFromProviderTurns(catalogLookup);
+      yield* ledger.repairAntigravityPlaceholders();
+      yield* ledger.setMeta(LEDGER_BACKFILL_META_KEY, "1");
+    }).pipe(Effect.ignoreCause),
+  );
+
   const scanSummary = Effect.fn("UsageService.scanSummary")(function* (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
@@ -921,6 +1073,7 @@ export const make = Effect.gen(function* () {
 
     const startedAtMs = yield* Clock.currentTimeMillis;
     yield* ensureScanCacheLoaded;
+    yield* ensureLedgerBackfilled;
 
     const windowStart = DateTime.make(`${input.sinceDay}T00:00:00Z`);
     if (Option.isNone(windowStart)) {
@@ -1086,6 +1239,7 @@ export const make = Effect.gen(function* () {
     // Zero silent outbound pricing fetches during summary reads: use bundled snapshot + saved local cache.
     // Users refresh remote pricing explicitly via `UsageService.refreshRates`.
     const summaryPricing = pricing();
+    const catalogLookup = yield* readCatalogDisplayNames();
 
     const aggregator = new UsageAggregator({
       timeZone: input.timeZone,
@@ -1097,6 +1251,7 @@ export const make = Effect.gen(function* () {
       priceOverrides,
       modelAliases,
       rateModel: (provider, model) => providerRateModels.get(provider)?.(model),
+      catalogDisplayName: (provider, model) => catalogLookup.get(provider, model),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
     });
 
@@ -1144,6 +1299,14 @@ export const make = Effect.gen(function* () {
       }
     }
     const crossFileSessions = sharedSessions(filesByDir.flat());
+    const aggregatedLedgerKeys = new Set<string>();
+    const liveGranularSessions = new Set<string>();
+    const ledgerWriteBatch: Array<UsageLedgerWriteRecord> = [];
+    const ledgerSourceBatch: Array<UsageLedgerSourceRow> = [];
+    const sourceSessionSets: Array<Set<string>> = [];
+    const sourceIndexByKey = new Map<string, number>();
+    const sourceIndexByProvider = new Map<UsageProviderKind, number>();
+    const trackLedger = Option.isSome(usageLedgerOption);
 
     for (const [
       index,
@@ -1166,6 +1329,9 @@ export const make = Effect.gen(function* () {
       // session spans days and models, so clients total this figure instead.
       const sessionIds = new Set<string>();
       let counted = false;
+      const sourceOrigin: UsageLedgerOrigin = transcriptFormats.has(provider)
+        ? "transcript"
+        : "scan";
 
       let aggregatedInDir = 0;
       for (const file of filesByDir[index] ?? []) {
@@ -1183,21 +1349,43 @@ export const make = Effect.gen(function* () {
           }
           const record = correctedRecord(rawRecord);
           let usageRecord = record;
+          let fallbackKey: string | undefined;
+          let fallbackOccurrence = 0;
+          if (
+            trackLedger ||
+            (sharedSessionProviders.has(record.provider) &&
+              crossFileSessions.has(record.sessionId))
+          ) {
+            fallbackKey = formatUsageRecordKey(record);
+            fallbackOccurrence = (eventOccurrences.get(fallbackKey) ?? 0) + 1;
+            eventOccurrences.set(fallbackKey, fallbackOccurrence);
+          }
           if (
             sharedSessionProviders.has(record.provider) &&
             crossFileSessions.has(record.sessionId)
           ) {
             // Dedupe moved copies but retain repeated equal events within a file, including second-precision timestamps.
-            const key = encodeUsageRecordKey([
-              record.provider,
-              record.sessionId,
-              record.timestampMs,
-              record.model,
-              record.totals,
-            ]);
-            const occurrence = (eventOccurrences.get(key) ?? 0) + 1;
-            eventOccurrences.set(key, occurrence);
-            usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
+            usageRecord = { ...record, dedupeKey: fallbackKey! + ":" + fallbackOccurrence };
+          }
+          if (trackLedger) {
+            const ledgerKey =
+              usageRecord.dedupeKey ??
+              `${fallbackKey ?? formatUsageRecordKey(record)}:${fallbackOccurrence || 1}`;
+            aggregatedLedgerKeys.add(`${record.provider}\0${ledgerKey}`);
+            if (record.sessionId.length > 0) {
+              liveGranularSessions.add(`${record.provider}\0${record.sessionId}`);
+            }
+            if (!fromMemory) {
+              ledgerWriteBatch.push(
+                recordToLedgerWrite({
+                  record: usageRecord,
+                  recordKey: ledgerKey,
+                  sourceOrigin,
+                  sourceDir: dir,
+                  catalogLookup,
+                }),
+              );
+            }
           }
           if (aggregator.add(usageRecord, dir)) {
             counted = true;
@@ -1208,6 +1396,22 @@ export const make = Effect.gen(function* () {
 
       const sourceMessage =
         message ?? (files === null ? "No transcript directory on this environment." : null);
+      const sourceIndex = sources.length;
+      sourceSessionSets.push(sessionIds);
+      sourceIndexByKey.set(`${provider}\0${dir}`, sourceIndex);
+      if (!sourceIndexByProvider.has(provider)) {
+        sourceIndexByProvider.set(provider, sourceIndex);
+      }
+      if (trackLedger && !fromMemory && files !== null) {
+        ledgerSourceBatch.push({
+          provider,
+          resolvedHomePath: dir,
+          hostId: sourceHostId ?? hostId,
+          volumeId,
+          physicalSourceId: physicalSourceId ?? null,
+          lastSeenAtMs: startedAtMs,
+        });
+      }
       sources.push({
         fingerprint: {
           hostId: sourceHostId ?? hostId,
@@ -1240,6 +1444,91 @@ export const make = Effect.gen(function* () {
           ? { refreshing: true }
           : {}),
       });
+    }
+
+    if (Option.isSome(usageLedgerOption)) {
+      const ledger = usageLedgerOption.value;
+      if (!fromMemory) {
+        if (ledgerWriteBatch.length > 0) {
+          yield* ledger.upsertRecords(ledgerWriteBatch);
+        }
+        if (ledgerSourceBatch.length > 0) {
+          yield* ledger.upsertSources(ledgerSourceBatch);
+        }
+      }
+      const ledgerRows = yield* ledger.queryWindow({
+        sinceMs: windowStartMs,
+        untilMs: windowEndMs,
+      });
+      if (ledgerRows.length > 0) {
+        let savedSourcesByKey: Map<string, UsageLedgerSourceRow> | undefined;
+        let ledgerMerged = 0;
+        for (const row of ledgerRows) {
+          ledgerMerged += 1;
+          if (ledgerMerged % AGGREGATION_YIELD_INTERVAL === 0) {
+            yield* Effect.yieldNow;
+          }
+          const lk = `${row.provider}\0${row.recordKey}`;
+          if (aggregatedLedgerKeys.has(lk)) continue;
+          if (
+            row.sourceOrigin === "live_turn" &&
+            row.sessionId.length > 0 &&
+            liveGranularSessions.has(`${row.provider}\0${row.sessionId}`)
+          ) {
+            continue;
+          }
+          const ledgerRecord = ledgerRowToUsageRecord(row);
+          if (!aggregator.add(ledgerRecord, row.sourceDir)) continue;
+          aggregatedLedgerKeys.add(lk);
+
+          const exactSourceKey = `${row.provider}\0${row.sourceDir}`;
+          let targetIdx =
+            sourceIndexByKey.get(exactSourceKey) ?? sourceIndexByProvider.get(row.provider);
+          if (targetIdx === undefined) {
+            if (savedSourcesByKey === undefined) {
+              const savedSources = yield* ledger.listSources();
+              savedSourcesByKey = new Map(
+                savedSources.map((s) => [`${s.provider}\0${s.resolvedHomePath}`, s] as const),
+              );
+            }
+            const savedMeta = savedSourcesByKey.get(exactSourceKey);
+            targetIdx = sources.length;
+            const newSessionSet = new Set<string>();
+            sourceSessionSets.push(newSessionSet);
+            sourceIndexByKey.set(exactSourceKey, targetIdx);
+            sourceIndexByProvider.set(row.provider, targetIdx);
+            sources.push({
+              fingerprint: {
+                hostId: savedMeta?.hostId ?? hostId,
+                provider: row.provider,
+                resolvedHomePath: row.sourceDir,
+                volumeId: savedMeta?.volumeId ?? "",
+                ...(savedMeta?.physicalSourceId
+                  ? { physicalSourceId: savedMeta.physicalSourceId }
+                  : {}),
+              },
+              status: "ok",
+              scannedFiles: 0,
+              skippedFiles: 0,
+              malformedRecords: 0,
+              distinctSessions: 0,
+              message: null,
+            });
+          }
+
+          const targetSessions = sourceSessionSets[targetIdx]!;
+          if (row.sessionId.length > 0) {
+            targetSessions.add(row.sessionId);
+          }
+          const currentSource = sources[targetIdx]!;
+          sources[targetIdx] = {
+            ...currentSource,
+            status: currentSource.status === "missing" ? "ok" : currentSource.status,
+            message: currentSource.status === "missing" ? null : currentSource.message,
+            distinctSessions: targetSessions.size,
+          };
+        }
+      }
     }
 
     yield* settingsService

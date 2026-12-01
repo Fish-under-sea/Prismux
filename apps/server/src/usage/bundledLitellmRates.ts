@@ -190,7 +190,22 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
     cache_creation_input_token_cost_above_1hr: 8e-6,
     provider_specific_entry: { fast: 2 },
   },
+  "claude-opus-5": {
+    input_cost_per_token: 4e-6,
+    output_cost_per_token: 20e-6,
+    cache_read_input_token_cost: 0.2e-6,
+    cache_creation_input_token_cost: 5e-6,
+    cache_creation_input_token_cost_above_1hr: 8e-6,
+    provider_specific_entry: { fast: 2 },
+  },
   "claude-sonnet-5-5": {
+    input_cost_per_token: 2e-6,
+    output_cost_per_token: 10e-6,
+    cache_read_input_token_cost: 0.1e-6,
+    cache_creation_input_token_cost: 2.5e-6,
+    cache_creation_input_token_cost_above_1hr: 4e-6,
+  },
+  "claude-sonnet-5": {
     input_cost_per_token: 2e-6,
     output_cost_per_token: 10e-6,
     cache_read_input_token_cost: 0.1e-6,
@@ -209,6 +224,13 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
     cache_read_input_token_cost_above_100k_tokens: 0.05e-6,
     cache_creation_input_token_cost_above_100k_tokens: 0.625e-6,
     cache_creation_input_token_cost_above_1hr_above_100k_tokens: 1e-6,
+  },
+  "claude-opus-4-8": {
+    input_cost_per_token: 5e-6,
+    output_cost_per_token: 25e-6,
+    cache_read_input_token_cost: 0.5e-6,
+    cache_creation_input_token_cost: 6.25e-6,
+    cache_creation_input_token_cost_above_1hr: 10e-6,
   },
   "claude-opus-4-7": {
     input_cost_per_token: 5e-6,
@@ -327,6 +349,21 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
   "gpt-6.2": gptLongContext272k(2, 10, 0.1, {
     cacheWritePerMillion: 2.5,
     cacheWriteLongPerMillion: 5,
+    fastMultiple: 2,
+  }),
+  "gpt-6.1-astra": gptLongContext272k(8, 40, 0.4, {
+    cacheWritePerMillion: 10,
+    cacheWriteLongPerMillion: 20,
+    fastMultiple: 2,
+  }),
+  "gpt-6.1-sol": gptLongContext272k(2, 10, 0.1, {
+    cacheWritePerMillion: 2.5,
+    cacheWriteLongPerMillion: 5,
+    fastMultiple: 2,
+  }),
+  "gpt-6.1-terra": gptLongContext272k(5, 25, 0.25, {
+    cacheWritePerMillion: 6.25,
+    cacheWriteLongPerMillion: 12.5,
     fastMultiple: 2,
   }),
   "gpt-6-astra": gptLongContext272k(8, 40, 0.4, {
@@ -1120,5 +1157,27 @@ export const BUNDLED_LITELLM_RATES_DOCUMENT: Readonly<Record<string, BundledLite
     output_cost_per_token: 3.5e-6,
     cache_read_input_token_cost: 0.3e-6,
     cache_creation_input_token_cost: 1.5e-6,
+  },
+
+  // =========================================================================
+  // Tencent Hunyuan 4 (2026-08 ~ 2026-12)
+  // =========================================================================
+  "tencent/hy4": {
+    input_cost_per_token: 0.56e-6,
+    output_cost_per_token: 2.24e-6,
+    cache_read_input_token_cost: 0.11e-6,
+    cache_creation_input_token_cost: 0.56e-6,
+  },
+  "hunyuan-4": {
+    input_cost_per_token: 0.56e-6,
+    output_cost_per_token: 2.24e-6,
+    cache_read_input_token_cost: 0.11e-6,
+    cache_creation_input_token_cost: 0.56e-6,
+  },
+  "hunyuan-4-flash": {
+    input_cost_per_token: 0.14e-6,
+    output_cost_per_token: 0.56e-6,
+    cache_read_input_token_cost: 0.03e-6,
+    cache_creation_input_token_cost: 0.14e-6,
   },
 };

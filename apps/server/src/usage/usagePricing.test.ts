@@ -423,8 +423,24 @@ describe("usage pricing", () => {
       ["GPT 6.2 Astra", 8e-6, 40e-6],
       ["gpt-6.2-sol-20260501", 2e-6, 10e-6],
       ["antigravity-model-1417", 4e-6, 20e-6],
-      ["antigravity-model-1525", 3e-6, 15e-6],
-      ["antigravity-model-1526", 3e-6, 15e-6],
+      ["antigravity-model-1418", 4e-6, 20e-6],
+      ["antigravity-model-1525", 1.5e-6, 7.5e-6],
+      ["antigravity-model-1526", 1.5e-6, 7.5e-6],
+      ["antigravity-model-1528", 1.5e-6, 7.5e-6],
+      ["antigravity-model-1532", 3e-6, 15e-6],
+      ["antigravity-model-1533", 3e-6, 15e-6],
+      ["antigravity-model-1535", 3e-6, 15e-6],
+      ["gemini-4-argon-trial", 4e-6, 20e-6],
+      ["gemini-pro-orchestrator", 4e-6, 20e-6],
+      ["gemini-pro-orchestrator-argon", 4e-6, 20e-6],
+      ["dragonapi/gpt-promax/gpt-6.2-astra", 8e-6, 40e-6],
+      ["dragonapi/gpt-promax/gpt-6.2-sol", 2e-6, 10e-6],
+      ["dragon-api-max/claude-fable-5-2[1m]", 8e-6, 40e-6],
+      ["gpt-6.1-sol", 2e-6, 10e-6],
+      ["claude-opus-5", 4e-6, 20e-6],
+      ["claude-opus-4-8", 5e-6, 25e-6],
+      ["hy4-f", 0.14e-6, 0.56e-6],
+      ["Hunyuan4-Flash · 免费组", 0.14e-6, 0.56e-6],
       ["DeepSeekV4-Pro (官方)", 1.32e-6, 3.96e-6],
       ["deepseek-v4.1-flash-1017", 0.3e-6, 1.2e-6],
       ["Qwen3.7-Plus:free", 0.4e-6, 1.6e-6],
@@ -682,5 +698,60 @@ describe("usage pricing", () => {
     expect(lookupRate(merged, "deepseek-v4-pro")?.offPeak).not.toBeNull();
     expect(lookupRate(merged, "gpt-6.2-astra")?.defaultLongContextWhenUnknown).toBe(true);
     expect(lookupRate(merged, "gpt-6.2-astra")?.contextTiers.length).toBeGreaterThan(0);
+  });
+
+  it("uses catalogDisplayName as secondary fallback for virtual relay groups while preserving slug-first priority", () => {
+    const bundled = parseRateTable(BUNDLED_LITELLM_RATES_DOCUMENT);
+    const glmGroup = priceUsage(bundled, {
+      model: "group/glm",
+      rateModel: "glm",
+      catalogDisplayName: "GLM5.4-Max · 付费组",
+      speed: "standard",
+      reportedCostUsd: null,
+      totals: {
+        uncachedInputTokens: 1_000_000,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 1_000_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(glmGroup.costSource).toBe("modelPriced");
+    expect(glmGroup.costUsd).toBeCloseTo(1.4 + 4.4, 8);
+
+    const dsGroup = priceUsage(bundled, {
+      model: "group/deepseek",
+      rateModel: "deepseek",
+      catalogDisplayName: "DeepSeek-V4.1-Flash · 付费组",
+      speed: "standard",
+      reportedCostUsd: null,
+      totals: {
+        uncachedInputTokens: 1_000_000,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 1_000_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(dsGroup.costSource).toBe("modelPriced");
+    expect(dsGroup.costUsd).toBeCloseTo(0.3 + 1.2, 8);
+
+    // Slug/rateModel wins ahead of abbreviated display names (e.g. `M3.1-Flash · MiniMax Code`).
+    const minimax = priceUsage(bundled, {
+      model: "minimax-code/MiniMax-M3.1-Flash",
+      rateModel: "MiniMax-M3.1-Flash",
+      catalogDisplayName: "M3.1-Flash · MiniMax Code",
+      speed: "standard",
+      reportedCostUsd: null,
+      totals: {
+        uncachedInputTokens: 1_000_000,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 1_000_000,
+        reasoningTokens: 0,
+      },
+    });
+    expect(minimax.costSource).toBe("modelPriced");
+    expect(minimax.costUsd).toBeCloseTo(0.15 + 0.6, 8);
   });
 });

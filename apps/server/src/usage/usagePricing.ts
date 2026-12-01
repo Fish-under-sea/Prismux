@@ -6,6 +6,10 @@ import type {
 } from "@prismux/core-contracts";
 
 import type { UsageRecord, UsageSpeed } from "@prismux/provider-core/server/usage";
+import {
+  ANTIGRAVITY_MODEL_IDS,
+  antigravityRateModel,
+} from "../provider/Drivers/antigravityModelCatalog.ts";
 
 export interface TokenRates {
   readonly inputCostPerToken: number;
@@ -377,7 +381,9 @@ const UNPRICEABLE_MODELS = new Set([
   "fable",
 ]);
 
-// Immutable tables permit caching rates across twice-per-record pricing lookups.
+// Immutable tables permit caching rates across twice-per-record pricing lookups;
+// bounded per table so long-running servers never leak memory on unbounded dynamic model IDs.
+const MAX_RESOLVED_RATES_PER_TABLE = 2_048;
 const resolvedRates = new WeakMap<RateTable, Map<string, ModelRate | null>>();
 
 export function lookupRate(table: RateTable, model: string): ModelRate | null {
@@ -389,6 +395,12 @@ export function lookupRate(table: RateTable, model: string): ModelRate | null {
   let rate = resolved.get(model);
   if (rate === undefined) {
     rate = resolveRate(table, model);
+    if (resolved.size >= MAX_RESOLVED_RATES_PER_TABLE) {
+      const oldestKey = resolved.keys().next().value;
+      if (oldestKey !== undefined) {
+        resolved.delete(oldestKey);
+      }
+    }
     resolved.set(model, rate);
   }
   return rate;
@@ -402,58 +414,42 @@ export function isUnlistedModel(table: RateTable, model: string): boolean {
   );
 }
 
-// Non-billing proxy/channel prefixes used by relays and routers (e.g. `free/claude-opus-5-5`).
-// Cloud/reseller prefixes (`other/`, `deepinfra/`, `anthropic/`, `bedrock/`, etc.) are NOT stripped
-// so marked-up vendor keys never silently fall back to first-party base prices.
-const ROUTING_ONLY_PREFIXES = new Set([
-  "free",
-  "paid",
-  "vip",
-  "relay",
-  "proxy",
-  "custom",
-  "default",
-  "auto",
+// Cloud/reseller prefixes that must NOT be stripped on direct `lookupRate` so marked-up
+// cloud/reseller keys (e.g. `other/claude-fable-5`, `deepinfra/...`, `anthropic/...`,
+// `bedrock/...`) never silently fall back to first-party base prices.
+const PROTECTED_VENDOR_OR_RESELLER_PREFIXES = new Set([
+  "other",
+  "vendor",
+  "reseller",
+  "anthropic",
+  "openai",
+  "google",
+  "gemini",
+  "vertex",
+  "vertex_ai",
+  "bedrock",
+  "azure",
+  "azure_ai",
+  "deepinfra",
+  "together",
+  "together_ai",
+  "fireworks",
+  "fireworks_ai",
+  "groq",
+  "openrouter",
+  "perplexity",
+  "mistral",
+  "cohere",
+  "xai",
+  "deepseek",
+  "kyma",
+  "provider-a",
+  "provider-b",
+  "provider-c",
 ]);
 
-// Known Antigravity numeric model IDs -> canonical model family for pricing fallback when
-// transcripts only recorded numeric IDs (or conflicting display labels).
-const ANTIGRAVITY_NUMERIC_MODEL_ALIASES: Readonly<Record<string, string>> = {
-  "246": "gemini-2.5-pro",
-  "312": "gemini-2.5-flash",
-  "313": "gemini-2.5-flash",
-  "329": "gemini-2.5-flash",
-  "330": "gemini-2.5-flash-lite",
-  "1020": "gemini-3.5-flash",
-  "1047": "gemini-3-flash-preview",
-  "1050": "gemini-3.1-flash-lite",
-  "1071": "gemini-3.6-flash",
-  "1072": "gemini-3.6-flash",
-  "1073": "gemini-3.6-flash",
-  "1132": "gemini-3.5-flash",
-  "1133": "gemini-3.5-flash",
-  "1187": "gemini-3.5-flash",
-  "1196": "gemini-3.6-flash",
-  "1266": "gemini-3.6-flash",
-  "1298": "gemini-3.7-flash",
-  "1299": "gemini-3.7-flash",
-  "1300": "gemini-3.7-flash",
-  "1301": "gemini-3.7-flash",
-  "1318": "gemini-3.8-flash",
-  "1319": "gemini-3.8-flash",
-  "1320": "gemini-3.8-flash",
-  "1322": "gemini-3.8-flash",
-  "1402": "claude-opus-5-5",
-  "1417": "gemini-4-argon",
-  "1418": "gemini-4-argon",
-  "1419": "gemini-4-argon",
-  "1525": "gemini-4-neon",
-  "1526": "gemini-4-neon",
-  "1537": "gemini-4-neon",
-};
-
 const TRAILING_EFFORT_OR_CHANNEL_SUFFIX =
-  /(?:-(?:extra-high|extra-low|xhigh|high|medium|med|low|minimal|none|tiered|control|thinking|reasoning|agent|orchestrator|preview|latest|exp|experimental|online|search|beta|alpha|free|paid|v\d+(?:\.\d+)?|\d{8}|\d{4}-\d{2}-\d{2}|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])))$/;
+  /(?:-(?:extra-high|extra-low|xhigh|high|medium|med|low|minimal|none|tiered|control|thinking|reasoning|agent|orchestrator|trial|preview|latest|exp|experimental|online|search|beta|alpha|free|paid|v\d+(?:\.\d+)?|\d{8}|\d{4}-\d{2}-\d{2}|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])))$/;
 
 function stripDisplayAnnotations(raw: string): string {
   // Strip Chinese / relay group suffixes like `GLM5.4-Max · 付费组`, `GPT-5 (免费)`, `model | 通道A`, `:free`, `@latest`.
@@ -477,19 +473,37 @@ function normalizeWeirdBareModel(raw: string): ReadonlyArray<string> {
   let cleaned = stripDisplayAnnotations(raw);
   const slashIndex = cleaned.indexOf("/");
   if (slashIndex !== -1) {
-    const prefix = cleaned.slice(0, slashIndex).trim().toLowerCase();
-    if (!ROUTING_ONLY_PREFIXES.has(prefix)) {
+    const firstPrefix = cleaned.slice(0, slashIndex).trim().toLowerCase();
+    if (PROTECTED_VENDOR_OR_RESELLER_PREFIXES.has(firstPrefix)) {
       return [];
     }
-    cleaned = cleaned.slice(slashIndex + 1).trim();
+    // Custom multi-segment relay/gateway paths (e.g. `dragonapi/gpt-promax/gpt-6.2-astra`,
+    // `dragon-api-max/claude-fable-5-2[1m]`): peel segments left-to-right and also normalize
+    // the leaf model slug.
+    const segments = cleaned
+      .split("/")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    for (let start = 1; start < segments.length; start += 1) {
+      const sliced = stripVariantSuffix(segments.slice(start).join("/"));
+      if (sliced.length > 0 && !candidates.includes(sliced.toLowerCase())) {
+        candidates.push(sliced.toLowerCase());
+      }
+    }
+    cleaned = stripVariantSuffix(segments.at(-1) ?? "");
+  } else {
+    cleaned = stripVariantSuffix(cleaned);
   }
   if (cleaned.length === 0) return [];
 
-  // Map Antigravity numeric IDs (e.g. `antigravity-model-1417` -> `gemini-4-argon`).
+  // Map Antigravity numeric IDs (e.g. `antigravity-model-1535` -> `gemini-4-neon`,
+  // `antigravity-model-1525/1526/1528` -> `gemini-4-hydrogen`) from the shared catalog SSOT.
   const agyMatch = /^antigravity-model-(\d+)$/i.exec(cleaned);
   if (agyMatch?.[1]) {
-    const mapped = ANTIGRAVITY_NUMERIC_MODEL_ALIASES[agyMatch[1]];
+    const numericId = Number.parseInt(agyMatch[1], 10);
+    const mapped = ANTIGRAVITY_MODEL_IDS[numericId];
     if (mapped) {
+      add(antigravityRateModel(mapped));
       add(mapped);
     }
     return candidates;
@@ -502,9 +516,23 @@ function normalizeWeirdBareModel(raw: string): ReadonlyArray<string> {
     .replace(/^-|-$/g, "");
   add(hyphenated);
 
+  // Antigravity orchestrator & trial alias resolution (`gemini-pro-orchestrator` -> `gemini-4-carbon`, etc.)
+  if (hyphenated.startsWith("gemini-")) {
+    add(antigravityRateModel(hyphenated));
+  }
+
+  // Tencent Hunyuan 4 shorthand & display-name normalization (`hy4`, `hy4-f`, `Hunyuan4-Flash`)
+  if (/^(?:hy4|hunyuan-?4)(?:$|[-_])/i.test(hyphenated)) {
+    if (/(?:flash|-f)$/i.test(hyphenated)) {
+      add("hunyuan-4-flash");
+    }
+    add("hunyuan-4");
+    add("tencent/hy4");
+  }
+
   // Insert hyphen between known model family word and version digits (`GLM5.4-Max` -> `glm-5.4-max`).
   const familySplit = hyphenated.replace(
-    /^(gpt|glm|claude|gemini|deepseek|qwen|kimi|minimax|grok|llama|doubao|mistral|ministral|stepaudio|step)(?=\d|v\d|k\d|m\d)/i,
+    /^(gpt|glm|claude|gemini|deepseek|qwen|kimi|minimax|grok|llama|doubao|mistral|ministral|stepaudio|step|hunyuan)(?=\d|v\d|k\d|m\d)/i,
     "$1-",
   );
   add(familySplit);
@@ -584,11 +612,19 @@ export type PricedRecord = Pick<
   readonly timestampMs?: number;
   /** Optional flag marking that per-request prompt length could not be determined (defaults GPT to long-context tier). */
   readonly contextLengthUnknown?: boolean;
+  /** Optional provider catalog display name used as secondary fallback for virtual relay slugs (e.g. `group/glm` -> `GLM5.4-Max · 付费组`). */
+  readonly catalogDisplayName?: string;
 };
 
 function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
-  return rate ?? lookupRate(table, record.model);
+  if (rate !== null) return rate;
+  const direct = lookupRate(table, record.model);
+  if (direct !== null) return direct;
+  if (record.catalogDisplayName !== undefined && record.catalogDisplayName.trim().length > 0) {
+    return lookupRate(table, record.catalogDisplayName);
+  }
+  return null;
 }
 
 export interface PricedUsage {

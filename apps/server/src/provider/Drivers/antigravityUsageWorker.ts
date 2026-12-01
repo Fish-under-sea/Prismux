@@ -3,6 +3,7 @@ import * as NodeOS from "node:os";
 import * as NodeWorkerThreads from "node:worker_threads";
 
 import type { UsageRecord } from "@prismux/provider-core/server/usage";
+import { ANTIGRAVITY_WORKER_MODEL_HELPERS_SOURCE } from "./antigravityModelCatalog.ts";
 
 export interface AntigravityUsageCandidate {
   readonly record: UsageRecord;
@@ -188,35 +189,7 @@ const protobufDurationMs = (value) => {
   const totalMs = Math.round(seconds * 1000 + nanos / 1_000_000);
   return totalMs >= 0 && totalMs <= MAX_CALL_DURATION_MS ? totalMs : null;
 };
-
-function modelName(name) {
-  if (name) {
-    const normalized = name
-      .toLowerCase()
-      .replace(/\s*\(([^)]*)\)\s*$/, "-$1")
-      .replace(/\s+/g, "-");
-    if (normalized.startsWith("claude-")) {
-      return normalized
-        .replace(/^claude-(\d+(?:\.\d+)?)-(sonnet|opus|haiku)/, "claude-$2-$1")
-        .replaceAll(".", "-");
-    }
-    return normalized;
-  }
-  return "";
-}
-
-function isConcreteModel(model) {
-  return (
-    /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model) &&
-    !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
-  );
-}
-
-function rememberModel(models, id, model) {
-  const previous = models.get(id);
-  models.set(id, previous === undefined || previous === model ? model : null);
-}
-
+` + ANTIGRAVITY_WORKER_MODEL_HELPERS_SOURCE + String.raw`
 function blob(value) {
   if (!(value instanceof Uint8Array)) throw new Error("Invalid Antigravity metadata blob");
   return value;
@@ -515,17 +488,17 @@ function handleReadDb(req) {
     db.exec("COMMIT");
     inTx = false;
 
-    const models = new Map();
+    const modelVotes = new Map();
     for (let i = 0; i < generations.length; i += 1) {
       const entry = generations[i].entry;
       if (entry.modelId > 0 && isConcreteModel(entry.model)) {
-        rememberModel(models, entry.modelId, entry.model);
+        recordModelVote(modelVotes, entry.modelId, entry.model);
       }
     }
     for (let i = 0; i < steps.length; i += 1) {
       const entry = steps[i].entry;
       if (entry.modelId > 0 && isConcreteModel(entry.model)) {
-        rememberModel(models, entry.modelId, entry.model);
+        recordModelVote(modelVotes, entry.modelId, entry.model);
       }
     }
 
@@ -539,7 +512,7 @@ function handleReadDb(req) {
           trajectoryTimestamp,
           req.fallbackTimestamp,
         ),
-        models: [...models.entries()],
+        models: finalizeModelVotes(modelVotes),
       },
     };
   } catch (error) {

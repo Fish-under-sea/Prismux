@@ -201,6 +201,11 @@ export interface AggregateOptions {
   readonly priceOverrides?: RateTable;
   readonly modelAliases?: ReadonlyMap<string, string>;
   readonly rateModel?: (provider: UsageRecord["provider"], model: string) => string | undefined;
+  /** Optional secondary catalog display-name resolver (`provider`, `model` -> e.g. `GLM5.4-Max · 付费组`). */
+  readonly catalogDisplayName?: (
+    provider: UsageRecord["provider"],
+    model: string,
+  ) => string | undefined;
   readonly modelFilter?: UsageModelFilter;
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
@@ -500,7 +505,13 @@ export class UsageAggregator {
   }
 
   #accumulate(bucket: MutableBucket, record: UsageRecord, timing?: UsageRecordTiming): void {
-    const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
+    const inlineCatalogName = (record as UsageRecord & { readonly catalogDisplayName?: string })
+      .catalogDisplayName;
+    const catalogDisplayName =
+      inlineCatalogName ?? this.#options.catalogDisplayName?.(record.provider, record.model);
+    const pricedRecord =
+      catalogDisplayName === undefined ? record : { ...record, catalogDisplayName };
+    const priced = priceUsage(this.#options.rates, pricedRecord, this.#options.priceOverrides);
 
     const totals = bucket.totals;
     totals.uncachedInputTokens += record.totals.uncachedInputTokens;
@@ -527,7 +538,7 @@ export class UsageAggregator {
     bucket.speedPremiumUsd += priced.speedPremiumUsd;
     bucket.cacheSavingsUsd += cacheSavingsUsd(
       this.#options.rates,
-      record,
+      pricedRecord,
       this.#options.priceOverrides,
     );
     bucket.records += 1;

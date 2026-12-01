@@ -54,6 +54,7 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as NativeSessionCleanupService from "./NativeSessionCleanupService.ts";
+import * as UsageLedgerStore from "../usage/UsageLedgerStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -127,6 +128,7 @@ const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
       ProjectionStore.layer,
       ThreadCommandExecutor.layer,
       GitVcsDriver.layer,
+      UsageLedgerStore.layer,
     ),
   ),
 );
@@ -439,7 +441,11 @@ export const layerProduction = Layer.mergeAll(
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
-  Layer.provide(NativeSessionCleanupService.layer.pipe(Layer.provide(ProjectionStore.layer))),
+  Layer.provide(
+    NativeSessionCleanupService.layer.pipe(
+      Layer.provide(Layer.merge(ProjectionStore.layer, UsageLedgerStore.layer)),
+    ),
+  ),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),

@@ -12,11 +12,22 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import {
+  ANTIGRAVITY_MODEL_IDS,
+  type AntigravityModelVoteBucket,
+  antigravityRateModel,
+  isConcreteAntigravityModel,
+  normalizeAntigravityModelName,
+  pickAntigravityMajorityModel,
+  recordAntigravityModelVote,
+} from "./antigravityModelCatalog.ts";
+import {
   getAntigravityUsageWorkerConcurrency,
   readAntigravityDbWithWorker,
   type AntigravityDecodedDatabase,
   type AntigravityUsageCandidate,
 } from "./antigravityUsageWorker.ts";
+
+export { antigravityRateModel };
 
 type FieldValue = number | bigint | Uint8Array;
 type Fields = Map<number, FieldValue[]>;
@@ -168,113 +179,13 @@ const protobufDurationMs = (value: Fields | null): number | null => {
   return totalMs >= 0 && totalMs <= MAX_CALL_DURATION_MS ? totalMs : null;
 };
 
-// Offline fallback for records without names. New names are learned from the scanned metadata.
-// Cross-checked against ccusage's Antigravity parser and mrexodia/agent-cost-dashboard.
-const MODEL_IDS: Record<number, string> = {
-  246: "gemini-2.5-pro",
-  312: "gemini-2.5-flash",
-  313: "gemini-2.5-flash-thinking",
-  329: "gemini-2.5-flash-thinking",
-  330: "gemini-2.5-flash-lite",
-  281: "claude-sonnet-4",
-  282: "claude-sonnet-4",
-  290: "claude-opus-4",
-  291: "claude-opus-4",
-  333: "claude-sonnet-4-5",
-  334: "claude-sonnet-4-5",
-  340: "claude-haiku-4-5",
-  341: "claude-haiku-4-5",
-  342: "gpt-oss-120b-medium",
-  1026: "claude-opus-4-6",
-  1035: "claude-sonnet-4-6",
-  1016: "gemini-3.1-pro",
-  1036: "gemini-3.1-pro",
-  1037: "gemini-3.1-pro",
-  1018: "gemini-3-flash-preview",
-  1084: "gemini-3-flash-preview",
-  1047: "gemini-3-flash-preview",
-  1020: "gemini-3.5-flash-medium",
-  1021: "gemini-3.1-flash-image",
-  1050: "gemini-3.1-flash-lite",
-  1071: "gemini-3.6-flash-high",
-  1072: "gemini-3.6-flash-medium",
-  1073: "gemini-3.6-flash-low",
-  1132: "gemini-3.5-flash-high",
-  1133: "gemini-3.5-flash-high",
-  1187: "gemini-3.5-flash-extra-low",
-  1196: "gemini-3.6-flash",
-  1266: "gemini-3.6-flash",
-  1298: "gemini-3.7-flash-high",
-  1299: "gemini-3.7-flash-medium",
-  1300: "gemini-3.7-flash-low",
-  1301: "gemini-3.7-flash-tiered",
-  1318: "gemini-3.8-flash-high",
-  1319: "gemini-3.8-flash-medium",
-  1320: "gemini-3.8-flash-low",
-  1322: "gemini-3.8-flash-tiered",
-  1402: "claude-opus-5-5",
-  1417: "gemini-4-argon",
-  1418: "gemini-4-argon",
-  1419: "gemini-4-argon",
-  1537: "gemini-pro-orchestrator-neon",
-};
-
-const ANTIGRAVITY_VARIANT_SUFFIX_RE =
-  /-(?:extra-high|extra-low|xhigh|low|medium|high|tiered|control|thinking|agent|orchestrator)$/;
-
-// Effort and routing variants share the base model's price.
-export const antigravityRateModel = (model: string) => {
-  let base = model;
-  for (let i = 0; i < 4; i += 1) {
-    const next = base.replace(ANTIGRAVITY_VARIANT_SUFFIX_RE, "");
-    if (next === base) break;
-    base = next;
-  }
-  return /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
-    ? "gemini-3.5-flash"
-    : model === "gemini-3.7-flash-safety-le"
-      ? "gemini-3.7-flash"
-      : model === "gemini-pro-orchestrator-neon"
-        ? "gemini-4-neon"
-        : model === "gemini-pro-orchestrator-g1-pro"
-          ? "gemini-4-argon"
-          : base === "gemini-3-flash"
-            ? "gemini-3-flash-preview"
-            : base;
-};
-
 function withRateModel(record: UsageRecord): UsageRecord {
   const rateModel = antigravityRateModel(record.model);
   return rateModel === record.model ? record : { ...record, rateModel };
 }
 
-function modelName(name: string): string {
-  if (name) {
-    const normalized = name
-      .toLowerCase()
-      .replace(/\s*\(([^)]*)\)\s*$/, "-$1")
-      .replace(/\s+/g, "-");
-    if (normalized.startsWith("claude-")) {
-      return normalized
-        .replace(/^claude-(\d+(?:\.\d+)?)-(sonnet|opus|haiku)/, "claude-$2-$1")
-        .replaceAll(".", "-");
-    }
-    return normalized;
-  }
-  return "";
-}
-
-function isConcreteModel(model: string): boolean {
-  return (
-    /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model) &&
-    !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
-  );
-}
-
-function rememberModel(models: Map<number, string | null>, id: number, model: string | null) {
-  const previous = models.get(id);
-  models.set(id, previous === undefined || previous === model ? model : null);
-}
+const modelName = normalizeAntigravityModelName;
+const isConcreteModel = isConcreteAntigravityModel;
 
 interface DecodedUsageFields {
   readonly modelId: number;
@@ -629,16 +540,20 @@ export function readAntigravityDatabaseDirect(
     db.exec("COMMIT");
     inTx = false;
 
-    const models = new Map<number, string | null>();
+    const modelVotes = new Map<number, Map<string, AntigravityModelVoteBucket>>();
     for (const { entry } of generations) {
       if (entry.modelId > 0 && isConcreteModel(entry.model)) {
-        rememberModel(models, entry.modelId, entry.model);
+        recordAntigravityModelVote(modelVotes, entry.modelId, entry.model);
       }
     }
     for (const { entry } of steps) {
       if (entry.modelId > 0 && isConcreteModel(entry.model)) {
-        rememberModel(models, entry.modelId, entry.model);
+        recordAntigravityModelVote(modelVotes, entry.modelId, entry.model);
       }
+    }
+    const models = new Map<number, string | null>();
+    for (const [id, counts] of modelVotes) {
+      models.set(id, pickAntigravityMajorityModel(counts));
     }
     return {
       candidates: usageCandidates(
@@ -698,7 +613,7 @@ const ANTIGRAVITY_UNION_YIELD_INTERVAL = 4_096;
 // Slack preserves databases whose file mtime lags behind internal generation/trajectory timestamps.
 const ANTIGRAVITY_MTIME_SLACK_MS = 24 * 60 * 60 * 1000;
 
-export const ANTIGRAVITY_DISK_CACHE_VERSION = 1;
+export const ANTIGRAVITY_DISK_CACHE_VERSION = 2;
 
 export interface CachedDatabase {
   readonly fingerprint: string;
@@ -1267,7 +1182,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   }
 
   const files: Array<{ root: string; path: string; records: UsageRecord[] }> = [];
-  const models = new Map<number, string | null>();
+  const modelVotes = new Map<number, Map<string, AntigravityModelVoteBucket>>();
   const pending: Array<{ data: NonNullable<CachedDatabase["data"]>; fileIndex: number }> = [];
 
   for (const entry of planned) {
@@ -1278,7 +1193,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     const data = entry.data;
     if (data === null || data === undefined) continue;
     for (const [id, model] of data.models) {
-      rememberModel(models, id, model);
+      recordAntigravityModelVote(modelVotes, id, model);
     }
     const fileIndex = files.length;
     files.push({ root: entry.root, path: entry.path, records: [] });
@@ -1361,8 +1276,8 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   let processedCandidates = 0;
   for (const { data, fileIndex } of pending) {
     for (const candidate of data.candidates) {
-      const learned = models.get(candidate.modelId);
-      const fallback = learned === null ? undefined : MODEL_IDS[candidate.modelId];
+      const learned = pickAntigravityMajorityModel(modelVotes.get(candidate.modelId)) ?? undefined;
+      const fallback = ANTIGRAVITY_MODEL_IDS[candidate.modelId];
       const model =
         (candidate.modelQuality === 4 ? candidate.record.model : "") ||
         learned ||
@@ -1501,8 +1416,8 @@ export const readAntigravityConversationUsage = Effect.fn("readAntigravityConver
     };
 
     for (const candidate of data.candidates) {
-      const learned = data.models.get(candidate.modelId);
-      const fallback = learned === null ? undefined : MODEL_IDS[candidate.modelId];
+      const learned = data.models.get(candidate.modelId) ?? undefined;
+      const fallback = ANTIGRAVITY_MODEL_IDS[candidate.modelId];
       const model =
         (candidate.modelQuality === 4 ? candidate.record.model : "") ||
         learned ||

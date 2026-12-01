@@ -217,7 +217,7 @@ describe("readAntigravityUsage", () => {
         [
           "gemini-9.1-flash",
           "antigravity-model-9003",
-          "antigravity-model-1319",
+          "gemini-3.8-flash-medium",
           "claude-opus-4-6",
           "gemini-9.2-flash",
           "claude-opus-4-6",
@@ -1045,5 +1045,86 @@ describe("readAntigravityUsage", () => {
       assert.strictEqual(cache.get("/db/session-0.db")?.fingerprint, "fp-0");
       assert.strictEqual(cache.get("/db/session-599.db")?.fingerprint, "fp-599");
     }),
+  );
+
+  it.effect(
+    "canonicalizes effort suffixes in rememberModel and falls back to verified MODEL_IDS so 1535/1532/1533/1528/1525/1526 never emit ghost IDs",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        yield* seedDatabase(path.join(dir, "mixed-efforts.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            // Row 0: f19="gemini-4-neon", f21="Gemini 4 Neon (XHigh)" for modelId 1535
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoNumber(3, 1535),
+                  ...protoText(19, "gemini-4-neon"),
+                  ...protoText(21, "Gemini 4 Neon (XHigh)"),
+                  ...protoBytes(4, [
+                    ...protoNumber(1, 1535),
+                    ...protoNumber(2, 100),
+                    ...protoText(11, "neon-1"),
+                  ]),
+                ]),
+              ),
+            ]);
+            // Row 1: empty f19 falling back to f21="Gemini 4 Neon (XHigh)" (previously poisoned 1535 -> null!)
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              1,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoNumber(3, 1535),
+                  ...protoText(21, "Gemini 4 Neon (XHigh)"),
+                  ...protoBytes(4, [
+                    ...protoNumber(1, 1535),
+                    ...protoNumber(2, 200),
+                    ...protoText(11, "neon-2"),
+                  ]),
+                ]),
+              ),
+            ]);
+            // Orphan step without f24 for 1535, 1528, 1525, 1526
+            for (const [stepIdx, modelId] of [
+              [10, 1535],
+              [11, 1528],
+              [12, 1525],
+              [13, 1526],
+              [14, 1532],
+              [15, 1533],
+            ] as const) {
+              yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+                stepIdx,
+                new Uint8Array(
+                  protoBytes(9, [
+                    ...protoNumber(1, modelId),
+                    ...protoNumber(2, 500),
+                    ...protoText(11, `orphan-${modelId}`),
+                  ]),
+                ),
+              ]);
+            }
+          }),
+        );
+
+        const result = yield* readAntigravityUsage(dir, 0);
+        assert.deepStrictEqual(result.errors, []);
+        const emitted = records(result).map((r) => r.model);
+        assert.isFalse(
+          emitted.some((model) => model.startsWith("antigravity-model-")),
+          `unexpected ghost model in ${JSON.stringify(emitted)}`,
+        );
+        assert.strictEqual(
+          emitted.filter((model) => model === "gemini-4-neon").length,
+          4,
+        );
+        assert.strictEqual(
+          emitted.filter((model) => model === "gemini-4-hydrogen").length,
+          3,
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
