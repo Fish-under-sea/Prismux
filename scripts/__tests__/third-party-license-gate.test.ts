@@ -190,12 +190,50 @@ describe("third-party-license-gate", () => {
       "dompurify",
       "sharp",
       "heic-to",
+      "HanaAyane/dsh-reasoning-effort",
+      "Copyright (c) 2026 HanaAyane",
     ]) {
       assert.ok(
         notices.includes(requiredToken),
         `THIRD_PARTY_NOTICES.md missing required attribution token: ${requiredToken}`,
       );
     }
+
+    // Reasoning effort slider attribution must exclusively credit HanaAyane/dsh-reasoning-effort (reject legacy fork)
+    assert.equal(
+      notices.includes("HaoyueQin/dsh-better-reasoning-effort"),
+      false,
+      "THIRD_PARTY_NOTICES.md must not retain legacy HaoyueQin/dsh-better-reasoning-effort attribution",
+    );
+    const configPath = NodePath.join(REPO_ROOT, "third-party-licenses.config.json");
+    const configText = NodeFS.readFileSync(configPath, "utf8");
+    assert.equal(
+      configText.includes("HaoyueQin"),
+      false,
+      "third-party-licenses.config.json must not retain legacy HaoyueQin attribution",
+    );
+    const parsedConfig = JSON.parse(configText) as {
+      customNotices?: Array<{
+        name?: string;
+        license?: string;
+        sourceUrl?: string;
+        generatedNotices?: Array<{ copyrights?: string[] }>;
+      }>;
+    };
+    const reasoningEntry = (parsedConfig.customNotices ?? []).find(
+      (entry) => entry.sourceUrl === "https://github.com/HanaAyane/dsh-reasoning-effort",
+    );
+    assert.ok(
+      reasoningEntry,
+      "third-party-licenses.config.json must include customNotice for https://github.com/HanaAyane/dsh-reasoning-effort",
+    );
+    assert.equal(reasoningEntry.license, "MIT");
+    assert.ok(
+      reasoningEntry.generatedNotices?.some((notice) =>
+        notice.copyrights?.includes("Copyright (c) 2026 HanaAyane"),
+      ),
+      "third-party-licenses.config.json reasoning slider entry must carry Copyright (c) 2026 HanaAyane",
+    );
   });
 
   it("scans live workspace apps/*/package.json and packages/*/package.json production dependencies for blacklisted licenses", () => {

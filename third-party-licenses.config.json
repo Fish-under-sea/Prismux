@@ -228,17 +228,15 @@
     {
       "bundles": ["desktop", "web"],
       "license": "MIT",
-      "name": "dsh-better-reasoning-effort",
-      "sourceUrl": "https://github.com/HaoyueQin/dsh-better-reasoning-effort",
+      "name": "@ayanehana/dsh-reasoning-effort",
+      "version": "1.0.0",
+      "sourceUrl": "https://github.com/HanaAyane/dsh-reasoning-effort",
       "generatedNotices": [
         {
           "licenseId": "MIT",
-          "copyrights": [
-            "Copyright (c) HanaAyane (HanaAyane/dsh-reasoning-effort PR #9)",
-            "Copyright (c) HaoyueQin (HaoyueQin/dsh-better-reasoning-effort)"
-          ],
+          "copyrights": ["Copyright (c) 2026 HanaAyane"],
           "preamble": [
-            "Reference and open-source RGBA WebP runner assets adapted for Prismux's model-recognizing animated reasoning effort slider (<PrismuxReasoningEffortSlider />)."
+            "Design reference, animation/drag-trail mechanics, and 10 x 16-frame RGBA WebP runner assets (including initial multi-model runner sprites contributed by @xihucuyudaichi in PR #9) adapted for Prismux's model-recognizing animated reasoning effort slider (<PrismuxReasoningEffortSlider />)."
           ]
         }
       ]
