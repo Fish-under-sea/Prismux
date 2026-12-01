@@ -1,6 +1,6 @@
 {
   "name": "@prismux/core-contracts",
-  "version": "0.2.9-rc.6",
+  "version": "0.2.9-rc.7",
   "private": true,
   "files": [
     "dist"
