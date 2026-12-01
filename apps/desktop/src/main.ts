@@ -27,6 +27,7 @@ import type { PrismuxDispatchActionResult, PrismuxDispatchEnvelope } from "@pris
 import * as NetService from "@prismux/core-shared/Net";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 
+import * as IpcChannels from "./ipc/channels.ts";
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 import * as ElectronApp from "./electron/ElectronApp.ts";
 import * as ElectronDialog from "./electron/ElectronDialog.ts";
@@ -249,9 +250,6 @@ const layerDesktopRuntime = layerDesktopAppLinks.pipe(
   Layer.provideMerge(DesktopPreReadyPlatform.layer),
 );
 
-const PRISMUX_DISPATCH_THREAD_CHANNEL = "prismux:dispatch-thread";
-const PRISMUX_DISPATCH_CONFIRM_CHANNEL = "prismux:dispatch:confirm";
-const PRISMUX_DISPATCH_CANCEL_CHANNEL = "prismux:dispatch:cancel";
 const PRISMUX_DISPATCH_QUEUE_LIMIT = 100;
 const PRISMUX_DISPATCH_SSE_INITIAL_RETRY_MS = 1_000;
 const PRISMUX_DISPATCH_SSE_MAX_RETRY_MS = 15_000;
@@ -434,7 +432,7 @@ function trySendDispatchToWindow(
 ): boolean {
   try {
     // Send over IPC without forcing focus/show so tray and screen-locked dispatches still work.
-    win.webContents.send(PRISMUX_DISPATCH_THREAD_CHANNEL, envelope);
+    win.webContents.send(IpcChannels.PRISMUX_DISPATCH_THREAD_CHANNEL, envelope);
     return true;
   } catch {
     return false;
@@ -584,10 +582,16 @@ const installPrismuxDispatchIpcBridge = Effect.fn("desktop.prismux.dispatchIpcBr
 
   yield* Effect.sync(() => {
     Electron.app.on("browser-window-created", onBrowserWindowCreated);
-    Electron.ipcMain.removeHandler(PRISMUX_DISPATCH_CONFIRM_CHANNEL);
-    Electron.ipcMain.removeHandler(PRISMUX_DISPATCH_CANCEL_CHANNEL);
-    Electron.ipcMain.handle(PRISMUX_DISPATCH_CONFIRM_CHANNEL, handleDispatchAction("confirm"));
-    Electron.ipcMain.handle(PRISMUX_DISPATCH_CANCEL_CHANNEL, handleDispatchAction("cancel"));
+    Electron.ipcMain.removeHandler(IpcChannels.PRISMUX_DISPATCH_CONFIRM_CHANNEL);
+    Electron.ipcMain.removeHandler(IpcChannels.PRISMUX_DISPATCH_CANCEL_CHANNEL);
+    Electron.ipcMain.handle(
+      IpcChannels.PRISMUX_DISPATCH_CONFIRM_CHANNEL,
+      handleDispatchAction("confirm"),
+    );
+    Electron.ipcMain.handle(
+      IpcChannels.PRISMUX_DISPATCH_CANCEL_CHANNEL,
+      handleDispatchAction("cancel"),
+    );
   });
 
   const sseSubscriberLoop = Effect.gen(function* () {
@@ -676,8 +680,8 @@ const installPrismuxDispatchIpcBridge = Effect.fn("desktop.prismux.dispatchIpcBr
     Effect.sync(() => {
       disposed = true;
       Electron.app.removeListener("browser-window-created", onBrowserWindowCreated);
-      Electron.ipcMain.removeHandler(PRISMUX_DISPATCH_CONFIRM_CHANNEL);
-      Electron.ipcMain.removeHandler(PRISMUX_DISPATCH_CANCEL_CHANNEL);
+      Electron.ipcMain.removeHandler(IpcChannels.PRISMUX_DISPATCH_CONFIRM_CHANNEL);
+      Electron.ipcMain.removeHandler(IpcChannels.PRISMUX_DISPATCH_CANCEL_CHANNEL);
     }),
   );
 });

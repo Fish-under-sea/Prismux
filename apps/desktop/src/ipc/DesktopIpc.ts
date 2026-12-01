@@ -6,8 +6,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { GET_PRELOAD_BOOTSTRAP_SYNC_CHANNEL } from "./channels.ts";
 
-export const GET_PRELOAD_BOOTSTRAP_SYNC_CHANNEL = "desktop:get-preload-bootstrap-sync";
+export { GET_PRELOAD_BOOTSTRAP_SYNC_CHANNEL };
 
 export interface DesktopIpcInvokeEvent {
   readonly sender: { readonly id: number };

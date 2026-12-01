@@ -55,10 +55,6 @@
       "types": "./src/projectFavicon.ts",
       "import": "./src/projectFavicon.ts"
     },
-    "./mobileSourceMaps": {
-      "types": "./src/mobileSourceMaps.ts",
-      "import": "./src/mobileSourceMaps.ts"
-    },
     "./model": {
       "types": "./src/model.ts",
       "import": "./src/model.ts"
@@ -210,14 +206,6 @@
     "./dpopCommon": {
       "types": "./src/dpopCommon.ts",
       "import": "./src/dpopCommon.ts"
-    },
-    "./telemetryId": {
-      "types": "./src/telemetryId.ts",
-      "import": "./src/telemetryId.ts"
-    },
-    "./relayAuth": {
-      "types": "./src/relayAuth.ts",
-      "import": "./src/relayAuth.ts"
     },
     "./relayUrl": {
       "types": "./src/relayUrl.ts",
@@ -451,10 +439,6 @@
       "types": "./src/prismuxMcpToolPresentation.ts",
       "import": "./src/prismuxMcpToolPresentation.ts"
     },
-    "./prismuxMcpToolPresentationCopy": {
-      "types": "./src/prismuxMcpToolPresentationCopy.ts",
-      "import": "./src/prismuxMcpToolPresentationCopy.ts"
-    },
     "./Array": {
       "types": "./src/Array.ts",
       "import": "./src/Array.ts"
@@ -522,10 +506,6 @@
     "./markdownFrontmatter": {
       "types": "./src/markdownFrontmatter.ts",
       "import": "./src/markdownFrontmatter.ts"
-    },
-    "./markdownTaskList": {
-      "types": "./src/markdownTaskList.ts",
-      "import": "./src/markdownTaskList.ts"
     },
     "./markdownListIndentation": {
       "types": "./src/markdownListIndentation.ts",

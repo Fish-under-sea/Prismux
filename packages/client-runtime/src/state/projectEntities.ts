@@ -6,13 +6,38 @@ import type {
   ScopedProjectRef,
   ServerConfig,
 } from "@prismux/core-contracts";
+import { normalizeProjectPathForComparison } from "@prismux/core-shared/path";
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentProject } from "./models.ts";
 import { scopeProject } from "./models.ts";
-import { isScratchProject } from "./projects.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } from "./entities.ts";
+
+export function findProjectByPath<T extends { workspaceRoot?: string; cwd?: string }>(
+  projects: ReadonlyArray<T>,
+  candidatePath: string,
+): T | undefined {
+  const normalizedCandidate = normalizeProjectPathForComparison(candidatePath);
+  if (normalizedCandidate.length === 0) {
+    return undefined;
+  }
+  return projects.find((project) => {
+    const cwd = project.workspaceRoot ?? project.cwd;
+    return cwd ? normalizeProjectPathForComparison(cwd) === normalizedCandidate : false;
+  });
+}
+
+export function isScratchProject(
+  project: { readonly workspaceRoot: string; readonly isScratch?: true },
+  scratchWorkspaceRoot: string | null | undefined,
+): boolean {
+  return (
+    project.isScratch === true ||
+    (scratchWorkspaceRoot != null &&
+      findProjectByPath([project], scratchWorkspaceRoot) !== undefined)
+  );
+}
 
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();

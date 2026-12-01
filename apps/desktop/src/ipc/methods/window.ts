@@ -78,23 +78,6 @@ export const getAppBranding = DesktopIpc.makeSyncIpcMethod({
   }),
 });
 
-/**
- * Prismux hard-disables relay OTLP telemetry so the desktop host always
- * reports `false` to the renderer regardless of environment or policy.
- */
-export const installRelayTelemetryEnabled = Effect.fn("desktop.ipc.window.installRelayTelemetry")(
-  function* () {
-    const ipc = yield* DesktopIpc.DesktopIpc;
-    yield* ipc.handleSync(
-      DesktopIpc.makeSyncIpcMethod({
-        channel: IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL,
-        result: Schema.NullOr(Schema.Boolean),
-        handler: () => Effect.succeed(false),
-      }),
-    );
-  },
-);
-
 export const getSystemLocale = DesktopIpc.makeSyncIpcMethod({
   channel: IpcChannels.GET_SYSTEM_LOCALE_CHANNEL,
   result: Schema.String,

@@ -19,68 +19,31 @@ import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-import {
-  DEFAULT_LINUX_PASSWORD_STORE,
-  normalizeLinuxPasswordStorePreference,
-  type LinuxPasswordStorePreference,
-} from "../linuxSecretStorage.ts";
-import { desktopUpdateChannelOf } from "@prismux/core-shared/cliRelease";
+import { normalizeLinuxPasswordStorePreference } from "../linuxSecretStorage.ts";
 import { isValidDistroName } from "../wsl/wslPathParsing.ts";
+import {
+  DEFAULT_DESKTOP_SETTINGS,
+  DEFAULT_MAIN_WINDOW_SIZE,
+  DEFAULT_TAILSCALE_SERVE_PORT,
+  DesktopWindowBoundsSchema,
+  MIN_MAIN_WINDOW_SIZE,
+  normalizeMainWindowBounds,
+  resolveDefaultDesktopSettings,
+  type DesktopSettings,
+  type DesktopSettingsChange,
+  type DesktopWindowBounds,
+} from "./DesktopSettingsDefaults.ts";
 
-export interface DesktopSettings {
-  readonly localEnvironmentEnabled: boolean;
-  readonly linuxPasswordStore: LinuxPasswordStorePreference;
-  readonly mainWindowBounds: DesktopWindowBounds | null;
-  readonly mainWindowMaximized: boolean;
-  readonly serverExposureMode: DesktopServerExposureMode;
-  readonly tailscaleServeEnabled: boolean;
-  readonly tailscaleServePort: number;
-  readonly updateChannel: DesktopUpdateChannel;
-  readonly updateChannelConfiguredByUser: boolean;
-  readonly wslBackendEnabled: boolean;
-  readonly wslDistro: string | null;
-  // Requires restart because the pool chooses its primary spec at layer initialization.
-  readonly wslOnly: boolean;
-}
-
-export interface DesktopSettingsChange {
-  readonly settings: DesktopSettings;
-  readonly changed: boolean;
-}
-
-const DEFAULT_TAILSCALE_SERVE_PORT = 443;
-// Fits half and third tiles of common scaled displays (down to 480x432 DIP) on
-// Wayland, where Electron's client-side frame adds 32x42 DIP to the enforced
-// minimum. The web layout already handles phone widths.
-export const MIN_MAIN_WINDOW_SIZE = {
-  width: 400,
-  height: 360,
-} as const;
-export const DesktopWindowBoundsSchema = Schema.Struct({
-  x: Schema.Int,
-  y: Schema.Int,
-  width: Schema.Int.check(Schema.isGreaterThanOrEqualTo(MIN_MAIN_WINDOW_SIZE.width)),
-  height: Schema.Int.check(Schema.isGreaterThanOrEqualTo(MIN_MAIN_WINDOW_SIZE.height)),
-});
-export type DesktopWindowBounds = typeof DesktopWindowBoundsSchema.Type;
-export const DEFAULT_MAIN_WINDOW_SIZE = {
-  width: 1100,
-  height: 780,
-} as const;
-
-export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
-  localEnvironmentEnabled: true,
-  linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
-  mainWindowBounds: null,
-  mainWindowMaximized: false,
-  serverExposureMode: "local-only",
-  tailscaleServeEnabled: false,
-  tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
-  updateChannel: "latest",
-  updateChannelConfiguredByUser: false,
-  wslBackendEnabled: false,
-  wslDistro: null,
-  wslOnly: false,
+export {
+  DEFAULT_DESKTOP_SETTINGS,
+  DEFAULT_MAIN_WINDOW_SIZE,
+  DesktopWindowBoundsSchema,
+  MIN_MAIN_WINDOW_SIZE,
+  normalizeMainWindowBounds,
+  resolveDefaultDesktopSettings,
+  type DesktopSettings,
+  type DesktopSettingsChange,
+  type DesktopWindowBounds,
 };
 
 const DesktopWindowBoundsDocument = Schema.Struct({
@@ -117,7 +80,6 @@ type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 const DesktopSettingsJson = fromLenientJson(DesktopSettingsDocument);
 const decodeDesktopSettingsJson = Schema.decodeEffect(DesktopSettingsJson);
 const encodeDesktopSettingsJson = Schema.encodeEffect(DesktopSettingsJson);
-const decodeDesktopWindowBounds = Schema.decodeUnknownOption(DesktopWindowBoundsSchema);
 const desktopWindowBoundsEquivalence = Schema.toEquivalence(DesktopWindowBoundsSchema);
 
 const settingsChange = (settings: DesktopSettings, changed: boolean): DesktopSettingsChange => ({
@@ -187,13 +149,6 @@ export class DesktopAppSettings extends Context.Service<
   }
 >()("@prismux/desktop/settings/DesktopAppSettings") {}
 
-export function resolveDefaultDesktopSettings(appVersion: string): DesktopSettings {
-  return {
-    ...DEFAULT_DESKTOP_SETTINGS,
-    updateChannel: desktopUpdateChannelOf(appVersion),
-  };
-}
-
 function normalizeTailscaleServePort(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65_535
     ? value
@@ -202,10 +157,6 @@ function normalizeTailscaleServePort(value: unknown): number {
 
 function normalizeWslDistro(value: unknown): string | null {
   return typeof value === "string" && isValidDistroName(value) ? value : null;
-}
-
-export function normalizeMainWindowBounds(value: unknown): DesktopWindowBounds | null {
-  return Option.getOrNull(decodeDesktopWindowBounds(value));
 }
 
 function normalizeDesktopSettingsDocument(

@@ -1,8 +1,9 @@
 // @effect-diagnostics globalTimers:off -- A plain Node child; the poll runs outside any Effect fiber.
-import { SNAP_SHOT_MODIFIERS, type SnapShotModifier } from "@prismux/core-contracts";
+import { SNAP_SHOT_MODIFIERS } from "@prismux/core-contracts/snapShotConstants";
+import type { SnapShotModifier } from "@prismux/core-contracts";
 
 import { loadWindowsForegroundApi } from "../electron/WindowsForeground.ts";
-import { WINDOWS_MODIFIER_PAIR_VIRTUAL_KEYS } from "./snapShot.ts";
+import { WINDOWS_MODIFIER_PAIR_VIRTUAL_KEYS } from "./snapShotWorkerHelpers.ts";
 
 const POLL_INTERVAL_MS = 50;
 

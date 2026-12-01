@@ -1,6 +1,6 @@
 {
   "name": "@prismux/core-contracts",
-  "version": "0.1.11",
+  "version": "0.2.8-rc.3",
   "private": true,
   "files": [
     "dist"
@@ -18,6 +18,10 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./snapShotConstants": {
+      "types": "./src/snapShotConstants.ts",
+      "import": "./src/snapShotConstants.ts"
     }
   },
   "scripts": {

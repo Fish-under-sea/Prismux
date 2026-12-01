@@ -9,6 +9,11 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import {
+  SNAP_SHOT_ACCESSIBILITY_MAX_NODES,
+  SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS,
+  SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
+} from "./snapShotConstants.ts";
 
 export const PROVIDER_SEND_TURN_MAX_INPUT_CHARS = 120_000;
 export const PROVIDER_SEND_TURN_MAX_ATTACHMENTS = 100;
@@ -37,9 +42,11 @@ export const ChatAttachmentId = TrimmedNonEmptyString.check(
 );
 export type ChatAttachmentId = typeof ChatAttachmentId.Type;
 
-export const SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS = 32_000;
-export const SNAP_SHOT_ACCESSIBILITY_MAX_NODES = 10_000;
-export const SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS = 32_000;
+export {
+  SNAP_SHOT_ACCESSIBILITY_MAX_NODES,
+  SNAP_SHOT_ACCESSIBILITY_MAX_SERIALIZED_CHARS,
+  SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
+};
 
 const SnapShotAccessibilityBounds = Schema.Struct({
   x: NonNegativeInt,

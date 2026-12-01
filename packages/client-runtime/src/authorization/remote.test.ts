@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthInvalidError } from "@prismux/core-contracts";
-import { hashTelemetryId } from "@prismux/core-shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
   exchangeRemoteDpopAccessToken,
@@ -344,8 +343,18 @@ describe("remote environment authorization", () => {
       expect(url.searchParams.get("clientDevice")).toBeNull();
       expect(url.toString()).not.toContain("user_connect");
       expect(url.toString()).not.toContain("device-1");
-      expect(url.toString()).not.toContain(hashTelemetryId("user_connect"));
-      expect(url.toString()).not.toContain(hashTelemetryId("device-1"));
+      const sha256Hex = (value: string) =>
+        Effect.promise(async () => {
+          const digest = await globalThis.crypto.subtle.digest(
+            "SHA-256",
+            new TextEncoder().encode(value),
+          );
+          return Array.from(new Uint8Array(digest), (byte) =>
+            byte.toString(16).padStart(2, "0"),
+          ).join("");
+        });
+      expect(url.toString()).not.toContain(yield* sha256Hex("user_connect"));
+      expect(url.toString()).not.toContain(yield* sha256Hex("device-1"));
     }),
   );
 });

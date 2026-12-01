@@ -1,9 +1,7 @@
 // @effect-diagnostics globalTimers:off -- Accessibility timeouts run outside Effect fibers.
 
-import {
-  SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS,
-  type SnapShotAccessibility,
-} from "@prismux/core-contracts";
+import { SNAP_SHOT_ACCESSIBLE_TEXT_MAX_CHARS } from "@prismux/core-contracts/snapShotConstants";
+import type { SnapShotAccessibility } from "@prismux/core-contracts";
 import type * as Electron from "electron";
 
 import {
@@ -12,7 +10,7 @@ import {
   compactAccessibilityTree,
   findAccessibleWindow,
   isWaylandSession,
-} from "./snapShot.ts";
+} from "./snapShotWorkerHelpers.ts";
 
 const ACCESSIBILITY_TIMEOUT_MS = 3_000;
 

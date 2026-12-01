@@ -33,9 +33,6 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
   );
 }
 
-const PRISMUX_DISPATCH_THREAD_CHANNEL = "prismux:dispatch-thread";
-const PRISMUX_DISPATCH_CONFIRM_CHANNEL = "prismux:dispatch:confirm";
-const PRISMUX_DISPATCH_CANCEL_CHANNEL = "prismux:dispatch:cancel";
 const MAX_BUFFERED_PRISMUX_DISPATCH_ENVELOPES = 50;
 
 function isPrismuxDispatchEnvelope(value: unknown): value is PrismuxDispatchEnvelope {
@@ -59,7 +56,7 @@ const prismuxDispatchListeners = new Set<(envelope: PrismuxDispatchEnvelope) => 
 const bufferedPrismuxDispatchEnvelopes: PrismuxDispatchEnvelope[] = [];
 
 ipcRenderer.on(
-  PRISMUX_DISPATCH_THREAD_CHANNEL,
+  IpcChannels.PRISMUX_DISPATCH_THREAD_CHANNEL,
   (_event: Electron.IpcRendererEvent, payload: unknown) => {
     if (!isPrismuxDispatchEnvelope(payload)) return;
     if (prismuxDispatchListeners.size === 0) {
@@ -86,13 +83,11 @@ ipcRenderer.on(
   },
 );
 
-const GET_PRELOAD_BOOTSTRAP_SYNC_CHANNEL = "desktop:get-preload-bootstrap-sync";
 const LOCAL_ENVIRONMENT_BOOTSTRAPS_CACHE_TTL_MS = 2_000;
 const PRELOAD_BOOTSTRAP_SYNC_CHANNELS = [
   IpcChannels.TAKE_LEGACY_LOCAL_STORAGE_CHANNEL,
   IpcChannels.GET_PRIMARY_PASTE_ENABLED_CHANNEL,
   IpcChannels.GET_APP_BRANDING_CHANNEL,
-  IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL,
   IpcChannels.GET_SYSTEM_LOCALE_CHANNEL,
   IpcChannels.GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL,
   IpcChannels.GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL,
@@ -100,11 +95,11 @@ const PRELOAD_BOOTSTRAP_SYNC_CHANNELS = [
   IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL,
 ] as const;
 
-// Fetch all 9 preload bootstrap properties in a single synchronous IPC round trip.
+// Fetch all 8 preload bootstrap properties in a single synchronous IPC round trip.
 let preloadBootstrapPayload: Record<string, unknown> | null = null;
 try {
   const rawBootstrap: unknown = ipcRenderer.sendSync(
-    GET_PRELOAD_BOOTSTRAP_SYNC_CHANNEL,
+    IpcChannels.GET_PRELOAD_BOOTSTRAP_SYNC_CHANNEL,
     PRELOAD_BOOTSTRAP_SYNC_CHANNELS,
   );
   if (typeof rawBootstrap === "object" && rawBootstrap !== null) {
@@ -178,11 +173,6 @@ const cachedAppBranding: ReturnType<DesktopBridge["getAppBranding"]> = (() => {
     return null;
   }
   return result as ReturnType<DesktopBridge["getAppBranding"]>;
-})();
-
-const cachedRelayTelemetryEnabled: boolean | null = (() => {
-  const enabled = readBootstrapSyncChannel(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL);
-  return enabled === null || enabled === undefined ? null : enabled === true;
 })();
 
 const cachedSystemLocale: string | null = (() => {
@@ -261,7 +251,6 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 
 contextBridge.exposeInMainWorld("desktopBridge", {
   getAppBranding: () => cachedAppBranding,
-  getRelayTelemetryEnabled: () => cachedRelayTelemetryEnabled,
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getClientPlatform: () => clientPlatform,
   osUsername,
@@ -750,8 +739,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   prismux: {
     getDaemonInfo: () => ipcRenderer.invoke(IpcChannels.PRISMUX_GET_DAEMON_INFO_CHANNEL),
-    getWindowOcclusion: () =>
-      ipcRenderer.invoke(IpcChannels.PRISMUX_GET_WINDOW_OCCLUSION_CHANNEL),
+    getWindowOcclusion: () => ipcRenderer.invoke(IpcChannels.PRISMUX_GET_WINDOW_OCCLUSION_CHANNEL),
     onWindowOcclusionChange: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
         if (
@@ -768,8 +756,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () =>
         ipcRenderer.removeListener(IpcChannels.PRISMUX_WINDOW_OCCLUSION_CHANNEL, wrappedListener);
     },
-    pickWallpaperFiles: () =>
-      ipcRenderer.invoke(IpcChannels.PRISMUX_PICK_WALLPAPER_FILES_CHANNEL),
+    pickWallpaperFiles: () => ipcRenderer.invoke(IpcChannels.PRISMUX_PICK_WALLPAPER_FILES_CHANNEL),
     pickWallpaperDirectory: () =>
       ipcRenderer.invoke(IpcChannels.PRISMUX_PICK_WALLPAPER_DIRECTORY_CHANNEL),
     setUpdateFeedUrl: (url) =>
@@ -778,8 +765,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.invoke(IpcChannels.PRISMUX_INSTALL_DOWNLOADED_UPDATE_CHANNEL, request),
     setKeepAwake: (enabled) =>
       ipcRenderer.invoke(IpcChannels.PRISMUX_SET_KEEP_AWAKE_CHANNEL, enabled),
-    getKeepAwakeState: () =>
-      ipcRenderer.invoke(IpcChannels.PRISMUX_GET_KEEP_AWAKE_STATE_CHANNEL),
+    getKeepAwakeState: () => ipcRenderer.invoke(IpcChannels.PRISMUX_GET_KEEP_AWAKE_STATE_CHANNEL),
     setTrayRunningAgentsCount: (count, extra) =>
       ipcRenderer.invoke(IpcChannels.PRISMUX_SET_TRAY_RUNNING_AGENTS_CHANNEL, {
         count: Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0,
@@ -832,7 +818,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   confirmPrismuxDispatch: (taskId) =>
-    ipcRenderer.invoke(PRISMUX_DISPATCH_CONFIRM_CHANNEL, taskId),
+    ipcRenderer.invoke(IpcChannels.PRISMUX_DISPATCH_CONFIRM_CHANNEL, taskId),
   cancelPrismuxDispatch: (taskId) =>
-    ipcRenderer.invoke(PRISMUX_DISPATCH_CANCEL_CHANNEL, taskId),
+    ipcRenderer.invoke(IpcChannels.PRISMUX_DISPATCH_CANCEL_CHANNEL, taskId),
 } satisfies DesktopBridge);

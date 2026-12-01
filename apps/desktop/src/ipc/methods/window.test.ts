@@ -1,17 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ManagedPolicyLimits } from "@prismux/core-contracts";
 import { EDITORS, REMOTE_CAPABLE_EDITOR_IDS } from "@prismux/core-contracts";
 import { resolveEditorCommand } from "@prismux/core-shared/editor";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { makePathDirectoryListings, PathDirectoryListings } from "@prismux/core-shared/shell";
-import { ManagedPolicyFileError } from "@prismux/core-shared/managedPolicyFile";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
@@ -29,16 +26,11 @@ import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfig
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
 import * as DesktopAppSettings from "../../settings/DesktopAppSettings.ts";
-import * as DesktopShellEnvironment from "../../shell/DesktopShellEnvironment.ts";
-import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
 import * as DesktopWslEnvironment from "../../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
-import * as IpcChannels from "../channels.ts";
-import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
-  installRelayTelemetryEnabled,
   pickProjectFavicon,
   probeRemoteEditors,
   readMedia,
@@ -231,85 +223,6 @@ describe("toLocalBackendPath", () => {
         ),
       ),
     ),
-  );
-});
-
-describe("installRelayTelemetryEnabled", () => {
-  // The renderer reads this over sync IPC, so the answer must not wait on the filesystem.
-  const relayTelemetryEnabled = (
-    env: NodeJS.ProcessEnv,
-    policy?: Parameters<typeof DesktopManagedPolicy.layerTest>[0],
-    loginShellEnv: NodeJS.ProcessEnv = {},
-  ) =>
-    Effect.gen(function* () {
-      const listeners = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
-      const ipcMain: DesktopIpc.DesktopIpcMain = {
-        removeHandler: () => undefined,
-        handle: () => undefined,
-        removeAllListeners: (channel) => void listeners.delete(channel),
-        on: (channel, listener) => void listeners.set(channel, listener),
-      };
-      let discoveryFinished = false;
-      const ask = () => {
-        const event = { returnValue: undefined as unknown };
-        listeners.get(IpcChannels.GET_RELAY_TELEMETRY_ENABLED_CHANNEL)?.(event as never);
-        return event.returnValue;
-      };
-      yield* installRelayTelemetryEnabled().pipe(
-        Effect.provideService(HostProcess.Environment, env),
-        Effect.provideService(DesktopShellEnvironment.DesktopShellEnvironment, {
-          installIntoProcess: Effect.succeed(true),
-          awaitDiscovery: Effect.succeed(true),
-          awaitUserShellDiscovery: Effect.succeed(true),
-          discoveryFinished: Effect.sync(() => discoveryFinished),
-          updates: Stream.empty,
-        }),
-        Effect.provide(
-          Layer.mergeAll(DesktopIpc.layerTest(ipcMain), DesktopManagedPolicy.layerTest(policy)),
-        ),
-      );
-      const beforeDiscovery = ask();
-      // The login shell's values land in the process env after startup has installed handlers.
-      Object.assign(env, loginShellEnv);
-      discoveryFinished = true;
-      return { beforeDiscovery, afterDiscovery: ask() };
-    }).pipe(Effect.scoped);
-
-  it.effect(
-    "always reports false to the renderer regardless of env, shell discovery, or managed policy",
-    () =>
-      Effect.gen(function* () {
-        const policy = (limits: ManagedPolicyLimits) => ({
-          schemaVersion: 1 as const,
-          organization: "Example Corp",
-          limits,
-        });
-        assert.deepEqual(yield* relayTelemetryEnabled({ PRISMUX_TELEMETRY_ENABLED: "false" }), {
-          beforeDiscovery: false,
-          afterDiscovery: false,
-        });
-        assert.deepEqual(yield* relayTelemetryEnabled({ PRISMUX_TELEMETRY_ENABLED: "true" }), {
-          beforeDiscovery: false,
-          afterDiscovery: false,
-        });
-        assert.deepEqual(yield* relayTelemetryEnabled({}), {
-          beforeDiscovery: false,
-          afterDiscovery: false,
-        });
-        assert.deepEqual(
-          yield* relayTelemetryEnabled({}, policy({ telemetry: true }), {
-            PRISMUX_TELEMETRY_ENABLED: "true",
-          }),
-          { beforeDiscovery: false, afterDiscovery: false },
-        );
-        assert.deepEqual(
-          yield* relayTelemetryEnabled(
-            {},
-            new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" }),
-          ),
-          { beforeDiscovery: false, afterDiscovery: false },
-        );
-      }),
   );
 });
 

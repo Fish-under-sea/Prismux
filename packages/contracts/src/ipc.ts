@@ -1189,8 +1189,7 @@ export const PrismuxSetTrayRunningAgentsResultSchema = Schema.Struct({
   ok: Schema.Boolean,
   count: Schema.Int,
 });
-export type PrismuxSetTrayRunningAgentsResult =
-  typeof PrismuxSetTrayRunningAgentsResultSchema.Type;
+export type PrismuxSetTrayRunningAgentsResult = typeof PrismuxSetTrayRunningAgentsResultSchema.Type;
 
 export const PrismuxDispatchModeSchema = Schema.Literals(["send", "draft_only"]);
 export type PrismuxDispatchMode = typeof PrismuxDispatchModeSchema.Type;
@@ -1307,8 +1306,8 @@ export interface PrismuxDesktopBridge {
 
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
-  /** `null` until the desktop host has read the login shell's environment; ask again later. */
-  getRelayTelemetryEnabled: () => boolean | null;
+  /** @deprecated Relay telemetry is hard-disabled in Prismux; kept optional for legacy test stubs. */
+  getRelayTelemetryEnabled?: () => boolean | null;
   getPathForFile: (file: File) => string;
   getClientPlatform: () => string;
   /** Real host OS login username exposed from preload as fallback when ServerConfig omits osUsername. */
