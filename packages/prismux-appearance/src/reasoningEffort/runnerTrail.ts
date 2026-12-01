@@ -44,8 +44,8 @@ const FAMILY_TRAIL_COLORS: Readonly<Record<ReasoningModelFamily, readonly TrailC
     ['132 168 230', '46 72 124'],
   ],
   qwen: [
-    ['102 212 255', '20 114 196'],
-    ['158 230 255', '34 138 214'],
+    ['94 234 212', '15 148 136'],
+    ['167 139 250', '98 72 214'],
   ],
   minimax: [
     ['255 120 106', '197 63 50'],
