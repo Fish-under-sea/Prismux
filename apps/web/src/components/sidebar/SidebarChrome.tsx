@@ -8,7 +8,6 @@ import {
   Code2Icon,
   Columns3Icon,
   CrosshairIcon,
-  FolderPlusIcon,
   KeyboardIcon,
   ListTodoIcon,
   MoreHorizontalIcon,
@@ -16,34 +15,28 @@ import {
   PanelLeftIcon,
   PowerIcon,
   RefreshCwIcon,
-  RotateCcwIcon,
   RotateCwIcon,
   SearchIcon,
   SettingsIcon,
-  SquarePenIcon,
+  ZapIcon,
 } from "lucide-react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { T, useGT, useLocale } from "gt-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@prismux/client-runtime/environment";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
-  DEFAULT_SERVER_SETTINGS,
   type ModelSelection,
   type PrismuxDesktopBridge,
   type ProjectId,
-  type ScopedProjectRef,
   type ServerProvider,
   type ServerSettings,
 } from "@prismux/core-contracts";
 import { APP_VERSION } from "../../branding";
 import { openCommandPalette } from "../../commandPaletteBus";
 import { isElectron as IS_ELECTRON_RUNTIME } from "../../env";
-import { useHandleNewThread } from "../../hooks/useHandleNewThread";
-import { useScratchProject } from "../../hooks/useScratchProject";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -54,9 +47,8 @@ import {
   providerInstanceEntriesFor,
   resolveProjectDefaultProviderModelSelection,
 } from "../../providerInstances";
-import { useProjects } from "../../state/entities";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
-import { environmentServerConfigsAtom, primaryServerKeybindingsAtom } from "../../state/server";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { prismuxDaemonClient } from "../../prismux/daemonClient";
 import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
@@ -76,7 +68,6 @@ import {
   useUpdateNotifierState,
   type InlineUpdateCheckState,
 } from "../../prismux/updates/updateNotifierStore";
-import { usePrimaryEnvironmentId } from "../../state/environments";
 import { resolveDesktopUpdateButtonAction } from "../desktopUpdate.logic";
 import { resolveSidebarStageBackdropVariant, SidebarStageBackdrop } from "../SidebarStageBackdrop";
 import {
@@ -87,7 +78,15 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "../ui/sidebar";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   getMainAppReturnHref,
@@ -121,17 +120,35 @@ export const SIDEBAR_HEADER_CONTROL_ORDER = [
 ] as const;
 
 export const SIDEBAR_APP_MENU_ITEM_IDS = [
-  "new-thread",
-  "open-workspace",
   "command-palette",
-  "settings",
   "keybindings",
   "check-updates",
   "reload-window",
   "force-reload-window",
-  "relaunch-app",
   "toggle-devtools",
+  "relaunch-app",
 ] as const;
+
+export interface BrandMenuSectionLabels {
+  readonly quickAndUpdates: string;
+  readonly windowAndDebug: string;
+  readonly appLifecycle: string;
+}
+
+export function getBrandMenuSectionLabels(locale: string): BrandMenuSectionLabels {
+  const isZh = locale.toLowerCase().startsWith("zh");
+  return isZh
+    ? {
+        quickAndUpdates: "快捷与更新",
+        windowAndDebug: "窗口与调试",
+        appLifecycle: "应用进程",
+      }
+    : {
+        quickAndUpdates: "Quick & Updates",
+        windowAndDebug: "Window & Debug",
+        appLifecycle: "App Lifecycle",
+      };
+}
 
 export interface BrandMenuDeveloperShortcuts {
   readonly reload: string;
@@ -424,78 +441,13 @@ function HistoryNavigationButton({
   );
 }
 
-function useDirectNewThreadCreator() {
-  const environmentServerConfigs = useAtomValue(environmentServerConfigsAtom);
-  const projects = useProjects();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { activeThread, activeDraftThread, defaultProjectRef, handleNewThread } =
-    useHandleNewThread();
-  const { scratchEnvironmentId, openScratchProject } = useScratchProject();
-
-  return useCallback(async () => {
-    const firstOpenProject = projects.find((project) => project.archivedAt == null);
-    let targetProjectRef: ScopedProjectRef | null = activeThread
-      ? scopeProjectRef(activeThread.environmentId, activeThread.projectId)
-      : activeDraftThread
-        ? scopeProjectRef(activeDraftThread.environmentId, activeDraftThread.projectId)
-        : (defaultProjectRef ??
-          (firstOpenProject
-            ? scopeProjectRef(firstOpenProject.environmentId, firstOpenProject.id)
-            : null));
-    let fromScratch = false;
-    if (!targetProjectRef) {
-      const scratchEnv = scratchEnvironmentId(primaryEnvironmentId);
-      if (scratchEnv) {
-        const scratchProject = await openScratchProject(scratchEnv);
-        if (scratchProject) {
-          targetProjectRef = scopeProjectRef(scratchProject.environmentId, scratchProject.id);
-          fromScratch = true;
-        }
-      }
-    }
-    if (!targetProjectRef) {
-      openCommandPalette({ open: "new-thread-in" });
-      return;
-    }
-    const serverConfig =
-      environmentServerConfigs.get(targetProjectRef.environmentId) ??
-      [...environmentServerConfigs.values()][0];
-    const defaultSelection = resolveDefaultAvailableModelSelection(
-      serverConfig?.providers ?? [],
-      serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS,
-      targetProjectRef.projectId,
-    );
-    const opened = await handleNewThread(targetProjectRef, {
-      forceNew: true,
-      ...(fromScratch ? { envMode: "local" as const } : {}),
-      ...(defaultSelection ? { modelSelection: defaultSelection } : {}),
-    }).catch(() => null);
-    if (!opened) {
-      openCommandPalette({ open: "new-thread-in" });
-    }
-  }, [
-    activeDraftThread,
-    activeThread,
-    defaultProjectRef,
-    environmentServerConfigs,
-    handleNewThread,
-    openScratchProject,
-    primaryEnvironmentId,
-    projects,
-    scratchEnvironmentId,
-  ]);
-}
-
 export interface SidebarBrandMenuItemsProps {
   readonly commandPaletteShortcut: string | null;
   readonly developerShortcuts: BrandMenuDeveloperShortcuts;
   readonly showDevToolsItem: boolean;
   readonly showRelaunchAppItem?: boolean | undefined;
   readonly updateCheckState?: InlineUpdateCheckState | undefined;
-  readonly onNewThread: () => void;
-  readonly onAddProject: () => void;
   readonly onOpenCommandPalette: () => void;
-  readonly onOpenSettings: () => void;
   readonly onOpenKeybindings: () => void;
   readonly onCheckUpdates: () => void;
   readonly onReload: () => void;
@@ -513,10 +465,7 @@ export function SidebarBrandMenuItems(props: SidebarBrandMenuItemsProps) {
     showDevToolsItem,
     showRelaunchAppItem = showDevToolsItem,
     updateCheckState = INITIAL_INLINE_UPDATE_CHECK_STATE,
-    onNewThread,
-    onAddProject,
     onOpenCommandPalette,
-    onOpenSettings,
     onOpenKeybindings,
     onCheckUpdates,
     onReload,
@@ -525,134 +474,138 @@ export function SidebarBrandMenuItems(props: SidebarBrandMenuItemsProps) {
     onToggleDevTools,
   } = props;
   const inlineCopy = getInlineUpdateMenuCopy(locale);
+  const sectionLabels = getBrandMenuSectionLabels(locale);
   const currentVersionBadge = formatVersionBadge(updateCheckState.currentVersion);
   const latestVersionBadge = formatVersionBadge(updateCheckState.latestVersion);
 
   return (
     <>
-      <MenuItem data-sidebar-app-menu-item="new-thread" onClick={onNewThread}>
-        <SquarePenIcon className="size-3.5" aria-hidden="true" />
-        <span>{gt("New thread")}</span>
-      </MenuItem>
-      <MenuItem data-sidebar-app-menu-item="open-workspace" onClick={onAddProject}>
-        <FolderPlusIcon className="size-3.5" aria-hidden="true" />
-        <span>{gt("Add project")}</span>
-      </MenuItem>
-      <MenuItem data-sidebar-app-menu-item="command-palette" onClick={onOpenCommandPalette}>
-        <SearchIcon className="size-3.5" aria-hidden="true" />
-        <span className="flex-1">{gt("Command palette")}</span>
-        {commandPaletteShortcut ? (
-          <span className="ml-4 text-[11px] text-muted-foreground tabular-nums">
-            {commandPaletteShortcut}
+      <MenuGroup data-sidebar-app-menu-group="quick-and-updates">
+        <MenuGroupLabel>{sectionLabels.quickAndUpdates}</MenuGroupLabel>
+        <MenuItem data-sidebar-app-menu-item="command-palette" onClick={onOpenCommandPalette}>
+          <SearchIcon className="size-3.5" aria-hidden="true" />
+          <span className="flex-1">{gt("Command palette")}</span>
+          {commandPaletteShortcut ? (
+            <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
+              {commandPaletteShortcut}
+            </span>
+          ) : null}
+        </MenuItem>
+        <MenuItem data-sidebar-app-menu-item="keybindings" onClick={onOpenKeybindings}>
+          <KeyboardIcon className="size-3.5" aria-hidden="true" />
+          <span>
+            <T>Keyboard shortcuts</T>
           </span>
-        ) : null}
-      </MenuItem>
-      <MenuSeparator />
-      <MenuItem data-sidebar-app-menu-item="settings" onClick={onOpenSettings}>
-        <SettingsIcon className="size-3.5" aria-hidden="true" />
-        <span>{gt("Settings")}</span>
-      </MenuItem>
-      <MenuItem data-sidebar-app-menu-item="keybindings" onClick={onOpenKeybindings}>
-        <KeyboardIcon className="size-3.5" aria-hidden="true" />
-        <span>
-          <T>Keyboard shortcuts</T>
-        </span>
-      </MenuItem>
-      <MenuItem
-        data-sidebar-app-menu-item="check-updates"
-        data-check-updates-state={updateCheckState.phase}
-        closeOnClick={false}
-        aria-busy={updateCheckState.phase === "checking" || undefined}
-        onClick={onCheckUpdates}
-      >
-        {updateCheckState.phase === "checking" ? (
-          <RefreshCwIcon
-            className="size-3.5 animate-spin text-primary opacity-100 motion-reduce:animate-none"
-            aria-hidden="true"
-          />
-        ) : updateCheckState.phase === "up-to-date" ? (
-          <CheckCircle2Icon
-            className="size-3.5 text-success-foreground opacity-100 transition-transform duration-200 motion-reduce:transition-none"
-            aria-hidden="true"
-          />
-        ) : updateCheckState.phase === "update-available" ? (
-          <CircleArrowUpIcon
-            className="size-3.5 text-primary opacity-100 transition-transform duration-200 motion-reduce:transition-none"
-            aria-hidden="true"
-          />
-        ) : updateCheckState.phase === "error" ? (
-          <AlertTriangleIcon
-            className="size-3.5 text-destructive-foreground opacity-100 transition-transform duration-200 motion-reduce:transition-none"
-            aria-hidden="true"
-          />
-        ) : (
-          <RefreshCwIcon
-            className="size-3.5 transition-transform duration-200 motion-reduce:transition-none"
-            aria-hidden="true"
-          />
-        )}
-        <span
-          aria-live="polite"
-          className={cn(
-            "flex-1 truncate transition-colors duration-200 motion-reduce:transition-none",
-            updateCheckState.phase === "up-to-date" && "font-medium text-success-foreground",
-            updateCheckState.phase === "update-available" && "font-medium text-primary",
-            updateCheckState.phase === "error" && "font-medium text-destructive-foreground",
-          )}
+        </MenuItem>
+        <MenuItem
+          data-sidebar-app-menu-item="check-updates"
+          data-check-updates-state={updateCheckState.phase}
+          closeOnClick={false}
+          aria-busy={updateCheckState.phase === "checking" || undefined}
+          onClick={onCheckUpdates}
         >
-          {updateCheckState.phase === "checking"
-            ? gt("Checking for updates…")
-            : updateCheckState.phase === "up-to-date"
-              ? gt("Up to date")
-              : updateCheckState.phase === "update-available"
-                ? latestVersionBadge
-                  ? `${inlineCopy.foundPrefix} ${latestVersionBadge}`
-                  : inlineCopy.foundPrefix
-                : updateCheckState.phase === "error"
-                  ? inlineCopy.retryPrompt
-                  : gt("Check for updates")}
-        </span>
-        {updateCheckState.phase === "up-to-date" && currentVersionBadge ? (
+          {updateCheckState.phase === "checking" ? (
+            <RefreshCwIcon
+              className="size-3.5 animate-spin text-primary opacity-100 motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+          ) : updateCheckState.phase === "up-to-date" ? (
+            <CheckCircle2Icon
+              className="size-3.5 text-success-foreground opacity-100 transition-transform duration-200 motion-reduce:transition-none"
+              aria-hidden="true"
+            />
+          ) : updateCheckState.phase === "update-available" ? (
+            <CircleArrowUpIcon
+              className="size-3.5 text-primary opacity-100 transition-transform duration-200 motion-reduce:transition-none"
+              aria-hidden="true"
+            />
+          ) : updateCheckState.phase === "error" ? (
+            <AlertTriangleIcon
+              className="size-3.5 text-destructive-foreground opacity-100 transition-transform duration-200 motion-reduce:transition-none"
+              aria-hidden="true"
+            />
+          ) : (
+            <RefreshCwIcon
+              className="size-3.5 transition-transform duration-200 motion-reduce:transition-none"
+              aria-hidden="true"
+            />
+          )}
           <span
-            data-testid="sidebar-check-updates-version"
-            className="ml-2 shrink-0 rounded-full border border-success/35 bg-success/12 px-1.5 py-0.5 font-mono text-3xs leading-none font-medium text-success-foreground tabular-nums dark:border-success/40 dark:bg-success/18"
+            aria-live="polite"
+            className={cn(
+              "flex-1 truncate transition-colors duration-200 motion-reduce:transition-none",
+              updateCheckState.phase === "up-to-date" && "font-medium text-success-foreground",
+              updateCheckState.phase === "update-available" && "font-medium text-primary",
+              updateCheckState.phase === "error" && "font-medium text-destructive-foreground",
+            )}
           >
-            {currentVersionBadge}
+            {updateCheckState.phase === "checking"
+              ? gt("Checking for updates…")
+              : updateCheckState.phase === "up-to-date"
+                ? gt("Up to date")
+                : updateCheckState.phase === "update-available"
+                  ? latestVersionBadge
+                    ? `${inlineCopy.foundPrefix} ${latestVersionBadge}`
+                    : inlineCopy.foundPrefix
+                  : updateCheckState.phase === "error"
+                    ? inlineCopy.retryPrompt
+                    : gt("Check for updates")}
           </span>
-        ) : null}
-      </MenuItem>
+          {updateCheckState.phase === "up-to-date" && currentVersionBadge ? (
+            <span
+              data-testid="sidebar-check-updates-version"
+              className="ml-2 shrink-0 rounded-full border border-success/35 bg-success/12 px-1.5 py-0.5 font-mono text-3xs leading-none font-medium text-success-foreground tabular-nums dark:border-success/40 dark:bg-success/18"
+            >
+              {currentVersionBadge}
+            </span>
+          ) : null}
+        </MenuItem>
+      </MenuGroup>
       <MenuSeparator />
-      <MenuItem data-sidebar-app-menu-item="reload-window" onClick={onReload}>
-        <RotateCwIcon className="size-3.5" aria-hidden="true" />
-        <span className="flex-1">{gt("Reload")}</span>
-        <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
-          {developerShortcuts.reload}
-        </span>
-      </MenuItem>
-      <MenuItem data-sidebar-app-menu-item="force-reload-window" onClick={onForceReload}>
-        <RotateCcwIcon className="size-3.5" aria-hidden="true" />
-        <span className="flex-1">{gt("Force Reload")}</span>
-        <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
-          {developerShortcuts.forceReload}
-        </span>
-      </MenuItem>
+      <MenuGroup data-sidebar-app-menu-group="window-and-debug">
+        <MenuGroupLabel>{sectionLabels.windowAndDebug}</MenuGroupLabel>
+        <MenuItem data-sidebar-app-menu-item="reload-window" onClick={onReload}>
+          <RotateCwIcon className="size-3.5" aria-hidden="true" />
+          <span className="flex-1">{gt("Reload")}</span>
+          <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
+            {developerShortcuts.reload}
+          </span>
+        </MenuItem>
+        <MenuItem data-sidebar-app-menu-item="force-reload-window" onClick={onForceReload}>
+          <ZapIcon className="size-3.5" aria-hidden="true" />
+          <span className="flex-1">{gt("Force Reload")}</span>
+          <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
+            {developerShortcuts.forceReload}
+          </span>
+        </MenuItem>
+        {showDevToolsItem ? (
+          <MenuItem data-sidebar-app-menu-item="toggle-devtools" onClick={onToggleDevTools}>
+            <Code2Icon className="size-3.5" aria-hidden="true" />
+            <span className="flex-1">{gt("Toggle Developer Tools")}</span>
+            <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
+              {developerShortcuts.toggleDevTools}
+            </span>
+          </MenuItem>
+        ) : null}
+      </MenuGroup>
       {showRelaunchAppItem ? (
-        <MenuItem data-sidebar-app-menu-item="relaunch-app" onClick={onRelaunchApp}>
-          <PowerIcon className="size-3.5" aria-hidden="true" />
-          <span className="flex-1">{gt("Quit and Restart App")}</span>
-          <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
-            {developerShortcuts.relaunchApp}
-          </span>
-        </MenuItem>
-      ) : null}
-      {showDevToolsItem ? (
-        <MenuItem data-sidebar-app-menu-item="toggle-devtools" onClick={onToggleDevTools}>
-          <Code2Icon className="size-3.5" aria-hidden="true" />
-          <span className="flex-1">{gt("Toggle Developer Tools")}</span>
-          <span className="ml-4 text-2xs text-muted-foreground tabular-nums">
-            {developerShortcuts.toggleDevTools}
-          </span>
-        </MenuItem>
+        <>
+          <MenuSeparator />
+          <MenuGroup data-sidebar-app-menu-group="app-lifecycle">
+            <MenuGroupLabel>{sectionLabels.appLifecycle}</MenuGroupLabel>
+            <MenuItem
+              variant="destructive"
+              data-sidebar-app-menu-item="relaunch-app"
+              onClick={onRelaunchApp}
+            >
+              <PowerIcon className="size-3.5" aria-hidden="true" />
+              <span className="flex-1">{gt("Quit and Restart App")}</span>
+              <span className="ml-4 text-2xs opacity-80 tabular-nums">
+                {developerShortcuts.relaunchApp}
+              </span>
+            </MenuItem>
+          </MenuGroup>
+        </>
       ) : null}
     </>
   );
@@ -677,7 +630,6 @@ export function SidebarBrandMenu({
   const daemon = runtime?.daemon ?? prismuxDaemonClient;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { isMobile, setOpenMobile } = useSidebar();
-  const handleCreateDirectNewThread = useDirectNewThreadCreator();
   const [menuOpen, setMenuOpen] = useState<boolean>(Boolean(defaultOpen));
   const [updateCheckState, setUpdateCheckState] = useState<InlineUpdateCheckState>(
     INITIAL_INLINE_UPDATE_CHECK_STATE,
@@ -850,21 +802,9 @@ export function SidebarBrandMenu({
           showDevToolsItem={showDevToolsItem}
           showRelaunchAppItem={showRelaunchAppItem}
           updateCheckState={updateCheckState}
-          onNewThread={() => {
-            closeAfterAction();
-            void handleCreateDirectNewThread();
-          }}
-          onAddProject={() => {
-            closeAfterAction();
-            openCommandPalette({ open: "add-project" });
-          }}
           onOpenCommandPalette={() => {
             closeAfterAction();
             openCommandPalette();
-          }}
-          onOpenSettings={() => {
-            closeAfterAction();
-            void navigate({ to: "/settings" });
           }}
           onOpenKeybindings={() => {
             closeAfterAction();

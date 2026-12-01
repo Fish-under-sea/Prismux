@@ -346,6 +346,7 @@ export {
   computeReasoningEffortThumbAnchorX,
   computeReasoningRunnerVisualScale,
   createReasoningRadiationClock,
+  detectReasoningModelAutoTarget,
   detectReasoningModelFamily,
   detectReasoningSliderDarkPolarity,
   drawReasoningDragTrail,

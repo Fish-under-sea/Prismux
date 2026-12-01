@@ -45,6 +45,7 @@ export interface ReasoningModelThemeMeta {
 export const REASONING_RUNNER_SIZE_LIMITS = {
   min: 50,
   baseline: 50,
+  defaultPercent: 100,
   max: 125,
   step: 5,
 } as const;
@@ -67,7 +68,7 @@ export const REASONING_RUNNER_DESCRIPTORS: readonly ReasoningRunnerDescriptor[] 
   { id: 'grok', family: 'grok', labelZh: 'Grok 大小姐', labelEn: 'Grok Lady' },
   { id: 'kimi', family: 'kimi', labelZh: 'Kimi 娘', labelEn: 'Kimi' },
   { id: 'glm', family: 'glm', labelZh: 'GLM 小 Z 狐', labelEn: 'GLM' },
-  { id: 'qwen', family: 'qwen', labelZh: '千问娘', labelEn: 'Qwen' },
+  { id: 'qwen', family: 'qwen', labelZh: 'Qwen 娘', labelEn: 'Qwen' },
   { id: 'minimax', family: 'minimax', labelZh: 'MiniMax 海螺娘', labelEn: 'MiniMax' },
 ] as const;
 
@@ -108,7 +109,7 @@ export function normalizeReasoningRunnerPreference(raw: unknown): ReasoningRunne
 
 export function normalizeReasoningRunnerSizePercent(raw: unknown): number {
   const num = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
-  if (!Number.isFinite(num)) return REASONING_RUNNER_SIZE_LIMITS.baseline;
+  if (!Number.isFinite(num)) return REASONING_RUNNER_SIZE_LIMITS.defaultPercent;
   const snapped =
     Math.round(num / REASONING_RUNNER_SIZE_LIMITS.step) * REASONING_RUNNER_SIZE_LIMITS.step;
   return Math.max(
@@ -119,16 +120,19 @@ export function normalizeReasoningRunnerSizePercent(raw: unknown): number {
 
 /**
  * Resolve the effective track/trail family and runner character given user preference and
- * detected model family (`off` = plain orb, `auto` = model default, or fixed runner id).
+ * detected model family (`off` = plain orb, `auto` = model default or unadapted fallback runner,
+ * or fixed runner id).
  */
 export function resolveReasoningSliderAppearance(
   preference: ReasoningRunnerPreference,
   modelFamily: ReasoningModelFamily,
+  autoRunnerFallback?: ReasoningRunnerId | undefined,
 ): { readonly family: ReasoningModelFamily; readonly runner: ReasoningRunnerId | null } {
   if (preference === 'off') {
     return { family: modelFamily, runner: null };
   }
-  const runner: ReasoningRunnerId = preference === 'auto' ? modelFamily : preference;
+  const runner: ReasoningRunnerId =
+    preference === 'auto' ? (autoRunnerFallback ?? modelFamily) : preference;
   return {
     family: REASONING_RUNNER_FAMILY_MAP[runner],
     runner,
@@ -208,14 +212,14 @@ export const REASONING_MODEL_THEME_META: Readonly<
 };
 
 /**
- * Detect model family using modelId & modelName first (including CJK Chinese brand names),
- * then provider fallback. Unknown/generic identifiers default to `'deepseek'`.
+ * Match a known model family from modelId / modelName (precedence) or provider.
+ * Returns `null` when the model is unadapted/unknown.
  */
-export function detectReasoningModelFamily(
+function matchReasoningModelFamily(
   modelId?: string | null,
   modelName?: string | null,
   provider?: string | null,
-): ReasoningModelFamily {
+): ReasoningModelFamily | null {
   const m = `${modelId ?? ''} ${modelName ?? ''}`.toLowerCase();
   const p = (provider ?? '').trim().toLowerCase();
 
@@ -358,7 +362,40 @@ export function detectReasoningModelFamily(
     return 'deepseek';
   }
 
-  return 'deepseek';
+  return null;
+}
+
+/**
+ * Detect model family using modelId & modelName first (including CJK Chinese brand names),
+ * then provider fallback. Unknown/generic identifiers default to `'deepseek'`.
+ */
+export function detectReasoningModelFamily(
+  modelId?: string | null,
+  modelName?: string | null,
+  provider?: string | null,
+): ReasoningModelFamily {
+  return matchReasoningModelFamily(modelId, modelName, provider) ?? 'deepseek';
+}
+
+/**
+ * Detect the auto-mode track family and runner character for a model.
+ * Adapted families use their own runner; unadapted/unknown models fall back to `'deepseek-winter'`
+ * (大肥鱼·冬装) on the DeepSeek track.
+ */
+export function detectReasoningModelAutoTarget(
+  modelId?: string | null,
+  modelName?: string | null,
+  provider?: string | null,
+): {
+  readonly family: ReasoningModelFamily;
+  readonly runner: ReasoningRunnerId;
+  readonly matched: boolean;
+} {
+  const matchedFamily = matchReasoningModelFamily(modelId, modelName, provider);
+  if (matchedFamily !== null) {
+    return { family: matchedFamily, runner: matchedFamily, matched: true };
+  }
+  return { family: 'deepseek', runner: 'deepseek-winter', matched: false };
 }
 
 export function resolveReasoningModelThemeMeta(
