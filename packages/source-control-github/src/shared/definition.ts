@@ -47,11 +47,14 @@ function isRepositoryPath(repository: string): boolean {
   );
 }
 
-/** Signing in through the Prismux for GitHub app lifts the per-user API rate limit to the app's. */
+/**
+ * Retained for internal type compatibility; Prismux runs purely locally without a cloud-hosted
+ * GitHub App OAuth relay, so GitHub authentication uses `gh auth login` or a personal token.
+ */
 export const APP_SIGN_IN: SourceControlAppSignIn = {
   appName: "Prismux for GitHub",
   hosts: ["github.com"],
-  installUrl: "https://github.com/apps/t3-code-for-github/installations/new",
+  installUrl: "https://github.com/settings/personal-access-tokens/new",
   revokeUrl: "https://github.com/settings/apps/authorizations",
 };
 
@@ -71,7 +74,6 @@ export const definition = defineSourceControl({
     tokenEnvVar: "GH_TOKEN",
     tokenAccess: "read and write access to pull requests and contents",
     newTokenUrl: (host) => `https://${host}/settings/personal-access-tokens/new`,
-    appSignIn: APP_SIGN_IN,
   },
   changeRequest: {
     shortLabel: "PR",

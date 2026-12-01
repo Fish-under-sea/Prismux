@@ -164,22 +164,6 @@ export default mergeConfig(
       define: {
         __PRISMUX_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
         __PRISMUX_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
-        __PRISMUX_BUILD_RELAY_URL__: JSON.stringify(repoEnv.PRISMUX_RELAY_URL?.trim() ?? ""),
-        __PRISMUX_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
-          repoEnv.PRISMUX_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
-        ),
-        __PRISMUX_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: JSON.stringify(
-          repoEnv.PRISMUX_CLERK_CLI_OAUTH_CLIENT_ID?.trim() ?? "",
-        ),
-        __PRISMUX_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: JSON.stringify(
-          repoEnv.PRISMUX_RELAY_CLIENT_OTLP_TRACES_URL?.trim() ?? "",
-        ),
-        __PRISMUX_BUILD_RELAY_CLIENT_OTLP_TRACES_DATASET__: JSON.stringify(
-          repoEnv.PRISMUX_RELAY_CLIENT_OTLP_TRACES_DATASET?.trim() ?? "",
-        ),
-        __PRISMUX_BUILD_RELAY_CLIENT_OTLP_TRACES_TOKEN__: JSON.stringify(
-          repoEnv.PRISMUX_RELAY_CLIENT_OTLP_TRACES_TOKEN?.trim() ?? "",
-        ),
       },
     },
     test: {

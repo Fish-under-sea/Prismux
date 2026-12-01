@@ -1,6 +1,5 @@
 // Prismux hard-disables upstream PostHog / T3 ingest analytics.
 import * as HostProcess from "@prismux/core-shared/HostProcess";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -19,17 +18,6 @@ import type { TelemetryOwner } from "./Identify.ts";
  * are ever sent.
  */
 export const PRISMUX_TELEMETRY_HARD_DISABLED = true as const;
-
-const TelemetryEnvConfig = Config.all({
-  posthogKey: Config.String("PRISMUX_POSTHOG_KEY").pipe(Config.withDefault("")),
-  posthogHost: Config.String("PRISMUX_POSTHOG_HOST").pipe(Config.withDefault("")),
-  enabled: Config.Boolean("PRISMUX_TELEMETRY_ENABLED").pipe(Config.withDefault(false)),
-  flushBatchSize: Config.Number("PRISMUX_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
-  maxBufferedEvents: Config.Number("PRISMUX_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
-    Config.withDefault(1_000),
-  ),
-  wslDistroName: Config.String("WSL_DISTRO_NAME").pipe(Config.option),
-});
 
 export class AnalyticsService extends Context.Service<
   AnalyticsService,
@@ -51,8 +39,7 @@ export class AnalyticsService extends Context.Service<
 /** @public */
 export const make = Effect.gen(function* () {
   // Keep layer service dependencies compatible while guaranteeing zero file reads,
-  // zero timers, and zero outbound HTTP requests under all configurations.
-  yield* TelemetryEnvConfig;
+  // zero timers, zero deprecated telemetry env parsing, and zero outbound HTTP requests.
   yield* HostProcess.Environment;
   yield* ManagedPolicy.ManagedPolicy;
   yield* HttpClient.HttpClient;
