@@ -109,6 +109,10 @@ Prismux 视觉层对大模型保持 **0 Token 开销**。插件的声明式 UI�
 | `html[data-pmx-theme]`（镜像 `data-prismux-theme`） | `"light"` \| `"dark"` | 当前生效底色极性（玻璃态下对应 `glassBasePolarity`）；同步附加类名 `.pmx-light` / `.pmx-dark` 及工作台 `html.dark` |
 | `html[data-pmx-mode]`（镜像 `data-prismux-mode`） | `"light"` \| `"dark"` \| `"glass"` | 用户在天体三态胶囊选择的模式 |
 | `html[data-pmx-glass]`（镜像 `data-prismux-glass`） | `"0"` \| `"1"` | 液态玻璃是否视觉激活；同步附加类名 `.pmx-glass` |
+| `html[data-pmx-glass-base]` / `[data-pmx-glass-base-selected]` | `"pure"` \| `"starry-violet"` \| `"emerald-stars"` \| `"sakura-drift"` \| `"ocean-caustics"` \| `"gilded-lunar"` | 当前生效 / 用户所选的 6 款诗意液态玻璃主题基底 |
+| `html[data-pmx-thinking-mode]` | `"off"` \| 玻璃态思考动效模式值 | 玻璃态下的思考强度动效模式（非玻璃态自动为 `"off"`） |
+| `html[data-pmx-corner-radius]` / `[data-pmx-right-corner-radius]` | `"native"` \| `"6"` \| `"12"` \| `"20"` | 左侧 / 右侧画框圆角预设（配合 `data-pmx-corner-square` 与 `data-pmx-right-corner-square`） |
+| `html[data-pmx-skip-boot-splash]` | `"1"`（启用时存在） | 标识用户已开启跳过启动开屏动画 |
 | `html[data-pmx-gpu]`（镜像 `data-prismux-gpu`） | `"0"` \| `"1"` | 硬件 GPU 加速是否可用；`"0"` 时强制退回实底无模糊 |
 | `html[data-pmx-reduced-transparency]` | `"1"`（开启时存在） | 系统或宿主开启「减少透明度」时存在，强制退回实底无模糊 |
 | `html[data-pmx-wallpaper]` / `[data-pmx-wallpaper-visible]` | `"1"`（激活时存在） | 存在 Z-0 静态 / 视频 / WebWallGL 活跃壁纸 |
@@ -134,7 +138,7 @@ Prismux 将工作台划分为 8 个可独立调节（`inherit` / `custom` / `sol
 | `shellFrame` | `shell-frame` | `data-pmx-glass-zone="shellFrame"` | 一体化窗口外框（左侧边栏、顶栏、底栏与右细边） |
 | `rightSidebar` | `right-sidebar` | `data-pmx-glass-zone="rightSidebar"` | 右侧功能边栏（默认跟随 `shellFrame`，可独立调节） |
 | `mainCanvas` | `main-canvas` | `data-pmx-glass-zone="mainCanvas"` | 中央圆角主画布（默认 0px 模糊清透展示 Z-0 壁纸） |
-| `workPanels` | `work-panels` | `data-pmx-glass-zone="workPanels"` / `data-pmx-work-panel="1"` | 工作区板、任务面板与定时任务主面板（独立霜透底线） |
+| `workPanels` | `work-panels` | `data-pmx-glass-zone="workPanels"` / `data-pmx-work-panel="1"` | 工作区板、任务（Issues / Pull Requests）、定时任务与夜间工场（`/overnight-factory`）主面板（独立霜透底线） |
 | `composer` | `composer` | `data-pmx-glass-zone="composer"` | 双层消息输入框与卡片 |
 | `overlays` | `overlays` | `data-pmx-glass-zone="overlays"` | 弹窗、抽屉、下拉菜单与设置窗口（**内置 ≥ 68% 不透明度可读底线**） |
 | `userBubble` | `user-bubble` | `data-pmx-glass-zone="userBubble"` / `[data-user-message-bubble][data-user-message-bubble-surface="1"]` | 对话流用户消息气泡（默认清透磨砂 + 左上方向性 Fresnel 微光渐变边缘） |

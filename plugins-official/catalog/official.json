@@ -18,7 +18,11 @@
         "network:outbound",
         "network:inbound",
         "memory:social-qq",
-        "hooks:subscribe"
+        "hooks:subscribe",
+        "ui:panel",
+        "fs:read",
+        "fs:write",
+        "pty:spawn"
       ],
       "modelVisible": false,
       "sha256": "9c95dd5dd07898558ea8b05e409221da4ee3296077db41f5fe0a9c462baafd84",

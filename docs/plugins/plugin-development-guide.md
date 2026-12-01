@@ -50,7 +50,7 @@ prismux-plugin-example/
 | `keywords` | 推荐包含 `"prismux-plugin"` | 便于社区检索与 GitHub Topic `prismux-plugin` 对齐 |
 
 > [!IMPORTANT]
-> **关于 `engines.prismux` 与预发布版本兼容**：Prismux 当前处于 `0.2.6-rc.*` 预发布阶段。依据 `@prismux/cordis-kernel` 的 SemVer 引擎规则，当范围下界包含预发布标记（如 `>=0.1.0-0 <2.0.0`）时，可同时匹配 `0.2.8-rc.3` 与后续 `0.2.x` / `1.x` 正式版；若只写 `^0.1.0`，则不会匹配 `0.2.6-rc.*` 预发布宿主。建议统一声明：
+> **关于 `engines.prismux` 与预发布版本兼容**：Prismux 当前处于 `0.2.x-rc.*` 预发布阶段。依据 `@prismux/cordis-kernel` 的 SemVer 引擎规则，当范围下界包含预发布标记（如 `>=0.1.0-0 <2.0.0`）时，可同时匹配 `0.2.8-rc.3` 等预发布宿主与后续 `0.2.x` / `1.x` 正式版；若只写 `^0.1.0`，则不会匹配 `0.2.x-rc.*` 预发布宿主。建议统一声明：
 >
 > ```json
 > "engines": {
@@ -86,6 +86,7 @@ prismux-plugin-example/
 - `permissions`：必填字符串数组（无额外权限时传 `[]`）。
 - `modelVisible`：必填布尔值（`true` 或 `false`）。
 - `behaviors`（可选）：支持 `autostart?: boolean`、`requiresConfiguration?: boolean`、`supportsLoopbackTest?: boolean`。
+- `settingsEntry`（可选，`PluginSettingsEntrySpec`）：向设置页左侧边栏底部挂载专属配置入口，包含 `slot: "settings-sidebar-footer"`、`title`、`subtitle?`、`icon?: "prismux-app" | "puzzle"`、`routeSlug`（对应 `/settings/plugin/<routeSlug>`）与 `statusRoute?`（如 `/v1/plugins/runtime/<id>/status`）。
 
 ### 2.4 官方已知权限列表与信任审计级别
 
@@ -105,7 +106,7 @@ prismux-plugin-example/
 | `fs:write` | 写入或修改本地文件系统 | 高敏 |
 | `ui:panel` | 注册工作台声明式分屏 / 配置面板 | 常规（0 Token 宿主层） |
 | `ui:status-bar` | 注册状态栏与顶部胶囊组件 | 常规（0 Token 宿主层） |
-| `pet:lease` | 控制桌宠实例租约与演出状态 | 常规 |
+| `pet:lease` | 历史兼容权限（原桌宠联动插件 `pet` 已停用并移除，新插件勿再申请） | 常规（历史兼容） |
 | `notifications:push` | 推送系统或灵动岛通知卡片 | 常规 |
 
 ### 2.5 `0600` 独立加密凭据隔离
@@ -140,6 +141,8 @@ await ctx.credentials.delete("webhookSecret");
 | 成员 | 所属域 / 说明 | 卸载清理方式 |
 | :--- | :--- | :--- |
 | `ctx.manifest` / `ctx.realm` / `ctx.distribution` | 只读元信息 | — |
+| `ctx.dataDir` | 插件独占的本地安装 / 持久化数据目录根路径（如 `~/.prismux/plugins/<id>`） | 卸载时按受管策略移除，升级保留快照 |
+| `ctx.host` | 可选 Daemon 宿主运行时桥接（`PluginHostBridge`：`getDaemonUrl` / `getDaemonToken` / `queryMemory` / `askChief` / `dispatchThread`），强制沿传输层施加调用方作用域隔离 | 随插件上下文释放，零残留 |
 | `ctx.effect(disposable)` | 注册任意同步或异步清理回调（支持 `Promise<void>`） | 卸载或 `apply()` 异常时按 LIFO 顺序执行 |
 | `ctx.credentials` | 隔离加密凭据句柄（`get` / `set` / `delete`） | 凭据持久化保留，不随卸载泄露 |
 | `ctx.logger` | 结构化日志（`info` / `warn` / `error`），写入插件运行日志查看器 | — |
@@ -445,6 +448,6 @@ export function apply(ctx: PluginContext): void {
 
 ## 7. 官方参考范例与扩展阅读
 
-- **双域 + 凭据隔离 + 路由 + Hook 完整范例**：[`plugins-official/plugin-qq`](../../plugins-official/plugin-qq/src/index.ts)（OneBot v11 私聊主秘书与群聊硬隔离插件）
+- **双域 + 凭据隔离 + 宿主桥接 + `settingsEntry` + 路由 + Hook 完整范例**：[`plugins-official/plugin-qq`](../../plugins-official/plugin-qq/src/index.ts)（三模式 OneBot v11 私聊主秘书与群聊硬隔离桥接插件）
 - **官方 Hook 钩子与浅色 / 深色 / 液态玻璃主题样式参考**：[`docs/plugins/official-hooks-and-theme-tokens.md`](./official-hooks-and-theme-tokens.md)
 - **官方插件索引清单**：[`plugins-official/catalog/official.json`](../../plugins-official/catalog/official.json)

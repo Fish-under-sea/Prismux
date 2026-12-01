@@ -19,7 +19,7 @@
 
 Prismux 是一个「纯本地零遥测的 8 分区液态玻璃 AI 超级工作台与 24h 秘书系统」，采用**100% 统一的一方 `@prismux/*` pnpm Monorepo** 架构，原生整合 **Electron 44 桌面端（`apps/desktop`）、核心编排服务端（`apps/server`）、React 19 工作台前端（`apps/web`）与 24 小时常驻无头守护进程（`apps/daemon`）**，融合任意代理接任主秘书槽位（`Chief Thread Slot`）、单文件 SQLite 混合记忆引擎、Cordis 双域可逆插件内核、Magpie 端到端加密同步引擎、统一 Provider 鉴权探针与订阅风控护栏（`PrismuxProviderProbeService` + `SubscriptionOrchestrationGuard`）、夜间全自动工场，以及外置沉淀的 360° Fresnel 液态玻璃（`@prismux/appearance`）与多源壁纸引擎（`@prismux/wallpaper`）。
 
-> 历史演进归档：早期阶段过渡使用的上游锁文件、同步脚本与补丁台账已完整归档至 [`docs/archive/`](./docs/archive/)，开源归属详见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。现行架构已全面收编为单一原生 Monorepo，不再保留外部子仓边界。
+> 历史演进归档：早期阶段过渡使用的上游版本锁文件已归档至 [`docs/archive/`](./docs/archive/)，开源归属详见 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。现行架构已全面收编为单一原生 Monorepo，不再保留外部子仓边界。
 
 ### 品牌命名常量与远端仓库
 
@@ -81,16 +81,14 @@ prismux/
 ├── plugins-official/                  # 官方认证独立插件源码与索引（活跃 1 款 `qq` 默认不预装；pet / ssh / fishdock-hook 已停用并移除）
 │   ├── catalog/official.json          # 官方插件权威索引（活跃 qq + retiredPlugins 停用说明）
 │   └── plugin-qq/                     # @prismux/plugin-qq：OneBot v11 私聊主秘书 + 群聊隔离陪聊插件
-├── native/                            # 原生二进制源码（Rust resource-monitor / Hyprland / KDE 截屏与浏览器密钥助手）
-├── packaging/                         # Linux AUR 等平台打包清单
+├── native/                            # 原生二进制源码（Rust resource-monitor / Hyprland / KDE 截屏等）
 ├── patches/                           # pnpm patchedDependencies 维护补丁
 ├── oxlint-plugin-prismux/             # Prismux 专属 Oxlint 静态规则插件（规则前缀 `prismux/`）
 ├── assets/                            # 品牌图标（assets/prismux/、logo.png）与 README 立体像素视觉资产
-├── scripts/                           # 运维、桌面打包、发布与 i18n/品牌资产脚本（含 node:test 回归单测）
+├── scripts/                           # 运维、桌面打包、发布与 i18n/品牌资产脚本（含 5 组安全/合规/许可/架构 node:test 门禁）
 └── docs/
     ├── agents/                        # 个人本机环境档案说明、模板与按人档案
-    ├── archive/                       # 历史演进归档（过渡期上游锁、补丁台账与同步脚本，仅供审计参考）
-    ├── plans/                         # 版本迭代规划与演进路线图
+    ├── archive/                       # 历史演进归档（保留 UPSTREAM_LOCK.json 上游基准锁，仅供开源归属审计参考）
     ├── plugins/                       # 插件开发指南、Hook 与 8 分区主题 Token 参考
     └── specs/
         ├── master-prompt-v1.3.md      # 全栈自主施工总指令书（历史归档宪法，严禁擅自删改）
@@ -212,7 +210,7 @@ prismux/
      - **禁止直接加 `0.1` 跳级**：未经用户明确要求，严禁直接对次版本号（Minor）执行 `+0.1` 跳级（如禁止直接从 `0.2.5-rc.x` 跳到 `0.3.0-rc.1`）。
      - **满 9 进 1（十进制进位）**：修订号遵循「满 9 进 1」规则——当修订号已为 `9`、下一次 `+0.0.1` 到达 `10` 时，自动向次版本号进 `1` 并将修订号归 `0`（例如 `0.2.9-rc.x` 的下一次大版本递进为 `0.3.0-rc.1`，严禁出现 `0.2.10-rc.1`）；同理，若次版本号与修订号同时满 `9`（`0.9.9-rc.x`）需进位至 `1.0.0`，须先向用户确认。
    - **RC / SemVer 命名约定**：Release 标题、UI 展示与文档统一使用大写 `RC`（如 `Prismux v0.2.5-RC.1`，GitHub 发布使用 `--latest` 且 `isPrerelease: false`，Gitee 发布设置 `prerelease: false`）；SemVer 版本号、Git Tag、`package.json` 与 npm 包版本统一使用小写 `rc`（如 `0.2.5-rc.1`、`v0.2.5-rc.1`，npm RC 通道使用 `--tag rc`，预览构建使用 `--tag preview`）。
-   - 全仓统一升级版本号（根 `package.json`、`apps/{daemon,desktop,server,web}/package.json`、`packages/*/package.json`、`packages/protocol/src/brand.ts`、活跃官方插件 `plugins-official/plugin-qq/{package.json,plugin.manifest.json,src/index.ts}`、`plugins-official/catalog/official.json`、`README.md` 与 `README.en.md`）。
+   - 全仓统一升级版本号（推荐运行 `node scripts/update-release-package-versions.ts <version>` 一次性同步根 `package.json`、`apps/{daemon,desktop,server,web}/package.json`、`packages/{contracts,cordis-kernel,memory-core,prismux-appearance,prismux-wallpaper,protocol,sync-vault}/package.json`、`packages/protocol/src/brand.ts`、`native/resource-monitor/{Cargo.toml,Cargo.lock}`、活跃官方插件 `plugins-official/plugin-qq/{package.json,plugin.manifest.json,src/index.ts}` 与 `plugins-official/catalog/official.json`，再同步更新 `README.md` 与 `README.en.md`）。
    - 执行 `node scripts/render-readme.mjs` 全量重绘 `assets/readme/*.png` 与 `header-metadata.json`，并肉眼核验版本仪表卡图片。
 2. **全量质量门禁与实机截屏自审**：
    - 清空代理环境变量后跑绿：核心自研包 `build`、`vp run --filter '!prismux-monorepo' typecheck`、各包单测（`daemon`、`appearance`、`wallpaper`、`plugin-qq`、`memory-core`、`cordis-kernel`、`sync-vault`、`web`、`server`、`desktop`、`provider-acp-registry`、`core-shared`、`pnpm test:scripts`）及 `vp run build:desktop`。
