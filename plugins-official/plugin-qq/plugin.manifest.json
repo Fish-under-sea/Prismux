@@ -1,6 +1,6 @@
 {
   "id": "qq",
-  "version": "0.2.9-rc.7",
+  "version": "0.2.9-rc.8",
   "realms": [
     "daemon",
     "ui"
