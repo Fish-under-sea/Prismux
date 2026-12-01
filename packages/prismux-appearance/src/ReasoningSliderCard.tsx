@@ -153,7 +153,7 @@ export function ReasoningSliderCard({
             className="pbtn sm"
             disabled={isDefault}
             aria-disabled={isDefault ? 'true' : undefined}
-            aria-label={isDefault ? '恢复默认配置（当前已是跟随模型 · 50%）' : '恢复默认配置（跟随模型 · 50%）'}
+            aria-label={isDefault ? '恢复默认配置（当前已是跟随模型 · 100%）' : '恢复默认配置（跟随模型 · 100%）'}
             data-pmx-reasoning-slider-reset="1"
             onClick={handleReset}
           >

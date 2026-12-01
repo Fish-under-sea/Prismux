@@ -148,17 +148,19 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
     await render(<SettingsCardHarness />);
 
     const badge = document.querySelector<HTMLElement>('[data-pmx-reasoning-slider-badge="1"]');
-    expect(badge?.textContent).toBe("跟随模型 · 50%");
+    expect(badge?.textContent).toBe("跟随模型 · 100%");
+    expect(document.body.textContent).toContain("Qwen 娘");
+    expect(document.body.textContent).not.toContain("千问娘");
 
     const winterRadio = document.querySelector<HTMLInputElement>(
       '[data-pmx-reasoning-choice="deepseek-winter"]',
     );
     expect(winterRadio).not.toBeNull();
     await userEvent.click(winterRadio!);
-    expect(badge?.textContent).toBe("大肥鱼·冬装 · 50%");
+    expect(badge?.textContent).toBe("大肥鱼·冬装 · 100%");
     expect(onChangeSpy).toHaveBeenLastCalledWith({
       preference: "deepseek-winter",
-      runnerSizePercent: 50,
+      runnerSizePercent: 100,
     });
 
     // Preview slider updates immediately when fixed to deepseek-winter without touching any chat thread
@@ -178,13 +180,59 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
     expect(previewSlider?.getAttribute("data-pmx-re-runner")).toBe("0");
     expect(document.body.textContent).toContain("当前为普通光球模式，人物大小不适用");
 
-    // Reset button restores default { preference: 'auto', runnerSizePercent: 50 }
+    // Reset button restores default { preference: 'auto', runnerSizePercent: 100 }
     const resetBtn = document.querySelector<HTMLButtonElement>(
       '[data-pmx-reasoning-slider-reset="1"]',
     );
     expect(resetBtn?.disabled).toBe(false);
     await userEvent.click(resetBtn!);
-    expect(badge?.textContent).toBe("跟随模型 · 50%");
+    expect(badge?.textContent).toBe("跟随模型 · 100%");
     expect(sizeSlider?.disabled).toBe(false);
+  });
+
+  it("falls back to deepseek-winter (大肥鱼·冬装) with 100% default size for unadapted models and restores Gemini rainbow track", async () => {
+    using _scope = createReasoningSliderTestScope();
+    const root = document.documentElement;
+    root.classList.add("dark");
+    root.setAttribute("data-pmx-theme", "dark");
+
+    await render(
+      <div className="flex flex-col gap-6 p-6" style={{ width: 420 }}>
+        <div data-testid="unadapted-slider">
+          <PrismuxReasoningEffortSlider
+            modelId="llama-3.3-70b-instruct"
+            provider="custom-gateway"
+            options={["low", "medium", "high"]}
+            value="medium"
+          />
+        </div>
+        <div data-testid="gemini-slider">
+          <PrismuxReasoningEffortSlider
+            modelId="gemini-2.5-pro"
+            provider="antigravity"
+            options={["low", "medium", "high", "max"]}
+            value="max"
+          />
+        </div>
+      </div>,
+    );
+
+    const unadapted = document.querySelector<HTMLElement>(
+      '[data-testid="unadapted-slider"] [data-pmx-reasoning-slider="1"]',
+    );
+    expect(unadapted?.getAttribute("data-pmx-re-theme")).toBe("deepseek");
+    expect(unadapted?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek-winter");
+    expect(unadapted?.getAttribute("data-pmx-re-runner-size")).toBe("100");
+
+    const gemini = document.querySelector<HTMLElement>(
+      '[data-testid="gemini-slider"] [data-pmx-reasoning-slider="1"]',
+    );
+    expect(gemini?.getAttribute("data-pmx-re-theme")).toBe("gemini");
+    expect(gemini?.getAttribute("data-pmx-re-runner-id")).toBe("gemini");
+    const geminiTrack = gemini?.querySelector<HTMLElement>(".pmx-re-track");
+    expect(geminiTrack).not.toBeNull();
+    const darkBg = getComputedStyle(geminiTrack!).backgroundImage;
+    expect(darkBg).toContain("linear-gradient");
+    expect(darkBg).toContain("rgb(132, 24, 76)");
   });
 });

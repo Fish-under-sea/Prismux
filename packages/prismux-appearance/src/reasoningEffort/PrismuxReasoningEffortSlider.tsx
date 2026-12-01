@@ -38,7 +38,7 @@ import {
   type ReasoningEffortOption,
 } from "./effortLevels.js";
 import {
-  detectReasoningModelFamily,
+  detectReasoningModelAutoTarget,
   getCachedReasoningRunnerSprite,
   loadReasoningRunnerSprite,
   normalizeReasoningRunnerPreference,
@@ -75,7 +75,7 @@ export interface PrismuxReasoningEffortSliderProps {
    * Overrides `showRunner` when explicitly provided.
    */
   readonly runnerPreference?: ReasoningRunnerPreference | undefined;
-  /** Runner visual size percentage (50–125, step 5, baseline 50 = default size). */
+  /** Runner visual size percentage (50–125, step 5, default 100). */
   readonly runnerSizePercent?: number | undefined;
   /** Available discrete effort levels (string ids or option descriptors). Defaults to family preset. */
   readonly options?: readonly (string | ReasoningEffortOption)[] | undefined;
@@ -130,7 +130,7 @@ export function PrismuxReasoningEffortSlider({
   provider,
   themeFamily,
   runnerPreference,
-  runnerSizePercent = REASONING_RUNNER_SIZE_LIMITS.baseline,
+  runnerSizePercent = REASONING_RUNNER_SIZE_LIMITS.defaultPercent,
   options,
   value,
   onChange,
@@ -145,10 +145,14 @@ export function PrismuxReasoningEffortSlider({
   className,
 }: PrismuxReasoningEffortSliderProps) {
   const labelId = useId();
-  const detectedFamily = useMemo<ReasoningModelFamily>(
-    () => themeFamily ?? detectReasoningModelFamily(modelId, modelName, provider),
+  const autoTarget = useMemo(
+    () =>
+      themeFamily !== undefined
+        ? { family: themeFamily, runner: themeFamily, matched: true }
+        : detectReasoningModelAutoTarget(modelId, modelName, provider),
     [modelId, modelName, provider, themeFamily],
   );
+  const detectedFamily = autoTarget.family;
 
   const effectivePreference = useMemo<ReasoningRunnerPreference>(() => {
     if (runnerPreference !== undefined) {
@@ -158,8 +162,8 @@ export function PrismuxReasoningEffortSlider({
   }, [runnerPreference, showRunner]);
 
   const resolvedAppearance = useMemo(
-    () => resolveReasoningSliderAppearance(effectivePreference, detectedFamily),
-    [detectedFamily, effectivePreference],
+    () => resolveReasoningSliderAppearance(effectivePreference, detectedFamily, autoTarget.runner),
+    [autoTarget.runner, detectedFamily, effectivePreference],
   );
 
   const activeFamily = resolvedAppearance.family;

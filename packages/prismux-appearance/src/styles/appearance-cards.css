@@ -1581,12 +1581,37 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="gemini"] {
-  --pmx-re-track-dark: #11172e;
-  --pmx-re-track-dark-fill: linear-gradient(90deg, #30457e, #7479d8);
-  --pmx-re-track-dark-peak: linear-gradient(90deg, #30457e, #7479d8);
-  --pmx-re-track-light: #eef0fa;
-  --pmx-re-track-fill: linear-gradient(90deg, #dde4fa, #727fc5);
-  --pmx-re-track-peak: linear-gradient(90deg, #dde4fa, #6371bd);
+  /* Restored original PR #9 quad-color rainbow track (Dark & Light) while keeping v1.0.0 animation */
+  --pmx-re-track-dark: linear-gradient(
+    100deg,
+    #120902 0%,
+    #061c14 18%,
+    #08224d 38%,
+    #2a105c 64%,
+    #5a146e 84%,
+    #84184c 100%
+  );
+  --pmx-re-track-dark-fill: transparent;
+  --pmx-re-track-dark-peak: transparent;
+  --pmx-re-track-light: #f4f2fb;
+  --pmx-re-track-fill: linear-gradient(
+    90deg,
+    #ffffff 0%,
+    #fff1d6 15%,
+    #c8f5d6 35%,
+    #bce2fe 55%,
+    #d8c6fc 78%,
+    #fdbcd5 100%
+  );
+  --pmx-re-track-peak: linear-gradient(
+    90deg,
+    #ffffff 0%,
+    #fbbd23 15%,
+    #10b981 35%,
+    #3b82f6 55%,
+    #7c3aed 78%,
+    #f43f5e 100%
+  );
   --pmx-re-track-accent: #b8d4ff;
   --pmx-re-track-accent-light: #4b5db8;
 }
@@ -1919,15 +1944,28 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   box-shadow: 0 0 7px var(--pmx-re-track-accent);
 }
 
-/* Gemini soft haze adjustments matching upstream v1.0.0 */
-.pmx-re-root[data-pmx-re-theme="gemini"] .pmx-re-flare {
-  opacity: 0.35;
+/* Restored PR #9 Gemini quad-color rainbow track overlay (Dark & Light) while preserving v1.0.0 animation */
+.pmx-re-root[data-pmx-re-theme="gemini"] .pmx-re-track::after {
+  background:
+    radial-gradient(circle at 18% 45%, rgba(245, 158, 11, 0.15), transparent 22%),
+    radial-gradient(circle at 45% 55%, rgba(16, 185, 129, 0.14), transparent 25%),
+    linear-gradient(
+      90deg,
+      rgba(0, 0, 0, 0.3),
+      transparent 38%,
+      rgba(66, 133, 244, 0.18) 65%,
+      rgba(235, 68, 90, 0.15) 100%
+    );
 }
-.pmx-re-root[data-pmx-re-theme="gemini"].is-dragging .pmx-re-flare {
-  opacity: 0.7;
-}
-.pmx-re-root[data-pmx-re-theme="gemini"].is-dragging .pmx-re-canvas {
-  filter: none;
+html:not(.dark):not([data-pmx-theme="dark"])
+  .pmx-re-root[data-pmx-re-theme="gemini"]
+  .pmx-re-track::after {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.5),
+    transparent 34%,
+    rgba(130, 71, 229, 0.08)
+  );
 }
 
 /* Orb fallback knob */

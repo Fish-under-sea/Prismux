@@ -30,9 +30,9 @@ export type ThinkingGlassMode = "off" | "glass" | "native";
 export type ThinkingIndicatorMode = "default" | "custom";
 
 export interface ReasoningSliderConfig {
-  /** 'auto' follows active model family, 'off' renders plain glowing orb, or a fixed 16-frame runner id. */
+  /** 'auto' follows active model family (unadapted models fall back to 'deepseek-winter'), 'off' renders plain glowing orb, or a fixed 16-frame runner id. */
   preference: ReasoningRunnerPreference;
-  /** Runner visual scale percentage (50–125, step 5, baseline 50 = default size). */
+  /** Runner visual scale percentage (50–125, step 5, default 100). */
   runnerSizePercent: number;
 }
 
@@ -593,7 +593,7 @@ export const DEFAULT_THINKING_INDICATOR_CONFIG: ThinkingIndicatorConfig = {
 
 export const DEFAULT_REASONING_SLIDER_CONFIG: ReasoningSliderConfig = {
   preference: "auto",
-  runnerSizePercent: 50,
+  runnerSizePercent: 100,
 };
 
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {

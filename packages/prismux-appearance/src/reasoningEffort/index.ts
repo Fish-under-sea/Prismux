@@ -14,6 +14,7 @@ export {
   REASONING_RUNNER_LOOP_MS,
   REASONING_RUNNER_SIZE_LIMITS,
   canonicalizeReasoningRunnerSpriteKey,
+  detectReasoningModelAutoTarget,
   detectReasoningModelFamily,
   getCachedReasoningRunnerSprite,
   loadAllReasoningRunnerSprites,

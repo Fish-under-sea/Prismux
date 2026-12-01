@@ -1441,9 +1441,11 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.ok(Math.abs(midBetween - 1.5) < 1e-9);
     assert.ok(Math.abs(computeReasoningEffortStopProgress(1.5, 5) - 0.375) < 1e-9);
 
-    // Preference resolution
+    // Preference resolution & unadapted model fallback to deepseek-winter (大肥鱼·冬装)
     const autoGrok = resolveReasoningSliderAppearance("auto", "grok");
     assert.deepEqual(autoGrok, { family: "grok", runner: "grok" });
+    const autoUnadapted = resolveReasoningSliderAppearance("auto", "deepseek", "deepseek-winter");
+    assert.deepEqual(autoUnadapted, { family: "deepseek", runner: "deepseek-winter" });
     const winterFixed = resolveReasoningSliderAppearance("deepseek-winter", "openai");
     assert.deepEqual(winterFixed, {
       family: "deepseek",
@@ -1452,7 +1454,8 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     const plainOrb = resolveReasoningSliderAppearance("off", "claude");
     assert.deepEqual(plainOrb, { family: "claude", runner: null });
 
-    // Normalization & backward-compatible .wb-theme snapshot round-trip
+    // Normalization, default size 100%, Qwen 娘 label & backward-compatible .wb-theme snapshot round-trip
+    assert.equal(DEFAULT_REASONING_SLIDER_CONFIG.runnerSizePercent, 100);
     assert.deepEqual(normalizeReasoningSliderConfig(undefined), DEFAULT_REASONING_SLIDER_CONFIG);
     assert.deepEqual(
       normalizeReasoningSliderConfig({ preference: "deepseek-winter", runnerSizePercent: 93 }),
@@ -1485,7 +1488,7 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
       });
     }
 
-    // ReasoningSliderCard SSR smoke test (renders live preview, size slider & all 12 choices)
+    // ReasoningSliderCard SSR smoke test (renders live preview, size slider, Qwen 娘 & all 12 choices)
     const html = renderToStaticMarkup(
       createElement(ReasoningSliderCard, {
         config: normalizedConfig,
@@ -1498,6 +1501,8 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.match(html, /data-pmx-reasoning-choice="off"/);
     assert.match(html, /data-pmx-reasoning-choice="deepseek-winter"/);
     assert.match(html, /data-pmx-reasoning-choice="grok"/);
+    assert.match(html, /Qwen 娘/);
+    assert.doesNotMatch(html, /千问娘/);
   });
 
   it("delivers 100% full-bleed track fill at Max, zero-gap edge-clamped mascot geometry & aligned pointer drag math across all stop counts (N=2..7)", () => {
