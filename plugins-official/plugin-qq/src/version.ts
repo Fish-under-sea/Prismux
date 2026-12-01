@@ -1,31 +1,23 @@
-import { randomUUID } from "node:crypto";
-import {
-  closeSync,
-  copyFileSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeSync
-} from "node:fs";
-import { dirname, join } from "node:path";
-import process from "node:process";
-import { DEFAULT_APP_VERSION } from "@prismux/protocol";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
+
+const FALLBACK_PLUGIN_QQ_VERSION = "0.2.9-rc.1";
 
 export function readBundledPluginManifestVersion(
-  fallback: string = DEFAULT_APP_VERSION
+  fallback: string = FALLBACK_PLUGIN_QQ_VERSION
 ): string {
-  try {
-    const raw = readFileSync(new URL("../plugin.manifest.json", import.meta.url), "utf8");
-    const parsed = JSON.parse(raw) as { version?: unknown };
-    if (typeof parsed.version === "string" && parsed.version.trim().length > 0) {
-      return parsed.version.trim();
+  for (const relativeManifest of ["../plugin.manifest.json", "../package.json"]) {
+    try {
+      const raw = NodeFS.readFileSync(new URL(relativeManifest, import.meta.url), "utf8");
+      const parsed = JSON.parse(raw) as { version?: unknown };
+      if (typeof parsed.version === "string" && parsed.version.trim().length > 0) {
+        return parsed.version.trim();
+      }
+    } catch {
+      // Try next bundled manifest or fall back to constant version.
     }
-  } catch {
-    // Fallback to protocol DEFAULT_APP_VERSION if manifest file is unavailable.
   }
   return fallback;
 }
@@ -38,32 +30,32 @@ export const PLUGIN_QQ_USER_AGENT = `Prismux-Plugin-QQ/${PLUGIN_QQ_VERSION}`;
  * so power loss or concurrent crashes never leave a truncated 0-byte config file.
  */
 export function writeFileAtomicSync(targetPath: string, content: string): void {
-  const dir = dirname(targetPath);
-  mkdirSync(dir, { recursive: true });
-  const tmpPath = join(dir, `.tmp-${process.pid}-${randomUUID()}.tmp`);
+  const dir = NodePath.dirname(targetPath);
+  NodeFS.mkdirSync(dir, { recursive: true });
+  const tmpPath = NodePath.join(dir, `.tmp-${NodeProcess.pid}-${NodeCrypto.randomUUID()}.tmp`);
   let fd: number | null = null;
   try {
-    fd = openSync(tmpPath, "wx", 0o600);
-    writeSync(fd, content, 0, "utf8");
+    fd = NodeFS.openSync(tmpPath, "wx", 0o600);
+    NodeFS.writeSync(fd, content, 0, "utf8");
     try {
-      fsyncSync(fd);
+      NodeFS.fsyncSync(fd);
     } catch {
       // Some virtual filesystems do not support fsync on regular files.
     }
-    closeSync(fd);
+    NodeFS.closeSync(fd);
     fd = null;
-    renameSync(tmpPath, targetPath);
+    NodeFS.renameSync(tmpPath, targetPath);
   } catch (err) {
     if (fd !== null) {
       try {
-        closeSync(fd);
+        NodeFS.closeSync(fd);
       } catch {
         // Ignore close failure during error cleanup.
       }
     }
     try {
-      if (existsSync(tmpPath)) {
-        unlinkSync(tmpPath);
+      if (NodeFS.existsSync(tmpPath)) {
+        NodeFS.unlinkSync(tmpPath);
       }
     } catch {
       // Ignore temp cleanup error.
@@ -77,9 +69,9 @@ export function writeFileAtomicSync(targetPath: string, content: string): void {
  */
 export function backupCorruptConfigFileSync(filePath: string): string | null {
   try {
-    if (!existsSync(filePath)) return null;
+    if (!NodeFS.existsSync(filePath)) return null;
     const backupPath = `${filePath}.corrupt.${Date.now()}`;
-    copyFileSync(filePath, backupPath);
+    NodeFS.copyFileSync(filePath, backupPath);
     return backupPath;
   } catch {
     return null;

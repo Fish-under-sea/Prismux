@@ -166,7 +166,7 @@
 
 | 插件 ID | 独立归档包（`.wb-plugin`） | npm 包名（无作用域 / GitHub Packages） | 运行域（`realms`） | 核心能力与隔离边界 |
 | :--- | :--- | :--- | :--- | :--- |
-| `qq` | `prismux-plugin-qq-0.2.9-rc.1.wb-plugin`<br>（`190,644 bytes` · SHA-256：`a87b9db70c76cbb2acf1bf37ff1136940048de02d96ef22192fd16a6d07bacc9`） | `prismux-plugin-qq`<br><code>@fish-under-sea/prismux-plugin-qq</code> | `daemon`、`ui` | OneBot v11 **三模式合一**（NeroNet 按需隔离 / NapCatQQ / Lagrange.Core）+ 四步导引 + 一键依赖下载与防误删护栏；通过 <code>PluginHostBridge</code>（<code>ctx.host</code>）与 <code>ChiefSecretaryResponder</code> 打通 **QQ ↔ 主秘书双向实连**，配置原子落盘跨重启自动恢复，群聊硬隔离至 <code>social/qq-group-&lt;gid&gt;</code> |
+| `qq` | `prismux-plugin-qq-0.2.9-rc.1.wb-plugin`<br>（`190,716 bytes` · SHA-256：`087aa7b6e82e79670ce9055ac53cbc84589572b23c6f71e8676e2e04c63e03be`） | `prismux-plugin-qq`<br><code>@fish-under-sea/prismux-plugin-qq</code> | `daemon`、`ui` | OneBot v11 **三模式合一**（NeroNet 按需隔离 / NapCatQQ / Lagrange.Core）+ 四步导引 + 一键依赖下载与防误删护栏；通过 <code>PluginHostBridge</code>（<code>ctx.host</code>）与 <code>ChiefSecretaryResponder</code> 打通 **QQ ↔ 主秘书双向实连**，配置原子落盘跨重启自动恢复，群聊硬隔离至 <code>social/qq-group-&lt;gid&gt;</code> |
 
 ### 插件创作与官方文档
 
@@ -192,7 +192,7 @@
 | **Windows x64 安装包（Electron 44 NSIS）** | `Prismux-Setup-0.2.9-rc.1-win-x64.exe`<br>（随发行同步提供 Gitee `80 MB` `.exe.7z` 分卷与 `Prismux-0.2.9-rc.1-SHA256SUMS.txt`） | 内含完整 Electron 44 桌面端、内置 `resources/prismux-daemon/`、非 `.asar` `resources/native/sqlite-vec/vec0.dll`、`resources/tools/7za.exe`（附 `LICENSE-7zip-LGPL-2.1.txt`）与 8× 提速任务管理器级 `prismux-resource-monitor.exe`；升级自动清扫旧版与历史残留文件且严守 `~/.prismux/` 核心数据零丢失；默认安装至 `%LOCALAPPDATA%\Programs\Prismux`（支持界面改路径与 `/D=<目录>`）；**官方独立插件零预装、零 `browser-secret`** |
 | **macOS（Apple Silicon / Intel）** | `暂未发布（已预留通道）` | 后续版本将提供 `.dmg` 安装镜像，遵循同一套 `0-Token` 视觉与 `~/.prismux/` 隔离规范 |
 | **Linux（x86_64 / arm64）** | `暂未发布（已预留通道）` | 后续版本将提供 `.AppImage` / `.deb` 发行包，同样支持双源更新与独立插件验签导入 |
-| **1 款官方独立插件包** | `prismux-plugin-qq-0.2.9-rc.1.wb-plugin` 与 `prismux-plugins-official.json` | 确定性 ustar + gzip 归档（`190,644 bytes`，SHA-256：`a87b9db70c76cbb2acf1bf37ff1136940048de02d96ef22192fd16a6d07bacc9`），下载后在 **设置 → 插件中心**（`/settings/plugins`）按需验签导入（`pet` / `ssh` / `fishdock-hook` 已停用并移除） |
+| **1 款官方独立插件包** | `prismux-plugin-qq-0.2.9-rc.1.wb-plugin` 与 `prismux-plugins-official.json` | 确定性 ustar + gzip 归档（`190,716 bytes`，SHA-256：`087aa7b6e82e79670ce9055ac53cbc84589572b23c6f71e8676e2e04c63e03be`），下载后在 **设置 → 插件中心**（`/settings/plugins`）按需验签导入（`pet` / `ssh` / `fishdock-hook` 已停用并移除） |
 | **分离式合并校验清单** | `Prismux-0.2.9-rc.1-SHA256SUMS.txt` 与 `prismux-plugins-0.2.9-rc.1-SHA256SUMS.txt` | 手动下载后可通过 `Get-FileHash Prismux-Setup-0.2.9-rc.1-win-x64.exe -Algorithm SHA256` 或 `7z t` 核对完整性（Gitee 渠道另附逐卷 `.exe.7z.001..N` 校验值） |
 
 <h2 id="packages"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-packages-zh-dark.png"><img src="assets/readme/section-packages-zh-light.png" alt="PACKAGES · npm 与国内镜像" width="100%"></picture></h2>
