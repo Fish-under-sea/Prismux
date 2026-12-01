@@ -1278,6 +1278,72 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
         transcriptBreakdown.summary.toolTokens,
     ).toBe(64_000);
 
+    // 2b. Deduped wire turnItems (`textOmitted: true` / `outputOmitted: true`) MUST recover real
+    // message text from `projection.messages` and account for omitted tool outputs instead of
+    // reporting tiny 2-token dialogue / 14-token tool counts.
+    const omittedWireBreakdown = deriveSessionContextBreakdown({
+      serverProjection: {
+        runs: [{ id: "run-1", status: "completed" }] as unknown as ReadonlyArray<OrchestrationV2Run>,
+        turnItems: [
+          {
+            id: "u-1",
+            runId: "run-1",
+            type: "user_message",
+            messageId: "msg-u1",
+            text: "",
+            textOmitted: true,
+            attachments: [],
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "t-1",
+            runId: "run-1",
+            type: "dynamic_tool",
+            toolName: "read_file",
+            input: { path: "README.md" },
+            outputOmitted: true,
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: "a-1",
+            runId: "run-1",
+            type: "assistant_message",
+            messageId: "msg-a1",
+            text: "",
+            textOmitted: true,
+          } as unknown as OrchestrationV2TurnItem,
+        ],
+        messages: [
+          {
+            id: "msg-u1",
+            role: "user",
+            text: "请全面检查上下文拆解模块并修复为什么只显示了几个 token 的问题。".repeat(8),
+          },
+          {
+            id: "msg-a1",
+            role: "assistant",
+            text: "已经定位到 wire 投影中 textOmitted 导致跳过真实消息文本的根因，并同步补齐了工具输出估算。".repeat(12),
+          },
+        ] as unknown as Parameters<typeof deriveSessionContextBreakdown>[0]["serverProjection"] extends infer P
+          ? P extends { readonly messages?: infer M }
+            ? M
+            : never
+          : never,
+        subagents: [],
+        nodes: [],
+      },
+      activeContextWindow: {
+        usedTokens: 15_100,
+        maxTokens: 1_000_000,
+      } as ContextWindowSnapshot,
+    });
+    expect(omittedWireBreakdown.source).toBe("transcript-estimate");
+    expect(omittedWireBreakdown.summary.conversationTokens).toBeGreaterThan(500);
+    expect(omittedWireBreakdown.summary.toolTokens).toBeGreaterThan(200);
+    expect(
+      omittedWireBreakdown.summary.systemTokens +
+        omittedWireBreakdown.summary.conversationTokens +
+        omittedWireBreakdown.summary.toolTokens,
+    ).toBe(15_100);
+
     // 3. Bare total-only fallback honestly renders only "已用上下文" + "剩余空间".
     const bareBreakdown = deriveSessionContextBreakdown({
       activeContextWindow: {

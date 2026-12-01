@@ -1126,10 +1126,18 @@ export function deriveSessionContextBreakdown(input: {
   // Path 2: Honest decomposition from real active post-compaction transcript items
   const activeItems =
     lastCompletedCompactionIdx >= 0 ? rawTurnItems.slice(lastCompletedCompactionIdx) : rawTurnItems;
+  const messageTextById = new Map<string, string>();
+  for (const msg of serverProjection?.messages ?? []) {
+    if (msg.id && typeof msg.text === "string" && msg.text.length > 0) {
+      messageTextById.set(msg.id, msg.text);
+    }
+  }
+
   let conversationEst = 0;
   let reasoningEst = 0;
   let toolsEst = 0;
   let systemNoticeEst = 0;
+  let omittedToolResultCount = 0;
   const seenMessageIds = new Set<string>();
 
   for (const item of activeItems) {
@@ -1137,16 +1145,42 @@ export function deriveSessionContextBreakdown(input: {
     const raw = item as unknown as Record<string, unknown>;
     switch (item.type) {
       case "user_message": {
-        if (typeof raw.messageId === "string") seenMessageIds.add(raw.messageId);
-        if (typeof raw.text === "string") conversationEst += estimateContextTextTokens(raw.text);
+        const messageId = typeof raw.messageId === "string" ? raw.messageId : null;
+        const inlineText = typeof raw.text === "string" && raw.text.length > 0 ? raw.text : "";
+        const resolvedText = inlineText || (messageId ? (messageTextById.get(messageId) ?? "") : "");
+        if (messageId && resolvedText.length > 0) seenMessageIds.add(messageId);
+        if (resolvedText.length > 0) conversationEst += estimateContextTextTokens(resolvedText);
         if (Array.isArray(raw.attachments) && raw.attachments.length > 0) {
-          conversationEst += raw.attachments.length * 40;
+          conversationEst += raw.attachments.length * 160;
         }
         break;
       }
       case "assistant_message": {
-        if (typeof raw.messageId === "string") seenMessageIds.add(raw.messageId);
-        if (typeof raw.text === "string") conversationEst += estimateContextTextTokens(raw.text);
+        const messageId = typeof raw.messageId === "string" ? raw.messageId : null;
+        const inlineText = typeof raw.text === "string" && raw.text.length > 0 ? raw.text : "";
+        const resolvedText = inlineText || (messageId ? (messageTextById.get(messageId) ?? "") : "");
+        if (messageId && resolvedText.length > 0) seenMessageIds.add(messageId);
+        if (resolvedText.length > 0) conversationEst += estimateContextTextTokens(resolvedText);
+        break;
+      }
+      case "context_injection": {
+        let injectedEst = 0;
+        if (typeof raw.content === "string" && raw.content.length > 0) {
+          injectedEst += estimateContextTextTokens(raw.content);
+        }
+        if (Array.isArray(raw.sections) && raw.sections.length > 0) {
+          injectedEst += estimateUnknownPayloadTokens(raw.sections, 8_000);
+        }
+        if (Array.isArray(raw.entries) && raw.entries.length > 0) {
+          injectedEst += estimateUnknownPayloadTokens(raw.entries, 8_000);
+        }
+        if (Array.isArray(raw.files) && raw.files.length > 0) {
+          injectedEst += estimateUnknownPayloadTokens(raw.files, 4_000);
+        }
+        if (raw.contentOmitted === true && injectedEst < 240) {
+          injectedEst = 240;
+        }
+        systemNoticeEst += injectedEst;
         break;
       }
       case "proposed_plan": {
@@ -1189,15 +1223,22 @@ export function deriveSessionContextBreakdown(input: {
       }
       case "command_execution": {
         if (typeof raw.input === "string") toolsEst += estimateContextTextTokens(raw.input);
-        if (typeof raw.output === "string") toolsEst += estimateContextTextTokens(raw.output);
+        if (typeof raw.output === "string" && raw.output.length > 0) {
+          toolsEst += estimateContextTextTokens(raw.output);
+        } else if (raw.outputOmitted === true) {
+          omittedToolResultCount += 1;
+        }
         break;
       }
       case "file_change": {
         if (typeof raw.fileName === "string") toolsEst += estimateContextTextTokens(raw.fileName);
-        if (typeof raw.diffStr === "string") toolsEst += estimateContextTextTokens(raw.diffStr);
-        else {
+        if (typeof raw.diffStr === "string" && raw.diffStr.length > 0) {
+          toolsEst += estimateContextTextTokens(raw.diffStr);
+        } else if (typeof raw.oldStr === "string" || typeof raw.newStr === "string") {
           if (typeof raw.oldStr === "string") toolsEst += estimateContextTextTokens(raw.oldStr);
           if (typeof raw.newStr === "string") toolsEst += estimateContextTextTokens(raw.newStr);
+        } else if (Array.isArray(raw.changes) && raw.changes.length > 0) {
+          toolsEst += estimateUnknownPayloadTokens(raw.changes, 12_000);
         }
         break;
       }
@@ -1217,12 +1258,24 @@ export function deriveSessionContextBreakdown(input: {
       case "dynamic_tool": {
         if (typeof raw.toolName === "string") toolsEst += estimateContextTextTokens(raw.toolName);
         if (raw.input !== undefined) toolsEst += estimateUnknownPayloadTokens(raw.input, 8_000);
-        if (raw.output !== undefined) toolsEst += estimateUnknownPayloadTokens(raw.output, 16_000);
+        if (raw.output !== undefined && raw.output !== null && raw.output !== "") {
+          toolsEst += estimateUnknownPayloadTokens(raw.output, 16_000);
+        } else if (raw.outputOmitted === true) {
+          omittedToolResultCount += 1;
+        }
         break;
       }
       case "subagent": {
-        if (typeof raw.prompt === "string") toolsEst += estimateContextTextTokens(raw.prompt);
-        if (typeof raw.result === "string") toolsEst += estimateContextTextTokens(raw.result);
+        if (typeof raw.prompt === "string" && raw.prompt.length > 0) {
+          toolsEst += estimateContextTextTokens(raw.prompt);
+        } else if (raw.promptOmitted === true) {
+          omittedToolResultCount += 1;
+        }
+        if (typeof raw.result === "string" && raw.result.length > 0) {
+          toolsEst += estimateContextTextTokens(raw.result);
+        } else if (raw.resultOmitted === true) {
+          omittedToolResultCount += 1;
+        }
         break;
       }
       default:
@@ -1237,6 +1290,30 @@ export function deriveSessionContextBreakdown(input: {
       if (typeof msg.text === "string" && msg.text.length > 0) {
         conversationEst += estimateContextTextTokens(msg.text);
       }
+    }
+  }
+
+  // Reconcile wire-omitted tool results & measured assistant output tokens so omitted payloads
+  // never collapse into "对话 2 · 工具 14" while dumping the remainder into "系统与指令".
+  if (omittedToolResultCount > 0) {
+    const remainingBudget = Math.max(0, usedTokens - conversationEst - reasoningEst - toolsEst - systemNoticeEst);
+    const conservativePerOmitted = Math.min(900, Math.max(220, Math.round(remainingBudget / (omittedToolResultCount * 3))));
+    toolsEst += omittedToolResultCount * conservativePerOmitted;
+  }
+  if (lastCompletedCompactionIdx < 0) {
+    let measuredOutputTokens = 0;
+    for (const turn of serverProjection?.providerTurns ?? []) {
+      measuredOutputTokens += nonNegInt(turn.turnTokenUsage?.outputTokens ?? turn.tokenUsage?.outputTokens);
+    }
+    if (measuredOutputTokens === 0) {
+      measuredOutputTokens = nonNegInt(
+        activeContextWindow?.lastOutputTokens ?? activeContextWindow?.outputTokens,
+      );
+    }
+    const observedDialogueTokens = conversationEst + reasoningEst;
+    if (measuredOutputTokens > observedDialogueTokens && observedDialogueTokens < usedTokens) {
+      const cappedTarget = Math.min(measuredOutputTokens, Math.max(observedDialogueTokens, Math.round(usedTokens * 0.75)));
+      conversationEst += Math.max(0, cappedTarget - observedDialogueTokens);
     }
   }
 
