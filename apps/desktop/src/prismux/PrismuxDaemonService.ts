@@ -115,7 +115,6 @@ export function buildPrismuxDaemonChildEnv(input: {
     : input.coreWsUrl
       ? normalizeCoreHttpUrl(input.coreWsUrl)
       : undefined;
-  const normalizedWsUrl = input.coreWsUrl ? normalizeCoreWebSocketUrl(input.coreWsUrl) : undefined;
   const validCorePid =
     typeof input.coreServerPid === "number" &&
     Number.isInteger(input.coreServerPid) &&
@@ -134,7 +133,6 @@ export function buildPrismuxDaemonChildEnv(input: {
           PRISMUX_SERVER_URL: normalizedHttpUrl,
         }
       : {}),
-    ...(normalizedWsUrl ? { PRISMUX_CORE_WS_URL: normalizedWsUrl } : {}),
   };
 }
 

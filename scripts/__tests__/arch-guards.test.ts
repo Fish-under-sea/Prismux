@@ -800,4 +800,114 @@ NodeTest.describe("Architecture Governance Guards", () => {
       );
     });
   });
+
+  NodeTest.describe("Brand purity & MCP server namespace static guards", () => {
+    NodeTest.it("forbids FishDockShip paths, T3 Connect / T3 Chat runtime leaks, and non-allowlisted t3-code MCP literals across non-server production sources", () => {
+      // Scoped to non-server packages while w2-server-usage finishes; expand to apps/server, provider-*, source-control-github once merged.
+      const scanDirs = [
+        "apps/web/src",
+        "apps/desktop/src",
+        "apps/daemon/src",
+        "packages/protocol/src",
+        "packages/cordis-kernel/src",
+        "packages/memory-core/src",
+        "packages/sync-vault/src",
+        "packages/prismux-appearance/src",
+        "packages/prismux-wallpaper/src",
+        "packages/contracts/src",
+        "packages/shared/src",
+        "packages/client-runtime/src",
+        "scripts"
+      ] as const;
+
+      const t3CodeMcpAllowlist = new Set<string>([
+        "packages/shared/src/prismuxMcpToolPresentation.ts",
+        "packages/shared/src/themePalettes.ts"
+      ]);
+
+      const globalForbidden: ReadonlyArray<{ readonly label: string; readonly regex: RegExp }> = [
+        { label: "FishDockShip hardcoded path", regex: /\bFishDockShip\b/i },
+        {
+          label: "PRISMUX_CONNECT_NAME pointing to T3 Connect",
+          regex: /\bPRISMUX_CONNECT_NAME\s*=\s*["'`]T3 Connect["'`]/
+        },
+        {
+          label: "user-facing T3 Connect string literal",
+          regex: /["'`][^"'`]*\bT3 Connect\b[^"'`]*["'`]|<T>[^<]*\bT3 Connect\b[^<]*<\/T>/
+        },
+        {
+          label: "user-facing T3 Chat string literal",
+          regex: /["'`][^"'`]*\bT3 Chat\b[^"'`]*["'`]|<T>[^<]*\bT3 Chat\b[^<]*<\/T>/
+        },
+        { label: "retired Cursor Models usage copy", regex: /["'`]Cursor Models["'`]/ },
+        { label: "retired Grok/Composer usage copy", regex: /Grok,\s*Composer,\s*and Auto/ }
+      ];
+
+      const t3CodeMcpForbidden: ReadonlyArray<{ readonly label: string; readonly regex: RegExp }> = [
+        { label: "t3-code MCP server key or prefix", regex: /["'`][^"'`]*\bt3[-_]code\b[^"'`]*["'`]/i },
+        { label: "legacy T3_MCP_* environment variable", regex: /\bT3_MCP_(?:URL|BEARER_TOKEN)\b/ }
+      ];
+
+      const violations: string[] = [];
+      for (const relDir of scanDirs) {
+        const absDir = NodePath.resolve(REPO_ROOT, relDir);
+        if (!NodeFS.existsSync(absDir)) continue;
+        for (const file of walkProductionTsFiles(absDir)) {
+          const relPath = NodePath.relative(REPO_ROOT, file).replace(/\\/g, "/");
+          const stripped = stripCommentsPreservingStrings(NodeFS.readFileSync(file, "utf8"));
+          for (const rule of globalForbidden) {
+            if (rule.regex.test(stripped)) {
+              violations.push(`${relPath}: matched forbidden ${rule.label}`);
+            }
+          }
+          if (!t3CodeMcpAllowlist.has(relPath)) {
+            for (const rule of t3CodeMcpForbidden) {
+              if (rule.regex.test(stripped)) {
+                violations.push(`${relPath}: matched forbidden ${rule.label}`);
+              }
+            }
+          }
+        }
+      }
+
+      NodeAssert.deepEqual(
+        violations,
+        [],
+        `Detected brand purity / MCP namespace violations:\n${violations.join("\n")}`
+      );
+    });
+
+    NodeTest.it("requires UI MCP tool display extractors to normalize names via shared prismuxMcpToolPresentation", () => {
+      const overviewSource = stripCommentsPreservingStrings(
+        NodeFS.readFileSync(
+          NodePath.resolve(REPO_ROOT, "apps/web/src/components/overview/sessionOverview.logic.ts"),
+          "utf8"
+        )
+      );
+      NodeAssert.ok(
+        overviewSource.includes("@prismux/core-shared/prismuxMcpToolPresentation"),
+        "sessionOverview.logic.ts must import from @prismux/core-shared/prismuxMcpToolPresentation"
+      );
+      NodeAssert.ok(
+        /\bnormalizePrismuxMcpServerKey\s*\(/.test(overviewSource) &&
+          /\bextractPrismuxMcpBareToolName\s*\(/.test(overviewSource) &&
+          /\bformatPrismuxMcpToolDisplayName\s*\(/.test(overviewSource),
+        "sessionOverview.logic.ts must normalize server keys and tool names via shared prismuxMcpToolPresentation helpers"
+      );
+
+      for (const relPath of [
+        "apps/web/src/components/assets/sessionAssets.logic.ts",
+        "apps/web/src/session-logic.ts"
+      ]) {
+        const source = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, relPath), "utf8")
+        );
+        NodeAssert.ok(
+          source.includes("@prismux/core-shared/prismuxMcpToolPresentation") &&
+            /\bformatPrismuxMcpToolDisplayName\s*\(/.test(source),
+          `${relPath} must normalize MCP tool names via formatPrismuxMcpToolDisplayName()`
+        );
+      }
+    });
+  });
 });

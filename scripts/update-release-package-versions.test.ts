@@ -156,7 +156,7 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
   );
 
   it.effect(
-    "synchronizes all 19 workspace version manifests (packages, plugin manifest/catalog/source, brand.ts, Cargo.toml/Cargo.lock) for RC tags",
+    "synchronizes all 18 workspace version manifests (packages, plugin manifest/catalog, brand.ts, Cargo.toml/Cargo.lock) for RC tags",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -175,7 +175,7 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
           }),
         );
         assert.instanceOf(checkFailure, ReleaseVersionDriftError);
-        assert.equal(checkFailure.mismatchedFiles.length, 19);
+        assert.equal(checkFailure.mismatchedFiles.length, 18);
 
         const result = yield* updateReleasePackageVersions("0.2.9-rc.1", {
           rootDir: baseDir,
@@ -203,10 +203,7 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
         );
         assert.include(brandContent, 'DEFAULT_APP_VERSION = "0.2.9-rc.1" as const;');
 
-        const qqIndexContent = yield* fs.readFileString(
-          path.join(baseDir, workspaceAuxiliaryVersionFiles.pluginSourceFallbacks[0]),
-        );
-        assert.include(qqIndexContent, 'readBundledManifestVersion("0.2.9-rc.1")');
+        assert.deepStrictEqual(workspaceAuxiliaryVersionFiles.pluginSourceFallbacks, []);
 
         const cargoToml = yield* fs.readFileString(
           path.join(baseDir, workspaceAuxiliaryVersionFiles.cargoToml),

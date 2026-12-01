@@ -1,10 +1,6 @@
 /**
  * Lightweight model-first brand theme metadata & on-demand runner sprite loader
- * for the Prismux reasoning-effort slider.
- *
- * Kept strictly decoupled from `./runnerSprites.js` (574 KB base64 WebP payloads)
- * so initial bundles that only read metadata or mount the slider on demand do not
- * eagerly pull all 8 sprite sheets into the startup chunk.
+ * (decoupled from 574 KB `./runnerSprites.js` payloads).
  */
 
 import type { ReasoningRunnerSpriteKey } from './runnerSprites.js';

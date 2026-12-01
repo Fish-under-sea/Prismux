@@ -416,6 +416,13 @@ export default defineConfig(({ command }) => {
           ),
         },
         {
+          find: "@prismux/protocol/declarative-ui",
+          replacement: NodePath.resolve(
+            import.meta.dirname,
+            "../../packages/protocol/dist/declarativeUi.js",
+          ),
+        },
+        {
           find: "@prismux/protocol",
           replacement: NodePath.resolve(
             import.meta.dirname,

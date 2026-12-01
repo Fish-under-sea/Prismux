@@ -29,7 +29,7 @@ export const workspaceVersionPackageFiles = [
 /** Non-`package.json` manifests and version constants synchronized alongside workspace packages. */
 export const workspaceAuxiliaryVersionFiles = {
   pluginManifests: ["plugins-official/plugin-qq/plugin.manifest.json"] as const,
-  pluginSourceFallbacks: ["plugins-official/plugin-qq/src/index.ts"] as const,
+  pluginSourceFallbacks: [] as const,
   pluginCatalog: "plugins-official/catalog/official.json",
   brandModule: "packages/protocol/src/brand.ts",
   cargoToml: "native/resource-monitor/Cargo.toml",

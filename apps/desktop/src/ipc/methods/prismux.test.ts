@@ -366,7 +366,7 @@ describe("Prismux installDownloadedUpdate security & lifecycle", () => {
     });
   });
 
-  it("injects PRISMUX_CORE_SERVER_URL, PRISMUX_SERVER_URL, PRISMUX_CORE_WS_URL and PRISMUX_MAIN_PID into daemon child env", () => {
+  it("injects PRISMUX_CORE_SERVER_URL, PRISMUX_SERVER_URL and PRISMUX_MAIN_PID into daemon child env", () => {
     assert.equal(normalizeCoreHttpUrl("ws://127.0.0.1:3773/ws"), "http://127.0.0.1:3773");
     assert.equal(normalizeCoreHttpUrl("http://127.0.0.1:3773/"), "http://127.0.0.1:3773");
     assert.equal(normalizeCoreWebSocketUrl("http://127.0.0.1:3773/"), "ws://127.0.0.1:3773/ws");
@@ -384,7 +384,7 @@ describe("Prismux installDownloadedUpdate security & lifecycle", () => {
     assert.equal(env.PRISMUX_MAIN_PID, "4242");
     assert.equal(env.PRISMUX_CORE_SERVER_URL, "http://127.0.0.1:3773");
     assert.equal(env.PRISMUX_SERVER_URL, "http://127.0.0.1:3773");
-    assert.equal(env.PRISMUX_CORE_WS_URL, "ws://127.0.0.1:3773/ws");
+    assert.equal(env.PRISMUX_CORE_WS_URL, undefined);
   });
 
   it("handles reload, forceReload (reloadIgnoringCache), and toggleDevTools IPC on main BrowserWindow", async () => {
