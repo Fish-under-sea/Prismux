@@ -12,7 +12,7 @@
 </picture>
 
 <p>
-  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.9-rc.4"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-version-zh-dark.png"><img src="assets/readme/stat-version-zh-light.png" alt="VERSION：v0.2.9-RC.4（纯本地零遥测 · Win x64）" width="23%"></picture></a>
+  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.9-rc.5"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-version-zh-dark.png"><img src="assets/readme/stat-version-zh-light.png" alt="VERSION：v0.2.9-RC.5（纯本地零遥测 · Win x64）" width="23%"></picture></a>
   <a href="#preview"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-visual-zh-dark.png"><img src="assets/readme/stat-visual-zh-light.png" alt="VISUAL：0 TOKEN（8 分区液态玻璃）" width="23%"></picture></a>
   <a href="#features"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-memory-zh-dark.png"><img src="assets/readme/stat-memory-zh-light.png" alt="MEMORY：SQLITE VEC（单文件物理隔离）" width="23%"></picture></a>
   <a href="#plugins"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/stat-plugins-zh-dark.png"><img src="assets/readme/stat-plugins-zh-light.png" alt="PLUGINS：1 PLUGIN（默认不预装）" width="23%"></picture></a>
@@ -24,23 +24,23 @@
   <img src="https://img.shields.io/badge/React-19-8fd6a0?style=flat-square&amp;logo=react&amp;logoColor=white&amp;labelColor=5a544a" alt="React 19">
   <img src="https://img.shields.io/badge/Node.js-%3E%3D24.12-8fd6a0?style=flat-square&amp;logo=nodedotjs&amp;logoColor=white&amp;labelColor=5a544a" alt="Node.js >= 24.12">
   <img src="https://img.shields.io/badge/License-MIT-8fd6a0?style=flat-square&amp;labelColor=5a544a" alt="License MIT">
-  <img src="https://img.shields.io/badge/Release-v0.2.9--RC.4-f08a5d?style=flat-square&amp;labelColor=5a544a" alt="Release Prismux v0.2.9-RC.4">
+  <img src="https://img.shields.io/badge/Release-v0.2.9--RC.5-f08a5d?style=flat-square&amp;labelColor=5a544a" alt="Release Prismux v0.2.9-RC.5">
 </p>
 
 <p><strong>Prismux · 纯本地零遥测的 8 分区液态玻璃 AI 超级工作台与 24 小时常驻秘书</strong><br>
 基于统一第一方 <strong><code>@prismux/*</code> Monorepo（Electron 44 + Effect + TypeScript + React 19）</strong>，在一个桌面窗口内统一驾驭原生 CLI 身份的 <strong>Claude Code、Codex、Antigravity、跨盘自动发现的 <code>dsh</code>（DeepSeek Harness）、OpenCode 与 <code>Pi</code></strong> 全 6 家智能体矩阵；融合 <strong>MCP 四阶段瘦身与延迟网关（<code>DIRECT_TOOLS</code> 8 工具核）</strong>、<strong>持久化用量账本与 2026 全主流计价</strong>、<strong>单文件 SQLite 混合记忆（4 工具 + 首轮 KV 冻结召回）</strong>，以及 <strong>0 Token 6 款诗意基底 8 分区液态玻璃与 16 帧 WAAPI 奔跑小人思考滑条</strong>。<br>
-默认全栈零冷启动外联、零遥测、纯本地扫码远控（零云端账号绑定）、官方插件严格按需零预装（仅保留 <code>qq</code>），并在 <strong><code>v0.2.9-RC.4</code></strong> 实现全仓运行态循环依赖清零（<code>15 → 0</code>）与跨栈 10× 级性能跃迁。</p>
+默认全栈零冷启动外联、零遥测、纯本地扫码远控（零云端账号绑定）、官方插件严格按需零预装（仅保留 <code>qq</code>），并在 <strong><code>v0.2.9-RC.5</code></strong> 实现全仓运行态循环依赖清零（<code>15 → 0</code>）与跨栈 10× 级性能跃迁。</p>
 
 <p>
   <a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-download-zh-dark.png"><img src="assets/readme/key-download-zh-light.png" alt="下载 / Releases" height="40"></picture></a>
-  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.9-rc.4"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-release-zh-dark.png"><img src="assets/readme/key-release-zh-light.png" alt="更新记录" height="40"></picture></a>
+  <a href="https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.9-rc.5"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-release-zh-dark.png"><img src="assets/readme/key-release-zh-light.png" alt="更新记录" height="40"></picture></a>
   <a href="https://github.com/Fish-under-sea/Prismux/issues"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-issues-zh-dark.png"><img src="assets/readme/key-issues-zh-light.png" alt="反馈 / Issues" height="40"></picture></a>
 </p>
 
 <br>
 
 <p>
-  <img src="assets/readme/hero-demo-v02.gif" width="100%" alt="Prismux v0.2.9-RC.4 8 秒实机 Electron 44 GPU 动态演示：8 分区液态玻璃实时折射、16 帧 9 家族奔跑小人思考滑条与 Fast/Ultra Fast 切换、2×2 Orca 任意分屏与 24h 动态天穹昼夜渐变">
+  <img src="assets/readme/hero-demo-v02.gif" width="100%" alt="Prismux v0.2.9-RC.5 8 秒实机 Electron 44 GPU 动态演示：8 分区液态玻璃实时折射、16 帧 9 家族奔跑小人思考滑条与 Fast/Ultra Fast 切换、2×2 Orca 任意分屏与 24h 动态天穹昼夜渐变">
   <br>
   <sub><strong>8 秒实机 Electron 44 GPU 动态实录</strong>（<a href="assets/readme/hero-demo-v02.webp">查看 1200×750 16 FPS 高清 Animated WebP</a>）：① 右侧外观抽屉实时调节 <strong>8 分区液态玻璃</strong> 折射通透度；② 模型选择器滑动 <strong><code>dsh-reasoning-effort</code> 奔跑小人推理强度条</strong> 并秒切 <code>Fast / Ultra Fast</code>；③ 一键展开 <strong>2×2 Orca 全要素任意分屏</strong>（内部零圆角、<code>1 px</code> 细线）与 <strong>24 小时动态天穹</strong> 昼夜平滑演化。</sub>
 </p>
@@ -58,13 +58,13 @@
 - **单文件混合记忆、持久化用量账本与 QQBot 主秘书桥接**：记忆收敛于单文件 `~/.prismux/data/memory.db`（SQLite WAL + FTS5 + `sqlite-vec`，内置 4 个记忆 MCP 工具 + 首轮 KV 冻结召回 + Obsidian 实时分阶段策展），传输层 `forwardIdentity` 物理隔离群聊作用域；内置 **`UsageLedgerStore`** 永存跨删会话历史并覆盖 2026 全主流计价；官方独立插件仅保留按需零预装 **`qq`**（三模式 OneBot v11 + 主秘书双向桥接），配套 Argon2id + AEAD 端到端加密同步与 GitHub / Gitee 并发测速更新。
 
 > [!TIP]
-> **`Prismux v0.2.9-RC.4` 重大版本亮点：全仓架构治理、10× 性能跃迁与全链路能力精修**
+> **`Prismux v0.2.9-RC.5` 重大版本亮点：全仓架构治理、10× 性能跃迁与全链路能力精修**
 > - **架构降熵与运行态零环化（`15 → 0`）**：全仓清零全部 **15 个运行态循环依赖**（Web `7 → 0`、Server `6 → 0`、Desktop `1 → 0`、`client-runtime` `1 → 0`）；净删 **~1.9 万行**死代码与死测试、**32 份**过时文档/死脚本及 **2 条**废弃移动端 Oxlint 规则，接入全套 5 组安全、供应链、许可与架构守卫门禁。
 > - **跨栈 10× 级实测性能与体积飞跃**：`PersistentPtyPool` O(1) 环形队列提速 **`162.6×`**；`memory-core` 语句缓存 + 覆盖局部索引 + `rowid` 对齐 FTS5 提速 **`13×–37×`**（单条更新 `37.1×`、列表 `13.0×`、批量写入 `13.6×`）；`UsageLedgerStore` 生产批量吞吐提速 **`9.9×`**；Server 冷启动静态闭包体积 **`-30.9%`**（主 `server-*.mjs` **`-53%`**、RSS **`-26.2%`**）；Web `_chat` 布局块再降 **`-27.4%`**（合并首屏静态闭包 `-15.5%` / `-16.8% gz`，10 款 16 帧精灵图 100% 懒加载）。
 > - **MCP 四阶段瘦身、持久化账本与全代理同步清理**：落地 `DIRECT_TOOLS` 8 工具核 + `tool_search`/`prismux_invoke` 延迟网关；`UsageLedgerStore` 四路幂等入账确保删会话历史永存，根治 `antigravity-model-*` 毒化并补齐 2026 全厂商费率 / GPT >272k 长上下文翻倍 / DeepSeek UTC 高峰谷 5 折；打通全 6 家智能体 ACP/原生矩阵与 `NativeSessionCleanupService` 安全清理。
 > - **体验精进与开源归属刷新**：升级至 `HanaAyane/dsh-reasoning-effort` v1.0.0（16 帧 9 家族 10 形象、WAAPI 无跳帧变速、5 行拖尾与 `/settings/appearance` 缩放预览卡）；新增 Windows `minimizeOnClose` 防误触开关、Obsidian 实时分阶段策展与 QQBot 三模式+主秘书双向桥接；全仓思考滑块致谢统一归属 `HanaAyane/dsh-reasoning-effort`。
 
-当前最新发行版本为 **`Prismux v0.2.9-RC.4`**（发布标签 `v0.2.9-rc.4`），率先提供 Windows x64 安装包 `Prismux-Setup-0.2.9-rc.4-win-x64.exe`（GitHub Releases 与 Gitee Releases 双源同步发布，校验摘要见 `Prismux-0.2.9-rc.4-SHA256SUMS.txt`），macOS 与 Linux 安装包通道已预留。
+当前最新发行版本为 **`Prismux v0.2.9-RC.5`**（发布标签 `v0.2.9-rc.5`），率先提供 Windows x64 安装包 `Prismux-Setup-0.2.9-rc.5-win-x64.exe`（GitHub Releases 与 Gitee Releases 双源同步发布，校验摘要见 `Prismux-0.2.9-rc.5-SHA256SUMS.txt`），macOS 与 Linux 安装包通道已预留。
 
 <h2 id="preview"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-preview-zh-dark.png"><img src="assets/readme/section-preview-zh-light.png" alt="PREVIEW · 界面实景" width="100%"></picture></h2>
 
@@ -160,13 +160,13 @@
 <h2 id="plugins"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-plugins-zh-dark.png"><img src="assets/readme/section-plugins-zh-light.png" alt="PLUGINS · 官方独立插件" width="100%"></picture></h2>
 
 > [!NOTE]
-> **官方插件严格默认零预装**：`Prismux-Setup-0.2.9-rc.4-win-x64.exe` 安装包及解压态目录**绝不包含**任何 `plugins-official/` 插件（发布前通过全目录 0 命中扫描校验）。以下 1 款官方独立插件（`qq`）以独立 `.wb-plugin` 归档（配套 `prismux-plugins-official.json` 与 `prismux-plugins-0.2.9-rc.4-SHA256SUMS.txt`）及无脚本 npm 单包分发，按需安装并支持 `ctx.effect()` 零残留卸载。
+> **官方插件严格默认零预装**：`Prismux-Setup-0.2.9-rc.5-win-x64.exe` 安装包及解压态目录**绝不包含**任何 `plugins-official/` 插件（发布前通过全目录 0 命中扫描校验）。以下 1 款官方独立插件（`qq`）以独立 `.wb-plugin` 归档（配套 `prismux-plugins-official.json` 与 `prismux-plugins-0.2.9-rc.5-SHA256SUMS.txt`）及无脚本 npm 单包分发，按需安装并支持 `ctx.effect()` 零残留卸载。
 >
 > **已停用插件说明**：原 `pet`（`@prismux/plugin-pet`，桌宠联动）与 `ssh`（`@prismux/plugin-ssh`，SSH 远程主机终端）已停用（已被 Prismux 内置功能取代）；原 `fishdock-hook`（`@prismux/plugin-fishdock-hook`，FISH-Dock 灵动岛桥接）已停用并彻底移出官方插件目录与发布链路。
 
 | 插件 ID | 独立归档包（`.wb-plugin`） | npm 包名（无作用域 / GitHub Packages） | 运行域（`realms`） | 核心能力与隔离边界 |
 | :--- | :--- | :--- | :--- | :--- |
-| `qq` | `prismux-plugin-qq-0.2.9-rc.4.wb-plugin`<br>（`230,653 bytes` · SHA-256：`aca4d887335c2e549fe376e2be86d50abce94f9abe1e685f611e86afd6a7b676`） | `prismux-plugin-qq`<br><code>@fish-under-sea/prismux-plugin-qq</code> | `daemon`、`ui` | OneBot v11 **三模式合一**（NeroNet 按需隔离 / NapCatQQ / Lagrange.Core）+ 四步导引 + 一键依赖下载与防误删护栏；通过 <code>PluginHostBridge</code>（<code>ctx.host</code>）与 <code>ChiefSecretaryResponder</code> 打通 **QQ ↔ 主秘书双向实连**，配置原子落盘跨重启自动恢复，群聊硬隔离至 <code>social/qq-group-&lt;gid&gt;</code> |
+| `qq` | `prismux-plugin-qq-0.2.9-rc.5.wb-plugin`<br>（`230,653 bytes` · SHA-256：`aca4d887335c2e549fe376e2be86d50abce94f9abe1e685f611e86afd6a7b676`） | `prismux-plugin-qq`<br><code>@fish-under-sea/prismux-plugin-qq</code> | `daemon`、`ui` | OneBot v11 **三模式合一**（NeroNet 按需隔离 / NapCatQQ / Lagrange.Core）+ 四步导引 + 一键依赖下载与防误删护栏；通过 <code>PluginHostBridge</code>（<code>ctx.host</code>）与 <code>ChiefSecretaryResponder</code> 打通 **QQ ↔ 主秘书双向实连**，配置原子落盘跨重启自动恢复，群聊硬隔离至 <code>social/qq-group-&lt;gid&gt;</code> |
 
 ### 插件创作与官方文档
 
@@ -181,31 +181,31 @@
 
 | 分发渠道 | 适用场景 | 入口与下载说明 |
 | :--- | :--- | :--- |
-| **GitHub Releases**（国际直连） | 海外网络 / GitHub CLI 环境 | [Prismux v0.2.9-RC.4 发布页](https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.9-rc.4) · [直下 `Prismux-Setup-0.2.9-rc.4-win-x64.exe`](https://github.com/Fish-under-sea/Prismux/releases/download/v0.2.9-rc.4/Prismux-Setup-0.2.9-rc.4-win-x64.exe) |
-| **Gitee Releases**（国内镜像） | 中国大陆直连加速下载 | [Prismux v0.2.9-RC.4 发布页](https://gitee.com/Fish-under-sea/Prismux/releases/tag/v0.2.9-rc.4)（含 `80 MB` 7z 无损分卷、逐卷 SHA-256 汇总校验与全部活跃官方插件归档） |
+| **GitHub Releases**（国际直连） | 海外网络 / GitHub CLI 环境 | [Prismux v0.2.9-RC.5 发布页](https://github.com/Fish-under-sea/Prismux/releases/tag/v0.2.9-rc.5) · [直下 `Prismux-Setup-0.2.9-rc.5-win-x64.exe`](https://github.com/Fish-under-sea/Prismux/releases/download/v0.2.9-rc.5/Prismux-Setup-0.2.9-rc.5-win-x64.exe) |
+| **Gitee Releases**（国内镜像） | 中国大陆直连加速下载 | [Prismux v0.2.9-RC.5 发布页](https://gitee.com/Fish-under-sea/Prismux/releases/tag/v0.2.9-rc.5)（含 `80 MB` 7z 无损分卷、逐卷 SHA-256 汇总校验与全部活跃官方插件归档） |
 | **软件内更新中心**（推荐） | 延迟+速率加权选源、GitHub 8 路动态分片 / Gitee 3 路并发分卷、30 s 看门狗与解压前逐卷 SHA-256 强验 | 在工作台打开 **设置 → 关于与更新**（`/settings/about#prismux-updates`），在 `智能测速 / 国内优先 / 国际优先` 间秒切，查看完整富文本更新日志并一键安装重启 |
 
 ### 平台下载矩阵与完整性校验
 
 | 平台 / 发行资产 | 文件名 / 状态 | 说明与隔离策略 |
 | :--- | :--- | :--- |
-| **Windows x64 安装包（Electron 44 NSIS）** | `Prismux-Setup-0.2.9-rc.4-win-x64.exe`<br>（随发行同步提供 Gitee `80 MB` `.exe.7z` 分卷与 `Prismux-0.2.9-rc.4-SHA256SUMS.txt`） | 内含完整 Electron 44 桌面端、内置 `resources/prismux-daemon/`、非 `.asar` `resources/native/sqlite-vec/vec0.dll`、`resources/tools/7za.exe`（附 `LICENSE-7zip-LGPL-2.1.txt`）与 8× 提速任务管理器级 `prismux-resource-monitor.exe`；升级自动清扫旧版与历史残留文件且严守 `~/.prismux/` 核心数据零丢失；默认安装至 `%LOCALAPPDATA%\Programs\Prismux`（支持界面改路径与 `/D=<目录>`）；**官方独立插件零预装、零 `browser-secret`** |
+| **Windows x64 安装包（Electron 44 NSIS）** | `Prismux-Setup-0.2.9-rc.5-win-x64.exe`<br>（随发行同步提供 Gitee `80 MB` `.exe.7z` 分卷与 `Prismux-0.2.9-rc.5-SHA256SUMS.txt`） | 内含完整 Electron 44 桌面端、内置 `resources/prismux-daemon/`、非 `.asar` `resources/native/sqlite-vec/vec0.dll`、`resources/tools/7za.exe`（附 `LICENSE-7zip-LGPL-2.1.txt`）与 8× 提速任务管理器级 `prismux-resource-monitor.exe`；升级自动清扫旧版与历史残留文件且严守 `~/.prismux/` 核心数据零丢失；默认安装至 `%LOCALAPPDATA%\Programs\Prismux`（支持界面改路径与 `/D=<目录>`）；**官方独立插件零预装、零 `browser-secret`** |
 | **macOS（Apple Silicon / Intel）** | `暂未发布（已预留通道）` | 后续版本将提供 `.dmg` 安装镜像，遵循同一套 `0-Token` 视觉与 `~/.prismux/` 隔离规范 |
 | **Linux（x86_64 / arm64）** | `暂未发布（已预留通道）` | 后续版本将提供 `.AppImage` / `.deb` 发行包，同样支持双源更新与独立插件验签导入 |
-| **1 款官方独立插件包** | `prismux-plugin-qq-0.2.9-rc.4.wb-plugin` 与 `prismux-plugins-official.json` | 确定性 ustar + gzip 归档（`230,653 bytes`，SHA-256：`aca4d887335c2e549fe376e2be86d50abce94f9abe1e685f611e86afd6a7b676`），下载后在 **设置 → 插件中心**（`/settings/plugins`）按需验签导入（`pet` / `ssh` / `fishdock-hook` 已停用并移除） |
-| **分离式合并校验清单** | `Prismux-0.2.9-rc.4-SHA256SUMS.txt` 与 `prismux-plugins-0.2.9-rc.4-SHA256SUMS.txt` | 手动下载后可通过 `Get-FileHash Prismux-Setup-0.2.9-rc.4-win-x64.exe -Algorithm SHA256` 或 `7z t` 核对完整性（Gitee 渠道另附逐卷 `.exe.7z.001..N` 校验值） |
+| **1 款官方独立插件包** | `prismux-plugin-qq-0.2.9-rc.5.wb-plugin` 与 `prismux-plugins-official.json` | 确定性 ustar + gzip 归档（`230,653 bytes`，SHA-256：`aca4d887335c2e549fe376e2be86d50abce94f9abe1e685f611e86afd6a7b676`），下载后在 **设置 → 插件中心**（`/settings/plugins`）按需验签导入（`pet` / `ssh` / `fishdock-hook` 已停用并移除） |
+| **分离式合并校验清单** | `Prismux-0.2.9-rc.5-SHA256SUMS.txt` 与 `prismux-plugins-0.2.9-rc.5-SHA256SUMS.txt` | 手动下载后可通过 `Get-FileHash Prismux-Setup-0.2.9-rc.5-win-x64.exe -Algorithm SHA256` 或 `7z t` 核对完整性（Gitee 渠道另附逐卷 `.exe.7z.001..N` 校验值） |
 
 <h2 id="packages"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-packages-zh-dark.png"><img src="assets/readme/section-packages-zh-light.png" alt="PACKAGES · npm 与国内镜像" width="100%"></picture></h2>
 
-官方独立插件（`qq`）额外发布为**零 `preinstall / install / postinstall` 脚本**的独立 npm 单包，内置通过 SHA-256 核验的 `prismux-plugin-qq-0.2.9-rc.4.wb-plugin` 归档与防覆盖导出命令（`prismux-plugin-qq`）；软件内插件市场支持在 **`registry.npmjs.org` ↔ `registry.npmmirror.com`** 间免本机 Git 纯流式拉取与自动故障回退。
+官方独立插件（`qq`）额外发布为**零 `preinstall / install / postinstall` 脚本**的独立 npm 单包，内置通过 SHA-256 核验的 `prismux-plugin-qq-0.2.9-rc.5.wb-plugin` 归档与防覆盖导出命令（`prismux-plugin-qq`）；软件内插件市场支持在 **`registry.npmjs.org` ↔ `registry.npmmirror.com`** 间免本机 Git 纯流式拉取与自动故障回退。
 
 ```powershell
 # 1. 从 npm 官方源安装并提取 .wb-plugin 归档（内置 SHA-256 核对，目标文件已存在时不覆盖）
-npm install prismux-plugin-qq@0.2.9-rc.4
+npm install prismux-plugin-qq@0.2.9-rc.5
 npx prismux-plugin-qq --out ./plugins-stage
 
 # 2. 中国大陆网络使用 npmmirror 国内镜像加速安装
-npm install prismux-plugin-qq@0.2.9-rc.4 --registry=https://registry.npmmirror.com
+npm install prismux-plugin-qq@0.2.9-rc.5 --registry=https://registry.npmmirror.com
 npx prismux-plugin-qq --out ./plugins-stage
 ```
 
@@ -247,7 +247,7 @@ prismux/
 ├── THIRD_PARTY_NOTICES.md               # 第三方开源许可与历史归属声明
 ├── README.md / README.en.md             # 中英双语项目主页（含 8 秒 GPU 动态演示）
 ├── pnpm-workspace.yaml                  # 统一 Workspace 白名单（apps/*、packages/*、plugins-official/plugin-*、oxlint-plugin-prismux、scripts）
-├── package.json                         # 根任务编排脚本（0.2.9-rc.4）
+├── package.json                         # 根任务编排脚本（0.2.9-rc.5）
 ├── tsconfig.base.json                   # Prismux 守护进程与核心自研包 TS 严格基线（ES2024 + NodeNext）
 ├── tsconfig.core.json / vite.config.ts  # 桌面端/服务端/前端/Effect 核心包统一构建、Lint 与测试配置
 ├── assets/
@@ -299,7 +299,7 @@ prismux/
 </details>
 
 <details>
-<summary><strong>展开查看：M1–M5 与 v0.1.0 ~ v0.2.9-RC.4 演进里程碑</strong></summary>
+<summary><strong>展开查看：M1–M5 与 v0.1.0 ~ v0.2.9-RC.5 演进里程碑</strong></summary>
 
 | 里程碑 | 核心交付内容 | 验收状态 |
 | :--- | :--- | :--- |
@@ -327,7 +327,7 @@ prismux/
 | **v0.2.6-RC.1~RC.6** | **单文件记忆内置 4 MCP 工具与首轮 KV-Cache 冻结自动召回**、**15× 提速增量扫盘与全库架构守卫**、**自定义思考态 GIF 智能压缩导入**、**120 FPS V4.2 星河开屏性能优化与极简回退模式**、**全站立体非单色块开关与零延迟防反弹标签分组**、**打开标签常驻 + 悬停预热秒切**、**更新器延迟+速率加权选源 / GitHub 8 路动态分片 / Gitee 3 路并发分卷** | 已完成并通过全量验收 |
 | **v0.2.7-RC.1~RC.2** | **对话两层语义间距重构与工作步骤耗时精度修复**、**QQBot 三模式独立插件重构（NeroNet 按需隔离 / NapCatQQ / Lagrange.Core、依赖一键下载、模式强高亮与侧栏底栏一体化）** | 已完成并通过全量验收 |
 | **v0.2.8-RC.1~RC.3** | **MCP 四阶段瘦身与延迟网关（`DIRECT_TOOLS` 8 工具核 + `tool_search` / `prismux_invoke`）**、**应用内 `/settings/privacy-policy` 隐私政策页与开源许可清单同步**、**全 6 家智能体 ACP/原生矩阵打通与 Obsidian 实时分阶段策展修复**、**QQBot 四步导引/防误删/多文件 ESM 热升级与 `PluginHostBridge`/`ChiefSecretaryResponder` 主秘书双向桥接**、**全智能体原生会话同步清理（`NativeSessionCleanupService` + `safeLocalSessionDelete`）**、**2026 全主流模型官方定价/GPT >272k 长上下文/DeepSeek UTC 高峰谷计价**、**概览面板 MCP/技能/自定义显示项与上下文拆解去重修复** | 已完成并通过全量验收 |
-| **v0.2.9-RC.4** | **Obsidian 后台持久化迁移与主秘书全源统一会话管理（`100M~1000M` 可调单会话阈值、按保留天数/条数/磁盘清理归档、显式意图直接记忆与每晚/空闲互斥「做梦」三类噪声降噪引擎）**；**QQBot WSL2 依赖 4 路 Range + SHA-256 镜像加速下载、3 层目录解压与安装后自动刷新**；**本机环境复用 OS 原生图标（Win/macOS/Linux）、精简上下文浮窗与极简竖条切换、开机历史标签页自动恢复、未产生对话不创建标签页与切换配置严格隔离** | 已完成并通过全量验收 |
+| **v0.2.9-RC.5** | **Obsidian 后台持久化迁移与主秘书全源统一会话管理（`100M~1000M` 可调单会话阈值、按保留天数/条数/磁盘清理归档、显式意图直接记忆与每晚/空闲互斥「做梦」三类噪声降噪引擎）**；**QQBot WSL2 依赖 4 路 Range + SHA-256 镜像加速下载、3 层目录解压与安装后自动刷新**；**本机环境复用 OS 原生图标（Win/macOS/Linux）、精简上下文浮窗与极简竖条切换、开机历史标签页自动恢复、未产生对话不创建标签页与切换配置严格隔离** | 已完成并通过全量验收 |
 | **v0.2.9-RC.3** | **紧急热修复：隔离跨版本 `server-compile-cache` 身份哈希根治原地升级 `code=4294930435` 启动崩溃，并加固 Gitee 分卷下载器断点续传与 2 路并发防尾部断流** |
 | **v0.2.9-RC.2** | **品牌下拉菜单三语义分区精简、9 大家族深浅色思考条视觉焕新与 `@prismux/plugin-qq` 三模式实战闭塞全修复（WSL `--exec` stdin 管道防越界、Windows 内置 Node 24、5100 端口对齐、模式二隔离部署配置、自动 `local-token` 鉴权与三模式优雅停止）** |
 | **v0.2.9-RC.1** | **全仓架构降熵治理与运行态循环依赖全面清零（`15 → 0`，净删 ~1.9 万行死代码/32 份过时文档脚本/2 条废弃 Lint 规则）**；**跨栈性能与体积实测跃迁（`PersistentPtyPool` `162.6×`、`memory-core` `13×–37×`、`UsageLedgerStore` `9.9×`、Server 冷启包 `-53%` / RSS `-26%`、Web `_chat` `-27.4%`）**；**持久化用量账本（跨删会话永存 + 根治 AGY 占位符毒化）**、**全仓 MCP 展示与品牌纯净度彻底清扫**、**Windows 关闭窗口最小化防误触（`minimizeOnClose`）**、**AGY 无人值守与 MCP 全入口合规加固**、**思考滑块升级至 `HanaAyane/dsh-reasoning-effort` v1.0.0（16 帧 10 形象/WAAPI/拖尾/缩放预览）** 与 **5 组安全/合规/许可/架构静态守卫全面接入** | 已完成并通过全量验收 |
@@ -381,4 +381,4 @@ Prismux 站在众多优秀开源项目与前沿工具社区的肩膀之上，谨
 
 Prismux 本仓核心代码与排版工具链遵循 **MIT License**（见仓库根 [`LICENSE`](LICENSE)）；随视觉资产分发的像素字体 `Jersey20-Regular.ttf` 遵循 [SIL Open Font License 1.1](assets/readme/OFL-Jersey20.txt)；所有开源基础与参考组件均在 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 中严格保留各自原始许可证与版权归属声明。软件内亦可通过 **设置 → 关于与更新** 离线查阅隐私政策（`/settings/privacy-policy`）与完整第三方开源许可清单（`/settings/open-source-licenses`）。
 
-<p align="center"><sub>Prismux v0.2.9-rc.4 · Electron 44 + TypeScript + React 19 · 纯本地零遥测 · 8 分区液态玻璃 · Orca 任意分屏 · 1 款按需官方插件</sub></p>
+<p align="center"><sub>Prismux v0.2.9-rc.5 · Electron 44 + TypeScript + React 19 · 纯本地零遥测 · 8 分区液态玻璃 · Orca 任意分屏 · 1 款按需官方插件</sub></p>
