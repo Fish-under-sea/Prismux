@@ -460,6 +460,36 @@ export function QqBotPluginWorkspace() {
     });
   };
 
+  const handleProvisionWindowsDeps = async () => {
+    await runAction("provision-win-all", async () => {
+      const needNeroNet = status?.runtime.runtimeInstalled.winX64 !== true;
+      const needWinQq =
+        activeMode === "win-isolated"
+          ? !Boolean(envReport?.windowsQqExecutable || isolatedQqPath.trim())
+          : !Boolean(
+              envReport?.windowsQqExecutable || (envReport?.runningQqProcesses.length ?? 0) > 0,
+            );
+      const completed: string[] = [];
+      if (needNeroNet) {
+        await postJson(`${API_BASE}/runtime/install`, { platform: "win-x64" });
+        completed.push(`NeroNet ${attribution.recommendedVersion} 运行时已解压并清理压缩包`);
+      }
+      if (needWinQq) {
+        const res = await postJson<{ message?: string }>(`${API_BASE}/deps/install-win-qq`, {
+          launchInstaller: true,
+        });
+        completed.push(res.message ?? "已下载并唤起官方 Windows QQ 安装向导（结束后自动清理临时安装包）");
+      }
+      await loadEnvironment();
+      const text =
+        completed.length > 0
+          ? completed.join("；")
+          : "当前 Windows 模式依赖已全部就绪，可直接启动实例。";
+      setFeedback({ tone: "ok", text });
+      toastManager.add({ type: "success", title: "Windows 依赖补齐完成", description: text });
+    });
+  };
+
   const handleProvisionWsl = async () => {
     await runAction("provision-wsl", async () => {
       setWslManualHint(null);
@@ -1065,6 +1095,24 @@ export function QqBotPluginWorkspace() {
                   : allActiveDepsReady
                     ? "重新校验 WSL 依赖"
                     : "一键补齐 WSL 全部依赖"}
+              </Button>
+            ) : !allActiveDepsReady ? (
+              <Button
+                size="sm"
+                variant={currentGuideStep === 3 ? "default" : "outline"}
+                disabled={busyAction !== null || !licenseAccepted}
+                title={!licenseAccepted ? "请先完成第 2 步同意许可" : undefined}
+                className="active:scale-[0.98] transition-transform"
+                onClick={() => void handleProvisionWindowsDeps()}
+              >
+                {busyAction === "provision-win-all" ? (
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                ) : (
+                  <DownloadCloudIcon className="size-3.5" />
+                )}
+                {busyAction === "provision-win-all"
+                  ? "正在自动补齐依赖…"
+                  : "一键补齐 Windows 全部依赖"}
               </Button>
             ) : null}
           </div>

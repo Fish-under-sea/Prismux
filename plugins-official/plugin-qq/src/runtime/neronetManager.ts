@@ -4,15 +4,17 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   renameSync,
+  rmdirSync,
   rmSync,
   statSync
 } from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import {
   NERONET_RELEASE_ASSETS,
@@ -62,7 +64,7 @@ async function downloadFileWithRedirects(
         parsed,
         {
           headers: {
-            "user-agent": "Prismux-Plugin-QQ/0.2.7"
+            "user-agent": "Prismux-Plugin-QQ/0.2.8"
           },
           timeout: 30_000
         },
@@ -122,7 +124,7 @@ async function fetchTextWithRedirects(url: string, maxRedirects = 8): Promise<st
       const req = transport.get(
         parsed,
         {
-          headers: { "user-agent": "Prismux-Plugin-QQ/0.2.7" },
+          headers: { "user-agent": "Prismux-Plugin-QQ/0.2.8" },
           timeout: 20_000
         },
         (res) => {
@@ -152,6 +154,45 @@ async function fetchTextWithRedirects(url: string, maxRedirects = 8): Promise<st
     };
     requestUrl(url, maxRedirects);
   });
+}
+
+const NERONET_ARCHIVE_NAME_RE = /^NeroNet-[0-9A-Za-z._-]+\.(?:zip|tar\.gz)(?:\.part)?$/i;
+const NERONET_STAGING_NAME_RE = /^(?:win-x64|linux-x64|linux-x64-with-node)-[0-9A-Za-z._-]+\.staging-\d+$/;
+const NERONET_VERSION_DIR_RE = /^(win-x64|linux-x64|linux-x64-with-node)-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
+
+function isPathStrictlyInside(targetPath: string, parentDir: string): boolean {
+  const rel = relative(resolve(parentDir), resolve(targetPath));
+  return rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+function isRegularNonSymlinkFile(filePath: string): boolean {
+  try {
+    const st = lstatSync(filePath);
+    return !st.isSymbolicLink() && st.isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isNonSymlinkDirectory(dirPath: string): boolean {
+  try {
+    const st = lstatSync(dirPath);
+    return !st.isSymbolicLink() && st.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function removeEmptyDirSafely(dirPath: string, boundaryDir: string): void {
+  if (!isPathStrictlyInside(dirPath, boundaryDir) || !isNonSymlinkDirectory(dirPath)) {
+    return;
+  }
+  try {
+    // rmdirSync is kernel-atomic: refuses non-empty directories, eliminating TOCTOU recursive deletion risk.
+    rmdirSync(dirPath);
+  } catch {
+    // Non-empty or already removed
+  }
 }
 
 export class NeroNetRuntimeManager {
@@ -283,6 +324,7 @@ export class NeroNetRuntimeManager {
       this.logs.push("info", "neronet", `${spec.fileName} SHA-256 校验通过 (${actualSha256.slice(0, 12)}…)`);
 
       const targetDir = this.getPlatformDir(platform);
+      const archiveBytes = statSync(archivePath).size;
       if (!options?.skipExtract && platform === "win-x64") {
         this.progress = {
           ...this.progress,
@@ -291,6 +333,9 @@ export class NeroNetRuntimeManager {
           message: "正在解压至插件隔离目录…"
         };
         await this.extractZipArchive(archivePath, targetDir);
+        // Remove consumed archive, stale staging dirs, and older versions so runtimeRoot stays tidy.
+        this.cleanupConsumedArchive(archivePath);
+        this.pruneStaleRuntimeArtifacts(platform);
       }
 
       this.progress = {
@@ -298,8 +343,8 @@ export class NeroNetRuntimeManager {
         platform,
         phase: "done",
         percent: 100,
-        downloadedBytes: statSync(archivePath).size,
-        totalBytes: statSync(archivePath).size,
+        downloadedBytes: archiveBytes,
+        totalBytes: archiveBytes,
         message: `NeroNet ${spec.version} (${platform}) 已就绪`
       };
       this.logs.push("info", "neronet", `NeroNet ${spec.version} (${platform}) 安装完成`);
@@ -322,8 +367,85 @@ export class NeroNetRuntimeManager {
     }
   }
 
+  /**
+   * Deletes an installer archive after extraction succeeds and prunes any empty
+   * `downloads/` directory so no redundant compressed archives remain on disk.
+   * Strictly bounded to regular non-symlink NeroNet archive files inside
+   * `<runtimeRoot>/downloads/`.
+   */
+  cleanupConsumedArchive(archivePath: string): void {
+    try {
+      const downloadsDir = resolve(this.runtimeRoot, "downloads");
+      const resolvedArchive = resolve(archivePath);
+      const leafName = resolvedArchive.split(/[\\/]/).pop() ?? "";
+      if (
+        isPathStrictlyInside(resolvedArchive, downloadsDir) &&
+        NERONET_ARCHIVE_NAME_RE.test(leafName) &&
+        isRegularNonSymlinkFile(resolvedArchive)
+      ) {
+        rmSync(resolvedArchive, { force: true });
+      }
+      const partPath = `${resolvedArchive}.part`;
+      if (
+        isPathStrictlyInside(partPath, downloadsDir) &&
+        NERONET_ARCHIVE_NAME_RE.test(`${leafName}.part`) &&
+        isRegularNonSymlinkFile(partPath)
+      ) {
+        rmSync(partPath, { force: true });
+      }
+      if (isNonSymlinkDirectory(downloadsDir)) {
+        for (const entry of readdirSync(downloadsDir)) {
+          if (!NERONET_ARCHIVE_NAME_RE.test(entry) || !entry.endsWith(".part")) {
+            continue;
+          }
+          const full = resolve(downloadsDir, entry);
+          if (isPathStrictlyInside(full, downloadsDir) && isRegularNonSymlinkFile(full)) {
+            rmSync(full, { force: true });
+          }
+        }
+        removeEmptyDirSafely(downloadsDir, this.runtimeRoot);
+      }
+    } catch {
+      // Best-effort post-install cleanup
+    }
+  }
+
+  /**
+   * Prunes stale `.staging-*` directories and superseded platform runtime
+   * version directories under `runtimes/neronet/` so only active assets remain.
+   * Strictly rejects symlinks and any path outside `this.runtimeRoot`.
+   */
+  pruneStaleRuntimeArtifacts(activePlatform: NeroNetAssetPlatform): void {
+    try {
+      if (!isNonSymlinkDirectory(this.runtimeRoot)) return;
+      const keepName = `${activePlatform}-${NERONET_VERSION}`;
+      for (const name of readdirSync(this.runtimeRoot)) {
+        const full = resolve(this.runtimeRoot, name);
+        if (!isPathStrictlyInside(full, this.runtimeRoot) || !isNonSymlinkDirectory(full)) {
+          continue;
+        }
+        if (NERONET_STAGING_NAME_RE.test(name)) {
+          rmSync(full, { recursive: true, force: true });
+          continue;
+        }
+        const match = NERONET_VERSION_DIR_RE.exec(name);
+        if (match && match[1] === activePlatform && name !== keepName) {
+          rmSync(full, { recursive: true, force: true });
+        }
+      }
+    } catch {
+      // Best-effort cleanup
+    }
+  }
+
   private async extractZipArchive(zipPath: string, targetDir: string): Promise<void> {
+    if (!isPathStrictlyInside(targetDir, this.runtimeRoot)) {
+      throw new Error(`Refusing unsafe NeroNet extraction target outside runtimeRoot: ${targetDir}`);
+    }
     const stagingDir = `${targetDir}.staging-${Date.now()}`;
+    if (!isPathStrictlyInside(stagingDir, this.runtimeRoot)) {
+      throw new Error(`Refusing unsafe NeroNet staging dir outside runtimeRoot: ${stagingDir}`);
+    }
     mkdirSync(stagingDir, { recursive: true });
     try {
       if (process.platform === "win32") {
@@ -348,18 +470,18 @@ export class NeroNetRuntimeManager {
       let sourceRoot = stagingDir;
       if (entries.length === 1) {
         const single = join(stagingDir, entries[0]!);
-        if (statSync(single).isDirectory() && existsSync(join(single, "app", "index.mjs"))) {
+        if (isNonSymlinkDirectory(single) && existsSync(join(single, "app", "index.mjs"))) {
           sourceRoot = single;
         }
       }
 
-      if (existsSync(targetDir)) {
+      if (isNonSymlinkDirectory(targetDir) && isPathStrictlyInside(targetDir, this.runtimeRoot)) {
         rmSync(targetDir, { recursive: true, force: true });
       }
       mkdirSync(resolve(targetDir, ".."), { recursive: true });
       renameSync(sourceRoot, targetDir);
     } finally {
-      if (existsSync(stagingDir)) {
+      if (isNonSymlinkDirectory(stagingDir) && isPathStrictlyInside(stagingDir, this.runtimeRoot)) {
         rmSync(stagingDir, { recursive: true, force: true });
       }
     }

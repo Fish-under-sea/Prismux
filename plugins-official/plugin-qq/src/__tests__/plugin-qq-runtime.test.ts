@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ import {
   parseRainbowConfigJson,
   parseSha256Sums,
   parseWslListVerbose,
+  pruneStaleWindowsInstallers,
   QqLogRingBuffer,
   QqRuntimeController,
   redactSensitiveLogText,
@@ -194,7 +195,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       );
       assert.equal(manager.isLinuxTarballCached(), false);
 
-      // 2. Valid digest passes and caches archive
+      // 2. Valid digest passes and caches archive; cleanupConsumedArchive removes archive & empty downloads dir
       serveTampered = false;
       const installed = await manager.installPlatformRuntime("linux-x64", {
         skipExtract: true,
@@ -205,6 +206,8 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       });
       assert.equal(installed.sha256, validSha);
       assert.equal(manager.isLinuxTarballCached(), true);
+      manager.cleanupConsumedArchive(installed.archivePath);
+      assert.equal(manager.isLinuxTarballCached(), false);
     } finally {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     }
@@ -227,8 +230,71 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       installLinuxQq: true,
       installNeroNet: true
     });
+    assert.match(script, /set -eu/);
+    assert.match(script, /Refusing unsafe HOME directory/);
+    assert.match(script, /Refusing symlink WORKDIR/);
     assert.match(script, /xvfb imagemagick/);
     assert.match(script, /linuxqq\.deb/);
     assert.match(script, /tar -xzf '\/mnt\/c\/Users\/Test\/neronet\.tar\.gz'/);
+    assert.ok(
+      script.indexOf("tar -xzf '/mnt/c/Users/Test/neronet.tar.gz'") <
+        script.indexOf("apt-get update"),
+      "user-space NeroNet extraction must run before privileged apt-get"
+    );
+  });
+
+  test("deletion guards refuse out-of-bounds paths and preserve non-installer user files", () => {
+    const outerDir = mkdtempSync(join(tmpdir(), "pmx-qq-del-guard-"));
+    tempDirs.push(outerDir);
+    const runtimeDataDir = join(outerDir, "runtime-data");
+    const outsideVictim = join(outerDir, "NeroNet-2.1.1-win-x64.zip");
+    writeFileSync(outsideVictim, "precious-outside-data", "utf8");
+
+    const manager = new NeroNetRuntimeManager(runtimeDataDir, new QqLogRingBuffer(50));
+    const neronetDownloads = join(manager.getRuntimeRoot(), "downloads");
+    mkdirSync(neronetDownloads, { recursive: true });
+    const unrelatedInside = join(neronetDownloads, "user-notes.txt");
+    const realArchive = join(neronetDownloads, "NeroNet-2.1.1-win-x64.zip");
+    writeFileSync(unrelatedInside, "keep-me", "utf8");
+    writeFileSync(realArchive, "archive-data", "utf8");
+
+    // 1. Out-of-bounds path must NEVER be deleted
+    manager.cleanupConsumedArchive(outsideVictim);
+    assert.equal(existsSync(outsideVictim), true);
+
+    // 2. Non-NeroNet filename inside downloads must NEVER be deleted
+    manager.cleanupConsumedArchive(unrelatedInside);
+    assert.equal(existsSync(unrelatedInside), true);
+
+    // 3. Valid NeroNet archive inside downloads IS deleted, while non-empty downloads dir is kept
+    manager.cleanupConsumedArchive(realArchive);
+    assert.equal(existsSync(realArchive), false);
+    assert.equal(existsSync(unrelatedInside), true);
+
+    // 4. Stale runtime pruner deletes only old semver/staging dirs and keeps arbitrary user folders
+    const oldVerDir = join(manager.getRuntimeRoot(), "win-x64-1.0.0");
+    const stagingDir = join(manager.getRuntimeRoot(), "win-x64-2.1.1.staging-12345");
+    const userFolder = join(manager.getRuntimeRoot(), "my-custom-backup");
+    mkdirSync(oldVerDir, { recursive: true });
+    mkdirSync(stagingDir, { recursive: true });
+    mkdirSync(userFolder, { recursive: true });
+    manager.pruneStaleRuntimeArtifacts("win-x64");
+    assert.equal(existsSync(oldVerDir), false);
+    assert.equal(existsSync(stagingDir), false);
+    assert.equal(existsSync(userFolder), true);
+
+    // 5. Windows installer pruner deletes only QQNT-Setup-*.exe(.part)? and preserves user files
+    const installersDir = join(runtimeDataDir, "tmp", "installers");
+    mkdirSync(installersDir, { recursive: true });
+    const staleInstaller = join(installersDir, "QQNT-Setup-9.9.17-x64.exe");
+    const stalePart = join(installersDir, "QQNT-Setup-9.9.17-x64.exe.part");
+    const userFile = join(installersDir, "readme-keep.txt");
+    writeFileSync(staleInstaller, "exe", "utf8");
+    writeFileSync(stalePart, "part", "utf8");
+    writeFileSync(userFile, "keep", "utf8");
+    pruneStaleWindowsInstallers(runtimeDataDir);
+    assert.equal(existsSync(staleInstaller), false);
+    assert.equal(existsSync(stalePart), false);
+    assert.equal(existsSync(userFile), true);
   });
 });

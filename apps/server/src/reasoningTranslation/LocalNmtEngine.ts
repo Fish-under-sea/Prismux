@@ -653,6 +653,28 @@ export class LocalNmtEngine {
     let task: Promise<LocalNmtModelStatus> | null = null;
     task = (async (): Promise<LocalNmtModelStatus> => {
       try {
+        // Sweep any orphaned `.staging-<uuid>` directories from a previous hard crash before downloading.
+        // Strictly bounded to non-symlink directories matching exact UUID staging naming inside parentDir.
+        try {
+          const escapedModelId = this.modelId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const stagingNameRe = new RegExp(
+            `^\\.${escapedModelId}\\.staging-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
+            "i",
+          );
+          const resolvedParent = NodePath.resolve(this.parentDir);
+          const existingEntries = await NodeFS.promises.readdir(resolvedParent);
+          for (const entry of existingEntries) {
+            if (!stagingNameRe.test(entry)) continue;
+            const full = NodePath.resolve(resolvedParent, entry);
+            const rel = NodePath.relative(resolvedParent, full);
+            if (!rel || rel.startsWith("..") || NodePath.isAbsolute(rel)) continue;
+            const st = await NodeFS.promises.lstat(full).catch(() => null);
+            if (!st || st.isSymbolicLink() || !st.isDirectory()) continue;
+            await NodeFS.promises.rm(full, { recursive: true, force: true }).catch(() => {});
+          }
+        } catch {
+          // parentDir may not exist yet on first run.
+        }
         await NodeFS.promises.mkdir(stagingDir, { recursive: true });
         let completedBytes = 0;
         const verifiedFiles: Record<string, { readonly size: number; readonly sha256: string }> =
