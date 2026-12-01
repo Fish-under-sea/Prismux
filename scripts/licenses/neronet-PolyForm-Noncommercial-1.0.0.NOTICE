@@ -1,0 +1,12 @@
+RinkaSK/NeroNet — Opt-In On-Demand OneBot v11 Runtime for @prismux/plugin-qq
+Upstream Repository: https://github.com/RinkaSK/NeroNet
+License: PolyForm Noncommercial License 1.0.0 (https://github.com/RinkaSK/NeroNet/blob/main/LICENSE)
+
+Required Notice: Copyright 2026 NeroNet 项目组
+
+Boundary & Packaging Notice:
+Neither NeroNet source code nor its compiled native binaries are included in Prismux's MIT
+source repository or desktop installers. NeroNet is downloaded strictly on demand into an
+isolated plugin directory (~/.prismux/plugins/qq/runtimes/neronet/) only when a user installs
+the optional @prismux/plugin-qq plugin and explicitly acknowledges the upstream PolyForm
+Noncommercial License 1.0.0 and EULA terms (verified against SHA256SUMS.txt).

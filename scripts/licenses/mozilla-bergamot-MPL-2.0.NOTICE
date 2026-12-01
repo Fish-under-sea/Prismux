@@ -1,0 +1,11 @@
+Mozilla Bergamot Translator & Firefox Translations
+Upstream Repository: https://github.com/mozilla/firefox-translations-models
+License: Mozilla Public License 2.0 (MPL-2.0) — https://www.mozilla.org/en-US/MPL/2.0/
+
+Copyright (c) Mozilla and Firefox Translations / Bergamot contributors
+
+Boundary & Packaging Notice:
+Mozilla Bergamot WASM runtime and quantized en -> zh-Hans translation model packs are strictly
+opt-in and downloaded on demand only when a user explicitly enables local offline reasoning
+translation in Settings. They are never bundled in Prismux installers and never fetched at startup,
+and all downloaded files are verified by pinned SHA-256 digests.

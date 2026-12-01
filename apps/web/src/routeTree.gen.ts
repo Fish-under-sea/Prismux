@@ -52,6 +52,7 @@ import { Route as ChatSettingsMemorySyncRouteImport } from './routes/_chat.setti
 import { Route as ChatSettingsOpenSourceLicensesRouteImport } from './routes/_chat.settings.open-source-licenses'
 import { Route as ChatSettingsOvernightFactoryRouteImport } from './routes/_chat.settings.overnight-factory'
 import { Route as ChatSettingsPluginsRouteImport } from './routes/_chat.settings.plugins'
+import { Route as ChatSettingsPrivacyPolicyRouteImport } from './routes/_chat.settings.privacy-policy'
 import { Route as ChatSettingsProjectsRouteImport } from './routes/_chat.settings.projects'
 import { Route as ChatSettingsProvidersRouteImport } from './routes/_chat.settings.providers'
 import { Route as ChatSettingsScheduledTasksRouteImport } from './routes/_chat.settings.scheduled-tasks'
@@ -287,6 +288,12 @@ const ChatSettingsPluginsRoute = ChatSettingsPluginsRouteImport.update({
   path: '/plugins',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatSettingsPrivacyPolicyRoute =
+  ChatSettingsPrivacyPolicyRouteImport.update({
+    id: '/privacy-policy',
+    path: '/privacy-policy',
+    getParentRoute: () => ChatSettingsRoute,
+  } as any)
 const ChatSettingsProjectsRoute = ChatSettingsProjectsRouteImport.update({
   id: '/projects',
   path: '/projects',
@@ -418,6 +425,7 @@ export interface FileRoutesByFullPath {
   '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
   '/settings/overnight-factory': typeof ChatSettingsOvernightFactoryRoute
   '/settings/plugins': typeof ChatSettingsPluginsRoute
+  '/settings/privacy-policy': typeof ChatSettingsPrivacyPolicyRoute
   '/settings/projects': typeof ChatSettingsProjectsRoute
   '/settings/providers': typeof ChatSettingsProvidersRoute
   '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
@@ -478,6 +486,7 @@ export interface FileRoutesByTo {
   '/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
   '/settings/overnight-factory': typeof ChatSettingsOvernightFactoryRoute
   '/settings/plugins': typeof ChatSettingsPluginsRoute
+  '/settings/privacy-policy': typeof ChatSettingsPrivacyPolicyRoute
   '/settings/projects': typeof ChatSettingsProjectsRoute
   '/settings/providers': typeof ChatSettingsProvidersRoute
   '/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
@@ -540,6 +549,7 @@ export interface FileRoutesById {
   '/_chat/settings/open-source-licenses': typeof ChatSettingsOpenSourceLicensesRoute
   '/_chat/settings/overnight-factory': typeof ChatSettingsOvernightFactoryRoute
   '/_chat/settings/plugins': typeof ChatSettingsPluginsRoute
+  '/_chat/settings/privacy-policy': typeof ChatSettingsPrivacyPolicyRoute
   '/_chat/settings/projects': typeof ChatSettingsProjectsRoute
   '/_chat/settings/providers': typeof ChatSettingsProvidersRoute
   '/_chat/settings/scheduled-tasks': typeof ChatSettingsScheduledTasksRoute
@@ -602,6 +612,7 @@ export interface FileRouteTypes {
     | '/settings/open-source-licenses'
     | '/settings/overnight-factory'
     | '/settings/plugins'
+    | '/settings/privacy-policy'
     | '/settings/projects'
     | '/settings/providers'
     | '/settings/scheduled-tasks'
@@ -662,6 +673,7 @@ export interface FileRouteTypes {
     | '/settings/open-source-licenses'
     | '/settings/overnight-factory'
     | '/settings/plugins'
+    | '/settings/privacy-policy'
     | '/settings/projects'
     | '/settings/providers'
     | '/settings/scheduled-tasks'
@@ -723,6 +735,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/open-source-licenses'
     | '/_chat/settings/overnight-factory'
     | '/_chat/settings/plugins'
+    | '/_chat/settings/privacy-policy'
     | '/_chat/settings/projects'
     | '/_chat/settings/providers'
     | '/_chat/settings/scheduled-tasks'
@@ -1056,6 +1069,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsPluginsRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/settings/privacy-policy': {
+      id: '/_chat/settings/privacy-policy'
+      path: '/privacy-policy'
+      fullPath: '/settings/privacy-policy'
+      preLoaderRoute: typeof ChatSettingsPrivacyPolicyRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
     '/_chat/settings/projects': {
       id: '/_chat/settings/projects'
       path: '/projects'
@@ -1194,6 +1214,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsOpenSourceLicensesRoute: typeof ChatSettingsOpenSourceLicensesRoute
   ChatSettingsOvernightFactoryRoute: typeof ChatSettingsOvernightFactoryRoute
   ChatSettingsPluginsRoute: typeof ChatSettingsPluginsRoute
+  ChatSettingsPrivacyPolicyRoute: typeof ChatSettingsPrivacyPolicyRoute
   ChatSettingsProjectsRoute: typeof ChatSettingsProjectsRoute
   ChatSettingsProvidersRoute: typeof ChatSettingsProvidersRoute
   ChatSettingsScheduledTasksRoute: typeof ChatSettingsScheduledTasksRoute
@@ -1233,6 +1254,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsOpenSourceLicensesRoute: ChatSettingsOpenSourceLicensesRoute,
   ChatSettingsOvernightFactoryRoute: ChatSettingsOvernightFactoryRoute,
   ChatSettingsPluginsRoute: ChatSettingsPluginsRoute,
+  ChatSettingsPrivacyPolicyRoute: ChatSettingsPrivacyPolicyRoute,
   ChatSettingsProjectsRoute: ChatSettingsProjectsRoute,
   ChatSettingsProvidersRoute: ChatSettingsProvidersRoute,
   ChatSettingsScheduledTasksRoute: ChatSettingsScheduledTasksRoute,

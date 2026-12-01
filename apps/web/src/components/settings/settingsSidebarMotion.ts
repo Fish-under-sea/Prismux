@@ -8,6 +8,7 @@ import type { SettingsNavGroup, SettingsPath } from "./settingsSearch";
 export const SETTINGS_NAV_PARENT_ALIASES: Readonly<Record<string, SettingsPath>> = {
   "/settings/updates": "/settings/about",
   "/settings/open-source-licenses": "/settings/about",
+  "/settings/privacy-policy": "/settings/about",
   "/settings/labs": "/settings/general",
   "/settings/beta": "/settings/general",
   "/settings/memory-sync": "/settings/memory",

@@ -1,5 +1,5 @@
 import { NotificationSettings } from "./NotificationSettings";
-import { PRISMUX_REPOSITORY_URL, PRIVACY_POLICY_URL } from "../../legalLinks";
+import { PRISMUX_REPOSITORY_URL } from "../../legalLinks";
 import { CheckIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { Link } from "@tanstack/react-router";
@@ -2662,7 +2662,7 @@ export function AboutSettingsPanel() {
           }
           control={
             <Button
-              render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}
+              render={<Link to="/settings/privacy-policy" />}
               size="sm"
               variant="outline"
             >

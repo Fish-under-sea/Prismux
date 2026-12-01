@@ -13,6 +13,7 @@ const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
   ...SETTINGS_SECTION_LABELS,
   "/settings/about": SETTINGS_NAV_LABELS["/settings/about"],
   "/settings/open-source-licenses": msg("Open source licenses"),
+  "/settings/privacy-policy": msg("Privacy policy"),
 };
 
 export function settingsBreadcrumbLabel(pathname: string): string | null {

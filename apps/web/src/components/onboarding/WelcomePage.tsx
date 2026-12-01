@@ -55,7 +55,6 @@ import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig";
-import { PRIVACY_POLICY_URL } from "../../legalLinks";
 import {
   CANONICAL_PROVIDER_DISPLAY_NAMES,
   useResolveConfiguredProviderDisplayName,
@@ -589,15 +588,13 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
       {telemetryOff === undefined ? (
         <T>
-          Prismux collects anonymous usage data to improve the app. To opt out, see the{" "}
-          <a
+          Prismux is local-first with zero silent telemetry. View the{" "}
+          <Link
             className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
-            href={PRIVACY_POLICY_URL}
-            target="_blank"
-            rel="noreferrer noopener"
+            to="/settings/privacy-policy"
           >
             privacy policy
-          </a>
+          </Link>
           .
         </T>
       ) : (
@@ -605,14 +602,12 @@ function TelemetryNotice({ environmentId }: { readonly environmentId: Environmen
           {telemetryOff}{" "}
           <T>
             See the{" "}
-            <a
+            <Link
               className="underline decoration-current/40 underline-offset-2 hover:text-muted-foreground"
-              href={PRIVACY_POLICY_URL}
-              target="_blank"
-              rel="noreferrer noopener"
+              to="/settings/privacy-policy"
             >
               privacy policy
-            </a>
+            </Link>
             .
           </T>
         </>
