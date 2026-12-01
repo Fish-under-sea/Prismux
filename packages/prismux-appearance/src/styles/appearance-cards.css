@@ -1581,15 +1581,15 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="gemini"] {
-  /* Restored original PR #9 quad-color rainbow track (Dark & Light) while keeping v1.0.0 animation */
+  /* Restored original PR #9 quad-color rainbow track (Dark & Light) while keeping v1.0.0 animation vivid */
   --pmx-re-track-dark: linear-gradient(
     100deg,
-    #120902 0%,
-    #061c14 18%,
-    #08224d 38%,
-    #2a105c 64%,
-    #5a146e 84%,
-    #84184c 100%
+    #241506 0%,
+    #0b2e22 20%,
+    #10326e 42%,
+    #3b197d 66%,
+    #6f1d87 85%,
+    #a1225d 100%
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
@@ -1947,14 +1947,14 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 /* Restored PR #9 Gemini quad-color rainbow track overlay (Dark & Light) while preserving v1.0.0 animation */
 .pmx-re-root[data-pmx-re-theme="gemini"] .pmx-re-track::after {
   background:
-    radial-gradient(circle at 18% 45%, rgba(245, 158, 11, 0.15), transparent 22%),
-    radial-gradient(circle at 45% 55%, rgba(16, 185, 129, 0.14), transparent 25%),
+    radial-gradient(circle at 18% 45%, rgba(245, 158, 11, 0.16), transparent 24%),
+    radial-gradient(circle at 44% 55%, rgba(16, 185, 129, 0.15), transparent 26%),
     linear-gradient(
       90deg,
-      rgba(0, 0, 0, 0.3),
-      transparent 38%,
-      rgba(66, 133, 244, 0.18) 65%,
-      rgba(235, 68, 90, 0.15) 100%
+      rgba(0, 0, 0, 0.14),
+      transparent 36%,
+      rgba(66, 133, 244, 0.2) 65%,
+      rgba(235, 68, 90, 0.18) 100%
     );
 }
 html:not(.dark):not([data-pmx-theme="dark"])

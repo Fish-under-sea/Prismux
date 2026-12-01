@@ -138,14 +138,14 @@ export function drawReasoningRadiation(
   const tint = family === 'deepseek' ? undefined : resolveReasoningEffectColor(family, isDark);
   const waveTint = isGemini
     ? isDark
-      ? '126 143 224'
+      ? '172 198 255'
       : '89 108 183'
     : family === 'grok'
       ? isDark
         ? '181 51 75'
         : '133 33 57'
       : tint;
-  const waveOpacity = isGemini ? 0.22 : 1;
+  const waveOpacity = isGemini ? (isDark ? 0.95 : 0.45) : 1;
 
   context.clearRect(0, 0, width, height);
   if (fillWidth <= 0) return;
@@ -229,7 +229,7 @@ export function drawReasoningRadiation(
       end: particleX + length,
       y: particleY,
       height: i % 3 === 0 ? 2 : 1,
-      opacity: (0.42 + (i % 5) * 0.1) * (isGemini ? 0.25 + 0.35 * dragAmount : 1),
+      opacity: (0.42 + (i % 5) * 0.1) * (isGemini ? (isDark ? 1 : 0.72) : 1),
     });
   }
 

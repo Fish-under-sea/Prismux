@@ -233,6 +233,6 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
     expect(geminiTrack).not.toBeNull();
     const darkBg = getComputedStyle(geminiTrack!).backgroundImage;
     expect(darkBg).toContain("linear-gradient");
-    expect(darkBg).toContain("rgb(132, 24, 76)");
+    expect(darkBg).toContain("rgb(161, 34, 93)");
   });
 });
