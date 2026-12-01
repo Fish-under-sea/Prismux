@@ -34,6 +34,7 @@ import {
   executeBrandMenuRelaunchApp,
   executeBrandMenuReload,
   executeBrandMenuToggleDevTools,
+  getBrandMenuSectionLabels,
   handleSidebarHeaderToggleClick,
   resolveBrandMenuDeveloperShortcuts,
   resolveDefaultAvailableModelSelection,
@@ -98,16 +99,13 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
       "history-nav",
     ]);
     expect([...SIDEBAR_APP_MENU_ITEM_IDS]).toEqual([
-      "new-thread",
-      "open-workspace",
       "command-palette",
-      "settings",
       "keybindings",
       "check-updates",
       "reload-window",
       "force-reload-window",
-      "relaunch-app",
       "toggle-devtools",
+      "relaunch-app",
     ]);
 
     const sidebarDir = NodePath.dirname(
@@ -141,17 +139,28 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     expect(headerToggleIdx).toBeGreaterThan(brandMenuIdx);
     expect(historyNavIdx).toBeGreaterThan(headerToggleIdx);
 
-    // Confirm bottom brand menu items render in exact order (Reload -> Force Reload -> Quit and Restart App -> Toggle Developer Tools)
-    // and new-thread launches a full direct draft session instead of only opening the command palette.
+    // Confirm removed brand menu entries (new-thread, open-workspace, settings) are gone from SidebarBrandMenuItems,
+    // and remaining items render in three semantic groups with exact bottom order:
+    // Reload -> Force Reload -> Toggle Developer Tools -> Quit and Restart App.
+    expect(source).not.toContain('data-sidebar-app-menu-item="new-thread"');
+    expect(source).not.toContain('data-sidebar-app-menu-item="open-workspace"');
+    expect(source).not.toContain('data-sidebar-app-menu-item="settings"');
+    const quickGroupIdx = source.indexOf('data-sidebar-app-menu-group="quick-and-updates"');
+    const windowGroupIdx = source.indexOf('data-sidebar-app-menu-group="window-and-debug"');
+    const lifecycleGroupIdx = source.indexOf('data-sidebar-app-menu-group="app-lifecycle"');
+    expect(quickGroupIdx).toBeGreaterThan(-1);
+    expect(windowGroupIdx).toBeGreaterThan(quickGroupIdx);
+    expect(lifecycleGroupIdx).toBeGreaterThan(windowGroupIdx);
+
     const reloadIdx = source.indexOf('data-sidebar-app-menu-item="reload-window"');
     const forceReloadIdx = source.indexOf('data-sidebar-app-menu-item="force-reload-window"');
-    const relaunchAppIdx = source.indexOf('data-sidebar-app-menu-item="relaunch-app"');
     const devToolsIdx = source.indexOf('data-sidebar-app-menu-item="toggle-devtools"');
-    expect(reloadIdx).toBeGreaterThan(-1);
+    const relaunchAppIdx = source.indexOf('data-sidebar-app-menu-item="relaunch-app"');
+    expect(reloadIdx).toBeGreaterThan(windowGroupIdx);
     expect(forceReloadIdx).toBeGreaterThan(reloadIdx);
-    expect(relaunchAppIdx).toBeGreaterThan(forceReloadIdx);
-    expect(devToolsIdx).toBeGreaterThan(relaunchAppIdx);
-    expect(source).toContain("void handleCreateDirectNewThread()");
+    expect(devToolsIdx).toBeGreaterThan(forceReloadIdx);
+    expect(relaunchAppIdx).toBeGreaterThan(lifecycleGroupIdx);
+    expect(relaunchAppIdx).toBeGreaterThan(devToolsIdx);
 
     // Confirm app menu popup opts into the overlays liquid glass zone.
     expect(source).toContain('data-pmx-glass-zone="overlays"');
@@ -237,7 +246,19 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
     );
     expect(zhHtml).toContain("重新加载|强制重新加载|切换开发者工具");
 
-    // Render the real SidebarBrandMenuItems markup in both Electron (3 items) and Web (hides DevTools) modes.
+    // Verify bilingual section labels helper for the 3 semantic brand menu sections.
+    expect(getBrandMenuSectionLabels("zh")).toEqual({
+      quickAndUpdates: "快捷与更新",
+      windowAndDebug: "窗口与调试",
+      appLifecycle: "应用进程",
+    });
+    expect(getBrandMenuSectionLabels("en")).toEqual({
+      quickAndUpdates: "Quick & Updates",
+      windowAndDebug: "Window & Debug",
+      appLifecycle: "App Lifecycle",
+    });
+
+    // Render the real SidebarBrandMenuItems markup in both Electron (3 sections, 7 items) and Web (2 sections, hides DevTools & App Lifecycle) modes.
     const winShortcuts = resolveBrandMenuDeveloperShortcuts("Win32");
     const electronMenuHtml = renderToStaticMarkup(
       createElement(
@@ -251,10 +272,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
             developerShortcuts: winShortcuts,
             showDevToolsItem: true,
             showRelaunchAppItem: true,
-            onNewThread: vi.fn(),
-            onAddProject: vi.fn(),
             onOpenCommandPalette: vi.fn(),
-            onOpenSettings: vi.fn(),
             onOpenKeybindings: vi.fn(),
             onCheckUpdates: vi.fn(),
             onReload: vi.fn(),
@@ -265,23 +283,32 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
         ),
       ),
     );
+    expect(electronMenuHtml).not.toContain('data-sidebar-app-menu-item="new-thread"');
+    expect(electronMenuHtml).not.toContain('data-sidebar-app-menu-item="open-workspace"');
+    expect(electronMenuHtml).not.toContain('data-sidebar-app-menu-item="settings"');
+    expect(electronMenuHtml).toContain('data-sidebar-app-menu-group="quick-and-updates"');
+    expect(electronMenuHtml).toContain("快捷与更新");
+    expect(electronMenuHtml).toContain('data-sidebar-app-menu-group="window-and-debug"');
+    expect(electronMenuHtml).toContain("窗口与调试");
+    expect(electronMenuHtml).toContain('data-sidebar-app-menu-group="app-lifecycle"');
+    expect(electronMenuHtml).toContain("应用进程");
     expect(electronMenuHtml).toContain('data-sidebar-app-menu-item="reload-window"');
     expect(electronMenuHtml).toContain("重新加载");
     expect(electronMenuHtml).toContain('data-sidebar-app-menu-item="force-reload-window"');
     expect(electronMenuHtml).toContain("强制重新加载");
     expect(electronMenuHtml).toContain("Ctrl+Shift+R");
-    expect(electronMenuHtml).toContain('data-sidebar-app-menu-item="relaunch-app"');
-    expect(electronMenuHtml).toContain("退出并重启软件");
     expect(electronMenuHtml).toContain('data-sidebar-app-menu-item="toggle-devtools"');
     expect(electronMenuHtml).toContain("切换开发者工具");
     expect(electronMenuHtml).toContain("Ctrl+Shift+I");
+    expect(electronMenuHtml).toContain('data-sidebar-app-menu-item="relaunch-app"');
+    expect(electronMenuHtml).toContain("退出并重启软件");
     expect(electronMenuHtml).not.toContain("\t");
-    expect(electronMenuHtml.indexOf('data-sidebar-app-menu-item="relaunch-app"')).toBeGreaterThan(
-      electronMenuHtml.indexOf('data-sidebar-app-menu-item="force-reload-window"'),
-    );
     expect(
       electronMenuHtml.indexOf('data-sidebar-app-menu-item="toggle-devtools"'),
-    ).toBeGreaterThan(electronMenuHtml.indexOf('data-sidebar-app-menu-item="relaunch-app"'));
+    ).toBeGreaterThan(electronMenuHtml.indexOf('data-sidebar-app-menu-item="force-reload-window"'));
+    expect(electronMenuHtml.indexOf('data-sidebar-app-menu-item="relaunch-app"')).toBeGreaterThan(
+      electronMenuHtml.indexOf('data-sidebar-app-menu-item="toggle-devtools"'),
+    );
 
     const webMenuHtml = renderToStaticMarkup(
       createElement(
@@ -295,10 +322,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
             developerShortcuts: winShortcuts,
             showDevToolsItem: false,
             showRelaunchAppItem: false,
-            onNewThread: vi.fn(),
-            onAddProject: vi.fn(),
             onOpenCommandPalette: vi.fn(),
-            onOpenSettings: vi.fn(),
             onOpenKeybindings: vi.fn(),
             onCheckUpdates: vi.fn(),
             onReload: vi.fn(),
@@ -309,6 +333,9 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
         ),
       ),
     );
+    expect(webMenuHtml).toContain('data-sidebar-app-menu-group="quick-and-updates"');
+    expect(webMenuHtml).toContain('data-sidebar-app-menu-group="window-and-debug"');
+    expect(webMenuHtml).not.toContain('data-sidebar-app-menu-group="app-lifecycle"');
     expect(webMenuHtml).toContain('data-sidebar-app-menu-item="reload-window"');
     expect(webMenuHtml).toContain('data-sidebar-app-menu-item="force-reload-window"');
     expect(webMenuHtml).not.toContain('data-sidebar-app-menu-item="relaunch-app"');
@@ -958,10 +985,7 @@ describe("SidebarChrome Orca header order & footer utility cleanup", () => {
               developerShortcuts: winShortcuts,
               showDevToolsItem: true,
               updateCheckState,
-              onNewThread: vi.fn(),
-              onAddProject: vi.fn(),
               onOpenCommandPalette: vi.fn(),
-              onOpenSettings: vi.fn(),
               onOpenKeybindings: vi.fn(),
               onCheckUpdates: vi.fn(),
               onReload: vi.fn(),
