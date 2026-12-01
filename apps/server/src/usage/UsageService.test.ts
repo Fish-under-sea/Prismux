@@ -2812,13 +2812,13 @@ describe("UsageService", () => {
         assert.strictEqual(offlineSummary.pricing.status, "cached");
         assert.isAbove(offlineSummary.pricing.knownModels, 0);
 
-        // Explicit user-triggered refreshRates fetches live LiteLLM rates and falls back to GitHub API.
+        // Explicit user-triggered refreshRates fetches live LiteLLM rates and merges over bundled baseline.
         const refreshedPricing = yield* service.refreshRates;
         assert.strictEqual(refreshedPricing.status, "fresh");
-        assert.strictEqual(refreshedPricing.knownModels, 1);
+        assert.isAtLeast(refreshedPricing.knownModels, offlineSummary.pricing.knownModels);
         const summary = yield* service.readSummary(WINDOW);
         assert.strictEqual(summary.pricing.status, "fresh");
-        assert.strictEqual(summary.pricing.knownModels, 1);
+        assert.strictEqual(summary.pricing.knownModels, refreshedPricing.knownModels);
         assert.closeTo(summary.buckets[0]?.costUsd ?? -1, 0.00035, 1e-12);
         assert.deepStrictEqual(
           requests.map((request) => request.url),

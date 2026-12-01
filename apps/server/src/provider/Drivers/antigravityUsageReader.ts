@@ -219,12 +219,17 @@ const MODEL_IDS: Record<number, string> = {
   1537: "gemini-pro-orchestrator-neon",
 };
 
+const ANTIGRAVITY_VARIANT_SUFFIX_RE =
+  /-(?:extra-high|extra-low|xhigh|low|medium|high|tiered|control|thinking|agent|orchestrator)$/;
+
 // Effort and routing variants share the base model's price.
 export const antigravityRateModel = (model: string) => {
-  const base = model.replace(
-    /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator)$/,
-    "",
-  );
+  let base = model;
+  for (let i = 0; i < 4; i += 1) {
+    const next = base.replace(ANTIGRAVITY_VARIANT_SUFFIX_RE, "");
+    if (next === base) break;
+    base = next;
+  }
   return /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
     ? "gemini-3.5-flash"
     : model === "gemini-3.7-flash-safety-le"

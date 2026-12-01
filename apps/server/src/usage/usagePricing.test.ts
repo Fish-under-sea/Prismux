@@ -1,10 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import type { UsageSpeed } from "@prismux/provider-core/server/usage";
+import { BUNDLED_LITELLM_RATES_DOCUMENT } from "./bundledLitellmRates.ts";
 import {
   cacheSavingsUsd,
   createOverrideRateTable,
+  isDeepSeekPeakUtc,
   lookupRate,
+  mergeRateTables,
   parseRateTable,
   priceUsage,
 } from "./usagePricing.ts";
@@ -405,5 +408,279 @@ describe("usage pricing", () => {
     });
 
     expect(lookupRate(table, "example-model")).toBeNull();
+  });
+
+  it("prices all 2026 flagship models and weird relay/Chinese/space/effort/numeric Antigravity names", () => {
+    const bundled = parseRateTable(BUNDLED_LITELLM_RATES_DOCUMENT);
+    const weirdNames = [
+      ["claude-opus-5-5-medium", 4e-6, 20e-6],
+      ["free/claude-opus-5-5", 4e-6, 20e-6],
+      ["claude-5.5-opus-xhigh", 4e-6, 20e-6],
+      ["gemini-4-hydrogen-tiered-high", 1.5e-6, 7.5e-6],
+      ["gemini-4-hydrogen-xhigh", 1.5e-6, 7.5e-6],
+      ["gemini-4-neon-xhigh", 3e-6, 15e-6],
+      ["GLM5.4-Max · 付费组", 1.4e-6, 4.4e-6],
+      ["GPT 6.2 Astra", 8e-6, 40e-6],
+      ["gpt-6.2-sol-20260501", 2e-6, 10e-6],
+      ["antigravity-model-1417", 4e-6, 20e-6],
+      ["antigravity-model-1525", 3e-6, 15e-6],
+      ["antigravity-model-1526", 3e-6, 15e-6],
+      ["DeepSeekV4-Pro (官方)", 1.32e-6, 3.96e-6],
+      ["deepseek-v4.1-flash-1017", 0.3e-6, 1.2e-6],
+      ["Qwen3.7-Plus:free", 0.4e-6, 1.6e-6],
+      ["qwen-3.8-max", 2e-6, 6e-6],
+      ["Kimi-K3.1-Pro · VIP", 2e-6, 10e-6],
+      ["kimi-k2.7-code", 0.95e-6, 4e-6],
+      ["MiniMax_M3_1_Flash", 0.15e-6, 0.6e-6],
+      ["grok-4.7-thinking", 2e-6, 6e-6],
+      ["grok-4.20", 1.25e-6, 2.5e-6],
+      ["doubao-seed-2.1-pro", 0.88e-6, 4.41e-6],
+      ["mistral-large-4", 1.36e-6, 4.18e-6],
+      ["ministral-3-14b", 0.2e-6, 0.2e-6],
+      ["llama-4-maverick", 0.19e-6, 0.7e-6],
+      ["step5", 1e-6, 2.7e-6],
+      ["StepAudio 2.5 Chat", 1.5e-6, 3.5e-6],
+    ] as const;
+
+    for (const [model, expectedInput, expectedOutput] of weirdNames) {
+      const resolved = lookupRate(bundled, model);
+      expect(resolved, `expected rate for ${model}`).not.toBeNull();
+      expect(resolved?.inputCostPerToken, `input rate for ${model}`).toBeCloseTo(expectedInput, 12);
+      expect(resolved?.outputCostPerToken, `output rate for ${model}`).toBeCloseTo(
+        expectedOutput,
+        12,
+      );
+    }
+
+    // Synthetic/ambiguous placeholders stay unpriced
+    expect(lookupRate(bundled, "<synthetic>")).toBeNull();
+    expect(lookupRate(bundled, "antigravity-model-999999")).toBeNull();
+  });
+
+  it("bills GPT >272k long-context at 2x input/cache and 1.5x output, and defaults to long-context when prompt length is unknown", () => {
+    const bundled = parseRateTable(BUNDLED_LITELLM_RATES_DOCUMENT);
+    const makeTotals = (
+      uncachedInputTokens: number,
+      cachedInputTokens: number,
+      cacheCreationTokens: number,
+      outputTokens: number,
+    ) => ({
+      uncachedInputTokens,
+      cachedInputTokens,
+      cacheCreationTokens,
+      outputTokens,
+      reasoningTokens: 0,
+    });
+
+    // <= 272k stays at standard tier ($8 in / $0.40 cache read / $10 cache write / $40 out)
+    const shortCost = priceUsage(bundled, {
+      model: "gpt-6.2-astra",
+      speed: "standard",
+      reportedCostUsd: null,
+      totals: makeTotals(100_000, 100_000, 50_000, 10_000),
+    });
+    expect(shortCost.costUsd).toBeCloseTo(
+      100_000 * 8e-6 + 100_000 * 0.4e-6 + 50_000 * 10e-6 + 10_000 * 40e-6,
+      10,
+    );
+
+    // > 272k enters long-context tier ($16 in / $0.80 cache read / $20 cache write / $60 out)
+    const longCost = priceUsage(bundled, {
+      model: "gpt-6.2-astra",
+      speed: "standard",
+      reportedCostUsd: null,
+      totals: makeTotals(150_000, 150_000, 0, 10_000),
+    });
+    expect(longCost.costUsd).toBeCloseTo(150_000 * 16e-6 + 150_000 * 0.8e-6 + 10_000 * 60e-6, 10);
+
+    // Unknown prompt length (only output tokens captured) conservatively bills at >272k long-context ($60/M out)
+    const outputOnlyUnknown = priceUsage(bundled, {
+      model: "gpt-6.2-astra",
+      speed: "standard",
+      reportedCostUsd: null,
+      totals: makeTotals(0, 0, 0, 1_000_000),
+    });
+    expect(outputOnlyUnknown.costUsd).toBeCloseTo(60, 10);
+
+    // Explicit contextLengthUnknown also forces long-context tier
+    const flaggedUnknown = priceUsage(bundled, {
+      model: "gpt-6.2-sol",
+      speed: "standard",
+      reportedCostUsd: null,
+      contextLengthUnknown: true,
+      totals: makeTotals(10_000, 0, 0, 10_000),
+    });
+    expect(flaggedUnknown.costUsd).toBeCloseTo(10_000 * 4e-6 + 10_000 * 15e-6, 10);
+  });
+
+  it("bills DeepSeek V4 Pro & Flash by official UTC Peak / Off-Peak schedule and defaults to Peak when timestamp is missing", () => {
+    const bundled = parseRateTable(BUNDLED_LITELLM_RATES_DOCUMENT);
+    const monPeak1 = Date.parse("2026-11-30T02:30:00Z"); // Mon 01:00-04:00 UTC -> Peak
+    const wedPeak2 = Date.parse("2026-12-02T08:00:00Z"); // Wed 06:00-10:00 UTC -> Peak
+    const monOffPeak = Date.parse("2026-11-30T12:00:00Z"); // Mon 12:00 UTC -> Off-Peak
+    const satOffPeak = Date.parse("2026-11-28T02:30:00Z"); // Sat -> Off-Peak
+
+    expect(isDeepSeekPeakUtc(undefined)).toBe(true);
+    expect(isDeepSeekPeakUtc(0)).toBe(true);
+    expect(isDeepSeekPeakUtc(monPeak1)).toBe(true);
+    expect(isDeepSeekPeakUtc(wedPeak2)).toBe(true);
+    expect(isDeepSeekPeakUtc(monOffPeak)).toBe(false);
+    expect(isDeepSeekPeakUtc(satOffPeak)).toBe(false);
+
+    const dsTotals = {
+      uncachedInputTokens: 1_000_000,
+      cachedInputTokens: 1_000_000,
+      cacheCreationTokens: 0,
+      outputTokens: 1_000_000,
+      reasoningTokens: 0,
+    };
+
+    const peakExpected = 1.32 + 0.044 + 3.96;
+    const offPeakExpected = 0.66 + 0.022 + 1.98;
+
+    // Missing timestamp -> conservatively billed at full Peak rate
+    expect(
+      priceUsage(bundled, {
+        model: "deepseek-v4-pro",
+        speed: "standard",
+        reportedCostUsd: null,
+        totals: dsTotals,
+      }).costUsd,
+    ).toBeCloseTo(peakExpected, 10);
+
+    // Peak UTC window -> full Peak rate
+    expect(
+      priceUsage(bundled, {
+        model: "deepseek-v4-pro-0813",
+        speed: "standard",
+        reportedCostUsd: null,
+        timestampMs: monPeak1,
+        totals: dsTotals,
+      }).costUsd,
+    ).toBeCloseTo(peakExpected, 10);
+
+    // Off-Peak weekday & weekend -> 50% off
+    expect(
+      priceUsage(bundled, {
+        model: "deepseek-v4-pro",
+        speed: "standard",
+        reportedCostUsd: null,
+        timestampMs: monOffPeak,
+        totals: dsTotals,
+      }).costUsd,
+    ).toBeCloseTo(offPeakExpected, 10);
+    expect(
+      priceUsage(bundled, {
+        model: "deepseek-v4.1-flash-1017",
+        speed: "standard",
+        reportedCostUsd: null,
+        timestampMs: satOffPeak,
+        totals: dsTotals,
+      }).costUsd,
+    ).toBeCloseTo(0.15 + 0.003 + 0.6, 10);
+  });
+
+  it("prices Claude 5m vs 1h cache writes and multi-vendor long-context tiers accurately, and preserves bundled metadata on merge", () => {
+    const bundled = parseRateTable(BUNDLED_LITELLM_RATES_DOCUMENT);
+
+    // Claude Opus 5.5: 500k 5m write ($5/M) + 500k 1h write ($8/M)
+    const claudeCache = priceUsage(bundled, {
+      model: "claude-opus-5-5",
+      speed: "standard",
+      reportedCostUsd: null,
+      cacheCreation1hTokens: 500_000,
+      totals: {
+        uncachedInputTokens: 0,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 1_000_000,
+        outputTokens: 0,
+        reasoningTokens: 0,
+      },
+    });
+    expect(claudeCache.costUsd).toBeCloseTo(2.5 + 4.0, 10);
+
+    // Claude Haiku 5.5 >100k tier ($0.50 in / $2.50 out)
+    expect(
+      priceUsage(bundled, {
+        model: "claude-haiku-5-5",
+        speed: "standard",
+        reportedCostUsd: null,
+        totals: {
+          uncachedInputTokens: 120_000,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 10_000,
+          reasoningTokens: 0,
+        },
+      }).costUsd,
+    ).toBeCloseTo(120_000 * 0.5e-6 + 10_000 * 2.5e-6, 10);
+
+    // Gemini 3.1 Pro >200k, Qwen 3.7 Plus >256k, MiniMax M3 >512k, Grok 4.7 >200k
+    expect(
+      priceUsage(bundled, {
+        model: "gemini-3.1-pro",
+        speed: "standard",
+        reportedCostUsd: null,
+        totals: {
+          uncachedInputTokens: 250_000,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 10_000,
+          reasoningTokens: 0,
+        },
+      }).costUsd,
+    ).toBeCloseTo(250_000 * 4e-6 + 10_000 * 18e-6, 10);
+    expect(
+      priceUsage(bundled, {
+        model: "qwen3.7-plus",
+        speed: "standard",
+        reportedCostUsd: null,
+        totals: {
+          uncachedInputTokens: 300_000,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 10_000,
+          reasoningTokens: 0,
+        },
+      }).costUsd,
+    ).toBeCloseTo(300_000 * 1.2e-6 + 10_000 * 4.8e-6, 10);
+    expect(
+      priceUsage(bundled, {
+        model: "minimax-m3",
+        speed: "standard",
+        reportedCostUsd: null,
+        totals: {
+          uncachedInputTokens: 600_000,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 10_000,
+          reasoningTokens: 0,
+        },
+      }).costUsd,
+    ).toBeCloseTo(600_000 * 0.6e-6 + 10_000 * 2.4e-6, 10);
+    expect(
+      priceUsage(bundled, {
+        model: "grok-4.7",
+        speed: "standard",
+        reportedCostUsd: null,
+        totals: {
+          uncachedInputTokens: 250_000,
+          cachedInputTokens: 0,
+          cacheCreationTokens: 0,
+          outputTokens: 10_000,
+          reasoningTokens: 0,
+        },
+      }).costUsd,
+    ).toBeCloseTo(250_000 * 4e-6 + 10_000 * 12e-6, 10);
+
+    // mergeRateTables preserves bundled offPeak & defaultLongContextWhenUnknown when live LiteLLM omits them
+    const liveWithoutCustomFields = parseRateTable({
+      "deepseek-v4-pro": { input_cost_per_token: 1.32e-6, output_cost_per_token: 3.96e-6 },
+      "gpt-6.2-astra": { input_cost_per_token: 8e-6, output_cost_per_token: 40e-6 },
+    });
+    const merged = mergeRateTables(bundled, liveWithoutCustomFields);
+    expect(lookupRate(merged, "deepseek-v4-pro")?.offPeak).not.toBeNull();
+    expect(lookupRate(merged, "gpt-6.2-astra")?.defaultLongContextWhenUnknown).toBe(true);
+    expect(lookupRate(merged, "gpt-6.2-astra")?.contextTiers.length).toBeGreaterThan(0);
   });
 });

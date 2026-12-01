@@ -31,6 +31,10 @@ interface ContextTier {
 export interface ModelRate extends SpeedRates {
   /** Sorted by descending threshold. */
   readonly contextTiers: readonly ContextTier[];
+  /** Optional off-peak token rates (e.g. DeepSeek V4 off-peak 50% discount); base rate is Peak. */
+  readonly offPeak?: TokenRates | null;
+  /** When true, unknown prompt lengths conservatively bill at the highest long-context tier. */
+  readonly defaultLongContextWhenUnknown?: boolean;
 }
 
 export type RateTable = ReadonlyMap<string, ModelRate>;
@@ -177,9 +181,13 @@ export function parseRateTable(document: unknown): RateTable {
 
     const key = normalizeRateKey(name);
     if (key.length === 0) continue;
+    const offPeak = readTokenRates(entry, "_off_peak", standard);
+    const defaultLongContextWhenUnknown = entry["default_long_context_when_unknown"] === true;
     table.set(key, {
       ...readSpeedRates(entry, standard),
       contextTiers: readContextTiers(entry, standard),
+      ...(offPeak !== null ? { offPeak } : {}),
+      ...(defaultLongContextWhenUnknown ? { defaultLongContextWhenUnknown: true } : {}),
     });
   }
 
@@ -248,7 +256,69 @@ function mergeContextTiers(
 function mergeAliasRate(a: ModelRate, b: ModelRate): ModelRate | null {
   const speeds = mergeSpeedRates(a, b);
   const contextTiers = mergeContextTiers(a.contextTiers, b.contextTiers);
-  return speeds === null || contextTiers === null ? null : { ...speeds, contextTiers };
+  if (speeds === null || contextTiers === null) return null;
+  const offPeak = a.offPeak ?? b.offPeak ?? null;
+  if (!sameTokenRates(offPeak, b.offPeak ?? offPeak)) return null;
+  const defaultLongContextWhenUnknown =
+    a.defaultLongContextWhenUnknown === true || b.defaultLongContextWhenUnknown === true;
+  return {
+    ...speeds,
+    contextTiers,
+    ...(offPeak !== null ? { offPeak } : {}),
+    ...(defaultLongContextWhenUnknown ? { defaultLongContextWhenUnknown: true } : {}),
+  };
+}
+
+/**
+ * Merges a live/cached LiteLLM rate table on top of the bundled official benchmark table,
+ * preserving bundled long-context / DeepSeek peak-vs-off-peak metadata when live LiteLLM
+ * omits those fields for the same base rate.
+ */
+export function mergeRateTables(base: RateTable, incoming: RateTable): RateTable {
+  const merged = new Map<string, ModelRate>(base);
+  for (const [key, next] of incoming) {
+    const prev = merged.get(key);
+    if (prev === undefined) {
+      merged.set(key, next);
+      continue;
+    }
+    const sameBase =
+      Math.abs(next.inputCostPerToken - prev.inputCostPerToken) <= 1e-12 &&
+      Math.abs(next.outputCostPerToken - prev.outputCostPerToken) <= 1e-12;
+    const preserveOffPeak = sameBase && next.offPeak == null ? prev.offPeak : next.offPeak;
+    const contextTiers =
+      next.contextTiers.length > 0 ? next.contextTiers : sameBase ? prev.contextTiers : [];
+    const defaultLongContextWhenUnknown =
+      next.defaultLongContextWhenUnknown === true ||
+      (sameBase && prev.defaultLongContextWhenUnknown === true && contextTiers.length > 0);
+    merged.set(key, {
+      ...next,
+      contextTiers,
+      ...(preserveOffPeak != null ? { offPeak: preserveOffPeak } : {}),
+      ...(defaultLongContextWhenUnknown ? { defaultLongContextWhenUnknown: true } : {}),
+    });
+  }
+  return merged;
+}
+
+/**
+ * DeepSeek V4 official Peak vs Off-Peak schedule (UTC):
+ * - Peak: Monday–Friday, 01:00–04:00 UTC and 06:00–10:00 UTC (Beijing 09:00–12:00 & 14:00–18:00).
+ * - Off-Peak: all other UTC hours + Saturday/Sunday (50% discount).
+ * When the request timestamp cannot be determined, defaults conservatively to Peak.
+ */
+export function isDeepSeekPeakUtc(timestampMs: number | null | undefined): boolean {
+  if (typeof timestampMs !== "number" || !Number.isFinite(timestampMs) || timestampMs <= 0) {
+    return true;
+  }
+  const totalSeconds = Math.floor(timestampMs / 1_000);
+  const totalDays = Math.floor(totalSeconds / 86_400);
+  // 1970-01-01 was Thursday (4 where 0 = Sunday .. 6 = Saturday)
+  const day = (((totalDays + 4) % 7) + 7) % 7;
+  if (day === 0 || day === 6) return false;
+  const secondsOfDay = ((totalSeconds % 86_400) + 86_400) % 86_400;
+  const hour = Math.floor(secondsOfDay / 3_600);
+  return (hour >= 1 && hour < 4) || (hour >= 6 && hour < 10);
 }
 
 function promptTokens(totals: UsageTokenTotals): number {
@@ -256,9 +326,23 @@ function promptTokens(totals: UsageTokenTotals): number {
 }
 
 // A tier without the requested speed keeps the base tier's rate for that speed.
-function ratesAt(rate: ModelRate, speed: UsageSpeed, totals: UsageTokenTotals): TokenRates {
+function ratesAt(
+  rate: ModelRate,
+  speed: UsageSpeed,
+  totals: UsageTokenTotals,
+  timestampMs?: number,
+  contextLengthUnknown?: boolean,
+): TokenRates {
+  if (rate.offPeak != null && !isDeepSeekPeakUtc(timestampMs)) {
+    return rate.offPeak;
+  }
   const prompt = promptTokens(totals);
-  const tier = rate.contextTiers.find((tier) => prompt > tier.thresholdTokens)?.rate;
+  const promptUnavailable =
+    contextLengthUnknown === true || (prompt === 0 && totals.outputTokens > 0);
+  const tier =
+    promptUnavailable && rate.defaultLongContextWhenUnknown === true && rate.contextTiers.length > 0
+      ? rate.contextTiers[0]?.rate
+      : rate.contextTiers.find((candidate) => prompt > candidate.thresholdTokens)?.rate;
   if (speed === "standard") return tier ?? rate;
   return tier?.[speed] ?? rate[speed] ?? tier ?? rate;
 }
@@ -318,17 +402,189 @@ export function isUnlistedModel(table: RateTable, model: string): boolean {
   );
 }
 
+// Non-billing proxy/channel prefixes used by relays and routers (e.g. `free/claude-opus-5-5`).
+// Cloud/reseller prefixes (`other/`, `deepinfra/`, `anthropic/`, `bedrock/`, etc.) are NOT stripped
+// so marked-up vendor keys never silently fall back to first-party base prices.
+const ROUTING_ONLY_PREFIXES = new Set([
+  "free",
+  "paid",
+  "vip",
+  "relay",
+  "proxy",
+  "custom",
+  "default",
+  "auto",
+]);
+
+// Known Antigravity numeric model IDs -> canonical model family for pricing fallback when
+// transcripts only recorded numeric IDs (or conflicting display labels).
+const ANTIGRAVITY_NUMERIC_MODEL_ALIASES: Readonly<Record<string, string>> = {
+  "246": "gemini-2.5-pro",
+  "312": "gemini-2.5-flash",
+  "313": "gemini-2.5-flash",
+  "329": "gemini-2.5-flash",
+  "330": "gemini-2.5-flash-lite",
+  "1020": "gemini-3.5-flash",
+  "1047": "gemini-3-flash-preview",
+  "1050": "gemini-3.1-flash-lite",
+  "1071": "gemini-3.6-flash",
+  "1072": "gemini-3.6-flash",
+  "1073": "gemini-3.6-flash",
+  "1132": "gemini-3.5-flash",
+  "1133": "gemini-3.5-flash",
+  "1187": "gemini-3.5-flash",
+  "1196": "gemini-3.6-flash",
+  "1266": "gemini-3.6-flash",
+  "1298": "gemini-3.7-flash",
+  "1299": "gemini-3.7-flash",
+  "1300": "gemini-3.7-flash",
+  "1301": "gemini-3.7-flash",
+  "1318": "gemini-3.8-flash",
+  "1319": "gemini-3.8-flash",
+  "1320": "gemini-3.8-flash",
+  "1322": "gemini-3.8-flash",
+  "1402": "claude-opus-5-5",
+  "1417": "gemini-4-argon",
+  "1418": "gemini-4-argon",
+  "1419": "gemini-4-argon",
+  "1525": "gemini-4-neon",
+  "1526": "gemini-4-neon",
+  "1537": "gemini-4-neon",
+};
+
+const TRAILING_EFFORT_OR_CHANNEL_SUFFIX =
+  /(?:-(?:extra-high|extra-low|xhigh|high|medium|med|low|minimal|none|tiered|control|thinking|reasoning|agent|orchestrator|preview|latest|exp|experimental|online|search|beta|alpha|free|paid|v\d+(?:\.\d+)?|\d{8}|\d{4}-\d{2}-\d{2}|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])))$/;
+
+function stripDisplayAnnotations(raw: string): string {
+  // Strip Chinese / relay group suffixes like `GLM5.4-Max · 付费组`, `GPT-5 (免费)`, `model | 通道A`, `:free`, `@latest`.
+  return raw
+    .replace(/\s*[·•|｜]\s*.*$/u, "")
+    .replace(/\s*[（(][^()（）]*[)）]\s*$/u, "")
+    .replace(/:(?:free|beta|exacto|nitro|extended|thinking|floor|online)$/i, "")
+    .replace(/@(?:latest|default|\d{6,8})$/i, "")
+    .trim();
+}
+
+function normalizeWeirdBareModel(raw: string): ReadonlyArray<string> {
+  const candidates: Array<string> = [];
+  const add = (value: string) => {
+    const trimmed = value.trim().toLowerCase().replace(/-+/g, "-").replace(/^-|-$/g, "");
+    if (trimmed.length > 0 && !candidates.includes(trimmed)) {
+      candidates.push(trimmed);
+    }
+  };
+
+  let cleaned = stripDisplayAnnotations(raw);
+  const slashIndex = cleaned.indexOf("/");
+  if (slashIndex !== -1) {
+    const prefix = cleaned.slice(0, slashIndex).trim().toLowerCase();
+    if (!ROUTING_ONLY_PREFIXES.has(prefix)) {
+      return [];
+    }
+    cleaned = cleaned.slice(slashIndex + 1).trim();
+  }
+  if (cleaned.length === 0) return [];
+
+  // Map Antigravity numeric IDs (e.g. `antigravity-model-1417` -> `gemini-4-argon`).
+  const agyMatch = /^antigravity-model-(\d+)$/i.exec(cleaned);
+  if (agyMatch?.[1]) {
+    const mapped = ANTIGRAVITY_NUMERIC_MODEL_ALIASES[agyMatch[1]];
+    if (mapped) {
+      add(mapped);
+    }
+    return candidates;
+  }
+
+  // Normalize spaces & underscores to hyphens (`GPT 6.2 Astra` -> `gpt-6.2-astra`).
+  const hyphenated = cleaned
+    .replace(/[\s_]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  add(hyphenated);
+
+  // Insert hyphen between known model family word and version digits (`GLM5.4-Max` -> `glm-5.4-max`).
+  const familySplit = hyphenated.replace(
+    /^(gpt|glm|claude|gemini|deepseek|qwen|kimi|minimax|grok|llama|doubao|mistral|ministral|stepaudio|step)(?=\d|v\d|k\d|m\d)/i,
+    "$1-",
+  );
+  add(familySplit);
+  // Also preserve no-hyphen Qwen style (`qwen-3.7-plus` <-> `qwen3.7-plus`, `qwen-4-max` <-> `qwen4-max`).
+  const qwenJoined = familySplit.replace(/^qwen-(\d)/i, "qwen$1");
+  add(qwenJoined);
+
+  // Normalize Claude version-first ordering (`claude-5-5-opus` / `claude-4.5-sonnet` -> `claude-opus-5-5`).
+  for (const seed of [...candidates]) {
+    const claudeReordered = seed.replace(
+      /^claude-(\d+(?:[.-]\d+)?)-(opus|sonnet|haiku|fable|mythos)(.*)$/i,
+      (_m, ver: string, tier: string, rest: string) =>
+        `claude-${tier}-${ver.replaceAll(".", "-")}${rest}`,
+    );
+    add(claudeReordered);
+  }
+
+  // Expand dot <-> hyphen version variants + iteratively strip multi-part effort/tier/date suffixes.
+  const queue = [...candidates];
+  for (let i = 0; i < queue.length; i += 1) {
+    const current = queue[i]!;
+    // Strip trailing effort/tier/date suffixes one layer at a time (e.g. `-tiered-high` -> `-tiered` -> base)
+    let stripped = current;
+    for (let step = 0; step < 5; step += 1) {
+      const next = stripped.replace(TRAILING_EFFORT_OR_CHANNEL_SUFFIX, "");
+      if (next === stripped || next.length === 0) break;
+      stripped = next;
+      if (!candidates.includes(stripped)) {
+        candidates.push(stripped);
+        queue.push(stripped);
+      }
+    }
+    // Dot <-> hyphen numeric version toggle (`claude-opus-5.5` <-> `claude-opus-5-5`, `gpt-6-2-astra` <-> `gpt-6.2-astra`)
+    const dotted = current.replace(/(\d)-(\d)/g, "$1.$2");
+    if (dotted !== current && !candidates.includes(dotted)) {
+      candidates.push(dotted);
+      queue.push(dotted);
+    }
+    const dashed = current.replace(/(\d)\.(\d)/g, "$1-$2");
+    if (dashed !== current && !candidates.includes(dashed)) {
+      candidates.push(dashed);
+      queue.push(dashed);
+    }
+  }
+
+  // Soft family-tier fallback when a sub-qualifier (e.g. `-max`, `-pro`, `-codex`) isn't individually listed.
+  for (const candidate of [...candidates]) {
+    const trimmedQualifier = candidate.replace(/-(?:max|pro|plus|codex|chat|instruct)$/i, "");
+    if (trimmedQualifier !== candidate && /\d/.test(trimmedQualifier)) {
+      add(trimmedQualifier);
+    }
+  }
+
+  return candidates;
+}
+
 function resolveRate(table: RateTable, model: string): ModelRate | null {
   const key = stripVariantSuffix(normalizeRateKey(model));
   const bareName = bareModelName(key);
   if (bareName.length === 0 || UNPRICEABLE_MODELS.has(bareName)) return null;
-  return table.get(key) ?? null;
+  const exact = table.get(key);
+  if (exact !== undefined) return exact;
+
+  for (const candidate of normalizeWeirdBareModel(key)) {
+    if (UNPRICEABLE_MODELS.has(candidate)) continue;
+    const hit = table.get(candidate);
+    if (hit !== undefined) return hit;
+  }
+  return null;
 }
 
 export type PricedRecord = Pick<
   UsageRecord,
   "model" | "rateModel" | "totals" | "cacheCreation1hTokens" | "speed" | "reportedCostUsd"
->;
+> & {
+  /** Optional UTC epoch ms of the request (used for DeepSeek Peak vs Off-Peak pricing; defaults to Peak when omitted). */
+  readonly timestampMs?: number;
+  /** Optional flag marking that per-request prompt length could not be determined (defaults GPT to long-context tier). */
+  readonly contextLengthUnknown?: boolean;
+};
 
 function recordRate(table: RateTable, record: PricedRecord): ModelRate | null {
   const rate = record.rateModel === undefined ? null : lookupRate(table, record.rateModel);
@@ -382,13 +638,22 @@ export function priceUsage(
     return reported === null ? unsplit(0, "unpriced") : unsplit(reported, "providerReported");
   }
 
-  const listCost = costByCategory(record, ratesAt(rate, record.speed, totals));
+  const listCost = costByCategory(
+    record,
+    ratesAt(rate, record.speed, totals, record.timestampMs, record.contextLengthUnknown),
+  );
   const listCostUsd = sumCategories(listCost);
   if (reported !== null && listCostUsd <= 0) return unsplit(reported, "providerReported");
   const premiumUsd =
     record.speed === "standard"
       ? 0
-      : listCostUsd - sumCategories(costByCategory(record, ratesAt(rate, "standard", totals)));
+      : listCostUsd -
+        sumCategories(
+          costByCategory(
+            record,
+            ratesAt(rate, "standard", totals, record.timestampMs, record.contextLengthUnknown),
+          ),
+        );
   const scale = reported === null ? 1 : reported / listCostUsd;
   return {
     costUsd: reported ?? listCostUsd,
@@ -410,6 +675,12 @@ export function cacheSavingsUsd(
 ): number {
   const rate = overrides?.get(record.model.trim()) ?? recordRate(table, record);
   if (rate === null) return 0;
-  const rates = ratesAt(rate, record.speed, record.totals);
+  const rates = ratesAt(
+    rate,
+    record.speed,
+    record.totals,
+    record.timestampMs,
+    record.contextLengthUnknown,
+  );
   return record.totals.cachedInputTokens * (rates.inputCostPerToken - rates.cacheReadCostPerToken);
 }

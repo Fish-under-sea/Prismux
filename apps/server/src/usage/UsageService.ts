@@ -42,7 +42,12 @@ import type {
 } from "@prismux/provider-core/server/usage";
 import { BUNDLED_LITELLM_RATES_DOCUMENT } from "./bundledLitellmRates.ts";
 import { canonicalModelFilter, resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
-import { createOverrideRateTable, parseRateTable, type RateTable } from "./usagePricing.ts";
+import {
+  createOverrideRateTable,
+  mergeRateTables,
+  parseRateTable,
+  type RateTable,
+} from "./usagePricing.ts";
 import {
   DESKTOP_HOST_SCOPE_ENV,
   listTranscriptFiles,
@@ -310,7 +315,7 @@ export const make = Effect.gen(function* () {
       Effect.map((saved) => {
         const parsed = parseRateTable(saved.document);
         if (parsed.size === 0) return;
-        rates = new Map([...BUNDLED_LITELLM_RATES, ...parsed]);
+        rates = mergeRateTables(BUNDLED_LITELLM_RATES, parsed);
         ratesFetchedAtMs = saved.fetchedAtMs;
         ratesStatus = "cached";
       }),
@@ -335,7 +340,7 @@ export const make = Effect.gen(function* () {
       return;
     }
 
-    rates = fetched.parsed;
+    rates = mergeRateTables(BUNDLED_LITELLM_RATES, fetched.parsed);
     ratesFetchedAtMs = now;
     ratesLastFailedAtMs = null;
     ratesStatus = "fresh";
