@@ -41,7 +41,8 @@ import {
   type QqLifecyclePhase,
   type QqModeRuntimeSettings,
   type QqQrSessionSnapshot,
-  type QqRuntimeMode
+  type QqRuntimeMode,
+  type WslDependencyReport
 } from "./types.js";
 
 export interface WinLocalLaunchSpec {
@@ -332,6 +333,15 @@ export class QqRuntimeController {
   private oneBotConnectedForRun = false;
   private isolatedWindowHidden = false;
   private qr: QqQrSessionSnapshot;
+  private activeWslProvisionPromise: Promise<{
+    ok: boolean;
+    message: string;
+    manualHint?: string;
+    wslReport?: WslDependencyReport;
+    envReport: QqEnvironmentReport;
+  }> | null = null;
+  private wslProvisionRunSeq = 0;
+  private lastProvisionManualHint: string | null = null;
 
   constructor(options?: QqRuntimeControllerOptions) {
     const baseDir =
@@ -389,7 +399,8 @@ export class QqRuntimeController {
       runtimeInstalled: {
         winX64: this.neronet.isWinInstalled(),
         linuxX64Cached: this.neronet.isLinuxTarballCached()
-      }
+      },
+      lastProvisionManualHint: this.lastProvisionManualHint
     };
   }
 
@@ -504,6 +515,62 @@ export class QqRuntimeController {
     }
   }
 
+  isWslProvisioning(): boolean {
+    return this.activeWslProvisionPromise !== null;
+  }
+
+  startProvisionWslBackground(distroOverride?: string): {
+    ok: boolean;
+    accepted: boolean;
+    running: boolean;
+    alreadyRunning: boolean;
+    message: string;
+  } {
+    this.assertActive();
+    if (!this.settings.licenseAccepted) {
+      throw new Error(
+        `请先确认 ${NERONET_ATTRIBUTION.projectName} 的 ${NERONET_ATTRIBUTION.licenseName} 非商业许可与风控须知。`
+      );
+    }
+    if (this.activeWslProvisionPromise !== null) {
+      return {
+        ok: true,
+        accepted: true,
+        running: true,
+        alreadyRunning: true,
+        message: this.statusMessage || "WSL 依赖部署正在后台执行中，请勿重复触发。"
+      };
+    }
+
+    const hintDistro = distroOverride?.trim() || this.settings.wslDistro.trim() || "WSL2";
+    this.phase = "installing";
+    this.lastError = null;
+    this.lastProvisionManualHint = null;
+    this.statusMessage = `正在后台启动 WSL (${hintDistro}) 依赖检测与补齐…`;
+    this.neronet.setExternalProgress({
+      active: true,
+      platform: "linux-x64-with-node",
+      phase: "downloading",
+      percent: 2,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      message: this.statusMessage,
+      error: undefined
+    });
+
+    void this.provisionWsl(distroOverride).catch(() => {
+      // Failure state & diagnostic logs are already persisted on controller snapshot for UI polling.
+    });
+
+    return {
+      ok: true,
+      accepted: true,
+      running: true,
+      alreadyRunning: false,
+      message: this.statusMessage
+    };
+  }
+
   async provisionWsl(distroOverride?: string) {
     this.assertActive();
     if (!this.settings.licenseAccepted) {
@@ -511,38 +578,78 @@ export class QqRuntimeController {
         `请先确认 ${NERONET_ATTRIBUTION.projectName} 的 ${NERONET_ATTRIBUTION.licenseName} 非商业许可与风控须知。`
       );
     }
-    const env = await this.detectEnvironment();
-    const distro =
-      distroOverride?.trim() ||
-      this.settings.wslDistro.trim() ||
-      env.selectedWslReport?.distro ||
-      env.wslDistros[0]?.name ||
-      "";
-    if (!distro) {
-      throw new Error("未检测到可用的 WSL2 发行版，请先安装 Ubuntu 等 WSL2 Linux 发行版。");
+    if (this.activeWslProvisionPromise !== null) {
+      this.logs.push("info", "wsl-provision", "已有 WSL 依赖部署任务正在进行，已复用当前任务避免并发冲突。");
+      return this.activeWslProvisionPromise;
     }
-    if (distro !== this.settings.wslDistro) {
-      this.updateSettings({ wslDistro: distro });
-    }
-    const depReport =
-      env.selectedWslReport?.distro === distro
-        ? env.selectedWslReport
-        : await inspectWslDistroDependencies(distro);
 
-    this.phase = "installing";
-    this.statusMessage = `正在为 WSL (${distro}) 自动补齐 Linux QQ / Xvfb / NeroNet 依赖…`;
-    this.lastError = null;
-    this.neronet.setExternalProgress({
-      active: true,
-      platform: depReport.hasNode24 ? "linux-x64" : "linux-x64-with-node",
-      phase: "downloading",
-      percent: 4,
-      downloadedBytes: 0,
-      totalBytes: 0,
-      message: `正在准备 WSL (${distro}) 依赖部署…`,
-      error: undefined
+    const runSeq = ++this.wslProvisionRunSeq;
+    const isCurrentRun = () => runSeq === this.wslProvisionRunSeq && !this.disposed;
+    const runPromise = this.executeWslProvision(distroOverride, isCurrentRun).finally(() => {
+      if (this.activeWslProvisionPromise === runPromise) {
+        this.activeWslProvisionPromise = null;
+      }
     });
+    this.activeWslProvisionPromise = runPromise;
+    return runPromise;
+  }
+
+  private async executeWslProvision(
+    distroOverride: string | undefined,
+    isCurrentRun: () => boolean
+  ) {
+    if (isCurrentRun()) {
+      this.phase = "installing";
+      this.lastError = null;
+      this.lastProvisionManualHint = null;
+      this.statusMessage = "正在检测 WSL2 发行版与缺失依赖…";
+      this.neronet.setExternalProgress({
+        active: true,
+        platform: "linux-x64-with-node",
+        phase: "downloading",
+        percent: 3,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        message: this.statusMessage,
+        error: undefined
+      });
+    }
+
     try {
+      const env = await this.detectEnvironment();
+      const distro =
+        distroOverride?.trim() ||
+        this.settings.wslDistro.trim() ||
+        env.selectedWslReport?.distro ||
+        env.wslDistros[0]?.name ||
+        "";
+      if (!distro) {
+        throw new Error("未检测到可用的 WSL2 发行版，请先安装 Ubuntu 等 WSL2 Linux 发行版。");
+      }
+      if (distro !== this.settings.wslDistro) {
+        this.updateSettings({ wslDistro: distro });
+      }
+      const depReport =
+        env.selectedWslReport?.distro === distro
+          ? env.selectedWslReport
+          : await inspectWslDistroDependencies(distro);
+
+      if (isCurrentRun()) {
+        this.phase = "installing";
+        this.statusMessage = `正在为 WSL (${distro}) 自动补齐 Linux QQ / Xvfb / NeroNet 依赖…`;
+        this.lastError = null;
+        this.neronet.setExternalProgress({
+          active: true,
+          platform: depReport.hasNode24 ? "linux-x64" : "linux-x64-with-node",
+          phase: "downloading",
+          percent: 4,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          message: `正在准备 WSL (${distro}) 依赖部署…`,
+          error: undefined
+        });
+      }
+
       const res = await provisionWslDependencies({
         distro,
         runtimeDataDir: this.runtimeDataDir,
@@ -555,6 +662,7 @@ export class QqRuntimeController {
         hasNeroNet: depReport.hasNeroNet,
         toWslPath: toWslMountPath,
         onProgress: (percent, message, phase) => {
+          if (!isCurrentRun()) return;
           this.statusMessage = message;
           this.neronet.setExternalProgress({
             active: true,
@@ -565,30 +673,36 @@ export class QqRuntimeController {
         }
       });
       const freshEnvReport = await this.detectEnvironment();
-      this.phase = "stopped";
-      this.statusMessage = res.message;
-      this.neronet.setExternalProgress({
-        active: false,
-        phase: res.ok ? "done" : "error",
-        percent: res.ok ? 100 : 0,
-        message: res.message,
-        ...(res.ok ? { error: undefined } : { error: res.message })
-      });
+      if (isCurrentRun()) {
+        this.phase = res.ok ? "stopped" : "error";
+        this.lastError = res.ok ? null : res.message;
+        this.lastProvisionManualHint = res.manualHint ?? null;
+        this.statusMessage = res.message;
+        this.neronet.setExternalProgress({
+          active: false,
+          phase: res.ok ? "done" : "error",
+          percent: res.ok ? 100 : 0,
+          message: res.message,
+          ...(res.ok ? { error: undefined } : { error: res.message })
+        });
+      }
       return { ...res, envReport: freshEnvReport };
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : String(err);
       const cleanMsg = rawMsg.replace(/^(?:WSL 依赖部署失败[：:]\s*)+/u, "").trim() || "未知错误";
       const displayMsg = `WSL 依赖部署失败：${cleanMsg}`;
-      this.phase = "error";
-      this.lastError = displayMsg;
-      this.statusMessage = displayMsg;
-      this.neronet.setExternalProgress({
-        active: false,
-        phase: "error",
-        percent: 0,
-        message: displayMsg,
-        error: cleanMsg
-      });
+      if (isCurrentRun()) {
+        this.phase = "error";
+        this.lastError = displayMsg;
+        this.statusMessage = displayMsg;
+        this.neronet.setExternalProgress({
+          active: false,
+          phase: "error",
+          percent: 0,
+          message: displayMsg,
+          error: cleanMsg
+        });
+      }
       throw new Error(displayMsg);
     }
   }

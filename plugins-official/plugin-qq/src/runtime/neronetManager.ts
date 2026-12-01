@@ -30,13 +30,23 @@ import { PLUGIN_QQ_USER_AGENT } from "../version.js";
 const execFileAsync = promisify(execFile);
 
 const GITHUB_PROXY_PREFIXES = [
-  "https://gh-proxy.com/",
   "https://ghfast.top/",
-  "https://ghproxy.net/"
+  "https://wget.la/",
+  "https://gh.dpik.top/"
 ] as const;
 
 const MULTI_SEGMENT_MIN_BYTES = 2 * 1024 * 1024;
-const DEFAULT_CONCURRENCY = 4;
+const DEFAULT_CONCURRENCY = 6;
+const SWARM_CHUNK_BYTES = 2 * 1024 * 1024;
+
+function socketFamilyOption(hostname: string): { family?: 4 } {
+  return hostname.includes(":") ? {} : { family: 4 };
+}
+
+function createKeepAliveAgent(protocol: string, maxSockets: number): http.Agent {
+  const opts = { keepAlive: true, maxSockets: Math.max(2, maxSockets) };
+  return protocol === "https:" ? new https.Agent(opts) : new http.Agent(opts);
+}
 
 export interface AcceleratedDownloadProgress {
   readonly downloadedBytes: number;
@@ -113,10 +123,24 @@ interface HttpProbeResult {
   readonly acceptRanges: boolean;
 }
 
-async function probeDownloadEndpoint(
+function parseTotalBytesFromContentRange(header: unknown): number {
+  if (typeof header !== "string") return 0;
+  const match = /bytes\s+\d+-\d+\/(\d+)/i.exec(header.trim());
+  if (!match) return 0;
+  const parsed = Number.parseInt(match[1]!, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function isLikelyHtmlResponse(headers: http.IncomingHttpHeaders): boolean {
+  const ct = String(headers["content-type"] ?? "").toLowerCase();
+  return ct.startsWith("text/html");
+}
+
+async function probeRangeWithGet(
   url: string,
-  timeoutMs = 12_000,
-  maxRedirects = 8
+  timeoutMs = 10_000,
+  maxRedirects = 8,
+  agent?: http.Agent
 ): Promise<HttpProbeResult> {
   return new Promise<HttpProbeResult>((resolveProbe, rejectProbe) => {
     const go = (currentUrl: string, redirectsLeft: number): void => {
@@ -125,7 +149,92 @@ async function probeDownloadEndpoint(
       const req = transport.request(
         parsed,
         {
+          method: "GET",
+          ...socketFamilyOption(parsed.hostname),
+          ...(agent && ((parsed.protocol === "https:") === (agent instanceof https.Agent))
+            ? { agent }
+            : {}),
+          headers: {
+            "user-agent": PLUGIN_QQ_USER_AGENT,
+            range: "bytes=0-0"
+          },
+          timeout: timeoutMs
+        },
+        (res) => {
+          const status = res.statusCode ?? 0;
+          if (status >= 300 && status < 400 && res.headers.location) {
+            res.resume();
+            if (redirectsLeft <= 0) {
+              rejectProbe(new Error("Too many HTTP redirects while probing download."));
+              return;
+            }
+            go(new URL(res.headers.location, currentUrl).toString(), redirectsLeft - 1);
+            return;
+          }
+          if (isLikelyHtmlResponse(res.headers)) {
+            res.destroy();
+            rejectProbe(new Error(`Unexpected HTML response probing ${currentUrl}`));
+            return;
+          }
+          if (status === 206) {
+            res.resume();
+            const totalBytes = parseTotalBytesFromContentRange(res.headers["content-range"]);
+            resolveProbe({
+              finalUrl: currentUrl,
+              totalBytes,
+              acceptRanges: totalBytes > 0
+            });
+            return;
+          }
+          if (status === 200) {
+            const totalBytes =
+              Number.parseInt(String(res.headers["content-length"] ?? "0"), 10) || 0;
+            const acceptRanges = String(res.headers["accept-ranges"] ?? "")
+              .toLowerCase()
+              .includes("bytes");
+            res.destroy();
+            resolveProbe({
+              finalUrl: currentUrl,
+              totalBytes,
+              acceptRanges
+            });
+            return;
+          }
+          res.resume();
+          rejectProbe(new Error(`HTTP ${status} probing ${currentUrl}`));
+        }
+      );
+      req.on("timeout", () => req.destroy(new Error(`Timed out probing ${currentUrl}`)));
+      req.on("error", rejectProbe);
+      req.end();
+    };
+    go(url, maxRedirects);
+  });
+}
+
+async function probeDownloadEndpoint(
+  url: string,
+  timeoutMs = 10_000,
+  maxRedirects = 8,
+  agent?: http.Agent
+): Promise<HttpProbeResult> {
+  try {
+    return await probeRangeWithGet(url, timeoutMs, maxRedirects, agent);
+  } catch {
+    // Fall back to HEAD probe for endpoints or mock servers that only advertise metadata on HEAD.
+  }
+  return new Promise<HttpProbeResult>((resolveProbe, rejectProbe) => {
+    const go = (currentUrl: string, redirectsLeft: number): void => {
+      const parsed = new URL(currentUrl);
+      const transport = parsed.protocol === "http:" ? http : https;
+      const req = transport.request(
+        parsed,
+        {
           method: "HEAD",
+          ...socketFamilyOption(parsed.hostname),
+          ...(agent && ((parsed.protocol === "https:") === (agent instanceof https.Agent))
+            ? { agent }
+            : {}),
           headers: {
             "user-agent": PLUGIN_QQ_USER_AGENT
           },
@@ -142,16 +251,15 @@ async function probeDownloadEndpoint(
             go(new URL(res.headers.location, currentUrl).toString(), redirectsLeft - 1);
             return;
           }
-          if (status < 200 || status >= 300) {
+          if (status < 200 || status >= 300 || isLikelyHtmlResponse(res.headers)) {
             rejectProbe(new Error(`HTTP ${status} probing ${currentUrl}`));
             return;
           }
           const totalBytes =
             Number.parseInt(String(res.headers["content-length"] ?? "0"), 10) || 0;
-          const acceptRanges =
-            String(res.headers["accept-ranges"] ?? "")
-              .toLowerCase()
-              .includes("bytes");
+          const acceptRanges = String(res.headers["accept-ranges"] ?? "")
+            .toLowerCase()
+            .includes("bytes");
           resolveProbe({
             finalUrl: currentUrl,
             totalBytes,
@@ -201,6 +309,7 @@ async function downloadSingleStreamWithRetry(
           const req = transport.get(
             parsed,
             {
+              ...socketFamilyOption(parsed.hostname),
               headers,
               timeout: timeoutMs
             },
@@ -213,6 +322,11 @@ async function downloadSingleStreamWithRetry(
                   return;
                 }
                 requestUrl(new URL(res.headers.location, currentUrl).toString(), redirectsLeft - 1);
+                return;
+              }
+              if (isLikelyHtmlResponse(res.headers)) {
+                res.resume();
+                rejectDownload(new Error(`Mirror returned HTML error page for ${currentUrl}`));
                 return;
               }
               const isPartial = status === 206 && downloadedSoFar > 0;
@@ -294,20 +408,30 @@ async function downloadRangeSegment(options: {
   readonly end: number;
   readonly fileHandle: Awaited<ReturnType<typeof openFileHandle>>;
   readonly timeoutMs: number;
+  readonly agent?: http.Agent;
+  readonly maxRetries?: number;
   readonly onBytes: (delta: number) => void;
 }): Promise<void> {
   let cursor = options.start;
   let lastError: unknown = null;
+  const maxRetries = options.maxRetries ?? 2;
 
-  for (let attempt = 0; attempt <= 2; attempt += 1) {
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     try {
       await new Promise<void>((resolveSeg, rejectSeg) => {
         const requestUrl = (currentUrl: string, redirectsLeft: number): void => {
           const parsed = new URL(currentUrl);
           const transport = parsed.protocol === "http:" ? http : https;
+          const useAgent =
+            options.agent &&
+            ((parsed.protocol === "https:") === (options.agent instanceof https.Agent))
+              ? options.agent
+              : undefined;
           const req = transport.get(
             parsed,
             {
+              ...socketFamilyOption(parsed.hostname),
+              ...(useAgent ? { agent: useAgent } : {}),
               headers: {
                 "user-agent": PLUGIN_QQ_USER_AGENT,
                 range: `bytes=${cursor}-${options.end}`
@@ -325,7 +449,7 @@ async function downloadRangeSegment(options: {
                 requestUrl(new URL(res.headers.location, currentUrl).toString(), redirectsLeft - 1);
                 return;
               }
-              if (status !== 206) {
+              if (status !== 206 || isLikelyHtmlResponse(res.headers)) {
                 res.resume();
                 rejectSeg(new Error(`Expected HTTP 206 for range segment, got HTTP ${status}`));
                 return;
@@ -336,13 +460,17 @@ async function downloadRangeSegment(options: {
 
               res.on("data", (chunk: Buffer) => {
                 if (failed) return;
+                const remaining = options.end + 1 - cursor;
+                if (remaining <= 0) return;
+                const slice =
+                  chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
                 const writeOffset = cursor;
-                cursor += chunk.byteLength;
-                const delta = chunk.byteLength;
+                cursor += slice.byteLength;
+                const delta = slice.byteLength;
                 writeQueue = writeQueue
                   .then(async () => {
                     if (failed) return;
-                    await options.fileHandle.write(chunk, 0, chunk.byteLength, writeOffset);
+                    await options.fileHandle.write(slice, 0, slice.byteLength, writeOffset);
                     options.onBytes(delta);
                   })
                   .catch((err) => {
@@ -383,17 +511,232 @@ async function downloadRangeSegment(options: {
       return;
     } catch (err) {
       lastError = err;
-      if (attempt >= 2) break;
+      if (attempt >= maxRetries) break;
       await new Promise((r) => setTimeout(r, 350 * (attempt + 1)));
     }
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
+interface SwarmSourceSpec {
+  readonly label: string;
+  readonly finalUrl: string;
+  readonly totalBytes: number;
+  readonly slots: number;
+  readonly agent: http.Agent;
+}
+
+/**
+ * Multi-source parallel HTTP Range swarm downloader.
+ * Stripes 2 MB byte ranges across all reachable sources simultaneously (e.g., direct GitHub
+ * + verified live mirrors) with IPv4 keep-alive sockets and per-source circuit breakers,
+ * lifting downloads from single-stream <1 MB/s to multi-MB/s aggregate throughput.
+ */
+export async function downloadFileSwarm(
+  candidateUrls: readonly string[],
+  destPath: string,
+  options?: {
+    readonly officialUrl?: string;
+    readonly onProgress?: (
+      progress: AcceleratedDownloadProgress & { readonly activeSources: number }
+    ) => void;
+    readonly chunkBytes?: number;
+    readonly timeoutMs?: number;
+    readonly minBytesForSwarm?: number;
+    readonly directSlots?: number;
+    readonly mirrorSlots?: number;
+  }
+): Promise<{ readonly usedSwarm: boolean; readonly activeSources: readonly string[] }> {
+  const uniqueUrls = [...new Set(candidateUrls.filter((u) => u.trim().length > 0))];
+  const minSwarm = options?.minBytesForSwarm ?? MULTI_SEGMENT_MIN_BYTES;
+  const chunkBytes = Math.max(64 * 1024, options?.chunkBytes ?? SWARM_CHUNK_BYTES);
+  const timeoutMs = options?.timeoutMs ?? 20_000;
+  const directSlots = Math.max(1, Math.min(8, options?.directSlots ?? 6));
+  const mirrorSlots = Math.max(1, Math.min(4, options?.mirrorSlots ?? 2));
+
+  if (uniqueUrls.length === 0) {
+    throw new Error("No download candidate URLs provided.");
+  }
+
+  // Probe all candidates in parallel with GET Range: bytes=0-0 + IPv4 keep-alive sockets.
+  const probed = await Promise.all(
+    uniqueUrls.map(async (candidateUrl) => {
+      const isDirect =
+        options?.officialUrl !== undefined
+          ? candidateUrl === options.officialUrl
+          : uniqueUrls.length === 1;
+      const slots = isDirect ? directSlots : mirrorSlots;
+      let protocol = "https:";
+      try {
+        protocol = new URL(candidateUrl).protocol;
+      } catch {
+        return null;
+      }
+      const agent = createKeepAliveAgent(protocol, slots + 1);
+      try {
+        const result = await probeDownloadEndpoint(candidateUrl, 6_000, 6, agent);
+        if (!result.acceptRanges || result.totalBytes < minSwarm) {
+          agent.destroy();
+          return null;
+        }
+        const finalHost = new URL(result.finalUrl).host;
+        return {
+          label: isDirect ? `直连(${finalHost})` : finalHost,
+          finalUrl: result.finalUrl,
+          totalBytes: result.totalBytes,
+          slots,
+          agent,
+          isDirect
+        };
+      } catch {
+        agent.destroy();
+        return null;
+      }
+    })
+  );
+
+  const valid = probed.filter((item): item is NonNullable<typeof item> => item !== null);
+  if (valid.length === 0) {
+    return { usedSwarm: false, activeSources: [] };
+  }
+
+  // Anchor canonical totalBytes to the official direct source if reachable, otherwise majority size.
+  const directEntry = valid.find((item) => item.isDirect);
+  let canonicalTotal = directEntry?.totalBytes ?? valid[0]!.totalBytes;
+  if (!directEntry && valid.length > 1) {
+    const counts = new Map<number, number>();
+    for (const item of valid) {
+      counts.set(item.totalBytes, (counts.get(item.totalBytes) ?? 0) + 1);
+    }
+    let bestCount = 0;
+    for (const [size, count] of counts.entries()) {
+      if (count > bestCount) {
+        bestCount = count;
+        canonicalTotal = size;
+      }
+    }
+  }
+
+  const sources: SwarmSourceSpec[] = [];
+  for (const item of valid) {
+    if (item.totalBytes === canonicalTotal) {
+      sources.push(item);
+    } else {
+      item.agent.destroy();
+    }
+  }
+
+  if (sources.length === 0) {
+    return { usedSwarm: false, activeSources: [] };
+  }
+
+  const effectiveChunk =
+    canonicalTotal < chunkBytes * 4
+      ? Math.max(32 * 1024, Math.ceil(canonicalTotal / Math.max(4, sources.reduce((a, s) => a + s.slots, 0))))
+      : chunkBytes;
+  const queue: Array<{ start: number; end: number; attempts: number }> = [];
+  for (let start = 0; start < canonicalTotal; start += effectiveChunk) {
+    queue.push({
+      start,
+      end: Math.min(canonicalTotal - 1, start + effectiveChunk - 1),
+      attempts: 0
+    });
+  }
+
+  let downloadedBytes = 0;
+  let completedBytes = 0;
+  const startedAt = Date.now();
+  let lastEmitAt = 0;
+  let fatalError: Error | null = null;
+  const fileHandle = await openFileHandle(destPath, "w");
+
+  try {
+    await fileHandle.truncate(canonicalTotal);
+    const workers: Promise<void>[] = [];
+
+    for (const source of sources) {
+      let sourceFailures = 0;
+      for (let slot = 0; slot < source.slots; slot += 1) {
+        workers.push(
+          (async () => {
+            while (!fatalError && sourceFailures < 2) {
+              const job = queue.shift();
+              if (!job) break;
+              let jobBytes = 0;
+              try {
+                await downloadRangeSegment({
+                  url: source.finalUrl,
+                  start: job.start,
+                  end: job.end,
+                  fileHandle,
+                  timeoutMs,
+                  agent: source.agent,
+                  maxRetries: 0,
+                  onBytes: (delta) => {
+                    jobBytes += delta;
+                    downloadedBytes += delta;
+                    const now = Date.now();
+                    if (now - lastEmitAt >= 120 || downloadedBytes >= canonicalTotal) {
+                      lastEmitAt = now;
+                      const elapsedSec = Math.max(0.2, (now - startedAt) / 1000);
+                      const capped = Math.min(canonicalTotal, downloadedBytes);
+                      options?.onProgress?.({
+                        downloadedBytes: capped,
+                        totalBytes: canonicalTotal,
+                        speedBytesPerSec: capped / elapsedSec,
+                        activeSources: sources.length
+                      });
+                    }
+                  }
+                });
+                completedBytes += job.end - job.start + 1;
+              } catch (err) {
+                downloadedBytes = Math.max(completedBytes, downloadedBytes - jobBytes);
+                sourceFailures += 1;
+                job.attempts += 1;
+                if (job.attempts <= Math.max(4, sources.length * 2)) {
+                  queue.push(job);
+                } else {
+                  fatalError = err instanceof Error ? err : new Error(String(err));
+                }
+              }
+            }
+          })()
+        );
+      }
+    }
+
+    await Promise.all(workers);
+    if (fatalError || queue.length > 0 || completedBytes < canonicalTotal) {
+      throw fatalError ?? new Error("Incomplete multi-source swarm transfer.");
+    }
+    await fileHandle.close();
+    const elapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
+    options?.onProgress?.({
+      downloadedBytes: canonicalTotal,
+      totalBytes: canonicalTotal,
+      speedBytesPerSec: canonicalTotal / elapsedSec,
+      activeSources: sources.length
+    });
+    return {
+      usedSwarm: true,
+      activeSources: sources.map((s) => s.label)
+    };
+  } catch (err) {
+    await fileHandle.close().catch(() => undefined);
+    rmSync(destPath, { force: true });
+    throw err;
+  } finally {
+    for (const source of sources) {
+      source.agent.destroy();
+    }
+  }
+}
+
 /**
  * Multi-connection HTTP Range downloader with automatic single-stream fallback and retry.
- * Uses 4 concurrent Range segments when the server advertises `Accept-Ranges: bytes` and
- * the payload is >= 2 MB, dramatically accelerating large NeroNet and QQ downloads.
+ * Uses IPv4 keep-alive sockets and work-stealing Range chunks when the server supports Range
+ * (`206 Partial Content` or `Accept-Ranges: bytes`), dramatically accelerating large NeroNet and QQ downloads.
  */
 export async function downloadFileAccelerated(
   url: string,
@@ -409,67 +752,19 @@ export async function downloadFileAccelerated(
   const timeoutMs = options?.timeoutMs ?? 60_000;
   const minParallel = options?.minBytesForParallel ?? MULTI_SEGMENT_MIN_BYTES;
 
-  let probe: HttpProbeResult | null = null;
   if (concurrency > 1) {
     try {
-      probe = await probeDownloadEndpoint(url, 10_000);
-    } catch {
-      probe = null;
-    }
-  }
-
-  if (probe && probe.acceptRanges && probe.totalBytes >= minParallel && concurrency > 1) {
-    const totalBytes = probe.totalBytes;
-    const segmentSize = Math.ceil(totalBytes / concurrency);
-    const segments: Array<{ start: number; end: number }> = [];
-    for (let start = 0; start < totalBytes; start += segmentSize) {
-      segments.push({
-        start,
-        end: Math.min(totalBytes - 1, start + segmentSize - 1)
+      const swarmRes = await downloadFileSwarm([url], destPath, {
+        officialUrl: url,
+        directSlots: concurrency,
+        minBytesForSwarm: minParallel,
+        timeoutMs: Math.min(timeoutMs, 30_000),
+        onProgress: options?.onProgress
       });
-    }
-
-    let downloadedBytes = 0;
-    const startedAt = Date.now();
-    let lastEmitAt = 0;
-    const fileHandle = await openFileHandle(destPath, "w");
-    try {
-      await fileHandle.truncate(totalBytes);
-      await Promise.all(
-        segments.map((seg) =>
-          downloadRangeSegment({
-            url: probe!.finalUrl,
-            start: seg.start,
-            end: seg.end,
-            fileHandle,
-            timeoutMs,
-            onBytes: (delta) => {
-              downloadedBytes += delta;
-              const now = Date.now();
-              if (now - lastEmitAt >= 120 || downloadedBytes >= totalBytes) {
-                lastEmitAt = now;
-                const elapsedSec = Math.max(0.2, (now - startedAt) / 1000);
-                options?.onProgress?.({
-                  downloadedBytes,
-                  totalBytes,
-                  speedBytesPerSec: downloadedBytes / elapsedSec
-                });
-              }
-            }
-          })
-        )
-      );
-      await fileHandle.close();
-      const elapsedSec = Math.max(0.2, (Date.now() - startedAt) / 1000);
-      options?.onProgress?.({
-        downloadedBytes: totalBytes,
-        totalBytes,
-        speedBytesPerSec: totalBytes / elapsedSec
-      });
-      return;
+      if (swarmRes.usedSwarm) {
+        return;
+      }
     } catch {
-      await fileHandle.close().catch(() => undefined);
-      rmSync(destPath, { force: true });
       // Fall back cleanly to single-stream download with resume if Range fails mid-transfer
     }
   }
@@ -489,6 +784,7 @@ async function fetchTextWithRedirects(
       const req = transport.get(
         parsed,
         {
+          ...socketFamilyOption(parsed.hostname),
           headers: { "user-agent": PLUGIN_QQ_USER_AGENT },
           timeout: timeoutMs
         },
@@ -715,86 +1011,180 @@ export class NeroNetRuntimeManager {
         throw new Error(`SHA256SUMS.txt 中未找到 ${spec.fileName} 的校验摘要，已终止安装。`);
       }
 
-      const rawCandidates = buildGitHubDownloadCandidates(spec.downloadUrl);
-      const orderedCandidates = await orderFastestDownloadCandidates(rawCandidates);
-
       let actualSha256 = "";
-      let lastCandidateError: unknown = null;
-      for (let i = 0; i < orderedCandidates.length; i += 1) {
-        const candidateUrl = orderedCandidates[i]!;
-        const isMirror = candidateUrl !== spec.downloadUrl;
-        const sourceTag = isMirror ? "加速节点" : "官方直连";
-        this.logs.push(
-          "info",
-          "neronet",
-          `开始多线程下载 (${sourceTag} ${i + 1}/${orderedCandidates.length}): ${candidateUrl}`
-        );
+      let reusedCachedArchive = false;
+      if (isRegularNonSymlinkFile(archivePath)) {
         try {
-          rmSync(tmpArchivePath, { force: true });
-          await downloadFileAccelerated(candidateUrl, tmpArchivePath, {
-            onProgress: ({ downloadedBytes, totalBytes, speedBytesPerSec }) => {
-              const rawPct =
-                totalBytes > 0
-                  ? Math.min(82, Math.max(8, Math.round((downloadedBytes / totalBytes) * 80)))
-                  : 35;
-              const speedStr = formatTransferSpeed(speedBytesPerSec);
-              const sizeStr =
-                totalBytes > 0
-                  ? `${formatMegabytes(downloadedBytes)} / ${formatMegabytes(totalBytes)}`
-                  : formatMegabytes(downloadedBytes);
-              this.progress = {
-                active: true,
-                platform,
-                phase: "downloading",
-                percent: mapPct(rawPct),
-                downloadedBytes,
-                totalBytes,
-                message: `正在下载 ${spec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${sourceTag}）`
-              };
-            }
-          });
-
-          this.progress = {
-            ...this.progress,
-            phase: "verifying",
-            percent: mapPct(86),
-            message: "正在校验 SHA-256 完整性…"
-          };
-          actualSha256 = await sha256File(tmpArchivePath);
-          if (actualSha256 !== expectedSha256) {
-            rmSync(tmpArchivePath, { force: true });
-            const mismatchErr = new Error(
-              `SHA-256 校验失败：期望 ${expectedSha256.slice(0, 16)}…，实际 ${actualSha256.slice(0, 16)}…`
+          const cachedSha = await sha256File(archivePath);
+          if (cachedSha === expectedSha256) {
+            actualSha256 = cachedSha;
+            reusedCachedArchive = true;
+            this.logs.push(
+              "info",
+              "neronet",
+              `命中本地已校验缓存 ${spec.fileName} (${cachedSha.slice(0, 12)}…)，跳过重复下载。`
             );
-            this.logs.push("warn", "neronet", `${sourceTag}校验未通过，准备切换回退源：${mismatchErr.message}`);
-            lastCandidateError = mismatchErr;
-            continue;
+            this.progress = {
+              ...this.progress,
+              phase: "verifying",
+              percent: mapPct(86),
+              message: `已命中本地缓存并完成 SHA-256 校验 (${spec.fileName})`
+            };
           }
-          lastCandidateError = null;
-          break;
-        } catch (downloadErr) {
-          rmSync(tmpArchivePath, { force: true });
-          lastCandidateError = downloadErr;
-          const errMsg = downloadErr instanceof Error ? downloadErr.message : String(downloadErr);
-          this.logs.push("warn", "neronet", `${sourceTag}下载失败，尝试下一通道：${errMsg}`);
+        } catch {
+          // Ignore unreadable cache and re-download cleanly
         }
       }
 
-      if (lastCandidateError !== null || actualSha256 !== expectedSha256) {
-        throw lastCandidateError instanceof Error
-          ? lastCandidateError
-          : new Error("所有下载通道均失败或 SHA-256 校验未通过。");
-      }
+      let lastCandidateError: unknown = null;
+      if (!reusedCachedArchive) {
+        const rawCandidates = buildGitHubDownloadCandidates(spec.downloadUrl);
 
-      if (existsSync(archivePath)) {
-        rmSync(archivePath, { force: true });
+        // 1. Prefer multi-source parallel Range swarm (direct + verified mirrors concurrently)
+        if (rawCandidates.length > 1) {
+          this.logs.push(
+            "info",
+            "neronet",
+            `启动多源并发分片加速下载（直连 + ${rawCandidates.length - 1} 个镜像节点联合拉取）: ${spec.fileName}`
+          );
+          try {
+            rmSync(tmpArchivePath, { force: true });
+            const swarmRes = await downloadFileSwarm(rawCandidates, tmpArchivePath, {
+              officialUrl: spec.downloadUrl,
+              onProgress: ({ downloadedBytes, totalBytes, speedBytesPerSec, activeSources }) => {
+                const rawPct =
+                  totalBytes > 0
+                    ? Math.min(82, Math.max(8, Math.round((downloadedBytes / totalBytes) * 80)))
+                    : 35;
+                const speedStr = formatTransferSpeed(speedBytesPerSec);
+                const sizeStr =
+                  totalBytes > 0
+                    ? `${formatMegabytes(downloadedBytes)} / ${formatMegabytes(totalBytes)}`
+                    : formatMegabytes(downloadedBytes);
+                this.progress = {
+                  active: true,
+                  platform,
+                  phase: "downloading",
+                  percent: mapPct(rawPct),
+                  downloadedBytes,
+                  totalBytes,
+                  message: `正在下载 ${spec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${activeSources} 源并发）`
+                };
+              }
+            });
+            if (swarmRes.usedSwarm) {
+              this.progress = {
+                ...this.progress,
+                phase: "verifying",
+                percent: mapPct(86),
+                message: "正在校验 SHA-256 完整性…"
+              };
+              actualSha256 = await sha256File(tmpArchivePath);
+              if (actualSha256 === expectedSha256) {
+                this.logs.push(
+                  "info",
+                  "neronet",
+                  `多源并发下载完成并校验通过（参与节点：${swarmRes.activeSources.join(", ")}）`
+                );
+                lastCandidateError = null;
+              } else {
+                rmSync(tmpArchivePath, { force: true });
+                const mismatchErr = new Error(
+                  `SHA-256 校验失败：期望 ${expectedSha256.slice(0, 16)}…，实际 ${actualSha256.slice(0, 16)}…`
+                );
+                this.logs.push("warn", "neronet", `多源合并产物校验未通过，回退至单源通道重试：${mismatchErr.message}`);
+                actualSha256 = "";
+                lastCandidateError = mismatchErr;
+              }
+            }
+          } catch (swarmErr) {
+            rmSync(tmpArchivePath, { force: true });
+            const errMsg = swarmErr instanceof Error ? swarmErr.message : String(swarmErr);
+            this.logs.push("warn", "neronet", `多源并发下载回退至单源通道：${errMsg}`);
+            lastCandidateError = swarmErr;
+          }
+        }
+
+        // 2. Fallback: race & download from individual candidates sequentially
+        if (actualSha256 !== expectedSha256) {
+          const orderedCandidates = await orderFastestDownloadCandidates(rawCandidates);
+          for (let i = 0; i < orderedCandidates.length; i += 1) {
+            const candidateUrl = orderedCandidates[i]!;
+            const isMirror = candidateUrl !== spec.downloadUrl;
+            const sourceTag = isMirror ? "加速节点" : "官方直连";
+            this.logs.push(
+              "info",
+              "neronet",
+              `开始多线程下载 (${sourceTag} ${i + 1}/${orderedCandidates.length}): ${candidateUrl}`
+            );
+            try {
+              rmSync(tmpArchivePath, { force: true });
+              await downloadFileAccelerated(candidateUrl, tmpArchivePath, {
+                onProgress: ({ downloadedBytes, totalBytes, speedBytesPerSec }) => {
+                  const rawPct =
+                    totalBytes > 0
+                      ? Math.min(82, Math.max(8, Math.round((downloadedBytes / totalBytes) * 80)))
+                      : 35;
+                  const speedStr = formatTransferSpeed(speedBytesPerSec);
+                  const sizeStr =
+                    totalBytes > 0
+                      ? `${formatMegabytes(downloadedBytes)} / ${formatMegabytes(totalBytes)}`
+                      : formatMegabytes(downloadedBytes);
+                  this.progress = {
+                    active: true,
+                    platform,
+                    phase: "downloading",
+                    percent: mapPct(rawPct),
+                    downloadedBytes,
+                    totalBytes,
+                    message: `正在下载 ${spec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${sourceTag}）`
+                  };
+                }
+              });
+
+              this.progress = {
+                ...this.progress,
+                phase: "verifying",
+                percent: mapPct(86),
+                message: "正在校验 SHA-256 完整性…"
+              };
+              actualSha256 = await sha256File(tmpArchivePath);
+              if (actualSha256 !== expectedSha256) {
+                rmSync(tmpArchivePath, { force: true });
+                const mismatchErr = new Error(
+                  `SHA-256 校验失败：期望 ${expectedSha256.slice(0, 16)}…，实际 ${actualSha256.slice(0, 16)}…`
+                );
+                this.logs.push("warn", "neronet", `${sourceTag}校验未通过，准备切换回退源：${mismatchErr.message}`);
+                lastCandidateError = mismatchErr;
+                continue;
+              }
+              lastCandidateError = null;
+              break;
+            } catch (downloadErr) {
+              rmSync(tmpArchivePath, { force: true });
+              lastCandidateError = downloadErr;
+              const errMsg = downloadErr instanceof Error ? downloadErr.message : String(downloadErr);
+              this.logs.push("warn", "neronet", `${sourceTag}下载失败，尝试下一通道：${errMsg}`);
+            }
+          }
+        }
+
+        if (lastCandidateError !== null || actualSha256 !== expectedSha256) {
+          throw lastCandidateError instanceof Error
+            ? lastCandidateError
+            : new Error("所有下载通道均失败或 SHA-256 校验未通过。");
+        }
+
+        if (existsSync(archivePath)) {
+          rmSync(archivePath, { force: true });
+        }
+        renameSync(tmpArchivePath, archivePath);
+        this.logs.push(
+          "info",
+          "neronet",
+          `${spec.fileName} SHA-256 校验通过 (${actualSha256.slice(0, 12)}…)`
+        );
       }
-      renameSync(tmpArchivePath, archivePath);
-      this.logs.push(
-        "info",
-        "neronet",
-        `${spec.fileName} SHA-256 校验通过 (${actualSha256.slice(0, 12)}…)`
-      );
 
       const targetDir = this.getPlatformDir(platform);
       const archiveBytes = statSync(archivePath).size;

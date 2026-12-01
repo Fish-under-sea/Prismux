@@ -116,6 +116,7 @@ export interface QqPluginRuntimeOptions {
 
 export interface QqPluginStatusSnapshot {
   disposed: boolean;
+  pluginVersion: string;
   realm: PluginContext["realm"];
   wsConnected: boolean;
   chiefBridgeConnected: boolean;
@@ -496,6 +497,7 @@ export class QqPluginRuntime {
   getStatus(): QqPluginStatusSnapshot {
     return {
       disposed: this.disposed,
+      pluginVersion: PLUGIN_QQ_VERSION,
       realm: this.ctx.realm,
       wsConnected: this.wsBridge?.isConnected() ?? false,
       chiefBridgeConnected: this.chiefBridgeConnected,
@@ -803,8 +805,10 @@ export function applyWithOptions(
     ctx.registerRoute?.(
       "POST",
       "/plugins/qq/deps/provision-wsl",
-      async (body?: { distro?: string }) =>
-        runtime.getController().provisionWsl(body?.distro)
+      async (body?: { distro?: string; background?: boolean }) =>
+        body?.background === true
+          ? runtime.getController().startProvisionWslBackground(body?.distro)
+          : runtime.getController().provisionWsl(body?.distro)
     );
     ctx.registerRoute?.(
       "POST",

@@ -2740,6 +2740,8 @@ export class DaemonRpcServer {
     }
 
     if (pathname.startsWith("/v1/plugins/runtime/")) {
+      req.setTimeout(0);
+      res.setTimeout(0);
       const trustedCallerScope = this.authenticateHttpRequest(req, res);
       if (trustedCallerScope === null) return true;
       if (trustedCallerScope !== "owner_chief") {

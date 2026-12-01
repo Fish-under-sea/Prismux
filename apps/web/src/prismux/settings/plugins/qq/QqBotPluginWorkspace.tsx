@@ -31,6 +31,7 @@ import { Switch } from "../../../../components/ui/switch";
 import { toastManager } from "../../../../components/ui/toast";
 import { useOptionalPrismuxRuntime } from "../../../PrismuxRuntimeProvider";
 import { resolvePrismuxLogoSrc } from "../../../PrismuxBootSplash";
+import { comparePluginSemver } from "../pluginCenterModel";
 
 type QqRuntimeMode = "win-local" | "win-isolated" | "wsl-linux";
 
@@ -128,6 +129,7 @@ interface NeroNetAttribution {
 
 interface QqPluginStatusResponse {
   readonly disposed: boolean;
+  readonly pluginVersion?: string;
   readonly wsConnected: boolean;
   readonly config: {
     readonly mode: "forward-ws" | "reverse-ws";
@@ -160,6 +162,7 @@ interface QqPluginStatusResponse {
       readonly winX64: boolean;
       readonly linuxX64Cached: boolean;
     };
+    readonly lastProvisionManualHint?: string | null;
   };
 }
 
@@ -295,6 +298,39 @@ export function QqBotPluginWorkspace() {
     }
   }, [daemon, isolatedQqPath, wslDistroInput]);
 
+  const [installedPluginVersion, setInstalledPluginVersion] = useState<string | null>(null);
+
+  const checkPluginCatalogVersion = useCallback(
+    async (refresh = false) => {
+      if (!daemon) return;
+      try {
+        const catalogRes = await daemon.requestJson<{
+          plugins?: Array<{ id?: string; version?: string; installedVersion?: string }>;
+        }>(`/v1/plugins/catalog${refresh ? "?refresh=1" : ""}`);
+        const qqEntry = Array.isArray(catalogRes.plugins)
+          ? catalogRes.plugins.find((entry) => entry.id === "qq")
+          : undefined;
+        const catalogVer = typeof qqEntry?.version === "string" ? qqEntry.version.trim() : "";
+        const installedVer =
+          (typeof qqEntry?.installedVersion === "string" && qqEntry.installedVersion.trim()) ||
+          "";
+        if (installedVer) {
+          setInstalledPluginVersion(installedVer);
+        }
+        if (catalogVer && installedVer && comparePluginSemver(catalogVer, installedVer) > 0) {
+          setOutdatedPluginNotice(
+            `当前本机已安装的 QQBOT 插件为 v${installedVer}，官方最新版本为 v${catalogVer}（包含最新 WSL 加速下载与依赖部署修复），建议先点击右侧「一键更新 QQBOT 插件」原地升级。`,
+          );
+        } else if (catalogVer && installedVer) {
+          setOutdatedPluginNotice(null);
+        }
+      } catch {
+        // Non-fatal: plugin version banner is best-effort
+      }
+    },
+    [daemon],
+  );
+
   const prevInstallingRef = useRef(false);
 
   const isInstallingNow =
@@ -304,6 +340,7 @@ export function QqBotPluginWorkspace() {
   useEffect(() => {
     void loadStatusAndLogs();
     void loadEnvironment();
+    void checkPluginCatalogVersion(false);
     const timer = window.setInterval(
       () => {
         void loadStatusAndLogs();
@@ -311,15 +348,38 @@ export function QqBotPluginWorkspace() {
       isInstallingNow ? 1200 : 3500,
     );
     return () => window.clearInterval(timer);
-  }, [isInstallingNow, loadEnvironment, loadStatusAndLogs]);
+  }, [checkPluginCatalogVersion, isInstallingNow, loadEnvironment, loadStatusAndLogs]);
 
-  // Automatically re-detect dependencies the instant any installation/provisioning phase completes or stops.
+  // Automatically re-detect dependencies and announce result the instant any background installation finishes.
   useEffect(() => {
     if (prevInstallingRef.current && !isInstallingNow) {
       void loadEnvironment();
+      const prog = status?.runtime.installProgress;
+      const finalMsg =
+        prog?.message || status?.runtime.statusMessage || "QQBOT 依赖部署流程已结束。";
+      if (prog?.phase === "done") {
+        toastManager.add({
+          type: "success",
+          title: "QQBOT 依赖补齐完成",
+          description: finalMsg,
+        });
+      } else if (prog?.phase === "error" || status?.runtime.phase === "error") {
+        toastManager.add({
+          type: "error",
+          title: "QQBOT 依赖补齐未完成",
+          description: status?.runtime.lastError ?? prog?.error ?? finalMsg,
+        });
+      }
     }
     prevInstallingRef.current = isInstallingNow;
-  }, [isInstallingNow, loadEnvironment]);
+  }, [
+    isInstallingNow,
+    loadEnvironment,
+    status?.runtime.installProgress,
+    status?.runtime.lastError,
+    status?.runtime.phase,
+    status?.runtime.statusMessage,
+  ]);
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     setBusyAction(key);
@@ -331,7 +391,9 @@ export function QqBotPluginWorkspace() {
       key.startsWith("mode:");
     try {
       await fn();
-      setOutdatedPluginNotice(null);
+      if (key === "upgrade-qq-plugin") {
+        setOutdatedPluginNotice(null);
+      }
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : String(err);
       const isRouteMissing = /\b404\b|not found/i.test(rawMessage);
@@ -376,7 +438,7 @@ export function QqBotPluginWorkspace() {
           confirmedAudit: true,
         }),
       });
-      await loadEnvironment();
+      await Promise.all([loadEnvironment(), checkPluginCatalogVersion(false)]);
       const msg = "QQBOT 插件已原地更新至最新版本并重新挂载，可继续补齐依赖。";
       setFeedback({ tone: "ok", text: msg });
       toastManager.add({ type: "success", title: "QQBOT 插件更新完成", description: msg });
@@ -519,12 +581,23 @@ export function QqBotPluginWorkspace() {
       setWslManualHint(null);
       const res = await postJson<{
         ok?: boolean;
+        accepted?: boolean;
+        running?: boolean;
+        alreadyRunning?: boolean;
         message?: string;
         manualHint?: string;
         envReport?: QqEnvironmentReport;
       }>(`${API_BASE}/deps/provision-wsl`, {
         distro: wslDistroInput.trim() || envReport?.selectedWslReport?.distro || "",
+        background: true,
       });
+      if (res.accepted === true && res.running === true) {
+        const text = res.alreadyRunning
+          ? "WSL 依赖补齐任务已在后台运行中，正在同步最新进度。"
+          : "已启动后台 WSL 依赖补齐任务，切换页面不会中断，完成后将自动刷新就绪状态。";
+        setFeedback({ tone: "ok", text });
+        return;
+      }
       if (res.envReport) {
         setEnvReport(res.envReport);
       } else {
@@ -699,7 +772,10 @@ export function QqBotPluginWorkspace() {
     : !allActiveDepsReady
       ? 3
       : 4;
-  const canStartInstance = licenseAccepted && allActiveDepsReady && busyAction === null;
+  const canStartInstance =
+    licenseAccepted && allActiveDepsReady && busyAction === null && !isInstallingNow;
+  const displayedPluginVersion = status?.pluginVersion ?? installedPluginVersion;
+  const effectiveWslManualHint = wslManualHint ?? status?.runtime.lastProvisionManualHint ?? null;
 
   return (
     <SettingsPageContainer>
@@ -722,7 +798,7 @@ export function QqBotPluginWorkspace() {
                   {phaseBadge.label}
                 </span>
                 <span className="rounded-full border border-border/60 bg-muted/30 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-                  OneBot v11 · NeroNet {attribution.recommendedVersion}
+                  {displayedPluginVersion ? `v${displayedPluginVersion} · ` : ""}OneBot v11 · NeroNet {attribution.recommendedVersion}
                 </span>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -1112,17 +1188,23 @@ export function QqBotPluginWorkspace() {
               <Button
                 size="sm"
                 variant={currentGuideStep === 3 ? "default" : "outline"}
-                disabled={busyAction !== null || !licenseAccepted}
-                title={!licenseAccepted ? "请先完成第 2 步同意许可" : undefined}
+                disabled={busyAction !== null || isInstallingNow || !licenseAccepted}
+                title={
+                  !licenseAccepted
+                    ? "请先完成第 2 步同意许可"
+                    : isInstallingNow
+                      ? "后台正在部署 WSL 依赖，请等待完成"
+                      : undefined
+                }
                 className="active:scale-[0.98] transition-transform"
                 onClick={() => void handleProvisionWsl()}
               >
-                {busyAction === "provision-wsl" ? (
+                {busyAction === "provision-wsl" || isInstallingNow ? (
                   <Loader2Icon className="size-3.5 animate-spin" />
                 ) : (
                   <DownloadCloudIcon className="size-3.5" />
                 )}
-                {busyAction === "provision-wsl"
+                {busyAction === "provision-wsl" || isInstallingNow
                   ? "正在自动补齐 WSL 依赖…"
                   : allActiveDepsReady
                     ? "重新校验 WSL 依赖"
@@ -1132,17 +1214,17 @@ export function QqBotPluginWorkspace() {
               <Button
                 size="sm"
                 variant={currentGuideStep === 3 ? "default" : "outline"}
-                disabled={busyAction !== null || !licenseAccepted}
+                disabled={busyAction !== null || isInstallingNow || !licenseAccepted}
                 title={!licenseAccepted ? "请先完成第 2 步同意许可" : undefined}
                 className="active:scale-[0.98] transition-transform"
                 onClick={() => void handleProvisionWindowsDeps()}
               >
-                {busyAction === "provision-win-all" ? (
+                {busyAction === "provision-win-all" || isInstallingNow ? (
                   <Loader2Icon className="size-3.5 animate-spin" />
                 ) : (
                   <DownloadCloudIcon className="size-3.5" />
                 )}
-                {busyAction === "provision-win-all"
+                {busyAction === "provision-win-all" || isInstallingNow
                   ? "正在自动补齐依赖…"
                   : "一键补齐 Windows 全部依赖"}
               </Button>
@@ -1226,11 +1308,11 @@ export function QqBotPluginWorkspace() {
             </div>
           ) : null}
 
-          {wslManualHint ? (
+          {effectiveWslManualHint ? (
             <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">
               <div className="font-semibold">WSL 需要 sudo 权限完成系统包安装，请复制执行：</div>
               <pre className="mt-1.5 overflow-x-auto rounded bg-black/30 p-2 font-mono text-[11px] select-text">
-                {wslManualHint}
+                {effectiveWslManualHint}
               </pre>
             </div>
           ) : null}
@@ -1449,7 +1531,7 @@ export function QqBotPluginWorkspace() {
                     <span>
                       截屏工具:{" "}
                       <b className={envReport.selectedWslReport.hasCaptureTool ? "text-emerald-400" : "text-amber-400"}>
-                        {envReport.selectedWslReport.hasCaptureTool ? "已就绪" : "缺 imagemagick"}
+                        {envReport.selectedWslReport.hasCaptureTool ? "已就绪" : "缺 scrot / imagemagick"}
                       </b>
                     </span>
                     <span>
