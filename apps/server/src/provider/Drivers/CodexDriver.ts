@@ -19,6 +19,7 @@ import * as ProviderLatestVersions from "@prismux/provider-core/server/ProviderL
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
+import { deleteCodexLocalSession } from "@prismux/provider-core/server/safeLocalSessionDelete";
 import * as ProviderEventLoggers from "@prismux/provider-core/server/ProviderEventLoggers";
 import {
   createCodexAdapterV2,
@@ -424,6 +425,31 @@ export const CodexDriver: ProviderDriver<
       snapshot,
       snapshotForCwd,
       consumeResetCredit,
+      deleteNativeSession: Effect.fn("deleteNativeSession")(function* ({ cwd, sessionId }) {
+        const remoteDeleted = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const { client } = yield* withCodexAppServerClient({
+              binaryPath: effectiveConfig.binaryPath,
+              homePath: effectiveConfig.homePath,
+              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+              cwd,
+              environment: processEnv,
+            });
+            yield* client.request("thread/delete", { threadId: sessionId });
+            return true;
+          }),
+        ).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.orElseSucceed(() => false),
+        );
+        if (!remoteDeleted) {
+          deleteCodexLocalSession(homeLayout.sharedHomePath, sessionId);
+        } else {
+          // Also clean any stale rollout file left behind when app-server only detached metadata.
+          deleteCodexLocalSession(homeLayout.sharedHomePath, sessionId);
+        }
+      }),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

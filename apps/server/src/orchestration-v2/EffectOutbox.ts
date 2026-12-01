@@ -6,6 +6,7 @@ import {
   ModelSelection,
   NodeId,
   NonNegativeInt,
+  ProviderInstanceId,
   ProviderSessionId,
   RunAttemptId,
   ProviderApprovalDecision,
@@ -45,6 +46,12 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     detail: Schema.optional(Schema.String),
     revokeMcpCredential: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("provider-session.delete-native"),
+    providerInstanceId: ProviderInstanceId,
+    nativeSessionId: Schema.String,
+    cwd: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.apply-model-selection"),
@@ -144,6 +151,7 @@ export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.T
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "provider-runtime.continue",
   "provider-session.detach",
+  "provider-session.delete-native",
   "provider-thread.rollback",
   "checkpoint.capture",
   "scheduled-tasks.cleanup",

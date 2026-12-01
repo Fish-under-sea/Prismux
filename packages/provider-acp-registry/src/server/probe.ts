@@ -51,6 +51,7 @@ import {
   selectPreferredDshVersion,
 } from "./dshLocal.ts";
 import { isDeepSeekHarnessAgentInfo } from "./dshAcp.ts";
+import { deleteDshLocalSession, resolveDshHomeDir } from "./dshSessionUsage.ts";
 import { augmentDshAvailableCommands } from "./dshSkills.ts";
 
 const MAX_AUTH_METHODS = 32;
@@ -1102,7 +1103,10 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
           : boundedText(listed.nextCursor, 2_048) || null,
       canLoad: initialized.agentCapabilities?.loadSession === true,
       canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
-      canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,
+      canDelete:
+        initialized.agentCapabilities?.sessionCapabilities?.delete != null ||
+        isDeepSeekHarnessAgentInfo(initialized) ||
+        isDeepSeekHarnessSpawn(input.settings.commandPath, []),
     });
   },
   (effect) =>
@@ -1122,9 +1126,40 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
     ),
 );
 
+function isDshConfiguredSettings(settings: AcpRegistrySettings): boolean {
+  const normalizedAgentId = settings.agentId.trim().toLowerCase();
+  if (
+    normalizedAgentId === "dsh" ||
+    normalizedAgentId === "deepseek-harness" ||
+    normalizedAgentId === "deepseek_harness"
+  ) {
+    return true;
+  }
+  return isDeepSeekHarnessSpawn(settings.commandPath, settings.commandArgs);
+}
+
 export const deleteAcpRegistrySession = Effect.fn("AcpRegistryProbe.deleteSession")(
   function* (input: AcpRegistryManagementInput & { readonly sessionId: string }) {
+    const isDsh = isDshConfiguredSettings(input.settings);
+    if (isDsh) {
+      const dshHome = resolveDshHomeDir(input.environment);
+      const localDeletion = deleteDshLocalSession(dshHome, input.sessionId, input.cwd);
+      if (localDeletion.deleted) {
+        return;
+      }
+    }
     const runtime = yield* makeAcpRegistryManagementRuntime(input);
+    const initialized = yield* runtime.initialize();
+    const supportsAcpDelete = initialized.agentCapabilities?.sessionCapabilities?.delete != null;
+    if (supportsAcpDelete) {
+      yield* runtime.deleteSession(input.sessionId);
+      return;
+    }
+    if (isDsh || isDeepSeekHarnessAgentInfo(initialized)) {
+      const dshHome = resolveDshHomeDir(input.environment);
+      deleteDshLocalSession(dshHome, input.sessionId, input.cwd);
+      return;
+    }
     yield* runtime.deleteSession(input.sessionId);
   },
   (effect) =>

@@ -64,6 +64,15 @@ export interface ProviderInstance {
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapterV2["Service"];
   readonly textGeneration: ProviderTextGeneration;
   readonly auth?: ProviderAuthController;
+  /**
+   * Best-effort deletion of a persisted native upstream session when its Prismux thread is deleted.
+   * Must be idempotent (treating missing sessions as already deleted) and strictly scoped to the
+   * specified `sessionId`.
+   */
+  readonly deleteNativeSession?: (input: {
+    readonly cwd: string;
+    readonly sessionId: string;
+  }) => Effect.Effect<void, ProviderDriverError>;
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {
       readonly cwd: string;

@@ -786,6 +786,76 @@ export const OpenCodeDriver: ProviderDriver<
             ),
       invalidateCaches: openCode2Server.forget,
       afterUpdate,
+      deleteNativeSession: ({ cwd, sessionId }) => {
+        const toDeleteError = (cause: unknown) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Failed to delete the OpenCode native session.",
+            cause,
+          });
+        return runtimeProbe.get.pipe(
+          Effect.flatMap((probed) =>
+            byOpenCodeRuntime(Effect.succeed(probed), {
+              v2: openCode2Server
+                .withConnection(({ client }) =>
+                  client.session.remove({ sessionID: sessionId as never }),
+                )
+                .pipe(Effect.asVoid, Effect.mapError(toDeleteError)),
+              v1: (effectiveConfig.serverUrl.trim().length > 0
+                ? Effect.scoped(
+                    Effect.gen(function* () {
+                      const server = yield* openCodeRuntime.connectToOpenCodeServer({
+                        binaryPath: effectiveConfig.binaryPath,
+                        directory: cwd,
+                        serverUrl: effectiveConfig.serverUrl,
+                        ...(effectiveConfig.serverPassword
+                          ? { serverPassword: effectiveConfig.serverPassword }
+                          : {}),
+                        environment: processEnv,
+                      });
+                      const client = openCodeRuntime.createOpenCodeSdkClient({
+                        baseUrl: server.url,
+                        directory: cwd,
+                        ...(effectiveConfig.serverPassword
+                          ? { serverPassword: effectiveConfig.serverPassword }
+                          : {}),
+                      });
+                      yield* Effect.tryPromise({
+                        try: () =>
+                          client.session.delete({
+                            sessionID: sessionId,
+                            directory: cwd,
+                          }),
+                        catch: toDeleteError,
+                      });
+                    }),
+                  )
+                : serverOwner.withServer((server) => {
+                    const client = openCodeRuntime.createOpenCodeSdkClient({
+                      baseUrl: server.url,
+                      directory: cwd,
+                      ...(server.serverPassword !== undefined
+                        ? { serverPassword: server.serverPassword }
+                        : {}),
+                    });
+                    return Effect.tryPromise({
+                      try: () =>
+                        client.session.delete({
+                          sessionID: sessionId,
+                          directory: cwd,
+                        }),
+                      catch: toDeleteError,
+                    });
+                  })
+              ).pipe(Effect.asVoid, Effect.mapError(toDeleteError)),
+            }),
+          ),
+          Effect.timeout("10 seconds"),
+          Effect.asVoid,
+          Effect.mapError(toDeleteError),
+        );
+      },
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

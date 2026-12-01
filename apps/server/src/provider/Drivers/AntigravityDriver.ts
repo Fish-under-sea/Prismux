@@ -667,6 +667,27 @@ export const AntigravityDriver: ProviderDriver<
             ),
       orchestrationAdapter,
       textGeneration,
+      deleteNativeSession: ({ cwd, sessionId }) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const runtime = yield* makeRuntime({
+              cwd,
+              mcpServers: [],
+            });
+            yield* runtime.deleteSession(sessionId);
+          }),
+        ).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.mapError(
+            (cause) =>
+              new ProviderDriverError({
+                driver: DRIVER,
+                instanceId,
+                detail: "Could not delete the Antigravity native session.",
+                cause,
+              }),
+          ),
+        ),
       auth: authFlow.controller,
       refreshModels,
     } satisfies ProviderInstance;

@@ -10,6 +10,7 @@ import {
   DSH_USAGE_DISK_CACHE_FILE_NAME,
   DSH_USAGE_DISK_CACHE_SCHEMA_VERSION,
   decodeDshSessionJsonl,
+  deleteDshLocalSession,
   dshRateModel,
   encodeDshProjectKey,
   encodeDshSegment,
@@ -1788,6 +1789,46 @@ describe("dshSessionUsage", () => {
       expect(
         resolveDefaultDshUsageCachePath({ USERPROFILE: "C:\\Users\\Test" }, "win32"),
       ).toBe(`C:\\Users\\Test\\.prismux\\cache\\${DSH_USAGE_DISK_CACHE_FILE_NAME}`);
+    });
+  });
+
+  describe("deleteDshLocalSession", () => {
+    it("deletes target session directory, preserves siblings, tidies empty project dirs, and rejects unsafe targets", () => {
+      const dshHome = createTempDir("dsh-del-");
+      const cwd = "D:\\workspace\\prismux";
+      const projectKey = encodeDshProjectKey(cwd);
+      const targetDir = NodePath.join(dshHome, "sessions", projectKey, "sess-remove-me");
+      const siblingDir = NodePath.join(dshHome, "sessions", projectKey, "sess-keep-me");
+      const nonSessionDir = NodePath.join(dshHome, "sessions", projectKey, "not-a-session");
+
+      NodeFS.mkdirSync(targetDir, { recursive: true });
+      NodeFS.mkdirSync(siblingDir, { recursive: true });
+      NodeFS.mkdirSync(nonSessionDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(targetDir, "session.jsonl"), "{}\n");
+      NodeFS.writeFileSync(NodePath.join(siblingDir, "session.jsonl"), "{}\n");
+      NodeFS.writeFileSync(NodePath.join(nonSessionDir, "readme.txt"), "keep\n");
+
+      // Path traversal rejected
+      expect(deleteDshLocalSession(dshHome, "../escape", cwd).deleted).toBe(false);
+      // Directory without DSH session log file is never deleted
+      expect(deleteDshLocalSession(dshHome, "not-a-session", cwd).deleted).toBe(false);
+      expect(NodeFS.existsSync(nonSessionDir)).toBe(true);
+
+      // Real DSH session deleted while sibling stays intact
+      const deletedFirst = deleteDshLocalSession(dshHome, "sess-remove-me", cwd);
+      expect(deletedFirst.deleted).toBe(true);
+      expect(NodeFS.existsSync(targetDir)).toBe(false);
+      expect(NodeFS.existsSync(siblingDir)).toBe(true);
+
+      // Removing the sole session in an isolated project also tidies the now-empty project directory
+      const loneProjectDir = NodePath.join(dshHome, "sessions", "lone-project");
+      const loneSessionDir = NodePath.join(loneProjectDir, "sess-lone");
+      NodeFS.mkdirSync(loneSessionDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(loneSessionDir, "session.jsonl.zstd"), compressFrame([]));
+      const deletedLone = deleteDshLocalSession(dshHome, "sess-lone");
+      expect(deletedLone.deleted).toBe(true);
+      expect(NodeFS.existsSync(loneSessionDir)).toBe(false);
+      expect(NodeFS.existsSync(loneProjectDir)).toBe(false);
     });
   });
 });

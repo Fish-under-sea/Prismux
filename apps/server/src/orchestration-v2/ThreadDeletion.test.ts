@@ -304,3 +304,75 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
     );
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
+
+it.effect(
+  "emits deduplicated provider-session.delete-native effects for persisted native sessions including stopped sessions",
+  () =>
+    Effect.gen(function* () {
+      const base = makeProjection();
+      const dshDriver = ProviderDriverKind.make("acpRegistry");
+      const dshInstanceId = ProviderInstanceId.make("acpRegistry_dsh");
+      const projection: OrchestrationV2ThreadProjection = {
+        ...base,
+        providerSessions: [
+          {
+            id: ProviderSessionId.make("session:delete-plan:stopped"),
+            driver: dshDriver,
+            providerInstanceId: dshInstanceId,
+            capabilities: CodexProviderCapabilitiesV2,
+            status: "stopped",
+            lastError: null,
+            createdAt,
+            updatedAt: createdAt,
+          },
+        ] as unknown as OrchestrationV2ThreadProjection["providerSessions"],
+        providerThreads: [
+          {
+            id: ProviderThreadId.make("provider-thread:dsh-1"),
+            driver: dshDriver,
+            providerInstanceId: dshInstanceId,
+            continuationGroupKey: "acp:dsh",
+            providerSessionId: ProviderSessionId.make("session:delete-plan:stopped"),
+            nativeThreadRef: { driver: dshDriver, nativeId: "dsh-session-abc", strength: "strong" },
+            status: "idle",
+            createdAt,
+            updatedAt: createdAt,
+          },
+          {
+            id: ProviderThreadId.make("provider-thread:dsh-1-dup"),
+            driver: dshDriver,
+            providerInstanceId: dshInstanceId,
+            continuationGroupKey: "acp:dsh",
+            providerSessionId: null,
+            nativeThreadRef: { driver: dshDriver, nativeId: "dsh-session-abc", strength: "strong" },
+            status: "idle",
+            createdAt,
+            updatedAt: createdAt,
+          },
+        ] as unknown as OrchestrationV2ThreadProjection["providerThreads"],
+      };
+
+      const plan = yield* planThreadDeletion({
+        command,
+        projection,
+        attachmentIds: [],
+        now: deletedAt,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+      });
+
+      const deleteNativeEffects = plan.effects.filter(
+        (effect) => effect.request.type === "provider-session.delete-native",
+      );
+      assert.deepEqual(
+        deleteNativeEffects.map((effect) => effect.request),
+        [
+          {
+            type: "provider-session.delete-native",
+            providerInstanceId: dshInstanceId,
+            nativeSessionId: "dsh-session-abc",
+            cwd: "/workspace/feature",
+          },
+        ],
+      );
+    }).pipe(Effect.provide(IdAllocator.layer)),
+);

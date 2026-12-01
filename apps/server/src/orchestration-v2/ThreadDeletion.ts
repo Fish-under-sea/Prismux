@@ -19,7 +19,9 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
   readonly projection: Pick<
     OrchestrationV2ThreadProjection,
     "thread" | "runs" | "attempts" | "nodes" | "runtimeRequests" | "subagents" | "providerSessions"
-  >;
+  > & {
+    readonly providerThreads?: OrchestrationV2ThreadProjection["providerThreads"];
+  };
   readonly attachmentIds: ReadonlyArray<string>;
   readonly now: DateTime.Utc;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
@@ -206,6 +208,26 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
         providerSessionId: session.id,
         detail: "Thread deleted.",
         revokeMcpCredential: true,
+      },
+    });
+  }
+  const seenNativeSessions = new Set<string>();
+  const threadCwd = projection.thread.worktreePath?.trim() || undefined;
+  for (const providerThread of projection.providerThreads ?? []) {
+    const nativeSessionId = providerThread.nativeThreadRef?.nativeId?.trim();
+    if (!nativeSessionId) continue;
+    const dedupeKey = `${providerThread.providerInstanceId}\0${nativeSessionId}`;
+    if (seenNativeSessions.has(dedupeKey)) continue;
+    seenNativeSessions.add(dedupeKey);
+    effects.push({
+      id: `effect:${command.commandId}:provider-session.delete-native:${providerThread.providerInstanceId}:${nativeSessionId}`,
+      commandId: command.commandId,
+      threadId: command.threadId,
+      request: {
+        type: "provider-session.delete-native",
+        providerInstanceId: providerThread.providerInstanceId,
+        nativeSessionId,
+        ...(threadCwd === undefined ? {} : { cwd: threadCwd }),
       },
     });
   }

@@ -582,6 +582,154 @@ export function findDshSessionFile(
   return undefined;
 }
 
+function isPathStrictlyInside(parentDir: string, candidatePath: string): boolean {
+  const resolvedParent = NodePath.resolve(parentDir);
+  const resolvedCandidate = NodePath.resolve(candidatePath);
+  const relative = NodePath.relative(resolvedParent, resolvedCandidate);
+  return (
+    relative.length > 0 &&
+    relative !== "." &&
+    !relative.startsWith("..") &&
+    !NodePath.isAbsolute(relative)
+  );
+}
+
+function isSafeSingleSegment(segment: string): boolean {
+  return (
+    segment.length > 0 &&
+    segment.length <= 255 &&
+    segment !== "." &&
+    segment !== ".." &&
+    !segment.includes("/") &&
+    !segment.includes("\\") &&
+    !segment.includes("\0")
+  );
+}
+
+export interface DshLocalSessionDeletionResult {
+  readonly deleted: boolean;
+  readonly deletedPaths: ReadonlyArray<string>;
+}
+
+/**
+ * Deletes a persisted DSH local session directory under `<dshHome>/sessions/<projectKey>/<sessionId>`
+ * with strict containment, non-symlink (`lstatSync`), `realpathSync`, and session-log marker checks.
+ */
+export function deleteDshLocalSession(
+  dshHome: string,
+  sessionId: string,
+  cwd?: string,
+): DshLocalSessionDeletionResult {
+  const trimmedId = sessionId.trim();
+  if (!isSafeSingleSegment(trimmedId)) {
+    return { deleted: false, deletedPaths: [] };
+  }
+
+  const sessionsRoot = NodePath.resolve(dshHome, "sessions");
+  let rootStat: NodeFS.Stats;
+  let realSessionsRoot: string;
+  try {
+    rootStat = NodeFS.lstatSync(sessionsRoot);
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      return { deleted: false, deletedPaths: [] };
+    }
+    realSessionsRoot = NodeFS.realpathSync(sessionsRoot);
+  } catch {
+    return { deleted: false, deletedPaths: [] };
+  }
+
+  const encodedId = encodeDshSegment(trimmedId);
+  const idCandidates = Array.from(
+    new Set([encodedId, trimmedId].filter((segment) => isSafeSingleSegment(segment))),
+  );
+  if (idCandidates.length === 0) {
+    return { deleted: false, deletedPaths: [] };
+  }
+
+  const projectKeys: Array<string> = [];
+  if (cwd && cwd.trim().length > 0) {
+    projectKeys.push(encodeDshProjectKey(cwd.trim()));
+    const resolvedCwd = NodePath.resolve(cwd.trim());
+    const resolvedKey = encodeDshProjectKey(resolvedCwd);
+    if (!projectKeys.includes(resolvedKey)) {
+      projectKeys.push(resolvedKey);
+    }
+  }
+  projectKeys.push("_no-cwd");
+
+  try {
+    const entries = NodeFS.readdirSync(sessionsRoot, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      if (!isSafeSingleSegment(entry.name)) continue;
+      if (!projectKeys.includes(entry.name)) {
+        projectKeys.push(entry.name);
+      }
+    }
+  } catch {
+    // Keep fast-path project keys if enumeration fails.
+  }
+
+  const deletedPaths: Array<string> = [];
+  const inspectedDirs = new Set<string>();
+
+  for (const projectKey of projectKeys) {
+    if (!isSafeSingleSegment(projectKey)) continue;
+    const projectDir = NodePath.resolve(sessionsRoot, projectKey);
+    if (!isPathStrictlyInside(sessionsRoot, projectDir)) continue;
+    let projectStat: NodeFS.Stats;
+    try {
+      projectStat = NodeFS.lstatSync(projectDir);
+      if (projectStat.isSymbolicLink() || !projectStat.isDirectory()) continue;
+      const realProjectDir = NodeFS.realpathSync(projectDir);
+      if (!isPathStrictlyInside(realSessionsRoot, realProjectDir)) continue;
+    } catch {
+      continue;
+    }
+
+    for (const idSegment of idCandidates) {
+      const sessionDir = NodePath.resolve(projectDir, idSegment);
+      if (inspectedDirs.has(sessionDir)) continue;
+      inspectedDirs.add(sessionDir);
+      if (!isPathStrictlyInside(projectDir, sessionDir)) continue;
+
+      let sessionStat: NodeFS.Stats;
+      try {
+        sessionStat = NodeFS.lstatSync(sessionDir);
+        if (sessionStat.isSymbolicLink() || !sessionStat.isDirectory()) continue;
+        const realSessionDir = NodeFS.realpathSync(sessionDir);
+        if (!isPathStrictlyInside(realSessionsRoot, realSessionDir)) continue;
+      } catch {
+        continue;
+      }
+
+      // Guard: only delete directories that contain an actual DSH session log file.
+      if (findBestSessionFileInDir(sessionDir) === undefined) continue;
+
+      try {
+        NodeFS.rmSync(sessionDir, { recursive: true, force: true });
+        deletedPaths.push(sessionDir);
+      } catch {
+        continue;
+      }
+
+      // Kernel-atomic rmdir removes the parent project directory only when completely empty.
+      try {
+        NodeFS.rmdirSync(projectDir);
+      } catch {
+        // Expected when sibling sessions still exist in the project directory.
+      }
+    }
+  }
+
+  if (deletedPaths.length > 0) {
+    sessionFileCache.delete(`${sessionsRoot}\0${trimmedId}`);
+    sessionFileCache.delete(`${NodePath.join(dshHome, "sessions")}\0${trimmedId}`);
+  }
+
+  return { deleted: deletedPaths.length > 0, deletedPaths };
+}
+
 /**
  * Asynchronous counterpart of `findDshSessionFile`, returning both the matched path and its `Stats`
  * to avoid redundant `stat` syscalls on hot paths.

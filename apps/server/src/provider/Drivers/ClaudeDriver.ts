@@ -19,6 +19,7 @@ import * as ProviderLatestVersions from "@prismux/provider-core/server/ProviderL
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
+import { deleteClaudeLocalSession } from "@prismux/provider-core/server/safeLocalSessionDelete";
 import * as ProviderEventLoggers from "@prismux/provider-core/server/ProviderEventLoggers";
 import {
   createClaudeAdapterV2,
@@ -365,6 +366,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ),
       orchestrationAdapter,
       textGeneration,
+      deleteNativeSession: ({ sessionId }) =>
+        Effect.sync(() => {
+          deleteClaudeLocalSession(configDir, sessionId);
+        }),
     } satisfies ProviderInstance;
   }),
 };

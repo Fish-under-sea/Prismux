@@ -1789,6 +1789,26 @@ export const AcpRegistryDriver: ProviderDriver<
         spawner,
         random,
       }),
+      deleteNativeSession: ({ cwd, sessionId }) =>
+        provideAcpManagementServices(
+          deleteAcpRegistrySession({
+            instanceId,
+            settings: effectiveConfig,
+            cwd,
+            environment: processEnvironment,
+            sessionId,
+          }),
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderDriverError({
+                driver: DRIVER_KIND,
+                instanceId,
+                detail: cause.message,
+                cause,
+              }),
+          ),
+        ),
       acpSessionManagement: {
         listSessions: ({ cwd, cursor }) =>
           provideAcpManagementServices(

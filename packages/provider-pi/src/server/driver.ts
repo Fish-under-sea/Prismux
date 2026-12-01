@@ -11,7 +11,11 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderLatestVersions from "@prismux/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
-import { piUsageReader } from "./usage.ts";
+import { piHome, piUsageReader, resolvePiSessionsDir } from "./usage.ts";
+import { deletePiLocalSession } from "@prismux/provider-core/server/safeLocalSessionDelete";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
+import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
+import { PI_ARGUMENTS_WITH_VALUES, resolvePiLaunchArgs } from "./mcpInjection.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
 import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@prismux/provider-core/server/errors";
@@ -236,6 +240,29 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
             ),
       orchestrationAdapter,
       textGeneration,
+      deleteNativeSession: Effect.fn("deleteNativeSession")(function* ({ sessionId }) {
+        const hostHome = yield* HostProcess.HomeDirectory;
+        const hostPlatform = yield* HostProcess.Platform;
+        const launchHome = piHome(processEnv, hostHome, hostPlatform);
+        const allowedRoots: Array<string> = [
+          resolvePiSessionsDir(processEnv, launchHome, pathService),
+        ];
+        const resolvedArgs = resolvePiLaunchArgs(effectiveConfig.launchArgs);
+        if (resolvedArgs.ok) {
+          for (let index = 0; index < resolvedArgs.args.length; index += 1) {
+            const arg = resolvedArgs.args[index];
+            if (arg === undefined || !PI_ARGUMENTS_WITH_VALUES.has(arg)) continue;
+            index += 1;
+            if (arg === "--session-dir" && resolvedArgs.args[index]) {
+              const expanded = expandHomePath(resolvedArgs.args[index]!, launchHome);
+              if (pathService.isAbsolute(expanded)) {
+                allowedRoots.push(pathService.resolve(expanded));
+              }
+            }
+          }
+        }
+        deletePiLocalSession(allowedRoots, sessionId);
+      }),
     } satisfies ProviderInstance;
   }),
 };
