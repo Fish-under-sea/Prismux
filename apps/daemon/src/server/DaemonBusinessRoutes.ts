@@ -28,6 +28,7 @@ import {
   commitObsidianImportPlan,
   planObsidianImport,
   type ObsidianAgentCurator,
+  type ObsidianPlanProgressEvent,
   type SqliteMemoryStore,
 } from "@prismux/memory-core";
 import {
@@ -661,6 +662,24 @@ export class DaemonBusinessService {
     readonly catalog: OfficialPluginCatalog | null;
     readonly sourceUsed?: string;
   } | null = null;
+  private obsidianPlanProgress: ObsidianPlanProgressEvent = {
+    active: false,
+    stage: "idle",
+    message: "",
+    scannedFiles: 0,
+    totalFiles: 0,
+    validNotes: 0,
+    currentBatch: 0,
+    totalBatches: 0,
+    curatedSoFar: 0,
+    startedAt: 0,
+    updatedAt: 0,
+  };
+
+  getObsidianPlanProgress(trustedCallerScope: CallerScope): ObsidianPlanProgressEvent {
+    assertOwnerChief(trustedCallerScope, "/v1/memory/import-obsidian/progress");
+    return { ...this.obsidianPlanProgress };
+  }
 
   constructor(ctx: DaemonBusinessContext) {
     this.ctx = ctx;
@@ -1016,6 +1035,9 @@ export class DaemonBusinessService {
           agentCurator,
           agentTimeoutMs: 90_000,
           ...(defaultCuratorLabel ? { curatorLabel: defaultCuratorLabel } : {}),
+          onProgress: (event) => {
+            this.obsidianPlanProgress = event;
+          },
         },
       );
 

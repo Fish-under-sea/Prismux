@@ -3,13 +3,14 @@ import {
   CheckCircle2Icon,
   CheckSquareIcon,
   FolderOpenIcon,
+  Loader2Icon,
   ShieldAlertIcon,
   SparklesIcon,
   SquareIcon,
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
-import { memo, useCallback, useMemo, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type RefObject } from "react";
 
 import { SETTINGS_CONTROL_SM, SettingsRow } from "../../components/settings/settingsLayout";
 import { Badge } from "../../components/ui/badge";
@@ -81,6 +82,28 @@ const CURATED_KIND_META: Readonly<
   knowledge: { label: "知识事实", variant: "outline" },
 };
 
+interface ObsidianLiveProgress {
+  readonly active: boolean;
+  readonly stage: "idle" | "scanning" | "filtering" | "curating" | "deduplicating" | "done" | "error";
+  readonly message: string;
+  readonly scannedFiles: number;
+  readonly totalFiles: number;
+  readonly validNotes: number;
+  readonly currentBatch: number;
+  readonly totalBatches: number;
+  readonly curatedSoFar: number;
+}
+
+const OBSIDIAN_FLOW_STEPS: ReadonlyArray<{
+  readonly key: "scanning" | "filtering" | "curating" | "deduplicating";
+  readonly label: string;
+}> = [
+  { key: "scanning", label: "扫描笔记" },
+  { key: "filtering", label: "过滤脱敏" },
+  { key: "curating", label: "主秘书提炼" },
+  { key: "deduplicating", label: "去重汇总" },
+];
+
 export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
   daemon,
   secretaryName,
@@ -119,6 +142,41 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
   const [items, setItems] = useState<DaemonObsidianCuratedItemDto[]>([]);
   const [commitReport, setCommitReport] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [liveProgress, setLiveProgress] = useState<ObsidianLiveProgress | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!planning) {
+      setLiveProgress(null);
+      setElapsedSec(0);
+      return;
+    }
+    const startedAt = Date.now();
+    setElapsedSec(0);
+    let cancelled = false;
+    const tick = setInterval(() => {
+      if (!cancelled) {
+        setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+      }
+    }, 1000);
+    const poll = setInterval(() => {
+      void daemon
+        .requestJson<ObsidianLiveProgress>("/v1/memory/import-obsidian/progress")
+        .then((snap) => {
+          if (!cancelled && snap && typeof snap.stage === "string") {
+            setLiveProgress(snap);
+          }
+        })
+        .catch(() => {
+          // Best-effort live progress poll
+        });
+    }, 700);
+    return () => {
+      cancelled = true;
+      clearInterval(tick);
+      clearInterval(poll);
+    };
+  }, [daemon, planning]);
 
   const selectedCount = useMemo(() => items.filter((item) => item.selected).length, [items]);
 
@@ -429,6 +487,72 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
                 : "本地结构化扫描预览"}
           </Button>
         </div>
+
+        {planning ? (
+          <div
+            data-pmx-obsidian-live-progress=""
+            className="space-y-2.5 rounded-xl border border-primary/25 bg-primary/[0.04] p-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                <Loader2Icon className="size-3.5 animate-spin text-primary" />
+                <span>
+                  {liveProgress?.message ||
+                    (useAgentCuration
+                      ? `正在连接主秘书 ${effectiveSecretaryName} · ${committedProviderLabel} 并扫描笔记库…`
+                      : "正在扫描并结构化整理本地 Obsidian 笔记…")}
+                </span>
+              </span>
+              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                已耗时 {elapsedSec}s
+                {liveProgress && liveProgress.totalFiles > 0
+                  ? ` · ${liveProgress.scannedFiles}/${liveProgress.totalFiles} 篇`
+                  : ""}
+                {liveProgress && liveProgress.totalBatches > 0
+                  ? ` · 第 ${liveProgress.currentBatch}/${liveProgress.totalBatches} 批`
+                  : ""}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {OBSIDIAN_FLOW_STEPS.map((step, idx) => {
+                const activeOrder = liveProgress
+                  ? OBSIDIAN_FLOW_STEPS.findIndex((s) => s.key === liveProgress.stage)
+                  : 0;
+                const resolvedOrder =
+                  liveProgress?.stage === "done"
+                    ? OBSIDIAN_FLOW_STEPS.length
+                    : activeOrder >= 0
+                      ? activeOrder
+                      : 0;
+                const isDone = idx < resolvedOrder;
+                const isCurrent = idx === resolvedOrder;
+                return (
+                  <div
+                    key={step.key}
+                    className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] transition-colors ${
+                      isDone
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                        : isCurrent
+                          ? "border-primary/45 bg-primary/12 font-medium text-foreground"
+                          : "border-border/50 bg-background/40 text-muted-foreground/75"
+                    }`}
+                  >
+                    {isDone ? (
+                      <CheckCircle2Icon className="size-3 shrink-0 text-emerald-500" />
+                    ) : isCurrent ? (
+                      <Loader2Icon className="size-3 shrink-0 animate-spin text-primary" />
+                    ) : (
+                      <span className="inline-flex size-3 shrink-0 items-center justify-center rounded-full border border-current text-[9px] font-mono">
+                        {idx + 1}
+                      </span>
+                    )}
+                    <span className="truncate">{step.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
 
         {plan ? (
           <div

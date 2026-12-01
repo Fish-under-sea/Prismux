@@ -24,11 +24,35 @@ import {
 } from "./ObsidianImporter.js";
 import type { MemoryStore } from "./types.js";
 
-const MAX_PLAN_NOTES_FOR_AGENT = 48;
-const MAX_NOTE_DIGEST_CHARS = 1800;
+const MAX_PLAN_NOTES_FOR_AGENT = 60;
+const AGENT_CURATION_BATCH_SIZE = 20;
+const MAX_NOTE_DIGEST_CHARS = 1200;
 const MAX_SUMMARY_CHARS = 420;
 const MAX_TITLE_CHARS = 88;
-const DEFAULT_AGENT_CURATION_TIMEOUT_MS = 25_000;
+const DEFAULT_AGENT_CURATION_TIMEOUT_MS = 90_000;
+
+export type ObsidianPlanProgressStage =
+  | "idle"
+  | "scanning"
+  | "filtering"
+  | "curating"
+  | "deduplicating"
+  | "done"
+  | "error";
+
+export interface ObsidianPlanProgressEvent {
+  readonly active: boolean;
+  readonly stage: ObsidianPlanProgressStage;
+  readonly message: string;
+  readonly scannedFiles: number;
+  readonly totalFiles: number;
+  readonly validNotes: number;
+  readonly currentBatch: number;
+  readonly totalBatches: number;
+  readonly curatedSoFar: number;
+  readonly startedAt: number;
+  readonly updatedAt: number;
+}
 
 export interface ScannedObsidianNoteDigest {
   readonly sourceFile: string;
@@ -70,6 +94,7 @@ export interface ObsidianPlanOptions {
   readonly agentCurator?: ObsidianAgentCurator;
   readonly agentTimeoutMs?: number;
   readonly curatorLabel?: string;
+  readonly onProgress?: (event: ObsidianPlanProgressEvent) => void;
 }
 
 interface SecretRedactionResult {
@@ -706,12 +731,43 @@ export async function planObsidianImport(
   const defaultNamespace: MemoryNamespace = explicitNamespace ?? "private/chief";
   const useAgentCuration = request.useAgentCuration !== false;
 
+  const startedAt = Date.now();
+  const emitProgress = (
+    stage: ObsidianPlanProgressStage,
+    message: string,
+    extra: Partial<
+      Pick<
+        ObsidianPlanProgressEvent,
+        "active" | "scannedFiles" | "totalFiles" | "validNotes" | "currentBatch" | "totalBatches" | "curatedSoFar"
+      >
+    > = {}
+  ): void => {
+    options.onProgress?.({
+      active: extra.active ?? (stage !== "done" && stage !== "error" && stage !== "idle"),
+      stage,
+      message,
+      scannedFiles: extra.scannedFiles ?? 0,
+      totalFiles: extra.totalFiles ?? 0,
+      validNotes: extra.validNotes ?? 0,
+      currentBatch: extra.currentBatch ?? 0,
+      totalBatches: extra.totalBatches ?? 0,
+      curatedSoFar: extra.curatedSoFar ?? 0,
+      startedAt,
+      updatedAt: Date.now()
+    });
+  };
+
+  emitProgress("scanning", "正在扫描本地 Obsidian Markdown 笔记…");
   const vaultStats = await stat(vaultPath);
   if (!vaultStats.isDirectory()) {
+    emitProgress("error", `目录无效：${vaultPath}`, { active: false });
     throw new Error(`Obsidian vaultPath is not a directory: "${vaultPath}"`);
   }
 
   const files = await collectObsidianMarkdownFiles(vaultPath);
+  emitProgress("filtering", `已发现 ${files.length} 篇 Markdown 笔记，正在过滤空模板并脱敏敏感凭据…`, {
+    totalFiles: files.length
+  });
 
   const warnings: string[] = [];
   const digests: ScannedObsidianNoteDigest[] = [];
@@ -722,6 +778,17 @@ export async function planObsidianImport(
 
   for (const file of files) {
     scannedFiles += 1;
+    if (scannedFiles % 25 === 0 || scannedFiles === files.length) {
+      emitProgress(
+        "filtering",
+        `正在读取与脱敏笔记（${scannedFiles} / ${files.length} 篇）…`,
+        {
+          scannedFiles,
+          totalFiles: files.length,
+          validNotes: digests.length
+        }
+      );
+    }
     let rawContent: string;
     try {
       rawContent = await readFile(file.absPath, "utf8");
@@ -791,121 +858,181 @@ export async function planObsidianImport(
   let deduplicatedCount = 0;
 
   if (digests.length > 0 && useAgentCuration && options.agentCurator) {
-    const timeoutMs = Math.max(1000, options.agentTimeoutMs ?? DEFAULT_AGENT_CURATION_TIMEOUT_MS);
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error("Agent curation timed out")), timeoutMs);
-    try {
-      const agentResult = await options.agentCurator({
-        vaultPath,
-        defaultNamespace,
-        notes: digests.slice(0, MAX_PLAN_NOTES_FOR_AGENT),
-        ...(request.provider ? { provider: request.provider } : {}),
-        ...(request.model ? { model: request.model } : {}),
-        signal: controller.signal
-      });
+    const perBatchTimeoutMs = Math.max(
+      1000,
+      options.agentTimeoutMs ?? DEFAULT_AGENT_CURATION_TIMEOUT_MS
+    );
+    const agentEligible = digests.slice(0, MAX_PLAN_NOTES_FOR_AGENT);
+    const batches: ScannedObsidianNoteDigest[][] = [];
+    for (let i = 0; i < agentEligible.length; i += AGENT_CURATION_BATCH_SIZE) {
+      batches.push(agentEligible.slice(i, i + AGENT_CURATION_BATCH_SIZE));
+    }
 
-      if (agentResult && agentResult.items.length > 0) {
-        if (agentResult.curatorLabel) {
-          curatorLabel = agentResult.curatorLabel;
+    const noteByPath = new Map(digests.map((note) => [note.sourceFile, note] as const));
+    const normalizedFromAgent: ObsidianCuratedItem[] = [];
+    const fallbackDigestsForFailedBatches: ScannedObsidianNoteDigest[] = [];
+    const totalBatches = batches.length;
+
+    for (let batchIdx = 0; batchIdx < batches.length; batchIdx += 1) {
+      const batch = batches[batchIdx]!;
+      emitProgress(
+        "curating",
+        totalBatches > 1
+          ? `主秘书 ${curatorLabel ?? "Agent"} 正在分批提炼记忆（第 ${batchIdx + 1} / ${totalBatches} 批，共 ${batch.length} 篇）…`
+          : `主秘书 ${curatorLabel ?? "Agent"} 正在智能提炼 ${batch.length} 篇有效笔记…`,
+        {
+          scannedFiles,
+          totalFiles: files.length,
+          validNotes: digests.length,
+          currentBatch: batchIdx + 1,
+          totalBatches,
+          curatedSoFar: normalizedFromAgent.length
         }
-        if (agentResult.warnings) {
-          warnings.push(...agentResult.warnings);
-        }
-
-        const noteByPath = new Map(digests.map((note) => [note.sourceFile, note] as const));
-        const normalizedFromAgent: ObsidianCuratedItem[] = [];
-
-        for (const proposal of agentResult.items) {
-          const titleRedacted = redactSensitiveCredentials(proposal.title);
-          const summaryRedacted = redactSensitiveCredentials(proposal.summary);
-          const extraSecrets = titleRedacted.count + summaryRedacted.count;
-          totalRedactedSecrets += extraSecrets;
-
-          const cleanTitle = clampText(titleRedacted.text, MAX_TITLE_CHARS);
-          const cleanSummary = clampText(summaryRedacted.text, MAX_SUMMARY_CHARS);
-          if (isNoiseOrEmptyTemplateNote(cleanSummary, cleanTitle)) {
-            filteredNoiseCount += 1;
-            continue;
-          }
-
-          const matchedSource =
-            proposal.sourceFile && noteByPath.has(proposal.sourceFile)
-              ? proposal.sourceFile
-              : (proposal.sourceFile?.trim() || digests[0]!.sourceFile);
-          const sourceDigest = noteByPath.get(matchedSource);
-          const nsCandidate = proposal.namespace?.trim();
-          const namespace: MemoryNamespace =
-            explicitNamespace !== undefined
-              ? explicitNamespace
-              : nsCandidate && isValidMemoryNamespace(nsCandidate)
-                ? nsCandidate
-                : (sourceDigest?.namespace ?? defaultNamespace);
-
-          const kind = normalizeObsidianCuratedKind(
-            proposal.kind,
-            `${cleanTitle} ${cleanSummary}`
-          );
-          const tags = [
-            ...new Set([
-              ...(proposal.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
-              ...(sourceDigest?.tags ?? [])
-            ])
-          ].slice(0, 6);
-
-          normalizedFromAgent.push({
-            id: buildStableCandidateId(matchedSource, cleanTitle, cleanSummary),
-            title: cleanTitle,
-            summary: cleanSummary,
-            kind,
-            namespace,
-            tags,
-            sourceFile: matchedSource,
-            selected: true,
-            curationSource: "agent",
-            importance:
-              proposal.importance ??
-              sourceDigest?.importance ??
-              (kind === "preference" || kind === "decision" ? 0.82 : 0.68),
-            ...((sourceDigest?.redactedSecretCount ?? 0) + extraSecrets > 0
-              ? { redactedSecretCount: (sourceDigest?.redactedSecretCount ?? 0) + extraSecrets }
-              : {})
-          });
-        }
-
-        if (normalizedFromAgent.length > 0) {
-          // If vault had more notes than agent batch cap, curate remaining via fallback and merge cleanly.
-          let combined = normalizedFromAgent;
-          if (digests.length > MAX_PLAN_NOTES_FOR_AGENT) {
-            const overflow = curateNotesWithStructuredFallback(
-              digests.slice(MAX_PLAN_NOTES_FOR_AGENT)
-            );
-            filteredNoiseCount += overflow.filteredNoiseCount;
-            deduplicatedCount += overflow.deduplicatedCount;
-            combined = [...normalizedFromAgent, ...overflow.items];
-          }
-          const deduped = deduplicateCuratedItems(combined);
-          finalItems = deduped.items;
-          deduplicatedCount += deduped.deduplicatedCount;
-          curationSource = "agent";
-        }
-      } else if (agentResult?.warnings && agentResult.warnings.length > 0) {
-        if (agentResult.curatorLabel) {
-          curatorLabel = agentResult.curatorLabel;
-        }
-        warnings.push(...agentResult.warnings);
-      }
-    } catch (error) {
-      warnings.push(
-        `Agent 智能整理不可用，已平滑回退至本地结构化语义整理：${
-          error instanceof Error ? error.message : String(error)
-        }`
       );
-    } finally {
-      clearTimeout(timer);
+
+      const controller = new AbortController();
+      const timer = setTimeout(
+        () => controller.abort(new Error("Agent curation timed out")),
+        perBatchTimeoutMs
+      );
+      try {
+        const agentResult = await options.agentCurator({
+          vaultPath,
+          defaultNamespace,
+          notes: batch,
+          ...(request.provider ? { provider: request.provider } : {}),
+          ...(request.model ? { model: request.model } : {}),
+          signal: controller.signal
+        });
+
+        if (agentResult?.curatorLabel) {
+          curatorLabel = agentResult.curatorLabel;
+        }
+        if (agentResult?.warnings && agentResult.warnings.length > 0) {
+          for (const w of agentResult.warnings) {
+            if (!warnings.includes(w)) warnings.push(w);
+          }
+        }
+
+        if (agentResult && agentResult.items.length > 0) {
+          for (const proposal of agentResult.items) {
+            const titleRedacted = redactSensitiveCredentials(proposal.title);
+            const summaryRedacted = redactSensitiveCredentials(proposal.summary);
+            const extraSecrets = titleRedacted.count + summaryRedacted.count;
+            totalRedactedSecrets += extraSecrets;
+
+            const cleanTitle = clampText(titleRedacted.text, MAX_TITLE_CHARS);
+            const cleanSummary = clampText(summaryRedacted.text, MAX_SUMMARY_CHARS);
+            if (isNoiseOrEmptyTemplateNote(cleanSummary, cleanTitle)) {
+              filteredNoiseCount += 1;
+              continue;
+            }
+
+            const matchedSource =
+              proposal.sourceFile && noteByPath.has(proposal.sourceFile)
+                ? proposal.sourceFile
+                : (proposal.sourceFile?.trim() || batch[0]!.sourceFile);
+            const sourceDigest = noteByPath.get(matchedSource);
+            const nsCandidate = proposal.namespace?.trim();
+            const namespace: MemoryNamespace =
+              explicitNamespace !== undefined
+                ? explicitNamespace
+                : nsCandidate && isValidMemoryNamespace(nsCandidate)
+                  ? nsCandidate
+                  : (sourceDigest?.namespace ?? defaultNamespace);
+
+            const kind = normalizeObsidianCuratedKind(
+              proposal.kind,
+              `${cleanTitle} ${cleanSummary}`
+            );
+            const tags = [
+              ...new Set([
+                ...(proposal.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+                ...(sourceDigest?.tags ?? [])
+              ])
+            ].slice(0, 6);
+
+            normalizedFromAgent.push({
+              id: buildStableCandidateId(matchedSource, cleanTitle, cleanSummary),
+              title: cleanTitle,
+              summary: cleanSummary,
+              kind,
+              namespace,
+              tags,
+              sourceFile: matchedSource,
+              selected: true,
+              curationSource: "agent",
+              importance:
+                proposal.importance ??
+                sourceDigest?.importance ??
+                (kind === "preference" || kind === "decision" ? 0.82 : 0.68),
+              ...((sourceDigest?.redactedSecretCount ?? 0) + extraSecrets > 0
+                ? { redactedSecretCount: (sourceDigest?.redactedSecretCount ?? 0) + extraSecrets }
+                : {})
+            });
+          }
+        } else {
+          fallbackDigestsForFailedBatches.push(...batch);
+          // If the very first batch returned no items (e.g. CLI unavailable/auth error), stop batching early.
+          if (batchIdx === 0 && batches.length > 1) {
+            for (let rest = 1; rest < batches.length; rest += 1) {
+              fallbackDigestsForFailedBatches.push(...batches[rest]!);
+            }
+            break;
+          }
+        }
+      } catch (error) {
+        const msg = `Agent 智能整理不可用，已平滑回退至本地结构化语义整理：${
+          error instanceof Error ? error.message : String(error)
+        }`;
+        if (!warnings.includes(msg)) warnings.push(msg);
+        fallbackDigestsForFailedBatches.push(...batch);
+        if (batchIdx === 0 && batches.length > 1) {
+          for (let rest = 1; rest < batches.length; rest += 1) {
+            fallbackDigestsForFailedBatches.push(...batches[rest]!);
+          }
+          break;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    if (normalizedFromAgent.length > 0) {
+      emitProgress("deduplicating", "正在合并批次结果并执行语义去重…", {
+        scannedFiles,
+        totalFiles: files.length,
+        validNotes: digests.length,
+        currentBatch: totalBatches,
+        totalBatches,
+        curatedSoFar: normalizedFromAgent.length
+      });
+      const overflowDigests = [
+        ...fallbackDigestsForFailedBatches,
+        ...(digests.length > MAX_PLAN_NOTES_FOR_AGENT
+          ? digests.slice(MAX_PLAN_NOTES_FOR_AGENT)
+          : [])
+      ];
+      let combined = normalizedFromAgent;
+      if (overflowDigests.length > 0) {
+        const overflow = curateNotesWithStructuredFallback(overflowDigests);
+        filteredNoiseCount += overflow.filteredNoiseCount;
+        deduplicatedCount += overflow.deduplicatedCount;
+        combined = [...normalizedFromAgent, ...overflow.items];
+      }
+      const deduped = deduplicateCuratedItems(combined);
+      finalItems = deduped.items;
+      deduplicatedCount += deduped.deduplicatedCount;
+      curationSource = "agent";
     }
   }
 
   if (finalItems.length === 0 && digests.length > 0) {
+    emitProgress("deduplicating", "正在执行本地结构化语义提炼与去重…", {
+      scannedFiles,
+      totalFiles: files.length,
+      validNotes: digests.length
+    });
     const fallback = curateNotesWithStructuredFallback(digests);
     finalItems = fallback.items;
     filteredNoiseCount += fallback.filteredNoiseCount;
@@ -924,6 +1051,14 @@ export async function planObsidianImport(
     redactedSecretCount: totalRedactedSecrets,
     skippedFiles
   };
+
+  emitProgress("done", `整理完成：扫描 ${scannedFiles} 篇，生成 ${finalItems.length} 条候选记忆。`, {
+    active: false,
+    scannedFiles,
+    totalFiles: files.length,
+    validNotes: digests.length,
+    curatedSoFar: finalItems.length
+  });
 
   return {
     ok: true,

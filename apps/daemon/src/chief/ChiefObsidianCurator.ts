@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -145,30 +145,63 @@ function getCuratorCliExtraSearchDirs(): string[] {
   return dirs;
 }
 
+function readJsonStringFieldSafe(filePath: string, field: string): string | undefined {
+  try {
+    if (!existsSync(filePath)) return undefined;
+    const raw = readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const value = (parsed as Record<string, unknown>)[field];
+      if (typeof value === "string" && value.trim().length > 0 && existsSync(value.trim())) {
+        return value.trim();
+      }
+    }
+  } catch {
+    // Ignore malformed locator files
+  }
+  return undefined;
+}
+
 function resolveDshHomeDirForCurator(env: Record<string, string | undefined>): string | undefined {
   const explicit = env["DSH_HOME"]?.trim();
   if (explicit && existsSync(explicit)) {
     return explicit;
   }
   const home = homedir();
-  if (process.platform === "win32") {
-    const appData = env["APPDATA"]?.trim() || join(home, "AppData", "Roaming");
-    const candidates = [
-      join(appData, "DSH NEXT"),
-      join(appData, "DSH"),
-      join(appData, "DeepSeek Harness"),
-      join(home, ".dsh")
-    ];
-    for (const candidate of candidates) {
-      if (existsSync(candidate)) {
-        return candidate;
-      }
-    }
-  } else {
-    const dotDsh = join(home, ".dsh");
-    if (existsSync(dotDsh)) {
-      return dotDsh;
-    }
+  const dotDsh = join(home, ".dsh");
+  const configBaseDir =
+    process.platform === "win32"
+      ? env["APPDATA"]?.trim() || join(home, "AppData", "Roaming")
+      : process.platform === "darwin"
+        ? join(home, "Library", "Application Support")
+        : env["XDG_CONFIG_HOME"]?.trim() || join(home, ".config");
+
+  const nextFolders = ["DSH NEXT", "DSH Desktop Beta", "DeepSeek Harness", "DSH"];
+  for (const folder of nextFolders) {
+    const loc1 = readJsonStringFieldSafe(
+      join(configBaseDir, folder, "home", "desktop-next-location.json"),
+      "home"
+    );
+    if (loc1) return loc1;
+    const loc2 = readJsonStringFieldSafe(
+      join(configBaseDir, folder, "home", "desktop-next-last-home.json"),
+      "home"
+    );
+    if (loc2) return loc2;
+  }
+  for (const folder of ["DSH Desktop", "dsh-desktop"]) {
+    const stable = readJsonStringFieldSafe(
+      join(configBaseDir, folder, "data-directory", "state.json"),
+      "activeHome"
+    );
+    if (stable) return stable;
+  }
+  const nextEnvHome = env["DSH_DESKTOP_NEXT_HOME"]?.trim();
+  if (nextEnvHome && existsSync(nextEnvHome)) {
+    return nextEnvHome;
+  }
+  if (existsSync(dotDsh)) {
+    return dotDsh;
   }
   return undefined;
 }
@@ -211,22 +244,29 @@ function attachSafePipeErrorGuards(child: ChildProcess): void {
   });
 }
 
-function buildCuratorChildEnv(
+function applyExplicitEnvOverrides(
+  baseEnv: Record<string, string>,
   envOverrides?: Record<string, string | undefined>
 ): Record<string, string> {
-  const base = sanitizeChildEnv(process.env);
+  const merged = { ...baseEnv };
   if (envOverrides) {
     for (const [key, value] of Object.entries(envOverrides)) {
       if (value === undefined) {
-        delete base[key];
+        delete merged[key];
       } else {
-        base[key] = value;
+        merged[key] = value;
       }
     }
   }
-  base["NO_COLOR"] = "1";
-  base["FORCE_COLOR"] = "0";
-  return base;
+  merged["NO_COLOR"] = "1";
+  merged["FORCE_COLOR"] = "0";
+  return merged;
+}
+
+function buildCuratorChildEnv(
+  envOverrides?: Record<string, string | undefined>
+): Record<string, string> {
+  return applyExplicitEnvOverrides(sanitizeChildEnv(process.env), envOverrides);
 }
 
 /**
@@ -463,12 +503,15 @@ export function runSafeCliCapture(
     const spec = buildSafeCliSpawnSpec(invocation.executablePath, invocation.args, {
       env: childEnv
     });
+    // Re-apply explicit overrides (e.g. ELECTRON_RUN_AS_NODE=1 for packaged DSH Electron-as-Node CLI)
+    // because buildSafeCliSpawnSpec sanitizes host Electron vars by default.
+    const spawnEnv = applyExplicitEnvOverrides(spec.env, invocation.envOverrides);
 
     let child: ChildProcess;
     try {
       child = spawn(spec.file, spec.args, {
         cwd: invocation.cwd,
-        env: spec.env,
+        env: spawnEnv,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         windowsVerbatimArguments: spec.windowsVerbatimArguments
@@ -603,11 +646,14 @@ export function runHeadlessAcpSingleTurn(
     const spec = buildSafeCliSpawnSpec(invocation.executablePath, invocation.args, {
       env: childEnv
     });
+    // Re-apply explicit overrides (e.g. ELECTRON_RUN_AS_NODE=1 for packaged DSH Desktop CLI)
+    // after buildSafeCliSpawnSpec strips inherited host Electron variables.
+    const spawnEnv = applyExplicitEnvOverrides(spec.env, invocation.envOverrides);
 
     try {
       child = spawn(spec.file, spec.args, {
         cwd: invocation.cwd,
-        env: spec.env,
+        env: spawnEnv,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         windowsVerbatimArguments: spec.windowsVerbatimArguments
