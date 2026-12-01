@@ -146,14 +146,20 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import {
+  AGY_UNATTENDED_FORBIDDEN_CODE,
+  AGY_UNATTENDED_FORBIDDEN_MESSAGE,
   canonicalizeProviderAlias,
   DelegationSubscriptionGuardConfig,
   detectProviderFamily,
   evaluateDelegationSubscriptionGuard,
   isAntigravityTargetProvider,
+  isPersonalAntigravityInstanceId,
   normalizeProviderLookupKey,
   providerSearchMetadata,
   stripAcpPrefix,
+  SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+  SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
+  type DelegationGuardTargetProvider,
 } from "./DelegationSubscriptionGuard.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
@@ -2107,9 +2113,9 @@ const make = Effect.gen(function* () {
     "OrchestratorMcpService.assertDelegationAllowedByPolicy",
   )(function* (input: {
     readonly scope: McpInvocationScope;
-    readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+    readonly parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined;
     readonly parentRun?: Pick<OrchestrationV2Run, "userMessageId"> | undefined;
-    readonly targetProvider: ServerProvider;
+    readonly targetProvider: DelegationGuardTargetProvider;
     readonly cwd: string | undefined;
   }): Effect.fn.Return<void, OrchestratorMcpFailure> {
     const guardConfig = yield* resolveGuardConfig;
@@ -2726,6 +2732,41 @@ const make = Effect.gen(function* () {
       }
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
+      const providerInstances = yield* loadProviderInstanceConfigs();
+      const providers = yield* providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => []));
+      const selectedProvider = providers.find(
+        (candidate) => candidate.instanceId === modelSelection.instanceId,
+      );
+      const targetsPersonalAntigravity =
+        (selectedProvider !== undefined
+          ? isAntigravityTargetProvider(
+              selectedProvider,
+              providerInstances?.[modelSelection.instanceId],
+            )
+          : isPersonalAntigravityInstanceId(
+              modelSelection.instanceId,
+              providerInstances?.[modelSelection.instanceId],
+            )) ||
+        (bindToCurrentThread &&
+          parent !== undefined &&
+          (isPersonalAntigravityInstanceId(
+            parent.thread.modelSelection.instanceId,
+            providerInstances?.[parent.thread.modelSelection.instanceId],
+          ) ||
+            (parent.thread.providerInstanceId !== null &&
+              isPersonalAntigravityInstanceId(
+                parent.thread.providerInstanceId,
+                providerInstances?.[parent.thread.providerInstanceId],
+              ))));
+      if (targetsPersonalAntigravity) {
+        return yield* new OrchestratorMcpFailure({
+          code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+          reasonCode: AGY_UNATTENDED_FORBIDDEN_CODE,
+          settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
+          providerId: "antigravity",
+          message: AGY_UNATTENDED_FORBIDDEN_MESSAGE,
+        });
+      }
       // Never end on a lone high surrogate, which renders as a broken character.
       const derivedTitle = (input.prompt.split("\n")[0]?.trim() ?? "")
         .slice(0, 80)
@@ -3639,7 +3680,7 @@ const make = Effect.gen(function* () {
                 parent.thread.interactionMode,
                 request.interactionMode,
               );
-              if (request.prompt !== undefined && !isRetryOfAcceptedCreation) {
+              if (!isRetryOfAcceptedCreation) {
                 yield* assertDelegationAllowedByPolicy({
                   scope,
                   parent,
@@ -4025,6 +4066,31 @@ const make = Effect.gen(function* () {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread);
+
+      if (scope.thread !== undefined || scope.client !== undefined) {
+        const providers = yield* providerRegistry.getProviders.pipe(Effect.orElseSucceed(() => []));
+        const providerInstances = yield* loadProviderInstanceConfigs();
+        const targetInstanceId = target.thread.modelSelection.instanceId;
+        const matchedProvider = providers.find(
+          (candidate) => candidate.instanceId === targetInstanceId,
+        );
+        const targetInstanceConfig = providerInstances?.[targetInstanceId];
+        const targetProvider: DelegationGuardTargetProvider = matchedProvider ?? {
+          instanceId: targetInstanceId,
+          driver: (targetInstanceConfig?.driver ??
+            (canonicalizeProviderAlias(targetInstanceId) === "antigravity"
+              ? "antigravity"
+              : String(targetInstanceId))) as ServerProvider["driver"],
+          displayName: targetInstanceConfig?.displayName ?? String(targetInstanceId),
+          auth: { status: "authenticated" },
+        };
+        yield* assertDelegationAllowedByPolicy({
+          scope,
+          parent,
+          targetProvider,
+          cwd: target.thread.worktreePath ?? undefined,
+        });
+      }
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);

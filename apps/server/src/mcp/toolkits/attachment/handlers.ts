@@ -13,6 +13,7 @@ import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
+import { assertMcpDelegationAllowed } from "../../mcpDelegationPolicy.ts";
 import { dispatchFailure, newCommandId, readThread, unavailable } from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
@@ -89,12 +90,21 @@ export const layer = McpToolAccess.toLayer(
         (input) => [input.threadId],
         (input) =>
           Effect.gen(function* () {
-            const { caller, projection } = yield* readThread(input.threadId, ["messages"]);
+            const { scope, caller, threads, projection } = yield* readThread(input.threadId, [
+              "messages",
+            ]);
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",
                 message: "Unarchive the target thread before sending attachments.",
               });
+            yield* assertMcpDelegationAllowed({
+              scope,
+              caller,
+              threads,
+              targetInstanceId: projection.thread.modelSelection.instanceId,
+              cwd: projection.thread.worktreePath ?? undefined,
+            });
             const attachments = yield* resolveAttachmentReferences(
               input.attachments,
               projection.messages.flatMap((message) => message.attachments),

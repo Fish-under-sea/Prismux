@@ -1226,3 +1226,167 @@ it.effect("a run interrupted right after it reserves the task does not block the
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect(
+  "permanently blocks personal Antigravity (AGY_UNATTENDED_FORBIDDEN) across upsert, bound threads, setEnabled, runNow, scheduled runs, and webhooks",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const launches = yield* Ref.make(0);
+      const sends = yield* Ref.make(0);
+      const project = ProjectId.make("project:test");
+      const agyThread = ThreadId.make("thread:bound-agy");
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              launch: () =>
+                Ref.update(launches, (n) => n + 1).pipe(
+                  Effect.as({ threadId: ThreadId.make("thread:never"), resumed: false } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: (id) =>
+                Effect.succeed(
+                  id === agyThread
+                    ? ({
+                        projectId: project,
+                        archivedAt: null,
+                        deletedAt: null,
+                        providerInstanceId: ProviderInstanceId.make("antigravity"),
+                        modelSelection: {
+                          instanceId: ProviderInstanceId.make("antigravity"),
+                          model: "gemini-4-neon",
+                        },
+                      } as never)
+                    : null,
+                ),
+              sendToThread: () =>
+                Ref.update(sends, (n) => n + 1).pipe(
+                  Effect.as({ run: { id: "run:never", status: "running" } } as never),
+                ),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        // 1. Direct upsert targeting personal AGY is rejected even when disabled.
+        const directErr = yield* service
+          .upsert({
+            title: "AGY nightly",
+            prompt: "Run unattended",
+            enabled: false,
+            schedule: { type: "interval", everyMs: 60_000 },
+            projectId: project,
+            workspaceStrategy: { type: "root" },
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              model: "gemini-4-neon",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          })
+          .pipe(Effect.flip);
+        assert.include(directErr.message, "AGY_UNATTENDED_FORBIDDEN");
+
+        // 2. Upsert bound to an existing AGY thread is rejected even if input.modelSelection says codex.
+        const boundErr = yield* service
+          .upsert({
+            title: "Bound AGY task",
+            prompt: "Continue in AGY",
+            enabled: true,
+            schedule: { type: "interval", everyMs: 60_000 },
+            projectId: project,
+            threadId: agyThread,
+            threadMode: "continue",
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          })
+          .pipe(Effect.flip);
+        assert.include(boundErr.message, "AGY_UNATTENDED_FORBIDDEN");
+
+        // 3. Pre-existing legacy AGY rows in SQLite cannot be enabled, run manually, or triggered via webhook.
+        const now = "2026-09-09T12:00:00.000Z";
+        const legacyId = ScheduledTaskId.make("scheduled-task:legacy-agy");
+        yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+          task_id: legacyId,
+          title: "Legacy AGY",
+          prompt: "Legacy run",
+          enabled: 0,
+          schedule_json: '{"type":"interval","everyMs":60000}',
+          project_id: project,
+          thread_id: null,
+          workspace_strategy_json: '{"type":"root"}',
+          model_selection_json: '{"instanceId":"antigravity","model":"gemini-4-neon"}',
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_by: "user",
+          creation_source: "web",
+          created_at: now,
+          updated_at: now,
+          next_run_at: null,
+          last_run_at: null,
+          last_run_status: "never",
+          last_run_error: null,
+          run_count: 0,
+        })}`;
+
+        const enableErr = yield* service
+          .setEnabled({ id: legacyId, enabled: true })
+          .pipe(Effect.flip);
+        assert.include(enableErr.message, "AGY_UNATTENDED_FORBIDDEN");
+
+        const runNowErr = yield* service.runNow({ id: legacyId }).pipe(Effect.flip);
+        assert.include(runNowErr.message, "AGY_UNATTENDED_FORBIDDEN");
+
+        const webhookId = ScheduledTaskId.make("scheduled-task:legacy-agy-hook");
+        yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+          task_id: webhookId,
+          title: "Legacy AGY Webhook",
+          prompt: "Webhook run",
+          enabled: 1,
+          schedule_json: '{"type":"webhook","signature":null,"maxDeliveryAgeMinutes":null}',
+          project_id: project,
+          thread_id: null,
+          workspace_strategy_json: '{"type":"root"}',
+          model_selection_json: '{"instanceId":"antigravity","model":"gemini-4-neon"}',
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_by: "user",
+          creation_source: "web",
+          created_at: now,
+          updated_at: now,
+          next_run_at: null,
+          last_run_at: null,
+          last_run_status: "never",
+          last_run_error: null,
+          run_count: 0,
+          webhook_token: "secret-token-1234",
+        })}`;
+        const hookOutcome = yield* service.triggerWebhook({
+          hookId: webhookId,
+          token: "secret-token-1234",
+          method: "POST",
+          path: "/webhook",
+          headers: {},
+          query: "",
+          body: new Uint8Array(),
+          bodyText: "",
+        });
+        assert.equal(hookOutcome._tag, "blocked_by_policy");
+        assert.equal(yield* Ref.get(launches), 0);
+        assert.equal(yield* Ref.get(sends), 0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

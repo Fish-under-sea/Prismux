@@ -11,6 +11,9 @@ import * as Context from "effect/Context";
 
 export const SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE =
   "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED" as const;
+export const AGY_UNATTENDED_FORBIDDEN_CODE = "AGY_UNATTENDED_FORBIDDEN" as const;
+export const AGY_UNATTENDED_FORBIDDEN_MESSAGE =
+  "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (AGY_UNATTENDED_FORBIDDEN): Unattended / cron / overnight_factory / scheduled task / webhook runs are permanently blocked from using personal Antigravity (AGY), even when the risk waiver is signed. Use DSH, API-key Codex/Claude, or a local provider instead.";
 export const SUBSCRIPTION_WAIVER_SETTINGS_ROUTE =
   "/settings/providers#subscription-risk-waiver" as const;
 
@@ -393,6 +396,31 @@ export function isAntigravityTargetProvider(
   instanceConfig?: ProviderInstanceConfig,
 ): boolean {
   return detectProviderFamily(provider, instanceConfig) === "antigravity";
+}
+
+/**
+ * Returns true if a provider instance id (plus optional configured instance definition)
+ * resolves to personal Antigravity (AGY). Used by unattended chokepoints such as
+ * ScheduledTaskService and MCP scheduled-task creation.
+ */
+export function isPersonalAntigravityInstanceId(
+  instanceId: string | null | undefined,
+  instanceConfig?: ProviderInstanceConfig,
+): boolean {
+  if (typeof instanceId !== "string" || instanceId.trim().length === 0) {
+    return false;
+  }
+  const driver =
+    instanceConfig?.driver ??
+    (canonicalizeProviderAlias(instanceId) === "antigravity" ? "antigravity" : instanceId);
+  return isAntigravityTargetProvider(
+    {
+      instanceId: instanceId as ServerProvider["instanceId"],
+      driver: driver as ServerProvider["driver"],
+      displayName: instanceConfig?.displayName ?? instanceId,
+    },
+    instanceConfig,
+  );
 }
 
 function readCaseInsensitiveEnv(

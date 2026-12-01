@@ -9,6 +9,7 @@ import {
   deleteClaudeLocalSession,
   deleteCodexLocalSession,
   deletePiLocalSession,
+  isSafeSessionSegment,
 } from "./safeLocalSessionDelete.ts";
 
 const tempDirs: Array<string> = [];
@@ -80,5 +81,58 @@ describe("safeLocalSessionDelete", () => {
     // Empty immediate subdir inside sessionsDir is tidied, root sessionsDir stays intact
     expect(NodeFS.existsSync(NodePath.dirname(insideFile))).toBe(false);
     expect(NodeFS.existsSync(sessionsDir)).toBe(true);
+  });
+
+  it("rejects Windows reserved device names, NTFS ADS colons, and trailing dots", () => {
+    for (const unsafe of [
+      "CON",
+      "nul",
+      "PRN",
+      "AUX",
+      "COM1",
+      "com9",
+      "LPT1",
+      "lpt9",
+      "CON.jsonl",
+      "NUL.txt",
+      "sess:ads",
+      "sess-1234:stream",
+      "sess-1234.",
+      "..",
+      "a/b",
+      "a\\b",
+    ]) {
+      expect(isSafeSessionSegment(unsafe)).toBe(false);
+    }
+
+    const home = createTempDir("win-guard-del-");
+    expect(deleteClaudeLocalSession(home, "CON").deleted).toBe(false);
+    expect(deleteClaudeLocalSession(home, "sess:ads").deleted).toBe(false);
+    expect(deleteCodexLocalSession(home, "NUL").deleted).toBe(false);
+    expect(deleteCodexLocalSession(home, "COM1").deleted).toBe(false);
+    expect(deleteCodexLocalSession(home, "thr:ads").deleted).toBe(false);
+    expect(
+      deletePiLocalSession([NodePath.join(home, "sessions")], NodePath.join(home, "sessions", "CON.jsonl"))
+        .deleted,
+    ).toBe(false);
+    expect(
+      deletePiLocalSession(
+        [NodePath.join(home, "sessions")],
+        NodePath.join(home, "sessions", "sess:ads.jsonl"),
+      ).deleted,
+    ).toBe(false);
+  });
+
+  it("does not delete a Claude companion directory when no matching <sessionId>.jsonl exists", () => {
+    const home = createTempDir("claude-orphan-dir-");
+    const projectDir = NodePath.join(home, "projects", "proj-a");
+    const unrelatedDir = NodePath.join(projectDir, "sess-no-jsonl");
+    NodeFS.mkdirSync(unrelatedDir, { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(unrelatedDir, "keep.txt"), "important\n");
+
+    const result = deleteClaudeLocalSession(home, "sess-no-jsonl");
+    expect(result.deleted).toBe(false);
+    expect(NodeFS.existsSync(unrelatedDir)).toBe(true);
+    expect(NodeFS.existsSync(NodePath.join(unrelatedDir, "keep.txt"))).toBe(true);
   });
 });

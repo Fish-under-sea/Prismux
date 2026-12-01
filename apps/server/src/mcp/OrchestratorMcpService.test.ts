@@ -5831,6 +5831,9 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
   const makeHarness = (options: {
     readonly callerInstanceId?: ProviderInstanceId;
     readonly callerModel?: string;
+    readonly childInstanceId?: ProviderInstanceId;
+    readonly childModel?: string;
+    readonly withProject?: boolean;
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly refreshedProviders?: ReadonlyArray<ServerProvider>;
     readonly guardConfig?: DelegationSubscriptionGuardConfigShape;
@@ -5847,7 +5850,24 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
     let currentProviders = options.providers;
 
     const childProjection = {
-      thread: { id: childThreadId, title: "Child" },
+      thread: {
+        id: childThreadId,
+        projectId,
+        title: "Child",
+        archivedAt: null,
+        deletedAt: null,
+        ...(options.childInstanceId === undefined
+          ? {}
+          : {
+              providerInstanceId: options.childInstanceId,
+              modelSelection: {
+                instanceId: options.childInstanceId,
+                model: options.childModel ?? "default",
+              },
+            }),
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      },
       runs: [],
       contextTransfers: [],
       messages: [],
@@ -5864,6 +5884,7 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
           id: parentThreadId,
           projectId,
           title: "Cross-Agent Parent",
+          archivedAt: null,
           createdBy: options.createdBy ?? "user",
           creationSource: options.creationSource ?? "web",
           ...(options.threadTags === undefined ? {} : { tags: options.threadTags }),
@@ -5908,6 +5929,22 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
         hasReceipt: () => Effect.succeed(false),
         assertProviderInstanceEnabled: () => Effect.void,
         isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+        ...(options.childInstanceId === undefined
+          ? {}
+          : {
+              getThreadShell: (id) =>
+                Effect.succeed(
+                  (id === childThreadId
+                    ? childProjection.thread
+                    : buildParentProjection([]).thread) as never,
+                ),
+              getProjectThreadRecords: (req) =>
+                Effect.succeed(
+                  (req.threadId === childThreadId
+                    ? childProjection
+                    : buildParentProjection([])) as never,
+                ),
+            }),
         getThreadRecords: (threadId) =>
           Effect.succeed(
             threadId === parentThreadId
@@ -6007,7 +6044,21 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
           }),
       }),
       adapterRegistryLayer(options.providers.map((provider) => provider.instanceId)),
-      Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+      Layer.mock(ProjectService.ProjectService)({
+        getById: (requestedProjectId) =>
+          options.withProject === true && requestedProjectId === projectId
+            ? Effect.succeedSome({
+                id: projectId,
+                title: "Cross-Agent Project",
+                workspaceRoot: "/tmp/cross-agent-project",
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: "2026-10-18T00:00:00.000Z",
+                updatedAt: "2026-10-18T00:00:00.000Z",
+                deletedAt: null,
+              })
+            : Effect.succeedNone,
+      }),
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.mock(RemoteDelegation.RemoteDelegation)({}),
       Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -6399,6 +6450,78 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
           });
           assert.equal(res.providerInstanceId, claudeId);
         }).pipe(Effect.provide(unlockedHarness.layer));
+      }),
+  );
+
+  it.effect(
+    "blocks MCP bypasses: scheduleTask on AGY parent, promptless createThreads to AGY, and sendToThread to AGY without waiver",
+    () =>
+      Effect.gen(function* () {
+        // 1. scheduleTask from an AGY parent thread is permanently blocked (AGY_UNATTENDED_FORBIDDEN)
+        //    even if the subscription waiver is signed.
+        const agyParentHarness = makeHarness({
+          callerInstanceId: agyId,
+          callerModel: "gemini-4-neon",
+          withProject: true,
+          providers: standardProviders(),
+          guardConfig: {
+            waiverOverride: {
+              signed: true,
+              waiverVersion: "2026-04-20-v1",
+              signedAt: "2026-11-26T00:00:00.000Z",
+              allowAntigravityAsControlledAgent: true,
+              allowExternalSubscriptionAgentsInSwarm: true,
+            },
+          },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const scheduleErr = yield* service
+            .scheduleTask(makeScope(agyId), {
+              prompt: "Run daily with inherited AGY",
+              schedule: { type: "interval", everyMs: 60_000 },
+            })
+            .pipe(Effect.flip);
+          assert.equal(scheduleErr.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
+          assert.equal(scheduleErr.reasonCode, "AGY_UNATTENDED_FORBIDDEN");
+          assert.equal(scheduleErr.providerId, "antigravity");
+        }).pipe(Effect.provide(agyParentHarness.layer));
+
+        // 2. Promptless createThreads targeting AGY is blocked when waiver is unsigned.
+        const lockedHarness = makeHarness({
+          providers: standardProviders(),
+          childInstanceId: agyId,
+          childModel: "gemini-4-neon",
+        });
+        const scope = makeScope(codexId);
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const promptlessErr = yield* service
+            .createThreads(scope, {
+              threads: [
+                {
+                  title: "Empty AGY thread bypass attempt",
+                  target: yield* decodeTarget({ providerInstanceId: "agy" }),
+                },
+              ],
+              clientRequestId: "promptless-agy-bypass",
+            })
+            .pipe(Effect.flip);
+          assert.equal(promptlessErr.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
+          assert.equal(promptlessErr.reasonCode, "AGY_CONTROLLED_AGENT_LOCKED");
+
+          // 3. sendToThread targeting an existing AGY thread is also blocked when waiver is unsigned.
+          const sendErr = yield* service
+            .sendToThread(scope, {
+              threadId: childThreadId,
+              message: "Bypass sendToThread to AGY",
+              clientRequestId: "send-to-agy-bypass",
+            })
+            .pipe(Effect.flip);
+          assert.equal(sendErr.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
+          assert.equal(sendErr.reasonCode, "AGY_CONTROLLED_AGENT_LOCKED");
+          assert.equal(sendErr.providerId, "antigravity");
+        }).pipe(Effect.provide(lockedHarness.layer));
       }),
   );
 });

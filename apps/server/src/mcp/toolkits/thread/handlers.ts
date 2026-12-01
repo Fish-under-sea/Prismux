@@ -13,6 +13,7 @@ import { topOfPinnedRunOrderKey } from "@prismux/core-shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertMcpDelegationAllowed } from "../../mcpDelegationPolicy.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -201,9 +202,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const modelSelection = yield* required(input.modelSelection, "modelSelection");
         const {
+          scope,
+          caller,
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
+        // Gate switching any thread onto personal AGY / subscription OAuth (or cross-thread/client config).
+        const isSelfSameProvider =
+          caller !== undefined &&
+          caller.id === thread.id &&
+          modelSelection.instanceId === thread.modelSelection.instanceId;
+        if (!isSelfSameProvider) {
+          yield* assertMcpDelegationAllowed({
+            scope,
+            caller,
+            threads,
+            targetInstanceId: modelSelection.instanceId,
+            cwd: thread.worktreePath ?? undefined,
+          });
+        }
         const type = modelSelectionCommandType(thread.providerInstanceId, modelSelection);
         const result = yield* threads
           .dispatch({ type, threadId: thread.id, commandId: yield* newCommandId(), modelSelection })

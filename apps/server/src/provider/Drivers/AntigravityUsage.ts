@@ -112,6 +112,16 @@ const make = Effect.gen(function* () {
         }),
     });
     yield* writeBytesAtomically(cachePath, compressed);
+    // Clean up superseded v1 poisoned disk cache once v2 is safely persisted.
+    if (ANTIGRAVITY_DISK_CACHE_VERSION > 1) {
+      for (let legacy = 1; legacy < ANTIGRAVITY_DISK_CACHE_VERSION; legacy += 1) {
+        const legacyPath = path.join(
+          host.paths.stateDir,
+          `antigravity-usage-cache-v${legacy}.json.zst`,
+        );
+        yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
+      }
+    }
   }).pipe(
     Effect.catchCause(() =>
       Effect.sync(() => {
@@ -189,12 +199,12 @@ const make = Effect.gen(function* () {
     const conversationDirs = new Set<string>();
     for (const root of roots) {
       const resolvedRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-      const nested = path.join(resolvedRoot, "conversations");
-      const dir = (yield* fileSystem
-        .exists(nested)
-        .pipe(Effect.catchCause(() => Effect.succeed(false))))
-        ? nested
-        : resolvedRoot;
+      // Strictly scope Antigravity usage scans to `conversations/` subdirectories so we never
+      // walk sibling profile directories (`brain/`, `daemon/`, `sidecar_data/`) or config DBs.
+      const dir =
+        path.basename(resolvedRoot).toLowerCase() === "conversations"
+          ? resolvedRoot
+          : path.join(resolvedRoot, "conversations");
       conversationDirs.add(yield* fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => dir)));
     }
     const revisionBefore = getAntigravityUsageCacheRevision(cache);

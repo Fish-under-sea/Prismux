@@ -2,7 +2,8 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-const SAFE_SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,159}$/;
+const SAFE_SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{2,159}$/;
+const WINDOWS_RESERVED_DEVICE_NAME_PATTERN = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 
 export function isPathStrictlyInside(parentDir: string, candidatePath: string): boolean {
   const resolvedParent = NodePath.resolve(parentDir);
@@ -24,7 +25,11 @@ export function isSafeSessionSegment(segment: string): boolean {
     segment !== ".." &&
     !segment.includes("/") &&
     !segment.includes("\\") &&
+    !segment.includes(":") &&
     !segment.includes("\0") &&
+    !segment.endsWith(".") &&
+    !segment.endsWith(" ") &&
+    !WINDOWS_RESERVED_DEVICE_NAME_PATTERN.test(segment) &&
     SAFE_SESSION_ID_PATTERN.test(segment)
   );
 }
@@ -85,6 +90,7 @@ export function deleteClaudeLocalSession(
       continue;
     }
 
+    let deletedTranscriptInProject = false;
     const transcriptFile = NodePath.resolve(projectDir, `${trimmedId}.jsonl`);
     if (isPathStrictlyInside(projectDir, transcriptFile)) {
       try {
@@ -94,6 +100,7 @@ export function deleteClaudeLocalSession(
           if (isPathStrictlyInside(realProjectsRoot, realFile)) {
             NodeFS.unlinkSync(transcriptFile);
             deletedPaths.push(transcriptFile);
+            deletedTranscriptInProject = true;
           }
         }
       } catch {
@@ -102,7 +109,7 @@ export function deleteClaudeLocalSession(
     }
 
     const companionDir = NodePath.resolve(projectDir, trimmedId);
-    if (isPathStrictlyInside(projectDir, companionDir)) {
+    if (deletedTranscriptInProject && isPathStrictlyInside(projectDir, companionDir)) {
       try {
         const stat = NodeFS.lstatSync(companionDir);
         if (!stat.isSymbolicLink() && stat.isDirectory()) {
@@ -204,7 +211,13 @@ export function deletePiLocalSession(
   sessionFilePath: string,
 ): { readonly deleted: boolean; readonly deletedPaths: ReadonlyArray<string> } {
   const trimmedPath = sessionFilePath.trim();
-  if (trimmedPath.length === 0 || !trimmedPath.endsWith(".jsonl")) {
+  const baseName = NodePath.basename(trimmedPath);
+  if (
+    trimmedPath.length === 0 ||
+    !trimmedPath.endsWith(".jsonl") ||
+    baseName.includes(":") ||
+    WINDOWS_RESERVED_DEVICE_NAME_PATTERN.test(baseName)
+  ) {
     return { deleted: false, deletedPaths: [] };
   }
   const resolvedTarget = NodePath.resolve(trimmedPath);

@@ -59,6 +59,7 @@ import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService
 import * as ServerSettings from "../../serverSettings.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
+import { DelegationSubscriptionGuardConfig } from "../DelegationSubscriptionGuard.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
 import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
 import { dispatchFailure } from "../threadAccess.ts";
@@ -1688,3 +1689,172 @@ it.effect(
     );
   },
 );
+
+it.effect("prismux_thread_configure enforces AGY subscription waiver gate", () => {
+  const callerShell = McpToolAccessTestkit.liveThreadShell(threadId);
+  const callerProjection = McpToolAccessTestkit.idleThreadProjection(callerShell);
+  const lockedWaiver = {
+    signed: false,
+    waiverVersion: null,
+    signedAt: null,
+    allowAntigravityAsControlledAgent: false,
+    allowExternalSubscriptionAgentsInSwarm: false,
+  } as const;
+  const unlockedWaiver = {
+    signed: true,
+    waiverVersion: "2026-04-20-v1",
+    signedAt: "2026-12-01T00:00:00.000Z",
+    allowAntigravityAsControlledAgent: true,
+    allowExternalSubscriptionAgentsInSwarm: false,
+  } as const;
+  const threadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (id) => Effect.succeed(id === threadId ? callerShell : null),
+    getProjectThreadRecords: () => Effect.succeed(callerProjection),
+    getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
+    dispatch: () => Effect.succeed({ sequence: 42 } as never),
+  });
+
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const blocked = yield* server
+      .callTool({
+        name: "prismux_thread_configure",
+        arguments: {
+          threadId,
+          modelSelection: { instanceId: "antigravity", model: "gemini-4-neon" },
+        },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(declaredFailure(blocked)).toMatchObject({
+      code: "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED",
+      reasonCode: "AGY_CONTROLLED_AGENT_LOCKED",
+      providerId: "antigravity",
+    });
+
+    const allowed = yield* server
+      .callTool({
+        name: "prismux_thread_configure",
+        arguments: {
+          threadId,
+          modelSelection: { instanceId: "antigravity", model: "gemini-4-neon" },
+        },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+        Effect.provideService(DelegationSubscriptionGuardConfig, {
+          waiverOverride: unlockedWaiver,
+        }),
+      );
+    expect(allowed.isError).toBe(false);
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(threadsLayer),
+        Layer.provide(
+          Layer.succeed(DelegationSubscriptionGuardConfig, { waiverOverride: lockedWaiver }),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect("prismux_thread_send_attachments enforces AGY subscription waiver gate", () => {
+  const callerShell = McpToolAccessTestkit.liveThreadShell(threadId);
+  const agyThreadId = ThreadId.make("mcp-target-agy-thread");
+  const agyShell: OrchestrationV2ThreadShell = {
+    ...McpToolAccessTestkit.liveThreadShell(agyThreadId),
+    providerInstanceId: ProviderInstanceId.make("antigravity"),
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+    },
+  };
+  const agyProjection = {
+    ...McpToolAccessTestkit.idleThreadProjection(agyShell),
+    messages: [
+      {
+        attachments: [
+          ChatImageAttachment.make({
+            type: "image",
+            id: "owned-agy-image",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 12,
+          }),
+        ],
+      },
+    ],
+  };
+  const storedAgyAttachment = agyProjection.messages[0]!.attachments[0]!;
+  const callerProjection = McpToolAccessTestkit.idleThreadProjection(callerShell);
+  const lockedWaiver = {
+    signed: false,
+    waiverVersion: null,
+    signedAt: null,
+    allowAntigravityAsControlledAgent: false,
+    allowExternalSubscriptionAgentsInSwarm: false,
+  } as const;
+  const threadsLayer = Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (id) =>
+      Effect.succeed(id === agyThreadId ? agyShell : id === threadId ? callerShell : null),
+    getProjectThreadRecords: (req) =>
+      Effect.succeed(
+        (req.threadId === agyThreadId ? agyProjection : callerProjection) as never,
+      ),
+    getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
+    sendToThread: () =>
+      Effect.succeed({
+        run: { id: RunId.make("run:att"), status: "running" },
+        delivery: "started",
+      } as never),
+  });
+
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const blocked = yield* server
+      .callTool({
+        name: "prismux_thread_send_attachments",
+        arguments: {
+          threadId: agyThreadId,
+          message: "Bypass with attachment",
+          attachments: [storedAgyAttachment],
+        },
+      })
+      .pipe(
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(declaredFailure(blocked)).toMatchObject({
+      code: "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED",
+      reasonCode: "AGY_CONTROLLED_AGENT_LOCKED",
+      providerId: "antigravity",
+    });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(threadsLayer),
+        Layer.provide(
+          Layer.succeed(DelegationSubscriptionGuardConfig, { waiverOverride: lockedWaiver }),
+        ),
+        Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "pmx-mcp-att-agy-" })),
+        Layer.provide(
+          DocumentText.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+        Layer.provide(NodeCrypto.layer),
+      ),
+    ),
+  );
+});
