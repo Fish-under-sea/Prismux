@@ -1,9 +1,0 @@
-src/
-pkg/
-*.AppImage
-*.pkg.tar.zst
-.SRCINFO
-prismux-bin-*.png
-prismux-bin-*-LICENSE
-prismux-nightly-bin-*.png
-prismux-nightly-bin-*-LICENSE

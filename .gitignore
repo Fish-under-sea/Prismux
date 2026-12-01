@@ -20,7 +20,6 @@ release-mock/
 
 # Rust build artifacts
 native/**/target/
-apps/desktop-tauri/target/
 
 # Vite+ & local runtime caches
 .vite-plus/
