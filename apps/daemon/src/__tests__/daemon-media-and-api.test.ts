@@ -29,7 +29,7 @@ const { tmpdir } = NodeOS;
 const { join } = NodePath;
 const { after, test } = NodeTest;
 const { gzipSync } = NodeZlib;
-import { CHIEF_PROVIDER_KINDS, OFFICIAL_PLUGIN_IDS } from "@prismux/protocol";
+import { CHIEF_PROVIDER_KINDS, DEFAULT_APP_VERSION, OFFICIAL_PLUGIN_IDS } from "@prismux/protocol";
 import { WebSocketServer } from "ws";
 import {
   AppearanceConfigStore,
@@ -1525,13 +1525,13 @@ export function apply(ctx) {
     currentVersion: string;
     policy: { routePreference: string; includePrerelease: boolean };
   };
-  assert.equal(updaterStatus.currentVersion, "0.2.8-rc.3");
+  assert.equal(updaterStatus.currentVersion, DEFAULT_APP_VERSION);
   assert.equal(updaterStatus.policy.routePreference, "domestic");
   assert.equal(updaterStatus.policy.includePrerelease, false);
 
   const healthCheckRes = await fetch(`${ready.httpUrl}/health`);
   assert.equal(healthCheckRes.status, 200);
-  assert.equal(((await healthCheckRes.json()) as { version: string }).version, "0.2.8-rc.3");
+  assert.equal(((await healthCheckRes.json()) as { version: string }).version, DEFAULT_APP_VERSION);
 });
 
 test("Resilient cold-start: non-blocking T3 connect + /ws normalization + Electron protocol CORS + PRISMUX_CATALOG_PATH resolution", async () => {

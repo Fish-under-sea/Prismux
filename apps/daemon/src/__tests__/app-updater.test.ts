@@ -17,6 +17,7 @@ import { after, test } from "node:test";
 import { promisify } from "node:util";
 import { compareSemver } from "@prismux/cordis-kernel";
 import {
+  DEFAULT_APP_VERSION,
   DEFAULT_UPDATE_POLICY,
   type UpdateDownloadProgress,
   type UpdaterSseEventPayload,
@@ -707,7 +708,7 @@ test("AppUpdater supports Range resume, 302 redirects (max 6 hops), and customGh
   }
 });
 
-test("PrismuxDaemon integrates AppUpdater with 0.2.8-rc.3 default and exposes HTTP & RPC updater endpoints", async () => {
+test(`PrismuxDaemon integrates AppUpdater with ${DEFAULT_APP_VERSION} default and exposes HTTP & RPC updater endpoints`, async () => {
   const dataDir = makeTempDir("prismux-daemon-updater-");
   const daemon = new PrismuxDaemon({
     headless: true,
@@ -724,7 +725,7 @@ test("PrismuxDaemon integrates AppUpdater with 0.2.8-rc.3 default and exposes HT
     });
     assert.equal(statusRes.status, 200);
     const statusJson = (await statusRes.json()) as UpdaterStatusSnapshot;
-    assert.equal(statusJson.currentVersion, "0.2.8-rc.3");
+    assert.equal(statusJson.currentVersion, DEFAULT_APP_VERSION);
     assert.equal(statusJson.policy.routePreference, "auto");
     assert.equal(statusJson.policy.includePrerelease, true);
     assert.equal(statusJson.policy.customGhProxyPrefix, "");
