@@ -36,6 +36,7 @@ import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
+import { useDeviceSupportEnabled } from "~/state/device";
 import { PrismuxWallpaperQuickPanel } from "../../prismux/PrismuxWallpaperBridge";
 import { AgentAuxPanel } from "../../prismux/agentAux/AgentAuxPanel";
 import type { AgentAuxViewModel } from "../../prismux/agentAux/agentAux.logic";
@@ -50,6 +51,35 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+
+function DeviceSurfaceGate(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly surface: Extract<RightPanelSurface, { kind: "device" }>;
+  readonly visible: boolean;
+  readonly onClose: () => void;
+}) {
+  const deviceSupportEnabled = useDeviceSupportEnabled(props.threadRef.environmentId);
+  if (!deviceSupportEnabled) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
+        <p className="font-medium text-foreground">手机与移动设备模拟器已关闭</p>
+        <p>请前往「设置 → 浏览器与设备」开启移动设备支持后使用。</p>
+      </div>
+    );
+  }
+  return (
+    <Suspense fallback={null}>
+      <DevicePanel
+        mode="embedded"
+        threadRef={props.threadRef}
+        key={props.surface.id}
+        surface={props.surface}
+        visible={props.visible}
+        onDismissSetup={props.onClose}
+      />
+    </Suspense>
+  );
+}
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -343,19 +373,15 @@ export function RightPanelSurfaceContent(props: {
       );
     case "device":
       return (
-        <Suspense fallback={null}>
-          <DevicePanel
-            mode="embedded"
-            threadRef={threadRef}
-            key={surface.id}
-            surface={surface}
-            visible={visible}
-            onDismissSetup={() => {
-              props.onCloseSurface(surface);
-              useRightPanelStore.getState().show(threadRef);
-            }}
-          />
-        </Suspense>
+        <DeviceSurfaceGate
+          threadRef={threadRef}
+          surface={surface}
+          visible={visible}
+          onClose={() => {
+            props.onCloseSurface(surface);
+            useRightPanelStore.getState().show(threadRef);
+          }}
+        />
       );
     case "wallpaper":
       return <PrismuxWallpaperQuickPanel />;

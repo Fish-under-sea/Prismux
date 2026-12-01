@@ -19,6 +19,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession } from "./session";
+import { environmentServerConfigsAtom } from "./server";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "./query";
 
 export const deviceEnvironment = createDeviceEnvironmentAtoms(connectionAtomRuntime);
@@ -52,6 +53,23 @@ export function useDeviceState(environmentId: EnvironmentId | null): {
     error: query.error,
     refresh: query.refresh,
   };
+}
+
+/**
+ * Returns `true` only when `enableDeviceSupport` is explicitly enabled on the
+ * target environment (or any connected environment when omitted). Default is `false`.
+ */
+export function useDeviceSupportEnabled(environmentId?: EnvironmentId | null): boolean {
+  const configs = useAtomValue(environmentServerConfigsAtom);
+  if (environmentId) {
+    return configs.get(environmentId)?.settings.enableDeviceSupport === true;
+  }
+  for (const config of configs.values()) {
+    if (config.settings.enableDeviceSupport === true) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>

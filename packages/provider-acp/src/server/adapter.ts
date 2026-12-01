@@ -698,7 +698,7 @@ export interface AcpAdapterV2Flavor {
   >["_meta"];
   readonly mcpOverHttp?: boolean;
   /** The agent has no tool search of its own, so T3 lists optional tools on demand. */
-  readonly deferMcpTools?: boolean;
+  readonly deferMcpTools?: boolean | McpProviderSession.McpToolExposureMode;
   readonly normalizeSessionUpdate?: (
     notification: EffectAcpSchema.SessionNotification,
   ) => EffectAcpSchema.SessionNotification;
@@ -1335,12 +1335,23 @@ function acpMcpContext(
   session: McpProviderSession.McpProviderSessionConfig | undefined,
   self: SelfInvocation,
   mcpOverHttp: boolean | undefined,
-  deferMcpTools: boolean | undefined,
+  deferMcpTools: boolean | McpProviderSession.McpToolExposureMode | undefined,
   callLauncher: string | undefined,
 ): AcpMcpContext {
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
   }
+  const defaultExposure: McpProviderSession.McpToolExposureMode =
+    deferMcpTools === true
+      ? "deferred"
+      : deferMcpTools === "deferred" || deferMcpTools === "gateway" || deferMcpTools === "full"
+        ? deferMcpTools
+        : "full";
+  const effectiveExposure = McpProviderSession.resolveMcpToolExposureMode(defaultExposure);
+  const exposeHeader =
+    effectiveExposure === "deferred" || effectiveExposure === "gateway"
+      ? effectiveExposure
+      : undefined;
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
     servers: [
@@ -1352,6 +1363,9 @@ function acpMcpContext(
           { name: "ELECTRON_RUN_AS_NODE", value: "1" },
           { name: "PRISMUX_ACP_MCP_ENDPOINT", value: session.endpoint },
           { name: "PRISMUX_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
+          ...(exposeHeader === undefined
+            ? []
+            : [{ name: "PRISMUX_ACP_MCP_TOOL_EXPOSURE", value: exposeHeader }]),
         ],
       },
     ],
@@ -1365,9 +1379,9 @@ function acpMcpContext(
               url: session.endpoint,
               headers: [
                 { name: "Authorization", value: session.authorizationHeader },
-                ...(deferMcpTools === true
-                  ? [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: "deferred" }]
-                  : []),
+                ...(exposeHeader === undefined
+                  ? []
+                  : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposeHeader }]),
               ],
             },
           ]

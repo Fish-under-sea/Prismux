@@ -30,7 +30,7 @@ import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchServ
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
@@ -51,82 +51,53 @@ const shared = {
     SecureRandom.SecureRandom,
   ],
 };
-const ProjectListTool = Tool.make("prismux_project_list", {
+const ProjectTool = Tool.make("prismux_project", {
   ...shared,
-  description: "List projects. Pages can shift.",
+  description:
+    "Manage Prismux projects. `action:'list'` (`cursor`, `limit`), `'read'` (`projectId`), `'create'` (`title`, optional `workspaceRoot` + `createWorkspaceRootIfMissing`), `'update'` (`projectId`, settings fields), `'delete'` (`projectId`, optional `force`), `'clone'` (`url`/`destinationPath` repo clone fields).",
   parameters: Schema.Struct({
+    action: Schema.Literals(["list", "read", "create", "update", "delete", "clone"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optional(ProjectId),
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
-  }),
-  success: Schema.Struct({
-    projects: Schema.Array(Project),
-    nextCursor: Schema.NullOr(NonNegativeInt),
-  }),
-})
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
-const ProjectReadTool = Tool.make("prismux_project_read", {
-  ...shared,
-  description: "Read one project: workspace and saved scripts.",
-  parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: ProjectId,
-  }),
-})
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
-const ProjectCreateTool = Tool.make("prismux_project_create", {
-  ...shared,
-  description:
-    "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `prismux_project_clone` if needed.",
-  parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    ...ProjectCreatePayload.fields,
+    title: Schema.optional(ProjectCreatePayload.fields.title),
     workspaceRoot: Schema.optional(ProjectCreatePayload.fields.workspaceRoot),
-  }),
-  success: Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
-  dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
-}).annotate(Tool.Destructive, true);
-const ProjectUpdateTool = Tool.make("prismux_project_update", {
-  ...shared,
-  description: "Update one project's settings. Omitted fields are unchanged.",
-  parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: ProjectId,
-    ...ProjectUpdatePayload.fields,
-  }),
-}).annotate(Tool.Destructive, true);
-const ProjectDeleteTool = Tool.make("prismux_project_delete", {
-  ...shared,
-  description: "Delete one project. Nonempty needs `force: true`. Folder on disk stays.",
-  parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    projectId: ProjectId,
+    createWorkspaceRootIfMissing: Schema.optional(
+      ProjectCreatePayload.fields.createWorkspaceRootIfMissing,
+    ),
+    scripts: ProjectUpdatePayload.fields.scripts,
+    trackedFolders: ProjectUpdatePayload.fields.trackedFolders,
+    defaultModelSelection: ProjectUpdatePayload.fields.defaultModelSelection,
+    projectIcon: ProjectUpdatePayload.fields.projectIcon,
     force: Schema.optionalKey(Schema.Boolean),
+    ...Object.fromEntries(
+      Object.entries(SourceControlCloneRepositoryInput.fields).map(([key, schema]) => [
+        key,
+        Schema.optional(schema as Schema.Top),
+      ]),
+    ),
   }),
+  success: Schema.Union([
+    Schema.Struct({
+      projects: Schema.Array(Project),
+      nextCursor: Schema.NullOr(NonNegativeInt),
+    }),
+    Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
+    Project,
+    SourceControlCloneRepositoryResult,
+  ]),
   dependencies: [
     ...shared.dependencies,
-    ProjectCloneTracker.ProjectCloneTracker,
     ManagedProjectFolders.ManagedProjectFolders,
-  ],
-}).annotate(Tool.Destructive, true);
-const ProjectCloneTool = Tool.make("prismux_project_clone", {
-  ...shared,
-  description:
-    "Clone a repository (`destinationPath` new or empty). Register after with `prismux_project_create`, with the same `environmentId`.",
-  parameters: Schema.Struct({
-    environmentId: OrchestratorMcpEnvironmentTarget,
-    ...SourceControlCloneRepositoryInput.fields,
-  }),
-  success: SourceControlCloneRepositoryResult,
-  dependencies: [
-    ...shared.dependencies,
+    ProjectCloneTracker.ProjectCloneTracker,
     SourceControlRepositoryService.SourceControlRepositoryService,
   ],
 })
+  .annotate(Tool.Title, "Manage Prismux projects")
   .annotate(Tool.Destructive, true)
-  .annotate(Tool.OpenWorld, true);
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 const ThreadLaunchTool = Tool.make("prismux_thread_launch", {
   ...shared,
   description:
@@ -188,14 +159,10 @@ const ThreadLaunchTool = Tool.make("prismux_thread_launch", {
   ],
 })
   .annotate(Tool.Destructive, true)
-  .annotate(Tool.OpenWorld, true);
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
-  ProjectListTool,
-  ProjectReadTool,
-  ProjectCreateTool,
-  ProjectUpdateTool,
-  ProjectDeleteTool,
-  ProjectCloneTool,
+  ProjectTool,
 );

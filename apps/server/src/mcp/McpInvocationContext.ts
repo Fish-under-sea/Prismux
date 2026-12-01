@@ -159,6 +159,12 @@ export interface McpInvocationScope {
   readonly origin?: string | undefined;
   /** False when the calling thread's project is on no forge T3 reads; `/mcp` reads it per request. */
   readonly forge?: boolean;
+  /** False when the calling thread's workspace is not inside a git worktree; `/mcp` caches per thread. */
+  readonly isGitRepo?: boolean;
+  /** False when the calling thread's project has neither a forge nor a bound issue tracker (e.g. Linear). */
+  readonly hasIssueTracker?: boolean;
+  /** Effective MCP tool exposure mode negotiated for the current request (`full` | `deferred` | `gateway`). */
+  readonly toolExposureMode?: "full" | "deferred" | "gateway";
 }
 
 /**
@@ -204,6 +210,17 @@ export const hiddenFromOutsideClients = (): boolean => {
   return scope === undefined || scope.thread !== undefined;
 };
 
+/**
+ * `McpSchema.EnabledWhen` for tools meant only for outside/remote MCP clients
+ * (e.g., uploading attachments over HTTP or editing global environment preferences).
+ * Local Prismux threads never need them in their tool list.
+ */
+export const hiddenFromThreadCallers = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread === undefined;
+};
+
 /** `hiddenFromOutsideClients`, and hidden from a thread whose provider cannot hold for background work. */
 export const hiddenWithoutBackgroundWait = (): boolean => {
   const fiber = Fiber.getCurrent();
@@ -225,6 +242,62 @@ export const hiddenWithoutForge = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.forge !== false;
+};
+
+/** `McpSchema.EnabledWhen` for PR watch tools: requires a forge AND must not be a subagent. */
+export const hiddenWithoutForgeAndSubagents = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.forge !== false && scope?.thread?.subagent !== true;
+};
+
+/** `McpSchema.EnabledWhen` for preview browser tools: thread-only and requires `preview` capability. */
+export const hiddenWithoutPreview = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.capabilities.has("preview"));
+};
+
+/** `McpSchema.EnabledWhen` for mobile device tools: thread-only and requires `device` capability. */
+export const hiddenWithoutDevice = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.capabilities.has("device"));
+};
+
+/** `McpSchema.EnabledWhen` for issue tracker tools: hidden when the thread's project has no tracker. */
+export const hiddenWithoutIssueTracker = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.hasIssueTracker !== false;
+};
+
+/** `McpSchema.EnabledWhen` for git worktree tools: hidden when the workspace is not a git repo. */
+export const hiddenWithoutGitRepo = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || scope.isGitRepo !== false;
+};
+
+/** `McpSchema.EnabledWhen` for thread-bound git worktree tools: outside clients and non-git workspaces hidden. */
+export const hiddenFromOutsideClientsAndNonGit = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.isGitRepo !== false);
+};
+
+/** `McpSchema.EnabledWhen` for inline HTML visual tools: thread-only and hidden from delegated subagents. */
+export const hiddenFromOutsideClientsAndSubagents = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || (scope.thread !== undefined && scope.thread.subagent !== true);
+};
+
+/** `McpSchema.EnabledWhen` for link management tools: hidden while links beta is off or for subagents. */
+export const hiddenWhileLinksOffAndSubagents = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.linkedEnvironments !== false && scope?.thread?.subagent !== true;
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"

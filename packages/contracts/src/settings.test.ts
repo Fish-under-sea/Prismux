@@ -679,7 +679,7 @@ describe("Prismux privacy-safe default server settings", () => {
     ).toThrow();
     expect(server.branchNamePrefix).toBe("prismux");
     expect(server.promptSuggestionsEnabled).toBe(true);
-    expect(server.enableDeviceSupport).toBe(true);
+    expect(server.enableDeviceSupport).toBe(false);
     expect(server.enableAgentDeviceAccess).toBe(true);
     expect(server.enableProviderUpdateChecks).toBe(false);
     expect(globalIdleCompaction(server)).toBe("onReturn");

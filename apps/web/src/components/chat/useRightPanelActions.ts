@@ -178,8 +178,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const addPullRequestsSurfaceStable = useStableCallback(addPullRequestsSurface);
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
+    if (deviceState.hostStatus === "disabled") return;
     onBeforeRightPanelAction?.();
-    if (!deviceState.onboardingCompleted || deviceState.hostStatus === "disabled") {
+    if (!deviceState.onboardingCompleted) {
       openDeviceSetupDialog(scopedThreadKey(activeThreadRef));
       return;
     }

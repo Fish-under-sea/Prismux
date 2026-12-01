@@ -20,6 +20,7 @@ import {
   parseThreadSegmentFromAttachmentId,
 } from "../../../attachmentStore.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as PreviewManager from "../../../preview/Manager.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
@@ -67,7 +68,8 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
       Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
     );
     const results = yield* toolkit
-      .handle("preview_open", {
+      .handle("preview_session", {
+        action: "open",
         url: "http://localhost:3000",
         target,
         open: false,
@@ -95,9 +97,12 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
       issuedAt: 1,
     }),
     Effect.provide(
-      Layer.mergeAll(PreviewAutomationBroker.layer, liveThreadsLayer).pipe(
-        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      ),
+      Layer.mergeAll(
+        PreviewAutomationBroker.layer,
+        liveThreadsLayer,
+        Layer.mock(PreviewManager.PreviewManager)({}),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-open-" }),
+      ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
   ),
 );

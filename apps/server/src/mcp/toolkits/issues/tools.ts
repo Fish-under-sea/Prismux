@@ -13,6 +13,7 @@ import {
   TrimmedNonEmptyString,
 } from "@prismux/core-contracts";
 import * as Schema from "effect/Schema";
+import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
@@ -238,13 +239,17 @@ export const ListThreadIssuesResult = Schema.Struct({
 });
 export type ListThreadIssuesResult = typeof ListThreadIssuesResult.Type;
 
-const ListIssuesTool = Tool.make("list_issues", {
+const IssueReadTool = Tool.make("prismux_issue_read", {
   description:
-    "List issues in a project's tracker, newest updated first. Pass the returned nextCursors as cursors for the next page.",
+    "Read issues. `action:'list'` lists tracker issues (`projectId`, `state`, `query`, `limit`, `cursors`). `action:'read'` reads one issue by `url` or `key`. `action:'list_thread'` lists issues linked to `threadId` (default: this thread).",
   parameters: Schema.Struct({
+    action: Schema.Literals(["list", "read", "list_thread"]),
     projectId: Schema.optional(
       ProjectId.annotate({ description: "Defaults to this thread's project." }),
     ),
+    threadId: ThreadTargetInput.fields.threadId,
+    url: IssueTargetInput.fields.url,
+    key: IssueTargetInput.fields.key,
     state: Schema.optional(IssueListState.annotate({ description: "Defaults to open." })),
     query: Schema.optional(
       TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
@@ -254,137 +259,52 @@ const ListIssuesTool = Tool.make("list_issues", {
     limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
     cursors: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   }),
-  success: ListIssuesResult,
+  success: Schema.Union([ListIssuesResult, ReadIssueResult, ListThreadIssuesResult]),
   failure: IssueToolError,
   dependencies,
 })
-  .annotate(Tool.Title, "List issues")
+  .annotate(Tool.Title, "Read issues")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true);
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutIssueTracker);
 
-const ReadIssueTool = Tool.make("read_issue", {
+const IssueWriteTool = Tool.make("prismux_issue_write", {
   description:
-    "Read an issue: body, state, labels, assignees, recent comments and linked pull requests. Pass its url, or its key.",
-  parameters: IssueTargetInput,
-  success: ReadIssueResult,
-  failure: IssueToolError,
-  dependencies,
-})
-  .annotate(Tool.Title, "Read issue")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true);
-
-const CreateIssueTool = Tool.make("create_issue", {
-  description: "File an issue in a project's tracker.",
+    "Mutate or link issues. `action:'create'` files an issue (`title`, optional `body`/`labels`/`assignees`/`scope`). `action:'comment'` posts `body` on `url`/`key`. `action:'set_state'` moves `url`/`key` to `state`. `action:'link'` / `'unlink'` attaches or detaches `url`/`key` on `threadId`.",
   parameters: Schema.Struct({
+    action: Schema.Literals(["create", "comment", "set_state", "link", "unlink"]),
     projectId: Schema.optional(
       ProjectId.annotate({ description: "Defaults to this thread's project." }),
     ),
+    threadId: ThreadTargetInput.fields.threadId,
+    url: IssueTargetInput.fields.url,
+    key: IssueTargetInput.fields.key,
     scope: Schema.optional(
       TrimmedNonEmptyString.annotate({
         description: "A bound team or repository, such as OPS. Defaults to the project's first.",
       }),
     ),
-    title: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
+    title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
+    state: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "Target state name from `prismux_issue_read` action:'read'.",
+      }),
+    ),
     labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
     assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
   }),
-  success: CreateIssueResult,
+  success: Schema.Union([CreateIssueResult, IssueWriteResult, LinkIssueResult, UnlinkIssueResult]),
   failure: IssueToolError,
   dependencies,
 })
-  .annotate(Tool.Title, "Create issue")
+  .annotate(Tool.Title, "Write or link issues")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, true);
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutIssueTracker);
 
-const CommentOnIssueTool = Tool.make("comment_on_issue", {
-  description: "Post a comment on an issue.",
-  parameters: Schema.Struct({
-    ...IssueTargetInput.fields,
-    body: Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxLength(65_536)),
-  }),
-  success: IssueWriteResult,
-  failure: IssueToolError,
-  dependencies,
-})
-  .annotate(Tool.Title, "Comment on issue")
-  .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, false)
-  .annotate(Tool.OpenWorld, true);
-
-const SetIssueStateTool = Tool.make("set_issue_state", {
-  description: "Move an issue to one of its states. read_issue lists them under states.",
-  parameters: Schema.Struct({
-    ...IssueTargetInput.fields,
-    state: TrimmedNonEmptyString.annotate({
-      description: "A state name from read_issue's states.",
-    }),
-  }),
-  success: IssueWriteResult,
-  failure: IssueToolError,
-  dependencies,
-})
-  .annotate(Tool.Title, "Set issue state")
-  .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, true);
-
-const LinkIssueTool = Tool.make("link_issue", {
-  description:
-    "Link an issue to a thread so Prismux shows it beside the thread. Link every issue you work on or file.",
-  parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
-  success: LinkIssueResult,
-  failure: IssueToolError,
-  dependencies,
-})
-  .annotate(Tool.Title, "Link issue to thread")
-  .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
-
-const UnlinkIssueTool = Tool.make("unlink_issue", {
-  description: "Remove an issue link from a thread. The issue itself is not changed.",
-  parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
-  success: UnlinkIssueResult,
-  failure: IssueToolError,
-  dependencies,
-})
-  .annotate(Tool.Title, "Unlink issue from thread")
-  .annotate(Tool.Readonly, false)
-  .annotate(Tool.Destructive, true)
-  .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
-
-const ListThreadIssuesTool = Tool.make("list_thread_issues", {
-  description: "List the issues linked to a thread.",
-  parameters: ThreadTargetInput,
-  success: ListThreadIssuesResult,
-  failure: IssueToolError,
-  dependencies,
-})
-  .annotate(Tool.Title, "List thread issues")
-  .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true)
-  .annotate(Tool.OpenWorld, false);
-
-export const IssuesToolkit = Toolkit.make(
-  ListIssuesTool,
-  ReadIssueTool,
-  CreateIssueTool,
-  CommentOnIssueTool,
-  SetIssueStateTool,
-  LinkIssueTool,
-  UnlinkIssueTool,
-  ListThreadIssuesTool,
-);
+export const IssuesToolkit = Toolkit.make(IssueReadTool, IssueWriteTool);

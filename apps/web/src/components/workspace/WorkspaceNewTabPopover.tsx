@@ -27,6 +27,7 @@ import {
 import { createPortal } from "react-dom";
 
 import { cn } from "~/lib/utils";
+import { useDeviceSupportEnabled } from "~/state/device";
 import { AgentBrandLogo, formatAgentBrandName } from "../../prismux/agentBrand";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useSubmenuAimCone } from "../ui/submenuAimCone";
@@ -194,9 +195,21 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
   const triggerRefsByAgentId = useRef(new Map<string, HTMLElement>());
   const aimCone = useSubmenuAimCone();
 
-  const searchResult = useMemo(
+  const deviceSupportEnabled = useDeviceSupportEnabled();
+
+  const rawSearchResult = useMemo(
     () => filterQuickLaunchResults(query, { openTabs, historyThreads, agents }),
     [agents, historyThreads, openTabs, query],
+  );
+  const searchResult = useMemo(
+    () =>
+      deviceSupportEnabled
+        ? rawSearchResult
+        : {
+            ...rawSearchResult,
+            tools: rawSearchResult.tools.filter((tool) => tool.id !== "simulator"),
+          },
+    [deviceSupportEnabled, rawSearchResult],
   );
 
   const activeSubmenuAgent = useMemo(
@@ -342,7 +355,9 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
     }
   };
 
-  const primaryQuickTools = QUICK_LAUNCH_TOOLS.filter((tool) => tool.id !== "settings");
+  const primaryQuickTools = QUICK_LAUNCH_TOOLS.filter(
+    (tool) => tool.id !== "settings" && (deviceSupportEnabled || tool.id !== "simulator"),
+  );
   const settingsQuickTool = QUICK_LAUNCH_TOOLS.find((tool) => tool.id === "settings")!;
 
   const hasSearchHits =

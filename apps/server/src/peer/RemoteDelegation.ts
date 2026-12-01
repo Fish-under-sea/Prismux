@@ -219,11 +219,13 @@ const make = Effect.gen(function* () {
     const matches: Array<{ readonly id: ProjectId; readonly title: string }> = [];
     let cursor: number | null = 0;
     while (cursor !== null) {
-      const listed: Tool.Success<typeof ProjectToolkit.tools.prismux_project_list> =
-        yield* forwarding.call(scope, ProjectToolkit.tools.prismux_project_list, environmentId, {
+      const listed: Tool.Success<typeof ProjectToolkit.tools.prismux_project> =
+        yield* forwarding.call(scope, ProjectToolkit.tools.prismux_project, environmentId, {
+          action: "list" as const,
           cursor,
           limit: 100,
         });
+      if (!("projects" in listed)) break;
       matches.push(
         ...listed.projects.filter((project) => project.repositoryIdentity?.canonicalKey === key),
       );

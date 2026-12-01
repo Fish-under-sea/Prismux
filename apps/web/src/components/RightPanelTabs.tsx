@@ -579,6 +579,7 @@ export function buildRightPanelLauncherActions(
   const result: RightPanelLauncherAction[] = [];
   for (const id of order) {
     if (id === "side-chat" && !includeSideChat) continue;
+    if (id === "mobile-simulator" && !availability.mobileSimulator) continue;
     const action = actionMap[id];
     if (action) result.push(action);
   }
@@ -1721,7 +1722,9 @@ export function buildRightPanelActivityActions(
     },
   };
 
-  return order.map((id) => actionMap[id]);
+  return order
+    .filter((id) => id !== "mobile-simulator" || availability.mobileSimulator)
+    .map((id) => actionMap[id]);
 }
 
 const ACTIVITY_BAR_DRAG_MODIFIERS = [restrictToHorizontalAxis];
@@ -2362,7 +2365,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     files: props.filesAvailable,
     terminal: props.terminalAvailable,
     preview: props.browserAvailable,
-    mobileSimulator: props.browserAvailable,
+    mobileSimulator: props.deviceAvailable && props.browserAvailable,
     sideChat: effectiveSideChatAvailable,
   };
 

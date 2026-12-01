@@ -160,8 +160,46 @@ const make = Effect.gen(function* () {
   ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
   return {
-    list_issues: McpToolAccess.reads((input) =>
+    prismux_issue_read: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
+        if (input.action === "list_thread") {
+          const thread = yield* requireThread(input.threadId);
+          return listThreadIssues(thread);
+        }
+        if (input.action === "read") {
+          const target = yield* resolveTarget(input);
+          const detail = yield* readIssue(target);
+          return {
+            ...identityOf(target),
+            url: target.url ?? detail.url,
+            displayKey: detail.displayKey,
+            title: detail.title,
+            state: detail.state,
+            writable: detail.writable,
+            capabilities: detail.capabilities,
+            states: detail.states,
+            author: detail.author?.login ?? null,
+            assignees: detail.assignees.map((actor) => actor.login),
+            labels: detail.labels.map((label) => label.name),
+            createdAt: detail.createdAt,
+            updatedAt: detail.updatedAt,
+            closedAt: detail.closedAt,
+            body: detail.body,
+            comments: detail.comments.map((comment) => ({
+              id: comment.id,
+              author: comment.author?.login ?? null,
+              body: comment.body,
+              createdAt: comment.createdAt,
+            })),
+            commentsTruncated: detail.commentsCursor !== null,
+            linkedPullRequests: detail.linkedPullRequests.map((pullRequest) => ({
+              url: pullRequest.url,
+              title: pullRequest.title,
+              state: pullRequest.state,
+              closesIssue: pullRequest.closesIssue,
+            })),
+          };
+        }
         const { projectId } = yield* requireProjectScope(input.projectId);
         const result = yield* issues.list({
           projectId,
@@ -195,117 +233,74 @@ const make = Effect.gen(function* () {
         };
       }),
     ),
-    read_issue: McpToolAccess.reads((input) =>
-      Effect.gen(function* () {
-        const target = yield* resolveTarget(input);
-        const detail = yield* readIssue(target);
-        return {
-          ...identityOf(target),
-          url: target.url ?? detail.url,
-          displayKey: detail.displayKey,
-          title: detail.title,
-          state: detail.state,
-          writable: detail.writable,
-          capabilities: detail.capabilities,
-          states: detail.states,
-          author: detail.author?.login ?? null,
-          assignees: detail.assignees.map((actor) => actor.login),
-          labels: detail.labels.map((label) => label.name),
-          createdAt: detail.createdAt,
-          updatedAt: detail.updatedAt,
-          closedAt: detail.closedAt,
-          body: detail.body,
-          comments: detail.comments.map((comment) => ({
-            id: comment.id,
-            author: comment.author?.login ?? null,
-            body: comment.body,
-            createdAt: comment.createdAt,
-          })),
-          commentsTruncated: detail.commentsCursor !== null,
-          linkedPullRequests: detail.linkedPullRequests.map((pullRequest) => ({
-            url: pullRequest.url,
-            title: pullRequest.title,
-            state: pullRequest.state,
-            closesIssue: pullRequest.closesIssue,
-          })),
-        };
-      }),
-    ),
-    create_issue: McpToolAccess.writesWithCapability((input) =>
-      Effect.gen(function* () {
-        const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
-        const created = yield* issues.create({
-          ...scope,
-          title: input.title,
-          body: input.body ?? "",
-          labels: input.labels ?? [],
-          assignees: input.assignees ?? [],
-        });
-        return {
-          ...scope,
-          key: created.key,
-          url: created.url,
-          displayKey: created.displayKey,
-        };
-      }),
-    ),
-    comment_on_issue: McpToolAccess.writesWithCapability((input) =>
-      Effect.gen(function* () {
-        const target = yield* resolveTarget(input);
-        yield* issues.comment({ ...refOf(target), body: input.body });
-        return identityOf(target);
-      }),
-    ),
-    set_issue_state: McpToolAccess.writesWithCapability((input) =>
-      Effect.gen(function* () {
-        const target = yield* resolveTarget(input);
-        yield* issues.setState({
-          ...refOf(target),
-          state: input.state,
-        });
-        return identityOf(target);
-      }),
-    ),
-    link_issue: writesThread((input) =>
-      Effect.gen(function* () {
-        const thread = yield* requireThread(input.threadId);
-        const target: ResolvedTarget = yield* resolveTarget({
-          ...input,
-          projectId: input.projectId ?? thread.projectId,
-        });
-        // Reading the issue proves it exists and names it for the thread's row.
-        const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
-        const url = target.url ?? issue.url;
-        const { alreadyLinked } = yield* threadIssues
-          .link({
-            threadId: thread.id,
-            ref: refOf(target),
-            url,
-            displayKey: issue.displayKey,
-            title: issue.title,
-            source: "agent",
-          })
-          .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url, alreadyLinked };
-      }),
-    ),
-    unlink_issue: writesThread((input) =>
-      Effect.gen(function* () {
-        const thread = yield* requireThread(input.threadId);
-        const target = yield* resolveTarget({
-          ...input,
-          projectId: input.projectId ?? thread.projectId,
-        });
-        const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
-        if (existing === undefined) return { ...identityOf(target), wasLinked: false };
-        const { wasLinked } = yield* threadIssues
-          .unlink({ threadId: thread.id, key: target })
-          .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url: existing.url, wasLinked };
-      }),
-    ),
-    list_thread_issues: McpToolAccess.reads((input) =>
-      requireThread(input.threadId).pipe(Effect.map(listThreadIssues)),
+    prismux_issue_write: McpToolAccess.either(
+      (input) => input.action === "link" || input.action === "unlink",
+      writesThread((input) =>
+        Effect.gen(function* () {
+          const thread = yield* requireThread(input.threadId);
+          const target: ResolvedTarget = yield* resolveTarget({
+            ...input,
+            projectId: input.projectId ?? thread.projectId,
+          });
+          if (input.action === "unlink") {
+            const existing = (thread.issues ?? []).find((link) =>
+              threadIssueKeysEqual(link, target),
+            );
+            if (existing === undefined) return { ...identityOf(target), wasLinked: false };
+            const { wasLinked } = yield* threadIssues
+              .unlink({ threadId: thread.id, key: target })
+              .pipe(Effect.catchCause(linkFailure));
+            return { ...identityOf(target), url: existing.url, wasLinked };
+          }
+          const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
+          const url = target.url ?? issue.url;
+          const { alreadyLinked } = yield* threadIssues
+            .link({
+              threadId: thread.id,
+              ref: refOf(target),
+              url,
+              displayKey: issue.displayKey,
+              title: issue.title,
+              source: "agent",
+            })
+            .pipe(Effect.catchCause(linkFailure));
+          return { ...identityOf(target), url, alreadyLinked };
+        }),
+      ),
+      McpToolAccess.writesWithCapability((input) =>
+        Effect.gen(function* () {
+          if (input.action === "create") {
+            if (!input.title) return yield* new IssueTargetIncompleteError();
+            const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
+            const created = yield* issues.create({
+              ...scope,
+              title: input.title,
+              body: input.body ?? "",
+              labels: input.labels ?? [],
+              assignees: input.assignees ?? [],
+            });
+            return {
+              ...scope,
+              key: created.key,
+              url: created.url,
+              displayKey: created.displayKey,
+            };
+          }
+          if (input.action === "comment") {
+            if (!input.body) return yield* new IssueTargetIncompleteError();
+            const target = yield* resolveTarget(input);
+            yield* issues.comment({ ...refOf(target), body: input.body });
+            return identityOf(target);
+          }
+          if (!input.state) return yield* new IssueTargetIncompleteError();
+          const target = yield* resolveTarget(input);
+          yield* issues.setState({
+            ...refOf(target),
+            state: input.state,
+          });
+          return identityOf(target);
+        }),
+      ),
     ),
   } satisfies McpToolAccess.Handlers<typeof IssuesToolkit.tools>;
 });

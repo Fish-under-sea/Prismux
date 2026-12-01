@@ -1666,7 +1666,11 @@ function codexThreadRuntimeParams(input: {
       : {
           url: mcpSession.endpoint,
           tool_timeout_sec: CODEX_PRISMUX_MCP_TOOL_TIMEOUT_SEC,
-          http_headers: { Authorization: mcpSession.authorizationHeader },
+          http_headers: {
+          Authorization: mcpSession.authorizationHeader,
+          [McpProviderSession.MCP_TOOL_EXPOSURE_HEADER]:
+            McpProviderSession.resolveMcpToolExposureMode("gateway"),
+        },
         };
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),

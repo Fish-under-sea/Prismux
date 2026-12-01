@@ -189,6 +189,8 @@ const clientLaunchHarness = (input: {
       workspaceScanDirectory: Effect.succeed,
     }),
     Layer.mock(PeerForwarding.PeerForwarding)({}),
+    Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ discard: () => Effect.void }),
+    Layer.mock(Repositories.SourceControlRepositoryService)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
       isScratchProject: () => Effect.succeed(false),
@@ -1036,7 +1038,8 @@ it.effect("creating a project through MCP refuses a model default instead of dro
     );
 
     const refused = yield* toolkit
-      .handle("prismux_project_create", {
+      .handle("prismux_project", {
+        action: "create",
         title: "client-target",
         workspaceRoot: "/projects/client-target",
         defaultModelSelection: harness.modelSelection,
@@ -1045,7 +1048,7 @@ it.effect("creating a project through MCP refuses a model default instead of dro
 
     expect(refused.at(-1)?.result).toMatchObject({
       code: "invalid_request",
-      message: expect.stringContaining("prismux_project_update"),
+      message: expect.stringContaining("prismux_project"),
     });
   }),
 );
@@ -1106,7 +1109,11 @@ it.effect("an agent's clone is not cut off while git is still transferring", () 
     );
 
     const clone = yield* toolkit
-      .handle("prismux_project_clone", { remoteUrl: "https://example.test/repo.git", destinationPath })
+      .handle("prismux_project", {
+        action: "clone",
+        remoteUrl: "https://example.test/repo.git",
+        destinationPath,
+      })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(repositories), Effect.forkChild);
     yield* Deferred.await(started);
     // A large repository over a slow link; agents' MCP calls get a far longer budget.
@@ -1155,7 +1162,7 @@ it.effect("deleting a project through MCP also discards its clone record", () =>
     );
 
     yield* toolkit
-      .handle("prismux_project_delete", { projectId: harness.projectId })
+      .handle("prismux_project", { action: "delete", projectId: harness.projectId })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(discarded).toEqual([harness.projectId]);
@@ -1190,7 +1197,7 @@ it.effect("an agent cannot delete the built-in scratch project, even with force"
     );
 
     const refused = yield* toolkit
-      .handle("prismux_project_delete", { projectId: harness.projectId, force: true })
+      .handle("prismux_project", { action: "delete", projectId: harness.projectId, force: true })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(deleted).toEqual([]);
@@ -1247,7 +1254,7 @@ it.effect("reading a project shows the default model and actions saved in Settin
     );
 
     const read = yield* toolkit
-      .handle("prismux_project_read", { projectId: harness.projectId })
+      .handle("prismux_project", { action: "read", projectId: harness.projectId })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(read.at(-1)?.result).toMatchObject({
@@ -1275,7 +1282,8 @@ it.effect("a project update or create that is refused tells the agent why", () =
     );
 
     const refused = yield* toolkit
-      .handle("prismux_project_update", {
+      .handle("prismux_project", {
+        action: "update",
         projectId: harness.projectId,
         projectIcon: { kind: "monogram", text: "ABC", color: "blue" },
       })
@@ -1285,7 +1293,8 @@ it.effect("a project update or create that is refused tells the agent why", () =
 
     // A project started from its title has no folder yet for tracked folders to be checked against.
     const dropped = yield* toolkit
-      .handle("prismux_project_create", {
+      .handle("prismux_project", {
+        action: "create",
         title: "Wrapper",
         trackedFolders: [{ path: "/repos/api", name: "api" }],
       })

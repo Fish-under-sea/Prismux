@@ -489,7 +489,7 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
             return parsed.result.tools.map((t) => t.name).sort();
           });
 
-        // Enabled: all 4 memory tools visible to both deferred and non-deferred clients
+        // Enabled: full clients see all 4 memory tools; deferred clients see the 2 direct memory tools + tool_search
         expect(yield* listTools(false)).toEqual([
           "prismux_memory_context",
           "prismux_memory_forget",
@@ -497,8 +497,6 @@ describe("MemoryToolkit MCP handlers & physical qq_group isolation", () => {
           "prismux_memory_search",
         ]);
         expect(yield* listTools(true)).toEqual([
-          "prismux_memory_context",
-          "prismux_memory_forget",
           "prismux_memory_save",
           "prismux_memory_search",
           "tool_search",

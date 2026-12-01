@@ -28,7 +28,7 @@ it("exports provider-compatible object schemas", () => {
     expect(schema.type, `${tool.name} must export a top-level object schema`).toBe("object");
     expect(schema.anyOf, `${tool.name} must not export a root anyOf`).toBeUndefined();
     expect(schema.oneOf, `${tool.name} must not export a root oneOf`).toBeUndefined();
-    if (tool.name === "preview_navigate") {
+    if (tool.name === "preview_session") {
       expect(schemaHasMultipleAllOfDescriptions(schema)).toBe(false);
     }
     expect(
@@ -38,16 +38,19 @@ it("exports provider-compatible object schemas", () => {
   }
 });
 
-it("preview_open accepts a target while preserving open input constraints", () => {
-  const decode = Schema.decodeUnknownSync(PreviewToolkit.tools.preview_open.parametersSchema);
+it("preview_session(open) accepts a target while validating port bounds", () => {
+  const decode = Schema.decodeUnknownSync(PreviewToolkit.tools.preview_session.parametersSchema);
   const target = { kind: "environment-port", port: 3000 };
-  expect(decode({ target })).toEqual({ target });
-  expect(decode({})).toEqual({});
-  expect(decode({ url: "https://example.com" })).toEqual({ url: "https://example.com" });
-  expect(decode({ url: "http://localhost:3000", target })).toEqual({
+  expect(decode({ action: "open", target })).toEqual({ action: "open", target });
+  expect(decode({ action: "open" })).toEqual({ action: "open" });
+  expect(decode({ action: "open", url: "https://example.com" })).toEqual({
+    action: "open",
+    url: "https://example.com",
+  });
+  expect(decode({ action: "open", url: "http://localhost:3000", target })).toEqual({
+    action: "open",
     url: "http://localhost:3000",
     target,
   });
-  expect(() => decode({ target: { ...target, port: 0 } })).toThrow();
-  expect(() => decode({ target, tabId: "tab-1", reuseExistingTab: false })).toThrow();
+  expect(() => decode({ action: "open", target: { ...target, port: 0 } })).toThrow();
 });

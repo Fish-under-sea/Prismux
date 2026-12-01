@@ -421,10 +421,14 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
               : {}),
           }),
     ...(copilotRouting === undefined
-      ? {}
+      ? {
+          // Static ACP clients (AGY / DSH / Qwen / others) use immutable `gateway` exposure
+          // (`DIRECT_TOOLS` + `tool_search` + `prismux_invoke`) so Prompt Cache stays 100% intact.
+          deferMcpTools: "gateway" as const,
+        }
       : {
           clientCapabilitiesMeta: copilotClientCapabilitiesMeta,
-          deferMcpTools: true,
+          deferMcpTools: "deferred" as const,
           registerExtensions: copilotRouting.registerExtensions,
           normalizeSessionUpdate: copilotRouting.normalizeSessionUpdate,
           extractSubagentUpdate: extractCopilotSubagentUpdate,

@@ -47,6 +47,7 @@ import {
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { RightPanelSurface } from "../../rightPanelStore";
 import { useProjects, useQuietThreadShell } from "../../state/entities";
+import { useDeviceSupportEnabled } from "../../state/device";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import {
   environmentServerConfigsAtom,
@@ -699,6 +700,23 @@ function EmbeddedDeviceTabView(props: {
   readonly threadRef: ScopedThreadRef | null;
 }) {
   const { tab, threadRef } = props;
+  const deviceSupportEnabled = useDeviceSupportEnabled(threadRef?.environmentId ?? null);
+  if (!deviceSupportEnabled) {
+    return (
+      <PrismuxStageFrame
+        innerDataAttributes={{ "data-workspace-device-pane": "true" }}
+        innerClassName="items-center justify-center gap-2 p-6 text-center"
+      >
+        <TabletSmartphoneIcon className="size-6 text-muted-foreground dark:[[data-pmx-glass='1']_&]:text-white/90" />
+        <p className={cn("text-sm font-medium", STAGE_TITLE_GLASS_CLASS)}>
+          手机与移动设备模拟器未开启
+        </p>
+        <p className={cn("max-w-xs text-xs", STAGE_SUBTITLE_GLASS_CLASS)}>
+          默认已关闭以节省资源与上下文；可在「设置 → 浏览器与设备」随时开启。
+        </p>
+      </PrismuxStageFrame>
+    );
+  }
   if (!threadRef) {
     return (
       <PrismuxStageFrame

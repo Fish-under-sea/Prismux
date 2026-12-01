@@ -39,7 +39,7 @@ const WorktreeHandoffTool = Tool.make("prismux_worktree_handoff", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClientsAndNonGit);
 
 const WorktreeStatusTool = Tool.make("prismux_worktree_status", {
   description:
@@ -58,7 +58,7 @@ const WorktreeStatusTool = Tool.make("prismux_worktree_status", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClientsAndNonGit);
 
 const WorktreeListTool = Tool.make("prismux_worktree_list", {
   description:
@@ -83,7 +83,8 @@ const WorktreeListTool = Tool.make("prismux_worktree_list", {
   ],
 })
   .annotate(Tool.Readonly, true)
-  .annotate(Tool.Destructive, false);
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutGitRepo);
 export const WorktreeToolkit = Toolkit.make(
   WorktreeHandoffTool,
   WorktreeStatusTool,

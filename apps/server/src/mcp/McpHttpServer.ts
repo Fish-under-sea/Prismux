@@ -39,6 +39,9 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as VcsDriver from "../vcs/VcsDriver.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import {
@@ -52,14 +55,15 @@ import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
-import { MCP_TOOL_EXPOSURE_HEADER } from "@prismux/provider-core/server/mcpSession";
+import {
+  MCP_TOOL_EXPOSURE_HEADER,
+  parseMcpToolExposureMode,
+  resolveMcpToolExposureMode,
+  type McpToolExposureMode,
+} from "@prismux/provider-core/server/mcpSession";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
-import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
-import { ThemeToolkit } from "./toolkits/theme/tools.ts";
-import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
 import { AttachmentToolkit } from "./toolkits/attachment/tools.ts";
@@ -73,8 +77,8 @@ import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import * as PreviewHandlers from "./toolkits/preview/handlers.ts";
 import {
-  PreviewSnapshotTool,
-  PreviewSnapshotToolkit,
+  PreviewInspectTool,
+  PreviewInspectToolkit,
   PreviewStandardToolkit,
 } from "./toolkits/preview/tools.ts";
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
@@ -286,21 +290,67 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
+  const issueService = yield* Effect.serviceOption(IssueService.IssueService);
+  const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+  const vcsDriver = yield* Effect.serviceOption(VcsDriver.VcsDriver);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
-  // Every request reads it, and a remote added mid-thread shows the tools within a minute.
-  const forgeOfThread = yield* Cache.make({
+  // Every request reads it, and remotes / git / tracker changes show within a minute.
+  const projectCapabilitiesOfThread = yield* Cache.make({
     capacity: 1_000,
     timeToLive: Duration.minutes(1),
-    lookup: (threadId: ThreadId): Effect.Effect<boolean | undefined> =>
-      Option.isNone(pullRequests) || Option.isNone(projections)
-        ? Effect.undefined
+    lookup: (
+      threadId: ThreadId,
+    ): Effect.Effect<{
+      readonly forge?: boolean;
+      readonly isGitRepo?: boolean;
+      readonly hasIssueTracker?: boolean;
+    }> =>
+      Option.isNone(projections)
+        ? Effect.succeed({})
         : projections.value.getThreadShell(threadId).pipe(
-            Effect.flatMap((thread) =>
-              thread === null
+            Effect.flatMap((thread) => {
+              if (thread === null) return Effect.succeed({});
+              const forgeEffect: Effect.Effect<boolean | undefined> = Option.isNone(pullRequests)
                 ? Effect.undefined
-                : pullRequests.value.servesProject(thread.projectId),
-            ),
-            Effect.orElseSucceed(() => undefined),
+                : pullRequests.value
+                    .servesProject(thread.projectId)
+                    .pipe(Effect.orElseSucceed(() => undefined));
+              const isGitRepoEffect: Effect.Effect<boolean | undefined> =
+                Option.isNone(vcsDriver) || Option.isNone(projectService)
+                  ? Effect.undefined
+                  : projectService.value.getById(thread.projectId).pipe(
+                      Effect.flatMap(
+                        Option.match({
+                          onNone: () => Effect.undefined,
+                          onSome: (project) => vcsDriver.value.isInsideWorkTree(project.workspaceRoot),
+                        }),
+                      ),
+                      Effect.orElseSucceed(() => undefined),
+                    );
+              return Effect.all({ forge: forgeEffect, isGitRepo: isGitRepoEffect }).pipe(
+                Effect.flatMap(({ forge, isGitRepo }) => {
+                  const hasIssueTrackerEffect: Effect.Effect<boolean | undefined> =
+                    forge === true
+                      ? Effect.succeed(true)
+                      : Option.isNone(issueService)
+                        ? Effect.succeed(forge)
+                        : issueService.value
+                            .projectScope(thread.projectId)
+                            .pipe(
+                              Effect.as(true),
+                              Effect.orElseSucceed(() => (forge === false ? false : undefined)),
+                            );
+                  return hasIssueTrackerEffect.pipe(
+                    Effect.map((hasIssueTracker) => ({
+                      ...(forge === undefined ? {} : { forge }),
+                      ...(isGitRepo === undefined ? {} : { isGitRepo }),
+                      ...(hasIssueTracker === undefined ? {} : { hasIssueTracker }),
+                    })),
+                  );
+                }),
+              );
+            }),
+            Effect.orElseSucceed(() => ({})),
           ),
   });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
@@ -336,11 +386,20 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const linkedEnvironments = yield* linksEnabled;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
-    const forge =
+    const projectCaps =
       limited.thread === undefined
-        ? undefined
-        : yield* Cache.get(forgeOfThread, limited.thread.threadId);
-    return { ...limited, linkedEnvironments, origin, ...(forge === undefined ? {} : { forge }) };
+        ? {}
+        : yield* Cache.get(projectCapabilitiesOfThread, limited.thread.threadId);
+    const headerExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
+    const toolExposureMode: McpToolExposureMode | undefined =
+      headerExposure === undefined ? undefined : resolveMcpToolExposureMode(headerExposure);
+    return {
+      ...limited,
+      linkedEnvironments,
+      origin,
+      ...projectCaps,
+      ...(toolExposureMode === undefined ? {} : { toolExposureMode }),
+    };
   });
   // Untraced: a span here would wrap the tool call; the HTTP server span already covers it.
   return Effect.fnUntraced(function* (httpEffect) {
@@ -604,57 +663,56 @@ const parameterValidationMessage = (error: unknown) =>
 const isPreviewAutomationError = Schema.is(PreviewAutomationError);
 const isPreviewScreenshotSaveError = Schema.is(PreviewScreenshotSaveError);
 
-const previewSnapshotFailure = Effect.fn("previewSnapshotFailure")(function <E>(
-  cause: Cause.Cause<E>,
-) {
-  if (Cause.hasInterrupts(cause) || cause.reasons.some(Cause.isDieReason)) {
-    return Effect.failCause(cause).pipe(Effect.orDie);
-  }
-  const failures = cause.reasons.filter(Cause.isFailReason);
-  const firstFailure = failures[0]?.error;
-  const errorTag =
-    typeof firstFailure === "object" &&
-    firstFailure !== null &&
-    "_tag" in firstFailure &&
-    typeof firstFailure._tag === "string"
-      ? firstFailure._tag
-      : "PreviewSnapshotError";
-  // Preview errors contain server-authored recovery guidance, never page output.
-  const message =
-    isPreviewAutomationError(firstFailure) ||
-    isPreviewScreenshotSaveError(firstFailure) ||
-    isOrchestratorMcpFailure(firstFailure)
-      ? firstFailure.message
-      : parameterValidationMessage(firstFailure);
-  const result = new McpSchema.CallToolResult({
-    isError: true,
-    structuredContent: {
-      error: {
-        _tag: errorTag,
-        operation: "snapshot",
-        failureCount: failures.length,
-        ...(message === undefined ? {} : { message }),
+const previewInspectFailure = (operation: string) =>
+  Effect.fn("previewInspectFailure")(function <E>(cause: Cause.Cause<E>) {
+    if (Cause.hasInterrupts(cause) || cause.reasons.some(Cause.isDieReason)) {
+      return Effect.failCause(cause).pipe(Effect.orDie);
+    }
+    const failures = cause.reasons.filter(Cause.isFailReason);
+    const firstFailure = failures[0]?.error;
+    const errorTag =
+      typeof firstFailure === "object" &&
+      firstFailure !== null &&
+      "_tag" in firstFailure &&
+      typeof firstFailure._tag === "string"
+        ? firstFailure._tag
+        : "PreviewInspectError";
+    // Preview errors contain server-authored recovery guidance, never page output.
+    const message =
+      isPreviewAutomationError(firstFailure) ||
+      isPreviewScreenshotSaveError(firstFailure) ||
+      isOrchestratorMcpFailure(firstFailure)
+        ? firstFailure.message
+        : parameterValidationMessage(firstFailure);
+    const result = new McpSchema.CallToolResult({
+      isError: true,
+      structuredContent: {
+        error: {
+          _tag: errorTag,
+          operation,
+          failureCount: failures.length,
+          ...(message === undefined ? {} : { message }),
+        },
       },
-    },
-    // Some clients show only the text content and others only structuredContent, so both carry it.
-    content: [{ type: "text", text: `Preview snapshot failed: ${message ?? `${errorTag}.`}` }],
+      // Some clients show only the text content and others only structuredContent, so both carry it.
+      content: [{ type: "text", text: `Preview ${operation} failed: ${message ?? `${errorTag}.`}` }],
+    });
+    return Effect.logWarning(`preview ${operation} failed`, {
+      operation,
+      errorTag,
+      failureCount: failures.length,
+    }).pipe(Effect.as(result));
   });
-  return Effect.logWarning("preview snapshot failed", {
-    operation: "snapshot",
-    errorTag,
-    failureCount: failures.length,
-  }).pipe(Effect.as(result));
-});
 
-const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot")(function* () {
+const registerPreviewInspect = Effect.fn("McpHttpServer.registerPreviewInspect")(function* () {
   const server = yield* McpServer.McpServer;
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const saveServices = yield* Effect.context<
     ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom
   >();
-  const built = yield* decodeAsAdvertised(PreviewSnapshotToolkit);
-  const tool = PreviewSnapshotTool;
+  const built = yield* decodeAsAdvertised(PreviewInspectToolkit);
+  const tool = PreviewInspectTool;
   yield* server.addTool({
     tool: new McpSchema.Tool({
       name: tool.name,
@@ -678,7 +736,8 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           fiber.context,
           McpInvocationContext.McpInvocationContext,
         );
-        return built.handle("preview_snapshot", payload).pipe(
+        const action = typeof payload?.action === "string" ? payload.action : "snapshot";
+        return built.handle("preview_inspect", payload).pipe(
           Stream.unwrap,
           Stream.run(Sink.last()),
           Effect.flatMap(Effect.fromOption),
@@ -687,6 +746,16 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.flatMap(({ encodedResult }) =>
             Effect.gen(function* () {
+              if (action !== "snapshot") {
+                return new McpSchema.CallToolResult({
+                  isError: false,
+                  structuredContent:
+                    typeof encodedResult === "object" && encodedResult !== null
+                      ? (encodedResult as Record<string, unknown>)
+                      : { value: encodedResult },
+                  content: [{ type: "text", text: encodeJsonText(encodedResult) }],
+                });
+              }
               const snapshot = encodedResult as SnapshotMetadata & {
                 readonly url: string;
                 readonly screenshot: {
@@ -772,7 +841,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
           ),
           Effect.provide(saveServices),
           Effect.matchCauseEffect({
-            onFailure: previewSnapshotFailure,
+            onFailure: previewInspectFailure(action),
             onSuccess: Effect.succeed,
           }),
         );
@@ -977,12 +1046,9 @@ const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(funct
  */
 const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
   "delegate_task",
-  "create_threads",
   "prismux_thread_launch",
   "prismux_thread_send",
   "prismux_thread_send_attachments",
-  "schedule_task",
-  "run_scheduled_task_now",
 ]);
 
 /** Tool actions that hand work over with only a `{ sequence }` result; the input names the thread. */
@@ -994,6 +1060,7 @@ const INPUT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
 /** Tool actions that hand work over and name the receiving thread in their result. */
 const RESULT_TARGET_ACTIONS: Readonly<Record<string, ReadonlySet<string>>> = {
   prismux_thread_transfer: new Set(["fork", "merge_back"]),
+  prismux_scheduled_task: new Set(["save", "run_now"]),
 };
 
 const hasAction = (
@@ -1286,14 +1353,14 @@ const layerPreviewStandardToolkitRegistration = toolkitRegistration(
   PreviewHandlers.layerStandard,
 );
 
-const layerPreviewSnapshotRegistration = imageToolRegistration(
-  registerPreviewSnapshot(),
-  PreviewHandlers.layerSnapshot,
+const layerPreviewInspectRegistration = imageToolRegistration(
+  registerPreviewInspect(),
+  PreviewHandlers.layerInspect,
 );
 
 export const layerPreviewToolkit = Layer.mergeAll(
   layerPreviewStandardToolkitRegistration,
-  layerPreviewSnapshotRegistration,
+  layerPreviewInspectRegistration,
 );
 
 export const layerOrchestratorToolkit = toolkitRegistration(
@@ -1312,19 +1379,10 @@ const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeHandlers.layer,
 ).pipe(Layer.provide(WorktreeMcpService.layer));
 
-const layerPreviewControlsRegistration = toolkitRegistration(
-  PreviewControlsToolkit,
-  PreviewControlsHandlers.layer,
-);
-
 const layerEnvironmentToolkit = toolkitRegistration(
   EnvironmentToolkit,
   EnvironmentHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer));
-
-const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer).pipe(
-  Layer.provide(ThreadCommandExecutor.layer),
-);
 
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
 
@@ -1392,8 +1450,6 @@ export const layerTools = Layer.mergeAll(
   layerAttachmentToolkit,
   layerProjectRegistration,
   layerEnvironmentToolkit,
-  layerThemeToolkit,
-  layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
@@ -1403,27 +1459,94 @@ export const layerTools = Layer.mergeAll(
   layerMemoryToolkit,
 );
 
+const GATEWAY_FALLBACK_CLIENT = McpSchema.McpServerClient.of({
+  clientId: 0,
+  clientCapabilities: {},
+  clientInfo: { name: "prismux-gateway", version: packageJson.version },
+  protocolVersion: "2025-06-18",
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "prismux-gateway", version: packageJson.version },
+  },
+  getClient: Effect.die("prismux-gateway has no underlying RPC client"),
+});
+
 const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const memoryClient = yield* Effect.serviceOption(MemoryDaemonClient.MemoryDaemonClient);
+    const isToolEnabled = (toolName: string): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        const entry = server.tools.find(({ tool }) => tool.name === toolName);
+        if (entry !== undefined) {
+          const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
+          if (enabledWhen !== undefined) {
+            if (!enabledWhen({ protocolVersion: "2025-06-18", capabilities: {} })) {
+              return false;
+            }
+          }
+        }
+        return MEMORY_TOOL_NAMES.has(toolName) && Option.isSome(memoryClient)
+          ? yield* memoryClient.value.isMcpToolsEnabled()
+          : true;
+      });
     return McpToolExposure.make(
       () =>
-        server.tools.map(({ tool }) => ({ name: tool.name, description: tool.description ?? "" })),
+        server.tools.map(({ tool }) => ({
+          name: tool.name,
+          description: tool.description ?? "",
+          inputSchema: tool.inputSchema as Readonly<Record<string, unknown>>,
+        })),
       () => server.notifications["notifications/tools/list_changed"]({}),
-      (toolName) =>
-        MEMORY_TOOL_NAMES.has(toolName) && Option.isSome(memoryClient)
-          ? memoryClient.value.isMcpToolsEnabled()
-          : Effect.succeed(true),
+      isToolEnabled,
+      (toolName, args) =>
+        Effect.gen(function* () {
+          const entry = server.tools.find(({ tool }) => tool.name === toolName);
+          if (entry === undefined) {
+            return yield* Effect.fail({
+              code: "invalid_request",
+              message: `Unknown Prismux tool '${toolName}'. Call tool_search first to discover exact tool names.`,
+            });
+          }
+          const allowed = yield* isToolEnabled(toolName);
+          if (!allowed) {
+            return yield* Effect.fail({
+              code: "invalid_request",
+              message: `Tool '${toolName}' is not available in this session's capabilities or scope.`,
+            });
+          }
+          const currentClient = Option.getOrElse(
+            yield* Effect.serviceOption(McpSchema.McpServerClient),
+            () => GATEWAY_FALLBACK_CLIENT,
+          );
+          const called = yield* server
+            .callTool({ name: toolName, arguments: args as Record<string, unknown> })
+            .pipe(
+              Effect.provideService(McpSchema.McpServerClient, currentClient),
+              Effect.mapError((err) => ({
+                code: "orchestration_error",
+                message: err instanceof Error ? err.message : String(err),
+              })),
+            );
+          return {
+            ...(called.isError ? { isError: true } : {}),
+            ...(called.structuredContent !== undefined
+              ? { structuredContent: called.structuredContent }
+              : {}),
+            ...(called.content !== undefined ? { content: called.content } : {}),
+          };
+        }),
     );
   }),
 );
 
 /**
  * A provider session that sends `MCP_TOOL_EXPOSURE_HEADER: deferred` lists only
- * the direct tools and what its `tool_search` calls loaded. Calls are never
- * gated, and every other client lists everything but `tool_search`.
+ * the direct tools and what its `tool_search` calls loaded.
+ * A provider session that sends `MCP_TOOL_EXPOSURE_HEADER: gateway` lists a fixed
+ * core set (`DIRECT_TOOLS` + `prismux_invoke`) so `tools/list` stays immutable for Prompt Cache.
  * Memory tools are additionally gated by the daemon's `mcpToolsEnabled` toggle (0 injection when off).
  */
 const layerDeferredListing = McpServer.visibility(
@@ -1440,10 +1563,16 @@ const layerDeferredListing = McpServer.visibility(
       }
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
       const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
-      if (headers[MCP_TOOL_EXPOSURE_HEADER] !== "deferred" || providerSessionId === undefined) {
-        return target !== McpToolExposure.TOOL_SEARCH;
+      const requestedMode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
+      const effectiveMode =
+        requestedMode === undefined ? undefined : resolveMcpToolExposureMode(requestedMode);
+      if (
+        (effectiveMode !== "deferred" && effectiveMode !== "gateway") ||
+        providerSessionId === undefined
+      ) {
+        return target !== McpToolExposure.TOOL_SEARCH && target !== McpToolExposure.PRISMUX_INVOKE;
       }
-      return exposure.isListed(providerSessionId, target);
+      return exposure.isListed(providerSessionId, target, effectiveMode);
     });
   }),
   { global: true },

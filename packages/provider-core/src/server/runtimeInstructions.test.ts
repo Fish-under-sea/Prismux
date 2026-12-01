@@ -58,7 +58,7 @@ describe("buildRuntimeInstructions", () => {
 
     assert.include(instructions, "Link each PR you create, take over, or push to");
     assert.include(instructions, "every stack layer");
-    assert.include(instructions, "link_issue");
+    assert.include(instructions, 'prismux_issue_write(action:"link")');
     assert.include(instructions, "Skip PRs you only read or review");
     assert.include(instructions, "If linking fails, say so.");
     assert.notInclude(instructions, "git log -1");
@@ -76,7 +76,7 @@ describe("buildRuntimeInstructions", () => {
     assert.notInclude(instructions, "On a wake");
     assert.include(
       instructions,
-      "Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch",
+      'Call pr_thread(action:"watch") when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch',
     );
     assert.notInclude(instructions, "merge it now");
     assert.include(instructions, "Otherwise act now or hand back.");
@@ -90,7 +90,7 @@ describe("buildRuntimeInstructions", () => {
       instructions,
       "For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup.",
     );
-    assert.include(instructions, "call unwatch_pull_request");
+    assert.include(instructions, 'call pr_thread(action:"unwatch")');
   });
 
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {

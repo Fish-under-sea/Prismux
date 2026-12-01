@@ -42,7 +42,54 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
 import { listThreadPullRequests } from "./handlers.ts";
 import * as PullRequestsHandlers from "./handlers.ts";
-import { CHILD_PULL_REQUEST_REPORT_NEXT, PullRequestsToolkit } from "./tools.ts";
+import type { AiError } from "effect/ai";
+import {
+  CHILD_PULL_REQUEST_REPORT_NEXT,
+  PullRequestsToolkit,
+  type CheckLogsResult,
+  type CreatePullRequestResult,
+  type LinkPullRequestResult,
+  type LinkPullRequestsResult,
+  type ListPullRequestsResult,
+  type ListThreadPullRequestsResult,
+  type MergePullRequestResult,
+  type PullRequestToolError,
+  type ReadPullRequestResult,
+  type RerunChecksResult,
+  type RespondToPullRequestResult,
+  type UnlinkPullRequestResult,
+  type UnlinkPullRequestsResult,
+  type WatchPullRequestResult,
+} from "./tools.ts";
+
+interface LegacyPullRequestResultMap {
+  readonly pull_request_list: ListPullRequestsResult;
+  readonly pull_request_read: ReadPullRequestResult;
+  readonly ci_logs: CheckLogsResult;
+  readonly pull_request_create: CreatePullRequestResult;
+  readonly pull_request_update: {
+    readonly host: string;
+    readonly repository: string;
+    readonly number: number;
+    readonly url: string;
+  };
+  readonly pull_request_respond: RespondToPullRequestResult;
+  readonly pull_request_review: {
+    readonly host: string;
+    readonly repository: string;
+    readonly number: number;
+    readonly url: string;
+  };
+  readonly pull_request_merge: MergePullRequestResult;
+  readonly ci_rerun: RerunChecksResult;
+  readonly link_pull_request: LinkPullRequestResult;
+  readonly link_pull_requests: LinkPullRequestsResult;
+  readonly unlink_pull_request: UnlinkPullRequestResult;
+  readonly unlink_pull_requests: UnlinkPullRequestsResult;
+  readonly list_thread_pull_requests: ListThreadPullRequestsResult;
+  readonly watch_pull_request: WatchPullRequestResult;
+  readonly unwatch_pull_request: WatchPullRequestResult;
+}
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
@@ -219,20 +266,60 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       ),
     ),
   );
-  const call = <Name extends keyof typeof PullRequestsToolkit.tools>(
+  const call = <Name extends keyof LegacyPullRequestResultMap>(
     name: Name,
-    params: Parameters<typeof toolkit.handle<Name>>[1],
+    params: Record<string, unknown>,
     capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["pull-requests"],
-  ) =>
-    toolkit.handle(name, params).pipe(
+  ): Effect.Effect<
+    LegacyPullRequestResultMap[Name],
+    PullRequestToolError | AiError.AiError,
+    never
+  > => {
+    const mapped: readonly [keyof typeof PullRequestsToolkit.tools, Record<string, unknown>] =
+      (() => {
+        switch (name) {
+          case "pull_request_list":
+            return ["pr_read", { action: "list", ...params }];
+          case "pull_request_read":
+            return ["pr_read", { action: "read", ...params }];
+          case "ci_logs":
+            return ["pr_read", { action: "ci_logs", ...params }];
+          case "pull_request_create":
+            return ["pr_write", { action: "create", ...params }];
+          case "pull_request_update":
+            return ["pr_write", { action: "update", ...params }];
+          case "pull_request_respond":
+            return ["pr_write", { action: "respond", ...params }];
+          case "pull_request_review":
+            return ["pr_write", { action: "review", ...params }];
+          case "pull_request_merge":
+            return ["pr_write", { action: "merge", ...params }];
+          case "ci_rerun":
+            return ["pr_write", { action: "ci_rerun", ...params }];
+          case "link_pull_request":
+          case "link_pull_requests":
+            return ["pr_thread", { action: "link", ...params }];
+          case "unlink_pull_request":
+          case "unlink_pull_requests":
+            return ["pr_thread", { action: "unlink", ...params }];
+          case "list_thread_pull_requests":
+            return ["pr_thread", { action: "list", ...params }];
+          case "watch_pull_request":
+            return ["pr_thread", { action: "watch", ...params }];
+          case "unwatch_pull_request":
+            return ["pr_thread", { action: "unwatch", ...params }];
+          default:
+            return [name as keyof typeof PullRequestsToolkit.tools, params];
+        }
+      })();
+    return toolkit.handle(mapped[0], mapped[1] as never).pipe(
       Stream.unwrap,
       Stream.runCollect,
-      Effect.map(
-        (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof PullRequestsToolkit.tools)[Name]>,
-      ),
+      Effect.map((chunk) => chunk.at(-1)!.result as LegacyPullRequestResultMap[Name]),
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
       Effect.provide(layerDependencies),
     );
+  };
   return { commands, guideRequests, call };
 });
 
@@ -277,7 +364,7 @@ describe("pull request toolkit handlers", () => {
       });
       expect(result).toEqual({
         host: "github.com",
-        repository: "t3tools/prismux",
+        repository: "prismuxtools/prismux",
         number: 123,
         url: "https://github.com/PrismuxTools/Prismux/pull/123/files",
         alreadyLinked: false,
@@ -287,7 +374,7 @@ describe("pull request toolkit handlers", () => {
           type: "thread.pull-request.link",
           threadId: THREAD_ID,
           host: "github.com",
-          repository: "t3tools/prismux",
+          repository: "prismuxtools/prismux",
           number: 123,
           source: "agent",
         },
@@ -325,10 +412,10 @@ describe("pull request toolkit handlers", () => {
           ]) {
             const harness = yield* makeHarness({ project });
             const result = yield* harness.call("link_pull_request", target);
-            const url = `https://${host}/Fish-under-sea/Prismux/pulls/21353`;
+            const url = `https://${host}/fish-under-sea/prismux/pulls/21353`;
             expect(result).toMatchObject({
               host,
-              repository: "Fish-under-sea/Prismux",
+              repository: "fish-under-sea/prismux",
               number: 21353,
               url,
             });
@@ -336,7 +423,7 @@ describe("pull request toolkit handlers", () => {
               {
                 type: "thread.pull-request.link",
                 host,
-                repository: "Fish-under-sea/Prismux",
+                repository: "fish-under-sea/prismux",
                 number: 21353,
                 url,
               },
@@ -675,150 +762,6 @@ describe("listThreadPullRequests", () => {
     expect(open.nextCursor).toBeNull();
     expect(listThreadPullRequests(thread, undefined, ["merged"]).nextCursor).toBeNull();
   });
-});
-
-describe("pull request guide tools", () => {
-  it.effect(
-    "writes guides through the project whose checkout is each pull request's repository",
-    () =>
-      Effect.gen(function* () {
-        const other = {
-          ...makeProject({
-            canonicalKey: "github.com/acme/web",
-            locator: {
-              source: "git-remote",
-              remoteName: "origin",
-              remoteUrl: "git@github.com:acme/web.git",
-            },
-            provider: SourceControlProviderKind.make("github"),
-            displayName: "acme/web",
-            owner: "acme",
-            name: "web",
-          }),
-          id: ProjectId.make("project-web"),
-        };
-        // A fork's canonical key follows its upstream; its own repository is `origin`.
-        const fork = {
-          ...makeProject({
-            canonicalKey: "github.com/acme/web",
-            locator: {
-              source: "git-remote",
-              remoteName: "upstream",
-              remoteUrl: "https://github.com/acme/web.git",
-            },
-            origin: {
-              canonicalKey: "github.com/someone/web",
-              remoteUrl: "https://github.com/someone/web.git",
-            },
-            provider: SourceControlProviderKind.make("github"),
-            displayName: "acme/web",
-            owner: "acme",
-            name: "web",
-          }),
-          id: ProjectId.make("project-fork"),
-        };
-        const harness = yield* makeHarness({ projects: [makeProject(), other, fork] });
-        const result = yield* harness.call("write_pull_request_guides", {
-          pullRequests: [
-            { url: "https://github.com/acme/web/pull/7" },
-            { repository: "t3tools/prismux", number: 12 },
-            { url: "https://github.com/someone/else/pull/1" },
-            { url: "https://github.com/someone/web/pull/3" },
-          ],
-        });
-        expect(
-          result.guides.map((guide) => [guide.repository, guide.number, guide.outcome]),
-        ).toEqual([
-          ["acme/web", 7, "started"],
-          ["t3tools/prismux", 12, "started"],
-          ["someone/else", 1, "failed"],
-          ["someone/web", 3, "started"],
-        ]);
-        expect(result.guides[2]?.detail).toContain("No project in this environment");
-        expect(
-          (yield* Ref.get(harness.guideRequests)).map((ref) => [ref.projectId, ref.number]),
-        ).toEqual([
-          ["project-web", 7],
-          [PROJECT_ID, 12],
-          ["project-fork", 3],
-        ]);
-      }),
-  );
-
-  it.effect("reports an unreadable entry on its own and still writes the rest of the batch", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const result = yield* harness.call("write_pull_request_guides", {
-        pullRequests: [
-          { url: "https://example.com/not-a-pull-request" },
-          { repository: "t3tools/prismux" },
-          { repository: "t3tools/prismux", number: 5 },
-        ],
-      });
-      expect(result.guides.map((guide) => guide.outcome)).toEqual(["failed", "failed", "started"]);
-      expect(result.guides[0]?.detail).toContain("not a recognised pull request URL");
-      expect(result.guides[1]?.detail).toContain("Pass either url");
-      expect((yield* Ref.get(harness.guideRequests)).map((ref) => ref.number)).toEqual([5]);
-    }),
-  );
-
-  it.effect(
-    "reads a guide on a host readable without a checkout through the caller's project",
-    () =>
-      Effect.gen(function* () {
-        const api = makeProject({
-          canonicalKey: "bitbucket.org/acme/api",
-          locator: {
-            source: "git-remote",
-            remoteName: "origin",
-            remoteUrl: "git@bitbucket.org:acme/api.git",
-          },
-          provider: SourceControlProviderKind.make("bitbucket"),
-          displayName: "acme/api",
-          owner: "acme",
-          name: "api",
-        });
-        const harness = yield* makeHarness({ project: api });
-        const result = yield* harness.call("read_pull_request_guide", {
-          url: "https://bitbucket.org/acme/web/pull-requests/123",
-        });
-        expect(result).toMatchObject({
-          host: "bitbucket.org",
-          repository: "acme/web",
-          number: 123,
-          guide: null,
-          currentHeadSha: "head-1",
-        });
-      }),
-  );
-
-  it.effect("finds an Azure DevOps checkout for a pull request named by its full path", () =>
-    Effect.gen(function* () {
-      const azure = {
-        ...makeProject({
-          canonicalKey: "dev.azure.com/org/project/_git/web",
-          locator: {
-            source: "git-remote",
-            remoteName: "origin",
-            remoteUrl: "https://dev.azure.com/org/project/_git/web",
-          },
-          provider: SourceControlProviderKind.make("azure-devops"),
-          displayName: "org/project/_git/web",
-          owner: "org",
-          name: "web",
-        }),
-        id: ProjectId.make("project-azure"),
-      };
-      const harness = yield* makeHarness({ projects: [makeProject(), azure] });
-      const result = yield* harness.call("write_pull_request_guides", {
-        pullRequests: [{ host: "dev.azure.com", repository: "org/project/_git/web", number: 9 }],
-      });
-      expect(result.guides.map((guide) => guide.outcome)).toEqual(["started"]);
-      expect((yield* Ref.get(harness.guideRequests)).map((ref) => ref.projectId)).toEqual([
-        "project-azure",
-      ]);
-    }),
-  );
 });
 
 describe("source control tools", () => {

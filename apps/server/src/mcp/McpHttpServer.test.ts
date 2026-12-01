@@ -32,6 +32,8 @@ import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from 
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
+import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
@@ -63,7 +65,6 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "./toolkits/preview/tools.ts";
-import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 
@@ -99,6 +100,7 @@ const layerTest = McpHttpServer.layerPreviewToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
   Layer.provideMerge(PreviewAutomationBroker.layer),
+  Layer.provideMerge(Layer.mock(PreviewManager.PreviewManager)({})),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-http-server-test-" })),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
@@ -188,7 +190,8 @@ const callTool = (name: string, args: Record<string, unknown>) =>
       );
   });
 
-const callSnapshot = (args: Record<string, unknown>) => callTool("preview_snapshot", args);
+const callSnapshot = (args: Record<string, unknown>) =>
+  callTool("preview_inspect", { action: "snapshot", ...args });
 
 it.effect.each([
   { input: {}, open: false, message: "No device is open in this thread. Call device_open first." },
@@ -301,10 +304,9 @@ const layerRecordingTools = (calls: Array<unknown>) => {
     OrchestratorToolkit.tools.prismux_thread_list,
     OrchestratorToolkit.tools.prismux_thread_read,
     OrchestratorToolkit.tools.prismux_thread_wait,
-    ProjectToolkit.tools.prismux_project_list,
-    ProjectToolkit.tools.prismux_project_update,
+    ProjectToolkit.tools.prismux_project,
     ThreadToolkit.tools.prismux_queue,
-    PreviewControlsToolkit.tools.prismux_preview_list,
+    PreviewToolkit.tools.preview_session,
     ProjectToolkit.tools.prismux_thread_launch,
   );
   const record = McpToolAccess.reads((params: unknown) =>
@@ -321,10 +323,9 @@ const layerRecordingTools = (calls: Array<unknown>) => {
       prismux_thread_list: record,
       prismux_thread_read: record,
       prismux_thread_wait: record,
-      prismux_project_list: record,
-      prismux_project_update: record,
+      prismux_project: record,
       prismux_queue: record,
-      prismux_preview_list: record,
+      preview_session: record,
       prismux_thread_launch: record,
     }),
   ).pipe(
@@ -334,6 +335,8 @@ const layerRecordingTools = (calls: Array<unknown>) => {
         McpToolAccessTestkit.liveThreadsLayer,
         Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
         Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+        Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
         Layer.mock(PreviewManager.PreviewManager)({}),
         Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
@@ -381,7 +384,7 @@ it.effect.each([{}, { includeImage: false }])(
         yield* Effect.yieldNow;
 
         const snapshot = yield* server
-          .callTool({ name: "preview_snapshot", arguments: input })
+          .callTool({ name: "preview_inspect", arguments: { action: "snapshot", ...input } })
           .pipe(
             Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
             Effect.provideService(McpSchema.McpServerClient, client),
@@ -457,8 +460,8 @@ it.effect.each([
       for (const call of [1, 2, 3, 4, 5, 6]) {
         const snapshot = yield* server
           .callTool({
-            name: "preview_snapshot",
-            arguments: { ...input, tabId: alternateTabId },
+            name: "preview_inspect",
+            arguments: { action: "snapshot", ...input, tabId: alternateTabId },
           })
           .pipe(
             Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
@@ -495,8 +498,8 @@ it.effect.each([
 
       const nextDefault = yield* server
         .callTool({
-          name: "preview_snapshot",
-          arguments: { tabId: alternateTabId },
+          name: "preview_inspect",
+          arguments: { action: "snapshot", tabId: alternateTabId },
         })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
@@ -540,8 +543,8 @@ it.effect("saves the uncapped screenshot while the agent sees the capped one", (
 
       const snapshot = yield* server
         .callTool({
-          name: "preview_snapshot",
-          arguments: { tabId: alternateTabId, save: true, includeImage: true },
+          name: "preview_inspect",
+          arguments: { action: "snapshot", tabId: alternateTabId, save: true, includeImage: true },
         })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
@@ -661,12 +664,20 @@ it.effect("decodes null optional arguments the way it decodes omitted ones", () 
     yield* callTool("prismux_thread_read", { ...thread, afterPosition: null, view: null });
     yield* callTool("delegate_task", { task: "Inspect", target: {} });
     yield* callTool("delegate_task", { task: "Inspect", title: null, target: { model: null } });
-    yield* callTool("prismux_project_update", { projectId: "project-1", projectIcon: null });
+    yield* callTool("prismux_project", {
+      action: "update",
+      projectId: "project-1",
+      projectIcon: null,
+    });
 
     expect(calls).toHaveLength(5);
     expect(calls[1]).toEqual(calls[0]);
     expect(calls[3]).toEqual(calls[2]);
-    expect(calls[4]).toStrictEqual({ projectId: "project-1", projectIcon: null });
+    expect(calls[4]).toStrictEqual({
+      action: "update",
+      projectId: "project-1",
+      projectIcon: null,
+    });
   }).pipe(Effect.provide(layerRecordingTools(calls)));
 });
 
@@ -779,9 +790,9 @@ it.effect.each(["limit", "runLimit", "maxCharsPerItem"])(
 
 const clampedListLimits = [
   { tool: "prismux_thread_list", input: { allProjects: true }, maximum: 100 },
-  { tool: "prismux_project_list", input: {}, maximum: 100 },
+  { tool: "prismux_project", input: { action: "list" }, maximum: 100 },
   { tool: "prismux_queue", input: { action: "list" }, maximum: 100 },
-  { tool: "prismux_preview_list", input: {}, maximum: 50 },
+  { tool: "preview_session", input: { action: "list" }, maximum: 50 },
 ];
 
 it.effect.each(clampedListLimits)(
@@ -815,21 +826,14 @@ it.effect(
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const names = server.tools.map(({ tool }) => tool.name);
-      expect(names).toEqual(
-        expect.arrayContaining([
-          "link_pull_request",
-          "unlink_pull_request",
-          "list_thread_pull_requests",
-        ]),
-      );
-      const linkTool = server.tools.find(({ tool }) => tool.name === "link_pull_request");
-      expect(linkTool?.tool.annotations?.idempotentHint).toBe(true);
-      expect(linkTool?.tool.annotations?.openWorldHint).toBe(false);
-      expect(linkTool?.tool.description).toContain("Link a PR to this thread");
-      expect(linkTool?.tool.description).toContain("settles the thread on merge");
+      expect(names).toEqual(expect.arrayContaining(["pr_read", "pr_write", "pr_thread"]));
+      const prThreadTool = server.tools.find(({ tool }) => tool.name === "pr_thread");
+      expect(prThreadTool?.tool.annotations?.idempotentHint).toBe(true);
+      expect(prThreadTool?.tool.annotations?.openWorldHint).toBe(false);
+      expect(prThreadTool?.tool.description).toContain("Manage PR links and watches");
 
       const denied = yield* server
-        .callTool({ name: "list_thread_pull_requests", arguments: {} })
+        .callTool({ name: "pr_thread", arguments: { action: "list" } })
         .pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.provideService(McpSchema.McpServerClient, client),
@@ -1811,32 +1815,10 @@ it.effect(
 
         const parentTools = yield* listedTools("parentToken");
         const childTools = yield* listedTools("childToken");
-        expect(parentTools).toEqual(
-          expect.arrayContaining([
-            "link_pull_request",
-            "watch_pull_request",
-            "unwatch_pull_request",
-          ]),
-        );
-        expect(childTools).toContain("link_pull_request");
-        expect(childTools).not.toContain("watch_pull_request");
-        expect(childTools).not.toContain("unwatch_pull_request");
-        expect(parentTools).toEqual(
-          expect.arrayContaining([
-            "pull_request_read",
-            "pull_request_review",
-            "pull_request_merge",
-            "ci_logs",
-            "ci_rerun",
-          ]),
-        );
+        expect(parentTools).toEqual(expect.arrayContaining(["pr_read", "pr_write", "pr_thread"]));
+        expect(childTools).toEqual(expect.arrayContaining(["pr_read", "pr_write", "pr_thread"]));
         const noForgeTools = yield* listedTools("noForgeToken");
-        expect(noForgeTools).toEqual(
-          expect.arrayContaining(["link_pull_request", "watch_pull_request"]),
-        );
-        expect(
-          noForgeTools.filter((name) => name.startsWith("pull_request_") || name.startsWith("ci_")),
-        ).toEqual([]);
+        expect(noForgeTools).toEqual([]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -2003,6 +1985,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       });
       const scopes = new Map([
         ["deferringToken", scopeFor("deferringToken")],
+        ["gatewayToken", scopeFor("gatewayToken")],
         ["otherToken", scopeFor("otherToken")],
       ]);
       const tool = (name: string, description: string) =>
@@ -2043,12 +2026,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const session = (token: string, deferred: boolean) =>
+      const session = (token: string, exposure?: "deferred" | "gateway") =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
-            ...(deferred ? { "prismux-tool-exposure": "deferred" } : {}),
+            ...(exposure !== undefined ? { "prismux-tool-exposure": exposure } : {}),
           };
           const initialize = yield* httpClient.post("/mcp", {
             headers,
@@ -2096,9 +2079,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           };
         });
 
-      const deferring = yield* session("deferringToken", true);
-      const other = yield* session("otherToken", false);
+      const deferring = yield* session("deferringToken", "deferred");
+      const gateway = yield* session("gatewayToken", "gateway");
+      const other = yield* session("otherToken");
       expect(yield* deferring.listed).toEqual(["delegate_task", "tool_search"]);
+      expect(yield* gateway.listed).toEqual(["delegate_task", "prismux_invoke", "tool_search"]);
       expect(yield* other.listed).toEqual(["delegate_task", "preview_open", "schedule_task"]);
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).structuredContent).toEqual({});
@@ -2108,6 +2093,18 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ).toEqual({ tools: [{ name: "preview_open", description: "Opens a browser preview." }] });
       expect(yield* deferring.listed).toEqual(["delegate_task", "preview_open", "tool_search"]);
       expect(yield* other.listed).toEqual(["delegate_task", "preview_open", "schedule_task"]);
+
+      // Gateway mode returns inputSchema from tool_search, keeps tools/list immutable for Prompt Cache,
+      // and executes discovered tools via prismux_invoke.
+      const gatewayFound = (yield* gateway.call("tool_search", { query: "browser" }))
+        .structuredContent as { tools: Array<{ name: string; inputSchema?: unknown }> };
+      expect(gatewayFound.tools[0]?.name).toBe("preview_open");
+      expect(gatewayFound.tools[0]?.inputSchema).toBeDefined();
+      expect(yield* gateway.listed).toEqual(["delegate_task", "prismux_invoke", "tool_search"]);
+      expect(
+        (yield* gateway.call("prismux_invoke", { tool: "preview_open", arguments: {} }))
+          .structuredContent,
+      ).toMatchObject({ tool: "preview_open", result: {} });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

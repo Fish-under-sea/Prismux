@@ -52,7 +52,7 @@ import {
   usePreviewMiniPlayerStore,
 } from "~/previewMiniPlayerStore";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { useDeviceState } from "~/state/device";
+import { useDeviceState, useDeviceSupportEnabled } from "~/state/device";
 
 import { DeviceStreamView } from "../device/DeviceStreamView";
 import type { DeviceScreenSize } from "@prismux/client-runtime/device/stream";
@@ -385,9 +385,15 @@ function DeviceMiniPlayer({
   miniPlayer,
 }: Props & { readonly source: Extract<PreviewMiniPlayerSource, { kind: "device" }> }) {
   const gt = useGT();
-  const { state: deviceState } = useDeviceState(threadRef.environmentId);
+  const deviceSupportEnabled = useDeviceSupportEnabled(threadRef.environmentId);
+  const { state: deviceState } = useDeviceState(
+    deviceSupportEnabled ? threadRef.environmentId : null,
+  );
   const viewId = miniPlayerDeviceViewId(threadRef, source);
   const screen = useAtomValue(deviceStreamScreenAtom(viewId));
+  if (!deviceSupportEnabled) {
+    return null;
+  }
   const sourceSize = resolveDeviceMiniPlayerSourceSize(source.platform, screen);
   const device = deviceState.devices.find(
     (entry) => entry.hostId === source.hostId && entry.id === source.deviceId,

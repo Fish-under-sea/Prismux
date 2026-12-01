@@ -271,7 +271,9 @@ describe("issue toolkit handlers", () => {
         ),
       );
       const harness = yield* makeHarness([], issueLayer);
-      const result = yield* harness.call("read_issue", { url }).pipe(Effect.result);
+      const result = yield* harness
+        .call("prismux_issue_read", { action: "read", url })
+        .pipe(Effect.result);
       expect(result).toMatchObject({
         _tag: "Success",
         success: { url, displayKey: "ENG-7", title: "Seven", body: "Repro steps" },
@@ -330,14 +332,20 @@ describe("issue toolkit handlers", () => {
       const harness = yield* makeHarness([], issueLayer);
 
       expect(
-        yield* harness.call("create_issue", { title: "Backup ran twice", scope: "ops" }),
+        yield* harness.call("prismux_issue_write", {
+          action: "create",
+          title: "Backup ran twice",
+          scope: "ops",
+        }),
       ).toMatchObject({ tracker, scope: "OPS", key: "OPS-1" });
-      expect(yield* harness.call("create_issue", { title: "Label typo" })).toMatchObject({
+      expect(
+        yield* harness.call("prismux_issue_write", { action: "create", title: "Label typo" }),
+      ).toMatchObject({
         scope: "ENG",
         key: "ENG-1",
       });
       const unbound = yield* harness
-        .call("create_issue", { title: "Flaky test", scope: "QA" })
+        .call("prismux_issue_write", { action: "create", title: "Flaky test", scope: "QA" })
         .pipe(Effect.flip);
       expect(unbound).toMatchObject({ _tag: "IssueOperationError", reason: "not-found" });
       expect(unbound.message).toContain("Use one of: ENG, OPS.");
@@ -349,24 +357,28 @@ describe("issue toolkit handlers", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const error = yield* harness
-        .call("list_thread_issues", {}, ["pull-requests"])
+        .call("prismux_issue_read", { action: "list_thread" }, ["pull-requests"])
         .pipe(Effect.flip);
       expect(error).toMatchObject({ _tag: "McpCapabilityUnavailableError", capability: "issues" });
       // Naming the project or the issue outright must not skip the check.
       const refused = { _tag: "McpCapabilityUnavailableError", capability: "issues" };
       expect(
         yield* harness
-          .call("list_issues", { projectId: PROJECT_ID }, ["pull-requests"])
+          .call("prismux_issue_read", { action: "list", projectId: PROJECT_ID }, ["pull-requests"])
           .pipe(Effect.flip),
       ).toMatchObject(refused);
       expect(
         yield* harness
-          .call("read_issue", { projectId: PROJECT_ID, key: "7" }, ["pull-requests"])
+          .call("prismux_issue_read", { action: "read", projectId: PROJECT_ID, key: "7" }, [
+            "pull-requests",
+          ])
           .pipe(Effect.flip),
       ).toMatchObject(refused);
       expect(
         yield* harness
-          .call("read_issue", { projectId: PROJECT_ID, url: detail.url }, ["pull-requests"])
+          .call("prismux_issue_read", { action: "read", projectId: PROJECT_ID, url: detail.url }, [
+            "pull-requests",
+          ])
           .pipe(Effect.flip),
       ).toMatchObject(refused);
     }),
@@ -375,7 +387,8 @@ describe("issue toolkit handlers", () => {
   it.effect("links by URL with source agent on the token's thread", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
-      const result = yield* harness.call("link_issue", {
+      const result = yield* harness.call("prismux_issue_write", {
+        action: "link",
         url: "https://github.com/PrismuxTools/Prismux/issues/7",
       });
       expect(result).toEqual({
@@ -409,12 +422,12 @@ describe("issue toolkit handlers", () => {
   it.effect("links by key through the thread's project and reads the URL from the tracker", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
-      const result = yield* harness.call("link_issue", { key: "7" });
-      expect(result.url).toBe(detail.url);
+      const result = yield* harness.call("prismux_issue_write", { action: "link", key: "7" });
+      expect("url" in result ? result.url : undefined).toBe(detail.url);
       expect((yield* Ref.get(harness.links))[0]?.url).toBe(detail.url);
       // Named by key and never read: the identity has no URL rather than an empty one, so it can
       // be handed to another issue tool as it is.
-      const unlinked = yield* harness.call("unlink_issue", { key: "7" });
+      const unlinked = yield* harness.call("prismux_issue_write", { action: "unlink", key: "7" });
       expect(unlinked).toMatchObject({ key: "7", wasLinked: false });
       expect(unlinked).not.toHaveProperty("url");
     }),
@@ -436,10 +449,15 @@ describe("issue toolkit handlers", () => {
           title: "Seven",
         },
       ]);
-      const result = yield* harness.call("list_thread_issues", {});
-      expect(result.issues).toMatchObject([{ key: "7", title: "Seven", displayKey: "#7" }]);
-      const unlinked = yield* harness.call("unlink_issue", { url: detail.url });
-      expect(unlinked.wasLinked).toBe(true);
+      const result = yield* harness.call("prismux_issue_read", { action: "list_thread" });
+      expect("issues" in result ? result.issues : []).toMatchObject([
+        { key: "7", title: "Seven", displayKey: "#7" },
+      ]);
+      const unlinked = yield* harness.call("prismux_issue_write", {
+        action: "unlink",
+        url: detail.url,
+      });
+      expect("wasLinked" in unlinked ? unlinked.wasLinked : false).toBe(true);
     }),
   );
 });

@@ -2,17 +2,21 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
 export const TOOL_SEARCH = "tool_search";
+export const PRISMUX_INVOKE = "prismux_invoke";
 
-/** What a deferring client lists before it searches. Pi's extension declares the same core set. */
-const DIRECT_TOOLS: ReadonlySet<string> = new Set([
+/**
+ * Calibrated 8-tool direct core for deferring/gateway clients (~1.5K tok total;
+ * automatically shrinks to 6 when memory MCP is disabled, and 3-5 for subagents).
+ */
+export const DIRECT_TOOLS: ReadonlySet<string> = new Set([
+  "send_to_user",
+  "request_secret",
   "orchestrator_capabilities",
   "delegate_task",
   "task_status",
+  TOOL_SEARCH,
   "prismux_memory_search",
   "prismux_memory_save",
-  "prismux_memory_forget",
-  "prismux_memory_context",
-  TOOL_SEARCH,
 ]);
 
 const MAX_RESULTS = 10;
@@ -22,21 +26,49 @@ const MAX_SESSIONS = 256;
 export interface ListedTool {
   readonly name: string;
   readonly description: string;
+  readonly inputSchema?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export interface ToolCatalogEntry {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema?: Readonly<Record<string, unknown>> | undefined;
+}
+
+export interface ToolInvokeOutcome {
+  readonly isError?: boolean;
+  readonly structuredContent?: unknown;
+  readonly content?: ReadonlyArray<unknown>;
 }
 
 export class McpToolExposure extends Context.Service<
   McpToolExposure,
   {
-    /** Finds tools for the query and lists them to the session from now on. */
+    /**
+     * Finds matching tools for the query.
+     * - `deferred`: unlocks them in the session's dynamic tool list and announces `list_changed`.
+     * - `gateway`: returns compact `inputSchema` so static clients call them via `prismux_invoke`
+     *   without mutating `tools/list` (preserving Prompt Cache).
+     */
     readonly search: (
       providerSessionId: string,
       query: string,
+      options?: { readonly mode?: "deferred" | "gateway" },
     ) => Effect.Effect<ReadonlyArray<ListedTool>>;
-    readonly isListed: (providerSessionId: string, tool: string) => boolean;
+    readonly isListed: (
+      providerSessionId: string,
+      tool: string,
+      mode?: "deferred" | "gateway",
+    ) => boolean;
+    /** Executes a discovered tool through the host MCP server's full permission & access pipeline. */
+    readonly invoke: (
+      toolName: string,
+      args: Readonly<Record<string, unknown>>,
+    ) => Effect.Effect<ToolInvokeOutcome, { readonly code: string; readonly message: string }>;
   }
 >()("@prismux/server/mcp/McpToolExposure") {}
 
-const score = (tool: ListedTool, terms: ReadonlyArray<string>) => {
+const score = (tool: ToolCatalogEntry, terms: ReadonlyArray<string>) => {
   const name = tool.name.toLowerCase();
   const description = tool.description.toLowerCase();
   let total = 0;
@@ -49,9 +81,13 @@ const score = (tool: ListedTool, terms: ReadonlyArray<string>) => {
 };
 
 export const make = (
-  tools: () => ReadonlyArray<ListedTool>,
+  tools: () => ReadonlyArray<ToolCatalogEntry>,
   announceListChanged: () => Effect.Effect<void>,
   isToolEnabled?: (toolName: string) => Effect.Effect<boolean>,
+  invokeTool?: (
+    toolName: string,
+    args: Readonly<Record<string, unknown>>,
+  ) => Effect.Effect<ToolInvokeOutcome, { readonly code: string; readonly message: string }>,
 ) => {
   const loaded = new Map<string, Set<string>>();
   const load = (providerSessionId: string, names: ReadonlyArray<string>) => {
@@ -65,12 +101,15 @@ export const make = (
     }
   };
   return McpToolExposure.of({
-    search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query) {
+    search: Effect.fn("McpToolExposure.search")(function* (providerSessionId, query, options) {
+      const mode = options?.mode ?? "deferred";
       const terms = query
         .toLowerCase()
         .split(/[^a-z0-9_]+/u)
         .filter(Boolean);
-      const candidates = tools().filter((tool) => tool.name !== TOOL_SEARCH);
+      const candidates = tools().filter(
+        (tool) => tool.name !== TOOL_SEARCH && tool.name !== PRISMUX_INVOKE,
+      );
       const visibleCandidates =
         isToolEnabled === undefined
           ? candidates
@@ -81,16 +120,40 @@ export const make = (
         .sort((a, b) => b.score - a.score)
         .slice(0, MAX_RESULTS)
         .map((match) => match.tool);
-      if (found.length > 0) {
+      if (mode === "deferred" && found.length > 0) {
         load(
           providerSessionId,
           found.map((tool) => tool.name),
         );
         yield* announceListChanged();
       }
-      return found;
+      return found.map((tool) =>
+        mode === "gateway" && tool.inputSchema !== undefined
+          ? { name: tool.name, description: tool.description, inputSchema: tool.inputSchema }
+          : { name: tool.name, description: tool.description },
+      );
     }),
-    isListed: (providerSessionId, tool) =>
-      DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true,
+    isListed: (providerSessionId, tool, mode = "deferred") => {
+      if (mode === "gateway") {
+        return DIRECT_TOOLS.has(tool) || tool === PRISMUX_INVOKE;
+      }
+      if (tool === PRISMUX_INVOKE) return false;
+      return DIRECT_TOOLS.has(tool) || loaded.get(providerSessionId)?.has(tool) === true;
+    },
+    invoke: Effect.fn("McpToolExposure.invoke")(function* (toolName, args) {
+      if (toolName === PRISMUX_INVOKE || toolName === TOOL_SEARCH) {
+        return yield* Effect.fail({
+          code: "invalid_request",
+          message: `Cannot recursively invoke '${toolName}' through '${PRISMUX_INVOKE}'.`,
+        });
+      }
+      if (invokeTool === undefined) {
+        return yield* Effect.fail({
+          code: "orchestration_error",
+          message: `Gateway tool invocation is not configured for '${toolName}'.`,
+        });
+      }
+      return yield* invokeTool(toolName, args);
+    }),
   });
 };

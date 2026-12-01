@@ -226,18 +226,15 @@ it.effect("registers the device tools and returns the screenshot as image conten
         { type: "text", text: "No device host oliverMac. Known hosts: This machine (local)." },
       ]);
 
+      // Without the `device` capability, device tools are hidden from the session entirely.
       const denied = yield* server
         .callTool({ name: "device_list", arguments: {} })
-        .pipe(callWith(["preview"]), Effect.provideService(McpSchema.McpServerClient, client));
-      expect(denied.isError).toBe(true);
-      // The agent can't see Settings, and a running session keeps the capabilities it started with,
-      // so the error says where the user turns access on and when it applies.
-      expect(denied.content).toEqual([
-        {
-          type: "text",
-          text: "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices; it applies when the agent session next starts, such as in a new thread.",
-        },
-      ]);
+        .pipe(
+          callWith(["preview"]),
+          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.flip,
+        );
+      expect(denied.code).toBe(-32602);
     }),
   ).pipe(Effect.provide(layerTest)),
 );

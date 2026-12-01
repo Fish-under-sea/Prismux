@@ -3,9 +3,32 @@ import type * as Effect from "effect/Effect";
 
 /**
  * Sent by MCP clients that cannot defer tools themselves. The T3 MCP server then
- * lists only a core set plus `tool_search`, which lists the rest on demand.
+ * lists only a core set plus `tool_search` (and `prismux_invoke` in `gateway` mode).
  */
 export const MCP_TOOL_EXPOSURE_HEADER = "prismux-tool-exposure";
+export const MCP_TOOL_EXPOSURE_ENV = "PRISMUX_MCP_TOOL_EXPOSURE";
+export type McpToolExposureMode = "full" | "deferred" | "gateway";
+
+export function parseMcpToolExposureMode(
+  raw: string | undefined,
+): McpToolExposureMode | undefined {
+  const normalized = raw?.trim().toLowerCase();
+  if (normalized === "full" || normalized === "deferred" || normalized === "gateway") {
+    return normalized;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves the effective MCP tool exposure mode for a non-Claude provider session,
+ * allowing `PRISMUX_MCP_TOOL_EXPOSURE=full` (or `deferred`/`gateway`) as an instant override.
+ */
+export function resolveMcpToolExposureMode(
+  defaultMode: McpToolExposureMode,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): McpToolExposureMode {
+  return parseMcpToolExposureMode(env[MCP_TOOL_EXPOSURE_ENV]) ?? defaultMode;
+}
 
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;

@@ -633,6 +633,11 @@ export const OrchestratorMcpThreadInterruptInput = Schema.Struct({
    * watches and stop every task it delegated. `runId` is then not used.
    */
   stop: Schema.optional(Schema.Boolean),
+  /**
+   * Optional Claude workflow coordinator `subagentId` from `prismux_thread_read` activity.
+   * When set, stops only that running workflow instead of interrupting the whole thread.
+   */
+  subagentId: Schema.optional(TrimmedNonEmptyString),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpThreadInterruptInput = typeof OrchestratorMcpThreadInterruptInput.Type;

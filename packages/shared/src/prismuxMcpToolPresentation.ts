@@ -228,6 +228,37 @@ const PRISMUX_MCP_TOOLS: Readonly<Record<string, PrismuxMcpToolDefinition>> = {
     ["Delete", "Deleting", "Requested deletion of", "a scheduled task"],
     "schedule-delete",
   ),
+  prismux_scheduled_task: tool(
+    ["Manage", "Managing", "Managed", "a scheduled task"],
+    "schedule-create",
+  ),
+  prismux_project: tool(["Manage", "Managing", "Managed", "a project"], "project-read"),
+  prismux_issue_read: tool(["Read", "Reading", "Read", "issues"], "read-issue"),
+  prismux_issue_write: tool(["Update", "Updating", "Updated", "an issue"], "create-issue"),
+  pr_read: tool(["Read", "Reading", "Read", "a pull request"], "read-pr", "pull-request"),
+  pr_write: tool(["Update", "Updating", "Updated", "a pull request"], "update-pr", "pull-request"),
+  pr_thread: tool(
+    ["Manage", "Managing", "Managed", "thread pull requests"],
+    "link-pr",
+    "pull-request",
+  ),
+  preview_session: tool(
+    ["Manage", "Managing", "Managed", "the preview browser"],
+    "browser",
+    "browser",
+  ),
+  preview_inspect: tool(
+    ["Inspect", "Inspecting", "Inspected", "the preview page"],
+    "browser",
+    "browser",
+  ),
+  preview_record: tool(
+    ["Record", "Recording", "Recorded", "the preview browser"],
+    "browser",
+    "browser",
+  ),
+  tool_search: tool(["Search", "Searching", "Searched", "Prismux tools"], "capabilities"),
+  prismux_invoke: tool(["Run", "Running", "Ran", "a Prismux tool"], "capabilities"),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
   create_threads: tool(["Create", "Creating", "Created", "Prismux threads"], "thread-create"),
   prismux_thread_start: tool(["Start", "Starting", "Started", "a Prismux thread"], "thread-create"),
@@ -620,6 +651,72 @@ const asSummaryInput = (input: unknown): SummaryInput | undefined =>
 /** Action tools present each call as the single-purpose tool its action replaced. */
 const ACTION_TOOLS: Readonly<Record<string, (action: string) => string | undefined>> = {
   preview_act: (action) => `preview_${action}`,
+  preview_session: (action) =>
+    ({
+      status: "preview_status",
+      open: "preview_open",
+      navigate: "preview_navigate",
+      list: "prismux_preview_list",
+      close: "prismux_preview_close",
+      resize: "preview_resize",
+      appearance: "preview_set_appearance",
+    })[action],
+  preview_inspect: (action) =>
+    ({
+      snapshot: "preview_snapshot",
+      wait_for: "preview_wait_for",
+      evaluate: "preview_evaluate",
+    })[action],
+  preview_record: (action) =>
+    ({
+      start: "preview_recording_start",
+      stop: "preview_recording_stop",
+    })[action],
+  prismux_scheduled_task: (action) =>
+    ({
+      list: "list_scheduled_tasks",
+      save: "schedule_task",
+      delete: "delete_scheduled_task",
+      run_now: "run_scheduled_task_now",
+    })[action],
+  prismux_project: (action) => `prismux_project_${action}`,
+  prismux_issue_read: (action) =>
+    ({
+      list: "list_issues",
+      read: "read_issue",
+      list_thread: "list_thread_issues",
+    })[action],
+  prismux_issue_write: (action) =>
+    ({
+      create: "create_issue",
+      comment: "comment_on_issue",
+      set_state: "set_issue_state",
+      link: "link_issue",
+      unlink: "unlink_issue",
+    })[action],
+  pr_read: (action) =>
+    ({
+      list: "pull_request_list",
+      read: "pull_request_read",
+      ci_logs: "ci_logs",
+    })[action],
+  pr_write: (action) =>
+    ({
+      create: "pull_request_create",
+      update: "pull_request_update",
+      respond: "pull_request_respond",
+      review: "pull_request_review",
+      merge: "pull_request_merge",
+      ci_rerun: "ci_rerun",
+    })[action],
+  pr_thread: (action) =>
+    ({
+      link: "link_pull_request",
+      unlink: "unlink_pull_request",
+      list: "list_thread_pull_requests",
+      watch: "watch_pull_request",
+      unwatch: "unwatch_pull_request",
+    })[action],
   prismux_queue: (action) => `prismux_queue_${action}`,
   prismux_pending_request: (action) => `prismux_pending_request_${action}`,
   prismux_thread_transfer: (action) =>
@@ -652,6 +749,12 @@ const ACTION_SUMMARIES: Readonly<
     modelSelection === undefined ? "thread-configuration" : "thread-configure",
   schedule_task: ({ scheduledTaskId }) =>
     scheduledTaskId === undefined ? "schedule-create" : "schedule-update",
+  prismux_scheduled_task: ({ action, scheduledTaskId }) =>
+    action === "save"
+      ? scheduledTaskId === undefined
+        ? "schedule-create"
+        : "schedule-update"
+      : undefined,
 };
 
 export function resolvePrismuxMcpSummaryAction(

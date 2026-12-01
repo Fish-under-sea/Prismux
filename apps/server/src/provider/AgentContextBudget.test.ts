@@ -39,7 +39,6 @@ import { ProjectCloneTracker } from "../project/ProjectCloneTracker.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { ProjectSetupScriptRunner } from "../project/ProjectSetupScriptRunner.ts";
 import { IssueService } from "../issue/IssueService.ts";
-import { PullRequestReviewGuideService } from "../pullRequest/PullRequestReviewGuideService.ts";
 import { PullRequestService } from "../pullRequest/PullRequestService.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import { SecretRequests } from "../secrets/SecretRequests.ts";
@@ -49,8 +48,8 @@ import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
 import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { DocumentText } from "./DocumentText.ts";
-import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
+import * as McpToolExposure from "../mcp/McpToolExposure.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
 
 // Registration only stores tool definitions, so the handlers' services are never called.
@@ -58,7 +57,6 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AssetSigner)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
-  Layer.mock(EnvironmentThemeService)({}),
   Layer.mock(GitVcsDriver)({}),
   Layer.mock(GitWorkflowService)({}),
   Layer.mock(TaskFolders)({}),
@@ -80,7 +78,6 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProjectSetupScriptRunner)({}),
   Layer.mock(ProviderAdapterRegistryV2)({}),
   Layer.mock(ProviderRegistry)({}),
-  Layer.mock(PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService)({}),
   Layer.mock(GitManager)({}),
   Layer.mock(RemoteDelegation)({}),
@@ -129,6 +126,14 @@ const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provide(toolHandlerServices),
 );
 
+const layerAdvertisedToolsWithSearch = Layer.mergeAll(
+  McpHttpServer.layerTools,
+  McpHttpServer.layerToolSearch,
+).pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(toolHandlerServices),
+);
+
 // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
 it.effect("only request_secret and send_to_user ask Claude Code to load them up front", () =>
   Effect.gen(function* () {
@@ -168,4 +173,41 @@ it.effect("agent context matches the committed budget", () =>
       "Set agentContextBudget.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
     ).toEqual(budget);
   }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
+it.effect("gateway first-turn tool list stays within compact main-thread and subagent caps", () =>
+  Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const gatewayMainTools = mcp.tools.filter(
+      ({ tool }) =>
+        McpToolExposure.DIRECT_TOOLS.has(tool.name) || tool.name === McpToolExposure.PRISMUX_INVOKE,
+    );
+    const gatewayMainBytes = utf8Bytes(
+      JSON.stringify(
+        gatewayMainTools.map(({ tool }) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+        })),
+      ),
+    );
+    const gatewaySubagentTools = gatewayMainTools.filter(
+      ({ tool }) =>
+        tool.name !== "orchestrator_capabilities" &&
+        tool.name !== "delegate_task" &&
+        tool.name !== "task_status",
+    );
+    const gatewaySubagentBytes = utf8Bytes(
+      JSON.stringify(
+        gatewaySubagentTools.map(({ tool }) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+        })),
+      ),
+    );
+    expect(gatewayMainTools.length).toBeLessThanOrEqual(9);
+    expect(gatewayMainBytes).toBeLessThanOrEqual(6_500);
+    expect(gatewaySubagentBytes).toBeLessThanOrEqual(3_800);
+  }).pipe(Effect.provide(layerAdvertisedToolsWithSearch)),
 );

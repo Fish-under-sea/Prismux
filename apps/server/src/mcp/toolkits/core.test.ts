@@ -1041,24 +1041,33 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
           Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope("auto")),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-    const update = yield* call("schedule_task", {
+    const update = yield* call("prismux_scheduled_task", {
+      action: "save",
       scheduledTaskId: "task-full-access",
       prompt: "Run something else",
     });
     expect(declaredFailure(update)).toMatchObject({ code: "runtime_mode_escalation_denied" });
-    const remove = yield* call("delete_scheduled_task", { scheduledTaskId: "task-full-access" });
+    const remove = yield* call("prismux_scheduled_task", {
+      action: "delete",
+      scheduledTaskId: "task-full-access",
+    });
     expect(declaredFailure(remove)).toMatchObject({ code: "runtime_mode_escalation_denied" });
-    const allowed = yield* call("schedule_task", {
+    const allowed = yield* call("prismux_scheduled_task", {
+      action: "save",
       scheduledTaskId: "task-auto",
       enabled: false,
     });
     expect(allowed.isError).toBe(false);
-    const fresh = yield* call("schedule_task", {
+    const fresh = yield* call("prismux_scheduled_task", {
+      action: "save",
       scheduledTaskId: "task-auto",
       freshSession: true,
     });
     expect(fresh.structuredContent).toMatchObject({ freshSession: true });
-    const incomplete = yield* call("schedule_task", { prompt: "Run nightly" });
+    const incomplete = yield* call("prismux_scheduled_task", {
+      action: "save",
+      prompt: "Run nightly",
+    });
     expect(declaredFailure(incomplete)).toMatchObject({ code: "invalid_request" });
   }).pipe(
     Effect.provide(
@@ -1118,11 +1127,14 @@ it.effect.each([
     code: "invalid_request",
     message: "The scheduled task was not found.",
   },
-])("run_scheduled_task_now $scenario", ({ tasks, error, code, message }) =>
+])("prismux_scheduled_task(run_now) $scenario", ({ tasks, error, code, message }) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const result = yield* server
-      .callTool({ name: "run_scheduled_task_now", arguments: { taskId: "task-webhook" } })
+      .callTool({
+        name: "prismux_scheduled_task",
+        arguments: { action: "run_now", taskId: "task-webhook" },
+      })
       .pipe(
         Effect.provideService(
           McpInvocationContext.McpInvocationContext,
@@ -1136,14 +1148,19 @@ it.effect.each([
     expect(JSON.stringify(result)).not.toContain("private-");
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
+      layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+        Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
         Layer.provide(
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({
             list: () => Effect.succeed({ tasks }),
@@ -1155,11 +1172,14 @@ it.effect.each([
   ),
 );
 
-it.effect("run_scheduled_task_now reports why a started run failed to dispatch", () =>
+it.effect("prismux_scheduled_task(run_now) reports why a started run failed to dispatch", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const result = yield* server
-      .callTool({ name: "run_scheduled_task_now", arguments: { taskId: "task-full-access" } })
+      .callTool({
+        name: "prismux_scheduled_task",
+        arguments: { action: "run_now", taskId: "task-full-access" },
+      })
       .pipe(
         Effect.provideService(
           McpInvocationContext.McpInvocationContext,
@@ -1175,14 +1195,19 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
     });
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
+      layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-        Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+        Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
         Layer.provide(
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({
             list: () =>
@@ -1229,17 +1254,20 @@ function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): never {
   } as never;
 }
 
-it.effect.each(["prismux_thread_interrupt", "prismux_workflow_stop"])(
-  "a caller cannot use %s on a thread that runs above its own modes",
-  (toolName) =>
+it.effect.each([
+  { label: "prismux_thread_interrupt", extra: {} },
+  { label: "prismux_thread_interrupt (workflow stop)", extra: { subagentId: "workflow-coordinator" } },
+])(
+  "a caller cannot use $label on a thread that runs above its own modes",
+  ({ extra }) =>
     Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
       const result = yield* server
         .callTool({
-          name: toolName,
+          name: "prismux_thread_interrupt",
           arguments: {
             threadId: "full-access-thread",
-            ...(toolName === "prismux_workflow_stop" ? { subagentId: "workflow-coordinator" } : {}),
+            ...extra,
           },
         })
         .pipe(
@@ -1388,7 +1416,7 @@ it.effect("discovers workflow stop targets and requires orchestration capability
     const call = (invocation: McpInvocationContext.McpInvocationScope) =>
       server
         .callTool({
-          name: "prismux_workflow_stop",
+          name: "prismux_thread_interrupt",
           arguments: { threadId, subagentId: result.items[0]?.subagentId },
         })
         .pipe(
@@ -1449,32 +1477,33 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
+    const clientOne = { ...clientScope("full-access"), requestNamespace: "client-session-1" };
     const prepared = yield* call(
       "prismux_attachment_prepare_upload",
       { upload: { name: "shot.png", mimeType: "image/png", sizeBytes: 4 } },
-      scope,
+      clientOne,
     );
     const { attachmentId } = prepared.structuredContent as { readonly attachmentId: string };
-    const otherThread = {
-      ...scope,
+    const otherClient = {
+      ...clientScope("full-access"),
       requestNamespace: "other-session",
-      thread: { ...scope.thread!, threadId: ThreadId.make("other-thread") },
+      client: { ...clientOne.client!, sessionId: "other-client" },
     };
 
-    const refused = yield* call("prismux_attachment_discard", { attachmentId }, otherThread);
+    const refused = yield* call("prismux_attachment_discard", { attachmentId }, otherClient);
     expect(declaredFailure(refused)).toMatchObject({ code: "invalid_request" });
 
     yield* TestClock.adjust(24 * 60 * 60 * 1000 + 5 * 60_000);
     yield* call(
       "prismux_attachment_prepare_upload",
       { upload: { name: "later.png", mimeType: "image/png", sizeBytes: 4 } },
-      scope,
+      clientOne,
     );
 
     const discarded = yield* call(
       "prismux_attachment_discard",
       { attachmentId },
-      { ...scope, requestNamespace: "mcp-core-session-2" },
+      clientOne,
     );
     expect(discarded.isError).toBe(false);
   }).pipe(
@@ -1555,7 +1584,10 @@ it.effect.each([
         arguments: { threadId: sendTargetId, message: "See the file.", attachments: [stored] },
       })
       .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(declaredFailure(result)).toEqual(reply);

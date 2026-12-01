@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
-import { ThemeToolkit } from "./toolkits/theme/tools.ts";
+import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 
 it("drops JSON noise, merges tagged unions, and keeps null where it is required", () => {
   const Every = Schema.Struct({ ms: Schema.Int });
@@ -55,7 +55,7 @@ it("advertises only string enum values, which Gemini requires", () => {
       else collect(value);
     }
   };
-  collect(advertisedJsonSchema(ThemeToolkit.tools.prismux_theme_set));
+  collect(advertisedJsonSchema(OrchestratorToolkit.tools.prismux_thread_send));
 
   expect(enumValues.filter((value) => typeof value !== "string")).toEqual([]);
 });

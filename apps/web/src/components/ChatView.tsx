@@ -237,7 +237,7 @@ import {
 import { threadPullRequestPanelTarget } from "./pullRequest/pullRequestDetail.logic";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { GuestPendingMessages } from "./chat/GuestShareControls";
-import { useDeviceState } from "~/state/device";
+import { useDeviceState, useDeviceSupportEnabled } from "~/state/device";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
@@ -2223,8 +2223,9 @@ export default function ChatView(props: ChatViewProps) {
   const linkedItemsSurfaceAvailable =
     pullRequestsSurfaceAvailable ||
     (isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0);
+  const deviceSupportEnabled = useDeviceSupportEnabled(activeThreadRef?.environmentId ?? null);
   const { state: deviceState, loaded: deviceStateLoaded } = useDeviceState(
-    activeThreadRef?.environmentId ?? null,
+    deviceSupportEnabled ? (activeThreadRef?.environmentId ?? null) : null,
   );
   // The thread's own change request, placed against the project it belongs to. Without a
   // project there is nothing to resolve it against, so the caller falls back to the browser.
@@ -5092,7 +5093,7 @@ export default function ChatView(props: ChatViewProps) {
           sessionAssetsAvailable={activeThreadRef !== null}
           pullRequestAvailable={activeThreadRef !== null}
           pullRequestsAvailable={activeThreadRef !== null}
-          deviceAvailable={activeThreadRef !== null}
+          deviceAvailable={deviceSupportEnabled && activeThreadRef !== null}
           wallpaperAvailable={activeThreadRef !== null}
           sideChatAvailable={activeThreadRef !== null}
           sideChatDisabledReason={sideChatDisabledReason}

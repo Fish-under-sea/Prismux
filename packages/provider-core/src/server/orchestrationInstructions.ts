@@ -40,7 +40,7 @@ const LINKED_ENV_INTENT_RE =
   /\b(?:vps|remote machine|another machine|other machine|linked environment|prismux_environment_link\w*|ssh host|remote host|remote server|remote box|cloud machine|tailscale)\b|另一台|远程机器|远程主机|远程服务器|联机环境|链接环境|云服务器/iu;
 
 const DELEGATION_INTENT_RE =
-  /\b(?:delegate|subagent|sub-agent|spawn|parallel|swarm|orchestrat\w*|dsh|deepseek|claude|codex|agy|antigravity|opencode|gemini|agent|handoff|schedule_task|request_secret|sudo|create_threads|prismux_thread_\w*)\b|委派|委托|代理|子线程|子代理|并行|调度|新会话|交接|定时任务|密码|密钥|调用/iu;
+  /\b(?:delegate|subagent|sub-agent|spawn|parallel|swarm|orchestrat\w*|dsh|deepseek|claude|codex|agy|antigravity|opencode|gemini|agent|handoff|schedule_task|prismux_scheduled_task|request_secret|sudo|prismux_thread_\w*)\b|委派|委托|代理|子线程|子代理|并行|调度|新会话|交接|定时任务|密码|密钥|调用/iu;
 
 export function detectPrismuxPromptIntent(prompt: string): PrismuxPromptIntentSignals {
   const body = stripPrismuxSenderPrefix(prompt);
@@ -75,11 +75,11 @@ Skip Prismux tools for solo local edits. When asked to call/delegate to another 
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop unwanted delegates with \`task_cancel\`, never \`prismux_thread_interrupt\` on a \`childThreadId\`.
 - As a subagent or child, do the work yourself; start no subagents unless told.`;
 
-export const PRISMUX_ORCHESTRATION_THREADS_SECTION = `- \`prismux_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
+export const PRISMUX_ORCHESTRATION_THREADS_SECTION = `- \`prismux_thread_launch\` makes new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
 - Given a thread id, \`prismux_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`prismux_thread_organize\`.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.
-- A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not a chat ask or a handoff. Not for access you have. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery: "file"\` and run \`sudo -S -p '' <cmd> < "$file"\`; the password takes stdin, so give other input as a file argument. Asked only to schedule: \`schedule_task\` without running its prompt.
-- Prismux tools may load late. Try the name once before you call it absent.`;
+- A login, token, PIN, pairing code or sudo password only the user can give: call \`request_secret\`, not chat/handoff. Sudo: if \`sudo -n <cmd>\` needs a password, use \`delivery:"file"\` and run \`sudo -S -p '' <cmd> < "$file"\`. Asked only to schedule: \`prismux_scheduled_task(action:"save")\` without running it.
+- Other Prismux tools load via \`tool_search\` (call with \`prismux_invoke\` in gateway mode); search once before calling a tool absent.`;
 
 export const PRISMUX_LINKED_ENVIRONMENTS_INSTRUCTIONS = `- Another machine: \`prismux_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to Prismux tools.
 - Unlinked ("delegate this to my vps"): \`prismux_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.`;
@@ -143,7 +143,7 @@ export const PRISMUX_BROWSER_TOOL_INSTRUCTIONS = `
 
 ## Prismux browser
 
-When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_status\` first, then \`preview_open\` if no tab can be automated. Prefer snapshot locators over coordinates. Switch browsers only if the tools are absent or \`preview_open\` says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
+When browser work was asked, \`preview_*\` is the browser you share with the user: \`preview_session(action:"status")\` first, then \`preview_session(action:"open")\` if no tab can be automated. Prefer \`preview_inspect(action:"snapshot")\` locators over coordinates. Switch browsers only if the tools are absent or opening says unsupported, the user asks, or two preview calls fail on one step. Then quote the error and switch.
 `;
 
 const PRISMUX_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
