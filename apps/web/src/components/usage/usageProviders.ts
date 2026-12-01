@@ -93,6 +93,100 @@ export const PROVIDER_PRESENTATION: Readonly<Record<UsageProviderKind, UsageProv
 
 export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
 
+/** Built-in active drivers shown by default when no explicit configuration or history exists. */
+export const ACTIVE_USAGE_PROVIDER_ORDER: readonly UsageProviderKind[] = [
+  "codex",
+  "claude",
+  "antigravity",
+  "opencode",
+  "pi",
+  "dsh",
+];
+
+/** Retired legacy providers kept solely for rendering existing historical usage/limit records. */
+export const LEGACY_USAGE_PROVIDER_KINDS: ReadonlySet<UsageProviderKind> = new Set([
+  "grok",
+  "cursor",
+  "muse",
+]);
+
+function mapConfiguredEntryToUsageProviderKind(
+  entry: ProviderInstanceEntry,
+): UsageProviderKind | null {
+  if (isDshProviderEntry(entry)) return "dsh";
+  switch (entry.driverKind) {
+    case "codex":
+      return "codex";
+    case "claudeAgent":
+      return "claude";
+    case "antigravity":
+      return "antigravity";
+    case "opencode":
+      return "opencode";
+    case "pi":
+      return "pi";
+    default:
+      return null;
+  }
+}
+
+function mapDriverKindToUsageProviderKind(driver: ProviderDriverKind): UsageProviderKind | null {
+  for (const kind of PROVIDER_ORDER) {
+    if (PROVIDER_PRESENTATION[kind].driverKind === driver) {
+      return kind;
+    }
+  }
+  return null;
+}
+
+/**
+ * Computes the dynamic provider filter list for UsagePage:
+ *   (configured/enabled active providers) ∪ (providers with non-zero usage) ∪ (providers with limits).
+ * Retired legacy providers (`grok`, `cursor`, `muse`) are excluded unless backed by real usage/limit data.
+ */
+export function resolveVisibleUsageProviders(input: {
+  readonly configuredEntries?: ReadonlyArray<ProviderInstanceEntry> | undefined;
+  readonly providerOrder?: ReadonlyArray<ProviderInstanceId> | null | undefined;
+  readonly usageTotals?: ReadonlyArray<{
+    readonly provider: UsageProviderKind;
+    readonly costUsd: number;
+    readonly totalTokens: number;
+  }> | undefined;
+  readonly limitDrivers?: ReadonlyArray<ProviderDriverKind> | undefined;
+}): readonly UsageProviderKind[] {
+  const visible = new Set<UsageProviderKind>();
+
+  const entries = input.configuredEntries ?? [];
+  const enabledEntries = entries.filter((entry) => entry.enabled);
+  const configuredPool = enabledEntries.length > 0 ? enabledEntries : entries;
+  for (const entry of configuredPool) {
+    const kind = mapConfiguredEntryToUsageProviderKind(entry);
+    if (kind && !LEGACY_USAGE_PROVIDER_KINDS.has(kind)) {
+      visible.add(kind);
+    }
+  }
+
+  for (const total of input.usageTotals ?? []) {
+    if (total.totalTokens > 0 || total.costUsd > 0) {
+      visible.add(total.provider);
+    }
+  }
+
+  for (const driver of input.limitDrivers ?? []) {
+    const kind = mapDriverKindToUsageProviderKind(driver);
+    if (kind) {
+      visible.add(kind);
+    }
+  }
+
+  const baseList =
+    visible.size > 0
+      ? PROVIDER_ORDER.filter((provider) => visible.has(provider))
+      : [...ACTIVE_USAGE_PROVIDER_ORDER];
+
+  return orderUsageProviders(baseList, input.configuredEntries, input.providerOrder);
+}
+
 function isDshProviderEntry(entry: ProviderInstanceEntry): boolean {
   return (
     resolveAgentBrandId(entry.driverKind) === "dsh" ||

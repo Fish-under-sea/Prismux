@@ -154,27 +154,13 @@ export interface PrismuxUpdateNoticeTriggerPayload {
   readonly forceToast?: boolean;
 }
 
-export interface PrismuxUpdateNoticeTestBridge {
-  trigger: (payload?: PrismuxUpdateNoticeTriggerPayload) => void;
-  openModal: () => void;
-  collapseToCapsule: () => void;
-  reset: () => void;
-  getState: () => ReturnType<typeof prismuxUpdateNotifierStore.getState>;
-}
-
-declare global {
-  interface Window {
-    __prismuxUpdateNoticeTest?: PrismuxUpdateNoticeTestBridge;
-  }
-}
-
 function buildUpdateCheckFromTriggerPayload(
   payload?: PrismuxUpdateNoticeTriggerPayload | null,
 ): UpdateCheckView {
   const latestVersion =
     typeof payload?.latestVersion === "string" && payload.latestVersion.trim().length > 0
       ? payload.latestVersion.trim().replace(/^v/i, "")
-      : "0.2.0";
+      : APP_VERSION;
   const currentVersion =
     typeof payload?.currentVersion === "string" && payload.currentVersion.trim().length > 0
       ? payload.currentVersion.trim().replace(/^v/i, "")
@@ -435,15 +421,28 @@ export function PrismuxUpdateToastCard() {
   return <PrismuxUpdateToastCardPortal update={state.availableUpdate} />;
 }
 
+export interface PrismuxAutoUpdateHostProps {
+  /** Optional daemon override for deterministic unit/browser regression tests. */
+  readonly daemonOverride?: Pick<
+    PrismuxDaemonClient,
+    "checkForUpdates" | "fetchUpdaterStatus" | "subscribeUpdaterEvents" | "updateUpdaterPolicy"
+  >;
+  /** Optional daemon-ready override for deterministic unit/browser regression tests. */
+  readonly daemonReadyOverride?: boolean;
+}
+
 /**
  * Global auto-update controller & portal host mounted once inside SidebarChromeFooter.
  * Owns background auto-check timers, Daemon SSE subscription, bottom-right toast,
  * curved FLIP flight animation, and centered release notes modal.
  */
-export const PrismuxAutoUpdateHost = memo(function PrismuxAutoUpdateHost() {
+export const PrismuxAutoUpdateHost = memo(function PrismuxAutoUpdateHost({
+  daemonOverride,
+  daemonReadyOverride,
+}: PrismuxAutoUpdateHostProps = {}) {
   const runtime = useOptionalPrismuxRuntime();
-  const daemon = runtime?.daemon ?? prismuxDaemonClient;
-  const daemonReady = runtime?.daemonInfo.ready ?? false;
+  const daemon = daemonOverride ?? runtime?.daemon ?? prismuxDaemonClient;
+  const daemonReady = daemonReadyOverride ?? runtime?.daemonInfo.ready ?? false;
   const state = useUpdateNotifierState();
   const [ownerId] = useState<number>(() => nextHostOwnerSeq++);
   const daemonManagesScheduleRef = useRef<boolean>(false);
@@ -623,24 +622,9 @@ export const PrismuxAutoUpdateHost = memo(function PrismuxAutoUpdateHost() {
     };
 
     window.addEventListener(PRISMUX_UPDATE_AVAILABLE_EVENT, handleCustomEvent);
-    window.__prismuxUpdateNoticeTest = {
-      trigger: triggerNotice,
-      openModal: () => prismuxUpdateNotifierStore.openReleaseModal(),
-      collapseToCapsule: () => {
-        const toastEl = document.querySelector<HTMLElement>('[data-testid="prismux-update-toast"]');
-        const modalEl = document.querySelector<HTMLElement>(
-          '[data-testid="prismux-update-release-modal"]',
-        );
-        const fromRect = measureRect(toastEl ?? modalEl);
-        prismuxUpdateNotifierStore.collapseToCapsule(fromRect, prefersReducedMotionNow());
-      },
-      reset: () => prismuxUpdateNotifierStore.dismissAllForReset(),
-      getState: () => prismuxUpdateNotifierStore.getState(),
-    };
 
     return () => {
       window.removeEventListener(PRISMUX_UPDATE_AVAILABLE_EVENT, handleCustomEvent);
-      delete window.__prismuxUpdateNoticeTest;
     };
   }, [isPrimaryHost]);
 

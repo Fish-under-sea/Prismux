@@ -3,10 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
+  ACTIVE_USAGE_PROVIDER_ORDER,
+  LEGACY_USAGE_PROVIDER_KINDS,
   orderUsageProviders,
   rankProvidersByMetric,
   resolveUsageProviderDisplay,
   resolveUsageProviderLabel,
+  resolveVisibleUsageProviders,
 } from "./usageProviders";
 
 describe("rankProvidersByMetric", () => {
@@ -86,5 +89,84 @@ describe("DSH & legacy acpRegistry provider resolution", () => {
       [customDshEntry.instanceId, codexEntry.instanceId],
     );
     expect(ordered).toEqual(["dsh", "codex"]);
+  });
+});
+
+describe("resolveVisibleUsageProviders (dynamic active provider filter)", () => {
+  const makeEntry = (
+    instanceId: string,
+    driverKind: string,
+    displayName: string,
+    overrides: Partial<ProviderInstanceEntry> = {},
+  ): ProviderInstanceEntry => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driverKind: ProviderDriverKind.make(driverKind as never),
+    displayName,
+    hasCustomDisplayName: false,
+    enabled: true,
+    installed: true,
+    status: "ready",
+    isDefault: false,
+    isAvailable: true,
+    snapshot: {} as ProviderInstanceEntry["snapshot"],
+    models: [],
+    ...overrides,
+  });
+
+  it("excludes retired legacy providers (grok / cursor / muse) from default active list", () => {
+    expect(ACTIVE_USAGE_PROVIDER_ORDER).toEqual([
+      "codex",
+      "claude",
+      "antigravity",
+      "opencode",
+      "pi",
+      "dsh",
+    ]);
+    for (const retired of ["grok", "cursor", "muse"] as const) {
+      expect(LEGACY_USAGE_PROVIDER_KINDS.has(retired)).toBe(true);
+      expect(ACTIVE_USAGE_PROVIDER_ORDER).not.toContain(retired);
+    }
+
+    const fallback = resolveVisibleUsageProviders({});
+    expect(fallback).toEqual(ACTIVE_USAGE_PROVIDER_ORDER);
+    expect(fallback).not.toContain("grok");
+    expect(fallback).not.toContain("cursor");
+    expect(fallback).not.toContain("muse");
+  });
+
+  it("shows only configured enabled active providers and respects providerOrder without retired noise", () => {
+    const codex = makeEntry("codex", "codex", "Codex");
+    const claude = makeEntry("claudeAgent", "claudeAgent", "Claude");
+    const dsh = makeEntry("acpRegistry-dsh", "acpRegistry", "DSH", {
+      acpRegistryAgentId: "dsh",
+      hasCustomDisplayName: true,
+    });
+    const disabledOpencode = makeEntry("opencode", "opencode", "OpenCode", { enabled: false });
+
+    const visible = resolveVisibleUsageProviders({
+      configuredEntries: [codex, claude, dsh, disabledOpencode],
+      providerOrder: [dsh.instanceId, claude.instanceId, codex.instanceId],
+    });
+    expect(visible).toEqual(["dsh", "claude", "codex"]);
+    expect(visible).not.toContain("grok");
+    expect(visible).not.toContain("cursor");
+    expect(visible).not.toContain("muse");
+    expect(visible).not.toContain("opencode");
+  });
+
+  it("retains a retired provider in the filter ONLY when real historical usage exists", () => {
+    const codex = makeEntry("codex", "codex", "Codex");
+    const visible = resolveVisibleUsageProviders({
+      configuredEntries: [codex],
+      usageTotals: [
+        { provider: "codex", totalTokens: 1200, costUsd: 0.1 },
+        { provider: "cursor", totalTokens: 800, costUsd: 0.05 },
+        { provider: "grok", totalTokens: 0, costUsd: 0 },
+        { provider: "muse", totalTokens: 0, costUsd: 0 },
+      ],
+    });
+    expect(visible).toEqual(["codex", "cursor"]);
+    expect(visible).not.toContain("grok");
+    expect(visible).not.toContain("muse");
   });
 });

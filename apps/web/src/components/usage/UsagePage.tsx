@@ -101,12 +101,14 @@ import {
   type UsageMetric,
 } from "./usageShortcuts";
 import {
+  ACTIVE_USAGE_PROVIDER_ORDER,
   formatUsageModelDisplayName,
   PROVIDER_ORDER,
   PROVIDER_PRESENTATION,
   providersWithUsage,
   rankProvidersByMetric,
   resolveUsageProviderDisplay,
+  resolveVisibleUsageProviders,
   useConfiguredUsageProviders,
 } from "./usageProviders";
 import {
@@ -286,6 +288,34 @@ export function UsagePage() {
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
+  const { entries: configuredProviderEntries, providerOrder: configuredProviderOrder } =
+    useConfiguredUsageProviders();
+  const unfilteredUsageTotals = selectedEnvironments.flatMap((environment) =>
+    (environment.summary?.buckets ?? []).map((bucket) => ({
+      provider: bucket.provider,
+      totalTokens: bucket.records,
+      costUsd: bucket.costUsd,
+    })),
+  );
+  const availableLimitDrivers = Array.from(presentationsWithProviders, ([id, presentation]) => {
+    if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
+    const config = presentation.serverConfig;
+    if (!config) return [];
+    const drivers = config.providers
+      .filter((provider) => provider.usageLimits != null)
+      .map((provider) => provider.driver);
+    const pooledDrivers =
+      config.usageLimitSources?.flatMap((source) =>
+        source.accounts.map((account) => account.driver),
+      ) ?? [];
+    return [...drivers, ...pooledDrivers];
+  }).flat();
+  const availableProviders = resolveVisibleUsageProviders({
+    configuredEntries: configuredProviderEntries,
+    providerOrder: configuredProviderOrder,
+    usageTotals: unfilteredUsageTotals,
+    limitDrivers: availableLimitDrivers,
+  });
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
@@ -454,6 +484,7 @@ export function UsagePage() {
         <WorkspaceBreadcrumbSeparator />
         <WorkspaceBreadcrumbItem current className="min-w-10">
           <UsageProviderFilter
+            availableProviders={availableProviders}
             hiddenProviders={hiddenProviders}
             onChange={(next) => updatePreferences({ hiddenProviders: next })}
           />
@@ -1447,26 +1478,28 @@ function UsageEnvironmentFilter({
 }
 
 function UsageProviderFilter({
+  availableProviders,
   hiddenProviders,
   onChange,
 }: {
+  readonly availableProviders: readonly UsageProviderKind[];
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly onChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
 }) {
   const gt = useGT();
   const { entries: configuredProviderEntries, getLabel: getConfiguredProviderLabel } =
     useConfiguredUsageProviders();
-  const visible = PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider));
-  const label =
-    visible.length === PROVIDER_ORDER.length
-      ? gt("All providers")
-      : visible.length === 0
-        ? gt("No providers")
-        : visible.length === 1
-          ? getConfiguredProviderLabel(visible[0]!)
-          : gt("{count, plural, one {{count} providers} other {{count} providers}}", {
-              count: visible.length,
-            });
+  const visible = availableProviders.filter((provider) => !hiddenProviders.has(provider));
+  const allVisible = visible.length === availableProviders.length;
+  const label = allVisible
+    ? gt("All providers")
+    : visible.length === 0
+      ? gt("No providers")
+      : visible.length === 1
+        ? getConfiguredProviderLabel(visible[0]!)
+        : gt("{count, plural, one {{count} providers} other {{count} providers}}", {
+            count: visible.length,
+          });
 
   return (
     <Menu>
@@ -1479,21 +1512,21 @@ function UsageProviderFilter({
       </MenuTrigger>
       <MenuPopup align="start">
         <MenuCheckboxItem
-          checked={hiddenProviders.size === 0}
+          checked={allVisible}
           closeOnClick={false}
-          onCheckedChange={(checked) => onChange(checked ? [] : PROVIDER_ORDER)}
+          onCheckedChange={(checked) => onChange(checked ? [] : [...availableProviders])}
         >
           <T>All providers</T>
         </MenuCheckboxItem>
         <MenuSeparator />
-        {PROVIDER_ORDER.map((provider) => (
+        {availableProviders.map((provider) => (
           <MenuCheckboxItem
             key={provider}
             checked={!hiddenProviders.has(provider)}
             closeOnClick={false}
             onCheckedChange={(checked) =>
               onChange(
-                PROVIDER_ORDER.filter((entry) =>
+                availableProviders.filter((entry) =>
                   entry === provider ? !checked : hiddenProviders.has(entry),
                 ),
               )
@@ -1514,6 +1547,8 @@ function UsageProviderFilter({
   );
 }
 
+const SKELETON_PROVIDER_SLOTS = ACTIVE_USAGE_PROVIDER_ORDER.slice(0, 4);
+
 function UsageSkeleton() {
   const gt = useGT();
   return (
@@ -1524,7 +1559,7 @@ function UsageSkeleton() {
             <Skeleton className="h-10 w-36" />
             <Skeleton className="h-4 w-32" />
           </div>
-          {PROVIDER_ORDER.map((provider) => (
+          {SKELETON_PROVIDER_SLOTS.map((provider) => (
             <div key={provider} className="flex flex-col gap-1">
               <div className="flex min-h-5 items-center justify-between gap-4">
                 <span className="flex items-center gap-2">
