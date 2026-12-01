@@ -635,10 +635,12 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
 const require = NodeModule.createRequire(import.meta.url);
-const [helperPath, serverEntryPath, cacheRoot] = process.argv.slice(2);
-const { enablePreparedServerCache } = require(helperPath);
-if (!enablePreparedServerCache(serverEntryPath, cacheRoot)) {
-  throw new Error("enablePreparedServerCache returned false for " + serverEntryPath);
+const [compileCachePreload, serverEntryPath] = process.argv.slice(2);
+// Mirror Electron's --require compileCache.cjs <serverEntryPath> startup contract.
+process.argv[1] = serverEntryPath;
+require(compileCachePreload);
+if (!NodeModule.getCompileCacheDir()) {
+  throw new Error("Compile cache was not enabled by " + compileCachePreload + " for " + serverEntryPath);
 }
 const distDir = NodePath.dirname(serverEntryPath);
 const files = NodeFS.readdirSync(distDir);
@@ -650,9 +652,6 @@ if (!cliFile || !serverFile) {
 await import(NodeURL.pathToFileURL(NodePath.join(distDir, cliFile)).href);
 await import(NodeURL.pathToFileURL(NodePath.join(distDir, serverFile)).href);
 NodeModule.flushCompileCache();
-if (!NodeModule.getCompileCacheDir()) {
-  throw new Error("Compile cache directory was not active after flushing");
-}
 `;
 
 export class ExternalizedBundleError extends Schema.TaggedError<ExternalizedBundleError>()(
@@ -4161,15 +4160,7 @@ export const verifyWindowsServerCompileCacheBoot = Effect.fn(
     "dist-electron",
     "compileCache.cjs",
   );
-  const compileCacheHelper = path.join(
-    appAsarPath,
-    "apps",
-    "desktop",
-    "dist-electron",
-    "serverCompileCache.cjs",
-  );
   const serverEntryPath = path.join(input.asarPath, "apps", "server", "dist", "bin.mjs");
-  const cacheRoot = path.join(tempDir, "prismux", "compile-cache");
   const probeScriptPath = path.join(probeRoot, "probe-compile-cache.mjs");
   yield* fs.writeFileString(probeScriptPath, WINDOWS_SERVER_COMPILE_CACHE_PROBE_SCRIPT);
 
@@ -4228,15 +4219,13 @@ export const verifyWindowsServerCompileCacheBoot = Effect.fn(
   // 3-4: Full server module graph (`binCli-*.mjs` + `server-*.mjs`, cold write + warm read).
   yield* runProbePhase("cold-server-graph", [
     probeScriptPath,
-    compileCacheHelper,
+    compileCachePreload,
     serverEntryPath,
-    cacheRoot,
   ]);
   yield* runProbePhase("warm-server-graph", [
     probeScriptPath,
-    compileCacheHelper,
+    compileCachePreload,
     serverEntryPath,
-    cacheRoot,
   ]);
 });
 
