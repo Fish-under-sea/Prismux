@@ -362,4 +362,71 @@ describe("DesktopLifecycle", () => {
       ).pipe(Effect.provide(layer));
     }),
   );
+
+  it.effect(
+    "synchronously marks DesktopState quitting on before-quit, updater quit, and relaunch",
+    () =>
+      Effect.gen(function* () {
+        const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+        const layerEnvironment = Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+          platform: "win32",
+          isDevelopment: false,
+          appImagePath: Option.none(),
+        } as DesktopEnvironment.DesktopEnvironment["Service"]);
+
+        const makeLayer = () =>
+          DesktopLifecycle.layer.pipe(
+            Layer.provideMerge(layerElectronApp(appListeners)),
+            Layer.provideMerge(layerElectronTheme),
+            Layer.provideMerge(layerElectronWindow()),
+            Layer.provideMerge(layerDesktopWindow()),
+            Layer.provideMerge(layerEnvironment),
+            Layer.provideMerge(DesktopShutdown.layer),
+            Layer.provideMerge(DesktopState.layer),
+          );
+
+        // 1. before-quit marks quitting synchronously before any async tick
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+            const state = yield* DesktopState.DesktopState;
+            yield* lifecycle.register;
+
+            assert.isFalse(state.isQuittingSync());
+            appListeners.get("before-quit")?.({
+              preventDefault: () => undefined,
+            } as Electron.Event);
+            assert.isTrue(state.isQuittingSync());
+          }),
+        ).pipe(Effect.provide(makeLayer()));
+
+        // 2. before-quit-for-update marks quitting synchronously
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+            const state = yield* DesktopState.DesktopState;
+            yield* lifecycle.register;
+
+            assert.isFalse(state.isQuittingSync());
+            appListeners.get("before-quit-for-update")?.();
+            assert.isTrue(state.isQuittingSync());
+          }),
+        ).pipe(Effect.provide(makeLayer()));
+
+        // 3. relaunch marks quitting synchronously before returning
+        yield* Effect.gen(function* () {
+          const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
+          const state = yield* DesktopState.DesktopState;
+          yield* (yield* DesktopShutdown.DesktopShutdown).markComplete;
+
+          assert.isFalse(state.isQuittingSync());
+          yield* lifecycle.relaunch("tray requested restart");
+          assert.isTrue(state.isQuittingSync());
+        }).pipe(
+          Effect.provide(makeLayer()),
+          Effect.provideService(HostProcess.ExecutablePath, "C:\\Prismux\\Prismux.exe"),
+          Effect.provideService(HostProcess.Arguments, ["C:\\Prismux\\Prismux.exe"]),
+        );
+      }),
+  );
 });

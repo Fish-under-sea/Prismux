@@ -1,7 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
-import { DesktopSnapShotId } from "@prismux/core-contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  DesktopSnapShotId,
+  type ClientSettings,
+} from "@prismux/core-contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -118,6 +122,7 @@ function makeFakeBrowserWindow() {
     isVisible: vi.fn(() => true),
     loadURL: vi.fn(() => Promise.resolve()),
     maximize: vi.fn(),
+    minimize: vi.fn(),
     on: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
       windowListeners.set(eventName, listener);
     }),
@@ -146,6 +151,7 @@ function makeFakeBrowserWindow() {
     isMinimized: window.isMinimized,
     loadURL: window.loadURL,
     maximize: window.maximize,
+    minimize: window.minimize,
     openDevTools: webContents.openDevTools,
     reload: webContents.reload,
     reloadIgnoringCache: webContents.reloadIgnoringCache,
@@ -167,6 +173,7 @@ function makeFakeBrowserWindow() {
 
 const layerDesktopClientSettings = Layer.mock(DesktopClientSettings.DesktopClientSettings)({
   get: Effect.succeedNone,
+  getCachedSync: () => Option.none(),
 });
 
 const layerElectronApp = Layer.mock(ElectronApp.ElectronApp)({
@@ -256,6 +263,7 @@ function layerTest(input: {
   }>;
   readonly primaryPasteEnabled?: boolean;
   readonly previewPasskeyBridgeEnabled?: boolean;
+  readonly clientSettings?: Option.Option<ClientSettings>;
 }) {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
@@ -325,6 +333,11 @@ function layerTest(input: {
           ),
   } satisfies ElectronWindow.ElectronWindow["Service"]);
 
+  const resolvedClientSettingsLayer =
+    input.clientSettings === undefined
+      ? layerDesktopClientSettings
+      : DesktopClientSettings.layerTest(input.clientSettings);
+
   return DesktopWindow.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -338,7 +351,7 @@ function layerTest(input: {
           ? layerDesktopEnvironment
           : layerDesktopEnvironmentFor(input.platform),
         layerDesktopAppSettings,
-        layerDesktopClientSettings,
+        resolvedClientSettingsLayer,
         layerDesktopServerExposure,
         DesktopState.layer,
         layerElectronApp,
@@ -380,6 +393,7 @@ function layerTest(input: {
       ),
     ),
     Layer.merge(DesktopState.layer),
+    Layer.merge(resolvedClientSettingsLayer),
   );
 }
 
@@ -2093,5 +2107,235 @@ describe("DesktopWindow", () => {
           assert.equal(powerListeners.get("resume")?.size ?? 0, 0);
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  describe("shouldMinimizeMainWindowOnClose", () => {
+    it.each([
+      {
+        name: "minimizes Windows main window when enabled and not quitting",
+        input: {
+          platform: "win32" as const,
+          minimizeOnClose: true,
+          isQuitting: false,
+          isMainWindow: true,
+        },
+        expected: true,
+      },
+      {
+        name: "allows close on Windows when user disabled minimizeOnClose",
+        input: {
+          platform: "win32" as const,
+          minimizeOnClose: false,
+          isQuitting: false,
+          isMainWindow: true,
+        },
+        expected: false,
+      },
+      {
+        name: "allows close on Windows when app is quitting (tray quit / menu exit / update)",
+        input: {
+          platform: "win32" as const,
+          minimizeOnClose: true,
+          isQuitting: true,
+          isMainWindow: true,
+        },
+        expected: false,
+      },
+      {
+        name: "allows close on Windows when OS session is ending",
+        input: {
+          platform: "win32" as const,
+          minimizeOnClose: true,
+          isQuitting: false,
+          isMainWindow: true,
+          isSessionEnding: true,
+        },
+        expected: false,
+      },
+      {
+        name: "does not intercept non-main windows (splash/popups) on Windows",
+        input: {
+          platform: "win32" as const,
+          minimizeOnClose: true,
+          isQuitting: false,
+          isMainWindow: false,
+        },
+        expected: false,
+      },
+      {
+        name: "does not intercept main window close on macOS",
+        input: {
+          platform: "darwin" as const,
+          minimizeOnClose: true,
+          isQuitting: false,
+          isMainWindow: true,
+        },
+        expected: false,
+      },
+      {
+        name: "does not intercept main window close on Linux",
+        input: {
+          platform: "linux" as const,
+          minimizeOnClose: true,
+          isQuitting: false,
+          isMainWindow: true,
+        },
+        expected: false,
+      },
+    ])("$name", ({ input, expected }) => {
+      assert.strictEqual(DesktopWindow.shouldMinimizeMainWindowOnClose(input), expected);
+    });
+  });
+
+  it.effect(
+    "minimizes the Windows main window to taskbar on close by default and responds to live setting changes",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const mainWindowBoundsUpdates: DesktopAppSettings.DesktopWindowBounds[] = [];
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          mainWindowBoundsUpdates,
+          platform: "win32",
+          clientSettings: Option.none(),
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const close = fakeWindow.windowListeners.get("close");
+          if (!close) {
+            return yield* Effect.die("window close listener was not registered");
+          }
+
+          // 1. Default (unpersisted) setting defaults to true -> preventDefault + minimize
+          const firstEvent = { preventDefault: vi.fn() };
+          close(firstEvent);
+          assert.strictEqual(firstEvent.preventDefault.mock.calls.length, 1);
+          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 1);
+          yield* Effect.promise(() => Promise.resolve());
+          assert.strictEqual(mainWindowBoundsUpdates.length, 1);
+
+          // 2. Disabling minimizeOnClose updates the sync cache immediately -> allows close
+          yield* clientSettings.set({ ...DEFAULT_CLIENT_SETTINGS, minimizeOnClose: false });
+          const secondEvent = { preventDefault: vi.fn() };
+          close(secondEvent);
+          assert.strictEqual(secondEvent.preventDefault.mock.calls.length, 0);
+          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 1);
+
+          // 3. Re-enabling restores close-to-taskbar protection
+          yield* clientSettings.set({ ...DEFAULT_CLIENT_SETTINGS, minimizeOnClose: true });
+          const thirdEvent = { preventDefault: vi.fn() };
+          close(thirdEvent);
+          assert.strictEqual(thirdEvent.preventDefault.mock.calls.length, 1);
+          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 2);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect(
+    "lets Windows main window close cleanly when quitting (tray exit / update) or on session-end",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "win32",
+          clientSettings: Option.some({ ...DEFAULT_CLIENT_SETTINGS, minimizeOnClose: true }),
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const close = fakeWindow.windowListeners.get("close");
+          const sessionEnd = fakeWindow.windowListeners.get("session-end");
+          if (!close || !sessionEnd) {
+            return yield* Effect.die("Windows close/session-end listeners were not registered");
+          }
+
+          // Quitting (tray quit / File->Exit / updater restart) bypasses close-to-taskbar
+          desktopState.setQuittingSync(true);
+          const quittingEvent = { preventDefault: vi.fn() };
+          close(quittingEvent);
+          assert.strictEqual(quittingEvent.preventDefault.mock.calls.length, 0);
+          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 0);
+
+          // Reset quitting, then simulate Windows OS shutdown via session-end
+          desktopState.setQuittingSync(false);
+          sessionEnd();
+          assert.isTrue(desktopState.isQuittingSync());
+          const shutdownEvent = { preventDefault: vi.fn() };
+          close(shutdownEvent);
+          assert.strictEqual(shutdownEvent.preventDefault.mock.calls.length, 0);
+          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 0);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect.each(["darwin", "linux"] as const)(
+    "does not intercept main window close on %s even when minimizeOnClose is true",
+    (platform) =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform,
+          clientSettings: Option.some({ ...DEFAULT_CLIENT_SETTINGS, minimizeOnClose: true }),
+        });
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+
+          const close = fakeWindow.windowListeners.get("close");
+          if (!close) {
+            return yield* Effect.die("window close listener was not registered");
+          }
+          const closeEvent = { preventDefault: vi.fn() };
+          close(closeEvent);
+          assert.strictEqual(closeEvent.preventDefault.mock.calls.length, 0);
+          assert.strictEqual(fakeWindow.minimize.mock.calls.length, 0);
+          assert.isUndefined(fakeWindow.windowListeners.get("session-end"));
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("does not intercept closing the non-main splash window on Windows", () =>
+    Effect.gen(function* () {
+      const splashWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const layer = layerTest({
+        window: splashWindow.window,
+        createCount,
+        mainWindow,
+        platform: "win32",
+        clientSettings: Option.some({ ...DEFAULT_CLIENT_SETTINGS, minimizeOnClose: true }),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.showConnectingSplash;
+
+        assert.isUndefined(splashWindow.windowListeners.get("close"));
+        assert.isUndefined(splashWindow.windowListeners.get("session-end"));
+      }).pipe(Effect.provide(layer));
+    }),
   );
 });

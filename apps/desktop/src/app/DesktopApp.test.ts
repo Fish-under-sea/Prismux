@@ -12,7 +12,6 @@ import { ChildProcessSpawner } from "effect/process";
 import * as NetService from "@prismux/core-shared/Net";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { vi } from "vite-plus/test";
@@ -95,7 +94,6 @@ interface StubbedDesktop {
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
   Effect.gen(function* () {
-    const quitting = yield* Ref.make(false);
     const runApp = DesktopApp.program
       .pipe(
         Effect.provide(NodeCrypto.layer),
@@ -167,9 +165,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         Effect.provideService(DesktopSnapShot.DesktopSnapShot, {
           initialize: Effect.void,
         } as DesktopSnapShot.DesktopSnapShot["Service"]),
-        Effect.provideService(DesktopState.DesktopState, {
-          quitting,
-        } as DesktopState.DesktopState["Service"]),
+        Effect.provide(DesktopState.layer),
         Effect.provideService(DesktopWindow.DesktopWindow, {
           ensureMain: stub
             .record("window")
@@ -217,7 +213,10 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(ChildProcessSpawner.ChildProcessSpawner, {}),
           Layer.mock(DesktopBackendConfiguration.DesktopBackendConfiguration, {}),
           Layer.mock(DesktopCliCommand.DesktopCliCommand, {}),
-          Layer.mock(DesktopClientSettings.DesktopClientSettings, {}),
+          Layer.mock(DesktopClientSettings.DesktopClientSettings, {
+            get: Effect.succeedNone,
+            getCachedSync: () => Option.none(),
+          }),
           Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
           Layer.mock(DesktopIpc.DesktopIpc, {}),
           Layer.mock(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {

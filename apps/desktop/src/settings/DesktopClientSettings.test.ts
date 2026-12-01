@@ -289,4 +289,37 @@ describe("DesktopClientSettings", () => {
       }),
     ),
   );
+
+  it.effect("hydrates and synchronously updates getCachedSync on get and set", () =>
+    withClientSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopClientSettings.DesktopClientSettings;
+        assert.isTrue(Option.isNone(settings.getCachedSync()));
+
+        // Missing file leaves cache as None
+        const missing = yield* settings.get;
+        assert.isTrue(Option.isNone(missing));
+        assert.isTrue(Option.isNone(settings.getCachedSync()));
+
+        // set() updates getCachedSync() immediately
+        const disabled = { ...clientSettings, minimizeOnClose: false };
+        yield* settings.set(disabled);
+        const afterSet = settings.getCachedSync();
+        assert.isTrue(Option.isSome(afterSet));
+        if (Option.isSome(afterSet)) {
+          assert.strictEqual(afterSet.value.minimizeOnClose, false);
+        }
+
+        // Fresh instance hydrates cache on get()
+        const fresh = yield* DesktopClientSettings.make;
+        assert.isTrue(Option.isNone(fresh.getCachedSync()));
+        yield* fresh.get;
+        const hydrated = fresh.getCachedSync();
+        assert.isTrue(Option.isSome(hydrated));
+        if (Option.isSome(hydrated)) {
+          assert.strictEqual(hydrated.value.minimizeOnClose, false);
+        }
+      }),
+    ),
+  );
 });

@@ -714,4 +714,19 @@ describe("Prismux privacy-safe default server settings", () => {
       }).projectSettingsOverrides[ProjectId.make("project")]?.defaultReasoningEffort,
     ).toBe("low");
   });
+
+  it("defaults minimizeOnClose to true for new and legacy client settings while accepting boolean patches", () => {
+    expect(decodeClientSettings({}).minimizeOnClose).toBe(true);
+    expect(decodeClientSettings({ confirmQuit: "hold" }).minimizeOnClose).toBe(true);
+    expect(decodeClientSettings({ minimizeOnClose: false }).minimizeOnClose).toBe(false);
+    expect(decodeClientSettingsPatch({ minimizeOnClose: false })).toEqual({
+      minimizeOnClose: false,
+    });
+    expect(decodeClientSettingsPatch({ minimizeOnClose: true })).toEqual({
+      minimizeOnClose: true,
+    });
+    expect(
+      encodeClientSettings(decodeClientSettings({ minimizeOnClose: false })).minimizeOnClose,
+    ).toBe(false);
+  });
 });

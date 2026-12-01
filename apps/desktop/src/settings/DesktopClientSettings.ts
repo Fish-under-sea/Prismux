@@ -69,6 +69,7 @@ export class DesktopClientSettings extends Context.Service<
     readonly set: (
       settings: ClientSettings,
     ) => Effect.Effect<void, DesktopClientSettingsWriteError>;
+    readonly getCachedSync: () => Option.Option<ClientSettings>;
   }
 >()("@prismux/desktop/settings/DesktopClientSettings") {}
 
@@ -191,9 +192,15 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  let cachedSettings: Option.Option<ClientSettings> = Option.none();
 
   return DesktopClientSettings.of({
     get: readClientSettings(fileSystem, environment.clientSettingsPath).pipe(
+      Effect.tap((loaded) =>
+        Effect.sync(() => {
+          cachedSettings = loaded;
+        }),
+      ),
       Effect.withSpan("desktop.clientSettings.get"),
     ),
     set: Effect.fn("desktop.clientSettings.set")(function (settings) {
@@ -208,8 +215,14 @@ export const make = Effect.gen(function* () {
             suffix,
           }),
         ),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            cachedSettings = Option.some(settings);
+          }),
+        ),
       );
     }),
+    getCachedSync: () => cachedSettings,
   });
 });
 
@@ -220,11 +233,25 @@ export const layerTest = (initialSettings: Option.Option<ClientSettings> = Optio
     DesktopClientSettings,
     Effect.gen(function* () {
       const settingsRef = yield* Ref.make(initialSettings);
+      let cachedSettings = initialSettings;
       return DesktopClientSettings.of({
-        get: Ref.get(settingsRef),
+        get: Ref.get(settingsRef).pipe(
+          Effect.tap((loaded) =>
+            Effect.sync(() => {
+              cachedSettings = loaded;
+            }),
+          ),
+        ),
         set: Effect.fn("DesktopClientSettings.set")(function (settings) {
-          return Ref.set(settingsRef, Option.some(settings));
+          return Ref.set(settingsRef, Option.some(settings)).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                cachedSettings = Option.some(settings);
+              }),
+            ),
+          );
         }),
+        getCachedSync: () => cachedSettings,
       });
     }),
   );

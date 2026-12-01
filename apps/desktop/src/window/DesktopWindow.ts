@@ -129,6 +129,29 @@ export type DesktopWindowError =
 export type MainWindowZoomDirection = "in" | "out" | "reset";
 export type MainWindowContentsCommand = "reload" | "forceReload" | "relaunchApp" | "toggleDevTools";
 
+export interface MainWindowClosePolicyInput {
+  readonly platform: NodeJS.Platform;
+  readonly minimizeOnClose: boolean;
+  readonly isQuitting: boolean;
+  readonly isMainWindow: boolean;
+  readonly isSessionEnding?: boolean;
+}
+
+/**
+ * Pure policy for Windows close-to-taskbar anti-misclick protection.
+ * Only intercepts closing the main window on Windows when `minimizeOnClose` is
+ * enabled and the app is not actively quitting or terminating with the OS session.
+ */
+export function shouldMinimizeMainWindowOnClose(input: MainWindowClosePolicyInput): boolean {
+  return (
+    input.platform === "win32" &&
+    input.isMainWindow &&
+    input.minimizeOnClose &&
+    !input.isQuitting &&
+    input.isSessionEnding !== true
+  );
+}
+
 let mainWindowRelaunchHandler: (() => void) | null = null;
 
 export function setMainWindowRelaunchHandler(handler: (() => void) | null): void {
@@ -494,6 +517,7 @@ export const make = Effect.gen(function* () {
         mainWindowRelaunchHandler?.();
       });
     } else {
+      desktopState.setQuittingSync(true);
       yield* electronApp.quit;
     }
   });
@@ -557,6 +581,9 @@ export const make = Effect.gen(function* () {
       environment.path.join(environment.baseDir, "data", "appearance.json"),
     );
     const persistedSettings = yield* desktopSettings.get;
+    if (Option.isNone(clientSettings.getCachedSync())) {
+      yield* clientSettings.get.pipe(Effect.ignore);
+    }
     const persistedBounds = persistedSettings.mainWindowBounds;
     const displayBoundsResult = yield* Effect.sync(() => {
       try {
@@ -917,6 +944,7 @@ export const make = Effect.gen(function* () {
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
       concealWindow: () => concealPendingQuitWindow(window),
       quit: () => {
+        desktopState.setQuittingSync(true);
         void runPromise(electronApp.quit);
       },
     });
@@ -1006,8 +1034,35 @@ export const make = Effect.gen(function* () {
       scheduleBoundsPersist();
       emitWindowOcclusion(computeWindowOccluded(), "unmaximized");
     });
-    window.on("close", () => {
+    let sessionEnding = false;
+    if (environment.platform === "win32") {
+      window.on("session-end", () => {
+        sessionEnding = true;
+        desktopState.setQuittingSync(true);
+      });
+    }
+    window.on("close", (event) => {
       runFork(flushBoundsPersist);
+      const minimizeOnClose = Option.match(clientSettings.getCachedSync(), {
+        onNone: () => DEFAULT_CLIENT_SETTINGS.minimizeOnClose,
+        onSome: (settings) => settings.minimizeOnClose,
+      });
+      if (
+        shouldMinimizeMainWindowOnClose({
+          platform: environment.platform,
+          minimizeOnClose,
+          isQuitting: desktopState.isQuittingSync(),
+          isMainWindow: true,
+          isSessionEnding: sessionEnding,
+        })
+      ) {
+        if (typeof event?.preventDefault === "function") {
+          event.preventDefault();
+        }
+        if (!window.isDestroyed() && !window.isMinimized()) {
+          window.minimize();
+        }
+      }
     });
 
     window.on("minimize", () => {

@@ -38,6 +38,7 @@ import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopState from "./DesktopState.ts";
@@ -159,7 +160,8 @@ const handleFatalStartupError = Effect.fn("desktop.startup.handleFatalStartupErr
     message,
     ...(detail.length > 0 ? { detail } : {}),
   });
-  const wasQuitting = yield* Ref.getAndSet(state.quitting, true);
+  const wasQuitting = state.isQuittingSync();
+  state.setQuittingSync(true);
   if (!wasQuitting) {
     yield* electronDialog.showErrorBox(
       m(msg("Prismux failed to start")),
@@ -261,6 +263,7 @@ const startLocalBackend = Effect.gen(function* () {
       m(msg("This Prismux home is unavailable")),
       DesktopHomeOwner.homeOwnedMessage(owner),
     );
+    state.setQuittingSync(true);
     yield* (yield* ElectronApp.ElectronApp).quit;
     return false;
   }
@@ -495,6 +498,7 @@ const configurePrismuxSystemTray = Effect.gen(function* () {
   });
 
   const quitApp = () => {
+    desktopState.setQuittingSync(true);
     void runPromise(electronApp.quit.pipe(Effect.ignoreCause));
   };
 
@@ -534,6 +538,7 @@ const startup = Effect.gen(function* () {
   const appLinks = yield* DesktopAppLinks.DesktopAppLinks;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
   const preReadyElectronOptions = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -566,6 +571,8 @@ const startup = Effect.gen(function* () {
   yield* electronApp.setPath("userData", userDataPath);
   yield* logStartupInfo("runtime logging configured", { logDir: environment.logDir });
   yield* desktopSettings.load;
+  // Pre-warm the synchronous in-memory client settings cache so main-window close policy reads synchronously.
+  yield* clientSettings.get.pipe(Effect.ignore);
 
   if (linuxElectronOptions !== null) {
     const xdgDesktop = yield* LinuxDesktopSessionConfig;

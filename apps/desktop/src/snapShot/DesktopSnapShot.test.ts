@@ -505,6 +505,7 @@ const layerTest = (
           DesktopClientSettings.DesktopClientSettings.of({
             get: settingsGet,
             set: () => Effect.void,
+            getCachedSync: () => Option.none(),
           }),
         ),
         Layer.succeed(

@@ -17,17 +17,35 @@ export class DesktopState extends Context.Service<
   {
     readonly backendReady: Ref.Ref<boolean>;
     readonly quitting: Ref.Ref<boolean>;
+    readonly isQuittingSync: () => boolean;
+    readonly setQuittingSync: (value: boolean) => void;
     // Set by DesktopUpdates.configure, which runs before the first backend start.
     readonly canInstallUpdates: Ref.Ref<boolean>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
   }
 >()("@prismux/desktop/app/DesktopState") {}
 
-const make = Effect.all({
-  backendReady: Ref.make(false),
-  quitting: Ref.make(false),
-  canInstallUpdates: Ref.make(false),
-  primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
+const make = Effect.gen(function* () {
+  const backendReady = yield* Ref.make(false);
+  const quitting = yield* Ref.make(false);
+  const canInstallUpdates = yield* Ref.make(false);
+  const primaryBackendStartup = yield* SubscriptionRef.make<PrimaryBackendStartup>({
+    _tag: "Starting",
+  });
+  const runSync = Effect.runSyncWith(yield* Effect.context<never>());
+  let quittingSync = false;
+
+  return DesktopState.of({
+    backendReady,
+    quitting,
+    isQuittingSync: () => quittingSync || runSync(Ref.get(quitting)),
+    setQuittingSync: (value) => {
+      quittingSync = value;
+      runSync(Ref.set(quitting, value));
+    },
+    canInstallUpdates,
+    primaryBackendStartup,
+  });
 });
 
 export const layer = Layer.effect(DesktopState, make);

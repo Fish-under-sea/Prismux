@@ -6,6 +6,7 @@ import {
 } from "@prismux/core-contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -65,6 +66,7 @@ describe("preview IPC methods", () => {
         Effect.provideService(DesktopClientSettings.DesktopClientSettings, {
           get: Effect.succeedNone,
           set: () => Effect.void,
+          getCachedSync: () => Option.none(),
         }),
       ),
     );

@@ -20,6 +20,21 @@ export const UsageProviderKind = Schema.Literals([
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
+/**
+ * Active usage provider kinds backed by real built-in drivers in Prismux.
+ * Excludes legacy upstream literals ("grok", "cursor", "muse") which remain in
+ * `UsageProviderKind` solely for backward-compatible decoding of historical data.
+ */
+export const ACTIVE_USAGE_PROVIDER_KINDS = [
+  "claude",
+  "codex",
+  "opencode",
+  "antigravity",
+  "pi",
+  "dsh",
+] as const satisfies ReadonlyArray<UsageProviderKind>;
+export type ActiveUsageProviderKind = (typeof ACTIVE_USAGE_PROVIDER_KINDS)[number];
+
 const USAGE_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export const UsageDay = TrimmedNonEmptyString.check(Schema.isPattern(USAGE_DAY_PATTERN)).pipe(

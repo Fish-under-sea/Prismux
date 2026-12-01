@@ -20,7 +20,6 @@ import {
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 
@@ -50,19 +49,7 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 const WALLPAPER_FILE_FILTERS: readonly Electron.FileFilter[] = [
   {
     name: "Wallpapers (Images & Videos)",
-    extensions: [
-      "png",
-      "jpg",
-      "jpeg",
-      "webp",
-      "gif",
-      "bmp",
-      "avif",
-      "mp4",
-      "webm",
-      "mov",
-      "mkv",
-    ],
+    extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif", "mp4", "webm", "mov", "mkv"],
   },
   {
     name: "All Files",
@@ -495,9 +482,7 @@ export const executePrismuxInstallDownloadedUpdate = Effect.fn(
         reason: "spawn_failed",
         detail: `Failed to launch verified update installer: ${cause instanceof Error ? cause.message : String(cause)}`,
       }),
-  }).pipe(
-    Effect.tapError(() => deps.markQuitting(false)),
-  );
+  }).pipe(Effect.tapError(() => deps.markQuitting(false)));
   void launched;
 
   yield* deps.scheduleQuit(INSTALLER_QUIT_DELAY_MS);
@@ -619,7 +604,7 @@ export const installPrismuxDownloadedUpdate = DesktopIpc.makeIpcMethod({
       showItemInFolder: (filePath) => {
         Electron.shell.showItemInFolder(filePath);
       },
-      markQuitting: (quitting) => Ref.set(desktopState.quitting, quitting),
+      markQuitting: (quitting) => Effect.sync(() => desktopState.setQuittingSync(quitting)),
       stopManagedProcesses: Effect.fn("desktop.ipc.prismux.stopManagedProcesses")(function* () {
         const instances = yield* backendPool.list;
         yield* Effect.all(
