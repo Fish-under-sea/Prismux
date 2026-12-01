@@ -89,12 +89,6 @@ describe("MobileAppSettingsRow LAN / Tailscale web endpoints", () => {
     );
     expect(cliCmdSource).not.toContain("T3 Code");
 
-    const aboutVersionSource = fs.readFileSync(
-      path.resolve(import.meta.dirname, "AboutVersionTitle.tsx"),
-      "utf8",
-    );
-    expect(aboutVersionSource).not.toContain("T3 Code");
-
     const settingsPanelsSource = fs.readFileSync(
       path.resolve(import.meta.dirname, "SettingsPanels.tsx"),
       "utf8",

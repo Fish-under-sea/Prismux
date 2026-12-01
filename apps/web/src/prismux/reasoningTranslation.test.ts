@@ -16,7 +16,6 @@ vi.mock("gt-react", async (importOriginal) => {
 import {
   LOCAL_NMT_MODEL_ID,
   REASONING_TRANSLATION_MAX_TEXT_CHARS,
-  ReasoningTranslationBody,
   ReasoningTranslationController,
   ReasoningTranslationMemoryCache,
   ReasoningTranslationRequestError,
@@ -27,13 +26,16 @@ import {
   makeReasoningTranslationCacheKey,
   reasoningFragments,
   requestReasoningTranslation,
-  resolveReasoningTranslationErrorHint,
   resolveReasoningTranslationModelKey,
   shouldSkipReasoningTranslation,
   startLocalNmtDownload,
   testReasoningTranslation,
   type ReasoningTranslateFn,
 } from "./reasoningTranslation";
+import {
+  ReasoningTranslationBody,
+  resolveReasoningTranslationErrorHint,
+} from "./ReasoningTranslationBody";
 
 const flushMicrotasks = async (rounds = 4) => {
   for (let i = 0; i < rounds; i += 1) {

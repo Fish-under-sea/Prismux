@@ -90,7 +90,7 @@ function SettingsPluginDynamicRoute() {
 
   if (gate.loading) {
     return (
-      <SettingsPageContainer width="full">
+      <SettingsPageContainer>
         <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-muted-foreground">
           <Spinner className="size-4" />
           <span>正在验证插件隔离运行状态…</span>
@@ -101,7 +101,7 @@ function SettingsPluginDynamicRoute() {
 
   if (!gate.active) {
     return (
-      <SettingsPageContainer width="full">
+      <SettingsPageContainer>
         <div className="pmx-step-card flex flex-col items-start gap-3 rounded-2xl p-6">
           <div className="flex items-center gap-2 text-base font-semibold text-foreground">
             <ShieldAlertIcon className="size-5 text-amber-400" />
@@ -130,7 +130,7 @@ function SettingsPluginDynamicRoute() {
     return (
       <Suspense
         fallback={
-          <SettingsPageContainer width="full">
+          <SettingsPageContainer>
             <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-muted-foreground">
               <Spinner className="size-4" />
               <span>正在加载 QQBOT 控制面…</span>
@@ -144,7 +144,7 @@ function SettingsPluginDynamicRoute() {
   }
 
   return (
-    <SettingsPageContainer width="full">
+    <SettingsPageContainer>
       <div className="pmx-step-card flex flex-col items-start gap-3 rounded-2xl p-6">
         <div className="flex items-center gap-2 text-base font-semibold text-foreground">
           <PuzzleIcon className="size-5 text-primary" />

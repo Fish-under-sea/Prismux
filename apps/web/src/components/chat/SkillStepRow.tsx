@@ -10,7 +10,7 @@ import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { useTurnItemDetail } from "../../state/queries";
 import type { SkillStepData } from "./dshWorkSteps.logic";
 import { TimelineRowCtx, WorkGroupViewCtx, type TimelineWorkEntry } from "./timelineRowContext";
-import { DshDisclosureLeadingSlot, SmoothDisclosure } from "./TimelineWorkEntryRow";
+import { DshDisclosureLeadingSlot, SmoothDisclosure } from "./TimelineDisclosurePrimitives";
 
 function getSkillStepCopy(locale: string | undefined) {
   const zh = !locale || locale.toLowerCase().startsWith("zh");

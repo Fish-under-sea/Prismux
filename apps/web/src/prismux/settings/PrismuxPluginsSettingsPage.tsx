@@ -16,7 +16,7 @@ export function PrismuxPluginsSettingsPage() {
   const { daemon, daemonInfo } = usePrismuxRuntime();
 
   return (
-    <SettingsPageContainer width="wide">
+    <SettingsPageContainer>
       <PrismuxPluginCenterView daemon={daemon} daemonReady={daemonInfo.ready} />
     </SettingsPageContainer>
   );

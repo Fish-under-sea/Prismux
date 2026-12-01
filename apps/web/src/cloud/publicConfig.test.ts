@@ -24,9 +24,10 @@ describe("Prismux cloudless publicConfig", () => {
     });
   });
 
-  it("reads optional self-hosted VITE_PRISMUX_RELAY_URL while keeping hosted cloud auth disabled", () => {
+  it("ignores legacy VITE_PRISMUX_RELAY_URL env overrides and keeps cloud auth/relay permanently disabled", () => {
     vi.stubEnv("VITE_PRISMUX_RELAY_URL", "https://relay.example.test");
-    expect(resolveCloudPublicConfig().relayUrl).toBe("https://relay.example.test");
+    expect(resolveCloudPublicConfig().relayUrl).toBeNull();
     expect(hasCloudPublicConfig()).toBe(false);
+    expect(relayTelemetryEnabled()).toBe(false);
   });
 });

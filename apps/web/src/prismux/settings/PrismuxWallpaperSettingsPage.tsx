@@ -90,7 +90,7 @@ export function PrismuxWallpaperSettingsPage() {
   );
 
   return (
-    <SettingsPageContainer width="wide">
+    <SettingsPageContainer>
       <WallpaperSettingsView
         id="prismux-wallpaper"
         store={wallpaperStore}

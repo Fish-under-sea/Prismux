@@ -1,8 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@prismux/client-runtime/environment";
+import { scopedThreadKey } from "@prismux/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@prismux/client-runtime/state/entities";
 import { visibilityParentKey } from "@prismux/client-runtime/state/threads";
-import type { ScopedThreadRef } from "@prismux/core-contracts";
 import * as Option from "effect/Option";
 import { Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -11,15 +10,15 @@ import ChatView from "./ChatView";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { useOpenThreadFamily } from "../hooks/useOpenThreadFamily";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
   useEnvironmentThreadRefs,
   useAnyEnvironmentHiding,
   useQuietThreadShell,
 } from "../state/entities";
-import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentShellStatus } from "../state/shell";
-import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
+import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import {
   buildThreadRouteParams,
   isThreadRouteSnapshotAuthoritative,
@@ -27,23 +26,7 @@ import {
   type ThreadRouteTarget,
 } from "../threadRoutes";
 
-/**
- * Keeps the family of an open thread the shell leaves out (an older settled thread) in the shell
- * rows until the route leaves it, so every reader of its shell row finds it.
- */
-export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: boolean) {
-  const key = threadRef === null ? null : scopedThreadKey(threadRef);
-  // Sticks to the route thread, so the row the family brings in does not release it.
-  const [mountedKey, setMountedKey] = useState<string | null>(null);
-  const nextKey = missing || mountedKey === key ? key : null;
-  if (nextKey !== mountedKey) setMountedKey(nextKey);
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- holds the open thread's family in the thread family registry until the route leaves it
-  useEffect(() => {
-    const ref = mountedKey === null ? null : parseScopedThreadKey(mountedKey);
-    if (ref === null) return;
-    return threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId);
-  }, [mountedKey]);
-}
+export { useOpenThreadFamily };
 
 /**
  * Unkeyed so navigating between server threads reuses one ChatView. Rendered by the `_chat`

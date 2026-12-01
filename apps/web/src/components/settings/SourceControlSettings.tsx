@@ -755,7 +755,7 @@ export function SourceControlSettingsPanel() {
   ];
 
   return (
-    <SettingsPageContainer width="readable">
+    <SettingsPageContainer>
       <SettingsSegmentedTabs
         tabs={tabs}
         defaultTabId="hosts"

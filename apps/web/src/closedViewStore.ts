@@ -12,7 +12,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
-import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
+import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelSurface";
 
 export type ClosedView =
   | {

@@ -219,20 +219,11 @@ describe("Low-density Settings foundation tokens, container widths, and dark col
     expect(fullHtml).toContain("max-w-none");
   });
 
-  it("unifies SettingsPageContainer to full-width edge-to-edge fill regardless of legacy width props", () => {
+  it("unifies SettingsPageContainer to full-width edge-to-edge fill without width overrides", () => {
     const cases = [
       renderToStaticMarkup(<SettingsPageContainer>Default</SettingsPageContainer>),
       renderToStaticMarkup(
-        <SettingsPageContainer width="readable">Legacy Readable</SettingsPageContainer>,
-      ),
-      renderToStaticMarkup(<SettingsPageContainer width="wide">Legacy Wide</SettingsPageContainer>),
-      renderToStaticMarkup(
-        <SettingsPageContainer width="expanded">Legacy Expanded</SettingsPageContainer>,
-      ),
-      renderToStaticMarkup(
-        <SettingsPageContainer width="full" className="gap-8">
-          Explicit Full
-        </SettingsPageContainer>,
+        <SettingsPageContainer className="gap-8">Custom Class</SettingsPageContainer>,
       ),
     ];
 
@@ -246,7 +237,7 @@ describe("Low-density Settings foundation tokens, container widths, and dark col
       expect(html).not.toContain("max-w-[1040px]");
       expect(html).not.toContain("mx-auto");
     }
-    expect(cases[4]).toContain("gap-8");
+    expect(cases[1]).toContain("gap-8");
   });
 
   it("defaults cold-start theme snapshot polarity to dark to eliminate white flash", () => {

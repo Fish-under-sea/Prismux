@@ -1175,5 +1175,5 @@ export function PrismuxUpdatesSettingsPage({
     return content;
   }
 
-  return <SettingsPageContainer width="readable">{content}</SettingsPageContainer>;
+  return <SettingsPageContainer>{content}</SettingsPageContainer>;
 }

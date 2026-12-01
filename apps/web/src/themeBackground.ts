@@ -7,10 +7,16 @@ import { assetEnvironment } from "./state/assets";
 import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 import { environmentSession } from "./state/session";
-import { getCustomThemes } from "./themePalette";
 
 const THEME_BACKGROUND_VARIABLE = "--theme-background-image";
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
+
+let customThemeIdMatcher: ((themeId: string) => boolean) | null = null;
+
+/** Registered by `themePalette` so background resolution avoids a runtime import cycle. */
+export function registerCustomThemeIdMatcher(matcher: (themeId: string) => boolean): void {
+  customThemeIdMatcher = matcher;
+}
 
 // The editor's draft preview replaces the root's theme id, so retries track this instead.
 let appliedThemeId: string | undefined;
@@ -61,7 +67,7 @@ export function applyThemeBackground(themeId: string | undefined): void {
   const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
   // A saved theme wins its id over a published one, so the published image is not its.
   const revision =
-    themeId === undefined || getCustomThemes().some((theme) => theme.id === themeId)
+    themeId === undefined || (customThemeIdMatcher?.(themeId) ?? false)
       ? undefined
       : appAtomRegistry.get(themeServerEnvironmentThemesAtom)?.find((theme) => theme.id === themeId)
           ?.background;

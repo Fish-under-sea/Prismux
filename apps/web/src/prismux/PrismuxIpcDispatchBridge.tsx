@@ -1005,12 +1005,6 @@ export function PrismuxDispatchConfirmationBanner({
   );
 }
 
-declare global {
-  interface Window {
-    __prismuxDispatchThreadForTest?: (envelope: PrismuxDispatchEnvelope) => void;
-  }
-}
-
 export function PrismuxIpcDispatchBridge() {
   const router = useRouter();
   const createProject = useAtomCommand(projectEnvironment.create, { reportFailure: false });
@@ -1318,19 +1312,11 @@ export function PrismuxIpcDispatchBridge() {
     };
     window.addEventListener(PRISMUX_DISPATCH_WINDOW_EVENT, handleWindowEvent);
     window.addEventListener(PRISMUX_SUBSCRIPTION_BLOCKED_EVENT, handleBlockedEvent);
-    window.__prismuxDispatchThreadForTest = (envelope: PrismuxDispatchEnvelope) => {
-      if (isValidDispatchEnvelope(envelope)) {
-        enqueueIncomingEnvelope(envelope);
-      }
-    };
 
     return () => {
       unsubscribeDesktop?.();
       window.removeEventListener(PRISMUX_DISPATCH_WINDOW_EVENT, handleWindowEvent);
       window.removeEventListener(PRISMUX_SUBSCRIPTION_BLOCKED_EVENT, handleBlockedEvent);
-      if (window.__prismuxDispatchThreadForTest) {
-        delete window.__prismuxDispatchThreadForTest;
-      }
     };
   }, [enqueueIncomingEnvelope]);
 

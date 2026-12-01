@@ -1871,7 +1871,7 @@ function ConnectionsSettingsContent({
 
   if (!showsEnvironments) {
     return (
-      <SettingsPageContainer width="readable">
+      <SettingsPageContainer>
         <div id="remote-access" className="flex flex-col gap-7">
           {primarySettings}
         </div>
@@ -1884,7 +1884,7 @@ function ConnectionsSettingsContent({
   const multiMachineSummary = gt("Linked environments · Load balancing · PR routing");
 
   return (
-    <SettingsPageContainer width="readable">
+    <SettingsPageContainer>
       {showsAccess ? (
         <div id="remote-access" className="flex flex-col gap-7">
           {primarySettings}

@@ -24,14 +24,16 @@ import {
 import {
   DEFAULT_REASONING_TRANSLATION_TARGET_LANGUAGE,
   LOCAL_NMT_MODEL_ID,
-  ReasoningTranslationBody,
   ReasoningTranslationMemoryCache,
   ReasoningTranslationRequestError,
   makeReasoningTranslationCacheKey,
   sharedReasoningTranslationCache,
-  type ReasoningDisplayFormat,
   type ReasoningTranslateFn,
 } from "../../prismux/reasoningTranslation";
+import {
+  ReasoningTranslationBody,
+  type ReasoningDisplayFormat,
+} from "../../prismux/ReasoningTranslationBody";
 import { useState } from "react";
 import type { WorkLogEntry } from "../../session-logic";
 import { TooltipProvider } from "../ui/tooltip";

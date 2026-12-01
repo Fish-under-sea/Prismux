@@ -2575,7 +2575,7 @@ export function MaintenanceSettingsPanel() {
   ];
 
   return (
-    <SettingsPageContainer width="full">
+    <SettingsPageContainer>
       <SettingsSegmentedTabs
         tabs={tabs}
         defaultTabId={MAINTENANCE_TAB_IDS.runtime}
@@ -2595,7 +2595,7 @@ export function AboutSettingsPanel() {
   const hasDesktopBridge = typeof window !== "undefined" && Boolean(window.desktopBridge);
   const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
   return (
-    <SettingsPageContainer width="readable">
+    <SettingsPageContainer>
       {primaryPolicy ? (
         <SettingsSection id="about" title={gt("Organization")}>
           <SettingsRow

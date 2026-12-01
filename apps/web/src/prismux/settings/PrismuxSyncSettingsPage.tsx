@@ -66,7 +66,7 @@ const PrismuxSyncSettingsPageShell = memo(function PrismuxSyncSettingsPageShell(
   }, []);
 
   return (
-    <SettingsPageContainer width="readable">
+    <SettingsPageContainer>
       <div id="prismux-sync" data-pmx-sync-settings-page="" className="space-y-6">
         {errorMsg ? (
           <div

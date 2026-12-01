@@ -426,11 +426,6 @@ const PERMISSION_META: Readonly<
     category: "ui",
     elevated: false,
   },
-  "pet:lease": {
-    label: "管理桌宠实例租约与分阶段交还",
-    category: "ui",
-    elevated: false,
-  },
   "notifications:push": {
     label: "推送桌面或灵动岛通知",
     category: "other",
@@ -554,7 +549,7 @@ export function resolvePluginCategory(input: {
   const haystack = `${input.id} ${input.packageName ?? ""} ${input.description ?? ""}`.toLowerCase();
   const perms = input.permissions ?? [];
 
-  if (/(pet|mascot|avatar|live2d|vrm|桌宠)/.test(haystack) || perms.includes("pet:lease")) {
+  if (/(pet|mascot|avatar|live2d|vrm|桌宠)/.test(haystack)) {
     return "pet";
   }
   if (

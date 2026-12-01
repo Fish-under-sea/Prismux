@@ -297,7 +297,6 @@ describe("Orca-aligned Prismux sidebar quick-nav logic", () => {
     const files = [
       "PrismuxSidebarQuickNav.tsx",
       "SidebarChrome.tsx",
-      "SidebarThreadHeader.tsx",
       "SidebarProjectFolderHeader.tsx",
       "SidebarHostGroupCapsule.tsx",
       "SidebarWorkspaceCard.tsx",

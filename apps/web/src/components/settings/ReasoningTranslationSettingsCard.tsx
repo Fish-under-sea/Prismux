@@ -42,7 +42,6 @@ import {
   deleteLocalNmtModel,
   getLocalNmtStatus,
   rememberLastActiveReasoningTranslationProvider,
-  resolveReasoningTranslationErrorHint,
   startLocalNmtDownload,
   testReasoningTranslation,
   type ActiveReasoningTranslationProvider,
@@ -50,6 +49,7 @@ import {
   type ReasoningTranslationRequestOptions,
   type ReasoningTranslationTestResult,
 } from "../../prismux/reasoningTranslation";
+import { resolveReasoningTranslationErrorHint } from "../../prismux/ReasoningTranslationBody";
 import {
   resolveConfiguredProviderDisplayName,
   useConfiguredProviderEntries,

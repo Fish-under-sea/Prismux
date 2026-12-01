@@ -11,12 +11,10 @@ import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAu
 import { useClientSettings } from "../hooks/useSettings";
 import { primaryServerSettingsAtom } from "../state/server";
 
-export {
-  ReasoningTranslationBody,
-  resolveReasoningTranslationErrorHint,
-  type ReasoningDisplayFormat,
-  type ReasoningTranslationBodyProps,
-  type ReasoningTranslationErrorHint,
+export type {
+  ReasoningDisplayFormat,
+  ReasoningTranslationBodyProps,
+  ReasoningTranslationErrorHint,
 } from "./ReasoningTranslationBody";
 
 export const REASONING_TRANSLATION_MAX_TEXT_CHARS = 4_000;

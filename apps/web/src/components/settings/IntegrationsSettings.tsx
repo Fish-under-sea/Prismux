@@ -1512,7 +1512,7 @@ export function BrowserSettingsPanel() {
   ];
 
   return (
-    <SettingsPageContainer width="readable">
+    <SettingsPageContainer>
       <SettingsSegmentedTabs
         tabs={tabs}
         defaultTabId="browser"
@@ -1524,7 +1524,7 @@ export function BrowserSettingsPanel() {
 
 export function DevicesSettingsPanel() {
   return (
-    <SettingsPageContainer width="readable">
+    <SettingsPageContainer>
       <DeviceIntegrationSettings />
     </SettingsPageContainer>
   );

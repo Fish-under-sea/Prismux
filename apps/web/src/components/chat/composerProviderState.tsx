@@ -16,13 +16,13 @@ import {
   withImplicitFastModeDefault,
 } from "@prismux/core-shared/model";
 
-import type { DraftId } from "../../composerDraftStore";
+import type { DraftId } from "../../draftId";
 import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
 import {
   getReasoningTraitStep,
   type PromptUltrathink,
   type TraitsSelectionInput,
-} from "./TraitsPicker";
+} from "./traits.logic";
 
 type ComposerProviderStateInput = {
   provider: ProviderDriverKind;

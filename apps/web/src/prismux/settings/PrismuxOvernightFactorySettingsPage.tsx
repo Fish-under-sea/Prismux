@@ -4612,7 +4612,7 @@ function PrismuxOvernightFactoryShell({
   }
 
   return (
-    <SettingsPageContainer width="full" className="gap-5">
+    <SettingsPageContainer className="gap-5">
       {/* Top Status Banner */}
       <div
         id="prismux-overnight-factory"

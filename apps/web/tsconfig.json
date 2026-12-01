@@ -11,6 +11,7 @@
     "paths": {
       "~/*": ["./src/*"],
       "@prismux/appearance": ["../../packages/prismux-appearance/dist/index.d.ts"],
+      "@prismux/protocol": ["../../packages/protocol/dist/index.d.ts"],
       "@prismux/wallpaper": ["../../packages/prismux-wallpaper/dist/index.d.ts"]
     },
     "plugins": [

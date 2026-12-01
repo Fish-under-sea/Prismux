@@ -97,7 +97,7 @@ function DiagnosticsSettingsBody({ embedded }: { readonly embedded: boolean }) {
     return embedded ? (
       <div className="space-y-8">{content}</div>
     ) : (
-      <SettingsPageContainer width="full" className="gap-8">
+      <SettingsPageContainer className="gap-8">
         {content}
       </SettingsPageContainer>
     );
@@ -118,7 +118,7 @@ function DiagnosticsSettingsBody({ embedded }: { readonly embedded: boolean }) {
   return embedded ? (
     <div className="space-y-8">{fullContent}</div>
   ) : (
-    <SettingsPageContainer width="full" className="gap-8">
+    <SettingsPageContainer className="gap-8">
       {fullContent}
     </SettingsPageContainer>
   );

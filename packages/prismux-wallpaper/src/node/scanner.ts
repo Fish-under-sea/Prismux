@@ -315,7 +315,7 @@ export async function discoverSteamLibraryDirs(
     }
   }
 
-  const envRaw = process.env.PRISMUX_STEAM_ROOT || process.env.DSH_WE_STEAM_ROOT || "";
+  const envRaw = process.env.PRISMUX_STEAM_ROOT || "";
   if (envRaw.trim()) {
     for (const part of envRaw.split(/[,;]/)) {
       const trimmed = part.trim();

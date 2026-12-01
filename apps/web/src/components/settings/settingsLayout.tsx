@@ -669,15 +669,10 @@ export function SettingResetButton({
 export function SettingsPageContainer({
   children,
   className,
-  // All `/settings/*` pages are unified to full-width edge-to-edge fill inside
-  // `[data-settings-page-scroll]` with consistent `px-6 pt-6 pb-14` padding; legacy
-  // width props (`readable` / `wide` / `expanded`) are intentionally overridden.
-  width: _width = "full",
   searchTargetFallbacks,
 }: {
   children: ReactNode;
   className?: string;
-  width?: WorkspacePageWidth;
   searchTargetFallbacks?: Readonly<Record<string, string | undefined>>;
 }) {
   const navigate = useNavigate();

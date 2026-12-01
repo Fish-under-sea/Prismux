@@ -5,7 +5,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ComposerHandleContext, type ComposerHandleRef } from "../../composerHandleContext";
-import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
@@ -180,39 +179,4 @@ it("returns focus to the editor when picking the default hides the chip", async 
   await userEvent.click(page.getByRole("menuitemradio", { name: "Full access" }));
   await vi.waitFor(() => expect(handle.focusAtEnd).toHaveBeenCalled());
   await expect.element(screen.getByRole("button", { name: "Model" })).not.toHaveFocus();
-});
-
-function ContextPermissions() {
-  const [mode, setMode] = useState<RuntimeMode>("full-access");
-  return (
-    <ComposerContextPermissions
-      environmentId={null}
-      runtimeMode={mode}
-      supportedRuntimeModes={["approval-required", "full-access"]}
-      onRuntimeModeChange={setMode}
-    />
-  );
-}
-
-it("opens permissions directly from the context strip and applies a supported mode", async () => {
-  await using screen = await render(<ContextPermissions />, { router: false }); // no routes involved
-  await userEvent.click(screen.getByRole("button", { name: "Permissions: Full access" }));
-  await expect
-    .element(page.getByRole("menuitemradio", { name: "Full access" }))
-    .toHaveAttribute("aria-checked", "true");
-  await expect
-    .element(page.getByRole("menuitemradio", { name: "Approve for me", exact: true }))
-    .not.toBeInTheDocument();
-  await userEvent.click(page.getByRole("menuitemradio", { name: "Ask for approval" }));
-  const trigger = screen.getByRole("button", { name: "Permissions: Ask for approval" });
-  await expect.element(trigger).toBeVisible();
-  await expect
-    .element(page.getByRole("menuitemradio", { name: "Ask for approval" }))
-    .not.toBeInTheDocument();
-  await userEvent.click(trigger);
-  await expect
-    .element(page.getByRole("menuitemradio", { name: "Ask for approval" }))
-    .toHaveAttribute("aria-checked", "true");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(trigger).toHaveFocus();
 });

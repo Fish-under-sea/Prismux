@@ -102,15 +102,12 @@ describe("ThreadUndoToast bottom-right floating popup", () => {
       NodePath.join(srcRoot, "components/sidebar/SidebarChrome.tsx"),
       "utf8",
     );
-    const legacyNoticeSrc = NodeFS.readFileSync(
-      NodePath.join(srcRoot, "components/sidebar/SidebarThreadUndoNotice.tsx"),
-      "utf8",
-    );
     const rootSrc = NodeFS.readFileSync(NodePath.join(srcRoot, "routes/__root.tsx"), "utf8");
 
     expect(chromeSrc).not.toContain("SidebarThreadUndoNotice");
-    expect(legacyNoticeSrc).not.toContain("SidebarMenuItem");
-    expect(legacyNoticeSrc).toContain("return null");
+    expect(
+      NodeFS.existsSync(NodePath.join(srcRoot, "components/sidebar/SidebarThreadUndoNotice.tsx")),
+    ).toBe(false);
     expect(rootSrc).toContain("<ThreadUndoToast />");
   });
 });

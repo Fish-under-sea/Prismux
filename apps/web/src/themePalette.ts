@@ -32,7 +32,7 @@ import {
 
 import { m } from "./i18n/messages";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
-import { applyThemeBackground } from "./themeBackground";
+import { applyThemeBackground, registerCustomThemeIdMatcher } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
 import { themeServerEnvironmentThemesAtom } from "./state/server";
 
@@ -255,6 +255,8 @@ export function getCustomThemes(): ReadonlyArray<ThemeDefinition> {
   const snapshot = getCustomThemeLibrarySnapshot();
   return snapshot.status === "ready" ? snapshot.themes : EMPTY_CUSTOM_THEMES;
 }
+
+registerCustomThemeIdMatcher((themeId) => getCustomThemes().some((theme) => theme.id === themeId));
 
 function publishedThemeColors(
   theme: EnvironmentTheme,

@@ -19,7 +19,6 @@ import {
   resolveUsageProviderLabel,
 } from "../components/usage/usageProviders";
 import { providerInstanceEntriesFor, type ProviderInstanceEntry } from "../providerInstances";
-import { AntigravityControlledLockSection } from "./AntigravityControlledLockSection";
 import { AgyWelcomeGreeting } from "./AgyWelcomeHero";
 import {
   CANONICAL_PROVIDER_DISPLAY_NAMES,
@@ -311,18 +310,7 @@ describe("Single Source of Truth provider display names (CANONICAL_PROVIDER_DISP
     );
     expect(waiverHtml).not.toContain("Claude Code");
 
-    // 2. AntigravityControlledLockSection renders configured names instead of hardcoded Claude Code
-    const lockHtml = renderToStaticMarkup(
-      <AntigravityControlledLockSection
-        daemon={mockDaemon}
-        serverProvidersOverride={providers}
-        settingsOverride={settings}
-      />,
-    );
-    expect(lockHtml).toContain("企业 Codex / 主力 Claude / 轻快 OpenCode");
-    expect(lockHtml).not.toContain("Claude Code");
-
-    // 3. AgyWelcomeGreeting uses canonical/configured label for aria-label (never raw "claude-code")
+    // 2. AgyWelcomeGreeting uses canonical/configured label for aria-label (never raw "claude-code")
     const defaultHeroHtml = renderToStaticMarkup(
       <AgyWelcomeGreeting
         userName="Fish"

@@ -670,7 +670,7 @@ export function QqBotPluginWorkspace() {
   const canStartInstance = licenseAccepted && allActiveDepsReady && busyAction === null;
 
   return (
-    <SettingsPageContainer width="full">
+    <SettingsPageContainer>
       <div data-qqbot-workspace="true" className="flex flex-col gap-6 pb-8">
         {/* Hero Status Header */}
         <section className="pmx-step-card flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">

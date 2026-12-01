@@ -57,7 +57,7 @@ export const PLUGIN_CREATOR_DOC_LINKS: readonly PluginCreatorDocLink[] = [
   {
     id: "hooks-theme",
     title: "《官方 Hook 钩子与主题样式参考》",
-    subtitle: "6 大生命周期 Hook、退出码 2 拦截、浅色 / 深色 / 6 分区液态玻璃 CSS 变量与对比度规范",
+    subtitle: "6 大生命周期 Hook、退出码 2 拦截、浅色 / 深色 / 8 分区液态玻璃 CSS 变量与对比度规范",
     repoPath: PLUGIN_HOOKS_AND_THEME_REPO_PATH,
     url: PLUGIN_HOOKS_AND_THEME_URL,
     badge: "Hook & 样式",

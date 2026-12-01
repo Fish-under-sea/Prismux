@@ -10,7 +10,7 @@ import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@prismux/co
 import { threadContextRecord } from "@prismux/core-shared/composerContextReferences";
 import { T, useGT } from "gt-react";
 import { MessageSquarePlusIcon, PlusIcon, QuoteIcon, Trash2Icon, XIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 import { formatAssistantCitationForComposer } from "../../composer-logic";
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -30,10 +30,11 @@ import {
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
 } from "../../threadRoutes";
-import { useOpenThreadFamily } from "../ThreadRouteView";
+import { useOpenThreadFamily } from "../../hooks/useOpenThreadFamily";
 import { useAtomCommand } from "../../state/use-atom-command";
-import ChatView from "../ChatView";
 import type { ChatComposerHandle } from "./ChatComposer";
+
+const LazyChatView = lazy(() => import("../ChatView"));
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -333,12 +334,14 @@ export default function SideThreadPane(props: {
       ) : renderState === "loading" && thread === null ? null : (
         <BackgroundThreadContext value>
           <ComposerHandleContext value={isSideChat ? sideComposerRef : null}>
-            <ChatView
-              environmentId={parentRef.environmentId}
-              threadId={threadId}
-              routeKind="server"
-              embedded={props.parentPanel}
-            />
+            <Suspense fallback={null}>
+              <LazyChatView
+                environmentId={parentRef.environmentId}
+                threadId={threadId}
+                routeKind="server"
+                embedded={props.parentPanel}
+              />
+            </Suspense>
           </ComposerHandleContext>
         </BackgroundThreadContext>
       )}
