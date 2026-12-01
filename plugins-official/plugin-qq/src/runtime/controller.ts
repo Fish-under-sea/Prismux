@@ -22,6 +22,7 @@ import {
   captureWslXvfbQr,
   hideWindowsQqWindow
 } from "./qrCapture.js";
+import { buildWslWorkdirGuardLines, spawnWslBashScript } from "./wslExec.js";
 import {
   DEFAULT_QQ_MODE_SETTINGS,
   NERONET_ATTRIBUTION,
@@ -174,19 +175,18 @@ export function buildWslLaunchSpec(options: {
   const httpPort = options.httpPort ?? 3020;
 
   const lines: string[] = [
-    "set -e",
-    "WORKDIR=\"$HOME/.prismux-qq-wsl\"",
-    "mkdir -p \"$WORKDIR/neronet\" \"$WORKDIR/data\" \"$WORKDIR/logs\"",
+    ...buildWslWorkdirGuardLines(),
+    "mkdir -p \"${WORKDIR:?}/neronet\" \"${WORKDIR:?}/data\" \"${WORKDIR:?}/logs\"",
     `export DISPLAY=${display}`,
     `if ! pgrep -f "Xvfb ${display}" >/dev/null 2>&1; then`,
-    `  Xvfb ${display} -screen 0 1024x768x24 -nolisten tcp >"$WORKDIR/logs/xvfb.log" 2>&1 &`,
+    `  Xvfb ${display} -screen 0 1024x768x24 -nolisten tcp >"\${WORKDIR:?}/logs/xvfb.log" 2>&1 &`,
     "  sleep 1",
     "fi",
-    "if [ -x \"$WORKDIR/neronet/start.sh\" ]; then",
+    "if [ -x \"${WORKDIR:?}/neronet/start.sh\" ]; then",
     `  export NERONET_STATUS_PORT=${statusPort}`,
     `  export NERONET_ONEBOT_WS_PORT=${wsPort}`,
     `  export NERONET_ONEBOT_HTTP_PORT=${httpPort}`,
-    "  cd \"$WORKDIR/neronet\"",
+    "  cd \"${WORKDIR:?}/neronet\"",
     "  exec bash ./start.sh",
     "else",
     "  echo 'NERONET_WSL_NOT_INSTALLED' >&2",
@@ -773,9 +773,9 @@ export class QqRuntimeController {
         : null
     });
     this.logs.push("info", "wsl-linux", `正在 WSL (${spec.distro}) 中启动 Xvfb ${spec.display} 与 NeroNet Linux…`);
-    const child = spawn("wsl.exe", ["-d", spec.distro, "--", "bash", "-lc", spec.script], {
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"]
+    const child = spawnWslBashScript({
+      distro: spec.distro,
+      script: spec.script
     });
     this.attachChildListeners(child, "wsl-linux");
     this.managedChild = child;

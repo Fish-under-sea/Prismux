@@ -8,12 +8,19 @@ import { afterEach, describe, test } from "node:test";
 import {
   buildWinIsolatedSandboxSpec,
   buildWinLocalLaunchSpec,
+  buildWslBashArgs,
+  buildWslDependencyProbeScript,
   buildWslLaunchSpec,
   buildWslProvisionScript,
+  buildWslWorkdirGuardLines,
+  buildWslXvfbQrCaptureScript,
   decodeWslOutput,
+  execWslBashScript,
+  listWslDistros,
   manifest,
   NERONET_ATTRIBUTION,
   NeroNetRuntimeManager,
+  normalizeWslScript,
   parseRainbowConfigJson,
   parseSha256Sums,
   parseWslListVerbose,
@@ -23,7 +30,10 @@ import {
   QqLogRingBuffer,
   QqRuntimeController,
   redactSensitiveLogText,
-  toWslMountPath
+  shellQuotePosix,
+  toWslMountPath,
+  validateWslDistroName,
+  validateWslUserName
 } from "../index.js";
 
 describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
@@ -234,7 +244,9 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     });
     assert.match(script, /set -eu/);
     assert.match(script, /Refusing unsafe HOME directory/);
+    assert.match(script, /Refusing unsafe WORKDIR/);
     assert.match(script, /Refusing symlink WORKDIR/);
+    assert.match(script, /\$\{WORKDIR:\?\}\/neronet\.staging/);
     assert.match(script, /xvfb imagemagick/);
     assert.match(script, /linuxqq\.deb/);
     assert.match(script, /tar -xzf '\/mnt\/c\/Users\/Test\/neronet\.tar\.gz'/);
@@ -243,6 +255,128 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         script.indexOf("apt-get update"),
       "user-space NeroNet extraction must run before privileged apt-get"
     );
+  });
+
+  test("builds safe --exec stdin WSL commands, POSIX-quotes special paths, and enforces non-root WORKDIR guards", () => {
+    // 1. WSL invocation args must use --exec + bash -l -s (never `--` + `bash -lc`)
+    const defaultArgs = buildWslBashArgs({ distro: "Ubuntu-24.04" });
+    assert.deepEqual(defaultArgs, ["-d", "Ubuntu-24.04", "--exec", "bash", "-l", "-s"]);
+    assert.ok(!defaultArgs.includes("--"), "must never use `--` which triggers outer-shell double expansion");
+    assert.ok(!defaultArgs.includes("-lc"), "must pipe script via stdin (`-s`) instead of argv `-lc`");
+
+    const rootArgs = buildWslBashArgs({ distro: "Ubuntu-24.04", user: "root" });
+    assert.deepEqual(rootArgs, ["-d", "Ubuntu-24.04", "-u", "root", "--exec", "bash", "-l", "-s"]);
+
+    const nonLoginArgs = buildWslBashArgs({ distro: "Debian", login: false });
+    assert.deepEqual(nonLoginArgs, ["-d", "Debian", "--exec", "bash", "-s"]);
+
+    // Rejects invalid distro / username inputs
+    assert.throws(() => validateWslDistroName("   "));
+    assert.throws(() => validateWslDistroName("--exec"));
+    assert.throws(() => validateWslDistroName("Ubuntu\nrm -rf /"));
+    assert.throws(() => validateWslUserName("-root"));
+    assert.throws(() => validateWslUserName("root;id"));
+
+    // 2. POSIX quoting preserves spaces, apostrophes, quotes, and shell metacharacters literally
+    const trickyPath = `/mnt/c/Users/O'Brien/My "QQ" $HOME/\`id\`/neronet.tar.gz`;
+    const quoted = shellQuotePosix(trickyPath);
+    assert.equal(quoted, `'/mnt/c/Users/O'\\''Brien/My "QQ" $HOME/\`id\`/neronet.tar.gz'`);
+    assert.throws(() => shellQuotePosix("bad\0path"));
+
+    assert.equal(normalizeWslScript("echo a\r\necho b\r"), "echo a\necho b\n");
+    assert.equal(normalizeWslScript("echo ok"), "echo ok\n");
+
+    // 3. Provision script safely quotes tricky paths and uses ${WORKDIR:?} on every destructive/mkdir path
+    const script = buildWslProvisionScript({
+      wslNeroNetTarballPath: trickyPath,
+      linuxQqDebUrl: "https://example.com/QQ's Test/linuxqq.deb",
+      installXvfb: true,
+      installLinuxQq: true,
+      installNeroNet: true
+    });
+    assert.ok(script.includes(`tar -xzf ${quoted} -C "\${WORKDIR:?}/neronet.staging"`));
+    assert.ok(script.includes(`curl -fL 'https://example.com/QQ'\\''s Test/linuxqq.deb' -o "$DEB_TARGET"`));
+    assert.ok(script.includes('if [ -z "${WORKDIR:-}" ] || [ "$WORKDIR" = "/" ] || [ "$WORKDIR" = "/.prismux-qq-wsl" ]; then'));
+    assert.ok(script.includes("/*/.prismux-qq-wsl) ;;"));
+    assert.ok(!script.includes('rm -rf "$WORKDIR/'), "rm -rf must always use ${WORKDIR:?} defense-in-depth");
+    assert.ok(!script.includes('mkdir -p "$WORKDIR/'), "mkdir -p must always use ${WORKDIR:?} defense-in-depth");
+
+    // 4. Launch, probe, and QR capture scripts also have valid multi-line syntax & guards
+    const launchSpec = buildWslLaunchSpec({ distro: "Ubuntu-24.04", display: ":99" });
+    assert.ok(launchSpec.script.includes("Refusing unsafe HOME directory"));
+    assert.ok(launchSpec.script.includes("Refusing unsafe WORKDIR"));
+    assert.ok(launchSpec.script.includes("${WORKDIR:?}/neronet"));
+
+    const probeScript = buildWslDependencyProbeScript();
+    assert.ok(probeScript.includes("\n"));
+    assert.ok(probeScript.includes('[ -n "${HOME:-}" ]'));
+
+    const qrScript = buildWslXvfbQrCaptureScript(":99");
+    assert.ok(qrScript.startsWith("export DISPLAY=:99\nif command -v import"));
+  });
+
+  test("executes WSL bash syntax checks and HOME/WORKDIR refusal guards when WSL is available", async (t) => {
+    if (process.platform !== "win32") {
+      t.skip("WSL2 execution test only runs on Windows hosts.");
+      return;
+    }
+    const wslInfo = await listWslDistros();
+    const running = wslInfo.distros.find((d) => d.version >= 2 && d.state.toLowerCase() === "running");
+    if (!running) {
+      t.skip("No running WSL2 distro available on this host.");
+      return;
+    }
+
+    // 1. Verify bash -n syntax of all generated WSL scripts
+    const scriptsToValidate = [
+      buildWslProvisionScript({
+        wslNeroNetTarballPath: "/mnt/c/Users/O'Brien/My Folder/neronet.tar.gz",
+        linuxQqDebUrl: "https://dldir1.qq.com/qqfile/qq/QQNT/Linux/QQ.deb",
+        installXvfb: true,
+        installLinuxQq: true,
+        installNeroNet: true
+      }),
+      buildWslLaunchSpec({ distro: running.name, display: ":99" }).script,
+      buildWslDependencyProbeScript(),
+      buildWslXvfbQrCaptureScript(":99")
+    ];
+    for (const generated of scriptsToValidate) {
+      const checkScript = `bash -n <<'__PRISMUX_EOF__'\n${generated}\n__PRISMUX_EOF__`;
+      await execWslBashScript({ distro: running.name, login: false, script: checkScript, timeoutMs: 10_000 });
+    }
+
+    // 2. Verify $WORKDIR expands to real user directory (never empty or literal-quoted) via stdin execution
+    const echoScript = [
+      ...buildWslWorkdirGuardLines(),
+      'SUB=$(printf "%s" "${WORKDIR:?}/neronet.staging")',
+      'printf "WORKDIR=%s|SUB=%s\\n" "${WORKDIR:?}" "$SUB"'
+    ].join("\n");
+    const { stdout } = await execWslBashScript({
+      distro: running.name,
+      script: echoScript,
+      timeoutMs: 10_000
+    });
+    const outLine = stdout.trim().split(/\r?\n/).pop() ?? "";
+    assert.match(outLine, /^WORKDIR=\/.+\/\.prismux-qq-wsl\|SUB=\/.+\/\.prismux-qq-wsl\/neronet\.staging$/);
+    assert.ok(!outLine.includes('"'), "must never contain stray literal double quotes");
+
+    // 3. Verify unsafe HOME="" and HOME="/" are strictly refused with exit code 31 before any mkdir/rm
+    for (const unsafeHome of ["", "/"]) {
+      const guardProbe = [
+        `export HOME=${shellQuotePosix(unsafeHome)}`,
+        ...buildWslWorkdirGuardLines(),
+        "echo SHOULD_NOT_REACH"
+      ].join("\n");
+      await assert.rejects(
+        () => execWslBashScript({ distro: running.name, login: false, script: guardProbe, timeoutMs: 10_000 }),
+        (err: unknown) => {
+          const e = err as { code?: unknown; stderr?: string; message?: string };
+          assert.equal(e.code, 31);
+          assert.match(e.stderr ?? e.message ?? "", /Refusing unsafe HOME directory/);
+          return true;
+        }
+      );
+    }
   });
 
   test("deletion guards refuse out-of-bounds paths and preserve non-installer user files", () => {

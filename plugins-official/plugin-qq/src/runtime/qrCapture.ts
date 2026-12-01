@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { execWslBashScript } from "./wslExec.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -140,6 +141,21 @@ if ($proc -and $proc.MainWindowHandle -ne 0) {
   }
 }
 
+export function buildWslXvfbQrCaptureScript(display = ":99"): string {
+  const safeDisplay = /^:\d{1,3}$/.test(display.trim()) ? display.trim() : ":99";
+  return [
+    `export DISPLAY=${safeDisplay}`,
+    "if command -v import >/dev/null 2>&1; then",
+    "  import -window root png:- | base64 -w 0",
+    "elif command -v scrot >/dev/null 2>&1; then",
+    "  TMP=$(mktemp /tmp/pmx-qq-qr-XXXXXX.png)",
+    "  scrot -o \"$TMP\" && base64 -w 0 \"$TMP\" && rm -f \"$TMP\"",
+    "else",
+    "  echo 'NO_CAPTURE_TOOL'",
+    "fi"
+  ].join("\n");
+}
+
 /**
  * Captures the headless Xvfb virtual screen inside WSL2 so the user can scan the Linux QQ QR code directly in Prismux.
  */
@@ -150,19 +166,14 @@ export async function captureWslXvfbQr(
   if (process.platform !== "win32" || !distro.trim()) {
     return { ok: false, imageDataUrl: null, message: "未指定有效的 WSL 发行版。" };
   }
-  const safeDisplay = /^:\d{1,3}$/.test(display.trim()) ? display.trim() : ":99";
-  const bashScript = [
-    `export DISPLAY=${safeDisplay}`,
-    "if command -v import >/dev/null 2>&1; then import -window root png:- | base64 -w 0;",
-    "elif command -v scrot >/dev/null 2>&1; then TMP=$(mktemp /tmp/pmx-qq-qr-XXXXXX.png); scrot -o \"$TMP\" && base64 -w 0 \"$TMP\" && rm -f \"$TMP\";",
-    "else echo 'NO_CAPTURE_TOOL'; fi"
-  ].join(" ");
+  const bashScript = buildWslXvfbQrCaptureScript(display);
   try {
-    const { stdout } = await execFileAsync(
-      "wsl.exe",
-      ["-d", distro.trim(), "--", "bash", "-lc", bashScript],
-      { windowsHide: true, timeout: 12_000, maxBuffer: 12 * 1024 * 1024 }
-    );
+    const { stdout } = await execWslBashScript({
+      distro: distro.trim(),
+      script: bashScript,
+      timeoutMs: 12_000,
+      maxBufferBytes: 12 * 1024 * 1024
+    });
     const trimmed = stdout.trim();
     if (!trimmed || trimmed === "NO_CAPTURE_TOOL") {
       return {

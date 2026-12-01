@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   createWriteStream,
   existsSync,
@@ -13,12 +13,15 @@ import {
 import * as http from "node:http";
 import * as https from "node:https";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { promisify } from "node:util";
 import type { QqLogRingBuffer } from "./logRingBuffer.js";
 import type { NeroNetRuntimeManager } from "./neronetManager.js";
+import {
+  buildWslWorkdirGuardLines,
+  execWslBashScript,
+  shellQuotePosix,
+  validateWslDistroName
+} from "./wslExec.js";
 import { PLUGIN_QQ_USER_AGENT } from "../version.js";
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Lightweight, durable upstream metadata endpoints bundled inside @prismux/plugin-qq.
@@ -384,42 +387,29 @@ export function buildWslProvisionScript(options: {
   installNeroNet: boolean;
 }): string {
   const lines: string[] = [
-    "set -eu",
-    "if [ -z \"${HOME:-}\" ] || [ \"$HOME\" = \"/\" ] || [ ! -d \"$HOME\" ]; then",
-    "  echo '[prismux] Refusing unsafe HOME directory.' >&2",
-    "  exit 31",
-    "fi",
-    "WORKDIR=\"$HOME/.prismux-qq-wsl\"",
-    "case \"$WORKDIR\" in",
-    "  */.prismux-qq-wsl) ;;",
-    "  *) echo '[prismux] Refusing unsafe WORKDIR.' >&2; exit 32 ;;",
-    "esac",
-    "if [ -L \"$WORKDIR\" ]; then",
-    "  echo '[prismux] Refusing symlink WORKDIR.' >&2",
-    "  exit 33",
-    "fi",
-    "mkdir -p \"$WORKDIR/neronet\" \"$WORKDIR/data\" \"$WORKDIR/logs\" \"$WORKDIR/downloads\""
+    ...buildWslWorkdirGuardLines(),
+    "mkdir -p \"${WORKDIR:?}/neronet\" \"${WORKDIR:?}/data\" \"${WORKDIR:?}/logs\" \"${WORKDIR:?}/downloads\""
   ];
 
   // Always stage user-space NeroNet runtime FIRST so even if system apt/dpkg
   // requires manual sudo later, NeroNet is already extracted and ready.
   if (options.installNeroNet && options.wslNeroNetTarballPath) {
-    const safeTar = options.wslNeroNetTarballPath.replace(/'/g, "");
+    const quotedTar = shellQuotePosix(options.wslNeroNetTarballPath);
     lines.push(
       "echo '[prismux] Extracting verified NeroNet Linux runtime...'",
-      "if [ -L \"$WORKDIR/neronet.staging\" ] || [ -L \"$WORKDIR/neronet\" ]; then",
+      "if [ -L \"${WORKDIR:?}/neronet.staging\" ] || [ -L \"${WORKDIR:?}/neronet\" ]; then",
       "  echo '[prismux] Refusing symlink inside WORKDIR.' >&2",
       "  exit 34",
       "fi",
-      "rm -rf \"$WORKDIR/neronet.staging\" && mkdir -p \"$WORKDIR/neronet.staging\"",
-      `tar -xzf '${safeTar}' -C "$WORKDIR/neronet.staging"`,
-      "SUB=$(find \"$WORKDIR/neronet.staging\" -mindepth 1 -maxdepth 2 -name 'index.mjs' -path '*/app/index.mjs' | head -n 1)",
+      "rm -rf \"${WORKDIR:?}/neronet.staging\" && mkdir -p \"${WORKDIR:?}/neronet.staging\"",
+      `tar -xzf ${quotedTar} -C "\${WORKDIR:?}/neronet.staging"`,
+      "SUB=$(find \"${WORKDIR:?}/neronet.staging\" -mindepth 1 -maxdepth 2 -name 'index.mjs' -path '*/app/index.mjs' | head -n 1)",
       "if [ -n \"$SUB\" ]; then",
       "  SRC_ROOT=$(dirname \"$(dirname \"$SUB\")\")",
-      "  rm -rf \"$WORKDIR/neronet\" && mv \"$SRC_ROOT\" \"$WORKDIR/neronet\"",
+      "  rm -rf \"${WORKDIR:?}/neronet\" && mv \"$SRC_ROOT\" \"${WORKDIR:?}/neronet\"",
       "fi",
-      "rm -rf \"$WORKDIR/neronet.staging\"",
-      "chmod +x \"$WORKDIR/neronet/start.sh\" \"$WORKDIR/neronet/stop.sh\" 2>/dev/null || true"
+      "rm -rf \"${WORKDIR:?}/neronet.staging\"",
+      "chmod +x \"${WORKDIR:?}/neronet/start.sh\" \"${WORKDIR:?}/neronet/stop.sh\" 2>/dev/null || true"
     );
   }
 
@@ -442,13 +432,13 @@ export function buildWslProvisionScript(options: {
   }
 
   if (options.installLinuxQq && options.linuxQqDebUrl && options.linuxQqDebUrl.endsWith(".deb")) {
-    const safeUrl = options.linuxQqDebUrl.replace(/'/g, "");
+    const quotedUrl = shellQuotePosix(options.linuxQqDebUrl);
     lines.push(
       "echo '[prismux] Installing official Linux QQ (.deb)...'",
       "if [ ! -x /opt/QQ/qq ] && ! command -v qq >/dev/null 2>&1; then",
-      "  DEB_TARGET=\"$WORKDIR/downloads/linuxqq.deb\"",
+      "  DEB_TARGET=\"${WORKDIR:?}/downloads/linuxqq.deb\"",
       "  if [ \"$(id -u)\" -eq 0 ]; then DEB_TARGET=\"/tmp/prismux-linuxqq.deb\"; fi",
-      `  curl -fL '${safeUrl}' -o "$DEB_TARGET"`,
+      `  curl -fL ${quotedUrl} -o "$DEB_TARGET"`,
       "  if [ \"$(id -u)\" -eq 0 ]; then",
       "    dpkg -i \"$DEB_TARGET\" || DEBIAN_FRONTEND=noninteractive apt-get install -f -y",
       "    rm -f \"$DEB_TARGET\" && apt-get clean",
@@ -463,7 +453,7 @@ export function buildWslProvisionScript(options: {
     );
   }
 
-  lines.push("rmdir \"$WORKDIR/downloads\" 2>/dev/null || true");
+  lines.push("rmdir \"${WORKDIR:?}/downloads\" 2>/dev/null || true");
   lines.push("echo '[prismux] WSL QQBOT provisioning finished.'");
   return lines.join("\n");
 }
@@ -481,10 +471,7 @@ export async function provisionWslDependencies(options: {
   if (process.platform !== "win32") {
     throw new Error("WSL2 一键部署仅适用于 Windows 宿主机。");
   }
-  const distro = options.distro.trim();
-  if (!distro) {
-    throw new Error("请先选择要补齐依赖的 WSL2 发行版。");
-  }
+  const distro = validateWslDistroName(options.distro);
 
   // 1. Ensure verified NeroNet Linux tarball is cached on Windows (pick -with-node if WSL lacks Node 24)
   let wslTarballPath: string | null = null;
@@ -509,11 +496,13 @@ export async function provisionWslDependencies(options: {
     }
   }
 
-  const runWslBash = async (args: string[]) => {
-    const { stdout, stderr } = await execFileAsync("wsl.exe", args, {
-      windowsHide: true,
-      timeout: 240_000,
-      maxBuffer: 10 * 1024 * 1024
+  const runWslBash = async (script: string, user?: string) => {
+    const { stdout, stderr } = await execWslBashScript({
+      distro,
+      ...(user ? { user } : {}),
+      script,
+      timeoutMs: 240_000,
+      maxBufferBytes: 10 * 1024 * 1024
     });
     for (const line of `${stdout}\n${stderr}`.split(/\r?\n/)) {
       if (line.trim()) options.logs.push("info", "wsl-provision", line);
@@ -529,7 +518,7 @@ export async function provisionWslDependencies(options: {
       installLinuxQq: false,
       installNeroNet: true
     });
-    await runWslBash(["-d", distro, "--", "bash", "-lc", userScript]);
+    await runWslBash(userScript);
     if (windowsTarballArchivePath) {
       options.neronet.cleanupConsumedArchive(windowsTarballArchivePath);
       options.logs.push("info", "wsl-provision", "已自动清理 Windows 侧临时 NeroNet Linux 压缩包。");
@@ -548,7 +537,7 @@ export async function provisionWslDependencies(options: {
       installNeroNet: false
     });
     try {
-      await runWslBash(["-d", distro, "-u", "root", "--", "bash", "-lc", sysScript]);
+      await runWslBash(sysScript, "root");
     } catch (rootErr) {
       const rootMsg = rootErr instanceof Error ? rootErr.message : String(rootErr);
       options.logs.push(
@@ -557,7 +546,7 @@ export async function provisionWslDependencies(options: {
         `WSL root 直装回退至普通用户模式：${rootMsg}`
       );
       try {
-        await runWslBash(["-d", distro, "--", "bash", "-lc", sysScript]);
+        await runWslBash(sysScript);
       } catch (err) {
         const combined =
           err instanceof Error && "stderr" in err
@@ -568,9 +557,9 @@ export async function provisionWslDependencies(options: {
         options.logs.push("warn", "wsl-provision", combined);
         if (combined.includes("NEED_SUDO_FOR_APT") || combined.includes("NEED_SUDO_FOR_QQ")) {
           const debCmd = linuxQqDebUrl
-            ? ` && curl -fL '${linuxQqDebUrl.replace(/'/g, "")}' -o /tmp/prismux-linuxqq.deb && (dpkg -i /tmp/prismux-linuxqq.deb || apt-get install -f -y) && rm -f /tmp/prismux-linuxqq.deb`
+            ? ` && curl -fL ${shellQuotePosix(linuxQqDebUrl)} -o /tmp/prismux-linuxqq.deb && (dpkg -i /tmp/prismux-linuxqq.deb || apt-get install -f -y) && rm -f /tmp/prismux-linuxqq.deb`
             : "";
-          const cmdHint = `wsl -d ${distro} -u root -- bash -lc "apt-get update && apt-get install -y xvfb imagemagick curl ca-certificates${debCmd}"`;
+          const cmdHint = `wsl -d ${distro} -u root --exec bash -lc "apt-get update && apt-get install -y xvfb imagemagick curl ca-certificates${debCmd}"`;
           return {
             ok: false,
             message:

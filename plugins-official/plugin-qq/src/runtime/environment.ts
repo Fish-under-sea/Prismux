@@ -10,6 +10,7 @@ import type {
   WslDependencyReport,
   WslDistroInfo
 } from "./types.js";
+import { execWslBashScript } from "./wslExec.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -187,20 +188,25 @@ export async function listWslDistros(): Promise<{
   }
 }
 
-export async function inspectWslDistroDependencies(distro: string): Promise<WslDependencyReport> {
-  const probeCmd = [
+export function buildWslDependencyProbeScript(): string {
+  return [
     "NODE_VER=$(node -v 2>/dev/null || true)",
     "HAS_XVFB=$(command -v Xvfb >/dev/null 2>&1 && echo 1 || echo 0)",
     "HAS_QQ=$([ -x /opt/QQ/qq ] && echo 1 || (command -v qq >/dev/null 2>&1 && echo 1 || echo 0))",
     "HAS_CAP=$( (command -v import >/dev/null 2>&1 || command -v xwd >/dev/null 2>&1 || command -v scrot >/dev/null 2>&1) && echo 1 || echo 0)",
-    "HAS_NN=$([ -f \"$HOME/.prismux-qq-wsl/neronet/app/index.mjs\" ] && echo 1 || echo 0)",
+    "HAS_NN=$([ -n \"${HOME:-}\" ] && [ -f \"$HOME/.prismux-qq-wsl/neronet/app/index.mjs\" ] && echo 1 || echo 0)",
     "printf '%s|%s|%s|%s|%s\\n' \"$NODE_VER\" \"$HAS_XVFB\" \"$HAS_QQ\" \"$HAS_CAP\" \"$HAS_NN\""
-  ].join("; ");
+  ].join("\n");
+}
+
+export async function inspectWslDistroDependencies(distro: string): Promise<WslDependencyReport> {
+  const probeCmd = buildWslDependencyProbeScript();
 
   try {
-    const { stdout } = await execFileAsync("wsl.exe", ["-d", distro, "--", "bash", "-lc", probeCmd], {
-      windowsHide: true,
-      timeout: 12_000
+    const { stdout } = await execWslBashScript({
+      distro,
+      script: probeCmd,
+      timeoutMs: 12_000
     });
     const line = stdout.trim().split(/\r?\n/).pop() ?? "";
     const [nodeVerRaw, xvfbRaw, qqRaw, capRaw, nnRaw] = line.split("|");
