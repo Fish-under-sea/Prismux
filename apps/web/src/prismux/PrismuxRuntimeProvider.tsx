@@ -166,6 +166,41 @@ export interface PrismuxRuntimeContextValue {
   requestOpenPortsPopover: (workspace?: string | null) => void;
 }
 
+export interface PrismuxActionsContextValue {
+  readonly daemon: PrismuxDaemonClient;
+  readonly wallpaperStore: WallpaperStore;
+  readonly wallpaperHost: WallpaperHostAdapter;
+  readonly setAppearance: PrismuxRuntimeContextValue["setAppearance"];
+  readonly setThemeMode: PrismuxRuntimeContextValue["setThemeMode"];
+  readonly uploadThinkingGif: PrismuxRuntimeContextValue["uploadThinkingGif"];
+  readonly resetThinkingGif: PrismuxRuntimeContextValue["resetThinkingGif"];
+  readonly refreshSystemFonts: PrismuxRuntimeContextValue["refreshSystemFonts"];
+  readonly refreshChief: PrismuxRuntimeContextValue["refreshChief"];
+  readonly switchChief: PrismuxRuntimeContextValue["switchChief"];
+  readonly refreshSystemPorts: PrismuxRuntimeContextValue["refreshSystemPorts"];
+  readonly killSystemPort: PrismuxRuntimeContextValue["killSystemPort"];
+  readonly refreshSystemResources: PrismuxRuntimeContextValue["refreshSystemResources"];
+  readonly killStalePty: PrismuxRuntimeContextValue["killStalePty"];
+  readonly refreshUpdaterStatus: PrismuxRuntimeContextValue["refreshUpdaterStatus"];
+  readonly requestOpenPortsPopover: PrismuxRuntimeContextValue["requestOpenPortsPopover"];
+}
+
+export interface PrismuxThinkingIndicatorSlice {
+  readonly thinkingIndicator: AppearanceConfig["thinkingIndicator"];
+  readonly thinkingGifUrls: ThinkingGifResolvedUrls | null;
+}
+
+export interface PrismuxChiefSlotSlice {
+  readonly chiefSlot: PrismuxChiefSlotState;
+  readonly chiefProvider: string;
+  readonly dialMode: PrismuxDialMode;
+}
+
+const PrismuxActionsContext = createContext<PrismuxActionsContextValue | null>(null);
+const PrismuxThinkingIndicatorContext = createContext<PrismuxThinkingIndicatorSlice | null>(null);
+const PrismuxUpdaterBadgeContext = createContext<PrismuxUpdaterBadgeState | null>(null);
+const PrismuxChiefSlotContext = createContext<PrismuxChiefSlotSlice | null>(null);
+
 const APPEARANCE_STORAGE_KEY = "prismux.appearance.v1";
 const WALLPAPER_STORAGE_KEY = "prismux.wallpaper.settings.v1";
 const DAEMON_SAVE_DEBOUNCE_MS = 320;
@@ -1828,16 +1863,48 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         scheduleDaemonSave(appearanceRef.current, wallpaperStore.getSnapshot().settings);
       }
 
-      // 2. Hydrate wallpaper inventory, chief thread status, and system fonts in parallel.
-      void wallpaperStore.refreshLibrary(wallpaperHost, false);
-      void wallpaperStore.refreshSystemFonts(wallpaperHost, false);
+      // 2. Hydrate chief thread status immediately; defer full wallpaper library scan when the
+      // active wallpaper does not need an immediate inventory lookup, and load system fonts
+      // lazily when the appearance font picker opens (avoids reg.exe / Steam I/O during boot).
+      const snap = wallpaperStore.getSnapshot();
+      const activeSelectedId = snap.settings.selectedId;
+      const needsImmediateWallpaperInventory =
+        Boolean(activeSelectedId) &&
+        !snap.wallpapers.some((item) => item.id === activeSelectedId);
+      if (needsImmediateWallpaperInventory) {
+        void wallpaperStore.refreshLibrary(wallpaperHost, false);
+      } else {
+        const scheduleDeferredLibraryRefresh = () => {
+          if (cancelled) return;
+          void wallpaperStore.refreshLibrary(wallpaperHost, false);
+        };
+        if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+          idleLibraryHandle = window.requestIdleCallback(scheduleDeferredLibraryRefresh, {
+            timeout: 5_000,
+          });
+        } else {
+          idleLibraryTimer = setTimeout(scheduleDeferredLibraryRefresh, 5_000);
+        }
+      }
 
       void refreshChief();
     };
 
+    let idleLibraryHandle: number | null = null;
+    let idleLibraryTimer: ReturnType<typeof setTimeout> | null = null;
     void hydrate();
     return () => {
       cancelled = true;
+      if (
+        idleLibraryHandle !== null &&
+        typeof window !== "undefined" &&
+        typeof window.cancelIdleCallback === "function"
+      ) {
+        window.cancelIdleCallback(idleLibraryHandle);
+      }
+      if (idleLibraryTimer !== null) {
+        clearTimeout(idleLibraryTimer);
+      }
     };
   }, [refreshChief, scheduleDaemonSave, syncHostPolarity, wallpaperHost, wallpaperStore]);
 
@@ -1978,17 +2045,96 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     ],
   );
 
-  return (
-    <PrismuxRuntimeContext.Provider value={contextValue}>
-      <PrismuxTelemetryProvider
-        daemonReady={daemonInfo.ready}
-        occluded={occluded}
-        mirror={telemetryMirror}
-      >
-        {children}
-      </PrismuxTelemetryProvider>
-    </PrismuxRuntimeContext.Provider>
+  const actionsContextValue = useMemo<PrismuxActionsContextValue>(
+    () => ({
+      daemon: prismuxDaemonClient,
+      wallpaperStore,
+      wallpaperHost,
+      setAppearance,
+      setThemeMode,
+      uploadThinkingGif,
+      resetThinkingGif,
+      refreshSystemFonts,
+      refreshChief,
+      switchChief,
+      refreshSystemPorts,
+      killSystemPort,
+      refreshSystemResources,
+      killStalePty,
+      refreshUpdaterStatus,
+      requestOpenPortsPopover,
+    }),
+    [
+      wallpaperStore,
+      wallpaperHost,
+      setAppearance,
+      setThemeMode,
+      uploadThinkingGif,
+      resetThinkingGif,
+      refreshSystemFonts,
+      refreshChief,
+      switchChief,
+      refreshSystemPorts,
+      killSystemPort,
+      refreshSystemResources,
+      killStalePty,
+      refreshUpdaterStatus,
+      requestOpenPortsPopover,
+    ],
   );
+
+  const thinkingIndicatorSlice = useMemo<PrismuxThinkingIndicatorSlice>(
+    () => ({
+      thinkingIndicator: appearance.thinkingIndicator,
+      thinkingGifUrls,
+    }),
+    [appearance.thinkingIndicator, thinkingGifUrls],
+  );
+
+  const chiefSlotSlice = useMemo<PrismuxChiefSlotSlice>(
+    () => ({
+      chiefSlot,
+      chiefProvider,
+      dialMode,
+    }),
+    [chiefSlot, chiefProvider, dialMode],
+  );
+
+  return (
+    <PrismuxActionsContext.Provider value={actionsContextValue}>
+      <PrismuxThinkingIndicatorContext.Provider value={thinkingIndicatorSlice}>
+        <PrismuxUpdaterBadgeContext.Provider value={updaterBadge}>
+          <PrismuxChiefSlotContext.Provider value={chiefSlotSlice}>
+            <PrismuxRuntimeContext.Provider value={contextValue}>
+              <PrismuxTelemetryProvider
+                daemonReady={daemonInfo.ready}
+                occluded={occluded}
+                mirror={telemetryMirror}
+              >
+                {children}
+              </PrismuxTelemetryProvider>
+            </PrismuxRuntimeContext.Provider>
+          </PrismuxChiefSlotContext.Provider>
+        </PrismuxUpdaterBadgeContext.Provider>
+      </PrismuxThinkingIndicatorContext.Provider>
+    </PrismuxActionsContext.Provider>
+  );
+}
+
+export function useOptionalPrismuxActions(): PrismuxActionsContextValue | null {
+  return useContext(PrismuxActionsContext);
+}
+
+export function useOptionalPrismuxThinkingIndicator(): PrismuxThinkingIndicatorSlice | null {
+  return useContext(PrismuxThinkingIndicatorContext);
+}
+
+export function useOptionalPrismuxUpdaterBadge(): PrismuxUpdaterBadgeState | null {
+  return useContext(PrismuxUpdaterBadgeContext);
+}
+
+export function useOptionalPrismuxChiefSlot(): PrismuxChiefSlotSlice | null {
+  return useContext(PrismuxChiefSlotContext);
 }
 
 export function useOptionalPrismuxRuntime(): PrismuxRuntimeContextValue | null {

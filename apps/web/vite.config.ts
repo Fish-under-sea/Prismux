@@ -40,10 +40,6 @@ const explicitHost = process.env.HOST?.trim();
 const host = explicitHost || "localhost";
 const configuredWsUrl = isSingleOriginDev ? undefined : process.env.VITE_WS_URL?.trim();
 const configuredHttpUrl = isSingleOriginDev ? undefined : process.env.VITE_HTTP_URL?.trim();
-const configuredRelayUrl = repoEnv.VITE_PRISMUX_RELAY_URL?.trim() || "";
-const configuredRelayTracingUrl = repoEnv.VITE_RELAY_OTLP_TRACES_URL?.trim() || "";
-const configuredRelayTracingDataset = repoEnv.VITE_RELAY_OTLP_TRACES_DATASET?.trim() || "";
-const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim() || "";
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
 const configuredReleaseChannel =
   process.env.PRISMUX_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
@@ -51,19 +47,7 @@ const configuredDesktopUpdateRepository =
   process.env.PRISMUX_DESKTOP_UPDATE_REPOSITORY?.trim() ||
   process.env.GITHUB_REPOSITORY?.trim() ||
   "";
-const configuredHostedAppUrl = (() => {
-  const explicitHostedAppUrl = process.env.VITE_HOSTED_APP_URL?.trim();
-  if (explicitHostedAppUrl) {
-    return explicitHostedAppUrl;
-  }
-  if (process.env.VERCEL_ENV === "production" && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
-    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
-  }
-  if (process.env.VERCEL_URL) {
-    return `https://${process.env.VERCEL_URL}`;
-  }
-  return undefined;
-})();
+const configuredHostedAppUrl = process.env.VITE_HOSTED_APP_URL?.trim() || undefined;
 const sourcemapEnv = process.env.PRISMUX_WEB_SOURCEMAP?.trim().toLowerCase();
 
 // `vp run dev --share --built` rebuilds on every change. The license manifest
@@ -232,6 +216,42 @@ function devCompressionPlugin(): Plugin {
   };
 }
 
+// Emit @pierre/diffs's ES worker inside the main Rolldown module graph so the worker
+// and main-thread syntax highlighter share a single copy of all 173 @shikijs grammar/theme chunks.
+function sharedDiffsWorkerPlugin(): Plugin {
+  const VIRTUAL_ID = "\0prismux:shared-diffs-worker";
+  return {
+    name: "prismux:shared-diffs-worker",
+    apply: "build",
+    enforce: "pre",
+    resolveId(id) {
+      if (id === "@pierre/diffs/worker/worker.js?worker") {
+        return VIRTUAL_ID;
+      }
+      return null;
+    },
+    async load(id) {
+      if (id !== VIRTUAL_ID) return null;
+      const resolved = await this.resolve("@pierre/diffs/worker/worker.js");
+      if (!resolved) {
+        this.error("Unable to resolve @pierre/diffs/worker/worker.js");
+      }
+      const refId = this.emitFile({
+        type: "chunk",
+        id: resolved.id,
+        name: "pierre-diffs-worker",
+      });
+      return [
+        "export default class SharedDiffsWorker {",
+        "  constructor(options) {",
+        `    return new Worker(import.meta.ROLLUP_FILE_URL_${refId}, { ...options, type: "module" });`,
+        "  }",
+        "}",
+      ].join("\n");
+    },
+  };
+}
+
 // A static import cycle between chunks can run a chunk before the values it imports exist,
 // which blanks the app at boot. Fail the build instead of shipping it.
 function chunkCycleGuardPlugin(): Plugin {
@@ -319,6 +339,7 @@ export default defineConfig(({ command }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      sharedDiffsWorkerPlugin(),
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
@@ -354,12 +375,6 @@ export default defineConfig(({ command }) => {
       "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
       // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
       "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
-      "import.meta.env.VITE_PRISMUX_RELAY_URL": JSON.stringify(configuredRelayUrl),
-      "import.meta.env.VITE_RELAY_OTLP_TRACES_URL": JSON.stringify(configuredRelayTracingUrl),
-      "import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET": JSON.stringify(
-        configuredRelayTracingDataset,
-      ),
-      "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
       "import.meta.env.PRISMUX_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
@@ -398,6 +413,13 @@ export default defineConfig(({ command }) => {
           replacement: NodePath.resolve(
             import.meta.dirname,
             "../../packages/prismux-wallpaper/dist/index.js",
+          ),
+        },
+        {
+          find: "@prismux/protocol",
+          replacement: NodePath.resolve(
+            import.meta.dirname,
+            "../../packages/protocol/dist/index.js",
           ),
         },
       ],
@@ -473,11 +495,6 @@ export default defineConfig(({ command }) => {
                 name: "vendor-tanstack",
                 test: /[\\/]node_modules[\\/]@tanstack[\\/]/,
                 priority: 30,
-              },
-              {
-                name: "vendor-lucide",
-                test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
-                priority: 25,
               },
               {
                 name: "vendor-xterm",

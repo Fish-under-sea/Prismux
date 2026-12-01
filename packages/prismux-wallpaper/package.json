@@ -3,6 +3,11 @@
   "version": "0.2.8-rc.3",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "*.css",
+    "./dist/**/*.css",
+    "./src/**/*.css"
+  ],
   "description": "Prismux multi-source wallpaper stage, right-sidebar QuickPanel, full settings view, and Node Steam Workshop 431960 + local wallpaper scanner.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

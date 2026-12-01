@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@prismux/client-runtime/errors";
 import { scopeProjectRef } from "@prismux/client-runtime/environment";
-import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
+import { requestCustomSnooze } from "../components/CustomSnoozeHost";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
   type AtomCommandResult,

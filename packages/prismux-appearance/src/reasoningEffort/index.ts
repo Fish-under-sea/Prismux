@@ -5,10 +5,18 @@ export {
 } from './runnerSprites.js';
 
 export {
-  REASONING_MODEL_THEMES,
+  REASONING_MODEL_THEME_META,
   detectReasoningModelFamily,
-  resolveReasoningModelTheme,
+  getCachedReasoningRunnerSprite,
+  loadReasoningRunnerSprite,
+  resolveReasoningModelThemeMeta,
   type ReasoningModelFamily,
+  type ReasoningModelThemeMeta,
+} from './modelThemeMeta.js';
+
+export {
+  REASONING_MODEL_THEMES,
+  resolveReasoningModelTheme,
   type ReasoningModelThemeDefinition,
 } from './modelTheme.js';
 

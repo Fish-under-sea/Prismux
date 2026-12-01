@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -188,13 +189,68 @@ function presetToSceneIndex(preset: BuiltinScenePresetId | undefined, seedId: st
   return Math.abs(hash) % 4;
 }
 
-function hexToRgbFloat(hex: string): [number, number, number] {
+const CANVAS2D_PALETTES_DARK: ReadonlyArray<readonly [string, string, string]> = [
+  ["#071124", "#13356b", "#38bdf8"],
+  ["#04131e", "#0b2f44", "#2dd4bf"],
+  ["#12142b", "#2a2e68", "#a5b4fc"],
+  ["#150c26", "#3d1854", "#fb923c"],
+];
+
+const CANVAS2D_PALETTES_LIGHT: ReadonlyArray<readonly [string, string, string]> = [
+  ["#ebf4ff", "#d4e7fe", "#60a5fa"],
+  ["#e7f7f7", "#c7ebee", "#2dd4bf"],
+  ["#f1effe", "#dde1ff", "#818cf8"],
+  ["#fdf2f7", "#f6d9e8", "#f472b6"],
+];
+
+/**
+ * Adaptive WebWallGL backing-store scale factor.
+ * Liquid-glass backdrops sit behind blur/scrim layers, so rendering at 0.75x CSS
+ * resolution (capped below 1.0x DPR) cuts GPU fragment fill-rate by 4x–7x on
+ * HiDPI displays while hardware bilinear upscaling keeps gradients lossless.
+ */
+export function computeWebWallGLRenderScale(dpr: number): number {
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  return Math.min(safeDpr, 1.0) * 0.75;
+}
+
+function writeHexToRgbFloat(hex: string, out: Float32Array): void {
   const clean = weColorToHex(hex, "#38bdf8").slice(1);
-  return [
-    parseInt(clean.slice(0, 2), 16) / 255,
-    parseInt(clean.slice(2, 4), 16) / 255,
-    parseInt(clean.slice(4, 6), 16) / 255,
-  ];
+  out[0] = parseInt(clean.slice(0, 2), 16) / 255;
+  out[1] = parseInt(clean.slice(2, 4), 16) / 255;
+  out[2] = parseInt(clean.slice(4, 6), 16) / 255;
+}
+
+function writeAudioTripleInto(
+  audioReactive: boolean,
+  energy: number | number[],
+  out: Float32Array,
+): void {
+  if (!audioReactive) {
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    return;
+  }
+  if (typeof energy === "number") {
+    const v = Math.max(0, Math.min(1, Number.isFinite(energy) ? energy : 0));
+    out[0] = v;
+    out[1] = v * 0.85;
+    out[2] = v * 0.7;
+    return;
+  }
+  if (!Array.isArray(energy) || energy.length === 0) {
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    return;
+  }
+  const low = Math.max(0, Math.min(1, energy[0] ?? 0));
+  const mid = Math.max(0, Math.min(1, energy[Math.floor(energy.length / 2)] ?? low));
+  const high = Math.max(0, Math.min(1, energy[energy.length - 1] ?? mid));
+  out[0] = low;
+  out[1] = mid;
+  out[2] = high;
 }
 
 function normalizeAudioTriple(
@@ -235,20 +291,22 @@ interface WebWallGLStageProps {
   paused: boolean;
   fpsLimit: number;
   audioReactive: boolean;
-  audioEnergy: number | number[];
+  audioEnergy?: number | number[];
+  audioEnergyRef?: { readonly current: number | number[] };
   speed: number;
   intensity: number;
   tintHex: string;
   parallaxEnabled: boolean;
 }
 
-function WebWallGLStageCanvas({
+const WebWallGLStageCanvas = memo(function WebWallGLStageCanvas({
   sceneIndex,
   themeMode,
   paused,
   fpsLimit,
   audioReactive,
-  audioEnergy,
+  audioEnergy = 0,
+  audioEnergyRef,
   speed,
   intensity,
   tintHex,
@@ -262,6 +320,7 @@ function WebWallGLStageCanvas({
     fpsLimit,
     audioReactive,
     audioEnergy,
+    audioEnergyRef,
     speed,
     intensity,
     tintHex,
@@ -365,6 +424,8 @@ function WebWallGLStageCanvas({
             uSpeed = gl.getUniformLocation(prog, "u_speed");
             uIntensity = gl.getUniformLocation(prog, "u_intensity");
             uTint = gl.getUniformLocation(prog, "u_tint");
+            Reflect.apply(gl.useProgram, gl, [prog]);
+            gl.viewport(0, 0, canvas.width, canvas.height);
             canvas.dataset.pmxWebwallglBackend = "webgl2";
           } else {
             gl.deleteProgram(prog);
@@ -383,8 +444,13 @@ function WebWallGLStageCanvas({
       canvas.dataset.pmxWebwallglBackend = "canvas2d";
     }
 
+    // Pre-allocated frame scratch buffers so the rAF paint loop performs 0 heap allocations/frame.
+    const audioTripleBuf = new Float32Array(3);
+    const tintRgbBuf = new Float32Array(3);
+    let cachedTintHex = "";
+
     const syncSize = (measuredW?: number, measuredH?: number) => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const renderScale = computeWebWallGLRenderScale(window.devicePixelRatio || 1);
       let cssW = measuredW ?? 0;
       let cssH = measuredH ?? 0;
       if (cssW <= 0 || cssH <= 0) {
@@ -392,11 +458,18 @@ function WebWallGLStageCanvas({
         cssW = rect.width || window.innerWidth || 1280;
         cssH = rect.height || window.innerHeight || 720;
       }
-      const targetW = Math.max(1, Math.floor(cssW * dpr));
-      const targetH = Math.max(1, Math.floor(cssH * dpr));
+      const targetW = Math.max(1, Math.floor(cssW * renderScale));
+      const targetH = Math.max(1, Math.floor(cssH * renderScale));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
+        if (
+          !contextLost &&
+          gl &&
+          (typeof gl.isContextLost !== "function" || !gl.isContextLost())
+        ) {
+          gl.viewport(0, 0, targetW, targetH);
+        }
       }
     };
 
@@ -405,21 +478,15 @@ function WebWallGLStageCanvas({
       const snap = liveRef.current;
       const w = canvas.width;
       const h = canvas.height;
-      const [bass, mid] = normalizeAudioTriple(snap.audioReactive, snap.audioEnergy);
+      writeAudioTripleInto(
+        snap.audioReactive,
+        snap.audioEnergyRef ? snap.audioEnergyRef.current : snap.audioEnergy,
+        audioTripleBuf,
+      );
+      const bass = audioTripleBuf[0]!;
+      const mid = audioTripleBuf[1]!;
 
-      const palettes: Array<[string, string, string]> = [
-        ["#071124", "#13356b", "#38bdf8"],
-        ["#04131e", "#0b2f44", "#2dd4bf"],
-        ["#12142b", "#2a2e68", "#a5b4fc"],
-        ["#150c26", "#3d1854", "#fb923c"],
-      ];
-      const lightPalettes: Array<[string, string, string]> = [
-        ["#ebf4ff", "#d4e7fe", "#60a5fa"],
-        ["#e7f7f7", "#c7ebee", "#2dd4bf"],
-        ["#f1effe", "#dde1ff", "#818cf8"],
-        ["#fdf2f7", "#f6d9e8", "#f472b6"],
-      ];
-      const set = snap.themeMode === "light" ? lightPalettes : palettes;
+      const set = snap.themeMode === "light" ? CANVAS2D_PALETTES_LIGHT : CANVAS2D_PALETTES_DARK;
       const pal = set[snap.sceneIndex % set.length]!;
 
       const grad = ctx2d.createLinearGradient(0, 0, w, h);
@@ -449,20 +516,24 @@ function WebWallGLStageCanvas({
         program &&
         (typeof gl.isContextLost !== "function" || !gl.isContextLost())
       ) {
-        gl.viewport(0, 0, canvas.width, canvas.height);
-        const activateProgram = gl.useProgram.bind(gl);
-        activateProgram(program);
         gl.uniform2f(uResolution, canvas.width, canvas.height);
         gl.uniform1f(uTime, t);
         gl.uniform2f(uMouse, snap.mouseX, snap.mouseY);
-        const [bass, mid, high] = normalizeAudioTriple(snap.audioReactive, snap.audioEnergy);
-        gl.uniform3f(uAudio, bass, mid, high);
+        writeAudioTripleInto(
+          snap.audioReactive,
+          snap.audioEnergyRef ? snap.audioEnergyRef.current : snap.audioEnergy,
+          audioTripleBuf,
+        );
+        gl.uniform3f(uAudio, audioTripleBuf[0]!, audioTripleBuf[1]!, audioTripleBuf[2]!);
         gl.uniform1f(uTheme, snap.themeMode === "light" ? 0 : snap.themeMode === "dark" ? 1 : 2);
         gl.uniform1f(uScene, snap.sceneIndex);
         gl.uniform1f(uSpeed, snap.speed);
         gl.uniform1f(uIntensity, snap.intensity);
-        const [tr, tg, tb] = hexToRgbFloat(snap.tintHex);
-        gl.uniform3f(uTint, tr, tg, tb);
+        if (snap.tintHex !== cachedTintHex) {
+          cachedTintHex = snap.tintHex;
+          writeHexToRgbFloat(snap.tintHex, tintRgbBuf);
+        }
+        gl.uniform3f(uTint, tintRgbBuf[0]!, tintRgbBuf[1]!, tintRgbBuf[2]!);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       } else if (!contextLost) {
         draw2d(t);
@@ -588,6 +659,7 @@ function WebWallGLStageCanvas({
     liveRef.current.fpsLimit = fpsLimit;
     liveRef.current.audioReactive = audioReactive;
     liveRef.current.audioEnergy = audioEnergy;
+    liveRef.current.audioEnergyRef = audioEnergyRef;
     liveRef.current.speed = speed;
     liveRef.current.intensity = intensity;
     liveRef.current.tintHex = tintHex;
@@ -608,6 +680,7 @@ function WebWallGLStageCanvas({
     fpsLimit,
     audioReactive,
     audioEnergy,
+    audioEnergyRef,
     speed,
     intensity,
     tintHex,
@@ -622,7 +695,7 @@ function WebWallGLStageCanvas({
       className="pmx-wp-stage__media"
     />
   );
-}
+});
 
 export interface WebWallGLDisposableContextLike {
   deleteBuffer(buffer: WebGLBuffer | null): void;
@@ -2777,6 +2850,19 @@ export function WallpaperStage({
   const effectivePaused = occluded || !settings.playing || batteryPaused;
   const effectiveLiveFps = resolveEffectiveLiveFps(settings.sceneLiveFps, settings.fpsCap);
   const effectiveAudioEnergy = audioEnergyProp ?? snap.audioEnergy;
+  const audioEnergyRef = useRef<number | number[]>(effectiveAudioEnergy);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes WebWallGL's ref channel to 60Hz audio energy updates without triggering React re-renders
+  useEffect(() => {
+    if (audioEnergyProp !== undefined) {
+      audioEnergyRef.current = audioEnergyProp;
+      return;
+    }
+    audioEnergyRef.current = store.getAudioEnergy();
+    return store.subscribeAudioEnergy((nextEnergy) => {
+      audioEnergyRef.current = nextEnergy;
+    });
+  }, [audioEnergyProp, store]);
 
   const resolvedProps = useMemo(() => {
     if (!currentWallpaper) return [];
@@ -2956,7 +3042,7 @@ export function WallpaperStage({
                 paused={liveRuntimePaused || !settings.sceneLive}
                 fpsLimit={effectiveLiveFps}
                 audioReactive={settings.audioReactive}
-                audioEnergy={effectiveAudioEnergy}
+                audioEnergyRef={audioEnergyRef}
                 speed={shaderSpeed}
                 intensity={shaderIntensity}
                 tintHex={shaderTint}

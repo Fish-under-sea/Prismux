@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 
@@ -13,6 +14,7 @@ import {
   prismuxDaemonClient,
   type DaemonKillStalePtyResponse,
   type DaemonKillSystemPortResponse,
+  type DaemonSystemPortEntryDto,
   type DaemonSystemResourcesResponse,
 } from "./daemonClient";
 import {
@@ -20,6 +22,7 @@ import {
   applyPortsScanSuccess,
   createPortsPollingController,
   INITIAL_PORTS_SCAN_STATE,
+  isPortInWorkspace,
   PORTS_ACTIVE_POLL_INTERVAL_MS,
   PORTS_IDLE_POLL_INTERVAL_MS,
   PORTS_POPOVER_STALE_MS,
@@ -114,7 +117,97 @@ export function createPrismuxTelemetryMirror(): PrismuxTelemetryMirror {
   };
 }
 
+const EMPTY_WORKSPACE_PORTS: readonly DaemonSystemPortEntryDto[] = [];
+
+interface PrismuxWorkspacePortsStore {
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly getWorkspacePorts: (
+    workspaceRoot: string | null | undefined,
+  ) => readonly DaemonSystemPortEntryDto[];
+  readonly updatePorts: (ports: readonly DaemonSystemPortEntryDto[]) => void;
+}
+
+function areWorkspacePortListsEqual(
+  prev: readonly DaemonSystemPortEntryDto[],
+  next: readonly DaemonSystemPortEntryDto[],
+): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]!;
+    const b = next[i]!;
+    if (
+      a.pid !== b.pid ||
+      a.port !== b.port ||
+      a.processName !== b.processName ||
+      a.cwd !== b.cwd
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function createWorkspacePortsStore(): PrismuxWorkspacePortsStore {
+  let currentPorts: readonly DaemonSystemPortEntryDto[] = EMPTY_WORKSPACE_PORTS;
+  const cache = new Map<string, readonly DaemonSystemPortEntryDto[]>();
+  const listeners = new Set<() => void>();
+
+  const computeForWorkspace = (
+    ports: readonly DaemonSystemPortEntryDto[],
+    workspaceRoot: string,
+  ): readonly DaemonSystemPortEntryDto[] => {
+    if (ports.length === 0) return EMPTY_WORKSPACE_PORTS;
+    const matched = ports.filter((entry) => isPortInWorkspace(entry, workspaceRoot));
+    if (matched.length === 0) return EMPTY_WORKSPACE_PORTS;
+    matched.sort((a, b) => a.port - b.port);
+    return matched;
+  };
+
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getWorkspacePorts(workspaceRoot) {
+      if (!workspaceRoot || currentPorts.length === 0) {
+        return EMPTY_WORKSPACE_PORTS;
+      }
+      const cached = cache.get(workspaceRoot);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const computed = computeForWorkspace(currentPorts, workspaceRoot);
+      cache.set(workspaceRoot, computed);
+      return computed;
+    },
+    updatePorts(nextPorts) {
+      if (nextPorts === currentPorts) return;
+      currentPorts = nextPorts;
+      let anyBucketChanged = cache.size === 0 && nextPorts.length > 0;
+      for (const [workspaceRoot, prevList] of cache) {
+        const nextList = computeForWorkspace(nextPorts, workspaceRoot);
+        if (!areWorkspacePortListsEqual(prevList, nextList)) {
+          cache.set(workspaceRoot, nextList);
+          anyBucketChanged = true;
+        }
+      }
+      if (!anyBucketChanged && listeners.size > 0 && cache.size === 0) {
+        anyBucketChanged = true;
+      }
+      if (anyBucketChanged) {
+        for (const listener of listeners) {
+          listener();
+        }
+      }
+    },
+  };
+}
+
 const PrismuxTelemetryContext = createContext<PrismuxTelemetryContextValue | null>(null);
+const PrismuxWorkspacePortsStoreContext = createContext<PrismuxWorkspacePortsStore | null>(null);
 
 export interface PrismuxTelemetryProviderProps {
   readonly daemonReady: boolean;
@@ -144,6 +237,14 @@ export function PrismuxTelemetryProvider({
   const portsControllerRef = useRef<PortsPollingController | null>(null);
   const portsPopoverOpenRef = useRef<boolean>(false);
   const occludedRef = useRef<boolean>(occluded);
+  const [workspacePortsStore] = useState<PrismuxWorkspacePortsStore>(() =>
+    createWorkspacePortsStore(),
+  );
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- pushes port scan snapshots into the per-workspace external store so rows re-render only when their own ports change
+  useEffect(() => {
+    workspacePortsStore.updatePorts(portsState.ports);
+  }, [portsState.ports, workspacePortsStore]);
 
   const isCurrentlyPaused = useStableCallback(
     () =>
@@ -324,7 +425,30 @@ export function PrismuxTelemetryProvider({
     ],
   );
 
-  return <PrismuxTelemetryContext value={value}>{children}</PrismuxTelemetryContext>;
+  return (
+    <PrismuxWorkspacePortsStoreContext value={workspacePortsStore}>
+      <PrismuxTelemetryContext value={value}>{children}</PrismuxTelemetryContext>
+    </PrismuxWorkspacePortsStoreContext>
+  );
+}
+
+const noopSubscribe = () => () => {};
+const getEmptyWorkspacePorts = () => EMPTY_WORKSPACE_PORTS;
+
+/**
+ * Fine-grained subscription to listening ports for a single workspace path.
+ * Preserves reference stability so appearance/updater/resource changes or port
+ * activity in unrelated workspaces trigger 0 re-renders on SidebarThreadRow.
+ */
+export function usePrismuxWorkspacePorts(
+  workspaceRoot: string | null | undefined,
+): readonly DaemonSystemPortEntryDto[] {
+  const store = useContext(PrismuxWorkspacePortsStoreContext);
+  return useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    () => (store ? store.getWorkspacePorts(workspaceRoot) : EMPTY_WORKSPACE_PORTS),
+    getEmptyWorkspacePorts,
+  );
 }
 
 export function useOptionalPrismuxTelemetry(): PrismuxTelemetryContextValue | null {

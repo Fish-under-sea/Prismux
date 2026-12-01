@@ -35,10 +35,12 @@ import {
   type ReasoningEffortOption,
 } from './effortLevels.js';
 import {
-  REASONING_MODEL_THEMES,
-  resolveReasoningModelTheme,
+  getCachedReasoningRunnerSprite,
+  loadReasoningRunnerSprite,
+  REASONING_MODEL_THEME_META,
+  resolveReasoningModelThemeMeta,
   type ReasoningModelFamily,
-} from './modelTheme.js';
+} from './modelThemeMeta.js';
 import {
   detectReasoningSliderDarkPolarity,
   drawReasoningRadiation,
@@ -118,10 +120,38 @@ export function PrismuxReasoningEffortSlider({
   const theme = useMemo(
     () =>
       themeFamily
-        ? REASONING_MODEL_THEMES[themeFamily]
-        : resolveReasoningModelTheme(modelId, modelName, provider),
+        ? REASONING_MODEL_THEME_META[themeFamily]
+        : resolveReasoningModelThemeMeta(modelId, modelName, provider),
     [modelId, modelName, provider, themeFamily],
   );
+  const [runnerSpriteUrl, setRunnerSpriteUrl] = useState<string | null>(() =>
+    showRunner ? getCachedReasoningRunnerSprite(theme.spriteKey) : null,
+  );
+
+  useEffect(() => {
+    if (!showRunner) {
+      setRunnerSpriteUrl(null);
+      return;
+    }
+    const cached = getCachedReasoningRunnerSprite(theme.spriteKey);
+    if (cached) {
+      setRunnerSpriteUrl(cached);
+      return;
+    }
+    let cancelled = false;
+    void loadReasoningRunnerSprite(theme.spriteKey)
+      .then((url) => {
+        if (!cancelled) {
+          setRunnerSpriteUrl(url);
+        }
+      })
+      .catch(() => {
+        // Keep CSS fallback orb if dynamic sprite chunk fails to load.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showRunner, theme.spriteKey]);
 
   const stops: readonly NormalizedReasoningEffortOption[] = useMemo(
     () => normalizeReasoningEffortOptions(options, theme.id, locale),
@@ -500,7 +530,7 @@ export function PrismuxReasoningEffortSlider({
     '--pmx-re-progress': `${progressPercent}%`,
     '--pmx-re-fill': isTop ? '100%' : 'var(--pmx-re-anchor)',
     '--pmx-re-count': String(Math.max(1, stopCount)),
-    '--pmx-re-sprite': `url("${theme.spriteUrl}")`,
+    '--pmx-re-sprite': runnerSpriteUrl ? `url("${runnerSpriteUrl}")` : 'none',
     '--pmx-re-accent-light': theme.accentLight,
     '--pmx-re-accent-dark': theme.accentDark,
   } as CSSProperties;

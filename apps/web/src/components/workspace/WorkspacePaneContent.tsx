@@ -60,9 +60,6 @@ import { isThreadRouteSnapshotAuthoritative } from "../../threadRoutes";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { LinkedItemsEmptySurface, SideChatEmptySurface } from "../chat/RightPanelEmptySurfaces";
 import type { ModelEsque } from "../chat/providerIconUtils";
-import { PersistentThreadTerminalPanel } from "../PersistentThreadTerminals";
-import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
-import { PhoneSimulatorBlankStage } from "../RightPanelTabs";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { Button } from "../ui/button";
 import {
@@ -81,6 +78,19 @@ const PreviewPanel = lazy(() =>
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
+);
+const PersistentThreadTerminalPanel = lazy(() =>
+  import("../PersistentThreadTerminals").then((module) => ({
+    default: module.PersistentThreadTerminalPanel,
+  })),
+);
+const ThreadPullRequestsPanel = lazy(() =>
+  import("../pullRequest/ThreadPullRequestsPanel").then((module) => ({
+    default: module.ThreadPullRequestsPanel,
+  })),
+);
+const PhoneSimulatorBlankStage = lazy(() =>
+  import("../RightPanelTabs").then((module) => ({ default: module.PhoneSimulatorBlankStage })),
 );
 
 const GENERIC_SESSION_LABELS = new Set([
@@ -412,22 +422,24 @@ function BoundTerminalSurface(props: {
 
   return (
     <PrismuxStageFrame innerDataAttributes={{ "data-workspace-terminal-pane": "true" }}>
-      <PersistentThreadTerminalPanel
-        visible
-        threadRef={props.threadRef}
-        surface={surface}
-        launchContext={null}
-        keybindings={props.keybindings}
-        onAddTerminalContext={handleAddContext}
-        onSplitTerminal={props.onNewTerminal}
-        onSplitTerminalVertical={props.onNewTerminal}
-        onNewTerminal={props.onNewTerminal}
-        onActiveTerminalChange={props.onActiveTerminalChange}
-        onCloseTerminal={(id) => {
-          terminalActions.closeTerminalSession(id);
-          props.onCloseTerminal(id);
-        }}
-      />
+      <Suspense fallback={null}>
+        <PersistentThreadTerminalPanel
+          visible
+          threadRef={props.threadRef}
+          surface={surface}
+          launchContext={null}
+          keybindings={props.keybindings}
+          onAddTerminalContext={handleAddContext}
+          onSplitTerminal={props.onNewTerminal}
+          onSplitTerminalVertical={props.onNewTerminal}
+          onNewTerminal={props.onNewTerminal}
+          onActiveTerminalChange={props.onActiveTerminalChange}
+          onCloseTerminal={(id) => {
+            terminalActions.closeTerminalSession(id);
+            props.onCloseTerminal(id);
+          }}
+        />
+      </Suspense>
     </PrismuxStageFrame>
   );
 }
@@ -589,7 +601,9 @@ function EmbeddedBrowserTabView(props: {
 function EmbeddedSimulatorTabView() {
   return (
     <PrismuxStageFrame innerDataAttributes={{ "data-workspace-simulator-pane": "true" }}>
-      <PhoneSimulatorBlankStage />
+      <Suspense fallback={null}>
+        <PhoneSimulatorBlankStage />
+      </Suspense>
     </PrismuxStageFrame>
   );
 }
@@ -690,7 +704,9 @@ function EmbeddedRelatedTabView(props: { readonly threadRef: ScopedThreadRef | n
   }
   return (
     <PrismuxStageFrame innerDataAttributes={{ "data-workspace-related-pane": "true" }}>
-      <ThreadPullRequestsPanel threadRef={threadRef} />
+      <Suspense fallback={null}>
+        <ThreadPullRequestsPanel threadRef={threadRef} />
+      </Suspense>
     </PrismuxStageFrame>
   );
 }

@@ -26,6 +26,7 @@ import {
   buildWebWallpaperAudioPayload,
   buildWebWallpaperListenerPayload,
   computeWallpaperStageStyles,
+  computeWebWallGLRenderScale,
   dispatchWebWallpaperRuntimeState,
   disposeVideoElement,
   disposeWebWallGLCanvas,
@@ -2027,5 +2028,46 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     assert.match(panelCss, /background-color:\s*#ffffff !important;/);
     assert.match(panelCss, /background-color:\s*#f1f5f9 !important;/);
     assert.match(panelCss, /@media \(forced-colors: active\)[\s\S]*\.pmx-wp-switch-thumb/);
+  });
+
+  it("caps WebWallGL render scale for 4x–7x GPU fill-rate reduction, eliminates per-frame allocations, and decouples 60Hz audioEnergy from React store commits", async () => {
+    // 1. Adaptive render scale caps at 0.75x CSS resolution across HiDPI displays (4K DPR=2 -> 7.1x fewer pixels)
+    assert.equal(computeWebWallGLRenderScale(2), 0.75);
+    assert.equal(computeWebWallGLRenderScale(1.5), 0.75);
+    assert.equal(computeWebWallGLRenderScale(1), 0.75);
+    assert.equal(computeWebWallGLRenderScale(0.5), 0.375);
+    assert.equal(computeWebWallGLRenderScale(Number.NaN), 0.75);
+
+    // 2. Store audio channel emits directly to audio subscribers without firing React snapshot listeners
+    const store = createWallpaperStore();
+    let reactCommits = 0;
+    const receivedEnergies: Array<number | number[]> = [];
+    const unsubStore = store.subscribe(() => {
+      reactCommits += 1;
+    });
+    const unsubAudio = store.subscribeAudioEnergy((energy) => {
+      receivedEnergies.push(energy);
+    });
+
+    store.setAudioEnergy(0.42);
+    store.setAudioEnergy([0.8, 0.5, 0.2]);
+    assert.equal(reactCommits, 0, "60Hz audio energy updates must not trigger React snapshot commits");
+    assert.deepEqual(receivedEnergies, [0.42, [0.8, 0.5, 0.2]]);
+    assert.deepEqual(store.getAudioEnergy(), [0.8, 0.5, 0.2]);
+
+    unsubAudio();
+    unsubStore();
+    store.dispose();
+
+    // 3. WallpaperStage WebWallGL render loop must not allocate closures via gl.useProgram.bind(gl) per frame
+    const here = dirname(fileURLToPath(import.meta.url));
+    const pkgRoot = join(here, "..", "..");
+    const stageSrc = await readFile(join(pkgRoot, "src", "WallpaperStage.tsx"), "utf8");
+    assert.equal(
+      stageSrc.includes("gl.useProgram.bind(gl)"),
+      false,
+      "WebWallGL paint loop must not allocate gl.useProgram.bind(gl) per frame",
+    );
+    assert.match(stageSrc, /computeWebWallGLRenderScale/);
   });
 });

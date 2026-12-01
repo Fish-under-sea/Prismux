@@ -8,6 +8,7 @@ export {
   ImageCrossfadeStage,
   VideoStage,
   WebWallpaperStage,
+  computeWebWallGLRenderScale,
   disposeWebWallGLCanvas,
   WATCHDOG_BACKOFF_MS,
   resolveEffectiveLiveFps,

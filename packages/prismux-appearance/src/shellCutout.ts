@@ -94,6 +94,7 @@ export interface ShellCutoutElementLike {
   appendChild?(child: unknown): unknown;
   remove?(): void;
   closest?(selector: string): unknown;
+  contains?(other: unknown): boolean;
   matches?(selector: string): boolean;
   querySelector?(selector: string): unknown;
   querySelectorAll?(selector: string): ArrayLike<unknown>;
@@ -536,6 +537,8 @@ export function installPrismuxShellCutout(
   let activeTransitions = 0;
   let transitionTrackDeadline = 0;
   let targetsDirty = true;
+  let cachedStageRadiusPx: number | null = null;
+  let cachedStageEls: readonly ShellCutoutElementLike[] = [];
 
   const ResizeObserverCtor =
     win?.ResizeObserver ??
@@ -548,10 +551,15 @@ export function installPrismuxShellCutout(
   let rootAttrObserver: MutationObserver | null = null;
   let bodyTreeObserver: MutationObserver | null = null;
 
-  const readStageRadiusPx = (): number => {
+  const readStageRadiusPx = (forceRefresh = false): number => {
+    if (!forceRefresh && cachedStageRadiusPx !== null) {
+      return cachedStageRadiusPx;
+    }
     const computed = resolveStyle(html);
     const raw = computed?.getPropertyValue?.('--pmx-inner-stage-radius');
-    return parsePixelValue(raw, DEFAULT_INNER_STAGE_RADIUS_PX);
+    const resolved = parsePixelValue(raw, DEFAULT_INNER_STAGE_RADIUS_PX);
+    cachedStageRadiusPx = resolved;
+    return resolved;
   };
 
   const readViewportSize = (): { width: number; height: number } => {
@@ -675,11 +683,12 @@ export function installPrismuxShellCutout(
     html.setAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR, '1');
   };
 
-  const syncNow = (): ShellCutoutGeometry => {
+  const syncInternal = (forceRadiusRefresh: boolean): ShellCutoutGeometry => {
     if (disposed) return lastGeometry;
 
     const stageEls = Array.from(targetDoc.querySelectorAll(stageSelector));
     const rightEls = Array.from(targetDoc.querySelectorAll(rightSelector));
+    cachedStageEls = stageEls;
 
     if (targetsDirty) {
       targetsDirty = false;
@@ -721,7 +730,7 @@ export function installPrismuxShellCutout(
       viewportWidth,
       viewportHeight,
       stageRects,
-      stageRadiusPx: readStageRadiusPx(),
+      stageRadiusPx: readStageRadiusPx(forceRadiusRefresh),
       insetPx,
       glassActive,
       rightSidebarMode,
@@ -733,11 +742,13 @@ export function installPrismuxShellCutout(
     return geometry;
   };
 
+  const syncNow = (): ShellCutoutGeometry => syncInternal(true);
+
   const scheduleSync = () => {
     if (disposed || pendingRafId !== null) return;
     pendingRafId = scheduleFrame(() => {
       pendingRafId = null;
-      syncNow();
+      syncInternal(false);
     });
   };
 
@@ -751,7 +762,7 @@ export function installPrismuxShellCutout(
   const tickTransitionLoop = () => {
     transitionRafId = null;
     if (disposed) return;
-    syncNow();
+    syncInternal(false);
     if (activeTransitions > 0 && now() < transitionTrackDeadline) {
       transitionRafId = scheduleFrame(tickTransitionLoop);
     } else {
@@ -796,6 +807,7 @@ export function installPrismuxShellCutout(
   };
 
   const handleWindowResize = () => {
+    cachedStageRadiusPx = null;
     scheduleSync();
   };
 
@@ -812,6 +824,7 @@ export function installPrismuxShellCutout(
 
   if (MutationObserverCtor) {
     rootAttrObserver = new MutationObserverCtor(() => {
+      cachedStageRadiusPx = null;
       scheduleSync();
     });
     try {
@@ -861,6 +874,35 @@ export function installPrismuxShellCutout(
         }
         // Ignore streaming text/markdown/subtree mutations strictly inside inner stage / chat message streams.
         const targetEl = target as Partial<ShellCutoutElementLike> | null;
+        let insideCachedStage = false;
+        for (let i = 0; i < cachedStageEls.length; i += 1) {
+          const stageEl = cachedStageEls[i]!;
+          if (stageEl !== targetEl && typeof stageEl.contains === 'function' && stageEl.contains(target)) {
+            insideCachedStage = true;
+            break;
+          }
+        }
+        if (insideCachedStage) {
+          // Only rescan if a nested structural cutout boundary (e.g., inline right panel or inner stage frame) was mutated.
+          let nestedStructural = false;
+          for (const node of Array.from(mutation.addedNodes)) {
+            if (isStructuralElementNode(node, structuralSelector)) {
+              nestedStructural = true;
+              break;
+            }
+          }
+          if (!nestedStructural) {
+            for (const node of Array.from(mutation.removedNodes)) {
+              if (isStructuralElementNode(node, structuralSelector)) {
+                nestedStructural = true;
+                break;
+              }
+            }
+          }
+          if (!nestedStructural) {
+            continue;
+          }
+        }
         if (
           typeof targetEl?.closest === 'function' &&
           Boolean(targetEl.closest(CHAT_STREAM_IGNORE_SELECTOR))

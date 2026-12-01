@@ -6,7 +6,7 @@ import { prefetchThreadSnapshot } from "../../state/threads";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import { requestCustomSnooze } from "../CustomSnoozeDialog";
+import { requestCustomSnooze } from "../CustomSnoozeHost";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { resolveThreadCurrentPullRequestLink } from "@prismux/client-runtime/thread-pull-requests";
@@ -148,9 +148,9 @@ import {
   resolveAgentBrandId,
 } from "../../prismux/agentBrand";
 import type { DaemonSystemPortEntryDto } from "../../prismux/daemonClient";
-import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
+import { useOptionalPrismuxActions } from "../../prismux/PrismuxRuntimeProvider";
+import { usePrismuxWorkspacePorts } from "../../prismux/PrismuxTelemetryContext";
 import {
-  findWorkspaceListeningPorts,
   formatPortMicroBadgeLabel,
   resolveAgentRuntimeLamp,
   resolvePrimaryPortUrl,
@@ -1009,11 +1009,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
 
   const gitCwd = thread.worktreePath ?? props.project?.workspaceRoot ?? null;
-  const prismuxRuntime = useOptionalPrismuxRuntime();
-  const workspacePorts = findWorkspaceListeningPorts(
-    prismuxRuntime?.portsState.ports ?? [],
-    gitCwd,
-  );
+  const prismuxActions = useOptionalPrismuxActions();
+  const workspacePorts = usePrismuxWorkspacePorts(gitCwd);
   const portBadgeLabel = formatPortMicroBadgeLabel(workspacePorts);
   const primaryPortUrl = resolvePrimaryPortUrl(workspacePorts);
   const handlePortBadgeClick = (event: ReactMouseEvent) => {
@@ -1031,7 +1028,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       }
       return;
     }
-    prismuxRuntime?.requestOpenPortsPopover(gitCwd);
+    prismuxActions?.requestOpenPortsPopover(gitCwd);
   };
   const linkedPullRequestStatus = useLinkedThreadPullRequest(
     thread.environmentId,
@@ -2640,11 +2637,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     return leaseRowRef(row);
   };
   const gitCwd = thread.worktreePath ?? props.project?.workspaceRoot ?? null;
-  const prismuxRuntime = useOptionalPrismuxRuntime();
-  const workspacePorts = findWorkspaceListeningPorts(
-    prismuxRuntime?.portsState.ports ?? [],
-    gitCwd,
-  );
+  const workspacePorts = usePrismuxWorkspacePorts(gitCwd);
   const branchTarget =
     leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null
       ? { environmentId: thread.environmentId, cwd: gitCwd }
@@ -2659,7 +2652,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   );
   useAtomMount(vcsBranchRevalidation(branchTarget));
   const visibleGitStatus = useRetainedValue(
-    JSON.stringify([thread.environmentId, gitCwd]),
+    `${thread.environmentId}\0${gitCwd ?? ""}`,
     gitStatus.data,
   );
   const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, props.project);

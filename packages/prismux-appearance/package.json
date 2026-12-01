@@ -3,6 +3,11 @@
   "version": "0.2.8-rc.3",
   "private": true,
   "type": "module",
+  "sideEffects": [
+    "*.css",
+    "./dist/**/*.css",
+    "./src/**/*.css"
+  ],
   "description": "Prismux celestial 3-state theme capsule, floating liquid-glass color popover, appearance cards, contrast-clamped glass engine, and Prismux Tailwind v4 token bridge.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

@@ -40,6 +40,11 @@ export interface EnvironmentUsageStatus {
   readonly summary: UsageSummary | null;
 }
 
+const EMPTY_USAGE_ENVIRONMENTS: readonly EnvironmentUsageStatus[] = [];
+const emptyUsageEnvironmentsAtom = Atom.make(
+  (): readonly EnvironmentUsageStatus[] => EMPTY_USAGE_ENVIRONMENTS,
+);
+
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
     const input = JSON.parse(windowKey) as UsageSummaryInput;
@@ -167,14 +172,21 @@ function deriveSelection(
   };
 }
 
+export interface UseUsageOptions {
+  /** Skip subscribing to the remote usage summary atom until enabled (default true). */
+  readonly enabled?: boolean | undefined;
+}
+
 export function useUsage(
   input: UsageSummaryInput,
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
+  options?: UseUsageOptions,
 ): UsageView {
+  const enabled = options?.enabled !== false;
   const normalizedInput = normalizeUsageSummaryInput(input);
   const windowKey = JSON.stringify(normalizedInput);
-  const atom = usageByWindowAtom(windowKey);
+  const atom = enabled ? usageByWindowAtom(windowKey) : emptyUsageEnvironmentsAtom;
   const environments = useAtomValue(atom);
   // Identity-based render sync needs a derivation retained by inputs across renders.
   const [derived, setDerived] = useState(() =>

@@ -544,6 +544,10 @@ export interface WallpaperStore {
   setVideoError: (error: string | null) => void;
   setOccluded: (occluded: boolean) => void;
   setAudioEnergy: (energy: number | number[]) => void;
+  /** Imperatively read latest audio energy without subscribing to React snapshot commits. */
+  getAudioEnergy: () => number | number[];
+  /** Subscribe directly to high-frequency audio energy updates (0 React re-renders). */
+  subscribeAudioEnergy: (listener: (energy: number | number[]) => void) => () => void;
   dispose: () => void;
 }
 
@@ -737,6 +741,8 @@ export function createWallpaperStore(options: CreateWallpaperStoreOptions = {}):
   };
 
   const listeners = new Set<() => void>();
+  const audioListeners = new Set<(energy: number | number[]) => void>();
+  let liveAudioEnergy: number | number[] = 0;
   let rotationTimer: ReturnType<typeof setInterval> | null = null;
   let refreshSeq = 0;
   let hasSyncedLibraryOnce = false;
@@ -1540,12 +1546,28 @@ export function createWallpaperStore(options: CreateWallpaperStoreOptions = {}):
     },
 
     setAudioEnergy(energy) {
-      commit({ ...snapshot, audioEnergy: energy }, false);
+      liveAudioEnergy = energy;
+      snapshot.audioEnergy = energy;
+      for (const listener of audioListeners) {
+        listener(energy);
+      }
+    },
+
+    getAudioEnergy() {
+      return liveAudioEnergy;
+    },
+
+    subscribeAudioEnergy(listener) {
+      audioListeners.add(listener);
+      return () => {
+        audioListeners.delete(listener);
+      };
     },
 
     dispose() {
       stopRotationTimer();
       listeners.clear();
+      audioListeners.clear();
     },
   };
 

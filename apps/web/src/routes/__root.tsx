@@ -16,7 +16,7 @@ import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "rea
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
-import { CommandPalette } from "../components/CommandPalette";
+import { CommandPaletteShell } from "../components/CommandPaletteShell";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
 import { SnapShotCoordinator } from "../components/desktop/SnapShotCoordinator";
@@ -27,7 +27,7 @@ import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
-import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { CustomSnoozeDialogHost } from "../components/CustomSnoozeHost";
 import { SshPasswordPromptDialog } from "../components/desktop/SshPasswordPromptDialog";
 import { UseInAnotherAppDialogHost } from "../components/mcp/UseInAnotherAppDialog";
 
@@ -236,12 +236,12 @@ function RootRouteBranch() {
       )}
     >
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <CommandPalette>
+        <CommandPaletteShell>
           {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
           <AppSidebarLayout showSidebar={!isWelcome}>
             <Outlet />
           </AppSidebarLayout>
-        </CommandPalette>
+        </CommandPaletteShell>
       </div>
       {showStatusBar ? <PrismuxStatusBar /> : null}
     </div>

@@ -10,11 +10,17 @@ import { rewindFileRestore } from "@prismux/client-runtime/state/thread-reposito
 import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 import { Atom } from "effect/reactivity";
+import { lazy, Suspense } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { DeviceSetup } from "../device/DeviceSetup";
-import { PullRequestThreadDialog } from "../PullRequestThreadDialog";
+
+const LazyDeviceSetup = lazy(() =>
+  import("../device/DeviceSetup").then((mod) => ({ default: mod.DeviceSetup })),
+);
+const LazyPullRequestThreadDialog = lazy(() =>
+  import("../PullRequestThreadDialog").then((mod) => ({ default: mod.PullRequestThreadDialog })),
+);
 import {
   AlertDialog,
   AlertDialogClose,
@@ -87,18 +93,20 @@ export function PullRequestThreadDialogHost(props: {
   const state = useThreadOverlay(pullRequestThreadDialogAtom, props.threadKey);
   if (state === null) return null;
   return (
-    <PullRequestThreadDialog
-      key={state.key}
-      open
-      environmentId={props.environmentId}
-      threadId={props.threadId}
-      cwd={props.cwd}
-      initialReference={state.initialReference}
-      onOpenChange={(open) => {
-        if (!open) closeThreadOverlay(pullRequestThreadDialogAtom);
-      }}
-      onPrepared={props.onPrepared}
-    />
+    <Suspense fallback={null}>
+      <LazyPullRequestThreadDialog
+        key={state.key}
+        open
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        cwd={props.cwd}
+        initialReference={state.initialReference}
+        onOpenChange={(open) => {
+          if (!open) closeThreadOverlay(pullRequestThreadDialogAtom);
+        }}
+        onPrepared={props.onPrepared}
+      />
+    </Suspense>
   );
 }
 
@@ -123,15 +131,17 @@ export function DeviceSetupDialogHost(props: {
       }}
     >
       <WizardPopup>
-        {threadRef ? (
-          <DeviceSetup
-            environmentId={threadRef.environmentId}
-            state={props.state}
-            onComplete={() => {
-              useRightPanelStore.getState().open(threadRef, "device");
-              closeThreadOverlay(deviceSetupDialogAtom);
-            }}
-          />
+        {open && threadRef ? (
+          <Suspense fallback={null}>
+            <LazyDeviceSetup
+              environmentId={threadRef.environmentId}
+              state={props.state}
+              onComplete={() => {
+                useRightPanelStore.getState().open(threadRef, "device");
+                closeThreadOverlay(deviceSetupDialogAtom);
+              }}
+            />
+          </Suspense>
         ) : null}
       </WizardPopup>
     </Dialog>

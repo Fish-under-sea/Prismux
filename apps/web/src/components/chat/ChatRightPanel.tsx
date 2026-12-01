@@ -1,6 +1,11 @@
+import { lazy, Suspense } from "react";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { RightPanelSheet } from "../RightPanelSheet";
-import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
+import type { RightPanelTabsProps } from "../RightPanelTabs";
+
+const LazyRightPanelTabs = lazy(() =>
+  import("../RightPanelTabs").then((m) => ({ default: m.RightPanelTabs })),
+);
 
 type ChatRightPanelProps = Omit<RightPanelTabsProps, "mode" | "inlineSize" | "maximized"> & {
   readonly sheet: boolean;
@@ -32,7 +37,16 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     widthStorageKey,
   });
   if (!sheet) {
-    return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
+    return (
+      <Suspense fallback={null}>
+        <LazyRightPanelTabs
+          {...tabs}
+          mode="inline"
+          maximized={maximized}
+          inlineSize={inlineSize}
+        />
+      </Suspense>
+    );
   }
   return (
     <RightPanelSheet
@@ -40,12 +54,14 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
       open={tabs.open === true}
       onClose={onCloseSheet}
     >
-      <RightPanelTabs
-        {...tabs}
-        mode="sheet"
-        inlineSize={inlineSize}
-        layoutControls={layoutControls}
-      />
+      <Suspense fallback={null}>
+        <LazyRightPanelTabs
+          {...tabs}
+          mode="sheet"
+          inlineSize={inlineSize}
+          layoutControls={layoutControls}
+        />
+      </Suspense>
     </RightPanelSheet>
   );
 }

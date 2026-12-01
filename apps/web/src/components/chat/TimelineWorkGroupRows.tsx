@@ -10,7 +10,7 @@ import {
 import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
-import { useOptionalPrismuxRuntime } from "~/prismux/PrismuxRuntimeProvider";
+import { useOptionalPrismuxThinkingIndicator } from "~/prismux/PrismuxRuntimeProvider";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -460,19 +460,21 @@ export function PrtsNeuronWorkingIcon({
   readonly animatedSrc?: string;
   readonly staticSrc?: string;
 } = {}) {
-  const runtime = useOptionalPrismuxRuntime();
+  const thinkingSlice = useOptionalPrismuxThinkingIndicator();
   const [failed, setFailed] = useState(false);
   const [customFailedUrl, setCustomFailedUrl] = useState<string | null>(null);
 
   const hasExplicitSrc = animatedSrc !== undefined;
-  const ti = runtime?.appearance.thinkingIndicator;
+  const ti = thinkingSlice?.thinkingIndicator;
   const customAnimatedUrl =
     !hasExplicitSrc && ti?.mode === "custom"
-      ? (runtime?.thinkingGifUrls?.animatedUrl || ti.inlineGifDataUrl || "")
+      ? (thinkingSlice?.thinkingGifUrls?.animatedUrl || ti.inlineGifDataUrl || "")
       : "";
   const customStaticUrl =
     !hasExplicitSrc && ti?.mode === "custom"
-      ? (runtime?.thinkingGifUrls?.staticUrl || ti.inlineStaticDataUrl || customAnimatedUrl)
+      ? (thinkingSlice?.thinkingGifUrls?.staticUrl ||
+        ti.inlineStaticDataUrl ||
+        customAnimatedUrl)
       : "";
   const useCustomGif = Boolean(customAnimatedUrl) && customFailedUrl !== customAnimatedUrl;
 

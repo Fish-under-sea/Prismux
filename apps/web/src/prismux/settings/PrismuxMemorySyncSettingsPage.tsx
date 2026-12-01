@@ -5,7 +5,7 @@ import {
   formatEffortLabel,
   getEffortPresetForFamily,
   normalizeReasoningEffortOptions,
-  resolveReasoningModelTheme,
+  resolveReasoningModelThemeMeta,
   type NormalizedReasoningEffortOption,
   type ReasoningEffortOption,
 } from "@prismux/appearance";
@@ -694,7 +694,7 @@ export function resolveChiefEffortSpec(input: {
   readonly modelOption?: ChiefModelDropdownOption | undefined;
 }): ResolvedChiefEffortSpec {
   const readableModelSlug = unwrapUsageModelSlug(input.modelSlug).trim();
-  const theme = resolveReasoningModelTheme(
+  const theme = resolveReasoningModelThemeMeta(
     readableModelSlug || null,
     input.modelOption?.label ?? null,
     input.provider,
@@ -1819,7 +1819,7 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
   ];
 
   return (
-    <SettingsPageContainer width="full">
+    <SettingsPageContainer>
       <div
         id={showSyncSection ? "prismux-memory-sync" : "prismux-memory"}
         data-pmx-memory-settings-page={showSyncSection ? undefined : ""}

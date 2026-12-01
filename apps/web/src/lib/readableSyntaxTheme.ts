@@ -1,7 +1,7 @@
 import { getResolvedOrResolveTheme, registerCustomTheme, type DiffsTheme } from "@pierre/diffs";
+import { READABLE_LIGHT_THEME_NAME } from "./diffThemeNames";
 
-/** pierre-light with every syntax color darkened until it reads on every light code surface. */
-export const READABLE_LIGHT_THEME_NAME = "prismux-light";
+export { READABLE_LIGHT_THEME_NAME };
 
 const MIN_CONTRAST = 4.5;
 // The darkest light code surface is a changed word on a deleted line (#f8d3d4, luminance

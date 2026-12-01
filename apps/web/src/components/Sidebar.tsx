@@ -9,7 +9,7 @@ import {
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
-import { requestCustomSnooze } from "./CustomSnoozeDialog";
+import { requestCustomSnooze } from "./CustomSnoozeHost";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { type AsyncResult, Atom } from "effect/reactivity";

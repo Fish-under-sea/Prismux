@@ -303,8 +303,21 @@ export function PrismuxStatusBar({ initialDaemonQuota = null }: PrismuxStatusBar
   }, [presentations]);
 
   // 7-day local usage summary (also exposes today's bucket) for custom-endpoint & all providers.
+  // Skip eager cold-start transcript scanning when usage pill is hidden; defer background scan
+  // by 2.5s on boot unless the user opens the usage popover immediately.
   const [usageWindow, setUsageWindow] = useState(() => makeWindow(7, undefined, "day"));
-  const usageView = useUsage(usageWindow);
+  const [usageBootReady, setUsageBootReady] = useState(false);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- defers initial 7-day transcript scan until after cold-boot settle
+  useEffect(() => {
+    if (!visibility.usage || usageBootReady) return;
+    const timer = setTimeout(() => {
+      setUsageBootReady(true);
+    }, 2_500);
+    return () => clearTimeout(timer);
+  }, [usageBootReady, visibility.usage]);
+  const usageView = useUsage(usageWindow, null, undefined, {
+    enabled: visibility.usage && (usageBootReady || usageOpen),
+  });
   const mergedUsage = usageView.shown?.merged ?? usageView.merged;
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
