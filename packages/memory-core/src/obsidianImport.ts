@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import {
   OBSIDIAN_CURATED_KINDS,
   isValidMemoryNamespace,
+  sliceUnicodeSafe,
   type MemoryKind,
   type MemoryNamespace,
   type ObsidianCuratedItem,
@@ -16,10 +17,12 @@ import {
   type ObsidianImportPlanStats
 } from "@prismux/protocol";
 import {
+  DEFAULT_OBSIDIAN_MAX_FILE_BYTES,
   collectObsidianMarkdownFiles,
   normalizeObsidianWorkspaceFolder,
   parseObsidianMarkdown,
   resolveObsidianNoteNamespace,
+  stripMarkdownExtension,
   type ParsedObsidianNote
 } from "./ObsidianImporter.js";
 import type { MemoryStore } from "./types.js";
@@ -322,9 +325,11 @@ export function mapCuratedKindToMemoryKind(kind: ObsidianCuratedKind): MemoryKin
 function clampText(text: string, maxLen: number): string {
   const normalized = text.replace(/\s+/g, " ").trim();
   if (normalized.length <= maxLen) {
-    return normalized;
+    return normalized.isWellFormed() ? normalized : normalized.toWellFormed();
   }
-  return `${normalized.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+  const bodyLimit = Math.max(1, maxLen - 1);
+  const clipped = sliceUnicodeSafe(normalized, bodyLimit).trimEnd();
+  return `${clipped}…`;
 }
 
 function buildStableCandidateId(sourceFile: string, title: string, summary: string): string {
@@ -381,6 +386,7 @@ function deduplicateCuratedItems(items: ObsidianCuratedItem[]): {
 } {
   const kept: ObsidianCuratedItem[] = [];
   const fingerprints: string[] = [];
+  const summaryFingerprints: string[] = [];
   const tokenSets: Set<string>[] = [];
   let deduplicatedCount = 0;
 
@@ -391,11 +397,9 @@ function deduplicateCuratedItems(items: ObsidianCuratedItem[]): {
 
     let duplicateIndex = -1;
     for (let i = 0; i < kept.length; i += 1) {
-      const existing = kept[i]!;
-      const existingSummaryFp = normalizeFingerprint(existing.summary);
       if (
         fp === fingerprints[i] ||
-        (summaryFp.length >= 16 && summaryFp === existingSummaryFp) ||
+        (summaryFp.length >= 16 && summaryFp === summaryFingerprints[i]) ||
         jaccardSimilarity(tokens, tokenSets[i]!) >= 0.78
       ) {
         duplicateIndex = i;
@@ -409,18 +413,29 @@ function deduplicateCuratedItems(items: ObsidianCuratedItem[]): {
       const mergedTags = [...new Set([...existing.tags, ...item.tags])].slice(0, 8);
       // Prefer the richer summary when merging two near-duplicate memories.
       const keepNewSummary = item.summary.length > existing.summary.length;
+      const nextSummary = keepNewSummary ? item.summary : existing.summary;
       kept[duplicateIndex] = {
         ...existing,
-        summary: keepNewSummary ? item.summary : existing.summary,
+        summary: nextSummary,
         tags: mergedTags,
         redactedSecretCount:
           (existing.redactedSecretCount ?? 0) + (item.redactedSecretCount ?? 0)
       };
+      if (keepNewSummary) {
+        fingerprints[duplicateIndex] = normalizeFingerprint(
+          `${existing.title} ${nextSummary}`
+        );
+        summaryFingerprints[duplicateIndex] = summaryFp;
+        tokenSets[duplicateIndex] = tokenizeForSimilarity(
+          `${existing.title} ${nextSummary}`
+        );
+      }
       continue;
     }
 
     kept.push(item);
     fingerprints.push(fp);
+    summaryFingerprints.push(summaryFp);
     tokenSets.push(tokens);
   }
 
@@ -764,12 +779,12 @@ export async function planObsidianImport(
     throw new Error(`Obsidian vaultPath is not a directory: "${vaultPath}"`);
   }
 
-  const files = await collectObsidianMarkdownFiles(vaultPath);
+  const warnings: string[] = [];
+  const files = await collectObsidianMarkdownFiles(vaultPath, { warnings });
   emitProgress("filtering", `已发现 ${files.length} 篇 Markdown 笔记，正在过滤空模板并脱敏敏感凭据…`, {
     totalFiles: files.length
   });
 
-  const warnings: string[] = [];
   const digests: ScannedObsidianNoteDigest[] = [];
   let scannedFiles = 0;
   let skippedFiles = 0;
@@ -791,6 +806,14 @@ export async function planObsidianImport(
     }
     let rawContent: string;
     try {
+      const fileStat = await stat(file.absPath);
+      if (fileStat.size > DEFAULT_OBSIDIAN_MAX_FILE_BYTES) {
+        skippedFiles += 1;
+        warnings.push(
+          `Skipped oversized note (${fileStat.size} bytes > ${DEFAULT_OBSIDIAN_MAX_FILE_BYTES}): ${file.posixRelPath}`
+        );
+        continue;
+      }
       rawContent = await readFile(file.absPath, "utf8");
     } catch (error) {
       skippedFiles += 1;
@@ -800,7 +823,7 @@ export async function planObsidianImport(
       continue;
     }
 
-    const fileStem = basename(file.posixRelPath, ".md");
+    const fileStem = stripMarkdownExtension(basename(file.posixRelPath));
     const parsed: ParsedObsidianNote = parseObsidianMarkdown(rawContent, fileStem);
 
     if (

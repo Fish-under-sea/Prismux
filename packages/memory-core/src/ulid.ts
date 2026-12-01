@@ -77,10 +77,27 @@ function validateTimestamp(timestampMs: number): number {
 
 export type UlidGenerator = (timestampMs?: number) => string;
 
+const MAX_CLOCK_ROLLBACK_HOLD_MS = 60_000;
+
+export interface MonotonicUlidGeneratorOptions {
+  /** Injectable wall clock for deterministic clock-rollback testing (defaults to `Date.now`). */
+  now?: () => number;
+  /** Rollback threshold above which generator resets to real clock instead of pinning future timestamps (default 60s). */
+  maxRollbackHoldMs?: number;
+}
+
 /**
  * Creates an isolated monotonic ULID generator (26-char Crockford Base32).
  */
-export function createMonotonicUlidGenerator(): UlidGenerator {
+export function createMonotonicUlidGenerator(
+  options?: MonotonicUlidGeneratorOptions
+): UlidGenerator {
+  const nowFn = options?.now ?? Date.now;
+  const maxRollbackHoldMs = Math.max(
+    0,
+    options?.maxRollbackHoldMs ?? MAX_CLOCK_ROLLBACK_HOLD_MS
+  );
+
   let autoLastTimestamp = -1;
   const autoLastDigits = new Uint8Array(RANDOM_CHAR_COUNT);
 
@@ -89,13 +106,21 @@ export function createMonotonicUlidGenerator(): UlidGenerator {
 
   return (timestampMs?: number): string => {
     if (timestampMs === undefined) {
-      let ts = validateTimestamp(Date.now());
+      let ts = validateTimestamp(nowFn());
       if (ts <= autoLastTimestamp) {
-        ts = autoLastTimestamp;
-        if (!incrementRandomDigits(autoLastDigits)) {
-          ts = validateTimestamp(autoLastTimestamp + 1);
+        const rollbackDelta = autoLastTimestamp - ts;
+        if (rollbackDelta > maxRollbackHoldMs) {
+          // Large backward system clock jump (e.g. NTP fix after bad future clock):
+          // reset to the real clock with fresh random bits rather than pinning future timestamps forever.
           autoLastTimestamp = ts;
           fillRandomDigits(autoLastDigits);
+        } else {
+          ts = autoLastTimestamp;
+          if (!incrementRandomDigits(autoLastDigits)) {
+            ts = validateTimestamp(autoLastTimestamp + 1);
+            autoLastTimestamp = ts;
+            fillRandomDigits(autoLastDigits);
+          }
         }
       } else {
         autoLastTimestamp = ts;

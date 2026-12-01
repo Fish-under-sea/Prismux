@@ -1,9 +1,16 @@
 import { mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { DatabaseSync, type SQLInputValue, type SQLOutputValue } from "node:sqlite";
+import {
+  DatabaseSync,
+  type SQLInputValue,
+  type SQLOutputValue,
+  type StatementSync
+} from "node:sqlite";
 import {
   MEMORY_KINDS,
+  formatQqGroupNamespace,
   isValidMemoryNamespace,
+  parseQqGroupScope,
   type CallerScope,
   type MemoryEntry,
   type MemoryKind,
@@ -24,6 +31,8 @@ import { generateUlid } from "./ulid.js";
 
 const RRF_K = 60;
 const SQLITE_VEC_MAX_K = 4096;
+const SQLITE_IN_BATCH_SIZE = 900;
+const MAX_PREPARED_STATEMENT_CACHE = 128;
 export const MEMORY_DB_JOURNAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024; // 64 MiB
 export const DEFAULT_TOMBSTONE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const DEFAULT_MAX_RECALL_SNAPSHOTS = 500;
@@ -186,7 +195,9 @@ function runInTransaction<T>(db: DatabaseSync, fn: () => T): T {
 export class SqliteMemoryStore implements MemoryStore {
   readonly config: SqliteMemoryStoreConfig;
   private db: DatabaseSync | undefined;
+  private readonly stmtCache = new Map<string, StatementSync>();
   private vecEnabled = false;
+  private vecRowCountCache: number | null = null;
   private vecVersion: string | null = null;
   private vecExtensionPath: string | null = null;
   private vecSource: SqliteVecCandidateSource | null = null;
@@ -276,6 +287,14 @@ export class SqliteMemoryStore implements MemoryStore {
           ON memory_entries(namespace, updated_at DESC)
           WHERE deleted_at IS NULL;
 
+        CREATE INDEX IF NOT EXISTS idx_memory_active_updated
+          ON memory_entries(updated_at DESC, id DESC)
+          WHERE deleted_at IS NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_memory_ns_active_updated_id
+          ON memory_entries(namespace, updated_at DESC, id DESC)
+          WHERE deleted_at IS NULL;
+
         CREATE INDEX IF NOT EXISTS idx_memory_deleted_at
           ON memory_entries(deleted_at)
           WHERE deleted_at IS NOT NULL;
@@ -350,9 +369,13 @@ export class SqliteMemoryStore implements MemoryStore {
         this.vecLoadError = "已显式禁用 sqlite-vec 扩展加载（loadVectorExtension=false）。";
       }
 
+      this.stmtCache.clear();
+      this.vecRowCountCache = null;
       this.db = db;
       this.scheduleDailyMaintenance();
     } catch (error) {
+      this.stmtCache.clear();
+      this.vecRowCountCache = null;
       try {
         if (db.isOpen) {
           db.close();
@@ -364,12 +387,83 @@ export class SqliteMemoryStore implements MemoryStore {
     }
   }
 
-  async upsert(
+  private prepareCached(db: DatabaseSync, sql: string): StatementSync {
+    const cached = this.stmtCache.get(sql);
+    if (cached !== undefined) {
+      return cached;
+    }
+    if (this.stmtCache.size >= MAX_PREPARED_STATEMENT_CACHE) {
+      const oldestKey = this.stmtCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.stmtCache.delete(oldestKey);
+      }
+    }
+    const stmt = db.prepare(sql);
+    this.stmtCache.set(sql, stmt);
+    return stmt;
+  }
+
+  private deleteFtsEntry(
+    db: DatabaseSync,
+    id: string,
+    entryRowid: SQLOutputValue | undefined,
+    fallbackScanIfUnaligned: boolean
+  ): void {
+    if (
+      typeof entryRowid === "number" ||
+      typeof entryRowid === "bigint"
+    ) {
+      const aligned = this.prepareCached(
+        db,
+        "DELETE FROM memory_fts WHERE rowid = ? AND id = ?"
+      ).run(entryRowid, id);
+      if (Number(aligned.changes) > 0) {
+        return;
+      }
+    }
+    if (fallbackScanIfUnaligned) {
+      this.prepareCached(db, "DELETE FROM memory_fts WHERE id = ?").run(id);
+    }
+  }
+
+  private insertFtsEntry(
+    db: DatabaseSync,
+    entryRowid: SQLOutputValue | undefined,
+    id: string,
+    namespace: string,
+    title: string,
+    content: string
+  ): void {
+    if (
+      typeof entryRowid === "number" ||
+      typeof entryRowid === "bigint"
+    ) {
+      try {
+        this.prepareCached(
+          db,
+          "INSERT INTO memory_fts (rowid, id, namespace, title, content) VALUES (?, ?, ?, ?, ?)"
+        ).run(entryRowid, id, namespace, title, content);
+        return;
+      } catch {
+        // Legacy unaligned memory.db may already hold a different row at this FTS rowid;
+        // fall back cleanly to auto-assigned FTS rowid with zero schema migration.
+      }
+    }
+    this.prepareCached(
+      db,
+      "INSERT INTO memory_fts (id, namespace, title, content) VALUES (?, ?, ?, ?)"
+    ).run(id, namespace, title, content);
+  }
+
+  private validateAndNormalizeUpsert(
     input: MemoryUpsertInput,
     embedding?: Float32Array | number[]
-  ): Promise<MemoryEntry> {
-    const db = this.requireDb();
-
+  ): {
+    input: MemoryUpsertInput;
+    importance: number;
+    sourceRef: string | null;
+    normalizedEmbedding: Float32Array | undefined;
+  } {
     if (!isValidMemoryNamespace(input.namespace)) {
       throw new Error(`Invalid memory namespace: "${input.namespace}"`);
     }
@@ -392,37 +486,47 @@ export class SqliteMemoryStore implements MemoryStore {
         ? null
         : input.sourceRef;
 
-    const now = Date.now();
+    return { input, importance, sourceRef, normalizedEmbedding };
+  }
 
-    return runInTransaction(db, () => {
-      let existingRow: DbRow | undefined;
+  private upsertSingleInTransaction(
+    db: DatabaseSync,
+    prepared: {
+      input: MemoryUpsertInput;
+      importance: number;
+      sourceRef: string | null;
+      normalizedEmbedding: Float32Array | undefined;
+    },
+    now: number
+  ): MemoryEntry {
+    const { input, importance, sourceRef, normalizedEmbedding } = prepared;
+    let existingRow: DbRow | undefined;
 
-      if (input.id !== undefined && input.id.length > 0) {
-        existingRow = db
-          .prepare(
-            "SELECT id, created_at, updated_at FROM memory_entries WHERE id = ? LIMIT 1"
-          )
-          .get(input.id);
-      } else if (sourceRef !== null) {
-        existingRow = db
-          .prepare(
-            "SELECT id, created_at, updated_at FROM memory_entries WHERE namespace = ? AND source_ref = ? LIMIT 1"
-          )
-          .get(input.namespace, sourceRef);
-      }
+    if (input.id !== undefined && input.id.length > 0) {
+      existingRow = this.prepareCached(
+        db,
+        "SELECT rowid, id, created_at, updated_at, deleted_at FROM memory_entries WHERE id = ? LIMIT 1"
+      ).get(input.id);
+    } else if (sourceRef !== null) {
+      existingRow = this.prepareCached(
+        db,
+        "SELECT rowid, id, created_at, updated_at, deleted_at FROM memory_entries WHERE namespace = ? AND source_ref = ? LIMIT 1"
+      ).get(input.namespace, sourceRef);
+    }
 
-      const id = existingRow
-        ? String(existingRow.id)
-        : input.id && input.id.length > 0
-          ? input.id
-          : generateUlid(now);
-      const createdAt = existingRow ? Number(existingRow.created_at) : now;
-      const updatedAt = existingRow
-        ? Math.max(now, Number(existingRow.updated_at ?? existingRow.created_at))
-        : now;
+    const id = existingRow
+      ? String(existingRow.id)
+      : input.id && input.id.length > 0
+        ? input.id
+        : generateUlid(now);
+    const createdAt = existingRow ? Number(existingRow.created_at) : now;
+    const updatedAt = existingRow
+      ? Math.max(now, Number(existingRow.updated_at ?? existingRow.created_at))
+      : now;
 
-      db.prepare(`
-        INSERT INTO memory_entries (
+    const upsertedRow = this.prepareCached(
+      db,
+      `INSERT INTO memory_entries (
           id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
         ON CONFLICT(id) DO UPDATE SET
@@ -435,47 +539,109 @@ export class SqliteMemoryStore implements MemoryStore {
           machine_id = excluded.machine_id,
           updated_at = excluded.updated_at,
           deleted_at = NULL
-      `).run(
-        id,
-        input.namespace,
-        input.kind,
-        input.title,
-        input.content,
-        sourceRef,
-        importance,
-        input.machineId,
-        createdAt,
-        updatedAt
-      );
+        RETURNING rowid`
+    ).get(
+      id,
+      input.namespace,
+      input.kind,
+      input.title,
+      input.content,
+      sourceRef,
+      importance,
+      input.machineId,
+      createdAt,
+      updatedAt
+    );
 
-      db.prepare("DELETE FROM memory_fts WHERE id = ?").run(id);
-      db.prepare(
-        "INSERT INTO memory_fts (id, namespace, title, content) VALUES (?, ?, ?, ?)"
-      ).run(id, input.namespace, input.title, input.content);
+    const entryRowid = upsertedRow?.rowid ?? existingRow?.rowid;
 
-      if (this.vecEnabled) {
-        db.prepare("DELETE FROM memory_vec WHERE id = ?").run(id);
-        if (normalizedEmbedding !== undefined) {
-          db.prepare("INSERT INTO memory_vec (id, embedding) VALUES (?, ?)").run(
-            id,
-            normalizedEmbedding
+    if (existingRow !== undefined) {
+      this.deleteFtsEntry(db, id, entryRowid, existingRow.deleted_at === null);
+    }
+    this.insertFtsEntry(
+      db,
+      entryRowid,
+      id,
+      input.namespace,
+      input.title,
+      input.content
+    );
+
+    if (this.vecEnabled) {
+      if (existingRow !== undefined) {
+        const delVec = this.prepareCached(
+          db,
+          "DELETE FROM memory_vec WHERE id = ?"
+        ).run(id);
+        if (this.vecRowCountCache !== null && Number(delVec.changes) > 0) {
+          this.vecRowCountCache = Math.max(
+            0,
+            this.vecRowCountCache - Number(delVec.changes)
           );
         }
       }
+      if (normalizedEmbedding !== undefined) {
+        this.prepareCached(
+          db,
+          "INSERT INTO memory_vec (id, embedding) VALUES (?, ?)"
+        ).run(id, normalizedEmbedding);
+        if (this.vecRowCountCache !== null) {
+          this.vecRowCountCache += 1;
+        }
+      }
+    }
 
-      return {
-        id,
-        namespace: input.namespace,
-        kind: input.kind,
-        title: input.title,
-        content: input.content,
-        sourceRef,
-        importance,
-        machineId: input.machineId,
-        createdAt,
-        updatedAt,
-        deletedAt: null
-      };
+    return {
+      id,
+      namespace: input.namespace,
+      kind: input.kind,
+      title: input.title,
+      content: input.content,
+      sourceRef,
+      importance,
+      machineId: input.machineId,
+      createdAt,
+      updatedAt,
+      deletedAt: null
+    };
+  }
+
+  async upsert(
+    input: MemoryUpsertInput,
+    embedding?: Float32Array | number[]
+  ): Promise<MemoryEntry> {
+    const db = this.requireDb();
+    const prepared = this.validateAndNormalizeUpsert(input, embedding);
+    const now = Date.now();
+    return runInTransaction(db, () =>
+      this.upsertSingleInTransaction(db, prepared, now)
+    );
+  }
+
+  /**
+   * Atomically upserts a batch of memory entries inside a single SQLite transaction.
+   * Avoids per-row WAL fsync overhead during Obsidian vault imports and bulk restores.
+   */
+  async upsertBatch(
+    items: ReadonlyArray<{
+      input: MemoryUpsertInput;
+      embedding?: Float32Array | number[];
+    }>
+  ): Promise<MemoryEntry[]> {
+    const db = this.requireDb();
+    if (items.length === 0) {
+      return [];
+    }
+    const preparedItems = items.map((item) =>
+      this.validateAndNormalizeUpsert(item.input, item.embedding)
+    );
+    const now = Date.now();
+    return runInTransaction(db, () => {
+      const results: MemoryEntry[] = new Array(preparedItems.length);
+      for (let i = 0; i < preparedItems.length; i += 1) {
+        results[i] = this.upsertSingleInTransaction(db, preparedItems[i]!, now);
+      }
+      return results;
     });
   }
 
@@ -487,18 +653,38 @@ export class SqliteMemoryStore implements MemoryStore {
     }
 
     return runInTransaction(db, () => {
-      const result = db
-        .prepare(
-          "UPDATE memory_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL"
-        )
-        .run(ts, ts, id);
-
-      db.prepare("DELETE FROM memory_fts WHERE id = ?").run(id);
-      if (this.vecEnabled) {
-        db.prepare("DELETE FROM memory_vec WHERE id = ?").run(id);
+      const existingRow = this.prepareCached(
+        db,
+        "SELECT rowid, deleted_at FROM memory_entries WHERE id = ? LIMIT 1"
+      ).get(id);
+      if (!existingRow || existingRow.deleted_at !== null) {
+        return false;
       }
 
-      return Number(result.changes) > 0;
+      const result = this.prepareCached(
+        db,
+        "UPDATE memory_entries SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL"
+      ).run(ts, ts, id);
+
+      if (Number(result.changes) <= 0) {
+        return false;
+      }
+
+      this.deleteFtsEntry(db, id, existingRow.rowid, true);
+      if (this.vecEnabled) {
+        const delVec = this.prepareCached(
+          db,
+          "DELETE FROM memory_vec WHERE id = ?"
+        ).run(id);
+        if (this.vecRowCountCache !== null && Number(delVec.changes) > 0) {
+          this.vecRowCountCache = Math.max(
+            0,
+            this.vecRowCountCache - Number(delVec.changes)
+          );
+        }
+      }
+
+      return true;
     });
   }
 
@@ -512,14 +698,13 @@ export class SqliteMemoryStore implements MemoryStore {
       return null;
     }
 
-    const row = db
-      .prepare(
-        `SELECT id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
-         FROM memory_entries m
-         WHERE m.id = ? AND ${scopeClause.sql}
-         LIMIT 1`
-      )
-      .get(id, ...scopeClause.params);
+    const row = this.prepareCached(
+      db,
+      `SELECT id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
+       FROM memory_entries m
+       WHERE m.id = ? AND ${scopeClause.sql}
+       LIMIT 1`
+    ).get(id, ...scopeClause.params);
 
     if (!row) {
       return null;
@@ -527,7 +712,7 @@ export class SqliteMemoryStore implements MemoryStore {
     const entry = mapRowToMemoryEntry(row);
     if (
       scopeClause.kind === "qq_group" &&
-      entry.namespace !== `social/qq-group-${scopeClause.groupId}`
+      entry.namespace !== formatQqGroupNamespace(scopeClause.groupId)
     ) {
       return null;
     }
@@ -536,6 +721,7 @@ export class SqliteMemoryStore implements MemoryStore {
 
   /**
    * Batch-fetches active memory entries by ID under strict physical scope isolation.
+   * Slices large ID arrays into batches of 900 to stay well below SQLite's 32,766 parameter limit.
    * For `qq_group:<gid>`, SQL unconditionally binds `namespace = 'social/qq-group-' || ? AND deleted_at IS NULL`.
    */
   async getEntriesByIds(
@@ -553,19 +739,26 @@ export class SqliteMemoryStore implements MemoryStore {
       return [];
     }
 
-    const placeholders = uniqueIds.map(() => "?").join(", ");
-    const rows = db
-      .prepare(
-        `SELECT id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
+    const entries: MemoryEntry[] = [];
+    for (let offset = 0; offset < uniqueIds.length; offset += SQLITE_IN_BATCH_SIZE) {
+      const batch = uniqueIds.slice(offset, offset + SQLITE_IN_BATCH_SIZE);
+      const placeholders = batch.map(() => "?").join(", ");
+      const sql = `SELECT id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
          FROM memory_entries m
          WHERE m.id IN (${placeholders})
-           AND ${scopeClause.sql}`
-      )
-      .all(...uniqueIds, ...scopeClause.params);
+           AND ${scopeClause.sql}`;
+      const stmt =
+        batch.length === SQLITE_IN_BATCH_SIZE || batch.length <= 16
+          ? this.prepareCached(db, sql)
+          : db.prepare(sql);
+      const rows = stmt.all(...batch, ...scopeClause.params);
+      for (const row of rows) {
+        entries.push(mapRowToMemoryEntry(row));
+      }
+    }
 
-    const entries = rows.map(mapRowToMemoryEntry);
     if (scopeClause.kind === "qq_group") {
-      const expectedNamespace = `social/qq-group-${scopeClause.groupId}`;
+      const expectedNamespace = formatQqGroupNamespace(scopeClause.groupId);
       return entries.filter((entry) => entry.namespace === expectedNamespace);
     }
     return entries;
@@ -586,8 +779,9 @@ export class SqliteMemoryStore implements MemoryStore {
   }): void {
     const db = this.requireDb();
     const verifiedScope = validateTrustedCallerScope(record.callerScope);
-    db.prepare(`
-      INSERT INTO memory_recall_snapshots (
+    this.prepareCached(
+      db,
+      `INSERT INTO memory_recall_snapshots (
         session_id, caller_scope, query_text, frozen_block, entries_json, revisions_json, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(session_id, caller_scope) DO UPDATE SET
@@ -595,8 +789,8 @@ export class SqliteMemoryStore implements MemoryStore {
         frozen_block = excluded.frozen_block,
         entries_json = excluded.entries_json,
         revisions_json = excluded.revisions_json,
-        updated_at = excluded.updated_at
-    `).run(
+        updated_at = excluded.updated_at`
+    ).run(
       record.sessionId,
       verifiedScope,
       record.queryText,
@@ -626,14 +820,13 @@ export class SqliteMemoryStore implements MemoryStore {
   } | null {
     const db = this.requireDb();
     const verifiedScope = validateTrustedCallerScope(trustedCallerScope);
-    const row = db
-      .prepare(
-        `SELECT session_id, caller_scope, query_text, frozen_block, entries_json, revisions_json, created_at, updated_at
-         FROM memory_recall_snapshots
-         WHERE session_id = ? AND caller_scope = ?
-         LIMIT 1`
-      )
-      .get(sessionId, verifiedScope);
+    const row = this.prepareCached(
+      db,
+      `SELECT session_id, caller_scope, query_text, frozen_block, entries_json, revisions_json, created_at, updated_at
+       FROM memory_recall_snapshots
+       WHERE session_id = ? AND caller_scope = ?
+       LIMIT 1`
+    ).get(sessionId, verifiedScope);
     if (!row) {
       return null;
     }
@@ -655,11 +848,10 @@ export class SqliteMemoryStore implements MemoryStore {
   ): boolean {
     const db = this.requireDb();
     const verifiedScope = validateTrustedCallerScope(trustedCallerScope);
-    const res = db
-      .prepare(
-        "DELETE FROM memory_recall_snapshots WHERE session_id = ? AND caller_scope = ?"
-      )
-      .run(sessionId, verifiedScope);
+    const res = this.prepareCached(
+      db,
+      "DELETE FROM memory_recall_snapshots WHERE session_id = ? AND caller_scope = ?"
+    ).run(sessionId, verifiedScope);
     return Number(res.changes) > 0;
   }
 
@@ -685,20 +877,19 @@ export class SqliteMemoryStore implements MemoryStore {
     const limit = Math.max(1, Math.min(1000, Math.floor(options?.limit ?? 100)));
     const offset = Math.max(0, Math.floor(options?.offset ?? 0));
 
-    const rows = db
-      .prepare(
-        `SELECT id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
-         FROM memory_entries m
-         WHERE ${scopeClause.sql}
-           ${kindClause.sql}
-         ORDER BY m.updated_at DESC, m.id DESC
-         LIMIT ? OFFSET ?`
-      )
-      .all(...scopeClause.params, ...kindClause.params, limit, offset);
+    const rows = this.prepareCached(
+      db,
+      `SELECT id, namespace, kind, title, content, source_ref, importance, machine_id, created_at, updated_at, deleted_at
+       FROM memory_entries m
+       WHERE ${scopeClause.sql}
+         ${kindClause.sql}
+       ORDER BY m.updated_at DESC, m.id DESC
+       LIMIT ? OFFSET ?`
+    ).all(...scopeClause.params, ...kindClause.params, limit, offset);
 
     const entries = rows.map(mapRowToMemoryEntry);
     if (scopeClause.kind === "qq_group") {
-      const expectedNamespace = `social/qq-group-${scopeClause.groupId}`;
+      const expectedNamespace = formatQqGroupNamespace(scopeClause.groupId);
       return entries.filter((entry) => entry.namespace === expectedNamespace);
     }
     return entries;
@@ -862,45 +1053,43 @@ export class SqliteMemoryStore implements MemoryStore {
 
     const { purgedTombstones, trimmedRecallSnapshots } = runInTransaction(db, () => {
       const tombstoneCutoff = nowMs - tombstoneMaxAgeMs;
-      const expiredRows = db
-        .prepare(
-          "SELECT id FROM memory_entries WHERE deleted_at IS NOT NULL AND deleted_at < ?"
-        )
-        .all(tombstoneCutoff) as Array<{ id?: unknown }>;
+      const expiredRows = this.prepareCached(
+        db,
+        "SELECT rowid, id FROM memory_entries WHERE deleted_at IS NOT NULL AND deleted_at < ?"
+      ).all(tombstoneCutoff) as Array<{ rowid?: SQLOutputValue; id?: unknown }>;
 
       if (expiredRows.length > 0) {
-        const deleteFtsStatement = db.prepare("DELETE FROM memory_fts WHERE id = ?");
         const deleteVecStatement = this.vecEnabled
-          ? db.prepare("DELETE FROM memory_vec WHERE id = ?")
+          ? this.prepareCached(db, "DELETE FROM memory_vec WHERE id = ?")
           : null;
         for (const row of expiredRows) {
           if (typeof row.id !== "string" || row.id.length === 0) continue;
-          deleteFtsStatement.run(row.id);
+          this.deleteFtsEntry(db, row.id, row.rowid, false);
           deleteVecStatement?.run(row.id);
         }
+        this.vecRowCountCache = null;
       }
 
-      const purgedRes = db
-        .prepare(
-          "DELETE FROM memory_entries WHERE deleted_at IS NOT NULL AND deleted_at < ?"
-        )
-        .run(tombstoneCutoff);
+      const purgedRes = this.prepareCached(
+        db,
+        "DELETE FROM memory_entries WHERE deleted_at IS NOT NULL AND deleted_at < ?"
+      ).run(tombstoneCutoff);
 
       const snapshotCutoff = nowMs - recallSnapshotMaxAgeMs;
-      const oldSnapshotsRes = db
-        .prepare("DELETE FROM memory_recall_snapshots WHERE updated_at < ?")
-        .run(snapshotCutoff);
+      const oldSnapshotsRes = this.prepareCached(
+        db,
+        "DELETE FROM memory_recall_snapshots WHERE updated_at < ?"
+      ).run(snapshotCutoff);
 
-      const overflowSnapshotsRes = db
-        .prepare(
-          `DELETE FROM memory_recall_snapshots
-           WHERE rowid NOT IN (
-             SELECT rowid FROM memory_recall_snapshots
-             ORDER BY updated_at DESC, rowid DESC
-             LIMIT ?
-           )`
-        )
-        .run(maxRecallSnapshots);
+      const overflowSnapshotsRes = this.prepareCached(
+        db,
+        `DELETE FROM memory_recall_snapshots
+         WHERE rowid NOT IN (
+           SELECT rowid FROM memory_recall_snapshots
+           ORDER BY updated_at DESC, rowid DESC
+           LIMIT ?
+         )`
+      ).run(maxRecallSnapshots);
 
       return {
         purgedTombstones: Number(purgedRes.changes ?? 0),
@@ -956,6 +1145,8 @@ export class SqliteMemoryStore implements MemoryStore {
 
   async close(): Promise<void> {
     this.clearMaintenanceTimer();
+    this.stmtCache.clear();
+    this.vecRowCountCache = null;
     if (this.db !== undefined) {
       if (this.db.isOpen) {
         this.db.close();
@@ -986,8 +1177,8 @@ export class SqliteMemoryStore implements MemoryStore {
     const verifiedScope = validateTrustedCallerScope(callerScope);
     const deletedFilter = includeDeleted ? "" : " AND m.deleted_at IS NULL";
 
-    if (verifiedScope.startsWith("qq_group:")) {
-      const groupId = verifiedScope.slice("qq_group:".length);
+    const groupId = parseQqGroupScope(verifiedScope);
+    if (groupId !== null) {
       // Hardcoded physical SQL isolation: qq_group callers can NEVER query
       // private/chief, workspace/*, or other groups regardless of request.namespaces.
       return {
@@ -1049,25 +1240,32 @@ export class SqliteMemoryStore implements MemoryStore {
       return [];
     }
 
-    const allSupportTrigram = terms.every((term) => [...term].length >= 3);
-    if (allSupportTrigram) {
-      const quoted = terms.map(quoteFts5Term);
+    const trigramTerms: string[] = [];
+    const shortTerms: string[] = [];
+    for (const term of terms) {
+      if ([...term].length >= 3) {
+        trigramTerms.push(term);
+      } else {
+        shortTerms.push(term);
+      }
+    }
+
+    if (shortTerms.length === 0) {
+      const quoted = trigramTerms.map(quoteFts5Term);
+      const ftsSql = `SELECT
+         m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
+         m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
+         bm25(memory_fts) AS bm25_rank
+       FROM memory_fts
+       INNER JOIN memory_entries m ON m.id = memory_fts.id
+       WHERE memory_fts MATCH ?
+         AND ${scopeClause.sql}
+         ${kindClause.sql}
+       ORDER BY bm25_rank ASC, m.importance DESC, m.updated_at DESC
+       LIMIT ?`;
+      const ftsStmt = this.prepareCached(db, ftsSql);
       const runFts = (matchExpr: string): DbRow[] =>
-        db
-          .prepare(
-            `SELECT
-               m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
-               m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
-               bm25(memory_fts) AS bm25_rank
-             FROM memory_fts
-             INNER JOIN memory_entries m ON m.id = memory_fts.id
-             WHERE memory_fts MATCH ?
-               AND ${scopeClause.sql}
-               ${kindClause.sql}
-             ORDER BY bm25_rank ASC, m.importance DESC, m.updated_at DESC
-             LIMIT ?`
-          )
-          .all(matchExpr, ...scopeClause.params, ...kindClause.params, candidateLimit);
+        ftsStmt.all(matchExpr, ...scopeClause.params, ...kindClause.params, candidateLimit);
 
       let rows = runFts(quoted.join(" AND "));
       if (rows.length === 0 && quoted.length > 1) {
@@ -1079,6 +1277,51 @@ export class SqliteMemoryStore implements MemoryStore {
         score: bm25ToPositiveScore(Number(row.bm25_rank)),
         matchSource: "fts"
       }));
+    }
+
+    // Hybrid mixed-length query (e.g. "AI 记忆检索", "Go 并发编程"):
+    // narrow via FTS5 trigram index on >=3-codepoint terms and post-filter short terms via LIKE,
+    // avoiding a full-table scan whenever any trigram term is present.
+    if (trigramTerms.length > 0) {
+      const quotedLong = trigramTerms.map(quoteFts5Term);
+      const shortPredicates = shortTerms.map(
+        () => "(m.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\')"
+      );
+      const shortParams: SQLInputValue[] = [];
+      for (const shortTerm of shortTerms) {
+        const pattern = `%${escapeLikePattern(shortTerm)}%`;
+        shortParams.push(pattern, pattern);
+      }
+
+      const mixedRows = this.prepareCached(
+        db,
+        `SELECT
+           m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
+           m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
+           bm25(memory_fts) AS bm25_rank
+         FROM memory_fts
+         INNER JOIN memory_entries m ON m.id = memory_fts.id
+         WHERE memory_fts MATCH ?
+           AND (${shortPredicates.join(" AND ")})
+           AND ${scopeClause.sql}
+           ${kindClause.sql}
+         ORDER BY bm25_rank ASC, m.importance DESC, m.updated_at DESC
+         LIMIT ?`
+      ).all(
+        quotedLong.join(" AND "),
+        ...shortParams,
+        ...scopeClause.params,
+        ...kindClause.params,
+        candidateLimit
+      );
+
+      if (mixedRows.length > 0) {
+        return mixedRows.map((row) => ({
+          entry: mapRowToMemoryEntry(row),
+          score: bm25ToPositiveScore(Number(row.bm25_rank)),
+          matchSource: "fts"
+        }));
+      }
     }
 
     // Short-term fallback (< 3 Unicode codepoints): parameterized LIKE with ESCAPE '\'.
@@ -1098,26 +1341,25 @@ export class SqliteMemoryStore implements MemoryStore {
           : `${terms.length}`;
       const selectParams = joiner === "OR" ? termParams : [];
 
-      return db
-        .prepare(
-          `SELECT
-             m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
-             m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
-             ${matchCountExpr} AS matched_terms
-           FROM memory_entries m
-           WHERE (${termPredicates.join(` ${joiner} `)})
-             AND ${scopeClause.sql}
-             ${kindClause.sql}
-           ORDER BY matched_terms DESC, m.importance DESC, m.updated_at DESC
-           LIMIT ?`
-        )
-        .all(
-          ...selectParams,
-          ...termParams,
-          ...scopeClause.params,
-          ...kindClause.params,
-          candidateLimit
-        );
+      return this.prepareCached(
+        db,
+        `SELECT
+           m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
+           m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
+           ${matchCountExpr} AS matched_terms
+         FROM memory_entries m
+         WHERE (${termPredicates.join(` ${joiner} `)})
+           AND ${scopeClause.sql}
+           ${kindClause.sql}
+         ORDER BY matched_terms DESC, m.importance DESC, m.updated_at DESC
+         LIMIT ?`
+      ).all(
+        ...selectParams,
+        ...termParams,
+        ...scopeClause.params,
+        ...kindClause.params,
+        candidateLimit
+      );
     };
 
     let rows = runLike("AND");
@@ -1137,6 +1379,19 @@ export class SqliteMemoryStore implements MemoryStore {
     });
   }
 
+  private getVecRowCount(db: DatabaseSync): number {
+    if (this.vecRowCountCache !== null) {
+      return this.vecRowCountCache;
+    }
+    const countRow = this.prepareCached(
+      db,
+      "SELECT COUNT(*) AS cnt FROM memory_vec"
+    ).get();
+    const total = Number(countRow?.cnt ?? 0);
+    this.vecRowCountCache = total;
+    return total;
+  }
+
   private executeVectorQuery(
     db: DatabaseSync,
     queryVec: Float32Array,
@@ -1144,36 +1399,65 @@ export class SqliteMemoryStore implements MemoryStore {
     kindClause: { sql: string; params: SQLInputValue[] },
     candidateLimit: number
   ): MemoryQueryHit[] {
-    const countRow = db
-      .prepare("SELECT COUNT(*) AS cnt FROM memory_vec")
-      .get();
-    const totalVecRows = Number(countRow?.cnt ?? 0);
+    const totalVecRows = this.getVecRowCount(db);
     if (totalVecRows === 0) {
       return [];
     }
 
-    const knnK = Math.min(SQLITE_VEC_MAX_K, Math.max(candidateLimit, totalVecRows));
-    let rows = db
-      .prepare(
-        `SELECT
-           m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
-           m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
-           v.distance AS vec_distance
-         FROM memory_vec v
-         INNER JOIN memory_entries m ON m.id = v.id
-         WHERE v.embedding MATCH ? AND v.k = ?
-           AND ${scopeClause.sql}
-           ${kindClause.sql}
-         ORDER BY COALESCE(v.distance, 2.0) ASC, m.importance DESC, m.updated_at DESC
-         LIMIT ?`
-      )
-      .all(queryVec, knnK, ...scopeClause.params, ...kindClause.params, candidateLimit);
+    const maxKnnK = Math.min(SQLITE_VEC_MAX_K, totalVecRows);
+    const isUnfilteredOwner =
+      scopeClause.kind === "owner_chief" &&
+      scopeClause.params.length === 0 &&
+      kindClause.params.length === 0;
+    const initialKnnK = isUnfilteredOwner
+      ? Math.min(maxKnnK, candidateLimit)
+      : Math.min(maxKnnK, Math.max(candidateLimit * 4, 256));
+
+    const knnStmt = this.prepareCached(
+      db,
+      `SELECT
+         m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
+         m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
+         v.distance AS vec_distance
+       FROM memory_vec v
+       INNER JOIN memory_entries m ON m.id = v.id
+       WHERE v.embedding MATCH ? AND v.k = ?
+         AND ${scopeClause.sql}
+         ${kindClause.sql}
+       ORDER BY COALESCE(v.distance, 2.0) ASC, m.importance DESC, m.updated_at DESC
+       LIMIT ?`
+    );
+
+    let rows = knnStmt.all(
+      queryVec,
+      initialKnnK,
+      ...scopeClause.params,
+      ...kindClause.params,
+      candidateLimit
+    );
+
+    if (rows.length < candidateLimit && initialKnnK < maxKnnK) {
+      rows = knnStmt.all(
+        queryVec,
+        maxKnnK,
+        ...scopeClause.params,
+        ...kindClause.params,
+        candidateLimit
+      );
+    }
 
     // If the global vector index has >4096 rows (sqlite-vec k cap) and a tightly scoped
-    // namespace filter left fewer rows than requested, scan the scoped subset directly.
+    // namespace filter left fewer rows than exist in that scope, scan ONLY the scoped subset.
     if (totalVecRows > SQLITE_VEC_MAX_K && rows.length < candidateLimit) {
-      rows = db
-        .prepare(
+      const scopedCountRow = this.prepareCached(
+        db,
+        `SELECT COUNT(*) AS cnt FROM memory_entries m WHERE ${scopeClause.sql} ${kindClause.sql}`
+      ).get(...scopeClause.params, ...kindClause.params);
+      const scopedActiveCount = Number(scopedCountRow?.cnt ?? 0);
+
+      if (rows.length < Math.min(candidateLimit, scopedActiveCount)) {
+        rows = this.prepareCached(
+          db,
           `SELECT
              m.id, m.namespace, m.kind, m.title, m.content, m.source_ref,
              m.importance, m.machine_id, m.created_at, m.updated_at, m.deleted_at,
@@ -1184,8 +1468,8 @@ export class SqliteMemoryStore implements MemoryStore {
              ${kindClause.sql}
            ORDER BY COALESCE(vec_distance, 2.0) ASC, m.importance DESC, m.updated_at DESC
            LIMIT ?`
-        )
-        .all(queryVec, ...scopeClause.params, ...kindClause.params, candidateLimit);
+        ).all(queryVec, ...scopeClause.params, ...kindClause.params, candidateLimit);
+      }
     }
 
     return rows.map((row) => {
@@ -1254,7 +1538,7 @@ export class SqliteMemoryStore implements MemoryStore {
     scopeClause: ScopeClause
   ): MemoryQueryHit[] {
     if (scopeClause.kind === "qq_group") {
-      const expectedNamespace = `social/qq-group-${scopeClause.groupId}`;
+      const expectedNamespace = formatQqGroupNamespace(scopeClause.groupId);
       return hits.filter((hit) => hit.entry.namespace === expectedNamespace);
     }
     return hits;

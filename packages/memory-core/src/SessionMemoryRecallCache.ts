@@ -381,12 +381,17 @@ function clonePublicSnapshot(state: InternalSnapshotState): SessionRecallSnapsho
  * 5. Physical scope isolation invariant: every recall, reuse, fork, and delta check enforces
  *    transport-layer `_callerScope` validation and SQL-level `qq_group:<gid>` namespace isolation.
  */
+const DEFAULT_MAX_IN_MEMORY_SNAPSHOTS = 128;
+const MAX_TRACKED_GENERATIONS = 512;
+const MAX_TRACKED_INVALIDATIONS = 2_048;
+
 export class SessionMemoryRecallCache {
   private readonly store: SqliteMemoryStore;
   private readonly identityGuard = new ForwardIdentityGuard();
   private readonly contentPreviewChars: number;
   private readonly maxDeltaContentChars: number;
   private readonly defaultMaxBlockChars: number | undefined;
+  private readonly maxInMemorySnapshots: number;
   private readonly cache = new Map<string, InternalSnapshotState>();
   private readonly generations = new Map<string, number>();
   private readonly invalidatedMemoryIds = new Set<string>();
@@ -409,6 +414,17 @@ export class SessionMemoryRecallCache {
       options?.maxBlockChars !== undefined && options.maxBlockChars > 0
         ? Math.floor(options.maxBlockChars)
         : undefined;
+    this.maxInMemorySnapshots = DEFAULT_MAX_IN_MEMORY_SNAPSHOTS;
+  }
+
+  private putInMemoryCache(key: string, state: InternalSnapshotState): void {
+    this.cache.delete(key);
+    this.cache.set(key, state);
+    while (this.cache.size > this.maxInMemorySnapshots) {
+      const oldest = this.cache.keys().next();
+      if (oldest.done) break;
+      this.cache.delete(oldest.value);
+    }
   }
 
   private buildScopeFingerprint(verifiedScope: CallerScope): string {
@@ -417,7 +433,13 @@ export class SessionMemoryRecallCache {
 
   private nextGeneration(key: string): number {
     const next = (this.generations.get(key) ?? 0) + 1;
+    this.generations.delete(key);
     this.generations.set(key, next);
+    while (this.generations.size > MAX_TRACKED_GENERATIONS) {
+      const oldest = this.generations.keys().next();
+      if (oldest.done) break;
+      this.generations.delete(oldest.value);
+    }
     return next;
   }
 
@@ -429,7 +451,13 @@ export class SessionMemoryRecallCache {
   invalidateMemory(memoryId: string): void {
     const trimmed = memoryId.trim();
     if (trimmed.length > 0) {
+      this.invalidatedMemoryIds.delete(trimmed);
       this.invalidatedMemoryIds.add(trimmed);
+      while (this.invalidatedMemoryIds.size > MAX_TRACKED_INVALIDATIONS) {
+        const oldest = this.invalidatedMemoryIds.values().next();
+        if (oldest.done) break;
+        this.invalidatedMemoryIds.delete(oldest.value);
+      }
     }
   }
 
@@ -853,6 +881,7 @@ export class SessionMemoryRecallCache {
     const key = makeCacheKey(sessionId, verifiedScope);
     const cached = this.cache.get(key);
     if (cached !== undefined && cached.scopeFingerprint === expectedFingerprint) {
+      this.putInMemoryCache(key, cached);
       return cached;
     }
 
@@ -903,7 +932,7 @@ export class SessionMemoryRecallCache {
         createdAt: row.createdAt,
         updatedAt: row.updatedAt
       };
-      this.cache.set(key, hydrated);
+      this.putInMemoryCache(key, hydrated);
       return hydrated;
     } catch {
       return null;
@@ -912,7 +941,7 @@ export class SessionMemoryRecallCache {
 
   private persistState(state: InternalSnapshotState): void {
     const key = makeCacheKey(state.sessionId, state.callerScope);
-    this.cache.set(key, state);
+    this.putInMemoryCache(key, state);
     this.store.saveRecallSnapshotRecord({
       sessionId: state.sessionId,
       callerScope: state.callerScope,
@@ -986,6 +1015,8 @@ export class ScopedMemoryQueryCache<T = unknown> {
 
   private version = 0;
   private readonly entries = new Map<string, TieredCacheEntry<T>>();
+  private readonly keysByScope = new Map<string, Set<string>>();
+  private lastPruneAtMs = 0;
   private hits = 0;
   private misses = 0;
   private tier1Hits = 0;
@@ -1000,6 +1031,31 @@ export class ScopedMemoryQueryCache<T = unknown> {
     );
     this.ttlMs =
       Math.max(0, options.ttlSeconds ?? DEFAULT_QUERY_CACHE_TTL_SECONDS) * 1000;
+  }
+
+  private deleteKey(key: string): void {
+    const existing = this.entries.get(key);
+    if (existing !== undefined) {
+      this.entries.delete(key);
+      const bucket = this.keysByScope.get(existing.scopeKey);
+      if (bucket !== undefined) {
+        bucket.delete(key);
+        if (bucket.size === 0) {
+          this.keysByScope.delete(existing.scopeKey);
+        }
+      }
+    }
+  }
+
+  private setKey(key: string, entry: TieredCacheEntry<T>): void {
+    this.deleteKey(key);
+    this.entries.set(key, entry);
+    let bucket = this.keysByScope.get(entry.scopeKey);
+    if (bucket === undefined) {
+      bucket = new Set<string>();
+      this.keysByScope.set(entry.scopeKey, bucket);
+    }
+    bucket.add(key);
   }
 
   private buildFullScope(
@@ -1068,7 +1124,7 @@ export class ScopedMemoryQueryCache<T = unknown> {
     const exact = this.entries.get(exactKey);
     if (exact !== undefined) {
       if (now - exact.insertedAtMs > this.ttlMs) {
-        this.entries.delete(exactKey);
+        this.deleteKey(exactKey);
       } else {
         this.touch(exactKey, exact);
         this.hits += 1;
@@ -1077,23 +1133,30 @@ export class ScopedMemoryQueryCache<T = unknown> {
       }
     }
 
+    const scopeBucket = this.keysByScope.get(scopeKey);
+    if (scopeBucket === undefined || scopeBucket.size === 0) {
+      this.misses += 1;
+      return null;
+    }
+
     const queryWords = this.wordSet(normalized);
     const queryEmb =
       options?.embedding && options.embedding.length > 0
         ? options.embedding
         : null;
 
-    // Tiers 2 & 3: embedding similarity inside the SAME verified scope only
+    // Tiers 2 & 3: embedding similarity inside the SAME verified scope bucket only
     if (queryEmb !== null) {
       let bestKey: string | null = null;
       let bestEntry: TieredCacheEntry<T> | null = null;
       let bestSim = -1;
       let bestTier: 2 | 3 = 3;
 
-      for (const [key, entry] of this.entries) {
-        if (entry.scopeKey !== scopeKey) continue;
+      for (const key of scopeBucket) {
+        const entry = this.entries.get(key);
+        if (entry === undefined) continue;
         if (now - entry.insertedAtMs > this.ttlMs) {
-          this.entries.delete(key);
+          this.deleteKey(key);
           continue;
         }
         if (entry.embedding === null) continue;
@@ -1126,10 +1189,11 @@ export class ScopedMemoryQueryCache<T = unknown> {
 
     // Tier 4: distinct-word coverage (>= 70% of new query & >= 50% of cached query, shared >= 2)
     if (queryWords.size >= 2) {
-      for (const [key, entry] of this.entries) {
-        if (entry.scopeKey !== scopeKey) continue;
+      for (const key of scopeBucket) {
+        const entry = this.entries.get(key);
+        if (entry === undefined) continue;
         if (now - entry.insertedAtMs > this.ttlMs) {
-          this.entries.delete(key);
+          this.deleteKey(key);
           continue;
         }
         let shared = 0;
@@ -1170,8 +1234,7 @@ export class ScopedMemoryQueryCache<T = unknown> {
     const normalized = this.normalize(query);
     const key = `${scopeKey}${QUERY_CACHE_SCOPE_SEP}${normalized}`;
     const now = Date.now();
-    this.entries.delete(key);
-    this.entries.set(key, {
+    this.setKey(key, {
       scopeKey,
       normalized,
       words: this.wordSet(normalized),
@@ -1183,21 +1246,29 @@ export class ScopedMemoryQueryCache<T = unknown> {
       insertedAtMs: now
     });
 
-    for (const [k, v] of this.entries) {
-      if (now - v.insertedAtMs > this.ttlMs) {
-        this.entries.delete(k);
+    // Throttle expired sweeps unless near capacity to keep put() O(1) amortized.
+    if (
+      this.entries.size >= this.maxSize ||
+      now - this.lastPruneAtMs >= 30_000
+    ) {
+      this.lastPruneAtMs = now;
+      for (const [k, v] of this.entries) {
+        if (now - v.insertedAtMs > this.ttlMs) {
+          this.deleteKey(k);
+        }
       }
     }
     while (this.entries.size > this.maxSize) {
       const oldest = this.entries.keys().next();
       if (oldest.done) break;
-      this.entries.delete(oldest.value);
+      this.deleteKey(oldest.value);
     }
   }
 
   invalidateAll(): void {
     this.version += 1;
     this.entries.clear();
+    this.keysByScope.clear();
   }
 
   stats(): ScopedQueryCacheStats {

@@ -1,6 +1,9 @@
 import {
+  formatQqGroupNamespace,
   isScopeAllowedForNamespace,
   isValidMemoryNamespace,
+  parseQqGroupScope,
+  sliceUnicodeSafeRange,
   type CallerScope,
   type MemoryNamespace,
   type MemoryQueryRequest
@@ -64,12 +67,14 @@ export class BasicContentCollector implements ContentCollector {
     let offset = 0;
     let index = 0;
     while (offset < trimmed.length) {
+      const piece = sliceUnicodeSafeRange(trimmed, offset, offset + maxChars);
+      const step = Math.max(1, piece.length);
       chunks.push({
         chunkIndex: index,
-        text: trimmed.slice(offset, offset + maxChars),
+        text: piece,
         sourceRef: input.sourceRef
       });
-      offset += maxChars;
+      offset += step;
       index += 1;
     }
     return chunks;
@@ -113,7 +118,7 @@ function splitLongParagraph(
       }
     }
 
-    const piece = trimmed.slice(start, end).trim();
+    const piece = sliceUnicodeSafeRange(trimmed, start, end).trim();
     if (piece.length > 0) {
       slices.push(piece);
     }
@@ -184,7 +189,7 @@ function chunkTextByParagraphs(
 
     pushCurrent();
     if (effectiveOverlap > 0 && !seg.alreadyOverlapped) {
-      const tail = current.slice(-effectiveOverlap).trimStart();
+      const tail = sliceUnicodeSafeRange(current, -effectiveOverlap).trimStart();
       if (tail.length > 0) {
         const combined = `${tail}\n\n${seg.text}`;
         if (combined.length <= maxChars) {
@@ -557,11 +562,8 @@ export function validateTrustedCallerScope(scope: string): CallerScope {
   if (scope === "owner_chief") {
     return "owner_chief";
   }
-  if (scope.startsWith("qq_group:")) {
-    const groupId = scope.slice("qq_group:".length);
-    if (groupId.length > 0) {
-      return scope as CallerScope;
-    }
+  if (parseQqGroupScope(scope) !== null) {
+    return scope as CallerScope;
   }
   throw new Error(`Invalid trusted caller scope: "${scope}"`);
 }
@@ -578,9 +580,9 @@ export class ForwardIdentityGuard {
   ): ScopedQueryConstraints {
     const verifiedScope = validateTrustedCallerScope(trustedCallerScope);
 
-    if (verifiedScope.startsWith("qq_group:")) {
-      const groupId = verifiedScope.slice("qq_group:".length);
-      const lockedNamespace: MemoryNamespace = `social/qq-group-${groupId}`;
+    const groupId = parseQqGroupScope(verifiedScope);
+    if (groupId !== null) {
+      const lockedNamespace: MemoryNamespace = formatQqGroupNamespace(groupId);
       return {
         callerScope: verifiedScope,
         _callerScope: verifiedScope,

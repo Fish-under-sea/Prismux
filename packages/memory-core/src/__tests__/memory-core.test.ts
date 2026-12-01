@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
+  sliceUnicodeSafe,
+  sliceUnicodeSafeRange
+} from "@prismux/protocol";
+import {
   DocumentCollector,
   ForwardIdentityGuard,
   MCP_TOOL_TIMEOUT_MS,
@@ -13,10 +17,13 @@ import {
   ObsidianVaultImporterImpl,
   SqliteMemoryStore,
   collectDocument,
+  createMonotonicUlidGenerator,
   decodeUlidTimestamp,
   generateUlid,
   isValidUlid,
-  withMcpTimeout
+  planObsidianImport,
+  withMcpTimeout,
+  type ObsidianPlanProgressEvent
 } from "../index.js";
 
 test("generateUlid generates 26-char Crockford Base32 ULIDs monotonic within the same ms", () => {
@@ -753,4 +760,290 @@ test("McpTimeoutBreaker and withMcpTimeout enforce timeout, abort signal, and cl
     timeoutCount: 1,
     errorCount: 1
   });
+});
+
+test("SqliteMemoryStore: >4096 vector fallback enforces 0-leak qq_group physical isolation", async () => {
+  const store = new SqliteMemoryStore({
+    dbPath: ":memory:",
+    machineId: "scale-iso-test",
+    embeddingDimensions: 4,
+    enableWal: false
+  });
+
+  try {
+    await store.initialize();
+    assert.equal(store.isVectorSearchEnabled(), true);
+
+    // Populate 4,200 private/chief vectors that match queryVec [1, 0, 0, 0] almost perfectly,
+    // forcing global KNN (k <= 4096) to be 100% saturated by private/chief rows.
+    const batchItems: Array<{
+      input: {
+        namespace: "private/chief" | "social/qq-group-888" | "social/qq-group-999";
+        kind: "fact";
+        title: string;
+        content: string;
+        machineId: string;
+      };
+      embedding: number[];
+    }> = [];
+
+    for (let i = 0; i < 4_200; i += 1) {
+      batchItems.push({
+        input: {
+          namespace: "private/chief",
+          kind: "fact",
+          title: `Private Secret ${i}`,
+          content: `Private secret vault content #${i}`,
+          machineId: "scale-iso-test"
+        },
+        embedding: [1, 0.0001 * (i % 10), 0, 0]
+      });
+    }
+    for (let i = 0; i < 10; i += 1) {
+      batchItems.push({
+        input: {
+          namespace: "social/qq-group-888",
+          kind: "fact",
+          title: `Group888 Note ${i}`,
+          content: `Group 888 shared memory entry #${i}`,
+          machineId: "scale-iso-test"
+        },
+        embedding: [0.5, 0.85, 0, 0]
+      });
+      batchItems.push({
+        input: {
+          namespace: "social/qq-group-999",
+          kind: "fact",
+          title: `Group999 Note ${i}`,
+          content: `Group 999 secret memory entry #${i}`,
+          machineId: "scale-iso-test"
+        },
+        embedding: [0.99, 0.01, 0, 0]
+      });
+    }
+
+    await store.upsertBatch(batchItems);
+
+    const vecRes = await store.query(
+      {
+        callerScope: "owner_chief",
+        query: "",
+        namespaces: ["private/chief", "social/qq-group-999"],
+        mode: "vector",
+        limit: 10
+      },
+      "qq_group:888",
+      [1, 0, 0, 0]
+    );
+
+    assert.equal(vecRes.degradedToFtsOnly, false);
+    assert.equal(vecRes.hits.length, 10, "must return all 10 qq_group:888 entries via scoped fallback");
+    for (const hit of vecRes.hits) {
+      assert.equal(
+        hit.entry.namespace,
+        "social/qq-group-888",
+        `zero cross-domain leak permitted in >4096 fallback, saw ${hit.entry.namespace}`
+      );
+    }
+  } finally {
+    await store.close();
+  }
+});
+
+test("SqliteMemoryStore: getEntriesByIds handles >32,766 IDs via batching & uses covering index + legacy FTS compat", async () => {
+  const tempRoot = await mkdtemp(join(tmpdir(), "prismux-mem-batch-"));
+  const dbPath = join(tempRoot, "memory.db");
+  const store = new SqliteMemoryStore({
+    dbPath,
+    machineId: "batch-test",
+    embeddingDimensions: 4,
+    enableWal: true,
+    loadVectorExtension: false
+  });
+
+  try {
+    await store.initialize();
+
+    // Verify covering index eliminates TEMP B-TREE on listEntries
+    const probeDb = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const planRows = probeDb
+        .prepare(
+          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries m WHERE m.deleted_at IS NULL ORDER BY m.updated_at DESC, m.id DESC LIMIT 100 OFFSET 0"
+        )
+        .all() as Array<{ detail?: string }>;
+      const planText = planRows.map((r) => String(r.detail ?? "")).join(" | ");
+      assert.ok(
+        planText.includes("idx_memory_active_updated"),
+        `Expected idx_memory_active_updated in EXPLAIN QUERY PLAN, got: ${planText}`
+      );
+      assert.equal(
+        planText.includes("TEMP B-TREE"),
+        false,
+        `Expected zero TEMP B-TREE in EXPLAIN QUERY PLAN, got: ${planText}`
+      );
+    } finally {
+      probeDb.close();
+    }
+
+    const e1 = await store.upsert({
+      namespace: "private/chief",
+      kind: "fact",
+      title: "Needle Entry",
+      content: "Find me in a 35,000 ID batch query",
+      machineId: "batch-test"
+    });
+    const g1 = await store.upsert({
+      namespace: "social/qq-group-777",
+      kind: "fact",
+      title: "Group 777 Entry",
+      content: "Allowed for group 777",
+      machineId: "batch-test"
+    });
+
+    // Pass 35,000 unique IDs (> SQLite 32,766 SQLITE_MAX_VARIABLE_NUMBER)
+    const manyIds = [e1.id, g1.id];
+    for (let i = 0; i < 35_000; i += 1) {
+      manyIds.push(`01FAKE00000000000000${String(i).padStart(6, "0")}`);
+    }
+    const ownerHits = await store.getEntriesByIds(manyIds, "owner_chief");
+    assert.equal(ownerHits.length, 2);
+
+    const groupHits = await store.getEntriesByIds(manyIds, "qq_group:777");
+    assert.equal(groupHits.length, 1);
+    assert.equal(groupHits[0]!.id, g1.id);
+
+    // Simulate legacy unaligned FTS rowid collision and verify zero-migration safe update & delete
+    await store.close();
+    const rawDb = new DatabaseSync(dbPath);
+    try {
+      rawDb.exec("DELETE FROM memory_fts");
+      rawDb
+        .prepare("INSERT INTO memory_fts (rowid, id, namespace, title, content) VALUES (?, ?, ?, ?, ?)")
+        .run(9999, e1.id, e1.namespace, "ObsoletePreMigrationTitle", "ObsoletePreMigrationPhrase");
+      rawDb
+        .prepare("INSERT INTO memory_fts (rowid, id, namespace, title, content) VALUES (?, ?, ?, ?, ?)")
+        .run(1, "other-occupant-id", "private/chief", "Occupant", "Occupant text");
+    } finally {
+      rawDb.close();
+    }
+
+    await store.initialize();
+    const updated = await store.upsert({
+      id: e1.id,
+      namespace: "private/chief",
+      kind: "fact",
+      title: "Updated Aligned Title",
+      content: "Freshly rewritten content after migration",
+      machineId: "batch-test"
+    });
+    assert.equal(updated.id, e1.id);
+    const searchOld = await store.query({
+      callerScope: "owner_chief",
+      query: "ObsoletePreMigrationPhrase"
+    });
+    assert.equal(searchOld.hits.length, 0, "stale unaligned FTS row must be deleted");
+    const searchNew = await store.query({
+      callerScope: "owner_chief",
+      query: "Updated Aligned Title"
+    });
+    assert.equal(searchNew.hits.length, 1);
+  } finally {
+    await store.close();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test("UTF-16 surrogate pair safety, Obsidian .MD / depth / size guards, and onProgress streaming", async () => {
+  // 1. Exhaustive cut lengths over mixed CJK, CJK Extension B (𠮷), and complex Emoji (🚀, 👨‍👩‍👧‍👦)
+  const mixed = "你好𠮷🚀世界👨‍👩‍👧‍👦Prismux🐱✨测试";
+  for (let len = 0; len <= mixed.length + 2; len += 1) {
+    const cut = sliceUnicodeSafe(mixed, len);
+    assert.equal(cut.isWellFormed(), true, `sliceUnicodeSafe(${len}) produced lone surrogate`);
+    assert.ok(cut.length <= len);
+  }
+  for (let start = -mixed.length; start <= mixed.length; start += 1) {
+    const tail = sliceUnicodeSafeRange(mixed, start);
+    assert.equal(tail.isWellFormed(), true, `sliceUnicodeSafeRange(${start}) produced lone surrogate`);
+  }
+
+  // 2. CollectorAndGuard chunking never produces malformed UTF-16
+  const emojiLongText = "测试记录𠮷🚀👨‍👩‍👧‍👦 ".repeat(60);
+  const chunks = collectDocument({
+    raw: emojiLongText,
+    kind: "text",
+    sourceRef: "emoji:1",
+    maxChunkChars: 131,
+    overlapChars: 27
+  });
+  assert.ok(chunks.length > 1);
+  for (const chunk of chunks) {
+    assert.equal(chunk.text.isWellFormed(), true);
+  }
+
+  // 3. Obsidian uppercase .MD stripping, >16 nesting depth guard, >4MiB size guard, and onProgress streaming
+  const vaultDir = await mkdtemp(join(tmpdir(), "prismux-obs-hardening-"));
+  try {
+    await writeFile(
+      join(vaultDir, "UPPERCASE_NOTE.MD"),
+      "我们团队决定了新架构方向，优先保持本地 SQLite 零遥测方案 🚀𠮷👨‍👩‍👧‍👦，并将在所有桌面端持续演进。",
+      "utf8"
+    );
+    // Create an oversized 5 MiB file (> 4 MiB guard)
+    await writeFile(join(vaultDir, "giant.md"), "x".repeat(5 * 1024 * 1024), "utf8");
+    // Create a 20-level deep directory (> 16 depth guard)
+    let deepDir = vaultDir;
+    for (let d = 0; d < 20; d += 1) {
+      deepDir = join(deepDir, `d${d}`);
+    }
+    await mkdir(deepDir, { recursive: true });
+    await writeFile(join(deepDir, "too-deep.md"), "Deep note content that exceeds depth ceiling.", "utf8");
+
+    const progressEvents: ObsidianPlanProgressEvent[] = [];
+    const plan = await planObsidianImport(
+      { vaultPath: vaultDir, useAgentCuration: false },
+      {
+        onProgress: (ev) => {
+          progressEvents.push(ev);
+        }
+      }
+    );
+
+    assert.equal(plan.ok, true);
+    assert.ok(
+      plan.items.some((item) => item.title === "UPPERCASE_NOTE" && item.summary.isWellFormed()),
+      "Uppercase .MD extension must be stripped case-insensitively and summary must be UTF-16 well-formed"
+    );
+    assert.ok(
+      plan.warnings.some((w) => w.includes("giant.md") && w.includes("oversized")),
+      "Oversized >4MiB markdown file must be skipped with warning"
+    );
+    assert.ok(
+      plan.warnings.some((w) => w.includes("max nesting depth")),
+      "Directory deeper than 16 levels must be skipped with warning"
+    );
+    const stages = progressEvents.map((e) => e.stage);
+    assert.ok(stages.includes("scanning"));
+    assert.ok(stages.includes("filtering"));
+    assert.equal(stages[stages.length - 1], "done");
+  } finally {
+    await rm(vaultDir, { recursive: true, force: true });
+  }
+});
+
+test("createMonotonicUlidGenerator recovers cleanly from large wall-clock rollback", () => {
+  let clock = 1_800_000_000_000;
+  const gen = createMonotonicUlidGenerator({ now: () => clock });
+  const id1 = gen();
+  // Minor 5s jitter stays monotonic at previous timestamp
+  clock -= 5_000;
+  const id2 = gen();
+  assert.ok(id2 > id1);
+  assert.equal(decodeUlidTimestamp(id2), 1_800_000_000_000);
+
+  // Large 2h clock rollback resets to actual clock instead of pinning future timestamp forever
+  clock -= 2 * 60 * 60 * 1000;
+  const id3 = gen();
+  assert.equal(isValidUlid(id3), true);
+  assert.equal(decodeUlidTimestamp(id3), clock);
 });

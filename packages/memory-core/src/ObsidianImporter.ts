@@ -327,23 +327,66 @@ export function resolveObsidianNoteNamespace(
   return `workspace/${normalizeObsidianWorkspaceFolder(topDir)}`;
 }
 
+export const DEFAULT_OBSIDIAN_MAX_DEPTH = 16;
+export const DEFAULT_OBSIDIAN_MAX_FILES = 10_000;
+export const DEFAULT_OBSIDIAN_MAX_FILE_BYTES = 4 * 1024 * 1024; // 4 MiB
+
+export interface CollectObsidianFilesOptions {
+  ignoredDirectoryNames?: ReadonlySet<string>;
+  maxDepth?: number;
+  maxFiles?: number;
+  warnings?: string[];
+}
+
+export function stripMarkdownExtension(fileName: string): string {
+  return fileName.replace(/\.md$/i, "");
+}
+
 async function walkObsidianMarkdownFiles(
   rootDir: string,
   relDir: string,
+  depth: number,
   results: ScannedObsidianVaultFile[],
-  ignoredDirectoryNames: ReadonlySet<string>
+  ignoredDirectoryNames: ReadonlySet<string>,
+  maxDepth: number,
+  maxFiles: number,
+  warnings?: string[]
 ): Promise<void> {
+  if (results.length >= maxFiles) {
+    return;
+  }
   const currentDir = relDir.length > 0 ? join(rootDir, ...relDir.split("/")) : rootDir;
   const dirEntries = await readdir(currentDir, { withFileTypes: true });
   dirEntries.sort((a, b) => a.name.localeCompare(b.name));
 
   for (const entry of dirEntries) {
+    if (results.length >= maxFiles) {
+      warnings?.push(
+        `Reached maximum scanned Markdown file limit (${maxFiles}); remaining files skipped.`
+      );
+      return;
+    }
     const childRel = relDir.length > 0 ? posix.join(relDir, entry.name) : entry.name;
     if (entry.isDirectory()) {
       if (ignoredDirectoryNames.has(entry.name.toLowerCase())) {
         continue;
       }
-      await walkObsidianMarkdownFiles(rootDir, childRel, results, ignoredDirectoryNames);
+      if (depth >= maxDepth) {
+        warnings?.push(
+          `Skipped directory "${childRel}" exceeding max nesting depth (${maxDepth}).`
+        );
+        continue;
+      }
+      await walkObsidianMarkdownFiles(
+        rootDir,
+        childRel,
+        depth + 1,
+        results,
+        ignoredDirectoryNames,
+        maxDepth,
+        maxFiles,
+        warnings
+      );
       continue;
     }
 
@@ -358,14 +401,35 @@ async function walkObsidianMarkdownFiles(
 
 /**
  * Recursively collects all `.md` files under an Obsidian vault root in deterministic
- * `posixRelPath` order, skipping directories in `OBSIDIAN_IGNORED_DIRECTORY_NAMES`.
+ * `posixRelPath` order, skipping directories in `OBSIDIAN_IGNORED_DIRECTORY_NAMES`
+ * and enforcing safe nesting depth & file count ceilings.
  */
 export async function collectObsidianMarkdownFiles(
   rootDir: string,
-  ignoredDirectoryNames: ReadonlySet<string> = OBSIDIAN_IGNORED_DIRECTORY_NAMES
+  ignoredOrOptions:
+    | ReadonlySet<string>
+    | CollectObsidianFilesOptions = OBSIDIAN_IGNORED_DIRECTORY_NAMES
 ): Promise<ScannedObsidianVaultFile[]> {
+  const isSet = ignoredOrOptions instanceof Set || typeof (ignoredOrOptions as ReadonlySet<string>).has === "function";
+  const opts: CollectObsidianFilesOptions = isSet
+    ? { ignoredDirectoryNames: ignoredOrOptions as ReadonlySet<string> }
+    : (ignoredOrOptions as CollectObsidianFilesOptions);
+  const ignoredDirectoryNames =
+    opts.ignoredDirectoryNames ?? OBSIDIAN_IGNORED_DIRECTORY_NAMES;
+  const maxDepth = Math.max(1, Math.trunc(opts.maxDepth ?? DEFAULT_OBSIDIAN_MAX_DEPTH));
+  const maxFiles = Math.max(1, Math.trunc(opts.maxFiles ?? DEFAULT_OBSIDIAN_MAX_FILES));
+
   const results: ScannedObsidianVaultFile[] = [];
-  await walkObsidianMarkdownFiles(rootDir, "", results, ignoredDirectoryNames);
+  await walkObsidianMarkdownFiles(
+    rootDir,
+    "",
+    0,
+    results,
+    ignoredDirectoryNames,
+    maxDepth,
+    maxFiles,
+    opts.warnings
+  );
   results.sort((a, b) => a.posixRelPath.localeCompare(b.posixRelPath));
   return results;
 }
@@ -405,31 +469,71 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
       throw new Error(`Obsidian vaultPath is not a directory: "${request.vaultPath}"`);
     }
 
-    const files = await collectObsidianMarkdownFiles(request.vaultPath);
+    const warnings: string[] = [];
+    const files = await collectObsidianMarkdownFiles(request.vaultPath, { warnings });
 
     let scannedFiles = 0;
     let importedEntries = 0;
     let skippedFiles = 0;
-    const warnings: string[] = [];
 
-    for (const file of files) {
+    // Read files with bounded concurrency (8) + size guard before touching SQLite.
+    const READ_CONCURRENCY = 8;
+    const rawContents: Array<{ ok: true; content: string } | { ok: false; warning: string }> =
+      new Array(files.length);
+    let readCursor = 0;
+    const readWorker = async (): Promise<void> => {
+      while (readCursor < files.length) {
+        const idx = readCursor++;
+        const file = files[idx]!;
+        try {
+          const st = await stat(file.absPath);
+          if (st.size > DEFAULT_OBSIDIAN_MAX_FILE_BYTES) {
+            rawContents[idx] = {
+              ok: false,
+              warning: `Skipped oversized note (${st.size} bytes > ${DEFAULT_OBSIDIAN_MAX_FILE_BYTES}): ${file.posixRelPath}`
+            };
+            continue;
+          }
+          const content = await readFile(file.absPath, "utf8");
+          rawContents[idx] = { ok: true, content };
+        } catch (error) {
+          rawContents[idx] = {
+            ok: false,
+            warning: `Failed to read ${file.posixRelPath}: ${
+              error instanceof Error ? error.message : String(error)
+            }`
+          };
+        }
+      }
+    };
+    const workerCount = Math.min(READ_CONCURRENCY, Math.max(1, files.length));
+    await Promise.all(Array.from({ length: workerCount }, () => readWorker()));
+
+    const pendingUpserts: Array<{
+      input: {
+        namespace: MemoryNamespace;
+        kind: MemoryKind;
+        title: string;
+        content: string;
+        sourceRef: string;
+        importance: number;
+        machineId: string;
+      };
+    }> = [];
+
+    for (let i = 0; i < files.length; i += 1) {
+      const file = files[i]!;
+      const readRes = rawContents[i]!;
       scannedFiles += 1;
 
-      let rawContent: string;
-      try {
-        rawContent = await readFile(file.absPath, "utf8");
-      } catch (error) {
+      if (!readRes.ok) {
         skippedFiles += 1;
-        warnings.push(
-          `Failed to read ${file.posixRelPath}: ${
-            error instanceof Error ? error.message : String(error)
-          }`
-        );
+        warnings.push(readRes.warning);
         continue;
       }
 
-      const fileStem = basename(file.posixRelPath, ".md");
-      const parsed = parseObsidianMarkdown(rawContent, fileStem);
+      const fileStem = stripMarkdownExtension(basename(file.posixRelPath));
+      const parsed = parseObsidianMarkdown(readRes.content, fileStem);
 
       if (
         parsed.body.length === 0 &&
@@ -495,16 +599,34 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
         continue;
       }
 
-      await this.store.upsert({
-        namespace,
-        kind,
-        title: parsed.title,
-        content,
-        sourceRef,
-        importance,
-        machineId: this.machineId
+      pendingUpserts.push({
+        input: {
+          namespace,
+          kind,
+          title: parsed.title,
+          content,
+          sourceRef,
+          importance,
+          machineId: this.machineId
+        }
       });
-      importedEntries += 1;
+    }
+
+    if (!request.dryRun && pendingUpserts.length > 0) {
+      const maybeBatchStore = this.store as MemoryStore & {
+        upsertBatch?: (
+          items: ReadonlyArray<{ input: typeof pendingUpserts[number]["input"] }>
+        ) => Promise<unknown[]>;
+      };
+      if (typeof maybeBatchStore.upsertBatch === "function") {
+        const inserted = await maybeBatchStore.upsertBatch(pendingUpserts);
+        importedEntries = inserted.length;
+      } else {
+        for (const item of pendingUpserts) {
+          await this.store.upsert(item.input);
+          importedEntries += 1;
+        }
+      }
     }
 
     return {
