@@ -34,7 +34,6 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   MessageSquareDashedIcon,
-  ServerIcon,
   SettingsIcon,
 } from "lucide-react";
 import { memo, useState } from "react";
@@ -168,14 +167,19 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
                   type="button"
                   data-composer-work-location="true"
                   data-environment-id={host.environmentId ?? ""}
+                  data-environment-machine={host.machine}
                   aria-label={gt("Run on") + `: ${host.displayLabel}`}
-                  className={buttonClassName}
+                  className={cn(buttonClassName, isTopTray ? "max-w-md" : "max-w-80")}
                 />
               }
             />
           }
         >
-          <ServerIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
+          <EnvironmentMachineIcon
+            kind={host.machine}
+            aria-hidden="true"
+            className="size-3.5 shrink-0 opacity-85"
+          />
           <span className="min-w-0 truncate">{host.displayLabel}</span>
           {isTopTray ? (
             <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-55" />
@@ -191,7 +195,7 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
         side="top"
         align="start"
         sideOffset={6}
-        className="min-w-52 max-w-72"
+        className="min-w-60 max-w-md"
       >
         <MenuGroup>
           <MenuGroupLabel>
@@ -229,7 +233,11 @@ export function ComposerWorkspaceLocationBarView(props: ComposerWorkspaceLocatio
             </MenuRadioGroup>
           ) : (
             <MenuItem disabled>
-              <ServerIcon className="size-3.5 shrink-0" aria-hidden="true" />
+              <EnvironmentMachineIcon
+                kind={host.machine}
+                className="size-3.5 shrink-0"
+                aria-hidden="true"
+              />
               <span className="truncate">{host.displayLabel}</span>
             </MenuItem>
           )}

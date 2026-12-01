@@ -504,4 +504,104 @@ describe("Orca-style below-composer work location & workspace bar", () => {
     expect(scratchWorkspaceIdx).toBeGreaterThan(scratchHostIdx);
     expect(scratchTopTrayHtml.indexOf('data-composer-branch-picker="true"')).toBe(-1);
   });
+
+  it("renders OS-native host icons across Windows/Linux(WSL)/macOS switches and widens host pill tolerance", () => {
+    initializeGT({ defaultLocale: "en", locales: ["en", "zh"] });
+
+    const WSL_ENV_ID = "env-wsl" as EnvironmentId;
+    const MAC_ENV_ID = "env-mac" as EnvironmentId;
+    const environments = [
+      {
+        environmentId: LOCAL_ENV_ID,
+        savedLabel: "Local environment",
+        runtimeLabel: "ROG-FISH",
+        isPrimary: true,
+        connected: true,
+        machine: "windows" as const,
+      },
+      {
+        environmentId: WSL_ENV_ID,
+        savedLabel: "ROG-FISH WSL (Ubuntu-24.04)",
+        runtimeLabel: "ROG-FISH WSL (Ubuntu-24.04)",
+        isPrimary: false,
+        connected: true,
+        machine: "linux" as const,
+      },
+      {
+        environmentId: MAC_ENV_ID,
+        savedLabel: "MacBook-Pro",
+        runtimeLabel: "MacBook-Pro",
+        isPrimary: false,
+        connected: true,
+        machine: "macos" as const,
+      },
+    ];
+
+    const workspace = resolveComposerWorkspaceDisplay({
+      activeProject: null,
+      activeWorktreePath: null,
+      draftEnvMode: "local",
+      isDraft: true,
+      scratchWorkspaceRoot: "/home/fish",
+      isScratch: true,
+    });
+
+    const renderHostButton = (
+      activeEnvironmentId: EnvironmentId,
+      variant: "top-tray" | "below" = "top-tray",
+    ) => {
+      const host = resolveComposerHostDisplay({ activeEnvironmentId, environments });
+      const html = renderToStaticMarkup(
+        createElement(
+          GTProvider,
+          { locale: "en", translations: {} },
+          createElement(
+            TooltipProvider,
+            null,
+            createElement(ComposerWorkspaceLocationBarView, {
+              variant,
+              host,
+              workspace,
+              projects: [],
+              scratchAvailable: true,
+              canPickLocalFolder: true,
+              onSelectEnvironment: () => undefined,
+              onManageEnvironments: () => undefined,
+              onSelectProject: () => undefined,
+              onSelectScratch: () => undefined,
+              onPickLocalFolder: () => undefined,
+              onOpenAddProject: () => undefined,
+            }),
+          ),
+        ),
+      );
+      const match = /<button[^>]*data-composer-work-location="true"[\s\S]*?<\/button>/.exec(html);
+      expect(match).not.toBeNull();
+      return match![0];
+    };
+
+    const windowsBtn = renderHostButton(LOCAL_ENV_ID, "top-tray");
+    expect(windowsBtn).toContain('data-environment-machine="windows"');
+    expect(windowsBtn).toContain('width="8.75" height="8.75"');
+    expect(windowsBtn).not.toContain("lucide-server");
+    expect(windowsBtn).toContain("max-w-md");
+    expect(windowsBtn).not.toContain("max-w-52");
+
+    const linuxWslBtn = renderHostButton(WSL_ENV_ID, "top-tray");
+    expect(linuxWslBtn).toContain('data-environment-machine="linux"');
+    expect(linuxWslBtn).toContain("ROG-FISH WSL (Ubuntu-24.04)");
+    expect(linuxWslBtn).toContain('viewBox="-2 -2 28 28"');
+    expect(linuxWslBtn).not.toContain("lucide-server");
+    expect(linuxWslBtn).toContain("max-w-md");
+
+    const macBtn = renderHostButton(MAC_ENV_ID, "top-tray");
+    expect(macBtn).toContain('data-environment-machine="macos"');
+    expect(macBtn).toContain("M12.152 6.896");
+    expect(macBtn).not.toContain("lucide-server");
+
+    const belowWslBtn = renderHostButton(WSL_ENV_ID, "below");
+    expect(belowWslBtn).toContain('data-environment-machine="linux"');
+    expect(belowWslBtn).toContain("max-w-80");
+    expect(belowWslBtn).not.toContain("max-w-44");
+  });
 });
