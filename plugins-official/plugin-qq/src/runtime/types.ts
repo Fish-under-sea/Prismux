@@ -231,6 +231,22 @@ export interface QqLogEntry {
   readonly message: string;
 }
 
+export interface QqWebUiConsoleInfo {
+  readonly available: boolean;
+  readonly localUrl: string | null;
+  readonly upstreamUrl: string | null;
+  readonly viaWslTunnel: boolean;
+  readonly usernameHint: string;
+  readonly hasInitialPassword: boolean;
+  readonly passwordChanged: boolean;
+  readonly passwordFilePath: string | null;
+}
+
+export interface QqWebUiConsoleCredentials extends QqWebUiConsoleInfo {
+  readonly initialPassword: string | null;
+  readonly botUin: string | null;
+}
+
 export interface QqControllerSnapshot {
   readonly phase: QqLifecyclePhase;
   readonly activeMode: QqRuntimeMode;
@@ -249,4 +265,5 @@ export interface QqControllerSnapshot {
     readonly linuxX64Cached: boolean;
   };
   readonly lastProvisionManualHint?: string | null;
+  readonly webUiConsole?: QqWebUiConsoleInfo | null;
 }

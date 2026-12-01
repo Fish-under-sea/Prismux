@@ -5,11 +5,17 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   CircleIcon,
+  CopyIcon,
   DownloadCloudIcon,
   ExternalLinkIcon,
+  EyeIcon,
+  EyeOffIcon,
+  GlobeIcon,
   HeartHandshakeIcon,
+  KeyRoundIcon,
   LayersIcon,
   LaptopIcon,
+  Link2Icon,
   Loader2Icon,
   Maximize2Icon,
   MousePointerClickIcon,
@@ -153,6 +159,22 @@ interface NeroNetAttribution {
   readonly riskNotice: string;
 }
 
+interface QqWebUiConsoleInfo {
+  readonly available: boolean;
+  readonly localUrl: string | null;
+  readonly upstreamUrl: string | null;
+  readonly viaWslTunnel: boolean;
+  readonly usernameHint: string;
+  readonly hasInitialPassword: boolean;
+  readonly passwordChanged: boolean;
+  readonly passwordFilePath: string | null;
+}
+
+interface QqWebUiConsoleCredentials extends QqWebUiConsoleInfo {
+  readonly initialPassword: string | null;
+  readonly botUin: string | null;
+}
+
 interface QqPluginStatusResponse {
   readonly disposed: boolean;
   readonly pluginVersion?: string;
@@ -189,6 +211,7 @@ interface QqPluginStatusResponse {
       readonly linuxX64Cached: boolean;
     };
     readonly lastProvisionManualHint?: string | null;
+    readonly webUiConsole?: QqWebUiConsoleInfo | null;
   };
 }
 
@@ -298,6 +321,46 @@ export function QqBotPluginWorkspace() {
   const [loopbackText, setLoopbackText] = useState("你好主秘书，汇报一下当前状态");
   const [loopbackGroupId, setLoopbackGroupId] = useState("");
   const [loopbackResult, setLoopbackResult] = useState<string | null>(null);
+
+  // NeroNet WebUI penetrated console credentials state (loaded on demand from authenticated daemon route)
+  const [webUiCredentials, setWebUiCredentials] = useState<QqWebUiConsoleCredentials | null>(null);
+  const [showInitialPassword, setShowInitialPassword] = useState(false);
+  const [loadingWebUiCreds, setLoadingWebUiCreds] = useState(false);
+
+  const loadWebUiCredentials = useCallback(async () => {
+    if (!daemon) return;
+    setLoadingWebUiCreds(true);
+    try {
+      const res = await daemon.requestJson<{
+        ok?: boolean;
+        console?: QqWebUiConsoleCredentials;
+      }>(`${API_BASE}/webui/credentials`);
+      if (res?.console) {
+        setWebUiCredentials(res.console);
+      }
+    } catch {
+      // Non-fatal: older plugin version may not expose /webui/credentials yet
+    } finally {
+      setLoadingWebUiCreds(false);
+    }
+  }, [daemon]);
+
+  const copyTextWithToast = useCallback(async (label: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toastManager.add({
+        type: "success",
+        title: `已复制${label}`,
+        description: label === "初始管理密码" ? "可直接在 NeroNet 控制台登录页粘贴使用。" : text,
+      });
+    } catch {
+      toastManager.add({
+        type: "error",
+        title: `复制${label}失败`,
+        description: "请手动选中文本复制。",
+      });
+    }
+  }, []);
 
   const loadStatusAndLogs = useCallback(async () => {
     if (!daemon) return;
@@ -510,7 +573,21 @@ export function QqBotPluginWorkspace() {
   const logoSrc = resolvePrismuxLogoSrc();
 
   const phaseBadge = (() => {
-    if (phase === "ready" || status?.wsConnected) {
+    if (phase === "ready" && status?.wsConnected) {
+      return {
+        label: status?.runtime.botUin ? `在线 · ${status.runtime.botUin}` : "在线运行中",
+        cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-400",
+      };
+    }
+    if (phase === "ready" && !status?.wsConnected) {
+      return {
+        label: status?.runtime.botUin
+          ? `就绪 · ${status.runtime.botUin}（OneBot 重连中）`
+          : "NeroNet 就绪（OneBot 重连中）",
+        cls: "border-amber-500/40 bg-amber-500/15 text-amber-400",
+      };
+    }
+    if (status?.wsConnected) {
       return {
         label: status?.runtime.botUin ? `在线 · ${status.runtime.botUin}` : "在线运行中",
         cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-400",
@@ -538,6 +615,45 @@ export function QqBotPluginWorkspace() {
       cls: "border-border/70 bg-muted/40 text-muted-foreground",
     };
   })();
+
+  const webUiConsole = status?.runtime.webUiConsole ?? null;
+  const effectiveConsoleLocalUrl = webUiCredentials?.localUrl ?? webUiConsole?.localUrl ?? null;
+  const effectiveConsoleViaTunnel =
+    webUiCredentials?.viaWslTunnel ?? webUiConsole?.viaWslTunnel ?? false;
+  const effectiveConsoleUsernameHint =
+    webUiCredentials?.usernameHint ?? webUiConsole?.usernameHint ?? "无需用户名（仅需输入管理密码）";
+  const effectiveConsoleBotUin =
+    status?.runtime.botUin ?? webUiCredentials?.botUin ?? status?.config.botQqId ?? null;
+  const effectiveConsolePasswordChanged =
+    webUiCredentials?.passwordChanged ?? webUiConsole?.passwordChanged ?? false;
+  const shouldShowConsoleCard =
+    Boolean(effectiveConsoleLocalUrl) ||
+    webUiConsole?.available === true ||
+    phase === "ready" ||
+    phase === "waiting_login";
+
+  // Automatically fetch NeroNet WebUI penetrated URL + initial password when console becomes ready.
+  const webUiAutoLoadedKeyRef = useRef<string | null>(null);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- fetches WebUI console credentials when runtime reaches ready/available
+  useEffect(() => {
+    if (!daemon) return;
+    if (!shouldShowConsoleCard) {
+      webUiAutoLoadedKeyRef.current = null;
+      return;
+    }
+    const loadKey = `${phase}:${webUiConsole?.localUrl ?? ""}:${webUiConsole?.hasInitialPassword ? "1" : "0"}:${webUiConsole?.passwordChanged ? "1" : "0"}`;
+    if (webUiAutoLoadedKeyRef.current === loadKey) return;
+    webUiAutoLoadedKeyRef.current = loadKey;
+    void loadWebUiCredentials();
+  }, [
+    daemon,
+    loadWebUiCredentials,
+    phase,
+    shouldShowConsoleCard,
+    webUiConsole?.hasInitialPassword,
+    webUiConsole?.localUrl,
+    webUiConsole?.passwordChanged,
+  ]);
 
   const filteredLogs =
     logLevelFilter === "all" ? logs : logs.filter((entry) => entry.level === logLevelFilter);
@@ -701,7 +817,23 @@ export function QqBotPluginWorkspace() {
   const handleStop = async () => {
     await runAction("stop", async () => {
       await postJson(`${API_BASE}/mode/stop`, {});
+      setWebUiCredentials(null);
       setFeedback({ tone: "ok", text: "已优雅停止 QQBOT 实例并回收子进程。" });
+    });
+  };
+
+  const handleReconnectOneBot = async () => {
+    await runAction("reconnect-onebot", async () => {
+      const res = await postJson<{ ok?: boolean; wsUrl?: string | null; message?: string }>(
+        `${API_BASE}/reconnect`,
+        {},
+      );
+      if (res.wsUrl) {
+        setWsUrl(res.wsUrl);
+      }
+      const msg = res.message ? `OneBot v11 连接已恢复（${res.message}）。` : "OneBot v11 连接已重连。";
+      setFeedback({ tone: "ok", text: msg });
+      toastManager.add({ type: "success", title: "OneBot v11 已重连", description: msg });
     });
   };
 
@@ -1720,11 +1852,48 @@ export function QqBotPluginWorkspace() {
               className="flex flex-col items-center justify-center rounded-xl border border-border/60 bg-background/50 p-4 text-center"
             >
               {qr?.phase === "online" ? (
-                <div className="flex flex-col items-center gap-2 py-6">
-                  <CheckCircle2Icon className="size-10 text-emerald-400" />
+                <div className="flex flex-col items-center gap-2.5 py-5">
+                  <CheckCircle2Icon
+                    className={cn(
+                      "size-10",
+                      status?.wsConnected ? "text-emerald-400" : "text-amber-400",
+                    )}
+                  />
                   <div className="text-sm font-semibold text-foreground">{qr.message}</div>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+                        status?.wsConnected
+                          ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-400"
+                          : "border-amber-500/40 bg-amber-500/12 text-amber-400",
+                      )}
+                    >
+                      <Link2Icon className="size-3" />
+                      {status?.wsConnected
+                        ? `OneBot WS 已连接 (${status.config.wsUrl})`
+                        : "OneBot WS 未连接（后台自动重连中）"}
+                    </span>
+                    {!status?.wsConnected ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busyAction !== null}
+                        onClick={() => void handleReconnectOneBot()}
+                      >
+                        {busyAction === "reconnect-onebot" ? (
+                          <Loader2Icon className="size-3 animate-spin" />
+                        ) : (
+                          <RefreshCwIcon className="size-3" />
+                        )}
+                        立即重连 OneBot
+                      </Button>
+                    ) : null}
+                  </div>
                   <p className="text-xs text-muted-foreground">
-                    OneBot v11 会话已就绪，可通过右侧配置测试私聊主秘书或群聊隔离转发。
+                    {status?.wsConnected
+                      ? "OneBot v11 实时链路正常（内置心跳保活与断线自动重连），可在右侧测试私聊主秘书或群聊隔离转发。"
+                      : "NeroNet 已在线但 OneBot 通道暂未连上，点击「立即重连 OneBot」或等待 3 秒自动恢复。"}
                   </p>
                 </div>
               ) : qr?.imageDataUrl ? (
@@ -1773,6 +1942,151 @@ export function QqBotPluginWorkspace() {
                 </div>
               )}
             </div>
+
+            {/* Penetrated NeroNet Management Console & Copyable Credentials Card */}
+            {shouldShowConsoleCard ? (
+              <div
+                data-qq-webui-console-card="true"
+                className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold text-foreground">
+                    <GlobeIcon className="size-4 text-primary" />
+                    <span>NeroNet 管理控制台</span>
+                    {effectiveConsoleViaTunnel ? (
+                      <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
+                        已穿透 WSL → 本机 Win
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={loadingWebUiCreds}
+                      onClick={() => void loadWebUiCredentials()}
+                    >
+                      <RefreshCwIcon className={cn("size-3", loadingWebUiCreds && "animate-spin")} />
+                      刷新凭证
+                    </Button>
+                    {effectiveConsoleLocalUrl ? (
+                      <a
+                        href={effectiveConsoleLocalUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/40 bg-primary px-2.5 text-[11px] font-medium text-primary-foreground shadow-xs transition-transform hover:opacity-95 active:scale-[0.98]"
+                      >
+                        <ExternalLinkIcon className="size-3" />
+                        打开控制台
+                      </a>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {/* Penetrated Windows Console URL */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/60 px-2.5 py-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-muted-foreground">
+                        本机访问地址{effectiveConsoleViaTunnel ? "（Windows 穿透代理，自动映射 WSL 5099）" : ""}
+                      </div>
+                      <div className="truncate font-mono text-xs text-foreground select-text">
+                        {effectiveConsoleLocalUrl ?? "启动就绪后自动生成本机穿透地址…"}
+                      </div>
+                    </div>
+                    {effectiveConsoleLocalUrl ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => void copyTextWithToast("控制台地址", effectiveConsoleLocalUrl)}
+                      >
+                        <CopyIcon className="size-3" />
+                        复制地址
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  {/* Login Username / Bot QQ Hint */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/60 px-2.5 py-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-muted-foreground">登录用户名 / 机器人账号</div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-foreground">
+                        <span>{effectiveConsoleUsernameHint}</span>
+                        {effectiveConsoleBotUin ? (
+                          <span className="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] select-text">
+                            QQ: {effectiveConsoleBotUin}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                    {effectiveConsoleBotUin ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => void copyTextWithToast("机器人 QQ 号", effectiveConsoleBotUin)}
+                      >
+                        <CopyIcon className="size-3" />
+                        复制 QQ 号
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  {/* Initial Management Password */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/60 px-2.5 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                        <KeyRoundIcon className="size-3" />
+                        <span>初始管理密码（直接粘贴至控制台「管理密码」框即可登录）</span>
+                      </div>
+                      {webUiCredentials?.initialPassword ? (
+                        <div className="mt-0.5 truncate font-mono text-xs text-foreground select-text">
+                          {showInitialPassword
+                            ? webUiCredentials.initialPassword
+                            : "•".repeat(Math.min(24, Math.max(12, webUiCredentials.initialPassword.length)))}
+                        </div>
+                      ) : effectiveConsolePasswordChanged ? (
+                        <div className="mt-0.5 text-[11px] text-muted-foreground">
+                          你已修改为自定义管理密码（初始密码文件已由 NeroNet 自动删除）。
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 text-[11px] text-muted-foreground">
+                          {loadingWebUiCreds
+                            ? "正在读取 NeroNet 初始密码…"
+                            : "尚未生成初始密码（首次登录 QQ 就绪后将自动显示，可点右上角「刷新凭证」）。"}
+                        </div>
+                      )}
+                    </div>
+                    {webUiCredentials?.initialPassword ? (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          aria-label={showInitialPassword ? "隐藏初始密码" : "显示初始密码"}
+                          onClick={() => setShowInitialPassword((prev) => !prev)}
+                        >
+                          {showInitialPassword ? (
+                            <EyeOffIcon className="size-3.5" />
+                          ) : (
+                            <EyeIcon className="size-3.5" />
+                          )}
+                          {showInitialPassword ? "隐藏" : "显示"}
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() =>
+                            void copyTextWithToast("初始管理密码", webUiCredentials.initialPassword!)
+                          }
+                        >
+                          <CopyIcon className="size-3" />
+                          复制密码
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            ) : null}
 
             {/* Mode-Specific Controls */}
             {activeMode === "win-local" ? (

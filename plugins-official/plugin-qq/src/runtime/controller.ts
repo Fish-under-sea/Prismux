@@ -29,6 +29,17 @@ import {
   execWslBashScript,
   spawnWslBashScript
 } from "./wslExec.js";
+import {
+  isLocalTcpPortOpen,
+  NERONET_WEBUI_DEFAULT_PORT,
+  NERONET_WEBUI_PROXY_PREFERRED_PORT,
+  NERONET_WEBUI_USERNAME_HINT,
+  probeNeroNetStatusInsideWsl,
+  readNeroNetMetadataAndSecrets,
+  WslRawTcpTunnel,
+  WslWebUiProxy,
+  type NeroNetMetadataReadResult
+} from "./wslBridge.js";
 
 const execFileAsync = promisify(execFile);
 const NERONET_FIXED_STATUS_PORT = 5100;
@@ -43,6 +54,8 @@ import {
   type QqModeRuntimeSettings,
   type QqQrSessionSnapshot,
   type QqRuntimeMode,
+  type QqWebUiConsoleCredentials,
+  type QqWebUiConsoleInfo,
   type WslDependencyReport
 } from "./types.js";
 
@@ -312,6 +325,7 @@ export function toWslMountPath(windowsPath: string): string | null {
 
 export interface QqRuntimeControllerOptions {
   readonly pluginDataDir?: string;
+  readonly isOneBotConnected?: () => boolean;
   readonly onReadyForOneBot?: (
     wsUrl: string,
     selfId: string | null,
@@ -324,6 +338,7 @@ export class QqRuntimeController {
   private readonly settingsFilePath: string;
   private readonly logs: QqLogRingBuffer;
   private readonly neronet: NeroNetRuntimeManager;
+  private readonly isOneBotConnected?: () => boolean;
   private readonly onReadyForOneBot?: (
     wsUrl: string,
     selfId: string | null,
@@ -344,8 +359,14 @@ export class QqRuntimeController {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
   private oneBotConnectedForRun = false;
+  private oneBotConnectInFlight = false;
+  private lastOneBotConnectAttemptAt = 0;
   private isolatedWindowHidden = false;
   private qr: QqQrSessionSnapshot;
+  private webUiProxy: WslWebUiProxy | null = null;
+  private wslOneBotTunnel: WslRawTcpTunnel | null = null;
+  private cachedMetadata: NeroNetMetadataReadResult | null = null;
+  private lastMetadataSyncAt = 0;
   private activeWslProvisionPromise: Promise<{
     ok: boolean;
     message: string;
@@ -367,6 +388,7 @@ export class QqRuntimeController {
     this.settingsFilePath = resolve(this.runtimeDataDir, "mode-settings.json");
     this.logs = new QqLogRingBuffer(400);
     this.neronet = new NeroNetRuntimeManager(this.runtimeDataDir, this.logs);
+    this.isOneBotConnected = options?.isOneBotConnected;
     this.onReadyForOneBot = options?.onReadyForOneBot;
     this.settings = this.loadPersistedSettings();
     this.qr = {
@@ -415,8 +437,302 @@ export class QqRuntimeController {
         winX64: this.neronet.isWinInstalled(),
         linuxX64Cached: this.neronet.isLinuxTarballCached()
       },
-      lastProvisionManualHint: this.lastProvisionManualHint
+      lastProvisionManualHint: this.lastProvisionManualHint,
+      webUiConsole: this.buildWebUiConsoleInfo()
     };
+  }
+
+  private resolveWinDataDir(mode: QqRuntimeMode): string | null {
+    if (mode === "win-isolated") {
+      return (
+        this.runningIsolatedHomeDir ??
+        resolve(this.runtimeDataDir, "instances", "win-isolated", "neronet-data")
+      );
+    }
+    if (mode === "win-local") {
+      return join(this.neronet.getPlatformDir("win-x64"), "data");
+    }
+    return null;
+  }
+
+  private resolveFallbackWebUiPort(mode: QqRuntimeMode): number {
+    return mode === "win-isolated"
+      ? this.settings.winIsolatedWebUiPort
+      : NERONET_WEBUI_DEFAULT_PORT;
+  }
+
+  private buildWebUiConsoleInfo(): QqWebUiConsoleInfo {
+    const mode = this.runningMode ?? this.settings.activeMode;
+    const upstreamPort = this.cachedMetadata?.webuiPort ?? this.resolveFallbackWebUiPort(mode);
+    const upstreamUrl = `http://127.0.0.1:${upstreamPort}`;
+    const proxyUrl = this.webUiProxy?.getLocalUrl() ?? null;
+    const isActive =
+      this.phase === "ready" ||
+      this.phase === "waiting_login" ||
+      this.neronetProbe?.reachable === true;
+    const localUrl =
+      mode === "wsl-linux"
+        ? (proxyUrl ?? (isActive ? upstreamUrl : null))
+        : isActive
+          ? upstreamUrl
+          : null;
+    return {
+      available: Boolean(localUrl && isActive),
+      localUrl,
+      upstreamUrl,
+      viaWslTunnel: mode === "wsl-linux" && proxyUrl !== null,
+      usernameHint: NERONET_WEBUI_USERNAME_HINT,
+      hasInitialPassword: Boolean(this.cachedMetadata?.initialPassword),
+      passwordChanged: this.cachedMetadata?.passwordChanged === true,
+      passwordFilePath: this.cachedMetadata?.passwordFilePath ?? null
+    };
+  }
+
+  private async syncNeroNetMetadata(
+    mode: QqRuntimeMode,
+    force = false
+  ): Promise<NeroNetMetadataReadResult> {
+    const now = Date.now();
+    if (!force && this.cachedMetadata !== null && now - this.lastMetadataSyncAt < 8_000) {
+      return this.cachedMetadata;
+    }
+    const distro = this.runningWslDistro ?? this.settings.wslDistro.trim();
+    const meta = await readNeroNetMetadataAndSecrets({
+      mode,
+      wslDistro: mode === "wsl-linux" ? distro : null,
+      winDataDir: this.resolveWinDataDir(mode),
+      fallbackWebUiPort: this.resolveFallbackWebUiPort(mode)
+    });
+    this.cachedMetadata = meta;
+    this.lastMetadataSyncAt = Date.now();
+    if (meta.botUin) {
+      this.botUin = meta.botUin;
+    }
+    return meta;
+  }
+
+  private async ensureWebUiConsoleProxy(mode: QqRuntimeMode): Promise<string | null> {
+    if (this.disposed) return null;
+    const meta = await this.syncNeroNetMetadata(mode, false);
+    if (this.disposed) return null;
+    const upstreamPort = meta.webuiPort;
+    if (mode !== "wsl-linux" || process.platform !== "win32") {
+      return `http://127.0.0.1:${upstreamPort}`;
+    }
+    const distro = this.runningWslDistro ?? this.settings.wslDistro.trim();
+    if (!distro) {
+      return `http://127.0.0.1:${upstreamPort}`;
+    }
+    if (
+      this.webUiProxy !== null &&
+      this.webUiProxy.getLocalUrl() !== null &&
+      this.webUiProxy.getUpstreamPort() === upstreamPort &&
+      this.webUiProxy.getWslDistro() === distro
+    ) {
+      return this.webUiProxy.getLocalUrl();
+    }
+    await this.closeWebUiProxy();
+    if (this.disposed) return null;
+    try {
+      const proxy = new WslWebUiProxy({
+        upstreamPort,
+        preferredLocalPort: NERONET_WEBUI_PROXY_PREFERRED_PORT,
+        wslDistro: distro
+      });
+      const localUrl = await proxy.start();
+      if (this.disposed) {
+        await proxy.close();
+        return null;
+      }
+      this.webUiProxy = proxy;
+      this.logs.push(
+        "info",
+        "webui-proxy",
+        `已建立 NeroNet 控制台本机穿透入口：${localUrl} -> WSL (${distro}) 127.0.0.1:${upstreamPort}`
+      );
+      return localUrl;
+    } catch (err) {
+      this.logs.push(
+        "warn",
+        "webui-proxy",
+        `启动本机控制台穿透代理失败，回退直连：${err instanceof Error ? err.message : String(err)}`
+      );
+      return `http://127.0.0.1:${upstreamPort}`;
+    }
+  }
+
+  private async closeWebUiProxy(): Promise<void> {
+    if (this.webUiProxy !== null) {
+      const proxy = this.webUiProxy;
+      this.webUiProxy = null;
+      await proxy.close();
+    }
+  }
+
+  private async closeWslOneBotTunnel(): Promise<void> {
+    if (this.wslOneBotTunnel !== null) {
+      const tunnel = this.wslOneBotTunnel;
+      this.wslOneBotTunnel = null;
+      await tunnel.close();
+    }
+  }
+
+  private async resolveOneBotWsUrl(mode: QqRuntimeMode, wsPort: number): Promise<string> {
+    if (mode !== "wsl-linux" || process.platform !== "win32") {
+      return `ws://127.0.0.1:${wsPort}`;
+    }
+    const directOpen = await isLocalTcpPortOpen(wsPort, "127.0.0.1", 600);
+    if (this.disposed) {
+      return `ws://127.0.0.1:${wsPort}`;
+    }
+    if (directOpen) {
+      await this.closeWslOneBotTunnel();
+      return `ws://127.0.0.1:${wsPort}`;
+    }
+    const distro = this.runningWslDistro ?? this.settings.wslDistro.trim();
+    if (!distro) {
+      return `ws://127.0.0.1:${wsPort}`;
+    }
+    if (
+      this.wslOneBotTunnel !== null &&
+      this.wslOneBotTunnel.getLocalPort() !== null &&
+      this.wslOneBotTunnel.getDistro() === distro &&
+      this.wslOneBotTunnel.getTargetPort() === wsPort
+    ) {
+      return `ws://127.0.0.1:${this.wslOneBotTunnel.getLocalPort()!}`;
+    }
+    await this.closeWslOneBotTunnel();
+    if (this.disposed) {
+      return `ws://127.0.0.1:${wsPort}`;
+    }
+    const tunnel = new WslRawTcpTunnel(distro, wsPort);
+    const localPort = await tunnel.start();
+    if (this.disposed) {
+      await tunnel.close();
+      return `ws://127.0.0.1:${wsPort}`;
+    }
+    this.wslOneBotTunnel = tunnel;
+    this.logs.push(
+      "info",
+      "onebot",
+      `WSL2 本机回环端口 ${wsPort} 未直接开放，已自动启用 WSL 穿透隧道 ws://127.0.0.1:${localPort} -> WSL 127.0.0.1:${wsPort}`
+    );
+    return `ws://127.0.0.1:${localPort}`;
+  }
+
+  async getWebUiConsoleCredentials(): Promise<QqWebUiConsoleCredentials> {
+    this.assertActive();
+    const mode = this.runningMode ?? this.settings.activeMode;
+    const meta = await this.syncNeroNetMetadata(mode, true);
+    const isActive =
+      this.phase === "ready" ||
+      this.phase === "waiting_login" ||
+      this.neronetProbe?.reachable === true;
+    if (isActive && mode === "wsl-linux") {
+      await this.ensureWebUiConsoleProxy(mode);
+    }
+    const info = this.buildWebUiConsoleInfo();
+    return {
+      ...info,
+      initialPassword: meta.initialPassword,
+      botUin: this.botUin ?? meta.botUin
+    };
+  }
+
+  async probeStatusForMode(mode: QqRuntimeMode): Promise<NeroNetStatusProbe> {
+    const statusPort =
+      mode === "win-isolated"
+        ? this.settings.winIsolatedStatusPort
+        : mode === "wsl-linux"
+          ? this.settings.wslStatusPort
+          : this.settings.winLocalStatusPort;
+    let probe = await probeNeroNetStatusEndpoint(statusPort);
+    // NeroNet 2.1.1 hardcodes its readiness HTTP server to port 5100; fall back automatically
+    // if a persisted settings file still specifies legacy 5110/5120 ports.
+    if (!probe.reachable && statusPort !== NERONET_FIXED_STATUS_PORT) {
+      const fallbackProbe = await probeNeroNetStatusEndpoint(NERONET_FIXED_STATUS_PORT);
+      if (fallbackProbe.reachable) {
+        probe = fallbackProbe;
+      }
+    }
+    if (!probe.reachable && mode === "wsl-linux" && process.platform === "win32") {
+      const distro = this.runningWslDistro ?? this.settings.wslDistro.trim();
+      if (distro) {
+        const wslProbe = await probeNeroNetStatusInsideWsl(distro, NERONET_FIXED_STATUS_PORT);
+        if (wslProbe.reachable) {
+          probe = wslProbe;
+        }
+      }
+    }
+    return probe;
+  }
+
+  async triggerOneBotReconnect(): Promise<{ ok: boolean; wsUrl: string | null; message: string }> {
+    this.assertActive();
+    const mode = this.runningMode ?? this.settings.activeMode;
+    const wsPort =
+      mode === "win-isolated"
+        ? this.settings.winIsolatedWsPort
+        : mode === "wsl-linux"
+          ? this.settings.wslWsPort
+          : this.settings.winLocalWsPort;
+    const meta = await this.syncNeroNetMetadata(mode, true);
+    const wsUrl = await this.resolveOneBotWsUrl(mode, wsPort);
+    this.oneBotConnectedForRun = false;
+    this.lastOneBotConnectAttemptAt = Date.now();
+    await this.onReadyForOneBot?.(wsUrl, this.botUin ?? meta.botUin, meta.localToken);
+    this.oneBotConnectedForRun = true;
+    this.logs.push("info", "onebot", `已重新建立 OneBot v11 WebSocket 连接 (${wsUrl})。`);
+    return { ok: true, wsUrl, message: `已连接 ${wsUrl}` };
+  }
+
+  /**
+   * Automatically adopts an already-running NeroNet instance (e.g. a 24h WSL2
+   * daemon that survived a Prismux restart) so status monitoring, WebUI proxy,
+   * and OneBot WebSocket reconnect seamlessly without requiring manual restart.
+   */
+  async adoptRunningInstanceIfAvailable(): Promise<boolean> {
+    if (this.disposed || this.phase !== "stopped" || !this.settings.licenseAccepted) {
+      return false;
+    }
+    const mode = this.settings.activeMode;
+    if (mode === "wsl-linux" && !this.settings.wslDistro.trim()) {
+      return false;
+    }
+    const probe = await this.probeStatusForMode(mode);
+    if (this.disposed || this.phase !== "stopped" || !probe.reachable) {
+      return false;
+    }
+    this.runningMode = mode;
+    if (mode === "wsl-linux") {
+      this.runningWslDistro = this.settings.wslDistro.trim();
+    } else if (mode === "win-isolated") {
+      this.runningIsolatedHomeDir = resolve(
+        this.runtimeDataDir,
+        "instances",
+        "win-isolated",
+        "neronet-data"
+      );
+    }
+    this.neronetProbe = probe;
+    this.lastError = null;
+    this.oneBotConnectedForRun = false;
+    this.phase = probe.ready ? "ready" : "waiting_login";
+    this.statusMessage = probe.ready
+      ? "检测到后台运行中的 NeroNet，已自动接管连接…"
+      : "检测到后台运行中的 NeroNet（等待扫码登录），已自动接管…";
+    this.logs.push(
+      "info",
+      mode,
+      `检测到后台已运行的 NeroNet 实例（state=${probe.state}），已自动接管状态监控、控制台穿透与 OneBot 连接。`
+    );
+    await this.ensureWebUiConsoleProxy(mode);
+    if (this.isInactive()) {
+      await this.closeWebUiProxy();
+      return false;
+    }
+    this.startStatusPolling(mode);
+    return true;
   }
 
   updateSettings(patch: Partial<QqModeRuntimeSettings>): QqModeRuntimeSettings {
@@ -735,8 +1051,37 @@ export class QqRuntimeController {
       );
     }
 
+    // Idempotent WSL attach: if NeroNet is already running in WSL2 (e.g. survived a Prismux
+    // restart or prior launch), adopt it seamlessly instead of invoking start.sh and hitting
+    // "NeroNet 已经在运行... (code=1)". Explicit "重启" calls stopMode() before startMode().
+    if (mode === "wsl-linux" && this.settings.wslDistro.trim().length > 0) {
+      const existingProbe = await this.probeStatusForMode("wsl-linux");
+      if (existingProbe.reachable) {
+        this.runningMode = "wsl-linux";
+        this.runningWslDistro = this.settings.wslDistro.trim();
+        this.neronetProbe = existingProbe;
+        this.lastError = null;
+        this.oneBotConnectedForRun = false;
+        this.lastOneBotConnectAttemptAt = 0;
+        this.phase = existingProbe.ready ? "ready" : "waiting_login";
+        this.statusMessage = existingProbe.ready
+          ? "检测到 WSL 内 NeroNet 已就绪，正在同步控制台穿透与 OneBot 连接…"
+          : "检测到 WSL 内 NeroNet 正在等待扫码登录，已自动接管…";
+        this.logs.push(
+          "info",
+          "wsl-linux",
+          `检测到 WSL (${this.runningWslDistro}) 内 NeroNet 已在运行（state=${existingProbe.state}），已直接接管无需重复拉起。`
+        );
+        await this.ensureWebUiConsoleProxy("wsl-linux");
+        this.startStatusPolling("wsl-linux");
+        return this.getSnapshot();
+      }
+    }
+
     await this.stopMode();
     this.oneBotConnectedForRun = false;
+    this.oneBotConnectInFlight = false;
+    this.lastOneBotConnectAttemptAt = 0;
     this.isolatedWindowHidden = false;
     this.lastAutoQrCaptureAt = 0;
     this.autoQrCaptureInFlight = false;
@@ -780,7 +1125,7 @@ export class QqRuntimeController {
     }
   }
 
-  async stopMode(): Promise<QqControllerSnapshot> {
+  async stopMode(options?: { preserveExternalWslSupervisor?: boolean }): Promise<QqControllerSnapshot> {
     this.clearPollTimer();
     const prevMode = this.runningMode;
     const prevIsolatedHome = this.runningIsolatedHomeDir;
@@ -792,14 +1137,37 @@ export class QqRuntimeController {
     this.phase = "stopping";
     this.statusMessage = "正在优雅停止 QQBot 实例…";
 
+    await this.closeWebUiProxy();
+    await this.closeWslOneBotTunnel();
+
     if (this.managedChild) {
       const child = this.managedChild;
       this.managedChild = null;
       this.terminateChild(child, "neronet");
     }
 
+    const skipWslStop = options?.preserveExternalWslSupervisor === true;
     if (prevMode) {
-      await this.stopManagedNeroNetSupervisor(prevMode, prevIsolatedHome, prevWslDistro);
+      if (!(skipWslStop && prevMode === "wsl-linux")) {
+        await this.stopManagedNeroNetSupervisor(prevMode, prevIsolatedHome, prevWslDistro);
+      }
+    } else if (
+      !skipWslStop &&
+      process.platform === "win32" &&
+      this.settings.activeMode === "wsl-linux" &&
+      this.settings.wslDistro.trim().length > 0 &&
+      !this.disposed
+    ) {
+      // Even if this controller did not launch the WSL supervisor (e.g. survived a Prismux restart),
+      // explicit stop/restart must stop any reachable WSL NeroNet so restart never hits code=1.
+      const strayProbe = await this.probeStatusForMode("wsl-linux");
+      if (strayProbe.reachable) {
+        await this.stopManagedNeroNetSupervisor(
+          "wsl-linux",
+          null,
+          this.settings.wslDistro.trim()
+        );
+      }
     }
 
     if (this.isolatedQqChild) {
@@ -813,6 +1181,8 @@ export class QqRuntimeController {
     this.botUin = null;
     this.neronetProbe = null;
     this.oneBotConnectedForRun = false;
+    this.oneBotConnectInFlight = false;
+    this.lastOneBotConnectAttemptAt = 0;
     this.lastAutoQrCaptureAt = 0;
     this.autoQrCaptureInFlight = false;
     this.qr = {
@@ -975,7 +1345,7 @@ export class QqRuntimeController {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    await this.stopMode();
+    await this.stopMode({ preserveExternalWslSupervisor: true });
   }
 
   private async startWinLocalMode(): Promise<void> {
@@ -1159,9 +1529,13 @@ export class QqRuntimeController {
 
   private attachChildListeners(child: ChildProcess, source: string): void {
     const recentErrors: string[] = [];
+    let alreadyRunningNotice = false;
     const recordErrorLine = (line: string) => {
       recentErrors.push(line);
       if (recentErrors.length > 8) recentErrors.shift();
+      if (/已经在运行|already\s+running/i.test(line)) {
+        alreadyRunningNotice = true;
+      }
     };
     child.stdout?.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8").trim();
@@ -1170,7 +1544,7 @@ export class QqRuntimeController {
           const trimmed = line.trim();
           if (trimmed) {
             this.logs.push("info", source, trimmed);
-            if (/失败|错误|NERONET_|already|没有找到|请先|拒绝/i.test(trimmed)) {
+            if (/失败|错误|NERONET_|already|已经在运行|没有找到|请先|拒绝/i.test(trimmed)) {
               recordErrorLine(trimmed);
             }
           }
@@ -1206,6 +1580,14 @@ export class QqRuntimeController {
         this.phase !== "stopped" &&
         this.phase !== "stopping"
       ) {
+        // NeroNet start.sh exits code=1 when an existing supervisor is already active.
+        // Treat that as an idempotent adopt event and keep status polling alive!
+        if (alreadyRunningNotice) {
+          this.lastError = null;
+          this.statusMessage = "检测到 NeroNet 已在后台运行，正在自动接管状态与 OneBot 连接…";
+          this.logs.push("info", source, "检测到 NeroNet 已在运行，已自动切入接管模式（无需报错中断）。");
+          return;
+        }
         const detail =
           recentErrors.length > 0
             ? recentErrors.slice(-3).join(" | ")
@@ -1292,12 +1674,6 @@ export class QqRuntimeController {
 
   private startStatusPolling(mode: QqRuntimeMode): void {
     this.clearPollTimer();
-    const statusPort =
-      mode === "win-isolated"
-        ? this.settings.winIsolatedStatusPort
-        : mode === "wsl-linux"
-          ? this.settings.wslStatusPort
-          : this.settings.winLocalStatusPort;
     const wsPort =
       mode === "win-isolated"
         ? this.settings.winIsolatedWsPort
@@ -1306,23 +1682,68 @@ export class QqRuntimeController {
           : this.settings.winLocalWsPort;
 
     const poll = async (): Promise<void> => {
-      if (this.disposed || this.phase === "stopped" || this.phase === "stopping") return;
-      let probe = await probeNeroNetStatusEndpoint(statusPort);
-      // NeroNet 2.1.1 hardcodes its readiness HTTP server to port 5100; fall back automatically
-      // if a persisted settings file still specifies legacy 5110/5120 ports.
-      if (!probe.reachable && statusPort !== NERONET_FIXED_STATUS_PORT) {
-        const fallbackProbe = await probeNeroNetStatusEndpoint(NERONET_FIXED_STATUS_PORT);
-        if (fallbackProbe.reachable) {
-          probe = fallbackProbe;
-        }
-      }
+      if (this.isInactive()) return;
+      const probe = await this.probeStatusForMode(mode);
+      if (this.isInactive()) return;
       this.neronetProbe = probe;
       if (probe.ready) {
         this.phase = "ready";
-        this.botUin = probe.selfId ?? this.botUin;
+        this.lastError = null;
+        if (probe.selfId) {
+          this.botUin = probe.selfId;
+        }
+        // Sync botUin, WebUI port, initial password presence, and ensure WSL->Win WebUI proxy is up.
+        const meta = await this.syncNeroNetMetadata(mode, !this.botUin);
+        if (this.isInactive()) return;
+        if (meta.botUin && !this.botUin) {
+          this.botUin = meta.botUin;
+        }
+        await this.ensureWebUiConsoleProxy(mode);
+        if (this.isInactive()) return;
+
+        const wsAlive = this.isOneBotConnected
+          ? this.isOneBotConnected()
+          : this.oneBotConnectedForRun;
+        if (!wsAlive) {
+          this.oneBotConnectedForRun = false;
+        }
+
+        if (
+          !wsAlive &&
+          !this.oneBotConnectInFlight &&
+          Date.now() - this.lastOneBotConnectAttemptAt >= 4_000
+        ) {
+          this.oneBotConnectInFlight = true;
+          this.lastOneBotConnectAttemptAt = Date.now();
+          try {
+            const freshMeta = meta.localToken ? meta : await this.syncNeroNetMetadata(mode, true);
+            const token = freshMeta.localToken ?? (await this.readNeroNetLocalToken(mode));
+            const wsUrl = await this.resolveOneBotWsUrl(mode, wsPort);
+            await this.onReadyForOneBot?.(wsUrl, this.botUin ?? freshMeta.botUin, token);
+            this.oneBotConnectedForRun = true;
+            this.logs.push("info", "onebot", `OneBot v11 WebSocket 已自动连接并就绪 (${wsUrl})。`);
+          } catch (err) {
+            this.oneBotConnectedForRun = false;
+            this.logs.push(
+              "warn",
+              "onebot",
+              `自动衔接 OneBot WS 失败（稍后将自动重试）：${err instanceof Error ? err.message : String(err)}`
+            );
+          } finally {
+            this.oneBotConnectInFlight = false;
+          }
+        }
+
+        const connectedNow = this.isOneBotConnected
+          ? this.isOneBotConnected()
+          : this.oneBotConnectedForRun;
         this.statusMessage = this.botUin
-          ? `已就绪 · 机器人 QQ ${this.botUin} 在线`
-          : "已就绪 · OneBot v11 运行中";
+          ? connectedNow
+            ? `已就绪 · 机器人 QQ ${this.botUin} 在线（OneBot WS 已连接）`
+            : `NeroNet 已就绪 · 机器人 QQ ${this.botUin}（OneBot WS 自动重连中…）`
+          : connectedNow
+            ? "已就绪 · OneBot v11 已连接运行中"
+            : "NeroNet 已就绪 · OneBot v11 自动重连中…";
         this.qr = {
           phase: "online",
           mode,
@@ -1342,19 +1763,6 @@ export class QqRuntimeController {
           this.isolatedWindowHidden = await hideWindowsQqWindow(this.isolatedQqChild.pid);
           if (this.isolatedWindowHidden) {
             this.logs.push("info", "win-isolated", "登录成功，已自动将隔离 QQ 窗口最小化至后台。");
-          }
-        }
-        if (!this.oneBotConnectedForRun) {
-          this.oneBotConnectedForRun = true;
-          try {
-            const localToken = await this.readNeroNetLocalToken(mode);
-            await this.onReadyForOneBot?.(`ws://127.0.0.1:${wsPort}`, this.botUin, localToken);
-          } catch (err) {
-            this.logs.push(
-              "warn",
-              "onebot",
-              `自动衔接 OneBot WS 失败：${err instanceof Error ? err.message : String(err)}`
-            );
           }
         }
       } else if (probe.waitingForLogin) {
@@ -1538,6 +1946,10 @@ export class QqRuntimeController {
         `写入模式配置失败：${err instanceof Error ? err.message : String(err)}`
       );
     }
+  }
+
+  private isInactive(): boolean {
+    return this.disposed || this.phase === "stopped" || this.phase === "stopping";
   }
 
   private assertActive(): void {

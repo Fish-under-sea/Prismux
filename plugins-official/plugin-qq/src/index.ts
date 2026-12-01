@@ -111,6 +111,7 @@ export interface QqPluginRuntimeOptions {
   daemonDispatcher?: QqDaemonDispatcher;
   defaultWorkspacePath?: string;
   pluginDataDir?: string;
+  autoAdoptRunning?: boolean;
   onOwnerNotification?: (record: QqOwnerNotificationRecord) => Promise<void> | void;
 }
 
@@ -451,12 +452,20 @@ export class QqPluginRuntime {
     this.loopback = new OneBotLoopbackHarness(this.router);
     this.controller = new QqRuntimeController({
       pluginDataDir: this.pluginDataDir,
+      isOneBotConnected: () => this.wsBridge?.isConnected() ?? false,
       onReadyForOneBot: async (wsUrl, selfId, accessToken) => {
         if (this.disposed) return;
         const resolvedToken =
           accessToken && accessToken.trim().length > 0
             ? accessToken.trim()
             : this.config.accessToken;
+        if (resolvedToken && resolvedToken !== this.config.accessToken) {
+          try {
+            await saveOneBotAccessToken(this.ctx.credentials, resolvedToken);
+          } catch {
+            // Non-fatal credential cache failure.
+          }
+        }
         this.config = {
           ...this.config,
           wsUrl,
@@ -465,6 +474,7 @@ export class QqPluginRuntime {
           ...(resolvedToken ? { accessToken: resolvedToken } : {})
         };
         this.router.updateConfig(this.config);
+        savePersistedOneBotConfig(this.pluginDataDir, this.config);
         await this.connectTransport();
       }
     });
@@ -563,6 +573,21 @@ export class QqPluginRuntime {
     return probeLocalOneBotPorts(options);
   }
 
+  async getWebUiCredentials() {
+    this.assertActive();
+    return this.controller.getWebUiConsoleCredentials();
+  }
+
+  async reconnectOneBot() {
+    this.assertActive();
+    return this.controller.triggerOneBotReconnect();
+  }
+
+  async adoptRunningInstance(): Promise<boolean> {
+    if (this.disposed) return false;
+    return this.controller.adoptRunningInstanceIfAvailable();
+  }
+
   async configure(nextConfig: OneBotConnectionConfig): Promise<SanitizedOneBotConnectionConfig> {
     this.assertActive();
     const validation = validateOneBotConnectionConfig(nextConfig);
@@ -573,18 +598,47 @@ export class QqPluginRuntime {
     }
 
     const normalized = validation.normalizedConfig;
+    let effectiveToken = this.config.accessToken;
     if (normalized.accessToken !== undefined) {
       if (normalized.accessToken.length > 0) {
+        effectiveToken = normalized.accessToken;
         await saveOneBotAccessToken(this.ctx.credentials, normalized.accessToken);
       } else {
+        effectiveToken = undefined;
         await deleteOneBotAccessToken(this.ctx.credentials);
       }
     }
 
-    this.config = normalized;
-    this.router.updateConfig(normalized);
-    savePersistedOneBotConfig(this.pluginDataDir, normalized);
-    return sanitizeOneBotConfig(normalized);
+    const mergedConfig: OneBotConnectionConfig = {
+      ...normalized,
+      ...(normalized.botQqId ?? this.config.botQqId
+        ? { botQqId: normalized.botQqId ?? this.config.botQqId }
+        : {}),
+      ...(effectiveToken !== undefined ? { accessToken: effectiveToken } : {})
+    };
+    const transportChanged =
+      mergedConfig.wsUrl !== this.config.wsUrl ||
+      mergedConfig.mode !== this.config.mode ||
+      mergedConfig.accessToken !== this.config.accessToken;
+
+    this.config = mergedConfig;
+    this.router.updateConfig(mergedConfig);
+    savePersistedOneBotConfig(this.pluginDataDir, mergedConfig);
+
+    // Keep live OneBot WebSocket connected when user updates routing settings.
+    const snap = this.controller.getSnapshot();
+    if ((snap.phase === "ready" || this.wsBridge !== null) && (transportChanged || !this.wsBridge?.isConnected())) {
+      void this.connectTransport().catch((err) => {
+        this.controller
+          .getLogBuffer()
+          .push(
+            "warn",
+            "onebot",
+            `更新配置后重连 OneBot WS 失败（轮询器将继续自动重试）：${err instanceof Error ? err.message : String(err)}`
+          );
+      });
+    }
+    return sanitizeOneBotConfig(mergedConfig);
   }
 
   async hydrateStoredToken(): Promise<boolean> {
@@ -605,6 +659,21 @@ export class QqPluginRuntime {
       this.wsBridge = null;
     }
     const bridge = new OneBotWsBridge(this.config, {
+      autoReconnect: this.config.mode === "forward-ws",
+      onOpen: () => {
+        if (!this.disposed) {
+          this.controller
+            .getLogBuffer()
+            .push("info", "onebot", `OneBot WebSocket 通道已连通 (${this.config.wsUrl})。`);
+        }
+      },
+      onClose: () => {
+        if (!this.disposed && this.wsBridge === bridge) {
+          this.controller
+            .getLogBuffer()
+            .push("warn", "onebot", `OneBot WebSocket 连接已断开，正在自动重连 (${this.config.wsUrl})…`);
+        }
+      },
       onMessage: async (event) => {
         if (this.disposed) {
           return;
@@ -893,6 +962,11 @@ export function applyWithOptions(
           });
       }
     );
+    ctx.registerRoute?.("GET", "/plugins/qq/webui/credentials", async () => ({
+      ok: true,
+      console: await runtime.getWebUiCredentials()
+    }));
+    ctx.registerRoute?.("POST", "/plugins/qq/reconnect", async () => runtime.reconnectOneBot());
     ctx.registerRoute?.(
       "POST",
       "/plugins/qq/inbound",
@@ -906,8 +980,15 @@ export function applyWithOptions(
       await runtime.handleHookNotification(hookCtx);
     });
 
-    // Hydrate stored OneBot access token asynchronously on boot without blocking apply().
-    void runtime.hydrateStoredToken().catch(() => undefined);
+    // Hydrate stored OneBot access token and adopt any already-running NeroNet instance asynchronously
+    // when running with an explicit plugin data directory (always set by CordisPluginHost in production).
+    const shouldAutoAdopt =
+      options?.autoAdoptRunning !== false && Boolean(ctx.dataDir || options?.pluginDataDir);
+    void runtime
+      .hydrateStoredToken()
+      .catch(() => undefined)
+      .then(() => (shouldAutoAdopt ? runtime.adoptRunningInstance() : false))
+      .catch(() => undefined);
   }
 
   if (ctx.realm === "ui") {

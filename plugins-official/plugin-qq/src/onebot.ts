@@ -930,12 +930,15 @@ export interface OneBotWsBridgeHandlers {
   onMessage?: (event: OneBotInboundMessageEvent) => void | Promise<void>;
   onRawFrame?: (json: unknown) => void;
   onError?: (error: Error) => void;
+  onOpen?: () => void;
   onClose?: () => void;
+  /** When true on `forward-ws`, automatically reconnects with bounded backoff after unexpected drops. */
+  autoReconnect?: boolean;
 }
 
 /**
  * Zero-dependency RFC 6455 WebSocket transport supporting both OneBot `forward-ws`
- * (client connecting to NapCatQQ/Lagrange.Core) and `reverse-ws` (local HTTP upgrade server).
+ * (client connecting to NapCatQQ/Lagrange.Core/NeroNet) and `reverse-ws` (local HTTP upgrade server).
  */
 export class OneBotWsBridge {
   private readonly config: OneBotConnectionConfig;
@@ -945,6 +948,10 @@ export class OneBotWsBridge {
   private activeClosers = new Set<() => void>();
   private sendFn: ((text: string) => void) | null = null;
   private connected = false;
+  private closedManually = false;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     config: OneBotConnectionConfig,
@@ -976,11 +983,71 @@ export class OneBotWsBridge {
   }
 
   async connect(): Promise<void> {
+    this.closedManually = false;
+    this.clearReconnectTimer();
     if (this.config.mode === "forward-ws") {
       await this.connectForwardWs();
       return;
     }
     await this.startReverseWsServer();
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private clearHeartbeatTimer(): void {
+    if (this.heartbeatTimer !== null) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+  }
+
+  private startForwardHeartbeat(socket: net.Socket): void {
+    this.clearHeartbeatTimer();
+    const intervalMs = Math.max(5_000, this.config.heartbeatIntervalMs ?? 25_000);
+    this.heartbeatTimer = setInterval(() => {
+      if (this.closedManually || !this.connected || socket.destroyed) {
+        this.clearHeartbeatTimer();
+        return;
+      }
+      try {
+        socket.write(encodeWsFrame(0x09, Buffer.from("pmx"), true));
+      } catch {
+        // Error handler on socket will drive reconnect.
+      }
+    }, intervalMs);
+    if (typeof this.heartbeatTimer.unref === "function") {
+      this.heartbeatTimer.unref();
+    }
+  }
+
+  private scheduleForwardReconnect(): void {
+    if (
+      this.closedManually ||
+      this.handlers.autoReconnect !== true ||
+      this.config.mode !== "forward-ws" ||
+      this.reconnectTimer !== null
+    ) {
+      return;
+    }
+    const baseDelay = Math.max(500, this.config.reconnectIntervalMs ?? 3_000);
+    const delay = Math.min(15_000, baseDelay * Math.pow(1.5, Math.min(this.reconnectAttempt, 4)));
+    this.reconnectAttempt += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.closedManually || this.connected) return;
+      void this.connectForwardWs().catch((err) => {
+        this.handlers.onError?.(err instanceof Error ? err : new Error(String(err)));
+        this.scheduleForwardReconnect();
+      });
+    }, Math.round(delay));
+    if (typeof this.reconnectTimer.unref === "function") {
+      this.reconnectTimer.unref();
+    }
   }
 
   sendAction(action: OneBotActionPayload): void {
@@ -1053,19 +1120,24 @@ export class OneBotWsBridge {
         }
 
         handshakeDone = true;
+        socket.setNoDelay(true);
+        socket.setKeepAlive(true, 15_000);
         this.activeSockets.add(socket);
         this.connected = true;
+        this.reconnectAttempt = 0;
 
         const wire = attachWsFrameReader(
           socket,
           true,
           (text) => this.handleIncomingText(text),
           () => {
+            this.clearHeartbeatTimer();
             this.activeSockets.delete(socket);
             this.activeClosers.delete(wire.close);
             this.connected = false;
             this.sendFn = null;
             this.handlers.onClose?.();
+            this.scheduleForwardReconnect();
           },
           (err) => {
             this.handlers.onError?.(err);
@@ -1074,6 +1146,10 @@ export class OneBotWsBridge {
 
         this.sendFn = wire.sendText;
         this.activeClosers.add(wire.close);
+        if (this.handlers.autoReconnect === true || this.config.heartbeatIntervalMs !== undefined) {
+          this.startForwardHeartbeat(socket);
+        }
+        this.handlers.onOpen?.();
 
         if (head.length > 0) {
           socket.unshift(head);
@@ -1203,6 +1279,9 @@ export class OneBotWsBridge {
   }
 
   async close(): Promise<void> {
+    this.closedManually = true;
+    this.clearReconnectTimer();
+    this.clearHeartbeatTimer();
     this.connected = false;
     this.sendFn = null;
 

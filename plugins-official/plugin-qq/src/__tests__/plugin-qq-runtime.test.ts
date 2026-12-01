@@ -15,8 +15,11 @@ import {
   buildWslBashArgs,
   buildWslDependencyProbeScript,
   buildWslLaunchSpec,
+  buildWslNeroNetMetadataScript,
+  buildWslNeroNetStatusProbeScript,
   buildWslProvisionScript,
   buildWslStopNeroNetScript,
+  buildWslTcpBridgeBashScript,
   buildWslWorkdirGuardLines,
   buildWslXvfbBlankScreenDiagScript,
   buildWslXvfbInteractScript,
@@ -33,6 +36,7 @@ import {
   NERONET_RELEASE_ASSETS,
   NeroNetRuntimeManager,
   normalizeWslScript,
+  OneBotWsBridge,
   parseRainbowConfigJson,
   parseSha256Sums,
   parseWslListVerbose,
@@ -40,14 +44,17 @@ import {
   PLUGIN_QQ_VERSION,
   pruneStaleWindowsInstallers,
   QqLogRingBuffer,
+  QqPluginRuntime,
   QqRuntimeController,
+  readNeroNetMetadataAndSecrets,
   redactSensitiveLogText,
   resolveWinNodePathForNeroNet,
   shellQuotePosix,
   toWslMountPath,
   urlHasFileExtension,
   validateWslDistroName,
-  validateWslUserName
+  validateWslUserName,
+  WslWebUiProxy
 } from "../index.js";
 
 describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
@@ -984,5 +991,202 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     assert.match(keyScript, /xdotool key --clearmodifiers Return/);
     assert.throws(() => buildWslXvfbInteractScript({ action: "click", x: -5, y: 100 }));
     assert.throws(() => buildWslXvfbInteractScript({ action: "key", key: "Return; rm -rf /" }));
+  });
+
+  test("WslWebUiProxy rewrites Host/Origin/Location headers and serves upstream NeroNet WebUI cleanly", async () => {
+    let seenHost = "";
+    let seenOrigin = "";
+    const upstream = http.createServer((req, res) => {
+      seenHost = String(req.headers.host ?? "");
+      seenOrigin = String(req.headers.origin ?? "");
+      if (req.url === "/redirect") {
+        const port = (upstream.address() as { port: number }).port;
+        res.writeHead(302, { Location: `http://127.0.0.1:${port}/dashboard` });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, host: seenHost, origin: seenOrigin }));
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+    const upstreamPort = (upstream.address() as { port: number }).port;
+    const proxy = new WslWebUiProxy({ upstreamPort, preferredLocalPort: 0 });
+    try {
+      const localUrl = await proxy.start();
+      assert.match(localUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
+
+      const res = await fetch(`${localUrl}/api/test`, {
+        headers: { Origin: localUrl }
+      });
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { ok: boolean; host: string; origin: string };
+      assert.equal(body.ok, true);
+      assert.equal(body.host, `127.0.0.1:${upstreamPort}`);
+      assert.equal(body.origin, `http://127.0.0.1:${upstreamPort}`);
+
+      const redir = await fetch(`${localUrl}/redirect`, { redirect: "manual" });
+      assert.equal(redir.status, 302);
+      assert.equal(redir.headers.get("location"), `${localUrl}/dashboard`);
+    } finally {
+      await proxy.close();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
+  test("readNeroNetMetadataAndSecrets extracts botUin, localToken, webuiPort, initialPassword & passwordChanged", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "prismux-qq-meta-"));
+    tempDirs.push(dataDir);
+    const cfgDir = join(dataDir, "config");
+    mkdirSync(cfgDir, { recursive: true });
+    writeFileSync(join(cfgDir, "runtime.json"), JSON.stringify({ webuiPort: 5199 }), "utf8");
+    writeFileSync(join(cfgDir, "local-token"), "tok-secret-123\n", "utf8");
+    writeFileSync(join(cfgDir, "webui.json"), JSON.stringify({ mustChangePassword: false }), "utf8");
+    writeFileSync(join(dataDir, "account-binding.json"), JSON.stringify({ uin: "3922300018" }), "utf8");
+    writeFileSync(join(dataDir, "webui-initial-password.txt"), "InitPass_ABC123\n", "utf8");
+
+    const first = await readNeroNetMetadataAndSecrets({
+      mode: "win-local",
+      winDataDir: dataDir
+    });
+    assert.equal(first.webuiPort, 5199);
+    assert.equal(first.botUin, "3922300018");
+    assert.equal(first.localToken, "tok-secret-123");
+    assert.equal(first.initialPassword, "InitPass_ABC123");
+    assert.equal(first.passwordChanged, false);
+
+    // After user changes password, NeroNet deletes webui-initial-password.txt while keeping webui.json
+    rmSync(join(dataDir, "webui-initial-password.txt"), { force: true });
+    const afterChange = await readNeroNetMetadataAndSecrets({
+      mode: "win-local",
+      winDataDir: dataDir
+    });
+    assert.equal(afterChange.initialPassword, null);
+    assert.equal(afterChange.passwordChanged, true);
+
+    // WSL bridge scripts always guard WORKDIR and target 127.0.0.1 loopback
+    assert.match(buildWslTcpBridgeBashScript(5099), /port: 5099/);
+    assert.match(buildWslTcpBridgeBashScript(5099), /host: "127\.0\.0\.1"/);
+    assert.match(buildWslNeroNetStatusProbeScript(5100), /port: 5100/);
+    assert.match(buildWslNeroNetMetadataScript(), /webui-initial-password\.txt/);
+  });
+
+  test("OneBotWsBridge auto-reconnects after unexpected server disconnect and configure() preserves stored accessToken", async () => {
+    let connectionCount = 0;
+    const server = http.createServer((_req, res) => {
+      res.statusCode = 426;
+      res.end("Upgrade Required");
+    });
+    const serverSockets = new Set<import("node:net").Socket>();
+    server.on("upgrade", (req, socket) => {
+      const netSock = socket as import("node:net").Socket;
+      serverSockets.add(netSock);
+      netSock.once("close", () => serverSockets.delete(netSock));
+      netSock.once("end", () => netSock.destroy());
+      netSock.once("error", () => netSock.destroy());
+      connectionCount += 1;
+      const key = String(req.headers["sec-websocket-key"] ?? "");
+      const accept = createHash("sha1")
+        .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest("base64");
+      netSock.write(
+        [
+          "HTTP/1.1 101 Switching Protocols",
+          "Upgrade: websocket",
+          "Connection: Upgrade",
+          `Sec-WebSocket-Accept: ${accept}`,
+          "",
+          ""
+        ].join("\r\n")
+      );
+      if (connectionCount === 1) {
+        // Drop first connection to simulate WSL/NeroNet transient disconnect.
+        setTimeout(() => netSock.destroy(), 30);
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const wsPort = (server.address() as { port: number }).port;
+
+    let openCount = 0;
+    let closeCount = 0;
+    const bridge = new OneBotWsBridge(
+      {
+        mode: "forward-ws",
+        wsUrl: `ws://127.0.0.1:${wsPort}`,
+        ownerQqId: "10001",
+        authorizedGroups: [],
+        reconnectIntervalMs: 120,
+        heartbeatIntervalMs: 5000
+      },
+      {
+        autoReconnect: true,
+        onOpen: () => {
+          openCount += 1;
+        },
+        onClose: () => {
+          closeCount += 1;
+        }
+      }
+    );
+    try {
+      await bridge.connect();
+      const deadline = Date.now() + 4000;
+      while (openCount < 2 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      assert.ok(openCount >= 2, `Expected auto-reconnect openCount >= 2, got ${openCount}`);
+      assert.ok(closeCount >= 1);
+      assert.equal(bridge.isConnected(), true);
+    } finally {
+      await bridge.close();
+      for (const s of serverSockets) s.destroy();
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    // Verify QqPluginRuntime.configure() preserves accessToken when omitted in UI save payload
+    const dataDir = mkdtempSync(join(tmpdir(), "prismux-qq-cfg-"));
+    tempDirs.push(dataDir);
+    const credMap = new Map<string, string>();
+    const runtime = new QqPluginRuntime(
+      {
+        manifest,
+        realm: "daemon",
+        distribution: "managed",
+        dataDir,
+        logger: { info: () => {}, warn: () => {}, error: () => {} },
+        effect: () => {},
+        credentials: {
+          get: async (k) => credMap.get(k) ?? null,
+          set: async (k, v) => {
+            credMap.set(k, v);
+          },
+          delete: async (k) => {
+            credMap.delete(k);
+          }
+        }
+      },
+      { pluginDataDir: dataDir, autoAdoptRunning: false }
+    );
+    try {
+      const saved1 = await runtime.configure({
+        mode: "forward-ws",
+        wsUrl: "ws://127.0.0.1:3021",
+        ownerQqId: "1661715118",
+        authorizedGroups: [],
+        accessToken: "super-secret-neronet-token"
+      });
+      assert.equal(saved1.hasAccessToken, true);
+
+      const saved2 = await runtime.configure({
+        mode: "forward-ws",
+        wsUrl: "ws://127.0.0.1:3021",
+        ownerQqId: "1661715118",
+        authorizedGroups: ["987654321"]
+      });
+      assert.equal(saved2.hasAccessToken, true);
+      assert.deepEqual(saved2.authorizedGroups, ["987654321"]);
+    } finally {
+      await runtime.dispose();
+    }
   });
 });

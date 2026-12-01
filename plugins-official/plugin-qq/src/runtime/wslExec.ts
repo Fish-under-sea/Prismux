@@ -138,6 +138,26 @@ export function spawnWslBashScript(
 }
 
 /**
+ * Spawns a non-login bash command inside WSL via `--exec bash -c <script>`
+ * leaving `stdin` and `stdout` open as clean binary pipes (e.g. for TCP tunneling
+ * into WSL loopback ports without login-shell stdout noise).
+ */
+export function spawnWslStdioPipe(options: {
+  readonly distro: string;
+  readonly script: string;
+}): NodeChildProcess.ChildProcess {
+  const distro = validateWslDistroName(options.distro);
+  const child = NodeChildProcess.spawn("wsl.exe", ["-d", distro, "--exec", "bash", "-c", options.script], {
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+  child.stdin?.on("error", () => {
+    // Ignore EPIPE on peer close.
+  });
+  return child;
+}
+
+/**
  * Executes a bash script inside WSL via `--exec bash -l -s` + stdin and
  * resolves with its captured stdout/stderr.
  */
