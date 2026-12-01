@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpCircleIcon,
   CheckCircle2Icon,
@@ -11,6 +11,8 @@ import {
   LayersIcon,
   LaptopIcon,
   Loader2Icon,
+  Maximize2Icon,
+  MousePointerClickIcon,
   PlayIcon,
   QrCodeIcon,
   RefreshCwIcon,
@@ -21,17 +23,38 @@ import {
   SquareIcon,
   TerminalIcon,
   Trash2Icon,
+  ZoomInIcon,
+  ZoomOutIcon,
 } from "lucide-react";
 
 import { cn } from "../../../../lib/utils";
 import { SettingsPageContainer } from "../../../../components/settings/settingsLayout";
 import { Button } from "../../../../components/ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogPopup,
+  DialogTitle,
+} from "../../../../components/ui/dialog";
 import { Input } from "../../../../components/ui/input";
 import { Switch } from "../../../../components/ui/switch";
 import { toastManager } from "../../../../components/ui/toast";
 import { useOptionalPrismuxRuntime } from "../../../PrismuxRuntimeProvider";
 import { resolvePrismuxLogoSrc } from "../../../PrismuxBootSplash";
 import { comparePluginSemver } from "../pluginCenterModel";
+import {
+  computeActiveGuideStep,
+  computeInitialModeConfirmed,
+  computeNextManualOverrideOnCardClick,
+  getDefaultCardOriginPercent,
+  mapVirtualScreenClickToX11,
+  resolveStepDrawerTarget,
+  type QqExpandableStep,
+  type QqGuideStep,
+  type QqManualStepOverride,
+  type QqVirtualScreenBounds,
+} from "./qqGuideStepperModel";
 
 type QqRuntimeMode = "win-local" | "win-isolated" | "wsl-linux";
 
@@ -58,6 +81,7 @@ interface WslDependencyReport {
   readonly hasLinuxQq: boolean;
   readonly hasCaptureTool: boolean;
   readonly hasNeroNet: boolean;
+  readonly linuxQqMissingLibs?: readonly string[];
 }
 
 interface QqModeAvailability {
@@ -91,6 +115,8 @@ interface QqQrSnapshot {
   readonly expiresAt: number | null;
   readonly targetPid: number | null;
   readonly hintAutoLogin: boolean;
+  readonly screenBounds?: QqVirtualScreenBounds | null;
+  readonly interactive?: boolean;
 }
 
 interface QqModeSettings {
@@ -231,8 +257,28 @@ export function QqBotPluginWorkspace() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [outdatedPluginNotice, setOutdatedPluginNotice] = useState<string | null>(null);
-  const [licenseDetailsExpanded, setLicenseDetailsExpanded] = useState(false);
   const [wslManualHint, setWslManualHint] = useState<string | null>(null);
+
+  // Progressive disclosure stepper state (Steps 1 -> 2 -> 3 auto-fold into their owning cards)
+  const [modeConfirmed, setModeConfirmed] = useState(true);
+  const modeConfirmedHydratedRef = useRef(false);
+  const [manualStepOverride, setManualStepOverride] = useState<QqManualStepOverride>(null);
+  const [mountedStep, setMountedStep] = useState<QqExpandableStep | null>(null);
+  const [drawerState, setDrawerState] = useState<"closed" | "opening" | "open" | "closing">("closed");
+  const [drawerOriginX, setDrawerOriginX] = useState<string>("12.5%");
+  const stepperCardRefs = useRef<Partial<Record<QqGuideStep, HTMLButtonElement | null>>>({});
+  const drawerHostRef = useRef<HTMLDivElement | null>(null);
+  const qrSectionRef = useRef<HTMLElement | null>(null);
+
+  // Zoomable interactive virtual screen lightbox state
+  const [qrLightboxOpen, setQrLightboxOpen] = useState(false);
+  const [qrLightboxZoomed, setQrLightboxZoomed] = useState(false);
+  const [qrInteractBusy, setQrInteractBusy] = useState(false);
+  const [clickRipple, setClickRipple] = useState<{
+    readonly id: number;
+    readonly pctX: number;
+    readonly pctY: number;
+  } | null>(null);
 
   // Editable OneBot routing form state
   const [ownerQqId, setOwnerQqId] = useState("10001");
@@ -262,6 +308,16 @@ export function QqBotPluginWorkspace() {
       ]);
       setStatus(statusRes);
       setLogs(Array.isArray(logsRes.logs) ? logsRes.logs : []);
+      if (!modeConfirmedHydratedRef.current && statusRes?.runtime) {
+        modeConfirmedHydratedRef.current = true;
+        setModeConfirmed(
+          computeInitialModeConfirmed({
+            licenseAccepted: statusRes.runtime.settings.licenseAccepted === true,
+            isInstanceRunning:
+              statusRes.runtime.phase === "ready" || statusRes.wsConnected === true,
+          }),
+        );
+      }
       if (!configHydrated && statusRes?.config) {
         setOwnerQqId(statusRes.config.ownerQqId || "10001");
         setGroupsText((statusRes.config.authorizedGroups ?? []).join(", "));
@@ -500,11 +556,21 @@ export function QqBotPluginWorkspace() {
   );
 
   const handleSelectMode = async (mode: QqRuntimeMode) => {
+    const title = MODE_CARDS.find((c) => c.mode === mode)?.title ?? mode;
+    if (mode === activeMode) {
+      // Confirming the currently highlighted mode still folds Step 1 back into Card 1
+      // and advances progressive disclosure to the next pending step.
+      setModeConfirmed(true);
+      setManualStepOverride(null);
+      setFeedback({ tone: "ok", text: `已确认使用「${title}」` });
+      return;
+    }
     await runAction(`mode:${mode}`, async () => {
       await postJson(`${API_BASE}/mode/settings`, { activeMode: mode });
       const defaultPort = mode === "win-isolated" ? 3011 : mode === "wsl-linux" ? 3021 : 3001;
       setWsUrl(`ws://127.0.0.1:${defaultPort}`);
-      const title = MODE_CARDS.find((c) => c.mode === mode)?.title ?? mode;
+      setModeConfirmed(true);
+      setManualStepOverride(null);
       setFeedback({ tone: "ok", text: `已切换至「${title}」` });
     });
   };
@@ -512,9 +578,7 @@ export function QqBotPluginWorkspace() {
   const handleAcceptLicense = async (accepted: boolean) => {
     await runAction("license", async () => {
       await postJson(`${API_BASE}/license/accept`, { accepted });
-      if (accepted) {
-        setLicenseDetailsExpanded(false);
-      }
+      setManualStepOverride(null);
       const text = accepted
         ? "已确认 PolyForm Noncommercial 1.0.0 许可与风控须知，现可按需补齐当前模式依赖。"
         : "已撤回许可确认。";
@@ -647,6 +711,46 @@ export function QqBotPluginWorkspace() {
     });
   };
 
+  const handleVirtualScreenClick = async (event: MouseEvent<HTMLImageElement>) => {
+    if (activeMode !== "wsl-linux" || qrInteractBusy || busyAction !== null) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const mapped = mapVirtualScreenClickToX11({
+      clientX: event.clientX,
+      clientY: event.clientY,
+      rectLeft: rect.left,
+      rectTop: rect.top,
+      rectWidth: rect.width,
+      rectHeight: rect.height,
+      bounds: qr?.screenBounds ?? null,
+    });
+    if (!mapped) return;
+
+    const rippleId = Date.now();
+    setClickRipple({ id: rippleId, pctX: mapped.pctX, pctY: mapped.pctY });
+    setQrInteractBusy(true);
+    try {
+      await postJson(`${API_BASE}/qr/interact`, {
+        action: "click",
+        x: mapped.x,
+        y: mapped.y,
+      });
+      await loadStatusAndLogs();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setFeedback({ tone: "error", text: msg });
+      toastManager.add({
+        type: "error",
+        title: "虚拟屏点击未生效",
+        description: msg,
+      });
+    } finally {
+      setQrInteractBusy(false);
+      window.setTimeout(() => {
+        setClickRipple((prev) => (prev?.id === rippleId ? null : prev));
+      }, 650);
+    }
+  };
+
   const handleSaveOneBotConfig = async () => {
     await runAction("save-config", async () => {
       const authorizedGroups = groupsText
@@ -713,7 +817,10 @@ export function QqBotPluginWorkspace() {
         },
         {
           id: "wsl-qq",
-          label: "WSL 内已安装 Linux 版官方 QQ",
+          label:
+            (wslReport?.linuxQqMissingLibs?.length ?? 0) > 0
+              ? `WSL 内 Linux QQ 缺少系统运行库（${wslReport!.linuxQqMissingLibs!.join(", ")}）`
+              : "WSL 内已安装 Linux 版官方 QQ",
           ready: wslReport?.hasLinuxQq === true,
         },
         {
@@ -767,15 +874,179 @@ export function QqBotPluginWorkspace() {
     activeModeAvailability?.readiness === "ready" ||
     (activeDepsChecklist.length > 0 && activeDepsChecklist.every((item) => item.ready));
   const isInstanceRunning = phase === "ready" || status?.wsConnected === true;
-  const currentGuideStep: 1 | 2 | 3 | 4 = !licenseAccepted
-    ? 2
-    : !allActiveDepsReady
-      ? 3
-      : 4;
+  const currentGuideStep: QqGuideStep = computeActiveGuideStep({
+    modeConfirmed,
+    licenseAccepted,
+    allActiveDepsReady,
+  });
+  const desiredStep = resolveStepDrawerTarget({
+    currentGuideStep,
+    manualOverride: manualStepOverride,
+  });
   const canStartInstance =
     licenseAccepted && allActiveDepsReady && busyAction === null && !isInstallingNow;
   const displayedPluginVersion = status?.pluginVersion ?? installedPluginVersion;
   const effectiveWslManualHint = wslManualHint ?? status?.runtime.lastProvisionManualHint ?? null;
+
+  const measureCardOriginX = (step: QqExpandableStep): string => {
+    const cardEl = stepperCardRefs.current[step];
+    const hostEl = drawerHostRef.current;
+    if (cardEl && hostEl) {
+      const cardRect = cardEl.getBoundingClientRect();
+      const hostRect = hostEl.getBoundingClientRect();
+      if (hostRect.width > 0) {
+        const rawX = cardRect.left + cardRect.width / 2 - hostRect.left;
+        const clamped = Math.max(24, Math.min(hostRect.width - 24, Math.round(rawX)));
+        return `${clamped}px`;
+      }
+    }
+    return getDefaultCardOriginPercent(step);
+  };
+
+  // Automatically release manual override & fold Step 3 back into Card 3 once all deps finish installing.
+  const prevAllDepsReadyRef = useRef(allActiveDepsReady);
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- auto-folds Step 3 back into its card when dependencies transition to ready
+  useEffect(() => {
+    if (!prevAllDepsReadyRef.current && allActiveDepsReady && !isInstallingNow) {
+      setManualStepOverride((prev) => (prev === 3 ? null : prev));
+    }
+    prevAllDepsReadyRef.current = allActiveDepsReady;
+  }, [allActiveDepsReady, isInstallingNow]);
+
+  // Choreograph two-phase progressive disclosure animation:
+  // closing panel folds back UP into its owning card before the next step blooms OUT of its card.
+  const mountedStepRef = useRef<QqExpandableStep | null>(null);
+  const drawerStateRef = useRef<"closed" | "opening" | "open" | "closing">("closed");
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- coordinates timed CSS collapse/expand handoff between stepper cards
+  useEffect(() => {
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    let closeTimer: number | null = null;
+    let raf1: number | null = null;
+    let raf2: number | null = null;
+
+    const openStepFromCard = (step: QqExpandableStep) => {
+      setDrawerOriginX(measureCardOriginX(step));
+      mountedStepRef.current = step;
+      setMountedStep(step);
+      if (prefersReducedMotion) {
+        drawerStateRef.current = "open";
+        setDrawerState("open");
+        return;
+      }
+      drawerStateRef.current = "opening";
+      setDrawerState("opening");
+      raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => {
+          setDrawerOriginX(measureCardOriginX(step));
+          drawerStateRef.current = "open";
+          setDrawerState("open");
+        });
+      });
+    };
+
+    const currentMounted = mountedStepRef.current;
+    if (desiredStep === currentMounted) {
+      if (desiredStep !== null) {
+        setDrawerOriginX(measureCardOriginX(desiredStep));
+        if (drawerStateRef.current !== "open") {
+          drawerStateRef.current = "open";
+          setDrawerState("open");
+        }
+      }
+      return;
+    }
+
+    if (currentMounted === null) {
+      if (desiredStep !== null) {
+        openStepFromCard(desiredStep);
+      }
+    } else if (prefersReducedMotion) {
+      if (desiredStep === null) {
+        drawerStateRef.current = "closed";
+        mountedStepRef.current = null;
+        setDrawerState("closed");
+        setMountedStep(null);
+      } else {
+        openStepFromCard(desiredStep);
+      }
+    } else {
+      // Phase 1: fold current panel back into its owning card
+      setDrawerOriginX(measureCardOriginX(currentMounted));
+      drawerStateRef.current = "closing";
+      setDrawerState("closing");
+      closeTimer = window.setTimeout(() => {
+        if (desiredStep === null) {
+          drawerStateRef.current = "closed";
+          mountedStepRef.current = null;
+          setDrawerState("closed");
+          setMountedStep(null);
+        } else {
+          // Phase 2: emerge next panel out from its owning card
+          openStepFromCard(desiredStep);
+        }
+      }, 220);
+    }
+
+    return () => {
+      if (closeTimer !== null) window.clearTimeout(closeTimer);
+      if (raf1 !== null) window.cancelAnimationFrame(raf1);
+      if (raf2 !== null) window.cancelAnimationFrame(raf2);
+    };
+  }, [desiredStep]);
+
+  // Keep caret & transform-origin aligned with the owning card if viewport width changes.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- updates dynamic card-anchor pixel offset on window resize
+  useEffect(() => {
+    if (mountedStep === null) return;
+    const onResize = () => {
+      setDrawerOriginX(measureCardOriginX(mountedStep));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [mountedStep]);
+
+  // Auto-close zoomed virtual screen lightbox once QQ finishes login, and live-refresh while open.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- closes QR lightbox automatically when QQ transitions online
+  useEffect(() => {
+    if (qrLightboxOpen && qr?.phase === "online") {
+      setQrLightboxOpen(false);
+    }
+  }, [qr?.phase, qrLightboxOpen]);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- live-polls virtual screen frames while user has the zoom modal open
+  useEffect(() => {
+    if (!qrLightboxOpen || !daemon) return;
+    if (phase !== "waiting_login" && phase !== "starting") return;
+    const timer = window.setInterval(() => {
+      if (qrInteractBusy || busyAction !== null) return;
+      void postJson(`${API_BASE}/qr/refresh`, {})
+        .then(() => loadStatusAndLogs())
+        .catch(() => undefined);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [busyAction, daemon, loadStatusAndLogs, phase, postJson, qrInteractBusy, qrLightboxOpen]);
+
+  const handleStepperCardClick = (step: QqGuideStep) => {
+    const nextOverride = computeNextManualOverrideOnCardClick({
+      clickedStep: step,
+      currentlyOpenStep: desiredStep,
+    });
+    setManualStepOverride(nextOverride);
+    if (step === 4) {
+      const reduced =
+        typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      qrSectionRef.current?.scrollIntoView({
+        behavior: reduced ? "auto" : "smooth",
+        block: "nearest",
+      });
+    }
+  };
 
   return (
     <SettingsPageContainer>
@@ -833,11 +1104,13 @@ export function QqBotPluginWorkspace() {
                 variant={currentGuideStep === 4 ? "default" : "outline"}
                 disabled={!canStartInstance}
                 title={
-                  !licenseAccepted
-                    ? "请先完成第 2 步：确认非商业许可"
-                    : !allActiveDepsReady
-                      ? "请先完成第 3 步：补齐当前模式依赖"
-                      : "启动 QQBOT 实例并准备扫码"
+                  !modeConfirmed
+                    ? "请先完成第 1 步：选择运行模式"
+                    : !licenseAccepted
+                      ? "请先完成第 2 步：确认非商业许可"
+                      : !allActiveDepsReady
+                        ? "请先完成第 3 步：补齐当前模式依赖"
+                        : "启动 QQBOT 实例并准备扫码"
                 }
                 className="active:scale-[0.98] transition-transform"
                 onClick={() => void handleStart()}
@@ -889,74 +1162,472 @@ export function QqBotPluginWorkspace() {
           </div>
         </section>
 
-        {/* 4-Step Guided Onboarding Progress Bar */}
-        <section
-          aria-label="QQBOT 安装与启动步骤"
-          data-qq-guide-stepper="true"
-          className="pmx-step-card rounded-2xl px-4 py-3"
-        >
-          <ol className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-            {(
-              [
-                { step: 1, title: "选择运行模式", done: true, detail: activeModeCard.title },
-                {
-                  step: 2,
-                  title: "确认非商业许可",
-                  done: licenseAccepted,
-                  detail: licenseAccepted ? "已同意" : "待确认",
-                },
-                {
-                  step: 3,
-                  title: "补齐当前模式依赖",
-                  done: allActiveDepsReady,
-                  detail: allActiveDepsReady
-                    ? "依赖已齐"
-                    : `待完成 ${activeDepsChecklist.filter((d) => !d.ready).length} 项`,
-                },
-                {
-                  step: 4,
-                  title: "启动并扫码登录",
-                  done: isInstanceRunning,
-                  detail: isInstanceRunning ? "已在线" : currentGuideStep === 4 ? "可立即启动" : "等待前序完成",
-                },
-              ] as const
-            ).map((item) => {
-              const isCurrent = !item.done && currentGuideStep === item.step;
-              return (
-                <li
-                  key={item.step}
-                  data-guide-step={item.step}
-                  data-guide-current={isCurrent ? "true" : "false"}
-                  className={cn(
-                    "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-xs transition-colors",
-                    item.done
-                      ? "border-emerald-500/30 bg-emerald-500/8 text-foreground"
-                      : isCurrent
-                        ? "border-primary/60 bg-primary/10 text-foreground"
-                        : "border-border/50 bg-background/30 text-muted-foreground",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
-                      item.done
-                        ? "bg-emerald-500/20 text-emerald-400"
-                        : isCurrent
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-muted text-muted-foreground",
-                    )}
+        {/* 4-Step Interactive Progressive-Disclosure Stepper + Card-Anchored Animated Drawer */}
+        <div className="space-y-2.5">
+          <section
+            aria-label="QQBOT 安装与启动步骤"
+            data-qq-guide-stepper="true"
+            className="pmx-step-card rounded-2xl px-4 py-3"
+          >
+            <ol className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {(
+                [
+                  {
+                    step: 1 as const,
+                    title: "选择运行模式",
+                    done: modeConfirmed,
+                    detail: activeModeCard.title,
+                  },
+                  {
+                    step: 2 as const,
+                    title: "确认非商业许可",
+                    done: licenseAccepted,
+                    detail: licenseAccepted ? "已同意" : "待确认",
+                  },
+                  {
+                    step: 3 as const,
+                    title: "补齐当前模式依赖",
+                    done: allActiveDepsReady,
+                    detail: allActiveDepsReady
+                      ? "依赖已齐"
+                      : `待完成 ${activeDepsChecklist.filter((d) => !d.ready).length} 项`,
+                  },
+                  {
+                    step: 4 as const,
+                    title: "启动并扫码登录",
+                    done: isInstanceRunning,
+                    detail: isInstanceRunning
+                      ? "已在线"
+                      : currentGuideStep === 4
+                        ? "可立即启动"
+                        : "等待前序完成",
+                  },
+                ] as const
+              ).map((item) => {
+                const isCurrent = !item.done && currentGuideStep === item.step;
+                const isExpanded = item.step !== 4 && desiredStep === item.step;
+                const canToggleDrawer = item.step !== 4;
+                return (
+                  <li
+                    key={item.step}
+                    data-guide-step={item.step}
+                    data-guide-current={isCurrent ? "true" : "false"}
+                    data-guide-expanded={isExpanded ? "true" : "false"}
                   >
-                    {item.done ? "✓" : item.step}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate font-medium">{item.title}</div>
-                    <div className="truncate text-[11px] text-muted-foreground">{item.detail}</div>
+                    <button
+                      ref={(el) => {
+                        stepperCardRefs.current[item.step] = el;
+                      }}
+                      type="button"
+                      aria-expanded={canToggleDrawer ? isExpanded : undefined}
+                      aria-current={isCurrent ? "step" : undefined}
+                      title={
+                        canToggleDrawer
+                          ? isExpanded
+                            ? `点击收起「${item.title}」`
+                            : `点击展开「${item.title}」`
+                          : "定位到下方启动与扫码控制台"
+                      }
+                      onClick={() => handleStepperCardClick(item.step)}
+                      className={cn(
+                        "group flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-all duration-150 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        isExpanded
+                          ? "border-primary/70 bg-primary/14 text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--pmx-accent,var(--primary))_35%,transparent)]"
+                          : item.done
+                            ? "border-emerald-500/30 bg-emerald-500/8 text-foreground hover:border-emerald-500/55 hover:bg-emerald-500/12"
+                            : isCurrent
+                              ? "border-primary/60 bg-primary/10 text-foreground hover:border-primary/80"
+                              : "border-border/50 bg-background/30 text-muted-foreground hover:border-border hover:text-foreground",
+                      )}
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={cn(
+                            "flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold transition-colors",
+                            item.done
+                              ? "bg-emerald-500/20 text-emerald-400"
+                              : isCurrent || isExpanded
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-muted text-muted-foreground",
+                          )}
+                        >
+                          {item.done ? "✓" : item.step}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{item.title}</div>
+                          <div className="truncate text-[11px] text-muted-foreground">{item.detail}</div>
+                        </div>
+                      </div>
+                      {canToggleDrawer ? (
+                        <ChevronDownIcon
+                          className={cn(
+                            "size-3.5 shrink-0 text-muted-foreground/75 transition-transform duration-200 group-hover:text-foreground",
+                            isExpanded && "rotate-180 text-primary",
+                          )}
+                        />
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+
+          {/* Animated Card-Anchored Progressive Disclosure Drawer (Steps 1 / 2 / 3) */}
+          <div
+            ref={drawerHostRef}
+            data-qq-step-drawer-host="true"
+            data-active-drawer-step={mountedStep ?? "none"}
+            data-drawer-state={drawerState}
+            style={{ "--pmx-step-origin-x": drawerOriginX } as CSSProperties}
+            className="pmx-qq-step-collapse"
+          >
+            <div className="pmx-qq-step-collapse-inner">
+              {mountedStep !== null ? (
+                <div className="pt-1.5">
+                  <div className="pmx-qq-step-surface">
+                    <span className="pmx-qq-step-caret" aria-hidden="true" />
+
+                    {/* Step 1: Three-Mode Selector */}
+                    {mountedStep === 1 ? (
+                      <section
+                        data-qq-step1-panel="true"
+                        className="pmx-step-card space-y-3 rounded-2xl p-4 sm:p-5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h2 className="text-sm font-semibold text-foreground">
+                              第 1 步 · 选择运行模式（三模式合一）
+                            </h2>
+                            <span className="text-xs text-muted-foreground">
+                              选择后将自动收起至上方卡片并展开下一步；随时可点击顶部「选择运行模式」卡片切换
+                            </span>
+                          </div>
+                          {modeConfirmed ? (
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              onClick={() => setManualStepOverride("collapsed")}
+                            >
+                              <ChevronUpIcon className="size-3.5" />
+                              收起
+                            </Button>
+                          ) : null}
+                        </div>
+                        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+                          {MODE_CARDS.map((card) => {
+                            const Icon = card.icon;
+                            const selected = activeMode === card.mode;
+                            const availability = envReport?.modes[card.mode];
+                            const readinessBadge =
+                              availability?.readiness === "ready"
+                                ? { label: "环境就绪", cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/35" }
+                                : availability?.readiness === "needs_setup"
+                                  ? { label: "需补齐依赖", cls: "bg-amber-500/15 text-amber-400 border-amber-500/35" }
+                                  : availability?.readiness === "unavailable"
+                                    ? { label: "当前不可用", cls: "bg-muted text-muted-foreground border-border/60" }
+                                    : { label: "检测中…", cls: "bg-muted text-muted-foreground border-border/60" };
+
+                            return (
+                              <div
+                                key={card.mode}
+                                role="button"
+                                tabIndex={0}
+                                data-qq-mode-card={card.mode}
+                                data-selected={selected ? "true" : "false"}
+                                aria-pressed={selected}
+                                onClick={() => {
+                                  if (busyAction === null) void handleSelectMode(card.mode);
+                                }}
+                                onKeyDown={(e) => {
+                                  if ((e.key === "Enter" || e.key === " ") && busyAction === null) {
+                                    e.preventDefault();
+                                    void handleSelectMode(card.mode);
+                                  }
+                                }}
+                                style={
+                                  selected
+                                    ? {
+                                        borderColor: "var(--pmx-accent, var(--primary))",
+                                        backgroundImage:
+                                          "linear-gradient(145deg, color-mix(in srgb, var(--pmx-accent, var(--primary)) 15%, transparent) 0%, color-mix(in srgb, var(--pmx-accent, var(--primary)) 4%, transparent) 55%, transparent 100%)",
+                                        boxShadow:
+                                          "0 0 0 1px color-mix(in srgb, var(--pmx-accent, var(--primary)) 45%, transparent), 0 10px 26px -14px color-mix(in srgb, var(--pmx-accent, var(--primary)) 55%, transparent)",
+                                      }
+                                    : undefined
+                                }
+                                className={cn(
+                                  "pmx-step-card relative flex cursor-pointer flex-col gap-2.5 overflow-hidden rounded-2xl border p-4 text-left transition-all duration-150 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                                  !selected && "opacity-85 hover:opacity-100 hover:border-foreground/25",
+                                )}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <span
+                                      className="flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors"
+                                      style={
+                                        selected
+                                          ? {
+                                              backgroundColor: "color-mix(in srgb, var(--pmx-accent, var(--primary)) 22%, transparent)",
+                                              color: "var(--pmx-accent-text, var(--primary))",
+                                            }
+                                          : {
+                                              backgroundColor: "color-mix(in srgb, var(--foreground) 8%, transparent)",
+                                              color: "var(--muted-foreground)",
+                                            }
+                                      }
+                                    >
+                                      <Icon className="size-4" />
+                                    </span>
+                                    <div className="min-w-0">
+                                      <div className="truncate text-sm font-semibold text-foreground">
+                                        {card.title}
+                                      </div>
+                                      <div className="truncate text-[11px] text-muted-foreground">{card.badge}</div>
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={cn(
+                                      "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                                      readinessBadge.cls,
+                                    )}
+                                  >
+                                    {readinessBadge.label}
+                                  </span>
+                                </div>
+                                <p className="text-xs leading-relaxed text-muted-foreground">{card.desc}</p>
+                                {availability ? (
+                                  <div className="mt-auto flex items-center justify-between gap-2 border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
+                                    <span className="line-clamp-2">{availability.summary}</span>
+                                    {selected ? (
+                                      <span className="shrink-0 font-medium text-primary">
+                                        {modeConfirmed ? "点击确认收起" : "点击确认"}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </section>
+                    ) : null}
+
+                    {/* Step 2: License Gate */}
+                    {mountedStep === 2 ? (
+                      <section
+                        data-qq-step2-panel="true"
+                        className="pmx-step-card rounded-2xl p-4 sm:p-5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                              <ShieldCheckIcon className="size-4 text-primary" />
+                              <span>第 2 步 · NeroNet 按需运行时与非商业许可确认</span>
+                            </div>
+                            <p className="text-xs leading-relaxed text-muted-foreground">
+                              {attribution.nonCommercialSummary}
+                            </p>
+                            <p className="text-xs leading-relaxed text-amber-400/90">
+                              {attribution.riskNotice}
+                            </p>
+                          </div>
+                          <div className="flex flex-col items-end gap-2">
+                            <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs">
+                              <Switch
+                                checked={licenseAccepted}
+                                disabled={busyAction !== null}
+                                onCheckedChange={(checked) => void handleAcceptLicense(Boolean(checked))}
+                              />
+                              <span className="font-medium text-foreground">
+                                我已阅读并同意 PolyForm 非商业许可与账号风险须知
+                              </span>
+                            </label>
+                            {licenseAccepted ? (
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setManualStepOverride("collapsed")}
+                              >
+                                <ChevronUpIcon className="size-3.5" />
+                                收起
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+                      </section>
+                    ) : null}
+
+                    {/* Step 3: Focused Dependency Preparation for Selected Mode */}
+                    {mountedStep === 3 ? (
+                      <section
+                        data-qq-step3-deps="true"
+                        className="pmx-step-card space-y-3.5 rounded-2xl p-5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <h2 className="text-sm font-semibold text-foreground">
+                              第 3 步 · 补齐「{activeModeCard.title}」所需依赖
+                            </h2>
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              {allActiveDepsReady
+                                ? "当前模式的全部依赖已准备完毕，可直接点击右上角「启动实例」并扫码登录。"
+                                : "按下方清单补齐缺失项后将自动收起并进入第 4 步，所有组件均隔离存放在插件自有目录中。"}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {activeMode === "wsl-linux" ? (
+                              <Button
+                                size="sm"
+                                variant={currentGuideStep === 3 ? "default" : "outline"}
+                                disabled={busyAction !== null || isInstallingNow || !licenseAccepted}
+                                title={
+                                  !licenseAccepted
+                                    ? "请先完成第 2 步同意许可"
+                                    : isInstallingNow
+                                      ? "后台正在部署 WSL 依赖，请等待完成"
+                                      : undefined
+                                }
+                                className="active:scale-[0.98] transition-transform"
+                                onClick={() => void handleProvisionWsl()}
+                              >
+                                {busyAction === "provision-wsl" || isInstallingNow ? (
+                                  <Loader2Icon className="size-3.5 animate-spin" />
+                                ) : (
+                                  <DownloadCloudIcon className="size-3.5" />
+                                )}
+                                {busyAction === "provision-wsl" || isInstallingNow
+                                  ? "正在自动补齐 WSL 依赖…"
+                                  : allActiveDepsReady
+                                    ? "重新校验 WSL 依赖"
+                                    : "一键补齐 WSL 全部依赖"}
+                              </Button>
+                            ) : !allActiveDepsReady ? (
+                              <Button
+                                size="sm"
+                                variant={currentGuideStep === 3 ? "default" : "outline"}
+                                disabled={busyAction !== null || isInstallingNow || !licenseAccepted}
+                                title={!licenseAccepted ? "请先完成第 2 步同意许可" : undefined}
+                                className="active:scale-[0.98] transition-transform"
+                                onClick={() => void handleProvisionWindowsDeps()}
+                              >
+                                {busyAction === "provision-win-all" || isInstallingNow ? (
+                                  <Loader2Icon className="size-3.5 animate-spin" />
+                                ) : (
+                                  <DownloadCloudIcon className="size-3.5" />
+                                )}
+                                {busyAction === "provision-win-all" || isInstallingNow
+                                  ? "正在自动补齐依赖…"
+                                  : "一键补齐 Windows 全部依赖"}
+                              </Button>
+                            ) : null}
+                            {allActiveDepsReady ? (
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setManualStepOverride("collapsed")}
+                              >
+                                <ChevronUpIcon className="size-3.5" />
+                                收起
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <ul className="space-y-2">
+                          {activeDepsChecklist.map((dep, idx) => {
+                            const isThisBusy = dep.actionKey !== undefined && busyAction === dep.actionKey;
+                            const isFirstPendingAction =
+                              currentGuideStep === 3 &&
+                              !dep.ready &&
+                              dep.onAction !== undefined &&
+                              activeDepsChecklist.findIndex((item) => !item.ready && item.onAction !== undefined) === idx;
+                            return (
+                              <li
+                                key={dep.id}
+                                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/55 bg-background/35 px-3.5 py-2.5 text-xs"
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  {dep.ready ? (
+                                    <CheckCircle2Icon className="size-4 shrink-0 text-emerald-400" />
+                                  ) : (
+                                    <CircleIcon className="size-4 shrink-0 text-amber-400/90" />
+                                  )}
+                                  <span className={dep.ready ? "text-foreground" : "font-medium text-foreground"}>
+                                    {dep.label}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  {dep.ready ? (
+                                    <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
+                                      已就绪
+                                    </span>
+                                  ) : dep.onAction ? (
+                                    <Button
+                                      size="xs"
+                                      variant={isFirstPendingAction ? "default" : "outline"}
+                                      disabled={busyAction !== null || Boolean(dep.disabledReason)}
+                                      title={dep.disabledReason}
+                                      className="active:scale-[0.98] transition-transform"
+                                      onClick={dep.onAction}
+                                    >
+                                      {isThisBusy ? (
+                                        <Loader2Icon className="size-3.5 animate-spin" />
+                                      ) : (
+                                        <DownloadCloudIcon className="size-3.5" />
+                                      )}
+                                      {isThisBusy ? (dep.busyLabel ?? "处理中…") : dep.actionLabel}
+                                    </Button>
+                                  ) : (
+                                    <span className="rounded-full border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-400">
+                                      待安装
+                                    </span>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+
+                        {installProgress && (installProgress.active || installProgress.phase === "error") ? (
+                          <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="flex items-center gap-2 text-foreground">
+                                {installProgress.active ? (
+                                  <Loader2Icon className="size-3.5 animate-spin text-primary" />
+                                ) : null}
+                                {installProgress.message}
+                              </span>
+                              <span className="font-mono tabular-nums text-muted-foreground">
+                                {installProgress.percent}%
+                              </span>
+                            </div>
+                            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                              <div
+                                className="h-full rounded-full bg-primary transition-all duration-200"
+                                style={{ width: `${Math.max(4, Math.min(100, installProgress.percent))}%` }}
+                              />
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {effectiveWslManualHint ? (
+                          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">
+                            <div className="font-semibold">WSL 需要 sudo 权限完成系统包安装，请复制执行：</div>
+                            <pre className="mt-1.5 overflow-x-auto rounded bg-black/30 p-2 font-mono text-[11px] select-text">
+                              {effectiveWslManualHint}
+                            </pre>
+                          </div>
+                        ) : null}
+                      </section>
+                    ) : null}
                   </div>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
 
         {/* Outdated Plugin / 404 Self-Diagnosis Banner */}
         {outdatedPluginNotice ? (
@@ -1005,337 +1676,42 @@ export function QqBotPluginWorkspace() {
           </div>
         ) : null}
 
-        {/* Step 1: Three-Mode Selector (Zero-Shift Card Layout) */}
-        <section className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-foreground">
-              第 1 步 · 选择运行模式（三模式合一）
-            </h2>
-            <span className="text-xs text-muted-foreground">
-              点击切换下方卡片后，第 3 步会自动列出该模式专属的一键准备项
-            </span>
-          </div>
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
-            {MODE_CARDS.map((card) => {
-              const Icon = card.icon;
-              const selected = activeMode === card.mode;
-              const availability = envReport?.modes[card.mode];
-              const readinessBadge =
-                availability?.readiness === "ready"
-                  ? { label: "环境就绪", cls: "bg-emerald-500/15 text-emerald-400 border-emerald-500/35" }
-                  : availability?.readiness === "needs_setup"
-                    ? { label: "需补齐依赖", cls: "bg-amber-500/15 text-amber-400 border-amber-500/35" }
-                    : availability?.readiness === "unavailable"
-                      ? { label: "当前不可用", cls: "bg-muted text-muted-foreground border-border/60" }
-                      : { label: "检测中…", cls: "bg-muted text-muted-foreground border-border/60" };
-
-              return (
-                <div
-                  key={card.mode}
-                  role="button"
-                  tabIndex={0}
-                  data-qq-mode-card={card.mode}
-                  data-selected={selected ? "true" : "false"}
-                  aria-pressed={selected}
-                  onClick={() => {
-                    if (busyAction === null && !selected) void handleSelectMode(card.mode);
-                  }}
-                  onKeyDown={(e) => {
-                    if ((e.key === "Enter" || e.key === " ") && busyAction === null && !selected) {
-                      e.preventDefault();
-                      void handleSelectMode(card.mode);
-                    }
-                  }}
-                  style={
-                    selected
-                      ? {
-                          borderColor: "var(--pmx-accent, var(--primary))",
-                          backgroundImage:
-                            "linear-gradient(145deg, color-mix(in srgb, var(--pmx-accent, var(--primary)) 15%, transparent) 0%, color-mix(in srgb, var(--pmx-accent, var(--primary)) 4%, transparent) 55%, transparent 100%)",
-                          boxShadow:
-                            "0 0 0 1px color-mix(in srgb, var(--pmx-accent, var(--primary)) 45%, transparent), 0 10px 26px -14px color-mix(in srgb, var(--pmx-accent, var(--primary)) 55%, transparent)",
-                        }
-                      : undefined
-                  }
-                  className={cn(
-                    "pmx-step-card relative flex cursor-pointer flex-col gap-2.5 overflow-hidden rounded-2xl border p-4 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    !selected && "opacity-85 hover:opacity-100 hover:border-foreground/25",
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className="flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors"
-                        style={
-                          selected
-                            ? {
-                                backgroundColor: "color-mix(in srgb, var(--pmx-accent, var(--primary)) 22%, transparent)",
-                                color: "var(--pmx-accent-text, var(--primary))",
-                              }
-                            : {
-                                backgroundColor: "color-mix(in srgb, var(--foreground) 8%, transparent)",
-                                color: "var(--muted-foreground)",
-                              }
-                        }
-                      >
-                        <Icon className="size-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-semibold text-foreground">
-                          {card.title}
-                        </div>
-                        <div className="truncate text-[11px] text-muted-foreground">{card.badge}</div>
-                      </div>
-                    </div>
-                    <span
-                      className={cn(
-                        "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium",
-                        readinessBadge.cls,
-                      )}
-                    >
-                      {readinessBadge.label}
-                    </span>
-                  </div>
-                  <p className="text-xs leading-relaxed text-muted-foreground">{card.desc}</p>
-                  {availability ? (
-                    <div className="mt-auto border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
-                      <span className="line-clamp-2">{availability.summary}</span>
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Step 2: License Gate (Auto-collapses to compact status strip once accepted) */}
-        <section className="pmx-step-card rounded-2xl p-4 sm:p-5">
-          {licenseAccepted && !licenseDetailsExpanded ? (
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 items-center gap-2.5 text-xs">
-                <CheckCircle2Icon className="size-4 shrink-0 text-emerald-400" />
-                <span className="font-semibold text-foreground">
-                  第 2 步 · 已同意 NeroNet PolyForm 非商业许可与账号风险须知
-                </span>
-              </div>
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => setLicenseDetailsExpanded(true)}
-              >
-                <ChevronDownIcon className="size-3.5" />
-                查看条款 / 修改
-              </Button>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                  <ShieldCheckIcon className="size-4 text-primary" />
-                  <span>第 2 步 · NeroNet 按需运行时与非商业许可确认</span>
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {attribution.nonCommercialSummary}
-                </p>
-                <p className="text-xs leading-relaxed text-amber-400/90">
-                  {attribution.riskNotice}
-                </p>
-              </div>
-              <div className="flex flex-col items-end gap-2">
-                <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs">
-                  <Switch
-                    checked={licenseAccepted}
-                    disabled={busyAction !== null}
-                    onCheckedChange={(checked) => void handleAcceptLicense(Boolean(checked))}
-                  />
-                  <span className="font-medium text-foreground">
-                    我已阅读并同意 PolyForm 非商业许可与账号风险须知
-                  </span>
-                </label>
-                {licenseAccepted ? (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => setLicenseDetailsExpanded(false)}
-                  >
-                    <ChevronUpIcon className="size-3.5" />
-                    收起许可详情
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Step 3: Focused Dependency Preparation for Selected Mode (Single Primary CTA) */}
-        <section
-          data-qq-step3-deps="true"
-          className="pmx-step-card space-y-3.5 rounded-2xl p-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-foreground">
-                第 3 步 · 补齐「{activeModeCard.title}」所需依赖
-              </h2>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {allActiveDepsReady
-                  ? "当前模式的全部依赖已准备完毕，可直接点击右上角「启动实例」并扫码登录。"
-                  : "按下方清单补齐缺失项即可启动，所有组件均隔离存放在插件自有目录中。"}
-              </p>
-            </div>
-
-            {activeMode === "wsl-linux" ? (
-              <Button
-                size="sm"
-                variant={currentGuideStep === 3 ? "default" : "outline"}
-                disabled={busyAction !== null || isInstallingNow || !licenseAccepted}
-                title={
-                  !licenseAccepted
-                    ? "请先完成第 2 步同意许可"
-                    : isInstallingNow
-                      ? "后台正在部署 WSL 依赖，请等待完成"
-                      : undefined
-                }
-                className="active:scale-[0.98] transition-transform"
-                onClick={() => void handleProvisionWsl()}
-              >
-                {busyAction === "provision-wsl" || isInstallingNow ? (
-                  <Loader2Icon className="size-3.5 animate-spin" />
-                ) : (
-                  <DownloadCloudIcon className="size-3.5" />
-                )}
-                {busyAction === "provision-wsl" || isInstallingNow
-                  ? "正在自动补齐 WSL 依赖…"
-                  : allActiveDepsReady
-                    ? "重新校验 WSL 依赖"
-                    : "一键补齐 WSL 全部依赖"}
-              </Button>
-            ) : !allActiveDepsReady ? (
-              <Button
-                size="sm"
-                variant={currentGuideStep === 3 ? "default" : "outline"}
-                disabled={busyAction !== null || isInstallingNow || !licenseAccepted}
-                title={!licenseAccepted ? "请先完成第 2 步同意许可" : undefined}
-                className="active:scale-[0.98] transition-transform"
-                onClick={() => void handleProvisionWindowsDeps()}
-              >
-                {busyAction === "provision-win-all" || isInstallingNow ? (
-                  <Loader2Icon className="size-3.5 animate-spin" />
-                ) : (
-                  <DownloadCloudIcon className="size-3.5" />
-                )}
-                {busyAction === "provision-win-all" || isInstallingNow
-                  ? "正在自动补齐依赖…"
-                  : "一键补齐 Windows 全部依赖"}
-              </Button>
-            ) : null}
-          </div>
-
-          <ul className="space-y-2">
-            {activeDepsChecklist.map((dep, idx) => {
-              const isThisBusy = dep.actionKey !== undefined && busyAction === dep.actionKey;
-              const isFirstPendingAction =
-                currentGuideStep === 3 &&
-                !dep.ready &&
-                dep.onAction !== undefined &&
-                activeDepsChecklist.findIndex((item) => !item.ready && item.onAction !== undefined) === idx;
-              return (
-                <li
-                  key={dep.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/55 bg-background/35 px-3.5 py-2.5 text-xs"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    {dep.ready ? (
-                      <CheckCircle2Icon className="size-4 shrink-0 text-emerald-400" />
-                    ) : (
-                      <CircleIcon className="size-4 shrink-0 text-amber-400/90" />
-                    )}
-                    <span className={dep.ready ? "text-foreground" : "font-medium text-foreground"}>
-                      {dep.label}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    {dep.ready ? (
-                      <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
-                        已就绪
-                      </span>
-                    ) : dep.onAction ? (
-                      <Button
-                        size="xs"
-                        variant={isFirstPendingAction ? "default" : "outline"}
-                        disabled={busyAction !== null || Boolean(dep.disabledReason)}
-                        title={dep.disabledReason}
-                        className="active:scale-[0.98] transition-transform"
-                        onClick={dep.onAction}
-                      >
-                        {isThisBusy ? (
-                          <Loader2Icon className="size-3.5 animate-spin" />
-                        ) : (
-                          <DownloadCloudIcon className="size-3.5" />
-                        )}
-                        {isThisBusy ? (dep.busyLabel ?? "处理中…") : dep.actionLabel}
-                      </Button>
-                    ) : (
-                      <span className="rounded-full border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-400">
-                        待安装
-                      </span>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-
-          {installProgress && (installProgress.active || installProgress.phase === "error") ? (
-            <div className="rounded-xl border border-border/60 bg-background/40 p-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-2 text-foreground">
-                  {installProgress.active ? (
-                    <Loader2Icon className="size-3.5 animate-spin text-primary" />
-                  ) : null}
-                  {installProgress.message}
-                </span>
-                <span className="font-mono tabular-nums text-muted-foreground">
-                  {installProgress.percent}%
-                </span>
-              </div>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-primary transition-all duration-200"
-                  style={{ width: `${Math.max(4, Math.min(100, installProgress.percent))}%` }}
-                />
-              </div>
-            </div>
-          ) : null}
-
-          {effectiveWslManualHint ? (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">
-              <div className="font-semibold">WSL 需要 sudo 权限完成系统包安装，请复制执行：</div>
-              <pre className="mt-1.5 overflow-x-auto rounded bg-black/30 p-2 font-mono text-[11px] select-text">
-                {effectiveWslManualHint}
-              </pre>
-            </div>
-          ) : null}
-        </section>
-
         {/* Main Dual-Column Workbench */}
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
           {/* Left: QR Login & Mode-Specific Process / Sandbox / WSL Control */}
-          <section className="pmx-step-card flex flex-col gap-4 rounded-2xl p-5 xl:col-span-6">
+          <section
+            ref={qrSectionRef}
+            className="pmx-step-card flex flex-col gap-4 rounded-2xl p-5 xl:col-span-6"
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                 <QrCodeIcon className="size-4 text-primary" />
                 <span>扫码登录与实例控制台</span>
               </div>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={busyAction !== null}
-                onClick={() => void handleRefreshQr()}
-              >
-                <RefreshCwIcon className={cn("size-3.5", busyAction === "qr" && "animate-spin")} />
-                刷新登录画面 / 二维码
-              </Button>
+              <div className="flex items-center gap-1.5">
+                {qr?.imageDataUrl && qr.phase !== "online" ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => {
+                      setQrLightboxZoomed(false);
+                      setQrLightboxOpen(true);
+                    }}
+                  >
+                    <Maximize2Icon className="size-3.5" />
+                    放大虚拟屏
+                  </Button>
+                ) : null}
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleRefreshQr()}
+                >
+                  <RefreshCwIcon className={cn("size-3.5", busyAction === "qr" && "animate-spin")} />
+                  刷新登录画面 / 二维码
+                </Button>
+              </div>
             </div>
 
             {/* Unified QR Login Preview Stage */}
@@ -1352,16 +1728,32 @@ export function QqBotPluginWorkspace() {
                   </p>
                 </div>
               ) : qr?.imageDataUrl ? (
-                <div className="flex flex-col items-center gap-2.5">
-                  <img
-                    src={qr.imageDataUrl}
-                    alt="QQ 扫码登录画面"
-                    className="max-h-72 rounded-xl border border-border/70 bg-white object-contain shadow-sm"
-                  />
+                <div className="flex w-full flex-col items-center gap-2.5">
+                  <button
+                    type="button"
+                    data-qq-qr-zoom-trigger="true"
+                    aria-label="点击放大查看并操作虚拟屏登录画面"
+                    onClick={() => {
+                      setQrLightboxZoomed(false);
+                      setQrLightboxOpen(true);
+                    }}
+                    className="group relative inline-flex max-w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-black/90 p-1 shadow-sm transition-all duration-150 hover:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  >
+                    <img
+                      src={qr.imageDataUrl}
+                      alt="QQ 扫码登录画面"
+                      className="max-h-80 max-w-full rounded-lg object-contain transition-transform duration-200 group-hover:scale-[1.015]"
+                      draggable={false}
+                    />
+                    <span className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white/95 shadow backdrop-blur-sm transition-opacity duration-150 group-hover:bg-primary/90">
+                      <Maximize2Icon className="size-3" />
+                      {activeMode === "wsl-linux" ? "点击放大并操作虚拟屏" : "点击放大查看"}
+                    </span>
+                  </button>
                   <p className="text-xs text-foreground">{qr.message}</p>
                   {qr.hintAutoLogin ? (
                     <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-400">
-                      提示：WSL 无头模式下首次扫码请务必勾选「自动登录」，重启后即可免扫码自动重连。
+                      提示：点击上方虚拟屏放大后，可直接点击画面勾选「自动登录」或点击过期二维码刷新图标，重启后即可免扫码自动重连。
                     </p>
                   ) : null}
                 </div>
@@ -1783,6 +2175,116 @@ export function QqBotPluginWorkspace() {
             </p>
           </div>
         </section>
+        {/* Zoomable & Interactive Virtual Screen Lightbox Dialog */}
+        <Dialog open={qrLightboxOpen} onOpenChange={setQrLightboxOpen}>
+          <DialogPopup
+            data-qq-qr-lightbox="true"
+            className="w-[92vw] max-w-3xl p-0"
+          >
+            <DialogHeader className="border-b border-border/60 px-5 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
+                <div>
+                  <DialogTitle className="text-base">
+                    {activeMode === "wsl-linux" ? "WSL Xvfb 虚拟屏幕交互视图" : "QQ 登录画面放大预览"}
+                  </DialogTitle>
+                  <DialogDescription className="mt-0.5 text-xs">
+                    {activeMode === "wsl-linux"
+                      ? "直接点击下方虚拟屏画面即可操作 Linux QQ（如勾选「自动登录」、点击过期二维码刷新按钮）；弹窗打开期间每 4 秒自动同步最新画面。"
+                      : "高清放大查看 QQ 扫码登录窗口，点击右上角或按 Esc 即可关闭。"}
+                  </DialogDescription>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setQrLightboxZoomed((prev) => !prev)}
+                  >
+                    {qrLightboxZoomed ? (
+                      <ZoomOutIcon className="size-3.5" />
+                    ) : (
+                      <ZoomInIcon className="size-3.5" />
+                    )}
+                    {qrLightboxZoomed ? "适应窗口" : "放大 150%"}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busyAction !== null || qrInteractBusy}
+                    onClick={() => void handleRefreshQr()}
+                  >
+                    <RefreshCwIcon
+                      className={cn("size-3.5", (busyAction === "qr" || qrInteractBusy) && "animate-spin")}
+                    />
+                    刷新画面
+                  </Button>
+                </div>
+              </div>
+            </DialogHeader>
+
+            <div className="flex flex-col items-center gap-3 p-5">
+              {qr?.imageDataUrl ? (
+                <div className="scrollbar-gutter-both flex max-h-[72vh] w-full items-center justify-center overflow-auto rounded-xl border border-border/70 bg-black/95 p-3">
+                  <div className="relative inline-block">
+                    <img
+                      src={qr.imageDataUrl}
+                      alt="QQ 虚拟屏放大画面"
+                      draggable={false}
+                      onClick={activeMode === "wsl-linux" ? (e) => void handleVirtualScreenClick(e) : undefined}
+                      className={cn(
+                        "rounded-lg object-contain select-none transition-all duration-150",
+                        qrLightboxZoomed ? "w-[min(80vw,780px)] max-w-none" : "max-h-[66vh] max-w-full",
+                        activeMode === "wsl-linux" && !qrInteractBusy && "cursor-crosshair",
+                        qrInteractBusy && "cursor-wait opacity-85",
+                      )}
+                    />
+                    {clickRipple ? (
+                      <span
+                        key={clickRipple.id}
+                        aria-hidden="true"
+                        style={{
+                          left: `${clickRipple.pctX}%`,
+                          top: `${clickRipple.pctY}%`,
+                        }}
+                        className="pointer-events-none absolute size-6 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-2 border-emerald-400 bg-emerald-400/35"
+                      />
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex h-64 w-full flex-col items-center justify-center gap-2 rounded-xl border border-border/60 bg-background/50 text-xs text-muted-foreground">
+                  <Loader2Icon className="size-5 animate-spin text-primary" />
+                  <span>{qr?.message ?? "正在等待虚拟屏画面同步…"}</span>
+                </div>
+              )}
+
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-1.5">
+                  {qrInteractBusy ? (
+                    <>
+                      <Loader2Icon className="size-3.5 animate-spin text-primary" />
+                      <span>正在向 WSL 虚拟屏发送点击并刷新画面…</span>
+                    </>
+                  ) : activeMode === "wsl-linux" ? (
+                    <>
+                      <MousePointerClickIcon className="size-3.5 text-primary" />
+                      <span>支持直接点击交互 · 已自动裁剪黑边并对齐 Xvfb 坐标</span>
+                    </>
+                  ) : (
+                    <span>{qr?.message}</span>
+                  )}
+                </span>
+                {qr?.screenBounds ? (
+                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground/80">
+                    Xvfb {qr.screenBounds.width}×{qr.screenBounds.height}
+                    {qr.screenBounds.trimmed
+                      ? ` (原屏 ${qr.screenBounds.fullWidth}×${qr.screenBounds.fullHeight})`
+                      : ""}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </DialogPopup>
+        </Dialog>
       </div>
     </SettingsPageContainer>
   );

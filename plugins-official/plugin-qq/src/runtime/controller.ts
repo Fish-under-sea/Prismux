@@ -21,7 +21,8 @@ import {
 import {
   captureWindowsQqWindowQr,
   captureWslXvfbQr,
-  hideWindowsQqWindow
+  hideWindowsQqWindow,
+  interactWslXvfbScreen
 } from "./qrCapture.js";
 import {
   buildWslWorkdirGuardLines,
@@ -262,10 +263,22 @@ export function buildWslLaunchSpec(options: {
   const lines: string[] = [
     ...buildWslWorkdirGuardLines(),
     "mkdir -p \"${WORKDIR:?}/neronet\" \"${WORKDIR:?}/data\" \"${WORKDIR:?}/logs\"",
+    // Isolate Linux QQ strictly inside Xvfb X11 so WSLg Wayland never hijacks the login window.
+    "unset WAYLAND_DISPLAY",
     `export DISPLAY=${display}`,
-    `if [ ! -e "/tmp/.X11-unix/X${displayNum}" ] && ! pgrep -f "Xvfb ${display}" >/dev/null 2>&1; then`,
+    "export XDG_SESSION_TYPE=x11",
+    "export GDK_BACKEND=x11",
+    "export ELECTRON_OZONE_PLATFORM_HINT=x11",
+    "if [ -x /opt/QQ/qq ] && command -v ldd >/dev/null 2>&1; then",
+    "  PMX_MISSING_LIBS=$(ldd /opt/QQ/qq 2>/dev/null | awk '/not found/{print $1}' | sort -u | paste -sd, - || true)",
+    "  if [ -n \"$PMX_MISSING_LIBS\" ]; then",
+    "    echo \"LINUX_QQ_MISSING_LIBS: Linux QQ 缺少系统运行库 ($PMX_MISSING_LIBS)，请点击顶部「补齐当前模式依赖」一键补齐后重启。\" >&2",
+    "    exit 13",
+    "  fi",
+    "fi",
+    `if [ ! -e "/tmp/.X${displayNum}-lock" ] && [ ! -e "/tmp/.X11-unix/X${displayNum}" ] && ! pgrep -f "Xvfb ${display}" >/dev/null 2>&1; then`,
     `  setsid Xvfb ${display} -screen 0 1280x800x24 -nolisten tcp >"\${WORKDIR:?}/logs/xvfb.log" 2>&1 </dev/null &`,
-    `  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "/tmp/.X11-unix/X${displayNum}" ] && break; sleep 0.5; done`,
+    `  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -e "/tmp/.X${displayNum}-lock" ] || [ -e "/tmp/.X11-unix/X${displayNum}" ] && break; sleep 0.3; done`,
     "fi",
     "if [ -x \"${WORKDIR:?}/neronet/start.sh\" ]; then",
     `  export NERONET_STATUS_PORT=${statusPort}`,
@@ -342,6 +355,8 @@ export class QqRuntimeController {
   }> | null = null;
   private wslProvisionRunSeq = 0;
   private lastProvisionManualHint: string | null = null;
+  private lastAutoQrCaptureAt = 0;
+  private autoQrCaptureInFlight = false;
 
   constructor(options?: QqRuntimeControllerOptions) {
     const baseDir =
@@ -659,6 +674,7 @@ export class QqRuntimeController {
         hasXvfb: depReport.hasXvfb,
         hasCaptureTool: depReport.hasCaptureTool,
         hasLinuxQq: depReport.hasLinuxQq,
+        linuxQqMissingLibs: depReport.linuxQqMissingLibs,
         hasNeroNet: depReport.hasNeroNet,
         toWslPath: toWslMountPath,
         onProgress: (percent, message, phase) => {
@@ -722,6 +738,8 @@ export class QqRuntimeController {
     await this.stopMode();
     this.oneBotConnectedForRun = false;
     this.isolatedWindowHidden = false;
+    this.lastAutoQrCaptureAt = 0;
+    this.autoQrCaptureInFlight = false;
     this.lastError = null;
     this.phase = "starting";
     this.statusMessage = `正在启动 ${mode} 模式…`;
@@ -795,6 +813,8 @@ export class QqRuntimeController {
     this.botUin = null;
     this.neronetProbe = null;
     this.oneBotConnectedForRun = false;
+    this.lastAutoQrCaptureAt = 0;
+    this.autoQrCaptureInFlight = false;
     this.qr = {
       phase: "idle",
       mode: this.settings.activeMode,
@@ -803,7 +823,9 @@ export class QqRuntimeController {
       updatedAt: Date.now(),
       expiresAt: null,
       targetPid: null,
-      hintAutoLogin: this.settings.activeMode === "wsl-linux"
+      hintAutoLogin: this.settings.activeMode === "wsl-linux",
+      screenBounds: null,
+      interactive: false
     };
     this.logs.push("info", "controller", "已停止所有受管子进程并释放状态轮询器。");
     return this.getSnapshot();
@@ -837,20 +859,30 @@ export class QqRuntimeController {
           updatedAt: Date.now(),
           expiresAt: null,
           targetPid: null,
-          hintAutoLogin: true
+          hintAutoLogin: true,
+          screenBounds: null,
+          interactive: false
         };
         return { ...this.qr };
       }
       const cap = await captureWslXvfbQr(this.settings.wslDistro, this.settings.wslDisplay);
+      // Preserve last valid virtual screen image on transient capture timeouts so clicking Refresh never blanks out the screen.
+      const keepPrevImage =
+        !cap.ok &&
+        Boolean(this.qr.imageDataUrl) &&
+        this.qr.mode === "wsl-linux" &&
+        /timed out|timeout|失败/i.test(cap.message);
       this.qr = {
-        phase: cap.ok ? "qr_ready" : "unavailable",
+        phase: cap.ok || keepPrevImage ? "qr_ready" : "unavailable",
         mode,
-        imageDataUrl: cap.imageDataUrl,
+        imageDataUrl: cap.ok ? cap.imageDataUrl : keepPrevImage ? this.qr.imageDataUrl : null,
         message: cap.message,
         updatedAt: Date.now(),
-        expiresAt: cap.ok ? Date.now() + 90_000 : null,
+        expiresAt: cap.ok ? Date.now() + 90_000 : keepPrevImage ? this.qr.expiresAt : null,
         targetPid: null,
-        hintAutoLogin: true
+        hintAutoLogin: true,
+        screenBounds: cap.ok ? (cap.screenBounds ?? null) : keepPrevImage ? (this.qr.screenBounds ?? null) : null,
+        interactive: cap.ok || keepPrevImage
       };
       return { ...this.qr };
     }
@@ -894,7 +926,48 @@ export class QqRuntimeController {
       updatedAt: Date.now(),
       expiresAt: cap.ok ? Date.now() + 90_000 : null,
       targetPid,
-      hintAutoLogin: false
+      hintAutoLogin: false,
+      screenBounds: null,
+      interactive: false
+    };
+    return { ...this.qr };
+  }
+
+  async interactVirtualScreen(input: {
+    action: "click" | "double_click" | "key";
+    x?: number;
+    y?: number;
+    key?: string;
+  }): Promise<QqQrSessionSnapshot> {
+    this.assertActive();
+    const mode = this.settings.activeMode;
+    if (mode !== "wsl-linux") {
+      throw new Error("当前仅 WSL2 Xvfb 虚拟屏支持直接点击交互。");
+    }
+    const distro = this.runningWslDistro ?? this.settings.wslDistro.trim();
+    if (!distro) {
+      throw new Error("未配置目标 WSL2 发行版，无法执行虚拟屏交互。");
+    }
+    const cap = await interactWslXvfbScreen({
+      distro,
+      display: this.settings.wslDisplay,
+      action: input.action,
+      x: input.x,
+      y: input.y,
+      key: input.key
+    });
+    const keepPrevImage = !cap.ok && Boolean(this.qr.imageDataUrl) && this.qr.mode === "wsl-linux";
+    this.qr = {
+      phase: cap.ok || keepPrevImage ? "qr_ready" : "unavailable",
+      mode,
+      imageDataUrl: cap.ok ? cap.imageDataUrl : keepPrevImage ? this.qr.imageDataUrl : null,
+      message: cap.message,
+      updatedAt: Date.now(),
+      expiresAt: cap.ok ? Date.now() + 90_000 : keepPrevImage ? this.qr.expiresAt : null,
+      targetPid: null,
+      hintAutoLogin: true,
+      screenBounds: cap.ok ? (cap.screenBounds ?? null) : keepPrevImage ? (this.qr.screenBounds ?? null) : null,
+      interactive: cap.ok || keepPrevImage
     };
     return { ...this.qr };
   }
@@ -1290,6 +1363,27 @@ export class QqRuntimeController {
       } else if (probe.reachable) {
         this.phase = "starting";
         this.statusMessage = probe.reason ? `初始化中：${probe.reason}` : `状态：${probe.state}`;
+      }
+
+      // Automatically sync virtual screen / isolated QR window while waiting for login so the
+      // login画面 appears smoothly after startup without requiring manual refresh clicks.
+      if (
+        !probe.ready &&
+        (mode === "wsl-linux" || mode === "win-isolated") &&
+        (this.phase === "waiting_login" || this.phase === "starting") &&
+        !this.autoQrCaptureInFlight
+      ) {
+        const now = Date.now();
+        const intervalMs = this.qr.imageDataUrl ? 8_000 : 3_500;
+        if (now - this.lastAutoQrCaptureAt >= intervalMs) {
+          this.lastAutoQrCaptureAt = now;
+          this.autoQrCaptureInFlight = true;
+          void this.refreshQrCapture()
+            .catch(() => undefined)
+            .finally(() => {
+              this.autoQrCaptureInFlight = false;
+            });
+        }
       }
     };
 

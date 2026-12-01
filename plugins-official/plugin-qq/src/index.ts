@@ -544,6 +544,16 @@ export class QqPluginRuntime {
     return this.controller.refreshQrCapture();
   }
 
+  async interactQr(input: {
+    action: "click" | "double_click" | "key";
+    x?: number;
+    y?: number;
+    key?: string;
+  }): Promise<QqQrSessionSnapshot> {
+    this.assertActive();
+    return this.controller.interactVirtualScreen(input);
+  }
+
   getLogs(options?: { level?: QqLogEntry["level"]; limit?: number }): QqLogEntry[] {
     return this.controller.getLogBuffer().list(options);
   }
@@ -745,6 +755,23 @@ export function applyWithOptions(
       ok: true,
       qr: await runtime.refreshQr()
     }));
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/qr/interact",
+      async (body?: { action?: "click" | "double_click" | "key"; x?: number; y?: number; key?: string }) => {
+        const action =
+          body?.action === "double_click" || body?.action === "key" ? body.action : "click";
+        return {
+          ok: true,
+          qr: await runtime.interactQr({
+            action,
+            x: body?.x,
+            y: body?.y,
+            key: body?.key
+          })
+        };
+      }
+    );
     ctx.registerRoute?.(
       "GET",
       "/plugins/qq/logs",

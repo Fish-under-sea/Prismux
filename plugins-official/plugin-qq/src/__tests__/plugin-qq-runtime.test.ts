@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import {
+  analyzeAndTrimXvfbPng,
   buildGitHubDownloadCandidates,
   buildWinIsolatedDeploymentProfile,
   buildWinIsolatedSandboxSpec,
@@ -17,6 +18,8 @@ import {
   buildWslProvisionScript,
   buildWslStopNeroNetScript,
   buildWslWorkdirGuardLines,
+  buildWslXvfbBlankScreenDiagScript,
+  buildWslXvfbInteractScript,
   buildWslXvfbQrCaptureScript,
   decodeWslOutput,
   DEFAULT_QQ_MODE_SETTINGS,
@@ -349,7 +352,9 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       }),
       buildWslLaunchSpec({ distro: running.name, display: ":99" }).script,
       buildWslDependencyProbeScript(),
-      buildWslXvfbQrCaptureScript(":99")
+      buildWslXvfbQrCaptureScript(":99"),
+      buildWslXvfbBlankScreenDiagScript(),
+      buildWslXvfbInteractScript({ display: ":99", action: "click", x: 640, y: 400 })
     ];
     for (const generated of scriptsToValidate) {
       const checkScript = `bash -n <<'__PRISMUX_EOF__'\n${generated}\n__PRISMUX_EOF__`;
@@ -868,5 +873,116 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     } finally {
       await controller.dispose();
     }
+  });
+
+  test("detects missing Linux QQ shared libs, installs libasound/xdotool/CJK font, isolates X11 env, trims Xvfb black borders, and validates xdotool click interaction", async () => {
+    // 1. Dependency probe checks ldd missing shared libs
+    const probeScript = buildWslDependencyProbeScript();
+    assert.match(probeScript, /MISSING_QQ_LIBS=/);
+    assert.match(probeScript, /ldd "\$QQ_BIN"/);
+
+    // 2. Provision script repairs libasound2t64/libasound2, xdotool, and lightweight CJK font even if QQ .deb is already installed
+    const repairScript = buildWslProvisionScript({
+      wslNeroNetTarballPath: null,
+      linuxQqDebUrl: null,
+      installXvfb: false,
+      installLinuxQq: false,
+      repairLinuxQqLibs: true,
+      installNeroNet: false
+    });
+    assert.match(repairScript, /libasound2t64/);
+    assert.match(repairScript, /libasound2/);
+    assert.match(repairScript, /xdotool/);
+    assert.match(repairScript, /fonts-wqy-microhei/);
+
+    // 3. Launch script isolates Xvfb X11 from WSLg Wayland, waits on .X99-lock, and guards missing ldd libs
+    const launchSpec = buildWslLaunchSpec({ distro: "Ubuntu-24.04", display: ":99" });
+    assert.match(launchSpec.script, /unset WAYLAND_DISPLAY/);
+    assert.match(launchSpec.script, /export XDG_SESSION_TYPE=x11/);
+    assert.match(launchSpec.script, /export GDK_BACKEND=x11/);
+    assert.match(launchSpec.script, /export ELECTRON_OZONE_PLATFORM_HINT=x11/);
+    assert.match(launchSpec.script, /\/tmp\/\.X99-lock/);
+    assert.match(launchSpec.script, /LINUX_QQ_MISSING_LIBS:/);
+
+    // 4. Blank-screen detection & active-window auto-trim on synthetic 8-bit RGB PNGs
+    const { deflateSync } = await import("node:zlib");
+    const makeRgbPng = (w: number, h: number, paint?: (x: number, y: number) => [number, number, number]): Buffer => {
+      const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+      const crcTable = new Uint32Array(256);
+      for (let i = 0; i < 256; i += 1) {
+        let c = i;
+        for (let k = 0; k < 8; k += 1) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+        crcTable[i] = c >>> 0;
+      }
+      const chunk = (type: string, data: Buffer): Buffer => {
+        const t = Buffer.from(type, "ascii");
+        const len = Buffer.allocUnsafe(4);
+        len.writeUInt32BE(data.length, 0);
+        const body = Buffer.concat([t, data]);
+        let crc = 0xffffffff;
+        for (let i = 0; i < body.length; i += 1) crc = crcTable[(crc ^ body[i]!) & 0xff]! ^ (crc >>> 8);
+        const cBuf = Buffer.allocUnsafe(4);
+        cBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0);
+        return Buffer.concat([len, body, cBuf]);
+      };
+      const ihdr = Buffer.allocUnsafe(13);
+      ihdr.writeUInt32BE(w, 0);
+      ihdr.writeUInt32BE(h, 4);
+      ihdr[8] = 8;
+      ihdr[9] = 2;
+      ihdr[10] = 0;
+      ihdr[11] = 0;
+      ihdr[12] = 0;
+      const raw = Buffer.alloc(h * (1 + w * 3));
+      if (paint) {
+        for (let y = 0; y < h; y += 1) {
+          const row = y * (1 + w * 3) + 1;
+          for (let x = 0; x < w; x += 1) {
+            const [r, g, b] = paint(x, y);
+            raw[row + x * 3] = r;
+            raw[row + x * 3 + 1] = g;
+            raw[row + x * 3 + 2] = b;
+          }
+        }
+      }
+      return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+    };
+
+    const pureBlack = makeRgbPng(400, 300);
+    const blankRes = analyzeAndTrimXvfbPng(pureBlack);
+    assert.equal(blankRes.supported, true);
+    assert.equal(blankRes.isBlank, true);
+    assert.equal(blankRes.trimmed, false);
+
+    // Centered 160x200 bright QQ card inside 800x600 black Xvfb root
+    const withWindow = makeRgbPng(800, 600, (x, y) =>
+      x >= 320 && x < 480 && y >= 200 && y < 400 ? [245, 245, 245] : [0, 0, 0]
+    );
+    const trimmedRes = analyzeAndTrimXvfbPng(withWindow, 20);
+    assert.equal(trimmedRes.supported, true);
+    assert.equal(trimmedRes.isBlank, false);
+    assert.equal(trimmedRes.trimmed, true);
+    assert.equal(trimmedRes.originalWidth, 800);
+    assert.equal(trimmedRes.originalHeight, 600);
+    assert.equal(trimmedRes.cropLeft, 300);
+    assert.equal(trimmedRes.cropTop, 180);
+    assert.equal(trimmedRes.width, 200);
+    assert.equal(trimmedRes.height, 240);
+    // Re-parsing the trimmed PNG verifies valid lossless PNG output
+    const roundTrip = analyzeAndTrimXvfbPng(trimmedRes.pngBuffer, 0);
+    assert.equal(roundTrip.supported, true);
+    assert.equal(roundTrip.isBlank, false);
+    assert.equal(roundTrip.originalWidth, 200);
+    assert.equal(roundTrip.originalHeight, 240);
+
+    // 5. xdotool interact script validates coordinates & key allowlist strictly
+    const clickScript = buildWslXvfbInteractScript({ display: ":99", action: "click", x: 512.4, y: 310.7 });
+    assert.match(clickScript, /export DISPLAY=:99/);
+    assert.match(clickScript, /unset WAYLAND_DISPLAY/);
+    assert.match(clickScript, /xdotool mousemove --sync 512 311 click 1/);
+    const keyScript = buildWslXvfbInteractScript({ display: ":99", action: "key", key: "Return" });
+    assert.match(keyScript, /xdotool key --clearmodifiers Return/);
+    assert.throws(() => buildWslXvfbInteractScript({ action: "click", x: -5, y: 100 }));
+    assert.throws(() => buildWslXvfbInteractScript({ action: "key", key: "Return; rm -rf /" }));
   });
 });

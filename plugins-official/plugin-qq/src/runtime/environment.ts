@@ -192,10 +192,15 @@ export function buildWslDependencyProbeScript(): string {
   return [
     "NODE_VER=$(node -v 2>/dev/null || true)",
     "HAS_XVFB=$(command -v Xvfb >/dev/null 2>&1 && echo 1 || echo 0)",
-    "HAS_QQ=$([ -x /opt/QQ/qq ] && echo 1 || (command -v qq >/dev/null 2>&1 && echo 1 || echo 0))",
+    "QQ_BIN=$([ -x /opt/QQ/qq ] && echo /opt/QQ/qq || (command -v qq 2>/dev/null || true))",
+    "MISSING_QQ_LIBS=''",
+    "if [ -n \"$QQ_BIN\" ] && command -v ldd >/dev/null 2>&1; then",
+    "  MISSING_QQ_LIBS=$(ldd \"$QQ_BIN\" 2>/dev/null | awk '/not found/{print $1}' | sort -u | paste -sd, - || true)",
+    "fi",
+    "HAS_QQ=$([ -n \"$QQ_BIN\" ] && [ -z \"$MISSING_QQ_LIBS\" ] && echo 1 || echo 0)",
     "HAS_CAP=$( (command -v import >/dev/null 2>&1 || command -v xwd >/dev/null 2>&1 || command -v scrot >/dev/null 2>&1) && echo 1 || echo 0)",
     "HAS_NN=$([ -n \"${HOME:-}\" ] && [ -f \"$HOME/.prismux-qq-wsl/neronet/app/index.mjs\" ] && echo 1 || echo 0)",
-    "printf '%s|%s|%s|%s|%s\\n' \"$NODE_VER\" \"$HAS_XVFB\" \"$HAS_QQ\" \"$HAS_CAP\" \"$HAS_NN\""
+    "printf '%s|%s|%s|%s|%s|%s\\n' \"$NODE_VER\" \"$HAS_XVFB\" \"$HAS_QQ\" \"$HAS_CAP\" \"$HAS_NN\" \"$MISSING_QQ_LIBS\""
   ].join("\n");
 }
 
@@ -209,18 +214,23 @@ export async function inspectWslDistroDependencies(distro: string): Promise<WslD
       timeoutMs: 12_000
     });
     const line = stdout.trim().split(/\r?\n/).pop() ?? "";
-    const [nodeVerRaw, xvfbRaw, qqRaw, capRaw, nnRaw] = line.split("|");
+    const [nodeVerRaw, xvfbRaw, qqRaw, capRaw, nnRaw, missingLibsRaw] = line.split("|");
     const nodeVersion = nodeVerRaw && nodeVerRaw.trim().length > 0 ? nodeVerRaw.trim() : null;
     const majorMatch = nodeVersion ? /^v(\d+)/.exec(nodeVersion) : null;
     const hasNode24 = majorMatch !== null && Number.parseInt(majorMatch[1]!, 10) >= 24;
+    const linuxQqMissingLibs = (missingLibsRaw ?? "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
     return {
       distro,
       hasNode24,
       nodeVersion,
       hasXvfb: xvfbRaw === "1",
-      hasLinuxQq: qqRaw === "1",
+      hasLinuxQq: qqRaw === "1" && linuxQqMissingLibs.length === 0,
       hasCaptureTool: capRaw === "1",
-      hasNeroNet: nnRaw === "1"
+      hasNeroNet: nnRaw === "1",
+      ...(linuxQqMissingLibs.length > 0 ? { linuxQqMissingLibs } : {})
     };
   } catch {
     return {
@@ -369,9 +379,16 @@ export async function buildQqEnvironmentReport(options: {
   } else if (!wslInfo.available || !targetDistro) {
     wslBlockers.push("未检测到可用的 WSL2 Linux 发行版");
   } else if (selectedWslReport) {
-    if (!selectedWslReport.hasLinuxQq) wslBlockers.push(`WSL (${targetDistro}) 尚未安装 Linux 版官方 QQ`);
+    if (!selectedWslReport.hasLinuxQq) {
+      const missingLibs = selectedWslReport.linuxQqMissingLibs ?? [];
+      wslBlockers.push(
+        missingLibs.length > 0
+          ? `WSL (${targetDistro}) 的 Linux QQ 缺少系统运行库（${missingLibs.join(", ")}）`
+          : `WSL (${targetDistro}) 尚未安装 Linux 版官方 QQ`
+      );
+    }
     if (!selectedWslReport.hasXvfb || !selectedWslReport.hasCaptureTool) {
-      wslBlockers.push(`WSL (${targetDistro}) 尚未安装 xvfb 或截图工具 (imagemagick)`);
+      wslBlockers.push(`WSL (${targetDistro}) 尚未安装 xvfb 或截图工具 (scrot / imagemagick)`);
     }
     if (!selectedWslReport.hasNeroNet) wslBlockers.push(`WSL (${targetDistro}) 尚未部署 NeroNet Linux 运行时`);
   }

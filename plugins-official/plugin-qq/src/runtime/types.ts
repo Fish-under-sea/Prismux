@@ -106,6 +106,7 @@ export interface WslDependencyReport {
   readonly hasLinuxQq: boolean;
   readonly hasCaptureTool: boolean;
   readonly hasNeroNet: boolean;
+  readonly linuxQqMissingLibs?: readonly string[];
 }
 
 export interface QqModeAvailability {
@@ -130,6 +131,16 @@ export interface QqEnvironmentReport {
   readonly modes: Readonly<Record<QqRuntimeMode, QqModeAvailability>>;
 }
 
+export interface QqVirtualScreenBounds {
+  readonly fullWidth: number;
+  readonly fullHeight: number;
+  readonly cropLeft: number;
+  readonly cropTop: number;
+  readonly width: number;
+  readonly height: number;
+  readonly trimmed: boolean;
+}
+
 export interface QqQrSessionSnapshot {
   readonly phase: QqQrPhase;
   readonly mode: QqRuntimeMode;
@@ -139,6 +150,8 @@ export interface QqQrSessionSnapshot {
   readonly expiresAt: number | null;
   readonly targetPid: number | null;
   readonly hintAutoLogin: boolean;
+  readonly screenBounds?: QqVirtualScreenBounds | null;
+  readonly interactive?: boolean;
 }
 
 export interface NeroNetStatusProbe {

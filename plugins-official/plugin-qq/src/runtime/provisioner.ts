@@ -570,6 +570,7 @@ export function buildWslProvisionScript(options: {
   wslLinuxQqDebPath?: string | null;
   installXvfb: boolean;
   installLinuxQq: boolean;
+  repairLinuxQqLibs?: boolean;
   installNeroNet: boolean;
 }): string {
   const lines: string[] = [
@@ -609,7 +610,12 @@ export function buildWslProvisionScript(options: {
 
   const hasLocalDeb = Boolean(options.wslLinuxQqDebPath && options.wslLinuxQqDebPath.trim().length > 0);
   const hasRemoteDeb = urlHasFileExtension(options.linuxQqDebUrl, ".deb");
-  const needsApt = options.installXvfb || (options.installLinuxQq && (hasLocalDeb || hasRemoteDeb));
+  const shouldRepairQqLibs =
+    options.repairLinuxQqLibs === true || (options.installLinuxQq && (hasLocalDeb || hasRemoteDeb));
+  const needsApt =
+    options.installXvfb ||
+    (options.installLinuxQq && (hasLocalDeb || hasRemoteDeb)) ||
+    shouldRepairQqLibs;
 
   // Auto-probe APT mirror reachability with IPv4 + bounded timeouts via temporary APT_CONFIG
   // so dead/throttled default Ubuntu archive mirrors never hang apt-get for 4+ minutes,
@@ -688,11 +694,11 @@ export function buildWslProvisionScript(options: {
       "  if command -v apt-get >/dev/null 2>&1; then",
       "    APT_OPTS='-o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o DPkg::Lock::Timeout=60'",
       "    if [ \"$(id -u)\" -eq 0 ]; then",
-      "      apt-get update -y $APT_OPTS && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb scrot curl ca-certificates || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb imagemagick curl ca-certificates) && apt-get clean",
+      "      apt-get update -y $APT_OPTS && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb scrot curl ca-certificates xdotool || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb imagemagick curl ca-certificates xdotool) && apt-get clean",
       "    elif sudo -n true 2>/dev/null; then",
-      "      sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get update -y $APT_OPTS && (sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb scrot curl ca-certificates || sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb imagemagick curl ca-certificates) && sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get clean",
+      "      sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get update -y $APT_OPTS && (sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb scrot curl ca-certificates xdotool || sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb imagemagick curl ca-certificates xdotool) && sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get clean",
       "    else",
-      "      echo 'NEED_SUDO_FOR_APT: 请在 WSL 终端执行 sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb scrot' >&2",
+      "      echo 'NEED_SUDO_FOR_APT: 请在 WSL 终端执行 sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb scrot xdotool' >&2",
       "      exit 21",
       "    fi",
       "  fi",
@@ -742,6 +748,59 @@ export function buildWslProvisionScript(options: {
     );
   }
 
+  if (shouldRepairQqLibs) {
+    // Tencent's official linuxqq .deb omits libasound2t64 / libasound2 from its Depends header,
+    // causing `/opt/QQ/qq` to fail immediately with "libasound.so.2: cannot open shared object file"
+    // and leaving Xvfb completely black. Also install lightweight CJK font (fonts-wqy-microhei)
+    // best-effort so Chinese prompts on the QR login window render cleanly.
+    lines.push(
+      "echo '[prismux] Ensuring Linux QQ shared runtime libraries (libasound) & CJK font...'",
+      "QQ_CHECK_BIN=$([ -x /opt/QQ/qq ] && echo /opt/QQ/qq || (command -v qq 2>/dev/null || true))",
+      "PMX_NEED_QQ_RUNTIME=0",
+      "if [ -n \"$QQ_CHECK_BIN\" ] && command -v ldd >/dev/null 2>&1 && ldd \"$QQ_CHECK_BIN\" 2>/dev/null | grep -q 'not found'; then PMX_NEED_QQ_RUNTIME=1; fi",
+      "if ! ldconfig -p 2>/dev/null | grep -q 'libasound\\.so\\.2'; then PMX_NEED_QQ_RUNTIME=1; fi",
+      "PMX_NEED_CJK_FONT=0",
+      "if command -v fc-list >/dev/null 2>&1 && [ -z \"$(fc-list :lang=zh 2>/dev/null | head -n 1)\" ]; then PMX_NEED_CJK_FONT=1; fi",
+      "PMX_NEED_XDOTOOL=0",
+      "if ! command -v xdotool >/dev/null 2>&1; then PMX_NEED_XDOTOOL=1; fi",
+      "if [ \"$PMX_NEED_QQ_RUNTIME\" -eq 1 ] || [ \"$PMX_NEED_CJK_FONT\" -eq 1 ] || [ \"$PMX_NEED_XDOTOOL\" -eq 1 ]; then",
+      "  if command -v apt-get >/dev/null 2>&1; then",
+      "    APT_OPTS='-o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o DPkg::Lock::Timeout=60'",
+      "    if [ \"$(id -u)\" -eq 0 ]; then",
+      "      apt-get update -y $APT_OPTS",
+      "      if [ \"$PMX_NEED_QQ_RUNTIME\" -eq 1 ]; then",
+      "        (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS libasound2t64 || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS libasound2)",
+      "        DEBIAN_FRONTEND=noninteractive apt-get install -f -y --no-install-recommends $APT_OPTS || true",
+      "      fi",
+      "      if [ \"$PMX_NEED_XDOTOOL\" -eq 1 ]; then",
+      "        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xdotool || true",
+      "      fi",
+      "      if [ \"$PMX_NEED_CJK_FONT\" -eq 1 ]; then",
+      "        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS fonts-wqy-microhei || true",
+      "      fi",
+      "      apt-get clean",
+      "    elif sudo -n true 2>/dev/null; then",
+      "      sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get update -y $APT_OPTS",
+      "      if [ \"$PMX_NEED_QQ_RUNTIME\" -eq 1 ]; then",
+      "        (sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS libasound2t64 || sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS libasound2)",
+      "        sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -f -y --no-install-recommends $APT_OPTS || true",
+      "      fi",
+      "      if [ \"$PMX_NEED_XDOTOOL\" -eq 1 ]; then",
+      "        sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xdotool || true",
+      "      fi",
+      "      if [ \"$PMX_NEED_CJK_FONT\" -eq 1 ]; then",
+      "        sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS fonts-wqy-microhei || true",
+      "      fi",
+      "      sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get clean",
+      "    else",
+      "      echo 'NEED_SUDO_FOR_QQ: Linux QQ 缺少系统运行库，请在 WSL 终端执行 sudo apt-get update && (sudo apt-get install -y --no-install-recommends libasound2t64 || sudo apt-get install -y --no-install-recommends libasound2) && sudo apt-get install -y --no-install-recommends xdotool fonts-wqy-microhei' >&2",
+      "      exit 22",
+      "    fi",
+      "  fi",
+      "fi"
+    );
+  }
+
   lines.push("rmdir \"${WORKDIR:?}/downloads\" 2>/dev/null || true");
   lines.push("echo '[prismux] WSL QQBOT provisioning finished.'");
   return lines.join("\n");
@@ -756,6 +815,7 @@ export async function provisionWslDependencies(options: {
   hasXvfb: boolean;
   hasCaptureTool?: boolean;
   hasLinuxQq: boolean;
+  linuxQqMissingLibs?: readonly string[];
   hasNeroNet: boolean;
   toWslPath: (winPath: string) => string | null;
   onProgress?: (
@@ -839,8 +899,11 @@ export async function provisionWslDependencies(options: {
     ? resolve(options.runtimeDataDir, "tmp", "wsl-deps")
     : resolve(options.neronet.getRuntimeRoot(), "downloads");
 
+  const onlyMissingQqSharedLibs =
+    !options.hasLinuxQq && (options.linuxQqMissingLibs?.length ?? 0) > 0;
+
   try {
-    if (!options.hasLinuxQq) {
+    if (!options.hasLinuxQq && !onlyMissingQqSharedLibs) {
       options.onProgress?.(50, "正在解析官方 Linux QQ (.deb) 下载地址…", "downloading");
       const debInfo = await resolveOfficialLinuxQqDebDownload();
       linuxQqDebUrl = urlHasFileExtension(debInfo.downloadUrl, ".deb") ? debInfo.downloadUrl : null;
@@ -899,15 +962,21 @@ export async function provisionWslDependencies(options: {
       }
     }
 
-    // Phase B: Install system packages (xvfb, scrot/imagemagick, Linux QQ .deb).
+    // Phase B: Install system packages (xvfb, scrot/imagemagick, Linux QQ .deb, and missing Linux QQ shared libs / CJK font).
     // Prefer `wsl.exe -d <distro> -u root` so standard Ubuntu WSL2 installs finish
     // cleanly in one click without blocking on interactive sudo password prompts.
     const needXvfbOrCapture = !options.hasXvfb || options.hasCaptureTool === false;
-    const needLinuxQqInstall = !options.hasLinuxQq && Boolean(wslLinuxQqDebPath || linuxQqDebUrl);
-    if (needXvfbOrCapture || needLinuxQqInstall) {
+    const needLinuxQqInstall =
+      !options.hasLinuxQq && !onlyMissingQqSharedLibs && Boolean(wslLinuxQqDebPath || linuxQqDebUrl);
+    // Always verify Linux QQ runtime libraries (libasound2t64/libasound2) & CJK font when repairing
+    // or installing Linux QQ, and also when user explicitly re-checks WSL deps.
+    const needLinuxQqLibRepair = onlyMissingQqSharedLibs || needLinuxQqInstall || options.hasLinuxQq;
+    if (needXvfbOrCapture || needLinuxQqInstall || needLinuxQqLibRepair) {
       options.onProgress?.(
         76,
-        `正在 WSL (${distro}) 内安装 Xvfb / 截图组件${needLinuxQqInstall ? "与官方 Linux QQ" : ""}…`,
+        onlyMissingQqSharedLibs
+          ? `正在 WSL (${distro}) 内补齐 Linux QQ 缺失运行库（${options.linuxQqMissingLibs!.join(", ")}）…`
+          : `正在 WSL (${distro}) 内安装与校验 Xvfb / 截图组件${needLinuxQqInstall ? "与官方 Linux QQ" : "及 Linux QQ 运行库"}…`,
         "extracting"
       );
       const sysScript = buildWslProvisionScript({
@@ -916,6 +985,7 @@ export async function provisionWslDependencies(options: {
         wslLinuxQqDebPath,
         installXvfb: needXvfbOrCapture,
         installLinuxQq: needLinuxQqInstall,
+        repairLinuxQqLibs: needLinuxQqLibRepair,
         installNeroNet: false
       });
       try {
@@ -950,7 +1020,7 @@ export async function provisionWslDependencies(options: {
             const debCmd = linuxQqDebUrl
               ? ` && curl -fL ${shellQuotePosix(linuxQqDebUrl)} -o /tmp/prismux-linuxqq.deb && (dpkg -i /tmp/prismux-linuxqq.deb || apt-get install -f -y --no-install-recommends) && rm -f /tmp/prismux-linuxqq.deb`
               : "";
-            const cmdHint = `wsl -d ${distro} -u root --exec bash -lc "apt-get update && apt-get install -y --no-install-recommends xvfb scrot curl ca-certificates${debCmd}"`;
+            const cmdHint = `wsl -d ${distro} -u root --exec bash -lc "apt-get update && apt-get install -y --no-install-recommends xvfb scrot curl ca-certificates && (apt-get install -y --no-install-recommends libasound2t64 || apt-get install -y --no-install-recommends libasound2)${debCmd}"`;
             const postReport = await inspectWslDistroDependencies(distro);
             return {
               ok: false,
