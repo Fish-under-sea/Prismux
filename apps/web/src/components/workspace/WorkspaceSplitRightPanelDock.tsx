@@ -23,7 +23,7 @@ import { visibleThreadPullRequests } from "@prismux/core-shared/threadPullReques
 import { orchestrationV2WorktreePending } from "@prismux/core-shared/orchestrationV2ThreadError";
 import { useGT, useLocale, useMessages } from "gt-react";
 import { ImageIcon, LayersIcon, XIcon } from "lucide-react";
-import { memo, useEffect, useRef, useState, type Ref } from "react";
+import { lazy, memo, Suspense, useEffect, useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 
 import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
@@ -41,10 +41,13 @@ import { usePanelAnimationSettings, usePanelPresence } from "../../panelAnimatio
 import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../../previewStateStore";
 import { AgentBrandLogo } from "../../prismux/agentBrand";
 import { useAgentAuxActivation } from "../../prismux/agentAux/useAgentAuxActivation";
-import {
-  PrismuxTopbarControls,
-  PrismuxWallpaperQuickPanel,
-} from "../../prismux/PrismuxWallpaperBridge";
+import { PrismuxTopbarControls } from "../../prismux/PrismuxWallpaperBridge";
+
+const PrismuxWallpaperQuickPanel = lazy(() =>
+  import("../../prismux/PrismuxWallpaperQuickPanel").then((module) => ({
+    default: module.PrismuxWallpaperQuickPanel,
+  })),
+);
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import {
   selectActiveRightPanel,
@@ -1081,10 +1084,14 @@ export const WorkspaceSplitRightPanelDock = memo(function WorkspaceSplitRightPan
         glassZone="mainCanvas"
         innerDataAttributes={{ "data-right-panel-maximized-stage": "1" }}
       >
-        <PrismuxWallpaperQuickPanel />
+        <Suspense fallback={null}>
+          <PrismuxWallpaperQuickPanel />
+        </Suspense>
       </PrismuxStageFrame>
     ) : (
-      <PrismuxWallpaperQuickPanel />
+      <Suspense fallback={null}>
+        <PrismuxWallpaperQuickPanel />
+      </Suspense>
     );
 
     if (shouldUseSheet) {
@@ -1100,7 +1107,9 @@ export const WorkspaceSplitRightPanelDock = memo(function WorkspaceSplitRightPan
               data-split-right-panel-dock="wallpaper"
               className="flex h-full min-h-0 flex-1 flex-col overflow-hidden"
             >
-              <PrismuxWallpaperQuickPanel />
+              <Suspense fallback={null}>
+                <PrismuxWallpaperQuickPanel />
+              </Suspense>
             </div>
           </RightPanelSheet>
         </>

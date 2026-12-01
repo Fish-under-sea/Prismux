@@ -82,7 +82,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { observeResize } from "../../lib/observeResize";
 import { resolveDiffThemeName } from "../../lib/diffThemeNames";
-import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import { getLazySyntaxHighlighterPromise as getSyntaxHighlighterPromise } from "../../lib/lazySyntaxHighlighting";
 import { useThreadShell } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";

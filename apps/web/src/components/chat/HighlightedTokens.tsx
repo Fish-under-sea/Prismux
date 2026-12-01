@@ -7,7 +7,7 @@ import {
 } from "@prismux/client-runtime/work-log/embedded-scripts";
 
 import { resolveDiffThemeName } from "../../lib/diffThemeNames";
-import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import { getLazySyntaxHighlighterPromise as getSyntaxHighlighterPromise } from "../../lib/lazySyntaxHighlighting";
 
 const NO_EMBEDDED_SCRIPTS: ReadonlyArray<EmbeddedScript> = [];
 

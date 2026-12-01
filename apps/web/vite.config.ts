@@ -507,17 +507,28 @@ export default defineConfig(({ command }) => {
                 name: "vendor-xterm",
                 test: /[\\/]node_modules[\\/]@xterm[\\/]/,
                 priority: 25,
+                includeDependenciesRecursively: false,
+              },
+              {
+                name: "diff-theme-names",
+                // Keep tiny 0.5 KB theme name lookup separate so ChatMarkdown/Timeline never pull @pierre/diffs at boot.
+                test: /[\\/]src[\\/]lib[\\/]diffThemeNames\.ts$/,
+                priority: 35,
+                includeDependenciesRecursively: false,
               },
               {
                 name: "vendor-shiki-core",
-                // Keep @shikijs/langs and @shikijs/themes individually lazy-loaded on demand.
-                test: /[\\/]node_modules[\\/](?:@shikijs[\\/](?:core|engine-oniguruma|types)|vscode-oniguruma)[\\/]/,
+                // Keep @shikijs/langs and @shikijs/themes individually lazy-loaded on demand,
+                // and NEVER suck shared hast/property-information helpers into Shiki's Oniguruma chunk.
+                test: /[\\/]node_modules[\\/](?:@shikijs[\\/](?:core|engine-oniguruma|types|primitive|vscode-textmate)|vscode-oniguruma)[\\/]/,
                 priority: 20,
+                includeDependenciesRecursively: false,
               },
               {
                 name: "vendor-markdown",
                 test: /[\\/]node_modules[\\/](?:react-markdown|remark-|rehype-|unified|micromark|mdast-|hast-|unist-|katex)[\\/]/,
                 priority: 20,
+                includeDependenciesRecursively: false,
               },
             ],
           },

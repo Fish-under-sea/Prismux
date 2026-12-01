@@ -27,11 +27,11 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import {
   PrismuxTopbarControls,
   PrismuxWallpaperBackdrop,
-  PrismuxWallpaperQuickPanel,
   buildFreshWallpaperMediaUrl,
   createEngineAwareWallpaperHost,
   resolveWallpaperLiveRuntimeUrl,
 } from "./PrismuxWallpaperBridge";
+import { PrismuxWallpaperQuickPanel } from "./PrismuxWallpaperQuickPanel";
 import { PrismuxDaemonClient } from "./daemonClient";
 import { PrismuxRuntimeProvider } from "./PrismuxRuntimeProvider";
 import { PrismuxAppearanceIntegration } from "./settings/PrismuxAppearanceIntegration";

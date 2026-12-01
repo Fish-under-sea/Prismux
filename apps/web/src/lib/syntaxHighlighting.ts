@@ -36,6 +36,25 @@ function loadPierreDiffs(): Promise<PierreDiffsModule> {
 
 const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
 
+type IncrementalHighlightingModule = typeof import("./incrementalHighlighting");
+let incrementalHighlightingPromise: Promise<IncrementalHighlightingModule> | null = null;
+
+function loadIncrementalHighlighting(): Promise<IncrementalHighlightingModule> {
+  incrementalHighlightingPromise ??= import("./incrementalHighlighting").catch((error) => {
+    incrementalHighlightingPromise = null;
+    throw error;
+  });
+  return incrementalHighlightingPromise;
+}
+
+export interface SyntaxHighlightingRuntime {
+  readonly highlighter: DiffsHighlighter;
+  readonly highlightCodeToHast: IncrementalHighlightingModule["highlightCodeToHast"];
+  readonly createIncrementalHighlightedDocument: IncrementalHighlightingModule["createIncrementalHighlightedDocument"];
+}
+
+const highlightingRuntimePromiseCache = new Map<string, Promise<SyntaxHighlightingRuntime>>();
+
 export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHighlighter> {
   const cached = highlighterPromiseCache.get(language);
   if (cached) return cached;
@@ -57,5 +76,28 @@ export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHigh
       return getSyntaxHighlighterPromise("text");
     });
   highlighterPromiseCache.set(language, promise);
+  return promise;
+}
+
+export function getSyntaxHighlightingRuntimePromise(
+  language: string,
+): Promise<SyntaxHighlightingRuntime> {
+  const cached = highlightingRuntimePromiseCache.get(language);
+  if (cached) return cached;
+
+  const promise = Promise.all([
+    getSyntaxHighlighterPromise(language),
+    loadIncrementalHighlighting(),
+  ])
+    .then(([highlighter, mod]) => ({
+      highlighter,
+      highlightCodeToHast: mod.highlightCodeToHast,
+      createIncrementalHighlightedDocument: mod.createIncrementalHighlightedDocument,
+    }))
+    .catch((error) => {
+      highlightingRuntimePromiseCache.delete(language);
+      throw error;
+    });
+  highlightingRuntimePromiseCache.set(language, promise);
   return promise;
 }

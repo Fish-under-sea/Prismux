@@ -5,13 +5,12 @@ import React, { startTransition, use, useEffect, useState, type ReactNode } from
 
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useClientSettings } from "../../hooks/useSettings";
-import type { DiffThemeName } from "../../lib/diffRendering";
-import {
-  createIncrementalHighlightedDocument,
-  highlightCodeToHast,
-} from "../../lib/incrementalHighlighting";
+import type { DiffThemeName } from "../../lib/diffThemeNames";
 import { LRUCache } from "../../lib/lruCache";
-import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
+import {
+  getLazySyntaxHighlighterPromise as getSyntaxHighlighterPromise,
+  getLazySyntaxHighlightingRuntimePromise as getSyntaxHighlightingRuntimePromise,
+} from "../../lib/lazySyntaxHighlighting";
 import { cn } from "../../lib/utils";
 import {
   hasSpecificPierreIconForFileName,
@@ -459,7 +458,9 @@ function UncachedShikiCodeBlock({
   isStreaming,
   preserveLines,
 }: UncachedShikiCodeBlockProps) {
-  const highlighter = use(getSyntaxHighlighterPromise(language));
+  const { highlighter, createIncrementalHighlightedDocument, highlightCodeToHast } = use(
+    getSyntaxHighlightingRuntimePromise(language),
+  );
   const incrementalHighlight = preserveLines
     ? createIncrementalHighlightedDocument(highlighter, language, themeName)
     : null;

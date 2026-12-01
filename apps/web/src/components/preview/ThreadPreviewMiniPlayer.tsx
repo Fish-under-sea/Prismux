@@ -5,8 +5,10 @@ import { previewPdfAssetUrl } from "@prismux/core-shared/preview";
 import { useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { PanelRightIcon, PictureInPicture2, XIcon } from "lucide-react";
 import {
+  lazy,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  Suspense,
   useEffect,
   useEffectEvent,
   useRef,
@@ -29,7 +31,13 @@ import type { BrowserViewportResizeDirection } from "~/browser/browserViewportLa
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
-import { type ServerBrowserHandle, ServerBrowserSurface } from "~/browser/ServerBrowserSurface";
+import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
+
+const ServerBrowserSurface = lazy(() =>
+  import("~/browser/ServerBrowserSurface").then((module) => ({
+    default: module.ServerBrowserSurface,
+  })),
+);
 import {
   closeServerPictureInPicture,
   openServerPictureInPicture,
@@ -54,7 +62,9 @@ import {
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useDeviceState, useDeviceSupportEnabled } from "~/state/device";
 
-import { DeviceStreamView } from "../device/DeviceStreamView";
+const DeviceStreamView = lazy(() =>
+  import("../device/DeviceStreamView").then((module) => ({ default: module.DeviceStreamView })),
+);
 import type { DeviceScreenSize } from "@prismux/client-runtime/device/stream";
 import { Atom } from "effect/reactivity";
 import { deviceScreenKey, deviceStreamScreenAtom } from "../device/deviceStreamSession";
@@ -323,29 +333,31 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
             className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[inherit]"
             style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX }}
           >
-            <ServerBrowserSurface
-              ref={serverSurfaceRef}
-              environmentId={threadRef.environmentId}
-              threadId={threadRef.threadId}
-              tabId={tabId}
-              pdfUrl={pdfUrl}
-              visible
-              followSize={false}
-              controlPosition="bottom"
-              onViewport={(viewport) =>
-                useStreamedSourceSize.setState(
-                  (state) =>
-                    state?.key === viewportKey &&
-                    state.viewport.width === viewport.width &&
-                    state.viewport.height === viewport.height
-                      ? state
-                      : { key: viewportKey, viewport },
-                  true,
-                )
-              }
-              onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "floating")}
-              className="size-full"
-            />
+            <Suspense fallback={null}>
+              <ServerBrowserSurface
+                ref={serverSurfaceRef}
+                environmentId={threadRef.environmentId}
+                threadId={threadRef.threadId}
+                tabId={tabId}
+                pdfUrl={pdfUrl}
+                visible
+                followSize={false}
+                controlPosition="bottom"
+                onViewport={(viewport) =>
+                  useStreamedSourceSize.setState(
+                    (state) =>
+                      state?.key === viewportKey &&
+                      state.viewport.width === viewport.width &&
+                      state.viewport.height === viewport.height
+                        ? state
+                        : { key: viewportKey, viewport },
+                    true,
+                  )
+                }
+                onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "floating")}
+                className="size-full"
+              />
+            </Suspense>
           </div>
         ) : (
           <>
@@ -427,17 +439,19 @@ function DeviceMiniPlayer({
           className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[inherit]"
           style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX }}
         >
-          <DeviceStreamView
-            environmentId={threadRef.environmentId}
-            platform={source.platform}
-            deviceId={source.deviceId}
-            hostId={source.hostId}
-            deviceName={device?.name ?? source.name}
-            deviceDescription={`${hostLabel} · ${device?.version ?? source.platform}`}
-            visible
-            viewId={viewId}
-            serveSimOnly={host?.kind === "simlock"}
-          />
+          <Suspense fallback={null}>
+            <DeviceStreamView
+              environmentId={threadRef.environmentId}
+              platform={source.platform}
+              deviceId={source.deviceId}
+              hostId={source.hostId}
+              deviceName={device?.name ?? source.name}
+              deviceDescription={`${hostLabel} · ${device?.version ?? source.platform}`}
+              visible
+              viewId={viewId}
+              serveSimOnly={host?.kind === "simlock"}
+            />
+          </Suspense>
         </div>
       )}
     </MiniPlayerShell>

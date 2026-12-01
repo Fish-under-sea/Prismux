@@ -1,28 +1,20 @@
-import { InlineAppearanceStudio } from "@prismux/appearance";
 import {
-  WallpaperQuickPanel,
   WallpaperStage,
   findWallpaperById,
   isWallpaperGatedByEngine,
   useWallpaperStore,
-  type InlineAppearanceRenderContext,
   type WallpaperHostAdapter,
   type WallpaperItem,
   type WallpaperSettingsState,
   type WallpaperStore,
 } from "@prismux/wallpaper";
-import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 
-import {
-  PRTS_NEURON_ICON_DATA_URL,
-  PRTS_NEURON_STATIC_DATA_URL,
-} from "../components/chat/prtsNeuronIcon";
 import { PopoverCreateHandle, PopoverTrigger } from "../components/ui/popover";
 import { Toggle } from "../components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
 import { cn } from "../lib/utils";
 import type { ThreadPanelPresentation } from "../rightPanelLayout";
-import { showPrismuxBootSplashPreview } from "./PrismuxBootSplash";
 import { PrismuxChiefStatusPill } from "./PrismuxChiefStatusPill";
 import type { PrismuxDaemonClient } from "./daemonClient";
 import { usePrismuxRuntime } from "./PrismuxRuntimeProvider";
@@ -368,67 +360,6 @@ export const PrismuxWallpaperBackdrop = memo(function PrismuxWallpaperBackdrop()
         resolveLiveRuntimeUrl={resolveLiveRuntimeUrl}
         onRequestMediaRefresh={handleRequestMediaRefresh}
         onRequestOcclusionSync={handleRequestOcclusionSync}
-      />
-    </div>
-  );
-});
-
-/**
- * Native right-panel `"wallpaper"` surface mounting @prismux/wallpaper's 3-tab QuickPanel
- * (壁纸 / 播放 / 外观与玻璃). Clicking bottom `外观与玻璃` switches in-place to
- * `InlineAppearanceStudio` (zero route navigation) for live 6-zone glass tuning against Z-0.
- */
-export const PrismuxWallpaperQuickPanel = memo(function PrismuxWallpaperQuickPanel() {
-  const {
-    appearance,
-    setAppearance,
-    setThemeMode,
-    thinkingGifUrls,
-    uploadThinkingGif,
-    resetThinkingGif,
-    daemon,
-    wallpaperStore,
-    wallpaperHost,
-  } = usePrismuxRuntime();
-
-  // oxlint-disable-next-line prismux/no-manual-memo -- preserves stable WallpaperHostAdapter identity for downstream @prismux/wallpaper effects across renders
-  const engineAwareHost = useMemo(
-    () => createEngineAwareWallpaperHost(wallpaperHost, daemon, wallpaperStore),
-    [wallpaperHost, daemon, wallpaperStore],
-  );
-
-  const renderInlineAppearance = ({ onBack }: InlineAppearanceRenderContext) => (
-    <InlineAppearanceStudio
-      config={appearance}
-      onChange={setAppearance}
-      onThemeModeChange={setThemeMode}
-      thinkingGifUrls={thinkingGifUrls}
-      defaultThinkingIconSrc={PRTS_NEURON_ICON_DATA_URL}
-      defaultThinkingStaticSrc={PRTS_NEURON_STATIC_DATA_URL}
-      onUploadThinkingGif={uploadThinkingGif}
-      onResetThinkingGif={resetThinkingGif}
-      onPreviewBootSplash={() => {
-        showPrismuxBootSplashPreview(5000);
-      }}
-      onBack={onBack}
-      // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chinese workbench copy verified by PrismuxWallpaperBridge.test.tsx
-      backLabel="返回壁纸"
-      // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux Chinese workbench copy verified by PrismuxWallpaperBridge.test.tsx
-      title="外观与玻璃"
-    />
-  );
-
-  return (
-    <div
-      data-pmx-right-sidebar=""
-      className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden"
-    >
-      <WallpaperQuickPanel
-        store={wallpaperStore}
-        adapter={engineAwareHost}
-        renderInlineAppearance={renderInlineAppearance}
-        dock="official"
-        className="min-h-0 flex-1"
       />
     </div>
   );

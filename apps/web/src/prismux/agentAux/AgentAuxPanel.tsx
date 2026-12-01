@@ -11,6 +11,8 @@ import {
 } from "./agentAux.i18n";
 import {
   formatAuxTaskStatusLabel,
+  toAgentAuxOverviewEntry,
+  type AgentAuxOverviewEntryData,
   type AgentAuxTabId,
   type AgentAuxViewModel,
 } from "./agentAux.logic";
@@ -36,39 +38,7 @@ function AuxFadeScrollContainer(props: { readonly children: ReactNode }) {
   );
 }
 
-export interface AgentAuxOverviewEntryData {
-  readonly active: boolean;
-  readonly hasLiveActivity: boolean;
-  readonly kind: AgentAuxViewModel["kind"];
-  readonly locale?: AgentAuxLocale;
-  readonly providerBrand: AgentAuxViewModel["providerBrand"];
-  readonly title: string;
-  readonly badgeLabel: string;
-  readonly entryLabel: string;
-  readonly activeCount: number;
-  readonly memberCount: number;
-  readonly statusLine: string;
-}
-
-export function toAgentAuxOverviewEntry(
-  model: AgentAuxViewModel | null | undefined,
-): AgentAuxOverviewEntryData | null {
-  if (!model || !model.active) return null;
-  const nonSystemCount = model.members.filter((m) => !m.isSystem).length;
-  return {
-    active: true,
-    hasLiveActivity: model.hasLiveActivity,
-    kind: model.kind,
-    locale: model.locale,
-    providerBrand: model.providerBrand,
-    title: model.title,
-    badgeLabel: model.badgeLabel,
-    entryLabel: model.entryLabel,
-    activeCount: model.activeCount,
-    memberCount: nonSystemCount,
-    statusLine: model.statusLine,
-  };
-}
+export { toAgentAuxOverviewEntry, type AgentAuxOverviewEntryData };
 
 /**
  * Clickable entry row rendered inside SessionOverviewPanel.

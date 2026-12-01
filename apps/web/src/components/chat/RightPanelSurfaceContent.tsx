@@ -14,7 +14,6 @@ import type {
 } from "@prismux/core-contracts";
 import { scopedThreadKey } from "@prismux/client-runtime/environment";
 import { lazy, Suspense } from "react";
-import { LinkedThreadPane } from "./LinkedThreadPane";
 import {
   LinkedItemsEmptySurface,
   PullRequestEmptySurface,
@@ -26,23 +25,50 @@ import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore"
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
-import {
-  PersistentThreadTerminalPanel,
-  type PersistentThreadTerminalPanelProps,
-} from "../PersistentThreadTerminals";
-import { IssueDetailPanel } from "../issue/IssueDetailPanel";
+import type { PersistentThreadTerminalPanelProps } from "../PersistentThreadTerminals";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
-import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
 import { useDeviceSupportEnabled } from "~/state/device";
-import { PrismuxWallpaperQuickPanel } from "../../prismux/PrismuxWallpaperBridge";
-import { AgentAuxPanel } from "../../prismux/agentAux/AgentAuxPanel";
 import type { AgentAuxViewModel } from "../../prismux/agentAux/agentAux.logic";
-import { SessionAssetsPanel } from "../assets/SessionAssetsPanel";
 import type { SessionAssetsProjectionLike } from "../assets/sessionAssets.logic";
 
+const LinkedThreadPane = lazy(() =>
+  import("./LinkedThreadPane").then((module) => ({ default: module.LinkedThreadPane })),
+);
+const PersistentThreadTerminalPanel = lazy(() =>
+  import("../PersistentThreadTerminals").then((module) => ({
+    default: module.PersistentThreadTerminalPanel,
+  })),
+);
+const IssueDetailPanel = lazy(() =>
+  import("../issue/IssueDetailPanel").then((module) => ({ default: module.IssueDetailPanel })),
+);
+const PullRequestDetailPanel = lazy(() =>
+  import("../pullRequest/PullRequestDetailPanel").then((module) => ({
+    default: module.PullRequestDetailPanel,
+  })),
+);
+const ThreadPullRequestsPanel = lazy(() =>
+  import("../pullRequest/ThreadPullRequestsPanel").then((module) => ({
+    default: module.ThreadPullRequestsPanel,
+  })),
+);
+const PrismuxWallpaperQuickPanel = lazy(() =>
+  import("../../prismux/PrismuxWallpaperQuickPanel").then((module) => ({
+    default: module.PrismuxWallpaperQuickPanel,
+  })),
+);
+const AgentAuxPanel = lazy(() =>
+  import("../../prismux/agentAux/AgentAuxPanel").then((module) => ({
+    default: module.AgentAuxPanel,
+  })),
+);
+const SessionAssetsPanel = lazy(() =>
+  import("../assets/SessionAssetsPanel").then((module) => ({
+    default: module.SessionAssetsPanel,
+  })),
+);
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
@@ -167,22 +193,24 @@ export function RightPanelSurfaceContent(props: {
   switch (surface.kind) {
     case "session-assets":
       return (
-        <SessionAssetsPanel
-          environmentId={props.environmentId}
-          threadRef={threadRef}
-          isServerThread={props.sessionAssets?.isServerThread ?? true}
-          projection={props.sessionAssets?.projection ?? null}
-          composerDraftTarget={props.composerDraftTarget}
-          workspaceRoot={props.sessionAssets?.workspaceRoot ?? props.files.workspaceRoot}
-          onOpenFile={props.sessionAssets?.onOpenFile ?? props.files.onOpenFile}
-          onOpenAttachment={
-            props.sessionAssets?.onOpenAttachment ??
-            ((attachment) => {
-              useRightPanelStore.getState().openAttachment(threadRef, attachment);
-            })
-          }
-          onCopyPath={props.sessionAssets?.onCopyPath}
-        />
+        <Suspense fallback={null}>
+          <SessionAssetsPanel
+            environmentId={props.environmentId}
+            threadRef={threadRef}
+            isServerThread={props.sessionAssets?.isServerThread ?? true}
+            projection={props.sessionAssets?.projection ?? null}
+            composerDraftTarget={props.composerDraftTarget}
+            workspaceRoot={props.sessionAssets?.workspaceRoot ?? props.files.workspaceRoot}
+            onOpenFile={props.sessionAssets?.onOpenFile ?? props.files.onOpenFile}
+            onOpenAttachment={
+              props.sessionAssets?.onOpenAttachment ??
+              ((attachment) => {
+                useRightPanelStore.getState().openAttachment(threadRef, attachment);
+              })
+            }
+            onCopyPath={props.sessionAssets?.onCopyPath}
+          />
+        </Suspense>
       );
     case "preview":
       return (
@@ -199,12 +227,14 @@ export function RightPanelSurfaceContent(props: {
       );
     case "terminal":
       return (
-        <PersistentThreadTerminalPanel
-          {...props.terminal}
-          visible={visible}
-          threadRef={threadRef}
-          surface={surface}
-        />
+        <Suspense fallback={null}>
+          <PersistentThreadTerminalPanel
+            {...props.terminal}
+            visible={visible}
+            threadRef={threadRef}
+            surface={surface}
+          />
+        </Suspense>
       );
     case "diff":
       return (
@@ -230,51 +260,53 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       return (
-        <PullRequestDetailPanel
-          getShortcutContext={props.getShortcutContext}
-          shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
-          key={`${scopedThreadKey(threadRef)}:${surface.id}`}
-          environmentId={
-            (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
-          }
-          onSelectPullRequest={(reference) => {
-            useRightPanelStore.getState().openPullRequest(threadRef, {
-              ...(surface.environmentId === undefined
-                ? {}
-                : { environmentId: surface.environmentId }),
-              projectId: reference.projectId,
-              repository: reference.repository,
-              number: reference.number,
-              ...(reference.host ? { host: reference.host } : {}),
-            });
-          }}
-          threadRef={threadRef}
-          reference={{
-            projectId: surface.projectId as ProjectId,
-            ...(surface.host ? { host: surface.host } : {}),
-            repository: surface.repository,
-            number: surface.number,
-          }}
-          initialTab={surface.detailTab ?? "summary"}
-          revealUrl={surface.revealUrl}
-          onRevealSettled={(revealUrl) => {
-            useRightPanelStore.getState().settlePullRequestReveal(threadRef, surface.id, revealUrl);
-          }}
-          onTabChange={(tab) => {
-            useRightPanelStore.getState().setPullRequestDetailTab(threadRef, surface.id, tab);
-          }}
-          context={pullRequestPanelContext(
-            {
-              projectId: pullRequest.projectId,
-              pullRequests: pullRequest.pullRequests,
-              linkedPullRequest: pullRequest.linkedPullRequest,
-              branchPullRequest: pullRequest.branchPullRequest,
-            },
-            surface,
-          )}
-          composerDraftTarget={props.composerDraftTarget}
-          onBack={pullRequest.onBack}
-        />
+        <Suspense fallback={<PullRequestDetailGhost />}>
+          <PullRequestDetailPanel
+            getShortcutContext={props.getShortcutContext}
+            shortcutsEnabled={visible && props.activeSurfaceId === surface.id}
+            key={`${scopedThreadKey(threadRef)}:${surface.id}`}
+            environmentId={
+              (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
+            }
+            onSelectPullRequest={(reference) => {
+              useRightPanelStore.getState().openPullRequest(threadRef, {
+                ...(surface.environmentId === undefined
+                  ? {}
+                  : { environmentId: surface.environmentId }),
+                projectId: reference.projectId,
+                repository: reference.repository,
+                number: reference.number,
+                ...(reference.host ? { host: reference.host } : {}),
+              });
+            }}
+            threadRef={threadRef}
+            reference={{
+              projectId: surface.projectId as ProjectId,
+              ...(surface.host ? { host: surface.host } : {}),
+              repository: surface.repository,
+              number: surface.number,
+            }}
+            initialTab={surface.detailTab ?? "summary"}
+            revealUrl={surface.revealUrl}
+            onRevealSettled={(revealUrl) => {
+              useRightPanelStore.getState().settlePullRequestReveal(threadRef, surface.id, revealUrl);
+            }}
+            onTabChange={(tab) => {
+              useRightPanelStore.getState().setPullRequestDetailTab(threadRef, surface.id, tab);
+            }}
+            context={pullRequestPanelContext(
+              {
+                projectId: pullRequest.projectId,
+                pullRequests: pullRequest.pullRequests,
+                linkedPullRequest: pullRequest.linkedPullRequest,
+                branchPullRequest: pullRequest.branchPullRequest,
+              },
+              surface,
+            )}
+            composerDraftTarget={props.composerDraftTarget}
+            onBack={pullRequest.onBack}
+          />
+        </Suspense>
       );
     }
     case "pull-request-empty":
@@ -298,46 +330,52 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       return (
-        <IssueDetailPanel
-          key={`${surface.environmentId ?? props.environmentId}:${surface.id}`}
-          environmentId={
-            (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
-          }
-          reference={{
-            projectId: surface.projectId as ProjectId,
-            tracker: surface.tracker as IssueTrackerKind,
-            ...(surface.host ? { host: surface.host } : {}),
-            scope: surface.scope,
-            key: surface.key,
-          }}
-          threadRef={threadRef}
-          onSelectPullRequest={(reference) => {
-            useRightPanelStore.getState().openPullRequest(threadRef, {
-              ...(surface.environmentId === undefined
-                ? {}
-                : { environmentId: surface.environmentId }),
-              projectId: reference.projectId,
-              repository: reference.repository,
-              number: reference.number,
-              ...(reference.host ? { host: reference.host } : {}),
-            });
-          }}
-          onSelectIssue={({ host, ...reference }) => {
-            useRightPanelStore.getState().openIssue(threadRef, {
-              ...(surface.environmentId === undefined
-                ? {}
-                : { environmentId: surface.environmentId }),
-              ...reference,
-              ...(host ? { host } : {}),
-            });
-          }}
-        />
+        <Suspense fallback={<PullRequestDetailGhost />}>
+          <IssueDetailPanel
+            key={`${surface.environmentId ?? props.environmentId}:${surface.id}`}
+            environmentId={
+              (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId
+            }
+            reference={{
+              projectId: surface.projectId as ProjectId,
+              tracker: surface.tracker as IssueTrackerKind,
+              ...(surface.host ? { host: surface.host } : {}),
+              scope: surface.scope,
+              key: surface.key,
+            }}
+            threadRef={threadRef}
+            onSelectPullRequest={(reference) => {
+              useRightPanelStore.getState().openPullRequest(threadRef, {
+                ...(surface.environmentId === undefined
+                  ? {}
+                  : { environmentId: surface.environmentId }),
+                projectId: reference.projectId,
+                repository: reference.repository,
+                number: reference.number,
+                ...(reference.host ? { host: reference.host } : {}),
+              });
+            }}
+            onSelectIssue={({ host, ...reference }) => {
+              useRightPanelStore.getState().openIssue(threadRef, {
+                ...(surface.environmentId === undefined
+                  ? {}
+                  : { environmentId: surface.environmentId }),
+                ...reference,
+                ...(host ? { host } : {}),
+              });
+            }}
+          />
+        </Suspense>
       );
     case "pull-requests":
       if (props.pullRequest.isServerThread === false) {
         return <LinkedItemsEmptySurface />;
       }
-      return <ThreadPullRequestsPanel threadRef={threadRef} />;
+      return (
+        <Suspense fallback={null}>
+          <ThreadPullRequestsPanel threadRef={threadRef} />
+        </Suspense>
+      );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
@@ -364,12 +402,14 @@ export function RightPanelSurfaceContent(props: {
       );
     case "linked-thread":
       return (
-        <LinkedThreadPane
-          key={surface.id}
-          panelRef={threadRef}
-          surface={surface}
-          visible={visible && props.activeSurfaceId === surface.id}
-        />
+        <Suspense fallback={null}>
+          <LinkedThreadPane
+            key={surface.id}
+            panelRef={threadRef}
+            surface={surface}
+            visible={visible && props.activeSurfaceId === surface.id}
+          />
+        </Suspense>
       );
     case "device":
       return (
@@ -384,15 +424,21 @@ export function RightPanelSurfaceContent(props: {
         />
       );
     case "wallpaper":
-      return <PrismuxWallpaperQuickPanel />;
+      return (
+        <Suspense fallback={null}>
+          <PrismuxWallpaperQuickPanel />
+        </Suspense>
+      );
     case "agent-aux":
       return (
-        <AgentAuxPanel
-          model={props.agentAux?.model ?? null}
-          isLoading={props.agentAux?.isLoading === true}
-          onRefresh={props.agentAux?.onRefresh}
-          onOpenChildThread={props.agentAux?.onOpenChildThread}
-        />
+        <Suspense fallback={null}>
+          <AgentAuxPanel
+            model={props.agentAux?.model ?? null}
+            isLoading={props.agentAux?.isLoading === true}
+            onRefresh={props.agentAux?.onRefresh}
+            onOpenChildThread={props.agentAux?.onOpenChildThread}
+          />
+        </Suspense>
       );
     case "files":
     case "file": {

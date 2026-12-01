@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import process from "node:process";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeProcess from "node:process";
 import type {
   AntigravityGuardDecision,
   DispatchArtifactDiffStats,
@@ -11,6 +12,9 @@ import {
   AntigravityPolicyGuard
 } from "../security/AntigravityPolicyGuard.js";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
+
+const GIT_INSPECTION_TIMEOUT_MS = 15_000;
+const GIT_INSPECTION_MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 
 export interface ArtifactExtractionInput {
   taskId: string;
@@ -40,17 +44,42 @@ interface GitDiffSnapshot {
 
 function runGitSafe(cwd: string, args: string[]): string | null {
   try {
-    return execFileSync("git", args, {
+    return NodeChildProcess.execFileSync("git", args, {
       cwd,
-      env: sanitizeChildEnv(process.env),
+      env: sanitizeChildEnv(NodeProcess.env),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      maxBuffer: 8 * 1024 * 1024
+      timeout: GIT_INSPECTION_TIMEOUT_MS,
+      maxBuffer: GIT_INSPECTION_MAX_BUFFER_BYTES
     });
   } catch {
     return null;
   }
+}
+
+function runGitSafeAsync(cwd: string, args: string[]): Promise<string | null> {
+  return new Promise((resolve) => {
+    NodeChildProcess.execFile(
+      "git",
+      args,
+      {
+        cwd,
+        env: sanitizeChildEnv(NodeProcess.env),
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: GIT_INSPECTION_TIMEOUT_MS,
+        maxBuffer: GIT_INSPECTION_MAX_BUFFER_BYTES
+      },
+      (error, stdout) => {
+        if (error) {
+          resolve(null);
+          return;
+        }
+        resolve(typeof stdout === "string" ? stdout : String(stdout));
+      }
+    );
+  });
 }
 
 function parseNumstatOutput(raw: string): {
@@ -99,7 +128,7 @@ function inspectWorkspaceGitDiff(
   workspacePath: string,
   baseRef?: string
 ): GitDiffSnapshot | null {
-  if (!workspacePath || !existsSync(workspacePath)) {
+  if (!workspacePath || !NodeFS.existsSync(workspacePath)) {
     return null;
   }
   const inside = runGitSafe(workspacePath, [
@@ -172,6 +201,123 @@ function inspectWorkspaceGitDiff(
   };
 }
 
+async function inspectWorkspaceGitDiffAsync(
+  workspacePath: string,
+  baseRef?: string
+): Promise<GitDiffSnapshot | null> {
+  if (!workspacePath) {
+    return null;
+  }
+  try {
+    await NodeFSP.access(workspacePath);
+  } catch {
+    return null;
+  }
+
+  const inside = await runGitSafeAsync(workspacePath, [
+    "rev-parse",
+    "--is-inside-work-tree"
+  ]);
+  if (inside?.trim() !== "true") {
+    return null;
+  }
+
+  // 1. Inspect uncommitted working-tree + staged diff and untracked files in parallel
+  // so daemon event loop stays 100% non-blocking and halves Windows process spawn latency.
+  const [headNumstat, porcelainRaw] = await Promise.all([
+    runGitSafeAsync(workspacePath, ["diff", "--numstat", "HEAD"]),
+    runGitSafeAsync(workspacePath, [
+      "-c",
+      "core.quotePath=false",
+      "status",
+      "--porcelain=v1",
+      "-uall"
+    ])
+  ]);
+  const workingNumstat =
+    headNumstat ??
+    (await runGitSafeAsync(workspacePath, ["diff", "--numstat"])) ??
+    "";
+  const parsedWorking = parseNumstatOutput(workingNumstat);
+  const untracked = parsePorcelainUntracked(porcelainRaw ?? "");
+
+  const combinedFiles = Array.from(
+    new Set([...parsedWorking.files, ...untracked])
+  );
+  if (
+    combinedFiles.length > 0 ||
+    parsedWorking.insertions > 0 ||
+    parsedWorking.deletions > 0
+  ) {
+    return {
+      modifiedFiles: combinedFiles,
+      diffStats: {
+        filesChanged: combinedFiles.length,
+        insertions: parsedWorking.insertions,
+        deletions: parsedWorking.deletions
+      }
+    };
+  }
+
+  // 2. If working tree is clean, inspect committed changes against baseRef (or HEAD~1).
+  const refToDiff = baseRef?.trim() || "HEAD~1";
+  const commitNumstat = await runGitSafeAsync(workspacePath, [
+    "diff",
+    "--numstat",
+    refToDiff,
+    "HEAD"
+  ]);
+  if (commitNumstat !== null && commitNumstat.trim().length > 0) {
+    const parsedCommit = parseNumstatOutput(commitNumstat);
+    const commitFiles = Array.from(new Set(parsedCommit.files));
+    return {
+      modifiedFiles: commitFiles,
+      diffStats: {
+        filesChanged: commitFiles.length,
+        insertions: parsedCommit.insertions,
+        deletions: parsedCommit.deletions
+      }
+    };
+  }
+
+  return {
+    modifiedFiles: [],
+    diffStats: { filesChanged: 0, insertions: 0, deletions: 0 }
+  };
+}
+
+function resolveExplicitFiles(
+  modifiedFiles: readonly string[] | undefined
+): string[] | undefined {
+  if (modifiedFiles === undefined) {
+    return undefined;
+  }
+  return Array.from(
+    new Set(
+      modifiedFiles.map((file) => file.trim()).filter((file) => file.length > 0)
+    )
+  );
+}
+
+function shouldInspectGit(
+  input: ArtifactExtractionInput,
+  explicitFiles: string[] | undefined
+): boolean {
+  if (input.skipGitInspection === true) {
+    return false;
+  }
+  // Short-circuit: when caller supplies both non-empty modifiedFiles and diffStats,
+  // git snapshot values would be discarded completely — skip spawning 3-4 git processes.
+  if (
+    explicitFiles !== undefined &&
+    explicitFiles.length > 0 &&
+    input.diffStats !== undefined
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function condenseAssistantText(rawText: string | undefined): string {
   if (!rawText) {
     return "";
@@ -205,22 +351,34 @@ export class ArtifactResultBackdoor {
   }
 
   extractArtifact(input: ArtifactExtractionInput): DispatchTaskArtifact {
-    const gitSnapshot =
-      input.skipGitInspection === true
-        ? null
-        : inspectWorkspaceGitDiff(input.workspacePath, input.baseRef);
+    const explicitFiles = resolveExplicitFiles(input.modifiedFiles);
+    const gitSnapshot = shouldInspectGit(input, explicitFiles)
+      ? inspectWorkspaceGitDiff(input.workspacePath, input.baseRef)
+      : null;
 
-    const explicitFiles =
-      input.modifiedFiles !== undefined
-        ? Array.from(
-            new Set(
-              input.modifiedFiles
-                .map((file) => file.trim())
-                .filter((file) => file.length > 0)
-            )
-          )
-        : undefined;
+    return this.buildArtifactFromSnapshot(input, explicitFiles, gitSnapshot);
+  }
 
+  /**
+   * Non-blocking async variant of `extractArtifact()` that runs Git diff/status inspection
+   * via async `execFile` + `Promise.all`, keeping the daemon event loop responsive.
+   */
+  async extractArtifactAsync(
+    input: ArtifactExtractionInput
+  ): Promise<DispatchTaskArtifact> {
+    const explicitFiles = resolveExplicitFiles(input.modifiedFiles);
+    const gitSnapshot = shouldInspectGit(input, explicitFiles)
+      ? await inspectWorkspaceGitDiffAsync(input.workspacePath, input.baseRef)
+      : null;
+
+    return this.buildArtifactFromSnapshot(input, explicitFiles, gitSnapshot);
+  }
+
+  private buildArtifactFromSnapshot(
+    input: ArtifactExtractionInput,
+    explicitFiles: string[] | undefined,
+    gitSnapshot: GitDiffSnapshot | null
+  ): DispatchTaskArtifact {
     const modifiedFiles =
       explicitFiles !== undefined && explicitFiles.length > 0
         ? explicitFiles

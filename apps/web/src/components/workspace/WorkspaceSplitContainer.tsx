@@ -54,10 +54,7 @@ import {
   resolveAgentBrandId,
   resolveProviderEntryDisplayName,
 } from "../../prismux/agentBrand";
-import {
-  PrismuxTopbarControls,
-  PrismuxWallpaperQuickPanel,
-} from "../../prismux/PrismuxWallpaperBridge";
+import { PrismuxTopbarControls } from "../../prismux/PrismuxWallpaperBridge";
 import {
   NO_PROVIDER_MODEL_SELECTION,
   providerInstanceEntriesFor,
@@ -100,6 +97,11 @@ import { WorkspacePaneContent } from "./WorkspacePaneContent";
 const WorkspaceSplitRightPanelDock = lazy(() =>
   import("./WorkspaceSplitRightPanelDock").then((module) => ({
     default: module.WorkspaceSplitRightPanelDock,
+  })),
+);
+const PrismuxWallpaperQuickPanel = lazy(() =>
+  import("../../prismux/PrismuxWallpaperQuickPanel").then((module) => ({
+    default: module.PrismuxWallpaperQuickPanel,
   })),
 );
 import {
@@ -3032,7 +3034,9 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
                     onClose={() => setStandaloneRightPanel(null)}
                   />
                 ) : (
-                  <PrismuxWallpaperQuickPanel />
+                  <Suspense fallback={null}>
+                    <PrismuxWallpaperQuickPanel />
+                  </Suspense>
                 )}
               </aside>
             ) : null}

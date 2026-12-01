@@ -25,12 +25,13 @@ import { useAgentAuxLocale } from "./agentAux.i18n";
 import {
   buildAgentAuxViewModel,
   shouldAutoOpenAgentAux,
+  toAgentAuxOverviewEntry,
+  type AgentAuxOverviewEntryData,
   type AgentAuxProjectionLike,
   type AgentAuxProviderEntryLike,
   type AgentAuxThreadShellLike,
   type AgentAuxViewModel,
 } from "./agentAux.logic";
-import { toAgentAuxOverviewEntry, type AgentAuxOverviewEntryData } from "./AgentAuxPanel";
 
 const EMPTY_SERVER_PROVIDERS: ReadonlyArray<ServerProvider> = [];
 const EMPTY_PROVIDER_ENTRIES: ReadonlyArray<ProviderInstanceEntry> = [];

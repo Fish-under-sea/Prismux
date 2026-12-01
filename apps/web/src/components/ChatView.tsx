@@ -167,8 +167,10 @@ import { resolveTerminalSessionLabel } from "@prismux/core-shared/terminalLabels
 import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
+  lazy,
   type MouseEvent as ReactMouseEvent,
   type SetStateAction,
+  Suspense,
   use,
   useEffect,
   useLayoutEffect,
@@ -376,7 +378,11 @@ import {
   WorkspaceTitlebarControls,
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
-import { SessionOverviewPanel } from "./overview/SessionOverviewPanel";
+const SessionOverviewPanel = lazy(() =>
+  import("./overview/SessionOverviewPanel").then((module) => ({
+    default: module.SessionOverviewPanel,
+  })),
+);
 import { resolveFloatingOverviewComposerHeight } from "./overview/sessionOverview.logic";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
@@ -4754,8 +4760,9 @@ export default function ChatView(props: ChatViewProps) {
                 />
 
                 {threadPanelOpen && !rightPanelMaximized ? (
-                  <SessionOverviewPanel
-                    floating
+                  <Suspense fallback={null}>
+                    <SessionOverviewPanel
+                      floating
                     paneId={currentPaneId}
                     onBeforePanelAction={inSplitWorkspace ? focusOwnPaneStable : undefined}
                     onCollapse={
@@ -4862,6 +4869,7 @@ export default function ChatView(props: ChatViewProps) {
                       contextWindow: activeContextWindow,
                     }}
                   />
+                  </Suspense>
                 ) : null}
 
                 <PullRequestThreadDialogHost
