@@ -1149,7 +1149,8 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 300;
+// 当前合法载荷约 331 文件（含按需懒加载拆分后的 server-compile-cache 约 149 个字节码缓存分片与 prismux-daemon 127 个文件，零散装 node_modules / .map），保留 400 上限以严防上万散文件误解包。
+export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 400;
 export const WINDOWS_SEVEN_ZIP_MIN_BYTES = 100_000;
 export const WINDOWS_SEVEN_ZIP_MAX_BYTES = 20 * 1024 * 1024;
 export const WINDOWS_SQLITE_VEC_MIN_BYTES = 50_000;
