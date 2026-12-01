@@ -235,4 +235,5 @@ export interface QqControllerSnapshot {
     readonly winX64: boolean;
     readonly linuxX64Cached: boolean;
   };
+  readonly lastProvisionManualHint?: string | null;
 }

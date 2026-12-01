@@ -35,19 +35,37 @@ import { PLUGIN_QQ_USER_AGENT } from "../version.js";
  * from official upstream sources rather than bloated into the plugin package.
  */
 export const QQ_UPSTREAM_SOURCES = {
+  pcConfigUrl: "https://qq-web.cdn-go.cn/im.qq.com_new/latest/rainbow/pcConfig.json",
   windowsRainbowConfigUrl:
-    "https://cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/windowsDownloadUrl.js",
+    "https://cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/windowsConfig.js",
   linuxRainbowConfigUrl:
-    "https://cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/linuxQQDownload.js",
+    "https://cdn-go.cn/qq-web/im.qq.com_new/latest/rainbow/linuxConfig.js",
+  urlSignEndpoint:
+    "https://im.qq.com/http2rpc/gotrpc/noauth/trpc.qqntv2.urlsign.UrlSign/GetSign",
   officialDownloadPageUrl: "https://im.qq.com/pcqq/index.shtml",
   officialLinuxDownloadPageUrl: "https://im.qq.com/linuxqq/index.shtml"
 } as const;
+
+const TENCENT_URL_SIGN_OIDB = JSON.stringify({
+  uint32_command: "0x9b8e",
+  uint32_service_type: 1
+});
 
 export interface OfficialQqDownloadInfo {
   readonly platform: "windows-x64" | "linux-x64-deb";
   readonly version: string | null;
   readonly downloadUrl: string;
   readonly fallbackPageUrl: string;
+}
+
+export function urlHasFileExtension(rawUrl: string | null | undefined, ext: string): boolean {
+  if (!rawUrl) return false;
+  const normalizedExt = ext.toLowerCase();
+  try {
+    return new URL(rawUrl).pathname.toLowerCase().endsWith(normalizedExt);
+  } catch {
+    return rawUrl.split(/[?#]/, 1)[0]!.toLowerCase().endsWith(normalizedExt);
+  }
 }
 
 async function fetchSmallText(url: string, timeoutMs = 15_000, maxRedirects = 6): Promise<string> {
@@ -57,7 +75,11 @@ async function fetchSmallText(url: string, timeoutMs = 15_000, maxRedirects = 6)
       const transport = parsed.protocol === "http:" ? http : https;
       const req = transport.get(
         parsed,
-        { headers: { "user-agent": PLUGIN_QQ_USER_AGENT }, timeout: timeoutMs },
+        {
+          ...(parsed.hostname.includes(":") ? {} : { family: 4 }),
+          headers: { "user-agent": PLUGIN_QQ_USER_AGENT },
+          timeout: timeoutMs
+        },
         (res) => {
           const code = res.statusCode ?? 0;
           if (code >= 300 && code < 400 && res.headers.location) {
@@ -87,6 +109,126 @@ async function fetchSmallText(url: string, timeoutMs = 15_000, maxRedirects = 6)
   });
 }
 
+async function postSmallJson(
+  url: string,
+  payload: Record<string, unknown>,
+  extraHeaders: Record<string, string> = {},
+  timeoutMs = 10_000
+): Promise<Record<string, unknown>> {
+  return new Promise<Record<string, unknown>>((resolveJson, rejectJson) => {
+    const parsed = new URL(url);
+    const transport = parsed.protocol === "http:" ? http : https;
+    const body = JSON.stringify(payload);
+    const req = transport.request(
+      parsed,
+      {
+        method: "POST",
+        ...(parsed.hostname.includes(":") ? {} : { family: 4 }),
+        headers: {
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(body)),
+          "user-agent": PLUGIN_QQ_USER_AGENT,
+          ...extraHeaders
+        },
+        timeout: timeoutMs
+      },
+      (res) => {
+        const code = res.statusCode ?? 0;
+        const chunks: Buffer[] = [];
+        res.on("data", (c: Buffer) => chunks.push(c));
+        res.on("end", () => {
+          if (code < 200 || code >= 300) {
+            rejectJson(new Error(`HTTP ${code} posting ${url}`));
+            return;
+          }
+          try {
+            const parsedBody = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+            if (typeof parsedBody === "object" && parsedBody !== null && !Array.isArray(parsedBody)) {
+              resolveJson(parsedBody as Record<string, unknown>);
+              return;
+            }
+            rejectJson(new Error("Unexpected non-object JSON response."));
+          } catch (err) {
+            rejectJson(err);
+          }
+        });
+        res.on("error", rejectJson);
+      }
+    );
+    req.on("timeout", () => req.destroy(new Error(`Timed out posting ${url}`)));
+    req.on("error", rejectJson);
+    req.end(body);
+  });
+}
+
+export async function signTencentQqDownloadUrl(rawUrl: string): Promise<string> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return rawUrl;
+  }
+  if (parsed.protocol !== "https:" || parsed.hostname.toLowerCase() !== "qqdl.gtimg.cn") {
+    return rawUrl;
+  }
+  if (parsed.searchParams.has("sign")) {
+    return rawUrl;
+  }
+  try {
+    const res = await postSmallJson(
+      QQ_UPSTREAM_SOURCES.urlSignEndpoint,
+      { url: rawUrl },
+      { "x-oidb": TENCENT_URL_SIGN_OIDB },
+      10_000
+    );
+    const data = res["data"];
+    const signedUrl =
+      res["retcode"] === 0 &&
+      typeof data === "object" &&
+      data !== null &&
+      typeof (data as Record<string, unknown>)["url"] === "string"
+        ? String((data as Record<string, unknown>)["url"]).trim()
+        : "";
+    if (signedUrl && /^https:\/\//i.test(signedUrl)) {
+      return signedUrl;
+    }
+  } catch {
+    // Fall back to unsigned URL if signing endpoint is temporarily unavailable
+  }
+  return rawUrl;
+}
+
+function extractBalancedJsonObject(text: string, openBraceIndex: number): string | null {
+  if (openBraceIndex < 0 || text[openBraceIndex] !== "{") return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = openBraceIndex; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(openBraceIndex, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
 export function extractExecErrorDetail(err: unknown): string {
   if (err && typeof err === "object") {
     const record = err as { stderr?: unknown; stdout?: unknown; message?: unknown; code?: unknown };
@@ -111,43 +253,100 @@ export function extractExecErrorDetail(err: unknown): string {
 }
 
 export function parseRainbowConfigJson(jsText: string): Record<string, unknown> | null {
-  const start = jsText.indexOf("{");
-  const end = jsText.lastIndexOf("}");
-  if (start < 0 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(jsText.slice(start, end + 1)) as unknown;
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
-  } catch {
-    return null;
+  const trimmed = jsText.trim();
+  if (!trimmed) return null;
+
+  // 1. Direct JSON payload (e.g. pcConfig.json)
+  if (trimmed.startsWith("{")) {
+    try {
+      const direct = JSON.parse(trimmed) as unknown;
+      if (typeof direct === "object" && direct !== null && !Array.isArray(direct)) {
+        return direct as Record<string, unknown>;
+      }
+    } catch {
+      // May be wrapped in an IIFE like ;(function(){var params= {...}; ...})()
+    }
   }
+
+  // 2. Rainbow JS wrapper: `;(function(){var params= {...}; ...})()` or `var params = {...};`
+  const paramsMatch = /\bparams\s*=\s*\{/.exec(trimmed);
+  if (paramsMatch) {
+    const braceIdx = trimmed.indexOf("{", paramsMatch.index);
+    const slice = extractBalancedJsonObject(trimmed, braceIdx);
+    if (slice) {
+      try {
+        const parsed = JSON.parse(slice) as unknown;
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Fall through to generic scan
+      }
+    }
+  }
+
+  // 3. Generic balanced JSON object scan starting at `{"`
+  let searchFrom = 0;
+  while (searchFrom < trimmed.length) {
+    const idx = trimmed.indexOf("{", searchFrom);
+    if (idx < 0) break;
+    const afterBrace = trimmed.slice(idx + 1).trimStart();
+    if (afterBrace.startsWith('"')) {
+      const slice = extractBalancedJsonObject(trimmed, idx);
+      if (slice) {
+        try {
+          const parsed = JSON.parse(slice) as unknown;
+          if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+            return parsed as Record<string, unknown>;
+          }
+        } catch {
+          // Try next `{`
+        }
+      }
+    }
+    searchFrom = idx + 1;
+  }
+  return null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }
 
 export async function resolveOfficialWindowsQqDownload(): Promise<OfficialQqDownloadInfo> {
-  try {
-    const text = await fetchSmallText(QQ_UPSTREAM_SOURCES.windowsRainbowConfigUrl);
-    const json = parseRainbowConfigJson(text);
-    const urlCandidate =
-      (typeof json?.["ntDownloadX64Url"] === "string" && json["ntDownloadX64Url"]) ||
-      (typeof json?.["ntDownloadUrl"] === "string" && json["ntDownloadUrl"]) ||
-      (typeof json?.["downloadUrl"] === "string" && json["downloadUrl"]);
-    const version =
-      typeof json?.["ntVersion"] === "string"
-        ? json["ntVersion"]
-        : typeof json?.["version"] === "string"
-          ? json["version"]
-          : null;
-    if (urlCandidate && /^https:\/\//i.test(urlCandidate)) {
-      return {
-        platform: "windows-x64",
-        version,
-        downloadUrl: urlCandidate,
-        fallbackPageUrl: QQ_UPSTREAM_SOURCES.officialDownloadPageUrl
-      };
+  const sources = [
+    { url: QQ_UPSTREAM_SOURCES.pcConfigUrl, section: "Windows" as const },
+    { url: QQ_UPSTREAM_SOURCES.windowsRainbowConfigUrl, section: null }
+  ];
+  for (const src of sources) {
+    try {
+      const text = await fetchSmallText(src.url);
+      const root = parseRainbowConfigJson(text);
+      const json = src.section ? asRecord(root?.[src.section]) : root;
+      const urlCandidate =
+        (typeof json?.["ntDownloadX64Url"] === "string" && json["ntDownloadX64Url"]) ||
+        (typeof json?.["ntDownloadUrl"] === "string" && json["ntDownloadUrl"]) ||
+        (typeof json?.["downloadUrl"] === "string" && json["downloadUrl"]);
+      const version =
+        typeof json?.["ntVersion"] === "string"
+          ? json["ntVersion"]
+          : typeof json?.["version"] === "string"
+            ? json["version"]
+            : null;
+      if (urlCandidate && /^https:\/\//i.test(urlCandidate)) {
+        const signedUrl = await signTencentQqDownloadUrl(urlCandidate);
+        return {
+          platform: "windows-x64",
+          version,
+          downloadUrl: signedUrl,
+          fallbackPageUrl: QQ_UPSTREAM_SOURCES.officialDownloadPageUrl
+        };
+      }
+    } catch {
+      // Try next upstream metadata source
     }
-  } catch {
-    // Fall back to official download page if rainbow metadata cannot be parsed
   }
   return {
     platform: "windows-x64",
@@ -158,25 +357,30 @@ export async function resolveOfficialWindowsQqDownload(): Promise<OfficialQqDown
 }
 
 export async function resolveOfficialLinuxQqDebDownload(): Promise<OfficialQqDownloadInfo> {
-  try {
-    const text = await fetchSmallText(QQ_UPSTREAM_SOURCES.linuxRainbowConfigUrl);
-    const json = parseRainbowConfigJson(text);
-    const x64 = json?.["x64DownloadUrl"];
-    const debUrl =
-      typeof x64 === "object" && x64 !== null && typeof (x64 as Record<string, unknown>)["deb"] === "string"
-        ? String((x64 as Record<string, unknown>)["deb"])
-        : null;
-    const version = typeof json?.["version"] === "string" ? json["version"] : null;
-    if (debUrl && /^https:\/\//i.test(debUrl)) {
-      return {
-        platform: "linux-x64-deb",
-        version,
-        downloadUrl: debUrl,
-        fallbackPageUrl: QQ_UPSTREAM_SOURCES.officialLinuxDownloadPageUrl
-      };
+  const sources = [
+    { url: QQ_UPSTREAM_SOURCES.pcConfigUrl, section: "Linux" as const },
+    { url: QQ_UPSTREAM_SOURCES.linuxRainbowConfigUrl, section: null }
+  ];
+  for (const src of sources) {
+    try {
+      const text = await fetchSmallText(src.url);
+      const root = parseRainbowConfigJson(text);
+      const json = src.section ? asRecord(root?.[src.section]) : root;
+      const x64 = asRecord(json?.["x64DownloadUrl"]);
+      const debUrl = typeof x64?.["deb"] === "string" ? x64["deb"] : null;
+      const version = typeof json?.["version"] === "string" ? json["version"] : null;
+      if (debUrl && /^https:\/\//i.test(debUrl)) {
+        const signedUrl = await signTencentQqDownloadUrl(debUrl);
+        return {
+          platform: "linux-x64-deb",
+          version,
+          downloadUrl: signedUrl,
+          fallbackPageUrl: QQ_UPSTREAM_SOURCES.officialLinuxDownloadPageUrl
+        };
+      }
+    } catch {
+      // Try next upstream metadata source
     }
-  } catch {
-    // Fallback below
   }
   return {
     platform: "linux-x64-deb",
@@ -262,7 +466,7 @@ export async function downloadAndLaunchWindowsQqInstaller(options: {
   message: string;
 }> {
   const info = await resolveOfficialWindowsQqDownload();
-  if (!info.downloadUrl.toLowerCase().endsWith(".exe")) {
+  if (!urlHasFileExtension(info.downloadUrl, ".exe")) {
     return {
       ok: true,
       installerPath: null,
@@ -403,20 +607,92 @@ export function buildWslProvisionScript(options: {
     );
   }
 
+  const hasLocalDeb = Boolean(options.wslLinuxQqDebPath && options.wslLinuxQqDebPath.trim().length > 0);
+  const hasRemoteDeb = urlHasFileExtension(options.linuxQqDebUrl, ".deb");
+  const needsApt = options.installXvfb || (options.installLinuxQq && (hasLocalDeb || hasRemoteDeb));
+
+  // Auto-probe APT mirror reachability with IPv4 + bounded timeouts via temporary APT_CONFIG
+  // so dead/throttled default Ubuntu archive mirrors never hang apt-get for 4+ minutes,
+  // without mutating the user's permanent /etc/apt/sources.list(.d).
+  if (needsApt) {
+    lines.push(
+      "PMX_APT_TMP_DIR=$(mktemp -d /tmp/prismux-apt-XXXXXX)",
+      "trap 'rm -rf \"$PMX_APT_TMP_DIR\"' EXIT",
+      "PMX_APT_CONF=\"$PMX_APT_TMP_DIR/apt.conf\"",
+      "cat > \"$PMX_APT_CONF\" <<'__PMX_APT_CONF__'",
+      "Acquire::ForceIPv4 \"true\";",
+      "Acquire::Retries \"2\";",
+      "Acquire::http::Timeout \"15\";",
+      "Acquire::https::Timeout \"15\";",
+      "DPkg::Lock::Timeout \"60\";",
+      "__PMX_APT_CONF__",
+      "if command -v apt-get >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 && [ -r /etc/os-release ]; then",
+      "  PMX_OS_ID=$(. /etc/os-release && printf '%s' \"${ID:-}\")",
+      "  PMX_CODENAME=$(. /etc/os-release && printf '%s' \"${VERSION_CODENAME:-}\")",
+      "  if [ \"$PMX_OS_ID\" = \"ubuntu\" ] && [ -n \"$PMX_CODENAME\" ]; then",
+      "    if grep -qsE 'archive\\.ubuntu\\.com|security\\.ubuntu\\.com' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null; then",
+      "      if ! curl -4 -sfI --connect-timeout 2 --max-time 2 \"http://archive.ubuntu.com/ubuntu/dists/${PMX_CODENAME}/InRelease\" >/dev/null 2>&1; then",
+      "        PMX_FAST_MIRROR=''",
+      "        for _pmx_cand in https://mirrors.aliyun.com/ubuntu https://mirrors.tuna.tsinghua.edu.cn/ubuntu http://mirrors.aliyun.com/ubuntu http://mirrors.tuna.tsinghua.edu.cn/ubuntu; do",
+      "          if curl -4 -sfI --connect-timeout 3 --max-time 5 \"${_pmx_cand}/dists/${PMX_CODENAME}/InRelease\" >/dev/null 2>&1; then",
+      "            PMX_FAST_MIRROR=\"$_pmx_cand\"",
+      "            break",
+      "          fi",
+      "        done",
+      "        if [ -n \"$PMX_FAST_MIRROR\" ]; then",
+      "          echo \"[prismux] Default archive.ubuntu.com unreachable; temporarily accelerating apt via ${PMX_FAST_MIRROR}\"",
+      "          mkdir -p \"$PMX_APT_TMP_DIR/empty.d\"",
+      "          cat > \"$PMX_APT_TMP_DIR/sources.list\" <<__PMX_SRC__",
+      "deb ${PMX_FAST_MIRROR} ${PMX_CODENAME} main restricted universe multiverse",
+      "deb ${PMX_FAST_MIRROR} ${PMX_CODENAME}-updates main restricted universe multiverse",
+      "deb ${PMX_FAST_MIRROR} ${PMX_CODENAME}-security main restricted universe multiverse",
+      "deb ${PMX_FAST_MIRROR} ${PMX_CODENAME}-backports main restricted universe multiverse",
+      "__PMX_SRC__",
+      "          printf 'Dir::Etc::sourcelist \"%s/sources.list\";\\nDir::Etc::sourceparts \"%s/empty.d\";\\n' \"$PMX_APT_TMP_DIR\" \"$PMX_APT_TMP_DIR\" >> \"$PMX_APT_CONF\"",
+      "        fi",
+      "      fi",
+      "    fi",
+      "  elif [ \"$PMX_OS_ID\" = \"debian\" ] && [ -n \"$PMX_CODENAME\" ]; then",
+      "    if grep -qsE 'deb\\.debian\\.org' /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null; then",
+      "      if ! curl -4 -sfI --connect-timeout 2 --max-time 2 \"http://deb.debian.org/debian/dists/${PMX_CODENAME}/InRelease\" >/dev/null 2>&1; then",
+      "        PMX_FAST_MIRROR=''",
+      "        for _pmx_cand in https://mirrors.aliyun.com/debian https://mirrors.tuna.tsinghua.edu.cn/debian http://mirrors.aliyun.com/debian; do",
+      "          if curl -4 -sfI --connect-timeout 3 --max-time 5 \"${_pmx_cand}/dists/${PMX_CODENAME}/InRelease\" >/dev/null 2>&1; then",
+      "            PMX_FAST_MIRROR=\"$_pmx_cand\"",
+      "            break",
+      "          fi",
+      "        done",
+      "        if [ -n \"$PMX_FAST_MIRROR\" ]; then",
+      "          echo \"[prismux] Default deb.debian.org unreachable; temporarily accelerating apt via ${PMX_FAST_MIRROR}\"",
+      "          mkdir -p \"$PMX_APT_TMP_DIR/empty.d\"",
+      "          cat > \"$PMX_APT_TMP_DIR/sources.list\" <<__PMX_SRC__",
+      "deb ${PMX_FAST_MIRROR} ${PMX_CODENAME} main contrib non-free non-free-firmware",
+      "deb ${PMX_FAST_MIRROR} ${PMX_CODENAME}-updates main contrib non-free non-free-firmware",
+      "__PMX_SRC__",
+      "          printf 'Dir::Etc::sourcelist \"%s/sources.list\";\\nDir::Etc::sourceparts \"%s/empty.d\";\\n' \"$PMX_APT_TMP_DIR\" \"$PMX_APT_TMP_DIR\" >> \"$PMX_APT_CONF\"",
+      "        fi",
+      "      fi",
+      "    fi",
+      "  fi",
+      "fi",
+      "export APT_CONFIG=\"$PMX_APT_CONF\""
+    );
+  }
+
   if (options.installXvfb) {
     lines.push(
-      "echo '[prismux] Checking xvfb & capture tool (imagemagick/scrot)...'",
+      "echo '[prismux] Checking xvfb & capture tool (scrot/imagemagick)...'",
       "HAS_CAP_CMD=0",
       "if command -v import >/dev/null 2>&1 || command -v xwd >/dev/null 2>&1 || command -v scrot >/dev/null 2>&1; then HAS_CAP_CMD=1; fi",
       "if ! command -v Xvfb >/dev/null 2>&1 || [ \"$HAS_CAP_CMD\" -eq 0 ]; then",
       "  if command -v apt-get >/dev/null 2>&1; then",
-      "    APT_OPTS='-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20'",
+      "    APT_OPTS='-o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o DPkg::Lock::Timeout=60'",
       "    if [ \"$(id -u)\" -eq 0 ]; then",
-      "      apt-get update -y $APT_OPTS && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb imagemagick curl ca-certificates || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb scrot curl ca-certificates) && apt-get clean",
+      "      apt-get update -y $APT_OPTS && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb scrot curl ca-certificates || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb imagemagick curl ca-certificates) && apt-get clean",
       "    elif sudo -n true 2>/dev/null; then",
-      "      sudo apt-get update -y $APT_OPTS && (sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb imagemagick curl ca-certificates || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb scrot curl ca-certificates) && sudo apt-get clean",
+      "      sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get update -y $APT_OPTS && (sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb scrot curl ca-certificates || sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb imagemagick curl ca-certificates) && sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get clean",
       "    else",
-      "      echo 'NEED_SUDO_FOR_APT: 请在 WSL 终端执行 sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb imagemagick' >&2",
+      "      echo 'NEED_SUDO_FOR_APT: 请在 WSL 终端执行 sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb scrot' >&2",
       "      exit 21",
       "    fi",
       "  fi",
@@ -424,13 +700,11 @@ export function buildWslProvisionScript(options: {
     );
   }
 
-  const hasLocalDeb = Boolean(options.wslLinuxQqDebPath && options.wslLinuxQqDebPath.trim().length > 0);
-  const hasRemoteDeb = Boolean(options.linuxQqDebUrl && options.linuxQqDebUrl.endsWith(".deb"));
   if (options.installLinuxQq && (hasLocalDeb || hasRemoteDeb)) {
     lines.push(
       "echo '[prismux] Installing official Linux QQ (.deb)...'",
       "if [ ! -x /opt/QQ/qq ] && ! command -v qq >/dev/null 2>&1; then",
-      "  APT_OPTS='-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20'"
+      "  APT_OPTS='-o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o DPkg::Lock::Timeout=60'"
     );
     if (hasLocalDeb) {
       const quotedLocalDeb = shellQuotePosix(options.wslLinuxQqDebPath!.trim());
@@ -451,14 +725,14 @@ export function buildWslProvisionScript(options: {
     }
     const cleanupDebLine = hasLocalDeb ? "apt-get clean" : "rm -f \"$DEB_TARGET\" && apt-get clean";
     const sudoCleanupDebLine = hasLocalDeb
-      ? "sudo apt-get clean"
-      : "rm -f \"$DEB_TARGET\" && sudo apt-get clean";
+      ? "sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get clean"
+      : "rm -f \"$DEB_TARGET\" && sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get clean";
     lines.push(
       "  if [ \"$(id -u)\" -eq 0 ]; then",
       "    dpkg -i \"$DEB_TARGET\" || (apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -f -y --no-install-recommends $APT_OPTS)",
       `    ${cleanupDebLine}`,
       "  elif sudo -n true 2>/dev/null; then",
-      "    sudo dpkg -i \"$DEB_TARGET\" || (sudo apt-get update -y && sudo DEBIAN_FRONTEND=noninteractive apt-get install -f -y --no-install-recommends $APT_OPTS)",
+      "    sudo dpkg -i \"$DEB_TARGET\" || (sudo env APT_CONFIG=\"$APT_CONFIG\" apt-get update -y && sudo env APT_CONFIG=\"$APT_CONFIG\" DEBIAN_FRONTEND=noninteractive apt-get install -f -y --no-install-recommends $APT_OPTS)",
       `    ${sudoCleanupDebLine}`,
       "  else",
       "    echo 'NEED_SUDO_FOR_QQ: Linux QQ .deb 已就绪，请在 WSL 终端执行 sudo apt install -y \"'\"$DEB_TARGET\"'\"' >&2",
@@ -569,9 +843,19 @@ export async function provisionWslDependencies(options: {
     if (!options.hasLinuxQq) {
       options.onProgress?.(50, "正在解析官方 Linux QQ (.deb) 下载地址…", "downloading");
       const debInfo = await resolveOfficialLinuxQqDebDownload();
-      linuxQqDebUrl = debInfo.downloadUrl.endsWith(".deb") ? debInfo.downloadUrl : null;
-      if (linuxQqDebUrl) {
-        options.logs.push("info", "wsl-provision", `已解析最新官方 Linux QQ (.deb): ${linuxQqDebUrl}`);
+      linuxQqDebUrl = urlHasFileExtension(debInfo.downloadUrl, ".deb") ? debInfo.downloadUrl : null;
+      if (!linuxQqDebUrl) {
+        options.logs.push(
+          "warn",
+          "wsl-provision",
+          `未能自动解析到官方 Linux QQ (.deb) 直链（官方页面：${debInfo.fallbackPageUrl}），将跳过 Linux QQ 安装并在复核阶段提示。`
+        );
+      } else {
+        options.logs.push(
+          "info",
+          "wsl-provision",
+          `已解析最新官方 Linux QQ${debInfo.version ? ` v${debInfo.version}` : ""} (.deb) 下载地址。`
+        );
         try {
           mkdirSync(wslDepsTmpDir, { recursive: true });
           const targetDeb = resolve(wslDepsTmpDir, "linuxqq-x64.deb");
@@ -615,14 +899,15 @@ export async function provisionWslDependencies(options: {
       }
     }
 
-    // Phase B: Install system packages (xvfb, imagemagick/scrot, Linux QQ .deb).
+    // Phase B: Install system packages (xvfb, scrot/imagemagick, Linux QQ .deb).
     // Prefer `wsl.exe -d <distro> -u root` so standard Ubuntu WSL2 installs finish
     // cleanly in one click without blocking on interactive sudo password prompts.
     const needXvfbOrCapture = !options.hasXvfb || options.hasCaptureTool === false;
-    if (needXvfbOrCapture || !options.hasLinuxQq) {
+    const needLinuxQqInstall = !options.hasLinuxQq && Boolean(wslLinuxQqDebPath || linuxQqDebUrl);
+    if (needXvfbOrCapture || needLinuxQqInstall) {
       options.onProgress?.(
         76,
-        `正在 WSL (${distro}) 内安装 Xvfb / 截图组件${!options.hasLinuxQq ? "与官方 Linux QQ" : ""}…`,
+        `正在 WSL (${distro}) 内安装 Xvfb / 截图组件${needLinuxQqInstall ? "与官方 Linux QQ" : ""}…`,
         "extracting"
       );
       const sysScript = buildWslProvisionScript({
@@ -630,20 +915,34 @@ export async function provisionWslDependencies(options: {
         linuxQqDebUrl,
         wslLinuxQqDebPath,
         installXvfb: needXvfbOrCapture,
-        installLinuxQq: !options.hasLinuxQq,
+        installLinuxQq: needLinuxQqInstall,
         installNeroNet: false
       });
       try {
-        await runWslBash(sysScript, "root", 480_000);
+        await runWslBash(sysScript, "root", 300_000);
       } catch (rootErr) {
         const rootMsg = extractExecErrorDetail(rootErr);
+        const rootCode =
+          rootErr && typeof rootErr === "object"
+            ? (rootErr as { code?: unknown }).code
+            : undefined;
+        const isTimeout = rootCode === "ETIMEDOUT" || /timed out/i.test(rootMsg);
+        const shouldTryNonRootFallback =
+          !isTimeout &&
+          /invalid user|unknown user|permission denied|not allowed|operation not permitted|NEED_SUDO/i.test(
+            rootMsg
+          );
+        if (!shouldTryNonRootFallback) {
+          options.logs.push("error", "wsl-provision", `WSL 系统包安装失败：${rootMsg}`);
+          throw new Error(rootMsg);
+        }
         options.logs.push(
           "warn",
           "wsl-provision",
-          `WSL root 直装失败，尝试普通用户 sudo 回退：${rootMsg}`
+          `WSL root 权限受限，尝试普通用户 sudo 回退：${rootMsg}`
         );
         try {
-          await runWslBash(sysScript, undefined, 480_000);
+          await runWslBash(sysScript, undefined, 300_000);
         } catch (err) {
           const combined = extractExecErrorDetail(err);
           options.logs.push("warn", "wsl-provision", combined);
@@ -651,7 +950,7 @@ export async function provisionWslDependencies(options: {
             const debCmd = linuxQqDebUrl
               ? ` && curl -fL ${shellQuotePosix(linuxQqDebUrl)} -o /tmp/prismux-linuxqq.deb && (dpkg -i /tmp/prismux-linuxqq.deb || apt-get install -f -y --no-install-recommends) && rm -f /tmp/prismux-linuxqq.deb`
               : "";
-            const cmdHint = `wsl -d ${distro} -u root --exec bash -lc "apt-get update && apt-get install -y --no-install-recommends xvfb imagemagick curl ca-certificates${debCmd}"`;
+            const cmdHint = `wsl -d ${distro} -u root --exec bash -lc "apt-get update && apt-get install -y --no-install-recommends xvfb scrot curl ca-certificates${debCmd}"`;
             const postReport = await inspectWslDistroDependencies(distro);
             return {
               ok: false,

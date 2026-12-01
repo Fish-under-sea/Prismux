@@ -21,6 +21,7 @@ import {
   decodeWslOutput,
   DEFAULT_QQ_MODE_SETTINGS,
   downloadFileAccelerated,
+  downloadFileSwarm,
   execWslBashScript,
   extractExecErrorDetail,
   listWslDistros,
@@ -41,6 +42,7 @@ import {
   resolveWinNodePathForNeroNet,
   shellQuotePosix,
   toWslMountPath,
+  urlHasFileExtension,
   validateWslDistroName,
   validateWslUserName
 } from "../index.js";
@@ -663,6 +665,208 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       assert.equal(actualHash, expectedHash);
     } finally {
       server.close();
+    }
+  });
+
+  test("parses Tencent IIFE/JSON rainbow configs, recognizes signed .deb/.exe URLs, auto-switches unreachable WSL apt mirrors, swarms multi-source downloads, reuses SHA-256 cache, and prevents concurrent provisionWsl runs", async () => {
+    // 1. Real Tencent IIFE wrapper `;(function(){var params= {...}; ...})()` must parse cleanly
+    const iifeSample = `
+      ;(function(){var params= {"version":"3.2.35","x64DownloadUrl":{"deb":"https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.37/release/816b3c79/QQ_3.2.35_261103_amd64_01.deb"}};
+      typeof callback_1888_config1 === "function" && callback_1888_config1(params)
+      this.define && define(function (require, exports, module) {
+      return params});
+      })()
+    `;
+    const parsedIife = parseRainbowConfigJson(iifeSample);
+    assert.equal(parsedIife?.["version"], "3.2.35");
+    assert.equal(
+      (parsedIife?.["x64DownloadUrl"] as Record<string, unknown>)?.["deb"],
+      "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.37/release/816b3c79/QQ_3.2.35_261103_amd64_01.deb"
+    );
+
+    const pureJson = parseRainbowConfigJson('{"Windows":{"version":"9.9.37"},"Linux":{"version":"3.2.35"}}');
+    assert.equal((pureJson?.["Linux"] as Record<string, unknown>)?.["version"], "3.2.35");
+
+    // 2. Signed URLs with query parameters are still recognized by extension
+    assert.equal(
+      urlHasFileExtension("https://qqdl.gtimg.cn/qqfile/QQ_3.2.35_amd64_01.deb?sign=abc123&t=999", ".deb"),
+      true
+    );
+    assert.equal(
+      urlHasFileExtension("https://qqdl.gtimg.cn/qqfile/QQ_9.9.37_x64_01.exe?sign=xyz&t=999", ".exe"),
+      true
+    );
+    assert.equal(urlHasFileExtension("https://im.qq.com/linuxqq/index.shtml", ".deb"), false);
+
+    // 3. WSL provision script includes temporary IPv4 APT_CONFIG mirror fallback, lock wait, scrot priority, and signed remote deb support
+    const mirrorScript = buildWslProvisionScript({
+      wslNeroNetTarballPath: null,
+      linuxQqDebUrl: "https://qqdl.gtimg.cn/qqfile/QQ_3.2.35_amd64_01.deb?sign=abc&t=123",
+      installXvfb: true,
+      installLinuxQq: true,
+      installNeroNet: false
+    });
+    assert.match(mirrorScript, /Acquire::ForceIPv4 "true"/);
+    assert.match(mirrorScript, /DPkg::Lock::Timeout "60"/);
+    assert.match(mirrorScript, /mirrors\.aliyun\.com\/ubuntu/);
+    assert.match(mirrorScript, /mirrors\.tuna\.tsinghua\.edu\.cn\/ubuntu/);
+    assert.match(mirrorScript, /export APT_CONFIG="\$PMX_APT_CONF"/);
+    assert.match(mirrorScript, /xvfb scrot curl ca-certificates/);
+    assert.match(mirrorScript, /QQ_3\.2\.35_amd64_01\.deb\?sign=abc&t=123/);
+
+    // 4. Multi-source swarm skips HTML/429 mirrors, accepts 206 even when Accept-Ranges header is omitted, and produces exact SHA-256
+    const payload = Buffer.alloc(384 * 1024);
+    for (let i = 0; i < payload.length; i += 1) {
+      payload[i] = ((i * 53 + 7) ^ (i >> 8)) & 0xff;
+    }
+    const expectedHash = createHash("sha256").update(payload).digest("hex");
+    let sourceAHits = 0;
+    let sourceBHits = 0;
+    let archiveDownloadHits = 0;
+
+    const server = http.createServer((req, res) => {
+      if (req.url === "/bad-html") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end("<html><body>parking page</body></html>");
+        return;
+      }
+      if (req.url === "/rate-limited") {
+        res.writeHead(429, { "content-type": "text/plain" });
+        res.end("Too Many Requests");
+        return;
+      }
+      if (req.url === "/SHA256SUMS.txt") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end(`${expectedHash}  NeroNet-2.1.1-linux-x64.tar.gz\n`);
+        return;
+      }
+      if (req.url === "/source-a" || req.url === "/source-b" || req.url === "/NeroNet-2.1.1-linux-x64.tar.gz") {
+        const rangeHeader = req.headers.range;
+        if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
+          const [startRaw, endRaw] = rangeHeader.slice(6).split("-");
+          const start = Number.parseInt(startRaw || "0", 10);
+          const end = endRaw ? Number.parseInt(endRaw, 10) : payload.length - 1;
+          const slice = payload.subarray(start, end + 1);
+          if (req.url === "/source-a") sourceAHits += 1;
+          if (req.url === "/source-b") sourceBHits += 1;
+          if (req.url === "/NeroNet-2.1.1-linux-x64.tar.gz" && end > 0) archiveDownloadHits += 1;
+          // Source A intentionally omits Accept-Ranges header (like ghfast.top) to verify GET-Range probing!
+          res.writeHead(206, {
+            "content-length": String(slice.length),
+            "content-range": `bytes ${start}-${end}/${payload.length}`,
+            ...(req.url === "/source-b" ? { "accept-ranges": "bytes" } : {})
+          });
+          res.end(slice);
+          return;
+        }
+        if (req.url === "/NeroNet-2.1.1-linux-x64.tar.gz") archiveDownloadHits += 1;
+        res.writeHead(200, { "content-length": String(payload.length) });
+        res.end(payload);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", () => resolveListen()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const base = `http://127.0.0.1:${port}`;
+    const dir = mkdtempSync(join(tmpdir(), "pmx-qq-swarm-"));
+    tempDirs.push(dir);
+
+    try {
+      const outPath = join(dir, "swarm.bin");
+      const swarmRes = await downloadFileSwarm(
+        [`${base}/bad-html`, `${base}/rate-limited`, `${base}/source-a`, `${base}/source-b`],
+        outPath,
+        {
+          officialUrl: `${base}/source-b`,
+          chunkBytes: 64 * 1024,
+          minBytesForSwarm: 32 * 1024,
+          directSlots: 2,
+          mirrorSlots: 2
+        }
+      );
+      assert.equal(swarmRes.usedSwarm, true);
+      assert.equal(swarmRes.activeSources.length, 2);
+      assert.ok(sourceAHits >= 2 && sourceBHits >= 2, "both healthy sources should serve range chunks");
+      assert.equal(createHash("sha256").update(readFileSync(outPath)).digest("hex"), expectedHash);
+
+      // 5. Verified local cache hit skips duplicate download completely on retry
+      const manager = new NeroNetRuntimeManager(dir, new QqLogRingBuffer(50));
+      const assetOverride = {
+        downloadUrl: `${base}/NeroNet-2.1.1-linux-x64.tar.gz`,
+        checksumsUrl: `${base}/SHA256SUMS.txt`
+      };
+      const first = await manager.installPlatformRuntime("linux-x64", {
+        skipExtract: true,
+        assetOverride
+      });
+      assert.equal(first.sha256, expectedHash);
+      const hitsAfterFirst = archiveDownloadHits;
+      assert.ok(hitsAfterFirst >= 1);
+
+      const second = await manager.installPlatformRuntime("linux-x64", {
+        skipExtract: true,
+        assetOverride
+      });
+      assert.equal(second.sha256, expectedHash);
+      assert.equal(archiveDownloadHits, hitsAfterFirst, "cached archive with matching SHA-256 must not re-download");
+    } finally {
+      server.close();
+    }
+
+    // 6. Single-flight WSL provisioning lock deduplicates concurrent calls & background trigger
+    const ctrlDir = mkdtempSync(join(tmpdir(), "pmx-qq-lock-"));
+    tempDirs.push(ctrlDir);
+    const controller = new QqRuntimeController({ pluginDataDir: ctrlDir });
+    try {
+      controller.acceptLicense(true);
+      let detectCalls = 0;
+      let releaseDetect!: () => void;
+      const detectGate = new Promise<void>((resolveGate) => {
+        releaseDetect = resolveGate;
+      });
+      controller.detectEnvironment = async () => {
+        detectCalls += 1;
+        await detectGate;
+        return {
+          platform: "win32",
+          checkedAt: Date.now(),
+          nodeVersion: process.version,
+          windowsQqExecutable: null,
+          runningQqProcesses: [],
+          neronetWinInstalled: false,
+          neronetWinDir: "",
+          wslAvailable: false,
+          wslDistros: [],
+          selectedWslReport: null,
+          modes: {
+            "win-local": { mode: "win-local", available: true, readiness: "needs_setup", summary: "", blockers: [] },
+            "win-isolated": { mode: "win-isolated", available: true, readiness: "needs_setup", summary: "", blockers: [] },
+            "wsl-linux": { mode: "wsl-linux", available: false, readiness: "unavailable", summary: "", blockers: [] }
+          }
+        };
+      };
+
+      const bg1 = controller.startProvisionWslBackground();
+      assert.equal(bg1.accepted, true);
+      assert.equal(bg1.alreadyRunning, false);
+      assert.equal(controller.isWslProvisioning(), true);
+      assert.equal(controller.getSnapshot().phase, "installing");
+
+      const bg2 = controller.startProvisionWslBackground();
+      assert.equal(bg2.accepted, true);
+      assert.equal(bg2.alreadyRunning, true);
+
+      const joined = controller.provisionWsl();
+      releaseDetect();
+      await assert.rejects(() => joined, /未检测到可用的 WSL2 发行版/);
+      assert.equal(detectCalls, 1, "concurrent provisionWsl calls must share one single-flight execution");
+      assert.equal(controller.isWslProvisioning(), false);
+    } finally {
+      await controller.dispose();
     }
   });
 });
