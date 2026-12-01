@@ -132,59 +132,21 @@ import {
   type ThreadHistoryPrefix,
 } from "./threadHistoryPaging.ts";
 
-export class ProjectionStoreApplyEventError extends Schema.TaggedError<ProjectionStoreApplyEventError>()(
-  "ProjectionStoreApplyEventError",
-  {
-    eventType: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
-  override get message(): string {
-    return `Failed to apply orchestration projection event ${this.eventType}.`;
-  }
-}
-
-export class ProjectionStoreSetupError extends Schema.TaggedError<ProjectionStoreSetupError>()(
-  "ProjectionStoreSetupError",
-  {
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
-  override get message(): string {
-    return "Failed to initialize orchestration projection store.";
-  }
-}
-
-export class ProjectionStoreThreadNotFoundError extends Schema.TaggedError<ProjectionStoreThreadNotFoundError>()(
-  "ProjectionStoreThreadNotFoundError",
-  {
-    threadId: ThreadId,
-  },
-) {
-  override get message(): string {
-    return `No orchestration projection exists for thread ${this.threadId}.`;
-  }
-}
-
-export class ProjectionStoreReadError extends Schema.TaggedError<ProjectionStoreReadError>()(
-  "ProjectionStoreReadError",
-  {
-    threadId: ThreadId,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {
-  override get message(): string {
-    return `Failed to read orchestration projection for thread ${this.threadId}.`;
-  }
-}
-
-export const ProjectionStoreV2Error = Schema.Union([
-  ProjectionStoreSetupError,
+import {
   ProjectionStoreApplyEventError,
-  ProjectionStoreThreadNotFoundError,
   ProjectionStoreReadError,
-]);
-export type ProjectionStoreV2Error = typeof ProjectionStoreV2Error.Type;
+  ProjectionStoreSetupError,
+  ProjectionStoreThreadNotFoundError,
+  ProjectionStoreV2Error,
+} from "./ProjectionStoreErrors.ts";
+
+export {
+  ProjectionStoreApplyEventError,
+  ProjectionStoreReadError,
+  ProjectionStoreSetupError,
+  ProjectionStoreThreadNotFoundError,
+  ProjectionStoreV2Error,
+};
 
 export type ProjectionRecoveryKind =
   | "queued-runs"

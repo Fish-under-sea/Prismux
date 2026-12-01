@@ -16,8 +16,7 @@ import { deletePiLocalSession } from "@prismux/provider-core/server/safeLocalSes
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
 import { PI_ARGUMENTS_WITH_VALUES, resolvePiLaunchArgs } from "./mcpInjection.ts";
-import { makePiTextGeneration } from "./textGeneration.ts";
-import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
+import type { PiAdapterV2DriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@prismux/provider-core/server/errors";
 import {
   buildInitialPiProviderSnapshot,
@@ -127,6 +126,9 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       ),
     );
 
+    const [{ PiAdapterV2Driver }, { makePiTextGeneration }] = yield* Effect.promise(() =>
+      Promise.all([import("./adapter.ts"), import("./textGeneration.ts")]),
+    );
     const orchestrationAdapter = yield* PiAdapterV2Driver.create({
       instanceId,
       displayName,

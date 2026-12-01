@@ -1477,9 +1477,21 @@ const layerToolExposure = Layer.effect(
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const memoryClient = yield* Effect.serviceOption(MemoryDaemonClient.MemoryDaemonClient);
+    let indexedToolCount = -1;
+    const toolsByName = new Map<string, (typeof server.tools)[number]>();
+    const getToolEntry = (toolName: string) => {
+      if (server.tools.length !== indexedToolCount) {
+        toolsByName.clear();
+        for (const entry of server.tools) {
+          toolsByName.set(entry.tool.name, entry);
+        }
+        indexedToolCount = server.tools.length;
+      }
+      return toolsByName.get(toolName);
+    };
     const isToolEnabled = (toolName: string): Effect.Effect<boolean> =>
       Effect.gen(function* () {
-        const entry = server.tools.find(({ tool }) => tool.name === toolName);
+        const entry = getToolEntry(toolName);
         if (entry !== undefined) {
           const enabledWhen = Context.getOrUndefined(entry.annotations, McpSchema.EnabledWhen);
           if (enabledWhen !== undefined) {
@@ -1503,7 +1515,7 @@ const layerToolExposure = Layer.effect(
       isToolEnabled,
       (toolName, args) =>
         Effect.gen(function* () {
-          const entry = server.tools.find(({ tool }) => tool.name === toolName);
+          const entry = getToolEntry(toolName);
           if (entry === undefined) {
             return yield* Effect.fail({
               code: "invalid_request",

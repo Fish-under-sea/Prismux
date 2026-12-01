@@ -14,37 +14,23 @@ import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
-import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@prismux/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
 import { deleteClaudeLocalSession } from "@prismux/provider-core/server/safeLocalSessionDelete";
 import * as ProviderEventLoggers from "@prismux/provider-core/server/ProviderEventLoggers";
-import {
-  createClaudeAdapterV2,
-  type ClaudeAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import type { ClaudeAdapterV2DriverEnv } from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { claudeUsageReader } from "./claudeUsage.ts";
 import { makeClaudeScopedLimitNames } from "../claudeUsageLimits.ts";
-import {
-  checkClaudeProviderStatus,
-  makePendingClaudeProvider,
-  probeClaudeCapabilities,
-  probeClaudeWorkspaceSnapshot,
-  type ClaudeCapabilitiesProbe,
-} from "../ClaudeProvider.ts";
+import type { ClaudeCapabilitiesProbe } from "../ClaudeProvider.ts";
 import { makeManagedServerProvider } from "@prismux/provider-core/server/managedProvider";
 import * as ModelCatalog from "@prismux/provider-core/server/ModelCatalog";
 import {
   resolveClaudeModelCatalog,
   scopeClaudeUpgradeMessageToChannel,
 } from "../ClaudeModelCatalog.ts";
-import {
-  makeClaudeCodeModelRoutes,
-  resolveClaudeModelSettingsKey,
-} from "../ClaudeCodeModelRoutes.ts";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -159,6 +145,29 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const customHome =
       effectiveConfig.homePath.trim().length > 0 ||
       processEnv.CLAUDE_CONFIG_DIR !== (yield* HostProcess.Environment).CLAUDE_CONFIG_DIR;
+    // Retain reports until the registry subscribes; end its listener on teardown.
+    const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
+    yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
+    // Lazy-load the heavy Claude adapter, text-generation, model-routes, and provider modules on demand
+    // so server cold starts without an active Claude instance never evaluate `@anthropic-ai/claude-agent-sdk`.
+    const [
+      { createClaudeAdapterV2 },
+      { makeClaudeTextGeneration },
+      {
+        checkClaudeProviderStatus,
+        makePendingClaudeProvider,
+        probeClaudeCapabilities,
+        probeClaudeWorkspaceSnapshot,
+      },
+      { makeClaudeCodeModelRoutes, resolveClaudeModelSettingsKey },
+    ] = yield* Effect.promise(() =>
+      Promise.all([
+        import("../../orchestration-v2/Adapters/ClaudeAdapterV2.ts"),
+        import("../../textGeneration/ClaudeTextGeneration.ts"),
+        import("../ClaudeProvider.ts"),
+        import("../ClaudeCodeModelRoutes.ts"),
+      ]),
+    );
     // Only a successful probe records routes, so a failed one never sends turns back to slugs
     // the backend rejects.
     const modelRoutes = yield* makeClaudeCodeModelRoutes(
@@ -172,9 +181,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         ),
       stateDir,
     );
-    // Retain reports until the registry subscribes; end its listener on teardown.
-    const workspaceRescans = yield* Queue.unbounded<string, Cause.Done>();
-    yield* Effect.addFinalizer(() => Queue.end(workspaceRescans));
     const orchestrationAdapter = yield* createClaudeAdapterV2(
       {
         instanceId,

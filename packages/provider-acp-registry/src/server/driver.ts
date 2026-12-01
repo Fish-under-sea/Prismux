@@ -41,7 +41,7 @@ import {
 } from "@prismux/provider-acp/server/runtimeModel";
 
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
-import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
+import type { AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
 import type { ProviderTextGeneration } from "@prismux/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@prismux/provider-core/server/textGenerationOperations";
 import { ProviderDriverError } from "@prismux/provider-core/server/errors";
@@ -1182,6 +1182,7 @@ export const AcpRegistryDriver: ProviderDriver<
         }) ?? null
       );
     };
+    const { AcpRegistryAdapterV2Driver } = yield* Effect.promise(() => import("./adapter.ts"));
     const orchestrationAdapter = yield* AcpRegistryAdapterV2Driver.create({
       instanceId,
       displayName,

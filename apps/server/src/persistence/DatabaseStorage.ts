@@ -21,6 +21,7 @@ import { forkParked } from "../serverActivation.ts";
 
 // Bound each reclaim pass to one minute of churn.
 const RECLAIM_PAGES_PER_PASS = 1024;
+const RECLAIM_YIELD_BATCH = 32;
 const COMPACTION_INTERVAL = Duration.hours(6);
 
 export class DatabaseStorage extends Context.Service<
@@ -118,20 +119,31 @@ const make = Effect.gen(function* () {
   );
 
   const reclaim = Effect.suspend(() => {
-    let page = 0;
+    let reclaimedPages = 0;
     return Effect.gen(function* () {
       if (!(yield* readLayout).incrementalVacuum) return;
-      // The driver steps once per statement; incremental_vacuum frees one page per step. Yield between pages.
-      for (; page < RECLAIM_PAGES_PER_PASS; page++) {
-        const free = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
-        if ((free[0]?.freelist_count ?? 0) === 0) break;
+      // Read `freelist_count` once up front instead of per page (eliminates 1,024 redundant
+      // PRAGMA queries per pass and short-circuits immediately when idle).
+      const initialFree =
+        (yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`)[0]
+          ?.freelist_count ?? 0;
+      if (initialFree === 0) return;
+      const targetPages = Math.min(initialFree, RECLAIM_PAGES_PER_PASS);
+      // The SQLite driver calls `statement.run()` for 0-column PRAGMAs (1 page per step), so
+      // step `targetPages` times while yielding once every 32 pages to keep foreground I/O smooth.
+      for (let step = 0; step < targetPages; step++) {
         yield* sql`PRAGMA incremental_vacuum(1)`;
-        yield* Effect.yieldNow;
+        reclaimedPages += 1;
+        if ((step + 1) % RECLAIM_YIELD_BATCH === 0 && step + 1 < targetPages) {
+          yield* Effect.yieldNow;
+        }
       }
     }).pipe(
-      Effect.ensuring(Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", page))),
+      Effect.ensuring(
+        Effect.suspend(() => Effect.annotateCurrentSpan("db.reclaimed_pages", reclaimedPages)),
+      ),
       Effect.catch((cause) => Effect.logWarning("Database space reclamation failed", { cause })),
-      // The pass owns the span; tracing each page's two PRAGMAs floods the server trace.
+      // The pass owns the span; tracing each step's PRAGMA floods the server trace.
       Effect.withTracerEnabled(false),
       Effect.withSpan("DatabaseStorage.reclaim"),
     );

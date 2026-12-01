@@ -782,14 +782,17 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       }
       // Hosts that route their own streams never encode emulator video with serve-emu's ffmpeg.
       if (device.platform === "android" && !device.physical && !ready.upstream) {
-        // Resolve the override on the device host the way its hub does.
+        // Resolve the override on the device host asynchronously without blocking via spawnSync.
         const encoders = yield* ready.run(ready.nodePath, [
           "-e",
-          `const { spawnSync } = require("node:child_process");
-  const result = spawnSync(process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg", ["-hide_banner", "-encoders"], {
-    stdio: "inherit", timeout: 10000, killSignal: "SIGKILL",
-  });
-  process.exitCode = result.error ? 1 : (result.status ?? 1);`,
+          `const { execFile } = require("node:child_process");
+  execFile(process.env.SERVE_EMU_FFMPEG?.trim() || "ffmpeg", ["-hide_banner", "-encoders"], {
+    timeout: 10000, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024,
+  }, (error, stdout, stderr) => {
+    if (stdout) process.stdout.write(stdout);
+    if (stderr) process.stderr.write(stderr);
+    process.exitCode = error ? (typeof error.code === "number" ? error.code : 1) : 0;
+  });`,
         ]);
         if (encoders.code !== 0) {
           return yield* new DevicePlatformUnavailableError({

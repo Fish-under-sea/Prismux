@@ -14,25 +14,15 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
-import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderLatestVersions from "@prismux/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
 import { deleteCodexLocalSession } from "@prismux/provider-core/server/safeLocalSessionDelete";
 import * as ProviderEventLoggers from "@prismux/provider-core/server/ProviderEventLoggers";
-import {
-  createCodexAdapterV2,
-  type CodexAdapterV2DriverEnv,
-} from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import type { CodexAdapterV2DriverEnv } from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
-import {
-  checkCodexProviderStatus,
-  makePendingCodexProvider,
-  makeCodexSkillsProbe,
-  withCodexAppServerClient,
-} from "../CodexProvider.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import { makeManagedServerProvider } from "@prismux/provider-core/server/managedProvider";
 import * as ModelCatalog from "@prismux/provider-core/server/ModelCatalog";
@@ -58,7 +48,6 @@ import {
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "./CodexHomeLayout.ts";
-import { makeManagedCodexProvider } from "./CodexManagedProvider.ts";
 import { codexUsageReader } from "./codexUsage.ts";
 import * as CodexInstallation from "../CodexInstallation.ts";
 import * as CodexManagedTokenBroker from "../CodexManagedTokenBroker.ts";
@@ -169,7 +158,10 @@ export const CodexDriver: ProviderDriver<
     enabled,
     config,
   }) {
-    if (config.setupMode === "managed")
+    if (config.setupMode === "managed") {
+      const { makeManagedCodexProvider } = yield* Effect.promise(
+        () => import("./CodexManagedProvider.ts"),
+      );
       return yield* makeManagedCodexProvider({
         instanceId,
         displayName,
@@ -178,6 +170,7 @@ export const CodexDriver: ProviderDriver<
         enabled,
         config,
       });
+    }
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -240,6 +233,25 @@ export const CodexDriver: ProviderDriver<
       resolveInstallation(options).pipe(
         Effect.map((capabilities) => withCodexNativeLatestVersion(capabilities, httpClient)),
       );
+
+    // Lazy-load heavy Codex app-server protocol/adapter modules on demand so cold starts
+    // without an active Codex instance skip compiling `effect-codex-app-server` (~2.4 MB).
+    const [
+      { createCodexAdapterV2 },
+      { makeCodexTextGeneration },
+      {
+        checkCodexProviderStatus,
+        makePendingCodexProvider,
+        makeCodexSkillsProbe,
+        withCodexAppServerClient,
+      },
+    ] = yield* Effect.promise(() =>
+      Promise.all([
+        import("../../orchestration-v2/Adapters/CodexAdapterV2.ts"),
+        import("../../textGeneration/CodexTextGeneration.ts"),
+        import("../CodexProvider.ts"),
+      ]),
+    );
 
     const orchestrationAdapter = yield* createCodexAdapterV2(
       {

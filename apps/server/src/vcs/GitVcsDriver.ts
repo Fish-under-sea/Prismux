@@ -43,10 +43,17 @@ import { isMissingExecutable } from "@prismux/source-control-core/server/discove
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { quoteGitPatchPath } from "@prismux/core-shared/gitPatchPath";
 import {
+  AwaitStatusFetch,
+  BackgroundGitWork,
+  GitNothingToCommitError,
+} from "./GitVcsDriverContext.ts";
+import {
   makeGitVcsDriverCore,
   PATCH_RENDER_PREFIX_ARGS,
   splitNullSeparatedGitStdoutPaths,
 } from "./GitVcsDriverCore.ts";
+
+export { AwaitStatusFetch, BackgroundGitWork, GitNothingToCommitError };
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointUntrackedBlobs from "./checkpointUntrackedBlobs.ts";
 import * as VcsDriver from "./VcsDriver.ts";
@@ -75,19 +82,6 @@ export interface ExecuteGitResult {
   readonly stderr: string;
   readonly stdoutTruncated: boolean;
   readonly stderrTruncated: boolean;
-}
-
-export class GitNothingToCommitError extends Schema.TaggedError<GitNothingToCommitError>()(
-  "GitNothingToCommitError",
-  {
-    operation: Schema.String,
-    cwd: Schema.String,
-    detail: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `Nothing to commit in ${this.operation} (${this.cwd}): ${this.detail}`;
-  }
 }
 
 export interface GitStatusDetails {
@@ -340,20 +334,6 @@ export interface GitRemoteStatusOptions {
   /** False skips the base-branch lookup and reports `aheadOfDefaultCount` as 0. */
   readonly includeAheadOfDefault?: boolean;
 }
-
-/**
- * Set by a one-time reader, such as the startup automatic pull, that has no later poll to see a
- * slow status fetch land. Its status read waits for a running fetch instead of using the last
- * fetched references after five seconds. The fetch keeps its own safety limit.
- */
-export const AwaitStatusFetch = Context.Reference<boolean>("prismux/vcs/AwaitStatusFetch", {
-  defaultValue: () => false,
-});
-
-/** Set by background discovery so its Git commands run in their own small lane, not the user's. */
-export const BackgroundGitWork = Context.Reference<boolean>("prismux/vcs/BackgroundGitWork", {
-  defaultValue: () => false,
-});
 
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,

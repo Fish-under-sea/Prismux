@@ -24,12 +24,6 @@ import { HttpClient } from "effect/http";
 import * as AcpErrors from "@prismux/effect-acp/errors";
 
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
-import {
-  isAntigravitySubscriptionWaiverSigned,
-  isAntigravityTextGenerationAvailable,
-  makeAntigravityTextGeneration,
-  resolveAntigravitySubscriptionWaiverPath,
-} from "../../textGeneration/AntigravityTextGeneration.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
@@ -53,10 +47,7 @@ import type { ServerProviderDraft } from "@prismux/provider-core/server/snapshot
 import { retireAntigravityRuntimeTempDirs } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "@prismux/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@prismux/provider-core/server/ProviderContinuationRequests";
-import {
-  makeAntigravityAdapterV2,
-  type AntigravityAdapterV2RuntimeInput,
-} from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import type { AntigravityAdapterV2RuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { makeAcpNativeLoggerFactory } from "@prismux/provider-acp/server/nativeLogging";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeAntigravityProvider } from "../AntigravityProvider.ts";
@@ -476,6 +467,20 @@ export const AntigravityDriver: ProviderDriver<
       userHome,
       authMethod: auth.authMethod,
     });
+    const [
+      { makeAntigravityAdapterV2 },
+      {
+        isAntigravitySubscriptionWaiverSigned,
+        isAntigravityTextGenerationAvailable,
+        makeAntigravityTextGeneration,
+        resolveAntigravitySubscriptionWaiverPath,
+      },
+    ] = yield* Effect.promise(() =>
+      Promise.all([
+        import("../../orchestration-v2/Adapters/AntigravityAdapterV2.ts"),
+        import("../../textGeneration/AntigravityTextGeneration.ts"),
+      ]),
+    );
     const waiverFilePath = resolveAntigravitySubscriptionWaiverPath({
       userHome,
       environment: processEnvironment,

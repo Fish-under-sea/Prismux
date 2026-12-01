@@ -19,16 +19,13 @@ import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import * as OpenCode2TextGeneration from "./v2/textGeneration.ts";
-import { makeOpenCodeTextGeneration } from "./textGeneration.ts";
 import * as ProviderLatestVersions from "@prismux/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import { expandHomePath } from "@prismux/provider-core/server/pathExpansion";
 import { AgentScope } from "@prismux/core-shared/AgentScope";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import { compareSemverVersions } from "@prismux/core-shared/semver";
-import * as OpenCodeAdapterV2 from "./adapter.ts";
-import * as OpenCode2AdapterV2 from "./v2/adapter.ts";
+import type * as OpenCodeAdapterV2 from "./adapter.ts";
 import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@prismux/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@prismux/provider-core/server/errors";
@@ -358,6 +355,19 @@ export const OpenCodeDriver: ProviderDriver<
               Effect.andThen(cachedMaintenance({ fresh: true })),
             )
           : cachedMaintenance();
+    const [
+      OpenCodeAdapterV2,
+      OpenCode2AdapterV2,
+      { makeOpenCodeTextGeneration },
+      OpenCode2TextGeneration,
+    ] = yield* Effect.promise(() =>
+      Promise.all([
+        import("./adapter.ts"),
+        import("./v2/adapter.ts"),
+        import("./textGeneration.ts"),
+        import("./v2/textGeneration.ts"),
+      ]),
+    );
     const openCodeV1Adapter = yield* OpenCodeAdapterV2.OpenCodeAdapterV2Driver.create({
       instanceId,
       displayName,

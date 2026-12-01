@@ -45,7 +45,12 @@ import { resolveSpawnCommand, runsGitWithoutConsole } from "@prismux/core-shared
 import { parsePrismuxProjectFile } from "@prismux/core-shared/prismuxProjectFile";
 import { resolveProjectFileBackedSetting } from "@prismux/core-shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
-import * as GitVcsDriver from "./GitVcsDriver.ts";
+import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import {
+  AwaitStatusFetch,
+  BackgroundGitWork,
+  GitNothingToCommitError,
+} from "./GitVcsDriverContext.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import {
@@ -1269,7 +1274,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         input.timeoutMs === null || (input.timeoutMs ?? DEFAULT_TIMEOUT_MS) > DEFAULT_TIMEOUT_MS
           ? execution
           : Effect.gen(function* () {
-              const lane = (yield* GitVcsDriver.BackgroundGitWork)
+              const lane = (yield* BackgroundGitWork)
                 ? backgroundGitProcesses
                 : gitProcesses;
               return yield* lane.withPermits(1)(execution);
@@ -2112,7 +2117,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       statusRemoteRefreshCache,
       new StatusRemoteRefreshCacheKey({ gitCommonDir, remoteName }),
     ).pipe(Effect.ignore);
-    if (!(yield* GitVcsDriver.AwaitStatusFetch)) return;
+    if (!(yield* AwaitStatusFetch)) return;
     // The cache returns after five seconds while the fetch keeps running.
     const pending = statusFetches.get(`${gitCommonDir}\0${remoteName}`);
     if (pending) yield* Fiber.await(pending.fiber);
@@ -3547,7 +3552,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         (yield* prepareCommitContext(cwd, options.stage.filePaths, { includePatch: false })) ===
           null
       ) {
-        return yield* new GitVcsDriver.GitNothingToCommitError({
+        return yield* new GitNothingToCommitError({
           operation: "GitVcsDriver.commit",
           cwd,
           detail: "Staging found no changes.",
@@ -3596,7 +3601,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ),
       );
       if (!merging) {
-        return yield* new GitVcsDriver.GitNothingToCommitError({
+        return yield* new GitNothingToCommitError({
           operation: "GitVcsDriver.commit",
           cwd,
           detail: "Staging found no changes.",
@@ -7081,7 +7086,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
 
   // Forwarders retain the underlying Git operation spans.
-  return GitVcsDriver.GitVcsDriver.of({
+  const service: GitVcsDriver.GitVcsDriver["Service"] = {
     execute,
     status,
     statusDetails,
@@ -7187,5 +7192,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }),
     listLocalBranchNames,
     listWorktreePaths,
-  });
+  };
+  return service;
 });

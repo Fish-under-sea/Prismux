@@ -1,3 +1,4 @@
+import packageJson from "../package.json" with { type: "json" };
 import { enableCliCompileCache } from "./cliCompileCache.ts";
 
 // Packaged builds load this graph with require(esm): top-level await anywhere in it breaks them.
@@ -5,6 +6,25 @@ import { enableCliCompileCache } from "./cliCompileCache.ts";
 // paths dispatch before the full CLI module graph (seconds of evaluation) loads.
 export async function runCliCommand() {
   const command = process.argv[2];
+  // Zero-import fast path for `--version` / `-v` / `--help` / `-h` (avoids loading 20+ CLI modules).
+  if (process.argv.length === 3 && (command === "--version" || command === "-v")) {
+    process.stdout.write(`${packageJson.version}\n`);
+    return;
+  }
+  if (process.argv.length === 3 && (command === "--help" || command === "-h" || command === "help")) {
+    process.stdout.write(
+      `prismux v${packageJson.version}\n\n` +
+        `Run Prismux in this terminal and open it in your browser. To use it from your other devices, run \`prismux up\`.\n\n` +
+        `USAGE\n  prismux [command] [options]\n\n` +
+        `COMMANDS\n` +
+        `  start, serve, up, status, app, pair, auth, environment, browser, project, thread,\n` +
+        `  service, update, install, uninstall, doctor, policy, theme, trace, triage, help\n\n` +
+        `OPTIONS\n` +
+        `  -v, --version   Show version number\n` +
+        `  -h, --help      Show help (run \`prismux <command> --help\` for command flags)\n`,
+    );
+    return;
+  }
   // Install the socket guard before importing code that can open outbound connections.
   const { ignoreMacosTypeOfServiceEinval } = await import("./outboundHttp.ts");
   ignoreMacosTypeOfServiceEinval();

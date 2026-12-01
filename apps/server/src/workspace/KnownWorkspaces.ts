@@ -28,13 +28,9 @@ export class UnknownWorkspaceError extends Schema.TaggedError<UnknownWorkspaceEr
 }
 
 /** Resolve candidate and root consistently before checking containment. */
-export const isWithinRoot = (path: Path.Path, candidate: string, root: string) => {
-  const relative = path.relative(root, candidate);
-  return (
-    relative === "" ||
-    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
-  );
-};
+import { isWithinRoot } from "./pathGuards.ts";
+
+export { isWithinRoot };
 
 export class KnownWorkspaces extends Context.Service<
   KnownWorkspaces,

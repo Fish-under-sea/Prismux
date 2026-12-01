@@ -22,7 +22,7 @@ import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
   type ProjectionStoreV2Error,
-} from "./ProjectionStore.ts";
+} from "./ProjectionStoreErrors.ts";
 
 interface FindRow {
   readonly position: number;
