@@ -10,6 +10,16 @@ module.exports = async ({ appOutDir, electronPlatformName, arch, packager }) => 
     console.log(`[server-compile-cache] Skipping unsupported target ${electronPlatformName}`);
     return;
   }
+  // Electron 44 / Node 24 V8 CodeCache on Windows embeds build-time staging path metadata
+  // even with portable:true; seeding that cross-path bytecode at the user's install location
+  // triggers a fatal native V8 CodeDeserializer CHECK abort (0xFFFF7003 / 4294930435) on
+  // large ESM chunks. Let Windows builds generate clean same-path compile cache on first launch.
+  if (electronPlatformName === "win32") {
+    console.log(
+      "[server-compile-cache] Skipping win32 (cross-path V8 CodeCache triggers 0xFFFF7003 on relocation)",
+    );
+    return;
+  }
   // Generating the cache runs the bundle, and a PR preview's bundle must never run next to signing secrets.
   if (process.env.PRISMUX_DESKTOP_UNTRUSTED_BUNDLE === "true") {
     console.log("[server-compile-cache] Skipping untrusted bundle");

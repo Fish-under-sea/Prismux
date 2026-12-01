@@ -55,18 +55,7 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       );
       try {
         // Node replaces cache files atomically. A directory link would instead allow writes into signed resources.
-        // Always unlink any stale pre-existing destination before linking so in-place upgrades never reuse old V8 bytecode.
-        if (NodeFS.existsSync(destination)) {
-          let sameFile = false;
-          try {
-            const srcStat = NodeFS.statSync(source);
-            const dstStat = NodeFS.statSync(destination);
-            sameFile = srcStat.ino !== 0 && srcStat.ino === dstStat.ino && srcStat.dev === dstStat.dev;
-          } catch {}
-          if (!sameFile) {
-            NodeFS.rmSync(destination, { force: true });
-          }
-        }
+        // Cross-version isolation is guaranteed by enablePreparedServerCache's build-fingerprinted directory identity.
         if (process.platform === "win32") NodeFS.linkSync(source, destination);
         else NodeFS.symlinkSync(source, destination);
       } catch {}
@@ -88,15 +77,27 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
     const manifestPath = NodePath.join(prepared, "manifest.json");
     if (process.env.APPIMAGE && !NodeFS.existsSync(manifestPath))
       return false;
-    // Include manifest.json bytes in the cache directory identity so in-place upgrades to the same
-    // install path never collide with stale V8 compile-cache files from a previous release (0xFFFF7003).
-    let manifestSignature = "";
+    // Include archive file stats, Electron version, and (on non-Windows) manifest.json bytes in
+    // the cache directory identity so in-place upgrades to the same install path never collide
+    // with stale V8 compile-cache files from a previous release (0xFFFF7003).
+    let archiveSignature = "";
     try {
-      if (NodeFS.existsSync(manifestPath)) {
-        manifestSignature = NodeFS.readFileSync(manifestPath, "utf8");
+      const archiveStat = NodeFS.statSync(archive);
+      if (archiveStat.isFile()) {
+        archiveSignature = `${archiveStat.size}:${Math.trunc(archiveStat.mtimeMs)}`;
       }
     } catch {}
-    const identity = NodeZlib.crc32(`${resources}\0${manifestSignature}`).toString(16);
+    let manifestSignature = "";
+    if (process.platform !== "win32") {
+      try {
+        if (NodeFS.existsSync(manifestPath)) {
+          manifestSignature = NodeFS.readFileSync(manifestPath, "utf8");
+        }
+      } catch {}
+    }
+    const identity = NodeZlib.crc32(
+      `${resources}\0${archiveSignature}\0${process.versions.electron ?? ""}\0${manifestSignature}`,
+    ).toString(16);
     NodeFS.mkdirSync(NodePath.join(cacheRoot, "server"), { recursive: true });
     if (process.env.APPIMAGE) {
       try {
@@ -154,7 +155,13 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
     });
     const active = NodeModule.getCompileCacheDir();
     if (result.status !== NodeModule.constants.compileCacheStatus.ENABLED || !active) return false;
-    const seeded = seedPreparedCache(prepared, active, runtimeIdentity());
+    // Never seed build-time pre-baked V8 bytecode on Windows: Electron 44 / Node 24's V8
+    // CodeDeserializer aborts natively (0xFFFF7003 / 4294930435) on relocated large ESM chunks.
+    // Same-path runtime compile cache generated locally on first launch is safe and fast.
+    const seeded =
+      process.platform === "win32"
+        ? false
+        : seedPreparedCache(prepared, active, runtimeIdentity());
     if (seeded) Reflect.set(globalThis, Symbol.for("prismux.preparedServerCache"), true);
     return true;
   } catch {

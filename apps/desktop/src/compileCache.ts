@@ -9,6 +9,7 @@ import { enablePreparedServerCache } from "../../../scripts/lib/server-compile-c
 try {
   if (
     process.env.PRISMUX_DISABLE_COMPILE_CACHE !== "1" &&
+    process.env.NODE_DISABLE_COMPILE_CACHE !== "1" &&
     (!process.env.APPIMAGE || process.env.ELECTRON_RUN_AS_NODE === "1")
   ) {
     const cacheRoot =

@@ -1,3 +1,4 @@
+/* oxlint-disable prismux/no-global-process-runtime -- Plain Node test verifying platform-specific compile-cache behavior. */
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -8,6 +9,12 @@ import { cacheKey, seedPreparedCache } from "./server-compile-cache.ts";
 
 it.each([
   { platform: "freebsd", hostArch: "x64", arch: 1, reason: "unsupported target freebsd" },
+  {
+    platform: "win32",
+    hostArch: "x64",
+    arch: 1,
+    reason: "win32 (cross-path V8 CodeCache triggers 0xFFFF7003 on relocation)",
+  },
   { platform: "linux", hostArch: "x64", arch: 3, reason: "unexecutable target linux/arm64" },
   { platform: "linux", hostArch: "arm64", arch: 1, reason: "unexecutable target linux/x64" },
   { platform: "darwin", hostArch: "arm64", arch: 3, reason: "untrusted bundle", untrusted: true },
@@ -152,7 +159,9 @@ it("rejects ambiguous bundled server entries before importing them", async () =>
   }
 });
 
-it("reclaims only AppImage cache directories linked to gone mounts", async () => {
+it.skipIf(process.platform === "win32")(
+  "reclaims only AppImage cache directories linked to gone mounts",
+  async () => {
   const { spawnSync } = await import("node:child_process");
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-cache-reclaim-")),
@@ -310,10 +319,19 @@ it.each(["app", "server"])(
       NodeFS.chmodSync(prepared, 0o555);
       try {
         const first = consume("first-user");
-        expect(first).toMatch(/binCli-fixture\.mjs was accepted/);
-        expect(first).toMatch(/server-fixture\.mjs was accepted/);
-        expect(consume("appimage-user", true)).toContain("was accepted");
-        expect(NodeFS.readdirSync(NodePath.join(root, "appimage-user", "server"))).toEqual([]);
+        if (process.platform === "win32") {
+          // On Windows, pre-baked cross-path bytecode is never seeded (0xFFFF7003 protection);
+          // Pass 1 writes clean same-path runtime bytecode and Pass 2 accepts it.
+          expect(first).toContain("was not initialized");
+          const second = consume("first-user");
+          expect(second).toMatch(/binCli-fixture\.mjs was accepted/);
+          expect(second).toMatch(/server-fixture\.mjs was accepted/);
+        } else {
+          expect(first).toMatch(/binCli-fixture\.mjs was accepted/);
+          expect(first).toMatch(/server-fixture\.mjs was accepted/);
+          expect(consume("appimage-user", true)).toContain("was accepted");
+          expect(NodeFS.readdirSync(NodePath.join(root, "appimage-user", "server"))).toEqual([]);
+        }
       } finally {
         NodeFS.chmodSync(prepared, 0o755);
       }
@@ -331,3 +349,56 @@ it.each(["app", "server"])(
     }
   },
 );
+
+it("isolates cache directories by archive file stats when manifest.json is absent", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const helper = new URL("./server-compile-cache.ts", import.meta.url).href;
+  const root = NodeFS.realpathSync(
+    NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "prismux-cache-archive-stat-")),
+  );
+  try {
+    const resources = NodePath.join(root, "resources");
+    const archivePath = NodePath.join(resources, "server.asar");
+    const cacheRoot = NodePath.join(root, "cache");
+    NodeFS.mkdirSync(resources, { recursive: true });
+    NodeFS.writeFileSync(archivePath, "v1-archive-payload");
+    const entry = NodePath.join(archivePath, "apps", "server", "dist", "bin.mjs");
+
+    const probe = () => {
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import * as NodeModule from "node:module";
+           import { enablePreparedServerCache } from ${JSON.stringify(helper)};
+           if (!enablePreparedServerCache(${JSON.stringify(entry)}, ${JSON.stringify(cacheRoot)})) throw Error("cache disabled");
+           process.stdout.write(NodeModule.getCompileCacheDir() ?? "");`,
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            NODE_COMPILE_CACHE: undefined,
+            NODE_DISABLE_COMPILE_CACHE: undefined,
+          },
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+
+    const dirV1 = probe();
+    const dirV1Repeat = probe();
+    expect(dirV1.length).toBeGreaterThan(0);
+    expect(dirV1Repeat).toBe(dirV1);
+
+    // Simulate an in-place upgrade writing a new server.asar at the exact same install path.
+    NodeFS.writeFileSync(archivePath, "v2-archive-payload-with-different-size");
+    const dirV2 = probe();
+    expect(dirV2.length).toBeGreaterThan(0);
+    expect(dirV2).not.toBe(dirV1);
+  } finally {
+    NodeFS.rmSync(root, { recursive: true, force: true });
+  }
+});

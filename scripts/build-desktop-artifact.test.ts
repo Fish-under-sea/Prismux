@@ -52,7 +52,9 @@ import {
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
   verifyPackagedBundleIsSelfContained,
+  verifyWindowsPackagedRuntime,
   WindowsPrimaryNativeProbeError,
+  WindowsServerCompileCacheProbeError,
   WindowsDesktopBuildPrerequisitesMissingError,
   WindowsPackagedPayloadValidationError,
   WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT,
@@ -1315,6 +1317,112 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.isAbove(error.fileCount ?? 0, 2);
       }),
     ),
+  );
+
+  it.effect("rejects a Windows payload containing pre-baked server-compile-cache", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+        yield* fs.makeDirectory(
+          path.join(fixture.packagedAppDir, "resources", "server-compile-cache"),
+          { recursive: true },
+        );
+        yield* fs.writeFileString(
+          path.join(fixture.packagedAppDir, "resources", "server-compile-cache", "manifest.json"),
+          "{}",
+        );
+
+        const error = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        }).pipe(Effect.flip);
+
+        assert.instanceOf(error, WindowsPackagedPayloadValidationError);
+        assert.equal(error.reason, "prebaked-compile-cache-forbidden");
+      }),
+    ),
+  );
+
+  it.effect(
+    "runs cold and warm compile-cache boot probes when app.asar exists and fails on 0xFFFF7003",
+    () => {
+      const commands: Array<{
+        readonly command: string;
+        readonly args: ReadonlyArray<string>;
+        readonly options: {
+          readonly env?: Readonly<Record<string, string | undefined>>;
+        };
+      }> = [];
+      let failWarmCli = false;
+      const spawnerLayer = Layer.succeed(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((command) => {
+          const cmd = command as unknown as (typeof commands)[number];
+          commands.push(cmd);
+          const isWarmCli =
+            failWarmCli &&
+            commands.filter(
+              (entry) => entry.args[0] === "--require" && entry.args.at(-1) === "--version",
+            ).length === 2;
+          return Effect.succeed(mockProcess(isWarmCli ? 4294930435 : 0));
+        }),
+      );
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+          yield* fs.writeFileString(
+            path.join(fixture.packagedAppDir, "resources", "app.asar"),
+            "app-asar-fixture",
+          );
+
+          yield* verifyWindowsPackagedRuntime({
+            packagedAppDir: fixture.packagedAppDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            verbose: false,
+          });
+
+          const cliProbes = commands.filter(
+            (entry) => entry.args[0] === "--require" && entry.args.at(-1) === "--version",
+          );
+          const graphProbes = commands.filter((entry) =>
+            entry.args[0]?.endsWith("probe-compile-cache.mjs"),
+          );
+          assert.equal(cliProbes.length, 2);
+          assert.equal(graphProbes.length, 2);
+          assert.equal(cliProbes[0]!.options.env?.ELECTRON_RUN_AS_NODE, "1");
+          assert.include(cliProbes[0]!.args[1], "compileCache.cjs");
+
+          commands.length = 0;
+          failWarmCli = true;
+          const error = yield* verifyWindowsPackagedRuntime({
+            packagedAppDir: fixture.packagedAppDir,
+            appExecutableName: fixture.appExecutableName,
+            targetArch: "x64",
+            verbose: false,
+          }).pipe(Effect.flip);
+
+          assert.instanceOf(error, WindowsServerCompileCacheProbeError);
+          assert.equal(error.phase, "warm-cli");
+          assert.equal(error.exitCode, 4294930435);
+        }),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            spawnerLayer,
+            Layer.succeed(HostProcess.Platform, "win32"),
+            Layer.succeed(HostProcess.Architecture, "x64"),
+          ),
+        ),
+      );
+    },
   );
 
   it.effect("rejects a sidecar whose extracted server bundle cannot resolve", () =>

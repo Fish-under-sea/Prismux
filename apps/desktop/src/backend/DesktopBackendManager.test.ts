@@ -841,4 +841,113 @@ describe("DesktopBackendManager", () => {
       DesktopBackendManager.setLoopbackDaemonCredentials(null);
     }
   });
+
+  it("detects native V8/OS startup crashes and strips compileCache on fallback", () => {
+    assert.isTrue(DesktopBackendManager.isNativeStartupCrashExit(4294930435, "code=4294930435"));
+    assert.isTrue(DesktopBackendManager.isNativeStartupCrashExit(-36861, "code=-36861"));
+    assert.isTrue(DesktopBackendManager.isNativeStartupCrashExit(0xc0000005, "code=3221225477"));
+    assert.isTrue(DesktopBackendManager.isNativeStartupCrashExit(undefined, "killed by SIGABRT"));
+    assert.isTrue(DesktopBackendManager.isNativeStartupCrashExit(undefined, "killed by SIGSEGV"));
+    assert.isFalse(DesktopBackendManager.isNativeStartupCrashExit(0, "code=0"));
+    assert.isFalse(DesktopBackendManager.isNativeStartupCrashExit(1, "code=1"));
+    assert.isFalse(DesktopBackendManager.isNativeStartupCrashExit(undefined, "killed by SIGTERM"));
+
+    const sanitized = DesktopBackendManager.withCompileCacheDisabled({
+      ...baseConfig,
+      args: [
+        "--require",
+        "C:\\Users\\Fish\\AppData\\Local\\Programs\\Prismux\\resources\\app.asar\\apps\\desktop\\dist-electron\\compileCache.cjs",
+        "/server/bin.mjs",
+        "--bootstrap-fd",
+        "3",
+      ],
+    });
+    assert.deepEqual(sanitized.args, ["/server/bin.mjs", "--bootstrap-fd", "3"]);
+    assert.equal(sanitized.env.PRISMUX_DISABLE_COMPILE_CACHE, "1");
+    assert.equal(sanitized.env.NODE_DISABLE_COMPILE_CACHE, "1");
+  });
+
+  it.effect(
+    "self-heals after a 0xFFFF7003 (4294930435) native startup crash by disabling compile cache on retry",
+    () =>
+      Effect.gen(function* () {
+        const spawnedCommands: Array<{
+          readonly args: ReadonlyArray<string>;
+          readonly env: Readonly<Record<string, string | undefined>> | undefined;
+        }> = [];
+        const firstExit = yield* Deferred.make<void>();
+        const ready = yield* Deferred.make<void>();
+        const exitSecond = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+        const reports = yield* Queue.unbounded<DesktopBackendManager.BackendStartupFailure>();
+
+        const packagedConfig: DesktopBackendManager.DesktopBackendStartConfig = {
+          ...baseConfig,
+          args: [
+            "--require",
+            "C:\\Program Files\\Prismux\\resources\\app.asar\\apps\\desktop\\dist-electron\\compileCache.cjs",
+            "/server/bin.mjs",
+            "--bootstrap-fd",
+            "3",
+          ],
+        };
+
+        const instance = yield* makeTestInstance({
+          config: packagedConfig,
+          spawnerLayer: Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                const attempt = spawnedCommands.length + 1;
+                if (command._tag === "StandardCommand") {
+                  spawnedCommands.push({ args: command.args, env: command.options.env });
+                }
+                if (attempt === 1) {
+                  // Simulate Electron 44 / V8 CodeCache CHECK abort 0xFFFF7003 (4294930435).
+                  return makeProcess({
+                    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(4294930435)),
+                  });
+                }
+                const scope = yield* Scope.Scope;
+                yield* Scope.addFinalizer(
+                  scope,
+                  Deferred.succeed(exitSecond, ChildProcessSpawner.ExitCode(0)).pipe(Effect.asVoid),
+                );
+                return makeProcess({
+                  exitCode: Deferred.await(exitSecond),
+                  kill: () =>
+                    Deferred.succeed(exitSecond, ChildProcessSpawner.ExitCode(0)).pipe(
+                      Effect.asVoid,
+                    ),
+                });
+              }),
+            ),
+          ),
+          httpClientLayer: layerHttpClient((request) =>
+            spawnedCommands.length >= 2
+              ? Effect.succeed(responseForRequest(request, 200))
+              : Effect.never,
+          ),
+          backendOutputLog: {
+            persistFailure: () => Deferred.succeed(firstExit, undefined).pipe(Effect.asVoid),
+          },
+          onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+          onStartupFailure: (failure) => Queue.offer(reports, failure).pipe(Effect.asVoid),
+        });
+
+        yield* instance.start;
+        yield* Deferred.await(firstExit);
+        yield* TestClock.adjust(Duration.seconds(1));
+        yield* Deferred.await(ready);
+
+        assert.equal(spawnedCommands.length, 2);
+        assert.include(spawnedCommands[0]!.args, "--require");
+        assert.equal(spawnedCommands[0]!.env?.PRISMUX_DISABLE_COMPILE_CACHE, undefined);
+        assert.deepEqual(spawnedCommands[1]!.args, ["/server/bin.mjs", "--bootstrap-fd", "3"]);
+        assert.equal(spawnedCommands[1]!.env?.PRISMUX_DISABLE_COMPILE_CACHE, "1");
+        assert.equal(spawnedCommands[1]!.env?.NODE_DISABLE_COMPILE_CACHE, "1");
+        assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
+
+        yield* instance.stop();
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
 });

@@ -628,6 +628,33 @@ if (daemonMemoryCoreEntry && existsSync(daemonMemoryCoreEntry)) {
 }
 `;
 
+const WINDOWS_SERVER_COMPILE_CACHE_PROBE_SCRIPT = `
+import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const require = NodeModule.createRequire(import.meta.url);
+const [helperPath, serverEntryPath, cacheRoot] = process.argv.slice(2);
+const { enablePreparedServerCache } = require(helperPath);
+if (!enablePreparedServerCache(serverEntryPath, cacheRoot)) {
+  throw new Error("enablePreparedServerCache returned false for " + serverEntryPath);
+}
+const distDir = NodePath.dirname(serverEntryPath);
+const files = NodeFS.readdirSync(distDir);
+const cliFile = files.find((file) => /^binCli-.*\\.mjs$/.test(file));
+const serverFile = files.find((file) => /^server-.*\\.mjs$/.test(file));
+if (!cliFile || !serverFile) {
+  throw new Error("Missing bundled server chunks in " + distDir);
+}
+await import(NodeURL.pathToFileURL(NodePath.join(distDir, cliFile)).href);
+await import(NodeURL.pathToFileURL(NodePath.join(distDir, serverFile)).href);
+NodeModule.flushCompileCache();
+if (!NodeModule.getCompileCacheDir()) {
+  throw new Error("Compile cache directory was not active after flushing");
+}
+`;
+
 export class ExternalizedBundleError extends Schema.TaggedError<ExternalizedBundleError>()(
   "ExternalizedBundleError",
   { sentinel: Schema.String, inlinedPackageCount: Schema.Number },
@@ -774,6 +801,20 @@ export class WindowsSqliteVecNativeProbeError extends Schema.TaggedError<Windows
   }
 }
 
+export class WindowsServerCompileCacheProbeError extends Schema.TaggedError<WindowsServerCompileCacheProbeError>()(
+  "WindowsServerCompileCacheProbeError",
+  {
+    executablePath: Schema.String,
+    phase: Schema.String,
+    exitCode: Schema.Number,
+    output: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `The packaged Windows server compile-cache boot probe failed during "${this.phase}" (exit ${this.exitCode}). Output:\n${this.output}`;
+  }
+}
+
 const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "packaged-app-missing",
   "sidecar-missing",
@@ -783,6 +824,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "seven-zip-missing",
   "sqlite-vec-missing",
   "official-plugins-preinstalled",
+  "prebaked-compile-cache-forbidden",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -817,6 +859,9 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "official-plugins-preinstalled") {
       return `Windows packaged payload violates the zero-preinstalled official plugins policy: ${(this.missingFiles ?? []).join(", ")}.`;
+    }
+    if (this.reason === "prebaked-compile-cache-forbidden") {
+      return "Windows packaged payload must not ship pre-baked resources/server-compile-cache (cross-path V8 CodeCache triggers 0xFFFF7003 / 4294930435 on relocation).";
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1149,7 +1194,7 @@ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type)
   ];
 }
 
-// 当前合法载荷约 331 文件（含按需懒加载拆分后的 server-compile-cache 约 149 个字节码缓存分片与 prismux-daemon 127 个文件，零散装 node_modules / .map），保留 400 上限以严防上万散文件误解包。
+// 当前合法载荷约 182 文件（Windows 已禁运跨路径预热 server-compile-cache，含 prismux-daemon 127 个文件，零散装 node_modules / .map），保留 400 上限以严防上万散文件误解包。
 export const WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT = 400;
 export const WINDOWS_SEVEN_ZIP_MIN_BYTES = 100_000;
 export const WINDOWS_SEVEN_ZIP_MAX_BYTES = 20 * 1024 * 1024;
@@ -4045,6 +4090,157 @@ export const verifyWindowsSqliteVecNativeLoad = Effect.fn(
 });
 
 /**
+ * Verifies that Windows never ships pre-baked cross-path `resources/server-compile-cache`
+ * bytecode (which triggers Electron 44 / V8 `0xFFFF7003` / `4294930435` aborts on relocation)
+ * and that the real packaged Electron binary boots `server.asar` cleanly across both cold
+ * (writing local compile cache) and warm (consuming local compile cache) launches.
+ */
+export const verifyWindowsServerCompileCacheBoot = Effect.fn(
+  "desktopArtifact.verifyWindowsServerCompileCacheBoot",
+)(function* (input: {
+  readonly packagedAppDir: string;
+  readonly asarPath: string;
+  readonly appExecutableName: string;
+  readonly targetArch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const hostPlatform = yield* HostProcess.Platform;
+  const hostArchitecture = yield* HostProcess.Architecture;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const resourcesDir = path.join(input.packagedAppDir, "resources");
+  const prebakedCacheDir = path.join(resourcesDir, "server-compile-cache");
+
+  if (yield* fs.exists(prebakedCacheDir).pipe(Effect.orElseSucceed(() => false))) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "prebaked-compile-cache-forbidden",
+      packagedAppDir: input.packagedAppDir,
+      missingFiles: ["server-compile-cache"],
+    });
+  }
+
+  if (hostPlatform !== "win32" || hostArchitecture !== input.targetArch) return;
+  if (yield* Config.Boolean("PRISMUX_DESKTOP_UNTRUSTED_BUNDLE").pipe(Config.withDefault(false))) {
+    yield* Effect.log(
+      "[desktop-artifact] Skipped Windows compile-cache boot probe for an untrusted bundle.",
+    );
+    return;
+  }
+
+  const appAsarPath = path.join(resourcesDir, "app.asar");
+  const appAsarStat = yield* fs.stat(appAsarPath).pipe(Effect.orElseSucceed(() => null));
+  if (appAsarStat?.type !== "File") {
+    return;
+  }
+
+  const executablePath = path.join(input.packagedAppDir, input.appExecutableName);
+  const executableStat = yield* fs.stat(executablePath).pipe(Effect.orElseSucceed(() => null));
+  if (executableStat?.type !== "File") {
+    return yield* new WindowsServerCompileCacheProbeError({
+      executablePath,
+      phase: "preflight",
+      exitCode: -1,
+      output: "The unpacked application does not contain its expected primary executable.",
+    });
+  }
+
+  const probeRoot = yield* fs.makeTempDirectory({
+    prefix: "prismux-windows-compile-cache-probe-",
+  });
+  yield* Effect.addFinalizer(() => removeDirectoryWithRetry(probeRoot).pipe(Effect.asVoid));
+
+  const tempDir = path.join(probeRoot, "tmp");
+  const homeDir = path.join(probeRoot, "home");
+  yield* fs.makeDirectory(tempDir, { recursive: true });
+  yield* fs.makeDirectory(homeDir, { recursive: true });
+
+  const compileCachePreload = path.join(
+    appAsarPath,
+    "apps",
+    "desktop",
+    "dist-electron",
+    "compileCache.cjs",
+  );
+  const compileCacheHelper = path.join(
+    appAsarPath,
+    "apps",
+    "desktop",
+    "dist-electron",
+    "serverCompileCache.cjs",
+  );
+  const serverEntryPath = path.join(input.asarPath, "apps", "server", "dist", "bin.mjs");
+  const cacheRoot = path.join(tempDir, "prismux", "compile-cache");
+  const probeScriptPath = path.join(probeRoot, "probe-compile-cache.mjs");
+  yield* fs.writeFileString(probeScriptPath, WINDOWS_SERVER_COMPILE_CACHE_PROBE_SCRIPT);
+
+  const probeEnv: Record<string, string | undefined> = { ...process.env };
+  for (const key of Object.keys(probeEnv)) {
+    if (key.startsWith("NODE_") || key.startsWith("PRISMUX_")) {
+      delete probeEnv[key];
+    }
+  }
+  delete probeEnv.ELECTRON_NO_ASAR;
+  probeEnv.ELECTRON_RUN_AS_NODE = "1";
+  probeEnv.NODE_PATH = "";
+  probeEnv.PRISMUX_HOME = homeDir;
+  probeEnv.TEMP = tempDir;
+  probeEnv.TMP = tempDir;
+
+  const runProbePhase = (phase: string, args: ReadonlyArray<string>) =>
+    runCommand(
+      ChildProcess.make(executablePath, args, {
+        cwd: input.packagedAppDir,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: probeEnv,
+      }),
+      {
+        label: `Windows server compile-cache boot probe (${phase})`,
+        verbose: input.verbose,
+      },
+    ).pipe(
+      Effect.timeout(WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT),
+      Effect.catchTags({
+        TimeoutError: () =>
+          Effect.fail(
+            new WindowsServerCompileCacheProbeError({
+              executablePath,
+              phase,
+              exitCode: -1,
+              output: `The server compile-cache boot probe (${phase}) did not finish within ${Duration.toSeconds(WINDOWS_PRIMARY_NATIVE_PROBE_TIMEOUT)}s.`,
+            }),
+          ),
+        BuildCommandFailedError: (error) =>
+          Effect.fail(
+            new WindowsServerCompileCacheProbeError({
+              executablePath,
+              phase,
+              exitCode: error.exitCode,
+              output: `${error.stderrTail ?? ""}${error.stdoutTail ?? ""}`.trim(),
+            }),
+          ),
+      }),
+    );
+
+  // 1-2: Real packaged CLI boot with `--require compileCache.cjs` (cold write + warm read).
+  yield* runProbePhase("cold-cli", ["--require", compileCachePreload, serverEntryPath, "--version"]);
+  yield* runProbePhase("warm-cli", ["--require", compileCachePreload, serverEntryPath, "--version"]);
+  // 3-4: Full server module graph (`binCli-*.mjs` + `server-*.mjs`, cold write + warm read).
+  yield* runProbePhase("cold-server-graph", [
+    probeScriptPath,
+    compileCacheHelper,
+    serverEntryPath,
+    cacheRoot,
+  ]);
+  yield* runProbePhase("warm-server-graph", [
+    probeScriptPath,
+    compileCacheHelper,
+    serverEntryPath,
+    cacheRoot,
+  ]);
+});
+
+/**
  * The fff probe needs a host of the target's platform and architecture; the
  * bundle self-check needs a Windows host. A cross build defers both to
  * scripts/verify-windows-desktop-artifact.ts.
@@ -4069,6 +4265,7 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
       verbose: input.verbose,
     });
   }
+  yield* verifyWindowsServerCompileCacheBoot({ ...input, asarPath });
   const hostPlatform = yield* HostProcess.Platform;
   if (hostPlatform !== "win32") {
     yield* Effect.log(
@@ -4220,6 +4417,15 @@ export const validateWindowsPackagedPayload = Effect.fn(
       reason: "official-plugins-preinstalled",
       packagedAppDir,
       missingFiles: forbiddenPlugins,
+    });
+  }
+
+  const prebakedCompileCacheDir = path.join(resourcesDir, "server-compile-cache");
+  if (yield* fs.exists(prebakedCompileCacheDir).pipe(Effect.orElseSucceed(() => false))) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "prebaked-compile-cache-forbidden",
+      packagedAppDir,
+      missingFiles: ["server-compile-cache"],
     });
   }
 

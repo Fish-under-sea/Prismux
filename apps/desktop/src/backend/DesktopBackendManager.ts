@@ -280,6 +280,7 @@ interface BackendManagerState {
   readonly preflightFailureAttempt: number;
   readonly restartFiber: Option.Option<Fiber.Fiber<void, never>>;
   readonly nextRunId: number;
+  readonly compileCacheDisabled: boolean;
 }
 
 const initialState: BackendManagerState = {
@@ -291,6 +292,7 @@ const initialState: BackendManagerState = {
   preflightFailureAttempt: 0,
   restartFiber: Option.none(),
   nextRunId: 1,
+  compileCacheDisabled: false,
 };
 
 const activePid = (active: Option.Option<ActiveBackendRun>): Option.Option<number> =>
@@ -305,6 +307,61 @@ const withActiveRun =
 
 const calculateRestartDelay = (attempt: number): Duration.Duration =>
   Duration.min(Duration.times(INITIAL_RESTART_DELAY, 2 ** attempt), MAX_RESTART_DELAY);
+
+/**
+ * Detects native V8 / Chromium / OS fatal crash exits (such as `0xFFFF7003` / `4294930435`
+ * from corrupted or relocated V8 CodeCache deserialization, Windows NTSTATUS crashes
+ * `>= 0xC0000000`, negative signed crash codes, or fatal POSIX signals) so the backend
+ * manager can immediately self-heal by retrying without V8 compile cache.
+ */
+export function isNativeStartupCrashExit(exitCode?: number, reason?: string): boolean {
+  if (typeof exitCode === "number" && Number.isFinite(exitCode)) {
+    const unsigned = exitCode >>> 0;
+    if (exitCode < 0 || unsigned === 0xffff7003 || unsigned >= 0xc0000000) {
+      return true;
+    }
+  }
+  if (typeof reason === "string" && /killed by SIG(?:ABRT|BUS|FPE|ILL|SEGV|TRAP)\b/.test(reason)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Strips `--require <compileCache.cjs>` from `args` and sets both
+ * `PRISMUX_DISABLE_COMPILE_CACHE=1` and `NODE_DISABLE_COMPILE_CACHE=1` so a broken V8
+ * compile cache can never trap the desktop app in a startup crash loop.
+ */
+export function withCompileCacheDisabled(
+  config: DesktopBackendStartConfig,
+): DesktopBackendStartConfig {
+  const nextArgs: string[] = [];
+  for (let index = 0; index < config.args.length; index += 1) {
+    const arg = config.args[index]!;
+    const next = config.args[index + 1];
+    if (
+      (arg === "--require" || arg === "-r") &&
+      typeof next === "string" &&
+      /[\\/]compileCache\.cjs$/i.test(next)
+    ) {
+      index += 1;
+      continue;
+    }
+    if (/^--require=.*[\\/]compileCache\.cjs$/i.test(arg)) {
+      continue;
+    }
+    nextArgs.push(arg);
+  }
+  return {
+    ...config,
+    args: nextArgs,
+    env: {
+      ...config.env,
+      PRISMUX_DISABLE_COMPILE_CACHE: "1",
+      NODE_DISABLE_COMPILE_CACHE: "1",
+    },
+  };
+}
 
 const closeRun = (
   run: ActiveBackendRun,
@@ -869,15 +926,26 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         const resetFatalPreflightCounter =
           !current.desiredRunning && current.preflightFailureAttempt > 0;
         yield* cancelRestart;
-        yield* SubscriptionRef.update(state, (latest) => ({
-          ...latest,
-          desiredRunning: true,
-          ready: false,
-          config: Option.some(config.value),
-          preflightFailureAttempt: resetFatalPreflightCounter ? 0 : latest.preflightFailureAttempt,
-        }));
+        const launchConfig = yield* SubscriptionRef.modify(state, (latest) => {
+          const effectiveConfig =
+            latest.compileCacheDisabled && config.value.bootstrapDelivery === "fd3"
+              ? withCompileCacheDisabled(config.value)
+              : config.value;
+          return [
+            effectiveConfig,
+            {
+              ...latest,
+              desiredRunning: true,
+              ready: false,
+              config: Option.some(effectiveConfig),
+              preflightFailureAttempt: resetFatalPreflightCounter
+                ? 0
+                : latest.preflightFailureAttempt,
+            },
+          ] as const;
+        });
 
-        const preflightFailure = config.value.preflightFailure;
+        const preflightFailure = launchConfig.preflightFailure;
         if (Option.isSome(preflightFailure)) {
           const { reason, fatal, retryLimit } = preflightFailure.value;
           if (!fatal && retryLimit === undefined) {
@@ -959,59 +1027,87 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           exitCode?: number,
         ) {
           const stateDirOwned = exitCode === SERVER_EXIT_CODE_STATE_DIR_OWNED;
+          const nativeCrash = isNativeStartupCrashExit(exitCode, reason);
           yield* mutex.withPermits(1)(
             Effect.gen(function* () {
-              const { isCurrentRun, nextState, pid, exitObserved, stopRequested, wasReady } =
-                yield* SubscriptionRef.modify(
-                  state,
-                  (
-                    latest,
-                  ): readonly [
-                    {
-                      readonly isCurrentRun: boolean;
-                      readonly nextState: BackendManagerState;
-                      readonly pid: Option.Option<number>;
-                      readonly exitObserved: boolean;
-                      readonly stopRequested: boolean;
-                      readonly wasReady: boolean;
-                    },
-                    BackendManagerState,
-                  ] => {
-                    const currentRun = Option.getOrUndefined(latest.active);
-                    if (currentRun?.id !== runId) {
-                      return [
-                        {
-                          isCurrentRun: false,
-                          nextState: latest,
-                          pid: Option.none<number>(),
-                          exitObserved: false,
-                          stopRequested: false,
-                          wasReady: false,
-                        },
-                        latest,
-                      ] as const;
-                    }
-
-                    const next = {
-                      ...latest,
-                      active: Option.none<ActiveBackendRun>(),
-                      ready: false,
-                    };
+              const {
+                isCurrentRun,
+                nextState,
+                pid,
+                exitObserved,
+                stopRequested,
+                wasReady,
+                disableCompileCacheNow,
+              } = yield* SubscriptionRef.modify(
+                state,
+                (
+                  latest,
+                ): readonly [
+                  {
+                    readonly isCurrentRun: boolean;
+                    readonly nextState: BackendManagerState;
+                    readonly pid: Option.Option<number>;
+                    readonly exitObserved: boolean;
+                    readonly stopRequested: boolean;
+                    readonly wasReady: boolean;
+                    readonly disableCompileCacheNow: boolean;
+                  },
+                  BackendManagerState,
+                ] => {
+                  const currentRun = Option.getOrUndefined(latest.active);
+                  if (currentRun?.id !== runId) {
                     return [
                       {
-                        isCurrentRun: true,
-                        nextState: next,
-                        pid: currentRun.pid,
-                        exitObserved: currentRun.exitObserved,
-                        stopRequested: currentRun.stopRequested,
-                        wasReady: latest.ready,
+                        isCurrentRun: false,
+                        nextState: latest,
+                        pid: Option.none<number>(),
+                        exitObserved: false,
+                        stopRequested: false,
+                        wasReady: false,
+                        disableCompileCacheNow: false,
                       },
-                      next,
+                      latest,
                     ] as const;
-                  },
-                );
+                  }
+
+                  const shouldDisableCompileCache =
+                    !currentRun.stopRequested &&
+                    !stateDirOwned &&
+                    !latest.compileCacheDisabled &&
+                    (nativeCrash || (!latest.ready && latest.restartAttempt >= 1));
+                  const next = {
+                    ...latest,
+                    active: Option.none<ActiveBackendRun>(),
+                    ready: false,
+                    compileCacheDisabled:
+                      latest.compileCacheDisabled || shouldDisableCompileCache,
+                  };
+                  return [
+                    {
+                      isCurrentRun: true,
+                      nextState: next,
+                      pid: currentRun.pid,
+                      exitObserved: currentRun.exitObserved,
+                      stopRequested: currentRun.stopRequested,
+                      wasReady: latest.ready,
+                      disableCompileCacheNow: shouldDisableCompileCache,
+                    },
+                    next,
+                  ] as const;
+                },
+              );
 
               if (isCurrentRun) {
+                if (disableCompileCacheNow) {
+                  yield* logInstanceWarning(
+                    "backend exited unexpectedly; disabling V8 compile cache for subsequent launches",
+                    {
+                      reason,
+                      ...(exitCode !== undefined ? { exitCode } : {}),
+                      nativeCrash,
+                    },
+                  );
+                }
                 if (Option.isSome(pid)) {
                   if (exitObserved && !stopRequested) {
                     yield* backendOutputLog.persistFailure({
@@ -1042,7 +1138,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
         });
 
         const program = runBackendProcess({
-          ...config.value,
+          ...launchConfig,
           desktopTelemetryStream: Stream.empty,
           desktopBrowserStream: desktopBrowserHost.events,
           onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
@@ -1054,7 +1150,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             yield* Ref.set(outputTail, "");
             outputDecoders = makeOutputDecoders();
             yield* backendOutputLog.beginSession({
-              details: `pid=${pid} port=${config.value.bootstrap.port} cwd=${config.value.cwd}`,
+              details: `pid=${pid} port=${launchConfig.bootstrap.port} cwd=${launchConfig.cwd}`,
             });
           }),
           onExitObserved: () =>
