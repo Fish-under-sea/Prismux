@@ -53,6 +53,15 @@ export const AppleIcon: Icon = (props) => (
   </svg>
 );
 
+export const WindowsIcon: Icon = (props) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
+    <rect x="2.5" y="2.5" width="8.75" height="8.75" rx="1.1" />
+    <rect x="12.75" y="2.5" width="8.75" height="8.75" rx="1.1" />
+    <rect x="2.5" y="12.75" width="8.75" height="8.75" rx="1.1" />
+    <rect x="12.75" y="12.75" width="8.75" height="8.75" rx="1.1" />
+  </svg>
+);
+
 export const AndroidIcon: Icon = (props) => (
   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
     <path

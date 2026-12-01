@@ -5,8 +5,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 
-import * as ProcessRunner from "../processRunner.ts";
-
 const DMI_ROOT = "/sys/class/dmi/id";
 const KERNEL_RELEASE_PATH = "/proc/sys/kernel/osrelease";
 
@@ -99,37 +97,6 @@ const readOptionalFile = Effect.fn("readOptionalFile")(function* (path: string) 
   );
 });
 
-const runProbe = Effect.fn("runMachineProbe")(function* (input: {
-  readonly command: string;
-  readonly args: ReadonlyArray<string>;
-}) {
-  const processRunner = yield* ProcessRunner.ProcessRunner;
-  return yield* processRunner
-    .run({
-      command: input.command,
-      args: input.args,
-      timeout: "5 seconds",
-      timeoutBehavior: "timedOutResult",
-    })
-    .pipe(
-      Effect.map((result) => (result.code === 0 ? normalize(result.stdout) : null)),
-      Effect.orElseSucceed(() => null),
-    );
-});
-
-// Apple silicon exposes IOKit's marketing name; Intel needs the hw.model fallback.
-const detectDarwinMachineKind = Effect.fn("detectDarwinMachineKind")(function* () {
-  const ioreg = yield* runProbe({ command: "ioreg", args: ["-rd1", "-n", "product"] });
-  const productName = ioreg?.match(/"product-name"\s*=\s*<"([^"]+)">/)?.[1] ?? null;
-  const fromProductName =
-    productName === null ? null : machineKindFromAppleProductName(productName);
-  if (fromProductName !== null) {
-    return fromProductName;
-  }
-  const model = yield* runProbe({ command: "sysctl", args: ["-n", "hw.model"] });
-  return model === null ? null : machineKindFromAppleProductName(model);
-});
-
 const detectLinuxMachineKind = Effect.fn("detectLinuxMachineKind")(function* () {
   const [kernelRelease, chassisType, sysVendor, productName] = yield* Effect.all([
     readOptionalFile(KERNEL_RELEASE_PATH),
@@ -160,10 +127,14 @@ export const detectServerEnvironmentMachineKind = Effect.fn("detectServerEnviron
     }
     const platform = yield* HostProcess.Platform;
     switch (platform) {
+      case "win32":
+        return "windows";
       case "darwin":
-        return yield* detectDarwinMachineKind();
-      case "linux":
-        return yield* detectLinuxMachineKind();
+        return "macos";
+      case "linux": {
+        const detected = yield* detectLinuxMachineKind();
+        return detected === "cloud" ? "cloud" : "linux";
+      }
       default:
         return null;
     }

@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties } from "react";
+import { useCallback, useId, useState, type CSSProperties } from "react";
 
 import { cn } from "~/lib/utils";
 import type { SessionTelemetryCopy } from "./sessionTelemetry.copy";
@@ -10,6 +10,68 @@ import {
   type ResolvedTelemetryDisplay,
 } from "./sessionTelemetry.logic";
 import "./ContextWindowVialPopover.css";
+
+export type ContextGaugeViewMode = "vial" | "bar";
+
+const CONTEXT_GAUGE_STYLE_STORAGE_KEY = "prismux.contextGaugeStyle";
+
+function readStoredContextGaugeMode(): ContextGaugeViewMode {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return "vial";
+    const stored = window.localStorage.getItem(CONTEXT_GAUGE_STYLE_STORAGE_KEY);
+    return stored === "bar" ? "bar" : "vial";
+  } catch {
+    return "vial";
+  }
+}
+
+function writeStoredContextGaugeMode(mode: ContextGaugeViewMode): void {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      window.localStorage.setItem(CONTEXT_GAUGE_STYLE_STORAGE_KEY, mode);
+    }
+  } catch {
+    // Ignore storage quota or sandbox restrictions
+  }
+}
+
+function MinimalBarModeIcon({ className }: { readonly className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="6" y="2" width="4" height="12" rx="2" />
+      <path d="M6.8 10h2.4" />
+      <path d="M12 5h1.5M12 8h2M12 11h1.5" />
+    </svg>
+  );
+}
+
+function LiquidVialModeIcon({ className }: { readonly className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.45"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M5 2.25h6" />
+      <path d="M5.75 2.25v8a2.25 2.25 0 0 0 4.5 0v-8" />
+      <path d="M6.25 9.25c.75.4 2.75-.4 3.5 0" />
+    </svg>
+  );
+}
 
 // oxlint-disable-next-line prismux/no-em-dash-copy -- tabular empty-metric placeholder for unmeasured numbers
 const EMPTY_METRIC_DASH = "—";
@@ -471,6 +533,136 @@ export function ContextLiquidVial({
   );
 }
 
+export function ContextMinimalVerticalBar({
+  percent,
+  tone,
+  maxTokens,
+  categories,
+  highlightedCategoryKey,
+  onHoverCategory,
+  className,
+}: {
+  readonly percent: number | null;
+  readonly tone: ContextBarTone;
+  readonly maxTokens: number | null;
+  readonly categories: readonly ContextBreakdownCategory[];
+  readonly highlightedCategoryKey: string | null;
+  readonly onHoverCategory?: (key: string | null) => void;
+  readonly className?: string | undefined;
+}) {
+  const pal = VIAL_PALETTES[tone];
+  const clampedPct =
+    typeof percent === "number" && Number.isFinite(percent)
+      ? Math.max(0, Math.min(100, percent))
+      : 0;
+  const ticks = computeContextVialTicks(maxTokens);
+  const activeCategories = categories.filter((c) => c.group !== "free" && c.tokens > 0);
+  const activeTotal = activeCategories.reduce((acc, c) => acc + c.tokens, 0);
+  const showSegmented = activeCategories.length > 1 && activeTotal > 0;
+  const minVisualFillPct = clampedPct > 0.2 ? Math.max(2.5, clampedPct) : 0;
+
+  return (
+    <div
+      data-context-minimal-bar="true"
+      data-context-vial-tone={tone}
+      className={cn(
+        "relative flex shrink-0 items-center justify-center gap-2.5 px-1 py-2.5 select-none",
+        className,
+      )}
+    >
+      {/* Slim minimalist rounded vertical capsule bar */}
+      <div
+        data-context-minimal-track="true"
+        className="relative flex h-[176px] w-5 flex-col justify-end overflow-hidden rounded-full border border-border/70 bg-foreground/[0.08] p-0.5 shadow-inner dark:border-white/14 dark:bg-white/[0.07]"
+      >
+        {minVisualFillPct > 0 ? (
+          showSegmented ? (
+            <div
+              data-context-minimal-fill="true"
+              data-fill-percent={clampedPct.toFixed(1)}
+              className="flex w-full flex-col-reverse gap-0.25 overflow-hidden rounded-full transition-[height] duration-200 motion-reduce:transition-none"
+              style={{ height: `${minVisualFillPct.toFixed(2)}%` }}
+            >
+              {activeCategories.map((cat) => {
+                const segShare = (cat.tokens / activeTotal) * 100;
+                const isHighlighted = highlightedCategoryKey === cat.key;
+                const isDimmed =
+                  highlightedCategoryKey !== null &&
+                  highlightedCategoryKey !== "free" &&
+                  !isHighlighted;
+                return (
+                  <span
+                    key={cat.key}
+                    data-context-minimal-segment={cat.key}
+                    data-highlighted={isHighlighted ? "true" : "false"}
+                    onPointerEnter={() => onHoverCategory?.(cat.key)}
+                    onPointerLeave={() => onHoverCategory?.(null)}
+                    className={cn(
+                      "w-full first:rounded-b-full last:rounded-t-full transition-[opacity,filter] duration-150 motion-reduce:transition-none",
+                      isHighlighted && "brightness-125",
+                      isDimmed && "opacity-45",
+                    )}
+                    style={{
+                      height: `${segShare.toFixed(2)}%`,
+                      minHeight: segShare > 0 ? "2px" : undefined,
+                      backgroundColor: cat.color,
+                    }}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              data-context-minimal-fill="true"
+              data-fill-percent={clampedPct.toFixed(1)}
+              className="relative w-full overflow-hidden rounded-full transition-[height] duration-200 motion-reduce:transition-none"
+              style={{
+                height: `${minVisualFillPct.toFixed(2)}%`,
+                background: `linear-gradient(180deg, ${pal.top} 0%, ${pal.mid} 55%, ${pal.bot} 100%)`,
+                boxShadow: `0 0 10px ${pal.glow}`,
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className="absolute inset-x-0.5 top-0.5 h-[2px] rounded-full opacity-90"
+                style={{ backgroundColor: pal.crest }}
+              />
+            </div>
+          )
+        ) : null}
+
+        {/* Hairline graduation notches etched on the track */}
+        {ticks.map((tick) => (
+          <span
+            key={tick.fraction}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0.5 h-px bg-foreground/20 dark:bg-white/20"
+            style={{ bottom: `${(tick.fraction * 100).toFixed(1)}%` }}
+          />
+        ))}
+      </div>
+
+      {/* Minimalist right-side numeric scale ticks */}
+      <div
+        aria-hidden="true"
+        data-context-minimal-ticks="true"
+        className="relative h-[176px] w-10 font-mono text-3xs font-semibold tabular-nums text-muted-foreground/85"
+      >
+        {ticks.map((tick) => (
+          <span
+            key={tick.fraction}
+            className="absolute left-0 flex -translate-y-1/2 items-center gap-1 leading-none"
+            style={{ bottom: `${(tick.fraction * 100).toFixed(1)}%` }}
+          >
+            <span className="h-px w-1.5 bg-border/80 dark:bg-white/25" />
+            <span>{tick.label}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function ContextWindowVialPopover({
   display,
   copy,
@@ -479,6 +671,16 @@ export function ContextWindowVialPopover({
   readonly copy: SessionTelemetryCopy;
 }) {
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
+  const [gaugeMode, setGaugeMode] = useState<ContextGaugeViewMode>(() =>
+    readStoredContextGaugeMode(),
+  );
+  const handleToggleGaugeMode = useCallback(() => {
+    setGaugeMode((prev) => {
+      const next: ContextGaugeViewMode = prev === "vial" ? "bar" : "vial";
+      writeStoredContextGaugeMode(next);
+      return next;
+    });
+  }, []);
   const { contextBreakdown } = display;
 
   const effectivePercent =
@@ -520,20 +722,49 @@ export function ContextWindowVialPopover({
       aria-label={copy.contextWindowTitle}
       className="flex flex-col p-3.5 text-popover-foreground"
     >
-      {/* Two-column body: Left vertical liquid test-tube (Fig 3) + Right context breakdown (Fig 4) */}
+      {/* Two-column body: Left vertical gauge (liquid test-tube / minimalist bar) + Right context breakdown */}
       <div data-context-vial-grid="true">
-        {/* Left Column: Borosilicate Glass Liquid Test Tube + Readout */}
+        {/* Left Column: Borosilicate Glass Liquid Test Tube / Minimalist Vertical Bar + Readout */}
         <div
           data-context-vial-column="true"
-          className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border/70 bg-foreground/3 px-2.5 py-3.5 dark:border-white/10 dark:bg-white/4"
+          data-context-gauge-mode={gaugeMode}
+          className="relative flex flex-col items-center justify-center gap-3 rounded-xl border border-border/70 bg-foreground/3 px-2.5 py-3.5 dark:border-white/10 dark:bg-white/4"
         >
-          <ContextLiquidVial
-            percent={effectivePercent}
-            tone={display.contextBarTone}
-            maxTokens={maxTokens}
-            categories={contextBreakdown.categories}
-            highlightedCategoryKey={highlightedKey}
-          />
+          <button
+            type="button"
+            data-context-gauge-toggle="true"
+            data-target-mode={gaugeMode === "vial" ? "bar" : "vial"}
+            onClick={handleToggleGaugeMode}
+            title={gaugeMode === "vial" ? "切换极简竖条显示" : "切换液态试管显示"}
+            aria-label={gaugeMode === "vial" ? "切换极简竖条显示" : "切换液态试管显示"}
+            className="absolute top-2 right-2 z-10 inline-flex size-6 items-center justify-center rounded-md border border-border/60 bg-background/55 text-muted-foreground transition-colors hover:border-border hover:bg-foreground/10 hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none dark:border-white/12 dark:bg-white/[0.06] dark:hover:bg-white/14"
+          >
+            {gaugeMode === "vial" ? (
+              <MinimalBarModeIcon className="size-3.5" />
+            ) : (
+              <LiquidVialModeIcon className="size-3.5" />
+            )}
+          </button>
+
+          {gaugeMode === "vial" ? (
+            <ContextLiquidVial
+              percent={effectivePercent}
+              tone={display.contextBarTone}
+              maxTokens={maxTokens}
+              categories={contextBreakdown.categories}
+              highlightedCategoryKey={highlightedKey}
+            />
+          ) : (
+            <ContextMinimalVerticalBar
+              percent={effectivePercent}
+              tone={display.contextBarTone}
+              maxTokens={maxTokens}
+              categories={contextBreakdown.categories}
+              highlightedCategoryKey={highlightedKey}
+              onHoverCategory={setHighlightedKey}
+            />
+          )}
+
           <div className="flex flex-col items-center text-center tabular-nums">
             <span
               data-context-vial-percent="true"
@@ -719,33 +950,6 @@ export function ContextWindowVialPopover({
             </div>
           ) : null}
         </div>
-      </div>
-
-      {/* Integrated Model & Entrypoint Footnote (matching Fig 1 essentials cleanly without clutter) */}
-      <div
-        data-context-model-footnote="true"
-        className="mt-3 flex flex-col gap-1.5 border-t border-border/65 pt-2.5 text-xs dark:border-white/10"
-      >
-        <div className="flex items-center justify-between gap-4">
-          <span className="shrink-0 text-muted-foreground">{copy.sampledModel}</span>
-          <span className="truncate text-right text-foreground">
-            {display.sampledModelDisplayName ?? EMPTY_METRIC_DASH}
-          </span>
-        </div>
-        <div className="flex items-center justify-between gap-4">
-          <span className="shrink-0 text-muted-foreground">{copy.primaryEntrypoint}</span>
-          <span className="truncate text-right font-semibold text-foreground">
-            {display.primaryEntrypointId ?? EMPTY_METRIC_DASH}
-          </span>
-        </div>
-        {display.hasMultipleSampledModels ? (
-          <div
-            data-telemetry-multi-model-note="true"
-            className="pt-0.5 text-2xs text-muted-foreground"
-          >
-            {copy.multipleModelsSampled}
-          </div>
-        ) : null}
       </div>
     </div>
   );

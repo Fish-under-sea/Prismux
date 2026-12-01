@@ -44,6 +44,7 @@ import {
   makeModelDisabledReason,
 } from "../ChatView.logic";
 import { isBtwSideThread } from "./btwMode";
+import { isIsolatedEphemeralDraftSession } from "../../lib/ephemeralDraftIsolation";
 interface ComposerSelectionInput {
   readonly environmentId: EnvironmentId;
   readonly composerDraftTarget: ComposerThreadTarget;
@@ -246,7 +247,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       { preserveUnavailableSelection: true },
     );
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    const storedDraft = useComposerDraftStore.getState().getComposerDraft(threadRef);
+    const selectionTarget = isLocalDraftThread ? composerDraftTarget : threadRef;
+    const storedDraft = useComposerDraftStore.getState().getComposerDraft(selectionTarget);
     const draft = draftModelSelectionApplies(storedDraft, threadHasStarted(activeThread))
       ? storedDraft
       : null;
@@ -313,13 +315,15 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       if (options?.focusComposer !== false) scheduleComposerFocus();
       return;
     }
-    setComposerDraftModelSelection(threadRef, nextModelSelection, {
+    setComposerDraftModelSelection(selectionTarget, nextModelSelection, {
       explicit: true,
       replaceOptions: true,
     });
-    // Switching models inside a BTW side-question tab must NEVER mutate the parent thread
-    // or global sticky model selection.
-    if (!isBtwSideThread(activeThread)) {
+    // Switching models inside a BTW side-question tab OR an unsent ephemeral startup/blank
+    // new-session draft must NEVER mutate global sticky model selection so switching to
+    // another conversation remains strictly isolated.
+    const isIsolatedEphemeral = isIsolatedEphemeralDraftSession(draftThread);
+    if (!isBtwSideThread(activeThread) && !isIsolatedEphemeral) {
       setStickyComposerModelSelection(nextModelSelection);
     }
     if (!isLocalDraftThread) applyThreadModelPick(threadRef);

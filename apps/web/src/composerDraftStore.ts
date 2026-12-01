@@ -548,6 +548,11 @@ export interface DraftSessionState {
    * content or sends a message, and destroyed when navigating to an existing session.
    */
   ephemeral?: boolean;
+  /**
+   * Set on startup/empty-workspace ephemeral drafts and retained even while drafting text until
+   * a conversation is actually started/promoted ("未产生对话不创建标签页" + config isolation).
+   */
+  awaitingConversation?: boolean;
   promotedTo?: ScopedThreadRef | null;
 }
 
@@ -1861,6 +1866,12 @@ function createDraftThreadState(
   );
   const nextEphemeral =
     options?.ephemeral !== undefined ? options.ephemeral : existingThread?.ephemeral;
+  const nextAwaitingConversation =
+    options?.ephemeral === true
+      ? true
+      : options?.ephemeral === false
+        ? false
+        : existingThread?.awaitingConversation;
   return {
     threadId,
     environmentId: projectRef.environmentId,
@@ -1890,6 +1901,7 @@ function createDraftThreadState(
       ? { worktreeRepositories: existingThread.worktreeRepositories }
       : {}),
     ...(nextEphemeral === true ? { ephemeral: true } : {}),
+    ...(nextAwaitingConversation === true ? { awaitingConversation: true } : {}),
     promotedTo: null,
   };
 }
@@ -1955,6 +1967,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
     (left.ephemeral === true) === (right.ephemeral === true) &&
+    (left.awaitingConversation === true) === (right.awaitingConversation === true) &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
@@ -3021,8 +3034,21 @@ function solidifyEphemeralDraftThreadsInState(
     partial.draftThreadsByThreadKey ?? prevState.draftThreadsByThreadKey;
   let nextDraftThreads: Record<string, DraftThreadState> | null = null;
   for (const [key, session] of Object.entries(draftThreadsByThreadKey)) {
-    if (session.ephemeral !== true) continue;
-    if (isDraftThreadPromoting(session) || composerDraftHasUserContent(draftsByThreadKey[key])) {
+    const promoting = isDraftThreadPromoting(session);
+    if (session.ephemeral !== true && !(promoting && session.awaitingConversation === true)) {
+      continue;
+    }
+    if (promoting) {
+      if (nextDraftThreads === null) {
+        nextDraftThreads = { ...draftThreadsByThreadKey };
+      }
+      const {
+        ephemeral: _ephemeral,
+        awaitingConversation: _awaitingConversation,
+        ...solidified
+      } = session;
+      nextDraftThreads[key] = solidified;
+    } else if (session.ephemeral === true && composerDraftHasUserContent(draftsByThreadKey[key])) {
       if (nextDraftThreads === null) {
         nextDraftThreads = { ...draftThreadsByThreadKey };
       }
@@ -3437,11 +3463,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               promotedTo ?? scopeThreadRef(existing.environmentId, existing.threadId);
             if (
               scopedThreadRefsEqual(existing.promotedTo, nextPromotedTo) &&
-              existing.ephemeral !== true
+              existing.ephemeral !== true &&
+              existing.awaitingConversation !== true
             ) {
               return state;
             }
-            const { ephemeral: _ephemeral, ...withoutEphemeral } = existing;
+            const {
+              ephemeral: _ephemeral,
+              awaitingConversation: _awaitingConversation,
+              ...withoutEphemeral
+            } = existing;
             return {
               draftThreadsByThreadKey: {
                 ...state.draftThreadsByThreadKey,

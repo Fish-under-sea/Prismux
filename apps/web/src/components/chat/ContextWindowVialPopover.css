@@ -54,6 +54,11 @@
   height: 196px;
 }
 
+[data-context-minimal-bar="true"] {
+  width: 104px;
+  height: 196px;
+}
+
 [data-context-breakdown-rows="true"] {
   max-height: 272px;
 }

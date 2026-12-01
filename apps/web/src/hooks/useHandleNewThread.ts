@@ -66,6 +66,7 @@ import {
   stripReasoningEffortFromSelection,
 } from "../reasoningEffort";
 import { resolveNewThreadModelSelection } from "@prismux/core-shared/usageLimits";
+import { isIsolatedEphemeralDraftSession } from "../lib/ephemeralDraftIsolation";
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "prismux:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);
@@ -171,13 +172,16 @@ export function createNewThreadHandler(router: AnyRouter) {
       currentRouteTarget?.kind === "server" ? readThreadShell(currentRouteTarget.threadRef) : null;
     const carrySourceDraft =
       currentRouteTarget?.kind === "draft" ? getDraftSession(currentRouteTarget.draftId) : null;
-    const carrySourceComposer = currentRouteTarget
-      ? getComposerDraft(
-          currentRouteTarget.kind === "server"
-            ? currentRouteTarget.threadRef
-            : currentRouteTarget.draftId,
-        )
-      : null;
+    const carryBlockedByIsolation =
+      options?.ephemeral === true || isIsolatedEphemeralDraftSession(carrySourceDraft);
+    const carrySourceComposer =
+      !carryBlockedByIsolation && currentRouteTarget
+        ? getComposerDraft(
+            currentRouteTarget.kind === "server"
+              ? currentRouteTarget.threadRef
+              : currentRouteTarget.draftId,
+          )
+        : null;
     const composerActiveProvider = draftModelSelectionApplies(
       carrySourceComposer,
       threadHasStarted(carrySourceShell),
@@ -187,16 +191,18 @@ export function createNewThreadHandler(router: AnyRouter) {
     const composerModelSelection = composerActiveProvider
       ? (carrySourceComposer?.modelSelectionByProvider[composerActiveProvider] ?? null)
       : null;
-    const rawCarryModelSelection =
-      composerModelSelection ?? carrySourceShell?.modelSelection ?? null;
+    const rawCarryModelSelection = carryBlockedByIsolation
+      ? null
+      : (composerModelSelection ?? carrySourceShell?.modelSelection ?? null);
     const carryModelSelection = rawCarryModelSelection
       ? stripReasoningEffortFromSelection(rawCarryModelSelection)
       : null;
-    const carryInteractionMode =
-      carrySourceComposer?.interactionMode ??
-      carrySourceShell?.interactionMode ??
-      carrySourceDraft?.interactionMode ??
-      null;
+    const carryInteractionMode = carryBlockedByIsolation
+      ? null
+      : (carrySourceComposer?.interactionMode ??
+        carrySourceShell?.interactionMode ??
+        carrySourceDraft?.interactionMode ??
+        null);
     const project = projects.find(
       (candidate) =>
         candidate.id === projectRef.projectId &&

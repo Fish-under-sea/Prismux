@@ -782,13 +782,32 @@ export const ServerConfig = Schema.Struct({
 });
 export type ServerConfig = typeof ServerConfig.Type;
 
+export function defaultEnvironmentMachineKindForOs(
+  os: ExecutionEnvironmentDescriptor["platform"]["os"] | undefined,
+): EnvironmentMachineKind {
+  switch (os) {
+    case "windows":
+      return "windows";
+    case "darwin":
+      return "macos";
+    case "linux":
+      return "linux";
+    default:
+      return "server";
+  }
+}
+
 export function resolveEnvironmentMachineKind(
   config: {
     readonly environment: Pick<ExecutionEnvironmentDescriptor, "platform">;
     readonly settings?: Pick<ServerSettings, "environmentIcon">;
   } | null,
 ): EnvironmentMachineKind {
-  return config?.settings?.environmentIcon ?? config?.environment.platform.machine ?? "server";
+  return (
+    config?.settings?.environmentIcon ??
+    config?.environment.platform.machine ??
+    defaultEnvironmentMachineKindForOs(config?.environment.platform.os)
+  );
 }
 
 const ServerUpsertKeybindingReplaceTarget = Schema.Struct({

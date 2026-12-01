@@ -2,7 +2,7 @@ import type { EnvironmentMachineKind } from "@prismux/core-contracts";
 import { msg } from "gt-react";
 import { CloudIcon, LaptopIcon, MonitorIcon, ServerIcon, type LucideProps } from "lucide-react";
 import type { FunctionComponent, SVGProps } from "react";
-import { LinuxIcon } from "./Icons";
+import { AppleIcon, LinuxIcon, WindowsIcon } from "./Icons";
 
 function LucideLike(props: SVGProps<SVGSVGElement>) {
   return (
@@ -40,9 +40,11 @@ function MacStudioIcon(props: SVGProps<SVGSVGElement>) {
 }
 
 const ICON_BY_KIND: Record<EnvironmentMachineKind, FunctionComponent<LucideProps>> = {
+  windows: WindowsIcon,
+  macos: AppleIcon,
+  linux: LinuxIcon,
   server: ServerIcon,
   cloud: CloudIcon,
-  linux: LinuxIcon,
   desktop: MonitorIcon,
   laptop: LaptopIcon,
   "mac-mini": MacMiniIcon,
@@ -50,9 +52,11 @@ const ICON_BY_KIND: Record<EnvironmentMachineKind, FunctionComponent<LucideProps
 };
 
 export const ENVIRONMENT_MACHINE_KIND_LABELS: Record<EnvironmentMachineKind, string> = {
+  windows: msg("Windows"),
+  macos: msg("macOS"),
+  linux: msg("Linux/WSL"),
   server: msg("Server"),
   cloud: msg("Cloud VM"),
-  linux: msg("Linux/WSL"),
   desktop: msg("Desktop"),
   laptop: msg("Laptop"),
   "mac-mini": msg("Mini PC"),

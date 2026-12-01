@@ -23,6 +23,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { useComposerDraftStore } from "../../composerDraftStore";
+import { shouldPersistStickyModelForTarget } from "../../lib/ephemeralDraftIsolation";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -87,7 +88,10 @@ export function useTraitsSelection({
     setProviderModelOptions(threadTarget, provider, nextOptions, {
       ...(instanceId ? { instanceId } : {}),
       model,
-      persistSticky: true,
+      persistSticky: shouldPersistStickyModelForTarget(
+        threadTarget,
+        useComposerDraftStore.getState(),
+      ),
     });
     persistence.onDraftModelOptionsChange?.();
   };

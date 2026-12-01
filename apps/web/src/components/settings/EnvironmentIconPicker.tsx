@@ -1,6 +1,7 @@
 import {
   AuthSettingsWriteScope,
   ENVIRONMENT_MACHINE_KINDS,
+  defaultEnvironmentMachineKindForOs,
   isEnvironmentMachineKind,
   resolveEnvironmentMachineKind,
   type EnvironmentId,
@@ -52,7 +53,9 @@ export function EnvironmentIconMenu({
     ? "granted"
     : "denied";
   const lock = resolveEnvironmentIconPickerLock({ serverConfig, operateAccess }, resolve);
-  const detected = serverConfig?.environment.platform.machine ?? "server";
+  const detected =
+    serverConfig?.environment.platform.machine ??
+    defaultEnvironmentMachineKindForOs(serverConfig?.environment.platform.os);
   const resolved = resolveEnvironmentMachineKind(serverConfig);
 
   return (

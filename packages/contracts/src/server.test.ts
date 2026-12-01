@@ -147,12 +147,31 @@ describe("resolveEnvironmentMachineKind", () => {
   });
 
   it("drops a machine kind this build does not know instead of failing the descriptor", () => {
-    const parsed = descriptor({ machine: "toaster" });
-
-    expect(parsed.platform.machine).toBeUndefined();
+    const parsedUnknown = descriptor({ os: "unknown", machine: "toaster" });
+    expect(parsedUnknown.platform.machine).toBeUndefined();
     expect(
-      resolveEnvironmentMachineKind({ environment: parsed, settings: decodeSettings({}) }),
+      resolveEnvironmentMachineKind({ environment: parsedUnknown, settings: decodeSettings({}) }),
     ).toBe("server");
+
+    const parsedLinux = descriptor({ os: "linux", machine: "toaster" });
+    expect(parsedLinux.platform.machine).toBeUndefined();
+    expect(
+      resolveEnvironmentMachineKind({ environment: parsedLinux, settings: decodeSettings({}) }),
+    ).toBe("linux");
+
+    expect(
+      resolveEnvironmentMachineKind({
+        environment: descriptor({ os: "windows" }),
+        settings: decodeSettings({}),
+      }),
+    ).toBe("windows");
+
+    expect(
+      resolveEnvironmentMachineKind({
+        environment: descriptor({ os: "darwin" }),
+        settings: decodeSettings({}),
+      }),
+    ).toBe("macos");
   });
 });
 

@@ -350,8 +350,10 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(contextHtml).toContain('data-context-vial="true"');
     expect(contextHtml).toContain("0 / —");
     expect(contextHtml).toContain("等待会话上下文数据…");
-    expect(contextHtml).toContain("Gemini 4 Neon (XHigh)");
-    expect(contextHtml).toContain("MODEL_PLACEHOLDER_M535");
+    expect(contextHtml).toContain('data-context-gauge-toggle="true"');
+    expect(contextHtml).not.toContain('data-context-model-footnote="true"');
+    expect(contextHtml).not.toContain("采样模型");
+    expect(contextHtml).not.toContain("主控入口");
     expect(contextHtml).not.toContain("当前会话采样了多个模型");
   });
 
@@ -474,8 +476,10 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(contextHtml).toContain("剩余空间");
     expect(contextHtml).toContain('data-context-bar-tone="normal"');
     expect(contextHtml).toContain('data-context-vial-tone="normal"');
-    expect(contextHtml).toContain("Claude Sonnet 4.6");
-    expect(contextHtml).toContain("claude-sonnet-4-6");
+    expect(contextHtml).toContain('data-context-gauge-toggle="true"');
+    expect(contextHtml).not.toContain('data-context-model-footnote="true"');
+    expect(contextHtml).not.toContain("采样模型");
+    expect(contextHtml).not.toContain("主控入口");
     expect(contextHtml).not.toContain("当前会话采样了多个模型");
   });
 
@@ -613,8 +617,12 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     const contextHtml = renderToStaticMarkup(
       createElement(SessionContextWindowPopoverContent, { display, copy: zhCopy }),
     );
-    expect(contextHtml).toContain('data-telemetry-multi-model-note="true"');
-    expect(contextHtml).toContain("当前会话采样了多个模型");
+    expect(contextHtml).toContain('data-context-vial="true"');
+    expect(contextHtml).toContain('data-context-gauge-toggle="true"');
+    expect(contextHtml).not.toContain('data-context-model-footnote="true"');
+    expect(contextHtml).not.toContain('data-telemetry-multi-model-note="true"');
+    expect(contextHtml).not.toContain("采样模型");
+    expect(contextHtml).not.toContain("主控入口");
 
     // Donut geometry covers full circumference cleanly.
     const segments = computeDonutSegments(detail.modelDistribution, 20);

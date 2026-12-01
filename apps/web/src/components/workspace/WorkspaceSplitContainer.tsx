@@ -33,11 +33,7 @@ import {
 } from "react";
 
 import { cn, newDraftId, newThreadId } from "~/lib/utils";
-import {
-  composerDraftHasUserContent,
-  useComposerDraftStore,
-  type DraftId,
-} from "../../composerDraftStore";
+import { useComposerDraftStore, type DraftId } from "../../composerDraftStore";
 import {
   destroyEphemeralNewSessionIfUnused,
   openEphemeralNewSession,
@@ -92,6 +88,10 @@ import {
   resolveSplitRouteOwnership,
   type WorkspaceDraftSessionLookup,
 } from "./splitPaneIsolation.logic";
+import {
+  consumeStartupPreservedToolTabId,
+  isEphemeralDraftAwaitingConversation,
+} from "./startupTabRestore.logic";
 import { WorkspacePaneContent } from "./WorkspacePaneContent";
 
 const WorkspaceSplitRightPanelDock = lazy(() =>
@@ -1340,12 +1340,12 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     }
   }, [isSplitWorkspace, paneChatProviders]);
 
-  const routeDraftIsEphemeral =
+  const routeDraftAwaitsConversation =
     shownTarget?.kind === "draft" &&
-    routeDraftSession?.ephemeral === true &&
-    !routeDraftSession.promotedTo &&
-    !routePromotedRedirect &&
-    !composerDraftHasUserContent(routeComposerDraft);
+    isEphemeralDraftAwaitingConversation({
+      draftSession: routeDraftSession,
+      promotedRedirect: routePromotedRedirect,
+    });
 
   useEffect(() => {
     if (!shownTarget || !routeKey) return;
@@ -1354,9 +1354,9 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     if (shownTarget.kind === "server") {
       // Switching to any existing server conversation immediately reclaims all untouched placeholder new sessions & tabs.
       reclaimUnusedPlaceholderSessions();
-    } else if (routeDraftIsEphemeral) {
-      // Auto-created ephemeral new sessions (boot/fallback) stay out of the top tab bar
-      // until the user actually types in the composer or sends a command.
+    } else if (routeDraftAwaitsConversation) {
+      // Auto-created ephemeral new sessions (startup/fallback) stay completely out of the top tab bar
+      // until an actual conversation is created/promoted ("未产生对话不创建标签页").
       useWorkspaceTabsStore.getState().purgeEphemeralDraftTabs({
         draftIds: [shownTarget.draftId],
         lookup: getLiveComposerDraftStateLookup(),
@@ -1376,19 +1376,31 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       pendingDraftTabBindingRef.current = null;
     }
     const draftLookup = getLiveComposerDraftStateLookup();
+    const storeSnapshot = useWorkspaceTabsStore.getState();
     const reuseUnusedDraftTabId =
       shownTarget.kind === "draft"
-        ? (pendingBinding?.tabId ??
-          findPrimaryUnusedDraftTab(useWorkspaceTabsStore.getState(), draftLookup)?.id ??
-          null)
+        ? (pendingBinding?.tabId ?? findPrimaryUnusedDraftTab(storeSnapshot, draftLookup)?.id ?? null)
         : null;
-    const resolvedProviderId = pendingBinding?.providerId ?? routeActiveProviderId;
-    const resolvedInstanceId = pendingBinding?.instanceId ?? routeActiveInstanceId;
-    const resolvedModel = pendingBinding?.model ?? routeActiveModel;
+    const hasLiveServerSnapshot = Boolean(
+      activeChatProvider && activeChatProvider.routeKey === routeKey,
+    );
+    const serverMetadataReady =
+      shownTarget.kind !== "server" || routeThreadShell !== null || hasLiveServerSnapshot;
+    const resolvedProviderId = serverMetadataReady
+      ? (pendingBinding?.providerId ?? routeActiveProviderId)
+      : null;
+    const resolvedInstanceId = serverMetadataReady
+      ? (pendingBinding?.instanceId ?? routeActiveInstanceId)
+      : null;
+    const resolvedModel = serverMetadataReady ? (pendingBinding?.model ?? routeActiveModel) : null;
+    const resolvedTitle = serverMetadataReady ? (pendingBinding?.title ?? routeDisplayTitle) : undefined;
+    const primaryActiveTabId = storeSnapshot.panes[storeSnapshot.primaryPaneId]?.activeTabId ?? null;
+    const preserveRestoredToolTab =
+      isRouteChanged && consumeStartupPreservedToolTabId(primaryActiveTabId);
 
-    useWorkspaceTabsStore.getState().syncRouteTarget({
+    storeSnapshot.syncRouteTarget({
       target: shownTarget,
-      title: pendingBinding?.title ?? routeDisplayTitle,
+      ...(resolvedTitle ? { title: resolvedTitle } : {}),
       ...(resolvedProviderId ? { providerId: resolvedProviderId } : {}),
       ...(resolvedInstanceId ? { instanceId: resolvedInstanceId } : {}),
       ...(resolvedModel ? { model: resolvedModel } : {}),
@@ -1400,8 +1412,8 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
         shownTarget.kind === "server"
           ? shownTarget.threadRef.threadId
           : (routeDraftSession?.threadId ?? null),
-      ...(shownTarget.kind === "draft" ? { ephemeral: routeDraftIsEphemeral } : {}),
-      activate: isRouteChanged,
+      ...(shownTarget.kind === "draft" ? { ephemeral: routeDraftAwaitsConversation } : {}),
+      activate: isRouteChanged && !preserveRestoredToolTab,
       reuseUnusedDraftTabId,
       draftLookup,
     });
@@ -1412,10 +1424,11 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     routeActiveProviderId,
     routeComposerDraft,
     routeDisplayTitle,
-    routeDraftIsEphemeral,
+    routeDraftAwaitsConversation,
     routeDraftSession?.environmentId,
     routeDraftSession?.threadId,
     routeKey,
+    routeThreadShell,
     shownTarget,
   ]);
 

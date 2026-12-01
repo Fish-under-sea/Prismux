@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@prismux/client-runtime/environment";
@@ -13,15 +14,26 @@ import { HostedEmptyState } from "../components/HostedEmptyState";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import {
+  markStartupPreservedToolTabId,
+  resolveStartupWorkspaceRestorePlan,
+} from "../components/workspace/startupTabRestore.logic";
+import {
+  getLiveComposerDraftStateLookup,
+  useWorkspaceTabsStore,
+} from "../components/workspace/workspaceTabsStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import {
   readProject,
+  readThreadShell,
   useAllEnvironmentShellsBootstrapped,
   useProjects,
   useVisibleThreadShells,
 } from "../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { liveShellEnvironmentIdsAtom } from "../state/shell";
+import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../threadRoutes";
 
 const MAX_AUTO_START_RETRIES = 2;
 
@@ -41,20 +53,96 @@ function IndexDraftLanding() {
   const projects = useProjects();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
+  const liveEnvironmentIds = useAtomValue(liveShellEnvironmentIdsAtom);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const handleNewThread = useNewThreadHandler();
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
   const router = useRouter();
+  const tabsLayout = useWorkspaceTabsStore((state) => state.layout);
+  const tabsPanes = useWorkspaceTabsStore((state) => state.panes);
+  const tabsMap = useWorkspaceTabsStore((state) => state.tabs);
+  const tabsPrimaryPaneId = useWorkspaceTabsStore((state) => state.primaryPaneId);
+  const tabsFocusedPaneId = useWorkspaceTabsStore((state) => state.focusedPaneId);
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
   const openScratchForLanding = useEffectEvent((environmentId: NonNullable<typeof scratchEnvId>) =>
     openScratchProject(environmentId),
   );
+  const restoredWorkspaceRef = useRef(false);
   const startedAttemptRef = useRef<number | null>(null);
   const startedScratchEnvRef = useRef<string | null>(null);
   const scratchInFlightRef = useRef(false);
   const [startState, setStartState] = useState({ failed: false, retryRequest: 0 });
   const [scratchFallbackToHero, setScratchFallbackToHero] = useState(false);
+
+  const liveThreadKeys = new Set(
+    threads.map((thread) => `${thread.environmentId}:${thread.id}`),
+  );
+  const startupRestorePlan = resolveStartupWorkspaceRestorePlan({
+    tabsState: {
+      layout: tabsLayout,
+      panes: tabsPanes,
+      tabs: tabsMap,
+      primaryPaneId: tabsPrimaryPaneId,
+      focusedPaneId: tabsFocusedPaneId,
+    },
+    draftLookup: getLiveComposerDraftStateLookup(),
+    liveThreadKeys,
+    liveEnvironmentIds,
+    allBootstrapped: bootstrapped,
+    hasLiveThreadShell: (ref) => {
+      const shell = readThreadShell(ref);
+      return shell !== null && shell.deletedAt == null;
+    },
+  });
+  const allowFreshLanding = startupRestorePlan.kind === "fresh-landing";
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- restores unclosed historical workspace tabs on startup before falling back to a fresh new-session screen
+  useEffect(() => {
+    if (!isStillOnIndex()) return;
+    if (
+      startupRestorePlan.deadThreadTabIds.length > 0 ||
+      startupRestorePlan.staleDraftTabIds.length > 0
+    ) {
+      const store = useWorkspaceTabsStore.getState();
+      for (const tabId of [
+        ...startupRestorePlan.deadThreadTabIds,
+        ...startupRestorePlan.staleDraftTabIds,
+      ]) {
+        store.closeTab(tabId);
+      }
+    }
+    if (
+      restoredWorkspaceRef.current ||
+      startupRestorePlan.kind === "wait" ||
+      startupRestorePlan.kind === "fresh-landing"
+    ) {
+      return;
+    }
+    restoredWorkspaceRef.current = true;
+    if (startupRestorePlan.kind === "restore-thread") {
+      if (startupRestorePlan.promoteDraftId) {
+        useWorkspaceTabsStore
+          .getState()
+          .promoteDraftTab(startupRestorePlan.promoteDraftId, startupRestorePlan.threadRef);
+      }
+      markStartupPreservedToolTabId(startupRestorePlan.preserveToolTabId ?? null);
+      void router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(startupRestorePlan.threadRef),
+        replace: true,
+      });
+      return;
+    }
+    if (startupRestorePlan.kind === "restore-draft") {
+      markStartupPreservedToolTabId(null);
+      void router.navigate({
+        to: "/draft/$draftId",
+        params: buildDraftThreadRouteParams(startupRestorePlan.draftId),
+        replace: true,
+      });
+    }
+  }, [router, startupRestorePlan]);
 
   const mostRecentProject =
     sortScopedProjectsForSidebar(
@@ -63,13 +151,16 @@ function IndexDraftLanding() {
       "updated_at",
     )[0] ?? null;
   const scratchEnvId =
-    mostRecentProject === null && bootstrapped ? scratchEnvironmentId(primaryEnvironmentId) : null;
+    allowFreshLanding && mostRecentProject === null && bootstrapped
+      ? scratchEnvironmentId(primaryEnvironmentId)
+      : null;
   const attempt = startState.retryRequest;
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- opens an ephemeral new-session draft in the most recent project while still on the index
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- opens an ephemeral new-session draft in the most recent project when no unclosed historical tabs exist
   useEffect(() => {
-    // Starting a draft after the user has left would replace the page they picked.
+    // Starting a draft after the user has left or while historical tabs are restoring would hijack the screen.
     if (
+      !allowFreshLanding ||
       mostRecentProject === null ||
       scratchInFlightRef.current ||
       startedAttemptRef.current === attempt ||
@@ -97,11 +188,12 @@ function IndexDraftLanding() {
           setStartState((state) => ({ ...state, failed: true }));
         }
       });
-  }, [attempt, handleNewThread, mostRecentProject]);
+  }, [allowFreshLanding, attempt, handleNewThread, mostRecentProject]);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- opens an ephemeral no-project (scratch) new-session view when no workspace projects exist yet
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- opens an ephemeral no-project (scratch) new-session view when no workspace projects or historical tabs exist yet
   useEffect(() => {
     if (
+      !allowFreshLanding ||
       mostRecentProject !== null ||
       !bootstrapped ||
       scratchEnvId === null ||
@@ -140,8 +232,18 @@ function IndexDraftLanding() {
       .finally(() => {
         scratchInFlightRef.current = false;
       });
-  }, [bootstrapped, handleNewThread, mostRecentProject, scratchEnvId, scratchFallbackToHero]);
+  }, [
+    allowFreshLanding,
+    bootstrapped,
+    handleNewThread,
+    mostRecentProject,
+    scratchEnvId,
+    scratchFallbackToHero,
+  ]);
 
+  if (!allowFreshLanding) {
+    return null;
+  }
   if (mostRecentProject !== null) {
     return startState.failed ? (
       <DraftStartError

@@ -236,6 +236,7 @@ import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
+import { shouldPersistStickyModelForTarget } from "../../lib/ephemeralDraftIsolation";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
   buildAttachmentVideoPreview,
@@ -3568,13 +3569,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           direction,
         });
         if (!change) return;
-        useComposerDraftStore
-          .getState()
-          .setProviderModelOptions(composerDraftTarget, selectedProvider, change.modelOptions, {
+        const draftStoreState = useComposerDraftStore.getState();
+        draftStoreState.setProviderModelOptions(
+          composerDraftTarget,
+          selectedProvider,
+          change.modelOptions,
+          {
             instanceId: selectedInstanceId,
             model: selectedModel,
-            persistSticky: true,
-          });
+            persistSticky: shouldPersistStickyModelForTarget(composerDraftTarget, draftStoreState),
+          },
+        );
         applyThreadModelPick(composerDraftTarget);
         if (change.prompt !== promptRef.current) {
           applyPromptReplacementStable(0, promptRef.current.length, change.prompt, {

@@ -218,7 +218,10 @@ describe("ComposerLiveTelemetryStrip 3 independent popovers (browser)", () => {
     expect(contextPopup.textContent).toContain("256k");
     expect(contextPopup.textContent).toContain("384k");
     expect(contextPopup.textContent).toContain("剩余空间");
-    expect(contextPopup.textContent).toContain("当前会话采样了多个模型");
+    expect(contextPopup.querySelector('[data-context-model-footnote="true"]')).toBeNull();
+    expect(contextPopup.textContent).not.toContain("采样模型");
+    expect(contextPopup.textContent).not.toContain("主控入口");
+    expect(contextPopup.textContent).not.toContain("当前会话采样了多个模型");
 
     // Hover a breakdown row and verify interactive highlight propagates to bar slice & liquid vial stratum
     const usedRow = contextPopup.querySelector<HTMLElement>('[data-context-category-row="used"]');
@@ -234,6 +237,21 @@ describe("ComposerLiveTelemetryStrip 3 independent popovers (browser)", () => {
           ?.getAttribute("data-highlighted"),
       )
       .toBe("true");
+
+    // Click the compact gauge toggle button to switch from test-tube to minimalist vertical bar and back
+    const gaugeToggle = contextPopup.querySelector<HTMLButtonElement>(
+      '[data-context-gauge-toggle="true"]',
+    );
+    expect(gaugeToggle).toBeTruthy();
+    await userEvent.click(gaugeToggle!);
+    await expect
+      .poll(() => contextPopup.querySelector('[data-context-minimal-bar="true"]'))
+      .toBeTruthy();
+    expect(contextPopup.querySelector('[data-context-vial="true"]')).toBeNull();
+    await userEvent.click(gaugeToggle!);
+    await expect
+      .poll(() => contextPopup.querySelector('[data-context-vial="true"]'))
+      .toBeTruthy();
 
     // 4. Press Escape → closes Popover 3
     await userEvent.keyboard("{Escape}");

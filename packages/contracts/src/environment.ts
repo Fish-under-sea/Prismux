@@ -32,9 +32,11 @@ export const ExecutionEnvironmentPlatformArch = Schema.Literals(["arm64", "x64",
 export type ExecutionEnvironmentPlatformArch = typeof ExecutionEnvironmentPlatformArch.Type;
 
 export const ENVIRONMENT_MACHINE_KINDS = [
+  "windows",
+  "macos",
+  "linux",
   "server",
   "cloud",
-  "linux",
   "desktop",
   "laptop",
   "mac-mini",
