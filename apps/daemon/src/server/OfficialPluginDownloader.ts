@@ -5,6 +5,7 @@ import { ChecksumMismatchError } from "@prismux/cordis-kernel";
 import {
   UPDATE_ENDPOINTS,
   type NetworkRoutePreference,
+  type OfficialPluginCatalog,
   type OfficialPluginCatalogEntry
 } from "@prismux/protocol";
 
@@ -21,6 +22,7 @@ const SENSITIVE_REDIRECT_HEADERS = new Set<string>([
 
 const OFFICIAL_PLUGIN_ALLOWED_EXACT_HOSTS = new Set<string>([
   "github.com",
+  "raw.githubusercontent.com",
   "objects.githubusercontent.com",
   "release-assets.githubusercontent.com",
   "github-releases.githubusercontent.com",
@@ -548,4 +550,250 @@ export async function downloadOfficialPluginReleaseArchive(
     ...(tamperError !== undefined ? { tamperError } : {}),
     attempts
   };
+}
+
+const MAX_REMOTE_CATALOG_BYTES = 1024 * 1024;
+const DEFAULT_REMOTE_CATALOG_TIMEOUT_MS = 4_500;
+
+function parseSemverParts(version: string): {
+  major: number;
+  minor: number;
+  patch: number;
+  prerelease: string[];
+} | null {
+  const cleaned = version.trim().replace(/^v/i, "");
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/.exec(cleaned);
+  if (!match) return null;
+  return {
+    major: Number(match[1]),
+    minor: Number(match[2]),
+    patch: Number(match[3]),
+    prerelease: match[4] ? match[4].split(".") : []
+  };
+}
+
+export function compareOfficialPluginSemver(a: string, b: string): number {
+  const pa = parseSemverParts(a);
+  const pb = parseSemverParts(b);
+  if (!pa || !pb) {
+    return a.localeCompare(b);
+  }
+  if (pa.major !== pb.major) return pa.major - pb.major;
+  if (pa.minor !== pb.minor) return pa.minor - pb.minor;
+  if (pa.patch !== pb.patch) return pa.patch - pb.patch;
+  if (pa.prerelease.length === 0 && pb.prerelease.length === 0) return 0;
+  if (pa.prerelease.length === 0) return 1;
+  if (pb.prerelease.length === 0) return -1;
+  const maxLen = Math.max(pa.prerelease.length, pb.prerelease.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const segA = pa.prerelease[i];
+    const segB = pb.prerelease[i];
+    if (segA === undefined) return -1;
+    if (segB === undefined) return 1;
+    const numA = /^\d+$/.test(segA) ? Number(segA) : null;
+    const numB = /^\d+$/.test(segB) ? Number(segB) : null;
+    if (numA !== null && numB !== null && numA !== numB) return numA - numB;
+    if (numA !== null && numB === null) return -1;
+    if (numA === null && numB !== null) return 1;
+    const cmp = segA.localeCompare(segB);
+    if (cmp !== 0) return cmp;
+  }
+  return 0;
+}
+
+/**
+ * Merges a locally bundled official plugin catalog with an online fetched catalog,
+ * keeping whichever entry has the higher SemVer version (and adopting newly published plugins).
+ */
+export function mergeOfficialPluginCatalogs(
+  localCatalog: OfficialPluginCatalog,
+  remoteCatalog: OfficialPluginCatalog | null
+): OfficialPluginCatalog {
+  if (!remoteCatalog || !Array.isArray(remoteCatalog.plugins)) {
+    return localCatalog;
+  }
+  const byId = new Map<string, OfficialPluginCatalogEntry>();
+  for (const entry of localCatalog.plugins) {
+    byId.set(entry.id, entry);
+  }
+  for (const remoteEntry of remoteCatalog.plugins) {
+    if (
+      !remoteEntry ||
+      typeof remoteEntry.id !== "string" ||
+      typeof remoteEntry.version !== "string" ||
+      typeof remoteEntry.sha256 !== "string"
+    ) {
+      continue;
+    }
+    const existing = byId.get(remoteEntry.id);
+    if (!existing || compareOfficialPluginSemver(remoteEntry.version, existing.version) > 0) {
+      byId.set(remoteEntry.id, remoteEntry);
+    }
+  }
+  const retiredById = new Map(
+    (localCatalog.retiredPlugins ?? []).map((item) => [item.id, item] as const)
+  );
+  for (const remoteRetired of remoteCatalog.retiredPlugins ?? []) {
+    if (remoteRetired && typeof remoteRetired.id === "string") {
+      retiredById.set(remoteRetired.id, remoteRetired);
+    }
+  }
+  return {
+    schemaVersion: 1,
+    generatedAt: remoteCatalog.generatedAt || localCatalog.generatedAt,
+    plugins: [...byId.values()],
+    ...(retiredById.size > 0 ? { retiredPlugins: [...retiredById.values()] } : {})
+  };
+}
+
+export interface RemoteOfficialCatalogFetchResult {
+  readonly ok: boolean;
+  readonly catalog?: OfficialPluginCatalog;
+  readonly sourceUsed?: string;
+  readonly attempts: OfficialDownloadAttempt[];
+}
+
+export async function fetchRemoteOfficialPluginCatalog(options?: {
+  preference?: NetworkRoutePreference;
+  config?: OfficialPluginSourceConfig & {
+    readonly remoteCatalogUrls?: readonly string[];
+  };
+  recommendedSource?: "github" | "gitee";
+  latestReleaseTag?: string;
+  timeoutMs?: number;
+}): Promise<RemoteOfficialCatalogFetchResult> {
+  if (
+    options?.config?.disableRemoteFallback === true ||
+    process.env["PRISMUX_DISABLE_REMOTE_PLUGIN_CATALOG"] === "1"
+  ) {
+    return { ok: false, attempts: [] };
+  }
+
+  const config = options?.config;
+  const preference = options?.preference ?? "auto";
+  const allowLoopback = config?.allowInsecureLoopbackForTesting === true;
+  const timeoutMs = Math.max(
+    1_500,
+    Math.min(12_000, options?.timeoutMs ?? config?.timeoutMs ?? DEFAULT_REMOTE_CATALOG_TIMEOUT_MS)
+  );
+
+  const githubWebBase = normalizeBaseUrl(config?.githubWebBase ?? UPDATE_ENDPOINTS.githubWebBase);
+  const githubOwner = config?.githubOwner ?? UPDATE_ENDPOINTS.githubOwner;
+  const githubRepo = config?.githubRepo ?? UPDATE_ENDPOINTS.githubRepo;
+  const giteeWebBase = normalizeBaseUrl(config?.giteeWebBase ?? UPDATE_ENDPOINTS.giteeWebBase);
+  const giteeOwner = config?.giteeOwner ?? UPDATE_ENDPOINTS.giteeOwner;
+  const giteeRepo = config?.giteeRepo ?? UPDATE_ENDPOINTS.giteeRepo;
+
+  const tag = options?.latestReleaseTag?.trim();
+  const normalizedTag = tag ? (tag.startsWith("v") ? tag : `v${tag}`) : null;
+
+  const giteeUrls: Array<{ source: string; url: string }> = [];
+  if (normalizedTag) {
+    giteeUrls.push({
+      source: "gitee-release-catalog",
+      url: `${giteeWebBase}/${giteeOwner}/${giteeRepo}/releases/download/${encodeURIComponent(normalizedTag)}/prismux-plugins-official.json`
+    });
+  }
+  giteeUrls.push({
+    source: "gitee-raw-catalog",
+    url: `${giteeWebBase}/${giteeOwner}/${giteeRepo}/raw/main/plugins-official/catalog/official.json`
+  });
+
+  const githubUrls: Array<{ source: string; url: string }> = [];
+  const rawGithubTargets: Array<{ source: string; url: string }> = [];
+  if (normalizedTag) {
+    rawGithubTargets.push({
+      source: "github-release-catalog",
+      url: `${githubWebBase}/${githubOwner}/${githubRepo}/releases/download/${encodeURIComponent(normalizedTag)}/prismux-plugins-official.json`
+    });
+  }
+  rawGithubTargets.push(
+    {
+      source: "github-latest-catalog",
+      url: `${githubWebBase}/${githubOwner}/${githubRepo}/releases/latest/download/prismux-plugins-official.json`
+    },
+    {
+      source: "github-raw-catalog",
+      url: `https://raw.githubusercontent.com/${githubOwner}/${githubRepo}/main/plugins-official/catalog/official.json`
+    }
+  );
+  for (const item of rawGithubTargets) {
+    const proxied = applyGhProxy(item.url, config?.customGhProxyPrefix, allowLoopback);
+    if (proxied) {
+      githubUrls.push({ source: `${item.source}-proxy`, url: proxied });
+    }
+    githubUrls.push(item);
+  }
+
+  const candidates: Array<{ source: string; url: string }> = [];
+  for (const customUrl of config?.remoteCatalogUrls ?? []) {
+    if (customUrl.trim().length > 0) {
+      candidates.push({ source: "custom-catalog", url: customUrl.trim() });
+    }
+  }
+  if (preference === "domestic" || (preference === "auto" && options?.recommendedSource === "gitee")) {
+    candidates.push(...giteeUrls, ...githubUrls);
+  } else {
+    candidates.push(...githubUrls, ...giteeUrls);
+  }
+
+  const security = buildOfficialDownloadSecurityPolicy(config);
+  const attempts: OfficialDownloadAttempt[] = [];
+  for (const candidate of candidates) {
+    try {
+      const response = await fetchBinaryWithRedirects(
+        candidate.url,
+        timeoutMs,
+        MAX_REMOTE_CATALOG_BYTES,
+        security,
+        { Accept: "application/json" }
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        attempts.push({
+          source: candidate.source,
+          url: candidate.url,
+          ok: false,
+          statusCode: response.statusCode,
+          reason: `HTTP ${response.statusCode}`
+        });
+        continue;
+      }
+      const parsed: unknown = JSON.parse(response.bytes.toString("utf8"));
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        !Array.isArray((parsed as { plugins?: unknown }).plugins)
+      ) {
+        attempts.push({
+          source: candidate.source,
+          url: candidate.url,
+          ok: false,
+          statusCode: response.statusCode,
+          reason: "Invalid official catalog JSON structure"
+        });
+        continue;
+      }
+      attempts.push({
+        source: candidate.source,
+        url: candidate.url,
+        ok: true,
+        statusCode: response.statusCode
+      });
+      return {
+        ok: true,
+        catalog: parsed as OfficialPluginCatalog,
+        sourceUsed: `${candidate.source}:${candidate.url}`,
+        attempts
+      };
+    } catch (err) {
+      attempts.push({
+        source: candidate.source,
+        url: candidate.url,
+        ok: false,
+        reason: err instanceof Error ? err.message : String(err)
+      });
+    }
+  }
+
+  return { ok: false, attempts };
 }

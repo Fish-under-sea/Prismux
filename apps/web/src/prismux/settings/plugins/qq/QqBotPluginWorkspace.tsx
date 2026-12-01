@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  ArrowUpCircleIcon,
   CheckCircle2Icon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CircleIcon,
   DownloadCloudIcon,
   ExternalLinkIcon,
   HeartHandshakeIcon,
   LayersIcon,
   LaptopIcon,
+  Loader2Icon,
   PlayIcon,
   QrCodeIcon,
   RefreshCwIcon,
@@ -23,6 +28,7 @@ import { SettingsPageContainer } from "../../../../components/settings/settingsL
 import { Button } from "../../../../components/ui/button";
 import { Input } from "../../../../components/ui/input";
 import { Switch } from "../../../../components/ui/switch";
+import { toastManager } from "../../../../components/ui/toast";
 import { useOptionalPrismuxRuntime } from "../../../PrismuxRuntimeProvider";
 import { resolvePrismuxLogoSrc } from "../../../PrismuxBootSplash";
 
@@ -221,6 +227,8 @@ export function QqBotPluginWorkspace() {
   const [logLevelFilter, setLogLevelFilter] = useState<"all" | "info" | "warn" | "error">("all");
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [outdatedPluginNotice, setOutdatedPluginNotice] = useState<string | null>(null);
+  const [licenseDetailsExpanded, setLicenseDetailsExpanded] = useState(false);
   const [wslManualHint, setWslManualHint] = useState<string | null>(null);
 
   // Editable OneBot routing form state
@@ -302,15 +310,53 @@ export function QqBotPluginWorkspace() {
     setFeedback(null);
     try {
       await fn();
+      setOutdatedPluginNotice(null);
       await loadStatusAndLogs();
     } catch (err) {
-      setFeedback({
-        tone: "error",
-        text: err instanceof Error ? err.message : String(err),
-      });
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const isRouteMissing = /\b404\b|not found/i.test(rawMessage);
+      if (isRouteMissing) {
+        const guidance =
+          "当前本机已安装的 QQBOT 插件版本较旧，尚未包含最新的一键依赖补齐接口，请先点击下方「一键更新 QQBOT 插件」原地升级。";
+        setOutdatedPluginNotice(guidance);
+        toastManager.add({
+          type: "error",
+          title: "检测到 QQBOT 插件版本较旧",
+          description: guidance,
+        });
+      } else {
+        setFeedback({
+          tone: "error",
+          text: rawMessage,
+        });
+        toastManager.add({
+          type: "error",
+          title: "QQBOT 操作未完成",
+          description: rawMessage,
+        });
+      }
     } finally {
       setBusyAction(null);
     }
+  };
+
+  const handleUpgradeQqPluginInPlace = async () => {
+    await runAction("upgrade-qq-plugin", async () => {
+      if (!daemon) throw new Error("Prismux Daemon 尚未连接");
+      await daemon.requestJson("/v1/plugins/catalog?refresh=1");
+      await daemon.requestJson("/v1/plugins/install", {
+        method: "POST",
+        body: JSON.stringify({
+          source: "official",
+          pluginId: "qq",
+          confirmedAudit: true,
+        }),
+      });
+      await loadEnvironment();
+      const msg = "QQBOT 插件已原地更新至最新版本并重新挂载，可继续补齐依赖。";
+      setFeedback({ tone: "ok", text: msg });
+      toastManager.add({ type: "success", title: "QQBOT 插件更新完成", description: msg });
+    });
   };
 
   const activeMode: QqRuntimeMode = status?.runtime.activeMode ?? "win-local";
@@ -372,19 +418,22 @@ export function QqBotPluginWorkspace() {
       await postJson(`${API_BASE}/mode/settings`, { activeMode: mode });
       const defaultPort = mode === "win-isolated" ? 3011 : mode === "wsl-linux" ? 3021 : 3001;
       setWsUrl(`ws://127.0.0.1:${defaultPort}`);
-      setFeedback({ tone: "ok", text: `已切换至「${MODE_CARDS.find((c) => c.mode === mode)?.title}」` });
+      const title = MODE_CARDS.find((c) => c.mode === mode)?.title ?? mode;
+      setFeedback({ tone: "ok", text: `已切换至「${title}」` });
     });
   };
 
   const handleAcceptLicense = async (accepted: boolean) => {
     await runAction("license", async () => {
       await postJson(`${API_BASE}/license/accept`, { accepted });
-      setFeedback({
-        tone: "ok",
-        text: accepted
-          ? "已确认 PolyForm Noncommercial 1.0.0 许可与风控须知，现可按需安装并启动 NeroNet。"
-          : "已撤回许可确认。",
-      });
+      if (accepted) {
+        setLicenseDetailsExpanded(false);
+      }
+      const text = accepted
+        ? "已确认 PolyForm Noncommercial 1.0.0 许可与风控须知，现可按需补齐当前模式依赖。"
+        : "已撤回许可确认。";
+      setFeedback({ tone: "ok", text });
+      toastManager.add({ type: "success", title: accepted ? "已确认许可" : "已撤回许可", description: text });
     });
   };
 
@@ -392,7 +441,9 @@ export function QqBotPluginWorkspace() {
     await runAction(`install:${platform}`, async () => {
       await postJson(`${API_BASE}/runtime/install`, { platform });
       await loadEnvironment();
-      setFeedback({ tone: "ok", text: `NeroNet ${attribution.recommendedVersion} (${platform}) 下载并校验完成！` });
+      const text = `NeroNet ${attribution.recommendedVersion} (${platform}) 下载并校验完成！`;
+      setFeedback({ tone: "ok", text });
+      toastManager.add({ type: "success", title: "NeroNet 运行时就绪", description: text });
     });
   };
 
@@ -403,10 +454,9 @@ export function QqBotPluginWorkspace() {
         { launchInstaller: true },
       );
       await loadEnvironment();
-      setFeedback({
-        tone: "ok",
-        text: res.message ?? "已启动官方 Windows QQ 下载与安装流程。",
-      });
+      const text = res.message ?? "已启动官方 Windows QQ 下载与安装流程。";
+      setFeedback({ tone: "ok", text });
+      toastManager.add({ type: "info", title: "Windows QQ 安装引导", description: text });
     });
   };
 
@@ -421,9 +471,15 @@ export function QqBotPluginWorkspace() {
       if (res.manualHint) {
         setWslManualHint(res.manualHint);
       }
+      const text = res.message ?? "WSL 依赖补齐流程已完成。";
       setFeedback({
         tone: res.ok === false ? "error" : "ok",
-        text: res.message ?? "WSL 依赖补齐流程已完成。",
+        text,
+      });
+      toastManager.add({
+        type: res.ok === false ? "error" : "success",
+        title: res.ok === false ? "WSL 依赖补齐需要手动处理" : "WSL 依赖补齐完成",
+        description: text,
       });
     });
   };
@@ -437,7 +493,9 @@ export function QqBotPluginWorkspace() {
         wslDisplay: wslDisplayInput.trim() || ":99",
       });
       await postJson(`${API_BASE}/mode/start`, { mode: activeMode });
-      setFeedback({ tone: "ok", text: "实例启动指令已发出，正在同步登录与就绪状态。" });
+      const text = "实例启动指令已发出，正在同步登录与就绪状态。";
+      setFeedback({ tone: "ok", text });
+      toastManager.add({ type: "success", title: "正在启动 QQBOT 实例", description: text });
     });
   };
 
@@ -493,6 +551,94 @@ export function QqBotPluginWorkspace() {
     });
   };
 
+  const activeModeAvailability = envReport?.modes[activeMode] ?? null;
+  const activeModeCard = MODE_CARDS.find((c) => c.mode === activeMode) ?? MODE_CARDS[0]!;
+  const licenseAccepted = settings?.licenseAccepted === true;
+
+  const activeDepsChecklist: ReadonlyArray<{
+    readonly id: string;
+    readonly label: string;
+    readonly ready: boolean;
+    readonly actionKey?: string;
+    readonly actionLabel?: string;
+    readonly busyLabel?: string;
+    readonly onAction?: () => void;
+    readonly disabledReason?: string;
+  }> = (() => {
+    if (activeMode === "wsl-linux") {
+      const wslReport = envReport?.selectedWslReport ?? null;
+      const hasDistro = (envReport?.wslDistros.length ?? 0) > 0;
+      return [
+        {
+          id: "wsl-distro",
+          label: hasDistro
+            ? `WSL2 发行版已就绪（${wslReport?.distro ?? envReport?.wslDistros[0]?.name ?? "WSL2"}）`
+            : "本机需启用 WSL2 并安装 Ubuntu 等 Linux 发行版",
+          ready: hasDistro,
+        },
+        {
+          id: "wsl-qq",
+          label: "WSL 内已安装 Linux 版官方 QQ",
+          ready: wslReport?.hasLinuxQq === true,
+        },
+        {
+          id: "wsl-xvfb",
+          label: "WSL 内已安装 Xvfb 虚拟屏幕组件",
+          ready: wslReport?.hasXvfb === true,
+        },
+        {
+          id: "wsl-neronet",
+          label: `WSL 内已部署 NeroNet ${attribution.recommendedVersion} Linux 运行时`,
+          ready: wslReport?.hasNeroNet === true,
+        },
+      ];
+    }
+
+    const hasWinQq =
+      activeMode === "win-isolated"
+        ? Boolean(envReport?.windowsQqExecutable || isolatedQqPath.trim())
+        : Boolean(
+            envReport?.windowsQqExecutable || (envReport?.runningQqProcesses.length ?? 0) > 0,
+          );
+    const hasWinNeroNet = status?.runtime.runtimeInstalled.winX64 === true;
+
+    return [
+      {
+        id: "win-qq",
+        label:
+          activeMode === "win-isolated"
+            ? "已定位 Windows NTQQ 客户端（或便携版 QQ.exe）"
+            : "已检测到本机 Windows NTQQ 客户端",
+        ready: hasWinQq,
+        actionKey: "install-win-qq",
+        actionLabel: "联网下载官方 Windows QQ",
+        busyLabel: "下载官方 QQ 中…",
+        onAction: () => void handleInstallWindowsQq(),
+      },
+      {
+        id: "win-neronet",
+        label: `已下载并校验 NeroNet ${attribution.recommendedVersion} Windows 运行时`,
+        ready: hasWinNeroNet,
+        actionKey: "install:win-x64",
+        actionLabel: `下载 NeroNet ${attribution.recommendedVersion} 运行时`,
+        busyLabel: "下载并校验运行时中…",
+        onAction: () => void handleInstallNeroNet("win-x64"),
+        ...(!licenseAccepted ? { disabledReason: "请先完成第 2 步同意许可" } : {}),
+      },
+    ];
+  })();
+
+  const allActiveDepsReady =
+    activeModeAvailability?.readiness === "ready" ||
+    (activeDepsChecklist.length > 0 && activeDepsChecklist.every((item) => item.ready));
+  const isInstanceRunning = phase === "ready" || status?.wsConnected === true;
+  const currentGuideStep: 1 | 2 | 3 | 4 = !licenseAccepted
+    ? 2
+    : !allActiveDepsReady
+      ? 3
+      : 4;
+  const canStartInstance = licenseAccepted && allActiveDepsReady && busyAction === null;
+
   return (
     <SettingsPageContainer width="full">
       <div data-qqbot-workspace="true" className="flex flex-col gap-6 pb-8">
@@ -528,19 +674,46 @@ export function QqBotPluginWorkspace() {
               size="sm"
               variant="outline"
               disabled={busyAction !== null}
-              onClick={() => void runAction("detect", loadEnvironment)}
+              className="active:scale-[0.98] transition-transform"
+              onClick={() =>
+                void runAction("detect", async () => {
+                  await loadEnvironment();
+                  toastManager.add({
+                    type: "info",
+                    title: "环境探测已刷新",
+                    description: `当前模式「${activeModeCard.title}」依赖状态已更新。`,
+                  });
+                })
+              }
             >
               <RefreshCwIcon className={cn("size-3.5", busyAction === "detect" && "animate-spin")} />
-              刷新探测
+              {busyAction === "detect" ? "探测中…" : "刷新探测"}
             </Button>
             {phase === "stopped" || phase === "error" ? (
               <Button
                 size="sm"
-                disabled={busyAction !== null || !settings?.licenseAccepted}
+                variant={currentGuideStep === 4 ? "default" : "outline"}
+                disabled={!canStartInstance}
+                title={
+                  !licenseAccepted
+                    ? "请先完成第 2 步：确认非商业许可"
+                    : !allActiveDepsReady
+                      ? "请先完成第 3 步：补齐当前模式依赖"
+                      : "启动 QQBOT 实例并准备扫码"
+                }
+                className="active:scale-[0.98] transition-transform"
                 onClick={() => void handleStart()}
               >
-                <PlayIcon className="size-3.5" />
-                启动实例
+                {busyAction === "start" ? (
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                ) : (
+                  <PlayIcon className="size-3.5" />
+                )}
+                {busyAction === "start"
+                  ? "启动中…"
+                  : currentGuideStep < 4
+                    ? `请先完成第 ${currentGuideStep} 步`
+                    : "启动实例"}
               </Button>
             ) : (
               <>
@@ -548,28 +721,132 @@ export function QqBotPluginWorkspace() {
                   size="sm"
                   variant="outline"
                   disabled={busyAction !== null}
+                  className="active:scale-[0.98] transition-transform"
                   onClick={() =>
                     void runAction("restart", async () => {
                       await postJson(`${API_BASE}/mode/restart`, { mode: activeMode });
+                      toastManager.add({ type: "success", title: "QQBOT 实例已重启" });
                     })
                   }
                 >
-                  <RotateCcwIcon className="size-3.5" />
-                  重启
+                  <RotateCcwIcon className={cn("size-3.5", busyAction === "restart" && "animate-spin")} />
+                  {busyAction === "restart" ? "重启中…" : "重启"}
                 </Button>
                 <Button
                   size="sm"
                   variant="destructive"
                   disabled={busyAction !== null}
+                  className="active:scale-[0.98] transition-transform"
                   onClick={() => void handleStop()}
                 >
-                  <SquareIcon className="size-3.5" />
-                  停止实例
+                  {busyAction === "stop" ? (
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                  ) : (
+                    <SquareIcon className="size-3.5" />
+                  )}
+                  {busyAction === "stop" ? "停止中…" : "停止实例"}
                 </Button>
               </>
             )}
           </div>
         </section>
+
+        {/* 4-Step Guided Onboarding Progress Bar */}
+        <section
+          aria-label="QQBOT 安装与启动步骤"
+          data-qq-guide-stepper="true"
+          className="pmx-step-card rounded-2xl px-4 py-3"
+        >
+          <ol className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {(
+              [
+                { step: 1, title: "选择运行模式", done: true, detail: activeModeCard.title },
+                {
+                  step: 2,
+                  title: "确认非商业许可",
+                  done: licenseAccepted,
+                  detail: licenseAccepted ? "已同意" : "待确认",
+                },
+                {
+                  step: 3,
+                  title: "补齐当前模式依赖",
+                  done: allActiveDepsReady,
+                  detail: allActiveDepsReady
+                    ? "依赖已齐"
+                    : `待完成 ${activeDepsChecklist.filter((d) => !d.ready).length} 项`,
+                },
+                {
+                  step: 4,
+                  title: "启动并扫码登录",
+                  done: isInstanceRunning,
+                  detail: isInstanceRunning ? "已在线" : currentGuideStep === 4 ? "可立即启动" : "等待前序完成",
+                },
+              ] as const
+            ).map((item) => {
+              const isCurrent = !item.done && currentGuideStep === item.step;
+              return (
+                <li
+                  key={item.step}
+                  data-guide-step={item.step}
+                  data-guide-current={isCurrent ? "true" : "false"}
+                  className={cn(
+                    "flex items-center gap-2.5 rounded-xl border px-3 py-2 text-xs transition-colors",
+                    item.done
+                      ? "border-emerald-500/30 bg-emerald-500/8 text-foreground"
+                      : isCurrent
+                        ? "border-primary/60 bg-primary/10 text-foreground"
+                        : "border-border/50 bg-background/30 text-muted-foreground",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
+                      item.done
+                        ? "bg-emerald-500/20 text-emerald-400"
+                        : isCurrent
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {item.done ? "✓" : item.step}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">{item.title}</div>
+                    <div className="truncate text-[11px] text-muted-foreground">{item.detail}</div>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+
+        {/* Outdated Plugin / 404 Self-Diagnosis Banner */}
+        {outdatedPluginNotice ? (
+          <div
+            role="alert"
+            data-qq-outdated-banner="true"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/45 bg-amber-500/10 px-4 py-3 text-xs text-amber-200"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <ShieldAlertIcon className="size-4 shrink-0 text-amber-400" />
+              <span className="min-w-0 leading-relaxed">{outdatedPluginNotice}</span>
+            </div>
+            <Button
+              size="xs"
+              variant="default"
+              disabled={busyAction !== null}
+              className="shrink-0 active:scale-[0.98] transition-transform"
+              onClick={() => void handleUpgradeQqPluginInPlace()}
+            >
+              {busyAction === "upgrade-qq-plugin" ? (
+                <Loader2Icon className="size-3.5 animate-spin" />
+              ) : (
+                <ArrowUpCircleIcon className="size-3.5" />
+              )}
+              {busyAction === "upgrade-qq-plugin" ? "正在原地升级 QQBOT…" : "一键更新 QQBOT 插件"}
+            </Button>
+          </div>
+        ) : null}
 
         {feedback ? (
           <div
@@ -590,83 +867,14 @@ export function QqBotPluginWorkspace() {
           </div>
         ) : null}
 
-        {/* License & On-Demand Runtime Installer Gate */}
-        <section className="pmx-step-card rounded-2xl p-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <DownloadCloudIcon className="size-4 text-primary" />
-                <span>NeroNet 按需运行时与非商业许可确认</span>
-              </div>
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                {attribution.nonCommercialSummary}
-              </p>
-              <p className="text-xs leading-relaxed text-amber-400/90">
-                {attribution.riskNotice}
-              </p>
-            </div>
-            <div className="flex flex-col items-end gap-2">
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs">
-                <Switch
-                  checked={settings?.licenseAccepted === true}
-                  disabled={busyAction !== null}
-                  onCheckedChange={(checked) => void handleAcceptLicense(Boolean(checked))}
-                />
-                <span className="font-medium text-foreground">
-                  我已阅读并同意 PolyForm 非商业许可与账号风险须知
-                </span>
-              </label>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="xs"
-                  variant={status?.runtime.runtimeInstalled.winX64 ? "outline" : "default"}
-                  disabled={busyAction !== null || !settings?.licenseAccepted}
-                  onClick={() => void handleInstallNeroNet("win-x64")}
-                >
-                  <DownloadCloudIcon className="size-3.5" />
-                  {status?.runtime.runtimeInstalled.winX64
-                    ? `重新校准 Windows 运行时 (${attribution.recommendedVersion})`
-                    : `一键下载校验 Windows 运行时 (${attribution.recommendedVersion})`}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={busyAction !== null || !settings?.licenseAccepted}
-                  onClick={() => void handleInstallNeroNet("linux-x64")}
-                >
-                  <DownloadCloudIcon className="size-3.5" />
-                  {status?.runtime.runtimeInstalled.linuxX64Cached
-                    ? "重新缓存 Linux/WSL 运行时包"
-                    : "预缓存 Linux/WSL 运行时包"}
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          {installProgress && (installProgress.active || installProgress.phase === "error") ? (
-            <div className="mt-3 rounded-xl border border-border/60 bg-background/40 p-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-foreground">{installProgress.message}</span>
-                <span className="font-mono tabular-nums text-muted-foreground">
-                  {installProgress.percent}%
-                </span>
-              </div>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-primary transition-all duration-200"
-                  style={{ width: `${Math.max(4, Math.min(100, installProgress.percent))}%` }}
-                />
-              </div>
-            </div>
-          ) : null}
-        </section>
-
-        {/* Three-Mode Selector */}
+        {/* Step 1: Three-Mode Selector (Zero-Shift Card Layout) */}
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-foreground">运行模式选择（三模式合一）</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-foreground">
+              第 1 步 · 选择运行模式（三模式合一）
+            </h2>
             <span className="text-xs text-muted-foreground">
-              所有数据与运行时严格隔离在插件自有目录，卸载即清理
+              点击切换下方卡片后，第 3 步会自动列出该模式专属的一键准备项
             </span>
           </div>
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
@@ -683,19 +891,6 @@ export function QqBotPluginWorkspace() {
                       ? { label: "当前不可用", cls: "bg-muted text-muted-foreground border-border/60" }
                       : { label: "检测中…", cls: "bg-muted text-muted-foreground border-border/60" };
 
-              const needsWinQq =
-                (card.mode === "win-local" || card.mode === "win-isolated") &&
-                envReport !== null &&
-                !envReport.windowsQqExecutable &&
-                envReport.runningQqProcesses.length === 0;
-              const needsWinNeroNet =
-                (card.mode === "win-local" || card.mode === "win-isolated") &&
-                status !== null &&
-                !status.runtime.runtimeInstalled.winX64;
-              const needsWslProvision =
-                card.mode === "wsl-linux" &&
-                availability?.readiness === "needs_setup";
-
               return (
                 <div
                   key={card.mode}
@@ -705,10 +900,10 @@ export function QqBotPluginWorkspace() {
                   data-selected={selected ? "true" : "false"}
                   aria-pressed={selected}
                   onClick={() => {
-                    if (busyAction === null) void handleSelectMode(card.mode);
+                    if (busyAction === null && !selected) void handleSelectMode(card.mode);
                   }}
                   onKeyDown={(e) => {
-                    if ((e.key === "Enter" || e.key === " ") && busyAction === null) {
+                    if ((e.key === "Enter" || e.key === " ") && busyAction === null && !selected) {
                       e.preventDefault();
                       void handleSelectMode(card.mode);
                     }
@@ -717,30 +912,22 @@ export function QqBotPluginWorkspace() {
                     selected
                       ? {
                           borderColor: "var(--pmx-accent, var(--primary))",
-                          borderWidth: "1.5px",
                           backgroundImage:
-                            "linear-gradient(145deg, color-mix(in srgb, var(--pmx-accent, var(--primary)) 16%, transparent) 0%, color-mix(in srgb, var(--pmx-accent, var(--primary)) 4%, transparent) 55%, transparent 100%)",
+                            "linear-gradient(145deg, color-mix(in srgb, var(--pmx-accent, var(--primary)) 15%, transparent) 0%, color-mix(in srgb, var(--pmx-accent, var(--primary)) 4%, transparent) 55%, transparent 100%)",
                           boxShadow:
-                            "0 0 0 1px color-mix(in srgb, var(--pmx-accent, var(--primary)) 42%, transparent), 0 10px 28px -14px color-mix(in srgb, var(--pmx-accent, var(--primary)) 55%, transparent)",
+                            "0 0 0 1px color-mix(in srgb, var(--pmx-accent, var(--primary)) 45%, transparent), 0 10px 26px -14px color-mix(in srgb, var(--pmx-accent, var(--primary)) 55%, transparent)",
                         }
                       : undefined
                   }
                   className={cn(
-                    "pmx-step-card relative flex cursor-pointer flex-col gap-2.5 overflow-hidden rounded-2xl p-4 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "pmx-step-card relative flex cursor-pointer flex-col gap-2.5 overflow-hidden rounded-2xl border p-4 text-left transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     !selected && "opacity-85 hover:opacity-100 hover:border-foreground/25",
                   )}
                 >
-                  {selected ? (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-3 start-0 w-[3px] rounded-r-full"
-                      style={{ backgroundColor: "var(--pmx-accent, var(--primary))" }}
-                    />
-                  ) : null}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <span
-                        className="flex size-8 items-center justify-center rounded-lg transition-colors"
+                        className="flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors"
                         style={
                           selected
                             ? {
@@ -755,88 +942,210 @@ export function QqBotPluginWorkspace() {
                       >
                         <Icon className="size-4" />
                       </span>
-                      <div>
-                        <div className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                          <span>{card.title}</span>
-                          {selected ? (
-                            <span
-                              data-mode-selected-badge="true"
-                              className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none"
-                              style={{
-                                backgroundColor: "var(--pmx-accent, var(--primary))",
-                                color: "var(--pmx-accent-ink, #090d0b)",
-                              }}
-                            >
-                              ✓ 已选
-                            </span>
-                          ) : null}
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-semibold text-foreground">
+                          {card.title}
                         </div>
-                        <div className="text-[11px] text-muted-foreground">{card.badge}</div>
+                        <div className="truncate text-[11px] text-muted-foreground">{card.badge}</div>
                       </div>
                     </div>
-                    <span className={cn("rounded-full border px-2 py-0.5 text-[11px] font-medium", readinessBadge.cls)}>
+                    <span
+                      className={cn(
+                        "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                        readinessBadge.cls,
+                      )}
+                    >
                       {readinessBadge.label}
                     </span>
                   </div>
                   <p className="text-xs leading-relaxed text-muted-foreground">{card.desc}</p>
                   {availability ? (
-                    <div className="mt-auto space-y-2 border-t border-border/50 pt-2.5 text-[11px] text-muted-foreground">
-                      <div>{availability.summary}</div>
-                      {availability.blockers.length > 0 ? (
-                        <ul className="list-disc space-y-0.5 pl-4 text-amber-400/90">
-                          {availability.blockers.map((b) => (
-                            <li key={b}>{b}</li>
-                          ))}
-                        </ul>
-                      ) : null}
-                      {needsWinQq || needsWinNeroNet || needsWslProvision ? (
-                        <div
-                          className="flex flex-wrap gap-1.5 pt-1"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {needsWinQq ? (
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              disabled={busyAction !== null}
-                              onClick={() => void handleInstallWindowsQq()}
-                            >
-                              <DownloadCloudIcon className="size-3" />
-                              {busyAction === "install-win-qq" ? "下载官方 QQ 中…" : "联网下载官方 Windows QQ"}
-                            </Button>
-                          ) : null}
-                          {needsWinNeroNet ? (
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              disabled={busyAction !== null || !settings?.licenseAccepted}
-                              onClick={() => void handleInstallNeroNet("win-x64")}
-                            >
-                              <DownloadCloudIcon className="size-3" />
-                              下载 NeroNet 运行时
-                            </Button>
-                          ) : null}
-                          {needsWslProvision ? (
-                            <Button
-                              size="xs"
-                              variant="default"
-                              disabled={busyAction !== null || !settings?.licenseAccepted}
-                              onClick={() => void handleProvisionWsl()}
-                            >
-                              <DownloadCloudIcon className="size-3" />
-                              {busyAction === "provision-wsl"
-                                ? "自动补齐 WSL 依赖中…"
-                                : "一键补齐 WSL 全部依赖"}
-                            </Button>
-                          ) : null}
-                        </div>
-                      ) : null}
+                    <div className="mt-auto border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
+                      <span className="line-clamp-2">{availability.summary}</span>
                     </div>
                   ) : null}
                 </div>
               );
             })}
           </div>
+        </section>
+
+        {/* Step 2: License Gate (Auto-collapses to compact status strip once accepted) */}
+        <section className="pmx-step-card rounded-2xl p-4 sm:p-5">
+          {licenseAccepted && !licenseDetailsExpanded ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5 text-xs">
+                <CheckCircle2Icon className="size-4 shrink-0 text-emerald-400" />
+                <span className="font-semibold text-foreground">
+                  第 2 步 · 已同意 NeroNet PolyForm 非商业许可与账号风险须知
+                </span>
+              </div>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => setLicenseDetailsExpanded(true)}
+              >
+                <ChevronDownIcon className="size-3.5" />
+                查看条款 / 修改
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <ShieldCheckIcon className="size-4 text-primary" />
+                  <span>第 2 步 · NeroNet 按需运行时与非商业许可确认</span>
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {attribution.nonCommercialSummary}
+                </p>
+                <p className="text-xs leading-relaxed text-amber-400/90">
+                  {attribution.riskNotice}
+                </p>
+              </div>
+              <div className="flex flex-col items-end gap-2">
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs">
+                  <Switch
+                    checked={licenseAccepted}
+                    disabled={busyAction !== null}
+                    onCheckedChange={(checked) => void handleAcceptLicense(Boolean(checked))}
+                  />
+                  <span className="font-medium text-foreground">
+                    我已阅读并同意 PolyForm 非商业许可与账号风险须知
+                  </span>
+                </label>
+                {licenseAccepted ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setLicenseDetailsExpanded(false)}
+                  >
+                    <ChevronUpIcon className="size-3.5" />
+                    收起许可详情
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Step 3: Focused Dependency Preparation for Selected Mode (Single Primary CTA) */}
+        <section
+          data-qq-step3-deps="true"
+          className="pmx-step-card space-y-3.5 rounded-2xl p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-foreground">
+                第 3 步 · 补齐「{activeModeCard.title}」所需依赖
+              </h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {allActiveDepsReady
+                  ? "当前模式的全部依赖已准备完毕，可直接点击右上角「启动实例」并扫码登录。"
+                  : "按下方清单补齐缺失项即可启动，所有组件均隔离存放在插件自有目录中。"}
+              </p>
+            </div>
+
+            {activeMode === "wsl-linux" ? (
+              <Button
+                size="sm"
+                variant={currentGuideStep === 3 ? "default" : "outline"}
+                disabled={busyAction !== null || !licenseAccepted}
+                title={!licenseAccepted ? "请先完成第 2 步同意许可" : undefined}
+                className="active:scale-[0.98] transition-transform"
+                onClick={() => void handleProvisionWsl()}
+              >
+                {busyAction === "provision-wsl" ? (
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                ) : (
+                  <DownloadCloudIcon className="size-3.5" />
+                )}
+                {busyAction === "provision-wsl"
+                  ? "正在自动补齐 WSL 依赖…"
+                  : allActiveDepsReady
+                    ? "重新校验 WSL 依赖"
+                    : "一键补齐 WSL 全部依赖"}
+              </Button>
+            ) : null}
+          </div>
+
+          <ul className="space-y-2">
+            {activeDepsChecklist.map((dep, idx) => {
+              const isThisBusy = dep.actionKey !== undefined && busyAction === dep.actionKey;
+              const isFirstPendingAction =
+                currentGuideStep === 3 &&
+                !dep.ready &&
+                dep.onAction !== undefined &&
+                activeDepsChecklist.findIndex((item) => !item.ready && item.onAction !== undefined) === idx;
+              return (
+                <li
+                  key={dep.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/55 bg-background/35 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {dep.ready ? (
+                      <CheckCircle2Icon className="size-4 shrink-0 text-emerald-400" />
+                    ) : (
+                      <CircleIcon className="size-4 shrink-0 text-amber-400/90" />
+                    )}
+                    <span className={dep.ready ? "text-foreground" : "font-medium text-foreground"}>
+                      {dep.label}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {dep.ready ? (
+                      <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-400">
+                        已就绪
+                      </span>
+                    ) : dep.onAction ? (
+                      <Button
+                        size="xs"
+                        variant={isFirstPendingAction ? "default" : "outline"}
+                        disabled={busyAction !== null || Boolean(dep.disabledReason)}
+                        title={dep.disabledReason}
+                        className="active:scale-[0.98] transition-transform"
+                        onClick={dep.onAction}
+                      >
+                        {isThisBusy ? (
+                          <Loader2Icon className="size-3.5 animate-spin" />
+                        ) : (
+                          <DownloadCloudIcon className="size-3.5" />
+                        )}
+                        {isThisBusy ? (dep.busyLabel ?? "处理中…") : dep.actionLabel}
+                      </Button>
+                    ) : (
+                      <span className="rounded-full border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-400">
+                        待安装
+                      </span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          {installProgress && (installProgress.active || installProgress.phase === "error") ? (
+            <div className="rounded-xl border border-border/60 bg-background/40 p-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="flex items-center gap-2 text-foreground">
+                  {installProgress.active ? (
+                    <Loader2Icon className="size-3.5 animate-spin text-primary" />
+                  ) : null}
+                  {installProgress.message}
+                </span>
+                <span className="font-mono tabular-nums text-muted-foreground">
+                  {installProgress.percent}%
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-200"
+                  style={{ width: `${Math.max(4, Math.min(100, installProgress.percent))}%` }}
+                />
+              </div>
+            </div>
+          ) : null}
+
           {wslManualHint ? (
             <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">
               <div className="font-semibold">WSL 需要 sudo 权限完成系统包安装，请复制执行：</div>

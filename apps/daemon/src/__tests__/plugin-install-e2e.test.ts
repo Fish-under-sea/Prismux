@@ -17,6 +17,10 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { PrismuxDaemon } from "../index.js";
+import {
+  compareOfficialPluginSemver,
+  mergeOfficialPluginCatalogs
+} from "../server/OfficialPluginDownloader.js";
 
 const tempDirs: string[] = [];
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -576,4 +580,57 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   assert.ok(requestedPaths.some((p) => p.startsWith("github:")));
   assert.ok(requestedPaths.some((p) => p.startsWith("gitee:")));
   assert.ok(requestedPaths.some((p) => p.startsWith("npm:")));
+});
+
+test("mergeOfficialPluginCatalogs prefers newer remote SemVer plugin versions over stale bundled catalog", () => {
+  assert.ok(compareOfficialPluginSemver("0.2.8-rc.1", "0.2.7-rc.2") > 0);
+  assert.ok(compareOfficialPluginSemver("0.2.7-rc.2", "0.2.7-rc.1") > 0);
+  assert.ok(compareOfficialPluginSemver("0.2.8", "0.2.8-rc.1") > 0);
+
+  const local = {
+    schemaVersion: 1 as const,
+    generatedAt: "2026-11-29T00:00:00.000Z",
+    plugins: [
+      {
+        id: "qq",
+        packageName: "@prismux/plugin-qq",
+        version: "0.2.7-rc.1",
+        title: "QQBOT",
+        description: "old",
+        realms: ["daemon", "ui"] as ("daemon" | "ui")[],
+        engines: { prismux: ">=0.2.0-0 <1.0.0" },
+        modelVisible: false,
+        permissions: ["net:outbound"],
+        archiveName: "prismux-plugin-qq-0.2.7-rc.1.wb-plugin",
+        sha256: "a".repeat(64),
+        sizeBytes: 1000,
+        status: "verified" as const,
+        downloadUrl: "https://example.invalid/old.wb-plugin"
+      }
+    ]
+  };
+
+  const remote = {
+    schemaVersion: 1 as const,
+    generatedAt: "2026-12-01T00:00:00.000Z",
+    plugins: [
+      {
+        ...local.plugins[0]!,
+        version: "0.2.8-rc.1",
+        description: "new",
+        archiveName: "prismux-plugin-qq-0.2.8-rc.1.wb-plugin",
+        sha256: "b".repeat(64),
+        downloadUrl: "https://example.invalid/new.wb-plugin"
+      }
+    ]
+  };
+
+  const merged = mergeOfficialPluginCatalogs(local, remote);
+  assert.equal(merged.plugins.length, 1);
+  assert.equal(merged.plugins[0]?.version, "0.2.8-rc.1");
+  assert.equal(merged.plugins[0]?.sha256, "b".repeat(64));
+
+  // Older remote must never downgrade newer local catalog.
+  const noDowngrade = mergeOfficialPluginCatalogs(remote, local);
+  assert.equal(noDowngrade.plugins[0]?.version, "0.2.8-rc.1");
 });

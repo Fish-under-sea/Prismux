@@ -65,20 +65,11 @@ export function runReleaseAll(options: ReleaseAllOptions = {}): ReleaseAllResult
     env: options.env ?? process.env,
   });
 
-  let desktop: BuildPrismuxDesktopResult | null = null;
-  if (!options.skipDesktop) {
-    desktop = buildPrismuxDesktop({
-      repoRoot,
-      version,
-      outDir,
-      installer: !options.skipInstaller,
-      skipRust: Boolean(options.skipRust),
-      skipRootBuild: Boolean(options.skipRootBuild),
-      ...(options.env !== undefined ? { env: options.env } : {}),
-      ...(resolvedWslRuntime !== null ? { wslRuntime: resolvedWslRuntime } : {}),
-    });
-  }
-
+  // Pack official plugins and update `plugins-official/catalog/official.json` BEFORE building
+  // the desktop installer so the bundled daemon catalog always ships with the current release
+  // version and SHA-256 instead of the previous release's stale catalog. Keep `outDir` root
+  // free of `prismux-plugins-official.json` until after `buildPrismuxDesktop` completes so
+  // `assertCleanDesktopReleaseDir` remains strictly enforced.
   const pluginsOutDir = join(outDir, "plugins");
   mkdirSync(pluginsOutDir, { recursive: true });
 
@@ -94,6 +85,20 @@ export function runReleaseAll(options: ReleaseAllOptions = {}): ReleaseAllResult
       emitChecksum: false,
     });
     plugins.push(packed);
+  }
+
+  let desktop: BuildPrismuxDesktopResult | null = null;
+  if (!options.skipDesktop) {
+    desktop = buildPrismuxDesktop({
+      repoRoot,
+      version,
+      outDir,
+      installer: !options.skipInstaller,
+      skipRust: Boolean(options.skipRust),
+      skipRootBuild: Boolean(options.skipRootBuild),
+      ...(options.env !== undefined ? { env: options.env } : {}),
+      ...(resolvedWslRuntime !== null ? { wslRuntime: resolvedWslRuntime } : {}),
+    });
   }
 
   let releaseCatalogPath: string | null = null;

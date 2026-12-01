@@ -1169,6 +1169,20 @@ describe('build-prismux-desktop and release-all (v0.1.0-alpha.1)', () => {
       assert.equal(item.engines.prismux, engineRange);
       assert.equal(item.status, 'verified');
     }
+
+    // Regression guard: `release-all.ts` MUST pack plugins & update `official.json` BEFORE
+    // calling `buildPrismuxDesktop(...)` so installers never bundle the previous release's catalog.
+    const releaseAllSource = readFileSync(
+      join(process.cwd(), 'scripts', 'release-all.ts'),
+      'utf8',
+    );
+    const packIdx = releaseAllSource.indexOf('packPlugin(');
+    const desktopIdx = releaseAllSource.indexOf('buildPrismuxDesktop(');
+    assert.ok(packIdx > 0 && desktopIdx > 0, 'release-all.ts should invoke both packPlugin and buildPrismuxDesktop');
+    assert.ok(
+      packIdx < desktopIdx,
+      'release-all.ts must pack plugins & update official.json BEFORE building desktop installer',
+    );
   });
 
   it('resolves, forwards, and warns about wsl-runtime in build-prismux-desktop and release-all', () => {

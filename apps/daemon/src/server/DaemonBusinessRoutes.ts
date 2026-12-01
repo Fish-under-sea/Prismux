@@ -53,6 +53,7 @@ import {
   type ObsidianCuratedItem,
   type ObsidianImportCommitResponse,
   type ObsidianImportPlanResponse,
+  type OfficialPluginCatalog,
   type OfficialPluginCatalogEntry,
   type PrismuxPluginModule,
   type RetiredOfficialPluginEntry,
@@ -74,6 +75,7 @@ import type {
 import {
   createChiefObsidianAgentCurator,
   formatProviderDisplay,
+  isSupportedObsidianCurationProvider,
 } from "../chief/ChiefObsidianCurator.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { HandoffEngine } from "../handoff/HandoffEngine.js";
@@ -87,7 +89,9 @@ import type { AppUpdater } from "../updater/AppUpdater.js";
 import { isPathStrictlyInsideDir } from "../wallpapers/WallpaperMediaService.js";
 import {
   downloadOfficialPluginReleaseArchive,
+  fetchRemoteOfficialPluginCatalog,
   getOfficialNpmFallbackSpecs,
+  mergeOfficialPluginCatalogs,
   type OfficialPluginSourceConfig,
 } from "./OfficialPluginDownloader.js";
 
@@ -596,6 +600,11 @@ export class DaemonBusinessService {
   private readonly ctx: DaemonBusinessContext;
   private readonly pluginLogsById = new Map<string, PluginRuntimeLogRecord[]>();
   private pluginLogSeq = 0;
+  private remoteCatalogCache: {
+    readonly fetchedAt: number;
+    readonly catalog: OfficialPluginCatalog | null;
+    readonly sourceUsed?: string;
+  } | null = null;
 
   constructor(ctx: DaemonBusinessContext) {
     this.ctx = ctx;
@@ -949,19 +958,21 @@ export class DaemonBusinessService {
         },
         {
           agentCurator,
+          agentTimeoutMs: 90_000,
           ...(defaultCuratorLabel ? { curatorLabel: defaultCuratorLabel } : {}),
         },
       );
 
       if (useAgentCuration && plan.curationSource === "structured-fallback") {
         const providerDisplay = formatProviderDisplay(effectiveProvider);
-        const supportsDirectCliCuration =
-          effectiveProvider === "claude-code" ||
-          effectiveProvider === "codex" ||
-          effectiveProvider === "gemini";
-        const fallbackReason = supportsDirectCliCuration
-          ? `主秘书引擎 ${providerDisplay} CLI 策展暂不可用或未返回有效结果，已自动降级为本地结构化语义提炼。`
-          : `当前主秘书引擎 ${providerDisplay} 暂不支持离线 CLI 策展通道，已自动降级为本地结构化语义提炼。`;
+        const existingCuratorWarning = plan.warnings.find(
+          (w) => w.includes("降级为本地结构化") || w.includes("平滑回退至本地结构化"),
+        );
+        const fallbackReason =
+          existingCuratorWarning ??
+          (isSupportedObsidianCurationProvider(effectiveProvider)
+            ? `主秘书引擎 ${providerDisplay} CLI/ACP 策展暂不可用或未返回有效结果，已自动降级为本地结构化语义提炼。`
+            : `当前主秘书引擎 ${providerDisplay} 暂不支持离线 CLI/ACP 策展通道，已自动降级为本地结构化语义提炼。`);
         const warnings = plan.warnings.includes(fallbackReason)
           ? plan.warnings
           : [...plan.warnings, fallbackReason];
@@ -2106,7 +2117,64 @@ export class DaemonBusinessService {
     };
   }
 
-  async getPluginsCatalog(trustedCallerScope: CallerScope): Promise<Record<string, unknown>> {
+  private async loadMergedOfficialCatalog(
+    catalogPath: string,
+    options?: { readonly refresh?: boolean },
+  ): Promise<{
+    readonly catalog: OfficialPluginCatalog;
+    readonly remoteCatalogSource?: string;
+    readonly remoteCatalogCheckedAt?: number;
+  }> {
+    const localCatalog = await this.ctx.pluginInstaller!.loadOfficialCatalog(catalogPath);
+    const now = Date.now();
+    const CACHE_TTL_MS = 5 * 60 * 1000;
+    const shouldFetchRemote =
+      options?.refresh === true ||
+      this.remoteCatalogCache === null ||
+      now - this.remoteCatalogCache.fetchedAt >= CACHE_TTL_MS;
+
+    if (shouldFetchRemote) {
+      const updaterSnapshot = this.ctx.appUpdater?.getStatus();
+      const mergedSourceConfig: OfficialPluginSourceConfig = {
+        ...(updaterSnapshot?.policy.customGhProxyPrefix
+          ? { customGhProxyPrefix: updaterSnapshot.policy.customGhProxyPrefix }
+          : {}),
+        ...this.ctx.officialPluginSources,
+      };
+      const remoteRes = await fetchRemoteOfficialPluginCatalog({
+        preference: updaterSnapshot?.policy.routePreference ?? "auto",
+        config: mergedSourceConfig,
+        recommendedSource: updaterSnapshot?.lastProbe?.recommendedSource,
+        ...(updaterSnapshot?.lastCheck?.latestVersion
+          ? { latestReleaseTag: updaterSnapshot.lastCheck.latestVersion }
+          : {}),
+      });
+      this.remoteCatalogCache = {
+        fetchedAt: Date.now(),
+        catalog: remoteRes.ok ? (remoteRes.catalog ?? null) : null,
+        ...(remoteRes.sourceUsed ? { sourceUsed: remoteRes.sourceUsed } : {}),
+      };
+    }
+
+    const merged = mergeOfficialPluginCatalogs(
+      localCatalog,
+      this.remoteCatalogCache?.catalog ?? null,
+    );
+    return {
+      catalog: merged,
+      ...(this.remoteCatalogCache?.sourceUsed
+        ? { remoteCatalogSource: this.remoteCatalogCache.sourceUsed }
+        : {}),
+      ...(this.remoteCatalogCache?.fetchedAt
+        ? { remoteCatalogCheckedAt: this.remoteCatalogCache.fetchedAt }
+        : {}),
+    };
+  }
+
+  async getPluginsCatalog(
+    trustedCallerScope: CallerScope,
+    options?: { readonly refresh?: boolean },
+  ): Promise<Record<string, unknown>> {
     assertOwnerChief(trustedCallerScope, "/v1/plugins/catalog");
     if (!this.ctx.pluginInstaller) {
       throw new BusinessRouteError(
@@ -2125,7 +2193,8 @@ export class DaemonBusinessService {
       );
     }
 
-    const catalog = await this.ctx.pluginInstaller.loadOfficialCatalog(catalogPath);
+    const { catalog, remoteCatalogSource, remoteCatalogCheckedAt } =
+      await this.loadMergedOfficialCatalog(catalogPath, options);
     const installedList = await this.getMergedInstalledPlugins();
     const installedById = new Map(installedList.map((entry) => [entry.manifest.id, entry]));
 
@@ -2162,6 +2231,8 @@ export class DaemonBusinessService {
       schemaVersion: catalog.schemaVersion,
       generatedAt: catalog.generatedAt,
       officialCatalogPath: catalogPath,
+      ...(remoteCatalogSource ? { remoteCatalogSource } : {}),
+      ...(remoteCatalogCheckedAt ? { remoteCatalogCheckedAt } : {}),
       plugins: entries,
       retiredPlugins,
       installedCount: installedList.length,
@@ -2321,7 +2392,7 @@ export class DaemonBusinessService {
             "未找到官方插件目录文件 plugins-official/catalog/official.json。",
           );
         }
-        const catalog = await this.ctx.pluginInstaller.loadOfficialCatalog(catalogPath);
+        const { catalog } = await this.loadMergedOfficialCatalog(catalogPath);
 
         const retiredEntry = catalog.retiredPlugins?.find((item) => item.id === pluginId);
         const rawEntry = catalog.plugins.find((p) => p.id === pluginId);

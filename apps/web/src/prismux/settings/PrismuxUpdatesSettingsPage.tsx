@@ -10,6 +10,7 @@ import {
   FolderOpenIcon,
   GlobeIcon,
   LayersIcon,
+  Loader2Icon,
   RefreshCwIcon,
   RotateCwIcon,
   SaveIcon,
@@ -34,6 +35,7 @@ import {
   SelectValue,
 } from "../../components/ui/select";
 import { Switch } from "../../components/ui/switch";
+import { toastManager } from "../../components/ui/toast";
 import { cn } from "../../lib/utils";
 import {
   SETTINGS_CONTROL_LG,
@@ -312,14 +314,25 @@ export function PrismuxUpdatesSettingsPage({
       if (parsedCheck) {
         setCheckResult(parsedCheck);
         prismuxUpdateNotifierStore.reportUpdateAvailable(parsedCheck);
-        setStatusMsg(
+        const msg =
           parsedCheck.hasUpdate && parsedCheck.latestVersion
             ? `发现新版本 v${parsedCheck.latestVersion}（来源：${parsedCheck.sourceUsed}）。`
-            : `当前版本 ${parsedCheck.currentVersion ? `v${parsedCheck.currentVersion}` : "当前构建"} 已是最新（已核验 ${parsedCheck.sourceUsed}）。`,
-        );
+            : `当前版本 ${parsedCheck.currentVersion ? `v${parsedCheck.currentVersion}` : "当前构建"} 已是最新（已核验 ${parsedCheck.sourceUsed}）。`;
+        setStatusMsg(msg);
+        toastManager.add({
+          type: parsedCheck.hasUpdate ? "info" : "success",
+          title: parsedCheck.hasUpdate ? `发现新版本 v${parsedCheck.latestVersion}` : "当前已是最新版本",
+          description: msg,
+        });
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMsg(msg);
+      toastManager.add({
+        type: "error",
+        title: "检查更新失败",
+        description: msg,
+      });
     } finally {
       setChecking(false);
     }
@@ -643,11 +656,16 @@ export function PrismuxUpdatesSettingsPage({
                 size="sm"
                 disabled={isTransferActive}
                 data-action="download-update-in-app"
+                className="active:scale-[0.98] transition-transform"
                 onClick={() => {
                   void handleStartDownload(recommendedAsset);
                 }}
               >
-                <DownloadIcon className="size-3.5" />
+                {isTransferActive ? (
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                ) : (
+                  <DownloadIcon className="size-3.5" />
+                )}
                 {isTransferActive ? "下载中…" : "下载更新"}
               </Button>
             ) : (
@@ -655,11 +673,16 @@ export function PrismuxUpdatesSettingsPage({
                 type="button"
                 size="sm"
                 disabled={checking || probing || loading || isTransferActive}
+                className="active:scale-[0.98] transition-transform"
                 onClick={() => {
                   void handleProbeAndCheck();
                 }}
               >
-                <DownloadCloudIcon className="size-3.5" />
+                {checking ? (
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                ) : (
+                  <DownloadCloudIcon className="size-3.5" />
+                )}
                 {checking ? "检查中…" : "检查更新"}
               </Button>
             )}

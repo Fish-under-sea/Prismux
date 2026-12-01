@@ -8,6 +8,7 @@ import {
   ChevronUpIcon,
   DownloadIcon,
   EyeIcon,
+  Loader2Icon,
   LockIcon,
   PackageIcon,
   RefreshCwIcon,
@@ -30,6 +31,7 @@ import {
   SelectValue,
 } from "../../../components/ui/select";
 import { Switch } from "../../../components/ui/switch";
+import { toastManager } from "../../../components/ui/toast";
 import { Toggle, ToggleGroup } from "../../../components/ui/toggle-group";
 import { cn } from "../../../lib/utils";
 import { requestDiagnosticsRefresh } from "../prismuxDiagnostics.logic";
@@ -255,27 +257,57 @@ export function PrismuxPluginCenterView({
     });
   }, []);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const [catalogRes, installedRes, updaterRes] = await Promise.all([
-        daemon.requestJson<unknown>("/v1/plugins/catalog"),
-        daemon.requestJson<unknown>("/v1/plugins/installed"),
-        daemon.requestJson<unknown>("/v1/updater/status").catch(() => null),
-      ]);
-      setCatalogRaw(parseCatalogPluginsPayload(catalogRes));
-      setInstalledRaw(parseInstalledPluginsPayload(installedRes));
-      dispatchPrismuxPluginsChanged();
-      if (updaterRes !== null) {
-        setRegistryOverride(parsePluginRegistryOverrideFromUpdaterStatus(updaterRes));
+  const loadAll = useCallback(
+    async (options?: { readonly forceRemoteRefresh?: boolean; readonly notifyUser?: boolean }) => {
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const catalogPath = options?.forceRemoteRefresh
+          ? "/v1/plugins/catalog?refresh=1"
+          : "/v1/plugins/catalog";
+        const [catalogRes, installedRes, updaterRes] = await Promise.all([
+          daemon.requestJson<unknown>(catalogPath),
+          daemon.requestJson<unknown>("/v1/plugins/installed"),
+          daemon.requestJson<unknown>("/v1/updater/status").catch(() => null),
+        ]);
+        const nextCatalog = parseCatalogPluginsPayload(catalogRes);
+        const nextInstalled = parseInstalledPluginsPayload(installedRes);
+        setCatalogRaw(nextCatalog);
+        setInstalledRaw(nextInstalled);
+        dispatchPrismuxPluginsChanged();
+        if (updaterRes !== null) {
+          setRegistryOverride(parsePluginRegistryOverrideFromUpdaterStatus(updaterRes));
+        }
+        if (options?.notifyUser) {
+          const merged = mergePluginCenterItems(nextCatalog, nextInstalled, previousVersions);
+          const updateCount = merged.filter((item) => item.installed && item.hasUpdate).length;
+          const msg =
+            updateCount > 0
+              ? `在线目录同步完成，发现 ${updateCount} 个插件可升级。`
+              : "在线目录同步完成，所有已安装插件均为最新版本。";
+          setStatusMsg(msg);
+          toastManager.add({
+            type: updateCount > 0 ? "info" : "success",
+            title: "插件目录已刷新",
+            description: msg,
+          });
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setErrorMsg(msg);
+        if (options?.notifyUser) {
+          toastManager.add({
+            type: "error",
+            title: "刷新插件目录失败",
+            description: msg,
+          });
+        }
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [daemon]);
+    },
+    [daemon, previousVersions],
+  );
 
   const handleRegistryOverrideChange = useCallback(
     async (next: PluginRegistryOverrideValue) => {
@@ -976,12 +1008,17 @@ export function PrismuxPluginCenterView({
                   size="xs"
                   variant="default"
                   disabled={isBusy}
+                  className="active:scale-[0.98] transition-transform"
                   onClick={() => {
                     void executeOfficialInstallOrUpgrade(plugin, "upgrade", false);
                   }}
                 >
-                  <ArrowUpCircleIcon className="size-3.5" />
-                  升级
+                  {busyKey === `upgrade:${plugin.id}` ? (
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUpCircleIcon className="size-3.5" />
+                  )}
+                  {busyKey === `upgrade:${plugin.id}` ? "升级中…" : "升级"}
                 </Button>
               ) : null}
 
@@ -999,11 +1036,16 @@ export function PrismuxPluginCenterView({
                   size="xs"
                   variant="default"
                   disabled={isBusy}
+                  className="active:scale-[0.98] transition-transform"
                   onClick={() => {
                     void executeOfficialInstallOrUpgrade(plugin, "install", false);
                   }}
                 >
-                  <DownloadIcon className="size-3.5" />
+                  {busyKey === `install:${plugin.id}` ? (
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                  ) : (
+                    <DownloadIcon className="size-3.5" />
+                  )}
                   {busyKey === `install:${plugin.id}` ? "安装中…" : "按需安装"}
                 </Button>
               )}
@@ -1134,10 +1176,11 @@ export function PrismuxPluginCenterView({
                     size="icon-sm"
                     variant="outline"
                     aria-label="刷新插件目录"
-                    title="刷新插件目录"
+                    title="在线同步并刷新插件目录"
                     disabled={loading}
+                    className="active:scale-[0.98] transition-transform"
                     onClick={() => {
-                      void loadAll();
+                      void loadAll({ forceRemoteRefresh: true, notifyUser: true });
                     }}
                   >
                     <RefreshCwIcon className={cn("size-3.5", loading && "animate-spin")} />

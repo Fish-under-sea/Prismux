@@ -2128,7 +2128,10 @@ export class DaemonRpcServer {
           "Business routes service is not configured.",
         );
       }
-      const result = await this.businessService.getPluginsCatalog(trustedCallerScope);
+      const parsedReqUrl = new URL(req.url ?? "/v1/plugins/catalog", "http://127.0.0.1");
+      const refreshParam = parsedReqUrl.searchParams.get("refresh");
+      const refresh = refreshParam === "1" || refreshParam === "true";
+      const result = await this.businessService.getPluginsCatalog(trustedCallerScope, { refresh });
       writeJsonResponse(res, 200, result);
       return true;
     }
