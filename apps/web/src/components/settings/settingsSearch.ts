@@ -959,6 +959,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "minimize-on-close",
+    title: msg("Minimize to taskbar on close"),
+    to: "/settings/general",
+    searchTerms: [
+      msg("confirmation desktop app close window minimize taskbar tray accidental exit windows"),
+    ],
+    desktopOnly: true,
+    windowsOnly: true,
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/providers",

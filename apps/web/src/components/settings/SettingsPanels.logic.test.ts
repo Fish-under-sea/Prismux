@@ -11,6 +11,7 @@ import {
   failAutoSettleDaysField,
   getChangedBrowserSettingLabels,
   hasChangedBackgroundActivitySettings,
+  shouldShowMinimizeOnCloseSetting,
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
 
@@ -170,5 +171,15 @@ describe("auto-settle days field", () => {
   it("keeps a draft in progress when the saved value changes underneath it", () => {
     const typing = type(autoSettleDaysField(14), "4");
     expect(syncAutoSettleDaysField(typing, 30)).toMatchObject({ saved: 30, draft: "4" });
+  });
+});
+
+describe("shouldShowMinimizeOnCloseSetting", () => {
+  it("shows only on Windows Electron desktop and hides on macOS, Linux, and browser", () => {
+    expect(shouldShowMinimizeOnCloseSetting(true, "Win32")).toBe(true);
+    expect(shouldShowMinimizeOnCloseSetting(true, "Windows")).toBe(true);
+    expect(shouldShowMinimizeOnCloseSetting(false, "Win32")).toBe(false);
+    expect(shouldShowMinimizeOnCloseSetting(true, "MacIntel")).toBe(false);
+    expect(shouldShowMinimizeOnCloseSetting(true, "Linux x86_64")).toBe(false);
   });
 });

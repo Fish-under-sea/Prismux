@@ -24,6 +24,14 @@ import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import { isWindowsPlatform } from "../../lib/utils";
+
+export function shouldShowMinimizeOnCloseSetting(
+  isElectronRuntime: boolean,
+  platform: string = typeof navigator === "undefined" ? "" : navigator.platform,
+): boolean {
+  return isElectronRuntime && isWindowsPlatform(platform);
+}
 
 export function isProjectGroupingEnabled(mode: SidebarProjectGroupingMode): boolean {
   return mode !== "separate";

@@ -82,6 +82,7 @@ import {
   projectGroupingModeFromToggle,
   readLastEnabledProjectGroupingMode,
   rememberEnabledProjectGroupingMode,
+  shouldShowMinimizeOnCloseSetting,
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
 import {
@@ -407,6 +408,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt("Delete confirmation")]
       : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt("Quit shortcut")] : []),
+    ...(shouldShowMinimizeOnCloseSetting(isElectron) &&
+    settings.minimizeOnClose !== DEFAULT_UNIFIED_SETTINGS.minimizeOnClose
+      ? [gt("Minimize to taskbar on close")]
+      : []),
     ...(isTextGenerationModelDirty ? [gt("Text generation model")] : []),
     ...(settings.defaultReasoningEffort !== DEFAULT_UNIFIED_SETTINGS.defaultReasoningEffort
       ? [gt("Default reasoning effort")]
@@ -526,6 +531,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
+      minimizeOnClose: DEFAULT_UNIFIED_SETTINGS.minimizeOnClose,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       defaultReasoningEffort: DEFAULT_UNIFIED_SETTINGS.defaultReasoningEffort,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
@@ -956,6 +962,39 @@ export function GeneralSettingsPanel() {
                   ))}
                 </SelectPopup>
               </Select>
+            }
+          />
+        ) : null}
+        {shouldShowMinimizeOnCloseSetting(isElectron) ? (
+          <SettingsRow
+            {...setting("minimize-on-close")}
+            description={
+              <T>
+                When clicking the close button or closing the window, keep the app minimized in the
+                taskbar to prevent accidental exits. Quit from the tray menu or inside the app to
+                exit completely.
+              </T>
+            }
+            resetAction={
+              settings.minimizeOnClose !== DEFAULT_UNIFIED_SETTINGS.minimizeOnClose ? (
+                <SettingResetButton
+                  ariaLabel={gt("Reset close window behavior to default")}
+                  onClick={() =>
+                    updateSettings({
+                      minimizeOnClose: DEFAULT_UNIFIED_SETTINGS.minimizeOnClose,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.minimizeOnClose}
+                onCheckedChange={(checked) =>
+                  updateSettings({ minimizeOnClose: Boolean(checked) })
+                }
+                aria-label={gt("Minimize to taskbar when closing window")}
+              />
             }
           />
         ) : null}
