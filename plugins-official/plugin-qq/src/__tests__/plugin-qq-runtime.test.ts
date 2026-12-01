@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import {
+  buildGitHubDownloadCandidates,
   buildWinIsolatedDeploymentProfile,
   buildWinIsolatedSandboxSpec,
   buildWinLocalLaunchSpec,
@@ -19,7 +20,9 @@ import {
   buildWslXvfbQrCaptureScript,
   decodeWslOutput,
   DEFAULT_QQ_MODE_SETTINGS,
+  downloadFileAccelerated,
   execWslBashScript,
+  extractExecErrorDetail,
   listWslDistros,
   manifest,
   NERONET_ATTRIBUTION,
@@ -566,5 +569,100 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     });
     assert.match(provScript, /apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -f -y/);
     assert.match(provScript, /--retry 2/);
+  });
+
+  test("fixes depth-3 NeroNet extraction, supports pre-downloaded WSL .deb, deduplicates empty WSL errors, and accelerates Range downloads", async () => {
+    // 1. NeroNet extraction searches depth 4 (matching NeroNet-2.1.1-linux-x64-with-node/app/index.mjs at depth 3) and verifies exit 35
+    const localDebScript = buildWslProvisionScript({
+      wslNeroNetTarballPath: "/mnt/c/Users/Test/NeroNet-2.1.1-linux-x64-with-node.tar.gz",
+      linuxQqDebUrl: "https://dldir1.qq.com/qqfile/qq/QQNT/Linux/QQ.deb",
+      wslLinuxQqDebPath: "/mnt/c/Users/Test/linuxqq-x64.deb",
+      installXvfb: true,
+      installLinuxQq: true,
+      installNeroNet: true
+    });
+    assert.match(localDebScript, /-maxdepth 4 -name 'index\.mjs'/);
+    assert.match(localDebScript, /exit 35/);
+    assert.match(localDebScript, /DEB_TARGET='\/mnt\/c\/Users\/Test\/linuxqq-x64\.deb'/);
+    assert.ok(!localDebScript.includes("curl -fL"), "local pre-downloaded .deb should bypass slow WSL curl");
+
+    // 2. extractExecErrorDetail handles empty stderr without blank/duplicated prefix
+    const emptyStderrErr = Object.assign(new Error("WSL bash script timed out after 480000ms"), {
+      stderr: "",
+      stdout: ""
+    });
+    assert.equal(extractExecErrorDetail(emptyStderrErr), "WSL bash script timed out after 480000ms");
+    assert.equal(
+      extractExecErrorDetail(new Error("WSL 依赖部署失败：WSL 依赖部署失败：dpkg lock busy")),
+      "dpkg lock busy"
+    );
+
+    // 3. GitHub candidate builder adds mirrors only for https://github.com and preserves local test URLs
+    const ghCandidates = buildGitHubDownloadCandidates(
+      "https://github.com/RinkaSK/NeroNet/releases/download/v2.1.1/NeroNet-2.1.1-linux-x64-with-node.tar.gz"
+    );
+    assert.ok(ghCandidates.length >= 2);
+    assert.equal(
+      ghCandidates[ghCandidates.length - 1],
+      "https://github.com/RinkaSK/NeroNet/releases/download/v2.1.1/NeroNet-2.1.1-linux-x64-with-node.tar.gz"
+    );
+    assert.deepEqual(
+      buildGitHubDownloadCandidates("http://127.0.0.1:9999/test.bin"),
+      ["http://127.0.0.1:9999/test.bin"]
+    );
+
+    // 4. Multi-segment parallel HTTP Range downloader produces exact SHA-256 identical payload
+    const payload = Buffer.alloc(128 * 1024);
+    for (let i = 0; i < payload.length; i += 1) {
+      payload[i] = (i * 31 + 17) & 0xff;
+    }
+    const expectedHash = createHash("sha256").update(payload).digest("hex");
+    let rangeRequestCount = 0;
+
+    const server = http.createServer((req, res) => {
+      if (req.method === "HEAD") {
+        res.writeHead(200, {
+          "content-length": String(payload.length),
+          "accept-ranges": "bytes"
+        });
+        res.end();
+        return;
+      }
+      const rangeHeader = req.headers.range;
+      if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
+        rangeRequestCount += 1;
+        const [startRaw, endRaw] = rangeHeader.slice(6).split("-");
+        const start = Number.parseInt(startRaw || "0", 10);
+        const end = endRaw ? Number.parseInt(endRaw, 10) : payload.length - 1;
+        const slice = payload.subarray(start, end + 1);
+        res.writeHead(206, {
+          "content-length": String(slice.length),
+          "content-range": `bytes ${start}-${end}/${payload.length}`,
+          "accept-ranges": "bytes"
+        });
+        res.end(slice);
+        return;
+      }
+      res.writeHead(200, { "content-length": String(payload.length) });
+      res.end(payload);
+    });
+
+    await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", () => resolveListen()));
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    const dir = mkdtempSync(join(tmpdir(), "pmx-qq-range-"));
+    tempDirs.push(dir);
+    const outPath = join(dir, "payload.bin");
+    try {
+      await downloadFileAccelerated(`http://127.0.0.1:${port}/payload.bin`, outPath, {
+        concurrency: 4,
+        minBytesForParallel: 16 * 1024
+      });
+      assert.ok(rangeRequestCount >= 4, `expected 4 parallel range requests, got ${rangeRequestCount}`);
+      const actualHash = createHash("sha256").update(readFileSync(outPath)).digest("hex");
+      assert.equal(actualHash, expectedHash);
+    } finally {
+      server.close();
+    }
   });
 });

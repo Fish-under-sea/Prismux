@@ -10,6 +10,7 @@ export interface ExecWslBashScriptOptions extends WslBashCommandOptions {
   readonly script: string;
   readonly timeoutMs?: number;
   readonly maxBufferBytes?: number;
+  readonly onOutputLine?: (line: string, stream: "stdout" | "stderr") => void;
 }
 
 export interface ExecWslBashResult {
@@ -158,12 +159,40 @@ export async function execWslBashScript(
     const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
     let stderrBytes = 0;
+    let stdoutPendingLine = "";
+    let stderrPendingLine = "";
     let settled = false;
+
+    const emitBufferedLines = (
+      chunkText: string,
+      stream: "stdout" | "stderr",
+      flush = false
+    ): void => {
+      if (!options.onOutputLine) return;
+      const combined = (stream === "stdout" ? stdoutPendingLine : stderrPendingLine) + chunkText;
+      const parts = combined.split(/\r?\n/);
+      const tail = flush ? "" : (parts.pop() ?? "");
+      if (stream === "stdout") {
+        stdoutPendingLine = tail;
+      } else {
+        stderrPendingLine = tail;
+      }
+      for (const line of parts) {
+        if (line.trim().length > 0) {
+          options.onOutputLine(line, stream);
+        }
+      }
+      if (flush && tail.trim().length > 0) {
+        options.onOutputLine(tail, stream);
+      }
+    };
 
     const finishReject = (err: WslExecError) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      emitBufferedLines("", "stdout", true);
+      emitBufferedLines("", "stderr", true);
       rejectExec(err);
     };
 
@@ -171,6 +200,8 @@ export async function execWslBashScript(
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      emitBufferedLines("", "stdout", true);
+      emitBufferedLines("", "stderr", true);
       resolveExec(res);
     };
 
@@ -209,6 +240,7 @@ export async function execWslBashScript(
         return;
       }
       stdoutChunks.push(chunk);
+      emitBufferedLines(chunk.toString("utf8"), "stdout");
     });
 
     child.stderr?.on("data", (chunk: Buffer) => {
@@ -227,6 +259,7 @@ export async function execWslBashScript(
         return;
       }
       stderrChunks.push(chunk);
+      emitBufferedLines(chunk.toString("utf8"), "stderr");
     });
 
     child.on("error", (spawnErr) => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpCircleIcon,
   CheckCircle2Icon,
@@ -295,23 +295,43 @@ export function QqBotPluginWorkspace() {
     }
   }, [daemon, isolatedQqPath, wslDistroInput]);
 
+  const prevInstallingRef = useRef(false);
+
+  const isInstallingNow =
+    status?.runtime.phase === "installing" || status?.runtime.installProgress?.active === true;
+
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- polls live QQBOT daemon plugin runtime state and environment report
   useEffect(() => {
     void loadStatusAndLogs();
     void loadEnvironment();
-    const timer = window.setInterval(() => {
-      void loadStatusAndLogs();
-    }, 3500);
+    const timer = window.setInterval(
+      () => {
+        void loadStatusAndLogs();
+      },
+      isInstallingNow ? 1200 : 3500,
+    );
     return () => window.clearInterval(timer);
-  }, [loadEnvironment, loadStatusAndLogs]);
+  }, [isInstallingNow, loadEnvironment, loadStatusAndLogs]);
+
+  // Automatically re-detect dependencies the instant any installation/provisioning phase completes or stops.
+  useEffect(() => {
+    if (prevInstallingRef.current && !isInstallingNow) {
+      void loadEnvironment();
+    }
+    prevInstallingRef.current = isInstallingNow;
+  }, [isInstallingNow, loadEnvironment]);
 
   const runAction = async (key: string, fn: () => Promise<void>) => {
     setBusyAction(key);
     setFeedback(null);
+    const shouldRefreshEnv =
+      key.startsWith("install") ||
+      key.startsWith("provision") ||
+      key.startsWith("upgrade") ||
+      key.startsWith("mode:");
     try {
       await fn();
       setOutdatedPluginNotice(null);
-      await loadStatusAndLogs();
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : String(err);
       const isRouteMissing = /\b404\b|not found/i.test(rawMessage);
@@ -336,6 +356,10 @@ export function QqBotPluginWorkspace() {
         });
       }
     } finally {
+      await loadStatusAndLogs();
+      if (shouldRefreshEnv) {
+        await loadEnvironment();
+      }
       setBusyAction(null);
     }
   };
@@ -493,11 +517,19 @@ export function QqBotPluginWorkspace() {
   const handleProvisionWsl = async () => {
     await runAction("provision-wsl", async () => {
       setWslManualHint(null);
-      const res = await postJson<{ ok?: boolean; message?: string; manualHint?: string }>(
-        `${API_BASE}/deps/provision-wsl`,
-        { distro: wslDistroInput.trim() || envReport?.selectedWslReport?.distro || "" },
-      );
-      await loadEnvironment();
+      const res = await postJson<{
+        ok?: boolean;
+        message?: string;
+        manualHint?: string;
+        envReport?: QqEnvironmentReport;
+      }>(`${API_BASE}/deps/provision-wsl`, {
+        distro: wslDistroInput.trim() || envReport?.selectedWslReport?.distro || "",
+      });
+      if (res.envReport) {
+        setEnvReport(res.envReport);
+      } else {
+        await loadEnvironment();
+      }
       if (res.manualHint) {
         setWslManualHint(res.manualHint);
       }
@@ -508,7 +540,7 @@ export function QqBotPluginWorkspace() {
       });
       toastManager.add({
         type: res.ok === false ? "error" : "success",
-        title: res.ok === false ? "WSL 依赖补齐需要手动处理" : "WSL 依赖补齐完成",
+        title: res.ok === false ? "WSL 依赖补齐未完全就绪" : "WSL 依赖补齐完成",
         description: text,
       });
     });
@@ -613,8 +645,8 @@ export function QqBotPluginWorkspace() {
         },
         {
           id: "wsl-xvfb",
-          label: "WSL 内已安装 Xvfb 虚拟屏幕组件",
-          ready: wslReport?.hasXvfb === true,
+          label: "WSL 内已安装 Xvfb 虚拟屏幕与截图组件",
+          ready: wslReport?.hasXvfb === true && wslReport?.hasCaptureTool === true,
         },
         {
           id: "wsl-neronet",

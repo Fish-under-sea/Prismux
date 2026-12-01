@@ -532,9 +532,20 @@ export class QqRuntimeController {
     this.phase = "installing";
     this.statusMessage = `正在为 WSL (${distro}) 自动补齐 Linux QQ / Xvfb / NeroNet 依赖…`;
     this.lastError = null;
+    this.neronet.setExternalProgress({
+      active: true,
+      platform: depReport.hasNode24 ? "linux-x64" : "linux-x64-with-node",
+      phase: "downloading",
+      percent: 4,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      message: `正在准备 WSL (${distro}) 依赖部署…`,
+      error: undefined
+    });
     try {
       const res = await provisionWslDependencies({
         distro,
+        runtimeDataDir: this.runtimeDataDir,
         neronet: this.neronet,
         logs: this.logs,
         hasNode24InWsl: depReport.hasNode24,
@@ -542,17 +553,43 @@ export class QqRuntimeController {
         hasCaptureTool: depReport.hasCaptureTool,
         hasLinuxQq: depReport.hasLinuxQq,
         hasNeroNet: depReport.hasNeroNet,
-        toWslPath: toWslMountPath
+        toWslPath: toWslMountPath,
+        onProgress: (percent, message, phase) => {
+          this.statusMessage = message;
+          this.neronet.setExternalProgress({
+            active: true,
+            phase: phase ?? "downloading",
+            percent,
+            message
+          });
+        }
       });
+      const freshEnvReport = await this.detectEnvironment();
       this.phase = "stopped";
       this.statusMessage = res.message;
-      return res;
+      this.neronet.setExternalProgress({
+        active: false,
+        phase: res.ok ? "done" : "error",
+        percent: res.ok ? 100 : 0,
+        message: res.message,
+        ...(res.ok ? { error: undefined } : { error: res.message })
+      });
+      return { ...res, envReport: freshEnvReport };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const cleanMsg = rawMsg.replace(/^(?:WSL 依赖部署失败[：:]\s*)+/u, "").trim() || "未知错误";
+      const displayMsg = `WSL 依赖部署失败：${cleanMsg}`;
       this.phase = "error";
-      this.lastError = msg;
-      this.statusMessage = `WSL 依赖部署失败：${msg}`;
-      throw err;
+      this.lastError = displayMsg;
+      this.statusMessage = displayMsg;
+      this.neronet.setExternalProgress({
+        active: false,
+        phase: "error",
+        percent: 0,
+        message: displayMsg,
+        error: cleanMsg
+      });
+      throw new Error(displayMsg);
     }
   }
 

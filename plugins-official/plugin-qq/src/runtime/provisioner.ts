@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import {
-  createWriteStream,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -13,8 +12,15 @@ import {
 import * as http from "node:http";
 import * as https from "node:https";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { inspectWslDistroDependencies } from "./environment.js";
 import type { QqLogRingBuffer } from "./logRingBuffer.js";
-import type { NeroNetRuntimeManager } from "./neronetManager.js";
+import {
+  downloadFileAccelerated,
+  formatMegabytes,
+  formatTransferSpeed,
+  type NeroNetRuntimeManager
+} from "./neronetManager.js";
+import type { NeroNetInstallProgress, WslDependencyReport } from "./types.js";
 import {
   buildWslWorkdirGuardLines,
   execWslBashScript,
@@ -81,62 +87,27 @@ async function fetchSmallText(url: string, timeoutMs = 15_000, maxRedirects = 6)
   });
 }
 
-async function streamDownloadFile(
-  url: string,
-  destPath: string,
-  onProgress?: (downloaded: number, total: number) => void,
-  maxRedirects = 8
-): Promise<void> {
-  await new Promise<void>((resolveDone, rejectDone) => {
-    const go = (current: string, left: number) => {
-      const parsed = new URL(current);
-      const transport = parsed.protocol === "http:" ? http : https;
-      const req = transport.get(
-        parsed,
-        { headers: { "user-agent": PLUGIN_QQ_USER_AGENT }, timeout: 45_000 },
-        (res) => {
-          const code = res.statusCode ?? 0;
-          if (code >= 300 && code < 400 && res.headers.location) {
-            res.resume();
-            if (left <= 0) {
-              rejectDone(new Error("Too many redirects."));
-              return;
-            }
-            go(new URL(res.headers.location, current).toString(), left - 1);
-            return;
-          }
-          if (code !== 200) {
-            res.resume();
-            rejectDone(new Error(`HTTP ${code} downloading ${current}`));
-            return;
-          }
-          const total = Number.parseInt(String(res.headers["content-length"] ?? "0"), 10) || 0;
-          let downloaded = 0;
-          const out = createWriteStream(destPath);
-          res.on("data", (chunk: Buffer) => {
-            downloaded += chunk.byteLength;
-            onProgress?.(downloaded, total);
-          });
-          res.pipe(out);
-          out.on("finish", () => {
-            out.close();
-            resolveDone();
-          });
-          out.on("error", (err) => {
-            res.destroy();
-            rejectDone(err);
-          });
-          res.on("error", (err) => {
-            out.destroy();
-            rejectDone(err);
-          });
-        }
-      );
-      req.on("timeout", () => req.destroy(new Error(`Timed out downloading ${current}`)));
-      req.on("error", rejectDone);
-    };
-    go(url, maxRedirects);
-  });
+export function extractExecErrorDetail(err: unknown): string {
+  if (err && typeof err === "object") {
+    const record = err as { stderr?: unknown; stdout?: unknown; message?: unknown; code?: unknown };
+    const stderrText = typeof record.stderr === "string" ? record.stderr.trim() : "";
+    if (stderrText.length > 0) {
+      return stderrText.replace(/^(?:WSL 依赖部署失败[：:]\s*)+/u, "").trim() || stderrText;
+    }
+    const stdoutText = typeof record.stdout === "string" ? record.stdout.trim() : "";
+    if (stdoutText.length > 0) {
+      return stdoutText.replace(/^(?:WSL 依赖部署失败[：:]\s*)+/u, "").trim() || stdoutText;
+    }
+    const msgText = typeof record.message === "string" ? record.message.trim() : "";
+    if (msgText.length > 0) {
+      return msgText.replace(/^(?:WSL 依赖部署失败[：:]\s*)+/u, "").trim() || msgText;
+    }
+    if (record.code !== undefined && record.code !== null) {
+      return `退出码 ${String(record.code)}`;
+    }
+  }
+  const fallback = String(err ?? "").trim();
+  return fallback.replace(/^(?:WSL 依赖部署失败[：:]\s*)+/u, "").trim() || "未知错误";
 }
 
 export function parseRainbowConfigJson(jsText: string): Record<string, unknown> | null {
@@ -312,14 +283,24 @@ export async function downloadAndLaunchWindowsQqInstaller(options: {
   const destPath = join(installersDir, fileName);
   const tmpPath = `${destPath}.part`;
 
-  options.logs.push("info", "provision", `开始下载官方 Windows NTQQ 安装包：${info.downloadUrl}`);
+  options.logs.push("info", "provision", `开始多线程下载官方 Windows NTQQ 安装包：${info.downloadUrl}`);
   try {
-    await streamDownloadFile(info.downloadUrl, tmpPath, (downloaded, total) => {
-      const pct = total > 0 ? Math.min(95, Math.max(5, Math.round((downloaded / total) * 95))) : 40;
-      options.onProgress?.(
-        pct,
-        `正在下载官方 Windows QQ（${(downloaded / 1024 / 1024).toFixed(1)} MB）…`
-      );
+    await downloadFileAccelerated(info.downloadUrl, tmpPath, {
+      onProgress: ({ downloadedBytes, totalBytes, speedBytesPerSec }) => {
+        const pct =
+          totalBytes > 0
+            ? Math.min(95, Math.max(5, Math.round((downloadedBytes / totalBytes) * 95)))
+            : 40;
+        const speedStr = formatTransferSpeed(speedBytesPerSec);
+        const sizeStr =
+          totalBytes > 0
+            ? `${formatMegabytes(downloadedBytes)} / ${formatMegabytes(totalBytes)}`
+            : formatMegabytes(downloadedBytes);
+        options.onProgress?.(
+          pct,
+          `正在下载官方 Windows QQ（${sizeStr}${speedStr ? ` · ${speedStr}` : ""}）…`
+        );
+      }
     });
     if (existsSync(destPath)) rmSync(destPath, { force: true });
     renameSync(tmpPath, destPath);
@@ -382,6 +363,7 @@ export async function downloadAndLaunchWindowsQqInstaller(options: {
 export function buildWslProvisionScript(options: {
   wslNeroNetTarballPath: string | null;
   linuxQqDebUrl: string | null;
+  wslLinuxQqDebPath?: string | null;
   installXvfb: boolean;
   installLinuxQq: boolean;
   installNeroNet: boolean;
@@ -403,27 +385,38 @@ export function buildWslProvisionScript(options: {
       "fi",
       "rm -rf \"${WORKDIR:?}/neronet.staging\" && mkdir -p \"${WORKDIR:?}/neronet.staging\"",
       `tar -xzf ${quotedTar} -C "\${WORKDIR:?}/neronet.staging"`,
-      "SUB=$(find \"${WORKDIR:?}/neronet.staging\" -mindepth 1 -maxdepth 2 -name 'index.mjs' -path '*/app/index.mjs' | head -n 1)",
-      "if [ -n \"$SUB\" ]; then",
-      "  SRC_ROOT=$(dirname \"$(dirname \"$SUB\")\")",
-      "  rm -rf \"${WORKDIR:?}/neronet\" && mv \"$SRC_ROOT\" \"${WORKDIR:?}/neronet\"",
+      "SUB=$(find \"${WORKDIR:?}/neronet.staging\" -mindepth 1 -maxdepth 4 -name 'index.mjs' -path '*/app/index.mjs' | head -n 1)",
+      "if [ -z \"$SUB\" ]; then",
+      "  echo '[prismux] NeroNet tarball did not contain expected app/index.mjs entry.' >&2",
+      "  rm -rf \"${WORKDIR:?}/neronet.staging\"",
+      "  exit 35",
       "fi",
+      "SRC_ROOT=$(dirname \"$(dirname \"$SUB\")\")",
+      "rm -rf \"${WORKDIR:?}/neronet\" && mv \"$SRC_ROOT\" \"${WORKDIR:?}/neronet\"",
       "rm -rf \"${WORKDIR:?}/neronet.staging\"",
-      "chmod +x \"${WORKDIR:?}/neronet/start.sh\" \"${WORKDIR:?}/neronet/stop.sh\" 2>/dev/null || true"
+      "if [ ! -f \"${WORKDIR:?}/neronet/app/index.mjs\" ]; then",
+      "  echo '[prismux] NeroNet app/index.mjs missing after extraction.' >&2",
+      "  exit 35",
+      "fi",
+      "chmod +x \"${WORKDIR:?}/neronet/start.sh\" \"${WORKDIR:?}/neronet/stop.sh\" 2>/dev/null || true",
+      "echo '[prismux] NeroNet Linux runtime verified at ~/.prismux-qq-wsl/neronet.'"
     );
   }
 
   if (options.installXvfb) {
     lines.push(
-      "echo '[prismux] Checking xvfb & imagemagick...'",
-      "if ! command -v Xvfb >/dev/null 2>&1 || ! command -v import >/dev/null 2>&1; then",
+      "echo '[prismux] Checking xvfb & capture tool (imagemagick/scrot)...'",
+      "HAS_CAP_CMD=0",
+      "if command -v import >/dev/null 2>&1 || command -v xwd >/dev/null 2>&1 || command -v scrot >/dev/null 2>&1; then HAS_CAP_CMD=1; fi",
+      "if ! command -v Xvfb >/dev/null 2>&1 || [ \"$HAS_CAP_CMD\" -eq 0 ]; then",
       "  if command -v apt-get >/dev/null 2>&1; then",
+      "    APT_OPTS='-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20'",
       "    if [ \"$(id -u)\" -eq 0 ]; then",
-      "      apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb imagemagick curl ca-certificates && apt-get clean",
+      "      apt-get update -y $APT_OPTS && (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb imagemagick curl ca-certificates || DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb scrot curl ca-certificates) && apt-get clean",
       "    elif sudo -n true 2>/dev/null; then",
-      "      sudo apt-get update -y && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y xvfb imagemagick curl ca-certificates && sudo apt-get clean",
+      "      sudo apt-get update -y $APT_OPTS && (sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb imagemagick curl ca-certificates || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xvfb scrot curl ca-certificates) && sudo apt-get clean",
       "    else",
-      "      echo 'NEED_SUDO_FOR_APT: 请在 WSL 终端执行 sudo apt-get update && sudo apt-get install -y xvfb imagemagick' >&2",
+      "      echo 'NEED_SUDO_FOR_APT: 请在 WSL 终端执行 sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb imagemagick' >&2",
       "      exit 21",
       "    fi",
       "  fi",
@@ -431,22 +424,44 @@ export function buildWslProvisionScript(options: {
     );
   }
 
-  if (options.installLinuxQq && options.linuxQqDebUrl && options.linuxQqDebUrl.endsWith(".deb")) {
-    const quotedUrl = shellQuotePosix(options.linuxQqDebUrl);
+  const hasLocalDeb = Boolean(options.wslLinuxQqDebPath && options.wslLinuxQqDebPath.trim().length > 0);
+  const hasRemoteDeb = Boolean(options.linuxQqDebUrl && options.linuxQqDebUrl.endsWith(".deb"));
+  if (options.installLinuxQq && (hasLocalDeb || hasRemoteDeb)) {
     lines.push(
       "echo '[prismux] Installing official Linux QQ (.deb)...'",
       "if [ ! -x /opt/QQ/qq ] && ! command -v qq >/dev/null 2>&1; then",
-      "  DEB_TARGET=\"${WORKDIR:?}/downloads/linuxqq.deb\"",
-      "  if [ \"$(id -u)\" -eq 0 ]; then DEB_TARGET=\"/tmp/prismux-linuxqq.deb\"; fi",
-      `  curl -fL --retry 2 --connect-timeout 20 ${quotedUrl} -o "$DEB_TARGET"`,
+      "  APT_OPTS='-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20'"
+    );
+    if (hasLocalDeb) {
+      const quotedLocalDeb = shellQuotePosix(options.wslLinuxQqDebPath!.trim());
+      lines.push(
+        `  DEB_TARGET=${quotedLocalDeb}`,
+        "  if [ ! -f \"$DEB_TARGET\" ]; then",
+        "    echo '[prismux] Pre-downloaded Linux QQ .deb not found inside WSL mount.' >&2",
+        "    exit 36",
+        "  fi"
+      );
+    } else {
+      const quotedUrl = shellQuotePosix(options.linuxQqDebUrl!);
+      lines.push(
+        "  DEB_TARGET=\"${WORKDIR:?}/downloads/linuxqq.deb\"",
+        "  if [ \"$(id -u)\" -eq 0 ]; then DEB_TARGET=\"/tmp/prismux-linuxqq.deb\"; fi",
+        `  curl -fL --retry 2 --connect-timeout 20 ${quotedUrl} -o "$DEB_TARGET"`
+      );
+    }
+    const cleanupDebLine = hasLocalDeb ? "apt-get clean" : "rm -f \"$DEB_TARGET\" && apt-get clean";
+    const sudoCleanupDebLine = hasLocalDeb
+      ? "sudo apt-get clean"
+      : "rm -f \"$DEB_TARGET\" && sudo apt-get clean";
+    lines.push(
       "  if [ \"$(id -u)\" -eq 0 ]; then",
-      "    dpkg -i \"$DEB_TARGET\" || (apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -f -y)",
-      "    rm -f \"$DEB_TARGET\" && apt-get clean",
+      "    dpkg -i \"$DEB_TARGET\" || (apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -f -y --no-install-recommends $APT_OPTS)",
+      `    ${cleanupDebLine}`,
       "  elif sudo -n true 2>/dev/null; then",
-      "    sudo dpkg -i \"$DEB_TARGET\" || (sudo apt-get update -y && sudo DEBIAN_FRONTEND=noninteractive apt-get install -f -y)",
-      "    rm -f \"$DEB_TARGET\" && sudo apt-get clean",
+      "    sudo dpkg -i \"$DEB_TARGET\" || (sudo apt-get update -y && sudo DEBIAN_FRONTEND=noninteractive apt-get install -f -y --no-install-recommends $APT_OPTS)",
+      `    ${sudoCleanupDebLine}`,
       "  else",
-      "    echo 'NEED_SUDO_FOR_QQ: Linux QQ .deb 已下载至 ~/.prismux-qq-wsl/downloads/linuxqq.deb，请在 WSL 终端执行 sudo apt install -y ~/.prismux-qq-wsl/downloads/linuxqq.deb' >&2",
+      "    echo 'NEED_SUDO_FOR_QQ: Linux QQ .deb 已就绪，请在 WSL 终端执行 sudo apt install -y \"'\"$DEB_TARGET\"'\"' >&2",
       "    exit 22",
       "  fi",
       "fi"
@@ -460,6 +475,7 @@ export function buildWslProvisionScript(options: {
 
 export async function provisionWslDependencies(options: {
   distro: string;
+  runtimeDataDir?: string;
   neronet: NeroNetRuntimeManager;
   logs: QqLogRingBuffer;
   hasNode24InWsl: boolean;
@@ -468,7 +484,17 @@ export async function provisionWslDependencies(options: {
   hasLinuxQq: boolean;
   hasNeroNet: boolean;
   toWslPath: (winPath: string) => string | null;
-}): Promise<{ ok: boolean; message: string; manualHint?: string }> {
+  onProgress?: (
+    percent: number,
+    message: string,
+    phase?: NeroNetInstallProgress["phase"]
+  ) => void;
+}): Promise<{
+  ok: boolean;
+  message: string;
+  manualHint?: string;
+  wslReport?: WslDependencyReport;
+}> {
   if (process.platform !== "win32") {
     throw new Error("WSL2 一键部署仅适用于 Windows 宿主机。");
   }
@@ -479,39 +505,44 @@ export async function provisionWslDependencies(options: {
   let windowsTarballArchivePath: string | null = null;
   if (!options.hasNeroNet) {
     const platformKey = options.hasNode24InWsl ? "linux-x64" : "linux-x64-with-node";
-    options.logs.push("info", "wsl-provision", `正在下载并 SHA-256 校验 NeroNet (${platformKey})…`);
+    options.logs.push("info", "wsl-provision", `正在加速下载并 SHA-256 校验 NeroNet (${platformKey})…`);
     const installed = await options.neronet.installPlatformRuntime(platformKey, {
-      skipExtract: true
+      skipExtract: true,
+      keepActiveOnFinish: true,
+      progressScale: { minPercent: 5, maxPercent: 42 }
     });
     windowsTarballArchivePath = installed.archivePath;
     wslTarballPath = options.toWslPath(installed.archivePath);
   }
 
-  // 2. Resolve latest official Linux QQ .deb URL if Linux QQ is missing
-  let linuxQqDebUrl: string | null = null;
-  if (!options.hasLinuxQq) {
-    const debInfo = await resolveOfficialLinuxQqDebDownload();
-    linuxQqDebUrl = debInfo.downloadUrl.endsWith(".deb") ? debInfo.downloadUrl : null;
-    if (linuxQqDebUrl) {
-      options.logs.push("info", "wsl-provision", `已解析最新官方 Linux QQ (.deb): ${linuxQqDebUrl}`);
-    }
-  }
-
-  const runWslBash = async (script: string, user?: string) => {
+  const runWslBash = async (script: string, user?: string, timeoutMs = 480_000) => {
     const { stdout, stderr } = await execWslBashScript({
       distro,
       ...(user ? { user } : {}),
       script,
-      timeoutMs: 240_000,
-      maxBufferBytes: 10 * 1024 * 1024
+      timeoutMs,
+      maxBufferBytes: 10 * 1024 * 1024,
+      onOutputLine: (line, stream) => {
+        options.logs.push(stream === "stderr" ? "warn" : "info", "wsl-provision", line);
+        if (line.includes("[prismux]")) {
+          options.onProgress?.(
+            line.includes("Installing official Linux QQ")
+              ? 82
+              : line.includes("Checking xvfb")
+                ? 76
+                : 88,
+            line.replace(/^\[prismux\]\s*/, ""),
+            "extracting"
+          );
+        }
+      }
     });
-    for (const line of `${stdout}\n${stderr}`.split(/\r?\n/)) {
-      if (line.trim()) options.logs.push("info", "wsl-provision", line);
-    }
+    return { stdout, stderr };
   };
 
   // Phase A: Extract user-space NeroNet as the default WSL user so $HOME/.prismux-qq-wsl stays user-owned.
   if (!options.hasNeroNet && wslTarballPath) {
+    options.onProgress?.(46, `正在解压并校验 NeroNet 至 WSL (${distro})…`, "extracting");
     const userScript = buildWslProvisionScript({
       wslNeroNetTarballPath: wslTarballPath,
       linuxQqDebUrl: null,
@@ -519,63 +550,151 @@ export async function provisionWslDependencies(options: {
       installLinuxQq: false,
       installNeroNet: true
     });
-    await runWslBash(userScript);
+    await runWslBash(userScript, undefined, 180_000);
     if (windowsTarballArchivePath) {
       options.neronet.cleanupConsumedArchive(windowsTarballArchivePath);
-      options.logs.push("info", "wsl-provision", "已自动清理 Windows 侧临时 NeroNet Linux 压缩包。");
+      options.logs.push("info", "wsl-provision", "已验证 NeroNet 解压成功并自动清理临时压缩包。");
     }
   }
 
-  // Phase B: Install system packages (xvfb, imagemagick, Linux QQ .deb).
-  // Prefer `wsl.exe -d <distro> -u root` so standard Ubuntu WSL2 installs finish
-  // cleanly in one click without blocking on interactive sudo password prompts.
-  const needXvfbOrCapture = !options.hasXvfb || options.hasCaptureTool === false;
-  if (needXvfbOrCapture || !options.hasLinuxQq) {
-    const sysScript = buildWslProvisionScript({
-      wslNeroNetTarballPath: null,
-      linuxQqDebUrl,
-      installXvfb: needXvfbOrCapture,
-      installLinuxQq: !options.hasLinuxQq,
-      installNeroNet: false
-    });
-    try {
-      await runWslBash(sysScript, "root");
-    } catch (rootErr) {
-      const rootMsg = rootErr instanceof Error ? rootErr.message : String(rootErr);
-      options.logs.push(
-        "warn",
-        "wsl-provision",
-        `WSL root 直装回退至普通用户模式：${rootMsg}`
-      );
-      try {
-        await runWslBash(sysScript);
-      } catch (err) {
-        const combined =
-          err instanceof Error && "stderr" in err
-            ? String((err as { stderr?: unknown }).stderr ?? err.message)
-            : err instanceof Error
-              ? err.message
-              : String(err);
-        options.logs.push("warn", "wsl-provision", combined);
-        if (combined.includes("NEED_SUDO_FOR_APT") || combined.includes("NEED_SUDO_FOR_QQ")) {
-          const debCmd = linuxQqDebUrl
-            ? ` && curl -fL ${shellQuotePosix(linuxQqDebUrl)} -o /tmp/prismux-linuxqq.deb && (dpkg -i /tmp/prismux-linuxqq.deb || apt-get install -f -y) && rm -f /tmp/prismux-linuxqq.deb`
-            : "";
-          const cmdHint = `wsl -d ${distro} -u root --exec bash -lc "apt-get update && apt-get install -y xvfb imagemagick curl ca-certificates${debCmd}"`;
-          return {
-            ok: false,
-            message:
-              "NeroNet 已部署完成；安装系统级软件包需要 WSL root/sudo 权限，请复制下方命令在终端执行一次即可。",
-            manualHint: cmdHint
-          };
+  // 2. Resolve & pre-download official Linux QQ .deb on Windows host with multi-connection Range acceleration
+  let linuxQqDebUrl: string | null = null;
+  let localDebPath: string | null = null;
+  let wslLinuxQqDebPath: string | null = null;
+  const wslDepsTmpDir = options.runtimeDataDir
+    ? resolve(options.runtimeDataDir, "tmp", "wsl-deps")
+    : resolve(options.neronet.getRuntimeRoot(), "downloads");
+
+  try {
+    if (!options.hasLinuxQq) {
+      options.onProgress?.(50, "正在解析官方 Linux QQ (.deb) 下载地址…", "downloading");
+      const debInfo = await resolveOfficialLinuxQqDebDownload();
+      linuxQqDebUrl = debInfo.downloadUrl.endsWith(".deb") ? debInfo.downloadUrl : null;
+      if (linuxQqDebUrl) {
+        options.logs.push("info", "wsl-provision", `已解析最新官方 Linux QQ (.deb): ${linuxQqDebUrl}`);
+        try {
+          mkdirSync(wslDepsTmpDir, { recursive: true });
+          const targetDeb = resolve(wslDepsTmpDir, "linuxqq-x64.deb");
+          const partDeb = `${targetDeb}.part`;
+          rmSync(partDeb, { force: true });
+          options.logs.push("info", "wsl-provision", "开始在 Windows 侧多线程预下载官方 Linux QQ (.deb)…");
+          await downloadFileAccelerated(linuxQqDebUrl, partDeb, {
+            onProgress: ({ downloadedBytes, totalBytes, speedBytesPerSec }) => {
+              const frac = totalBytes > 0 ? Math.min(1, downloadedBytes / totalBytes) : 0.4;
+              const pct = Math.round(52 + frac * 22);
+              const speedStr = formatTransferSpeed(speedBytesPerSec);
+              const sizeStr =
+                totalBytes > 0
+                  ? `${formatMegabytes(downloadedBytes)} / ${formatMegabytes(totalBytes)}`
+                  : formatMegabytes(downloadedBytes);
+              options.onProgress?.(
+                pct,
+                `正在加速下载官方 Linux QQ（${sizeStr}${speedStr ? ` · ${speedStr}` : ""}）…`,
+                "downloading"
+              );
+            }
+          });
+          if (existsSync(targetDeb)) rmSync(targetDeb, { force: true });
+          renameSync(partDeb, targetDeb);
+          localDebPath = targetDeb;
+          wslLinuxQqDebPath = options.toWslPath(targetDeb);
+          options.logs.push(
+            "info",
+            "wsl-provision",
+            `Linux QQ (.deb) 预下载完成 (${formatMegabytes(statSync(targetDeb).size)})，将直接挂入 WSL 安装。`
+          );
+        } catch (dlErr) {
+          options.logs.push(
+            "warn",
+            "wsl-provision",
+            `Windows 侧预下载 Linux QQ 失败，回退至 WSL 内 curl 下载：${extractExecErrorDetail(dlErr)}`
+          );
+          localDebPath = null;
+          wslLinuxQqDebPath = null;
         }
-        throw new Error(`WSL 依赖部署失败：${combined}`);
+      }
+    }
+
+    // Phase B: Install system packages (xvfb, imagemagick/scrot, Linux QQ .deb).
+    // Prefer `wsl.exe -d <distro> -u root` so standard Ubuntu WSL2 installs finish
+    // cleanly in one click without blocking on interactive sudo password prompts.
+    const needXvfbOrCapture = !options.hasXvfb || options.hasCaptureTool === false;
+    if (needXvfbOrCapture || !options.hasLinuxQq) {
+      options.onProgress?.(
+        76,
+        `正在 WSL (${distro}) 内安装 Xvfb / 截图组件${!options.hasLinuxQq ? "与官方 Linux QQ" : ""}…`,
+        "extracting"
+      );
+      const sysScript = buildWslProvisionScript({
+        wslNeroNetTarballPath: null,
+        linuxQqDebUrl,
+        wslLinuxQqDebPath,
+        installXvfb: needXvfbOrCapture,
+        installLinuxQq: !options.hasLinuxQq,
+        installNeroNet: false
+      });
+      try {
+        await runWslBash(sysScript, "root", 480_000);
+      } catch (rootErr) {
+        const rootMsg = extractExecErrorDetail(rootErr);
+        options.logs.push(
+          "warn",
+          "wsl-provision",
+          `WSL root 直装失败，尝试普通用户 sudo 回退：${rootMsg}`
+        );
+        try {
+          await runWslBash(sysScript, undefined, 480_000);
+        } catch (err) {
+          const combined = extractExecErrorDetail(err);
+          options.logs.push("warn", "wsl-provision", combined);
+          if (combined.includes("NEED_SUDO_FOR_APT") || combined.includes("NEED_SUDO_FOR_QQ")) {
+            const debCmd = linuxQqDebUrl
+              ? ` && curl -fL ${shellQuotePosix(linuxQqDebUrl)} -o /tmp/prismux-linuxqq.deb && (dpkg -i /tmp/prismux-linuxqq.deb || apt-get install -f -y --no-install-recommends) && rm -f /tmp/prismux-linuxqq.deb`
+              : "";
+            const cmdHint = `wsl -d ${distro} -u root --exec bash -lc "apt-get update && apt-get install -y --no-install-recommends xvfb imagemagick curl ca-certificates${debCmd}"`;
+            const postReport = await inspectWslDistroDependencies(distro);
+            return {
+              ok: false,
+              message:
+                "NeroNet 已部署完成；安装系统级软件包需要 WSL root/sudo 权限，请复制下方命令在终端执行一次即可。",
+              manualHint: cmdHint,
+              wslReport: postReport
+            };
+          }
+          throw new Error(combined);
+        }
+      }
+    }
+  } finally {
+    if (localDebPath && existsSync(localDebPath)) {
+      rmSync(localDebPath, { force: true });
+      rmSync(`${localDebPath}.part`, { force: true });
+      if (options.runtimeDataDir) {
+        removeDirIfEmpty(wslDepsTmpDir, options.runtimeDataDir);
+        removeDirIfEmpty(resolve(options.runtimeDataDir, "tmp"), options.runtimeDataDir);
       }
     }
   }
 
+  // Phase C: Re-inspect WSL right away to guarantee all components truly exist on disk.
+  options.onProgress?.(96, `正在复核 WSL (${distro}) 依赖就绪状态…`, "verifying");
+  const verified = await inspectWslDistroDependencies(distro);
+  const missing: string[] = [];
+  if (!verified.hasNeroNet) missing.push("NeroNet Linux 运行时");
+  if (!verified.hasXvfb || !verified.hasCaptureTool) missing.push("Xvfb 虚拟屏幕 / 截图组件");
+  if (!verified.hasLinuxQq) missing.push("官方 Linux QQ");
+
+  if (missing.length > 0) {
+    return {
+      ok: false,
+      message: `WSL (${distro}) 部署流程已结束，但复核仍缺少：${missing.join("、")}。请查看下方运行日志并重试。`,
+      wslReport: verified
+    };
+  }
+
   return {
     ok: true,
-    message: `WSL (${distro}) 依赖补齐完成！请点击「刷新探测」或直接启动 WSL2 实例。`
+    message: `WSL (${distro}) 全部依赖已补齐并复核通过，可直接启动 WSL2 实例！`,
+    wslReport: verified
   };
 }
