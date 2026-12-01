@@ -114,13 +114,20 @@ export function useSideQuestionController(input: UseSideQuestionControllerInput)
     records: loadPersistedSideQuestions(environmentId, threadId),
   }));
 
+  // Mirrors the latest committed records synchronously so back-to-back commits (pending → answered)
+  // and the storage-change notification never race against React's deferred state updaters.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
   useEffect(
     () =>
       subscribeSideQuestionsUpdated(environmentId, threadId, () => {
-        setState({
+        const next = {
           key: threadStorageKey,
           records: loadPersistedSideQuestions(environmentId, threadId),
-        });
+        };
+        stateRef.current = next;
+        setState(next);
       }),
     [environmentId, threadId, threadStorageKey],
   );
@@ -143,15 +150,16 @@ export function useSideQuestionController(input: UseSideQuestionControllerInput)
 
   const commitRecords = useCallback(
     (updater: (prev: ReadonlyArray<SideQuestionRecord>) => ReadonlyArray<SideQuestionRecord>) => {
-      setState((current) => {
-        const base =
-          current.key === threadStorageKey
-            ? current.records
-            : loadPersistedSideQuestions(environmentId, threadId);
-        const next = updater(base);
-        savePersistedSideQuestions(environmentId, threadId, next);
-        return { key: threadStorageKey, records: next };
-      });
+      const current = stateRef.current;
+      const base =
+        current.key === threadStorageKey
+          ? current.records
+          : loadPersistedSideQuestions(environmentId, threadId);
+      const nextRecords = updater(base);
+      savePersistedSideQuestions(environmentId, threadId, nextRecords);
+      const next = { key: threadStorageKey, records: nextRecords };
+      stateRef.current = next;
+      setState(next);
       notifySideQuestionsUpdated(environmentId, threadId);
     },
     [environmentId, threadId, threadStorageKey],

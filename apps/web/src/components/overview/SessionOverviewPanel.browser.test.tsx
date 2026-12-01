@@ -1,3 +1,6 @@
+import "@prismux/appearance/styles.css";
+import "~/index.css";
+
 import {
   ChatAttachmentId,
   EnvironmentId,
@@ -352,7 +355,9 @@ describe("SessionOverviewPanel", () => {
     }));
 
     await using screen = await render(
-      <SessionOverviewPanel {...makeBaseProps({ onAskSideQuestion })} />,
+      <SessionOverviewPanel
+        {...makeBaseProps({ onAskSideQuestion, displayPrefsOverride: { showCompleted: true } })}
+      />,
     );
 
     // Side Questions section is hidden by default when count is 0
@@ -395,7 +400,9 @@ describe("SessionOverviewPanel", () => {
   });
 
   it("opens glass preview dialogs for artifacts, uploaded images, and the ⋮ workspace more menu", async () => {
-    await using screen = await render(<SessionOverviewPanel {...makeBaseProps()} />);
+    await using screen = await render(
+      <SessionOverviewPanel {...makeBaseProps({ displayPrefsOverride: { showCompleted: true } })} />,
+    );
 
     // Open artifact markdown preview dialog
     await userEvent.click(screen.getByRole("button", { name: /概览面板实施方案/ }));

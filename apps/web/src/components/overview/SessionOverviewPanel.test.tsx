@@ -751,6 +751,7 @@ describe("SessionOverviewPanel SSR & Component Markup", () => {
             title: "蜂群协作任务",
             badgeLabel: "🐝 蜂群协作",
             entryLabel: "蜂群侧边栏",
+            locale: "zh",
             activeCount: 3,
             memberCount: 4,
             statusLine: "3 运行中 · 1 等待中 · 12 条消息",
@@ -765,7 +766,7 @@ describe("SessionOverviewPanel SSR & Component Markup", () => {
     expect(terminalIdx).toBeGreaterThan(-1);
     expect(auxIdx).toBeGreaterThan(terminalIdx);
     expect(activeHtml).toContain("蜂群侧边栏");
-    expect(activeHtml).toContain("3 活跃");
+    expect(activeHtml).toContain("3 工作中");
     expect(activeHtml).not.toContain("插件");
   });
 
