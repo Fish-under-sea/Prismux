@@ -2840,9 +2840,9 @@ const make = Effect.gen(function* () {
         let undrawn = false;
         if (changed) {
           // Electron resizes no hidden guest it does not paint; a pending capture makes the desktop paint it.
-          let waiting = true;
+          const paintLoop = { active: true };
           void (async () => {
-            while (waiting && !tab.closing) {
+            while (paintLoop.active && !tab.closing) {
               await tab.cdp.send("Page.captureScreenshot", DESKTOP_PAINT_CAPTURE);
             }
           })().catch(constVoid);
@@ -2853,7 +2853,7 @@ const make = Effect.gen(function* () {
                 Math.min(DESKTOP_RESIZE_WAIT_MS, remainingMs() / 2),
               )) === null;
           } finally {
-            waiting = false;
+            paintLoop.active = false;
           }
         }
         const changes = tab.desktopViewportChanges;

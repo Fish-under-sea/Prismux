@@ -4,7 +4,11 @@ import * as NodePath from "node:path";
 import * as NodeTest from "node:test";
 import * as NodeURL from "node:url";
 
-const REPO_ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "..", "..");
+const REPO_ROOT = NodePath.resolve(
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+);
 
 /**
  * Strips JS/TS comments (`// ...`, `/* ... *\/`) while preserving string literals,
@@ -35,103 +39,165 @@ function stripCommentsPreservingStrings(source: string): string {
     );
   };
 
-  while (i < len) {
-    const ch = source[i]!;
-    const next = source[i + 1];
-
-    // String / template literals
-    if (ch === "'" || ch === '"' || ch === "`") {
-      const quote = ch;
-      out += ch;
-      i += 1;
-      while (i < len) {
-        const cur = source[i]!;
-        out += cur;
-        if (cur === "\\") {
-          if (i + 1 < len) {
-            out += source[i + 1]!;
-            i += 2;
-            continue;
-          }
-        }
-        i += 1;
-        if (cur === quote) {
-          break;
-        }
-      }
-      prevNonWs = quote;
-      prevIdent = "";
-      continue;
-    }
-
-    // Line comment
-    if (ch === "/" && next === "/") {
-      i += 2;
-      while (i < len && source[i] !== "\n") {
-        i += 1;
-      }
-      continue;
-    }
-
-    // Block comment
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
-        if (source[i] === "\n") {
-          out += "\n";
-        }
-        i += 1;
-      }
-      i += 2;
-      continue;
-    }
-
-    // RegExp literal (handles quotes/slashes inside [...] character classes)
-    if (ch === "/" && next !== "/" && next !== "*" && canPrecedeRegex()) {
-      out += ch;
-      i += 1;
-      let inClass = false;
-      while (i < len) {
-        const cur = source[i]!;
-        out += cur;
-        if (cur === "\\") {
-          if (i + 1 < len) {
-            out += source[i + 1]!;
-            i += 2;
-            continue;
-          }
-        } else if (cur === "[") {
-          inClass = true;
-        } else if (cur === "]") {
-          inClass = false;
-        } else if (cur === "/" && !inClass) {
-          i += 1;
-          while (i < len && /[a-z]/i.test(source[i]!)) {
-            out += source[i]!;
-            i += 1;
-          }
-          break;
-        } else if (cur === "\n") {
-          i += 1;
-          break;
-        }
-        i += 1;
-      }
-      prevNonWs = "/";
-      prevIdent = "";
-      continue;
-    }
-
-    out += ch;
-    if (/[A-Za-z0-9_$]/.test(ch)) {
-      prevIdent = /[A-Za-z0-9_$]/.test(prevNonWs) ? prevIdent + ch : ch;
-      prevNonWs = ch;
-    } else if (!/\s/.test(ch)) {
-      prevNonWs = ch;
-      prevIdent = "";
-    }
+  const scanTemplateLiteral = (): void => {
+    out += "`";
     i += 1;
-  }
+    while (i < len) {
+      const cur = source[i]!;
+      if (cur === "\\") {
+        out += cur;
+        if (i + 1 < len) {
+          out += source[i + 1]!;
+          i += 2;
+        } else {
+          i += 1;
+        }
+        continue;
+      }
+      if (cur === "`") {
+        out += "`";
+        i += 1;
+        break;
+      }
+      if (cur === "$" && source[i + 1] === "{") {
+        out += "${";
+        i += 2;
+        prevNonWs = "{";
+        prevIdent = "";
+        scanCode(true);
+        continue;
+      }
+      out += cur;
+      i += 1;
+    }
+    prevNonWs = "`";
+    prevIdent = "";
+  };
+
+  const scanCode = (stopOnCloseBrace: boolean): void => {
+    let braceDepth = stopOnCloseBrace ? 1 : 0;
+
+    while (i < len) {
+      const ch = source[i]!;
+      const next = source[i + 1];
+
+      // Single/double quoted strings
+      if (ch === "'" || ch === '"') {
+        const quote = ch;
+        out += ch;
+        i += 1;
+        while (i < len) {
+          const cur = source[i]!;
+          out += cur;
+          if (cur === "\\") {
+            if (i + 1 < len) {
+              out += source[i + 1]!;
+              i += 2;
+              continue;
+            }
+          }
+          i += 1;
+          if (cur === quote) {
+            break;
+          }
+        }
+        prevNonWs = quote;
+        prevIdent = "";
+        continue;
+      }
+
+      // Template literals (tracks nested ${...} expressions so inner quotes/backticks stay balanced)
+      if (ch === "`") {
+        scanTemplateLiteral();
+        continue;
+      }
+
+      // Line comment
+      if (ch === "/" && next === "/") {
+        i += 2;
+        while (i < len && source[i] !== "\n") {
+          i += 1;
+        }
+        continue;
+      }
+
+      // Block comment
+      if (ch === "/" && next === "*") {
+        i += 2;
+        while (i < len && !(source[i] === "*" && source[i + 1] === "/")) {
+          if (source[i] === "\n") {
+            out += "\n";
+          }
+          i += 1;
+        }
+        i += 2;
+        continue;
+      }
+
+      // RegExp literal (handles quotes/slashes inside [...] character classes)
+      if (ch === "/" && next !== "/" && next !== "*" && canPrecedeRegex()) {
+        out += ch;
+        i += 1;
+        let inClass = false;
+        while (i < len) {
+          const cur = source[i]!;
+          out += cur;
+          if (cur === "\\") {
+            if (i + 1 < len) {
+              out += source[i + 1]!;
+              i += 2;
+              continue;
+            }
+          } else if (cur === "[") {
+            inClass = true;
+          } else if (cur === "]") {
+            inClass = false;
+          } else if (cur === "/" && !inClass) {
+            i += 1;
+            while (i < len && /[a-z]/i.test(source[i]!)) {
+              out += source[i]!;
+              i += 1;
+            }
+            break;
+          } else if (cur === "\n") {
+            i += 1;
+            break;
+          }
+          i += 1;
+        }
+        prevNonWs = "/";
+        prevIdent = "";
+        continue;
+      }
+
+      if (stopOnCloseBrace) {
+        if (ch === "{") {
+          braceDepth += 1;
+        } else if (ch === "}") {
+          braceDepth -= 1;
+          if (braceDepth === 0) {
+            out += "}";
+            i += 1;
+            prevNonWs = "}";
+            prevIdent = "";
+            return;
+          }
+        }
+      }
+
+      out += ch;
+      if (/[A-Za-z0-9_$]/.test(ch)) {
+        prevIdent = /[A-Za-z0-9_$]/.test(prevNonWs) ? prevIdent + ch : ch;
+        prevNonWs = ch;
+      } else if (!/\s/.test(ch)) {
+        prevNonWs = ch;
+        prevIdent = "";
+      }
+      i += 1;
+    }
+  };
+
+  scanCode(false);
   return out;
 }
 
@@ -142,7 +208,7 @@ function stripCommentsPreservingStrings(source: string): string {
  */
 function extractRelativeImports(
   source: string,
-  options: { readonly includeTypeOnly?: boolean } = {}
+  options: { readonly includeTypeOnly?: boolean } = {},
 ): string[] {
   const includeTypeOnly = options.includeTypeOnly === true;
   const clean = stripCommentsPreservingStrings(source);
@@ -150,8 +216,7 @@ function extractRelativeImports(
 
   // 1. Static `import ... from "./..."` and `export ... from "./..."`
   //    Clause intentionally excludes `;`, quotes, and nested statement terminators to avoid cross-statement bleed.
-  const fromClauseRe =
-    /(?:^|[;\n])\s*(import|export)\s+([^;'"`]*?)\s+from\s*["'](\.[^"']+)["']/g;
+  const fromClauseRe = /(?:^|[;\n])\s*(import|export)\s+([^;'"`]*?)\s+from\s*["'](\.[^"']+)["']/g;
   let match: RegExpExecArray | null;
   while ((match = fromClauseRe.exec(clean)) !== null) {
     const clause = match[2]!.trim();
@@ -187,11 +252,7 @@ function walkProductionTsFiles(rootDir: string, acc: string[] = []): string[] {
   for (const entry of NodeFS.readdirSync(rootDir, { withFileTypes: true })) {
     const fullPath = NodePath.join(rootDir, entry.name);
     if (entry.isDirectory()) {
-      if (
-        entry.name === "__tests__" ||
-        entry.name === "dist" ||
-        entry.name === "node_modules"
-      ) {
+      if (entry.name === "__tests__" || entry.name === "dist" || entry.name === "node_modules") {
         continue;
       }
       walkProductionTsFiles(fullPath, acc);
@@ -212,7 +273,7 @@ function walkProductionTsFiles(rootDir: string, acc: string[] = []): string[] {
 function resolveRelativeTarget(
   fromFile: string,
   specifier: string,
-  knownFiles: ReadonlySet<string>
+  knownFiles: ReadonlySet<string>,
 ): string | undefined {
   const withoutExt = specifier.replace(/\.(?:js|mjs|cjs|ts|tsx)$/i, "");
   const base = NodePath.resolve(NodePath.dirname(fromFile), withoutExt);
@@ -221,7 +282,7 @@ function resolveRelativeTarget(
     `${base}.tsx`,
     NodePath.join(base, "index.ts"),
     NodePath.join(base, "index.tsx"),
-    NodePath.resolve(NodePath.dirname(fromFile), specifier)
+    NodePath.resolve(NodePath.dirname(fromFile), specifier),
   ];
   for (const candidate of candidates) {
     if (knownFiles.has(candidate)) {
@@ -286,7 +347,7 @@ function findDirectedCycles(adjacency: ReadonlyMap<string, ReadonlyArray<string>
 
 function scanDirectoryCycles(
   relativeDir: string,
-  options: { readonly includeTypeOnly?: boolean } = {}
+  options: { readonly includeTypeOnly?: boolean } = {},
 ): string[][] {
   const rootDir = NodePath.resolve(REPO_ROOT, relativeDir);
   const files = walkProductionTsFiles(rootDir);
@@ -306,7 +367,7 @@ function scanDirectoryCycles(
   }
 
   return findDirectedCycles(adjacency).map((cycle) =>
-    cycle.map((file) => NodePath.relative(rootDir, file).replace(/\\/g, "/"))
+    cycle.map((file) => NodePath.relative(rootDir, file).replace(/\\/g, "/")),
   );
 }
 
@@ -319,7 +380,7 @@ function extractFunctionBody(source: string, declarationPattern: RegExp): string
   const match = declarationPattern.exec(clean);
   NodeAssert.ok(
     match !== null,
-    `Expected declaration matching ${String(declarationPattern)} to exist`
+    `Expected declaration matching ${String(declarationPattern)} to exist`,
   );
   const openBraceIndex = clean.indexOf("{", match.index + match[0].length - 1);
   NodeAssert.ok(openBraceIndex >= 0, `Could not find opening brace for ${match[0]}`);
@@ -362,20 +423,23 @@ NodeTest.describe("Architecture Governance Guards", () => {
       const b = `import type { A } from "./a.js";\nimport { type A2 } from "./a.js";\nexport const b = 2;\n`;
       NodeAssert.deepEqual(extractRelativeImports(a), ["./b.js"]);
       NodeAssert.deepEqual(extractRelativeImports(b), []);
-      NodeAssert.deepEqual(extractRelativeImports(b, { includeTypeOnly: true }), ["./a.js", "./a.js"]);
+      NodeAssert.deepEqual(extractRelativeImports(b, { includeTypeOnly: true }), [
+        "./a.js",
+        "./a.js",
+      ]);
 
       const cyclicGraph = new Map<string, string[]>([
         ["a.ts", ["b.ts"]],
         ["b.ts", ["c.ts"]],
         ["c.ts", ["a.ts"]],
-        ["leaf.ts", []]
+        ["leaf.ts", []],
       ]);
       NodeAssert.deepEqual(findDirectedCycles(cyclicGraph), [["a.ts", "b.ts", "c.ts"]]);
 
       const acyclicGraph = new Map<string, string[]>([
         ["a.ts", ["b.ts"]],
         ["b.ts", ["leaf.ts"]],
-        ["leaf.ts", []]
+        ["leaf.ts", []],
       ]);
       NodeAssert.deepEqual(findDirectedCycles(acyclicGraph), []);
 
@@ -383,18 +447,39 @@ NodeTest.describe("Architecture Governance Guards", () => {
       const withRegexAndComment = `const re = /^[^"]+$/i;\n/* execFileSync("reg.exe") */\nexport const ok = 1;\n`;
       const stripped = stripCommentsPreservingStrings(withRegexAndComment);
       NodeAssert.equal(stripped.includes("execFileSync"), false);
+
+      // Nested template literal inside ${...} must not desync subsequent block comments.
+      const withNestedTemplate =
+        "const opt = `--base-dir '${x.replaceAll(\"'\", `'\"'\"'`)}'`;\n/** T3 home comment */\nexport const ok = 1;\n";
+      NodeAssert.equal(
+        stripCommentsPreservingStrings(withNestedTemplate).includes("T3 home"),
+        false,
+      );
     });
   });
 
   NodeTest.describe("Zero runtime circular dependency guards", () => {
     const zeroRuntimeCycleRoots = [
       "apps/daemon/src",
+      "apps/desktop/src",
+      "apps/server/src",
+      "apps/web/src",
       "packages/memory-core/src",
-      "packages/prismux-appearance/src",
-      "packages/prismux-wallpaper/src",
       "packages/cordis-kernel/src",
       "packages/sync-vault/src",
-      "apps/server/src/usage"
+      "packages/protocol/src",
+      "packages/contracts/src",
+      "packages/shared/src",
+      "packages/client-runtime/src",
+      "packages/prismux-appearance/src",
+      "packages/prismux-wallpaper/src",
+      "packages/provider-core/src",
+      "packages/provider-acp/src",
+      "packages/provider-acp-registry/src",
+      "packages/provider-opencode/src",
+      "packages/provider-pi/src",
+      "packages/provider-testing/src",
+      "packages/source-control-github/src",
     ] as const;
 
     for (const relDir of zeroRuntimeCycleRoots) {
@@ -403,7 +488,7 @@ NodeTest.describe("Architecture Governance Guards", () => {
         NodeAssert.deepEqual(
           cycles,
           [],
-          `Runtime circular dependencies detected in ${relDir}: ${JSON.stringify(cycles)}`
+          `Runtime circular dependencies detected in ${relDir}: ${JSON.stringify(cycles)}`,
         );
       });
     }
@@ -411,7 +496,7 @@ NodeTest.describe("Architecture Governance Guards", () => {
     const zeroAllImportCycleSubmodules = [
       "apps/daemon/src/system",
       "apps/daemon/src/agentAux",
-      "apps/server/src/usage"
+      "apps/server/src/usage",
     ] as const;
 
     for (const relDir of zeroAllImportCycleSubmodules) {
@@ -420,104 +505,116 @@ NodeTest.describe("Architecture Governance Guards", () => {
         NodeAssert.deepEqual(
           cycles,
           [],
-          `Module cycles detected in ${relDir}: ${JSON.stringify(cycles)}`
+          `Module cycles detected in ${relDir}: ${JSON.stringify(cycles)}`,
         );
       });
     }
   });
 
   NodeTest.describe("Hot-path sync blocking prevention guards", () => {
-    NodeTest.it("ServiceDiagnosticsService.ts and CliBinaryDiscovery.ts contain no synchronous execFileSync('reg.exe')", () => {
-      for (const relPath of [
-        "apps/daemon/src/system/ServiceDiagnosticsService.ts",
-        "apps/daemon/src/system/CliBinaryDiscovery.ts"
-      ]) {
+    NodeTest.it(
+      "ServiceDiagnosticsService.ts and CliBinaryDiscovery.ts contain no synchronous execFileSync('reg.exe')",
+      () => {
+        for (const relPath of [
+          "apps/daemon/src/system/ServiceDiagnosticsService.ts",
+          "apps/daemon/src/system/CliBinaryDiscovery.ts",
+        ]) {
+          const source = stripCommentsPreservingStrings(
+            NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, relPath), "utf8"),
+          );
+          NodeAssert.equal(
+            /\bexecFileSync\s*\(\s*["']reg(?:\.exe)?["']/i.test(source),
+            false,
+            `${relPath} must not call synchronous execFileSync("reg.exe")`,
+          );
+          NodeAssert.equal(
+            /\bexecFileSync\b/.test(source),
+            false,
+            `${relPath} must not import or call execFileSync`,
+          );
+        }
+      },
+    );
+
+    NodeTest.it(
+      "dshSessionUsage.ts hot paths (discoverDescendantChildLogs & scanDshUsageFiles) forbid sync FS and sync Zstd",
+      () => {
+        const source = NodeFS.readFileSync(
+          NodePath.resolve(
+            REPO_ROOT,
+            "packages/provider-acp-registry/src/server/dshSessionUsage.ts",
+          ),
+          "utf8",
+        );
+
+        const discoverBody = extractFunctionBody(
+          source,
+          /\bconst\s+discoverDescendantChildLogs\s*=\s*async\b[\s\S]*?=>\s*\{/,
+        );
+        const scanBody = extractFunctionBody(
+          source,
+          /\bexport\s+async\s+function\s+scanDshUsageFiles\b[\s\S]*?\)\s*:\s*Promise<[^>]+>\s*\{/,
+        );
+
+        const forbiddenSyncTokens = [
+          "zstdDecompressSync",
+          "readdirSync",
+          "readFileSync",
+          "statSync",
+          "decompressZstdFrameSafe(",
+          "readDshSessionFileSync(",
+          "findBestSessionFileInDir(",
+        ] as const;
+
+        for (const token of forbiddenSyncTokens) {
+          NodeAssert.equal(
+            discoverBody.includes(token),
+            false,
+            `discoverDescendantChildLogs must not regress to synchronous call "${token}"`,
+          );
+          NodeAssert.equal(
+            scanBody.includes(token),
+            false,
+            `scanDshUsageFiles must not regress to synchronous call "${token}"`,
+          );
+        }
+
+        // Ensure scanDshUsageFiles reuses stat from findBestSessionFileInDirAsync instead of double-statting.
+        NodeAssert.equal(
+          /\bNodeFSP\.stat\s*\(/.test(scanBody),
+          false,
+          "scanDshUsageFiles must reuse stat returned by findBestSessionFileInDirAsync without redundant NodeFSP.stat()",
+        );
+      },
+    );
+
+    NodeTest.it(
+      "WallpaperMediaService.ts HTTP serving path contains no synchronous FS calls",
+      () => {
         const source = stripCommentsPreservingStrings(
-          NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, relPath), "utf8")
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "apps/daemon/src/wallpapers/WallpaperMediaService.ts"),
+            "utf8",
+          ),
         );
-        NodeAssert.equal(
-          /\bexecFileSync\s*\(\s*["']reg(?:\.exe)?["']/i.test(source),
-          false,
-          `${relPath} must not call synchronous execFileSync("reg.exe")`
-        );
-        NodeAssert.equal(
-          /\bexecFileSync\b/.test(source),
-          false,
-          `${relPath} must not import or call execFileSync`
-        );
-      }
-    });
-
-    NodeTest.it("dshSessionUsage.ts hot paths (discoverDescendantChildLogs & scanDshUsageFiles) forbid sync FS and sync Zstd", () => {
-      const source = NodeFS.readFileSync(
-        NodePath.resolve(REPO_ROOT, "packages/provider-acp-registry/src/server/dshSessionUsage.ts"),
-        "utf8"
-      );
-
-      const discoverBody = extractFunctionBody(
-        source,
-        /\bconst\s+discoverDescendantChildLogs\s*=\s*async\b[\s\S]*?=>\s*\{/
-      );
-      const scanBody = extractFunctionBody(
-        source,
-        /\bexport\s+async\s+function\s+scanDshUsageFiles\b[\s\S]*?\)\s*:\s*Promise<[^>]+>\s*\{/
-      );
-
-      const forbiddenSyncTokens = [
-        "zstdDecompressSync",
-        "readdirSync",
-        "readFileSync",
-        "statSync",
-        "decompressZstdFrameSafe(",
-        "readDshSessionFileSync(",
-        "findBestSessionFileInDir("
-      ] as const;
-
-      for (const token of forbiddenSyncTokens) {
-        NodeAssert.equal(
-          discoverBody.includes(token),
-          false,
-          `discoverDescendantChildLogs must not regress to synchronous call "${token}"`
-        );
-        NodeAssert.equal(
-          scanBody.includes(token),
-          false,
-          `scanDshUsageFiles must not regress to synchronous call "${token}"`
-        );
-      }
-
-      // Ensure scanDshUsageFiles reuses stat from findBestSessionFileInDirAsync instead of double-statting.
-      NodeAssert.equal(
-        /\bNodeFSP\.stat\s*\(/.test(scanBody),
-        false,
-        "scanDshUsageFiles must reuse stat returned by findBestSessionFileInDirAsync without redundant NodeFSP.stat()"
-      );
-    });
-
-    NodeTest.it("WallpaperMediaService.ts HTTP serving path contains no synchronous FS calls", () => {
-      const source = stripCommentsPreservingStrings(
-        NodeFS.readFileSync(
-          NodePath.resolve(REPO_ROOT, "apps/daemon/src/wallpapers/WallpaperMediaService.ts"),
-          "utf8"
-        )
-      );
-      for (const forbidden of [
-        "realpathSync",
-        "statSync",
-        "lstatSync",
-        "readFileSync",
-        "readdirSync",
-        "existsSync",
-        "openSync",
-        "readSync"
-      ] as const) {
-        NodeAssert.equal(
-          new RegExp(`\\b${forbidden}\\b`).test(source),
-          false,
-          `WallpaperMediaService.ts must not call synchronous "${forbidden}"`
-        );
-      }
-    });
+        for (const forbidden of [
+          "realpathSync",
+          "statSync",
+          "lstatSync",
+          "readFileSync",
+          "readdirSync",
+          "existsSync",
+          "openSync",
+          "readSync",
+        ] as const) {
+          NodeAssert.equal(
+            new RegExp(`\\b${forbidden}\\b`).test(source),
+            false,
+            `WallpaperMediaService.ts must not call synchronous "${forbidden}"`,
+          );
+        }
+      },
+    );
   });
 
   NodeTest.describe("Dead rule removal & SSOT non-regression guards", () => {
@@ -527,387 +624,502 @@ NodeTest.describe("Architecture Governance Guards", () => {
         "no-mobile-uniwind-theme-escape-hatches",
         "no-mobile-pull-request-glyph-literals",
         "no-ambiguous-detail-navigation",
-        "require-registered-list-scroll"
+        "require-registered-list-scroll",
       ] as const;
       const indexSource = NodeFS.readFileSync(
         NodePath.resolve(REPO_ROOT, "oxlint-plugin-prismux/index.ts"),
-        "utf8"
+        "utf8",
       );
 
       for (const ruleName of retiredRules) {
         NodeAssert.equal(
           indexSource.includes(ruleName),
           false,
-          `Retired rule "${ruleName}" must remain absent from oxlint-plugin-prismux/index.ts`
+          `Retired rule "${ruleName}" must remain absent from oxlint-plugin-prismux/index.ts`,
         );
         NodeAssert.equal(
-          NodeFS.existsSync(NodePath.resolve(REPO_ROOT, `oxlint-plugin-prismux/rules/${ruleName}.ts`)),
+          NodeFS.existsSync(
+            NodePath.resolve(REPO_ROOT, `oxlint-plugin-prismux/rules/${ruleName}.ts`),
+          ),
           false,
-          `Retired rule source "${ruleName}.ts" must remain deleted`
+          `Retired rule source "${ruleName}.ts" must remain deleted`,
         );
         NodeAssert.equal(
-          NodeFS.existsSync(NodePath.resolve(REPO_ROOT, `oxlint-plugin-prismux/rules/${ruleName}.test.ts`)),
+          NodeFS.existsSync(
+            NodePath.resolve(REPO_ROOT, `oxlint-plugin-prismux/rules/${ruleName}.test.ts`),
+          ),
           false,
-          `Retired rule test "${ruleName}.test.ts" must remain deleted`
+          `Retired rule test "${ruleName}.test.ts" must remain deleted`,
         );
       }
     });
 
-    NodeTest.it("packages/memory-core/src/obsidianImport.ts consumes Obsidian directory constants from ObsidianImporter.ts (SSOT)", () => {
-      const obsidianImportSource = stripCommentsPreservingStrings(
-        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "packages/memory-core/src/obsidianImport.ts"), "utf8")
-      );
-      NodeAssert.equal(
-        /\bconst\s+IGNORED_DIRECTORY_NAMES\b/.test(obsidianImportSource),
-        false,
-        "obsidianImport.ts must not duplicate IGNORED_DIRECTORY_NAMES"
-      );
-      NodeAssert.equal(
-        /\bconst\s+PRIVATE_TOP_DIRECTORIES\b/.test(obsidianImportSource),
-        false,
-        "obsidianImport.ts must not duplicate PRIVATE_TOP_DIRECTORIES"
-      );
-      NodeAssert.equal(
-        /\basync\s+function\s+collectMarkdownFiles\b/.test(obsidianImportSource),
-        false,
-        "obsidianImport.ts must not duplicate collectMarkdownFiles"
-      );
-    });
+    NodeTest.it(
+      "packages/memory-core/src/obsidianImport.ts consumes Obsidian directory constants from ObsidianImporter.ts (SSOT)",
+      () => {
+        const obsidianImportSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "packages/memory-core/src/obsidianImport.ts"),
+            "utf8",
+          ),
+        );
+        NodeAssert.equal(
+          /\bconst\s+IGNORED_DIRECTORY_NAMES\b/.test(obsidianImportSource),
+          false,
+          "obsidianImport.ts must not duplicate IGNORED_DIRECTORY_NAMES",
+        );
+        NodeAssert.equal(
+          /\bconst\s+PRIVATE_TOP_DIRECTORIES\b/.test(obsidianImportSource),
+          false,
+          "obsidianImport.ts must not duplicate PRIVATE_TOP_DIRECTORIES",
+        );
+        NodeAssert.equal(
+          /\basync\s+function\s+collectMarkdownFiles\b/.test(obsidianImportSource),
+          false,
+          "obsidianImport.ts must not duplicate collectMarkdownFiles",
+        );
+      },
+    );
   });
 
   NodeTest.describe("G-01 Script test gate zero-orphan guard", () => {
-    NodeTest.it("root package.json test:scripts includes every scripts/__tests__/*.test.ts suite", () => {
-      const testsDir = NodePath.resolve(REPO_ROOT, "scripts/__tests__");
-      const diskSuites = NodeFS.readdirSync(testsDir)
-        .filter((name) => name.endsWith(".test.ts"))
-        .sort();
-      NodeAssert.ok(diskSuites.length >= 5, `Expected at least 5 script test suites, found ${diskSuites.length}`);
-
-      const rootPkg = JSON.parse(
-        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "package.json"), "utf8")
-      ) as { scripts?: Record<string, string> };
-      const testScriptsCmd = rootPkg.scripts?.["test:scripts"] ?? "";
-      NodeAssert.ok(testScriptsCmd.length > 0, "Root package.json must define scripts.test:scripts");
-
-      const missingSuites = diskSuites.filter(
-        (suite) => !testScriptsCmd.includes(`scripts/__tests__/${suite}`)
-      );
-      NodeAssert.deepEqual(
-        missingSuites,
-        [],
-        `Orphan test suites under scripts/__tests__/ are disconnected from root package.json test:scripts: ${missingSuites.join(", ")}`
-      );
-
-      const referencedSuites = [
-        ...testScriptsCmd.matchAll(/scripts\/__tests__\/([A-Za-z0-9._-]+\.test\.ts)/g)
-      ].map((m) => m[1]!);
-      for (const ref of referencedSuites) {
-        NodeAssert.equal(
-          NodeFS.existsSync(NodePath.join(testsDir, ref)),
-          true,
-          `test:scripts references missing test file scripts/__tests__/${ref}`
+    NodeTest.it(
+      "root package.json test:scripts includes every scripts/__tests__/*.test.ts suite",
+      () => {
+        const testsDir = NodePath.resolve(REPO_ROOT, "scripts/__tests__");
+        const diskSuites = NodeFS.readdirSync(testsDir)
+          .filter((name) => name.endsWith(".test.ts"))
+          .sort();
+        NodeAssert.ok(
+          diskSuites.length >= 5,
+          `Expected at least 5 script test suites, found ${diskSuites.length}`,
         );
-      }
-    });
+
+        const rootPkg = JSON.parse(
+          NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "package.json"), "utf8"),
+        ) as { scripts?: Record<string, string> };
+        const testScriptsCmd = rootPkg.scripts?.["test:scripts"] ?? "";
+        NodeAssert.ok(
+          testScriptsCmd.length > 0,
+          "Root package.json must define scripts.test:scripts",
+        );
+
+        const missingSuites = diskSuites.filter(
+          (suite) => !testScriptsCmd.includes(`scripts/__tests__/${suite}`),
+        );
+        NodeAssert.deepEqual(
+          missingSuites,
+          [],
+          `Orphan test suites under scripts/__tests__/ are disconnected from root package.json test:scripts: ${missingSuites.join(", ")}`,
+        );
+
+        const referencedSuites = [
+          ...testScriptsCmd.matchAll(/scripts\/__tests__\/([A-Za-z0-9._-]+\.test\.ts)/g),
+        ].map((m) => m[1]!);
+        for (const ref of referencedSuites) {
+          NodeAssert.equal(
+            NodeFS.existsSync(NodePath.join(testsDir, ref)),
+            true,
+            `test:scripts references missing test file scripts/__tests__/${ref}`,
+          );
+        }
+      },
+    );
   });
 
   NodeTest.describe("Desktop packaging dependency & release ordering guards", () => {
-    NodeTest.it("PRISMUX_DAEMON_WORKSPACE_PACKAGES covers every @prismux/* dependency in apps/daemon/package.json", () => {
-      const daemonPkg = JSON.parse(
-        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "apps/daemon/package.json"), "utf8")
-      ) as { dependencies?: Record<string, string> };
-      const daemonWorkspaceDeps = Object.keys(daemonPkg.dependencies ?? {})
-        .filter((dep) => dep.startsWith("@prismux/"))
-        .map((dep) => dep.slice("@prismux/".length))
-        .sort();
-      NodeAssert.ok(daemonWorkspaceDeps.length > 0, "apps/daemon/package.json should declare @prismux/* deps");
-
-      const buildArtifactSource = stripCommentsPreservingStrings(
-        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "scripts/build-desktop-artifact.ts"), "utf8")
-      );
-      const listMatch = /const\s+PRISMUX_DAEMON_WORKSPACE_PACKAGES\s*=\s*\[([\s\S]*?)\]\s*as\s+const/.exec(
-        buildArtifactSource
-      );
-      NodeAssert.ok(listMatch !== null, "Expected PRISMUX_DAEMON_WORKSPACE_PACKAGES in scripts/build-desktop-artifact.ts");
-
-      const entries = [
-        ...listMatch[1]!.matchAll(/sourceDir:\s*"([^"]+)"\s*,\s*packageName:\s*"([^"]+)"/g)
-      ].map((m) => ({ sourceDir: m[1]!, packageName: m[2]! }));
-      const stagedNames = entries.map((e) => e.packageName).sort();
-
-      const missingFromStager = daemonWorkspaceDeps.filter((dep) => !stagedNames.includes(dep));
-      NodeAssert.deepEqual(
-        missingFromStager,
-        [],
-        `PRISMUX_DAEMON_WORKSPACE_PACKAGES is missing apps/daemon dependencies: ${missingFromStager.join(", ")}`
-      );
-
-      for (const entry of entries) {
-        const pkgJsonPath = NodePath.resolve(REPO_ROOT, "packages", entry.sourceDir, "package.json");
-        NodeAssert.equal(
-          NodeFS.existsSync(pkgJsonPath),
-          true,
-          `PRISMUX_DAEMON_WORKSPACE_PACKAGES points to missing package directory packages/${entry.sourceDir}`
+    NodeTest.it(
+      "PRISMUX_DAEMON_WORKSPACE_PACKAGES covers every @prismux/* dependency in apps/daemon/package.json",
+      () => {
+        const daemonPkg = JSON.parse(
+          NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "apps/daemon/package.json"), "utf8"),
+        ) as { dependencies?: Record<string, string> };
+        const daemonWorkspaceDeps = Object.keys(daemonPkg.dependencies ?? {})
+          .filter((dep) => dep.startsWith("@prismux/"))
+          .map((dep) => dep.slice("@prismux/".length))
+          .sort();
+        NodeAssert.ok(
+          daemonWorkspaceDeps.length > 0,
+          "apps/daemon/package.json should declare @prismux/* deps",
         );
-        const pkg = JSON.parse(NodeFS.readFileSync(pkgJsonPath, "utf8")) as { name?: string };
-        NodeAssert.equal(
-          pkg.name,
-          `@prismux/${entry.packageName}`,
-          `packages/${entry.sourceDir}/package.json name mismatch for staged package "${entry.packageName}"`
+
+        const buildArtifactSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "scripts/build-desktop-artifact.ts"),
+            "utf8",
+          ),
         );
-      }
-    });
+        const listMatch =
+          /const\s+PRISMUX_DAEMON_WORKSPACE_PACKAGES\s*=\s*\[([\s\S]*?)\]\s*as\s+const/.exec(
+            buildArtifactSource,
+          );
+        NodeAssert.ok(
+          listMatch !== null,
+          "Expected PRISMUX_DAEMON_WORKSPACE_PACKAGES in scripts/build-desktop-artifact.ts",
+        );
 
-    NodeTest.it("PRISMUX_DAEMON_EXTRA_RESOURCES stages daemon files before prismux-daemon/node_modules", () => {
-      const buildArtifactSource = stripCommentsPreservingStrings(
-        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "scripts/build-desktop-artifact.ts"), "utf8")
-      );
-      const extraMatch = /export\s+const\s+PRISMUX_DAEMON_EXTRA_RESOURCES\s*=\s*\[([\s\S]*?)\]\s*as\s+const/.exec(
-        buildArtifactSource
-      );
-      NodeAssert.ok(extraMatch !== null, "Expected PRISMUX_DAEMON_EXTRA_RESOURCES in scripts/build-desktop-artifact.ts");
-      const block = extraMatch[1]!;
+        const entries = [
+          ...listMatch[1]!.matchAll(/sourceDir:\s*"([^"]+)"\s*,\s*packageName:\s*"([^"]+)"/g),
+        ].map((m) => ({ sourceDir: m[1]!, packageName: m[2]! }));
+        const stagedNames = entries.map((e) => e.packageName).sort();
 
-      const daemonIdx = block.indexOf('to: "prismux-daemon"');
-      const depsIdx = block.indexOf('to: "prismux-daemon/node_modules"');
-      NodeAssert.ok(daemonIdx >= 0, 'PRISMUX_DAEMON_EXTRA_RESOURCES must include to: "prismux-daemon"');
-      NodeAssert.ok(depsIdx >= 0, 'PRISMUX_DAEMON_EXTRA_RESOURCES must include to: "prismux-daemon/node_modules"');
-      NodeAssert.ok(
-        daemonIdx < depsIdx,
-        'PRISMUX_DAEMON_EXTRA_RESOURCES must copy "prismux-daemon" before "prismux-daemon/node_modules"'
-      );
-      NodeAssert.ok(
-        block.includes('from: "apps/desktop/prod-resources/prismux-daemon-deps"'),
-        "Daemon dependencies must stage from prismux-daemon-deps to bypass electron-builder default node_modules filtering"
-      );
-    });
+        const missingFromStager = daemonWorkspaceDeps.filter((dep) => !stagedNames.includes(dep));
+        NodeAssert.deepEqual(
+          missingFromStager,
+          [],
+          `PRISMUX_DAEMON_WORKSPACE_PACKAGES is missing apps/daemon dependencies: ${missingFromStager.join(", ")}`,
+        );
 
-    NodeTest.it("scripts/release-all.ts packs official plugins and updates official.json before buildPrismuxDesktop", () => {
-      const releaseAllSource = NodeFS.readFileSync(
-        NodePath.resolve(REPO_ROOT, "scripts/release-all.ts"),
-        "utf8"
-      );
-      const runReleaseBody = extractFunctionBody(
-        releaseAllSource,
-        /\bexport\s+function\s+runReleaseAll\([^)]*\)\s*:\s*ReleaseAllResult\s*\{/
-      );
-      const packIdx = runReleaseBody.indexOf("packPlugin(");
-      const desktopIdx = runReleaseBody.indexOf("buildPrismuxDesktop(");
-      NodeAssert.ok(packIdx >= 0, "runReleaseAll must call packPlugin(");
-      NodeAssert.ok(desktopIdx >= 0, "runReleaseAll must call buildPrismuxDesktop(");
-      NodeAssert.ok(
-        packIdx < desktopIdx,
-        "runReleaseAll must pack official plugins (updating catalog/official.json) before buildPrismuxDesktop"
-      );
-    });
+        for (const entry of entries) {
+          const pkgJsonPath = NodePath.resolve(
+            REPO_ROOT,
+            "packages",
+            entry.sourceDir,
+            "package.json",
+          );
+          NodeAssert.equal(
+            NodeFS.existsSync(pkgJsonPath),
+            true,
+            `PRISMUX_DAEMON_WORKSPACE_PACKAGES points to missing package directory packages/${entry.sourceDir}`,
+          );
+          const pkg = JSON.parse(NodeFS.readFileSync(pkgJsonPath, "utf8")) as { name?: string };
+          NodeAssert.equal(
+            pkg.name,
+            `@prismux/${entry.packageName}`,
+            `packages/${entry.sourceDir}/package.json name mismatch for staged package "${entry.packageName}"`,
+          );
+        }
+      },
+    );
+
+    NodeTest.it(
+      "PRISMUX_DAEMON_EXTRA_RESOURCES stages daemon files before prismux-daemon/node_modules",
+      () => {
+        const buildArtifactSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "scripts/build-desktop-artifact.ts"),
+            "utf8",
+          ),
+        );
+        const extraMatch =
+          /export\s+const\s+PRISMUX_DAEMON_EXTRA_RESOURCES\s*=\s*\[([\s\S]*?)\]\s*as\s+const/.exec(
+            buildArtifactSource,
+          );
+        NodeAssert.ok(
+          extraMatch !== null,
+          "Expected PRISMUX_DAEMON_EXTRA_RESOURCES in scripts/build-desktop-artifact.ts",
+        );
+        const block = extraMatch[1]!;
+
+        const daemonIdx = block.indexOf('to: "prismux-daemon"');
+        const depsIdx = block.indexOf('to: "prismux-daemon/node_modules"');
+        NodeAssert.ok(
+          daemonIdx >= 0,
+          'PRISMUX_DAEMON_EXTRA_RESOURCES must include to: "prismux-daemon"',
+        );
+        NodeAssert.ok(
+          depsIdx >= 0,
+          'PRISMUX_DAEMON_EXTRA_RESOURCES must include to: "prismux-daemon/node_modules"',
+        );
+        NodeAssert.ok(
+          daemonIdx < depsIdx,
+          'PRISMUX_DAEMON_EXTRA_RESOURCES must copy "prismux-daemon" before "prismux-daemon/node_modules"',
+        );
+        NodeAssert.ok(
+          block.includes('from: "apps/desktop/prod-resources/prismux-daemon-deps"'),
+          "Daemon dependencies must stage from prismux-daemon-deps to bypass electron-builder default node_modules filtering",
+        );
+      },
+    );
+
+    NodeTest.it(
+      "scripts/release-all.ts packs official plugins and updates official.json before buildPrismuxDesktop",
+      () => {
+        const releaseAllSource = NodeFS.readFileSync(
+          NodePath.resolve(REPO_ROOT, "scripts/release-all.ts"),
+          "utf8",
+        );
+        const runReleaseBody = extractFunctionBody(
+          releaseAllSource,
+          /\bexport\s+function\s+runReleaseAll\([^)]*\)\s*:\s*ReleaseAllResult\s*\{/,
+        );
+        const packIdx = runReleaseBody.indexOf("packPlugin(");
+        const desktopIdx = runReleaseBody.indexOf("buildPrismuxDesktop(");
+        NodeAssert.ok(packIdx >= 0, "runReleaseAll must call packPlugin(");
+        NodeAssert.ok(desktopIdx >= 0, "runReleaseAll must call buildPrismuxDesktop(");
+        NodeAssert.ok(
+          packIdx < desktopIdx,
+          "runReleaseAll must pack official plugins (updating catalog/official.json) before buildPrismuxDesktop",
+        );
+      },
+    );
   });
 
   NodeTest.describe("CI workflow retired-plugin guard", () => {
-    NodeTest.it("publish-github-packages.yml never builds, packs, or publishes retired official plugins", () => {
-      const catalog = JSON.parse(
-        NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, "plugins-official/catalog/official.json"), "utf8")
-      ) as {
-        plugins?: Array<{ id: string }>;
-        retiredPlugins?: Array<{ id: string }>;
-      };
-      const retiredIds = (catalog.retiredPlugins ?? []).map((p) => p.id);
-      NodeAssert.ok(retiredIds.length >= 3, "Expected retiredPlugins entries in catalog/official.json");
-      for (const expectedRetired of ["pet", "ssh", "fishdock-hook"]) {
-        NodeAssert.ok(
-          retiredIds.includes(expectedRetired),
-          `catalog/official.json retiredPlugins must keep "${expectedRetired}" listed`
-        );
-      }
-
-      const workflowPath = NodePath.resolve(REPO_ROOT, ".github/workflows/publish-github-packages.yml");
-      const workflowYaml = NodeFS.readFileSync(workflowPath, "utf8");
-      const pruneMarker = "Prune retired official plugin packages";
-      const pruneIdx = workflowYaml.indexOf(pruneMarker);
-      const activeBuildAndPublishSection = pruneIdx >= 0 ? workflowYaml.slice(0, pruneIdx) : workflowYaml;
-
-      for (const retiredId of retiredIds) {
-        NodeAssert.equal(
-          NodeFS.existsSync(NodePath.resolve(REPO_ROOT, `plugins-official/plugin-${retiredId}`)),
-          false,
-          `Retired official plugin directory plugins-official/plugin-${retiredId} must remain deleted`
-        );
-        const escaped = retiredId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        NodeAssert.equal(
-          new RegExp(`(?:@prismux/plugin-${escaped}|plugins-official/plugin-${escaped}|prismux-plugin-${escaped})\\b`).test(
-            activeBuildAndPublishSection
+    NodeTest.it(
+      "publish-github-packages.yml never builds, packs, or publishes retired official plugins",
+      () => {
+        const catalog = JSON.parse(
+          NodeFS.readFileSync(
+            NodePath.resolve(REPO_ROOT, "plugins-official/catalog/official.json"),
+            "utf8",
           ),
-          false,
-          `Active build/pack/publish steps in publish-github-packages.yml must not reference retired plugin "${retiredId}"`
+        ) as {
+          plugins?: Array<{ id: string }>;
+          retiredPlugins?: Array<{ id: string }>;
+        };
+        const retiredIds = (catalog.retiredPlugins ?? []).map((p) => p.id);
+        NodeAssert.ok(
+          retiredIds.length >= 3,
+          "Expected retiredPlugins entries in catalog/official.json",
         );
-        const forLoops = [...activeBuildAndPublishSection.matchAll(/for\s+id\s+in\s+([^;\n]+)/g)];
-        for (const loopMatch of forLoops) {
-          const loopIds = loopMatch[1]!.trim().split(/\s+/);
-          NodeAssert.equal(
-            loopIds.includes(retiredId),
-            false,
-            `publish-github-packages.yml loop "for id in ${loopMatch[1]!.trim()}" must not contain retired plugin "${retiredId}"`
+        for (const expectedRetired of ["pet", "ssh", "fishdock-hook"]) {
+          NodeAssert.ok(
+            retiredIds.includes(expectedRetired),
+            `catalog/official.json retiredPlugins must keep "${expectedRetired}" listed`,
           );
         }
-      }
-    });
+
+        const workflowPath = NodePath.resolve(
+          REPO_ROOT,
+          ".github/workflows/publish-github-packages.yml",
+        );
+        const workflowYaml = NodeFS.readFileSync(workflowPath, "utf8");
+        const pruneMarker = "Prune retired official plugin packages";
+        const pruneIdx = workflowYaml.indexOf(pruneMarker);
+        const activeBuildAndPublishSection =
+          pruneIdx >= 0 ? workflowYaml.slice(0, pruneIdx) : workflowYaml;
+
+        for (const retiredId of retiredIds) {
+          NodeAssert.equal(
+            NodeFS.existsSync(NodePath.resolve(REPO_ROOT, `plugins-official/plugin-${retiredId}`)),
+            false,
+            `Retired official plugin directory plugins-official/plugin-${retiredId} must remain deleted`,
+          );
+          const escaped = retiredId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          NodeAssert.equal(
+            new RegExp(
+              `(?:@prismux/plugin-${escaped}|plugins-official/plugin-${escaped}|prismux-plugin-${escaped})\\b`,
+            ).test(activeBuildAndPublishSection),
+            false,
+            `Active build/pack/publish steps in publish-github-packages.yml must not reference retired plugin "${retiredId}"`,
+          );
+          const forLoops = [...activeBuildAndPublishSection.matchAll(/for\s+id\s+in\s+([^;\n]+)/g)];
+          for (const loopMatch of forLoops) {
+            const loopIds = loopMatch[1]!.trim().split(/\s+/);
+            NodeAssert.equal(
+              loopIds.includes(retiredId),
+              false,
+              `publish-github-packages.yml loop "for id in ${loopMatch[1]!.trim()}" must not contain retired plugin "${retiredId}"`,
+            );
+          }
+        }
+      },
+    );
   });
 
   NodeTest.describe("AGY & native CLI identity static compliance guards", () => {
-    NodeTest.it("production runtime sources contain zero forbidden private AGY endpoints, IDE credential theft, or CLI identity spoofing", () => {
-      const scanRoots: string[] = [];
-      for (const parent of ["apps", "packages", "plugins-official"] as const) {
-        const parentDir = NodePath.resolve(REPO_ROOT, parent);
-        if (!NodeFS.existsSync(parentDir)) continue;
-        for (const entry of NodeFS.readdirSync(parentDir, { withFileTypes: true })) {
-          if (!entry.isDirectory()) continue;
-          const srcDir = NodePath.join(parentDir, entry.name, "src");
-          if (NodeFS.existsSync(srcDir)) {
-            scanRoots.push(srcDir);
-          }
-        }
-      }
-      NodeAssert.ok(scanRoots.length >= 10, `Expected >= 10 production src directories, found ${scanRoots.length}`);
-
-      const forbiddenPatterns: ReadonlyArray<{ readonly label: string; readonly regex: RegExp }> = [
-        { label: "private cloudcode-pa endpoint", regex: /cloudcode-pa/i },
-        { label: "private v1internal endpoint", regex: /\bv1internal\b/i },
-        { label: "IDE state.vscdb credential theft", regex: /state\.vscdb/i },
-        { label: "private acp_token.json read", regex: /acp_token\.json/i },
-        { label: "Codex originator identity override", regex: /\bCODEX_INTERNAL_ORIGINATOR_OVERRIDE\b/ },
-        {
-          label: "Claude Code hardcoded entrypoint spoofing",
-          regex: /\bCLAUDE_CODE_ENTRYPOINT\s*[:=]\s*["'`]/
-        }
-      ];
-
-      const violations: string[] = [];
-      for (const root of scanRoots) {
-        for (const file of walkProductionTsFiles(root)) {
-          const stripped = stripCommentsPreservingStrings(NodeFS.readFileSync(file, "utf8"));
-          const relPath = NodePath.relative(REPO_ROOT, file).replace(/\\/g, "/");
-          for (const rule of forbiddenPatterns) {
-            if (rule.regex.test(stripped)) {
-              violations.push(`${relPath}: matched forbidden ${rule.label}`);
+    NodeTest.it(
+      "production runtime sources contain zero forbidden private AGY endpoints, IDE credential theft, or CLI identity spoofing",
+      () => {
+        const scanRoots: string[] = [];
+        for (const parent of ["apps", "packages", "plugins-official"] as const) {
+          const parentDir = NodePath.resolve(REPO_ROOT, parent);
+          if (!NodeFS.existsSync(parentDir)) continue;
+          for (const entry of NodeFS.readdirSync(parentDir, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            const srcDir = NodePath.join(parentDir, entry.name, "src");
+            if (NodeFS.existsSync(srcDir)) {
+              scanRoots.push(srcDir);
             }
           }
         }
-      }
+        NodeAssert.ok(
+          scanRoots.length >= 10,
+          `Expected >= 10 production src directories, found ${scanRoots.length}`,
+        );
 
-      NodeAssert.deepEqual(
-        violations,
-        [],
-        `Detected AGY / native CLI identity compliance violations:\n${violations.join("\n")}`
-      );
-    });
-  });
+        const forbiddenPatterns: ReadonlyArray<{ readonly label: string; readonly regex: RegExp }> =
+          [
+            { label: "private cloudcode-pa endpoint", regex: /cloudcode-pa/i },
+            { label: "private v1internal endpoint", regex: /\bv1internal\b/i },
+            { label: "IDE state.vscdb credential theft", regex: /state\.vscdb/i },
+            { label: "private acp_token.json read", regex: /acp_token\.json/i },
+            {
+              label: "Codex originator identity override",
+              regex: /\bCODEX_INTERNAL_ORIGINATOR_OVERRIDE\b/,
+            },
+            {
+              label: "Claude Code hardcoded entrypoint spoofing",
+              regex: /\bCLAUDE_CODE_ENTRYPOINT\s*[:=]\s*["'`]/,
+            },
+          ];
 
-  NodeTest.describe("Brand purity & MCP server namespace static guards", () => {
-    NodeTest.it("forbids FishDockShip paths, T3 Connect / T3 Chat runtime leaks, and non-allowlisted t3-code MCP literals across non-server production sources", () => {
-      // Scoped to non-server packages while w2-server-usage finishes; expand to apps/server, provider-*, source-control-github once merged.
-      const scanDirs = [
-        "apps/web/src",
-        "apps/desktop/src",
-        "apps/daemon/src",
-        "packages/protocol/src",
-        "packages/cordis-kernel/src",
-        "packages/memory-core/src",
-        "packages/sync-vault/src",
-        "packages/prismux-appearance/src",
-        "packages/prismux-wallpaper/src",
-        "packages/contracts/src",
-        "packages/shared/src",
-        "packages/client-runtime/src",
-        "scripts"
-      ] as const;
-
-      const t3CodeMcpAllowlist = new Set<string>([
-        "packages/shared/src/prismuxMcpToolPresentation.ts",
-        "packages/shared/src/themePalettes.ts"
-      ]);
-
-      const globalForbidden: ReadonlyArray<{ readonly label: string; readonly regex: RegExp }> = [
-        { label: "FishDockShip hardcoded path", regex: /\bFishDockShip\b/i },
-        {
-          label: "PRISMUX_CONNECT_NAME pointing to T3 Connect",
-          regex: /\bPRISMUX_CONNECT_NAME\s*=\s*["'`]T3 Connect["'`]/
-        },
-        {
-          label: "user-facing T3 Connect string literal",
-          regex: /["'`][^"'`]*\bT3 Connect\b[^"'`]*["'`]|<T>[^<]*\bT3 Connect\b[^<]*<\/T>/
-        },
-        {
-          label: "user-facing T3 Chat string literal",
-          regex: /["'`][^"'`]*\bT3 Chat\b[^"'`]*["'`]|<T>[^<]*\bT3 Chat\b[^<]*<\/T>/
-        },
-        { label: "retired Cursor Models usage copy", regex: /["'`]Cursor Models["'`]/ },
-        { label: "retired Grok/Composer usage copy", regex: /Grok,\s*Composer,\s*and Auto/ }
-      ];
-
-      const t3CodeMcpForbidden: ReadonlyArray<{ readonly label: string; readonly regex: RegExp }> = [
-        { label: "t3-code MCP server key or prefix", regex: /["'`][^"'`]*\bt3[-_]code\b[^"'`]*["'`]/i },
-        { label: "legacy T3_MCP_* environment variable", regex: /\bT3_MCP_(?:URL|BEARER_TOKEN)\b/ }
-      ];
-
-      const violations: string[] = [];
-      for (const relDir of scanDirs) {
-        const absDir = NodePath.resolve(REPO_ROOT, relDir);
-        if (!NodeFS.existsSync(absDir)) continue;
-        for (const file of walkProductionTsFiles(absDir)) {
-          const relPath = NodePath.relative(REPO_ROOT, file).replace(/\\/g, "/");
-          const stripped = stripCommentsPreservingStrings(NodeFS.readFileSync(file, "utf8"));
-          for (const rule of globalForbidden) {
-            if (rule.regex.test(stripped)) {
-              violations.push(`${relPath}: matched forbidden ${rule.label}`);
-            }
-          }
-          if (!t3CodeMcpAllowlist.has(relPath)) {
-            for (const rule of t3CodeMcpForbidden) {
+        const violations: string[] = [];
+        for (const root of scanRoots) {
+          for (const file of walkProductionTsFiles(root)) {
+            const stripped = stripCommentsPreservingStrings(NodeFS.readFileSync(file, "utf8"));
+            const relPath = NodePath.relative(REPO_ROOT, file).replace(/\\/g, "/");
+            for (const rule of forbiddenPatterns) {
               if (rule.regex.test(stripped)) {
                 violations.push(`${relPath}: matched forbidden ${rule.label}`);
               }
             }
           }
         }
-      }
 
-      NodeAssert.deepEqual(
-        violations,
-        [],
-        `Detected brand purity / MCP namespace violations:\n${violations.join("\n")}`
-      );
-    });
+        NodeAssert.deepEqual(
+          violations,
+          [],
+          `Detected AGY / native CLI identity compliance violations:\n${violations.join("\n")}`,
+        );
+      },
+    );
+  });
 
-    NodeTest.it("requires UI MCP tool display extractors to normalize names via shared prismuxMcpToolPresentation", () => {
-      const overviewSource = stripCommentsPreservingStrings(
-        NodeFS.readFileSync(
-          NodePath.resolve(REPO_ROOT, "apps/web/src/components/overview/sessionOverview.logic.ts"),
-          "utf8"
-        )
-      );
-      NodeAssert.ok(
-        overviewSource.includes("@prismux/core-shared/prismuxMcpToolPresentation"),
-        "sessionOverview.logic.ts must import from @prismux/core-shared/prismuxMcpToolPresentation"
-      );
-      NodeAssert.ok(
-        /\bnormalizePrismuxMcpServerKey\s*\(/.test(overviewSource) &&
-          /\bextractPrismuxMcpBareToolName\s*\(/.test(overviewSource) &&
-          /\bformatPrismuxMcpToolDisplayName\s*\(/.test(overviewSource),
-        "sessionOverview.logic.ts must normalize server keys and tool names via shared prismuxMcpToolPresentation helpers"
-      );
+  NodeTest.describe("Brand purity & MCP server namespace static guards", () => {
+    NodeTest.it(
+      "forbids FishDockShip paths, T3 Connect / T3 Chat / T3 home / t3-code-for-github leaks, and non-allowlisted t3-code MCP literals across the entire repo",
+      () => {
+        const scanDirs = [
+          "apps/web/src",
+          "apps/desktop/src",
+          "apps/daemon/src",
+          "apps/server/src",
+          "packages/protocol/src",
+          "packages/cordis-kernel/src",
+          "packages/memory-core/src",
+          "packages/sync-vault/src",
+          "packages/prismux-appearance/src",
+          "packages/prismux-wallpaper/src",
+          "packages/contracts/src",
+          "packages/shared/src",
+          "packages/client-runtime/src",
+          "packages/provider-core/src",
+          "packages/provider-acp/src",
+          "packages/provider-acp-registry/src",
+          "packages/provider-opencode/src",
+          "packages/provider-pi/src",
+          "packages/provider-testing/src",
+          "packages/source-control-github/src",
+          "scripts",
+        ] as const;
 
-      for (const relPath of [
-        "apps/web/src/components/assets/sessionAssets.logic.ts",
-        "apps/web/src/session-logic.ts"
-      ]) {
-        const source = stripCommentsPreservingStrings(
-          NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, relPath), "utf8")
+        // Explicit read-only legacy compatibility decoder & reserved ID allowlist:
+        // - prismuxMcpToolPresentation.ts / themePalettes.ts: UI legacy MCP display & reserved theme IDs
+        // - CodexAdapterV2.ts / runtimeModel.ts: historical t3-code* replay server key normalizers
+        const t3CodeMcpAllowlist = new Set<string>([
+          "packages/shared/src/prismuxMcpToolPresentation.ts",
+          "packages/shared/src/themePalettes.ts",
+          "apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts",
+          "packages/provider-acp/src/server/runtimeModel.ts",
+        ]);
+
+        const globalForbidden: ReadonlyArray<{ readonly label: string; readonly regex: RegExp }> = [
+          { label: "FishDockShip hardcoded path", regex: /\bFishDockShip\b/i },
+          {
+            label: "PRISMUX_CONNECT_NAME pointing to T3 Connect",
+            regex: /\bPRISMUX_CONNECT_NAME\s*=\s*["'`]T3 Connect["'`]/,
+          },
+          {
+            label: "user-facing T3 Connect string literal",
+            regex: /["'`][^"'`]*\bT3 Connect\b[^"'`]*["'`]|<T>[^<]*\bT3 Connect\b[^<]*<\/T>/,
+          },
+          {
+            label: "user-facing T3 Chat string literal",
+            regex: /["'`][^"'`]*\bT3 Chat\b[^"'`]*["'`]|<T>[^<]*\bT3 Chat\b[^<]*<\/T>/,
+          },
+          {
+            label: "user-facing T3 home string literal",
+            regex: /["'`][^"'`]*\bT3 home\b[^"'`]*["'`]/i,
+          },
+          { label: "retired t3-code-for-github GitHub App URL", regex: /t3-code-for-github/i },
+          { label: "retired Cursor Models usage copy", regex: /["'`]Cursor Models["'`]/ },
+          { label: "retired Grok/Composer usage copy", regex: /Grok,\s*Composer,\s*and Auto/ },
+        ];
+
+        const t3CodeMcpForbidden: ReadonlyArray<{
+          readonly label: string;
+          readonly regex: RegExp;
+        }> = [
+          {
+            label: "t3-code MCP server key or prefix",
+            regex: /["'`][^"'`]*\bt3[-_]code\b[^"'`]*["'`]/i,
+          },
+          { label: "t3-code.* pattern literal", regex: /\bt3[-_]code\b/i },
+          {
+            label: "legacy T3_MCP_* environment variable",
+            regex: /\bT3_MCP_(?:URL|BEARER_TOKEN)\b/,
+          },
+        ];
+
+        const violations: string[] = [];
+        for (const relDir of scanDirs) {
+          const absDir = NodePath.resolve(REPO_ROOT, relDir);
+          if (!NodeFS.existsSync(absDir)) continue;
+          for (const file of walkProductionTsFiles(absDir)) {
+            const relPath = NodePath.relative(REPO_ROOT, file).replace(/\\/g, "/");
+            const stripped = stripCommentsPreservingStrings(NodeFS.readFileSync(file, "utf8"));
+            for (const rule of globalForbidden) {
+              if (rule.regex.test(stripped)) {
+                violations.push(`${relPath}: matched forbidden ${rule.label}`);
+              }
+            }
+            if (!t3CodeMcpAllowlist.has(relPath)) {
+              for (const rule of t3CodeMcpForbidden) {
+                if (rule.regex.test(stripped)) {
+                  violations.push(`${relPath}: matched forbidden ${rule.label}`);
+                }
+              }
+            }
+          }
+        }
+
+        NodeAssert.deepEqual(
+          violations,
+          [],
+          `Detected brand purity / MCP namespace violations:\n${violations.join("\n")}`,
+        );
+      },
+    );
+
+    NodeTest.it(
+      "requires UI MCP tool display extractors to normalize names via shared prismuxMcpToolPresentation",
+      () => {
+        const overviewSource = stripCommentsPreservingStrings(
+          NodeFS.readFileSync(
+            NodePath.resolve(
+              REPO_ROOT,
+              "apps/web/src/components/overview/sessionOverview.logic.ts",
+            ),
+            "utf8",
+          ),
         );
         NodeAssert.ok(
-          source.includes("@prismux/core-shared/prismuxMcpToolPresentation") &&
-            /\bformatPrismuxMcpToolDisplayName\s*\(/.test(source),
-          `${relPath} must normalize MCP tool names via formatPrismuxMcpToolDisplayName()`
+          overviewSource.includes("@prismux/core-shared/prismuxMcpToolPresentation"),
+          "sessionOverview.logic.ts must import from @prismux/core-shared/prismuxMcpToolPresentation",
         );
-      }
-    });
+        NodeAssert.ok(
+          /\bnormalizePrismuxMcpServerKey\s*\(/.test(overviewSource) &&
+            /\bextractPrismuxMcpBareToolName\s*\(/.test(overviewSource) &&
+            /\bformatPrismuxMcpToolDisplayName\s*\(/.test(overviewSource),
+          "sessionOverview.logic.ts must normalize server keys and tool names via shared prismuxMcpToolPresentation helpers",
+        );
+
+        for (const relPath of [
+          "apps/web/src/components/assets/sessionAssets.logic.ts",
+          "apps/web/src/session-logic.ts",
+        ]) {
+          const source = stripCommentsPreservingStrings(
+            NodeFS.readFileSync(NodePath.resolve(REPO_ROOT, relPath), "utf8"),
+          );
+          NodeAssert.ok(
+            source.includes("@prismux/core-shared/prismuxMcpToolPresentation") &&
+              /\bformatPrismuxMcpToolDisplayName\s*\(/.test(source),
+            `${relPath} must normalize MCP tool names via formatPrismuxMcpToolDisplayName()`,
+          );
+        }
+      },
+    );
   });
 });

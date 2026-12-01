@@ -16,7 +16,6 @@
  */
 
 import {
-  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -26,7 +25,7 @@ import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-} from 'react';
+} from "react";
 import {
   computeReasoningEffortStopProgress,
   computeReasoningRunnerVisualScale,
@@ -37,7 +36,7 @@ import {
   type NormalizedReasoningEffortOption,
   type ReasoningEffortLocale,
   type ReasoningEffortOption,
-} from './effortLevels.js';
+} from "./effortLevels.js";
 import {
   detectReasoningModelFamily,
   getCachedReasoningRunnerSprite,
@@ -52,14 +51,14 @@ import {
   resolveReasoningSliderAppearance,
   type ReasoningModelFamily,
   type ReasoningRunnerPreference,
-} from './modelThemeMeta.js';
+} from "./modelThemeMeta.js";
 import {
   createReasoningRadiationClock,
   detectReasoningSliderDarkPolarity,
   drawReasoningRadiation,
   stepReasoningRadiationClock,
   type ReasoningRadiationState,
-} from './radiation.js';
+} from "./radiation.js";
 
 export interface PrismuxReasoningEffortSliderProps {
   /** Model identifier (e.g. "claude-opus-4-6", "gpt-5.4-codex", "gemini-2.5-pro", "grok-4"). */
@@ -115,13 +114,13 @@ function clampContinuousIndex(raw: number, count: number): number {
 }
 
 function isGpuDisabledOnDocument(doc?: Document | null): boolean {
-  const target = doc ?? (typeof document !== 'undefined' ? document : null);
+  const target = doc ?? (typeof document !== "undefined" ? document : null);
   if (!target) return false;
   const root = target.documentElement;
   return (
-    root.getAttribute('data-pmx-gpu') === '0' ||
-    root.getAttribute('data-prismux-gpu') === '0' ||
-    root.getAttribute('data-pmx-reduced-motion') === '1'
+    root.getAttribute("data-pmx-gpu") === "0" ||
+    root.getAttribute("data-prismux-gpu") === "0" ||
+    root.getAttribute("data-pmx-reduced-motion") === "1"
   );
 }
 
@@ -137,7 +136,7 @@ export function PrismuxReasoningEffortSlider({
   onChange,
   onPreviewChange,
   disabled = false,
-  locale = 'zh',
+  locale = "zh",
   label,
   showStops = true,
   showRunner = true,
@@ -155,7 +154,7 @@ export function PrismuxReasoningEffortSlider({
     if (runnerPreference !== undefined) {
       return normalizeReasoningRunnerPreference(runnerPreference);
     }
-    return showRunner ? 'auto' : 'off';
+    return showRunner ? "auto" : "off";
   }, [runnerPreference, showRunner]);
 
   const resolvedAppearance = useMemo(
@@ -170,25 +169,24 @@ export function PrismuxReasoningEffortSlider({
   const normalizedSizePercent = normalizeReasoningRunnerSizePercent(runnerSizePercent);
   const runnerVisualScale = computeReasoningRunnerVisualScale(normalizedSizePercent, compact);
 
-  const [runnerSpriteUrl, setRunnerSpriteUrl] = useState<string | null>(() =>
-    activeRunnerId ? getCachedReasoningRunnerSprite(activeRunnerId) : null,
-  );
+  const cachedSpriteUrl = activeRunnerId ? getCachedReasoningRunnerSprite(activeRunnerId) : null;
+  const [loadedSprite, setLoadedSprite] = useState<{
+    readonly runnerId: string;
+    readonly url: string;
+  } | null>(null);
+  const runnerSpriteUrl =
+    cachedSpriteUrl ?? (loadedSprite?.runnerId === activeRunnerId ? loadedSprite.url : null);
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- dynamically loads the selected 16-frame WebP sprite chunk outside React render
   useEffect(() => {
-    if (!activeRunnerId) {
-      setRunnerSpriteUrl(null);
-      return;
-    }
-    const cached = getCachedReasoningRunnerSprite(activeRunnerId);
-    if (cached) {
-      setRunnerSpriteUrl(cached);
+    if (!activeRunnerId || cachedSpriteUrl) {
       return;
     }
     let cancelled = false;
     void loadReasoningRunnerSprite(activeRunnerId)
       .then((url) => {
         if (!cancelled) {
-          setRunnerSpriteUrl(url);
+          setLoadedSprite({ runnerId: activeRunnerId, url });
         }
       })
       .catch(() => {
@@ -197,17 +195,14 @@ export function PrismuxReasoningEffortSlider({
     return () => {
       cancelled = true;
     };
-  }, [activeRunnerId]);
+  }, [activeRunnerId, cachedSpriteUrl]);
 
   const stops: readonly NormalizedReasoningEffortOption[] = useMemo(
     () => normalizeReasoningEffortOptions(options, detectedFamily, locale),
     [detectedFamily, locale, options],
   );
 
-  const committedIndex = useMemo(
-    () => resolveEffortStopIndex(stops, value),
-    [stops, value],
-  );
+  const committedIndex = useMemo(() => resolveEffortStopIndex(stops, value), [stops, value]);
 
   // Continuous float in [0, stopCount - 1] during pointer drag; exact integer stop at rest.
   const [previewValue, setPreviewValue] = useState<number>(committedIndex);
@@ -216,37 +211,27 @@ export function PrismuxReasoningEffortSlider({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const knobRef = useRef<HTMLSpanElement>(null);
-  const themeFamilyRef = useRef<ReasoningModelFamily>(activeFamily);
-  themeFamilyRef.current = activeFamily;
-
-  const stopsRef = useRef(stops);
-  stopsRef.current = stops;
-
-  const previewValueRef = useRef(previewValue);
-  previewValueRef.current = previewValue;
-
-  const lastSnappedPreviewIdxRef = useRef(committedIndex);
-
-  const committedIndexRef = useRef(committedIndex);
-  committedIndexRef.current = committedIndex;
-
-  const draggingRef = useRef(false);
-  const pointerActiveRef = useRef(false);
-  const activePointerIdRef = useRef<number | null>(null);
-
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
-
-  const onPreviewChangeRef = useRef(onPreviewChange);
-  onPreviewChangeRef.current = onPreviewChange;
 
   const thumbInsetPx = getReasoningEffortThumbInsetPx({
     showRunner: effectiveShowRunner,
     compact,
     runnerSizePercent: normalizedSizePercent,
   });
-  const thumbInsetPxRef = useRef(thumbInsetPx);
-  thumbInsetPxRef.current = thumbInsetPx;
+
+  const latestRef = useRef({
+    activeFamily,
+    stops,
+    committedIndex,
+    thumbInsetPx,
+    onChange,
+    onPreviewChange,
+  });
+
+  const previewValueRef = useRef(committedIndex);
+  const lastSnappedPreviewIdxRef = useRef(committedIndex);
+  const draggingRef = useRef(false);
+  const pointerActiveRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
 
   const radiationRef = useRef<ReasoningRadiationState>({
     progress: computeReasoningEffortStopProgress(committedIndex, stops.length),
@@ -256,14 +241,15 @@ export function PrismuxReasoningEffortSlider({
     showRunner: effectiveShowRunner,
   });
   const redrawRef = useRef<(() => void) | null>(null);
-
-  // Sync external value changes when not actively dragging
-  useEffect(() => {
-    if (draggingRef.current) return;
-    previewValueRef.current = committedIndex;
-    lastSnappedPreviewIdxRef.current = committedIndex;
-    setPreviewValue(committedIndex);
-  }, [committedIndex]);
+  const windowPointerHandlersRef = useRef<{
+    onMove: (event: PointerEvent) => void;
+    onUp: (event: PointerEvent) => void;
+    onCancel: (event: PointerEvent) => void;
+  }>({
+    onMove: () => {},
+    onUp: () => {},
+    onCancel: () => {},
+  });
 
   const stopCount = stops.length;
   const effectiveValue = dragging ? previewValue : committedIndex;
@@ -272,10 +258,13 @@ export function PrismuxReasoningEffortSlider({
   const progressRatio = computeReasoningEffortStopProgress(effectiveValue, stopCount);
   const progressPercent = progressRatio * 100;
   const isMin = stopCount >= 1 && effectiveIndex === 0 && progressRatio <= 1e-4;
-  const isTop = stopCount >= 2 && (dragging ? progressRatio >= 1 - 1e-4 : effectiveIndex === stopCount - 1);
+  const isTop =
+    stopCount >= 2 && (dragging ? progressRatio >= 1 - 1e-4 : effectiveIndex === stopCount - 1);
   const interactive = !disabled && stopCount >= 2;
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- pushes slider progress and theme changes into imperative 2D canvas state
   useEffect(() => {
+    latestRef.current.activeFamily = activeFamily;
     radiationRef.current.progress = progressRatio;
     radiationRef.current.dragging = dragging;
     radiationRef.current.thumbInsetPx = thumbInsetPx;
@@ -285,13 +274,14 @@ export function PrismuxReasoningEffortSlider({
   }, [activeFamily, dragging, effectiveShowRunner, isTop, progressRatio, thumbInsetPx]);
 
   // Web Animations API frame-continuous speed-up: accelerates 720ms -> 420ms on drag without frame jump.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- adjusts running CSS animation playbackRate via Web Animations API
   useLayoutEffect(() => {
     const knob = knobRef.current;
-    if (!knob || !effectiveShowRunner || typeof knob.getAnimations !== 'function') return;
+    if (!knob || !effectiveShowRunner || typeof knob.getAnimations !== "function") return;
 
     const mq =
-      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
         : null;
 
     const updatePlaybackRate = () => {
@@ -299,9 +289,9 @@ export function PrismuxReasoningEffortSlider({
       const animations = knob.getAnimations();
       const runnerAnim = animations.find(
         (candidate) =>
-          'animationName' in candidate && candidate.animationName === 'pmx-re-runner-run',
+          "animationName" in candidate && candidate.animationName === "pmx-re-runner-run",
       );
-      if (runnerAnim && typeof runnerAnim.updatePlaybackRate === 'function') {
+      if (runnerAnim && typeof runnerAnim.updatePlaybackRate === "function") {
         runnerAnim.updatePlaybackRate(
           dragging ? REASONING_RUNNER_LOOP_MS / REASONING_RUNNER_DRAG_LOOP_MS : 1,
         );
@@ -309,24 +299,25 @@ export function PrismuxReasoningEffortSlider({
     };
 
     updatePlaybackRate();
-    if (mq && typeof mq.addEventListener === 'function') {
-      mq.addEventListener('change', updatePlaybackRate);
-      return () => mq.removeEventListener('change', updatePlaybackRate);
+    if (mq && typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", updatePlaybackRate);
+      return () => mq.removeEventListener("change", updatePlaybackRate);
     }
     return undefined;
-  }, [activeRunnerId, dragging, effectiveShowRunner, runnerSpriteUrl]);
+  }, [dragging, effectiveShowRunner]);
 
   // Phase-continuous pixel-matrix radiation & 5-row drag-trail canvas lifecycle
   // with strict reduced-motion, no-GPU, offscreen IntersectionObserver, and tab-hidden 0-FPS degradation.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- manages 2D canvas animation loop and Resize/Intersection/Mutation observers until unmount
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext("2d");
     if (!context) return;
 
     const mq =
-      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
         : null;
 
     let width = 1;
@@ -334,23 +325,20 @@ export function PrismuxReasoningEffortSlider({
     let frameId = 0;
     let isVisible = true;
     const clock = createReasoningRadiationClock();
-    let lastNow = typeof performance !== 'undefined' ? performance.now() : 0;
+    let lastNow = typeof performance !== "undefined" ? performance.now() : 0;
 
     const isStaticMode = (): boolean => Boolean(mq?.matches) || isGpuDisabledOnDocument();
 
     const shouldAnimate = (): boolean => {
       if (!isVisible) return false;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
       if (isStaticMode()) return false;
-      return typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function';
+      return typeof window !== "undefined" && typeof window.requestAnimationFrame === "function";
     };
 
     const resize = (): void => {
       const bounds = canvas.getBoundingClientRect();
-      const dpr = Math.min(
-        typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
-        2,
-      );
+      const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
       width = Math.max(1, bounds.width);
       height = Math.max(1, bounds.height);
       canvas.width = Math.max(1, Math.round(width * dpr));
@@ -374,7 +362,7 @@ export function PrismuxReasoningEffortSlider({
           particleDistance: clock.particleDistance,
           dragAmount: clock.dragAmount,
         },
-        themeFamilyRef.current,
+        latestRef.current.activeFamily,
         detectReasoningSliderDarkPolarity(),
       );
     };
@@ -382,8 +370,8 @@ export function PrismuxReasoningEffortSlider({
     const stopLoop = (): void => {
       if (
         frameId !== 0 &&
-        typeof window !== 'undefined' &&
-        typeof window.cancelAnimationFrame === 'function'
+        typeof window !== "undefined" &&
+        typeof window.cancelAnimationFrame === "function"
       ) {
         window.cancelAnimationFrame(frameId);
       }
@@ -401,7 +389,7 @@ export function PrismuxReasoningEffortSlider({
 
     const syncLoop = (): void => {
       stopLoop();
-      const now = typeof performance !== 'undefined' ? performance.now() : 1200;
+      const now = typeof performance !== "undefined" ? performance.now() : 1200;
       lastNow = now;
       drawFrame(now);
       if (shouldAnimate()) {
@@ -410,17 +398,17 @@ export function PrismuxReasoningEffortSlider({
     };
 
     let resizeObserver: ResizeObserver | undefined;
-    if (typeof ResizeObserver === 'function') {
+    if (typeof ResizeObserver === "function") {
       resizeObserver = new ResizeObserver(() => {
         resize();
-        const now = typeof performance !== 'undefined' ? performance.now() : 1200;
+        const now = typeof performance !== "undefined" ? performance.now() : 1200;
         drawFrame(now);
       });
       resizeObserver.observe(canvas);
     }
 
     let intersectionObserver: IntersectionObserver | undefined;
-    if (typeof IntersectionObserver === 'function') {
+    if (typeof IntersectionObserver === "function") {
       intersectionObserver = new IntersectionObserver((entries) => {
         const entry = entries[entries.length - 1];
         if (!entry) return;
@@ -437,36 +425,36 @@ export function PrismuxReasoningEffortSlider({
     }
 
     let docObserver: MutationObserver | undefined;
-    if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
+    if (typeof MutationObserver === "function" && typeof document !== "undefined") {
       docObserver = new MutationObserver(() => {
         syncLoop();
       });
       docObserver.observe(document.documentElement, {
         attributes: true,
         attributeFilter: [
-          'class',
-          'data-pmx-theme',
-          'data-pmx-glass',
-          'data-pmx-gpu',
-          'data-prismux-gpu',
-          'data-pmx-reduced-motion',
+          "class",
+          "data-pmx-theme",
+          "data-pmx-glass",
+          "data-pmx-gpu",
+          "data-prismux-gpu",
+          "data-pmx-reduced-motion",
         ],
       });
     }
 
     const handleVisibilityChange = () => syncLoop();
-    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-      document.addEventListener('visibilitychange', handleVisibilityChange);
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
     }
 
     const handleMqChange = () => syncLoop();
-    if (mq && typeof mq.addEventListener === 'function') {
-      mq.addEventListener('change', handleMqChange);
+    if (mq && typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", handleMqChange);
     }
 
     redrawRef.current = () => {
       if (isStaticMode() || frameId === 0) {
-        const now = typeof performance !== 'undefined' ? performance.now() : 1200;
+        const now = typeof performance !== "undefined" ? performance.now() : 1200;
         drawFrame(now);
       }
     };
@@ -479,47 +467,49 @@ export function PrismuxReasoningEffortSlider({
       resizeObserver?.disconnect();
       intersectionObserver?.disconnect();
       docObserver?.disconnect();
-      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
-        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
       }
-      if (mq && typeof mq.removeEventListener === 'function') {
-        mq.removeEventListener('change', handleMqChange);
+      if (mq && typeof mq.removeEventListener === "function") {
+        mq.removeEventListener("change", handleMqChange);
       }
       redrawRef.current = null;
     };
   }, []);
 
-  const commitIndex = useCallback((rawIndex: number) => {
-    const list = stopsRef.current;
+  const commitIndex = (rawIndex: number) => {
+    const {
+      stops: list,
+      onChange: handleOnChange,
+      onPreviewChange: handleOnPreviewChange,
+    } = latestRef.current;
     if (list.length === 0) return;
     const nextIdx = clampStopIndex(rawIndex, list.length);
     const nextStop = list[nextIdx];
     previewValueRef.current = nextIdx;
     lastSnappedPreviewIdxRef.current = nextIdx;
     setPreviewValue(nextIdx);
-    onPreviewChangeRef.current?.(null);
+    handleOnPreviewChange?.(null);
     if (nextStop) {
-      onChangeRef.current?.(nextStop.value);
+      handleOnChange?.(nextStop.value);
     }
-  }, []);
+  };
 
-  const continuousIndexFromClientX = useCallback(
-    (input: HTMLInputElement, clientX: number): number => {
-      const list = stopsRef.current;
-      const bounds = input.getBoundingClientRect();
-      if (bounds.width <= 0 || list.length < 2) return previewValueRef.current;
-      return resolveReasoningEffortContinuousIndexFromPointer(
-        clientX,
-        bounds,
-        list.length,
-        thumbInsetPxRef.current,
-      );
-    },
-    [],
-  );
+  const continuousIndexFromClientX = (input: HTMLInputElement, clientX: number): number => {
+    const {
+      stops: list,
+      committedIndex: currentCommitted,
+      thumbInsetPx: insetPx,
+    } = latestRef.current;
+    const bounds = input.getBoundingClientRect();
+    if (bounds.width <= 0 || list.length < 2) {
+      return draggingRef.current ? previewValueRef.current : currentCommitted;
+    }
+    return resolveReasoningEffortContinuousIndexFromPointer(clientX, bounds, list.length, insetPx);
+  };
 
-  const updateContinuousPreview = useCallback((rawValue: number) => {
-    const list = stopsRef.current;
+  const updateContinuousPreview = (rawValue: number) => {
+    const { stops: list, onPreviewChange: handleOnPreviewChange } = latestRef.current;
     const clamped = clampContinuousIndex(rawValue, list.length);
     previewValueRef.current = clamped;
     setPreviewValue(clamped);
@@ -528,76 +518,93 @@ export function PrismuxReasoningEffortSlider({
       lastSnappedPreviewIdxRef.current = snapped;
       const stop = list[snapped];
       if (stop) {
-        onPreviewChangeRef.current?.(stop.value);
+        handleOnPreviewChange?.(stop.value);
       }
     }
-  }, []);
+  };
 
-  const finishDragging = useCallback(
-    (input: HTMLInputElement, pointerId?: number, clientX?: number) => {
-      if (!pointerActiveRef.current) return;
-      if (pointerId !== undefined && activePointerIdRef.current !== pointerId) return;
-      const raw =
-        clientX === undefined
-          ? previewValueRef.current
-          : continuousIndexFromClientX(input, clientX);
-      pointerActiveRef.current = false;
-      activePointerIdRef.current = null;
-      draggingRef.current = false;
-      setDragging(false);
-      if (pointerId !== undefined && typeof input.hasPointerCapture === 'function') {
-        try {
-          if (input.hasPointerCapture(pointerId)) {
-            input.releasePointerCapture(pointerId);
-          }
-        } catch {
-          // Ignore release failures when element unmounts mid-gesture.
-        }
-      }
-      commitIndex(raw);
-    },
-    [commitIndex, continuousIndexFromClientX],
-  );
-
-  const cancelDragging = useCallback(() => {
+  const finishDragging = (input: HTMLInputElement, pointerId?: number, clientX?: number) => {
     if (!pointerActiveRef.current) return;
+    if (pointerId !== undefined && activePointerIdRef.current !== pointerId) return;
+    const raw =
+      clientX === undefined ? previewValueRef.current : continuousIndexFromClientX(input, clientX);
     pointerActiveRef.current = false;
     activePointerIdRef.current = null;
     draggingRef.current = false;
     setDragging(false);
-    previewValueRef.current = committedIndexRef.current;
-    lastSnappedPreviewIdxRef.current = committedIndexRef.current;
-    setPreviewValue(committedIndexRef.current);
-    onPreviewChangeRef.current?.(null);
-  }, []);
+    if (pointerId !== undefined && typeof input.hasPointerCapture === "function") {
+      try {
+        if (input.hasPointerCapture(pointerId)) {
+          input.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore release failures when element unmounts mid-gesture.
+      }
+    }
+    commitIndex(raw);
+  };
+
+  const cancelDragging = () => {
+    if (!pointerActiveRef.current) return;
+    const { committedIndex: currentCommitted, onPreviewChange: handleOnPreviewChange } =
+      latestRef.current;
+    pointerActiveRef.current = false;
+    activePointerIdRef.current = null;
+    draggingRef.current = false;
+    setDragging(false);
+    previewValueRef.current = currentCommitted;
+    lastSnappedPreviewIdxRef.current = currentCommitted;
+    setPreviewValue(currentCommitted);
+    handleOnPreviewChange?.(null);
+  };
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps imperative window pointer listeners aligned with latest props and callbacks
+  useLayoutEffect(() => {
+    latestRef.current = {
+      activeFamily,
+      stops,
+      committedIndex,
+      thumbInsetPx,
+      onChange,
+      onPreviewChange,
+    };
+    windowPointerHandlersRef.current = {
+      onMove: (event: PointerEvent) => {
+        if (!pointerActiveRef.current || activePointerIdRef.current !== event.pointerId) return;
+        const input = inputRef.current;
+        if (!input) return;
+        updateContinuousPreview(continuousIndexFromClientX(input, event.clientX));
+      },
+      onUp: (event: PointerEvent) => {
+        const input = inputRef.current;
+        if (!input) return;
+        finishDragging(input, event.pointerId, event.clientX);
+      },
+      onCancel: (event: PointerEvent) => {
+        if (activePointerIdRef.current !== event.pointerId) return;
+        cancelDragging();
+      },
+    };
+  });
 
   // Window-level capture fallback ensures drags complete cleanly even outside the popover bounds
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- attaches window-level pointer capture listeners until unmount
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handlePointerMove = (event: PointerEvent) => {
-      if (!pointerActiveRef.current || activePointerIdRef.current !== event.pointerId) return;
-      const input = inputRef.current;
-      if (!input) return;
-      updateContinuousPreview(continuousIndexFromClientX(input, event.clientX));
-    };
-    const handlePointerUp = (event: PointerEvent) => {
-      const input = inputRef.current;
-      if (!input) return;
-      finishDragging(input, event.pointerId, event.clientX);
-    };
-    const handlePointerCancel = (event: PointerEvent) => {
-      if (activePointerIdRef.current !== event.pointerId) return;
-      cancelDragging();
-    };
-    window.addEventListener('pointermove', handlePointerMove, true);
-    window.addEventListener('pointerup', handlePointerUp, true);
-    window.addEventListener('pointercancel', handlePointerCancel, true);
+    if (typeof window === "undefined") return;
+    const handlePointerMove = (event: PointerEvent) =>
+      windowPointerHandlersRef.current.onMove(event);
+    const handlePointerUp = (event: PointerEvent) => windowPointerHandlersRef.current.onUp(event);
+    const handlePointerCancel = (event: PointerEvent) =>
+      windowPointerHandlersRef.current.onCancel(event);
+    window.addEventListener("pointermove", handlePointerMove, true);
+    window.addEventListener("pointerup", handlePointerUp, true);
+    window.addEventListener("pointercancel", handlePointerCancel, true);
     return () => {
-      window.removeEventListener('pointermove', handlePointerMove, true);
-      window.removeEventListener('pointerup', handlePointerUp, true);
-      window.removeEventListener('pointercancel', handlePointerCancel, true);
+      window.removeEventListener("pointermove", handlePointerMove, true);
+      window.removeEventListener("pointerup", handlePointerUp, true);
+      window.removeEventListener("pointercancel", handlePointerCancel, true);
     };
-  }, [cancelDragging, continuousIndexFromClientX, finishDragging, updateContinuousPreview]);
+  }, []);
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLInputElement>) => {
     if (!interactive) return;
@@ -607,9 +614,11 @@ export function PrismuxReasoningEffortSlider({
     pointerActiveRef.current = true;
     activePointerIdRef.current = event.pointerId;
     draggingRef.current = true;
+    lastSnappedPreviewIdxRef.current = committedIndex;
+    previewValueRef.current = committedIndex;
     setDragging(true);
     updateContinuousPreview(continuousIndexFromClientX(input, event.clientX));
-    if (typeof input.setPointerCapture === 'function') {
+    if (typeof input.setPointerCapture === "function") {
       try {
         if (!input.hasPointerCapture(event.pointerId)) {
           input.setPointerCapture(event.pointerId);
@@ -624,13 +633,13 @@ export function PrismuxReasoningEffortSlider({
     if (!interactive) return;
     const current = clampStopIndex(effectiveValue, stopCount);
     let target: number | undefined;
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowDown' || event.key === 'PageDown') {
+    if (event.key === "ArrowLeft" || event.key === "ArrowDown" || event.key === "PageDown") {
       target = Math.max(0, current - 1);
-    } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'PageUp') {
+    } else if (event.key === "ArrowRight" || event.key === "ArrowUp" || event.key === "PageUp") {
       target = Math.min(stopCount - 1, current + 1);
-    } else if (event.key === 'Home') {
+    } else if (event.key === "Home") {
       target = 0;
-    } else if (event.key === 'End') {
+    } else if (event.key === "End") {
       target = stopCount - 1;
     }
     if (target === undefined) return;
@@ -640,52 +649,52 @@ export function PrismuxReasoningEffortSlider({
   };
 
   const resolvedHeaderLabel =
-    label === undefined ? (locale === 'en' ? 'Reasoning effort' : '推理强度') : label;
+    label === undefined ? (locale === "en" ? "Reasoning effort" : "推理强度") : label;
   const resolvedAriaLabel =
     ariaLabel ??
     (resolvedHeaderLabel
       ? `${resolvedHeaderLabel} (${theme.displayName})`
-      : locale === 'en'
+      : locale === "en"
         ? `Reasoning effort (${theme.displayName})`
         : `推理强度 (${theme.displayName})`);
 
   const rootStyle = {
-    '--pmx-progress': String(progressRatio),
-    '--pmx-thumb-inset': `${thumbInsetPx}px`,
-    '--pmx-re-progress': `${progressPercent}%`,
-    '--pmx-re-fill': isTop ? '100%' : 'var(--pmx-re-anchor)',
-    '--pmx-re-count': String(Math.max(1, stopCount)),
-    '--pmx-re-sprite': runnerSpriteUrl ? `url("${runnerSpriteUrl}")` : 'none',
-    '--pmx-re-runner-frames': String(REASONING_RUNNER_FRAME_COUNT),
-    '--pmx-re-runner-scale': String(runnerVisualScale),
-    '--pmx-re-accent-light': theme.accentLight,
-    '--pmx-re-accent-dark': theme.accentDark,
+    "--pmx-progress": String(progressRatio),
+    "--pmx-thumb-inset": `${thumbInsetPx}px`,
+    "--pmx-re-progress": `${progressPercent}%`,
+    "--pmx-re-fill": isTop ? "100%" : "var(--pmx-re-anchor)",
+    "--pmx-re-count": String(Math.max(1, stopCount)),
+    "--pmx-re-sprite": runnerSpriteUrl ? `url("${runnerSpriteUrl}")` : "none",
+    "--pmx-re-runner-frames": String(REASONING_RUNNER_FRAME_COUNT),
+    "--pmx-re-runner-scale": String(runnerVisualScale),
+    "--pmx-re-accent-light": theme.accentLight,
+    "--pmx-re-accent-dark": theme.accentDark,
   } as CSSProperties;
 
   const rootClassName = [
-    'pmx-re-root',
-    effectiveShowRunner ? 'is-runner' : 'is-orb',
-    compact ? 'is-compact' : '',
-    dragging ? 'is-dragging' : '',
-    disabled ? 'is-disabled' : '',
-    className ?? '',
+    "pmx-re-root",
+    effectiveShowRunner ? "is-runner" : "is-orb",
+    compact ? "is-compact" : "",
+    dragging ? "is-dragging" : "",
+    disabled ? "is-disabled" : "",
+    className ?? "",
   ]
     .filter(Boolean)
-    .join(' ');
+    .join(" ");
 
   return (
     <div
       className={rootClassName}
       data-pmx-reasoning-slider="1"
       data-pmx-re-theme={theme.id}
-      data-pmx-re-runner-id={activeRunnerId ?? 'off'}
+      data-pmx-re-runner-id={activeRunnerId ?? "off"}
       data-pmx-re-runner-size={String(normalizedSizePercent)}
-      data-pmx-re-value={activeStop?.value ?? ''}
-      data-pmx-re-min={isMin ? '1' : undefined}
-      data-pmx-re-top={isTop ? '1' : undefined}
-      data-pmx-re-runner={effectiveShowRunner ? '1' : '0'}
-      data-pmx-re-compact={compact ? '1' : undefined}
-      data-pmx-re-dragging={dragging ? '1' : undefined}
+      data-pmx-re-value={activeStop?.value ?? ""}
+      data-pmx-re-min={isMin ? "1" : undefined}
+      data-pmx-re-top={isTop ? "1" : undefined}
+      data-pmx-re-runner={effectiveShowRunner ? "1" : "0"}
+      data-pmx-re-compact={compact ? "1" : undefined}
+      data-pmx-re-dragging={dragging ? "1" : undefined}
       style={rootStyle}
     >
       {resolvedHeaderLabel !== null ? (
@@ -694,13 +703,13 @@ export function PrismuxReasoningEffortSlider({
             {resolvedHeaderLabel}
           </span>
           <span className="pmx-re-current" data-testid="pmx-re-current-label">
-            {activeStop?.label ?? ''}
+            {activeStop?.label ?? ""}
           </span>
         </div>
       ) : null}
 
       <div className="pmx-re-stage">
-        <div className="pmx-re-slider" data-top={isTop ? 'true' : undefined}>
+        <div className="pmx-re-slider" data-top={isTop ? "true" : undefined}>
           <div className="pmx-re-track" aria-hidden="true" />
           <div className="pmx-re-fx" aria-hidden="true">
             <canvas ref={canvasRef} className="pmx-re-canvas" />
@@ -717,7 +726,7 @@ export function PrismuxReasoningEffortSlider({
             disabled={!interactive}
             aria-label={resolvedAriaLabel}
             aria-labelledby={resolvedHeaderLabel !== null ? labelId : undefined}
-            aria-valuetext={activeStop?.label ?? ''}
+            aria-valuetext={activeStop?.label ?? ""}
             onChange={(event) => {
               if (!interactive) return;
               const raw = Number(event.currentTarget.value);
@@ -741,7 +750,7 @@ export function PrismuxReasoningEffortSlider({
             }}
             onPointerCancel={(event) => {
               if (
-                typeof event.currentTarget.hasPointerCapture === 'function' &&
+                typeof event.currentTarget.hasPointerCapture === "function" &&
                 event.currentTarget.hasPointerCapture(event.pointerId)
               ) {
                 event.currentTarget.releasePointerCapture(event.pointerId);
@@ -761,7 +770,7 @@ export function PrismuxReasoningEffortSlider({
         <div
           className="pmx-re-stops"
           role="group"
-          aria-label={locale === 'en' ? 'Effort presets' : '思考强度档位'}
+          aria-label={locale === "en" ? "Effort presets" : "思考强度档位"}
         >
           {stops.map((stop, idx) => {
             const selected = idx === effectiveIndex;
@@ -769,10 +778,10 @@ export function PrismuxReasoningEffortSlider({
               <button
                 key={stop.value}
                 type="button"
-                className={`pmx-re-stop${selected ? ' is-active' : ''}`}
+                className={`pmx-re-stop${selected ? " is-active" : ""}`}
                 data-pmx-re-stop={stop.value}
                 aria-pressed={selected}
-                title={stop.description ?? stop.label}
+                aria-description={stop.description}
                 disabled={disabled}
                 onClick={(event) => {
                   event.stopPropagation();

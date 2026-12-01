@@ -89,15 +89,16 @@ describe("updateNotifierStore state machine & persistence", () => {
     prismuxUpdateNotifierStore.dismissAllForReset();
   });
 
-  it("persists autoCheckEnabled locally and respects local dirty changes during daemon hydration", () => {
+  it("defaults autoCheckEnabled to false, persists local edits, and respects dirty changes during daemon hydration", () => {
     const storage = createMemoryStorage();
     const store = createUpdateNotifierStore({ storage });
 
-    expect(store.getState().autoCheckEnabled).toBe(true);
-
-    store.setAutoCheckEnabled(false);
+    // Wave 2 zero-telemetry default keeps silent background auto-check disabled until opted in.
     expect(store.getState().autoCheckEnabled).toBe(false);
-    expect(storage.map.get(AUTO_CHECK_UPDATES_STORAGE_KEY)).toBe("false");
+
+    store.setAutoCheckEnabled(true);
+    expect(store.getState().autoCheckEnabled).toBe(true);
+    expect(storage.map.get(AUTO_CHECK_UPDATES_STORAGE_KEY)).toBe("true");
     expect(store.isLocalAutoCheckDirty()).toBe(true);
 
     // Hydrating stale daemon state while local edit is dirty must not clobber the user's choice.
@@ -111,7 +112,7 @@ describe("updateNotifierStore state machine & persistence", () => {
         customGhProxyPrefix: "",
         pluginRegistryOverride: "auto",
         timeoutMs: 15_000,
-        autoCheckEnabled: true,
+        autoCheckEnabled: false,
       },
       checking: false,
       downloading: false,
@@ -123,11 +124,11 @@ describe("updateNotifierStore state machine & persistence", () => {
       lastProbe: null,
       lastError: null,
     });
-    expect(store.getState().autoCheckEnabled).toBe(false);
+    expect(store.getState().autoCheckEnabled).toBe(true);
 
-    // Reloading a fresh store restores persisted false preference.
+    // Reloading a fresh store restores persisted true preference.
     const reloaded = createUpdateNotifierStore({ storage });
-    expect(reloaded.getState().autoCheckEnabled).toBe(false);
+    expect(reloaded.getState().autoCheckEnabled).toBe(true);
   });
 
   it("drives full toast -> modal -> curved fly collapse -> sidebar capsule -> reopen modal lifecycle", () => {
