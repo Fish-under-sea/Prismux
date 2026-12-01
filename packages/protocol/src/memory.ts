@@ -143,6 +143,45 @@ export interface ObsidianImportCommitResponse {
   warnings: string[];
 }
 
+export type ObsidianImportJobStatus =
+  | "idle"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface ObsidianImportJobProgress {
+  active: boolean;
+  stage: "idle" | "scanning" | "filtering" | "curating" | "deduplicating" | "done" | "error" | "cancelled";
+  message: string;
+  scannedFiles: number;
+  totalFiles: number;
+  validNotes: number;
+  currentBatch: number;
+  totalBatches: number;
+  curatedSoFar: number;
+  startedAt: number;
+  updatedAt: number;
+}
+
+export interface ObsidianImportJobSnapshot {
+  ok: true;
+  jobId: string | null;
+  status: ObsidianImportJobStatus;
+  vaultPath: string;
+  namespace: MemoryNamespace;
+  useAgentCuration: boolean;
+  provider?: string;
+  model?: string;
+  startedAt: number;
+  updatedAt: number;
+  completedAt: number | null;
+  progress: ObsidianImportJobProgress;
+  plan: (ObsidianImportPlanResponse & { fallbackReason?: string }) | null;
+  error: string | null;
+  sessionId?: string | null;
+}
+
 export const MEMORY_PRIVATE_CHIEF_NAMESPACE = "private/chief" as const;
 export const QQ_GROUP_SCOPE_PREFIX = "qq_group:" as const;
 export const QQ_GROUP_NAMESPACE_PREFIX = "social/qq-group-" as const;

@@ -21,10 +21,12 @@ import {
   type CuratorRunOutcome,
   type ObsidianCuratorInvocation,
 } from "./ChiefObsidianCurator.js";
+import type { ChiefSessionManager } from "./ChiefSessionManager.js";
+import { detectExplicitMemoryIntent } from "./ChiefMemoryDreamEngine.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
 
 const DEFAULT_CHIEF_REPLY_TIMEOUT_MS = 60_000;
-const MAX_HISTORY_TURNS_PER_CHANNEL = 6;
+const MAX_HISTORY_TURNS_PER_CHANNEL = 12;
 const MAX_TRACKED_CHANNELS = 64;
 const MAX_AGENTS_MD_CHARS = 4_000;
 const MAX_MEMORY_SNIPPET_CHARS = 320;
@@ -38,6 +40,7 @@ interface ChannelHistoryTurn {
 
 export interface ChiefSecretaryResponderOptions {
   readonly chiefManager: ChiefThreadManager;
+  readonly sessionManager?: ChiefSessionManager;
   readonly memoryStore?: SqliteMemoryStore;
   readonly dispatchHub?: DesktopIpcDispatchHub;
   readonly policyGuard?: AntigravityPolicyGuard;
@@ -81,6 +84,7 @@ function sanitizeReplyText(raw: string): string {
  */
 export class ChiefSecretaryResponder {
   private readonly chiefManager: ChiefThreadManager;
+  private readonly sessionManager?: ChiefSessionManager;
   private readonly memoryStore?: SqliteMemoryStore;
   private readonly dispatchHub?: DesktopIpcDispatchHub;
   private readonly policyGuard?: AntigravityPolicyGuard;
@@ -93,6 +97,7 @@ export class ChiefSecretaryResponder {
 
   constructor(options: ChiefSecretaryResponderOptions) {
     this.chiefManager = options.chiefManager;
+    this.sessionManager = options.sessionManager;
     this.memoryStore = options.memoryStore;
     this.dispatchHub = options.dispatchHub;
     this.policyGuard = options.policyGuard;
@@ -334,14 +339,92 @@ export class ChiefSecretaryResponder {
       }
     }
 
-    // 3. Recent channel conversation turns
-    const recentTurns = this.historyByChannel.get(channelKey) ?? [];
-    const historyBlock =
-      recentTurns.length > 0
-        ? recentTurns
-            .map((t) => `用户：${t.user}\n${secretaryName}：${t.assistant}`)
-            .join("\n---\n")
-        : "";
+    // 3. Persistent reusable session resolution (avoids spawning 1 session per question,
+    // preserves KV/prompt cache within token/turn/idle thresholds, and isolates QQ groups).
+    const sessionSource =
+      request.channel === "qq_private"
+        ? "qq_private"
+        : request.channel === "qq_group"
+          ? "qq_group"
+          : "chief_direct";
+    const resolvedSession = this.sessionManager
+      ? await this.sessionManager.resolveOrReuseSession({
+          scopeKey: `chief:${channelKey}`,
+          callerScope,
+          source: sessionSource,
+          secretaryName,
+          provider: slot.activeProvider,
+          ...(slot.model ? { model: slot.model } : {}),
+          workspacePath: isGroupScope ? null : this.chiefManager.workspacePath,
+          groupId: groupId ?? null,
+        })
+      : null;
+
+    // 3.5 Detect explicit user intent emphasizing memory ("记住/别忘了/以后都...") and persist directly
+    // into the physically isolated SQLite namespace without waiting for session archive.
+    let directRememberedNote = "";
+    if (this.sessionManager) {
+      const captured = await this.sessionManager.captureExplicitUserMemory({
+        callerScope,
+        message,
+        sessionId: resolvedSession?.session.id ?? null,
+      });
+      if (captured) {
+        directRememberedNote = `已按要求直接写入长期记忆（${captured.namespace}）：${captured.content}`;
+      }
+    } else if (this.memoryStore) {
+      const detected = detectExplicitMemoryIntent(message);
+      if (detected) {
+        try {
+          const captured = await this.memoryStore.upsert({
+            namespace: lockedNamespace ?? "private/chief",
+            kind: detected.kind,
+            title: detected.title,
+            content: detected.content,
+            sourceRef: `chief-explicit:${channelKey}`,
+            importance: detected.importance,
+            machineId: "prismux-local",
+          });
+          directRememberedNote = `已按要求直接写入长期记忆（${captured.namespace}）：${captured.content}`;
+        } catch {
+          // Best-effort direct memory persistence
+        }
+      }
+    }
+
+    // 4. Build recent conversation history from persistent session (preferred) or in-memory ring
+    let historyTurns: ChannelHistoryTurn[] = this.historyByChannel.get(channelKey) ?? [];
+    if (resolvedSession && resolvedSession.session.turns.length > 0) {
+      const reconstructed: ChannelHistoryTurn[] = [];
+      const rawTurns = resolvedSession.session.turns;
+      for (let i = 0; i < rawTurns.length; i += 1) {
+        const cur = rawTurns[i]!;
+        if (cur.role === "user") {
+          const next = rawTurns[i + 1];
+          if (next && next.role === "assistant") {
+            reconstructed.push({
+              user: cur.content,
+              assistant: next.content,
+              timestamp: next.timestamp,
+            });
+            i += 1;
+          }
+        }
+      }
+      if (reconstructed.length > 0) {
+        historyTurns = reconstructed.slice(-MAX_HISTORY_TURNS_PER_CHANNEL);
+      }
+    }
+
+    const continuationNote = resolvedSession?.continuationSummary
+      ? `（上一会话达到阈值已自动归档沉淀，前序摘要：${resolvedSession.continuationSummary}）`
+      : "";
+    const historyBlock = [
+      continuationNote,
+      ...historyTurns.map((t) => `用户：${t.user}\n${secretaryName}：${t.assistant}`),
+    ]
+      .filter(Boolean)
+      .join("\n---\n");
 
     const prompt = this.buildPrompt({
       secretaryName,
@@ -350,9 +433,21 @@ export class ChiefSecretaryResponder {
       senderName: request.senderName,
       message,
       agentsMdSnippet,
-      memoryHitsText,
+      memoryHitsText: [memoryHitsText, directRememberedNote ? `- ${directRememberedNote}` : ""]
+        .filter(Boolean)
+        .join("\n"),
       progressSummary,
       historyBlock,
+    });
+
+    const resumeDeltaPrompt = this.buildResumeDeltaPrompt({
+      isGroupScope,
+      senderName: request.senderName,
+      message,
+      memoryHitsText: [memoryHitsText, directRememberedNote ? `- ${directRememberedNote}` : ""]
+        .filter(Boolean)
+        .join("\n"),
+      progressSummary,
     });
 
     const cwd = this.chiefManager.workspacePath;
@@ -374,10 +469,24 @@ export class ChiefSecretaryResponder {
       };
     }
 
-    const effectiveInvocation: ObsidianCuratorInvocation =
-      policyApproved && resolved.policyApproved !== true
-        ? { ...resolved, policyApproved: true }
-        : resolved;
+    const reusableProviderSessionId =
+      resolvedSession &&
+      resolvedSession.reused &&
+      !resolvedSession.providerChanged &&
+      resolvedSession.session.providerSessionId
+        ? resolvedSession.session.providerSessionId
+        : undefined;
+
+    const effectiveInvocation: ObsidianCuratorInvocation = {
+      ...resolved,
+      ...(policyApproved && resolved.policyApproved !== true ? { policyApproved: true } : {}),
+      ...(reusableProviderSessionId && resolved.mode === "acp-single-turn"
+        ? {
+            resumeSessionId: reusableProviderSessionId,
+            resumePrompt: resumeDeltaPrompt,
+          }
+        : {}),
+    };
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -409,12 +518,29 @@ export class ChiefSecretaryResponder {
       timestamp: Date.now(),
     });
 
+    if (this.sessionManager && resolvedSession) {
+      await this.sessionManager.recordTurnPair({
+        sessionId: resolvedSession.session.id,
+        userContent: message,
+        assistantContent: replyText,
+        provider: slot.activeProvider,
+        ...(slot.model ? { model: slot.model } : {}),
+        ...(request.senderName ? { senderName: request.senderName } : {}),
+        providerSessionId:
+          outcome.providerSessionId !== undefined
+            ? outcome.providerSessionId
+            : (resolvedSession.session.providerSessionId ?? null),
+        cacheReused: outcome.resumed === true,
+      });
+    }
+
     return {
       ok: true,
       reply: replyText,
       secretaryName,
       provider: slot.activeProvider,
       model: slot.model,
+      ...(resolvedSession ? { sessionId: resolvedSession.session.id } : {}),
     };
   }
 
@@ -464,6 +590,34 @@ export class ChiefSecretaryResponder {
     }
     parts.push("", "【主人发来的 QQ 私聊消息】", input.message);
     return parts.join("\n");
+  }
+
+  /**
+   * Concise delta prompt sent when ACP `session/resume` or `session/load` succeeds so
+   * existing conversation history & identity stay warm in provider KV cache.
+   */
+  private buildResumeDeltaPrompt(input: {
+    readonly isGroupScope: boolean;
+    readonly senderName?: string;
+    readonly message: string;
+    readonly memoryHitsText: string;
+    readonly progressSummary: string;
+  }): string {
+    const parts: string[] = [];
+    if (input.memoryHitsText) {
+      parts.push(
+        input.isGroupScope ? "【本轮召回当前群隔离记忆】" : "【本轮召回长期记忆】",
+        input.memoryHitsText,
+      );
+    }
+    if (!input.isGroupScope && input.progressSummary) {
+      parts.push("【最新派发任务状态】", input.progressSummary);
+    }
+    const header = input.isGroupScope
+      ? `【${input.senderName?.trim() ? `群友「${input.senderName.trim()}」` : "群友"}发来新消息】`
+      : "【主人发来新消息】";
+    parts.push(header, input.message);
+    return parts.join("\n\n");
   }
 
   private appendHistory(channelKey: string, turn: ChannelHistoryTurn): void {

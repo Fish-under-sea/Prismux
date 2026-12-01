@@ -16,6 +16,7 @@ import {
   type CallerScope,
   type DispatchCallerKind,
 } from "@prismux/protocol";
+import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { DesktopIpcDispatchHub } from "../dispatch/DesktopIpcDispatchHub.js";
 import {
@@ -811,6 +812,7 @@ export interface OvernightRouteServiceOptions {
   policyGuard?: AntigravityPolicyGuard;
   dispatchHub?: DesktopIpcDispatchHub;
   chiefManager?: ChiefThreadManager;
+  chiefSessionManager?: ChiefSessionManager;
   onConfigChanged?: () => void;
   networkHooks?: OvernightNetworkHooks;
 }
@@ -2205,6 +2207,7 @@ export class OvernightRouteService {
   private readonly overnightFactory: OvernightFactory;
   private readonly credentialStore: EncryptedPluginCredentialStore | undefined;
   private readonly chiefManager: ChiefThreadManager | undefined;
+  private readonly chiefSessionManager: ChiefSessionManager | undefined;
   private readonly onConfigChanged: (() => void) | undefined;
   private readonly hooks: OvernightNetworkHooks;
   private readonly now: () => number;
@@ -2255,6 +2258,7 @@ export class OvernightRouteService {
       });
     this.credentialStore = options.credentialStore;
     this.chiefManager = options.chiefManager;
+    this.chiefSessionManager = options.chiefSessionManager;
     this.onConfigChanged = options.onConfigChanged;
     this.hooks = options.networkHooks ?? {};
     this.now = this.hooks.now ?? (() => Date.now());
@@ -2702,6 +2706,58 @@ export class OvernightRouteService {
       this.runs.length = MAX_PERSISTED_RUNS;
     }
     this.persistRuns();
+    this.syncRunTraceSessionSafe(record);
+  }
+
+  private syncRunTraceSessionSafe(record: OvernightRunRecord): void {
+    if (!this.chiefSessionManager) return;
+    try {
+      const isActive = record.status === "queued" || record.status === "running";
+      const logLines = (record.logs ?? [])
+        .slice(-12)
+        .map((entry) => `[${entry.stage}] ${entry.message}`)
+        .join("\n");
+      const summaryText =
+        record.oracleSummary ||
+        record.errorMessage ||
+        (record.branchName ? `分支 ${record.branchName} · 状态 ${record.status}` : `状态：${record.status}`);
+      const turns: Array<{ role: "user" | "assistant" | "system"; content: string; timestamp?: number }> = [
+        {
+          role: "user",
+          content: record.prompt?.trim() || record.subject,
+          timestamp: record.createdAt,
+        },
+        {
+          role: "assistant",
+          content: [
+            `夜间工场运行状态：${record.status}${record.branchName ? `（分支：${record.branchName}）` : ""}`,
+            record.oracleSummary ? `评审摘要：${record.oracleSummary}` : "",
+            record.errorMessage ? `错误详情：${record.errorMessage}` : "",
+            record.reviewComments.length > 0 ? `评审意见：\n- ${record.reviewComments.join("\n- ")}` : "",
+            logLines ? `近期阶段日志：\n${logLines}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
+          timestamp: record.completedAt || this.now(),
+        },
+      ];
+      this.chiefSessionManager.upsertTraceSession({
+        scopeKey: `overnight:${record.id}`,
+        callerScope: "owner_chief",
+        source: "overnight_factory",
+        title: `夜间工场 · ${record.subject || record.id}`,
+        summary: summaryText,
+        provider: record.provider || this.config.strategy.agentProvider || "codex",
+        ...(record.model ? { model: record.model } : {}),
+        externalRefId: record.id,
+        workspacePath: record.workspaceDir ?? this.config.strategy.targetWorkspaceDir ?? null,
+        status: isActive ? "active" : "archived",
+        archiveReason: isActive ? null : "completed",
+        turns,
+      });
+    } catch {
+      // Non-fatal session trace sync
+    }
   }
 
   private appendRunLog(
@@ -2723,6 +2779,7 @@ export class OvernightRouteService {
     record.logs = logs;
     record.stage = stage;
     this.persistRuns();
+    this.syncRunTraceSessionSafe(record);
   }
 
   private getCredentialFilePathDisplay(): string {
@@ -5745,6 +5802,19 @@ export class OvernightRouteService {
       },
       trustedCallerScope,
     );
+  }
+
+  deleteRunByIdInternal(runId: string): boolean {
+    if (this.activeRunControllers.has(runId)) {
+      return false;
+    }
+    const idx = this.runs.findIndex((item) => item.id === runId);
+    if (idx < 0) {
+      return false;
+    }
+    this.runs.splice(idx, 1);
+    this.persistRuns();
+    return true;
   }
 
   deleteRun(runId: string, trustedCallerScope: CallerScope): { ok: true; deletedId: string } {

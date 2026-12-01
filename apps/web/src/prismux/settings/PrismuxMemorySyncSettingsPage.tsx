@@ -100,17 +100,19 @@ import {
   ChiefIdentityAndAgentsMdSection,
   type ActiveChiefSlotSnapshot,
 } from "./ChiefIdentityAndAgentsMdSection";
+import { ChiefSessionManagerSection } from "./ChiefSessionManagerSection";
 import { ObsidianAgentImportCard } from "./ObsidianAgentImportCard";
 import { PrismuxMemoryEngineSection } from "./PrismuxMemoryEngineSection";
 import { PrismuxSyncEngineSection } from "./PrismuxSyncEngineSection";
 
 type DialModeValue = "agent" | "oracle" | "review";
 
-export type PrismuxMemorySettingsTabId = "chief" | "memory" | "obsidian" | "sync";
+export type PrismuxMemorySettingsTabId = "chief" | "sessions" | "memory" | "obsidian" | "sync";
 
 export type PrismuxMemorySyncSectionKey =
   | "chiefSlot"
   | "identityAgentsMd"
+  | "sessions"
   | "memory"
   | "obsidian"
   | "sync";
@@ -1655,6 +1657,9 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
   const handleIdentityRender = useCallback(() => {
     onSectionRenderRef.current?.("identityAgentsMd");
   }, []);
+  const handleSessionsRender = useCallback(() => {
+    onSectionRenderRef.current?.("sessions");
+  }, []);
   const handleMemoryRender = useCallback(() => {
     onSectionRenderRef.current?.("memory");
   }, []);
@@ -1761,6 +1766,21 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
       ),
     },
     {
+      id: "sessions",
+      label: "会话管理",
+      hashAnchors: ["prismux-chief-sessions", "chief-sessions"],
+      content: (
+        <ChiefSessionManagerSection
+          daemon={daemon}
+          refreshTick={refreshTick}
+          onRender={handleSessionsRender}
+          onMemoryChanged={handleMemoryDataChanged}
+          onError={handleError}
+          onStatus={handleStatus}
+        />
+      ),
+    },
+    {
       id: "memory",
       label: "混合记忆库",
       hashAnchors: ["prismux-memory-engine", "memory-search"],
@@ -1848,7 +1868,7 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
             </Badge>
           </div>
           <p className="text-xs text-muted-foreground">
-            管理主秘书默认引擎与人设、检索本地长期记忆或导入 Obsidian 笔记。
+            管理主秘书引擎与人设、统一溯源清理秘书与桥接会话、检索长期记忆或后台迁移 Obsidian 笔记。
           </p>
         </div>
       </div>

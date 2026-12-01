@@ -175,6 +175,7 @@ export interface PluginChiefReplyResult {
   readonly secretaryName?: string;
   readonly provider?: string;
   readonly model?: string;
+  readonly sessionId?: string;
   readonly error?: string;
 }
 

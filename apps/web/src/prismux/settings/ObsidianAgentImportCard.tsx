@@ -7,10 +7,11 @@ import {
   ShieldAlertIcon,
   SparklesIcon,
   SquareIcon,
+  StopCircleIcon,
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { SETTINGS_CONTROL_SM, SettingsRow } from "../../components/settings/settingsLayout";
 import { Badge } from "../../components/ui/badge";
@@ -22,6 +23,7 @@ import type {
   DaemonObsidianCuratedItemDto,
   DaemonObsidianCuratedKind,
   DaemonObsidianImportCommitResponse,
+  DaemonObsidianImportJobResponse,
   DaemonObsidianImportPlanResponse,
   PrismuxDaemonClient,
 } from "../daemonClient";
@@ -84,7 +86,15 @@ const CURATED_KIND_META: Readonly<
 
 interface ObsidianLiveProgress {
   readonly active: boolean;
-  readonly stage: "idle" | "scanning" | "filtering" | "curating" | "deduplicating" | "done" | "error";
+  readonly stage:
+    | "idle"
+    | "scanning"
+    | "filtering"
+    | "curating"
+    | "deduplicating"
+    | "done"
+    | "error"
+    | "cancelled";
   readonly message: string;
   readonly scannedFiles: number;
   readonly totalFiles: number;
@@ -136,6 +146,7 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
   const [namespace, setNamespace] = useState("private/chief");
   const [useAgentCuration, setUseAgentCuration] = useState(true);
   const [planning, setPlanning] = useState(false);
+  const [cancellingJob, setCancellingJob] = useState(false);
   const [committing, setCommitting] = useState(false);
   const [plan, setPlan] = useState<DaemonObsidianImportPlanResponse | null>(null);
   const [planRequestedAgentCuration, setPlanRequestedAgentCuration] = useState(true);
@@ -143,32 +154,177 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
   const [commitReport, setCommitReport] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [liveProgress, setLiveProgress] = useState<ObsidianLiveProgress | null>(null);
+  const [jobStartedAt, setJobStartedAt] = useState<number | null>(null);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
+
+  const hydratedJobIdRef = useRef<string | null>(null);
+  const notifiedCompletedJobIdRef = useRef<string | null>(null);
+
+  const applyCompletedPlan = useCallback(
+    (
+      nextPlan: DaemonObsidianImportPlanResponse,
+      requestedAgentCuration: boolean,
+      options?: { readonly notify?: boolean },
+    ) => {
+      setPlan(nextPlan);
+      setPlanRequestedAgentCuration(requestedAgentCuration);
+      const nextItems = Array.isArray(nextPlan?.items) ? nextPlan.items : [];
+      setItems(nextItems);
+      if (options?.notify !== false) {
+        const formattedCurator = formatCuratorDisplayLabel(
+          nextPlan.curatorLabel,
+          effectiveSecretaryName,
+          committedProviderLabel,
+          resolveName,
+        );
+        const modeText =
+          nextPlan.curationSource === "agent"
+            ? `主秘书 Agent（${formattedCurator}）智能提炼`
+            : "本地结构化整理（安全回退）";
+        onStatus?.(
+          `已完成 ${modeText}：扫描 ${nextPlan.stats?.scannedFiles ?? 0} 篇笔记，提炼 ${nextItems.length} 条候选记忆，请审核勾选后写入记忆库。`,
+        );
+      }
+    },
+    [committedProviderLabel, effectiveSecretaryName, onStatus, resolveName],
+  );
+
+  const applyJobSnapshot = useCallback(
+    (job: DaemonObsidianImportJobResponse, options?: { readonly fromInitialMount?: boolean }) => {
+      if (!job || typeof job.status !== "string") {
+        return;
+      }
+      if (job.jobId) {
+        setActiveJobId(job.jobId);
+      }
+      if (job.vaultPath && job.vaultPath.trim().length > 0) {
+        setVaultPath((prev) => (prev.trim().length > 0 && !options?.fromInitialMount ? prev : job.vaultPath));
+      }
+      if (job.namespace && job.namespace.trim().length > 0) {
+        setNamespace((prev) => (prev.trim().length > 0 && !options?.fromInitialMount ? prev : job.namespace));
+      }
+      if (typeof job.useAgentCuration === "boolean" && options?.fromInitialMount) {
+        setUseAgentCuration(job.useAgentCuration);
+      }
+      if (job.progress && typeof job.progress.stage === "string") {
+        setLiveProgress(job.progress);
+      }
+
+      if (job.status === "running") {
+        const started =
+          typeof job.startedAt === "number" && job.startedAt > 0 ? job.startedAt : Date.now();
+        setJobStartedAt(started);
+        setElapsedSec(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+        setPlanning(true);
+        setLocalError(null);
+        return;
+      }
+
+      if (job.status === "completed" && job.plan) {
+        setPlanning(false);
+        setCancellingJob(false);
+        setJobStartedAt(null);
+        const isAlreadyHydrated =
+          job.jobId !== null && hydratedJobIdRef.current === job.jobId;
+        if (!isAlreadyHydrated) {
+          hydratedJobIdRef.current = job.jobId;
+          const shouldNotify =
+            !options?.fromInitialMount &&
+            job.jobId !== null &&
+            notifiedCompletedJobIdRef.current !== job.jobId;
+          if (shouldNotify && job.jobId) {
+            notifiedCompletedJobIdRef.current = job.jobId;
+          }
+          applyCompletedPlan(job.plan, Boolean(job.useAgentCuration), {
+            notify: shouldNotify,
+          });
+        }
+        return;
+      }
+
+      if (job.status === "failed") {
+        setPlanning(false);
+        setCancellingJob(false);
+        setJobStartedAt(null);
+        if (job.error) {
+          setLocalError(job.error);
+          if (!options?.fromInitialMount) {
+            onError?.(job.error);
+          }
+        }
+        return;
+      }
+
+      if (job.status === "cancelled") {
+        setPlanning(false);
+        setCancellingJob(false);
+        setJobStartedAt(null);
+        if (!options?.fromInitialMount) {
+          onStatus?.("已取消 Obsidian 后台扫描任务。");
+        }
+        return;
+      }
+
+      if (job.status === "idle") {
+        setPlanning(false);
+        setCancellingJob(false);
+        setJobStartedAt(null);
+      }
+    },
+    [applyCompletedPlan, onError, onStatus],
+  );
+
+  // Rehydrate any daemon-persisted background Obsidian import job on mount so switching tabs never loses progress or results.
+  useEffect(() => {
+    let disposed = false;
+    void daemon
+      .requestJson<DaemonObsidianImportJobResponse>("/v1/memory/import-obsidian/job")
+      .then((job) => {
+        if (!disposed && job && typeof job.status === "string" && job.status !== "idle") {
+          applyJobSnapshot(job, { fromInitialMount: true });
+        }
+      })
+      .catch(() => {
+        // Older daemon or isolated unit test mock without /job endpoint.
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [applyJobSnapshot, daemon]);
 
   useEffect(() => {
     if (!planning) {
-      setLiveProgress(null);
       setElapsedSec(0);
       return;
     }
-    const startedAt = Date.now();
-    setElapsedSec(0);
+    const baseStartedAt = jobStartedAt ?? Date.now();
+    setElapsedSec(Math.max(0, Math.floor((Date.now() - baseStartedAt) / 1000)));
     let cancelled = false;
     const tick = setInterval(() => {
       if (!cancelled) {
-        setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+        setElapsedSec(Math.max(0, Math.floor((Date.now() - baseStartedAt) / 1000)));
       }
     }, 1000);
     const poll = setInterval(() => {
       void daemon
-        .requestJson<ObsidianLiveProgress>("/v1/memory/import-obsidian/progress")
-        .then((snap) => {
-          if (!cancelled && snap && typeof snap.stage === "string") {
-            setLiveProgress(snap);
+        .requestJson<DaemonObsidianImportJobResponse>("/v1/memory/import-obsidian/job")
+        .then((job) => {
+          if (!cancelled && job && typeof job.status === "string") {
+            applyJobSnapshot(job, { fromInitialMount: false });
           }
         })
         .catch(() => {
-          // Best-effort live progress poll
+          void daemon
+            .requestJson<ObsidianLiveProgress>("/v1/memory/import-obsidian/progress")
+            .then((snap) => {
+              if (!cancelled && snap && typeof snap.stage === "string") {
+                setLiveProgress(snap);
+              }
+            })
+            .catch(() => {
+              // Best-effort live progress poll
+            });
         });
     }, 700);
     return () => {
@@ -176,7 +332,7 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
       clearInterval(tick);
       clearInterval(poll);
     };
-  }, [daemon, planning]);
+  }, [applyJobSnapshot, daemon, jobStartedAt, planning]);
 
   const selectedCount = useMemo(() => items.filter((item) => item.selected).length, [items]);
 
@@ -205,6 +361,43 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
     }
   }, [onError]);
 
+  const handleCancelJob = useCallback(async () => {
+    setCancellingJob(true);
+    try {
+      const res = await daemon.requestJson<DaemonObsidianImportJobResponse>(
+        "/v1/memory/import-obsidian/job/cancel",
+        {
+          method: "POST",
+          body: JSON.stringify(activeJobId ? { jobId: activeJobId } : {}),
+        },
+      );
+      if (res && typeof res.status === "string") {
+        applyJobSnapshot(res, { fromInitialMount: false });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setLocalError(`取消任务失败：${message}`);
+      onError?.(message);
+      setCancellingJob(false);
+    }
+  }, [activeJobId, applyJobSnapshot, daemon, onError]);
+
+  const handleClearPlan = useCallback(() => {
+    setPlan(null);
+    setItems([]);
+    setCommitReport(null);
+    setLiveProgress(null);
+    setActiveJobId(null);
+    hydratedJobIdRef.current = null;
+    void daemon
+      .requestJson<DaemonObsidianImportJobResponse>("/v1/memory/import-obsidian/job/clear", {
+        method: "POST",
+      })
+      .catch(() => {
+        // Best-effort clear of persisted job state
+      });
+  }, [daemon]);
+
   const handleRunPlan = useCallback(async () => {
     const trimmedVault = vaultPath.trim();
     if (!trimmedVault) {
@@ -222,57 +415,71 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
       return;
     }
     setPlanning(true);
+    setCancellingJob(false);
     setCommitReport(null);
     setLocalError(null);
+    setJobStartedAt(Date.now());
+    hydratedJobIdRef.current = null;
+
+    const effectiveModel = activeModel.trim();
+    const requestPayload = JSON.stringify({
+      vaultPath: trimmedVault,
+      namespace: trimmedNs,
+      useAgentCuration,
+      provider: activeProvider,
+      ...(effectiveModel.length > 0 ? { model: effectiveModel } : {}),
+    });
+
     try {
-      const effectiveModel = activeModel.trim();
-      const res = await daemon.requestJson<DaemonObsidianImportPlanResponse>(
-        "/v1/memory/import-obsidian/plan",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            vaultPath: trimmedVault,
-            namespace: trimmedNs,
-            useAgentCuration,
-            provider: activeProvider,
-            ...(effectiveModel.length > 0 ? { model: effectiveModel } : {}),
-          }),
-        },
-      );
-      setPlan(res);
-      setPlanRequestedAgentCuration(useAgentCuration);
-      const nextItems = Array.isArray(res?.items) ? res.items : [];
-      setItems(nextItems);
-      const formattedCurator = formatCuratorDisplayLabel(
-        res.curatorLabel,
-        effectiveSecretaryName,
-        committedProviderLabel,
-        resolveName,
-      );
-      const modeText =
-        res.curationSource === "agent"
-          ? `主秘书 Agent（${formattedCurator}）智能提炼`
-          : "本地结构化整理（安全回退）";
-      onStatus?.(
-        `已完成 ${modeText}：扫描 ${res.stats?.scannedFiles ?? 0} 篇笔记，提炼 ${nextItems.length} 条候选记忆，请审核勾选后写入记忆库。`,
-      );
+      let startedAsyncJob = false;
+      try {
+        const job = await daemon.requestJson<DaemonObsidianImportJobResponse>(
+          "/v1/memory/import-obsidian/plan/start",
+          {
+            method: "POST",
+            body: requestPayload,
+          },
+        );
+        if (job && typeof job.status === "string") {
+          startedAsyncJob = true;
+          applyJobSnapshot(job, { fromInitialMount: false });
+          return;
+        }
+      } catch (startErr) {
+        const status =
+          typeof startErr === "object" && startErr !== null && "status" in startErr
+            ? Number((startErr as { status?: unknown }).status)
+            : null;
+        if (status !== null && status >= 400 && status < 500 && status !== 404 && status !== 405) {
+          throw startErr;
+        }
+      }
+
+      if (!startedAsyncJob) {
+        const res = await daemon.requestJson<DaemonObsidianImportPlanResponse>(
+          "/v1/memory/import-obsidian/plan",
+          {
+            method: "POST",
+            body: requestPayload,
+          },
+        );
+        applyCompletedPlan(res, useAgentCuration, { notify: true });
+        setPlanning(false);
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setLocalError(message);
       onError?.(message);
-    } finally {
       setPlanning(false);
     }
   }, [
     activeModel,
     activeProvider,
-    committedProviderLabel,
+    applyCompletedPlan,
+    applyJobSnapshot,
     daemon,
-    effectiveSecretaryName,
     namespace,
     onError,
-    onStatus,
-    resolveName,
     useAgentCuration,
     vaultPath,
   ]);
@@ -494,7 +701,7 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
             className="space-y-2.5 rounded-xl border border-primary/25 bg-primary/[0.04] p-3"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="inline-flex items-center gap-2 font-medium text-foreground">
+              <span className="inline-flex flex-wrap items-center gap-2 font-medium text-foreground">
                 <Loader2Icon className="size-3.5 animate-spin text-primary" />
                 <span>
                   {liveProgress?.message ||
@@ -502,16 +709,34 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
                       ? `正在连接主秘书 ${effectiveSecretaryName} · ${committedProviderLabel} 并扫描笔记库…`
                       : "正在扫描并结构化整理本地 Obsidian 笔记…")}
                 </span>
+                <Badge variant="info" className="text-[10px]">
+                  后台持久运行 · 切换界面不会中断
+                </Badge>
               </span>
-              <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                已耗时 {elapsedSec}s
-                {liveProgress && liveProgress.totalFiles > 0
-                  ? ` · ${liveProgress.scannedFiles}/${liveProgress.totalFiles} 篇`
-                  : ""}
-                {liveProgress && liveProgress.totalBatches > 0
-                  ? ` · 第 ${liveProgress.currentBatch}/${liveProgress.totalBatches} 批`
-                  : ""}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                  已耗时 {elapsedSec}s
+                  {liveProgress && liveProgress.totalFiles > 0
+                    ? ` · ${liveProgress.scannedFiles}/${liveProgress.totalFiles} 篇`
+                    : ""}
+                  {liveProgress && liveProgress.totalBatches > 0
+                    ? ` · 第 ${liveProgress.currentBatch}/${liveProgress.totalBatches} 批`
+                    : ""}
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  data-pmx-obsidian-cancel-button=""
+                  disabled={cancellingJob}
+                  onClick={() => {
+                    void handleCancelJob();
+                  }}
+                >
+                  <StopCircleIcon className="size-3" />
+                  {cancellingJob ? "正在取消…" : "取消任务"}
+                </Button>
+              </div>
             </div>
             <div className="grid grid-cols-4 gap-1.5">
               {OBSIDIAN_FLOW_STEPS.map((step, idx) => {
@@ -604,11 +829,8 @@ export const ObsidianAgentImportCard = memo(function ObsidianAgentImportCard({
                   type="button"
                   size="xs"
                   variant="ghost"
-                  onClick={() => {
-                    setPlan(null);
-                    setItems([]);
-                    setCommitReport(null);
-                  }}
+                  data-pmx-obsidian-clear-button=""
+                  onClick={handleClearPlan}
                 >
                   <Trash2Icon className="size-3" />
                   清空

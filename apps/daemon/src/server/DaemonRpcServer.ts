@@ -17,6 +17,7 @@ import {
   type SqliteMemoryStore,
 } from "@prismux/memory-core";
 import {
+  CHIEF_SESSION_SOURCES,
   DEFAULT_APP_VERSION,
   DIAL_MODES,
   MEMORY_KINDS,
@@ -29,6 +30,8 @@ import {
   parseQqGroupScope,
   type CallerScope,
   type ChiefProviderKind,
+  type ChiefSessionSource,
+  type ChiefSessionStatus,
   type DaemonHealthResponse,
   type DialMode,
   type MemoryKind,
@@ -51,6 +54,8 @@ import {
   handleThinkingGifHttpRoute,
   isThinkingGifRoute,
 } from "../appearance/ThinkingGifAssetStore.js";
+import type { ChiefMemoryDreamEngine } from "../chief/ChiefMemoryDreamEngine.js";
+import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { ChiefSecretaryResponder } from "../chief/ChiefSecretaryResponder.js";
 import type { HandoffEngine, HandoffTranscriptMessage } from "../handoff/HandoffEngine.js";
@@ -103,6 +108,8 @@ export interface DaemonRpcServerOptions {
   machineId?: string;
   ptyPool: PersistentPtyPool;
   chiefManager: ChiefThreadManager;
+  chiefSessionManager?: ChiefSessionManager;
+  chiefDreamEngine?: ChiefMemoryDreamEngine;
   chiefResponder?: ChiefSecretaryResponder;
   pairingManager: PairingManager;
   pluginHost?: CordisPluginHost;
@@ -543,6 +550,8 @@ export class DaemonRpcServer {
   private readonly agentAuxService: AgentAuxService;
   private readonly subscriptionWaiverStore: SubscriptionWaiverStore | undefined;
   private readonly dispatchHub: DesktopIpcDispatchHub | undefined;
+  private readonly chiefSessionManager: ChiefSessionManager | undefined;
+  private readonly chiefDreamEngine: ChiefMemoryDreamEngine | undefined;
   private readonly chiefResponder: ChiefSecretaryResponder | undefined;
   private readonly startedAt: number;
   private readonly pairingRateLimitMaxRequests: number;
@@ -605,6 +614,8 @@ export class DaemonRpcServer {
     this.subscriptionWaiverStore =
       options.subscriptionWaiverStore ?? options.antigravityPolicyStore;
     this.dispatchHub = options.dispatchHub;
+    this.chiefSessionManager = options.chiefSessionManager;
+    this.chiefDreamEngine = options.chiefDreamEngine;
     this.chiefResponder = options.chiefResponder;
     this.startedAt = options.startedAt ?? Date.now();
     this.pairingRateLimitMaxRequests = Math.max(
@@ -1692,6 +1703,393 @@ export class DaemonRpcServer {
         (result.error.includes("AGY_UNATTENDED_FORBIDDEN") ||
           result.error.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"));
       writeJsonResponse(res, result.ok ? 200 : isPolicyBlocked ? 403 : 502, result);
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/chief/dream") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/dream.`,
+        );
+      }
+      if (!this.chiefDreamEngine) {
+        throw new BusinessRouteError(
+          503,
+          "CHIEF_DREAM_UNAVAILABLE",
+          "ChiefMemoryDreamEngine is not configured.",
+        );
+      }
+      writeJsonResponse(res, 200, this.chiefDreamEngine.getStatus());
+      return true;
+    }
+
+    if ((method === "PUT" || method === "POST") && pathname === "/v1/chief/dream/policy") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to modify /v1/chief/dream/policy.`,
+        );
+      }
+      if (!this.chiefDreamEngine) {
+        throw new BusinessRouteError(
+          503,
+          "CHIEF_DREAM_UNAVAILABLE",
+          "ChiefMemoryDreamEngine is not configured.",
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const policy = this.chiefDreamEngine.updatePolicy(rawBody);
+      writeJsonResponse(res, 200, {
+        ok: true,
+        policy,
+        status: this.chiefDreamEngine.getStatus(),
+      });
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/dream/run") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to trigger /v1/chief/dream/run.`,
+        );
+      }
+      if (!this.chiefDreamEngine) {
+        throw new BusinessRouteError(
+          503,
+          "CHIEF_DREAM_UNAVAILABLE",
+          "ChiefMemoryDreamEngine is not configured.",
+        );
+      }
+      const report = await this.chiefDreamEngine.runDreamCycle("manual");
+      writeJsonResponse(res, 200, {
+        ok: true,
+        report,
+        status: this.chiefDreamEngine.getStatus(),
+      });
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/chief/sessions/policy") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/sessions/policy.`,
+        );
+      }
+      if (!this.chiefSessionManager) {
+        throw new BusinessRouteError(
+          503,
+          "CHIEF_SESSIONS_UNAVAILABLE",
+          "ChiefSessionManager is not configured.",
+        );
+      }
+      writeJsonResponse(res, 200, {
+        ok: true,
+        policy: this.chiefSessionManager.getPolicy(),
+        storage: this.chiefSessionManager.getStorageSummary(),
+      });
+      return true;
+    }
+
+    if ((method === "PUT" || method === "POST") && pathname === "/v1/chief/sessions/policy") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to modify /v1/chief/sessions/policy.`,
+        );
+      }
+      if (!this.chiefSessionManager) {
+        throw new BusinessRouteError(
+          503,
+          "CHIEF_SESSIONS_UNAVAILABLE",
+          "ChiefSessionManager is not configured.",
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const policy = this.chiefSessionManager.updatePolicy(rawBody);
+      writeJsonResponse(res, 200, {
+        ok: true,
+        policy,
+        storage: this.chiefSessionManager.getStorageSummary(),
+      });
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/sessions/cleanup") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to trigger /v1/chief/sessions/cleanup.`,
+        );
+      }
+      if (!this.chiefSessionManager) {
+        throw new BusinessRouteError(
+          503,
+          "CHIEF_SESSIONS_UNAVAILABLE",
+          "ChiefSessionManager is not configured.",
+        );
+      }
+      const sweep = await this.chiefSessionManager.runMaintenanceSweep();
+      writeJsonResponse(res, 200, {
+        ok: true,
+        sweep,
+        storage: this.chiefSessionManager.getStorageSummary(),
+      });
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/sessions/batch-delete") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to delete sessions.`,
+        );
+      }
+      if (!this.chiefSessionManager) {
+        throw new BusinessRouteError(
+          503,
+          "CHIEF_SESSIONS_UNAVAILABLE",
+          "ChiefSessionManager is not configured.",
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const ids = Array.isArray(body["ids"])
+        ? body["ids"].filter((id): id is string => typeof id === "string")
+        : undefined;
+      const scopeRaw = body["scope"];
+      const scope =
+        scopeRaw === "archived" || scopeRaw === "all" || scopeRaw === "by_source"
+          ? scopeRaw
+          : undefined;
+      const sourceRaw = body["source"];
+      const source =
+        typeof sourceRaw === "string" &&
+        (CHIEF_SESSION_SOURCES as readonly string[]).includes(sourceRaw)
+          ? (sourceRaw as ChiefSessionSource)
+          : undefined;
+      const deleted = await this.chiefSessionManager.deleteSessions({
+        ...(ids ? { ids } : {}),
+        ...(scope ? { scope } : {}),
+        ...(source ? { source } : {}),
+      });
+      writeJsonResponse(res, 200, {
+        ok: true,
+        ...deleted,
+        storage: this.chiefSessionManager.getStorageSummary(),
+      });
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/chief/sessions") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to list /v1/chief/sessions.`,
+        );
+      }
+      if (!this.chiefSessionManager) {
+        throw new BusinessRouteError(
+          503,
+          "CHIEF_SESSIONS_UNAVAILABLE",
+          "ChiefSessionManager is not configured.",
+        );
+      }
+      const statusParam = requestUrl.searchParams.get("status")?.trim();
+      const status: "all" | ChiefSessionStatus =
+        statusParam === "active" || statusParam === "archived" ? statusParam : "all";
+      const sourceParam = requestUrl.searchParams.get("source")?.trim();
+      const source: "all" | ChiefSessionSource =
+        sourceParam && (CHIEF_SESSION_SOURCES as readonly string[]).includes(sourceParam)
+          ? (sourceParam as ChiefSessionSource)
+          : "all";
+      const query = requestUrl.searchParams.get("q") ?? requestUrl.searchParams.get("query") ?? "";
+      const limitRaw = requestUrl.searchParams.get("limit");
+      const limit = limitRaw ? Number.parseInt(limitRaw, 10) : 200;
+      const list = this.chiefSessionManager.listSessions({
+        status,
+        source,
+        query,
+        limit: Number.isFinite(limit) ? limit : 200,
+      });
+      writeJsonResponse(res, 200, list);
+      return true;
+    }
+
+    const chiefSessionActionMatch = /^\/v1\/chief\/sessions\/([^/]+)\/(archive|activate)$/.exec(
+      pathname,
+    );
+    if (method === "POST" && chiefSessionActionMatch?.[1] && chiefSessionActionMatch[2]) {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to mutate chief sessions.`,
+        );
+      }
+      if (!this.chiefSessionManager) {
+        throw new BusinessRouteError(
+          503,
+          "CHIEF_SESSIONS_UNAVAILABLE",
+          "ChiefSessionManager is not configured.",
+        );
+      }
+      let sessionId: string;
+      try {
+        sessionId = decodeURIComponent(chiefSessionActionMatch[1]);
+      } catch {
+        throw new BusinessRouteError(400, "INVALID_PARAMS", "Malformed session id.");
+      }
+      const action = chiefSessionActionMatch[2];
+      const updated =
+        action === "archive"
+          ? await this.chiefSessionManager.archiveSession(sessionId, "manual")
+          : this.chiefSessionManager.activateSession(sessionId);
+      if (!updated) {
+        throw new BusinessRouteError(404, "SESSION_NOT_FOUND", `未找到会话：${sessionId}`);
+      }
+      writeJsonResponse(res, 200, {
+        ok: true,
+        session: updated,
+        storage: this.chiefSessionManager.getStorageSummary(),
+      });
+      return true;
+    }
+
+    const chiefSessionIdMatch = /^\/v1\/chief\/sessions\/([^/]+)$/.exec(pathname);
+    if ((method === "GET" || method === "DELETE") && chiefSessionIdMatch?.[1]) {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access chief sessions.`,
+        );
+      }
+      if (!this.chiefSessionManager) {
+        throw new BusinessRouteError(
+          503,
+          "CHIEF_SESSIONS_UNAVAILABLE",
+          "ChiefSessionManager is not configured.",
+        );
+      }
+      let sessionId: string;
+      try {
+        sessionId = decodeURIComponent(chiefSessionIdMatch[1]);
+      } catch {
+        throw new BusinessRouteError(400, "INVALID_PARAMS", "Malformed session id.");
+      }
+      if (method === "GET") {
+        const detail = this.chiefSessionManager.getSessionDetail(sessionId);
+        if (!detail) {
+          throw new BusinessRouteError(404, "SESSION_NOT_FOUND", `未找到会话：${sessionId}`);
+        }
+        writeJsonResponse(res, 200, { ok: true, session: detail });
+        return true;
+      }
+      const result = await this.chiefSessionManager.deleteSession(sessionId);
+      if (!result.deleted) {
+        throw new BusinessRouteError(404, "SESSION_NOT_FOUND", `未找到会话：${sessionId}`);
+      }
+      writeJsonResponse(res, 200, {
+        ok: true,
+        id: sessionId,
+        ...result,
+        storage: this.chiefSessionManager.getStorageSummary(),
+      });
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/memory/import-obsidian/job") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (!this.businessService) {
+        throw new BusinessRouteError(
+          503,
+          "SERVICE_UNAVAILABLE",
+          "Business routes service is not configured.",
+        );
+      }
+      const job = this.businessService.getObsidianImportJob(trustedCallerScope);
+      writeJsonResponse(res, 200, job);
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/memory/import-obsidian/plan/start") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (!this.businessService) {
+        throw new BusinessRouteError(
+          503,
+          "SERVICE_UNAVAILABLE",
+          "Business routes service is not configured.",
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const job = this.businessService.startObsidianVaultImportPlan(rawBody, trustedCallerScope);
+      writeJsonResponse(res, 202, job);
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/memory/import-obsidian/job/cancel") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (!this.businessService) {
+        throw new BusinessRouteError(
+          503,
+          "SERVICE_UNAVAILABLE",
+          "Business routes service is not configured.",
+        );
+      }
+      const job = this.businessService.cancelObsidianImportJob(trustedCallerScope);
+      writeJsonResponse(res, 200, job);
+      return true;
+    }
+
+    if (
+      (method === "DELETE" && pathname === "/v1/memory/import-obsidian/job") ||
+      (method === "POST" && pathname === "/v1/memory/import-obsidian/job/clear")
+    ) {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (!this.businessService) {
+        throw new BusinessRouteError(
+          503,
+          "SERVICE_UNAVAILABLE",
+          "Business routes service is not configured.",
+        );
+      }
+      const job = this.businessService.clearObsidianImportJob(trustedCallerScope);
+      writeJsonResponse(res, 200, job);
       return true;
     }
 

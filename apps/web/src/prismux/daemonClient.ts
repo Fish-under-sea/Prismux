@@ -319,6 +319,253 @@ export interface DaemonObsidianImportCommitResponse {
   warnings?: string[];
 }
 
+export type DaemonObsidianImportJobStatus =
+  | "idle"
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface DaemonObsidianImportJobProgressDto {
+  active: boolean;
+  stage:
+    | "idle"
+    | "scanning"
+    | "filtering"
+    | "curating"
+    | "deduplicating"
+    | "done"
+    | "error"
+    | "cancelled";
+  message: string;
+  scannedFiles: number;
+  totalFiles: number;
+  validNotes: number;
+  currentBatch: number;
+  totalBatches: number;
+  curatedSoFar: number;
+  startedAt: number;
+  updatedAt: number;
+}
+
+export interface DaemonObsidianImportJobResponse {
+  ok: boolean;
+  jobId: string | null;
+  status: DaemonObsidianImportJobStatus;
+  vaultPath: string;
+  namespace: string;
+  useAgentCuration: boolean;
+  provider?: string;
+  model?: string;
+  startedAt: number;
+  updatedAt: number;
+  completedAt: number | null;
+  progress: DaemonObsidianImportJobProgressDto;
+  plan: DaemonObsidianImportPlanResponse | null;
+  error: string | null;
+  sessionId?: string | null;
+}
+
+export type DaemonChiefSessionSource =
+  | "chief_direct"
+  | "qq_private"
+  | "qq_group"
+  | "obsidian_import"
+  | "overnight_factory"
+  | "dispatch_task"
+  | "chief_dream";
+
+export type DaemonChiefSessionStatus = "active" | "archived";
+
+export type DaemonChiefSessionArchiveReason =
+  | "token_limit"
+  | "turn_limit"
+  | "size_limit"
+  | "idle_timeout"
+  | "quota_pressure"
+  | "provider_switch"
+  | "manual"
+  | "completed";
+
+export type DaemonChiefDreamMode = "nightly" | "idle" | "off";
+
+export type DaemonChiefMemoryNoiseCategory =
+  | "obsolete_history"
+  | "pure_negative_constraint"
+  | "mechanical_scaffold";
+
+export interface DaemonChiefDreamPolicyDto {
+  mode: DaemonChiefDreamMode;
+  nightlyTime: string;
+  activeWindowStart: string;
+  activeWindowEnd: string;
+  idleTriggerMinutes: number;
+  idleCooldownMinutes: number;
+}
+
+export interface DaemonChiefDreamRunActionDto {
+  entryId: string;
+  namespace: string;
+  title: string;
+  action: "cleaned" | "merged" | "removed";
+  categories: DaemonChiefMemoryNoiseCategory[];
+  mergedFromIds?: string[];
+  note: string;
+}
+
+export interface DaemonChiefDreamRunReportDto {
+  runId: string;
+  trigger: "nightly" | "idle" | "manual";
+  startedAt: number;
+  completedAt: number;
+  namespacesProcessed: string[];
+  scannedEntries: number;
+  cleanedEntries: number;
+  mergedClusters: number;
+  mergedRemovedEntries: number;
+  removedNoiseEntries: number;
+  noiseCounts: {
+    obsoleteHistory: number;
+    pureNegativeConstraint: number;
+    mechanicalScaffold: number;
+  };
+  actions: DaemonChiefDreamRunActionDto[];
+  summary: string;
+}
+
+export interface DaemonChiefDreamStatusResponse {
+  ok: boolean;
+  policy: DaemonChiefDreamPolicyDto;
+  running: boolean;
+  lastRunAt: number | null;
+  lastReport: DaemonChiefDreamRunReportDto | null;
+  history: DaemonChiefDreamRunReportDto[];
+  lastSecretaryActivityAt: number | null;
+  nextScheduledHint: string;
+}
+
+export interface DaemonChiefDreamMutateResponse {
+  ok: boolean;
+  policy?: DaemonChiefDreamPolicyDto;
+  report?: DaemonChiefDreamRunReportDto;
+  status?: DaemonChiefDreamStatusResponse;
+}
+
+export interface DaemonChiefSessionTurnDto {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  timestamp: number;
+  provider?: string;
+  model?: string;
+  senderName?: string;
+  cacheReused?: boolean;
+  estimatedTokens: number;
+  bytes: number;
+}
+
+export interface DaemonChiefSessionSummaryDto {
+  id: string;
+  scopeKey: string;
+  callerScope: string;
+  source: DaemonChiefSessionSource;
+  status: DaemonChiefSessionStatus;
+  title: string;
+  summary: string;
+  secretaryName: string;
+  provider: string;
+  model?: string;
+  providerSessionId?: string | null;
+  externalRefId?: string | null;
+  groupId?: string | null;
+  workspacePath?: string | null;
+  turnCount: number;
+  cacheReuseCount: number;
+  estimatedTokens: number;
+  sizeBytes: number;
+  createdAt: number;
+  lastActiveAt: number;
+  archivedAt: number | null;
+  archiveReason?: DaemonChiefSessionArchiveReason | null;
+  memoryDistilledEntryId?: string | null;
+  directRememberedCount?: number;
+}
+
+export interface DaemonChiefSessionDetailDto extends DaemonChiefSessionSummaryDto {
+  turns: DaemonChiefSessionTurnDto[];
+}
+
+export interface DaemonChiefSessionPolicyDto {
+  autoCleanupEnabled: boolean;
+  cleanupIntervalMinutes: number;
+  maxSessionTokens: number;
+  maxSessionTurns: number;
+  maxSessionBytes: number;
+  idleArchiveHours: number;
+  maxTotalStorageMb: number;
+  archiveRetentionDays: number;
+  maxArchivedSessions: number;
+  distillMemoryOnArchive: boolean;
+  autoRememberExplicitIntent: boolean;
+  dream: DaemonChiefDreamPolicyDto;
+}
+
+export interface DaemonChiefSessionSweepResultDto {
+  ranAt: number;
+  archivedCount: number;
+  purgedCount: number;
+  freedTokens: number;
+  freedBytes: number;
+  memoryNotesDistilled: number;
+  totalTokensAfter: number;
+  totalBytesAfter: number;
+}
+
+export interface DaemonChiefSessionStorageSummaryDto {
+  totalTokens: number;
+  activeTokens: number;
+  archivedTokens: number;
+  singleSessionTokenLimit: number;
+  totalBytes: number;
+  activeBytes: number;
+  archivedBytes: number;
+  quotaBytes: number;
+  usagePercent: number;
+  archiveCountCap: number;
+  archiveCountPercent: number;
+  archiveRetentionDays: number;
+  activeCount: number;
+  archivedCount: number;
+  totalSessions: number;
+  totalTurns: number;
+  totalCacheReuseHits: number;
+  lastSweepAt: number | null;
+  lastSweepResult: DaemonChiefSessionSweepResultDto | null;
+}
+
+export interface DaemonChiefSessionListResponse {
+  ok: boolean;
+  sessions: DaemonChiefSessionSummaryDto[];
+  storage: DaemonChiefSessionStorageSummaryDto;
+  policy: DaemonChiefSessionPolicyDto;
+}
+
+export interface DaemonChiefSessionDetailResponse {
+  ok: boolean;
+  session: DaemonChiefSessionDetailDto;
+}
+
+export interface DaemonChiefSessionMutateResponse {
+  ok: boolean;
+  session?: DaemonChiefSessionSummaryDto;
+  policy?: DaemonChiefSessionPolicyDto;
+  sweep?: DaemonChiefSessionSweepResultDto;
+  deletedCount?: number;
+  freedTokens?: number;
+  freedBytes?: number;
+  storage?: DaemonChiefSessionStorageSummaryDto;
+}
+
 export interface DaemonSyncStatusResponse {
   ok: boolean;
   status: Record<string, unknown>;

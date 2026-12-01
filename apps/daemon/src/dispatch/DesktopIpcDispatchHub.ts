@@ -36,6 +36,7 @@ import {
   AntigravityGuardDeniedError,
   AntigravityPolicyGuard
 } from "../security/AntigravityPolicyGuard.js";
+import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import { ArtifactResultBackdoor } from "./ArtifactResultBackdoor.js";
 import { TaskDispatchRouter } from "./TaskDispatchRouter.js";
 
@@ -76,6 +77,7 @@ export interface DesktopIpcDispatchHubOptions {
   router?: TaskDispatchRouter;
   policyGuard?: AntigravityPolicyGuard;
   artifactBackdoor?: ArtifactResultBackdoor;
+  chiefSessionManager?: ChiefSessionManager;
   headlessExecutor?: (
     envelope: PrismuxDispatchEnvelope
   ) => Promise<void> | void;
@@ -157,6 +159,7 @@ export class DesktopIpcDispatchHub {
   private readonly router: TaskDispatchRouter;
   private readonly policyGuard: AntigravityPolicyGuard;
   private readonly artifactBackdoor: ArtifactResultBackdoor;
+  private readonly chiefSessionManager: ChiefSessionManager | undefined;
   private readonly headlessExecutor?: (
     envelope: PrismuxDispatchEnvelope
   ) => Promise<void> | void;
@@ -180,6 +183,7 @@ export class DesktopIpcDispatchHub {
         policyGuard: this.policyGuard,
         now: options.now
       });
+    this.chiefSessionManager = options.chiefSessionManager;
     this.headlessExecutor = options.headlessExecutor;
     this.now = options.now ?? (() => Date.now());
     if (options.onTaskCompleted !== undefined) {
@@ -580,6 +584,15 @@ export class DesktopIpcDispatchHub {
     return this.tasks.get(taskId);
   }
 
+  deleteTask(taskId: string): boolean {
+    const existed = this.tasks.delete(taskId);
+    this.pendingQueue.delete(taskId);
+    if (existed) {
+      this.persistToDisk();
+    }
+    return existed;
+  }
+
   listTasks(filter?: {
     status?: DispatchTaskStatus;
     callerKind?: DispatchCallerKind;
@@ -769,6 +782,52 @@ export class DesktopIpcDispatchHub {
       }
     }
     this.persistToDisk();
+    this.syncTraceSessionSafe(envelope);
+  }
+
+  private syncTraceSessionSafe(envelope: PrismuxDispatchEnvelope): void {
+    if (!this.chiefSessionManager) return;
+    try {
+      const isTerminal =
+        envelope.status === "completed" ||
+        envelope.status === "cancelled" ||
+        envelope.status === "failed";
+      const source =
+        envelope.callerKind === "overnight_factory" || envelope.callerKind === "secretary_gmail"
+          ? "overnight_factory"
+          : "dispatch_task";
+      const resultText =
+        envelope.artifact?.plainLanguageSummary ??
+        envelope.confirmationReason ??
+        `任务状态：${envelope.status}`;
+      this.chiefSessionManager.upsertTraceSession({
+        scopeKey: `dispatch:${envelope.taskId}`,
+        callerScope: "owner_chief",
+        source,
+        title: `派发任务 · ${envelope.prompt.split(/\r?\n/)[0]?.slice(0, 48) || envelope.taskId}`,
+        summary: `[${envelope.callerKind} · ${envelope.status}] ${resultText}`,
+        provider: envelope.provider,
+        ...(envelope.modelId ? { model: envelope.modelId } : {}),
+        externalRefId: envelope.taskId,
+        workspacePath: envelope.worktreePath ?? envelope.workspacePath,
+        status: isTerminal ? "archived" : "active",
+        archiveReason: isTerminal ? "completed" : null,
+        turns: [
+          {
+            role: "user",
+            content: envelope.prompt,
+            timestamp: Date.parse(envelope.createdAt) || this.now()
+          },
+          {
+            role: "assistant",
+            content: resultText,
+            timestamp: Date.parse(envelope.updatedAt ?? envelope.createdAt) || this.now()
+          }
+        ]
+      });
+    } catch {
+      // Non-fatal session trace sync
+    }
   }
 
   private persistToDisk(): void {

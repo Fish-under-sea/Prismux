@@ -29,6 +29,7 @@ import {
   decodeWindowsProcessOutput,
   findExecutableOnPath
 } from "../system/WindowsEnvRefresh.js";
+import type { ChiefSessionManager } from "./ChiefSessionManager.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
 
 export interface ObsidianCuratorInvocation {
@@ -39,6 +40,10 @@ export interface ObsidianCuratorInvocation {
   readonly args: readonly string[];
   readonly stdinPrompt?: string;
   readonly acpPrompt?: string;
+  /** Optional concise prompt sent when ACP `session/resume` or `session/load` succeeds (maximizes KV cache hit). */
+  readonly resumePrompt?: string;
+  /** Optional provider ACP session ID to resume/load before falling back to `session/new`. */
+  readonly resumeSessionId?: string;
   readonly model?: string;
   readonly envOverrides?: Record<string, string | undefined>;
   readonly cwd?: string;
@@ -50,10 +55,13 @@ export interface CuratorRunOutcome {
   readonly output?: string;
   readonly error?: string;
   readonly exitCode?: number | null;
+  readonly providerSessionId?: string | null;
+  readonly resumed?: boolean;
 }
 
 export interface CreateChiefObsidianAgentCuratorOptions {
   readonly chiefManager?: ChiefThreadManager;
+  readonly sessionManager?: ChiefSessionManager;
   readonly policyGuard?: AntigravityPolicyGuard;
   readonly enableLocalCli?: boolean;
   /** Optional dependency overrides for deterministic unit testing. */
@@ -675,27 +683,52 @@ export function runHeadlessAcpSingleTurn(
     };
 
     const INIT_ID = 1;
+    const RESUME_SESSION_ID = 20;
     const NEW_SESSION_ID = 2;
     const SET_MODEL_ID = 3;
     const PROMPT_ID = 4;
 
     let sessionId: string | null = null;
+    let usedResume = false;
+    let ignoringLoadReplay = false;
     let lineBuffer = "";
     let collectedText = "";
     let stderr = "";
+
+    const requestNewSession = () => {
+      usedResume = false;
+      ignoringLoadReplay = false;
+      const sent = sendRpc({
+        jsonrpc: "2.0",
+        id: NEW_SESSION_ID,
+        method: "session/new",
+        params: {
+          cwd: invocation.cwd ?? process.cwd(),
+          mcpServers: []
+        }
+      });
+      if (!sent) {
+        finish({ ok: false, error: "ACP session/new 写入失败" });
+      }
+    };
 
     const dispatchPrompt = () => {
       if (!sessionId) {
         finish({ ok: false, error: "ACP 会话创建未返回 sessionId" });
         return;
       }
+      ignoringLoadReplay = false;
+      const promptText =
+        usedResume && typeof invocation.resumePrompt === "string" && invocation.resumePrompt.length > 0
+          ? invocation.resumePrompt
+          : (invocation.acpPrompt ?? "");
       const sent = sendRpc({
         jsonrpc: "2.0",
         id: PROMPT_ID,
         method: "session/prompt",
         params: {
           sessionId,
-          prompt: [{ type: "text", text: invocation.acpPrompt ?? "" }]
+          prompt: [{ type: "text", text: promptText }]
         }
       });
       if (!sent) {
@@ -703,10 +736,27 @@ export function runHeadlessAcpSingleTurn(
       }
     };
 
+    const proceedWithSession = (sid: string) => {
+      sessionId = sid;
+      if (invocation.model) {
+        const sent = sendRpc({
+          jsonrpc: "2.0",
+          id: SET_MODEL_ID,
+          method: "session/set_model",
+          params: { sessionId: sid, modelId: invocation.model }
+        });
+        if (!sent) {
+          dispatchPrompt();
+        }
+      } else {
+        dispatchPrompt();
+      }
+    };
+
     const handleRpcMessage = (msg: Record<string, unknown>) => {
       // Handle incoming agent notifications (`session/update`).
       if (typeof msg["method"] === "string" && msg["id"] === undefined) {
-        if (msg["method"] === "session/update") {
+        if (msg["method"] === "session/update" && !ignoringLoadReplay) {
           const chunk = extractAcpUpdateText(msg["params"]);
           if (chunk.length > 0 && collectedText.length < MAX_CAPTURED_OUTPUT_BYTES) {
             collectedText += chunk;
@@ -745,18 +795,58 @@ export function runHeadlessAcpSingleTurn(
           });
           return;
         }
-        const sent = sendRpc({
-          jsonrpc: "2.0",
-          id: NEW_SESSION_ID,
-          method: "session/new",
-          params: {
-            cwd: invocation.cwd ?? process.cwd(),
-            mcpServers: []
+        const wantedResumeId = invocation.resumeSessionId?.trim();
+        if (wantedResumeId) {
+          const caps =
+            result && typeof result["agentCapabilities"] === "object" && result["agentCapabilities"] !== null
+              ? (result["agentCapabilities"] as Record<string, unknown>)
+              : null;
+          const sessionCaps =
+            caps && typeof caps["sessionCapabilities"] === "object" && caps["sessionCapabilities"] !== null
+              ? (caps["sessionCapabilities"] as Record<string, unknown>)
+              : null;
+          const supportsResume = sessionCaps?.["resume"] !== undefined && sessionCaps?.["resume"] !== null;
+          const supportsLoad = caps?.["loadSession"] === true;
+
+          if (supportsResume || supportsLoad) {
+            usedResume = true;
+            ignoringLoadReplay = !supportsResume && supportsLoad;
+            const method = supportsResume ? "session/resume" : "session/load";
+            const sent = sendRpc({
+              jsonrpc: "2.0",
+              id: RESUME_SESSION_ID,
+              method,
+              params: {
+                sessionId: wantedResumeId,
+                cwd: invocation.cwd ?? process.cwd(),
+                mcpServers: []
+              }
+            });
+            if (sent) {
+              return;
+            }
           }
-        });
-        if (!sent) {
-          finish({ ok: false, error: "ACP session/new 写入失败" });
         }
+        requestNewSession();
+        return;
+      }
+
+      if (id === RESUME_SESSION_ID) {
+        ignoringLoadReplay = false;
+        if (rpcError) {
+          // Stale or unsupported resume session ID: fall back seamlessly to a fresh session/new.
+          requestNewSession();
+          return;
+        }
+        const resumedSid =
+          typeof result?.["sessionId"] === "string" && result["sessionId"].trim().length > 0
+            ? result["sessionId"].trim()
+            : invocation.resumeSessionId?.trim() ?? null;
+        if (!resumedSid) {
+          requestNewSession();
+          return;
+        }
+        proceedWithSession(resumedSid);
         return;
       }
 
@@ -773,20 +863,7 @@ export function runHeadlessAcpSingleTurn(
           finish({ ok: false, error: "ACP session/new 未返回有效 sessionId" });
           return;
         }
-        sessionId = sid;
-        if (invocation.model) {
-          const sent = sendRpc({
-            jsonrpc: "2.0",
-            id: SET_MODEL_ID,
-            method: "session/set_model",
-            params: { sessionId: sid, modelId: invocation.model }
-          });
-          if (!sent) {
-            dispatchPrompt();
-          }
-        } else {
-          dispatchPrompt();
-        }
+        proceedWithSession(sid);
         return;
       }
 
@@ -805,7 +882,13 @@ export function runHeadlessAcpSingleTurn(
           return;
         }
         if (collectedText.trim().length > 0) {
-          finish({ ok: true, exitCode: 0, output: collectedText });
+          finish({
+            ok: true,
+            exitCode: 0,
+            output: collectedText,
+            providerSessionId: sessionId,
+            resumed: usedResume
+          });
         } else {
           finish({ ok: false, exitCode: 0, error: "ACP 返回空内容" });
         }
@@ -843,7 +926,13 @@ export function runHeadlessAcpSingleTurn(
     child.on("close", (code) => {
       if (settled) return;
       if (collectedText.trim().length > 0 && code === 0) {
-        finish({ ok: true, exitCode: 0, output: collectedText });
+        finish({
+          ok: true,
+          exitCode: 0,
+          output: collectedText,
+          providerSessionId: sessionId,
+          resumed: usedResume
+        });
         return;
       }
       const detail = summarizeErrorDetail(stderr);
@@ -890,7 +979,17 @@ export function createChiefObsidianAgentCurator(
   const runCli = options.runCli ?? runSafeCliCapture;
   const runAcp = options.runAcp ?? runHeadlessAcpSingleTurn;
 
-  return async ({ vaultPath, defaultNamespace, notes, provider, model, signal }) => {
+  return async ({
+    vaultPath,
+    defaultNamespace,
+    notes,
+    provider,
+    model,
+    jobId,
+    batchIndex,
+    totalBatches,
+    signal
+  }) => {
     const slot = options.chiefManager ? safeGetSlot(options.chiefManager) : null;
     const secretaryName = slot?.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME;
     const resolvedProvider: ChiefProviderKind =
@@ -955,10 +1054,48 @@ export function createChiefObsidianAgentCurator(
       };
     }
 
-    const effectiveInvocation: ObsidianCuratorInvocation =
-      policyApproved && invocationOrUnsupported.policyApproved !== true
-        ? { ...invocationOrUnsupported, policyApproved: true }
-        : invocationOrUnsupported;
+    // Reuse a single tracked secretary session across all batches of the same Obsidian job
+    // so multi-batch curation maximizes KV cache hits and stays fully traceable/deletable.
+    let trackedSessionId: string | null = null;
+    let resumeProviderSessionId: string | undefined;
+    if (options.sessionManager) {
+      const scopeKey = jobId
+        ? `obsidian:job:${jobId}`
+        : `obsidian:vault:${vaultPath.trim().toLowerCase()}`;
+      const resolvedSession = await options.sessionManager.resolveOrReuseSession({
+        scopeKey,
+        callerScope: "owner_chief",
+        source: "obsidian_import",
+        secretaryName,
+        provider: resolvedProvider,
+        ...(resolvedModel ? { model: resolvedModel } : {}),
+        titleHint: `Obsidian 迁移 · ${vaultPath.split(/[\\/]/).filter(Boolean).pop() || vaultPath}`,
+        workspacePath: vaultPath,
+        externalRefId: jobId ?? null
+      });
+      trackedSessionId = resolvedSession.session.id;
+      if (resolvedSession.reused && resolvedSession.session.providerSessionId) {
+        resumeProviderSessionId = resolvedSession.session.providerSessionId;
+      }
+    }
+
+    const batchTag =
+      typeof batchIndex === "number" && typeof totalBatches === "number"
+        ? `第 ${batchIndex + 1}/${totalBatches} 批（${notes.length} 篇笔记）`
+        : `${notes.length} 篇笔记`;
+
+    const effectiveInvocation: ObsidianCuratorInvocation = {
+      ...invocationOrUnsupported,
+      ...(policyApproved && invocationOrUnsupported.policyApproved !== true
+        ? { policyApproved: true }
+        : {}),
+      ...(resumeProviderSessionId && invocationOrUnsupported.mode === "acp-single-turn"
+        ? {
+            resumeSessionId: resumeProviderSessionId,
+            resumePrompt: `继续按同一输出 JSON 规则整理下一批笔记（${batchTag}），仅输出合法 JSON：\n${prompt.slice(Math.max(0, prompt.indexOf("待整理笔记摘要：")))}`
+          }
+        : {})
+    };
 
     const outcome =
       effectiveInvocation.mode === "acp-single-turn"
@@ -966,30 +1103,58 @@ export function createChiefObsidianAgentCurator(
         : await runCli(effectiveInvocation, signal);
 
     if (!outcome.ok || !outcome.output) {
+      if (options.sessionManager && trackedSessionId) {
+        await options.sessionManager.recordTurnPair({
+          sessionId: trackedSessionId,
+          userContent: `[Obsidian 整理 · ${batchTag}] 目录：${vaultPath}`,
+          assistantContent: `策展失败并回退：${outcome.error ?? "无有效输出"}`,
+          provider: resolvedProvider,
+          ...(resolvedModel ? { model: resolvedModel } : {}),
+          providerSessionId: outcome.providerSessionId ?? null,
+          cacheReused: outcome.resumed === true
+        });
+      }
       const reason = outcome.error
         ? `主秘书引擎 ${display} 策展失败（${outcome.error}），已自动降级为本地结构化语义提炼。`
         : `主秘书引擎 ${display} 策展暂不可用，已自动降级为本地结构化语义提炼。`;
       return {
         items: [],
         curatorLabel,
-        warnings: [reason]
+        warnings: [reason],
+        ...(trackedSessionId ? { sessionId: trackedSessionId } : {})
       };
     }
 
     const proposals = parseAgentCurationJson(outcome.output);
+    if (options.sessionManager && trackedSessionId) {
+      await options.sessionManager.recordTurnPair({
+        sessionId: trackedSessionId,
+        userContent: `[Obsidian 整理 · ${batchTag}] 目录：${vaultPath}，样本：${notes.slice(0, 5).map((n) => n.sourceFile).join(", ")}`,
+        assistantContent: proposals
+          ? `提炼完成：产出 ${proposals.length} 条候选记忆（${proposals.slice(0, 4).map((p) => p.title).join("；")}）`
+          : `返回内容未能解析为结构化 JSON，已触发本地回退。`,
+        provider: resolvedProvider,
+        ...(resolvedModel ? { model: resolvedModel } : {}),
+        providerSessionId: outcome.providerSessionId ?? null,
+        cacheReused: outcome.resumed === true
+      });
+    }
+
     if (!proposals || proposals.length === 0) {
       return {
         items: [],
         curatorLabel,
         warnings: [
           `主秘书引擎 ${display} 返回内容未包含可解析的结构化 JSON 记忆条目，已自动降级为本地结构化语义提炼。`
-        ]
+        ],
+        ...(trackedSessionId ? { sessionId: trackedSessionId } : {})
       };
     }
 
     return {
       items: proposals,
-      curatorLabel
+      curatorLabel,
+      ...(trackedSessionId ? { sessionId: trackedSessionId } : {})
     };
   };
 }

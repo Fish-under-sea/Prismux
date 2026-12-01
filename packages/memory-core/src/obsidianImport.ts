@@ -41,7 +41,17 @@ export type ObsidianPlanProgressStage =
   | "curating"
   | "deduplicating"
   | "done"
-  | "error";
+  | "error"
+  | "cancelled";
+
+export class ObsidianImportCancelledError extends Error {
+  readonly code = "OBSIDIAN_PLAN_CANCELLED" as const;
+
+  constructor(message = "Obsidian 记忆导入整理任务已取消。") {
+    super(message);
+    this.name = "ObsidianImportCancelledError";
+  }
+}
 
 export interface ObsidianPlanProgressEvent {
   readonly active: boolean;
@@ -82,6 +92,7 @@ export interface ObsidianAgentCurationResult {
   readonly items: readonly ObsidianAgentCurationProposal[];
   readonly curatorLabel?: string;
   readonly warnings?: readonly string[];
+  readonly sessionId?: string | null;
 }
 
 export type ObsidianAgentCurator = (input: {
@@ -90,6 +101,9 @@ export type ObsidianAgentCurator = (input: {
   readonly notes: readonly ScannedObsidianNoteDigest[];
   readonly provider?: string;
   readonly model?: string;
+  readonly jobId?: string;
+  readonly batchIndex?: number;
+  readonly totalBatches?: number;
   readonly signal: AbortSignal;
 }) => Promise<ObsidianAgentCurationResult | null>;
 
@@ -97,6 +111,8 @@ export interface ObsidianPlanOptions {
   readonly agentCurator?: ObsidianAgentCurator;
   readonly agentTimeoutMs?: number;
   readonly curatorLabel?: string;
+  readonly jobId?: string;
+  readonly signal?: AbortSignal;
   readonly onProgress?: (event: ObsidianPlanProgressEvent) => void;
 }
 
@@ -758,7 +774,9 @@ export async function planObsidianImport(
     > = {}
   ): void => {
     options.onProgress?.({
-      active: extra.active ?? (stage !== "done" && stage !== "error" && stage !== "idle"),
+      active:
+        extra.active ??
+        (stage !== "done" && stage !== "error" && stage !== "idle" && stage !== "cancelled"),
       stage,
       message,
       scannedFiles: extra.scannedFiles ?? 0,
@@ -772,6 +790,24 @@ export async function planObsidianImport(
     });
   };
 
+  const assertNotCancelled = (
+    extra: Partial<
+      Pick<
+        ObsidianPlanProgressEvent,
+        "scannedFiles" | "totalFiles" | "validNotes" | "currentBatch" | "totalBatches" | "curatedSoFar"
+      >
+    > = {}
+  ): void => {
+    if (options.signal?.aborted) {
+      emitProgress("cancelled", "已手动取消 Obsidian 记忆导入任务。", {
+        active: false,
+        ...extra
+      });
+      throw new ObsidianImportCancelledError();
+    }
+  };
+
+  assertNotCancelled();
   emitProgress("scanning", "正在扫描本地 Obsidian Markdown 笔记…");
   const vaultStats = await stat(vaultPath);
   if (!vaultStats.isDirectory()) {
@@ -781,6 +817,7 @@ export async function planObsidianImport(
 
   const warnings: string[] = [];
   const files = await collectObsidianMarkdownFiles(vaultPath, { warnings });
+  assertNotCancelled({ totalFiles: files.length });
   emitProgress("filtering", `已发现 ${files.length} 篇 Markdown 笔记，正在过滤空模板并脱敏敏感凭据…`, {
     totalFiles: files.length
   });
@@ -792,6 +829,7 @@ export async function planObsidianImport(
   let totalRedactedSecrets = 0;
 
   for (const file of files) {
+    assertNotCancelled({ scannedFiles, totalFiles: files.length, validNotes: digests.length });
     scannedFiles += 1;
     if (scannedFiles % 25 === 0 || scannedFiles === files.length) {
       emitProgress(
@@ -897,6 +935,14 @@ export async function planObsidianImport(
     const totalBatches = batches.length;
 
     for (let batchIdx = 0; batchIdx < batches.length; batchIdx += 1) {
+      assertNotCancelled({
+        scannedFiles,
+        totalFiles: files.length,
+        validNotes: digests.length,
+        currentBatch: batchIdx + 1,
+        totalBatches,
+        curatedSoFar: normalizedFromAgent.length
+      });
       const batch = batches[batchIdx]!;
       emitProgress(
         "curating",
@@ -914,6 +960,16 @@ export async function planObsidianImport(
       );
 
       const controller = new AbortController();
+      const onExternalAbort = (): void => {
+        controller.abort(options.signal?.reason ?? new ObsidianImportCancelledError());
+      };
+      if (options.signal) {
+        if (options.signal.aborted) {
+          onExternalAbort();
+        } else {
+          options.signal.addEventListener("abort", onExternalAbort, { once: true });
+        }
+      }
       const timer = setTimeout(
         () => controller.abort(new Error("Agent curation timed out")),
         perBatchTimeoutMs
@@ -925,7 +981,19 @@ export async function planObsidianImport(
           notes: batch,
           ...(request.provider ? { provider: request.provider } : {}),
           ...(request.model ? { model: request.model } : {}),
+          ...(options.jobId ? { jobId: options.jobId } : {}),
+          batchIndex: batchIdx,
+          totalBatches,
           signal: controller.signal
+        });
+
+        assertNotCancelled({
+          scannedFiles,
+          totalFiles: files.length,
+          validNotes: digests.length,
+          currentBatch: batchIdx + 1,
+          totalBatches,
+          curatedSoFar: normalizedFromAgent.length
         });
 
         if (agentResult?.curatorLabel) {
@@ -1005,6 +1073,17 @@ export async function planObsidianImport(
           }
         }
       } catch (error) {
+        if (options.signal?.aborted || error instanceof ObsidianImportCancelledError) {
+          assertNotCancelled({
+            scannedFiles,
+            totalFiles: files.length,
+            validNotes: digests.length,
+            currentBatch: batchIdx + 1,
+            totalBatches,
+            curatedSoFar: normalizedFromAgent.length
+          });
+          throw error;
+        }
         const msg = `Agent 智能整理不可用，已平滑回退至本地结构化语义整理：${
           error instanceof Error ? error.message : String(error)
         }`;
@@ -1018,6 +1097,7 @@ export async function planObsidianImport(
         }
       } finally {
         clearTimeout(timer);
+        options.signal?.removeEventListener("abort", onExternalAbort);
       }
     }
 

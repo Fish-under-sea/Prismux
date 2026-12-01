@@ -292,3 +292,197 @@ export interface DaemonHealthResponse {
   ptyCount: number;
   uptimeMs: number;
 }
+
+export const CHIEF_SESSION_SOURCES = [
+  "chief_direct",
+  "qq_private",
+  "qq_group",
+  "obsidian_import",
+  "overnight_factory",
+  "dispatch_task",
+  "chief_dream"
+] as const;
+
+export type ChiefSessionSource = (typeof CHIEF_SESSION_SOURCES)[number];
+
+export const CHIEF_SESSION_STATUSES = ["active", "archived"] as const;
+
+export type ChiefSessionStatus = (typeof CHIEF_SESSION_STATUSES)[number];
+
+export type ChiefSessionArchiveReason =
+  | "token_limit"
+  | "turn_limit"
+  | "size_limit"
+  | "idle_timeout"
+  | "quota_pressure"
+  | "provider_switch"
+  | "manual"
+  | "completed";
+
+export const CHIEF_DREAM_MODES = ["nightly", "idle", "off"] as const;
+
+export type ChiefDreamMode = (typeof CHIEF_DREAM_MODES)[number];
+
+export type ChiefMemoryNoiseCategory =
+  | "obsolete_history"
+  | "pure_negative_constraint"
+  | "mechanical_scaffold";
+
+export interface ChiefDreamPolicy {
+  /** Mutually exclusive schedule mode: nightly fixed clock OR idle during active window, or off (default: "nightly"). */
+  mode: ChiefDreamMode;
+  /** Local HH:mm wall-clock time for nightly dreaming (default: "04:00"). */
+  nightlyTime: string;
+  /** Local HH:mm start of active window for idle dreaming (default: "08:00"). */
+  activeWindowStart: string;
+  /** Local HH:mm end of active window for idle dreaming (default: "23:00"). */
+  activeWindowEnd: string;
+  /** Idle duration in minutes during the active window before dreaming begins (default: 45). */
+  idleTriggerMinutes: number;
+  /** Minimum cooldown in minutes between consecutive idle dream runs (default: 180). */
+  idleCooldownMinutes: number;
+}
+
+export interface ChiefDreamRunAction {
+  entryId: string;
+  namespace: string;
+  title: string;
+  action: "cleaned" | "merged" | "removed";
+  categories: ChiefMemoryNoiseCategory[];
+  mergedFromIds?: string[];
+  note: string;
+}
+
+export interface ChiefDreamRunReport {
+  runId: string;
+  trigger: "nightly" | "idle" | "manual";
+  startedAt: number;
+  completedAt: number;
+  namespacesProcessed: string[];
+  scannedEntries: number;
+  cleanedEntries: number;
+  mergedClusters: number;
+  mergedRemovedEntries: number;
+  removedNoiseEntries: number;
+  noiseCounts: {
+    obsoleteHistory: number;
+    pureNegativeConstraint: number;
+    mechanicalScaffold: number;
+  };
+  actions: ChiefDreamRunAction[];
+  summary: string;
+}
+
+export interface ChiefDreamStatusResponse {
+  ok: true;
+  policy: ChiefDreamPolicy;
+  running: boolean;
+  lastRunAt: number | null;
+  lastReport: ChiefDreamRunReport | null;
+  history: ChiefDreamRunReport[];
+  lastSecretaryActivityAt: number | null;
+  nextScheduledHint: string;
+}
+
+export interface ChiefSessionTurn {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  timestamp: number;
+  provider?: string;
+  model?: string;
+  senderName?: string;
+  cacheReused?: boolean;
+  estimatedTokens: number;
+  bytes: number;
+}
+
+export interface ChiefSessionSummary {
+  id: string;
+  scopeKey: string;
+  callerScope: string;
+  source: ChiefSessionSource;
+  status: ChiefSessionStatus;
+  title: string;
+  summary: string;
+  secretaryName: string;
+  provider: string;
+  model?: string;
+  providerSessionId?: string | null;
+  externalRefId?: string | null;
+  groupId?: string | null;
+  workspacePath?: string | null;
+  turnCount: number;
+  cacheReuseCount: number;
+  estimatedTokens: number;
+  sizeBytes: number;
+  createdAt: number;
+  lastActiveAt: number;
+  archivedAt: number | null;
+  archiveReason?: ChiefSessionArchiveReason | null;
+  memoryDistilledEntryId?: string | null;
+  directRememberedCount?: number;
+}
+
+export interface ChiefSessionDetail extends ChiefSessionSummary {
+  turns: ChiefSessionTurn[];
+}
+
+export interface ChiefSessionPolicy {
+  autoCleanupEnabled: boolean;
+  cleanupIntervalMinutes: number;
+  /** Single-session cumulative token rotation threshold (100M–1000M tokens, neutral default 300M tokens). */
+  maxSessionTokens: number;
+  maxSessionTurns: number;
+  maxSessionBytes: number;
+  idleArchiveHours: number;
+  /** Archive cleanup uses retention TTL + archive count cap + local disk cap (never cumulative token total). */
+  maxTotalStorageMb: number;
+  archiveRetentionDays: number;
+  maxArchivedSessions: number;
+  distillMemoryOnArchive: boolean;
+  /** Detect explicit user remember intent and write directly into scoped SQLite long-term memory. */
+  autoRememberExplicitIntent: boolean;
+  /** Dreaming schedule for automatic memory clue consolidation and 3-class denoising. */
+  dream: ChiefDreamPolicy;
+}
+
+export interface ChiefSessionSweepResult {
+  ranAt: number;
+  archivedCount: number;
+  purgedCount: number;
+  freedTokens: number;
+  freedBytes: number;
+  memoryNotesDistilled: number;
+  totalTokensAfter: number;
+  totalBytesAfter: number;
+}
+
+export interface ChiefSessionStorageSummary {
+  totalTokens: number;
+  activeTokens: number;
+  archivedTokens: number;
+  singleSessionTokenLimit: number;
+  totalBytes: number;
+  activeBytes: number;
+  archivedBytes: number;
+  quotaBytes: number;
+  usagePercent: number;
+  archiveCountCap: number;
+  archiveCountPercent: number;
+  archiveRetentionDays: number;
+  activeCount: number;
+  archivedCount: number;
+  totalSessions: number;
+  totalTurns: number;
+  totalCacheReuseHits: number;
+  lastSweepAt: number | null;
+  lastSweepResult: ChiefSessionSweepResult | null;
+}
+
+export interface ChiefSessionListResponse {
+  ok: true;
+  sessions: ChiefSessionSummary[];
+  storage: ChiefSessionStorageSummary;
+  policy: ChiefSessionPolicy;
+}

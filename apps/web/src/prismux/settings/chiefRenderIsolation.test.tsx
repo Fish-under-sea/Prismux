@@ -586,6 +586,7 @@ describe("PrismuxMemorySyncSettingsPage React.memo render isolation", () => {
     const renderCounts: Record<PrismuxMemorySyncSectionKey, number> = {
       chiefSlot: 0,
       identityAgentsMd: 0,
+      sessions: 0,
       memory: 0,
       obsidian: 0,
       sync: 0,

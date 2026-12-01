@@ -38,6 +38,8 @@ import {
   ChiefThreadManager,
   DEFAULT_CHIEF_RPC_SYNC_TIMEOUT_MS,
 } from "./chief/ChiefThreadManager.js";
+import { ChiefMemoryDreamEngine } from "./chief/ChiefMemoryDreamEngine.js";
+import { ChiefSessionManager } from "./chief/ChiefSessionManager.js";
 import { ChiefSecretaryResponder } from "./chief/ChiefSecretaryResponder.js";
 import {
   CoreRpcClient,
@@ -92,7 +94,9 @@ export * from "./sandbox/WorktreeSandbox.js";
 export * from "./security/AntigravityPolicyGuard.js";
 export * from "./security/AntigravityPolicyStore.js";
 export * from "./workflows/OvernightFactory.js";
+export * from "./chief/ChiefMemoryDreamEngine.js";
 export * from "./chief/ChiefObsidianCurator.js";
+export * from "./chief/ChiefSessionManager.js";
 export * from "./chief/ChiefThreadManager.js";
 export * from "./server/CorsOrigin.js";
 export * from "./server/PairingManager.js";
@@ -277,6 +281,8 @@ export class PrismuxDaemon {
   readonly cliUpdateService: CliUpdateService;
   readonly quotaService: OfficialQuotaService;
   readonly chiefManager: ChiefThreadManager;
+  readonly chiefSessionManager: ChiefSessionManager;
+  readonly chiefDreamEngine: ChiefMemoryDreamEngine;
   readonly chiefResponder: ChiefSecretaryResponder;
   readonly pairingManager: PairingManager;
   readonly rpcServer: DaemonRpcServer;
@@ -351,6 +357,63 @@ export class PrismuxDaemon {
         }
       },
     });
+    this.memoryStore = new SqliteMemoryStore({
+      dbPath: join(options.dataDir, "data", "memory.db"),
+      machineId: this.machineId,
+      embeddingDimensions: 768,
+      enableWal: true,
+    });
+    this.chiefSessionManager = new ChiefSessionManager({
+      dataDir: options.dataDir,
+      memoryStore: this.memoryStore,
+      machineId: this.machineId,
+      onExternalRefDeleted: (source, externalRefId) => {
+        if (source === "overnight_factory") {
+          this.overnightRouteService?.deleteRunByIdInternal(externalRefId);
+          this.dispatchHub?.deleteTask(externalRefId);
+        } else if (source === "dispatch_task") {
+          this.dispatchHub?.deleteTask(externalRefId);
+        }
+      },
+    });
+    this.chiefDreamEngine = new ChiefMemoryDreamEngine({
+      dataDir: options.dataDir,
+      memoryStore: this.memoryStore,
+      getPolicy: () => this.chiefSessionManager.getDreamPolicy(),
+      updateDreamPolicy: (patch) => this.chiefSessionManager.updateDreamPolicy(patch),
+      getLastActivityAt: () => this.chiefSessionManager.getLastActivityAt(),
+      onDreamCompleted: (report) => {
+        const triggerLabel =
+          report.trigger === "nightly"
+            ? "每晚定时做梦"
+            : report.trigger === "idle"
+              ? "空闲自动做梦"
+              : "手动触发做梦";
+        this.chiefSessionManager.upsertTraceSession({
+          scopeKey: `chief_dream:${report.runId}`,
+          callerScope: "owner_chief",
+          source: "chief_dream",
+          title: `${triggerLabel} · 整理 ${report.scannedEntries} 条记忆`,
+          summary: report.summary,
+          provider: "local-dream",
+          externalRefId: report.runId,
+          status: "archived",
+          archiveReason: "completed",
+          turns: [
+            {
+              role: "system",
+              content: [
+                report.summary,
+                `覆盖命名空间：${report.namespacesProcessed.join("、") || "无"}`,
+                `三类降噪统计：废弃历史叙事 ${report.noiseCounts.obsoleteHistory} 处、纯负向约束 ${report.noiseCounts.pureNegativeConstraint} 处、机械格式脚手架 ${report.noiseCounts.mechanicalScaffold} 处`,
+                ...report.actions.slice(0, 12).map((act) => `- [${act.namespace}] (${act.action}) ${act.title}：${act.note}`),
+              ].join("\n"),
+              timestamp: report.completedAt,
+            },
+          ],
+        });
+      },
+    });
     this.artifactBackdoor = new ArtifactResultBackdoor({
       policyGuard: this.subscriptionOrchestrationGuard,
     });
@@ -359,6 +422,7 @@ export class PrismuxDaemon {
       router: this.taskDispatchRouter,
       policyGuard: this.subscriptionOrchestrationGuard,
       artifactBackdoor: this.artifactBackdoor,
+      chiefSessionManager: this.chiefSessionManager,
     });
 
     // Official plugins (qq) are NEVER preinstalled by default.
@@ -415,12 +479,6 @@ export class PrismuxDaemon {
       portableMode: Boolean(options.portableRoot),
     });
 
-    this.memoryStore = new SqliteMemoryStore({
-      dbPath: join(options.dataDir, "data", "memory.db"),
-      machineId: this.machineId,
-      embeddingDimensions: 768,
-      enableWal: true,
-    });
     this.memoryRecallCache = new SessionMemoryRecallCache(this.memoryStore);
     this.obsidianImporter = new ObsidianVaultImporterImpl(this.memoryStore, this.machineId);
     this.handoffEngine = new HandoffEngine({
@@ -476,6 +534,7 @@ export class PrismuxDaemon {
     });
     this.chiefResponder = new ChiefSecretaryResponder({
       chiefManager: this.chiefManager,
+      sessionManager: this.chiefSessionManager,
       memoryStore: this.memoryStore,
       dispatchHub: this.dispatchHub,
       policyGuard: this.subscriptionOrchestrationGuard,
@@ -559,6 +618,7 @@ export class PrismuxDaemon {
       machineId: this.machineId,
       officialCatalogPath: options.officialCatalogPath,
       chiefManager: this.chiefManager,
+      chiefSessionManager: this.chiefSessionManager,
       handoffEngine: this.handoffEngine,
       policyGuard: this.subscriptionOrchestrationGuard,
       t3RpcClient: this.coreRpcClient,
@@ -586,6 +646,7 @@ export class PrismuxDaemon {
       policyGuard: this.subscriptionOrchestrationGuard,
       dispatchHub: this.dispatchHub,
       chiefManager: this.chiefManager,
+      chiefSessionManager: this.chiefSessionManager,
       onConfigChanged: () => this.diagnosticsService.clearCache(),
     });
 
@@ -597,6 +658,8 @@ export class PrismuxDaemon {
       machineId: this.machineId,
       ptyPool: this.ptyPool,
       chiefManager: this.chiefManager,
+      chiefSessionManager: this.chiefSessionManager,
+      chiefDreamEngine: this.chiefDreamEngine,
       chiefResponder: this.chiefResponder,
       pairingManager: this.pairingManager,
       pluginHost: this.pluginHost,
@@ -1030,6 +1093,8 @@ export class PrismuxDaemon {
       this.running = true;
       this.resourceMonitorService.start();
       this.overnightRouteService.startSchedulerIfEnabled();
+      this.chiefSessionManager.startPeriodicCleanup();
+      this.chiefDreamEngine.startScheduler();
       // Non-blocking startup C-drive guardrails: prune old downloaded installers and crashed >24h factory worktrees.
       void this.appUpdater.cleanupUpdateCache().catch(() => {
         // Non-fatal startup cache pruning
@@ -1051,6 +1116,8 @@ export class PrismuxDaemon {
   }
 
   private async performStop(): Promise<void> {
+    this.chiefDreamEngine.stopScheduler();
+    this.chiefSessionManager.stopPeriodicCleanup();
     this.overnightRouteService.stop();
     this.resourceMonitorService.stop();
     this.appUpdater.stopAutoCheck();
