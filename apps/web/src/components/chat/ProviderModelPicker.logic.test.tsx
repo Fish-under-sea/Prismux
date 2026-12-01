@@ -162,7 +162,7 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
     expect(retained).toEqual({ slug: "gpt-5.4", name: "GPT-5.4" });
   });
 
-  it("renders agent-scoped two-line ModelListRow with selected fill, subtitle, and preserves dsh-fish reasoning slider", () => {
+  it("renders agent-scoped two-line ModelListRow with selected fill, subtitle, and preserves dsh-reasoning-effort slider", () => {
     const html = renderToStaticMarkup(
       <GTProvider>
         <TooltipProvider>
@@ -208,7 +208,7 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
     expect(html).toContain('data-model-row-selected="true"');
     expect(html).toContain("GPT-5.4");
     expect(html).toContain("Codex · via OpenAI Direct");
-    // Confirms dsh-fish reasoning slider renders cleanly alongside the picker with GPT/Codex theme & runner knob
+    // Confirms dsh-reasoning-effort slider renders cleanly alongside the picker with GPT/Codex theme & runner knob
     expect(html).toContain("思考强度");
     expect(html).toContain('type="range"');
     expect(html).toContain("pmx-re-input");

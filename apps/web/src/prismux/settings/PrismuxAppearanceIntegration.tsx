@@ -6,6 +6,7 @@ import {
   BootSplashCard,
   FloatingColorPopover,
   LiquidGlassCard,
+  ReasoningSliderCard,
   SidebarCornersCard,
   ThemeHeroCard,
   ThemePaletteCard,
@@ -60,6 +61,7 @@ export const APPEARANCE_TAB_HASH_ANCHORS = {
     "theme",
     "panel-animations",
     "thinking-indicator",
+    "reasoning-slider",
     "boot-splash",
   ] as const,
   glass: ["liquid-glass", "glass-zones", "sidebar-corners"] as const,
@@ -256,6 +258,10 @@ export function PrismuxAppearanceIntegration({
               onUploadThinkingGif={uploadThinkingGif}
               onResetThinkingGif={resetThinkingGif}
             />
+          </div>
+
+          <div id="reasoning-slider">
+            <ReasoningSliderCard config={appearance} onChange={handleAppearanceChange} />
           </div>
 
           <div id="boot-splash">

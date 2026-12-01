@@ -1,28 +1,138 @@
 /**
- * Lightweight model-first brand theme metadata & on-demand runner sprite loader
- * (decoupled from 574 KB `./runnerSprites.js` payloads).
+ * Lightweight model-first brand theme metadata & per-runner dynamic lazy sprite loader
+ * for the Prismux reasoning-effort slider.
+ *
+ * Adapted with MIT attribution from HanaAyane/dsh-reasoning-effort v1.0.0
+ * (Copyright (c) 2026 HanaAyane, MIT; initial multi-model artwork by xihucuyudaichi in PR #9).
+ *
+ * Kept strictly decoupled from `./runnerSprites.js` (~650 KB across 10 x 16-frame strips)
+ * so initial bundles never eagerly pull sprites and opening a slider only loads the single
+ * active character chunk (~65 KB).
  */
 
-import type { ReasoningRunnerSpriteKey } from './runnerSprites.js';
+import type { ReasoningRunnerId, ReasoningRunnerSpriteKey } from './runnerSprites.js';
 
 export type ReasoningModelFamily =
   | 'deepseek'
   | 'openai'
   | 'claude'
   | 'gemini'
+  | 'grok'
   | 'kimi'
   | 'glm'
   | 'qwen'
   | 'minimax';
 
+export type ReasoningRunnerPreference = ReasoningRunnerId | 'auto' | 'off';
+
+export interface ReasoningRunnerDescriptor {
+  readonly id: ReasoningRunnerId;
+  readonly family: ReasoningModelFamily;
+  readonly labelZh: string;
+  readonly labelEn: string;
+}
+
 export interface ReasoningModelThemeMeta {
   readonly id: ReasoningModelFamily;
   readonly displayName: string;
-  readonly spriteKey: ReasoningRunnerSpriteKey;
+  readonly spriteKey: ReasoningRunnerId;
   /** Accessible brand accent for light surfaces (WCAG >= 4.5:1 on #ffffff). */
   readonly accentLight: string;
   /** Accessible brand accent for dark & dark-glass surfaces (WCAG >= 4.5:1 on #0d1524). */
   readonly accentDark: string;
+}
+
+export const REASONING_RUNNER_SIZE_LIMITS = {
+  min: 50,
+  baseline: 50,
+  max: 125,
+  step: 5,
+} as const;
+
+export const REASONING_RUNNER_FRAME_COUNT = 16 as const;
+export const REASONING_RUNNER_LOOP_MS = 720;
+export const REASONING_RUNNER_DRAG_LOOP_MS = 420;
+
+export const REASONING_RUNNER_DESCRIPTORS: readonly ReasoningRunnerDescriptor[] = [
+  { id: 'deepseek', family: 'deepseek', labelZh: '大肥鱼', labelEn: 'Big Fat Fish' },
+  {
+    id: 'deepseek-winter',
+    family: 'deepseek',
+    labelZh: '大肥鱼·冬装',
+    labelEn: 'Big Fat Fish · Winter',
+  },
+  { id: 'openai', family: 'openai', labelZh: 'GPT 龙娘', labelEn: 'OpenAI / GPT' },
+  { id: 'claude', family: 'claude', labelZh: 'Claude 娘', labelEn: 'Claude' },
+  { id: 'gemini', family: 'gemini', labelZh: 'Gemini 哈基咪', labelEn: 'Gemini' },
+  { id: 'grok', family: 'grok', labelZh: 'Grok 大小姐', labelEn: 'Grok Lady' },
+  { id: 'kimi', family: 'kimi', labelZh: 'Kimi 娘', labelEn: 'Kimi' },
+  { id: 'glm', family: 'glm', labelZh: 'GLM 小 Z 狐', labelEn: 'GLM' },
+  { id: 'qwen', family: 'qwen', labelZh: '千问娘', labelEn: 'Qwen' },
+  { id: 'minimax', family: 'minimax', labelZh: 'MiniMax 海螺娘', labelEn: 'MiniMax' },
+] as const;
+
+export const REASONING_RUNNER_FAMILY_MAP: Readonly<Record<ReasoningRunnerId, ReasoningModelFamily>> =
+  {
+    deepseek: 'deepseek',
+    'deepseek-winter': 'deepseek',
+    openai: 'openai',
+    claude: 'claude',
+    gemini: 'gemini',
+    grok: 'grok',
+    kimi: 'kimi',
+    glm: 'glm',
+    qwen: 'qwen',
+    minimax: 'minimax',
+  };
+
+const VALID_RUNNER_ID_SET = new Set<string>(Object.keys(REASONING_RUNNER_FAMILY_MAP));
+
+export function canonicalizeReasoningRunnerSpriteKey(
+  key: ReasoningRunnerSpriteKey,
+): ReasoningRunnerId {
+  if (key === 'chibi') return 'deepseek';
+  if (key === 'gpt') return 'openai';
+  return key;
+}
+
+export function normalizeReasoningRunnerPreference(raw: unknown): ReasoningRunnerPreference {
+  if (raw === 'off' || raw === 'false' || raw === false) return 'off';
+  if (raw === 'auto' || raw === undefined || raw === null || raw === '') return 'auto';
+  if (raw === 'chibi') return 'deepseek';
+  if (raw === 'gpt') return 'openai';
+  if (typeof raw === 'string' && VALID_RUNNER_ID_SET.has(raw)) {
+    return raw as ReasoningRunnerId;
+  }
+  return 'auto';
+}
+
+export function normalizeReasoningRunnerSizePercent(raw: unknown): number {
+  const num = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+  if (!Number.isFinite(num)) return REASONING_RUNNER_SIZE_LIMITS.baseline;
+  const snapped =
+    Math.round(num / REASONING_RUNNER_SIZE_LIMITS.step) * REASONING_RUNNER_SIZE_LIMITS.step;
+  return Math.max(
+    REASONING_RUNNER_SIZE_LIMITS.min,
+    Math.min(REASONING_RUNNER_SIZE_LIMITS.max, snapped),
+  );
+}
+
+/**
+ * Resolve the effective track/trail family and runner character given user preference and
+ * detected model family (`off` = plain orb, `auto` = model default, or fixed runner id).
+ */
+export function resolveReasoningSliderAppearance(
+  preference: ReasoningRunnerPreference,
+  modelFamily: ReasoningModelFamily,
+): { readonly family: ReasoningModelFamily; readonly runner: ReasoningRunnerId | null } {
+  if (preference === 'off') {
+    return { family: modelFamily, runner: null };
+  }
+  const runner: ReasoningRunnerId = preference === 'auto' ? modelFamily : preference;
+  return {
+    family: REASONING_RUNNER_FAMILY_MAP[runner],
+    runner,
+  };
 }
 
 export const REASONING_MODEL_THEME_META: Readonly<
@@ -31,14 +141,14 @@ export const REASONING_MODEL_THEME_META: Readonly<
   deepseek: {
     id: 'deepseek',
     displayName: 'DeepSeek',
-    spriteKey: 'chibi',
+    spriteKey: 'deepseek',
     accentLight: '#2855c9',
     accentDark: '#7ec0ff',
   },
   openai: {
     id: 'openai',
     displayName: 'GPT / Codex',
-    spriteKey: 'gpt',
+    spriteKey: 'openai',
     accentLight: '#6d30c4',
     accentDark: '#c89bff',
   },
@@ -53,8 +163,19 @@ export const REASONING_MODEL_THEME_META: Readonly<
     id: 'gemini',
     displayName: 'Gemini / Antigravity',
     spriteKey: 'gemini',
-    accentLight: '#5e3ec9',
-    accentDark: '#b69eff',
+    // WCAG 5.90:1 on #ffffff (upstream #6479ca is 4.09:1)
+    accentLight: '#4b5db8',
+    // WCAG 12.09:1 on #0d1524
+    accentDark: '#b8d4ff',
+  },
+  grok: {
+    id: 'grok',
+    displayName: 'Grok / xAI',
+    spriteKey: 'grok',
+    // WCAG 8.24:1 on #ffffff (upstream #ad7719 is 3.87:1)
+    accentLight: '#961e3c',
+    // WCAG 12.50:1 on #0d1524
+    accentDark: '#ffcf68',
   },
   kimi: {
     id: 'kimi',
@@ -87,8 +208,8 @@ export const REASONING_MODEL_THEME_META: Readonly<
 };
 
 /**
- * Detect model family using modelId & modelName first, then provider fallback.
- * Unknown/generic identifiers default to `'deepseek'` (the generic chibi runner).
+ * Detect model family using modelId & modelName first (including CJK Chinese brand names),
+ * then provider fallback. Unknown/generic identifiers default to `'deepseek'`.
  */
 export function detectReasoningModelFamily(
   modelId?: string | null,
@@ -96,7 +217,7 @@ export function detectReasoningModelFamily(
   provider?: string | null,
 ): ReasoningModelFamily {
   const m = `${modelId ?? ''} ${modelName ?? ''}`.toLowerCase();
-  const p = (provider ?? '').toLowerCase();
+  const p = (provider ?? '').trim().toLowerCase();
 
   // 1. Model ID & display name take precedence (aggregators like OpenRouter / Vertex / Bedrock / Antigravity / OMP)
   if (
@@ -114,6 +235,14 @@ export function detectReasoningModelFamily(
   }
 
   if (
+    m.includes('grok') ||
+    /(?:^|[\b\s/_.-])x-?ai(?:[\b\s/_.-]|$)/.test(m) ||
+    m.includes('x.ai')
+  ) {
+    return 'grok';
+  }
+
+  if (
     m.includes('kimi') ||
     m.includes('moonshot') ||
     m.includes('kimi-k1') ||
@@ -128,7 +257,8 @@ export function detectReasoningModelFamily(
     m.includes('zhipu') ||
     m.includes('chatglm') ||
     m.includes('codegeex') ||
-    m.includes('cogview')
+    m.includes('cogview') ||
+    m.includes('智谱')
   ) {
     return 'glm';
   }
@@ -138,7 +268,9 @@ export function detectReasoningModelFamily(
     m.includes('qwq') ||
     m.includes('tongyi') ||
     m.includes('aliyun') ||
-    m.includes('alibaba')
+    m.includes('alibaba') ||
+    m.includes('通义千问') ||
+    m.includes('千问')
   ) {
     return 'qwen';
   }
@@ -147,7 +279,8 @@ export function detectReasoningModelFamily(
     m.includes('minimax') ||
     m.includes('abab') ||
     m.includes('hailuo') ||
-    m.includes('mini-max')
+    m.includes('mini-max') ||
+    m.includes('海螺')
   ) {
     return 'minimax';
   }
@@ -166,6 +299,7 @@ export function detectReasoningModelFamily(
   if (
     m.includes('deepseek') ||
     m.includes('deep-seek') ||
+    m.includes('深度求索') ||
     /(?:^|[\b\s/_.-])r1(?:[\b\s/_.-]|$)/.test(m) ||
     /(?:^|[\b\s/_.-])v3(?:[\b\s/_.-]|$)/.test(m) ||
     /(?:^|[\b\s/_.-])v4(?:[\b\s/_.-]|$)/.test(m)
@@ -182,6 +316,10 @@ export function detectReasoningModelFamily(
     return 'gemini';
   }
 
+  if (p.includes('grok') || p === 'xai' || p === 'x-ai' || p === 'x.ai' || p.includes('xai')) {
+    return 'grok';
+  }
+
   if (p.includes('kimi') || p.includes('moonshot')) {
     return 'kimi';
   }
@@ -190,7 +328,9 @@ export function detectReasoningModelFamily(
     p.includes('zhipu') ||
     p.includes('bigmodel') ||
     p.includes('zcode') ||
-    p.includes('glm')
+    p.includes('glm') ||
+    p === 'zai' ||
+    p === 'z.ai'
   ) {
     return 'glm';
   }
@@ -230,27 +370,74 @@ export function resolveReasoningModelThemeMeta(
   return REASONING_MODEL_THEME_META[family];
 }
 
-let cachedRunnerSprites: Readonly<Record<ReasoningRunnerSpriteKey, string>> | null = null;
-let runnerSpritesPromise: Promise<Readonly<Record<ReasoningRunnerSpriteKey, string>>> | null = null;
+const cachedSpritesById = new Map<ReasoningRunnerId, string>();
+const inflightSpritesById = new Map<ReasoningRunnerId, Promise<string>>();
 
 export function getCachedReasoningRunnerSprite(key: ReasoningRunnerSpriteKey): string | null {
-  return cachedRunnerSprites ? cachedRunnerSprites[key] : null;
+  return cachedSpritesById.get(canonicalizeReasoningRunnerSpriteKey(key)) ?? null;
 }
 
-export function loadReasoningRunnerSprite(key: ReasoningRunnerSpriteKey): Promise<string> {
-  if (cachedRunnerSprites) {
-    return Promise.resolve(cachedRunnerSprites[key]);
+function importSingleRunnerSprite(id: ReasoningRunnerId): Promise<string> {
+  switch (id) {
+    case 'deepseek':
+      return import('./sprites/deepseek.js').then((m) => m.SPRITE_DEEPSEEK);
+    case 'deepseek-winter':
+      return import('./sprites/deepseek-winter.js').then((m) => m.SPRITE_DEEPSEEK_WINTER);
+    case 'openai':
+      return import('./sprites/openai.js').then((m) => m.SPRITE_OPENAI);
+    case 'claude':
+      return import('./sprites/claude.js').then((m) => m.SPRITE_CLAUDE);
+    case 'gemini':
+      return import('./sprites/gemini.js').then((m) => m.SPRITE_GEMINI);
+    case 'grok':
+      return import('./sprites/grok.js').then((m) => m.SPRITE_GROK);
+    case 'kimi':
+      return import('./sprites/kimi.js').then((m) => m.SPRITE_KIMI);
+    case 'glm':
+      return import('./sprites/glm.js').then((m) => m.SPRITE_GLM);
+    case 'qwen':
+      return import('./sprites/qwen.js').then((m) => m.SPRITE_QWEN);
+    case 'minimax':
+      return import('./sprites/minimax.js').then((m) => m.SPRITE_MINIMAX);
   }
-  if (!runnerSpritesPromise) {
-    runnerSpritesPromise = import('./runnerSprites.js')
-      .then((mod) => {
-        cachedRunnerSprites = mod.REASONING_RUNNER_SPRITES;
-        return mod.REASONING_RUNNER_SPRITES;
+}
+
+/**
+ * Dynamically load only the single requested runner sprite chunk (~65 KB WebP) on demand.
+ * Never pulls the other 9 sprites or the root startup closure.
+ */
+export function loadReasoningRunnerSprite(key: ReasoningRunnerSpriteKey): Promise<string> {
+  const id = canonicalizeReasoningRunnerSpriteKey(key);
+  const hit = cachedSpritesById.get(id);
+  if (hit !== undefined) {
+    return Promise.resolve(hit);
+  }
+  let inflight = inflightSpritesById.get(id);
+  if (!inflight) {
+    inflight = importSingleRunnerSprite(id)
+      .then((uri) => {
+        cachedSpritesById.set(id, uri);
+        inflightSpritesById.delete(id);
+        return uri;
       })
       .catch((error) => {
-        runnerSpritesPromise = null;
+        inflightSpritesById.delete(id);
         throw error;
       });
+    inflightSpritesById.set(id, inflight);
   }
-  return runnerSpritesPromise.then((sprites) => sprites[key]);
+  return inflight;
+}
+
+/** Load all 10 runner sprite data URIs lazily (used by the Settings character picker grid). */
+export async function loadAllReasoningRunnerSprites(): Promise<
+  Readonly<Record<ReasoningRunnerId, string>>
+> {
+  const entries = await Promise.all(
+    REASONING_RUNNER_DESCRIPTORS.map(async (item) => [
+      item.id,
+      await loadReasoningRunnerSprite(item.id),
+    ] as const),
+  );
+  return Object.fromEntries(entries) as Record<ReasoningRunnerId, string>;
 }

@@ -6,10 +6,15 @@
  * `Medium`, `High`, `XHigh`, `Max`, `Ultracode`) across all UI locales so
  * users always see unambiguous provider-native effort levels.
  *
- * Adapted with MIT attribution from HaoyueQin/dsh-better-reasoning-effort & dsh-fish.
+ * Adapted with MIT attribution from HanaAyane/dsh-reasoning-effort v1.0.0
+ * (Copyright (c) 2026 HanaAyane, MIT).
  */
 
-import type { ReasoningModelFamily } from './modelTheme.js';
+import {
+  normalizeReasoningRunnerSizePercent,
+  REASONING_RUNNER_SIZE_LIMITS,
+  type ReasoningModelFamily,
+} from './modelThemeMeta.js';
 
 export type ReasoningEffortLocale = 'zh' | 'en';
 
@@ -54,6 +59,7 @@ const FAMILY_DEFAULT_LEVEL_VALUES: Readonly<Record<ReasoningModelFamily, readonl
   claude: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
   openai: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
   gemini: ['off', 'low', 'medium', 'high', 'max'],
+  grok: ['off', 'low', 'medium', 'high', 'max'],
   deepseek: ['off', 'low', 'medium', 'high', 'max'],
   kimi: ['off', 'low', 'medium', 'high', 'max'],
   glm: ['off', 'low', 'medium', 'high', 'max'],
@@ -122,16 +128,38 @@ export const REASONING_EFFORT_THUMB_INSET_PX = {
   orbCompact: 12,
 } as const;
 
+/**
+ * Compute visual runner scale factor (`50%` = `1.0x`, `125%` = `2.5x`, compact popovers attenuated
+ * to max `1.675x` to avoid overflowing tight dropdown menus).
+ */
+export function computeReasoningRunnerVisualScale(
+  runnerSizePercent: number = REASONING_RUNNER_SIZE_LIMITS.baseline,
+  compact = false,
+): number {
+  const normalized = normalizeReasoningRunnerSizePercent(runnerSizePercent);
+  const rawScale = normalized / REASONING_RUNNER_SIZE_LIMITS.baseline;
+  if (!compact || rawScale <= 1) {
+    return rawScale;
+  }
+  return 1 + (rawScale - 1) * 0.45;
+}
+
 export function getReasoningEffortThumbInsetPx(options?: {
   readonly showRunner?: boolean | undefined;
   readonly compact?: boolean | undefined;
+  readonly runnerSizePercent?: number | undefined;
 }): number {
   const showRunner = options?.showRunner ?? true;
   const compact = options?.compact ?? false;
   if (showRunner) {
-    return compact
+    const baseInset = compact
       ? REASONING_EFFORT_THUMB_INSET_PX.runnerCompact
       : REASONING_EFFORT_THUMB_INSET_PX.runnerRegular;
+    if (options?.runnerSizePercent === undefined) {
+      return baseInset;
+    }
+    const scale = computeReasoningRunnerVisualScale(options.runnerSizePercent, compact);
+    return Math.max(baseInset, Math.min(44, Math.round(baseInset * scale)));
   }
   return compact
     ? REASONING_EFFORT_THUMB_INSET_PX.orbCompact
@@ -272,15 +300,14 @@ export function resolveEffortStopIndex(
 }
 
 /**
- * Compute the normalized [0, 1] linear slider progress for stop `index` across
- * `count` discrete stops: `index / (count - 1)` for `count >= 2` (`0` at the leftmost
- * stop, `1` at the rightmost stop). Eliminates leftover un-filled dark track gaps at
- * both extremes across all stop counts (`2`, `3`, `4`, `5`, `6+`).
+ * Compute the normalized [0, 1] linear slider progress for discrete or continuous stop
+ * `index` across `count` stops: `clamp(index, 0, count - 1) / (count - 1)` for `count >= 2`
+ * (`0` at the leftmost stop, `1` at the rightmost stop).
  */
 export function computeReasoningEffortStopProgress(index: number, count: number): number {
-  if (!Number.isFinite(count) || count <= 1) return 0;
+  if (!Number.isFinite(count) || count <= 1 || !Number.isFinite(index)) return 0;
   const safeCount = Math.floor(count);
-  const clampedIndex = Math.max(0, Math.min(safeCount - 1, Math.round(index)));
+  const clampedIndex = Math.max(0, Math.min(safeCount - 1, index));
   return clampedIndex / (safeCount - 1);
 }
 
@@ -310,7 +337,7 @@ export function computeReasoningEffortThumbAnchorX(
  * Compute the illuminated pixel-meteor track fill width (in px within `[0, width]`):
  * - At max stop (`progress >= 1` or `isMax`): returns `width` (100% full-bleed to right cap, ZERO dark stub!)
  * - At min stop (`progress <= 0`): returns `safeInset` (clean left starting aura right beneath mascot!)
- * - At intermediate stops (`0 < progress < 1`): terminates cleanly at the mascot's center anchor!
+ * - At intermediate positions (`0 < progress < 1`): terminates cleanly at the mascot's center anchor!
  */
 export function computeReasoningEffortFillWidth(
   progress: number,
@@ -333,9 +360,9 @@ export function computeReasoningEffortFillWidth(
 
 /**
  * Map a pointer `clientX` on the slider track across `[rect.left + thumbInset, rect.left + width - thumbInset]`
- * clamped to `[0, 1]` and snap to the nearest stop index (`0` through `count - 1`).
+ * clamped to `[0, count - 1]` as a continuous floating-point index for smooth 1:1 pointer tracking.
  */
-export function resolveReasoningEffortStopIndexFromPointer(
+export function resolveReasoningEffortContinuousIndexFromPointer(
   clientX: number,
   rect: { readonly left: number; readonly width: number },
   count: number,
@@ -355,5 +382,28 @@ export function resolveReasoningEffortStopIndexFromPointer(
       ? (clientX - (rect.left + safeInset)) / usableWidth
       : (clientX - rect.left) / rect.width;
   const clamped = Math.max(0, Math.min(1, ratio));
-  return Math.max(0, Math.min(safeCount - 1, Math.round(clamped * (safeCount - 1))));
+  return clamped * (safeCount - 1);
+}
+
+/**
+ * Map a pointer `clientX` on the slider track across `[rect.left + thumbInset, rect.left + width - thumbInset]`
+ * clamped to `[0, 1]` and snap to the nearest stop index (`0` through `count - 1`).
+ */
+export function resolveReasoningEffortStopIndexFromPointer(
+  clientX: number,
+  rect: { readonly left: number; readonly width: number },
+  count: number,
+  thumbInsetPx = 0,
+): number {
+  if (!Number.isFinite(count) || count <= 1 || !Number.isFinite(rect.width) || rect.width <= 0) {
+    return 0;
+  }
+  const safeCount = Math.floor(count);
+  const continuous = resolveReasoningEffortContinuousIndexFromPointer(
+    clientX,
+    rect,
+    safeCount,
+    thumbInsetPx,
+  );
+  return Math.max(0, Math.min(safeCount - 1, Math.round(continuous)));
 }

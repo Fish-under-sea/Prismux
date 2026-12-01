@@ -85,7 +85,10 @@ import {
 import { DEFAULT_CHIEF_DISPLAY_NAME, normalizeChiefDisplayName } from "../chiefMention";
 import { prismuxDaemonClient, type PrismuxDaemonClient } from "../daemonClient";
 import { emitChiefSlotUpdated } from "../PrismuxChiefStatusPill";
-import { useOptionalPrismuxRuntime } from "../PrismuxRuntimeProvider";
+import {
+  useOptionalPrismuxReasoningSlider,
+  useOptionalPrismuxRuntime,
+} from "../PrismuxRuntimeProvider";
 import {
   AGY_WAIVER_REQUIRED_BADGE_TEXT,
   SUBSCRIPTION_WAIVER_ANCHOR_ID,
@@ -814,6 +817,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
   onRender?.();
 
   const navigate = useNavigate();
+  const reasoningSliderConfig = useOptionalPrismuxReasoningSlider();
   const waiver = useSubscriptionWaiverState(daemon);
   const agyAllowed = isAntigravityControlledAutomationAllowed(waiver);
   const openSubscriptionWaiver = useCallback(() => {
@@ -1527,6 +1531,8 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
             }
             showStops
             showRunner
+            runnerPreference={reasoningSliderConfig?.preference}
+            runnerSizePercent={reasoningSliderConfig?.runnerSizePercent}
             compact
             onChange={handleSliderEffortChange}
           />

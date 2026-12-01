@@ -26,6 +26,7 @@ import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react
 
 import { m, type MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
+import { useOptionalPrismuxReasoningSlider } from "~/prismux/PrismuxRuntimeProvider";
 import {
   Menu,
   MenuPopup,
@@ -1149,6 +1150,7 @@ function ComposerUnifiedOptionsFooterBody(props: {
   messages: ReturnType<typeof useMessages>;
 }) {
   const { traitsInput, modelLabel, locale, gt, messages } = props;
+  const reasoningSliderConfig = useOptionalPrismuxReasoningSlider();
   const traits = useTraitsSelection(traitsInput);
   const sliderLocale: ReasoningEffortLocale = (locale ?? "en").toLowerCase().startsWith("zh")
     ? "zh"
@@ -1244,6 +1246,8 @@ function ComposerUnifiedOptionsFooterBody(props: {
             label={gt("Reasoning effort")}
             showStops
             showRunner
+            runnerPreference={reasoningSliderConfig?.preference}
+            runnerSizePercent={reasoningSliderConfig?.runnerSizePercent}
             compact
             ariaLabel={gt("Reasoning effort")}
             onChange={handleSliderChange}

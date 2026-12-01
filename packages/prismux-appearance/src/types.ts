@@ -1,3 +1,5 @@
+import type { ReasoningRunnerPreference } from "./reasoningEffort/modelThemeMeta.js";
+
 export type ThemeMode = "light" | "dark" | "glass";
 
 export type BaseThemePolarity = "light" | "dark";
@@ -26,6 +28,13 @@ export type GlassRegionId = "surface" | "card" | "overlay" | "control";
 export type ThinkingGlassMode = "off" | "glass" | "native";
 
 export type ThinkingIndicatorMode = "default" | "custom";
+
+export interface ReasoningSliderConfig {
+  /** 'auto' follows active model family, 'off' renders plain glowing orb, or a fixed 16-frame runner id. */
+  preference: ReasoningRunnerPreference;
+  /** Runner visual scale percentage (50–125, step 5, baseline 50 = default size). */
+  runnerSizePercent: number;
+}
 
 export interface ThinkingIndicatorConfig {
   /** 'default' uses built-in PRTS neuron icon; 'custom' uses user-imported compressed GIF. */
@@ -243,6 +252,8 @@ export interface AppearanceConfig {
   skipBootSplash: boolean;
   /** Custom animated GIF indicator shown beside "正在处理，用时 X秒 ···" in the chat timeline. */
   thinkingIndicator: ThinkingIndicatorConfig;
+  /** Pure host-layer visual customization for the reasoning-effort slider (0 LLM token overhead). */
+  reasoningSlider?: ReasoningSliderConfig;
 }
 
 export type DeepPartialAppearanceConfig = {
@@ -264,7 +275,9 @@ export type DeepPartialAppearanceConfig = {
               }
             : K extends "thinkingIndicator"
               ? Partial<ThinkingIndicatorConfig>
-              : AppearanceConfig[K];
+              : K extends "reasoningSlider"
+                ? Partial<ReasoningSliderConfig>
+                : AppearanceConfig[K];
 };
 
 export const WB_THEME_FORMAT = "prismux.wb-theme" as const;
@@ -578,6 +591,11 @@ export const DEFAULT_THINKING_INDICATOR_CONFIG: ThinkingIndicatorConfig = {
   frameCount: 0,
 };
 
+export const DEFAULT_REASONING_SLIDER_CONFIG: ReasoningSliderConfig = {
+  preference: "auto",
+  runnerSizePercent: 50,
+};
+
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   themeMode: "glass",
   glassBasePolarity: "dark",
@@ -645,4 +663,5 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   },
   skipBootSplash: false,
   thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
+  reasoningSlider: { ...DEFAULT_REASONING_SLIDER_CONFIG },
 };

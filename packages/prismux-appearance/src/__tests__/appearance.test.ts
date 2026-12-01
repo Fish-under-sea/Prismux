@@ -14,6 +14,7 @@ const { fileURLToPath } = NodeURL;
 
 import {
   DEFAULT_APPEARANCE_CONFIG,
+  DEFAULT_REASONING_SLIDER_CONFIG,
   DEFAULT_TYPOGRAPHY_FALLBACKS,
   GLASS_PRESETS,
   GLASS_THEME_BASE_IDS,
@@ -62,6 +63,7 @@ import {
   computeWorstCaseGlassContrast,
   countCustomizedGlassZones,
   normalizeAppearanceConfig,
+  normalizeReasoningSliderConfig,
   resetAllGlassZones,
   resetGlassZone,
   resolveAppearanceRuntime,
@@ -130,18 +132,28 @@ import {
   type ShellCutoutDocumentLike,
   type ShellCutoutElementLike,
 } from "../shellCutout.js";
+import { ReasoningSliderCard } from "../ReasoningSliderCard.js";
 import {
   CANONICAL_EFFORT_LABELS,
   PrismuxReasoningEffortSlider,
+  REASONING_DRAG_TRAIL_ROWS,
   REASONING_EFFORT_THUMB_INSET_PX,
   REASONING_MODEL_THEMES,
+  REASONING_RADIATION_DRAG_DECAY_MS,
+  REASONING_RADIATION_DRAG_RAMP_MS,
+  REASONING_RADIATION_MAX_STEP_MS,
+  REASONING_RUNNER_DESCRIPTORS,
   REASONING_RUNNER_FRAME_COUNT,
+  REASONING_RUNNER_IDS,
   REASONING_RUNNER_SPRITES,
   computeReasoningEffortFillWidth,
   computeReasoningEffortStopPercent,
   computeReasoningEffortStopProgress,
   computeReasoningEffortThumbAnchorX,
+  computeReasoningRunnerVisualScale,
+  createReasoningRadiationClock,
   detectReasoningModelFamily,
+  drawReasoningDragTrail,
   drawReasoningRadiation,
   formatEffortLabel,
   formatReasoningEffortLabel,
@@ -149,10 +161,14 @@ import {
   getEffortPresetForFamily,
   getReasoningEffortThumbInsetPx,
   isPhantomReasoningEffortOption,
+  loadReasoningRunnerSprite,
   normalizeReasoningEffortOptions,
   resolveEffortStopIndex,
+  resolveReasoningEffortContinuousIndexFromPointer,
   resolveReasoningEffortStopIndexFromPointer,
   resolveReasoningModelTheme,
+  resolveReasoningSliderAppearance,
+  stepReasoningRadiationClock,
   type ReasoningModelFamily,
 } from "../reasoningEffort/index.js";
 
@@ -1021,12 +1037,13 @@ describe('DeclarativeGlassRenderer (ui: "components") security, contrast, and 3-
   });
 });
 
-describe("PrismuxReasoningEffortSlider (dsh-fish model-aware running slider)", () => {
-  it("identifies all 8 model families with model-first precedence over multi-model aggregators", () => {
+describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware running slider)", () => {
+  it("identifies all 9 model families (including grok, CJK names & xai/zai/minimax-cn) with model-first precedence", () => {
     const modelCases: Array<[string, string | null, string | null, ReasoningModelFamily]> = [
       ["deepseek-v3", null, "openrouter", "deepseek"],
       ["deepseek-r1", null, "openai-compatible", "deepseek"],
       ["deepseek-v4-pro", null, null, "deepseek"],
+      ["custom-id", "深度求索 R1", "openai", "deepseek"],
       ["gpt-5.4-codex", null, "openrouter", "openai"],
       ["o3", null, "openrouter", "openai"],
       ["openai/o4-mini", null, "openrouter", "openai"],
@@ -1035,14 +1052,25 @@ describe("PrismuxReasoningEffortSlider (dsh-fish model-aware running slider)", (
       ["anthropic/claude-sonnet-4", null, "google", "claude"],
       ["gemini-2.5-pro", null, "anthropic", "gemini"],
       ["gemma-3", null, "openrouter", "gemini"],
+      ["grok-3", null, "openrouter", "grok"],
+      ["x-ai/grok-4", null, "openrouter", "grok"],
+      ["deployment-grok", null, "xai", "grok"],
+      ["deployment-xai", null, "x.ai", "grok"],
       ["kimi-k2", null, "deepseek", "kimi"],
       ["moonshot-v1", null, null, "kimi"],
       ["glm-5", null, "openrouter", "glm"],
       ["chatglm", null, null, "glm"],
+      ["deployment-zhipu", "智谱清言 GLM", null, "glm"],
+      ["deployment-zai", null, "zai", "glm"],
+      ["deployment-zdotai", null, "z.ai", "glm"],
       ["qwen3-max", null, "openai", "qwen"],
       ["qwq-32b", null, "openrouter", "qwen"],
+      ["deployment-qwen-zh", "通义千问 Max", null, "qwen"],
+      ["deployment-qianwen", "千问 3", null, "qwen"],
       ["MiniMax-M2", null, "openrouter", "minimax"],
       ["hailuo", null, null, "minimax"],
+      ["deployment-hailuo-zh", "海螺 MiniMax", null, "minimax"],
+      ["deployment-minimax-cn", null, "minimax-cn", "minimax"],
       // Display name precedence & provider fallback
       ["deployment-1", "Claude Sonnet 4.6", "openai", "claude"],
       ["deployment-2", null, "antigravity", "gemini"],
@@ -1064,23 +1092,35 @@ describe("PrismuxReasoningEffortSlider (dsh-fish model-aware running slider)", (
     }
   });
 
-  it("bundles valid RGBA WebP runner sprites and enforces >= 4.5:1 WCAG contrast on all 8 brand themes", () => {
-    assert.equal(REASONING_RUNNER_FRAME_COUNT, 8);
+  it("bundles 10 valid 16-frame RGBA WebP runner sprites, keeps lazy per-runner loading, and enforces >= 4.5:1 WCAG contrast on all 9 brand themes", async () => {
+    assert.equal(REASONING_RUNNER_FRAME_COUNT, 16);
+    assert.equal(REASONING_RUNNER_IDS.length, 10);
+    assert.equal(REASONING_RUNNER_DESCRIPTORS.length, 10);
     assert.equal(typeof PrismuxReasoningEffortSlider, "function");
+    assert.equal(typeof ReasoningSliderCard, "function");
 
     const families = Object.keys(REASONING_MODEL_THEMES) as ReasoningModelFamily[];
-    assert.equal(families.length, 8);
+    assert.equal(families.length, 9);
+
+    for (const runnerId of REASONING_RUNNER_IDS) {
+      const spriteUri = REASONING_RUNNER_SPRITES[runnerId];
+      assert.ok(
+        spriteUri.startsWith("data:image/webp;base64,"),
+        `${runnerId} sprite must be embedded WebP data URI`,
+      );
+      const raw = Buffer.from(spriteUri.slice("data:image/webp;base64,".length), "base64");
+      assert.equal(raw.subarray(0, 4).toString("ascii"), "RIFF", `${runnerId} sprite RIFF header`);
+      assert.equal(raw.subarray(8, 12).toString("ascii"), "WEBP", `${runnerId} sprite WEBP header`);
+      const lazyUri = await loadReasoningRunnerSprite(runnerId);
+      assert.equal(lazyUri, spriteUri);
+    }
+
+    // Legacy aliases resolve to canonical runners cleanly
+    assert.equal(REASONING_RUNNER_SPRITES.chibi, REASONING_RUNNER_SPRITES.deepseek);
+    assert.equal(REASONING_RUNNER_SPRITES.gpt, REASONING_RUNNER_SPRITES.openai);
 
     for (const family of families) {
       const theme = REASONING_MODEL_THEMES[family];
-      assert.ok(
-        theme.spriteUrl.startsWith("data:image/webp;base64,"),
-        `${family} sprite must be embedded WebP data URI`,
-      );
-      const raw = Buffer.from(theme.spriteUrl.slice("data:image/webp;base64,".length), "base64");
-      assert.equal(raw.subarray(0, 4).toString("ascii"), "RIFF", `${family} sprite RIFF header`);
-      assert.equal(raw.subarray(8, 12).toString("ascii"), "WEBP", `${family} sprite WEBP header`);
-
       const lightRatio = contrastRatioHex(theme.accentLight, "#ffffff");
       assert.ok(
         lightRatio >= 4.5,
@@ -1092,9 +1132,27 @@ describe("PrismuxReasoningEffortSlider (dsh-fish model-aware running slider)", (
         `${family} accentDark (${theme.accentDark}) on #0d1524 must be >= 4.5:1, got ${darkRatio.toFixed(2)}`,
       );
     }
+
+    // Built slider & card MUST NOT statically import runnerSprites.js (preserves per-runner lazy chunking)
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const sliderBuilt = fs.readFileSync(
+      path.resolve(here, "../reasoningEffort/PrismuxReasoningEffortSlider.js"),
+      "utf8",
+    );
+    const cardBuilt = fs.readFileSync(path.resolve(here, "../ReasoningSliderCard.js"), "utf8");
+    assert.equal(
+      sliderBuilt.includes("runnerSprites.js"),
+      false,
+      "PrismuxReasoningEffortSlider.js must lazy-load sprites via modelThemeMeta rather than statically importing runnerSprites.js",
+    );
+    assert.equal(
+      cardBuilt.includes("runnerSprites.js"),
+      false,
+      "ReasoningSliderCard.js must lazy-load sprites via modelThemeMeta rather than statically importing runnerSprites.js",
+    );
   });
 
-  it("maps family effort presets, dynamic option lists, canonical English labels across all locales, and radiation drawing cleanly", () => {
+  it("maps family effort presets, dynamic option lists, canonical English labels across all locales, and radiation/trail rendering cleanly", () => {
     const claudePreset = getEffortPresetForFamily("claude", "zh");
     assert.deepEqual(
       claudePreset.map((s) => s.value),
@@ -1107,6 +1165,12 @@ describe("PrismuxReasoningEffortSlider (dsh-fish model-aware running slider)", (
     assert.deepEqual(
       claudePreset.map((s) => s.shortLabel),
       ["Low", "Medium", "High", "XHigh", "Max", "Ultracode"],
+    );
+
+    const grokPreset = getEffortPresetForFamily("grok", "zh");
+    assert.deepEqual(
+      grokPreset.map((s) => s.value),
+      ["off", "low", "medium", "high", "max"],
     );
 
     const expectedPairs: Array<[string, string]> = [
@@ -1163,7 +1227,61 @@ describe("PrismuxReasoningEffortSlider (dsh-fish model-aware running slider)", (
     assert.equal(resolveEffortStopIndex(customStops, "HIGH"), 1);
     assert.equal(resolveEffortStopIndex(customStops, null), 1);
 
-    // Smoke-test pixel-matrix radiation renderer across all 8 families in dark & light polarities
+    // Phase-continuous radiation clock integrator: 75ms ramp, 220ms decay, 50ms frame clamp
+    const clock = createReasoningRadiationClock();
+    stepReasoningRadiationClock(clock, 180, true, false); // clamped to 50ms
+    assert.equal(clock.time, REASONING_RADIATION_MAX_STEP_MS);
+    assert.ok(
+      Math.abs(clock.dragAmount - REASONING_RADIATION_MAX_STEP_MS / REASONING_RADIATION_DRAG_RAMP_MS) <
+        1e-9,
+    );
+    const waveAfterRamp1 = clock.waveTime;
+    const distAfterRamp1 = clock.particleDistance;
+    stepReasoningRadiationClock(clock, 25, true, false); // reaches full dragAmount = 1 at 75ms
+    assert.equal(clock.dragAmount, 1);
+    assert.ok(clock.waveTime > waveAfterRamp1, "waveTime advances monotonically");
+    assert.ok(clock.particleDistance > distAfterRamp1, "particleDistance advances monotonically");
+    // Release: decays smoothly over 220ms without jumping backwards
+    let prevWave = clock.waveTime;
+    let prevDist = clock.particleDistance;
+    for (let step = 0; step < 5; step += 1) {
+      stepReasoningRadiationClock(clock, 50, false, false);
+      assert.ok(clock.waveTime > prevWave);
+      assert.ok(clock.particleDistance > prevDist);
+      prevWave = clock.waveTime;
+      prevDist = clock.particleDistance;
+    }
+    assert.equal(clock.dragAmount, 0, "dragAmount decays cleanly to 0 after >= 220ms");
+    assert.equal(REASONING_RADIATION_DRAG_DECAY_MS, 220);
+
+    // Reduced-motion / static mode freezes clock & zeroes dragAmount
+    const staticClock = createReasoningRadiationClock();
+    staticClock.dragAmount = 0.8;
+    stepReasoningRadiationClock(staticClock, 32, true, true);
+    assert.equal(staticClock.dragAmount, 0);
+    assert.equal(staticClock.time, 0);
+
+    // 5-row aerodynamic drag-trail renderer: 0 draws when amount === 0, 5 rows when amount > 0
+    let trailRects = 0;
+    const trailGrad = { addColorStop: () => undefined };
+    const trailCtx = {
+      fillStyle: "",
+      fillRect: () => {
+        trailRects += 1;
+      },
+      createLinearGradient: () => trailGrad,
+    } as unknown as CanvasRenderingContext2D;
+
+    drawReasoningDragTrail(trailCtx, "deepseek", true, 120, 28, 80, 0);
+    assert.equal(trailRects, 0, "drawReasoningDragTrail must draw nothing when dragAmount === 0");
+    drawReasoningDragTrail(trailCtx, "grok", true, 120, 28, 80, 1);
+    assert.equal(
+      trailRects,
+      REASONING_DRAG_TRAIL_ROWS.length,
+      "drawReasoningDragTrail must paint all 5 staggered aerodynamic streak rows",
+    );
+
+    // Smoke-test pixel-matrix radiation renderer across all 9 families in dark & light polarities
     let rectCalls = 0;
     const fakeGradient = { addColorStop: () => undefined };
     const fakeCtx = {
@@ -1196,15 +1314,15 @@ describe("PrismuxReasoningEffortSlider (dsh-fish model-aware running slider)", (
         240,
         28,
         2400,
-        { progress: 0.5, dragging: true },
+        { progress: 0.5, dragging: true, dragAmount: 0.85, waveTime: 3200, particleDistance: 180 },
         family,
         false,
       );
     }
-    assert.ok(rectCalls > 100, "radiation canvas should render pixel columns and particle streaks");
+    assert.ok(rectCalls > 150, "radiation canvas should render pixel columns, streaks and drag trails");
   });
 
-  it("exports reasoning slider styles with reduced-motion static fallback and zero prefers-color-scheme", () => {
+  it("exports reasoning slider styles with 9 families, 16-frame steps, light+dark breathe, non-purple DeepSeek dark track, zero prefers-color-scheme, and zero backdrop-filter", () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const builtStylesPath = path.resolve(here, "../styles.css");
     const css = fs.readFileSync(builtStylesPath, "utf8");
@@ -1217,18 +1335,59 @@ describe("PrismuxReasoningEffortSlider (dsh-fish model-aware running slider)", (
     );
     assert.match(css, /\.pmx-re-root/);
     assert.match(css, /@keyframes pmx-re-runner-run/);
+    assert.match(css, /@keyframes pmx-re-dark-breathe/);
+    assert.match(css, /@keyframes pmx-re-light-breathe/);
+    assert.match(css, /steps\(var\(--pmx-re-runner-frames,\s*16\),\s*jump-none\)/);
     assert.match(
       css,
       /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.pmx-re-root\.is-runner \.pmx-re-knob/,
     );
     assert.match(css, /html\[data-pmx-gpu=['"]0['"]\] \.pmx-re-root\.is-runner \.pmx-re-knob/);
-    for (const family of ["openai", "claude", "gemini", "kimi", "glm", "qwen", "minimax"]) {
+    for (const family of [
+      "deepseek",
+      "openai",
+      "claude",
+      "gemini",
+      "grok",
+      "kimi",
+      "glm",
+      "qwen",
+      "minimax",
+    ]) {
       assert.ok(
         css.includes(`data-pmx-re-theme="${family}"`) ||
           css.includes(`data-pmx-re-theme='${family}'`),
         `styles.css must include track styling for ${family}`,
       );
     }
+
+    // Constitutional redline (§2.5): DeepSeek dark track MUST NOT drift purple (#5d35a0 / #8879ff)
+    const deepseekThemeBlock = css.match(
+      /\.pmx-re-root\[data-pmx-re-theme=['"]deepseek['"]\]\s*\{[^}]*\}/,
+    )?.[0];
+    assert.ok(deepseekThemeBlock, "expected explicit deepseek track theme block");
+    assert.equal(
+      deepseekThemeBlock.toLowerCase().includes("#5d35a0"),
+      false,
+      "DeepSeek dark track MUST NOT use purple #5d35a0",
+    );
+    assert.equal(
+      deepseekThemeBlock.toLowerCase().includes("#8879ff"),
+      false,
+      "DeepSeek dark accent MUST NOT use purple #8879ff",
+    );
+
+    // Zero nested backdrop-filter inside .pmx-re-* or .pmx-rs-* blocks
+    const sliderAndCardSection = css.slice(
+      css.indexOf(".pmx-re-root"),
+      css.indexOf(".pmx-appearance.pmx-gz-root"),
+    );
+    assert.equal(
+      sliderAndCardSection.includes("backdrop-filter"),
+      false,
+      "Reasoning slider & preview card CSS must NOT apply nested backdrop-filter",
+    );
+
     assert.match(
       css,
       /\.pmx-re-stops\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(var\(--pmx-re-count,\s*4\),\s*minmax\(0,\s*1fr\)\);[^}]*gap:\s*0;/s,
@@ -1242,6 +1401,103 @@ describe("PrismuxReasoningEffortSlider (dsh-fish model-aware running slider)", (
       css,
       /\.pmx-re-slider\[data-top\] \.pmx-re-track::before\s*\{[^}]*width:\s*100%;/s,
     );
+  });
+
+  it("supports runner sizing (50%..125%), continuous pointer math, AppearanceConfig normalization, .wb-theme round-trip & ReasoningSliderCard SSR", () => {
+    assert.equal(computeReasoningRunnerVisualScale(50, false), 1);
+    assert.equal(computeReasoningRunnerVisualScale(100, false), 2);
+    assert.equal(computeReasoningRunnerVisualScale(125, false), 2.5);
+    assert.ok(
+      computeReasoningRunnerVisualScale(125, true) < computeReasoningRunnerVisualScale(125, false),
+      "compact popover mode attenuates oversized runner scaling cleanly",
+    );
+    assert.ok(
+      getReasoningEffortThumbInsetPx({ showRunner: true, compact: false, runnerSizePercent: 125 }) >
+        REASONING_EFFORT_THUMB_INSET_PX.runnerRegular,
+      "enlarged runner scales thumb inset to prevent track edge clipping",
+    );
+
+    // Continuous pointer drag returns fractional stop index between stops
+    const fractional = resolveReasoningEffortContinuousIndexFromPointer(
+      200,
+      { left: 0, width: 400 },
+      5,
+      20,
+    );
+    assert.ok(Math.abs(fractional - 2) < 1e-9);
+    const quarter = resolveReasoningEffortContinuousIndexFromPointer(
+      110,
+      { left: 0, width: 400 },
+      5,
+      20,
+    );
+    assert.ok(Math.abs(quarter - 1) < 1e-9);
+    const midBetween = resolveReasoningEffortContinuousIndexFromPointer(
+      155,
+      { left: 0, width: 400 },
+      5,
+      20,
+    );
+    assert.ok(Math.abs(midBetween - 1.5) < 1e-9);
+    assert.ok(Math.abs(computeReasoningEffortStopProgress(1.5, 5) - 0.375) < 1e-9);
+
+    // Preference resolution
+    const autoGrok = resolveReasoningSliderAppearance("auto", "grok");
+    assert.deepEqual(autoGrok, { family: "grok", runner: "grok" });
+    const winterFixed = resolveReasoningSliderAppearance("deepseek-winter", "openai");
+    assert.deepEqual(winterFixed, {
+      family: "deepseek",
+      runner: "deepseek-winter",
+    });
+    const plainOrb = resolveReasoningSliderAppearance("off", "claude");
+    assert.deepEqual(plainOrb, { family: "claude", runner: null });
+
+    // Normalization & backward-compatible .wb-theme snapshot round-trip
+    assert.deepEqual(normalizeReasoningSliderConfig(undefined), DEFAULT_REASONING_SLIDER_CONFIG);
+    assert.deepEqual(
+      normalizeReasoningSliderConfig({ preference: "deepseek-winter", runnerSizePercent: 93 }),
+      { preference: "deepseek-winter", runnerSizePercent: 95 },
+    );
+    assert.deepEqual(
+      normalizeReasoningSliderConfig({ preference: "invalid" as never, runnerSizePercent: 999 }),
+      { preference: "auto", runnerSizePercent: 125 },
+    );
+    const normalizedConfig = normalizeAppearanceConfig({
+      reasoningSlider: { preference: "grok", runnerSizePercent: 80 },
+    });
+    assert.deepEqual(normalizedConfig.reasoningSlider, {
+      preference: "grok",
+      runnerSizePercent: 80,
+    });
+    const exported = exportWbThemeSnapshot(normalizedConfig, { name: "Grok Runner Theme" });
+    assert.deepEqual(exported.appearance.reasoningSlider, {
+      preference: "grok",
+      runnerSizePercent: 80,
+    });
+    const reimported = importWbThemeSnapshot(
+      serializeWbThemeSnapshot(normalizedConfig, { name: "Grok Runner Theme" }),
+    );
+    assert.equal(reimported.ok, true);
+    if (reimported.ok) {
+      assert.deepEqual(reimported.snapshot.appearance.reasoningSlider, {
+        preference: "grok",
+        runnerSizePercent: 80,
+      });
+    }
+
+    // ReasoningSliderCard SSR smoke test (renders live preview, size slider & all 12 choices)
+    const html = renderToStaticMarkup(
+      createElement(ReasoningSliderCard, {
+        config: normalizedConfig,
+        onChange: () => undefined,
+      }),
+    );
+    assert.match(html, /data-pmx-reasoning-slider-preview="1"/);
+    assert.match(html, /data-pmx-reasoning-size-slider="1"/);
+    assert.match(html, /data-pmx-reasoning-choice="auto"/);
+    assert.match(html, /data-pmx-reasoning-choice="off"/);
+    assert.match(html, /data-pmx-reasoning-choice="deepseek-winter"/);
+    assert.match(html, /data-pmx-reasoning-choice="grok"/);
   });
 
   it("delivers 100% full-bleed track fill at Max, zero-gap edge-clamped mascot geometry & aligned pointer drag math across all stop counts (N=2..7)", () => {

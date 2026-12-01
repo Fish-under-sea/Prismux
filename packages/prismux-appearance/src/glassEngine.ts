@@ -1,6 +1,7 @@
 import {
   DEFAULT_APPEARANCE_CONFIG,
   DEFAULT_GLASS_ZONES,
+  DEFAULT_REASONING_SLIDER_CONFIG,
   DEFAULT_THINKING_INDICATOR_CONFIG,
   DEFAULT_TYPOGRAPHY_FALLBACKS,
   GLASS_PRESETS,
@@ -28,6 +29,7 @@ import {
   type GlassZoneIdInput,
   type GlassZoneMode,
   type GlassZonesConfig,
+  type ReasoningSliderConfig,
   type SidebarCornerRadius,
   type SidebarSquareCorners,
   type ThemeMode,
@@ -35,6 +37,10 @@ import {
   type ThinkingIndicatorConfig,
   type ThinkingIndicatorMode,
 } from "./types.js";
+import {
+  normalizeReasoningRunnerPreference,
+  normalizeReasoningRunnerSizePercent,
+} from "./reasoningEffort/modelThemeMeta.js";
 import {
   clampNumber,
   contrastRatioFromLuminance,
@@ -544,6 +550,29 @@ export function normalizeThinkingIndicatorConfig(
 }
 
 /**
+ * Normalizes the reasoning-effort slider appearance preference and runner scale (50%–125%, step 5%).
+ * Backward compatible with older configs that predate `reasoningSlider`.
+ */
+export function normalizeReasoningSliderConfig(
+  raw?: Partial<ReasoningSliderConfig> | null,
+  base: ReasoningSliderConfig = DEFAULT_REASONING_SLIDER_CONFIG,
+): ReasoningSliderConfig {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const fallbackPref = normalizeReasoningRunnerPreference(base.preference);
+  const fallbackSize = normalizeReasoningRunnerSizePercent(base.runnerSizePercent);
+  return {
+    preference:
+      src.preference !== undefined
+        ? normalizeReasoningRunnerPreference(src.preference)
+        : fallbackPref,
+    runnerSizePercent:
+      src.runnerSizePercent !== undefined
+        ? normalizeReasoningRunnerSizePercent(src.runnerSizePercent)
+        : fallbackSize,
+  };
+}
+
+/**
  * Merges and validates any partial config onto a base AppearanceConfig (defaulting to factory defaults).
  */
 export function normalizeAppearanceConfig(
@@ -790,6 +819,10 @@ export function normalizeAppearanceConfig(
     src.thinkingIndicator,
     base.thinkingIndicator ?? DEFAULT_THINKING_INDICATOR_CONFIG,
   );
+  const reasoningSlider = normalizeReasoningSliderConfig(
+    src.reasoningSlider,
+    base.reasoningSlider ?? DEFAULT_REASONING_SLIDER_CONFIG,
+  );
 
   return {
     themeMode,
@@ -821,6 +854,7 @@ export function normalizeAppearanceConfig(
     typography,
     skipBootSplash,
     thinkingIndicator,
+    reasoningSlider,
   };
 }
 

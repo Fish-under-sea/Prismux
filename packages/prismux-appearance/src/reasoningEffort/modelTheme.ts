@@ -1,10 +1,10 @@
 /**
  * Model-first brand theme detection for the Prismux reasoning-effort slider.
  *
- * Adapted from HanaAyane/dsh-reasoning-effort PR #9 & HaoyueQin/dsh-better-reasoning-effort
- * (MIT License). Model ID / display name always takes precedence over provider so
- * multi-model gateways (OpenRouter, Antigravity, Vertex, Bedrock, OMP) match the true
- * underlying model family.
+ * Adapted with MIT attribution from HanaAyane/dsh-reasoning-effort v1.0.0
+ * (Copyright (c) 2026 HanaAyane, MIT; initial multi-model artwork by xihucuyudaichi in PR #9).
+ * Model ID / display name always takes precedence over provider so multi-model gateways
+ * (OpenRouter, Antigravity, Vertex, Bedrock, OMP) match the true underlying model family.
  */
 
 import {
@@ -26,11 +26,11 @@ export const REASONING_MODEL_THEMES: Readonly<
 > = {
   deepseek: {
     ...REASONING_MODEL_THEME_META.deepseek,
-    spriteUrl: REASONING_RUNNER_SPRITES.chibi,
+    spriteUrl: REASONING_RUNNER_SPRITES.deepseek,
   },
   openai: {
     ...REASONING_MODEL_THEME_META.openai,
-    spriteUrl: REASONING_RUNNER_SPRITES.gpt,
+    spriteUrl: REASONING_RUNNER_SPRITES.openai,
   },
   claude: {
     ...REASONING_MODEL_THEME_META.claude,
@@ -39,6 +39,10 @@ export const REASONING_MODEL_THEMES: Readonly<
   gemini: {
     ...REASONING_MODEL_THEME_META.gemini,
     spriteUrl: REASONING_RUNNER_SPRITES.gemini,
+  },
+  grok: {
+    ...REASONING_MODEL_THEME_META.grok,
+    spriteUrl: REASONING_RUNNER_SPRITES.grok,
   },
   kimi: {
     ...REASONING_MODEL_THEME_META.kimi,

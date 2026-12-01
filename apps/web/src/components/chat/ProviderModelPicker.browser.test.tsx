@@ -414,7 +414,7 @@ it("scopes unified composer picker to the active agent, filters search within it
   await expect.element(page.getByRole("option", { name: /Claude Opus 5/ })).not.toBeInTheDocument();
   // Left multi-provider sidebar is hidden in scoped mode
   expect(document.querySelector('[data-model-picker-sidebar="true"]')).toBeNull();
-  // Unified dsh-fish reasoning slider & fast mode footer preserved
+  // Unified dsh-reasoning-effort slider & fast mode footer preserved
   await expect.element(page.getByTestId("dsh-effort-footer")).toBeVisible();
   // Overflow models folded under "More models (2)"
   await expect.element(page.getByRole("option", { name: /More models \(2\)/ })).toBeVisible();

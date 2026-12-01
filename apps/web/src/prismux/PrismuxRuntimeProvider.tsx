@@ -1,5 +1,6 @@
 import {
   DEFAULT_APPEARANCE_CONFIG,
+  DEFAULT_REASONING_SLIDER_CONFIG,
   DEFAULT_THINKING_INDICATOR_CONFIG,
   THINKING_GIF_MAX_STORED_BYTES,
   applyPrismuxAppearanceToDocument,
@@ -12,6 +13,7 @@ import {
   setThemeModeWithGlassAutoWake,
   type AppearanceConfig,
   type DeepPartialAppearanceConfig,
+  type ReasoningSliderConfig,
   type ThemeMode,
   type ThinkingGifOptimizationResult,
   type ThinkingGifResolvedUrls,
@@ -198,6 +200,7 @@ export interface PrismuxChiefSlotSlice {
 
 const PrismuxActionsContext = createContext<PrismuxActionsContextValue | null>(null);
 const PrismuxThinkingIndicatorContext = createContext<PrismuxThinkingIndicatorSlice | null>(null);
+const PrismuxReasoningSliderContext = createContext<ReasoningSliderConfig | null>(null);
 const PrismuxUpdaterBadgeContext = createContext<PrismuxUpdaterBadgeState | null>(null);
 const PrismuxChiefSlotContext = createContext<PrismuxChiefSlotSlice | null>(null);
 
@@ -2091,6 +2094,11 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     [appearance.thinkingIndicator, thinkingGifUrls],
   );
 
+  const reasoningSliderSlice = useMemo<ReasoningSliderConfig>(
+    () => appearance.reasoningSlider ?? DEFAULT_REASONING_SLIDER_CONFIG,
+    [appearance.reasoningSlider],
+  );
+
   const chiefSlotSlice = useMemo<PrismuxChiefSlotSlice>(
     () => ({
       chiefSlot,
@@ -2103,19 +2111,21 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
   return (
     <PrismuxActionsContext.Provider value={actionsContextValue}>
       <PrismuxThinkingIndicatorContext.Provider value={thinkingIndicatorSlice}>
-        <PrismuxUpdaterBadgeContext.Provider value={updaterBadge}>
-          <PrismuxChiefSlotContext.Provider value={chiefSlotSlice}>
-            <PrismuxRuntimeContext.Provider value={contextValue}>
-              <PrismuxTelemetryProvider
-                daemonReady={daemonInfo.ready}
-                occluded={occluded}
-                mirror={telemetryMirror}
-              >
-                {children}
-              </PrismuxTelemetryProvider>
-            </PrismuxRuntimeContext.Provider>
-          </PrismuxChiefSlotContext.Provider>
-        </PrismuxUpdaterBadgeContext.Provider>
+        <PrismuxReasoningSliderContext.Provider value={reasoningSliderSlice}>
+          <PrismuxUpdaterBadgeContext.Provider value={updaterBadge}>
+            <PrismuxChiefSlotContext.Provider value={chiefSlotSlice}>
+              <PrismuxRuntimeContext.Provider value={contextValue}>
+                <PrismuxTelemetryProvider
+                  daemonReady={daemonInfo.ready}
+                  occluded={occluded}
+                  mirror={telemetryMirror}
+                >
+                  {children}
+                </PrismuxTelemetryProvider>
+              </PrismuxRuntimeContext.Provider>
+            </PrismuxChiefSlotContext.Provider>
+          </PrismuxUpdaterBadgeContext.Provider>
+        </PrismuxReasoningSliderContext.Provider>
       </PrismuxThinkingIndicatorContext.Provider>
     </PrismuxActionsContext.Provider>
   );
@@ -2127,6 +2137,10 @@ export function useOptionalPrismuxActions(): PrismuxActionsContextValue | null {
 
 export function useOptionalPrismuxThinkingIndicator(): PrismuxThinkingIndicatorSlice | null {
   return useContext(PrismuxThinkingIndicatorContext);
+}
+
+export function useOptionalPrismuxReasoningSlider(): ReasoningSliderConfig | null {
+  return useContext(PrismuxReasoningSliderContext);
 }
 
 export function useOptionalPrismuxUpdaterBadge(): PrismuxUpdaterBadgeState | null {
