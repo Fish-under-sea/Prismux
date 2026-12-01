@@ -1486,20 +1486,20 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 
 /* ── 9 Brand Track Theme Variable Table ──────────────────────────────────── */
 .pmx-re-root[data-pmx-re-theme="deepseek"] {
-  --pmx-re-track-dark: #0e2a47;
+  --pmx-re-track-dark: #133457;
   --pmx-re-track-dark-fill: linear-gradient(
     90deg,
-    #1a4d7c 0%,
-    #2f7fbf 34%,
-    #63acf0 68%,
-    #a8d0fb 100%
+    #1f5c94 0%,
+    #358ad1 34%,
+    #68b4f7 68%,
+    #b3d7ff 100%
   );
   --pmx-re-track-dark-peak: linear-gradient(
     90deg,
-    #163f66 0%,
-    #2a6da8 30%,
-    #4f9fe0 62%,
-    #7ab8ef 100%
+    #1b4d7d 0%,
+    #2f78ba 30%,
+    #57a8eb 62%,
+    #8bc5fa 100%
   );
   --pmx-re-track-light: #e5f0ff;
   --pmx-re-track-fill: linear-gradient(
@@ -1523,11 +1523,11 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 .pmx-re-root[data-pmx-re-theme="openai"] {
   --pmx-re-track-dark: linear-gradient(
     100deg,
-    #090214 0%,
-    #17072e 22%,
-    #2c0f5e 45%,
-    #4e1896 70%,
-    #7c2ae8 100%
+    #241247 0%,
+    #391c6e 25%,
+    #54289e 52%,
+    #7638cf 78%,
+    #9b52f5 100%
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
@@ -1553,11 +1553,11 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 .pmx-re-root[data-pmx-re-theme="claude"] {
   --pmx-re-track-dark: linear-gradient(
     100deg,
-    #120601 0%,
-    #260f04 22%,
-    #522108 45%,
-    #8c3b10 70%,
-    #d96323 100%
+    #3b1c0b 0%,
+    #5c2b10 25%,
+    #8a4116 52%,
+    #bf5b1d 78%,
+    #f07e34 100%
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
@@ -1581,15 +1581,15 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="gemini"] {
-  /* Restored original PR #9 quad-color rainbow track (Dark & Light) while keeping v1.0.0 animation vivid */
+  /* Restored original PR #9 quad-color rainbow track (Dark & Light) tuned vivid to highlight v1.0.0 animation */
   --pmx-re-track-dark: linear-gradient(
     100deg,
-    #241506 0%,
-    #0b2e22 20%,
-    #10326e 42%,
-    #3b197d 66%,
-    #6f1d87 85%,
-    #a1225d 100%
+    #4f3510 0%,
+    #165941 20%,
+    #1c53a8 42%,
+    #592bb0 66%,
+    #942eb0 85%,
+    #cf387d 100%
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
@@ -1619,11 +1619,11 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 .pmx-re-root[data-pmx-re-theme="grok"] {
   --pmx-re-track-dark: linear-gradient(
     100deg,
-    #17060d 0%,
-    #2e0916 22%,
-    #501022 45%,
-    #73162e 70%,
-    #92213b 100%
+    #3d1221 0%,
+    #611b32 25%,
+    #8a2443 52%,
+    #b53257 78%,
+    #db486b 100%
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
@@ -1649,11 +1649,11 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 .pmx-re-root[data-pmx-re-theme="kimi"] {
   --pmx-re-track-dark: linear-gradient(
     90deg,
-    #090c1e 0%,
-    #121838 25%,
-    #1d2757 55%,
-    #2c3c84 80%,
-    #4359b8 100%
+    #1b244d 0%,
+    #273570 28%,
+    #394e9e 58%,
+    #506cc7 82%,
+    #738ef0 100%
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
@@ -1681,11 +1681,11 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 .pmx-re-root[data-pmx-re-theme="glm"] {
   --pmx-re-track-dark: linear-gradient(
     90deg,
-    #05070c 0%,
-    #0b111c 25%,
-    #111d2e 55%,
-    #182b45 80%,
-    #223f66 100%
+    #122136 0%,
+    #1a3250 28%,
+    #224770 58%,
+    #2b6294 82%,
+    #3984bd 100%
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
@@ -1713,11 +1713,11 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 .pmx-re-root[data-pmx-re-theme="qwen"] {
   --pmx-re-track-dark: linear-gradient(
     90deg,
-    #0c1538 0%,
-    #162862 25%,
-    #244598 55%,
-    #386ad4 80%,
-    #5f9ef8 100%
+    #1a2d66 0%,
+    #264494 28%,
+    #3762c7 58%,
+    #4f85ed 82%,
+    #7cb3ff 100%
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
@@ -1745,11 +1745,11 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 .pmx-re-root[data-pmx-re-theme="minimax"] {
   --pmx-re-track-dark: linear-gradient(
     90deg,
-    #24090b 0%,
-    #521312 22%,
-    #99281a 48%,
-    #e04424 74%,
-    #ff6f43 100%
+    #4d191d 0%,
+    #7a2625 25%,
+    #b53a2a 52%,
+    #e85635 78%,
+    #ff8259 100%
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
@@ -1856,14 +1856,14 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   background:
     radial-gradient(
       circle at 18% 45%,
-      color-mix(in srgb, var(--pmx-re-track-accent) 14%, transparent),
-      transparent 24%
+      color-mix(in srgb, var(--pmx-re-track-accent) 18%, transparent),
+      transparent 28%
     ),
     linear-gradient(
       90deg,
-      rgba(0, 0, 0, 0.24),
-      transparent 42%,
-      color-mix(in srgb, var(--pmx-re-track-accent) 16%, transparent)
+      rgba(0, 0, 0, 0.08),
+      transparent 38%,
+      color-mix(in srgb, var(--pmx-re-track-accent) 18%, transparent)
     );
   pointer-events: none;
 }
@@ -1947,14 +1947,14 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 /* Restored PR #9 Gemini quad-color rainbow track overlay (Dark & Light) while preserving v1.0.0 animation */
 .pmx-re-root[data-pmx-re-theme="gemini"] .pmx-re-track::after {
   background:
-    radial-gradient(circle at 18% 45%, rgba(245, 158, 11, 0.16), transparent 24%),
-    radial-gradient(circle at 44% 55%, rgba(16, 185, 129, 0.15), transparent 26%),
+    radial-gradient(circle at 18% 45%, rgba(251, 191, 36, 0.18), transparent 26%),
+    radial-gradient(circle at 44% 55%, rgba(16, 185, 129, 0.16), transparent 28%),
     linear-gradient(
       90deg,
-      rgba(0, 0, 0, 0.14),
-      transparent 36%,
+      rgba(255, 255, 255, 0.05),
+      transparent 34%,
       rgba(66, 133, 244, 0.2) 65%,
-      rgba(235, 68, 90, 0.18) 100%
+      rgba(244, 63, 94, 0.18) 100%
     );
 }
 html:not(.dark):not([data-pmx-theme="dark"])
