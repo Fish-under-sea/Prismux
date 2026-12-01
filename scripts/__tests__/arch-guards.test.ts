@@ -202,21 +202,33 @@ function stripCommentsPreservingStrings(source: string): string {
 }
 
 /**
- * Extracts relative static module specifiers (`./...`, `../...`) from TypeScript source.
+ * Extracts static (and optional dynamic/CommonJS) module specifiers from TypeScript source.
  * When `includeTypeOnly` is false, ignores `import type`, `export type`, and named
  * import/export clauses whose specifiers are all `type`-only.
  */
-function extractRelativeImports(
+function extractModuleImports(
   source: string,
-  options: { readonly includeTypeOnly?: boolean } = {},
+  options: {
+    readonly includeTypeOnly?: boolean;
+    readonly includeDynamic?: boolean;
+    readonly specifierPrefix?: string;
+  } = {},
 ): string[] {
   const includeTypeOnly = options.includeTypeOnly === true;
+  const includeDynamic = options.includeDynamic === true;
+  const prefix = options.specifierPrefix;
   const clean = stripCommentsPreservingStrings(source);
   const specifiers: string[] = [];
 
-  // 1. Static `import ... from "./..."` and `export ... from "./..."`
+  const pushIfMatched = (spec: string): void => {
+    if (prefix === undefined || spec.startsWith(prefix)) {
+      specifiers.push(spec);
+    }
+  };
+
+  // 1. Static `import ... from "..."` and `export ... from "..."`
   //    Clause intentionally excludes `;`, quotes, and nested statement terminators to avoid cross-statement bleed.
-  const fromClauseRe = /(?:^|[;\n])\s*(import|export)\s+([^;'"`]*?)\s+from\s*["'](\.[^"']+)["']/g;
+  const fromClauseRe = /(?:^|[;\n])\s*(import|export)\s+([^;'"`]*?)\s+from\s*["']([^"']+)["']/g;
   let match: RegExpExecArray | null;
   while ((match = fromClauseRe.exec(clean)) !== null) {
     const clause = match[2]!.trim();
@@ -236,16 +248,35 @@ function extractRelativeImports(
         }
       }
     }
-    specifiers.push(spec);
+    pushIfMatched(spec);
   }
 
   // 2. Side-effect static imports: `import "./side-effect.js";`
-  const sideEffectRe = /(?:^|[;\n])\s*import\s*["'](\.[^"']+)["']/g;
+  const sideEffectRe = /(?:^|[;\n])\s*import\s*["']([^"']+)["']/g;
   while ((match = sideEffectRe.exec(clean)) !== null) {
-    specifiers.push(match[1]!);
+    pushIfMatched(match[1]!);
+  }
+
+  // 3. Optional dynamic `import("...")` and CommonJS `require("...")`
+  if (includeDynamic) {
+    const dynamicImportRe = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+    while ((match = dynamicImportRe.exec(clean)) !== null) {
+      pushIfMatched(match[1]!);
+    }
+    const requireRe = /\brequire\s*\(\s*["']([^"']+)["']\s*\)/g;
+    while ((match = requireRe.exec(clean)) !== null) {
+      pushIfMatched(match[1]!);
+    }
   }
 
   return specifiers;
+}
+
+function extractRelativeImports(
+  source: string,
+  options: { readonly includeTypeOnly?: boolean } = {},
+): string[] {
+  return extractModuleImports(source, { ...options, specifierPrefix: "." });
 }
 
 function walkProductionTsFiles(rootDir: string, acc: string[] = []): string[] {
@@ -972,6 +1003,70 @@ NodeTest.describe("Architecture Governance Guards", () => {
           violations,
           [],
           `Detected AGY / native CLI identity compliance violations:\n${violations.join("\n")}`,
+        );
+      },
+    );
+  });
+
+  NodeTest.describe("Official standalone plugin zero-runtime-workspace-import guards", () => {
+    NodeTest.it(
+      "extractModuleImports catches runtime @prismux/* imports while ignoring type-only imports",
+      () => {
+        const sample = [
+          'import type { PluginContext } from "@prismux/protocol";',
+          'import { type CallerScope, type MemoryNamespace } from "@prismux/protocol";',
+          'export type { DispatchEnvelope } from "@prismux/protocol";',
+          'import { runtimeFn } from "@prismux/protocol";',
+          'import "@prismux/side-effect";',
+          'const dyn = import("@prismux/dynamic");',
+          'const req = require("@prismux/cjs");',
+        ].join("\n");
+        NodeAssert.deepEqual(
+          extractModuleImports(sample, {
+            includeTypeOnly: false,
+            includeDynamic: true,
+            specifierPrefix: "@prismux/",
+          }),
+          ["@prismux/protocol", "@prismux/side-effect", "@prismux/dynamic", "@prismux/cjs"],
+        );
+      },
+    );
+
+    NodeTest.it(
+      "plugins-official/plugin-*/src/** forbids runtime @prismux/* imports (import type only)",
+      () => {
+        const officialDir = NodePath.resolve(REPO_ROOT, "plugins-official");
+        const pluginDirs = NodeFS.readdirSync(officialDir, { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && entry.name.startsWith("plugin-"))
+          .map((entry) => entry.name)
+          .sort();
+        NodeAssert.ok(
+          pluginDirs.length >= 1,
+          "Expected at least 1 plugins-official/plugin-* directory",
+        );
+
+        const violations: string[] = [];
+        for (const pluginDir of pluginDirs) {
+          const srcDir = NodePath.join(officialDir, pluginDir, "src");
+          if (!NodeFS.existsSync(srcDir)) continue;
+          for (const file of walkProductionTsFiles(srcDir)) {
+            const relPath = NodePath.relative(REPO_ROOT, file).replace(/\\/g, "/");
+            const source = NodeFS.readFileSync(file, "utf8");
+            const runtimeWorkspaceImports = extractModuleImports(source, {
+              includeTypeOnly: false,
+              includeDynamic: true,
+              specifierPrefix: "@prismux/",
+            });
+            for (const spec of runtimeWorkspaceImports) {
+              violations.push(`${relPath}: forbidden runtime import "${spec}"`);
+            }
+          }
+        }
+
+        NodeAssert.deepEqual(
+          violations,
+          [],
+          `Official standalone plugins must not contain runtime @prismux/* imports (unpackaged .wb-plugin runs without node_modules):\n${violations.join("\n")}`,
         );
       },
     );
