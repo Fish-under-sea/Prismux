@@ -4399,6 +4399,7 @@ html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
   ) {
   background: var(--pmx-glass-base-active-tab-bg);
   box-shadow: var(--pmx-glass-base-active-tab-shadow);
+  color: var(--pmx-glass-base-active-tab-fg);
 }
 
 /* ── Substrate 1: `starry-violet` (星语紫夜 — 1:1 AGY `starNeko` Faithful Recipe) ──
@@ -4453,6 +4454,7 @@ html[data-pmx-theme="dark"][data-pmx-glass-base="starry-violet"][data-theme-id]:
     rgba(118, 92, 180, 0.14)
   );
   --pmx-glass-base-active-tab-shadow: inset 0 -2px #b99bea;
+  --pmx-glass-base-active-tab-fg: #ffffff;
 }
 
 html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="starry-violet"],
@@ -4508,6 +4510,7 @@ html[data-pmx-theme="light"][data-pmx-glass-base="starry-violet"][data-theme-id]
     rgba(226, 212, 248, 0.56)
   );
   --pmx-glass-base-active-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 -2px #8b72c8;
+  --pmx-glass-base-active-tab-fg: #0f172a;
 }
 
 /* ── Substrate 2: `emerald-stars` (翠星漫野 — Deep Moss-Pine Aurora & Firefly Micro-Stars) ── */
@@ -4572,6 +4575,7 @@ html[data-pmx-theme="dark"][data-pmx-glass-base="emerald-stars"][data-theme-id]:
     rgba(16, 185, 129, 0.1)
   );
   --pmx-glass-base-active-tab-shadow: inset 0 -2px #5eead4;
+  --pmx-glass-base-active-tab-fg: #ffffff;
 }
 
 html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="emerald-stars"],
@@ -4637,6 +4641,7 @@ html[data-pmx-theme="light"][data-pmx-glass-base="emerald-stars"][data-theme-id]
     rgba(200, 236, 222, 0.54)
   );
   --pmx-glass-base-active-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 -2px #0d9468;
+  --pmx-glass-base-active-tab-fg: #0f172a;
 }
 
 /* ── Substrate 3: `sakura-drift` (樱雪浮岚 — Night-Sakura Mist & Dawn Cloud Blossom) ── */
@@ -4701,6 +4706,7 @@ html[data-pmx-theme="dark"][data-pmx-glass-base="sakura-drift"][data-theme-id]:n
     rgba(190, 68, 128, 0.11)
   );
   --pmx-glass-base-active-tab-shadow: inset 0 -2px #f49ac6;
+  --pmx-glass-base-active-tab-fg: #ffffff;
 }
 
 html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="sakura-drift"],
@@ -4766,6 +4772,7 @@ html[data-pmx-theme="light"][data-pmx-glass-base="sakura-drift"][data-theme-id]:
     rgba(247, 214, 230, 0.56)
   );
   --pmx-glass-base-active-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 -2px #c74b86;
+  --pmx-glass-base-active-tab-fg: #0f172a;
 }
 
 /* ── Substrate 4: `ocean-caustics` (沧海浮光 — Abyssal Pelagic Aurora & Silky Refractive Caustics) ── */
@@ -4830,6 +4837,7 @@ html[data-pmx-theme="dark"][data-pmx-glass-base="ocean-caustics"][data-theme-id]
     rgba(14, 165, 233, 0.11)
   );
   --pmx-glass-base-active-tab-shadow: inset 0 -2px #7dd3fc;
+  --pmx-glass-base-active-tab-fg: #ffffff;
 }
 
 html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="ocean-caustics"],
@@ -4895,6 +4903,7 @@ html[data-pmx-theme="light"][data-pmx-glass-base="ocean-caustics"][data-theme-id
     rgba(202, 232, 250, 0.56)
   );
   --pmx-glass-base-active-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 -2px #0284c7;
+  --pmx-glass-base-active-tab-fg: #0f172a;
 }
 
 /* ── Substrate 5: `gilded-lunar` (鎏金织月 — Obsidian Warm Champagne Gold & Fine Orbital Arcs) ── */
@@ -4948,6 +4957,7 @@ html[data-pmx-theme="dark"][data-pmx-glass-base="gilded-lunar"][data-theme-id]:n
     rgba(217, 148, 42, 0.1)
   );
   --pmx-glass-base-active-tab-shadow: inset 0 -2px #f2c464;
+  --pmx-glass-base-active-tab-fg: #ffffff;
 }
 
 html:not(.dark):not([data-pmx-theme="dark"])[data-pmx-glass-base="gilded-lunar"],
@@ -5001,6 +5011,7 @@ html[data-pmx-theme="light"][data-pmx-glass-base="gilded-lunar"][data-theme-id]:
     rgba(240, 224, 192, 0.56)
   );
   --pmx-glass-base-active-tab-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.86), inset 0 -2px #b4690e;
+  --pmx-glass-base-active-tab-fg: #0f172a;
 }
 
 /* ── 7. Three Mandatory Solid Fallbacks (No Blur / Reduced Transparency / No GPU / HC) */

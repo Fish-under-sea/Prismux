@@ -565,7 +565,7 @@ export const TasksPage = memo(function TasksPage() {
               <div
                 role="tablist"
                 aria-label={copy.pageTitle}
-                data-pmx-work-panel-control="1"
+                data-slot="tabs-list"
                 className="inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-muted/60 p-0.5 text-xs"
               >
                 {(
@@ -582,12 +582,14 @@ export const TasksPage = memo(function TasksPage() {
                       type="button"
                       role="tab"
                       aria-selected={active}
+                      data-slot="tabs-trigger"
+                      data-active={active ? "" : undefined}
                       data-testid={`tasks-tab-${tab.id}`}
                       onClick={() => setTabMode(tab.id)}
                       className={cn(
-                        "h-6 cursor-pointer rounded-md px-2.5 text-xs font-medium transition-all outline-none active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring",
+                        "h-6 cursor-pointer rounded-md border border-transparent px-2.5 text-xs font-medium transition-all outline-none active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring",
                         active
-                          ? "bg-primary font-semibold text-primary-foreground shadow-xs"
+                          ? "bg-background font-semibold text-foreground shadow-xs"
                           : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
                       )}
                     >

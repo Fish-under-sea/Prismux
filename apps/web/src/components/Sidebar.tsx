@@ -72,6 +72,7 @@ import {
 
 import { ArchiveIcon, ChevronDownIcon, Loader2Icon, MessageSquareIcon, PlusIcon } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -247,6 +248,11 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@prismux/client-runtime/thread-reference";
 import { SidebarContent, SidebarGroup, useSidebar } from "./ui/sidebar";
 import { PrismuxSidebarQuickNav } from "./sidebar/PrismuxSidebarQuickNav";
+import {
+  getMainAppReturnHref,
+  shouldDismissSidebarPanelOnEmptyClick,
+  SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR,
+} from "./sidebar/mainAppLocation";
 import {
   readSidebarProjectsSectionOpen,
   subscribeLocateActiveSidebarThread,
@@ -3917,6 +3923,57 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const browseFolderDialogEnv =
     orcaEnvironments.find((env) => env.environmentId === browseFolderDialogEnvId) ?? null;
 
+  const sidebarEmptyPointerDownRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleSidebarContentPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) {
+        sidebarEmptyPointerDownRef.current = null;
+        return;
+      }
+      sidebarEmptyPointerDownRef.current = { x: event.clientX, y: event.clientY };
+    },
+    [],
+  );
+
+  const handleSidebarContentClick = useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      const origin = sidebarEmptyPointerDownRef.current;
+      sidebarEmptyPointerDownRef.current = null;
+      const pointerDistancePx = origin
+        ? Math.hypot(event.clientX - origin.x, event.clientY - origin.y)
+        : 0;
+      const targetEl = event.target instanceof Element ? event.target : null;
+      const hitExcludedElement =
+        targetEl === null || targetEl.closest(SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR) !== null;
+      const hasTextSelection =
+        typeof window !== "undefined" && (window.getSelection()?.toString().trim().length ?? 0) > 0;
+
+      if (
+        !shouldDismissSidebarPanelOnEmptyClick({
+          pathname: router.state.location.pathname,
+          button: event.button,
+          altKey: event.altKey,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          shiftKey: event.shiftKey,
+          defaultPrevented: event.defaultPrevented,
+          hasTextSelection,
+          pointerDistancePx,
+          hitExcludedElement,
+        })
+      ) {
+        return;
+      }
+
+      if (isMobile) {
+        setOpenMobile(false);
+      }
+      void router.navigate({ href: getMainAppReturnHref("/") });
+    },
+    [isMobile, router, setOpenMobile],
+  );
+
   return (
     <TooltipProvider
       delay={railCompact ? SIDEBAR_RAIL_TOOLTIP_DELAY_MS : SIDEBAR_EXPANDED_TOOLTIP_DELAY_MS}
@@ -3928,6 +3985,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
+        onPointerDown={handleSidebarContentPointerDown}
+        onClick={handleSidebarContentClick}
         fixedHeader={
           <SidebarGroup className={cn("z-[1]", railCompact && "px-1.5")}>
             <PrismuxSidebarQuickNav

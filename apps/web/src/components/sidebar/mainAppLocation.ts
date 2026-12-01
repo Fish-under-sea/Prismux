@@ -89,6 +89,86 @@ export function resolveSidebarPanelToggleNavigation(input: {
   };
 }
 
+/**
+ * Elements inside the left sidebar that own their own interactions and must never
+ * trigger empty-space dismissal of an expanded sidebar panel.
+ */
+export const SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR = [
+  "button",
+  "a[href]",
+  "input",
+  "textarea",
+  "select",
+  "label",
+  "[role='button']",
+  "[role='link']",
+  "[role='menuitem']",
+  "[role='tab']",
+  "[role='checkbox']",
+  "[role='switch']",
+  "[role='textbox']",
+  "[contenteditable='true']",
+  "[data-sidebar-row]",
+  "[data-sidebar-card]",
+  "[data-sidebar-chrome-header]",
+  "[data-slot='sidebar-rail']",
+  "[data-sidebar-quick-nav-item]",
+  "[data-pmx-no-empty-dismiss]",
+  "[data-slot='dialog-popup']",
+  "[data-slot='popover-popup']",
+  "[data-slot='menu-popup']",
+].join(", ");
+
+export interface SidebarPanelEmptyClickCheckInput {
+  readonly pathname: string;
+  readonly button: number;
+  readonly altKey?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly metaKey?: boolean;
+  readonly shiftKey?: boolean;
+  readonly defaultPrevented?: boolean;
+  readonly hasTextSelection?: boolean;
+  readonly pointerDistancePx?: number;
+  readonly hitExcludedElement: boolean;
+}
+
+const MAX_EMPTY_CLICK_DRAG_PX = 5;
+
+/**
+ * Pure guard deciding whether a click on empty space inside the left sidebar should
+ * dismiss the currently expanded sidebar panel (Workspace Board, Tasks, Diagnostics,
+ * Scheduled Tasks, Overnight Factory, Issues, Pull Requests) and return to the prior thread.
+ */
+export function shouldDismissSidebarPanelOnEmptyClick(
+  input: SidebarPanelEmptyClickCheckInput,
+): boolean {
+  if (!isSidebarToggleablePanelPage(input.pathname)) {
+    return false;
+  }
+  if (input.button !== 0) {
+    return false;
+  }
+  if (input.altKey || input.ctrlKey || input.metaKey || input.shiftKey) {
+    return false;
+  }
+  if (input.defaultPrevented) {
+    return false;
+  }
+  if (input.hasTextSelection) {
+    return false;
+  }
+  if (
+    typeof input.pointerDistancePx === "number" &&
+    (!Number.isFinite(input.pointerDistancePx) || input.pointerDistancePx > MAX_EMPTY_CLICK_DRAG_PX)
+  ) {
+    return false;
+  }
+  if (input.hitExcludedElement) {
+    return false;
+  }
+  return true;
+}
+
 // Pages the root route always renders without the app shell, so they are never
 // a page to return to. Other paths seen before auth or on a prompt-link landing
 // are still recorded; they are real app URLs, so returning to one is harmless.

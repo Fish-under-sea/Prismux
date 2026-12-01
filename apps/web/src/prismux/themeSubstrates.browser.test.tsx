@@ -150,6 +150,19 @@ function SubstrateShellHarness() {
                   style={{ padding: "14px", borderRadius: "12px", border: "1px solid transparent" }}
                 >
                   Work Panel Surface
+                  <div role="tablist" data-slot="tabs-list" style={{ display: "inline-flex", gap: "4px" }}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected="true"
+                      data-slot="tabs-trigger"
+                      data-active=""
+                      data-testid="work-panel-active-pill"
+                      style={{ padding: "4px 10px", borderRadius: "6px" }}
+                    >
+                      PR
+                    </button>
+                  </div>
                 </div>
 
                 <div
@@ -240,6 +253,7 @@ describe("Theme Substrates — 1:1 AGY starNeko, rewritten poetic styles & all-m
     const workPanel = document.querySelector<HTMLElement>('[data-testid="work-panel"]')!;
     const activeRow = document.querySelector<HTMLElement>('[data-testid="sidebar-active-card"]')!;
     const activeTab = document.querySelector<HTMLElement>('[data-testid="topbar-active-tab"]')!;
+    const activePill = document.querySelector<HTMLElement>('[data-testid="work-panel-active-pill"]')!;
     const bodyText = document.querySelector<HTMLElement>('[data-testid="primary-body-text"]')!;
 
     const modes = [
@@ -340,6 +354,12 @@ describe("Theme Substrates — 1:1 AGY starNeko, rewritten poetic styles & all-m
 
         const backdropBefore = getComputedStyle(backdrop, "::before");
         const bodyBefore = getComputedStyle(document.body, "::before");
+
+        // Segmented active tab pills must always use white foreground in Dark/Dark-Glass and dark slate in Light/Light-Glass.
+        const pillFgHex = rgbToHexStr(parseCssRgba(getComputedStyle(activePill).color));
+        expect(pillFgHex, `${mode.name}/${base} segmented active pill fg`).toBe(
+          mode.expectedTheme === "dark" ? "#ffffff" : "#0f172a",
+        );
 
         if (base === "pure") {
           expect(backdropBefore.backgroundImage, `${mode.name}/pure backdrop::before`).toBe("none");

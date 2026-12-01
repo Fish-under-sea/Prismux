@@ -31,6 +31,8 @@ import {
   isSidebarToggleablePanelPage,
   isSidebarUtilityPage,
   resolveSidebarPanelToggleNavigation,
+  shouldDismissSidebarPanelOnEmptyClick,
+  SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR,
 } from "./mainAppLocation";
 
 function createMemoryStorage(): SidebarStorageLike & { readonly data: Map<string, string> } {
@@ -313,5 +315,84 @@ describe("Orca-aligned Prismux sidebar quick-nav logic", () => {
         /[\u4e00-\u9fff]/,
       );
     }
+  });
+
+  it("dismisses expanded sidebar toggleable panels only on clean left-clicks in empty sidebar space", () => {
+    const dismissiblePaths = [
+      "/workspace-board",
+      "/tasks",
+      "/diagnostics",
+      "/scheduled-tasks",
+      "/automations",
+      "/overnight-factory",
+      "/issues",
+      "/pull-requests",
+    ];
+    for (const pathname of dismissiblePaths) {
+      expect(
+        shouldDismissSidebarPanelOnEmptyClick({
+          pathname,
+          button: 0,
+          pointerDistancePx: 2,
+          hitExcludedElement: false,
+        }),
+        `empty left-click should dismiss ${pathname}`,
+      ).toBe(true);
+    }
+
+    // Non-panel pages (active threads, home, settings, project detail) must never dismiss.
+    for (const nonPanel of ["/", "/env-local/thread-1", "/settings/appearance", "/projects/demo"]) {
+      expect(
+        shouldDismissSidebarPanelOnEmptyClick({
+          pathname: nonPanel,
+          button: 0,
+          pointerDistancePx: 0,
+          hitExcludedElement: false,
+        }),
+      ).toBe(false);
+    }
+
+    // Hitting a thread row, button, card, drag (>5px), text selection, right-click, or modifier key must never dismiss.
+    expect(
+      shouldDismissSidebarPanelOnEmptyClick({
+        pathname: "/tasks",
+        button: 0,
+        hitExcludedElement: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldDismissSidebarPanelOnEmptyClick({
+        pathname: "/workspace-board",
+        button: 0,
+        pointerDistancePx: 12,
+        hitExcludedElement: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldDismissSidebarPanelOnEmptyClick({
+        pathname: "/diagnostics",
+        button: 0,
+        hasTextSelection: true,
+        hitExcludedElement: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldDismissSidebarPanelOnEmptyClick({
+        pathname: "/scheduled-tasks",
+        button: 2,
+        hitExcludedElement: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldDismissSidebarPanelOnEmptyClick({
+        pathname: "/overnight-factory",
+        button: 0,
+        ctrlKey: true,
+        hitExcludedElement: false,
+      }),
+    ).toBe(false);
+    expect(SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR).toContain("[data-sidebar-row]");
+    expect(SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR).toContain("[data-sidebar-card]");
+    expect(SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR).toContain("button");
   });
 });
