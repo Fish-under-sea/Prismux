@@ -1647,7 +1647,7 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="kimi"] {
-  /* Moonlit indigo-violet fading into warm lunar gold (distinct from Qwen sky-cyan) */
+  /* Moonlit indigo-gold in dark; silver moonbeam to champagne lunar gold in light (distinct from GPT violet & DeepSeek blue) */
   --pmx-re-track-dark: linear-gradient(
     90deg,
     #232052 0%,
@@ -1658,25 +1658,25 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
-  --pmx-re-track-light: #f3f1fc;
+  --pmx-re-track-light: #f4f3ef;
   --pmx-re-track-fill: linear-gradient(
     90deg,
     #ffffff 0%,
-    #eae6fb 22%,
-    #bdb4f0 56%,
-    #7568cc 86%,
-    #d9a742 100%
+    #e7ebf2 24%,
+    #b4c0d4 54%,
+    #d9b56a 82%,
+    #c9922c 100%
   );
   --pmx-re-track-peak: linear-gradient(
     90deg,
     #ffffff 0%,
-    #dcd5f9 20%,
-    #9b8ee8 54%,
-    #5e4ec2 82%,
-    #e6b33e 100%
+    #dce3ee 20%,
+    #99aac4 48%,
+    #d6a442 78%,
+    #b87a14 100%
   );
   --pmx-re-track-accent: #b3a4ff;
-  --pmx-re-track-accent-light: #5446b3;
+  --pmx-re-track-accent-light: #8f6720;
 }
 
 .pmx-re-root[data-pmx-re-theme="glm"] {
