@@ -1,7 +1,13 @@
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import process from "node:process";
 import type {
   DispatchTaskArtifact,
   HookInvocationContext,
+  MemoryQueryRequest,
+  MemoryQueryResponse,
+  PluginChiefReplyRequest,
+  PluginChiefReplyResult,
   PluginContext,
   PluginManifest
 } from "@prismux/protocol";
@@ -23,6 +29,7 @@ import { GroupPacingEngine, type GroupPacingConfig } from "./pacing.js";
 import {
   createHttpDaemonDispatcher,
   formatQqArtifactCompletionReply,
+  formatQqDispatchReply,
   OneBotLoopbackHarness,
   QqMessageRouter,
   type QqChiefHandler,
@@ -63,7 +70,7 @@ function readBundledManifestVersion(fallback: string): string {
 
 export const manifest: PluginManifest = {
   id: "qq",
-  version: readBundledManifestVersion("0.2.8-rc.2"),
+  version: readBundledManifestVersion("0.2.8-rc.3"),
   realms: ["daemon", "ui"],
   permissions: [
     "network:outbound",
@@ -116,11 +123,165 @@ export interface QqPluginStatusSnapshot {
   disposed: boolean;
   realm: PluginContext["realm"];
   wsConnected: boolean;
+  chiefBridgeConnected: boolean;
   config: SanitizedOneBotConnectionConfig;
   loopbackHistoryCount: number;
   activeTimers: number;
   notificationCount: number;
   runtime: QqControllerSnapshot;
+}
+
+const ONEBOT_CONFIG_FILENAME = "onebot-config.json";
+
+function createHttpChiefRequester(input: {
+  getDaemonUrl: () => string | undefined;
+  getDaemonToken: () => string | undefined;
+}): (request: PluginChiefReplyRequest) => Promise<PluginChiefReplyResult> {
+  return async (request) => {
+    const baseUrl = input.getDaemonUrl()?.replace(/\/+$/, "");
+    const token = input.getDaemonToken()?.trim();
+    if (!baseUrl || !token) {
+      return {
+        ok: false,
+        reply: "",
+        error: "Prismux Daemon 连接信息未就绪，暂时无法呼叫主秘书。"
+      };
+    }
+    try {
+      const res = await fetch(`${baseUrl}/v1/chief/reply`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify(request)
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (!res.ok || data["ok"] !== true || typeof data["reply"] !== "string") {
+        const rawErr = data["error"];
+        const errText =
+          typeof rawErr === "string"
+            ? rawErr
+            : typeof rawErr === "object" &&
+                rawErr !== null &&
+                typeof (rawErr as { message?: unknown }).message === "string"
+              ? ((rawErr as { message: string }).message)
+              : `Daemon HTTP ${res.status}`;
+        return {
+          ok: false,
+          reply: "",
+          error: errText
+        };
+      }
+      return {
+        ok: true,
+        reply: data["reply"],
+        ...(typeof data["secretaryName"] === "string"
+          ? { secretaryName: data["secretaryName"] }
+          : {}),
+        ...(typeof data["provider"] === "string" ? { provider: data["provider"] } : {}),
+        ...(typeof data["model"] === "string" ? { model: data["model"] } : {})
+      };
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        reply: "",
+        error: error instanceof Error ? error.message : String(error)
+      };
+    }
+  };
+}
+
+function createHttpMemoryQueryRunner(input: {
+  getDaemonUrl: () => string | undefined;
+  getDaemonToken: () => string | undefined;
+}): QqMemoryQueryRunner {
+  return async (request: MemoryQueryRequest): Promise<MemoryQueryResponse> => {
+    const baseUrl = input.getDaemonUrl()?.replace(/\/+$/, "");
+    const token = input.getDaemonToken()?.trim();
+    if (!baseUrl || !token) {
+      return { hits: [], totalCandidates: 0, degradedToFtsOnly: false };
+    }
+    try {
+      const res = await fetch(`${baseUrl}/v1/memory/query`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify(request)
+      });
+      if (!res.ok) {
+        return { hits: [], totalCandidates: 0, degradedToFtsOnly: false };
+      }
+      const data = (await res.json().catch(() => ({}))) as Partial<MemoryQueryResponse>;
+      return {
+        hits: Array.isArray(data.hits) ? data.hits : [],
+        totalCandidates: typeof data.totalCandidates === "number" ? data.totalCandidates : 0,
+        degradedToFtsOnly: data.degradedToFtsOnly === true
+      };
+    } catch {
+      return { hits: [], totalCandidates: 0, degradedToFtsOnly: false };
+    }
+  };
+}
+
+function loadPersistedOneBotConfig(dataDir: string | undefined): Partial<OneBotConnectionConfig> | undefined {
+  if (!dataDir) return undefined;
+  const configPath = join(dataDir, ONEBOT_CONFIG_FILENAME);
+  if (!existsSync(configPath)) return undefined;
+  try {
+    const raw = JSON.parse(readFileSync(configPath, "utf8")) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const rec = raw as Record<string, unknown>;
+    const normalized: Partial<OneBotConnectionConfig> = {};
+    if (rec["mode"] === "forward-ws" || rec["mode"] === "reverse-ws") {
+      normalized.mode = rec["mode"];
+    }
+    if (typeof rec["wsUrl"] === "string" && rec["wsUrl"].trim().length > 0) {
+      normalized.wsUrl = rec["wsUrl"].trim();
+    }
+    if (typeof rec["ownerQqId"] === "string" && rec["ownerQqId"].trim().length > 0) {
+      normalized.ownerQqId = rec["ownerQqId"].trim();
+    }
+    if (typeof rec["botQqId"] === "string" && rec["botQqId"].trim().length > 0) {
+      normalized.botQqId = rec["botQqId"].trim();
+    }
+    if (Array.isArray(rec["authorizedGroups"])) {
+      normalized.authorizedGroups = rec["authorizedGroups"]
+        .filter((g): g is string => typeof g === "string" && g.trim().length > 0)
+        .map((g) => g.trim());
+    }
+    if (
+      rec["implementation"] === "neronet" ||
+      rec["implementation"] === "napcat" ||
+      rec["implementation"] === "lagrange"
+    ) {
+      normalized.implementation = rec["implementation"];
+    }
+    return normalized;
+  } catch {
+    return undefined;
+  }
+}
+
+function savePersistedOneBotConfig(dataDir: string | undefined, config: OneBotConnectionConfig): void {
+  if (!dataDir) return;
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    // Never persist accessToken in plaintext JSON; tokens belong exclusively in EncryptedPluginCredentialStore.
+    const sanitized: Omit<OneBotConnectionConfig, "accessToken"> = {
+      mode: config.mode,
+      wsUrl: config.wsUrl,
+      ownerQqId: config.ownerQqId,
+      ...(config.botQqId ? { botQqId: config.botQqId } : {}),
+      authorizedGroups: [...config.authorizedGroups],
+      ...(config.implementation ? { implementation: config.implementation } : {})
+    };
+    writeFileSync(join(dataDir, ONEBOT_CONFIG_FILENAME), JSON.stringify(sanitized, null, 2), "utf8");
+  } catch {
+    // Non-fatal persistence failure.
+  }
 }
 
 const DEFAULT_QQ_CONNECTION_CONFIG: OneBotConnectionConfig = {
@@ -151,40 +312,146 @@ export class QqPluginRuntime {
   private readonly onOwnerNotification?: (
     record: QqOwnerNotificationRecord
   ) => Promise<void> | void;
+  private readonly pluginDataDir?: string;
+  private readonly chiefBridgeConnected: boolean;
   private wsBridge: OneBotWsBridge | null = null;
   private config: OneBotConnectionConfig;
   private disposed = false;
 
   constructor(ctx: PluginContext, options?: QqPluginRuntimeOptions) {
     this.ctx = ctx;
-    this.config = {
+    this.pluginDataDir = options?.pluginDataDir ?? ctx.dataDir;
+    const persistedConfig = loadPersistedOneBotConfig(this.pluginDataDir);
+    const mergedInitial = {
       ...DEFAULT_QQ_CONNECTION_CONFIG,
-      ...options?.initialConfig,
-      authorizedGroups: [...(options?.initialConfig?.authorizedGroups ?? [])]
+      ...persistedConfig,
+      ...options?.initialConfig
+    };
+    this.config = {
+      ...mergedInitial,
+      authorizedGroups: [
+        ...(options?.initialConfig?.authorizedGroups ?? persistedConfig?.authorizedGroups ?? [])
+      ]
     };
     this.onOwnerNotification = options?.onOwnerNotification;
     this.pacingEngine = new GroupPacingEngine(options?.pacingConfig);
-    const resolvedDaemonDispatcher =
-      options?.daemonDispatcher ??
-      (options?.daemonUrl && options?.daemonToken
-        ? createHttpDaemonDispatcher({
-            daemonUrl: options.daemonUrl,
-            authToken: options.daemonToken
+
+    const resolveDaemonUrl = (): string | undefined =>
+      options?.daemonUrl ??
+      ctx.host?.getDaemonUrl?.() ??
+      process.env["PRISMUX_DAEMON_URL"]?.trim() ??
+      undefined;
+    const resolveDaemonToken = (): string | undefined =>
+      options?.daemonToken ??
+      ctx.host?.getDaemonToken?.() ??
+      process.env["PRISMUX_DAEMON_TOKEN"]?.trim() ??
+      undefined;
+    const hasHttpDaemonFallback = Boolean(
+      (options?.daemonUrl ?? process.env["PRISMUX_DAEMON_URL"]?.trim()) &&
+        (options?.daemonToken ?? process.env["PRISMUX_DAEMON_TOKEN"]?.trim())
+    );
+
+    const resolvedMemoryQuery: QqMemoryQueryRunner | undefined =
+      options?.memoryQuery ??
+      ctx.host?.queryMemory ??
+      (hasHttpDaemonFallback
+        ? createHttpMemoryQueryRunner({
+            getDaemonUrl: resolveDaemonUrl,
+            getDaemonToken: resolveDaemonToken
           })
         : undefined);
+
+    const resolvedDaemonDispatcher: QqDaemonDispatcher | undefined =
+      options?.daemonDispatcher ??
+      ctx.host?.dispatchThread ??
+      (resolveDaemonUrl() && resolveDaemonToken()
+        ? createHttpDaemonDispatcher({
+            daemonUrl: resolveDaemonUrl()!,
+            authToken: resolveDaemonToken()!
+          })
+        : undefined);
+
+    const chiefRequester:
+      | ((request: PluginChiefReplyRequest) => Promise<PluginChiefReplyResult>)
+      | undefined =
+      ctx.host?.askChief ??
+      (hasHttpDaemonFallback
+        ? createHttpChiefRequester({
+            getDaemonUrl: resolveDaemonUrl,
+            getDaemonToken: resolveDaemonToken
+          })
+        : undefined);
+
+    this.chiefBridgeConnected = Boolean(options?.chiefHandler || chiefRequester);
+
+    const resolvedChiefHandler: QqChiefHandler | undefined =
+      options?.chiefHandler ??
+      (chiefRequester
+        ? async (dispatchCtx) => {
+            // Coding / overnight factory directives still go through Daemon's Parameter Backdoor
+            // so personal AGY Draft-Only safety locks and task IDs remain authoritative.
+            if (
+              (dispatchCtx.intent === "dispatch_factory" ||
+                dispatchCtx.intent === "dispatch_coding") &&
+              dispatchCtx.dispatchToDaemon !== undefined
+            ) {
+              const dispatched = await dispatchCtx.dispatchToDaemon();
+              return formatQqDispatchReply(dispatched);
+            }
+            const chiefRes = await chiefRequester({
+              callerScope: "owner_chief",
+              channel: "qq_private",
+              message: dispatchCtx.text,
+              senderId: dispatchCtx.userId,
+              senderName: dispatchCtx.message.senderNickname,
+              intent: dispatchCtx.intent
+            });
+            if (chiefRes.ok && chiefRes.reply.trim().length > 0) {
+              return chiefRes.reply.trim();
+            }
+            this.ctx.logger.warn("Chief Secretary reply failed for QQ private message", {
+              error: chiefRes.error ?? "empty_reply"
+            });
+            return `主秘书暂时未能回复（${chiefRes.error ?? "引擎未就绪"}），请检查 Prismux 桌面端主秘书配置。`;
+          }
+        : undefined);
+
+    const resolvedGroupResponder: QqGroupResponder | undefined =
+      options?.groupResponder ??
+      (chiefRequester
+        ? async (groupCtx) => {
+            const chiefRes = await chiefRequester({
+              callerScope: groupCtx.callerScope,
+              channel: "qq_group",
+              groupId: groupCtx.groupId,
+              message: groupCtx.text,
+              senderId: groupCtx.userId,
+              senderName: groupCtx.message.senderNickname
+            });
+            if (chiefRes.ok && chiefRes.reply.trim().length > 0) {
+              return chiefRes.reply.trim();
+            }
+            this.ctx.logger.warn("Chief Secretary reply failed for QQ group message", {
+              groupId: groupCtx.groupId,
+              error: chiefRes.error ?? "empty_reply"
+            });
+            return "";
+          }
+        : undefined);
+
     this.router = new QqMessageRouter({
       config: this.config,
       pacingEngine: this.pacingEngine,
       botAliases: options?.botAliases,
-      memoryQuery: options?.memoryQuery,
-      chiefHandler: options?.chiefHandler,
-      groupResponder: options?.groupResponder,
+      memoryQuery: resolvedMemoryQuery,
+      chiefHandler: resolvedChiefHandler,
+      groupResponder: resolvedGroupResponder,
       daemonDispatcher: resolvedDaemonDispatcher,
       defaultWorkspacePath: options?.defaultWorkspacePath
     });
     this.loopback = new OneBotLoopbackHarness(this.router);
     this.controller = new QqRuntimeController({
-      pluginDataDir: options?.pluginDataDir ?? ctx.dataDir,
+      pluginDataDir: this.pluginDataDir,
       onReadyForOneBot: async (wsUrl, selfId) => {
         if (this.disposed) return;
         this.config = {
@@ -228,6 +495,7 @@ export class QqPluginRuntime {
       disposed: this.disposed,
       realm: this.ctx.realm,
       wsConnected: this.wsBridge?.isConnected() ?? false,
+      chiefBridgeConnected: this.chiefBridgeConnected,
       config: sanitizeOneBotConfig(this.config),
       loopbackHistoryCount: this.loopback.getTranscript().length,
       activeTimers: this.pacingEngine.getActiveTimerCount(),
@@ -300,6 +568,7 @@ export class QqPluginRuntime {
 
     this.config = normalized;
     this.router.updateConfig(normalized);
+    savePersistedOneBotConfig(this.pluginDataDir, normalized);
     return sanitizeOneBotConfig(normalized);
   }
 
@@ -602,6 +871,9 @@ export function applyWithOptions(
     ctx.onHook?.("Notification", async (hookCtx) => {
       await runtime.handleHookNotification(hookCtx);
     });
+
+    // Hydrate stored OneBot access token asynchronously on boot without blocking apply().
+    void runtime.hydrateStoredToken().catch(() => undefined);
   }
 
   if (ctx.realm === "ui") {

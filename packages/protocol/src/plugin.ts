@@ -1,8 +1,17 @@
 import type {
+  DispatchThreadRequest,
+  PrismuxDispatchEnvelope
+} from "./dispatch.js";
+import type {
   HookExecutionResult,
   HookInvocationContext,
   LifecycleHookEvent
 } from "./hooks.js";
+import type {
+  CallerScope,
+  MemoryQueryRequest,
+  MemoryQueryResponse
+} from "./memory.js";
 
 export const OFFICIAL_PLUGIN_IDS = ["qq"] as const;
 
@@ -132,12 +141,57 @@ export interface PluginLogger {
   error(message: string, meta?: Record<string, unknown>): void;
 }
 
+export interface PluginChiefReplyRequest {
+  /** Verified caller scope enforced at the plugin boundary (`owner_chief` or `qq_group:<gid>`). */
+  readonly callerScope: CallerScope;
+  /** Inbound user message plain text. */
+  readonly message: string;
+  /** Origin channel identifier for tone and formatting guidance. */
+  readonly channel: "qq_private" | "qq_group" | "generic";
+  readonly senderId?: string;
+  readonly senderName?: string;
+  readonly groupId?: string;
+  readonly intent?: string;
+}
+
+export interface PluginChiefReplyResult {
+  readonly ok: boolean;
+  readonly reply: string;
+  readonly secretaryName?: string;
+  readonly provider?: string;
+  readonly model?: string;
+  readonly error?: string;
+}
+
+export interface PluginHostBridge {
+  /** Local Daemon HTTP base URL (e.g. `http://127.0.0.1:<port>`). */
+  readonly getDaemonUrl?: () => string | undefined;
+  /** Local Daemon Bearer token for loopback requests. */
+  readonly getDaemonToken?: () => string | undefined;
+  /** Scope-isolated memory query executed against the Daemon SQLite memory engine. */
+  readonly queryMemory?: (request: MemoryQueryRequest) => Promise<MemoryQueryResponse>;
+  /** Invokes the configured Chief Secretary engine with AGENTS.md identity & scoped memory. */
+  readonly askChief?: (request: PluginChiefReplyRequest) => Promise<PluginChiefReplyResult>;
+  /** Dispatches a coding/factory thread through Daemon's dual-track Parameter Backdoor. */
+  readonly dispatchThread?: (
+    request: DispatchThreadRequest
+  ) => Promise<{
+    readonly ok: boolean;
+    readonly httpStatus: number;
+    readonly envelope?: PrismuxDispatchEnvelope;
+    readonly errorCode?: string;
+    readonly errorMessage?: string;
+  }>;
+}
+
 export interface PluginContext {
   readonly manifest: PluginManifest;
   readonly realm: PluginRealm;
   readonly distribution: PluginDistribution;
   /** Isolated install/storage root directory owned exclusively by this plugin. */
   readonly dataDir?: string;
+  /** Optional host runtime bridge supplied by Prismux Daemon for Chief/Memory/Dispatch access. */
+  readonly host?: PluginHostBridge;
   effect(disposable: PluginDisposable): void;
   credentials: PluginCredentialsHandle;
   logger: PluginLogger;

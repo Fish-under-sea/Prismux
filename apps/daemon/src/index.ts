@@ -26,6 +26,7 @@ import {
   ChiefThreadManager,
   DEFAULT_CHIEF_RPC_SYNC_TIMEOUT_MS,
 } from "./chief/ChiefThreadManager.js";
+import { ChiefSecretaryResponder } from "./chief/ChiefSecretaryResponder.js";
 import {
   CoreRpcClient,
   type CoreRpcHandshakeError,
@@ -264,6 +265,7 @@ export class PrismuxDaemon {
   readonly cliUpdateService: CliUpdateService;
   readonly quotaService: OfficialQuotaService;
   readonly chiefManager: ChiefThreadManager;
+  readonly chiefResponder: ChiefSecretaryResponder;
   readonly pairingManager: PairingManager;
   readonly rpcServer: DaemonRpcServer;
 
@@ -348,7 +350,40 @@ export class PrismuxDaemon {
     });
 
     // Official plugins (qq) are NEVER preinstalled by default.
-    this.pluginHost = new CordisPluginHost("daemon");
+    // Provide the typed host bridge so Daemon plugins (e.g. @prismux/plugin-qq) can talk
+    // directly to the Chief Secretary, physically-isolated SQLite memory, and Dispatch Hub.
+    this.pluginHost = new CordisPluginHost("daemon", {
+      adapters: {
+        hostBridge: {
+          getDaemonUrl: () => this.readyInfo?.httpUrl,
+          getDaemonToken: () => this.options.authToken,
+          queryMemory: async (request) => this.memoryStore.query(request),
+          askChief: async (request) => this.chiefResponder.reply(request),
+          dispatchThread: async (request) => {
+            try {
+              const dispatched = await this.dispatchHub.dispatchThread(request);
+              return {
+                ok: true,
+                httpStatus: 200,
+                envelope: dispatched.envelope,
+              };
+            } catch (error: unknown) {
+              const errRecord =
+                typeof error === "object" && error !== null
+                  ? (error as { code?: unknown; statusCode?: unknown; message?: unknown })
+                  : {};
+              return {
+                ok: false,
+                httpStatus: typeof errRecord.statusCode === "number" ? errRecord.statusCode : 403,
+                errorCode: typeof errRecord.code === "string" ? errRecord.code : "DISPATCH_ERROR",
+                errorMessage:
+                  typeof errRecord.message === "string" ? errRecord.message : String(error),
+              };
+            }
+          },
+        },
+      },
+    });
     this.pluginMasterKey = loadOrGeneratePluginMasterKey(options.dataDir, options.pluginMasterKey);
     this.pluginCredentialStore = new EncryptedPluginCredentialStore({
       dataDir: options.dataDir,
@@ -426,6 +461,11 @@ export class PrismuxDaemon {
       defaultProvider: options.defaultChiefProvider,
       defaultModel: options.defaultChiefModel,
       rpcClient: this.coreRpcClient,
+    });
+    this.chiefResponder = new ChiefSecretaryResponder({
+      chiefManager: this.chiefManager,
+      memoryStore: this.memoryStore,
+      dispatchHub: this.dispatchHub,
     });
 
     this.pairingManager = new PairingManager({
@@ -543,6 +583,7 @@ export class PrismuxDaemon {
       machineId: this.machineId,
       ptyPool: this.ptyPool,
       chiefManager: this.chiefManager,
+      chiefResponder: this.chiefResponder,
       pairingManager: this.pairingManager,
       pluginHost: this.pluginHost,
       onTogglePlugin: (pluginId, enabled) => this.togglePlugin(pluginId, enabled),

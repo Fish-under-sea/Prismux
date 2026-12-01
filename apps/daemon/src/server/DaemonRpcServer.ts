@@ -51,6 +51,7 @@ import {
   isThinkingGifRoute,
 } from "../appearance/ThinkingGifAssetStore.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
+import type { ChiefSecretaryResponder } from "../chief/ChiefSecretaryResponder.js";
 import type { HandoffEngine, HandoffTranscriptMessage } from "../handoff/HandoffEngine.js";
 import type { LifecycleHookBus } from "../hooks/LifecycleHookBus.js";
 import { handleMemoryExtraRoute, MemoryHttpService } from "../memory/MemoryHttpHandlers.js";
@@ -101,6 +102,7 @@ export interface DaemonRpcServerOptions {
   machineId?: string;
   ptyPool: PersistentPtyPool;
   chiefManager: ChiefThreadManager;
+  chiefResponder?: ChiefSecretaryResponder;
   pairingManager: PairingManager;
   pluginHost?: CordisPluginHost;
   onTogglePlugin?: (
@@ -540,6 +542,7 @@ export class DaemonRpcServer {
   private readonly agentAuxService: AgentAuxService;
   private readonly subscriptionWaiverStore: SubscriptionWaiverStore | undefined;
   private readonly dispatchHub: DesktopIpcDispatchHub | undefined;
+  private readonly chiefResponder: ChiefSecretaryResponder | undefined;
   private readonly startedAt: number;
   private readonly pairingRateLimitMaxRequests: number;
   private readonly pairingRateLimitWindowMs: number;
@@ -601,6 +604,7 @@ export class DaemonRpcServer {
     this.subscriptionWaiverStore =
       options.subscriptionWaiverStore ?? options.antigravityPolicyStore;
     this.dispatchHub = options.dispatchHub;
+    this.chiefResponder = options.chiefResponder;
     this.startedAt = options.startedAt ?? Date.now();
     this.pairingRateLimitMaxRequests = Math.max(
       1,
@@ -1632,6 +1636,61 @@ export class DaemonRpcServer {
       const rawBody = await readJsonBody(req);
       const result = this.businessService.saveChiefAgentsMd(rawBody, trustedCallerScope);
       writeJsonResponse(res, 200, result);
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/reply") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (!this.chiefResponder) {
+        throw new BusinessRouteError(
+          503,
+          "SERVICE_UNAVAILABLE",
+          "Chief Secretary responder is not configured.",
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body =
+        typeof rawBody === "object" && rawBody !== null && !Array.isArray(rawBody)
+          ? (rawBody as Record<string, unknown>)
+          : {};
+      const requestedScope =
+        typeof body["callerScope"] === "string" ? body["callerScope"].trim() : "";
+      // Physical isolation: non-owner scopes can NEVER escalate; owner_chief may narrow to qq_group:<gid>.
+      const effectiveScope =
+        trustedCallerScope !== "owner_chief"
+          ? trustedCallerScope
+          : requestedScope.startsWith("qq_group:")
+            ? (requestedScope as `qq_group:${string}`)
+            : "owner_chief";
+      const channelRaw = body["channel"];
+      const channel =
+        channelRaw === "qq_private" || channelRaw === "qq_group" ? channelRaw : "generic";
+      const result = await this.chiefResponder.reply({
+        callerScope: effectiveScope,
+        message: typeof body["message"] === "string" ? body["message"] : "",
+        channel,
+        ...(typeof body["senderId"] === "string" ? { senderId: body["senderId"] } : {}),
+        ...(typeof body["senderName"] === "string" ? { senderName: body["senderName"] } : {}),
+        ...(typeof body["groupId"] === "string" ? { groupId: body["groupId"] } : {}),
+        ...(typeof body["intent"] === "string" ? { intent: body["intent"] } : {}),
+      });
+      writeJsonResponse(res, result.ok ? 200 : 502, result);
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/memory/import-obsidian/progress") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (!this.businessService) {
+        throw new BusinessRouteError(
+          503,
+          "SERVICE_UNAVAILABLE",
+          "Business routes service is not configured.",
+        );
+      }
+      const progress = this.businessService.getObsidianPlanProgress(trustedCallerScope);
+      writeJsonResponse(res, 200, progress);
       return true;
     }
 

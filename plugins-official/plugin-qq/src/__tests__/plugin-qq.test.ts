@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
 import * as net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import type {
   HookInvocationContext,
@@ -905,5 +908,75 @@ describe("@prismux/plugin-qq", () => {
     assert.match(ownerNotifications[0] ?? "", /\+34 \/ -9/);
 
     await daemonHarness.dispose();
+  });
+
+  test("auto-bridges apply(ctx) private & group replies to Chief Secretary via ctx.host and persists OneBot config across reloads", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "prismux-qq-host-bridge-"));
+    try {
+      const chiefCalls: Array<{ callerScope: string; channel: string; message: string; groupId?: string }> = [];
+      const hostBridge = {
+        askChief: async (req: {
+          callerScope: "owner_chief" | `qq_group:${string}`;
+          channel: "qq_private" | "qq_group" | "generic";
+          message: string;
+          groupId?: string;
+        }) => {
+          chiefCalls.push(req);
+          if (req.callerScope === "owner_chief") {
+            return { ok: true, reply: "玖玖收到主人私聊啦～", secretaryName: "玖玖" };
+          }
+          return { ok: true, reply: `群 ${req.groupId} 隔离回复：你好呀！`, secretaryName: "玖玖" };
+        }
+      };
+
+      const harness1 = createTestPluginHarness("daemon");
+      const ctx1: PluginContext = { ...harness1.ctx, dataDir: tempDir, host: hostBridge };
+      apply(ctx1);
+      const runtime1 = getQqRuntime(ctx1)!;
+      assert.equal(runtime1.getStatus().chiefBridgeConnected, true);
+
+      await runtime1.configure({
+        mode: "forward-ws",
+        wsUrl: "ws://127.0.0.1:3001",
+        ownerQqId: "778899",
+        botQqId: "998877",
+        authorizedGroups: ["665544"],
+        implementation: "neronet"
+      });
+
+      const pmRes = await runtime1.handleInboundMessage({
+        messageType: "private",
+        userId: "778899",
+        rawMessage: "玖玖在吗"
+      });
+      assert.equal(pmRes.handled, true);
+      assert.equal(pmRes.replyText, "玖玖收到主人私聊啦～");
+
+      const grpRes = await runtime1.handleInboundMessage({
+        messageType: "group",
+        userId: "123456",
+        groupId: "665544",
+        rawMessage: "[CQ:at,qq=998877] 晚上好"
+      });
+      assert.equal(grpRes.handled, true);
+      assert.equal(grpRes.callerScope, "qq_group:665544");
+      assert.equal(grpRes.replyText, "群 665544 隔离回复：你好呀！");
+      assert.equal(chiefCalls.length, 2);
+      assert.equal(chiefCalls[0]?.callerScope, "owner_chief");
+      assert.equal(chiefCalls[1]?.callerScope, "qq_group:665544");
+
+      await harness1.dispose();
+
+      // Reload plugin from same dataDir -> ownerQqId & authorizedGroups restored cleanly!
+      const harness2 = createTestPluginHarness("daemon");
+      const ctx2: PluginContext = { ...harness2.ctx, dataDir: tempDir, host: hostBridge };
+      apply(ctx2);
+      const runtime2 = getQqRuntime(ctx2)!;
+      assert.equal(runtime2.getStatus().config.ownerQqId, "778899");
+      assert.deepEqual(runtime2.getStatus().config.authorizedGroups, ["665544"]);
+      await harness2.dispose();
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

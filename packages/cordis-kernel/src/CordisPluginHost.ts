@@ -7,6 +7,7 @@ import type {
   PluginCredentialsHandle,
   PluginDisposable,
   PluginDistribution,
+  PluginHostBridge,
   PluginLogger,
   PluginManifest,
   PluginRealm,
@@ -133,6 +134,7 @@ export interface CordisPluginHostAdapters {
   declarativeAtomStorage?: DeclarativeAtomStorage;
   onRegisterStyle?: (entry: RegisteredStyleEntry) => (() => void) | void;
   loggerFactory?: (pluginId: string, realm: PluginRealm) => PluginLogger;
+  hostBridge?: PluginHostBridge;
 }
 
 export interface CordisPluginHostOptions {
@@ -549,6 +551,7 @@ export class CordisPluginHost {
       realm: this.realm,
       distribution: record.distribution,
       ...(record.installPath ? { dataDir: record.installPath } : {}),
+      ...(this.adapters.hostBridge ? { host: this.adapters.hostBridge } : {}),
       credentials,
       logger,
 
