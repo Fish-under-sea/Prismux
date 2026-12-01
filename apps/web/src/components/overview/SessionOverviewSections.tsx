@@ -6,6 +6,7 @@ import {
   CheckCircle2Icon,
   ChevronDownIcon,
   CircleIcon,
+  ExternalLinkIcon,
   FileCode2Icon,
   FileTextIcon,
   FilmIcon,
@@ -13,6 +14,7 @@ import {
   ImageIcon,
   Loader2Icon,
   MessageSquarePlusIcon,
+  PlugIcon,
   PlusIcon,
   SparklesIcon,
   TerminalIcon,
@@ -38,6 +40,8 @@ import {
   type OverviewBackgroundTaskItem,
   type OverviewGoalItem,
   type OverviewGoalsSummary,
+  type OverviewLinkItem,
+  type OverviewMcpSummary,
   type OverviewModifiedFileItem,
   type OverviewSideQuestionItem,
   type OverviewSubagentItem,
@@ -610,6 +614,145 @@ export function UploadsOverviewSection(props: {
   );
 }
 
+export function LinksOverviewSection(props: {
+  readonly items: ReadonlyArray<OverviewLinkItem>;
+  readonly maxVisibleItems?: number;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const limit = props.maxVisibleItems ?? DEFAULT_OVERVIEW_SECTION_LIMIT;
+  const { visible } = sliceOverviewItems(props.items, showAll, limit);
+
+  return (
+    <OverviewSectionBlock
+      id="links"
+      title="链接"
+      count={props.items.length}
+      emptyHint="当前会话暂无外部链接"
+      defaultVisibleCount={limit}
+      showAll={showAll}
+      onToggleShowAll={() => setShowAll((prev) => !prev)}
+    >
+      <ul className="m-0 list-none space-y-0.5 p-0">
+        {visible.map((link) => (
+          <li key={link.id}>
+            <a
+              href={link.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-overview-link={link.url}
+              className={OVERVIEW_ROW_CLASS}
+              title={link.url}
+            >
+              <ExternalLinkIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{link.title}</span>
+                {link.host && link.title !== link.host ? (
+                  <span className="block truncate text-[10.5px] text-muted-foreground">
+                    {link.host}
+                  </span>
+                ) : null}
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </OverviewSectionBlock>
+  );
+}
+
+/**
+ * Displays injected MCP servers and invoked MCP tool calls for the current session.
+ * Tailored specifically for Prismux's MCP bridge and external MCP integrations (never Plugins).
+ */
+export function McpOverviewSection(props: {
+  readonly summary: OverviewMcpSummary;
+  readonly maxVisibleItems?: number;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const limit = props.maxVisibleItems ?? DEFAULT_OVERVIEW_SECTION_LIMIT;
+  const { visible: visibleCalled } = sliceOverviewItems(props.summary.called, showAll, limit);
+  const totalBadgeCount = props.summary.injected.length;
+
+  return (
+    <OverviewSectionBlock
+      id="mcp"
+      title="MCP"
+      count={totalBadgeCount}
+      totalItems={props.summary.called.length}
+      badgeExtra={
+        props.summary.totalCallCount > 0 ? `已调用 ${props.summary.totalCallCount}` : "已注入"
+      }
+      emptyHint="当前会话暂无已注入或调用的 MCP 服务"
+      defaultVisibleCount={limit}
+      showAll={showAll}
+      onToggleShowAll={() => setShowAll((prev) => !prev)}
+    >
+      {props.summary.injected.length > 0 ? (
+        <div
+          data-overview-mcp-injected="1"
+          className="mb-1 flex flex-wrap items-center gap-1 px-2 pt-0.5"
+        >
+          {props.summary.injected.map((server) => (
+            <span
+              key={server.id}
+              data-overview-mcp-server={server.key}
+              className="inline-flex max-w-full items-center gap-1 rounded-full bg-foreground/[0.06] px-2 py-0.5 text-[10.5px] font-medium text-foreground/85 ring-1 ring-border/45 dark:bg-white/[0.08]"
+              title={
+                server.statusLabel ? `${server.name}（${server.statusLabel}）` : `${server.name} · 已注入`
+              }
+            >
+              <StatusDot
+                tone={server.source === "notice" ? "amber" : "emerald"}
+                pulse={false}
+              />
+              <span className="truncate">{server.name}</span>
+              {server.statusLabel ? (
+                <span className="shrink-0 text-[9.5px] text-muted-foreground">
+                  {server.statusLabel}
+                </span>
+              ) : null}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      {visibleCalled.length > 0 ? (
+        <ul data-overview-mcp-called="1" className="m-0 list-none space-y-0.5 p-0">
+          {visibleCalled.map((call) => (
+            <li
+              key={call.id}
+              data-overview-mcp-tool={`${call.serverKey}:${call.toolName}`}
+              className="flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-[12px] text-foreground/85"
+              title={`${call.serverName} · ${call.toolName}`}
+            >
+              <PlugIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+              <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] font-medium">
+                {call.displayName}
+              </span>
+              <span className="shrink-0 text-[10px] text-muted-foreground">{call.serverName}</span>
+              {call.count > 1 ? (
+                <span className="shrink-0 rounded-full bg-foreground/[0.06] px-1.5 py-px text-[10px] tabular-nums text-muted-foreground dark:bg-white/[0.08]">
+                  ×{call.count}
+                </span>
+              ) : null}
+              <StatusDot
+                tone={
+                  call.status === "running"
+                    ? "sky"
+                    : call.status === "failed"
+                      ? "rose"
+                      : "emerald"
+                }
+                pulse={call.status === "running"}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </OverviewSectionBlock>
+  );
+}
+
 /**
  * Strictly read-only display of slash commands and skills actually used in this session.
  * Does NOT build or link to any Skill Center / Skill Lens panel (AGENTS.md Red Line #2).
@@ -625,7 +768,7 @@ export function UsedSkillsOverviewSection(props: {
   return (
     <OverviewSectionBlock
       id="used-skills"
-      title="已使用技能"
+      title="已使用的技能"
       count={props.items.length}
       emptyHint="本会话暂未触发斜杠命令或技能引用"
       defaultVisibleCount={limit}

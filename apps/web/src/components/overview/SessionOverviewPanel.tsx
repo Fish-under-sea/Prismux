@@ -20,6 +20,7 @@ import { isScratchProject } from "@prismux/client-runtime/state/projects";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
+  CheckIcon,
   ChevronRightIcon,
   FolderOpenIcon,
   GitCompareArrowsIcon,
@@ -86,6 +87,8 @@ import {
   ArtifactsOverviewSection,
   BackgroundTasksOverviewSection,
   GoalsOverviewSection,
+  LinksOverviewSection,
+  McpOverviewSection,
   ModifiedFilesOverviewSection,
   SideQuestionsOverviewSection,
   SubagentsOverviewSection,
@@ -100,20 +103,25 @@ import {
   type SideQuestionAskExecutor,
 } from "./SideQuestionWidget";
 import {
+  DEFAULT_OVERVIEW_SECTION_VISIBILITY,
   OVERVIEW_DEFAULT_COMPOSER_HEIGHT_PX,
   OVERVIEW_FLOATING_TOP_GAP_PX,
   OVERVIEW_FLOATING_Z_INDEX,
+  OVERVIEW_SECTION_ITEMS,
   OVERVIEW_SECTION_LIMIT_OPTIONS,
   computeDynamicOverviewSectionLimit,
   computeFloatingOverviewClearance,
   extractOverviewArtifacts,
   extractOverviewBackgroundTasks,
   extractOverviewGoals,
+  extractOverviewLinks,
+  extractOverviewMcpUsage,
   extractOverviewModifiedFiles,
   extractOverviewSideQuestions,
   extractOverviewSubagents,
   extractOverviewUploads,
   extractOverviewUsedSkills,
+  isOverviewSectionVisible,
   loadOverviewDisplayPrefs,
   resolveOverviewDiffStats,
   saveOverviewDisplayPrefs,
@@ -123,6 +131,7 @@ import {
   type OverviewDiffStats,
   type OverviewDisplayPrefs,
   type OverviewModifiedFileItem,
+  type OverviewSectionKey,
   type OverviewSectionLimitMode,
   type OverviewSideQuestionItem,
   type OverviewSubagentItem,
@@ -251,6 +260,7 @@ export function OverviewDisplayPrefsMenuSection(props: {
   readonly autoLimit: number;
   readonly onToggleShowCompleted: () => void;
   readonly onSelectLimitMode: (mode: OverviewSectionLimitMode) => void;
+  readonly onToggleSection?: (key: OverviewSectionKey) => void;
 }) {
   return (
     <section
@@ -329,6 +339,39 @@ export function OverviewDisplayPrefsMenuSection(props: {
           })}
         </div>
       </div>
+
+      {props.onToggleSection ? (
+        <div className="border-t border-border/40 pt-1.5" data-overview-customize-sections="1">
+          <div className="px-2 pb-1 text-[10.5px] font-semibold tracking-wide text-muted-foreground">
+            自定义显示项
+          </div>
+          <div className="space-y-0.5">
+            {OVERVIEW_SECTION_ITEMS.map((item) => {
+              const checked = isOverviewSectionVisible(props.prefs, item.key);
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={checked}
+                  data-overview-section-toggle={item.key}
+                  onClick={() => props.onToggleSection?.(item.key)}
+                  className="flex h-7 w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:bg-black/[0.045] hover:text-foreground dark:hover:bg-white/[0.075]"
+                >
+                  <span className="truncate">{item.label}</span>
+                  <CheckIcon
+                    aria-hidden
+                    className={cn(
+                      "size-3.5 shrink-0 transition-opacity",
+                      checked ? "text-foreground/85 opacity-100" : "opacity-0",
+                    )}
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -551,6 +594,11 @@ function SessionOverviewPanelContent(
         ? {
             limitMode: props.displayPrefsOverride.limitMode ?? displayPrefs.limitMode,
             showCompleted: props.displayPrefsOverride.showCompleted ?? displayPrefs.showCompleted,
+            visibleSections: {
+              ...DEFAULT_OVERVIEW_SECTION_VISIBILITY,
+              ...displayPrefs.visibleSections,
+              ...props.displayPrefsOverride.visibleSections,
+            },
           }
         : displayPrefs,
     [displayPrefs, props.displayPrefsOverride],
@@ -776,6 +824,8 @@ function SessionOverviewPanelContent(
   }, [imageUploadResources, resolvedImageUrls]);
 
   const usedSkills = useMemo(() => extractOverviewUsedSkills({ projection }), [projection]);
+  const links = useMemo(() => extractOverviewLinks({ projection }), [projection]);
+  const mcpSummary = useMemo(() => extractOverviewMcpUsage({ projection }), [projection]);
 
   // Quick action handlers (always focus owning split pane first so right-sidebar targets this threadRef)
   const notifyBeforePanelAction = useCallback(() => {
@@ -956,7 +1006,9 @@ function SessionOverviewPanelContent(
       : {}),
   };
 
-  const hasLinkedPullRequests = (threadShell?.pullRequests?.length ?? 0) > 0;
+  const hasLinkedPullRequests =
+    (threadShell?.pullRequests?.length ?? 0) > 0 &&
+    isOverviewSectionVisible(effectiveDisplayPrefs, "pullRequests");
   const showGitActionsInMenu =
     offersGit &&
     props.activeProjectName !== undefined &&
@@ -967,23 +1019,39 @@ function SessionOverviewPanelContent(
   ).length;
 
   const hasDiffChanges = diffTotals.insertions > 0 || diffTotals.deletions > 0;
-  const showSubagents = subagents.length > 0;
-  const showSideQuestions = sideQuestions.length > 0 || sideComposerOpen;
-  const showBackgroundTasks = backgroundTasks.length > 0;
-  const showGoals = goalsSummary.items.length > 0;
-  const showArtifacts = artifacts.length > 0;
-  const showModifiedFiles = modifiedFiles.length > 0;
-  const showUploads = uploads.length > 0;
-  const showUsedSkills = usedSkills.length > 0;
+  const showSubagents =
+    subagents.length > 0 && isOverviewSectionVisible(effectiveDisplayPrefs, "subagents");
+  const showSideQuestions =
+    (sideQuestions.length > 0 || sideComposerOpen) &&
+    isOverviewSectionVisible(effectiveDisplayPrefs, "sideQuestions");
+  const showBackgroundTasks =
+    backgroundTasks.length > 0 &&
+    isOverviewSectionVisible(effectiveDisplayPrefs, "backgroundTasks");
+  const showGoals =
+    goalsSummary.items.length > 0 && isOverviewSectionVisible(effectiveDisplayPrefs, "goals");
+  const showArtifacts =
+    artifacts.length > 0 && isOverviewSectionVisible(effectiveDisplayPrefs, "artifacts");
+  const showLinks = links.length > 0 && isOverviewSectionVisible(effectiveDisplayPrefs, "links");
+  const showModifiedFiles =
+    modifiedFiles.length > 0 && isOverviewSectionVisible(effectiveDisplayPrefs, "modifiedFiles");
+  const showUploads =
+    uploads.length > 0 && isOverviewSectionVisible(effectiveDisplayPrefs, "uploads");
+  const showUsedSkills =
+    usedSkills.length > 0 && isOverviewSectionVisible(effectiveDisplayPrefs, "usedSkills");
+  const showMcp =
+    (mcpSummary.injected.length > 0 || mcpSummary.called.length > 0) &&
+    isOverviewSectionVisible(effectiveDisplayPrefs, "mcp");
   const activeSectionCount = [
     showSubagents,
     showSideQuestions,
     showBackgroundTasks,
     showGoals,
     showArtifacts,
+    showLinks,
     showModifiedFiles,
     showUploads,
     showUsedSkills,
+    showMcp,
   ].filter(Boolean).length;
   const hasAnyOverviewSection = activeSectionCount > 0;
 
@@ -1083,7 +1151,7 @@ function SessionOverviewPanelContent(
                 </button>
               </div>
 
-              {/* AGY-style overview display preferences (show completed items + per-section max visible count) */}
+              {/* AGY-style overview display preferences (show completed items + per-section max visible count + customize visible sections) */}
               <OverviewDisplayPrefsMenuSection
                 prefs={effectiveDisplayPrefs}
                 effectiveLimit={dynamicSectionLimit}
@@ -1093,6 +1161,19 @@ function SessionOverviewPanelContent(
                 }
                 onSelectLimitMode={(limitMode) =>
                   updateDisplayPrefs((prev) => ({ ...prev, limitMode }))
+                }
+                onToggleSection={(sectionKey) =>
+                  updateDisplayPrefs((prev) => {
+                    const currentVisible = isOverviewSectionVisible(prev, sectionKey);
+                    return {
+                      ...prev,
+                      visibleSections: {
+                        ...DEFAULT_OVERVIEW_SECTION_VISIBILITY,
+                        ...prev.visibleSections,
+                        [sectionKey]: !currentVisible,
+                      },
+                    };
+                  })
                 }
               />
 
@@ -1413,6 +1494,10 @@ function SessionOverviewPanelContent(
             />
           ) : null}
 
+          {showLinks ? (
+            <LinksOverviewSection items={links} maxVisibleItems={dynamicSectionLimit} />
+          ) : null}
+
           {showModifiedFiles ? (
             <ModifiedFilesOverviewSection
               items={modifiedFiles}
@@ -1435,6 +1520,10 @@ function SessionOverviewPanelContent(
               items={usedSkills}
               maxVisibleItems={dynamicSectionLimit}
             />
+          ) : null}
+
+          {showMcp ? (
+            <McpOverviewSection summary={mcpSummary} maxVisibleItems={dynamicSectionLimit} />
           ) : null}
         </div>
       ) : null}

@@ -32,11 +32,14 @@ import {
   extractOverviewArtifacts,
   extractOverviewBackgroundTasks,
   extractOverviewGoals,
+  extractOverviewLinks,
+  extractOverviewMcpUsage,
   extractOverviewModifiedFiles,
   extractOverviewSideQuestions,
   extractOverviewSubagents,
   extractOverviewUploads,
   extractOverviewUsedSkills,
+  isOverviewSectionVisible,
   formatByteSize,
   loadOverviewDisplayPrefs,
   loadPersistedSideQuestions,
@@ -974,5 +977,123 @@ describe("sessionOverview.logic", () => {
     expect(withFindBar.verticalReservePx).toBe(72);
     expect(withFindBar.maxHeightCss).toBe("calc(100% - var(--pmx-composer-height, 148px) - 72px)");
     expect(760 - 180 - (withFindBar.topPx + withFindBar.availableHeightPx)).toBe(16);
+  });
+
+  it("extracts native skill tools, SKILL.md reads, injected/called MCP tools, links, and persists section visibility", () => {
+    const projection = createBaseProjection({
+      messages: [
+        {
+          id: MessageId.make("m-1"),
+          role: "user",
+          text: "请用 /handoff 检查 https://platform.openai.com/docs/pricing 并执行 $tdd",
+          attachments: [],
+        } as never,
+      ],
+      turnItems: [
+        {
+          id: TurnItemId.make("ci-prismux"),
+          type: "context_injection",
+          sourceKind: "prismux-instructions",
+          label: "Prismux MCP",
+          content: "<mcp_servers>\n# magpie-image\n</mcp_servers>",
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("tool-skill-claude"),
+          type: "dynamic_tool",
+          toolName: "Skill",
+          input: { skill: "systematic-debugging" },
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("tool-skill-dsh"),
+          type: "dynamic_tool",
+          toolName: "skill",
+          input: { name: "git-conventions" },
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("cmd-skill-md"),
+          type: "command_execution",
+          input: "Get-Content C:\\Users\\Fish\\.gemini\\antigravity\\builtin\\skills\\swarm_pane\\SKILL.md",
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("tool-mcp-invoke"),
+          type: "dynamic_tool",
+          toolName: "prismux_invoke",
+          input: { tool: "thread_list" },
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("tool-mcp-ext"),
+          type: "dynamic_tool",
+          toolName: "mcp__github__list_pull_requests",
+          toolSource: { key: "mcp:github", name: "GitHub", kind: "integration" },
+          input: { repo: "Fish-under-sea/Prismux" },
+          status: "completed",
+        } as never,
+        {
+          id: TurnItemId.make("tool-mcp-lazy"),
+          type: "dynamic_tool",
+          toolName: "call_mcp_tool",
+          input: { ServerName: "magpie-image", ToolName: "generate_image" },
+          status: "running",
+        } as never,
+        {
+          id: TurnItemId.make("ws-1"),
+          type: "web_search",
+          results: [
+            { title: "Gemini API Pricing", url: "https://ai.google.dev/gemini-api/docs/pricing" },
+            { title: "Local Server", url: "http://localhost:3000/test" },
+          ],
+          status: "completed",
+        } as never,
+      ],
+    });
+
+    const skills = extractOverviewUsedSkills({ projection });
+    expect(skills.map((s) => s.name)).toEqual(
+      expect.arrayContaining([
+        "/handoff",
+        "tdd",
+        "systematic-debugging",
+        "git-conventions",
+        "swarm_pane",
+      ]),
+    );
+
+    const mcp = extractOverviewMcpUsage({ projection });
+    expect(mcp.injected.map((s) => s.key)).toEqual(
+      expect.arrayContaining(["prismux", "magpie-image", "github"]),
+    );
+    expect(mcp.called.map((c) => `${c.serverKey}:${c.toolName}`)).toEqual(
+      expect.arrayContaining([
+        "prismux:thread_list",
+        "github:list_pull_requests",
+        "magpie-image:generate_image",
+      ]),
+    );
+    expect(mcp.totalCallCount).toBe(3);
+
+    const links = extractOverviewLinks({ projection });
+    expect(links.map((l) => l.url)).toEqual([
+      "https://ai.google.dev/gemini-api/docs/pricing",
+      "https://platform.openai.com/docs/pricing",
+    ]);
+
+    const storage = makeMemoryStorage();
+    saveOverviewDisplayPrefs(
+      {
+        limitMode: 5,
+        showCompleted: true,
+        visibleSections: { mcp: false, links: true },
+      },
+      storage,
+    );
+    const loaded = loadOverviewDisplayPrefs(storage);
+    expect(isOverviewSectionVisible(loaded, "mcp")).toBe(false);
+    expect(isOverviewSectionVisible(loaded, "links")).toBe(true);
+    expect(isOverviewSectionVisible(loaded, "usedSkills")).toBe(true);
   });
 });

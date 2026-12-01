@@ -12,6 +12,7 @@ import type {
 } from "@prismux/core-contracts";
 import type { KnownTerminalSession } from "@prismux/client-runtime/state/terminal";
 import { formatSubagentDisplayTitle } from "@prismux/client-runtime/state/subagent-display";
+import { resolvePrismuxMcpToolDefinition } from "@prismux/core-shared/prismuxMcpToolPresentation";
 import { isTodoPlanStale } from "../chat/AgyTodoChecklist.logic";
 import { normalizeBtwDisplayTitle } from "../chat/btwMode";
 
@@ -26,15 +27,69 @@ export type OverviewSectionLimitMode = "auto" | 2 | 3 | 5 | 8;
 export const OVERVIEW_SECTION_LIMIT_OPTIONS: ReadonlyArray<OverviewSectionLimitMode> =
   Object.freeze(["auto", 2, 3, 5, 8]);
 
+export type OverviewSectionKey =
+  | "pullRequests"
+  | "subagents"
+  | "sideQuestions"
+  | "backgroundTasks"
+  | "goals"
+  | "artifacts"
+  | "links"
+  | "modifiedFiles"
+  | "uploads"
+  | "usedSkills"
+  | "mcp";
+
+export type OverviewSectionVisibility = Readonly<Record<OverviewSectionKey, boolean>>;
+
+export const OVERVIEW_SECTION_ITEMS: ReadonlyArray<{
+  readonly key: OverviewSectionKey;
+  readonly label: string;
+}> = Object.freeze([
+  { key: "pullRequests", label: "拉取请求 (PR)" },
+  { key: "subagents", label: "子智能体" },
+  { key: "sideQuestions", label: "旁路提问" },
+  { key: "backgroundTasks", label: "后台任务" },
+  { key: "goals", label: "目标" },
+  { key: "artifacts", label: "产物文档" },
+  { key: "links", label: "链接" },
+  { key: "modifiedFiles", label: "已修改文件" },
+  { key: "uploads", label: "上传文件" },
+  { key: "usedSkills", label: "已使用的技能" },
+  { key: "mcp", label: "MCP（注入与调用）" },
+]);
+
+export const DEFAULT_OVERVIEW_SECTION_VISIBILITY: OverviewSectionVisibility = Object.freeze({
+  pullRequests: true,
+  subagents: true,
+  sideQuestions: true,
+  backgroundTasks: true,
+  goals: true,
+  artifacts: true,
+  links: true,
+  modifiedFiles: true,
+  uploads: true,
+  usedSkills: true,
+  mcp: true,
+});
+
 export interface OverviewDisplayPrefs {
   readonly limitMode: OverviewSectionLimitMode;
   readonly showCompleted: boolean;
+  readonly visibleSections?: Partial<OverviewSectionVisibility>;
 }
 
 export const DEFAULT_OVERVIEW_DISPLAY_PREFS: OverviewDisplayPrefs = Object.freeze({
   limitMode: "auto",
   showCompleted: false,
 });
+
+export function isOverviewSectionVisible(
+  prefs: OverviewDisplayPrefs,
+  key: OverviewSectionKey,
+): boolean {
+  return prefs.visibleSections?.[key] !== false;
+}
 
 export interface OverviewDiffFileStat {
   readonly path: string;
@@ -174,6 +229,39 @@ export interface OverviewUsedSkillItem {
   readonly name: string;
   readonly kind: "command" | "skill";
   readonly count: number;
+}
+
+export interface OverviewLinkItem {
+  readonly id: string;
+  readonly url: string;
+  readonly title: string;
+  readonly host: string;
+  readonly source: "search" | "link" | "message";
+}
+
+export interface OverviewMcpServerItem {
+  readonly id: string;
+  readonly key: string;
+  readonly name: string;
+  readonly source: "prismux" | "context" | "notice" | "called";
+  readonly toolCount?: number | undefined;
+  readonly statusLabel?: string | null | undefined;
+}
+
+export interface OverviewMcpToolCallItem {
+  readonly id: string;
+  readonly serverKey: string;
+  readonly serverName: string;
+  readonly toolName: string;
+  readonly displayName: string;
+  readonly count: number;
+  readonly status: "running" | "completed" | "failed";
+}
+
+export interface OverviewMcpSummary {
+  readonly injected: ReadonlyArray<OverviewMcpServerItem>;
+  readonly called: ReadonlyArray<OverviewMcpToolCallItem>;
+  readonly totalCallCount: number;
 }
 
 const FILE_TYPE_BADGES: Readonly<Record<string, FileTypeBadgeInfo>> = {
@@ -1376,6 +1464,33 @@ const SLASH_COMMAND_STOPWORDS = new Set([
   "api",
 ]);
 
+const NATIVE_SKILL_TOOL_NAMES = new Set([
+  "skill",
+  "load_skill",
+  "use_skill",
+  "read_skill",
+  "invoke_skill",
+]);
+
+function readRecordString(
+  record: Record<string, unknown> | null,
+  keys: ReadonlyArray<string>,
+): string | null {
+  if (!record) return null;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return null;
+}
+
+function asPlainObject(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
 /**
  * Strictly read-only extraction of slash commands and skill references actually invoked
  * in the current session. Complies with AGENTS.md Red Line #2 (never a Skill Center).
@@ -1400,6 +1515,18 @@ export function extractOverviewUsedSkills(input: {
       existing.count += 1;
     } else {
       counts.set(key, { id: key, name: normalized, kind, count: 1 });
+    }
+  };
+
+  const scanSkillMdPaths = (text: string) => {
+    if (!text) return;
+    // Matches `.../skills/<name>/SKILL.md` and `.../<name>/SKILL.md` (Windows or POSIX separators)
+    const skillPathRegex = /(?:^|[\s"'`(=:\\/])([A-Za-z0-9][A-Za-z0-9._-]{1,63})[\\/]SKILL\.md\b/gi;
+    for (const match of text.matchAll(skillPathRegex)) {
+      const candidate = match[1]?.trim();
+      if (!candidate) continue;
+      if (candidate.toLowerCase() === "skills") continue;
+      record(candidate, "skill");
     }
   };
 
@@ -1443,22 +1570,383 @@ export function extractOverviewUsedSkills(input: {
       continue;
     }
 
-    // Detect explicit SKILL.md reads in dynamic_tool inputs or assistant text
+    if (item.type === "command_execution") {
+      scanSkillMdPaths(item.input);
+      continue;
+    }
+
+    // Detect native skill tools (Claude `Skill`, DSH `skill`, ACP/OpenCode/Pi `load_skill` etc.)
+    // AND explicit SKILL.md reads in dynamic_tool inputs.
     if (item.type === "dynamic_tool") {
+      const rawToolName = item.toolName?.trim() ?? "";
+      const normalizedToolName = rawToolName.toLowerCase();
+      const baseToolName = normalizedToolName.split(/[.:/]/u).at(-1) ?? normalizedToolName;
+      const inputRec = asPlainObject(item.input);
+
+      if (NATIVE_SKILL_TOOL_NAMES.has(normalizedToolName) || NATIVE_SKILL_TOOL_NAMES.has(baseToolName)) {
+        const skillName =
+          readRecordString(inputRec, ["skill", "name", "skillName", "skill_name"]) ??
+          (typeof item.title === "string" && item.title.trim().length > 0 ? item.title.trim() : null);
+        if (skillName) {
+          record(skillName, "skill");
+          continue;
+        }
+      }
+
       const serialized =
         typeof item.input === "string"
           ? item.input
           : item.input && typeof item.input === "object"
             ? JSON.stringify(item.input)
             : "";
-      const skillPathRegex = /skills[\\/]([a-zA-Z0-9_-]+)[\\/]SKILL\.md/gi;
-      for (const match of serialized.matchAll(skillPathRegex)) {
-        if (match[1]) record(match[1], "skill");
-      }
+      scanSkillMdPaths(serialized);
     }
   }
 
   return Array.from(counts.values()).toSorted((a, b) => b.count - a.count);
+}
+
+function normalizeMcpServerKey(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, "-");
+}
+
+function formatMcpDisplayName(rawTool: string): string {
+  return rawTool.trim().replace(/^prismux_/, "");
+}
+
+function extractInjectedMcpServersFromText(text: string): ReadonlyArray<string> {
+  if (!text) return [];
+  const names: Array<string> = [];
+  const blockMatch = /<mcp_servers>([\s\S]*?)<\/mcp_servers>/i.exec(text);
+  if (blockMatch?.[1]) {
+    for (const line of blockMatch[1].split(/\r?\n/)) {
+      const heading = /^#\s+([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s*$/.exec(line.trim());
+      if (heading?.[1]) names.push(heading[1]);
+    }
+  }
+  const serverRegex = /\bmcp__([A-Za-z0-9][A-Za-z0-9._-]{0,63})__[A-Za-z0-9._-]+\b/gi;
+  for (const match of text.matchAll(serverRegex)) {
+    if (match[1]) names.push(match[1]);
+  }
+  return names;
+}
+
+/**
+ * Extracts BOTH injected MCP servers and invoked MCP tool calls for the current session.
+ * Customized specifically for Prismux's built-in MCP bridge (`prismux_invoke` / `resolvePrismuxMcpToolDefinition`)
+ * and external MCP integrations (`toolSource.key = "mcp:*"`, `mcp__<server>__<tool>`, `call_mcp_tool`).
+ */
+export function extractOverviewMcpUsage(input: {
+  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+}): OverviewMcpSummary {
+  const projection = input.projection;
+  if (!projection) {
+    return { injected: [], called: [], totalCallCount: 0 };
+  }
+
+  const injectedByKey = new Map<
+    string,
+    {
+      id: string;
+      key: string;
+      name: string;
+      source: OverviewMcpServerItem["source"];
+      toolCount?: number | undefined;
+      statusLabel?: string | null | undefined;
+    }
+  >();
+
+  const calledByKey = new Map<
+    string,
+    {
+      id: string;
+      serverKey: string;
+      serverName: string;
+      toolName: string;
+      displayName: string;
+      count: number;
+      status: "running" | "completed" | "failed";
+    }
+  >();
+
+  const upsertInjected = (entry: {
+    readonly key: string;
+    readonly name: string;
+    readonly source: OverviewMcpServerItem["source"];
+    readonly toolCount?: number | undefined;
+    readonly statusLabel?: string | null | undefined;
+  }) => {
+    const normKey = normalizeMcpServerKey(entry.key);
+    if (!normKey) return;
+    const existing = injectedByKey.get(normKey);
+    if (!existing) {
+      injectedByKey.set(normKey, {
+        id: `mcp-server:${normKey}`,
+        key: normKey,
+        name: entry.name.trim() || normKey,
+        source: entry.source,
+        ...(entry.toolCount !== undefined ? { toolCount: entry.toolCount } : {}),
+        ...(entry.statusLabel !== undefined ? { statusLabel: entry.statusLabel } : {}),
+      });
+      return;
+    }
+    if (entry.toolCount !== undefined) {
+      existing.toolCount = Math.max(existing.toolCount ?? 0, entry.toolCount);
+    }
+    if (entry.statusLabel && !existing.statusLabel) {
+      existing.statusLabel = entry.statusLabel;
+    }
+  };
+
+  const recordToolCall = (entry: {
+    readonly serverKey: string;
+    readonly serverName: string;
+    readonly toolName: string;
+    readonly status: string;
+    readonly source?: OverviewMcpServerItem["source"];
+  }) => {
+    const serverKey = normalizeMcpServerKey(entry.serverKey);
+    const toolName = entry.toolName.trim();
+    if (!serverKey || !toolName) return;
+    upsertInjected({
+      key: serverKey,
+      name: entry.serverName,
+      source: entry.source ?? (serverKey === "prismux" ? "prismux" : "called"),
+    });
+    const callKey = `${serverKey}:${toolName.toLowerCase()}`;
+    const mappedStatus: OverviewMcpToolCallItem["status"] =
+      entry.status === "running" || entry.status === "pending"
+        ? "running"
+        : entry.status === "failed" || entry.status === "error"
+          ? "failed"
+          : "completed";
+    const existing = calledByKey.get(callKey);
+    if (existing) {
+      existing.count += 1;
+      existing.status = mappedStatus;
+    } else {
+      calledByKey.set(callKey, {
+        id: `mcp-call:${callKey}`,
+        serverKey,
+        serverName: entry.serverName.trim() || serverKey,
+        toolName,
+        displayName: formatMcpDisplayName(toolName),
+        count: 1,
+        status: mappedStatus,
+      });
+    }
+  };
+
+  for (const item of projection.turnItems) {
+    if (item.type === "context_injection") {
+      if (item.sourceKind === "prismux-instructions") {
+        upsertInjected({
+          key: "prismux",
+          name: "Prismux",
+          source: "prismux",
+          statusLabel: "内置",
+        });
+      }
+      const labelLower = item.label.toLowerCase();
+      if (labelLower.includes("mcp")) {
+        for (const entry of item.entries ?? []) {
+          upsertInjected({
+            key: entry.name,
+            name: entry.name,
+            source: "context",
+          });
+        }
+      }
+      const combinedText = [
+        item.content ?? "",
+        ...(item.sections ?? []).map((section) => `${section.name}\n${section.text}`),
+      ].join("\n");
+      for (const serverName of extractInjectedMcpServersFromText(combinedText)) {
+        upsertInjected({
+          key: serverName,
+          name: serverName,
+          source: "context",
+        });
+      }
+      continue;
+    }
+
+    if (item.type === "system_notice" && item.mcpSignIn) {
+      const signInRec = item.mcpSignIn as unknown as Record<string, unknown>;
+      const serverName =
+        readRecordString(signInRec, ["serverName", "server", "name", "label"]) ?? "MCP";
+      upsertInjected({
+        key: serverName,
+        name: serverName,
+        source: "notice",
+        statusLabel: "需鉴权",
+      });
+      continue;
+    }
+
+    if (item.type !== "dynamic_tool") continue;
+    const rawToolName = item.toolName?.trim() ?? "";
+    const inputRec = asPlainObject(item.input);
+
+    // 1. Explicit toolSource marked by backend `mcpToolPresentation` (`mcp:<server>`)
+    if (item.toolSource?.key?.startsWith("mcp:")) {
+      const serverKey = item.toolSource.key.slice(4);
+      const qualified = /^mcp__(.+?)__(.+)$/i.exec(rawToolName);
+      const toolName = qualified?.[2] ?? rawToolName;
+      recordToolCall({
+        serverKey,
+        serverName: item.toolSource.name || serverKey,
+        toolName: toolName || item.title || "mcp_tool",
+        status: item.status,
+      });
+      continue;
+    }
+
+    // 2. Qualified `mcp__<server>__<tool>` name
+    const qualifiedMatch = /^mcp__(.+?)__(.+)$/i.exec(rawToolName);
+    if (qualifiedMatch?.[1] && qualifiedMatch?.[2]) {
+      recordToolCall({
+        serverKey: qualifiedMatch[1],
+        serverName: qualifiedMatch[1],
+        toolName: qualifiedMatch[2],
+        status: item.status,
+      });
+      continue;
+    }
+
+    // 3. Generic lazy-loaded `call_mcp_tool`
+    if (rawToolName.toLowerCase() === "call_mcp_tool") {
+      const serverName = readRecordString(inputRec, ["ServerName", "serverName", "server"]) ?? "MCP";
+      const toolName = readRecordString(inputRec, ["ToolName", "toolName", "tool"]) ?? "call_mcp_tool";
+      recordToolCall({
+        serverKey: serverName,
+        serverName,
+        toolName,
+        status: item.status,
+      });
+      continue;
+    }
+
+    // 4. Prismux gateway `prismux_invoke` (unwrap inner target tool name)
+    if (rawToolName.toLowerCase() === "prismux_invoke") {
+      const innerTool = readRecordString(inputRec, ["tool", "toolName", "name"]) ?? "prismux_invoke";
+      recordToolCall({
+        serverKey: "prismux",
+        serverName: "Prismux",
+        toolName: innerTool,
+        status: item.status,
+        source: "prismux",
+      });
+      continue;
+    }
+
+    // 5. Prismux built-in MCP tools (`tool_search`, `prismux_*`, or registered definitions)
+    if (
+      rawToolName.length > 0 &&
+      (rawToolName === "tool_search" ||
+        rawToolName.startsWith("prismux_") ||
+        resolvePrismuxMcpToolDefinition(rawToolName) !== null)
+    ) {
+      recordToolCall({
+        serverKey: "prismux",
+        serverName: "Prismux",
+        toolName: rawToolName,
+        status: item.status,
+        source: "prismux",
+      });
+    }
+  }
+
+  const called = Array.from(calledByKey.values()).toSorted((a, b) => b.count - a.count);
+  const injected = Array.from(injectedByKey.values()).toSorted((a, b) => {
+    if (a.key === "prismux" && b.key !== "prismux") return -1;
+    if (b.key === "prismux" && a.key !== "prismux") return 1;
+    return a.name.localeCompare(b.name);
+  });
+  const totalCallCount = called.reduce((sum, entry) => sum + entry.count, 0);
+
+  return {
+    injected,
+    called,
+    totalCallCount,
+  };
+}
+
+function normalizeExternalHttpUrl(raw: string): { readonly url: string; readonly host: string } | null {
+  const cleaned = raw.trim().replace(/[),.;:!?]+$/u, "");
+  if (!/^https?:\/\//i.test(cleaned)) return null;
+  try {
+    const parsed = new URL(cleaned);
+    const host = parsed.hostname.toLowerCase();
+    if (!host || host === "localhost" || host === "127.0.0.1" || host === "0.0.0.0" || host === "::1") {
+      return null;
+    }
+    return { url: parsed.href, host: host.replace(/^www\./, "") };
+  } catch {
+    return null;
+  }
+}
+
+export function extractOverviewLinks(input: {
+  readonly projection?: OrchestrationV2ThreadProjection | null | undefined;
+}): ReadonlyArray<OverviewLinkItem> {
+  const projection = input.projection;
+  if (!projection) return [];
+
+  const links: OverviewLinkItem[] = [];
+  const seen = new Set<string>();
+
+  const pushLink = (
+    rawUrl: string,
+    title: string | null | undefined,
+    source: OverviewLinkItem["source"],
+  ) => {
+    const normalized = normalizeExternalHttpUrl(rawUrl);
+    if (!normalized) return;
+    if (seen.has(normalized.url)) return;
+    seen.add(normalized.url);
+    const cleanTitle = title?.trim();
+    links.push({
+      id: `link:${normalized.url}`,
+      url: normalized.url,
+      title: cleanTitle && cleanTitle.length > 0 ? cleanTitle : normalized.host,
+      host: normalized.host,
+      source,
+    });
+  };
+
+  for (const item of projection.turnItems) {
+    if (item.type === "web_search") {
+      for (const result of item.results ?? []) {
+        if (result.url) {
+          pushLink(result.url, result.title, "search");
+        }
+      }
+      continue;
+    }
+    if (item.type === "link_request") {
+      const rec = item as unknown as Record<string, unknown>;
+      const url = readRecordString(rec, ["url"]);
+      if (url) {
+        pushLink(url, readRecordString(rec, ["label", "hint"]), "link");
+      }
+    }
+  }
+
+  const mdLinkRegex = /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi;
+  const bareUrlRegex = /(?<![(\["'`])(https?:\/\/[^\s<>"'`)\]]+)/gi;
+  for (const message of projection.messages) {
+    if (!message.text) continue;
+    const cleaned = stripCodeFences(message.text);
+    for (const match of cleaned.matchAll(mdLinkRegex)) {
+      if (match[2]) pushLink(match[2], match[1], "message");
+    }
+    for (const match of cleaned.matchAll(bareUrlRegex)) {
+      if (match[1]) pushLink(match[1], null, "message");
+    }
+  }
+
+  return links;
 }
 
 export function buildSideQuestionContextSummary(input: {
@@ -1541,6 +2029,24 @@ function normalizeOverviewLimitMode(value: unknown): OverviewSectionLimitMode {
   return DEFAULT_OVERVIEW_DISPLAY_PREFS.limitMode;
 }
 
+function normalizeVisibleSectionOverrides(
+  raw: unknown,
+): Partial<OverviewSectionVisibility> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return undefined;
+  }
+  const rec = raw as Record<string, unknown>;
+  const overrides: Record<string, boolean> = {};
+  let hasOverrides = false;
+  for (const item of OVERVIEW_SECTION_ITEMS) {
+    if (rec[item.key] === false) {
+      overrides[item.key] = false;
+      hasOverrides = true;
+    }
+  }
+  return hasOverrides ? (overrides as Partial<OverviewSectionVisibility>) : undefined;
+}
+
 export function loadOverviewDisplayPrefs(storage?: Storage | null): OverviewDisplayPrefs {
   const target = resolveBrowserStorage(storage);
   if (!target) return DEFAULT_OVERVIEW_DISPLAY_PREFS;
@@ -1550,9 +2056,11 @@ export function loadOverviewDisplayPrefs(storage?: Storage | null): OverviewDisp
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object") return DEFAULT_OVERVIEW_DISPLAY_PREFS;
     const rec = parsed as Record<string, unknown>;
+    const visibleSections = normalizeVisibleSectionOverrides(rec.visibleSections);
     return {
       limitMode: normalizeOverviewLimitMode(rec.limitMode),
       showCompleted: rec.showCompleted === true,
+      ...(visibleSections !== undefined ? { visibleSections } : {}),
     };
   } catch {
     return DEFAULT_OVERVIEW_DISPLAY_PREFS;
@@ -1566,11 +2074,13 @@ export function saveOverviewDisplayPrefs(
   const target = resolveBrowserStorage(storage);
   if (!target) return;
   try {
+    const visibleSections = normalizeVisibleSectionOverrides(prefs.visibleSections);
     target.setItem(
       OVERVIEW_DISPLAY_PREFS_STORAGE_KEY,
       JSON.stringify({
         limitMode: normalizeOverviewLimitMode(prefs.limitMode),
         showCompleted: prefs.showCompleted === true,
+        ...(visibleSections !== undefined ? { visibleSections } : {}),
       }),
     );
   } catch {
