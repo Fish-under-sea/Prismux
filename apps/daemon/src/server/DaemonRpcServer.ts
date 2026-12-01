@@ -26,6 +26,7 @@ import {
   UPDATE_SOURCE_IDS,
   isScopeAllowedForNamespace,
   isValidMemoryNamespace,
+  parseQqGroupScope,
   type CallerScope,
   type ChiefProviderKind,
   type DaemonHealthResponse,
@@ -700,7 +701,10 @@ export class DaemonRpcServer {
   }
 
   private async performStart(): Promise<void> {
-    const wss = new WebSocketServer({ noServer: true });
+    const wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: 4 * 1024 * 1024,
+    });
     const server = createServer((req, res) => {
       void this.handleHttpRequest(req, res);
     });
@@ -1310,7 +1314,14 @@ export class DaemonRpcServer {
         ? this.appearanceStore.get().config.wallpaper.advancedEngineEnabled
         : this.wallpaperService.isAdvancedEngineEnabled();
       if (advancedEngineEnabled && (await this.wallpaperService.isWebWallpaperId(parsed.rawId))) {
+        this.lastWebWallpaperIdByToken.delete(parsed.token);
         this.lastWebWallpaperIdByToken.set(parsed.token, parsed.rawId);
+        if (this.lastWebWallpaperIdByToken.size > 256) {
+          const oldestToken = this.lastWebWallpaperIdByToken.keys().next().value;
+          if (oldestToken !== undefined) {
+            this.lastWebWallpaperIdByToken.delete(oldestToken);
+          }
+        }
       }
       const refererWallpaperId =
         extractWebTokenRefererWallpaperId(req, parsed.token) ??
@@ -1657,10 +1668,10 @@ export class DaemonRpcServer {
       const requestedScope =
         typeof body["callerScope"] === "string" ? body["callerScope"].trim() : "";
       // Physical isolation: non-owner scopes can NEVER escalate; owner_chief may narrow to qq_group:<gid>.
-      const effectiveScope =
+      const effectiveScope: CallerScope =
         trustedCallerScope !== "owner_chief"
           ? trustedCallerScope
-          : requestedScope.startsWith("qq_group:")
+          : parseQqGroupScope(requestedScope) !== null
             ? (requestedScope as `qq_group:${string}`)
             : "owner_chief";
       const channelRaw = body["channel"];
@@ -1675,7 +1686,12 @@ export class DaemonRpcServer {
         ...(typeof body["groupId"] === "string" ? { groupId: body["groupId"] } : {}),
         ...(typeof body["intent"] === "string" ? { intent: body["intent"] } : {}),
       });
-      writeJsonResponse(res, result.ok ? 200 : 502, result);
+      const isPolicyBlocked =
+        !result.ok &&
+        typeof result.error === "string" &&
+        (result.error.includes("AGY_UNATTENDED_FORBIDDEN") ||
+          result.error.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"));
+      writeJsonResponse(res, result.ok ? 200 : isPolicyBlocked ? 403 : 502, result);
       return true;
     }
 
@@ -2992,13 +3008,63 @@ export class DaemonRpcServer {
               ptySubscriptions.delete(ptyId);
             }
 
+            const MAX_COALESCED_REPLAY_BYTES = 64 * 1024;
+            let isSyncReplay = true;
+            let pendingReplay:
+              | {
+                  ptyId: string;
+                  seq: number;
+                  timestamp: number;
+                  data: string;
+                  bytes: number;
+                }
+              | null = null;
+            const flushPendingReplay = () => {
+              if (pendingReplay !== null) {
+                sendJson({
+                  type: "pty.frame",
+                  frame: {
+                    ptyId: pendingReplay.ptyId,
+                    seq: pendingReplay.seq,
+                    timestamp: pendingReplay.timestamp,
+                    data: pendingReplay.data,
+                  },
+                });
+                pendingReplay = null;
+              }
+            };
+
             const unsub = this.ptyPool.subscribe(
               ptyId,
               (frame) => {
-                sendJson({ type: "pty.frame", frame });
+                if (!isSyncReplay) {
+                  sendJson({ type: "pty.frame", frame });
+                  return;
+                }
+                const frameBytes = Buffer.byteLength(frame.data, "utf8");
+                if (
+                  pendingReplay !== null &&
+                  pendingReplay.bytes + frameBytes <= MAX_COALESCED_REPLAY_BYTES
+                ) {
+                  pendingReplay.data += frame.data;
+                  pendingReplay.seq = frame.seq;
+                  pendingReplay.timestamp = frame.timestamp;
+                  pendingReplay.bytes += frameBytes;
+                } else {
+                  flushPendingReplay();
+                  pendingReplay = {
+                    ptyId: frame.ptyId,
+                    seq: frame.seq,
+                    timestamp: frame.timestamp,
+                    data: frame.data,
+                    bytes: frameBytes,
+                  };
+                }
               },
               { replayFromSeq: fromSeq },
             );
+            isSyncReplay = false;
+            flushPendingReplay();
             ptySubscriptions.set(ptyId, unsub);
 
             sendJson({

@@ -196,6 +196,7 @@ export function getDefaultCliExtraDirs(
     const voltaHome = readEnvCaseInsensitive(env, "VOLTA_HOME", platform);
     const nvmSymlink = readEnvCaseInsensitive(env, "NVM_SYMLINK", platform);
     const bunInstall = readEnvCaseInsensitive(env, "BUN_INSTALL", platform);
+    const programFiles = readEnvCaseInsensitive(env, "ProgramFiles", platform);
     if (pnpmHome) dirs.push(pnpmHome);
     dirs.push(
       join(appData, "npm"),
@@ -207,10 +208,12 @@ export function getDefaultCliExtraDirs(
       join(localAppData, "DSH NEXT", "bin"),
       join(localAppData, "Programs", "nodejs")
     );
+    if (programFiles) dirs.push(join(programFiles, "nodejs"));
     if (voltaHome) dirs.push(join(voltaHome, "bin"));
     if (nvmSymlink) dirs.push(nvmSymlink);
     if (bunInstall) dirs.push(join(bunInstall, "bin"));
     dirs.push(
+      join(userProfile, ".npm-global"),
       join(userProfile, ".local", "bin"),
       join(userProfile, ".bun", "bin"),
       join(userProfile, "scoop", "shims"),
@@ -232,6 +235,7 @@ export function getDefaultCliExtraDirs(
       join(home, ".dsh", "bin"),
       join(home, ".volta", "bin"),
       join(home, ".npm-global", "bin"),
+      join(home, ".pnpm-global", "bin"),
       "/opt/homebrew/bin",
       "/usr/local/bin"
     );

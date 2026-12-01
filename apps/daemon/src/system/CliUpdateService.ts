@@ -2,14 +2,13 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
 import { UPDATE_ENDPOINTS } from "@prismux/protocol";
 import type { AppUpdater } from "../updater/AppUpdater.js";
 import {
   defaultCliProbe,
+  getDefaultCliExtraDirs,
   type CliProbeResult
 } from "./CliBinaryDiscovery.js";
 import {
@@ -487,35 +486,6 @@ export function sanitizeUpdateErrorMessage(raw: string): string {
   const picked = (meaningful.length > 0 ? meaningful : lines).slice(0, 3).join(" | ");
   const result = picked || "CLI 自动更新执行失败";
   return result.length > 280 ? `${result.slice(0, 277)}...` : result;
-}
-
-function getDefaultCliExtraDirs(
-  env: Record<string, string | undefined>,
-  platform: NodeJS.Platform
-): string[] {
-  const dirs: string[] = [];
-  const home = homedir();
-  if (platform === "win32") {
-    const appData = env["APPDATA"]?.trim() || join(home, "AppData", "Roaming");
-    const localAppData =
-      env["LOCALAPPDATA"]?.trim() || join(home, "AppData", "Local");
-    const userProfile = env["USERPROFILE"]?.trim() || home;
-    const pnpmHome = env["PNPM_HOME"]?.trim();
-    if (pnpmHome) dirs.push(pnpmHome);
-    dirs.push(
-      join(appData, "npm"),
-      join(localAppData, "pnpm"),
-      join(userProfile, ".local", "bin"),
-      join(localAppData, "agy", "bin"),
-      join(localAppData, "Microsoft", "WinGet", "Links"),
-      join(userProfile, "scoop", "shims")
-    );
-  } else {
-    const pnpmHome = env["PNPM_HOME"]?.trim();
-    if (pnpmHome) dirs.push(pnpmHome);
-    dirs.push(join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin");
-  }
-  return dirs;
 }
 
 function httpGetJson(

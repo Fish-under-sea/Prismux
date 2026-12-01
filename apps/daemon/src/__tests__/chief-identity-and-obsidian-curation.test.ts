@@ -11,15 +11,20 @@ import {
   ChiefThreadManager,
 } from "../chief/ChiefThreadManager.js";
 import {
+  applyExplicitEnvOverrides,
   createChiefObsidianAgentCurator,
   formatProviderDisplay,
   isSupportedObsidianCurationProvider,
+  resolveDshHomeDirForCurator,
+  resolveObsidianCuratorInvocation,
   runHeadlessAcpSingleTurn,
   runSafeCliCapture,
 } from "../chief/ChiefObsidianCurator.js";
 import { isTransientPipeError } from "../cli.js";
 import { HandoffEngine } from "../handoff/HandoffEngine.js";
 import { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
+import { SubscriptionOrchestrationGuard } from "../security/AntigravityPolicyGuard.js";
+import { SubscriptionWaiverStore } from "../security/AntigravityPolicyStore.js";
 import { DaemonBusinessService } from "../server/DaemonBusinessRoutes.js";
 import { DaemonRpcServer } from "../server/DaemonRpcServer.js";
 import { PairingManager } from "../server/PairingManager.js";
@@ -576,5 +581,264 @@ describe("Chief custom identity, independent AGENTS.md & Obsidian Agent curation
     assert.equal(isSupportedObsidianCurationProvider("cursor"), false);
     assert.equal(isTransientPipeError(Object.assign(new Error("write EPIPE"), { code: "EPIPE" })), true);
     assert.equal(isTransientPipeError(new Error("fatal syntax error")), false);
+  });
+
+  it("AGY P1 #1: gates headless agy curation on waiver, sends honest ACP clientInfo, enforces <8191 argv across 5 stdin CLIs, and verifies DSH locator + Obsidian progress/singleflight", async () => {
+    const dataDir = createTempDir("prismux-agy-p1-curator-");
+    const waiverStore = new SubscriptionWaiverStore({ dataDir });
+    const policyGuard = new SubscriptionOrchestrationGuard(waiverStore);
+
+    // 1. Unsigned waiver: createChiefObsidianAgentCurator degrades cleanly without invoking runAcp
+    let agyRunCalls = 0;
+    const blockedCurator = createChiefObsidianAgentCurator({
+      policyGuard,
+      resolveInvocation: async ({ prompt }) => ({
+        mode: "acp-single-turn",
+        provider: "antigravity",
+        executablePath: "mock-agy",
+        args: ["acp"],
+        acpPrompt: prompt,
+        label: "Antigravity",
+      }),
+      runAcp: async () => {
+        agyRunCalls += 1;
+        return { ok: true, output: "[]" };
+      },
+    });
+    const blockedOutcome = await blockedCurator({
+      vaultPath: dataDir,
+      defaultNamespace: "private/chief",
+      notes: [
+        {
+          sourceFile: "note.md",
+          title: "Test",
+          namespace: "private/chief",
+          body: "hello",
+          tags: [],
+          redactedSecretCount: 0,
+        },
+      ],
+      provider: "antigravity",
+      signal: new AbortController().signal,
+    });
+    assert.ok(blockedOutcome !== null);
+    assert.equal(blockedOutcome.items.length, 0);
+    assert.equal(agyRunCalls, 0);
+    assert.ok(
+      blockedOutcome.warnings?.some((w) => w.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED")),
+      `Expected policy warning, got ${JSON.stringify(blockedOutcome.warnings)}`,
+    );
+
+    // 2. Direct runHeadlessAcpSingleTurn with provider=antigravity & no policyApproved fails closed
+    const directDenied = await runHeadlessAcpSingleTurn(
+      {
+        mode: "acp-single-turn",
+        provider: "antigravity",
+        executablePath: process.execPath,
+        args: ["-e", "process.exit(0)"],
+        acpPrompt: "hello",
+        label: "Antigravity",
+      },
+      new AbortController().signal,
+    );
+    assert.equal(directDenied.ok, false);
+    assert.ok(directDenied.error?.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"));
+
+    // 3. ACP initialize handshake carries honest clientInfo { name: "prismux", title: "Prismux", version }
+    const captureClientInfoScript = [
+      "const readline = require('node:readline');",
+      "const rl = readline.createInterface({ input: process.stdin });",
+      "const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');",
+      "let seenClientInfo = null;",
+      "rl.on('line', (line) => {",
+      "  const msg = JSON.parse(line);",
+      "  if (msg.method === 'initialize') {",
+      "    seenClientInfo = msg.params?.clientInfo ?? null;",
+      "    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });",
+      "  } else if (msg.method === 'session/new') {",
+      "    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 's-ci' } });",
+      "  } else if (msg.method === 'session/prompt') {",
+      "    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's-ci', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify(seenClientInfo) } } } });",
+      "    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });",
+      "  }",
+      "});",
+    ].join(" ");
+    const ciOutcome = await runHeadlessAcpSingleTurn(
+      {
+        mode: "acp-single-turn",
+        executablePath: process.execPath,
+        args: ["-e", captureClientInfoScript],
+        acpPrompt: "ping",
+        label: "DSH",
+      },
+      new AbortController().signal,
+    );
+    assert.equal(ciOutcome.ok, true, ciOutcome.error);
+    const parsedCi = JSON.parse(ciOutcome.output ?? "null") as {
+      name?: string;
+      title?: string;
+      version?: string;
+    };
+    assert.equal(parsedCi?.name, "prismux");
+    assert.equal(parsedCi?.title, "Prismux");
+    assert.ok(typeof parsedCi?.version === "string" && parsedCi.version.length > 0);
+
+    // 4. Windows 8191-char argv ceiling across all 5 stdin CLIs with a 32 KiB prompt
+    const fakeBinDir = createTempDir("prismux-fake-cli-bins-");
+    const ext = process.platform === "win32" ? ".cmd" : "";
+    for (const bin of ["claude", "codex", "gemini", "opencode", "pi"]) {
+      const binPath = join(fakeBinDir, `${bin}${ext}`);
+      writeFileSync(binPath, process.platform === "win32" ? "@echo off\r\n" : "#!/bin/sh\n", {
+        mode: 0o755,
+      });
+    }
+    const origPath = process.env["PATH"];
+    process.env["PATH"] = `${fakeBinDir}${process.platform === "win32" ? ";" : ":"}${origPath ?? ""}`;
+    try {
+      const hugePrompt = "ObsidianNoteContent ".repeat(1_700); // > 32 KiB
+      assert.ok(hugePrompt.length > 32_768);
+      for (const provider of ["claude-code", "codex", "gemini", "opencode", "pi"] as const) {
+        const inv = await resolveObsidianCuratorInvocation({
+          provider,
+          prompt: hugePrompt,
+          cwd: dataDir,
+        });
+        assert.equal("unsupportedReason" in inv, false, `${provider} should resolve mock CLI`);
+        if (!("unsupportedReason" in inv)) {
+          assert.equal(inv.mode, "cli-stdin");
+          assert.equal(inv.stdinPrompt, hugePrompt);
+          const totalArgvLen = inv.args.join(" ").length;
+          assert.ok(
+            totalArgvLen < 8_191,
+            `${provider} argv length ${totalArgvLen} exceeded Windows 8191 limit`,
+          );
+        }
+      }
+    } finally {
+      process.env["PATH"] = origPath;
+    }
+
+    // 5. DSH locator (desktop-next-location.json, data-directory/state.json) & applyExplicitEnvOverrides
+    const dshFakeHome = createTempDir("prismux-dsh-home-");
+    const dshAppData = join(dshFakeHome, "AppData", "Roaming");
+    const nextHomeDir = join(dshFakeHome, "custom-dsh-next");
+    const stableHomeDir = join(dshFakeHome, "custom-dsh-stable");
+    mkdirSync(nextHomeDir, { recursive: true });
+    mkdirSync(stableHomeDir, { recursive: true });
+
+    const nextLocFile = join(dshAppData, "DSH NEXT", "home", "desktop-next-location.json");
+    mkdirSync(join(dshAppData, "DSH NEXT", "home"), { recursive: true });
+    writeFileSync(nextLocFile, JSON.stringify({ home: nextHomeDir }), "utf8");
+    assert.equal(
+      resolveDshHomeDirForCurator({ APPDATA: dshAppData }, dshFakeHome, "win32"),
+      nextHomeDir,
+    );
+
+    rmSync(join(dshAppData, "DSH NEXT"), { recursive: true, force: true });
+    const stableStateFile = join(dshAppData, "DSH Desktop", "data-directory", "state.json");
+    mkdirSync(join(dshAppData, "DSH Desktop", "data-directory"), { recursive: true });
+    writeFileSync(stableStateFile, JSON.stringify({ activeHome: stableHomeDir }), "utf8");
+    assert.equal(
+      resolveDshHomeDirForCurator({ APPDATA: dshAppData }, dshFakeHome, "win32"),
+      stableHomeDir,
+    );
+
+    const overriddenEnv = applyExplicitEnvOverrides(
+      { KEEP: "1", DSH_DESKTOP_DEFAULT_PROFILE: "stale" },
+      { ELECTRON_RUN_AS_NODE: "1", DSH_DESKTOP_DEFAULT_PROFILE: undefined },
+    );
+    assert.equal(overriddenEnv["KEEP"], "1");
+    assert.equal(overriddenEnv["ELECTRON_RUN_AS_NODE"], "1");
+    assert.equal("DSH_DESKTOP_DEFAULT_PROFILE" in overriddenEnv, false);
+
+    // 6. GET /v1/memory/import-obsidian/progress (owner 200 vs qq_group 403) & singleflight 409
+    const vaultDir = createTempDir("prismux-obsidian-progress-vault-");
+    writeFileSync(join(vaultDir, "note.md"), "# 偏好\n\n坚持模块化和自动化测试。\n", "utf8");
+    let releaseCurator: (() => void) | undefined;
+    const curatorGate = new Promise<void>((res) => {
+      releaseCurator = res;
+    });
+    const chiefManager = new ChiefThreadManager({ dataDir, defaultProvider: "claude-code" });
+    await chiefManager.init();
+    const memoryStore = new SqliteMemoryStore({
+      dbPath: join(dataDir, "memory.db"),
+      machineId: "progress-test",
+      embeddingDimensions: 8,
+      enableWal: true,
+    });
+    await memoryStore.initialize();
+    const ptyPool = new PersistentPtyPool();
+    const businessService = new DaemonBusinessService({
+      dataDir,
+      hostVersion: "0.2.9-rc.1",
+      machineId: "progress-test",
+      chiefManager,
+      memoryStore,
+      memoryDbPath: join(dataDir, "memory.db"),
+      obsidianAgentCurator: async () => {
+        await curatorGate;
+        return { items: [] };
+      },
+    });
+    const pairingManager = new PairingManager({ initialAuthToken: "owner-prog-tok" });
+    pairingManager.registerScopedToken("grp-prog-tok", "qq_group:4567", "qq-group-test");
+    const server = new DaemonRpcServer({
+      port: 0,
+      headless: true,
+      pairingManager,
+      ptyPool,
+      chiefManager,
+      memoryStore,
+      businessService,
+    });
+    await server.start();
+    try {
+      const base = server.getHttpUrl();
+      // Non-owner progress poll is blocked with 403
+      const grpProgRes = await fetch(`${base}/v1/memory/import-obsidian/progress`, {
+        headers: { Authorization: "Bearer grp-prog-tok" },
+      });
+      assert.equal(grpProgRes.status, 403);
+
+      // Start first plan (held at curatorGate)
+      const firstPlanPromise = fetch(`${base}/v1/memory/import-obsidian/plan`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer owner-prog-tok",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ vaultPath: vaultDir, useAgentCuration: true }),
+      });
+
+      // Wait briefly until first plan enters in-flight state
+      await new Promise((r) => setTimeout(r, 80));
+
+      const progRes = await fetch(`${base}/v1/memory/import-obsidian/progress`, {
+        headers: { Authorization: "Bearer owner-prog-tok" },
+      });
+      assert.equal(progRes.status, 200);
+      const progJson = (await progRes.json()) as { scannedFiles: number; stage: string };
+      assert.ok(progJson.scannedFiles >= 1);
+
+      // Concurrent second plan is rejected cleanly with 409 OBSIDIAN_PLAN_IN_PROGRESS
+      const secondPlanRes = await fetch(`${base}/v1/memory/import-obsidian/plan`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer owner-prog-tok",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ vaultPath: vaultDir, useAgentCuration: true }),
+      });
+      assert.equal(secondPlanRes.status, 409);
+
+      releaseCurator?.();
+      const firstPlanRes = await firstPlanPromise;
+      assert.equal(firstPlanRes.status, 200);
+    } finally {
+      releaseCurator?.();
+      await server.stop();
+      await ptyPool.dispose();
+      await memoryStore.close();
+    }
   });
 });

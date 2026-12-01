@@ -36,6 +36,7 @@ import {
   DEFAULT_CHIEF_SECRETARY_NAME,
   DIAL_MODES,
   MEMORY_KINDS,
+  PLUGIN_INSTALL_METADATA_FILENAME,
   RETIRED_OFFICIAL_PLUGIN_IDS,
   isRetiredChiefProviderKind,
   isValidMemoryNamespace,
@@ -81,6 +82,7 @@ import {
 } from "../chief/ChiefObsidianCurator.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { HandoffEngine } from "../handoff/HandoffEngine.js";
+import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
 import {
   normalizeHostMetricsReport,
   type HostMetricsIngestResult,
@@ -98,7 +100,8 @@ import {
 } from "./OfficialPluginDownloader.js";
 
 const SYNC_CREDENTIAL_BUCKET = "sync-vault" as const;
-const SYNC_INSTALL_META_FILENAME = ".prismux-install.json" as const;
+const SYNC_INSTALL_META_FILENAME = PLUGIN_INSTALL_METADATA_FILENAME;
+const MAX_PLUGIN_LOG_BUCKETS = 128;
 
 const TRUSTED_PLUGIN_REGISTRY_HOSTS = new Set<string>([
   "registry.npmjs.org",
@@ -217,6 +220,7 @@ export interface DaemonBusinessContext {
   officialCatalogPath?: string;
   chiefManager?: ChiefThreadManager;
   handoffEngine?: HandoffEngine;
+  policyGuard?: AntigravityPolicyGuard;
   coreRpcClient?: CoreRpcClient;
   /** @deprecated Use coreRpcClient */
   t3RpcClient?: CoreRpcClient;
@@ -657,6 +661,7 @@ export class DaemonBusinessService {
   private readonly ctx: DaemonBusinessContext;
   private readonly pluginLogsById = new Map<string, PluginRuntimeLogRecord[]>();
   private pluginLogSeq = 0;
+  private obsidianPlanInFlight = false;
   private remoteCatalogCache: {
     readonly fetchedAt: number;
     readonly catalog: OfficialPluginCatalog | null;
@@ -710,7 +715,14 @@ export class DaemonBusinessService {
     if (bucket.length > MAX_PLUGIN_LOGS_PER_PLUGIN) {
       bucket.splice(0, bucket.length - MAX_PLUGIN_LOGS_PER_PLUGIN);
     }
+    this.pluginLogsById.delete(normalizedId);
     this.pluginLogsById.set(normalizedId, bucket);
+    if (this.pluginLogsById.size > MAX_PLUGIN_LOG_BUCKETS) {
+      const oldestKey = this.pluginLogsById.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.pluginLogsById.delete(oldestKey);
+      }
+    }
     return entry;
   }
 
@@ -1020,8 +1032,17 @@ export class DaemonBusinessService {
       this.ctx.obsidianAgentCurator ??
       createChiefObsidianAgentCurator({
         ...(this.ctx.chiefManager ? { chiefManager: this.ctx.chiefManager } : {}),
+        ...(this.ctx.policyGuard ? { policyGuard: this.ctx.policyGuard } : {}),
       });
 
+    if (this.obsidianPlanInFlight) {
+      throw new BusinessRouteError(
+        409,
+        "OBSIDIAN_PLAN_IN_PROGRESS",
+        "已有 Obsidian 导入整理任务正在执行，请等待当前任务完成后再重试。",
+      );
+    }
+    this.obsidianPlanInFlight = true;
     try {
       const plan = await planObsidianImport(
         {
@@ -1077,6 +1098,8 @@ export class DaemonBusinessService {
         "OBSIDIAN_PLAN_FAILED",
         error instanceof Error ? error.message : String(error),
       );
+    } finally {
+      this.obsidianPlanInFlight = false;
     }
   }
 

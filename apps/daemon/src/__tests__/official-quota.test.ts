@@ -1072,4 +1072,46 @@ describe("OfficialQuotaService TSV parser, 15m±90s jitter TTL, and split /usage
       assert.ok(win.resetAtIso !== null && Number.isFinite(Date.parse(win.resetAtIso)));
     }
   });
+
+  it("invalidates usage and credits caches immediately when wall clock jumps backward", async () => {
+    let clockMs = 1_760_000_000_000;
+    let usageCalls = 0;
+    let creditsCalls = 0;
+
+    const service = new OfficialQuotaService({
+      now: () => clockMs,
+      random: () => 0.5,
+      locateExecutable: () => "/mock/bin/agy",
+      cliRunner: async (_exe, args) => {
+        if (args.includes("/credits")) {
+          creditsCalls += 1;
+          return { stdout: `Available\t${100 + creditsCalls}\n`, stderr: "", exitCode: 0 };
+        }
+        usageCalls += 1;
+        return { stdout: SAMPLE_AGY_USAGE_TSV, stderr: "", exitCode: 0 };
+      },
+    });
+
+    const u1 = await service.getSummary();
+    assert.equal(u1.cached, false);
+    assert.equal(usageCalls, 1);
+
+    const u2 = await service.getSummary();
+    assert.equal(u2.cached, true);
+    assert.equal(usageCalls, 1);
+
+    const c1 = await service.getCredits();
+    assert.equal(c1.cached, false);
+    assert.equal(creditsCalls, 1);
+
+    // Jump wall clock backward by 1 hour: caches MUST treat themselves as expired and re-fetch!
+    clockMs -= 60 * 60 * 1_000;
+    const u3 = await service.getSummary();
+    assert.equal(u3.cached, false);
+    assert.equal(usageCalls, 2);
+
+    const c2 = await service.getCredits();
+    assert.equal(c2.cached, false);
+    assert.equal(creditsCalls, 2);
+  });
 });

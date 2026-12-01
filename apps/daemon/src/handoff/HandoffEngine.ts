@@ -514,6 +514,9 @@ export function distillTranscript(
  * Distills long threads into `{ goal, decisions, touchedFiles, openQuestions }`, guards tool permissions
  * by Dial mode, and opens a fresh thread ready for continuation.
  */
+const MAX_THREAD_DIAL_MODES = 2_048;
+const MAX_HANDOFF_HISTORY = 256;
+
 export class HandoffEngine {
   private readonly threadDialModes = new Map<string, DialMode>();
   private readonly handoffHistory = new Map<string, HandoffExecutionResult>();
@@ -531,12 +534,30 @@ export class HandoffEngine {
   }
 
   getDialMode(threadId: string): DialMode {
-    return this.threadDialModes.get(threadId) ?? this.defaultDialMode;
+    const existing = this.threadDialModes.get(threadId);
+    if (existing === undefined) {
+      return this.defaultDialMode;
+    }
+    this.threadDialModes.delete(threadId);
+    this.threadDialModes.set(threadId, existing);
+    return existing;
   }
 
   setDialMode(threadId: string, mode: DialMode): DialMode {
+    this.threadDialModes.delete(threadId);
     this.threadDialModes.set(threadId, mode);
+    if (this.threadDialModes.size > MAX_THREAD_DIAL_MODES) {
+      const oldestKey = this.threadDialModes.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.threadDialModes.delete(oldestKey);
+      }
+    }
     return mode;
+  }
+
+  evictThread(threadId: string): void {
+    this.threadDialModes.delete(threadId);
+    this.handoffHistory.delete(threadId);
   }
 
   isReadOnlyMode(mode: DialMode): boolean {
@@ -579,7 +600,12 @@ export class HandoffEngine {
   }
 
   getThreadHandoffResult(threadId: string): HandoffExecutionResult | undefined {
-    return this.handoffHistory.get(threadId);
+    const existing = this.handoffHistory.get(threadId);
+    if (existing !== undefined) {
+      this.handoffHistory.delete(threadId);
+      this.handoffHistory.set(threadId, existing);
+    }
+    return existing;
   }
 
   buildContinuationPrompt(input: {
@@ -737,7 +763,14 @@ export class HandoffEngine {
       continuationPrompt,
       persistedNote
     };
+    this.handoffHistory.delete(newThreadId);
     this.handoffHistory.set(newThreadId, result);
+    if (this.handoffHistory.size > MAX_HANDOFF_HISTORY) {
+      const oldestKey = this.handoffHistory.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.handoffHistory.delete(oldestKey);
+      }
+    }
     return result;
   }
 }

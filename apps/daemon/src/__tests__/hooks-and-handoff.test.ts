@@ -832,3 +832,91 @@ test("HandoffEngine distills multi-turn transcripts into structured summary, per
   );
   assert.equal(fallbackResult.persistedNote, false);
 });
+
+test("LifecycleHookBus bounds approvalRecords (<= 512) and uses O(1) secondary lookup index", async () => {
+  const bus = new LifecycleHookBus({ defaultPermissionMode: "supervised" });
+
+  // Generate 2,000 approval requests across distinct commands; map must stay capped at <= 512.
+  let latestRequestId = "";
+  for (let i = 0; i < 2_000; i += 1) {
+    const res = bus.evaluatePermission({
+      event: "PreToolUse",
+      sessionId: "sess-bound",
+      threadId: "thread-bound",
+      permissionMode: "supervised",
+      toolName: "bash",
+      toolInput: { command: `git commit -m "msg-${i}"` },
+      timestamp: Date.now()
+    });
+    assert.equal(res.decision, "block");
+    assert.ok(res.approvalRequestId);
+    if (i % 2 === 0) {
+      bus.recordApprovalDecision(res.approvalRequestId, false, "rejected in stress test");
+    }
+    latestRequestId = res.approvalRequestId;
+  }
+
+  assert.ok(
+    bus.listApprovalRecords().length <= 512,
+    `Expected <= 512 approvalRecords, got ${bus.listApprovalRecords().length}`
+  );
+
+  // Approve the latest request and verify O(1) lookup consumes it once and blocks replay.
+  bus.recordApprovalDecision(latestRequestId, true, "approved latest");
+  const allowedRes = bus.evaluatePermission({
+    event: "PreToolUse",
+    sessionId: "sess-bound",
+    threadId: "thread-bound",
+    permissionMode: "supervised",
+    toolName: "bash",
+    toolInput: { command: 'git commit -m "msg-1999"' },
+    timestamp: Date.now()
+  });
+  assert.equal(allowedRes.decision, "allow");
+  assert.equal(allowedRes.approvalRequestId, latestRequestId);
+  assert.equal(bus.getApprovalRecord(latestRequestId)?.status, "consumed");
+
+  // Re-invoking the same action after consumption requires a new approval (cannot reuse consumed).
+  const blockedAgain = bus.evaluatePermission({
+    event: "PreToolUse",
+    sessionId: "sess-bound",
+    threadId: "thread-bound",
+    permissionMode: "supervised",
+    toolName: "bash",
+    toolInput: { command: 'git commit -m "msg-1999"' },
+    timestamp: Date.now()
+  });
+  assert.equal(blockedAgain.decision, "block");
+  assert.notEqual(blockedAgain.approvalRequestId, latestRequestId);
+});
+
+test("HandoffEngine bounds threadDialModes (<= 2048) & handoffHistory (<= 256) and supports evictThread", async () => {
+  const engine = new HandoffEngine({ defaultDialMode: "agent" });
+
+  for (let i = 0; i < 3_000; i += 1) {
+    engine.setDialMode(`thread-lru-${i}`, "oracle");
+  }
+  // Oldest evicted -> falls back to defaultDialMode ("agent"); newest retained -> "oracle".
+  assert.equal(engine.getDialMode("thread-lru-0"), "agent");
+  assert.equal(engine.getDialMode("thread-lru-2999"), "oracle");
+
+  const handoffIds: string[] = [];
+  for (let i = 0; i < 300; i += 1) {
+    const res = await engine.executeHandoff({
+      sourceThreadId: `src-${i}`,
+      targetDialMode: "review",
+      transcript: [{ role: "user", content: `Goal: task ${i}` }]
+    });
+    handoffIds.push(res.newThreadId);
+  }
+  // First 44 evicted (> 256 cap), latest 256 retained.
+  assert.equal(engine.getThreadHandoffResult(handoffIds[0]!), undefined);
+  assert.ok(engine.getThreadHandoffResult(handoffIds[299]!) !== undefined);
+
+  // Explicit evictThread clears both dial mode and handoff history immediately.
+  const newestId = handoffIds[299]!;
+  assert.equal(engine.getDialMode(newestId), "review");
+  engine.evictThread(newestId);
+  assert.equal(engine.getDialMode(newestId), "agent");
+  assert.equal(engine.getThreadHandoffResult(newestId), undefined);
+});

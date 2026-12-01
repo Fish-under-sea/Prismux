@@ -575,12 +575,14 @@ export class OfficialQuotaService {
   private creditsGeneration = 0;
 
   private cachedSnapshot: OfficialQuotaProviderSnapshot | null = null;
+  private usageCacheCreatedAt = 0;
   private cacheExpiresAt = 0;
   private lastUsageCacheTtlMs: number;
   private inflightNormal: Promise<OfficialQuotaProviderSnapshot> | null = null;
   private inflightForce: Promise<OfficialQuotaProviderSnapshot> | null = null;
 
   private cachedCreditsSnapshot: OfficialQuotaCreditsSnapshot | null = null;
+  private creditsCacheCreatedAt = 0;
   private creditsCacheExpiresAt = 0;
   private lastCreditsCacheTtlMs: number;
   private inflightCreditsNormal: Promise<OfficialQuotaCreditsSnapshot> | null = null;
@@ -638,8 +640,10 @@ export class OfficialQuotaService {
     this.usageGeneration += 1;
     this.creditsGeneration += 1;
     this.cachedSnapshot = null;
+    this.usageCacheCreatedAt = 0;
     this.cacheExpiresAt = 0;
     this.cachedCreditsSnapshot = null;
+    this.creditsCacheCreatedAt = 0;
     this.creditsCacheExpiresAt = 0;
   }
 
@@ -699,7 +703,11 @@ export class OfficialQuotaService {
     }
 
     const currentNow = this.now();
-    if (this.cachedSnapshot !== null && currentNow < this.cacheExpiresAt) {
+    if (
+      this.cachedSnapshot !== null &&
+      currentNow >= this.usageCacheCreatedAt &&
+      currentNow < this.cacheExpiresAt
+    ) {
       return this.wrapSummaryResponse(this.cachedSnapshot, true);
     }
 
@@ -780,7 +788,11 @@ export class OfficialQuotaService {
     }
 
     const currentNow = this.now();
-    if (this.cachedCreditsSnapshot !== null && currentNow < this.creditsCacheExpiresAt) {
+    if (
+      this.cachedCreditsSnapshot !== null &&
+      currentNow >= this.creditsCacheCreatedAt &&
+      currentNow < this.creditsCacheExpiresAt
+    ) {
       return this.wrapCreditsResponse(this.cachedCreditsSnapshot, true);
     }
 
@@ -946,9 +958,11 @@ export class OfficialQuotaService {
       return;
     }
     const ttl = snapshot.available ? this.nextJitteredTtlMs() : this.negativeCacheTtlMs;
+    const storedAt = this.now();
     this.lastUsageCacheTtlMs = ttl;
     this.cachedSnapshot = snapshot;
-    this.cacheExpiresAt = this.now() + ttl;
+    this.usageCacheCreatedAt = storedAt;
+    this.cacheExpiresAt = storedAt + ttl;
   }
 
   private storeCreditsCache(
@@ -960,9 +974,11 @@ export class OfficialQuotaService {
       return;
     }
     const ttl = snapshot.available ? this.nextJitteredTtlMs() : this.negativeCacheTtlMs;
+    const storedAt = this.now();
     this.lastCreditsCacheTtlMs = ttl;
     this.cachedCreditsSnapshot = snapshot;
-    this.creditsCacheExpiresAt = this.now() + ttl;
+    this.creditsCacheCreatedAt = storedAt;
+    this.creditsCacheExpiresAt = storedAt + ttl;
   }
 
   private invalidateAllCachesForFailure(cacheGen: number): void {

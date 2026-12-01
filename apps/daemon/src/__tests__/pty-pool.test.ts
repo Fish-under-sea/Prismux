@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
@@ -445,6 +445,138 @@ test("scans .claude/worktrees/* into agent-scratch and adopts into default threa
   const betaAfterRescan = scan2.sessions.find((s) => s.cwd === betaDir);
   assert.equal(alphaAfterRescan?.group, "default");
   assert.equal(betaAfterRescan?.group, "agent-scratch");
+});
+
+test("O(1) head-pointer ring buffer handles 60k x 128B frames cleanly with binary-search replay", async (t) => {
+  const pool = new PersistentPtyPool(2 * 1024 * 1024);
+  t.after(async () => {
+    await pool.dispose();
+  });
+  pool.registerSession({ ptyId: "perf-ring", cwd: process.cwd() });
+
+  const chunk = "A".repeat(127) + "\n";
+  const count = 60_000;
+  const startedAt = performance.now();
+  for (let i = 0; i < count; i += 1) {
+    pool.appendFrame("perf-ring", chunk);
+  }
+  const elapsedMs = performance.now() - startedAt;
+  assert.ok(
+    elapsedMs < 2_000,
+    `Expected O(1) 60k x 128B appends to complete fast, took ${elapsedMs.toFixed(1)} ms`
+  );
+
+  const fullReplay = pool.replay("perf-ring", 0);
+  assert.equal(fullReplay.latestSeq, count);
+  assert.ok(fullReplay.bufferBytes <= 2 * 1024 * 1024);
+  assert.equal(fullReplay.droppedBytes + fullReplay.bufferBytes, count * 128);
+  assert.ok(fullReplay.oldestSeq > 1);
+
+  const tailReplay = pool.replay("perf-ring", count - 10);
+  assert.equal(tailReplay.frames.length, 10);
+  assert.equal(tailReplay.frames[0]?.seq, count - 9);
+  assert.equal(tailReplay.frames[9]?.seq, count);
+});
+
+test("immediate-exit child EPIPE immunity and Windows grandchild process tree kill", async (t) => {
+  const pool = new PersistentPtyPool();
+  t.after(async () => {
+    await pool.dispose();
+  });
+
+  // 1. Immediate-exit child receiving large write must never crash daemon with unhandled EPIPE.
+  pool.spawnSession({
+    ptyId: "immediate-exit-epipe",
+    cwd: process.cwd(),
+    command: process.execPath,
+    args: ["-e", "process.exit(0);"]
+  });
+  for (let i = 0; i < 8; i += 1) {
+    pool.write("immediate-exit-epipe", "X".repeat(32 * 1024));
+  }
+  await waitForCondition(
+    () => pool.getSession("immediate-exit-epipe")?.alive === false,
+    5000,
+    "immediate-exit child closes cleanly"
+  );
+
+  // 2. Spawning a parent child that spawns a long-lived grandchild: killing parent on win32 kills tree.
+  if (process.platform === "win32") {
+    const parentScript = [
+      "const { spawn } = require('node:child_process');",
+      "const gc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 10000);'], { stdio: 'ignore', windowsHide: true });",
+      "process.stdout.write('GRANDCHILD_PID=' + gc.pid + '\\n');",
+      "setInterval(() => {}, 10000);"
+    ].join("\n");
+
+    pool.spawnSession({
+      ptyId: "win-tree-kill",
+      cwd: process.cwd(),
+      command: process.execPath,
+      args: ["-e", parentScript]
+    });
+
+    await waitForCondition(
+      () => concatFrames(pool.replay("win-tree-kill").frames).includes("GRANDCHILD_PID="),
+      5000,
+      "grandchild pid emitted"
+    );
+    const match = /GRANDCHILD_PID=(\d+)/.exec(
+      concatFrames(pool.replay("win-tree-kill").frames)
+    );
+    assert.ok(match !== null);
+    const grandchildPid = Number.parseInt(match[1]!, 10);
+    assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0);
+
+    const killed = await pool.kill("win-tree-kill");
+    assert.equal(killed, true);
+
+    await waitForCondition(
+      () => {
+        try {
+          process.kill(grandchildPid, 0);
+          return false;
+        } catch {
+          return true;
+        }
+      },
+      5000,
+      "grandchild process terminated via taskkill /T /F"
+    );
+  }
+});
+
+test("scanAgentScratchWorktrees rejects symlinks escaping repository root", async (t) => {
+  const outerRoot = await mkdtemp(join(tmpdir(), "prismux-pty-outside-"));
+  const repoRoot = await mkdtemp(join(tmpdir(), "prismux-pty-repo-"));
+  t.after(async () => {
+    await rm(outerRoot, { recursive: true, force: true });
+    await rm(repoRoot, { recursive: true, force: true });
+  });
+
+  const worktreesDir = join(repoRoot, ".claude", "worktrees");
+  const legitDir = join(worktreesDir, "legit-wt");
+  await mkdir(legitDir, { recursive: true });
+
+  const escapedLink = join(worktreesDir, "escaped-link");
+  try {
+    await symlink(outerRoot, escapedLink, process.platform === "win32" ? "junction" : "dir");
+  } catch {
+    t.skip("Symlink/junction creation not permitted in this environment");
+    return;
+  }
+
+  const pool = new PersistentPtyPool();
+  t.after(async () => {
+    await pool.dispose();
+  });
+
+  const scan = await pool.scanAgentScratchWorktrees(repoRoot);
+  assert.deepEqual(scan.discoveredWorktrees, [legitDir]);
+  assert.equal(
+    scan.discoveredWorktrees.some((p) => p.includes("escaped-link")),
+    false
+  );
 });
 
 after(async () => {

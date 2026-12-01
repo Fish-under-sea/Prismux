@@ -9,15 +9,20 @@ import {
   type ObsidianAgentCurator
 } from "@prismux/memory-core";
 import {
+  BRAND,
   CANONICAL_PROVIDER_DISPLAY_NAMES,
+  DEFAULT_APP_VERSION,
   DEFAULT_CHIEF_SECRETARY_NAME,
+  isAntigravityProvider,
   normalizeChiefProviderKind,
   type ChiefProviderKind
 } from "@prismux/protocol";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
+import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
 import {
   findPackagedAntigravityCli,
-  findPackagedDshDesktopCliAsync
+  findPackagedDshDesktopCliAsync,
+  getDefaultCliExtraDirs
 } from "../system/CliBinaryDiscovery.js";
 import {
   buildSafeCliSpawnSpec,
@@ -28,6 +33,8 @@ import type { ChiefThreadManager } from "./ChiefThreadManager.js";
 
 export interface ObsidianCuratorInvocation {
   readonly mode: "cli-stdin" | "acp-single-turn";
+  readonly provider?: ChiefProviderKind;
+  readonly policyApproved?: boolean;
   readonly executablePath: string;
   readonly args: readonly string[];
   readonly stdinPrompt?: string;
@@ -47,6 +54,7 @@ export interface CuratorRunOutcome {
 
 export interface CreateChiefObsidianAgentCuratorOptions {
   readonly chiefManager?: ChiefThreadManager;
+  readonly policyGuard?: AntigravityPolicyGuard;
   readonly enableLocalCli?: boolean;
   /** Optional dependency overrides for deterministic unit testing. */
   readonly resolveInvocation?: (input: {
@@ -106,45 +114,6 @@ export function isSupportedObsidianCurationProvider(provider: ChiefProviderKind)
   );
 }
 
-function getCuratorCliExtraSearchDirs(): string[] {
-  const dirs: string[] = [];
-  const home = homedir();
-  if (process.platform === "win32") {
-    const appData = process.env["APPDATA"];
-    const localAppData = process.env["LOCALAPPDATA"];
-    const pnpmHome = process.env["PNPM_HOME"];
-    const voltaHome = process.env["VOLTA_HOME"];
-    const nvmSymlink = process.env["NVM_SYMLINK"];
-    const programFiles = process.env["ProgramFiles"];
-    if (appData) dirs.push(join(appData, "npm"));
-    if (localAppData) {
-      dirs.push(join(localAppData, "pnpm"));
-      dirs.push(join(localAppData, "Volta", "bin"));
-      dirs.push(join(localAppData, "Programs", "nodejs"));
-      dirs.push(join(localAppData, "agy", "bin"));
-    }
-    if (pnpmHome) dirs.push(pnpmHome);
-    if (voltaHome) dirs.push(join(voltaHome, "bin"));
-    if (nvmSymlink) dirs.push(nvmSymlink);
-    if (programFiles) dirs.push(join(programFiles, "nodejs"));
-    if (home) {
-      dirs.push(join(home, ".npm-global"));
-      dirs.push(join(home, ".local", "bin"));
-      dirs.push(join(home, ".opencode", "bin"));
-    }
-  } else if (home) {
-    dirs.push(
-      join(home, ".npm-global", "bin"),
-      join(home, ".local", "bin"),
-      join(home, ".pnpm-global", "bin"),
-      join(home, ".opencode", "bin"),
-      "/usr/local/bin",
-      "/opt/homebrew/bin"
-    );
-  }
-  return dirs;
-}
-
 function readJsonStringFieldSafe(filePath: string, field: string): string | undefined {
   try {
     if (!existsSync(filePath)) return undefined;
@@ -162,17 +131,21 @@ function readJsonStringFieldSafe(filePath: string, field: string): string | unde
   return undefined;
 }
 
-function resolveDshHomeDirForCurator(env: Record<string, string | undefined>): string | undefined {
+export function resolveDshHomeDirForCurator(
+  env: Record<string, string | undefined>,
+  homeDirOverride?: string,
+  platform: NodeJS.Platform = process.platform
+): string | undefined {
   const explicit = env["DSH_HOME"]?.trim();
   if (explicit && existsSync(explicit)) {
     return explicit;
   }
-  const home = homedir();
+  const home = homeDirOverride ?? homedir();
   const dotDsh = join(home, ".dsh");
   const configBaseDir =
-    process.platform === "win32"
+    platform === "win32"
       ? env["APPDATA"]?.trim() || join(home, "AppData", "Roaming")
-      : process.platform === "darwin"
+      : platform === "darwin"
         ? join(home, "Library", "Application Support")
         : env["XDG_CONFIG_HOME"]?.trim() || join(home, ".config");
 
@@ -244,7 +217,7 @@ function attachSafePipeErrorGuards(child: ChildProcess): void {
   });
 }
 
-function applyExplicitEnvOverrides(
+export function applyExplicitEnvOverrides(
   baseEnv: Record<string, string>,
   envOverrides?: Record<string, string | undefined>
 ): Record<string, string> {
@@ -279,7 +252,7 @@ export async function resolveObsidianCuratorInvocation(input: {
   readonly model?: string;
   readonly cwd: string;
 }): Promise<ObsidianCuratorInvocation | { readonly unsupportedReason: string }> {
-  const extraDirs = getCuratorCliExtraSearchDirs();
+  const extraDirs = getDefaultCliExtraDirs();
   const display = formatProviderDisplay(input.provider);
   const model = input.model?.trim() || undefined;
 
@@ -440,6 +413,7 @@ export async function resolveObsidianCuratorInvocation(input: {
       }
       return {
         mode: "acp-single-turn",
+        provider: "antigravity",
         executablePath: exe,
         args: ["acp"],
         acpPrompt: input.prompt,
@@ -627,6 +601,21 @@ export function runHeadlessAcpSingleTurn(
   return new Promise((resolveOutcome) => {
     if (signal.aborted) {
       resolveOutcome({ ok: false, error: "已超时中止" });
+      return;
+    }
+
+    // Defense-in-depth: never spawn headless personal Antigravity (`agy acp`)
+    // without an explicit policy-approved token from `AntigravityPolicyGuard`.
+    if (
+      invocation.policyApproved !== true &&
+      ((invocation.provider !== undefined && isAntigravityProvider(invocation.provider)) ||
+        isAntigravityProvider(invocation.label))
+    ) {
+      resolveOutcome({
+        ok: false,
+        error:
+          "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 无头启动 Antigravity（agy acp）必须先通过订阅编排策略守卫放行。"
+      });
       return;
     }
 
@@ -873,6 +862,11 @@ export function runHeadlessAcpSingleTurn(
       method: "initialize",
       params: {
         protocolVersion: 1,
+        clientInfo: {
+          name: BRAND.appSlug,
+          title: BRAND.appName,
+          version: DEFAULT_APP_VERSION
+        },
         clientCapabilities: {}
       }
     });
@@ -912,6 +906,34 @@ export function createChiefObsidianAgentCurator(
       return null;
     }
 
+    let policyApproved = false;
+    if (isAntigravityProvider(resolvedProvider)) {
+      if (!options.policyGuard) {
+        return {
+          items: [],
+          curatorLabel,
+          warnings: [
+            `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 使用 ${display} 执行无头 Obsidian 策展前需通过订阅编排策略守卫并签署免责协议（/settings/providers#subscription-risk-waiver），已自动降级为本地结构化语义提炼。`
+          ]
+        };
+      }
+      const guardDecision = options.policyGuard.evaluateDispatch({
+        callerKind: "internal_script",
+        targetProvider: resolvedProvider,
+        ...(resolvedModel ? { targetModelId: resolvedModel } : {})
+      });
+      if (!guardDecision.allowed || guardDecision.mode !== "send") {
+        return {
+          items: [],
+          curatorLabel,
+          warnings: [
+            `${guardDecision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${guardDecision.reason}，已自动降级为本地结构化语义提炼。`
+          ]
+        };
+      }
+      policyApproved = true;
+    }
+
     const prompt = buildObsidianCurationPrompt({
       secretaryName,
       defaultNamespace,
@@ -933,10 +955,15 @@ export function createChiefObsidianAgentCurator(
       };
     }
 
+    const effectiveInvocation: ObsidianCuratorInvocation =
+      policyApproved && invocationOrUnsupported.policyApproved !== true
+        ? { ...invocationOrUnsupported, policyApproved: true }
+        : invocationOrUnsupported;
+
     const outcome =
-      invocationOrUnsupported.mode === "acp-single-turn"
-        ? await runAcp(invocationOrUnsupported, signal)
-        : await runCli(invocationOrUnsupported, signal);
+      effectiveInvocation.mode === "acp-single-turn"
+        ? await runAcp(effectiveInvocation, signal)
+        : await runCli(effectiveInvocation, signal);
 
     if (!outcome.ok || !outcome.output) {
       const reason = outcome.error

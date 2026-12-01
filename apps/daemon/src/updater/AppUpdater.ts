@@ -1579,6 +1579,10 @@ export class AppUpdater {
   private policy: UpdatePolicyConfig;
   private checking = false;
   private downloading = false;
+  private activeDownloadPromise: Promise<UpdateDownloadResult> | null = null;
+  private readonly activeDownloadProgressListeners = new Set<
+    (progress: UpdateDownloadProgress) => void
+  >();
   private installState: UpdateInstallState = "idle";
   private progress: UpdateDownloadProgress | null = null;
   private lastCheck: UpdateCheckResult | null = null;
@@ -2231,6 +2235,50 @@ export class AppUpdater {
   async downloadUpdate(
     options?: DownloadUpdateOptions
   ): Promise<UpdateDownloadResult> {
+    const progressListener = options?.onProgress;
+    if (progressListener !== undefined) {
+      this.activeDownloadProgressListeners.add(progressListener);
+    }
+
+    if (this.activeDownloadPromise !== null) {
+      try {
+        return await this.activeDownloadPromise;
+      } finally {
+        if (progressListener !== undefined) {
+          this.activeDownloadProgressListeners.delete(progressListener);
+        }
+      }
+    }
+
+    const run = this.performDownloadUpdate(options).finally(() => {
+      if (this.activeDownloadPromise === run) {
+        this.activeDownloadPromise = null;
+      }
+      this.activeDownloadProgressListeners.clear();
+    });
+    this.activeDownloadPromise = run;
+    try {
+      return await run;
+    } finally {
+      if (progressListener !== undefined) {
+        this.activeDownloadProgressListeners.delete(progressListener);
+      }
+    }
+  }
+
+  private notifyActiveDownloadProgress(progress: UpdateDownloadProgress): void {
+    for (const listener of Array.from(this.activeDownloadProgressListeners)) {
+      try {
+        listener(progress);
+      } catch {
+        // Isolate subscriber exceptions so active download continues cleanly.
+      }
+    }
+  }
+
+  private async performDownloadUpdate(
+    options?: DownloadUpdateOptions
+  ): Promise<UpdateDownloadResult> {
     this.downloading = true;
     this.installState = "downloading";
     this.lastError = null;
@@ -2388,7 +2436,7 @@ export class AppUpdater {
           this.emitEvent(sseType, sseError);
         }
 
-        options?.onProgress?.(prog);
+        this.notifyActiveDownloadProgress(prog);
       };
 
       const emitInitialHandshakeProgress = (asset: UpdateAssetInfo) => {
@@ -2445,7 +2493,7 @@ export class AppUpdater {
         };
         this.progress = readyProgress;
         this.emitEvent("ready");
-        options?.onProgress?.(readyProgress);
+        this.notifyActiveDownloadProgress(readyProgress);
         return result;
       } catch (primaryError) {
         if (primaryError instanceof UpdateIntegrityError) {
@@ -2583,7 +2631,7 @@ export class AppUpdater {
         };
         this.progress = readyProgress;
         this.emitEvent("ready");
-        options?.onProgress?.(readyProgress);
+        this.notifyActiveDownloadProgress(readyProgress);
         return fallbackResult;
       }
     } catch (err) {

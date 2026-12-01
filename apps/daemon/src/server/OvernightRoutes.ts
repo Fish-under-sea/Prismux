@@ -22,6 +22,7 @@ import {
   AntigravityGuardDeniedError,
   type AntigravityPolicyGuard,
 } from "../security/AntigravityPolicyGuard.js";
+import { getDefaultCliExtraDirs } from "../system/CliBinaryDiscovery.js";
 import {
   buildSafeCliSpawnSpec,
   decodeWindowsProcessOutput,
@@ -1956,41 +1957,7 @@ function createPkceChallenge(verifier: string): string {
 }
 
 export function getAgentMailCliSearchDirs(): string[] {
-  const dirs: string[] = [];
-  const home = NodeOS.homedir();
-  if (process.platform === "win32") {
-    const appData = process.env["APPDATA"];
-    const localAppData = process.env["LOCALAPPDATA"];
-    const pnpmHome = process.env["PNPM_HOME"];
-    const voltaHome = process.env["VOLTA_HOME"];
-    const nvmSymlink = process.env["NVM_SYMLINK"];
-    const programFiles = process.env["ProgramFiles"];
-    if (appData) dirs.push(NodePath.join(appData, "npm"));
-    if (localAppData) {
-      dirs.push(NodePath.join(localAppData, "pnpm"));
-      dirs.push(NodePath.join(localAppData, "Volta", "bin"));
-      dirs.push(NodePath.join(localAppData, "Programs", "nodejs"));
-    }
-    if (pnpmHome) dirs.push(pnpmHome);
-    if (voltaHome) dirs.push(NodePath.join(voltaHome, "bin"));
-    if (nvmSymlink) dirs.push(nvmSymlink);
-    if (programFiles) dirs.push(NodePath.join(programFiles, "nodejs"));
-    if (home) {
-      dirs.push(NodePath.join(home, "AppData", "Roaming", "npm"));
-      dirs.push(NodePath.join(home, "AppData", "Local", "pnpm"));
-      dirs.push(NodePath.join(home, ".npm-global"));
-      dirs.push(NodePath.join(home, ".local", "bin"));
-    }
-  } else if (home) {
-    dirs.push(
-      NodePath.join(home, ".npm-global", "bin"),
-      NodePath.join(home, ".local", "bin"),
-      NodePath.join(home, ".pnpm-global", "bin"),
-      "/usr/local/bin",
-      "/opt/homebrew/bin",
-    );
-  }
-  return dirs;
+  return getDefaultCliExtraDirs(process.env, process.platform, NodeOS.homedir());
 }
 
 function defaultFindAgentMailCli(): string | null {

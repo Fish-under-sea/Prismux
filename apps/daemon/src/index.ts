@@ -1,5 +1,17 @@
-import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -466,6 +478,7 @@ export class PrismuxDaemon {
       chiefManager: this.chiefManager,
       memoryStore: this.memoryStore,
       dispatchHub: this.dispatchHub,
+      policyGuard: this.subscriptionOrchestrationGuard,
     });
 
     this.pairingManager = new PairingManager({
@@ -547,6 +560,7 @@ export class PrismuxDaemon {
       officialCatalogPath: options.officialCatalogPath,
       chiefManager: this.chiefManager,
       handoffEngine: this.handoffEngine,
+      policyGuard: this.subscriptionOrchestrationGuard,
       t3RpcClient: this.coreRpcClient,
       memoryStore: this.memoryStore,
       memoryDbPath: join(options.dataDir, "data", "memory.db"),
@@ -707,10 +721,59 @@ export class PrismuxDaemon {
       return;
     }
     const keyFilePath = join(this.options.dataDir, PLUGIN_MASTER_KEY_FILENAME);
-    if (!existsSync(keyFilePath)) {
-      mkdirSync(this.options.dataDir, { recursive: true });
-      writeFileSync(keyFilePath, this.pluginMasterKey);
-      chmodSync(keyFilePath, 0o600);
+    if (existsSync(keyFilePath)) {
+      return;
+    }
+    mkdirSync(this.options.dataDir, { recursive: true });
+    const tmpPath = join(
+      this.options.dataDir,
+      `.tmp-${PLUGIN_MASTER_KEY_FILENAME}-${process.pid}-${randomUUID()}`,
+    );
+    let fd: number | undefined;
+    try {
+      fd = openSync(tmpPath, "wx", 0o600);
+      writeSync(fd, this.pluginMasterKey);
+      fsyncSync(fd);
+      closeSync(fd);
+      fd = undefined;
+      try {
+        chmodSync(tmpPath, 0o600);
+      } catch {
+        // Best-effort POSIX permission lock on Windows.
+      }
+      try {
+        linkSync(tmpPath, keyFilePath);
+      } catch (linkErr: unknown) {
+        const code = (linkErr as { code?: unknown })?.code;
+        if (code === "EEXIST") {
+          return;
+        }
+        try {
+          writeFileSync(keyFilePath, this.pluginMasterKey, { flag: "wx", mode: 0o600 });
+          try {
+            chmodSync(keyFilePath, 0o600);
+          } catch {
+            // Best-effort POSIX permission lock on Windows.
+          }
+        } catch (wxErr: unknown) {
+          if ((wxErr as { code?: unknown })?.code !== "EEXIST") {
+            throw wxErr;
+          }
+        }
+      }
+    } finally {
+      if (fd !== undefined) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore close error
+        }
+      }
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup error
+      }
     }
   }
 

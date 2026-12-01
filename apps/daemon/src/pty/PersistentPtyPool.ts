@@ -1,8 +1,8 @@
 import { Buffer } from "node:buffer";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { StringDecoder } from "node:string_decoder";
 import type {
@@ -20,6 +20,7 @@ const DEFAULT_PTY_ROWS = 30;
 const KILL_GRACE_PERIOD_MS = 1500;
 const KILL_FORCE_CLOSE_TIMEOUT_MS = 3000;
 const DEFAULT_DEAD_SESSION_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+const FRAME_QUEUE_COMPACT_HEAD = 4096;
 
 export interface PersistentPtyPoolOptions {
   ringBufferBytes?: number;
@@ -102,6 +103,7 @@ interface PtySessionState {
   alive: boolean;
   ringBufferBytes: number;
   frames: StoredPtyFrame[];
+  frameHead: number;
   bufferBytes: number;
   droppedBytes: number;
   lastSeq: number;
@@ -636,30 +638,42 @@ export class PersistentPtyPool {
     state.lastSeq += 1;
     const seq = state.lastSeq;
     const timestamp = Date.now();
-    const rawBuf = Buffer.from(data, "utf8");
+    const rawBytes = Buffer.byteLength(data, "utf8");
     const limit = state.ringBufferBytes;
 
     let storedData = data;
-    let storedBytes = rawBuf.length;
+    let storedBytes = rawBytes;
 
-    if (rawBuf.length > limit) {
-      for (const existing of state.frames) {
-        state.droppedBytes += existing.byteLength;
-      }
+    if (rawBytes > limit) {
+      state.droppedBytes += state.bufferBytes;
       state.frames.length = 0;
+      state.frameHead = 0;
       state.bufferBytes = 0;
 
+      const rawBuf = Buffer.from(data, "utf8");
       const tailBuf = sliceUtf8Tail(rawBuf, limit);
       state.droppedBytes += rawBuf.length - tailBuf.length;
       storedData = tailBuf.toString("utf8");
       storedBytes = tailBuf.length;
     } else {
-      while (state.bufferBytes + storedBytes > limit && state.frames.length > 0) {
-        const oldest = state.frames.shift();
+      while (state.bufferBytes + storedBytes > limit && state.frameHead < state.frames.length) {
+        const oldest = state.frames[state.frameHead];
+        state.frames[state.frameHead] = undefined as unknown as StoredPtyFrame;
+        state.frameHead += 1;
         if (oldest !== undefined) {
           state.bufferBytes -= oldest.byteLength;
           state.droppedBytes += oldest.byteLength;
         }
+      }
+      if (state.frameHead >= state.frames.length) {
+        state.frames.length = 0;
+        state.frameHead = 0;
+      } else if (
+        state.frameHead >= FRAME_QUEUE_COMPACT_HEAD &&
+        state.frameHead * 2 >= state.frames.length
+      ) {
+        state.frames = state.frames.slice(state.frameHead);
+        state.frameHead = 0;
       }
     }
 
@@ -673,9 +687,17 @@ export class PersistentPtyPool {
     state.bufferBytes += storedBytes;
     state.lastActivityAt = timestamp;
 
-    for (const subscriber of Array.from(state.subscribers)) {
-      if (subscriber.active) {
-        subscriber.deliver({ ...frame });
+    if (state.subscribers.size === 1) {
+      for (const subscriber of state.subscribers) {
+        if (subscriber.active) {
+          subscriber.deliver({ ...frame });
+        }
+      }
+    } else if (state.subscribers.size > 1) {
+      for (const subscriber of Array.from(state.subscribers)) {
+        if (subscriber.active) {
+          subscriber.deliver({ ...frame });
+        }
       }
     }
 
@@ -694,11 +716,32 @@ export class PersistentPtyPool {
       };
     }
 
-    const firstFrame = state.frames[0];
+    const head = state.frameHead;
+    const totalLen = state.frames.length;
+    const firstFrame = head < totalLen ? state.frames[head] : undefined;
     const oldestSeq = firstFrame !== undefined ? firstFrame.frame.seq : 0;
-    const frames = state.frames
-      .filter((entry) => entry.frame.seq > fromSeq)
-      .map((entry) => ({ ...entry.frame }));
+
+    let lo = head;
+    let hi = totalLen;
+    if (fromSeq > 0 && head < totalLen) {
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const entry = state.frames[mid];
+        if (entry !== undefined && entry.frame.seq <= fromSeq) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+    }
+
+    const frames: PtyReplayFrame[] = [];
+    for (let i = lo; i < totalLen; i += 1) {
+      const entry = state.frames[i];
+      if (entry !== undefined) {
+        frames.push({ ...entry.frame });
+      }
+    }
 
     return {
       frames,
@@ -856,14 +899,49 @@ export class PersistentPtyPool {
     let forceCloseTimer: ReturnType<typeof setTimeout> | undefined;
 
     try {
-      try {
-        child.kill(signal as NodeJS.Signals | number);
-      } catch {
-        child.kill();
+      if (process.platform === "win32" && typeof child.pid === "number" && child.pid > 0) {
+        execFile(
+          "taskkill",
+          ["/pid", String(child.pid), "/T", "/F"],
+          { windowsHide: true },
+          (err) => {
+            if (err && state.child !== undefined && state.alive) {
+              try {
+                child.kill(signal as NodeJS.Signals | number);
+              } catch {
+                try {
+                  child.kill();
+                } catch {
+                  // Process may have exited concurrently.
+                }
+              }
+            }
+          }
+        );
+      } else {
+        try {
+          child.kill(signal as NodeJS.Signals | number);
+        } catch {
+          child.kill();
+        }
       }
 
       graceTimer = setTimeout(() => {
         if (state.child !== undefined && state.alive) {
+          if (
+            process.platform === "win32" &&
+            typeof state.child.pid === "number" &&
+            state.child.pid > 0
+          ) {
+            execFile(
+              "taskkill",
+              ["/pid", String(state.child.pid), "/T", "/F"],
+              { windowsHide: true },
+              () => {
+                // Best-effort process tree termination on grace escalation.
+              }
+            );
+          }
           try {
             state.child.kill("SIGKILL");
           } catch {
@@ -917,6 +995,7 @@ export class PersistentPtyPool {
       };
     }
 
+    const realRepoRoot = await realpath(normalizedRoot).catch(() => normalizedRoot);
     const dirNames: string[] = [];
     for (const entry of entries) {
       const fullPath = join(worktreesRoot, entry.name);
@@ -924,12 +1003,23 @@ export class PersistentPtyPool {
         dirNames.push(entry.name);
       } else if (entry.isSymbolicLink()) {
         try {
-          const targetStat = await stat(fullPath);
+          const resolvedTarget = await realpath(fullPath);
+          const relToRepo = relative(realRepoRoot, resolvedTarget);
+          if (
+            relToRepo.length === 0 ||
+            relToRepo === ".." ||
+            relToRepo.startsWith("../") ||
+            relToRepo.startsWith("..\\") ||
+            isAbsolute(relToRepo)
+          ) {
+            continue;
+          }
+          const targetStat = await stat(resolvedTarget);
           if (targetStat.isDirectory()) {
             dirNames.push(entry.name);
           }
         } catch {
-          // Ignore broken symlinks.
+          // Ignore broken or escaping symlinks.
         }
       }
     }
@@ -1050,6 +1140,7 @@ export class PersistentPtyPool {
       ...(init.alive ? {} : { deadAt: now }),
       ringBufferBytes: init.ringBufferBytes,
       frames: [],
+      frameHead: 0,
       bufferBytes: 0,
       droppedBytes: 0,
       lastSeq: 0,

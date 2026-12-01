@@ -1,15 +1,41 @@
 #!/usr/bin/env node
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { BRAND } from "@prismux/protocol";
+import { BRAND, DEFAULT_APP_VERSION } from "@prismux/protocol";
 import { resolvePortableDataDir } from "@prismux/sync-vault";
-import {
-  PrismuxDaemon,
-  resolveDaemonPackageVersion,
-  sanitizeProviderEnv
-} from "./index.js";
+
+function resolveDaemonPackageVersionFast(): string {
+  let cursor = dirname(fileURLToPath(import.meta.url));
+  for (let depth = 0; depth < 4; depth += 1) {
+    const pkgPath = join(cursor, "package.json");
+    if (existsSync(pkgPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+          name?: unknown;
+          version?: unknown;
+        };
+        if (
+          (parsed.name === "@prismux/daemon" || parsed.name === "prismux-daemon") &&
+          typeof parsed.version === "string" &&
+          parsed.version.trim().length > 0
+        ) {
+          return parsed.version.trim();
+        }
+      } catch {
+        // continue walking up
+      }
+    }
+    const parent = resolve(cursor, "..");
+    if (parent === cursor) {
+      break;
+    }
+    cursor = parent;
+  }
+  return DEFAULT_APP_VERSION;
+}
 
 export interface DaemonCliParsedArgs {
   command: "start" | "help" | "version";
@@ -208,10 +234,13 @@ export async function runDaemonCli(
   }
 
   if (parsed.command === "version") {
-    process.stdout.write(`${BRAND.appSlug} ${resolveDaemonPackageVersion()}\n`);
+    process.stdout.write(`${BRAND.appSlug} ${resolveDaemonPackageVersionFast()}\n`);
     return 0;
   }
 
+  // Defer importing the full daemon runtime graph until `start` actually runs so
+  // `--help` / `--version` stay on a zero-heavy-import fast path.
+  const { PrismuxDaemon, sanitizeProviderEnv } = await import("./index.js");
   sanitizeProviderEnv(process.env);
 
   let resolveShutdown: (() => void) | undefined;

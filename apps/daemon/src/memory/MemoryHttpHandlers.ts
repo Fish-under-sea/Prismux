@@ -10,6 +10,7 @@ import {
 import {
   MEMORY_KINDS,
   isScopeAllowedForNamespace,
+  isStrictQqGroupScope,
   isValidMemoryNamespace,
   type CallerScope,
   type MemoryKind,
@@ -69,7 +70,6 @@ export interface MemoryHttpServiceOptions {
   pairingManager?: PairingManager;
 }
 
-const QQ_GROUP_SCOPE_RE = /^qq_group:[a-zA-Z0-9_-]+$/;
 const MAX_LAST_HIT_SUMMARIES = 8;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -363,7 +363,7 @@ export class MemoryHttpService {
     }
     const requestedScope =
       typeof rawBody["callerScope"] === "string" ? rawBody["callerScope"].trim() : "";
-    if (!QQ_GROUP_SCOPE_RE.test(requestedScope)) {
+    if (!isStrictQqGroupScope(requestedScope)) {
       throw new MemoryRouteError(
         400,
         "INVALID_PARAMS",

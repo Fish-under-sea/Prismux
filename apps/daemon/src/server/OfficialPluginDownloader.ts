@@ -4,6 +4,7 @@ import * as https from "node:https";
 import { ChecksumMismatchError } from "@prismux/cordis-kernel";
 import {
   UPDATE_ENDPOINTS,
+  getOfficialPluginArchiveNames,
   type NetworkRoutePreference,
   type OfficialPluginCatalog,
   type OfficialPluginCatalogEntry
@@ -124,14 +125,7 @@ export function getOfficialPluginCandidateAssetNames(
   pluginId: string,
   version: string
 ): string[] {
-  const cleanId = pluginId.trim();
-  const canonicalName = cleanId.startsWith("prismux-plugin-")
-    ? `${cleanId}-${version}.wb-plugin`
-    : `prismux-plugin-${cleanId}-${version}.wb-plugin`;
-  const legacyName = `${cleanId}-${version}.wb-plugin`;
-  return canonicalName === legacyName
-    ? [canonicalName]
-    : [canonicalName, legacyName];
+  return getOfficialPluginArchiveNames(pluginId, version);
 }
 
 export function buildOfficialPluginReleaseUrls(

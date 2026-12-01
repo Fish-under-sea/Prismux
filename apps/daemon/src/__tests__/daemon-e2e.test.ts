@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -16,6 +16,8 @@ import type {
   PtySessionDescriptor
 } from "@prismux/protocol";
 import { WebSocket, WebSocketServer } from "ws";
+import { isTransientPipeError } from "../cli.js";
+import { PrismuxDaemon } from "../index.js";
 
 interface DaemonReadyPayload {
   port: number;
@@ -507,4 +509,94 @@ test("daemon CLI end-to-end: auth/pairing, T3 bridge, PTY reconnect lossless rep
     )
   ]);
   assert.equal(exitOutcome.code, 0);
+});
+
+test("cli.ts isTransientPipeError matrix, --help/--version fast-path, WS 4 MiB maxPayload close 1009, and atomic credentials-master.key", async (t) => {
+  // 1. isTransientPipeError matrix
+  for (const code of [
+    "EPIPE",
+    "ECONNRESET",
+    "ERR_STREAM_DESTROYED",
+    "ERR_STREAM_WRITE_AFTER_END"
+  ]) {
+    assert.equal(
+      isTransientPipeError(Object.assign(new Error(`boom ${code}`), { code })),
+      true,
+      `${code} must be classified as transient pipe error`
+    );
+  }
+  assert.equal(isTransientPipeError(new TypeError("cannot read properties of undefined")), false);
+  assert.equal(isTransientPipeError(null), false);
+  assert.equal(isTransientPipeError("EPIPE"), false);
+
+  // 2. CLI --help and --version zero-heavy-import fast-path
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const cliPath = resolve(testDir, "..", "cli.js");
+  for (const flag of ["--help", "--version"]) {
+    const out = await new Promise<{ code: number | null; stdout: string }>((res, rej) => {
+      const child = spawn(process.execPath, [cliPath, flag], {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true
+      });
+      let stdout = "";
+      child.stdout.on("data", (c: Buffer) => {
+        stdout += c.toString("utf8");
+      });
+      child.on("error", rej);
+      child.on("close", (code) => res({ code, stdout }));
+    });
+    assert.equal(out.code, 0, `${flag} should exit 0`);
+    assert.ok(out.stdout.trim().length > 0, `${flag} should print output`);
+  }
+
+  // 3. Atomic credentials-master.key creation (no leftover .tmp-*) + preserved across restarts + WS maxPayload 4 MiB guard
+  const dataDir = mkdtempSync(join(tmpdir(), "prismux-daemon-hardening-"));
+  t.after(() => {
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const daemon = new PrismuxDaemon({
+    headless: true,
+    dataDir,
+    authToken: "hardening-owner-token",
+    disableAutoUpdateCheck: true
+  });
+  const ready = await daemon.start();
+  try {
+    const keyPath = join(dataDir, "credentials-master.key");
+    assert.equal(existsSync(keyPath), true);
+    const keyBytes = readFileSync(keyPath);
+    assert.equal(keyBytes.byteLength, 32);
+    const leftovers = readdirSync(dataDir).filter((f) => f.startsWith(".tmp-"));
+    assert.equal(leftovers.length, 0, "Atomic key persistence must leave zero .tmp-* files");
+
+    // Send a 5 MiB WS message (> 4 MiB maxPayload) -> server closes socket with 1009 while daemon stays alive.
+    const ws = await connectWs(`${ready.wsUrl}?token=${encodeURIComponent("hardening-owner-token")}`);
+    const closeCode = await new Promise<number>((resolveClose) => {
+      ws.once("close", (code) => resolveClose(code));
+      ws.send("x".repeat(5 * 1024 * 1024));
+    });
+    assert.equal(closeCode, 1009, `Expected WS close code 1009 for oversized frame, got ${closeCode}`);
+
+    // Daemon HTTP health must remain 200 OK after oversized WS frame rejection.
+    const healthRes = await fetch(`${ready.httpUrl}/health`);
+    assert.equal(healthRes.status, 200);
+  } finally {
+    await daemon.stop();
+  }
+
+  // Restarting daemon against same dataDir must preserve existing credentials-master.key byte-for-byte.
+  const keyBeforeRestart = readFileSync(join(dataDir, "credentials-master.key"));
+  const daemon2 = new PrismuxDaemon({
+    headless: true,
+    dataDir,
+    authToken: "hardening-owner-token",
+    disableAutoUpdateCheck: true
+  });
+  await daemon2.start();
+  try {
+    assert.deepEqual(readFileSync(join(dataDir, "credentials-master.key")), keyBeforeRestart);
+  } finally {
+    await daemon2.stop();
+  }
 });

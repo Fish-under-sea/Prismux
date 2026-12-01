@@ -933,3 +933,72 @@ test("createDefaultOvernightCodingExecutor preserves native CLI identity, hard-b
     (err: unknown) => err instanceof OvernightTaskCancelledError,
   );
 });
+
+test("OvernightFactory default coding executor survives immediate-exit subprocess EPIPE and keeps event loop responsive during async git", async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), "prismux-factory-epipe-"));
+  tempDirs.push(rootDir);
+
+  const repoDir = join(rootDir, "epipe-repo");
+  mkdirSync(repoDir, { recursive: true });
+  runGitRepo(repoDir, ["init", "-b", "main"]);
+  runGitRepo(repoDir, ["config", "user.name", "Exec Test"]);
+  runGitRepo(repoDir, ["config", "user.email", "exec@prismux.local"]);
+  writeFileSync(join(repoDir, "readme.md"), "# Init\n", "utf8");
+  runGitRepo(repoDir, ["add", "readme.md"]);
+  runGitRepo(repoDir, ["commit", "-m", "init"]);
+
+  // Immediate-exit subprocess EPIPE immunity via real defaultSpawnAgentCli writing huge prompt to stdin.
+  const immediateExitBin = join(
+    rootDir,
+    process.platform === "win32" ? "immediate-exit.cmd" : "immediate-exit.sh",
+  );
+  writeFileSync(
+    immediateExitBin,
+    process.platform === "win32"
+      ? "@echo off\r\necho immediate-exit-epipe-err 1>&2\r\nexit /b 1\r\n"
+      : "#!/bin/sh\necho immediate-exit-epipe-err 1>&2\nexit 1\n",
+    { mode: 0o755 },
+  );
+  const epipeExecutorCmd = createDefaultOvernightCodingExecutor({
+    timeoutMs: 10_000,
+    findExecutable: () => immediateExitBin,
+  });
+
+  const factory = new OvernightFactory({
+    worktreeBaseDir: join(rootDir, "wt"),
+    cleanupWorktree: true,
+    defaultRepoTarget: {
+      repoPath: repoDir,
+      testCommand: `"${process.execPath}" -e "process.exit(0)"`,
+    },
+    codingExecutor: epipeExecutorCmd,
+  });
+
+  // Track event-loop responsiveness while async git worktree operations execute.
+  let timerTicks = 0;
+  const tickTimer = setInterval(() => {
+    timerTicks += 1;
+  }, 5);
+  try {
+    await assert.rejects(
+      () =>
+        factory.runEmailPipeline(
+          {
+            messageId: "<epipe-resilience@qq.com>",
+            from: "owner@qq.com",
+            to: ["owner@qq.com"],
+            subject: "#factory Huge prompt EPIPE resilience",
+            textBody: "P".repeat(192 * 1024),
+          },
+          {
+            agentProvider: "codex",
+            maxSelfHealAttempts: 1,
+          },
+        ),
+      /immediate-exit-epipe-err|退出码|exit|失败/i,
+    );
+  } finally {
+    clearInterval(tickTimer);
+  }
+  assert.ok(timerTicks >= 1, "Event loop timers must continue ticking during async git operations");
+});

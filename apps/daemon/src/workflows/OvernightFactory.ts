@@ -1,13 +1,14 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { lstat as lstatAsync, readdir as readdirAsync, rm as rmAsync } from "node:fs/promises";
 import net from "node:net";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import process from "node:process";
 import { StringDecoder } from "node:string_decoder";
 import tls from "node:tls";
+import { promisify } from "node:util";
 import {
   DocumentCollector,
   ForwardIdentityGuard,
@@ -53,11 +54,14 @@ import {
   type WorktreeSandboxPolicy,
 } from "../sandbox/WorktreeSandbox.js";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
+import { getDefaultCliExtraDirs } from "../system/CliBinaryDiscovery.js";
 import {
   buildSafeCliSpawnSpec,
   decodeWindowsProcessOutput,
   findExecutableOnPath,
 } from "../system/WindowsEnvRefresh.js";
+
+const execFileAsync = promisify(execFile);
 
 export const OVERNIGHT_FACTORY_MILESTONE = "M5" as const;
 export const DEFAULT_STALE_FACTORY_WORKTREE_AGE_MS = 24 * 60 * 60 * 1000;
@@ -1479,44 +1483,6 @@ export class ImapIdleInboundAdapter implements MailInboundAdapter {
   }
 }
 
-function getCliExtraSearchDirs(): string[] {
-  const dirs: string[] = [];
-  const home = homedir();
-  if (process.platform === "win32") {
-    const appData = process.env["APPDATA"];
-    const localAppData = process.env["LOCALAPPDATA"];
-    const pnpmHome = process.env["PNPM_HOME"];
-    const voltaHome = process.env["VOLTA_HOME"];
-    const nvmSymlink = process.env["NVM_SYMLINK"];
-    const programFiles = process.env["ProgramFiles"];
-    if (appData) dirs.push(join(appData, "npm"));
-    if (localAppData) {
-      dirs.push(join(localAppData, "pnpm"));
-      dirs.push(join(localAppData, "Volta", "bin"));
-      dirs.push(join(localAppData, "Programs", "nodejs"));
-    }
-    if (pnpmHome) dirs.push(pnpmHome);
-    if (voltaHome) dirs.push(join(voltaHome, "bin"));
-    if (nvmSymlink) dirs.push(nvmSymlink);
-    if (programFiles) dirs.push(join(programFiles, "nodejs"));
-    if (home) {
-      dirs.push(join(home, ".npm-global"));
-      dirs.push(join(home, ".local", "bin"));
-      dirs.push(join(home, ".opencode", "bin"));
-    }
-  } else if (home) {
-    dirs.push(
-      join(home, ".npm-global", "bin"),
-      join(home, ".local", "bin"),
-      join(home, ".pnpm-global", "bin"),
-      join(home, ".opencode", "bin"),
-      "/usr/local/bin",
-      "/opt/homebrew/bin",
-    );
-  }
-  return dirs;
-}
-
 export interface DefaultOvernightCodingExecutorOptions {
   /** Per-attempt execution timeout in milliseconds (default 15 minutes). */
   timeoutMs?: number;
@@ -1821,7 +1787,7 @@ export function createDefaultOvernightCodingExecutor(
   const findExec =
     options.findExecutable ??
     ((cmds: readonly string[]) =>
-      findExecutableOnPath(cmds, { extraDirs: getCliExtraSearchDirs() }));
+      findExecutableOnPath(cmds, { extraDirs: getDefaultCliExtraDirs() }));
   const spawnRunner = options.spawnRunner ?? defaultSpawnAgentCli;
 
   return async (ctx: CodingAgentExecutionContext): Promise<CodingAgentExecutionResult> => {
@@ -2162,10 +2128,14 @@ export class OvernightFactory {
       // awaiting explicit human desktop confirmation and reply clearly via email.
       if (guardDecision.decision === "stage_draft_only") {
         const repoPath = stageA.repoTarget.repoPath;
-        const baseBranch = this.runGit(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"]).trim();
-        const baseCommitSha = this.runGit(repoPath, ["rev-parse", "HEAD"]).trim();
+        const [rawBaseBranch, rawBaseCommitSha] = await Promise.all([
+          this.runGit(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"]),
+          this.runGit(repoPath, ["rev-parse", "HEAD"]),
+        ]);
+        const baseBranch = rawBaseBranch.trim();
+        const baseCommitSha = rawBaseCommitSha.trim();
         mkdirSync(dirname(stageA.worktreePath), { recursive: true });
-        this.runGit(repoPath, [
+        await this.runGit(repoPath, [
           "worktree",
           "add",
           "-b",
@@ -2378,7 +2348,7 @@ export class OvernightFactory {
       );
 
       if (shouldCleanupWorktree && worktreeCreated) {
-        this.removeWorktree(stageA.repoTarget.repoPath, stageA.worktreePath);
+        await this.removeWorktree(stageA.repoTarget.repoPath, stageA.worktreePath);
         worktreeCleaned = true;
       }
 
@@ -2436,7 +2406,7 @@ export class OvernightFactory {
         worktreePathForCleanup !== undefined
       ) {
         try {
-          this.removeWorktree(targetRepoPathForCleanup, worktreePathForCleanup);
+          await this.removeWorktree(targetRepoPathForCleanup, worktreePathForCleanup);
         } catch {
           // Preserve original pipeline failure.
         }
@@ -2516,18 +2486,22 @@ export class OvernightFactory {
     );
   }
 
-  private resolveUniqueBranchName(repoPath: string, subject: string, timestampMs: number): string {
+  private async resolveUniqueBranchName(
+    repoPath: string,
+    subject: string,
+    timestampMs: number,
+  ): Promise<string> {
     const baseBranchName = buildFactoryBranchName(subject, timestampMs);
-    if (!this.doesGitBranchExist(repoPath, baseBranchName)) {
+    if (!(await this.doesGitBranchExist(repoPath, baseBranchName))) {
       return baseBranchName;
     }
     const suffix = randomUUID().slice(0, 4);
     return `${baseBranchName}-${suffix}`;
   }
 
-  private doesGitBranchExist(repoPath: string, branchName: string): boolean {
+  private async doesGitBranchExist(repoPath: string, branchName: string): Promise<boolean> {
     try {
-      this.runGit(repoPath, ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`]);
+      await this.runGit(repoPath, ["show-ref", "--verify", "--quiet", `refs/heads/${branchName}`]);
       return true;
     } catch {
       return false;
@@ -2602,7 +2576,7 @@ export class OvernightFactory {
       memoryHits.sort((a, b) => b.score - a.score);
     }
 
-    const branchName = this.resolveUniqueBranchName(
+    const branchName = await this.resolveUniqueBranchName(
       repoTarget.repoPath,
       email.subject,
       email.receivedAt ?? startedAt,
@@ -2704,11 +2678,15 @@ export class OvernightFactory {
     }
 
     const repoPath = stageA.repoTarget.repoPath;
-    const baseBranch = this.runGit(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"]).trim();
-    const baseCommitSha = this.runGit(repoPath, ["rev-parse", "HEAD"]).trim();
+    const [rawBaseBranch, rawBaseCommitSha] = await Promise.all([
+      this.runGit(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"]),
+      this.runGit(repoPath, ["rev-parse", "HEAD"]),
+    ]);
+    const baseBranch = rawBaseBranch.trim();
+    const baseCommitSha = rawBaseCommitSha.trim();
 
     mkdirSync(dirname(stageA.worktreePath), { recursive: true });
-    this.runGit(repoPath, [
+    await this.runGit(repoPath, [
       "worktree",
       "add",
       "-b",
@@ -2726,11 +2704,9 @@ export class OvernightFactory {
       worktreePath: stageA.worktreePath,
     });
 
-    const activeWorktreeBranch = this.runGit(stageA.worktreePath, [
-      "rev-parse",
-      "--abbrev-ref",
-      "HEAD",
-    ]).trim();
+    const activeWorktreeBranch = (
+      await this.runGit(stageA.worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"])
+    ).trim();
     if (
       activeWorktreeBranch === "main" ||
       activeWorktreeBranch === "master" ||
@@ -2822,7 +2798,18 @@ export class OvernightFactory {
           throw new Error(pre.feedback ?? `PreToolUse blocked write_file on ${resolved}`);
         }
         mkdirSync(dirname(resolved), { recursive: true });
-        writeFileSync(resolved, content, "utf8");
+        const tmpPath = `${resolved}.tmp-${process.pid}-${randomUUID()}`;
+        try {
+          writeFileSync(tmpPath, content, "utf8");
+          renameSync(tmpPath, resolved);
+        } catch (err) {
+          try {
+            rmSync(tmpPath, { force: true });
+          } catch {
+            // ignore cleanup failure
+          }
+          throw err;
+        }
         await this.hookBus.emit({
           event: "PostToolUse",
           sessionId,
@@ -2959,7 +2946,7 @@ export class OvernightFactory {
     }
 
     // Stage ONLY concrete changed/untracked files inside worktree (never `git add .` / `-A`).
-    const filesToStage = this.collectGitChangedPaths(stageA.worktreePath);
+    const filesToStage = await this.collectGitChangedPaths(stageA.worktreePath);
     if (filesToStage.length === 0) {
       if (runOptions?.allowNoFileChanges === true) {
         return {
@@ -2982,15 +2969,18 @@ export class OvernightFactory {
       );
     }
 
-    this.runGit(stageA.worktreePath, ["add", "--", ...filesToStage]);
+    await this.runGit(stageA.worktreePath, ["add", "--", ...filesToStage]);
 
     const commitMessage = `feat(factory): ${stageA.handoff.summary.goal.slice(0, 72).replace(/\r?\n/g, " ")}`;
-    const commitArgs = this.buildGitCommitArgs(stageA.worktreePath, commitMessage);
-    this.runGit(stageA.worktreePath, commitArgs);
+    const commitArgs = await this.buildGitCommitArgs(stageA.worktreePath, commitMessage);
+    await this.runGit(stageA.worktreePath, commitArgs);
 
-    const commitSha = this.runGit(stageA.worktreePath, ["rev-parse", "HEAD"]).trim();
-    const diff = this.runGit(stageA.worktreePath, ["diff", "HEAD~1"]);
-    const changedFiles = this.collectDiffStats(stageA.worktreePath);
+    const [rawCommitSha, diff, changedFiles] = await Promise.all([
+      this.runGit(stageA.worktreePath, ["rev-parse", "HEAD"]),
+      this.runGit(stageA.worktreePath, ["diff", "HEAD~1"]),
+      this.collectDiffStats(stageA.worktreePath),
+    ]);
+    const commitSha = rawCommitSha.trim();
 
     return {
       baseBranch,
@@ -3317,28 +3307,39 @@ export class OvernightFactory {
     };
   }
 
-  private runGit(cwd: string, args: string[]): string {
-    return execFileSync("git", args, {
+  private async runGit(cwd: string, args: string[]): Promise<string> {
+    const { stdout } = await execFileAsync("git", args, {
       cwd,
       env: sanitizeChildEnv(process.env),
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       maxBuffer: 16 * 1024 * 1024,
     });
+    return stdout;
   }
 
-  private buildGitCommitArgs(worktreePath: string, message: string): string[] {
+  private async buildGitCommitArgs(worktreePath: string, message: string): Promise<string[]> {
     let hasName = false;
     let hasEmail = false;
     try {
-      hasName = this.runGit(worktreePath, ["config", "user.name"]).trim().length > 0;
+      const configRaw = await this.runGit(worktreePath, [
+        "config",
+        "--get-regexp",
+        "^user\\.(name|email)$",
+      ]);
+      for (const line of configRaw.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith("user.name ") && trimmed.slice("user.name ".length).trim().length > 0) {
+          hasName = true;
+        } else if (
+          trimmed.startsWith("user.email ") &&
+          trimmed.slice("user.email ".length).trim().length > 0
+        ) {
+          hasEmail = true;
+        }
+      }
     } catch {
       hasName = false;
-    }
-    try {
-      hasEmail = this.runGit(worktreePath, ["config", "user.email"]).trim().length > 0;
-    } catch {
       hasEmail = false;
     }
 
@@ -3353,17 +3354,15 @@ export class OvernightFactory {
     return args;
   }
 
-  private collectGitChangedPaths(worktreePath: string): string[] {
-    const raw = execFileSync(
-      "git",
-      ["-c", "core.quotePath=false", "status", "--porcelain=v1", "-z", "-uall"],
-      {
-        cwd: worktreePath,
-        env: sanitizeChildEnv(process.env),
-        encoding: "utf8",
-        windowsHide: true,
-      },
-    );
+  private async collectGitChangedPaths(worktreePath: string): Promise<string[]> {
+    const raw = await this.runGit(worktreePath, [
+      "-c",
+      "core.quotePath=false",
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "-uall",
+    ]);
 
     const tokens = raw.split("\0").filter((t) => t.length > 0);
     const files: string[] = [];
@@ -3385,9 +3384,11 @@ export class OvernightFactory {
     return [...new Set(files)];
   }
 
-  private collectDiffStats(worktreePath: string): FactoryChangedFileStat[] {
-    const numstatRaw = this.runGit(worktreePath, ["diff", "--numstat", "HEAD~1"]);
-    const nameStatusRaw = this.runGit(worktreePath, ["diff", "--name-status", "HEAD~1"]);
+  private async collectDiffStats(worktreePath: string): Promise<FactoryChangedFileStat[]> {
+    const [numstatRaw, nameStatusRaw] = await Promise.all([
+      this.runGit(worktreePath, ["diff", "--numstat", "HEAD~1"]),
+      this.runGit(worktreePath, ["diff", "--name-status", "HEAD~1"]),
+    ]);
 
     const statusByPath = new Map<string, FactoryChangedFileStat["status"]>();
     for (const line of nameStatusRaw.split(/\r?\n/)) {
@@ -3431,15 +3432,15 @@ export class OvernightFactory {
     return stats;
   }
 
-  private removeWorktree(repoPath: string, worktreePath: string): void {
+  private async removeWorktree(repoPath: string, worktreePath: string): Promise<void> {
     try {
-      this.runGit(repoPath, ["worktree", "remove", "--force", worktreePath]);
+      await this.runGit(repoPath, ["worktree", "remove", "--force", worktreePath]);
     } finally {
       if (existsSync(worktreePath)) {
         rmSync(worktreePath, { recursive: true, force: true });
       }
       try {
-        this.runGit(repoPath, ["worktree", "prune"]);
+        await this.runGit(repoPath, ["worktree", "prune"]);
       } catch {
         // Ignore prune failures.
       }

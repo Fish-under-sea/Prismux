@@ -1,5 +1,8 @@
 import {
   DEFAULT_CHIEF_SECRETARY_NAME,
+  formatQqGroupNamespace,
+  isAntigravityProvider,
+  parseQqGroupScope,
   type CallerScope,
   type MemoryNamespace,
   type MemoryQueryResponse,
@@ -8,6 +11,7 @@ import {
 } from "@prismux/protocol";
 import type { SqliteMemoryStore } from "@prismux/memory-core";
 import type { DesktopIpcDispatchHub } from "../dispatch/DesktopIpcDispatchHub.js";
+import type { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
 import {
   formatProviderDisplay,
   isSupportedObsidianCurationProvider,
@@ -36,6 +40,7 @@ export interface ChiefSecretaryResponderOptions {
   readonly chiefManager: ChiefThreadManager;
   readonly memoryStore?: SqliteMemoryStore;
   readonly dispatchHub?: DesktopIpcDispatchHub;
+  readonly policyGuard?: AntigravityPolicyGuard;
   readonly timeoutMs?: number;
   readonly resolveInvocation?: (input: {
     provider: ReturnType<ChiefThreadManager["getSlot"]>["activeProvider"];
@@ -55,9 +60,7 @@ export interface ChiefSecretaryResponderOptions {
 
 function isValidCallerScope(scope: string): scope is CallerScope {
   if (scope === "owner_chief") return true;
-  if (!scope.startsWith("qq_group:")) return false;
-  const groupId = scope.slice("qq_group:".length).trim();
-  return groupId.length > 0 && !/[\s/\\\0]/.test(groupId) && !groupId.includes("..");
+  return parseQqGroupScope(scope) !== null;
 }
 
 function sanitizeReplyText(raw: string): string {
@@ -80,6 +83,7 @@ export class ChiefSecretaryResponder {
   private readonly chiefManager: ChiefThreadManager;
   private readonly memoryStore?: SqliteMemoryStore;
   private readonly dispatchHub?: DesktopIpcDispatchHub;
+  private readonly policyGuard?: AntigravityPolicyGuard;
   private readonly timeoutMs: number;
   private readonly resolveInvocation: NonNullable<ChiefSecretaryResponderOptions["resolveInvocation"]>;
   private readonly runCli: NonNullable<ChiefSecretaryResponderOptions["runCli"]>;
@@ -91,6 +95,7 @@ export class ChiefSecretaryResponder {
     this.chiefManager = options.chiefManager;
     this.memoryStore = options.memoryStore;
     this.dispatchHub = options.dispatchHub;
+    this.policyGuard = options.policyGuard;
     this.timeoutMs = Math.max(5_000, options.timeoutMs ?? DEFAULT_CHIEF_REPLY_TIMEOUT_MS);
     this.resolveInvocation =
       options.resolveInvocation ?? ((input) => resolveObsidianCuratorInvocation(input));
@@ -166,11 +171,112 @@ export class ChiefSecretaryResponder {
       };
     }
 
-    const isGroupScope = callerScope.startsWith("qq_group:");
-    const groupId = isGroupScope ? callerScope.slice("qq_group:".length) : undefined;
+    const groupId = parseQqGroupScope(callerScope) ?? undefined;
+    const isGroupScope = groupId !== undefined;
     const lockedNamespace: MemoryNamespace | undefined = groupId
-      ? (`social/qq-group-${groupId}` as MemoryNamespace)
+      ? formatQqGroupNamespace(groupId)
       : undefined;
+
+    // AGY P0 #2 compliance guard: personal Antigravity (AGY) MUST NEVER run headless
+    // for external QQ group messages or bypass `draft_only` confirmation on QQ private chats.
+    let policyApproved = false;
+    if (isAntigravityProvider(slot.activeProvider)) {
+      if (isGroupScope) {
+        return {
+          ok: false,
+          reply: "",
+          secretaryName,
+          provider: slot.activeProvider,
+          model: slot.model,
+          error:
+            "AGY_UNATTENDED_FORBIDDEN: QQ 授权群聊禁止调用个人版 Antigravity（AGY），请在 Prismux 设置中切换主秘书引擎为 API Key 或本地合规模型（如 DSH / Claude / Codex / Gemini）。",
+        };
+      }
+
+      if (request.channel === "qq_private") {
+        const decision = this.policyGuard?.evaluateDispatch({
+          callerKind: "secretary_qq",
+          targetProvider: slot.activeProvider,
+          ...(slot.model ? { targetModelId: slot.model } : {}),
+        });
+        if (decision === undefined || !decision.allowed || decision.mode !== "send") {
+          if (this.dispatchHub) {
+            try {
+              const dispatched = await this.dispatchHub.dispatchThread({
+                callerKind: "secretary_qq",
+                provider: slot.activeProvider,
+                ...(slot.model ? { modelId: slot.model } : {}),
+                explicitAntigravityRequested: true,
+                prompt: message,
+                workspacePath: this.chiefManager.workspacePath,
+                replyChannel: {
+                  kind: "qq",
+                  ...(request.senderId ? { targetId: request.senderId } : {}),
+                  label: "QQ 私聊主秘书",
+                },
+              });
+              return {
+                ok: true,
+                reply: `【Antigravity 安全护栏 · 已暂存待桌面确认】当前主秘书引擎为个人版 Antigravity（AGY），已按合规策略将您的 QQ 私聊请求暂存为草稿（任务号：${dispatched.envelope.taskId}），不会在后台无头自动调用 agy。请在 Prismux 桌面端确认后执行，或在设置中切换主秘书为 API/本地引擎。`,
+                secretaryName,
+                provider: slot.activeProvider,
+                model: slot.model,
+              };
+            } catch (err: unknown) {
+              const detail = err instanceof Error ? err.message : String(err);
+              return {
+                ok: false,
+                reply: "",
+                secretaryName,
+                provider: slot.activeProvider,
+                model: slot.model,
+                error: detail.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED")
+                  ? detail
+                  : `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: ${detail}`,
+              };
+            }
+          }
+          return {
+            ok: false,
+            reply: "",
+            secretaryName,
+            provider: slot.activeProvider,
+            model: slot.model,
+            error:
+              "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 个人版 Antigravity（AGY）禁止经 QQ 私聊无头直连执行，需经桌面端 Draft-Only 人工确认或在设置中切换非个人订阅引擎。",
+          };
+        }
+        policyApproved = true;
+      } else {
+        if (!this.policyGuard) {
+          return {
+            ok: false,
+            reply: "",
+            secretaryName,
+            provider: slot.activeProvider,
+            model: slot.model,
+            error:
+              "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 无头调用个人版 Antigravity（AGY）必须通过订阅编排策略守卫并签署免责协议（/settings/providers#subscription-risk-waiver）。",
+          };
+        }
+        const decision = this.policyGuard.evaluateDispatch({
+          callerKind: "internal_script",
+          targetProvider: slot.activeProvider,
+          ...(slot.model ? { targetModelId: slot.model } : {}),
+        });
+        if (!decision.allowed || decision.mode !== "send") {
+          return {
+            ok: false,
+            reply: "",
+            secretaryName,
+            provider: slot.activeProvider,
+            model: slot.model,
+            error: `${decision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${decision.reason}`,
+          };
+        }
+        policyApproved = true;
+      }
+    }
 
     // 1. Physically scoped memory recall
     let memoryHitsText = "";
@@ -268,14 +374,19 @@ export class ChiefSecretaryResponder {
       };
     }
 
+    const effectiveInvocation: ObsidianCuratorInvocation =
+      policyApproved && resolved.policyApproved !== true
+        ? { ...resolved, policyApproved: true }
+        : resolved;
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let outcome: CuratorRunOutcome;
     try {
       outcome =
-        resolved.mode === "acp-single-turn"
-          ? await this.runAcp(resolved, controller.signal)
-          : await this.runCli(resolved, controller.signal);
+        effectiveInvocation.mode === "acp-single-turn"
+          ? await this.runAcp(effectiveInvocation, controller.signal)
+          : await this.runCli(effectiveInvocation, controller.signal);
     } finally {
       clearTimeout(timer);
     }

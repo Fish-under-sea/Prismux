@@ -1782,3 +1782,232 @@ test("AppUpdater falls back to alternate source during check and download when p
     await closeMockServer(mockRef.server);
   }
 });
+
+test("AppUpdater downloadUpdate singleflight deduplicates concurrent downloads and shares progress/result", async () => {
+  const exeName = "Prismux-0.2.9-setup.exe";
+  const payload = randomBytes(128 * 1024);
+  const sha = createHash("sha256").update(payload).digest("hex");
+  let downloadHits = 0;
+
+  const mockRef = await startMockServer((req, res) => {
+    const urlPath = (req.url ?? "/").split("?")[0];
+    if (urlPath === "/gh-api/repos/Fish-under-sea/Prismux/releases") {
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify([
+          {
+            tag_name: "v0.2.9",
+            name: "Prismux v0.2.9",
+            body: "Singleflight test release",
+            draft: false,
+            prerelease: false,
+            published_at: "2026-12-01T00:00:00Z",
+            assets: [
+              {
+                name: exeName,
+                size: payload.length,
+                browser_download_url: `${mockRef.baseUrl}/dl/${exeName}`
+              },
+              {
+                name: "Prismux-0.2.9-SHA256SUMS.txt",
+                size: 96,
+                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
+              }
+            ]
+          }
+        ])
+      );
+      return;
+    }
+    if (urlPath === "/dl/SHA256SUMS.txt") {
+      res.statusCode = 200;
+      res.end(`${sha}  ${exeName}\n`);
+      return;
+    }
+    if (urlPath === `/dl/${exeName}`) {
+      downloadHits += 1;
+      res.statusCode = 200;
+      res.setHeader("content-length", String(payload.length));
+      // Stream in two delayed chunks so a second concurrent downloadUpdate() joins mid-flight.
+      res.write(payload.subarray(0, 64 * 1024));
+      setTimeout(() => {
+        res.end(payload.subarray(64 * 1024));
+      }, 60);
+      return;
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+
+  try {
+    const updater = new AppUpdater({
+      currentVersion: "0.2.8",
+      dataDir: makeTempDir("prismux-updater-singleflight-"),
+      githubApiBase: `${mockRef.baseUrl}/gh-api`,
+      giteeApiBase: `${mockRef.baseUrl}/gitee-api`,
+      initialPolicy: { routePreference: "global", includePrerelease: false },
+      allowInsecureLoopbackForTesting: true
+    });
+    const check = await updater.checkForUpdates({ sourceOverride: "github" });
+    assert.equal(check.hasUpdate, true);
+
+    const progressA: UpdateDownloadProgress[] = [];
+    const progressB: UpdateDownloadProgress[] = [];
+
+    const [resA, resB] = await Promise.all([
+      updater.downloadUpdate({
+        checkResult: check,
+        onProgress: (p) => progressA.push(p)
+      }),
+      updater.downloadUpdate({
+        checkResult: check,
+        onProgress: (p) => progressB.push(p)
+      })
+    ]);
+
+    assert.equal(downloadHits, 1, "Concurrent downloadUpdate() calls must share one HTTP download");
+    assert.equal(resA.filePath, resB.filePath);
+    assert.equal(resA.sha256, sha);
+    assert.equal(resB.sha256, sha);
+    assert.ok(progressA.some((p) => p.stage === "ready"));
+    assert.ok(progressB.some((p) => p.stage === "ready"));
+  } finally {
+    await closeMockServer(mockRef.server);
+  }
+});
+
+test("AppUpdater segmented Range download recovers transiently failed chunk while preserving completed sibling chunks", async () => {
+  const exeName = "Prismux-0.2.9-chunked-setup.exe";
+  // 16 MiB + 64 KiB triggers 5 parallel 4 MiB Range chunks (>= SINGLE_ASSET_RANGE_MIN_BYTES).
+  const totalSize = 16 * 1024 * 1024 + 64 * 1024;
+  const payload = Buffer.alloc(totalSize);
+  for (let i = 0; i < totalSize; i += 4096) {
+    payload[i] = (i >>> 12) & 0xff;
+    payload[i + 1] = 0x5a;
+  }
+  const sha = createHash("sha256").update(payload).digest("hex");
+
+  const chunkHits = new Map<number, number>();
+  let chunk2FailedOnce = false;
+
+  const mockRef = await startMockServer((req, res) => {
+    const urlPath = (req.url ?? "/").split("?")[0];
+    if (urlPath === "/gh-api/repos/Fish-under-sea/Prismux/releases") {
+      res.statusCode = 200;
+      res.setHeader("content-type", "application/json");
+      res.end(
+        JSON.stringify([
+          {
+            tag_name: "v0.2.9",
+            name: "Prismux v0.2.9",
+            body: "Segmented recovery test",
+            draft: false,
+            prerelease: false,
+            published_at: "2026-12-01T00:00:00Z",
+            assets: [
+              {
+                name: exeName,
+                size: totalSize,
+                browser_download_url: `${mockRef.baseUrl}/dl/${exeName}`
+              },
+              {
+                name: "Prismux-0.2.9-SHA256SUMS.txt",
+                size: 112,
+                browser_download_url: `${mockRef.baseUrl}/dl/SHA256SUMS.txt`
+              }
+            ]
+          }
+        ])
+      );
+      return;
+    }
+    if (urlPath === "/dl/SHA256SUMS.txt") {
+      res.statusCode = 200;
+      res.end(`${sha}  ${exeName}\n`);
+      return;
+    }
+    if (urlPath === `/dl/${exeName}`) {
+      if (req.method === "HEAD") {
+        res.statusCode = 200;
+        res.setHeader("accept-ranges", "bytes");
+        res.setHeader("content-length", String(totalSize));
+        res.end();
+        return;
+      }
+      const rangeHeader = req.headers.range;
+      if (typeof rangeHeader === "string") {
+        const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader);
+        if (match !== null) {
+          const start = Number.parseInt(match[1]!, 10);
+          const end = match[2] ? Number.parseInt(match[2], 10) : totalSize - 1;
+          const chunkIdx = Math.floor(start / (4 * 1024 * 1024));
+          chunkHits.set(chunkIdx, (chunkHits.get(chunkIdx) ?? 0) + 1);
+
+          // Fail chunk #2 once transiently to verify targeted retry without re-fetching siblings.
+          if (chunkIdx === 2 && !chunk2FailedOnce) {
+            chunk2FailedOnce = true;
+            res.statusCode = 503;
+            res.end("transient chunk 2 failure");
+            return;
+          }
+
+          const slice = payload.subarray(start, end + 1);
+          res.statusCode = 206;
+          res.setHeader("accept-ranges", "bytes");
+          res.setHeader("content-range", `bytes ${start}-${end}/${totalSize}`);
+          res.setHeader("content-length", String(slice.length));
+          res.end(slice);
+          return;
+        }
+      }
+      res.statusCode = 200;
+      res.setHeader("accept-ranges", "bytes");
+      res.setHeader("content-length", String(totalSize));
+      res.end(payload);
+      return;
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+
+  try {
+    const updater = new AppUpdater({
+      currentVersion: "0.2.8",
+      dataDir: makeTempDir("prismux-updater-chunk-recover-"),
+      githubApiBase: `${mockRef.baseUrl}/gh-api`,
+      giteeApiBase: `${mockRef.baseUrl}/gitee-api`,
+      initialPolicy: { routePreference: "global", includePrerelease: false },
+      retryDelaysMs: [10, 20, 30],
+      allowInsecureLoopbackForTesting: true
+    });
+    const check = await updater.checkForUpdates({ sourceOverride: "github" });
+    const progressLog: UpdateDownloadProgress[] = [];
+    const result = await updater.downloadUpdate({
+      checkResult: check,
+      retryDelaysMs: [10, 20],
+      onProgress: (p) => progressLog.push(p)
+    });
+
+    assert.equal(result.sha256, sha);
+    assert.equal(result.bytesDownloaded, totalSize);
+    assert.equal(chunk2FailedOnce, true);
+    assert.equal(chunkHits.get(0), 1, "Sibling chunk 0 must not be redownloaded");
+    assert.equal(chunkHits.get(1), 1, "Sibling chunk 1 must not be redownloaded");
+    assert.ok((chunkHits.get(2) ?? 0) >= 2, "Failed chunk 2 must be retried cleanly");
+
+    // Verify monotonically non-decreasing bytesDownloaded across downloading stage.
+    let prevBytes = 0;
+    for (const evt of progressLog) {
+      if (evt.stage === "downloading") {
+        assert.ok(
+          evt.bytesDownloaded >= prevBytes,
+          `bytesDownloaded regressed: ${evt.bytesDownloaded} < ${prevBytes}`
+        );
+        prevBytes = evt.bytesDownloaded;
+      }
+    }
+  } finally {
+    await closeMockServer(mockRef.server);
+  }
+});

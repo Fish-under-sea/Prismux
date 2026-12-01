@@ -757,6 +757,17 @@ async function executeExternalCommandHook(
  * Security-critical hooks force `onFailure: "block"` (fail-closed), exit code 2 feeds stderr back to the agent,
  * and PreToolUse integrates Chinese ApprovalGuide risk cards with 4-tier permission gating.
  */
+const DEFAULT_MAX_APPROVAL_RECORDS = 512;
+const FINALIZED_APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
+
+function buildApprovalLookupKey(
+  sessionId: string | undefined,
+  threadId: string | undefined,
+  actionSignature: string
+): string {
+  return `${sessionId ?? ""}\0${threadId ?? ""}\0${actionSignature}`;
+}
+
 export class LifecycleHookBus {
   private readonly handlers = new Map<
     LifecycleHookEvent,
@@ -764,6 +775,7 @@ export class LifecycleHookBus {
   >();
   private readonly commandEntries = new WeakSet<RegisteredHookEntry>();
   private readonly approvalRecords = new Map<string, ApprovalDecisionRecord>();
+  private readonly approvedRequestIdsByKey = new Map<string, string[]>();
   private readonly enforcePermissionGate: boolean;
   private permissionMode: PermissionMode;
   private approvalSeq = 0;
@@ -901,6 +913,11 @@ export class LifecycleHookBus {
       record.decisionReason = "人工审批已放行";
     }
 
+    if (targetStatus === "approved") {
+      this.indexApprovedRecord(record);
+    }
+    this.pruneApprovalRecords(record.decidedAt);
+
     return { ...record };
   }
 
@@ -981,6 +998,7 @@ export class LifecycleHookBus {
     if (matchingRecord !== undefined) {
       if (matchingRecord.status === "approved") {
         matchingRecord.status = "consumed";
+        this.unindexApprovedRecord(matchingRecord);
         return {
           decision: "allow",
           exitCode: 0,
@@ -1018,7 +1036,8 @@ export class LifecycleHookBus {
       }
     }
 
-    const requestId = `apr-${Date.now()}-${++this.approvalSeq}-${randomUUID().slice(0, 6)}`;
+    const nowMs = Date.now();
+    const requestId = `apr-${nowMs}-${++this.approvalSeq}-${randomUUID().slice(0, 6)}`;
     const pendingRecord: ApprovalDecisionRecord = {
       requestId,
       sessionId: context.sessionId,
@@ -1027,9 +1046,10 @@ export class LifecycleHookBus {
       actionSignature,
       card,
       status: "pending",
-      createdAt: Date.now()
+      createdAt: nowMs
     };
     this.approvalRecords.set(requestId, pendingRecord);
+    this.pruneApprovalRecords(nowMs);
 
     const levelLabel = card.riskLevel === "high" ? "高危" : "中危";
     return {
@@ -1214,6 +1234,83 @@ export class LifecycleHookBus {
     };
   }
 
+  private indexApprovedRecord(record: ApprovalDecisionRecord): void {
+    const key = buildApprovalLookupKey(
+      record.sessionId,
+      record.threadId,
+      record.actionSignature
+    );
+    const list = this.approvedRequestIdsByKey.get(key);
+    if (list === undefined) {
+      this.approvedRequestIdsByKey.set(key, [record.requestId]);
+      return;
+    }
+    const existingIdx = list.indexOf(record.requestId);
+    if (existingIdx !== -1) {
+      list.splice(existingIdx, 1);
+    }
+    list.push(record.requestId);
+  }
+
+  private unindexApprovedRecord(record: ApprovalDecisionRecord): void {
+    const key = buildApprovalLookupKey(
+      record.sessionId,
+      record.threadId,
+      record.actionSignature
+    );
+    const list = this.approvedRequestIdsByKey.get(key);
+    if (list === undefined) {
+      return;
+    }
+    const idx = list.lastIndexOf(record.requestId);
+    if (idx !== -1) {
+      list.splice(idx, 1);
+    }
+    if (list.length === 0) {
+      this.approvedRequestIdsByKey.delete(key);
+    }
+  }
+
+  private evictApprovalRecord(record: ApprovalDecisionRecord): void {
+    this.approvalRecords.delete(record.requestId);
+    if (record.status === "approved") {
+      this.unindexApprovedRecord(record);
+    }
+  }
+
+  private pruneApprovalRecords(nowMs = Date.now()): void {
+    const expiredCutoff = nowMs - FINALIZED_APPROVAL_TTL_MS;
+    for (const record of this.approvalRecords.values()) {
+      if (
+        record.status !== "pending" &&
+        (record.decidedAt ?? record.createdAt) <= expiredCutoff
+      ) {
+        this.evictApprovalRecord(record);
+      }
+    }
+
+    if (this.approvalRecords.size <= DEFAULT_MAX_APPROVAL_RECORDS) {
+      return;
+    }
+
+    // Prefer evicting oldest finalized records first before evicting pending ones.
+    for (const record of this.approvalRecords.values()) {
+      if (this.approvalRecords.size <= DEFAULT_MAX_APPROVAL_RECORDS) {
+        return;
+      }
+      if (record.status !== "pending") {
+        this.evictApprovalRecord(record);
+      }
+    }
+
+    for (const record of this.approvalRecords.values()) {
+      if (this.approvalRecords.size <= DEFAULT_MAX_APPROVAL_RECORDS) {
+        return;
+      }
+      this.evictApprovalRecord(record);
+    }
+  }
+
   private findMatchingApprovalRecord(
     context: HookInvocationInput,
     actionSignature: string
@@ -1231,17 +1328,24 @@ export class LifecycleHookBus {
       return undefined;
     }
 
-    const candidates = Array.from(this.approvalRecords.values()).reverse();
-    for (const candidate of candidates) {
-      if (
-        candidate.sessionId === context.sessionId &&
-        candidate.threadId === context.threadId &&
-        candidate.actionSignature === actionSignature &&
-        candidate.status === "approved"
-      ) {
+    const key = buildApprovalLookupKey(
+      context.sessionId,
+      context.threadId,
+      actionSignature
+    );
+    const ids = this.approvedRequestIdsByKey.get(key);
+    if (ids === undefined || ids.length === 0) {
+      return undefined;
+    }
+    while (ids.length > 0) {
+      const candidateId = ids[ids.length - 1]!;
+      const candidate = this.approvalRecords.get(candidateId);
+      if (candidate !== undefined && candidate.status === "approved") {
         return candidate;
       }
+      ids.pop();
     }
+    this.approvedRequestIdsByKey.delete(key);
     return undefined;
   }
 
