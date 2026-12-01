@@ -55,6 +55,18 @@ export function seedPreparedCache(prepared: string, active: string, runtime: str
       );
       try {
         // Node replaces cache files atomically. A directory link would instead allow writes into signed resources.
+        // Always unlink any stale pre-existing destination before linking so in-place upgrades never reuse old V8 bytecode.
+        if (NodeFS.existsSync(destination)) {
+          let sameFile = false;
+          try {
+            const srcStat = NodeFS.statSync(source);
+            const dstStat = NodeFS.statSync(destination);
+            sameFile = srcStat.ino !== 0 && srcStat.ino === dstStat.ino && srcStat.dev === dstStat.dev;
+          } catch {}
+          if (!sameFile) {
+            NodeFS.rmSync(destination, { force: true });
+          }
+        }
         if (process.platform === "win32") NodeFS.linkSync(source, destination);
         else NodeFS.symlinkSync(source, destination);
       } catch {}
@@ -73,9 +85,18 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
     const resources = NodeFS.realpathSync(NodePath.dirname(archive));
     // Keep different installations and builds separate without reading or copying their source files.
     const prepared = NodePath.join(resources, "server-compile-cache");
-    if (process.env.APPIMAGE && !NodeFS.existsSync(NodePath.join(prepared, "manifest.json")))
+    const manifestPath = NodePath.join(prepared, "manifest.json");
+    if (process.env.APPIMAGE && !NodeFS.existsSync(manifestPath))
       return false;
-    const identity = NodeZlib.crc32(resources).toString(16);
+    // Include manifest.json bytes in the cache directory identity so in-place upgrades to the same
+    // install path never collide with stale V8 compile-cache files from a previous release (0xFFFF7003).
+    let manifestSignature = "";
+    try {
+      if (NodeFS.existsSync(manifestPath)) {
+        manifestSignature = NodeFS.readFileSync(manifestPath, "utf8");
+      }
+    } catch {}
+    const identity = NodeZlib.crc32(`${resources}\0${manifestSignature}`).toString(16);
     NodeFS.mkdirSync(NodePath.join(cacheRoot, "server"), { recursive: true });
     if (process.env.APPIMAGE) {
       try {

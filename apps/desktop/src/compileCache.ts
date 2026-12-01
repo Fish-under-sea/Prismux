@@ -7,7 +7,10 @@ import { enablePreparedServerCache } from "../../../scripts/lib/server-compile-c
 // Linux /tmp is shared; macOS and Windows temp dirs are per user.
 // AppImage mounts change paths each launch, so Node's path-keyed cache would miss and accumulate copies.
 try {
-  if (!process.env.APPIMAGE || process.env.ELECTRON_RUN_AS_NODE === "1") {
+  if (
+    process.env.PRISMUX_DISABLE_COMPILE_CACHE !== "1" &&
+    (!process.env.APPIMAGE || process.env.ELECTRON_RUN_AS_NODE === "1")
+  ) {
     const cacheRoot =
       // oxlint-disable-next-line prismux/no-global-process-runtime -- Loads before any Effect runtime.
       process.platform === "linux"

@@ -1518,11 +1518,17 @@ function isRetryableDownloadError(error: unknown): boolean {
     if (
       code === "ECONNRESET" ||
       code === "ECONNREFUSED" ||
+      code === "ECONNABORTED" ||
+      code === "ENETRESET" ||
       code === "ETIMEDOUT" ||
       code === "EPIPE" ||
       code === "EAI_AGAIN" ||
       code === "ENOTFOUND" ||
-      /aborted|premature|socket hang up|timed out/i.test(error.message)
+      code === "ERR_STREAM_PREMATURE_CLOSE" ||
+      code.startsWith("ERR_SSL_") ||
+      /aborted|premature|socket hang up|timed out|unexpected eof|socket disconnected|tls/i.test(
+        error.message
+      )
     ) {
       return true;
     }
@@ -3467,8 +3473,12 @@ export class AppUpdater {
     checkCompleteDigest?: string;
   }): Promise<{ bytes: number; resumedFromBytes: number }> {
     let resumedFromBytes = 0;
+    const maxProgressResumes = 24;
+    let consecutiveNoProgressFailures = 0;
+    let totalProgressResumes = 0;
 
-    for (let attempt = 0; attempt <= params.maxRetries; attempt += 1) {
+    while (true) {
+      let bytesWrittenThisAttempt = 0;
       try {
         const existingSize = existsSync(params.partPath)
           ? statSync(params.partPath).size
@@ -3567,7 +3577,6 @@ export class AppUpdater {
           highWaterMark: FILE_WRITE_HIGH_WATER_MARK
         });
 
-        let bytesWrittenThisAttempt = 0;
         let streamError: unknown = null;
         const stallTimeoutMs =
           this.policy.timeoutMs < 5_000
@@ -3641,19 +3650,29 @@ export class AppUpdater {
         params.onChunkProgress(finalSize, totalBytesForProgress ?? finalSize);
         return { bytes: finalSize, resumedFromBytes };
       } catch (error) {
-        if (attempt < params.maxRetries && isRetryableDownloadError(error)) {
-          const delayMs =
-            params.retryDelaysMs[
-              Math.min(attempt, params.retryDelaysMs.length - 1)
-            ] ?? 200;
-          await sleepMs(delayMs);
-          continue;
+        if (isRetryableDownloadError(error)) {
+          if (bytesWrittenThisAttempt > 0 && totalProgressResumes < maxProgressResumes) {
+            // Made real byte progress before mirror dropped the socket (common on Gitee large files):
+            // reset consecutive-failure counter and resume quickly from the new byte offset.
+            consecutiveNoProgressFailures = 0;
+            totalProgressResumes += 1;
+            const resumeDelayMs = Math.min(800, params.retryDelaysMs[0] ?? 500);
+            await sleepMs(resumeDelayMs);
+            continue;
+          }
+          if (consecutiveNoProgressFailures < params.maxRetries) {
+            const delayMs =
+              params.retryDelaysMs[
+                Math.min(consecutiveNoProgressFailures, params.retryDelaysMs.length - 1)
+              ] ?? 200;
+            consecutiveNoProgressFailures += 1;
+            await sleepMs(delayMs);
+            continue;
+          }
         }
         throw error;
       }
     }
-
-    throw new Error(`Exhausted retries while downloading ${params.url}`);
   }
 
   private async probeRemoteAssetCapabilities(url: string): Promise<{
@@ -3756,6 +3775,15 @@ export class AppUpdater {
         }
         if (response.statusCode !== 206) {
           response.stream.resume();
+          if (
+            response.statusCode === 408 ||
+            response.statusCode === 429 ||
+            response.statusCode >= 500
+          ) {
+            throw new RetryableTransferError(
+              `Range segment got transient HTTP ${response.statusCode}`
+            );
+          }
           throw new Error(`Range segment expected HTTP 206, got ${response.statusCode}`);
         }
         const contentRange = parseContentRangeHeader(response.headers["content-range"]);
@@ -4320,6 +4348,7 @@ export class AppUpdater {
         expectedSizeHint: expectedPartSize,
         maxRetries: params.maxRetries,
         retryDelaysMs: params.retryDelaysMs,
+        checkCompleteDigest: expectedPartShas[i],
         onChunkProgress: (partBytes, partTotal) => {
           if (partTotal !== null && Number.isFinite(partTotal) && partTotal > 0) {
             knownPartSizes[i] = partTotal;
@@ -4348,12 +4377,16 @@ export class AppUpdater {
       );
     };
 
-    // Phase 2: download remaining split volumes concurrently (up to SPLIT_PART_CONCURRENCY workers).
-    // Isolate per-part errors so sibling volumes finish and lock to disk instead of throwing away progress.
+    // Phase 2: download remaining split volumes concurrently.
+    // Cap Gitee split concurrency to 2 workers so Gitee CDN/WAF does not drop the tail connection.
     let nextQueueCursor = 0;
     const failedPartIndices: number[] = [];
     const failedPartErrors = new Map<number, unknown>();
-    const workerCount = Math.min(SPLIT_PART_CONCURRENCY, pendingIndices.length);
+    const maxSplitConcurrency =
+      params.asset.source === "gitee"
+        ? Math.min(SPLIT_PART_CONCURRENCY, 2)
+        : SPLIT_PART_CONCURRENCY;
+    const workerCount = Math.min(maxSplitConcurrency, pendingIndices.length);
     const runWorker = async () => {
       while (nextQueueCursor < pendingIndices.length) {
         const i = pendingIndices[nextQueueCursor]!;
