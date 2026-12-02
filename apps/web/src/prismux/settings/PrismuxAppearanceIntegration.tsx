@@ -291,6 +291,7 @@ export function PrismuxAppearanceIntegration({
             onOpenColorPicker={handleOpenColorPicker}
             alwaysShow
             showAccentRow={false}
+            showThemeBase={false}
           />
 
           <div id="sidebar-corners">

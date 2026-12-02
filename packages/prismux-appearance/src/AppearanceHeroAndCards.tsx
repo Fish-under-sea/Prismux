@@ -241,6 +241,8 @@ export interface LiquidGlassCardProps {
   compact?: boolean;
   /** Whether to render the global accent color row inside the glass card (defaults to true). */
   showAccentRow?: boolean;
+  /** Whether to render the 6-substrate theme base picker inside the glass card (defaults to true; set false when ThemePaletteCard already displays it in the Settings hub). */
+  showThemeBase?: boolean;
   className?: string;
 }
 
@@ -258,6 +260,7 @@ export function LiquidGlassCard({
   alwaysShow = false,
   compact = false,
   showAccentRow = true,
+  showThemeBase = true,
   className,
 }: LiquidGlassCardProps) {
   const [globalBaselineOpen, setGlobalBaselineOpen] = useState(false);
@@ -314,43 +317,45 @@ export function LiquidGlassCard({
       </div>
 
       {/* 6-substrate Universal Theme Base selector (active in Light, Dark, Glass & Glass-off modes) */}
-      <div className="pmx-theme-base-zone" data-pmx-theme-base-section="1">
-        <div className="glass-reg-head">
-          <span className="glass-reg-t">主题基底</span>
-          <span className="glass-reg-d" data-pmx-theme-base-note="1">
-            浅色、深色与玻璃模式下均实时生效 · {activeThemeBaseMeta.note}
-          </span>
+      {showThemeBase ? (
+        <div className="pmx-theme-base-zone" data-pmx-theme-base-section="1">
+          <div className="glass-reg-head">
+            <span className="glass-reg-t">主题基底</span>
+            <span className="glass-reg-d" data-pmx-theme-base-note="1">
+              浅色、深色与玻璃模式下均实时生效 · {activeThemeBaseMeta.note}
+            </span>
+          </div>
+          <div
+            className={`pmx-theme-base-grid${compact ? " is-compact" : ""}`}
+            role="group"
+            aria-label="主题基底"
+          >
+            {GLASS_THEME_BASE_META.map((item) => {
+              const active = activeThemeBase === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`pmx-theme-base-pill${active ? " on" : ""}`}
+                  data-glass-theme-base={item.id}
+                  aria-pressed={active}
+                  aria-label={`${item.label}：${item.note}`}
+                  onClick={() => onChange(setGlassThemeBaseWithAutoWake(config, item.id))}
+                >
+                  <span
+                    className="pmx-theme-base-swatch"
+                    data-theme-base-swatch={item.id}
+                    style={{ background: item.swatchCss }}
+                    aria-hidden="true"
+                  />
+                  <span className="pmx-theme-base-label">{item.label}</span>
+                  <span className="pmx-theme-base-check" aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <div
-          className={`pmx-theme-base-grid${compact ? " is-compact" : ""}`}
-          role="group"
-          aria-label="主题基底"
-        >
-          {GLASS_THEME_BASE_META.map((item) => {
-            const active = activeThemeBase === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`pmx-theme-base-pill${active ? " on" : ""}`}
-                data-glass-theme-base={item.id}
-                aria-pressed={active}
-                aria-label={`${item.label}：${item.note}`}
-                onClick={() => onChange(setGlassThemeBaseWithAutoWake(config, item.id))}
-              >
-                <span
-                  className="pmx-theme-base-swatch"
-                  data-theme-base-swatch={item.id}
-                  style={{ background: item.swatchCss }}
-                  aria-hidden="true"
-                />
-                <span className="pmx-theme-base-label">{item.label}</span>
-                <span className="pmx-theme-base-check" aria-hidden="true" />
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      ) : null}
 
       {/* Accent & Glass Tint Zone */}
       <div className="glass-accent-zone">
@@ -835,7 +840,7 @@ export function ThemePaletteCard({
   const accentOpen = isSameSlot(activeSlot, { kind: "accent" });
 
   const cleanCaret = normalizeHex(config.caretColor, true);
-  const caretFallback = polarity === "light" ? "#005fb8" : "#5e9bff";
+  const caretFallback = effectiveAccent;
   const caretOpen = isSameSlot(activeSlot, { kind: "caretColor" });
   const activeThemeBase: GlassThemeBase = config.glassThemeBase ?? "pure";
   const activeThemeBaseMeta =
@@ -965,12 +970,24 @@ export function ThemePaletteCard({
       {/* Input Caret Color */}
       <div className="ilook-typo-item">
         <div className="ilook-typo-row">
-          <span className="ilook-typo-lbl">输入光标颜色</span>
-          <div className="ilook-typo-actions">
+          <div className="grow">
+            <div className="ilook-typo-lbl">输入光标颜色</div>
+            <div className="glass-reg-d">默认跟随强调色，也可打开浮窗调色盘自定义输入框光标颜色。</div>
+          </div>
+          <div className="winaccent-mode">
+            <button
+              type="button"
+              className={`pbtn sm typo-clear-btn${cleanCaret ? "" : " is-ghost"}`}
+              disabled={!cleanCaret}
+              onClick={() => onChange({ ...config, caretColor: "" })}
+            >
+              清除
+            </button>
             <button
               type="button"
               className={`typo-pill-btn${caretOpen ? " on" : ""}`}
               aria-expanded={caretOpen}
+              aria-label="打开浮窗调色盘自定义输入光标颜色"
               onClick={(e) =>
                 onOpenColorPicker({
                   slot: { kind: "caretColor" },
@@ -983,14 +1000,6 @@ export function ThemePaletteCard({
             >
               <i className="typo-dot" style={{ background: cleanCaret || caretFallback }} />
               <span className="typo-hex mono">{cleanCaret || "默认"}</span>
-            </button>
-            <button
-              type="button"
-              className={`pbtn sm typo-clear-btn${cleanCaret ? "" : " is-ghost"}`}
-              disabled={!cleanCaret}
-              onClick={() => onChange({ ...config, caretColor: "" })}
-            >
-              清除
             </button>
           </div>
         </div>
@@ -1033,7 +1042,20 @@ export function ThemePaletteCard({
               return (
                 <div key={row.key} className="ilook-typo-row">
                   <span className="ilook-typo-lbl">{row.label}</span>
-                  <div className="ilook-typo-actions">
+                  <div className="winaccent-mode">
+                    <button
+                      type="button"
+                      className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
+                      disabled={!val}
+                      onClick={() =>
+                        onChange({
+                          ...config,
+                          uiColorCustom: { ...config.uiColorCustom, [row.key]: "" },
+                        })
+                      }
+                    >
+                      清除
+                    </button>
                     <button
                       type="button"
                       className={`typo-pill-btn${open ? " on" : ""}`}
@@ -1050,19 +1072,6 @@ export function ThemePaletteCard({
                     >
                       <i className="typo-dot" style={{ background: val || fallback }} />
                       <span className="typo-hex mono">{val || "跟随"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
-                      disabled={!val}
-                      onClick={() =>
-                        onChange({
-                          ...config,
-                          uiColorCustom: { ...config.uiColorCustom, [row.key]: "" },
-                        })
-                      }
-                    >
-                      清除
                     </button>
                   </div>
                 </div>
@@ -1094,8 +1103,11 @@ export function UiColorsCard({
   className,
 }: UiColorsCardProps) {
   const polarity = resolveBasePolarity(config);
+  const fallbackAccent = polarity === "light" ? "#005fb8" : "#5e9bff";
+  const effectiveAccent =
+    (config.accentMode === "custom" ? normalizeHex(config.accent, true) : "") || fallbackAccent;
   const cleanCaret = normalizeHex(config.caretColor, true);
-  const caretFallback = polarity === "light" ? "#005fb8" : "#5e9bff";
+  const caretFallback = effectiveAccent;
   const caretOpen = isSameSlot(activeSlot, { kind: "caretColor" });
 
   return (
@@ -1131,12 +1143,24 @@ export function UiColorsCard({
       {/* Input Caret Color */}
       <div className="ilook-typo-item">
         <div className="ilook-typo-row">
-          <span className="ilook-typo-lbl">输入光标颜色</span>
-          <div className="ilook-typo-actions">
+          <div className="grow">
+            <div className="ilook-typo-lbl">输入光标颜色</div>
+            <div className="glass-reg-d">默认跟随强调色，也可打开浮窗调色盘自定义输入框光标颜色。</div>
+          </div>
+          <div className="winaccent-mode">
+            <button
+              type="button"
+              className={`pbtn sm typo-clear-btn${cleanCaret ? "" : " is-ghost"}`}
+              disabled={!cleanCaret}
+              onClick={() => onChange({ ...config, caretColor: "" })}
+            >
+              清除
+            </button>
             <button
               type="button"
               className={`typo-pill-btn${caretOpen ? " on" : ""}`}
               aria-expanded={caretOpen}
+              aria-label="打开浮窗调色盘自定义输入光标颜色"
               onClick={(e) =>
                 onOpenColorPicker({
                   slot: { kind: "caretColor" },
@@ -1150,14 +1174,6 @@ export function UiColorsCard({
               <i className="typo-dot" style={{ background: cleanCaret || caretFallback }} />
               <span className="typo-hex mono">{cleanCaret || "默认"}</span>
             </button>
-            <button
-              type="button"
-              className={`pbtn sm typo-clear-btn${cleanCaret ? "" : " is-ghost"}`}
-              disabled={!cleanCaret}
-              onClick={() => onChange({ ...config, caretColor: "" })}
-            >
-              清除
-            </button>
           </div>
         </div>
       </div>
@@ -1169,15 +1185,25 @@ export function UiColorsCard({
             {UI_COLOR_ROWS.map((row) => {
               const val = normalizeHex(config.uiColorCustom[row.key], true);
               const fallback =
-                row.key === "deepDiving" && polarity === "dark"
-                  ? "#6cb6ff"
-                  : (config.accentMode === "custom" ? normalizeHex(config.accent, true) : "") ||
-                    (polarity === "light" ? "#005fb8" : "#5e9bff");
+                row.key === "deepDiving" && polarity === "dark" ? "#6cb6ff" : effectiveAccent;
               const open = isSameSlot(activeSlot, { kind: "uiColor", key: row.key });
               return (
                 <div key={row.key} className="ilook-typo-row">
                   <span className="ilook-typo-lbl">{row.label}</span>
-                  <div className="ilook-typo-actions">
+                  <div className="winaccent-mode">
+                    <button
+                      type="button"
+                      className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
+                      disabled={!val}
+                      onClick={() =>
+                        onChange({
+                          ...config,
+                          uiColorCustom: { ...config.uiColorCustom, [row.key]: "" },
+                        })
+                      }
+                    >
+                      清除
+                    </button>
                     <button
                       type="button"
                       className={`typo-pill-btn${open ? " on" : ""}`}
@@ -1194,19 +1220,6 @@ export function UiColorsCard({
                     >
                       <i className="typo-dot" style={{ background: val || fallback }} />
                       <span className="typo-hex mono">{val || "跟随"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
-                      disabled={!val}
-                      onClick={() =>
-                        onChange({
-                          ...config,
-                          uiColorCustom: { ...config.uiColorCustom, [row.key]: "" },
-                        })
-                      }
-                    >
-                      清除
                     </button>
                   </div>
                 </div>
@@ -1507,7 +1520,15 @@ export function TypographyCard({
                 <div className="ilook-typo-lbl">{label}</div>
                 <div className="ilook-typo-sub">{note}</div>
               </div>
-              <div className="ilook-typo-actions">
+              <div className="winaccent-mode">
+                <button
+                  type="button"
+                  className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
+                  disabled={!val}
+                  onClick={() => updateTypoColor(role, "")}
+                >
+                  清除
+                </button>
                 <button
                   type="button"
                   className={`typo-pill-btn${open ? " on" : ""}`}
@@ -1524,14 +1545,6 @@ export function TypographyCard({
                 >
                   <i className="typo-dot" style={{ background: preview }} />
                   <span className="typo-hex mono">{val || "默认"}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
-                  disabled={!val}
-                  onClick={() => updateTypoColor(role, "")}
-                >
-                  清除
                 </button>
               </div>
             </div>
@@ -1588,12 +1601,24 @@ export function TypographyCard({
         <>
           <div className="ilook-typo-item">
             <div className="ilook-typo-row">
-              <span className="ilook-typo-lbl">输入光标颜色</span>
-              <div className="ilook-typo-actions">
+              <div className="grow">
+                <div className="ilook-typo-lbl">输入光标颜色</div>
+                <div className="glass-reg-d">默认跟随强调色，也可打开浮窗调色盘自定义输入框光标颜色。</div>
+              </div>
+              <div className="winaccent-mode">
+                <button
+                  type="button"
+                  className={`pbtn sm typo-clear-btn${cleanCaret ? "" : " is-ghost"}`}
+                  disabled={!cleanCaret}
+                  onClick={() => onChange({ ...config, caretColor: "" })}
+                >
+                  清除
+                </button>
                 <button
                   type="button"
                   className={`typo-pill-btn${caretOpen ? " on" : ""}`}
                   aria-expanded={caretOpen}
+                  aria-label="打开浮窗调色盘自定义输入光标颜色"
                   onClick={(e) =>
                     onOpenColorPicker({
                       slot: { kind: "caretColor" },
@@ -1606,14 +1631,6 @@ export function TypographyCard({
                 >
                   <i className="typo-dot" style={{ background: cleanCaret || caretFallback }} />
                   <span className="typo-hex mono">{cleanCaret || "默认"}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`pbtn sm typo-clear-btn${cleanCaret ? "" : " is-ghost"}`}
-                  disabled={!cleanCaret}
-                  onClick={() => onChange({ ...config, caretColor: "" })}
-                >
-                  清除
                 </button>
               </div>
             </div>
@@ -1657,7 +1674,20 @@ export function TypographyCard({
                   return (
                     <div key={row.key} className="ilook-typo-row">
                       <span className="ilook-typo-lbl">{row.label}</span>
-                      <div className="ilook-typo-actions">
+                      <div className="winaccent-mode">
+                        <button
+                          type="button"
+                          className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
+                          disabled={!val}
+                          onClick={() =>
+                            onChange({
+                              ...config,
+                              uiColorCustom: { ...config.uiColorCustom, [row.key]: "" },
+                            })
+                          }
+                        >
+                          清除
+                        </button>
                         <button
                           type="button"
                           className={`typo-pill-btn${open ? " on" : ""}`}
@@ -1674,19 +1704,6 @@ export function TypographyCard({
                         >
                           <i className="typo-dot" style={{ background: val || fallback }} />
                           <span className="typo-hex mono">{val || "跟随"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className={`pbtn sm typo-clear-btn${val ? "" : " is-ghost"}`}
-                          disabled={!val}
-                          onClick={() =>
-                            onChange({
-                              ...config,
-                              uiColorCustom: { ...config.uiColorCustom, [row.key]: "" },
-                            })
-                          }
-                        >
-                          清除
                         </button>
                       </div>
                     </div>

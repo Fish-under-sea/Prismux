@@ -316,9 +316,11 @@ describe("PrismuxWallpaperBridge — In-place InlineAppearanceStudio & Topbar Ch
         onOpenColorPicker={() => {}}
         alwaysShow
         showAccentRow={false}
+        showThemeBase={false}
       />,
     );
     expect(glassHtml).toContain('data-glass-card="true"');
+    expect(glassHtml).not.toContain('data-pmx-theme-base-section="1"');
     for (const zone of [
       "shellFrame",
       "rightSidebar",
