@@ -387,17 +387,19 @@ export function PrismuxReasoningEffortSlider({
         currentRunner,
       );
 
-      // Paint crisp normal-blend floating snowfall overlay exclusively for `deepseek-winter`
+      // Paint crisp supersampled normal-blend 6-fold hexagonal snow crystals exclusively for `deepseek-winter`
       const snowCanvas = snowCanvasRef.current;
       if (currentRunner === "deepseek-winter" && snowCanvas) {
         const snowCtx = snowCanvas.getContext("2d");
         if (snowCtx) {
-          const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
+          const baseDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+          // Supersample at >= 2x so fine 60° crystal dendrite branches stay razor-sharp even on 1x displays
+          const snowDpr = Math.max(2, Math.min(baseDpr, 3));
           const sBounds = snowCanvas.getBoundingClientRect();
-          const nextSw = Math.max(1, sBounds.width || width + 8);
-          const nextSh = Math.max(1, sBounds.height || height + 24);
-          const nextPw = Math.max(1, Math.round(nextSw * dpr));
-          const nextPh = Math.max(1, Math.round(nextSh * dpr));
+          const nextSw = Math.max(1, sBounds.width || width + 12);
+          const nextSh = Math.max(1, sBounds.height || height + 28);
+          const nextPw = Math.max(1, Math.round(nextSw * snowDpr));
+          const nextPh = Math.max(1, Math.round(nextSh * snowDpr));
           if (nextPw !== snowPixelW || nextPh !== snowPixelH) {
             snowWidth = nextSw;
             snowHeight = nextSh;
@@ -405,7 +407,7 @@ export function PrismuxReasoningEffortSlider({
             snowPixelH = nextPh;
             snowCanvas.width = nextPw;
             snowCanvas.height = nextPh;
-            snowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            snowCtx.setTransform(snowDpr, 0, 0, snowDpr, 0, 0);
           }
           const inset = radiationRef.current.thumbInsetPx ?? 0;
           const anchorX = computeReasoningEffortThumbAnchorX(

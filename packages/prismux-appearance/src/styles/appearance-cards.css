@@ -1914,10 +1914,9 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 .pmx-re-snow-canvas {
   position: absolute;
   z-index: 3;
-  inset: -12px -4px;
-  width: calc(100% + 8px);
-  height: calc(100% + 24px);
-  image-rendering: pixelated;
+  inset: -14px -6px;
+  width: calc(100% + 12px);
+  height: calc(100% + 28px);
   mix-blend-mode: normal;
   pointer-events: none;
 }

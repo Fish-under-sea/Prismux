@@ -1791,10 +1791,15 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.equal(geminiBlock.includes("#fbbd23"), false);
     assert.equal(geminiBlock.includes("#f43f5e"), false);
 
-    // 4. Pixel snowflake trail paints exclusively for `deepseek-winter` (dark & light, idle & dragging)
+    // 4. Authentic 6-fold hexagonal crystal snowflake trail paints exclusively for `deepseek-winter` (dark & light)
     const makeRecordingCanvas = () => {
       const rects: Array<{ x: number; y: number; w: number; h: number; fill: string }> = [];
+      const strokes: Array<{ style: string; lineWidth: number; segments: number }> = [];
+      const fills: Array<{ style: string; vertices: number }> = [];
       let currentFill = "";
+      let currentStroke = "";
+      let currentLineWidth = 1;
+      let pathLineCount = 0;
       const ctx = {
         get fillStyle() {
           return currentFill;
@@ -1802,10 +1807,39 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
         set fillStyle(val: unknown) {
           currentFill = String(val);
         },
+        get strokeStyle() {
+          return currentStroke;
+        },
+        set strokeStyle(val: unknown) {
+          currentStroke = String(val);
+        },
+        get lineWidth() {
+          return currentLineWidth;
+        },
+        set lineWidth(val: number) {
+          currentLineWidth = val;
+        },
+        lineCap: "butt",
+        lineJoin: "miter",
         clearRect() {},
         save() {},
         restore() {},
-        beginPath() {},
+        translate() {},
+        rotate() {},
+        beginPath() {
+          pathLineCount = 0;
+        },
+        closePath() {},
+        moveTo() {},
+        lineTo() {
+          pathLineCount += 1;
+        },
+        stroke() {
+          strokes.push({ style: currentStroke, lineWidth: currentLineWidth, segments: pathLineCount });
+        },
+        fill() {
+          fills.push({ style: currentFill, vertices: pathLineCount });
+        },
         rect() {},
         clip() {},
         fillRect(x: number, y: number, w: number, h: number) {
@@ -1818,29 +1852,29 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
           return { addColorStop() {} };
         },
       } as unknown as CanvasRenderingContext2D;
-      return { ctx, rects };
+      return { ctx, rects, strokes, fills };
     };
 
     const winterDarkIdle = makeRecordingCanvas();
     const paintedIdle = drawWinterSnowflakeTrail(winterDarkIdle.ctx, 320, 28, 220, 200, 1200, 64, 0, true);
-    assert.ok(paintedIdle >= 5, `Expected >= 5 idle snowflakes, got ${paintedIdle}`);
+    assert.ok(paintedIdle >= 5, `Expected >= 5 idle hexagonal snow crystals, got ${paintedIdle}`);
     assert.ok(
-      winterDarkIdle.rects.some((r) => r.w === 7 && r.h === 1),
-      "Expected 7x7 pixel crystal snowflake arms",
+      winterDarkIdle.strokes.some((s) => s.segments >= 18),
+      "Expected 6-fold branched hexagonal crystal arms (>= 18 vector segments per flake)",
     );
     assert.ok(
-      winterDarkIdle.rects.some((r) => r.w === 5 && r.h === 1),
-      "Expected 5x5 pixel cross snowflake arms",
+      winterDarkIdle.fills.some((f) => f.vertices >= 5),
+      "Expected hexagonal central crystal plates",
     );
 
     const winterDarkDrag = makeRecordingCanvas();
     const paintedDrag = drawWinterSnowflakeTrail(winterDarkDrag.ctx, 320, 28, 220, 200, 1200, 64, 1, true);
     assert.ok(
       paintedDrag > paintedIdle,
-      `Expected extra flurry snowflakes while dragging (${paintedDrag} vs ${paintedIdle})`,
+      `Expected extra flurry crystals while dragging (${paintedDrag} vs ${paintedIdle})`,
     );
 
-    // Compare drawReasoningRadiation rect counts: deepseek-winter adds snowflake rects; plain deepseek does not
+    // Compare drawReasoningRadiation stroke counts: deepseek-winter adds hexagonal crystals; plain deepseek does not
     for (const isDark of [true, false]) {
       const plainRec = makeRecordingCanvas();
       drawReasoningRadiation(
@@ -1864,40 +1898,32 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
         isDark,
         "deepseek-winter",
       );
+      assert.equal(plainRec.strokes.length, 0, `plain deepseek must not draw snowflake strokes (isDark=${isDark})`);
       assert.ok(
-        winterRec.rects.length > plainRec.rects.length,
-        `deepseek-winter must draw pixel snowflakes on top of base radiation (isDark=${isDark})`,
-      );
-      assert.ok(
-        winterRec.rects.some(
-          (r) =>
-            r.w === 1 &&
-            r.h === 1 &&
-            r.fill.includes(isDark ? "255 255 255" : "6 74 166"),
-        ),
-        `deepseek-winter snowflake core pixel missing (isDark=${isDark})`,
+        winterRec.strokes.length >= 10,
+        `deepseek-winter must draw 6-fold hexagonal crystal strokes (isDark=${isDark})`,
       );
     }
 
-    // 5. Normal-blend floating snow overlay renders 9x9/7x7/5x5 crystals with contrast halo & mounts ONLY for deepseek-winter
+    // 5. Supersampled normal-blend snow overlay renders 1:1 6-fold stellar dendrites & star-plates ONLY for deepseek-winter
     for (const isDark of [true, false]) {
       const overlayIdle = makeRecordingCanvas();
-      const idleCount = drawWinterSnowOverlay(overlayIdle.ctx, 328, 52, 224, 204, 1400, 72, 0, isDark);
-      assert.ok(idleCount >= 14, `Expected >= 14 overlay snowflakes, got ${idleCount}`);
+      const idleCount = drawWinterSnowOverlay(overlayIdle.ctx, 332, 56, 226, 206, 1400, 72, 0, isDark);
+      assert.ok(idleCount >= 10, `Expected >= 10 overlay hexagonal snow crystals, got ${idleCount}`);
       assert.ok(
-        overlayIdle.rects.some((r) => r.w === 9 && r.h === 1),
-        `Expected 9x9 ornate pixel snowflake arms in overlay (isDark=${isDark})`,
+        overlayIdle.strokes.some((s) => s.segments >= 42),
+        `Expected ornate 6-arm stellar dendrite crystals with double 60° chevron branches & sub-prongs (isDark=${isDark})`,
       );
       assert.ok(
-        overlayIdle.rects.some((r) => r.fill.includes("255 255 255")),
-        `Expected crisp pure snow-white crystal core in normal-blend overlay (isDark=${isDark})`,
+        overlayIdle.strokes.some((s) => s.style.includes("255 255 255")),
+        `Expected crisp pure snow-white crystal veins in normal-blend overlay (isDark=${isDark})`,
       );
 
       const overlayDrag = makeRecordingCanvas();
-      const dragCount = drawWinterSnowOverlay(overlayDrag.ctx, 328, 52, 224, 204, 1400, 72, 1, isDark);
+      const dragCount = drawWinterSnowOverlay(overlayDrag.ctx, 332, 56, 226, 206, 1400, 72, 1, isDark);
       assert.ok(
         dragCount > idleCount,
-        `Expected blizzard burst snowflakes while dragging (${dragCount} vs ${idleCount})`,
+        `Expected blizzard burst crystals while dragging (${dragCount} vs ${idleCount})`,
       );
     }
 

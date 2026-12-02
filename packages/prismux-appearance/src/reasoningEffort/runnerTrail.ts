@@ -140,146 +140,235 @@ export function drawReasoningDragTrail(
   }
 }
 
-type SnowCrystalSize = 'xl' | 'lg' | 'md' | 'sm';
+type SnowCrystalVariant = 'dendrite' | 'plate' | 'stellar';
 
-function paintPixelSnowflake(
+const SNOW_COS60 = 0.5;
+const SNOW_SIN60 = Math.sqrt(3) / 2;
+
+/**
+ * Trace an authentic 6-fold hexagonal snow crystal path (exact 60° symmetry) centered at (0, 0).
+ * - `dendrite`: classic fernlike stellar dendrite with hexagonal core, 2 tiers of 60° V-branches,
+ *   secondary sub-prongs on large crystals, and faceted spear tips.
+ * - `plate`: hexagonal star-plate crystal with inner crystal facets & branched 60° arms.
+ * - `stellar`: crisp smaller 6-armed snowflake crystal with 1 clear tier of 60° V-branches.
+ */
+function traceHexagonalSnowArms(
+  context: CanvasRenderingContext2D,
+  radius: number,
+  variant: SnowCrystalVariant,
+): void {
+  const r = Math.max(3.5, radius);
+  const hasSecondary = variant !== 'stellar' && r >= 8.2;
+  const hasSubProngs = variant === 'dendrite' && r >= 9.6;
+
+  context.beginPath();
+  for (let arm = 0; arm < 6; arm += 1) {
+    const theta = (arm * Math.PI) / 3;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+
+    // Helper: transform local arm coordinates (lx = lateral offset, ly = distance out along arm)
+    const moveArm = (lx: number, ly: number) => {
+      context.moveTo(lx * cosT + ly * sinT, lx * sinT - ly * cosT);
+    };
+    const lineArm = (lx: number, ly: number) => {
+      context.lineTo(lx * cosT + ly * sinT, lx * sinT - ly * cosT);
+    };
+
+    // Main crystal spine from center to apex
+    moveArm(0, 0);
+    lineArm(0, r);
+
+    if (variant === 'stellar') {
+      // Single bold pair of 60° V-branches so small crystals stay crisp & unmistakable
+      const y1 = r * 0.52;
+      const len1 = r * 0.36;
+      const dx1 = len1 * SNOW_SIN60;
+      const dy1 = len1 * SNOW_COS60;
+      moveArm(0, y1);
+      lineArm(-dx1, y1 + dy1);
+      moveArm(0, y1);
+      lineArm(dx1, y1 + dy1);
+    } else {
+      // Inner 60° dendrite chevron pair
+      const y1 = r * 0.42;
+      const len1 = r * (variant === 'plate' ? 0.34 : 0.38);
+      const dx1 = len1 * SNOW_SIN60;
+      const dy1 = len1 * SNOW_COS60;
+      moveArm(0, y1);
+      lineArm(-dx1, y1 + dy1);
+      moveArm(0, y1);
+      lineArm(dx1, y1 + dy1);
+
+      // Tiny secondary sub-prongs sprouting from inner branches on hero dendrites
+      if (hasSubProngs) {
+        const subOriginX = dx1 * 0.56;
+        const subOriginY = y1 + dy1 * 0.56;
+        const subLen = len1 * 0.38;
+        // Outward sub-prong parallel to main arm
+        moveArm(-subOriginX, subOriginY);
+        lineArm(-subOriginX, subOriginY + subLen);
+        moveArm(subOriginX, subOriginY);
+        lineArm(subOriginX, subOriginY + subLen);
+      }
+
+      // Outer 60° dendrite chevron pair
+      if (hasSecondary) {
+        const y2 = r * 0.69;
+        const len2 = r * 0.27;
+        const dx2 = len2 * SNOW_SIN60;
+        const dy2 = len2 * SNOW_COS60;
+        moveArm(0, y2);
+        lineArm(-dx2, y2 + dy2);
+        moveArm(0, y2);
+        lineArm(dx2, y2 + dy2);
+
+        // Delicate crown fork near crystal tip
+        const y3 = r * 0.85;
+        const len3 = r * 0.14;
+        const dx3 = len3 * SNOW_SIN60;
+        const dy3 = len3 * SNOW_COS60;
+        moveArm(0, y3);
+        lineArm(-dx3, y3 + dy3);
+        moveArm(0, y3);
+        lineArm(dx3, y3 + dy3);
+      }
+    }
+  }
+}
+
+function traceHexagonPlate(
+  context: CanvasRenderingContext2D,
+  hexRadius: number,
+  starIndent?: number,
+): void {
+  context.beginPath();
+  if (starIndent !== undefined) {
+    // 12-vertex hexagonal star crystal plate (alternating spine peaks & 30° notches)
+    for (let i = 0; i < 12; i += 1) {
+      const angle = (i * Math.PI) / 6 - Math.PI / 2;
+      const rr = i % 2 === 0 ? hexRadius : starIndent;
+      const px = Math.cos(angle) * rr;
+      const py = Math.sin(angle) * rr;
+      if (i === 0) context.moveTo(px, py);
+      else context.lineTo(px, py);
+    }
+  } else {
+    for (let i = 0; i < 6; i += 1) {
+      const angle = (i * Math.PI) / 3 - Math.PI / 2;
+      const px = Math.cos(angle) * hexRadius;
+      const py = Math.sin(angle) * hexRadius;
+      if (i === 0) context.moveTo(px, py);
+      else context.lineTo(px, py);
+    }
+  }
+  context.closePath();
+}
+
+function paintHexagonalSnowCrystal(
   context: CanvasRenderingContext2D,
   centerX: number,
   centerY: number,
-  size: SnowCrystalSize,
+  radius: number,
+  rotationRad: number,
+  variant: SnowCrystalVariant,
   isDark: boolean,
   alpha: number,
   normalBlend: boolean,
 ): void {
-  const cx = Math.round(centerX);
-  const cy = Math.round(centerY);
   const clampedAlpha = Math.max(0, Math.min(1, alpha));
   if (clampedAlpha <= 0.02) return;
 
-  // Normal-blend snow overlay paints a crisp contrast rim + pure snow-white crystal core in BOTH
-  // dark and light themes so snowflakes stay unmistakably visible even on bright track fills.
-  // Track-canvas fallback adapts to `screen` (dark) / `multiply` (light).
-  const haloColor = isDark ? '8 30 72' : '12 108 196';
-  const armColor = normalBlend
-    ? isDark
-      ? '234 248 255'
-      : '245 251 255'
-    : isDark
-      ? '232 248 255'
-      : '14 102 192';
-  const coreColor = normalBlend ? '255 255 255' : isDark ? '255 255 255' : '6 74 166';
-  const petalColor = normalBlend
-    ? isDark
-      ? '176 232 255'
-      : '125 211 252'
-    : isDark
-      ? '172 228 255'
-      : '38 136 226';
+  const supportsVector =
+    typeof context.save === 'function' &&
+    typeof context.translate === 'function' &&
+    typeof context.rotate === 'function' &&
+    typeof context.moveTo === 'function' &&
+    typeof context.lineTo === 'function' &&
+    typeof context.stroke === 'function';
 
-  if (size === 'xl') {
-    // 9x9 ornate pixel-art winter snowflake crystal with forked tips + optional contrast halo
-    if (normalBlend) {
-      context.fillStyle = `rgb(${haloColor} / ${(clampedAlpha * (isDark ? 0.62 : 0.88)).toFixed(3)})`;
-      context.fillRect(cx - 5, cy - 1, 11, 3);
-      context.fillRect(cx - 1, cy - 5, 3, 11);
-      context.fillRect(cx - 3, cy - 3, 7, 7);
-    }
-
-    // Forked outer crystal branches & diagonals
-    context.fillStyle = `rgb(${petalColor} / ${(clampedAlpha * 0.92).toFixed(3)})`;
-    context.fillRect(cx - 3, cy - 3, 1, 1);
-    context.fillRect(cx + 3, cy - 3, 1, 1);
-    context.fillRect(cx - 3, cy + 3, 1, 1);
-    context.fillRect(cx + 3, cy + 3, 1, 1);
-    context.fillRect(cx - 2, cy - 2, 1, 1);
-    context.fillRect(cx + 2, cy - 2, 1, 1);
-    context.fillRect(cx - 2, cy + 2, 1, 1);
-    context.fillRect(cx + 2, cy + 2, 1, 1);
-    // Cardinal chevron tips
-    context.fillRect(cx - 3, cy - 1, 1, 3);
-    context.fillRect(cx + 3, cy - 1, 1, 3);
-    context.fillRect(cx - 1, cy - 3, 3, 1);
-    context.fillRect(cx - 1, cy + 3, 3, 1);
-
-    // Crisp 9px cardinal crystal arms
-    context.fillStyle = `rgb(${armColor} / ${(clampedAlpha * 0.98).toFixed(3)})`;
-    context.fillRect(cx - 4, cy, 9, 1);
-    context.fillRect(cx, cy - 4, 1, 9);
-    context.fillRect(cx - 1, cy - 1, 3, 3);
-
-    // Pure white gleaming center
-    context.fillStyle = `rgb(${coreColor} / ${clampedAlpha.toFixed(3)})`;
-    context.fillRect(cx, cy, 1, 1);
-    return;
-  }
-
-  if (size === 'lg') {
-    // 7x7 pixel-art winter snowflake crystal
-    if (normalBlend) {
-      context.fillStyle = `rgb(${haloColor} / ${(clampedAlpha * (isDark ? 0.58 : 0.86)).toFixed(3)})`;
-      context.fillRect(cx - 4, cy - 1, 9, 3);
-      context.fillRect(cx - 1, cy - 4, 3, 9);
-      context.fillRect(cx - 2, cy - 2, 5, 5);
-    }
-
-    context.fillStyle = `rgb(${petalColor} / ${(clampedAlpha * 0.88).toFixed(3)})`;
-    context.fillRect(cx - 2, cy - 2, 1, 1);
-    context.fillRect(cx + 2, cy - 2, 1, 1);
-    context.fillRect(cx - 2, cy + 2, 1, 1);
-    context.fillRect(cx + 2, cy + 2, 1, 1);
-    context.fillRect(cx - 1, cy - 1, 1, 1);
-    context.fillRect(cx + 1, cy - 1, 1, 1);
-    context.fillRect(cx - 1, cy + 1, 1, 1);
-    context.fillRect(cx + 1, cy + 1, 1, 1);
-
-    context.fillStyle = `rgb(${armColor} / ${(clampedAlpha * 0.98).toFixed(3)})`;
-    context.fillRect(cx - 3, cy, 7, 1);
-    context.fillRect(cx, cy - 3, 1, 7);
-
-    context.fillStyle = `rgb(${coreColor} / ${clampedAlpha.toFixed(3)})`;
-    context.fillRect(cx, cy, 1, 1);
-    return;
-  }
-
-  if (size === 'md') {
-    // 5x5 pixel-art cross frost star
-    if (normalBlend) {
-      context.fillStyle = `rgb(${haloColor} / ${(clampedAlpha * (isDark ? 0.52 : 0.82)).toFixed(3)})`;
-      context.fillRect(cx - 3, cy - 1, 7, 3);
-      context.fillRect(cx - 1, cy - 3, 3, 7);
-    }
-
-    context.fillStyle = `rgb(${petalColor} / ${(clampedAlpha * 0.82).toFixed(3)})`;
-    context.fillRect(cx - 1, cy - 1, 1, 1);
-    context.fillRect(cx + 1, cy - 1, 1, 1);
-    context.fillRect(cx - 1, cy + 1, 1, 1);
-    context.fillRect(cx + 1, cy + 1, 1, 1);
-
-    context.fillStyle = `rgb(${armColor} / ${(clampedAlpha * 0.96).toFixed(3)})`;
+  if (!supportsVector) {
+    // Safe fallback for minimal canvas test doubles that only implement fillRect
+    const cx = Math.round(centerX);
+    const cy = Math.round(centerY);
+    context.fillStyle = `rgb(${isDark ? '255 255 255' : '12 108 196'} / ${clampedAlpha.toFixed(3)})`;
     context.fillRect(cx - 2, cy, 5, 1);
     context.fillRect(cx, cy - 2, 1, 5);
-
-    context.fillStyle = `rgb(${coreColor} / ${clampedAlpha.toFixed(3)})`;
-    context.fillRect(cx, cy, 1, 1);
     return;
   }
 
-  // 3x3 pixel snow speck with subtle outline
+  const r = Math.max(3.8, radius);
+  const coreWidth = r >= 9 ? 1.15 : r >= 6.5 ? 1.0 : 0.88;
+
+  context.save();
+  context.translate(centerX, centerY);
+  context.rotate(rotationRad);
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+
+  // Pass 1: Contrast outline / glacial silhouette (keeps every 60° branch crisp over bright tracks)
   if (normalBlend) {
-    context.fillStyle = `rgb(${haloColor} / ${(clampedAlpha * (isDark ? 0.45 : 0.72)).toFixed(3)})`;
-    context.fillRect(cx - 1, cy - 1, 3, 3);
+    const rimRgb = isDark ? '7 28 70' : '14 116 204';
+    const rimAlpha = clampedAlpha * (isDark ? 0.78 : 0.94);
+    context.strokeStyle = `rgb(${rimRgb} / ${rimAlpha.toFixed(3)})`;
+    context.lineWidth = coreWidth + (isDark ? 1.65 : 1.75);
+    traceHexagonalSnowArms(context, r, variant);
+    context.stroke();
+
+    // Rim around central hexagonal plate
+    traceHexagonPlate(context, r * (variant === 'plate' ? 0.38 : 0.25));
+    context.stroke();
   }
-  context.fillStyle = `rgb(${coreColor} / ${(clampedAlpha * 0.95).toFixed(3)})`;
-  context.fillRect(cx, cy, 1, 1);
-  context.fillStyle = `rgb(${armColor} / ${(clampedAlpha * 0.78).toFixed(3)})`;
-  context.fillRect(cx - 1, cy, 1, 1);
-  context.fillRect(cx + 1, cy, 1, 1);
-  context.fillRect(cx, cy - 1, 1, 1);
-  context.fillRect(cx, cy + 1, 1, 1);
+
+  // Pass 2: Translucent crystalline hexagonal plate fill
+  if (typeof context.fill === 'function' && typeof context.closePath === 'function') {
+    if (variant === 'plate') {
+      traceHexagonPlate(context, r * 0.48, r * 0.28);
+      context.fillStyle = normalBlend
+        ? `rgb(${isDark ? '186 234 255' : '147 215 252'} / ${(clampedAlpha * (isDark ? 0.38 : 0.56)).toFixed(3)})`
+        : `rgb(${isDark ? '186 234 255' : '56 152 232'} / ${(clampedAlpha * 0.34).toFixed(3)})`;
+      context.fill();
+    }
+    traceHexagonPlate(context, r * 0.24);
+    context.fillStyle = normalBlend
+      ? `rgb(${isDark ? '224 247 255' : '224 245 255'} / ${(clampedAlpha * (isDark ? 0.55 : 0.82)).toFixed(3)})`
+      : `rgb(${isDark ? '224 247 255' : '32 128 216'} / ${(clampedAlpha * 0.42).toFixed(3)})`;
+    context.fill();
+  }
+
+  // Pass 3: Crisp luminous snowflake arms & hexagonal crystal ring
+  const veinRgb = normalBlend
+    ? isDark
+      ? '255 255 255'
+      : '255 255 255'
+    : isDark
+      ? '242 251 255'
+      : '12 96 186';
+  const veinAlpha = clampedAlpha * (normalBlend ? 0.98 : 0.9);
+  context.strokeStyle = `rgb(${veinRgb} / ${veinAlpha.toFixed(3)})`;
+  context.lineWidth = coreWidth;
+  traceHexagonalSnowArms(context, r, variant);
+  context.stroke();
+
+  // Inner hexagonal crystal ring
+  context.lineWidth = Math.max(0.75, coreWidth * 0.82);
+  traceHexagonPlate(context, r * (variant === 'plate' ? 0.36 : 0.24));
+  context.stroke();
+
+  // Pass 4: Crisp ice-blue inner sparkle dot in light mode / pure white frost gem in dark mode
+  if (typeof context.fill === 'function' && typeof context.closePath === 'function') {
+    traceHexagonPlate(context, Math.max(1.0, r * 0.11));
+    context.fillStyle = normalBlend
+      ? `rgb(${isDark ? '255 255 255' : '125 206 250'} / ${(clampedAlpha * 0.95).toFixed(3)})`
+      : `rgb(${isDark ? '255 255 255' : '6 74 166'} / ${clampedAlpha.toFixed(3)})`;
+    context.fill();
+  }
+
+  context.restore();
 }
 
 /**
- * Paint winter pixel-art snowflakes trailing inside the clipped ocean-blue track for
+ * Paint authentic 6-fold hexagonal crystal snowflakes inside the clipped ocean-blue track for
  * `deepseek-winter` (大肥鱼·冬装). Also serves standalone single-canvas consumers cleanly.
  * Returns the number of visible snowflakes painted (useful for deterministic unit assertions).
  */
@@ -296,50 +385,55 @@ export function drawWinterSnowflakeTrail(
 ): number {
   if (fillWidth <= 6 || height < 8) return 0;
 
-  const span = Math.max(44, fillWidth + 20);
+  const span = Math.max(48, fillWidth + 20);
   const clampedDrag = Math.max(0, Math.min(1, dragAmount));
   let painted = 0;
 
-  const laneRatios = [0.24, 0.74, 0.44, 0.22, 0.78, 0.52, 0.3, 0.7, 0.48, 0.28] as const;
+  const laneRatios = [0.3, 0.7, 0.48, 0.28, 0.72, 0.5, 0.34, 0.66] as const;
   const ambientCount = laneRatios.length;
   for (let i = 0; i < ambientCount; i += 1) {
-    const speed = 0.42 + (i % 4) * 0.13;
-    const travel = (distance * speed + i * (span / ambientCount) + 12) % span;
+    const speed = 0.38 + (i % 4) * 0.11;
+    const travel = (distance * speed + i * (span / ambientCount) + 14) % span;
     const x = fillWidth - travel;
-    if (x < 4 || x > Math.min(fillWidth - 4, width - 4)) continue;
+    if (x < 6 || x > Math.min(fillWidth - 6, width - 6)) continue;
 
     const baseRatio = laneRatios[i]!;
-    const driftY = Math.sin(time * 0.0022 + i * 1.55) * Math.min(2.4, height * 0.1);
-    const y = Math.max(4, Math.min(height - 5, height * baseRatio + driftY));
-    const twinkle = 0.84 + 0.16 * Math.sin(time * 0.0038 + i * 2.1);
+    const driftY = Math.sin(time * 0.002 + i * 1.55) * Math.min(2.0, height * 0.08);
+    const y = Math.max(5, Math.min(height - 5, height * baseRatio + driftY));
+    const twinkle = 0.78 + 0.22 * Math.sin(time * 0.0034 + i * 2.1);
     const nearHead = Math.exp(-Math.max(0, head - x) / Math.max(96, width * 0.85));
-    const alpha = Math.min(1, (0.76 + 0.24 * nearHead) * twinkle);
-    const size: SnowCrystalSize = i % 3 === 0 ? 'lg' : i % 3 === 1 ? 'md' : 'sm';
+    const alpha = Math.min(0.86, (0.52 + 0.32 * nearHead) * twinkle);
+    const radius = i % 3 === 0 ? 6.2 : 4.6;
+    const variant: SnowCrystalVariant = i % 3 === 0 ? 'plate' : 'stellar';
+    const rotation = i * 0.52 + time * 0.00035 * (i % 2 === 0 ? 1 : -1);
 
-    paintPixelSnowflake(context, x, y, size, isDark, alpha, false);
+    paintHexagonalSnowCrystal(context, x, y, radius, rotation, variant, isDark, alpha, false);
     painted += 1;
   }
 
-  // Extra flurry flakes kicked up immediately behind the sprinting runner during drag
+  // Extra flurry crystals kicked up immediately behind the sprinting runner during drag
   if (clampedDrag > 0.02 && head > 8) {
     const dragAlphaBase = Math.sqrt(clampedDrag);
-    for (let i = 0; i < 6; i += 1) {
-      const lag = 6 + ((distance * (0.9 + i * 0.15) + i * 15) % 58);
+    for (let i = 0; i < 4; i += 1) {
+      const lag = 8 + ((distance * (0.88 + i * 0.15) + i * 17) % 56);
       const x = head - lag;
-      if (x < 4 || x > Math.min(fillWidth - 4, width - 4)) continue;
-      const yRatio = [0.22, 0.76, 0.44, 0.64, 0.32, 0.72][i]!;
+      if (x < 6 || x > Math.min(fillWidth - 6, width - 6)) continue;
+      const yRatio = [0.28, 0.72, 0.46, 0.62][i]!;
       const y = Math.max(
-        4,
-        Math.min(height - 5, height * yRatio + Math.sin(time * 0.005 + i * 1.9) * 1.8),
+        5,
+        Math.min(height - 5, height * yRatio + Math.sin(time * 0.0048 + i * 1.9) * 1.6),
       );
-      const fade = Math.max(0, 1 - lag / 62);
-      paintPixelSnowflake(
+      const fade = Math.max(0, 1 - lag / 60);
+      const rotation = i * 0.78 + time * 0.0008 * (i % 2 === 0 ? 1 : -1);
+      paintHexagonalSnowCrystal(
         context,
         x,
         y,
-        i < 2 ? 'lg' : 'md',
+        i === 0 ? 6.8 : 5.0,
+        rotation,
+        i === 0 ? 'dendrite' : 'stellar',
         isDark,
-        Math.min(1, dragAlphaBase * (0.74 + 0.26 * fade)),
+        Math.min(0.92, dragAlphaBase * (0.68 + 0.24 * fade)),
         false,
       );
       painted += 1;
@@ -350,10 +444,10 @@ export function drawWinterSnowflakeTrail(
 }
 
 /**
- * Paint the unclipped `normal`-blend drifting pixel-snowfall overlay exclusively for
- * `deepseek-winter` (大肥鱼·冬装). Spans the full runner stage height so ornate 9x9 / 7x7 / 5x5
- * snow crystals gleam crisply over the ocean-blue track AND drift gently around the whale hood
- * in both Dark and Light modes.
+ * Paint the unclipped, supersampled `normal`-blend drifting 6-fold hexagonal snow crystal overlay
+ * exclusively for `deepseek-winter` (大肥鱼·冬装). Renders authentic stellar dendrites, star-plates,
+ * and miniature hexagonal ice crystals tumbling gently across and around the ocean-blue track in
+ * both Dark and Light modes.
  */
 export function drawWinterSnowOverlay(
   context: CanvasRenderingContext2D,
@@ -367,81 +461,99 @@ export function drawWinterSnowOverlay(
   isDark: boolean,
 ): number {
   context.clearRect(0, 0, width, height);
-  if (width < 12 || height < 12 || fillWidth <= 4) return 0;
+  if (width < 16 || height < 16 || fillWidth <= 4) return 0;
 
-  const activeRight = Math.min(width - 5, Math.max(fillWidth + 10, head + 18));
-  const span = Math.max(60, activeRight + 16);
+  const activeRight = Math.min(width - 10, Math.max(fillWidth + 10, head + 18));
+  const span = Math.max(72, activeRight + 14);
   const clampedDrag = Math.max(0, Math.min(1, dragAmount));
   let painted = 0;
 
-  // 18 multi-scale snowflakes distributed across the filled wake + above/below track edges
-  const flakes: ReadonlyArray<{
+  // 13 balanced, non-overlapping 6-fold hexagonal crystals (hero dendrites + star-plates + small crystals)
+  const crystals: ReadonlyArray<{
     readonly yBase: number;
-    readonly size: SnowCrystalSize;
+    readonly radius: number;
+    readonly variant: SnowCrystalVariant;
     readonly speed: number;
     readonly fallSpeed: number;
+    readonly rotSpeed: number;
     readonly swayAmp: number;
   }> = [
-    { yBase: 0.14, size: 'xl', speed: 0.42, fallSpeed: 0.011, swayAmp: 2.2 },
-    { yBase: 0.84, size: 'lg', speed: 0.56, fallSpeed: 0.009, swayAmp: 1.8 },
-    { yBase: 0.48, size: 'xl', speed: 0.36, fallSpeed: 0.008, swayAmp: 1.6 },
-    { yBase: 0.18, size: 'md', speed: 0.64, fallSpeed: 0.013, swayAmp: 2.4 },
-    { yBase: 0.78, size: 'xl', speed: 0.48, fallSpeed: 0.01, swayAmp: 2.0 },
-    { yBase: 0.32, size: 'lg', speed: 0.52, fallSpeed: 0.009, swayAmp: 1.7 },
-    { yBase: 0.64, size: 'md', speed: 0.7, fallSpeed: 0.014, swayAmp: 2.3 },
-    { yBase: 0.12, size: 'lg', speed: 0.44, fallSpeed: 0.01, swayAmp: 1.9 },
-    { yBase: 0.88, size: 'md', speed: 0.62, fallSpeed: 0.012, swayAmp: 2.0 },
-    { yBase: 0.42, size: 'lg', speed: 0.46, fallSpeed: 0.009, swayAmp: 1.6 },
-    { yBase: 0.24, size: 'sm', speed: 0.76, fallSpeed: 0.015, swayAmp: 2.5 },
-    { yBase: 0.72, size: 'lg', speed: 0.5, fallSpeed: 0.01, swayAmp: 1.8 },
-    { yBase: 0.56, size: 'xl', speed: 0.4, fallSpeed: 0.008, swayAmp: 1.5 },
-    { yBase: 0.16, size: 'sm', speed: 0.8, fallSpeed: 0.016, swayAmp: 2.6 },
-    { yBase: 0.82, size: 'sm', speed: 0.74, fallSpeed: 0.014, swayAmp: 2.2 },
-    { yBase: 0.36, size: 'md', speed: 0.58, fallSpeed: 0.011, swayAmp: 1.9 },
-    { yBase: 0.68, size: 'sm', speed: 0.78, fallSpeed: 0.015, swayAmp: 2.1 },
-    { yBase: 0.28, size: 'xl', speed: 0.45, fallSpeed: 0.009, swayAmp: 1.8 },
+    { yBase: 0.22, radius: 10.8, variant: 'dendrite', speed: 0.36, fallSpeed: 0.009, rotSpeed: 0.00038, swayAmp: 2.0 },
+    { yBase: 0.78, radius: 8.8, variant: 'plate', speed: 0.48, fallSpeed: 0.008, rotSpeed: -0.00044, swayAmp: 1.7 },
+    { yBase: 0.48, radius: 10.2, variant: 'dendrite', speed: 0.32, fallSpeed: 0.007, rotSpeed: 0.00032, swayAmp: 1.5 },
+    { yBase: 0.18, radius: 6.2, variant: 'stellar', speed: 0.58, fallSpeed: 0.011, rotSpeed: -0.00058, swayAmp: 2.2 },
+    { yBase: 0.80, radius: 10.4, variant: 'plate', speed: 0.42, fallSpeed: 0.0085, rotSpeed: 0.00036, swayAmp: 1.9 },
+    { yBase: 0.34, radius: 7.4, variant: 'stellar', speed: 0.5, fallSpeed: 0.009, rotSpeed: -0.00048, swayAmp: 1.8 },
+    { yBase: 0.66, radius: 5.4, variant: 'stellar', speed: 0.64, fallSpeed: 0.012, rotSpeed: 0.00062, swayAmp: 2.1 },
+    { yBase: 0.16, radius: 9.2, variant: 'plate', speed: 0.4, fallSpeed: 0.008, rotSpeed: -0.0004, swayAmp: 1.8 },
+    { yBase: 0.84, radius: 6.4, variant: 'stellar', speed: 0.56, fallSpeed: 0.01, rotSpeed: 0.00052, swayAmp: 1.9 },
+    { yBase: 0.52, radius: 11.2, variant: 'dendrite', speed: 0.34, fallSpeed: 0.0075, rotSpeed: -0.00034, swayAmp: 1.6 },
+    { yBase: 0.28, radius: 5.2, variant: 'stellar', speed: 0.68, fallSpeed: 0.013, rotSpeed: 0.00066, swayAmp: 2.3 },
+    { yBase: 0.72, radius: 8.0, variant: 'dendrite', speed: 0.46, fallSpeed: 0.009, rotSpeed: -0.00042, swayAmp: 1.7 },
+    { yBase: 0.38, radius: 9.6, variant: 'plate', speed: 0.38, fallSpeed: 0.008, rotSpeed: 0.00035, swayAmp: 1.8 },
   ];
 
-  for (let i = 0; i < flakes.length; i += 1) {
-    const spec = flakes[i]!;
-    const travel = (distance * spec.speed + i * (span / flakes.length) + 8) % span;
+  const verticalPad = 10;
+  const usableH = Math.max(16, height - verticalPad * 2);
+
+  for (let i = 0; i < crystals.length; i += 1) {
+    const spec = crystals[i]!;
+    const travel = (distance * spec.speed + i * (span / crystals.length) + 10) % span;
     const x = activeRight - travel;
-    if (x < 5 || x > width - 5) continue;
+    if (x < spec.radius + 1 || x > width - spec.radius - 1) continue;
 
-    // Gentle diagonal downward snowfall wrap across the full 52px stage height
+    // Gentle diagonal downward tumbling drift across full stage height without vertical clipping
     const rawY =
-      (height * spec.yBase + time * spec.fallSpeed + Math.sin(time * 0.0024 + i * 1.7) * spec.swayAmp) %
-      Math.max(12, height - 8);
-    const y = 4 + (rawY < 0 ? rawY + Math.max(12, height - 8) : rawY);
-    const twinkle = 0.86 + 0.14 * Math.sin(time * 0.004 + i * 2.3);
-    const nearHead = Math.exp(-Math.max(0, head - x) / Math.max(110, width * 0.9));
-    const alpha = Math.min(1, (0.82 + 0.18 * nearHead) * twinkle);
+      (usableH * spec.yBase +
+        time * spec.fallSpeed +
+        Math.sin(time * 0.0022 + i * 1.7) * spec.swayAmp) %
+      usableH;
+    const y = verticalPad + (rawY < 0 ? rawY + usableH : rawY);
+    const twinkle = 0.88 + 0.12 * Math.sin(time * 0.0036 + i * 2.3);
+    const nearHead = Math.exp(-Math.max(0, head - x) / Math.max(120, width * 0.9));
+    const alpha = Math.min(1, (0.86 + 0.14 * nearHead) * twinkle);
+    const rotation = i * 0.48 + time * spec.rotSpeed;
 
-    paintPixelSnowflake(context, x, y, spec.size, isDark, alpha, true);
+    paintHexagonalSnowCrystal(
+      context,
+      x,
+      y,
+      spec.radius,
+      rotation,
+      spec.variant,
+      isDark,
+      alpha,
+      true,
+    );
     painted += 1;
   }
 
-  // Extra swirling snowstorm burst immediately trailing winter 大肥鱼 during drag
-  if (clampedDrag > 0.02 && head > 8) {
+  // Extra swirling crystalline snowstorm trailing winter 大肥鱼 during drag
+  if (clampedDrag > 0.02 && head > 10) {
     const burstBase = Math.sqrt(clampedDrag);
-    for (let i = 0; i < 10; i += 1) {
-      const lag = 4 + ((distance * (0.95 + (i % 4) * 0.18) + i * 13) % 72);
-      const x = head + 6 - lag;
-      if (x < 5 || x > width - 5) continue;
-      const yRatio = [0.15, 0.85, 0.34, 0.66, 0.22, 0.78, 0.48, 0.12, 0.88, 0.58][i]!;
+    for (let i = 0; i < 7; i += 1) {
+      const lag = 8 + ((distance * (0.9 + (i % 3) * 0.18) + i * 16) % 76);
+      const x = head + 4 - lag;
+      const radius = i % 3 === 0 ? 10.0 : i % 3 === 1 ? 7.6 : 5.6;
+      if (x < radius + 1 || x > width - radius - 1) continue;
+      const yRatio = [0.2, 0.8, 0.42, 0.64, 0.28, 0.74, 0.5][i]!;
       const y = Math.max(
-        5,
-        Math.min(height - 5, height * yRatio + Math.sin(time * 0.006 + i * 1.8) * 3.0),
+        radius + 1,
+        Math.min(height - radius - 1, height * yRatio + Math.sin(time * 0.0056 + i * 1.8) * 2.8),
       );
-      const fade = Math.max(0, 1 - lag / 76);
-      const size: SnowCrystalSize = i % 3 === 0 ? 'xl' : i % 3 === 1 ? 'lg' : 'md';
-      paintPixelSnowflake(
+      const fade = Math.max(0, 1 - lag / 80);
+      const variant: SnowCrystalVariant =
+        i % 3 === 0 ? 'dendrite' : i % 3 === 1 ? 'plate' : 'stellar';
+      const rotation = i * 0.62 + time * 0.0009 * (i % 2 === 0 ? 1 : -1);
+      paintHexagonalSnowCrystal(
         context,
         x,
         y,
-        size,
+        radius,
+        rotation,
+        variant,
         isDark,
-        Math.min(1, burstBase * (0.8 + 0.2 * fade)),
+        Math.min(1, burstBase * (0.82 + 0.18 * fade)),
         true,
       );
       painted += 1;
