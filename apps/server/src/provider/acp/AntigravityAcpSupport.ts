@@ -37,6 +37,10 @@ import {
 } from "@prismux/provider-acp/server/runtimeModel";
 import { isAcpThoughtLevelOption } from "@prismux/provider-acp/server/sessionConfig";
 import { PRISMUX_MCP_TOOL_NAMES } from "@prismux/core-shared/prismuxMcpToolPresentation";
+import {
+  AGY_THIRD_PARTY_MODEL_LOCKED_MESSAGE,
+  isAntigravityThirdPartyModelSlug,
+} from "../../mcp/DelegationSubscriptionGuard.ts";
 import packageJson from "../../../package.json" with { type: "json" };
 
 let antigravityProtocolPromise: Promise<typeof import("./AntigravityProtocol.ts")> | undefined;
@@ -317,19 +321,41 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     >;
     readonly model: string | null | undefined;
     readonly defaultModel?: string | undefined;
+    readonly allowThirdPartyModel?: boolean;
     readonly mapError: (cause: EffectAcpErrors.AcpError) => E;
   }): Effect.fn.Return<string | undefined, E> {
     const configOptions = yield* input.runtime.getConfigOptions;
     const modelConfig = findAntigravityModelConfigOption(configOptions);
     const current = modelConfig?.currentValue;
-    const resolved = resolveAntigravityModel({
+    const options = antigravityModelOptions(configOptions);
+    const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
+    let resolved = resolveAntigravityModel({
       configOptions,
       model: input.model,
       defaultModel: input.defaultModel,
     });
-    const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
+    if (input.allowThirdPartyModel === false && isAntigravityThirdPartyModelSlug(resolved)) {
+      if (explicit) {
+        return yield* Effect.fail(
+          input.mapError(
+            EffectAcpErrors.AcpRequestError.invalidParams(AGY_THIRD_PARTY_MODEL_LOCKED_MESSAGE),
+          ),
+        );
+      }
+      const firstPartyOption = options.find(
+        (option) => !isAntigravityThirdPartyModelSlug(option.value),
+      );
+      if (firstPartyOption !== undefined) {
+        resolved = firstPartyOption.value;
+      } else {
+        return yield* Effect.fail(
+          input.mapError(
+            EffectAcpErrors.AcpRequestError.invalidParams(AGY_THIRD_PARTY_MODEL_LOCKED_MESSAGE),
+          ),
+        );
+      }
+    }
     if (resolved === undefined || (!explicit && resolved === current)) return current;
-    const options = antigravityModelOptions(configOptions);
     const legacyFamily = options.some((option) => option.value === resolved)
       ? undefined
       : legacyAntigravityFamily(configOptions, resolved);

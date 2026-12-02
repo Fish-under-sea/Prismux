@@ -2792,7 +2792,7 @@ it.effect("a local task runs in this thread's project", () =>
 );
 
 it.effect(
-  "P1-3: remote delegation blocks unwaived Antigravity and permanently hard-blocks unattended Antigravity before forwarding",
+  "P1-3 (2026-12-01 Section 6): remote delegation blocks unwaived Antigravity third-party models and permanently hard-blocks multi-user/webhook Antigravity before forwarding",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -2806,15 +2806,15 @@ it.effect(
         yield* linkTo(a.links, b, "full-access");
         yield* seedParent(a);
 
-        // 1. Unwaived remote delegation targeting antigravity is blocked locally BEFORE touching the box
+        // 1. Unwaived remote delegation targeting Antigravity bundled third-party model (Claude) is blocked locally BEFORE touching the box
         const blockedUnwaived = yield* a
           .call("delegate_task", {
-            task: "Delegate to Antigravity remotely.",
+            task: "Delegate to Antigravity Claude remotely.",
             target: {
               environmentId: box.environmentId,
               projectId: boxProject,
               providerInstanceId: "antigravity",
-              model: "gemini-3-pro",
+              model: "claude-sonnet-4-6",
             },
           })
           .pipe(
@@ -2828,10 +2828,10 @@ it.effect(
         expect(blockedUnwaived.isError).toBe(true);
         const unwaivedText = JSON.stringify(blockedUnwaived.content);
         expect(unwaivedText).toContain(SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-        expect(unwaivedText).toContain("AGY_CONTROLLED_AGENT_LOCKED");
+        expect(unwaivedText).toContain("AGY_THIRD_PARTY_MODEL_LOCKED");
         expect(yield* Ref.get(thread.launched)).toBeNull();
 
-        // 2. Unattended caller (overnight-factory namespace) is permanently hard-blocked even WITH signed AGY waiver
+        // 2. Multi-user / QQ group caller is permanently hard-blocked on AGY even WITH signed Switch A waiver
         const signedAgyWaiver: SubscriptionWaiverState = {
           signed: true,
           waiverVersion: "2026-04-20-v1",
@@ -2839,11 +2839,11 @@ it.effect(
           allowAntigravityAsControlledAgent: true,
           allowExternalSubscriptionAgentsInSwarm: false,
         };
-        const blockedUnattended = yield* a
+        const blockedMultiUser = yield* a
           .call(
             "delegate_task",
             {
-              task: "Unattended overnight remote AGY delegation.",
+              task: "QQ group remote AGY delegation.",
               target: {
                 environmentId: box.environmentId,
                 projectId: boxProject,
@@ -2853,7 +2853,7 @@ it.effect(
             },
             {
               ...parentScope,
-              requestNamespace: "overnight-factory:remote-worker",
+              requestNamespace: "social/qq-group-8888",
             },
           )
           .pipe(
@@ -2865,10 +2865,10 @@ it.effect(
               waiverOverride: signedAgyWaiver,
             }),
           );
-        expect(blockedUnattended.isError).toBe(true);
-        const unattendedText = JSON.stringify(blockedUnattended.content);
-        expect(unattendedText).toContain(SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-        expect(unattendedText).toContain("AGY_UNATTENDED_FORBIDDEN");
+        expect(blockedMultiUser.isError).toBe(true);
+        const multiUserText = JSON.stringify(blockedMultiUser.content);
+        expect(multiUserText).toContain(SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
+        expect(multiUserText).toContain("AGY_MULTI_USER_FORBIDDEN");
         expect(yield* Ref.get(thread.launched)).toBeNull();
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),

@@ -502,6 +502,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               provider: targetProvider,
               instanceConfig,
               workspacePath: launchCwd,
+              targetModel: modelSelection.model,
               caller: {
                 createdBy: caller?.createdBy,
                 creationSource: caller?.creationSource,

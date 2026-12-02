@@ -36,6 +36,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { DelegationSubscriptionGuardConfig } from "../mcp/DelegationSubscriptionGuard.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 
@@ -1228,28 +1229,38 @@ it.effect("a run interrupted right after it reserves the task does not block the
 );
 
 it.effect(
-  "permanently blocks personal Antigravity (AGY_UNATTENDED_FORBIDDEN) across upsert, bound threads, setEnabled, runNow, scheduled runs, and webhooks",
+  "enforces 2026-12-01 Section 6 policy for personal Antigravity: allows local Gemini (>=15m/fixed_time/once), blocks sub-15m intervals, locks third-party models without Switch A, and permanently blocks webhooks",
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const launches = yield* Ref.make(0);
       const sends = yield* Ref.make(0);
       const project = ProjectId.make("project:test");
-      const agyThread = ThreadId.make("thread:bound-agy");
+      const agyGeminiThread = ThreadId.make("thread:bound-agy-gemini");
+      const agyClaudeThread = ThreadId.make("thread:bound-agy-claude");
       const layer = ScheduledTaskService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(
             ManagedPolicy.layerTest(),
+            Layer.succeed(DelegationSubscriptionGuardConfig, {
+              waiverOverride: {
+                signed: false,
+                waiverVersion: null,
+                signedAt: null,
+                allowAntigravityAsControlledAgent: false,
+                allowExternalSubscriptionAgentsInSwarm: false,
+              },
+            }),
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
               launch: () =>
                 Ref.update(launches, (n) => n + 1).pipe(
-                  Effect.as({ threadId: ThreadId.make("thread:never"), resumed: false } as never),
+                  Effect.as({ threadId: ThreadId.make("thread:agy-ok"), resumed: false } as never),
                 ),
             }),
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadShell: (id) =>
                 Effect.succeed(
-                  id === agyThread
+                  id === agyGeminiThread
                     ? ({
                         projectId: project,
                         archivedAt: null,
@@ -1260,11 +1271,22 @@ it.effect(
                           model: "gemini-4-neon",
                         },
                       } as never)
-                    : null,
+                    : id === agyClaudeThread
+                      ? ({
+                          projectId: project,
+                          archivedAt: null,
+                          deletedAt: null,
+                          providerInstanceId: ProviderInstanceId.make("antigravity"),
+                          modelSelection: {
+                            instanceId: ProviderInstanceId.make("antigravity"),
+                            model: "claude-sonnet-4-6",
+                          },
+                        } as never)
+                      : null,
                 ),
               sendToThread: () =>
                 Ref.update(sends, (n) => n + 1).pipe(
-                  Effect.as({ run: { id: "run:never", status: "running" } } as never),
+                  Effect.as({ run: { id: "run:agy-ok", status: "running" } } as never),
                 ),
             }),
             Layer.mock(SecretRequests.SecretRequests)({}),
@@ -1279,12 +1301,33 @@ it.effect(
       );
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
-        // 1. Direct upsert targeting personal AGY is rejected even when disabled.
-        const directErr = yield* service
+
+        // 1. Local AGY + first-party Gemini with interval >= 15 min is allowed without waiver!
+        const allowedLocal = yield* service.upsert({
+          title: "AGY local Gemini check",
+          prompt: "Run local Gemini check",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 900_000 },
+          projectId: project,
+          workspaceStrategy: { type: "root" },
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("antigravity"),
+            model: "gemini-4-neon",
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        assert.equal(allowedLocal.task.enabled, true);
+        const runResult = yield* service.runNow({ id: allowedLocal.task.id });
+        assert.equal(runResult.threadId, ThreadId.make("thread:agy-ok"));
+        assert.equal(yield* Ref.get(launches), 1);
+
+        // 2. Local AGY interval < 15 minutes is rejected by anti-abuse cadence guard.
+        const tooFastErr = yield* service
           .upsert({
-            title: "AGY nightly",
-            prompt: "Run unattended",
-            enabled: false,
+            title: "AGY too frequent",
+            prompt: "Run every minute",
+            enabled: true,
             schedule: { type: "interval", everyMs: 60_000 },
             projectId: project,
             workspaceStrategy: { type: "root" },
@@ -1296,17 +1339,35 @@ it.effect(
             interactionMode: "default",
           })
           .pipe(Effect.flip);
-        assert.include(directErr.message, "AGY_UNATTENDED_FORBIDDEN");
+        assert.include(tooFastErr.message, "15");
 
-        // 2. Upsert bound to an existing AGY thread is rejected even if input.modelSelection says codex.
-        const boundErr = yield* service
+        // 3. AGY + bundled third-party model (Claude) is locked without Switch A waiver — both directly and via bound thread.
+        const thirdPartyErr = yield* service
           .upsert({
-            title: "Bound AGY task",
-            prompt: "Continue in AGY",
-            enabled: true,
-            schedule: { type: "interval", everyMs: 60_000 },
+            title: "AGY third-party Claude",
+            prompt: "Attempt Claude inside AGY",
+            enabled: false,
+            schedule: { type: "interval", everyMs: 900_000 },
             projectId: project,
-            threadId: agyThread,
+            workspaceStrategy: { type: "root" },
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              model: "claude-sonnet-4-6",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          })
+          .pipe(Effect.flip);
+        assert.include(thirdPartyErr.message, "AGY_THIRD_PARTY_MODEL_LOCKED");
+
+        const boundThirdPartyErr = yield* service
+          .upsert({
+            title: "Bound AGY Claude task",
+            prompt: "Continue in AGY Claude",
+            enabled: true,
+            schedule: { type: "interval", everyMs: 900_000 },
+            projectId: project,
+            threadId: agyClaudeThread,
             threadMode: "continue",
             workspaceStrategy: { type: "root" },
             modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
@@ -1314,21 +1375,57 @@ it.effect(
             interactionMode: "default",
           })
           .pipe(Effect.flip);
-        assert.include(boundErr.message, "AGY_UNATTENDED_FORBIDDEN");
+        assert.include(boundThirdPartyErr.message, "AGY_THIRD_PARTY_MODEL_LOCKED");
 
-        // 3. Pre-existing legacy AGY rows in SQLite cannot be enabled, run manually, or triggered via webhook.
+        // 4. Webhook targeting personal AGY is permanently rejected (upsert + pre-existing DB rows)
+        const webhookUpsertErr = yield* service
+          .upsert({
+            title: "AGY webhook",
+            prompt: "Webhook run",
+            enabled: true,
+            schedule: { type: "webhook", signature: null, maxDeliveryAgeMinutes: null },
+            projectId: project,
+            workspaceStrategy: { type: "root" },
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              model: "gemini-4-neon",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          })
+          .pipe(Effect.flip);
+        assert.include(webhookUpsertErr.message, "AGY_MULTI_USER_FORBIDDEN");
+
+        const boundWebhookErr = yield* service
+          .upsert({
+            title: "Bound AGY webhook",
+            prompt: "Continue in AGY via webhook",
+            enabled: true,
+            schedule: { type: "webhook", signature: null, maxDeliveryAgeMinutes: null },
+            projectId: project,
+            threadId: agyGeminiThread,
+            threadMode: "continue",
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          })
+          .pipe(Effect.flip);
+        assert.include(boundWebhookErr.message, "AGY_MULTI_USER_FORBIDDEN");
+
+        // 5. Pre-existing legacy AGY webhook & third-party rows in SQLite cannot be enabled, run manually, or triggered via webhook.
         const now = "2026-09-09T12:00:00.000Z";
-        const legacyId = ScheduledTaskId.make("scheduled-task:legacy-agy");
+        const legacyThirdPartyId = ScheduledTaskId.make("scheduled-task:legacy-agy-claude");
         yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
-          task_id: legacyId,
-          title: "Legacy AGY",
+          task_id: legacyThirdPartyId,
+          title: "Legacy AGY Claude",
           prompt: "Legacy run",
           enabled: 0,
-          schedule_json: '{"type":"interval","everyMs":60000}',
+          schedule_json: '{"type":"interval","everyMs":900000}',
           project_id: project,
           thread_id: null,
           workspace_strategy_json: '{"type":"root"}',
-          model_selection_json: '{"instanceId":"antigravity","model":"gemini-4-neon"}',
+          model_selection_json: '{"instanceId":"antigravity","model":"claude-sonnet-4-6"}',
           runtime_mode: "full-access",
           interaction_mode: "default",
           created_by: "user",
@@ -1343,12 +1440,12 @@ it.effect(
         })}`;
 
         const enableErr = yield* service
-          .setEnabled({ id: legacyId, enabled: true })
+          .setEnabled({ id: legacyThirdPartyId, enabled: true })
           .pipe(Effect.flip);
-        assert.include(enableErr.message, "AGY_UNATTENDED_FORBIDDEN");
+        assert.include(enableErr.message, "AGY_THIRD_PARTY_MODEL_LOCKED");
 
-        const runNowErr = yield* service.runNow({ id: legacyId }).pipe(Effect.flip);
-        assert.include(runNowErr.message, "AGY_UNATTENDED_FORBIDDEN");
+        const runNowErr = yield* service.runNow({ id: legacyThirdPartyId }).pipe(Effect.flip);
+        assert.include(runNowErr.message, "AGY_THIRD_PARTY_MODEL_LOCKED");
 
         const webhookId = ScheduledTaskId.make("scheduled-task:legacy-agy-hook");
         yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
@@ -1385,7 +1482,7 @@ it.effect(
           bodyText: "",
         });
         assert.equal(hookOutcome._tag, "blocked_by_policy");
-        assert.equal(yield* Ref.get(launches), 0);
+        assert.equal(yield* Ref.get(launches), 1);
         assert.equal(yield* Ref.get(sends), 0);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

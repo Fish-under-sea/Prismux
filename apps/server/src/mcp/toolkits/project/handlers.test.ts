@@ -1304,7 +1304,7 @@ it.effect("a project update or create that is refused tells the agent why", () =
 );
 
 it.effect(
-  "P1-3: prismux_thread_launch enforces AGY waiver, permanent AGY_UNATTENDED_FORBIDDEN, and subscription_oauth guard",
+  "P1-3 (2026-12-01 Section 6): prismux_thread_launch allows AGY Gemini without waiver, locks AGY third-party models behind Switch A, permanently blocks multi-user/webhook AGY, and keeps external subscription_oauth locked",
   () =>
     Effect.gen(function* () {
       const agyProvider: ServerProvider = {
@@ -1319,6 +1319,12 @@ it.effect(
         checkedAt: "2026-11-26T00:00:00.000Z",
         models: [
           { slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false, capabilities: null },
+          {
+            slug: "claude-sonnet-4-6",
+            name: "Claude Sonnet 4.6",
+            isCustom: false,
+            capabilities: null,
+          },
         ],
         slashCommands: [],
         skills: [],
@@ -1380,18 +1386,18 @@ it.effect(
           return events.at(-1)?.result;
         });
 
-      // 1. Unwaived personal Antigravity must be blocked with AGY_CONTROLLED_AGENT_LOCKED
-      const blockedAgy = yield* runLaunch(
-        { instanceId: agyProvider.instanceId, model: "gemini-3-pro" },
+      // 1. Unwaived personal Antigravity + bundled third-party model (Claude) MUST be blocked with AGY_THIRD_PARTY_MODEL_LOCKED
+      const blockedAgyThirdParty = yield* runLaunch(
+        { instanceId: agyProvider.instanceId, model: "claude-sonnet-4-6" },
         { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: noFiles },
       );
-      expect(blockedAgy).toMatchObject({
+      expect(blockedAgyThirdParty).toMatchObject({
         code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
-        reasonCode: "AGY_CONTROLLED_AGENT_LOCKED",
+        reasonCode: "AGY_THIRD_PARTY_MODEL_LOCKED",
       });
       expect(launched).toHaveLength(0);
 
-      // 2. Unwaived personal OAuth Codex must be blocked with EXTERNAL_SUBSCRIPTION_SWARM_LOCKED
+      // 2. Unwaived personal OAuth Codex MUST stay blocked with EXTERNAL_SUBSCRIPTION_SWARM_LOCKED
       const blockedCodex = yield* runLaunch(
         { instanceId: codexOauthProvider.instanceId, model: "gpt-5.4" },
         { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: noFiles },
@@ -1402,8 +1408,8 @@ it.effect(
       });
       expect(launched).toHaveLength(0);
 
-      // 3. Unattended / overnight_factory caller MUST be permanently hard-blocked on AGY even WITH signed waiver
-      const unattendedBlocked = yield* runLaunch(
+      // 3. Multi-user QQ group / webhook caller MUST be permanently hard-blocked on AGY even WITH signed waiver
+      const multiUserBlocked = yield* runLaunch(
         { instanceId: agyProvider.instanceId, model: "gemini-3-pro" },
         {
           env: {},
@@ -1414,26 +1420,34 @@ it.effect(
         },
         {
           environmentId: EnvironmentId.make("environment"),
-          requestNamespace: "overnight-factory:worker-1",
+          requestNamespace: "social/qq-group-8888",
           thread: undefined,
           client: {
-            sessionId: "overnight-1",
-            label: "overnight_factory",
+            sessionId: "qq-group-1",
+            label: "qq_group:8888",
             access: "full-access",
           },
           issuedAt: 0,
           capabilities: new Set(["orchestration" as const]),
         },
       );
-      expect(unattendedBlocked).toMatchObject({
+      expect(multiUserBlocked).toMatchObject({
         code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
-        reasonCode: "AGY_UNATTENDED_FORBIDDEN",
+        reasonCode: "AGY_MULTI_USER_FORBIDDEN",
       });
       expect(launched).toHaveLength(0);
 
-      // 4. Interactive caller WITH signed AGY waiver is allowed to launch
-      const allowedAgy = yield* runLaunch(
+      // 4. Single-user caller targeting AGY + Gemini is allowed WITHOUT signing any waiver!
+      const allowedAgyGemini = yield* runLaunch(
         { instanceId: agyProvider.instanceId, model: "gemini-3-pro" },
+        { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: noFiles },
+      );
+      expect(allowedAgyGemini).not.toMatchObject({ code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE });
+      expect(launched).toHaveLength(1);
+
+      // 5. Signed Switch A waiver unlocks AGY + bundled third-party model
+      const allowedAgyThirdParty = yield* runLaunch(
+        { instanceId: agyProvider.instanceId, model: "claude-sonnet-4-6" },
         {
           env: {},
           homeDir: "/home/u",
@@ -1442,7 +1456,9 @@ it.effect(
           waiverOverride: signedAgyWaiver,
         },
       );
-      expect(allowedAgy).not.toMatchObject({ code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE });
-      expect(launched).toHaveLength(1);
+      expect(allowedAgyThirdParty).not.toMatchObject({
+        code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+      });
+      expect(launched).toHaveLength(2);
     }),
 );

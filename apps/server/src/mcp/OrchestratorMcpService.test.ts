@@ -6103,7 +6103,10 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
       instanceId: agyId,
       driver: "antigravity",
       displayName: "Antigravity",
-      models: [{ slug: "gemini-3-pro", isDefault: true }],
+      models: [
+        { slug: "gemini-3-pro", isDefault: true },
+        { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+      ],
     }),
     makeProvider({
       instanceId: opencodeId,
@@ -6256,7 +6259,7 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
   );
 
   it.effect(
-    "Direction B: blocks Codex -> personal AGY by default (delegateTask + createThreads + capabilities) and unlocks with signed waiver + controlled toggle",
+    "Direction B (2026-12-01 Section 6): allows Codex -> personal AGY Gemini without waiver, hides/locks bundled third-party models until Switch A is signed",
     () =>
       Effect.gen(function* () {
         const lockedHarness = makeHarness({ providers: standardProviders() });
@@ -6267,23 +6270,38 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
           const caps = yield* service.capabilities(scope);
           const agyCap = caps.providers.find((p) => p.providerInstanceId === agyId);
           assert.isDefined(agyCap);
-          assert.equal(agyCap!.dispatchPolicy, "waiver_required");
-          assert.isFalse(agyCap!.canRunChildTask);
-          assert.isFalse(agyCap!.canRunCrossProviderChildTask);
-          assert.isTrue(
-            agyCap!.constraints.some((c) => c.includes(SUBSCRIPTION_WAIVER_SETTINGS_ROUTE)),
+          assert.equal(agyCap!.dispatchPolicy, "direct");
+          assert.isTrue(agyCap!.canRunChildTask);
+          assert.isTrue(agyCap!.canRunCrossProviderChildTask);
+          assert.deepEqual(
+            agyCap!.models.map((m) => m.id),
+            ["gemini-3-pro"],
+            "Bundled third-party models inside Antigravity must stay hidden until Switch A waiver is signed",
           );
 
+          // Single-user Codex -> AGY + Gemini succeeds directly without waiver
+          const geminiRes = yield* service.delegateTask(scope, {
+            task: "Ask AGY Gemini for review.",
+            target: yield* decodeTarget({ providerInstanceId: "agy", model: "gemini-3-pro" }),
+            mode: "async",
+            clientRequestId: "codex-to-agy-gemini-ok",
+          });
+          assert.equal(geminiRes.providerInstanceId, agyId);
+
+          // Bundled third-party model (Claude) inside AGY is locked with AGY_THIRD_PARTY_MODEL_LOCKED
           const delegateError = yield* service
             .delegateTask(scope, {
-              task: "Ask AGY for review.",
-              target: yield* decodeTarget({ providerInstanceId: "agy" }),
+              task: "Ask AGY Claude for review.",
+              target: yield* decodeTarget({
+                providerInstanceId: "agy",
+                model: "claude-sonnet-4-6",
+              }),
               mode: "async",
-              clientRequestId: "codex-to-agy-locked",
+              clientRequestId: "codex-to-agy-claude-locked",
             })
             .pipe(Effect.flip);
           assert.equal(delegateError.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-          assert.equal(delegateError.reasonCode, "AGY_CONTROLLED_AGENT_LOCKED");
+          assert.equal(delegateError.reasonCode, "AGY_THIRD_PARTY_MODEL_LOCKED");
           assert.equal(delegateError.settingsRoute, SUBSCRIPTION_WAIVER_SETTINGS_ROUTE);
           assert.equal(delegateError.providerId, "antigravity");
 
@@ -6291,18 +6309,21 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
             .createThreads(scope, {
               threads: [
                 {
-                  prompt: "Start an AGY thread.",
-                  target: yield* decodeTarget({ providerInstanceId: "antigravity" }),
+                  prompt: "Start an AGY Claude thread.",
+                  target: yield* decodeTarget({
+                    providerInstanceId: "antigravity",
+                    model: "claude-sonnet-4-6",
+                  }),
                 },
               ],
-              clientRequestId: "create-agy-locked",
+              clientRequestId: "create-agy-claude-locked",
             })
             .pipe(Effect.flip);
           assert.equal(createError.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-          assert.equal(createError.reasonCode, "AGY_CONTROLLED_AGENT_LOCKED");
+          assert.equal(createError.reasonCode, "AGY_THIRD_PARTY_MODEL_LOCKED");
         }).pipe(Effect.provide(lockedHarness.layer));
 
-        // Now with signed waiver + allowAntigravityAsControlledAgent: true
+        // Now with signed waiver + allowAntigravityAsControlledAgent (Switch A): third-party models unlock!
         const unlockedHarness = makeHarness({
           providers: standardProviders(),
           guardConfig: {
@@ -6321,12 +6342,19 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
           const agyCap = caps.providers.find((p) => p.providerInstanceId === agyId);
           assert.equal(agyCap?.dispatchPolicy, "direct");
           assert.isTrue(agyCap?.canRunChildTask);
+          assert.deepEqual(
+            agyCap?.models.map((m) => m.id),
+            ["gemini-3-pro", "claude-sonnet-4-6"],
+          );
 
           const result = yield* service.delegateTask(scope, {
-            task: "Ask unlocked AGY for review.",
-            target: yield* decodeTarget({ providerInstanceId: "agy" }),
+            task: "Ask unlocked AGY Claude for review.",
+            target: yield* decodeTarget({
+              providerInstanceId: "agy",
+              model: "claude-sonnet-4-6",
+            }),
             mode: "async",
-            clientRequestId: "codex-to-agy-unlocked",
+            clientRequestId: "codex-to-agy-claude-unlocked",
           });
           assert.equal(result.providerInstanceId, agyId);
         }).pipe(Effect.provide(unlockedHarness.layer));
@@ -6334,7 +6362,7 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
   );
 
   it.effect(
-    "permanently hard-blocks unattended/scheduled callers targeting personal AGY even when waiver is signed, while allowing DSH",
+    "permanently hard-blocks multi-user/webhook callers targeting personal AGY even when waiver is signed, while allowing DSH",
     () =>
       Effect.gen(function* () {
         const signedWaiver = {
@@ -6345,12 +6373,10 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
           allowExternalSubscriptionAgentsInSwarm: true,
         } as const;
 
-        const scheduledMessageId = MessageId.make("scheduled-task-message:nightly-1");
         const harness = makeHarness({
           providers: standardProviders(),
           guardConfig: { waiverOverride: signedWaiver },
-          userMessageId: scheduledMessageId,
-          scheduledTaskId: ScheduledTaskId.make("scheduled:nightly-1"),
+          threadTags: ["webhook"],
         });
         const scope = makeScope(codexId);
 
@@ -6363,22 +6389,22 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
 
           const error = yield* service
             .delegateTask(scope, {
-              task: "Overnight AGY attempt.",
+              task: "Webhook AGY attempt.",
               target: yield* decodeTarget({ providerInstanceId: "agy" }),
               mode: "async",
-              clientRequestId: "unattended-agy-attempt",
+              clientRequestId: "webhook-agy-attempt",
             })
             .pipe(Effect.flip);
           assert.equal(error.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-          assert.equal(error.reasonCode, "AGY_UNATTENDED_FORBIDDEN");
+          assert.equal(error.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
           assert.equal(error.providerId, "antigravity");
 
-          // Same unattended caller targeting DSH succeeds directly
+          // Same webhook caller targeting DSH succeeds directly
           const dshResult = yield* service.delegateTask(scope, {
-            task: "Overnight DSH run.",
+            task: "Webhook DSH run.",
             target: yield* decodeTarget({ providerInstanceId: "dsh" }),
             mode: "async",
-            clientRequestId: "unattended-dsh-ok",
+            clientRequestId: "webhook-dsh-ok",
           });
           assert.equal(dshResult.providerInstanceId, dshId);
         }).pipe(Effect.provide(harness.layer));
@@ -6454,11 +6480,11 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
   );
 
   it.effect(
-    "blocks MCP bypasses: scheduleTask on AGY parent, promptless createThreads to AGY, and sendToThread to AGY without waiver",
+    "blocks MCP bypasses: webhook/sub-15m scheduleTask on AGY parent, promptless createThreads and sendToThread to AGY bundled third-party model without Switch A",
     () =>
       Effect.gen(function* () {
-        // 1. scheduleTask from an AGY parent thread is permanently blocked (AGY_UNATTENDED_FORBIDDEN)
-        //    even if the subscription waiver is signed.
+        // 1. Webhook scheduleTask from an AGY parent thread is permanently blocked (AGY_MULTI_USER_FORBIDDEN)
+        //    even if the subscription waiver is signed; interval < 15m is rejected by anti-abuse cadence guard.
         const agyParentHarness = makeHarness({
           callerInstanceId: agyId,
           callerModel: "gemini-4-neon",
@@ -6476,22 +6502,30 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
         });
         yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          const scheduleErr = yield* service
+          const webhookErr = yield* service
             .scheduleTask(makeScope(agyId), {
-              prompt: "Run daily with inherited AGY",
+              prompt: "Run via external webhook on AGY",
+              schedule: { type: "webhook", signature: null, maxDeliveryAgeMinutes: null },
+            })
+            .pipe(Effect.flip);
+          assert.equal(webhookErr.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
+          assert.equal(webhookErr.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
+          assert.equal(webhookErr.providerId, "antigravity");
+
+          const tooFastErr = yield* service
+            .scheduleTask(makeScope(agyId), {
+              prompt: "Run every minute with inherited AGY",
               schedule: { type: "interval", everyMs: 60_000 },
             })
             .pipe(Effect.flip);
-          assert.equal(scheduleErr.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-          assert.equal(scheduleErr.reasonCode, "AGY_UNATTENDED_FORBIDDEN");
-          assert.equal(scheduleErr.providerId, "antigravity");
+          assert.equal(tooFastErr.code, "invalid_request");
         }).pipe(Effect.provide(agyParentHarness.layer));
 
-        // 2. Promptless createThreads targeting AGY is blocked when waiver is unsigned.
+        // 2. Promptless createThreads targeting AGY third-party model (Claude) is blocked when Switch A is unsigned.
         const lockedHarness = makeHarness({
           providers: standardProviders(),
           childInstanceId: agyId,
-          childModel: "gemini-4-neon",
+          childModel: "claude-sonnet-4-6",
         });
         const scope = makeScope(codexId);
         yield* Effect.gen(function* () {
@@ -6500,26 +6534,29 @@ describe("OrchestratorMcpService cross-agent alias dispatch and subscription gua
             .createThreads(scope, {
               threads: [
                 {
-                  title: "Empty AGY thread bypass attempt",
-                  target: yield* decodeTarget({ providerInstanceId: "agy" }),
+                  title: "Empty AGY Claude thread bypass attempt",
+                  target: yield* decodeTarget({
+                    providerInstanceId: "agy",
+                    model: "claude-sonnet-4-6",
+                  }),
                 },
               ],
-              clientRequestId: "promptless-agy-bypass",
+              clientRequestId: "promptless-agy-claude-bypass",
             })
             .pipe(Effect.flip);
           assert.equal(promptlessErr.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-          assert.equal(promptlessErr.reasonCode, "AGY_CONTROLLED_AGENT_LOCKED");
+          assert.equal(promptlessErr.reasonCode, "AGY_THIRD_PARTY_MODEL_LOCKED");
 
-          // 3. sendToThread targeting an existing AGY thread is also blocked when waiver is unsigned.
+          // 3. sendToThread targeting an existing AGY thread configured with Claude is also blocked when Switch A is unsigned.
           const sendErr = yield* service
             .sendToThread(scope, {
               threadId: childThreadId,
-              message: "Bypass sendToThread to AGY",
-              clientRequestId: "send-to-agy-bypass",
+              message: "Bypass sendToThread to AGY Claude",
+              clientRequestId: "send-to-agy-claude-bypass",
             })
             .pipe(Effect.flip);
           assert.equal(sendErr.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-          assert.equal(sendErr.reasonCode, "AGY_CONTROLLED_AGENT_LOCKED");
+          assert.equal(sendErr.reasonCode, "AGY_THIRD_PARTY_MODEL_LOCKED");
           assert.equal(sendErr.providerId, "antigravity");
         }).pipe(Effect.provide(lockedHarness.layer));
       }),

@@ -7,10 +7,14 @@ import {
 } from "@prismux/core-contracts";
 
 import {
+  AGY_MULTI_USER_FORBIDDEN_CODE,
+  AGY_THIRD_PARTY_MODEL_LOCKED_CODE,
   canonicalizeProviderAlias,
   classifyDelegationTargetAuth,
   detectProviderFamily,
   evaluateDelegationSubscriptionGuard,
+  isAntigravityThirdPartyModelSlug,
+  isMultiUserOrWebhookDelegationCaller,
   isUnattendedDelegationCaller,
   parseSubscriptionWaiverJson,
   providerSearchMetadata,
@@ -451,30 +455,57 @@ describe("DelegationSubscriptionGuard", () => {
       }
     });
 
-    it("Direction B: blocks personal AGY by default, unlocks only with signed waiver + allowAntigravityAsControlledAgent, and permanently hard-blocks unattended callers", () => {
+    it("Direction B (2026-12-01 Section 6): allows single-user AGY + Gemini without waiver, locks third-party models behind Switch A, and permanently blocks multi-user/webhook callers", () => {
       const agy = makeProvider({
         instanceId: "antigravity",
         driver: "antigravity",
         displayName: "Antigravity",
       });
 
-      // Default (unsigned) -> blocked with AGY_CONTROLLED_AGENT_LOCKED
-      const defaultDecision = evaluateDelegationSubscriptionGuard({
+      assert.isFalse(isAntigravityThirdPartyModelSlug("gemini-4-neon"));
+      assert.isFalse(isAntigravityThirdPartyModelSlug("default"));
+      assert.isTrue(isAntigravityThirdPartyModelSlug("claude-sonnet-4-6"));
+      assert.isTrue(isAntigravityThirdPartyModelSlug("gpt-oss-120b"));
+
+      // 1. Single-user interactive & local automated AGY + Gemini -> exempt WITHOUT waiver!
+      const singleUserCallers = [
+        INTERACTIVE_CALLER,
+        { scheduledTaskId: "sched-1" },
+        { userMessageId: "scheduled-task-message:123" },
+        { createdBy: "system", creationSource: "server" },
+        { threadTags: ["overnight_factory"] },
+        { requestNamespace: "overnight-factory:worker" },
+      ];
+      for (const caller of singleUserCallers) {
+        const decision = evaluateDelegationSubscriptionGuard({
+          provider: agy,
+          targetModel: "gemini-4-neon",
+          caller,
+          config: { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: readNone },
+        });
+        assert.isTrue(decision.allowed);
+        assert.equal(decision.dispatchPolicy, "direct");
+      }
+
+      // 2. Bundled third-party model (e.g. Claude) inside AGY -> LOCKED by default (AGY_THIRD_PARTY_MODEL_LOCKED)
+      const thirdPartyDefault = evaluateDelegationSubscriptionGuard({
         provider: agy,
+        targetModel: "claude-sonnet-4-6",
         caller: INTERACTIVE_CALLER,
         config: { env: {}, homeDir: "/home/u", platform: "linux", readTextFile: readNone },
       });
-      assert.isFalse(defaultDecision.allowed);
-      if (!defaultDecision.allowed) {
-        assert.equal(defaultDecision.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-        assert.equal(defaultDecision.reasonCode, "AGY_CONTROLLED_AGENT_LOCKED");
-        assert.equal(defaultDecision.settingsRoute, SUBSCRIPTION_WAIVER_SETTINGS_ROUTE);
-        assert.equal(defaultDecision.dispatchPolicy, "waiver_required");
+      assert.isFalse(thirdPartyDefault.allowed);
+      if (!thirdPartyDefault.allowed) {
+        assert.equal(thirdPartyDefault.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
+        assert.equal(thirdPartyDefault.reasonCode, AGY_THIRD_PARTY_MODEL_LOCKED_CODE);
+        assert.equal(thirdPartyDefault.settingsRoute, SUBSCRIPTION_WAIVER_SETTINGS_ROUTE);
+        assert.equal(thirdPartyDefault.dispatchPolicy, "waiver_required");
       }
 
-      // Signed waiver WITHOUT controlled-agent toggle -> still blocked
+      // Signed waiver WITHOUT Switch A -> third-party model stays locked
       const toggleOff = evaluateDelegationSubscriptionGuard({
         provider: agy,
+        targetModel: "claude-sonnet-4-6",
         caller: INTERACTIVE_CALLER,
         config: {
           env: {},
@@ -485,10 +516,14 @@ describe("DelegationSubscriptionGuard", () => {
         },
       });
       assert.isFalse(toggleOff.allowed);
+      if (!toggleOff.allowed) {
+        assert.equal(toggleOff.reasonCode, AGY_THIRD_PARTY_MODEL_LOCKED_CODE);
+      }
 
-      // Signed waiver WITH allowAntigravityAsControlledAgent -> interactive allowed
-      const unlocked = evaluateDelegationSubscriptionGuard({
+      // Signed waiver WITH Switch A -> third-party model unlocked for single-user interactive runs
+      const unlockedThirdParty = evaluateDelegationSubscriptionGuard({
         provider: agy,
+        targetModel: "claude-sonnet-4-6",
         caller: INTERACTIVE_CALLER,
         config: {
           env: {},
@@ -498,22 +533,23 @@ describe("DelegationSubscriptionGuard", () => {
           waiverOverride: SIGNED_AGY_WAIVER,
         },
       });
-      assert.isTrue(unlocked.allowed);
-      assert.equal(unlocked.dispatchPolicy, "direct");
+      assert.isTrue(unlockedThirdParty.allowed);
+      assert.equal(unlockedThirdParty.dispatchPolicy, "direct");
 
-      // Unattended callers -> PERMANENTLY HARD-BLOCKED even when waiver is signed!
-      const unattendedCallers = [
-        { scheduledTaskId: "sched-1" },
-        { userMessageId: "scheduled-task-message:123" },
-        { createdBy: "system", creationSource: "server" },
-        { threadTags: ["overnight_factory"] },
-        { threadTags: ["cron"] },
-        { requestNamespace: "overnight-factory:worker" },
+      // 3. Multi-user QQ groups & public/external webhooks -> PERMANENTLY HARD-BLOCKED even with waiver!
+      const multiUserOrWebhookCallers = [
+        { callerScope: "qq_group:888888" },
+        { requestNamespace: "social/qq-group-888888" },
+        { isWebhook: true },
+        { creationSource: "webhook" },
+        { threadTags: ["webhook"] },
+        { threadTags: ["qq_group"] },
       ];
-      for (const caller of unattendedCallers) {
-        assert.isTrue(isUnattendedDelegationCaller(caller));
+      for (const caller of multiUserOrWebhookCallers) {
+        assert.isTrue(isMultiUserOrWebhookDelegationCaller(caller));
         const decision = evaluateDelegationSubscriptionGuard({
           provider: agy,
+          targetModel: "gemini-4-neon",
           caller,
           config: {
             env: {},
@@ -526,7 +562,7 @@ describe("DelegationSubscriptionGuard", () => {
         assert.isFalse(decision.allowed);
         if (!decision.allowed) {
           assert.equal(decision.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-          assert.equal(decision.reasonCode, "AGY_UNATTENDED_FORBIDDEN");
+          assert.equal(decision.reasonCode, AGY_MULTI_USER_FORBIDDEN_CODE);
           assert.equal(decision.dispatchPolicy, "blocked");
         }
       }

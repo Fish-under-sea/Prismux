@@ -60,8 +60,12 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
-  AGY_UNATTENDED_FORBIDDEN_MESSAGE,
+  AGY_MULTI_USER_FORBIDDEN_MESSAGE,
+  AGY_THIRD_PARTY_MODEL_LOCKED_MESSAGE,
+  DelegationSubscriptionGuardConfig,
+  isAntigravityThirdPartyModelSlug,
   isPersonalAntigravityInstanceId,
+  readSubscriptionWaiverState,
 } from "../mcp/DelegationSubscriptionGuard.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -324,6 +328,9 @@ function iso(value: DateTime.DateTime): string {
 }
 
 const RUN_OUTCOME_WAIT_MS = 24 * 60 * 60 * 1_000;
+const MIN_PERSONAL_AGY_INTERVAL_MS = 15 * 60 * 1_000;
+const AGY_MIN_INTERVAL_ERROR_MESSAGE =
+  "Personal Antigravity (AGY) recurring interval tasks require an interval of at least 15 minutes (900,000 ms) to prevent runaway loops and rate-limit abuse. Increase the interval or switch to DSH, API-key Codex/Claude, or a local provider.";
 const HELD_OCCURRENCE_ERROR =
   "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
 const UNSUCCESSFUL_RUN_ERRORS = {
@@ -500,14 +507,17 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-    const isPersonalAntigravitySelection = Effect.fn(
-      "ScheduledTaskService.isPersonalAntigravitySelection",
+    const resolvePersonalAntigravitySelection = Effect.fn(
+      "ScheduledTaskService.resolvePersonalAntigravitySelection",
     )(function* (input: {
       readonly modelSelection: ScheduledTask["modelSelection"];
       readonly threadId: ThreadId | null;
       readonly boundThreadShell?:
         | {
-            readonly modelSelection?: { readonly instanceId?: string | undefined } | null | undefined;
+            readonly modelSelection?:
+              | { readonly instanceId?: string | undefined; readonly model?: string | undefined }
+              | null
+              | undefined;
             readonly providerInstanceId?: string | null | undefined;
           }
         | null
@@ -533,7 +543,7 @@ export const layer = Layer.effect(
           providerInstances?.[input.modelSelection.instanceId],
         )
       ) {
-        return true;
+        return { isAgy: true as const, model: input.modelSelection.model };
       }
       if (input.boundThreadShell != null) {
         const boundSelectionInstanceId = input.boundThreadShell.modelSelection?.instanceId;
@@ -544,7 +554,10 @@ export const layer = Layer.effect(
             providerInstances?.[boundSelectionInstanceId],
           )
         ) {
-          return true;
+          return {
+            isAgy: true as const,
+            model: input.boundThreadShell.modelSelection?.model ?? input.modelSelection.model,
+          };
         }
         const boundProviderInstanceId = input.boundThreadShell.providerInstanceId;
         if (
@@ -555,16 +568,21 @@ export const layer = Layer.effect(
             providerInstances?.[boundProviderInstanceId],
           )
         ) {
-          return true;
+          return {
+            isAgy: true as const,
+            model: input.boundThreadShell.modelSelection?.model ?? input.modelSelection.model,
+          };
         }
       }
       if (input.threadId !== null && input.boundThreadShell === undefined) {
         const threadRows = yield* sql<{
           readonly provider_instance_id: string | null;
           readonly model_instance_id: string | null;
+          readonly model_slug: string | null;
         }>`
           SELECT provider_instance_id,
-                 json_extract(payload_json, '$.modelSelection.instanceId') AS model_instance_id
+                 json_extract(payload_json, '$.modelSelection.instanceId') AS model_instance_id,
+                 json_extract(payload_json, '$.modelSelection.model') AS model_slug
           FROM orchestration_v2_projection_threads
           WHERE thread_id = ${input.threadId}
           LIMIT 1
@@ -581,7 +599,7 @@ export const layer = Layer.effect(
               providerInstances?.[row.model_instance_id],
             )
           ) {
-            return true;
+            return { isAgy: true as const, model: row.model_slug ?? input.modelSelection.model };
           }
           if (
             row.provider_instance_id !== null &&
@@ -590,11 +608,62 @@ export const layer = Layer.effect(
               providerInstances?.[row.provider_instance_id],
             )
           ) {
-            return true;
+            return { isAgy: true as const, model: row.model_slug ?? input.modelSelection.model };
           }
         }
       }
-      return false;
+      return { isAgy: false as const, model: input.modelSelection.model };
+    });
+
+    const evaluatePersonalAntigravityTaskPolicy = Effect.fn(
+      "ScheduledTaskService.evaluatePersonalAntigravityTaskPolicy",
+    )(function* (input: {
+      readonly modelSelection: ScheduledTask["modelSelection"];
+      readonly threadId: ThreadId | null;
+      readonly boundThreadShell?:
+        | {
+            readonly modelSelection?:
+              | { readonly instanceId?: string | undefined; readonly model?: string | undefined }
+              | null
+              | undefined;
+            readonly providerInstanceId?: string | null | undefined;
+          }
+        | null
+        | undefined;
+      readonly schedule: Pick<ScheduledTask["schedule"], "type"> & {
+        readonly everyMs?: number;
+      };
+      readonly isWebhookTrigger?: boolean;
+    }): Effect.fn.Return<string | null> {
+      const selection = yield* resolvePersonalAntigravitySelection({
+        modelSelection: input.modelSelection,
+        threadId: input.threadId,
+        boundThreadShell: input.boundThreadShell,
+      });
+      if (!selection.isAgy) return null;
+
+      if (input.schedule.type === "webhook" || input.isWebhookTrigger === true) {
+        return AGY_MULTI_USER_FORBIDDEN_MESSAGE;
+      }
+
+      const guardConfig = yield* DelegationSubscriptionGuardConfig;
+      const waiver = readSubscriptionWaiverState(guardConfig);
+      if (
+        isAntigravityThirdPartyModelSlug(selection.model) &&
+        !(waiver.signed && waiver.allowAntigravityAsControlledAgent)
+      ) {
+        return AGY_THIRD_PARTY_MODEL_LOCKED_MESSAGE;
+      }
+
+      if (
+        input.schedule.type === "interval" &&
+        typeof input.schedule.everyMs === "number" &&
+        input.schedule.everyMs < MIN_PERSONAL_AGY_INTERVAL_MS
+      ) {
+        return AGY_MIN_INTERVAL_ERROR_MESSAGE;
+      }
+
+      return null;
     });
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
@@ -1153,17 +1222,18 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (
-          yield* isPersonalAntigravitySelection({
-            modelSelection: active.modelSelection,
-            threadId: active.threadId === null ? null : ThreadId.make(active.threadId),
-          })
-        ) {
+        const agyPolicyDenial = yield* evaluatePersonalAntigravityTaskPolicy({
+          modelSelection: active.modelSelection,
+          threadId: active.threadId === null ? null : ThreadId.make(active.threadId),
+          schedule: active.schedule,
+          isWebhookTrigger: webhook !== undefined,
+        });
+        if (agyPolicyDenial !== null) {
           if (webhook !== undefined) {
-            return yield* new WebhookDeliverySkipped({ reason: AGY_UNATTENDED_FORBIDDEN_MESSAGE });
+            return yield* new WebhookDeliverySkipped({ reason: agyPolicyDenial });
           }
           if (trigger === "manual") {
-            return yield* taskError(AGY_UNATTENDED_FORBIDDEN_MESSAGE, { taskId: active.id });
+            return yield* taskError(agyPolicyDenial, { taskId: active.id });
           }
           yield* sql`
             UPDATE scheduled_tasks
@@ -1171,12 +1241,12 @@ export const layer = Layer.effect(
                 next_run_at = NULL,
                 last_run_at = ${startedAtIso},
                 last_run_status = 'failed',
-                last_run_error = ${AGY_UNATTENDED_FORBIDDEN_MESSAGE},
+                last_run_error = ${agyPolicyDenial},
                 updated_at = ${startedAtIso}
             WHERE task_id = ${active.id}
           `.pipe(
             Effect.mapError((cause) =>
-              taskError("Could not block unattended personal Antigravity scheduled task.", {
+              taskError("Could not block disallowed personal Antigravity scheduled task.", {
                 taskId: active.id,
                 cause,
               }),
@@ -1190,7 +1260,7 @@ export const layer = Layer.effect(
               nextRunAt: null,
               lastRunAt: startedAtIso,
               lastRunStatus: "failed" as const,
-              lastRunError: AGY_UNATTENDED_FORBIDDEN_MESSAGE,
+              lastRunError: agyPolicyDenial,
               updatedAt: startedAtIso,
             },
             threadId: null,
@@ -1649,23 +1719,27 @@ export const layer = Layer.effect(
         threadId !== null && threadId !== existingTask?.threadId
           ? yield* requireDestinationThread(threadId, input.projectId, id)
           : undefined;
-      // Personal Antigravity (AGY) is permanently blocked in unattended scheduled/webhook tasks.
-      // Only allow saving a disabled edit on an already-existing legacy row if it does not newly
-      // point the task at personal AGY.
+      // Under 2026-12-01 Section 6: personal Antigravity (AGY) permits local single-user
+      // scheduled tasks (once, fixed_time, or interval >= 15m) with first-party Gemini models,
+      // permanently blocks webhooks (AGY_MULTI_USER_FORBIDDEN), and requires signed waiver +
+      // Switch A for bundled third-party models (AGY_THIRD_PARTY_MODEL_LOCKED).
       const mayTargetAgy =
         input.enabled ||
         existingTask === null ||
         input.modelSelection.instanceId !== existingTask.modelSelection.instanceId ||
-        threadId !== existingTask.threadId;
-      if (
-        mayTargetAgy &&
-        (yield* isPersonalAntigravitySelection({
+        input.modelSelection.model !== existingTask.modelSelection.model ||
+        threadId !== existingTask.threadId ||
+        existingTask.schedule.type !== input.schedule.type;
+      if (mayTargetAgy) {
+        const agyPolicyDenial = yield* evaluatePersonalAntigravityTaskPolicy({
           modelSelection: input.modelSelection,
           threadId,
           boundThreadShell,
-        }))
-      ) {
-        return yield* taskError(AGY_UNATTENDED_FORBIDDEN_MESSAGE, { taskId: id });
+          schedule: input.schedule,
+        });
+        if (agyPolicyDenial !== null) {
+          return yield* taskError(agyPolicyDenial, { taskId: id });
+        }
       }
       // Refused on save rather than at run time; a disabled task can still be saved, so one
       // stored above the ceiling can be turned off before its mode is lowered. A task bound to a
@@ -1807,14 +1881,15 @@ export const layer = Layer.effect(
       ) {
         return yield* taskError(webhookPolicyBlock, { taskId: input.id });
       }
-      if (
-        input.enabled &&
-        (yield* isPersonalAntigravitySelection({
+      if (input.enabled) {
+        const agyPolicyDenial = yield* evaluatePersonalAntigravityTaskPolicy({
           modelSelection: existing.modelSelection,
           threadId: existing.threadId === null ? null : ThreadId.make(existing.threadId),
-        }))
-      ) {
-        return yield* taskError(AGY_UNATTENDED_FORBIDDEN_MESSAGE, { taskId: input.id });
+          schedule: existing.schedule,
+        });
+        if (agyPolicyDenial !== null) {
+          return yield* taskError(agyPolicyDenial, { taskId: input.id });
+        }
       }
       const modeDenial =
         input.enabled && existing.threadId === null
@@ -2390,10 +2465,10 @@ export const layer = Layer.effect(
       const schedule = task.schedule;
       if (schedule.type !== "webhook") return yield* notFound;
       if (
-        yield* isPersonalAntigravitySelection({
+        (yield* resolvePersonalAntigravitySelection({
           modelSelection: task.modelSelection,
           threadId: task.threadId === null ? null : ThreadId.make(task.threadId),
-        })
+        })).isAgy
       ) {
         return yield* observeDelivery(request, "blocked_by_policy", undefined, undefined).pipe(
           Effect.as({ _tag: "blocked_by_policy" as const }),

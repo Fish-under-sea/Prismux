@@ -12,13 +12,21 @@ import * as Context from "effect/Context";
 export const SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE =
   "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED" as const;
 export const AGY_UNATTENDED_FORBIDDEN_CODE = "AGY_UNATTENDED_FORBIDDEN" as const;
+export const AGY_MULTI_USER_FORBIDDEN_CODE = "AGY_MULTI_USER_FORBIDDEN" as const;
+export const AGY_THIRD_PARTY_MODEL_LOCKED_CODE = "AGY_THIRD_PARTY_MODEL_LOCKED" as const;
 export const AGY_UNATTENDED_FORBIDDEN_MESSAGE =
-  "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (AGY_UNATTENDED_FORBIDDEN): Unattended / cron / overnight_factory / scheduled task / webhook runs are permanently blocked from using personal Antigravity (AGY), even when the risk waiver is signed. Use DSH, API-key Codex/Claude, or a local provider instead.";
+  "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (AGY_UNATTENDED_FORBIDDEN): Public/external webhook or multi-user runs are permanently blocked from using personal Antigravity (AGY), even when the risk waiver is signed. Use DSH, API-key Codex/Claude, or a local provider instead.";
+export const AGY_MULTI_USER_FORBIDDEN_MESSAGE =
+  "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (AGY_MULTI_USER_FORBIDDEN): Multi-user group chats and public/external webhooks are permanently blocked from using personal Antigravity (AGY) under Google Antigravity 2026-12-01 Section 6 (no multi-user sharing/pooling). Use DSH, GEMINI_API_KEY, API-key Codex/Claude, or a local provider instead.";
+export const AGY_THIRD_PARTY_MODEL_LOCKED_MESSAGE =
+  "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (AGY_THIRD_PARTY_MODEL_LOCKED): Third-party models bundled inside Antigravity (such as Claude) are limited to designated partner editors under Google Antigravity 2026-12-01 Section 6 and remain locked in Prismux by default. Select a Google first-party Gemini model (exempt without waiver), or sign the unified Subscription Risk Waiver and enable high-risk Antigravity extensions in Settings → Providers (/settings/providers#subscription-risk-waiver).";
 export const SUBSCRIPTION_WAIVER_SETTINGS_ROUTE =
   "/settings/providers#subscription-risk-waiver" as const;
 
 export type SubscriptionBlockedReasonCode =
   | "AGY_UNATTENDED_FORBIDDEN"
+  | "AGY_MULTI_USER_FORBIDDEN"
+  | "AGY_THIRD_PARTY_MODEL_LOCKED"
   | "AGY_CONTROLLED_AGENT_LOCKED"
   | "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED";
 
@@ -72,6 +80,8 @@ export interface DelegationCallerContext {
   readonly scheduledTaskId?: string | null | undefined;
   readonly requestNamespace?: string | null | undefined;
   readonly clientLabel?: string | null | undefined;
+  readonly callerScope?: string | null | undefined;
+  readonly isWebhook?: boolean | undefined;
 }
 
 export type DelegationGuardTargetProvider = Pick<
@@ -217,6 +227,34 @@ const CCS_MAGPIE_TOKEN_RE = /(?:^|[\s\\/:._-])(?:ccs|magpie)(?:[\s\\/:._-]|$)/iu
 const UNATTENDED_TAG_RE = /^(?:cron|scheduled(?:[-_]?task)?|overnight[-_]?factory|unattended)$/iu;
 const UNATTENDED_NAMESPACE_RE =
   /(?:^|[:/_\-\s])(cron|overnight[-_]?factory|scheduled[-_]?task)(?:$|[:/_\-\s])/iu;
+const MULTI_USER_OR_WEBHOOK_TAG_RE =
+  /^(?:webhook|public[-_]?webhook|qq[-_]?group|multi[-_]?user)$/iu;
+const MULTI_USER_OR_WEBHOOK_NAMESPACE_RE =
+  /(?:^|[:/_\-\s])(webhook|qq[-_]?group)(?:$|[:/_\-\s])/iu;
+const ANTIGRAVITY_FIRST_PARTY_MODEL_RE = /^(?:gemini|gemma|orchestrator|antigravity)(?:$|[.\-_:\s/])/iu;
+
+/**
+ * Classifies whether a model slug under Google Antigravity (`agy`) is a bundled
+ * third-party model (e.g. `claude-opus-5-5-*`, `claude-sonnet-5-5-*`, `gpt-*`)
+ * rather than a Google first-party Gemini / default model.
+ * Under 2026-12-01 Section 6, Gemini models are exempt in any third-party ACP client,
+ * whereas bundled third-party models require an explicit signed waiver + Switch A in Prismux.
+ */
+export function isAntigravityThirdPartyModelSlug(modelId: string | null | undefined): boolean {
+  if (typeof modelId !== "string") return false;
+  const trimmed = modelId.trim().toLowerCase();
+  if (
+    trimmed.length === 0 ||
+    trimmed === "default" ||
+    trimmed === "auto" ||
+    trimmed === "antigravity-default" ||
+    trimmed === "antigravity-commander"
+  ) {
+    return false;
+  }
+  const normalized = trimmed.replace(/^(?:google|vertex|models)\//u, "");
+  return !ANTIGRAVITY_FIRST_PARTY_MODEL_RE.test(normalized);
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -1247,14 +1285,58 @@ export function isUnattendedDelegationCaller(caller: DelegationCallerContext): b
 }
 
 /**
- * Evaluates the AGY & personal `subscription_oauth` delegation policy:
- * API/custom/local pass directly; personal AGY blocks unattended callers permanently and requires
- * signed waiver + controlled toggle interactively; external personal OAuth requires signed waiver.
+ * Detects whether the calling thread/run originates from a multi-user group chat
+ * or a public/external webhook trigger (permanently blocked from personal AGY).
+ */
+export function isMultiUserOrWebhookDelegationCaller(caller: DelegationCallerContext): boolean {
+  if (
+    caller.isWebhook === true ||
+    (typeof caller.creationSource === "string" &&
+      caller.creationSource.trim().toLowerCase() === "webhook")
+  ) {
+    return true;
+  }
+  if (
+    typeof caller.callerScope === "string" &&
+    caller.callerScope.trim().toLowerCase().startsWith("qq_group:")
+  ) {
+    return true;
+  }
+  if (
+    typeof caller.userMessageId === "string" &&
+    caller.userMessageId.startsWith("scheduled-task-message:") &&
+    caller.userMessageId.includes(":webhook:")
+  ) {
+    return true;
+  }
+  if (caller.threadTags?.some((tag) => MULTI_USER_OR_WEBHOOK_TAG_RE.test(tag.trim()))) {
+    return true;
+  }
+  if (
+    (typeof caller.requestNamespace === "string" &&
+      MULTI_USER_OR_WEBHOOK_NAMESPACE_RE.test(caller.requestNamespace)) ||
+    (typeof caller.clientLabel === "string" &&
+      MULTI_USER_OR_WEBHOOK_NAMESPACE_RE.test(caller.clientLabel))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Evaluates the 2026-12-01 AGY & personal `subscription_oauth` delegation policy:
+ * - API/custom/local pass directly.
+ * - Personal AGY: permanently blocks multi-user/webhook callers (`AGY_MULTI_USER_FORBIDDEN`),
+ *   locks bundled third-party models (`AGY_THIRD_PARTY_MODEL_LOCKED`) unless waiver + Switch A
+ *   are signed, and exempts single-user official `agy` Gemini delegation without waiver.
+ * - External personal OAuth (Claude Code / OpenAI Codex / Gemini CLI OAuth) still requires
+ *   signed waiver + Switch B (`EXTERNAL_SUBSCRIPTION_SWARM_LOCKED`).
  */
 export function evaluateDelegationSubscriptionGuard(input: {
   readonly provider: DelegationGuardTargetProvider;
   readonly instanceConfig?: ProviderInstanceConfig | undefined;
   readonly workspacePath?: string | undefined;
+  readonly targetModel?: string | null | undefined;
   readonly caller: DelegationCallerContext;
   readonly config?: DelegationSubscriptionGuardConfigShape | undefined;
 }): DelegationGuardDecision {
@@ -1286,37 +1368,38 @@ export function evaluateDelegationSubscriptionGuard(input: {
   }
 
   const waiver = readSubscriptionWaiverState(input.config);
-  const unattended = isUnattendedDelegationCaller(input.caller);
 
   if (classification.targetIsAntigravity) {
-    if (unattended) {
+    if (isMultiUserOrWebhookDelegationCaller(input.caller)) {
       return {
         allowed: false,
         dispatchPolicy: "blocked",
         code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
-        reasonCode: "AGY_UNATTENDED_FORBIDDEN",
+        reasonCode: AGY_MULTI_USER_FORBIDDEN_CODE,
         settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
         providerId: "antigravity",
         authMode: "subscription_oauth",
         targetIsAntigravity: true,
-        constraint: "Blocked in unattended/scheduled runs (AGY_UNATTENDED_FORBIDDEN).",
-        message:
-          "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (AGY_UNATTENDED_FORBIDDEN): Unattended / cron / overnight_factory / scheduled task threads are permanently blocked from delegating to personal Antigravity (AGY), even when the risk waiver is signed. Use DSH, API-key Codex/Claude, or a local provider instead.",
+        constraint: "Blocked in multi-user or webhook runs (AGY_MULTI_USER_FORBIDDEN).",
+        message: AGY_MULTI_USER_FORBIDDEN_MESSAGE,
       };
     }
 
-    if (!(waiver.signed && waiver.allowAntigravityAsControlledAgent)) {
+    if (
+      isAntigravityThirdPartyModelSlug(input.targetModel) &&
+      !(waiver.signed && waiver.allowAntigravityAsControlledAgent)
+    ) {
       return {
         allowed: false,
         dispatchPolicy: "waiver_required",
         code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
-        reasonCode: "AGY_CONTROLLED_AGENT_LOCKED",
+        reasonCode: AGY_THIRD_PARTY_MODEL_LOCKED_CODE,
         settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
         providerId: "antigravity",
         authMode: "subscription_oauth",
         targetIsAntigravity: true,
-        constraint: `Requires signed subscription waiver + controlled-agent toggle (${SUBSCRIPTION_WAIVER_SETTINGS_ROUTE}).`,
-        message: `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED (AGY_CONTROLLED_AGENT_LOCKED): Personal Antigravity (AGY) is locked against cross-agent delegation by default. Sign the unified Subscription Risk Waiver and enable controlled Antigravity mode in Settings → Providers (${SUBSCRIPTION_WAIVER_SETTINGS_ROUTE}), or delegate to an API/local provider such as DSH.`,
+        constraint: `Bundled third-party model requires signed waiver + high-risk AGY extension toggle (${SUBSCRIPTION_WAIVER_SETTINGS_ROUTE}).`,
+        message: AGY_THIRD_PARTY_MODEL_LOCKED_MESSAGE,
       };
     }
 

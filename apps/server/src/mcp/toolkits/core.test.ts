@@ -1716,7 +1716,27 @@ it.effect("prismux_thread_configure enforces AGY subscription waiver gate", () =
 
   return Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
+    // 1. AGY + bundled third-party model (Claude) is locked without Switch A waiver
     const blocked = yield* server
+      .callTool({
+        name: "prismux_thread_configure",
+        arguments: {
+          threadId,
+          modelSelection: { instanceId: "antigravity", model: "claude-sonnet-4-6" },
+        },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(declaredFailure(blocked)).toMatchObject({
+      code: "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED",
+      reasonCode: "AGY_THIRD_PARTY_MODEL_LOCKED",
+      providerId: "antigravity",
+    });
+
+    // 2. AGY + Google first-party Gemini is exempt WITHOUT signing waiver (2026-12-01 Section 6)
+    const allowedGemini = yield* server
       .callTool({
         name: "prismux_thread_configure",
         arguments: {
@@ -1728,18 +1748,15 @@ it.effect("prismux_thread_configure enforces AGY subscription waiver gate", () =
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
-    expect(declaredFailure(blocked)).toMatchObject({
-      code: "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED",
-      reasonCode: "AGY_CONTROLLED_AGENT_LOCKED",
-      providerId: "antigravity",
-    });
+    expect(allowedGemini.isError).toBe(false);
 
+    // 3. AGY + Claude unlocks once Switch A waiver is signed
     const allowed = yield* server
       .callTool({
         name: "prismux_thread_configure",
         arguments: {
           threadId,
-          modelSelection: { instanceId: "antigravity", model: "gemini-4-neon" },
+          modelSelection: { instanceId: "antigravity", model: "claude-sonnet-4-6" },
         },
       })
       .pipe(
@@ -1764,7 +1781,7 @@ it.effect("prismux_thread_configure enforces AGY subscription waiver gate", () =
   );
 });
 
-it.effect("prismux_thread_send_attachments enforces AGY subscription waiver gate", () => {
+it.effect("prismux_thread_send_attachments enforces AGY third-party model Switch A gate", () => {
   const callerShell = McpToolAccessTestkit.liveThreadShell(threadId);
   const agyThreadId = ThreadId.make("mcp-target-agy-thread");
   const agyShell: OrchestrationV2ThreadShell = {
@@ -1772,7 +1789,7 @@ it.effect("prismux_thread_send_attachments enforces AGY subscription waiver gate
     providerInstanceId: ProviderInstanceId.make("antigravity"),
     modelSelection: {
       instanceId: ProviderInstanceId.make("antigravity"),
-      model: "gemini-4-neon",
+      model: "claude-sonnet-4-6",
     },
   };
   const agyProjection = {
@@ -1835,7 +1852,7 @@ it.effect("prismux_thread_send_attachments enforces AGY subscription waiver gate
       );
     expect(declaredFailure(blocked)).toMatchObject({
       code: "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED",
-      reasonCode: "AGY_CONTROLLED_AGENT_LOCKED",
+      reasonCode: "AGY_THIRD_PARTY_MODEL_LOCKED",
       providerId: "antigravity",
     });
   }).pipe(

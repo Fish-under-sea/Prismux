@@ -247,6 +247,63 @@ describe("applyAntigravityAcpModelSelection", () => {
     }),
   );
 
+  it.effect(
+    "blocks explicit third-party models and falls back default/auto to first-party Gemini when allowThirdPartyModel is false",
+    () =>
+      Effect.gen(function* () {
+        const mixedConfig = {
+          id: "model",
+          name: "Model",
+          type: "select",
+          currentValue: "claude-sonnet-4-6",
+          options: [
+            { value: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+            { value: "gemini-3.8-pro", name: "Gemini 3.8 Pro" },
+          ],
+        } satisfies EffectAcpSchema.SessionConfigOption;
+
+        // 1. Explicit third-party model is rejected with AGY_THIRD_PARTY_MODEL_LOCKED when allowThirdPartyModel=false
+        const { runtime: explicitRt, selections: explicitSelections } = makeModelRuntime([
+          mixedConfig,
+        ]);
+        const err = yield* applyAntigravityAcpModelSelection({
+          runtime: explicitRt,
+          model: "claude-sonnet-4-6",
+          allowThirdPartyModel: false,
+          mapError: (cause) => cause,
+        }).pipe(Effect.flip);
+        expect(err).toMatchObject({
+          _tag: "AcpRequestError",
+          errorMessage: expect.stringContaining("AGY_THIRD_PARTY_MODEL_LOCKED"),
+        });
+        expect(explicitSelections).toEqual([]);
+
+        // 2. Default / auto when currentValue is a third-party model auto-switches to first-party Gemini
+        const { runtime: defaultRt, selections: defaultSelections } = makeModelRuntime([
+          mixedConfig,
+        ]);
+        const autoSelected = yield* applyAntigravityAcpModelSelection({
+          runtime: defaultRt,
+          model: ANTIGRAVITY_DEFAULT_MODEL,
+          allowThirdPartyModel: false,
+          mapError: (cause) => cause,
+        });
+        expect(autoSelected).toBe("gemini-3.8-pro");
+        expect(defaultSelections).toEqual(["gemini-3.8-pro"]);
+
+        // 3. Explicit third-party model succeeds when allowThirdPartyModel=true (Switch A signed)
+        const { runtime: signedRt, selections: signedSelections } = makeModelRuntime([mixedConfig]);
+        const allowed = yield* applyAntigravityAcpModelSelection({
+          runtime: signedRt,
+          model: "claude-sonnet-4-6",
+          allowThirdPartyModel: true,
+          mapError: (cause) => cause,
+        });
+        expect(allowed).toBe("claude-sonnet-4-6");
+        expect(signedSelections).toEqual(["claude-sonnet-4-6"]);
+      }),
+  );
+
   it.effect.each(["gemini-removed", "Gemini saved", "gemini-saved[reasoning=high]"])(
     "rejects unavailable or non-native model ID %s without selecting a fallback",
     (model) =>

@@ -13,6 +13,7 @@ import { topOfPinnedRunOrderKey } from "@prismux/core-shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { isAntigravityThirdPartyModelSlug } from "../../DelegationSubscriptionGuard.ts";
 import { assertMcpDelegationAllowed } from "../../mcpDelegationPolicy.ts";
 import {
   dispatchFailure,
@@ -207,17 +208,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
-        // Gate switching any thread onto personal AGY / subscription OAuth (or cross-thread/client config).
+        // Gate switching any thread onto personal AGY third-party models or external subscription OAuth.
         const isSelfSameProvider =
           caller !== undefined &&
           caller.id === thread.id &&
           modelSelection.instanceId === thread.modelSelection.instanceId;
-        if (!isSelfSameProvider) {
+        if (!isSelfSameProvider || isAntigravityThirdPartyModelSlug(modelSelection.model)) {
           yield* assertMcpDelegationAllowed({
             scope,
             caller,
             threads,
             targetInstanceId: modelSelection.instanceId,
+            targetModel: modelSelection.model,
             cwd: thread.worktreePath ?? undefined,
           });
         }

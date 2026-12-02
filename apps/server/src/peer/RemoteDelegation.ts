@@ -418,9 +418,12 @@ const make = Effect.gen(function* () {
               inheritedInstanceId: inherited.instanceId,
             });
       const instanceId: ProviderInstanceId = resolvedTarget.providerInstanceId;
+      const candidateTargetModel =
+        target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
 
       // Enforce unified subscription/AGY orchestration guard BEFORE forwarding remotely
-      // (covers both unattended AGY hard-block and personal subscription_oauth waiver gate).
+      // (covers permanent multi-user/webhook block, AGY bundled third-party model lock,
+      // and external personal subscription_oauth waiver gate).
       {
         const fiberGuardConfig = yield* DelegationSubscriptionGuardConfig;
         const guardConfig = { ...layerGuardConfig, ...fiberGuardConfig };
@@ -479,6 +482,7 @@ const make = Effect.gen(function* () {
         const decision = evaluateDelegationSubscriptionGuard({
           provider: targetProvider,
           instanceConfig,
+          targetModel: candidateTargetModel,
           caller: {
             createdBy: parent.thread.createdBy,
             creationSource: parent.thread.creationSource,
@@ -509,17 +513,16 @@ const make = Effect.gen(function* () {
             message: `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: Remote target provider ${instanceId} requires subscription risk waiver approval or is blocked for delegation (${SUBSCRIPTION_WAIVER_SETTINGS_ROUTE}).`,
             reasonCode:
               resolvedTarget.dispatchPolicy === "blocked"
-                ? "AGY_UNATTENDED_FORBIDDEN"
+                ? "AGY_MULTI_USER_FORBIDDEN"
                 : isAgy
-                  ? "AGY_CONTROLLED_AGENT_LOCKED"
+                  ? "AGY_THIRD_PARTY_MODEL_LOCKED"
                   : "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED",
             settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
             providerId: isAgy ? "antigravity" : String(instanceId),
           });
         }
       }
-      const model =
-        target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
+      const model = candidateTargetModel;
       if (model === undefined) {
         return yield* new OrchestratorMcpFailure({
           code: "target_required",

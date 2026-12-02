@@ -56,6 +56,10 @@ import {
 } from "../../provider/acp/AntigravityProtocol.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import {
+  DelegationSubscriptionGuardConfig,
+  readSubscriptionWaiverState,
+} from "../../mcp/DelegationSubscriptionGuard.ts";
+import {
   AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
@@ -280,11 +284,25 @@ export function makeAntigravityAcpAdapterFlavor(
       modelSelection,
     }) {
       const defaultModel = yield* options.defaultModel;
+      const guardConfig = yield* DelegationSubscriptionGuardConfig;
+      const waiver = readSubscriptionWaiverState({
+        ...guardConfig,
+        ...(guardConfig.homeDir === undefined && options.homeDir !== undefined
+          ? { homeDir: options.homeDir }
+          : {}),
+        ...(guardConfig.env === undefined && options.environment !== undefined
+          ? { env: options.environment }
+          : {}),
+        ...(guardConfig.platform === undefined && options.platform !== undefined
+          ? { platform: options.platform }
+          : {}),
+      });
       return yield* applyAntigravityAcpModelSelection({
         runtime,
         model:
           modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
         defaultModel,
+        allowThirdPartyModel: waiver.signed && waiver.allowAntigravityAsControlledAgent,
         mapError: (cause) => cause,
       });
     }),

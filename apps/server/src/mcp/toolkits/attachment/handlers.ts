@@ -103,6 +103,7 @@ export const layer = McpToolAccess.toLayer(
               caller,
               threads,
               targetInstanceId: projection.thread.modelSelection.instanceId,
+              targetModel: projection.thread.modelSelection.model,
               cwd: projection.thread.worktreePath ?? undefined,
             });
             const attachments = yield* resolveAttachmentReferences(

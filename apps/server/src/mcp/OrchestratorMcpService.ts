@@ -146,16 +146,20 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import {
-  AGY_UNATTENDED_FORBIDDEN_CODE,
-  AGY_UNATTENDED_FORBIDDEN_MESSAGE,
+  AGY_MULTI_USER_FORBIDDEN_CODE,
+  AGY_MULTI_USER_FORBIDDEN_MESSAGE,
+  AGY_THIRD_PARTY_MODEL_LOCKED_CODE,
+  AGY_THIRD_PARTY_MODEL_LOCKED_MESSAGE,
   canonicalizeProviderAlias,
   DelegationSubscriptionGuardConfig,
   detectProviderFamily,
   evaluateDelegationSubscriptionGuard,
   isAntigravityTargetProvider,
+  isAntigravityThirdPartyModelSlug,
   isPersonalAntigravityInstanceId,
   normalizeProviderLookupKey,
   providerSearchMetadata,
+  readSubscriptionWaiverState,
   stripAcpPrefix,
   SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
   SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
@@ -2116,6 +2120,7 @@ const make = Effect.gen(function* () {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined;
     readonly parentRun?: Pick<OrchestrationV2Run, "userMessageId"> | undefined;
     readonly targetProvider: DelegationGuardTargetProvider;
+    readonly targetModel?: string | null | undefined;
     readonly cwd: string | undefined;
   }): Effect.fn.Return<void, OrchestratorMcpFailure> {
     const guardConfig = yield* resolveGuardConfig;
@@ -2131,6 +2136,7 @@ const make = Effect.gen(function* () {
       provider: input.targetProvider,
       instanceConfig,
       workspacePath: input.cwd,
+      targetModel: input.targetModel,
       caller,
       config: guardConfig,
     });
@@ -2759,13 +2765,35 @@ const make = Effect.gen(function* () {
                 providerInstances?.[parent.thread.providerInstanceId],
               ))));
       if (targetsPersonalAntigravity) {
-        return yield* new OrchestratorMcpFailure({
-          code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
-          reasonCode: AGY_UNATTENDED_FORBIDDEN_CODE,
-          settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
-          providerId: "antigravity",
-          message: AGY_UNATTENDED_FORBIDDEN_MESSAGE,
-        });
+        if (input.schedule.type === "webhook") {
+          return yield* new OrchestratorMcpFailure({
+            code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+            reasonCode: AGY_MULTI_USER_FORBIDDEN_CODE,
+            settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
+            providerId: "antigravity",
+            message: AGY_MULTI_USER_FORBIDDEN_MESSAGE,
+          });
+        }
+        const guardConfig = yield* resolveGuardConfig;
+        const waiver = readSubscriptionWaiverState(guardConfig);
+        if (
+          isAntigravityThirdPartyModelSlug(modelSelection.model) &&
+          !(waiver.signed && waiver.allowAntigravityAsControlledAgent)
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+            reasonCode: AGY_THIRD_PARTY_MODEL_LOCKED_CODE,
+            settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
+            providerId: "antigravity",
+            message: AGY_THIRD_PARTY_MODEL_LOCKED_MESSAGE,
+          });
+        }
+        if (input.schedule.type === "interval" && input.schedule.everyMs < 15 * 60 * 1_000) {
+          return yield* failure(
+            "invalid_request",
+            "Personal Antigravity (AGY) recurring interval tasks require an interval of at least 15 minutes (900,000 ms) to prevent runaway loops and rate-limit abuse.",
+          );
+        }
       }
       // Never end on a lone high surrogate, which renders as a broken character.
       const derivedTitle = (input.prompt.split("\n")[0]?.trim() ?? "")
@@ -3173,8 +3201,20 @@ const make = Effect.gen(function* () {
             baseConstraints.length === 0 && !guardDecision.allowed
               ? [...baseConstraints, guardDecision.constraint]
               : [...baseConstraints];
+          const waiver = readSubscriptionWaiverState(guardConfig);
+          const allowThirdPartyAgyModels =
+            waiver.signed && waiver.allowAntigravityAsControlledAgent;
+          const capabilityProvider =
+            isAntigravityTargetProvider(provider, instanceConfig) && !allowThirdPartyAgyModels
+              ? {
+                  ...provider,
+                  models: provider.models.filter(
+                    (model) => !isAntigravityThirdPartyModelSlug(model.slug),
+                  ),
+                }
+              : provider;
           const { listed, omitted } = listCapabilityModels({
-            provider,
+            provider: capabilityProvider,
             instanceConfig,
             preferences: settings.providerModelPreferences?.[provider.instanceId],
             searchTerms,
@@ -3285,6 +3325,7 @@ const make = Effect.gen(function* () {
           parent,
           parentRun,
           targetProvider: target.provider,
+          targetModel: target.modelSelection.model,
           cwd,
         });
       }
@@ -3686,6 +3727,7 @@ const make = Effect.gen(function* () {
                   parent,
                   parentRun,
                   targetProvider: target.provider,
+                  targetModel: target.modelSelection.model,
                   cwd,
                 });
               }
@@ -4088,6 +4130,7 @@ const make = Effect.gen(function* () {
           scope,
           parent,
           targetProvider,
+          targetModel: target.thread.modelSelection.model,
           cwd: target.thread.worktreePath ?? undefined,
         });
       }

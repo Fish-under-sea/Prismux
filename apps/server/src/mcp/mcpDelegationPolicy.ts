@@ -30,6 +30,7 @@ export const assertMcpDelegationAllowed = Effect.fn("mcp.assertMcpDelegationAllo
     readonly caller: OrchestrationV2ThreadShell | undefined;
     readonly threads: Pick<ThreadManagement.ThreadManagementService["Service"], "getThreadRecords">;
     readonly targetInstanceId: ProviderInstanceId;
+    readonly targetModel?: string | null | undefined;
     readonly cwd: string | undefined;
   },
 ): Effect.fn.Return<void, OrchestratorMcpFailure> {
@@ -88,6 +89,7 @@ export const assertMcpDelegationAllowed = Effect.fn("mcp.assertMcpDelegationAllo
     provider: targetProvider,
     instanceConfig,
     workspacePath: input.cwd,
+    targetModel: input.targetModel,
     caller: {
       createdBy: input.caller?.createdBy,
       creationSource: input.caller?.creationSource,
