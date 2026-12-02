@@ -44,8 +44,8 @@ const FAMILY_TRAIL_COLORS: Readonly<Record<ReasoningModelFamily, readonly TrailC
     ['186 255 210', '22 156 76'],
   ],
   qwen: [
-    ['94 234 212', '15 148 136'],
-    ['167 139 250', '98 72 214'],
+    ['46 232 246', '6 122 140'],
+    ['196 252 255', '8 156 176'],
   ],
   minimax: [
     ['255 120 106', '197 63 50'],
@@ -527,6 +527,46 @@ export function drawGlmFoxFireSparks(
     context.fillRect(cx, cy - 1, 1, 3);
     context.fillStyle = `rgb(${wispCore} / ${pulse.toFixed(3)})`;
     context.fillRect(cx, cy, 1, 1);
+    painted += 1;
+  }
+  return painted;
+}
+
+/**
+ * Paint crisp glacial crystal-prism glints across Qwen's electric turquoise-aqua wake.
+ */
+export function drawQwenCrystalPrisms(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fillWidth: number,
+  time: number,
+  distance: number,
+  isDark: boolean,
+): number {
+  if (fillWidth <= 10 || height < 8) return 0;
+  const span = Math.max(48, fillWidth + 16);
+  const facetCore = isDark ? '224 254 255' : '6 112 128';
+  const facetEdge = isDark ? '46 232 248' : '10 168 188';
+  const lanes = [0.26, 0.72, 0.46, 0.3, 0.68, 0.52] as const;
+  let painted = 0;
+
+  for (let i = 0; i < lanes.length; i += 1) {
+    const travel = (distance * (0.48 + (i % 3) * 0.14) + i * (span / lanes.length) + 12) % span;
+    const cx = Math.round(fillWidth - travel);
+    if (cx < 5 || cx > Math.min(fillWidth - 5, width - 5)) continue;
+    const cy = Math.round(
+      Math.max(3, Math.min(height - 4, height * lanes[i]! + Math.sin(time * 0.003 + i * 2.0) * 1.2)),
+    );
+    const shimmer = 0.55 + 0.45 * Math.sin(time * 0.005 + i * 2.2);
+
+    // Horizontal diamond-prism facet (5x3 sleek crystal shard)
+    context.fillStyle = `rgb(${facetEdge} / ${(shimmer * 0.85).toFixed(3)})`;
+    context.fillRect(cx - 2, cy, 5, 1);
+    context.fillRect(cx - 1, cy - 1, 3, 1);
+    context.fillRect(cx - 1, cy + 1, 3, 1);
+    context.fillStyle = `rgb(${facetCore} / ${shimmer.toFixed(3)})`;
+    context.fillRect(cx - 1, cy, 3, 1);
     painted += 1;
   }
   return painted;

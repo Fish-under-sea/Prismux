@@ -18,6 +18,7 @@ import type { ReasoningRunnerId } from './runnerSprites.js';
 import {
   drawGlmFoxFireSparks,
   drawKimiLunarStars,
+  drawQwenCrystalPrisms,
   drawReasoningDragTrail,
   drawReasoningRunnerStreak,
   drawWinterSnowflakeTrail,
@@ -272,6 +273,8 @@ export function drawReasoningRadiation(
     drawKimiLunarStars(context, width, height, fillWidth, time, particleDistance, isDark);
   } else if (family === 'glm') {
     drawGlmFoxFireSparks(context, width, height, fillWidth, time, particleDistance, isDark);
+  } else if (family === 'qwen') {
+    drawQwenCrystalPrisms(context, width, height, fillWidth, time, particleDistance, isDark);
   }
 
   // Exclusive pixel snowflake trail for `deepseek-winter` (大肥鱼·冬装)

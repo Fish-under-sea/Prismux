@@ -1767,6 +1767,14 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.equal(glmBlock.includes("#122136"), false);
     assert.equal(glmBlock.includes("#3984bd"), false);
 
+    // 2b. Qwen uses pure electric glacial turquoise-aqua (zero GPT violet overlap)
+    const qwenBlock = extractThemeBlock("qwen");
+    assert.match(qwenBlock, /--pmx-re-track-dark:\s*#072b30/);
+    assert.match(qwenBlock, /--pmx-re-track-dark-fill:\s*linear-gradient/);
+    assert.match(qwenBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
+    assert.equal(qwenBlock.includes("#a07cf8"), false);
+    assert.equal(qwenBlock.includes("#7c5ce6"), false);
+
     const minimaxBlock = extractThemeBlock("minimax");
     assert.match(minimaxBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.match(minimaxBlock, /--pmx-re-track-peak:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);

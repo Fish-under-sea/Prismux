@@ -1723,36 +1723,41 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="qwen"] {
-  /* Aurora mint-teal fading into Tongyi periwinkle-lavender (distinct from DeepSeek blue, Kimi indigo-gold & OpenAI violet) */
-  --pmx-re-track-dark: linear-gradient(
+  /* Electric Glacial Turquoise-Aqua (185°): pure crystal cyan-aqua (distinct from DeepSeek ocean blue, GLM emerald & GPT violet) */
+  --pmx-re-track-dark: #072b30;
+  --pmx-re-track-dark-fill: linear-gradient(
     90deg,
-    #11474a 0%,
-    #166b73 25%,
-    #2373b8 54%,
-    #615ce0 80%,
-    #a07cf8 100%
+    #067482 0%,
+    #08b8cc 34%,
+    #2ee8f8 68%,
+    #c4fcff 100%
   );
-  --pmx-re-track-dark-fill: transparent;
-  --pmx-re-track-dark-peak: transparent;
-  --pmx-re-track-light: #eef2ff;
+  --pmx-re-track-dark-peak: linear-gradient(
+    90deg,
+    #078899 0%,
+    #0ad1e6 30%,
+    #54f3ff 64%,
+    #e0feff 100%
+  );
+  --pmx-re-track-light: #e8fcff;
   --pmx-re-track-fill: linear-gradient(
     90deg,
     #ffffff 0%,
-    #cffaf2 22%,
-    #90dbf4 52%,
-    #8e94f2 80%,
-    #7c5ce6 100%
+    #d4fbff 22%,
+    #78ecf7 56%,
+    #08b8cc 84%,
+    #087a8c 100%
   );
   --pmx-re-track-peak: linear-gradient(
     90deg,
     #ffffff 0%,
-    #a7f3e4 20%,
-    #63c5f0 50%,
-    #6d6ef0 78%,
-    #6540d9 100%
+    #baf7ff 20%,
+    #4de2f2 52%,
+    #06a3b8 82%,
+    #066678 100%
   );
-  --pmx-re-track-accent: #8ca8ff;
-  --pmx-re-track-accent-light: #4c46c8;
+  --pmx-re-track-accent: #5ef2ff;
+  --pmx-re-track-accent-light: #067080;
 }
 
 .pmx-re-root[data-pmx-re-theme="minimax"] {

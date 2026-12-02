@@ -201,8 +201,9 @@ export const REASONING_MODEL_THEME_META: Readonly<
     id: 'qwen',
     displayName: 'Qwen',
     spriteKey: 'qwen',
-    accentLight: '#1d56c4',
-    accentDark: '#80bfff',
+    // WCAG >= 5.7:1 on #ffffff & ~13.9:1 on #0d1524 (Electric Glacial Turquoise-Aqua)
+    accentLight: '#067080',
+    accentDark: '#5ef2ff',
   },
   minimax: {
     id: 'minimax',
