@@ -98,6 +98,18 @@ describe("errorDiagnostics", () => {
     expect(agyUnattended.category).toBe("policy_guard");
     expect(agyUnattended.diagnosisZh).toContain("无人值守");
 
+    const agyMultiUser = diagnoseModelError("AGY_MULTI_USER_FORBIDDEN: qq_group blocked");
+    expect(agyMultiUser.category).toBe("policy_guard");
+    expect(agyMultiUser.diagnosisZh).toContain("QQ 群聊");
+
+    const agyThirdParty = diagnoseModelError("AGY_THIRD_PARTY_MODEL_LOCKED: claude inside agy");
+    expect(agyThirdParty.category).toBe("policy_guard");
+    expect(agyThirdParty.diagnosisZh).toContain("第三方模型");
+
+    const overnightBreaker = diagnoseModelError("OVERNIGHT_CIRCUIT_BREAKER_TRIPPED: daily cap hit");
+    expect(overnightBreaker.category).toBe("policy_guard");
+    expect(overnightBreaker.diagnosisZh).toContain("熔断");
+
     const forbidden403 = diagnoseModelError("HTTP 403 Forbidden: PERMISSION_DENIED");
     expect(forbidden403.category).toBe("policy_guard");
     expect(forbidden403.statusBadge).toBe("HTTP 403");

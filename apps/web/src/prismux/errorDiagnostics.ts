@@ -323,7 +323,7 @@ export function diagnoseModelError(
 
   // 1. Policy guard / compliance block / HTTP 403
   const isSubscriptionGuard =
-    /err_subscription_orchestration_blocked|agy_unattended_forbidden|subscription_orchestration|unattended_forbidden/i.test(
+    /err_subscription_orchestration_blocked|agy_unattended_forbidden|agy_multi_user_forbidden|agy_third_party_model_locked|overnight_circuit_breaker_tripped|subscription_orchestration|unattended_forbidden/i.test(
       combinedLower,
     );
   const isPermissionOrForbidden =
@@ -333,17 +333,56 @@ export function diagnoseModelError(
     );
 
   if (isSubscriptionGuard) {
+    const isMultiUser = /agy_multi_user_forbidden/i.test(combinedLower);
+    const isThirdPartyModel = /agy_third_party_model_locked/i.test(combinedLower);
+    const isCircuitBreaker = /overnight_circuit_breaker_tripped/i.test(combinedLower);
     const isUnattended = /agy_unattended_forbidden|unattended_forbidden/i.test(combinedLower);
+    if (isCircuitBreaker) {
+      return build(
+        "policy_guard",
+        "夜间工场防死循环熔断保护已触发",
+        "夜间工场触发了防死循环熔断护栏（连败暂停、冷却期或单日任务上限），本次自动执行已暂缓。",
+        [
+          "请前往「夜间全自动工场 → 执行策略与防死循环熔断」查看当前状态并按需手动复位熔断器。",
+          "排查连续失败原因后再恢复自动执行，避免反复重试触发上游限流。",
+        ],
+        "熔断保护",
+      );
+    }
+    if (isMultiUser) {
+      return build(
+        "policy_guard",
+        "多人场景禁止使用个人版 Antigravity（403）",
+        "已触发 Prismux 合规硬拦截：QQ 群聊、外部 Webhook 或宽泛通配邮箱禁止使用个人版 Antigravity（防踩多用户共享红线）。",
+        [
+          "QQ 群聊可在「主秘书设置」中配置独立的合规回退引擎（如 DSH / API Key / 本地模型）。",
+          "Webhook 或团队邮箱请改用 API Key、DSH 或本地运行时提供方。",
+        ],
+        "合规拦截",
+      );
+    }
+    if (isThirdPartyModel) {
+      return build(
+        "policy_guard",
+        "Antigravity 内置第三方模型默认锁定（403）",
+        "依据 2026-12-01 服务条款第 6 条，Antigravity 内附带的第三方模型（如 Claude）原则上限合作编辑器，在 Prismux 中默认锁定。",
+        [
+          "直接改选 Google 第一方 Gemini 模型即可免签立即使用。",
+          "如确认自行承担风险，可前往「设置 → 代理与模型 → 个人订阅风险免责」签署免责并开启高风险扩展开关。",
+        ],
+        "模型锁定",
+      );
+    }
     return build(
       "policy_guard",
       "访问被拒绝或触发合规风控拦截（403）",
       isUnattended
-        ? "已触发 Prismux 合规硬拦截：个人 Antigravity 订阅账号禁止用于定时任务或夜间无人值守工场。"
+        ? "已触发 Prismux 合规硬拦截：个人 Antigravity 订阅账号禁止用于多人场景或外部 Webhook 无人值守触发。"
         : `已触发 Prismux 订阅编排风控护栏，${subject} 的跨代理/自动化编排调用已被拦截。`,
       isUnattended
         ? [
-            "请为无人值守任务改用 API Key 或自定义兼容端点模型。",
-            "如需交互式使用个人 Antigravity，请在主对话窗口中手动触发。",
+            "请为该路径改用 API Key 或自定义兼容端点模型。",
+            "单人本地任务请使用官方 agy + Gemini 模型并配置精确本人白名单。",
           ]
         : [
             "请前往「设置 → 代理与模型 → 订阅风控免责」核对并签署免责声明，或切换为 API Key 端点。",

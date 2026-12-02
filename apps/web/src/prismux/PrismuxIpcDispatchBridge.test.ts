@@ -165,25 +165,27 @@ describe("PrismuxIpcDispatchBridge policy, Parameter Backdoor & Real-UI flow", (
     // Explicit draft_only or requiresHumanConfirmation NEVER auto-sends
     expect(shouldAutoSendDispatch(makeEnvelope({ mode: "draft_only" }))).toBe(false);
     expect(shouldAutoSendDispatch(makeEnvelope({ requiresHumanConfirmation: true }))).toBe(false);
-    // Defense-in-depth: remote personal AGY NEVER auto-sends even if envelope falsely claims mode="send"
+    // 2026-12-01 Section 6: when daemon policy guard explicitly authorizes single-user official AGY
+    // with mode="send" and requiresHumanConfirmation=false, dispatch honors the daemon decision;
+    // when optional desktop confirmation guard is enabled, daemon emits mode="draft_only" + requiresHumanConfirmation=true.
     expect(
       shouldAutoSendDispatch(
         makeEnvelope({
           provider: "antigravity",
-          modelId: "antigravity-default",
+          modelId: "gemini-3-pro",
           callerKind: "secretary_qq",
           mode: "send",
           requiresHumanConfirmation: false,
         }),
       ),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       shouldAutoSendDispatch(
         makeEnvelope({
           provider: "agy",
           callerKind: "secretary_gmail",
-          mode: "send",
-          requiresHumanConfirmation: false,
+          mode: "draft_only",
+          requiresHumanConfirmation: true,
         }),
       ),
     ).toBe(false);
@@ -193,7 +195,7 @@ describe("PrismuxIpcDispatchBridge policy, Parameter Backdoor & Real-UI flow", (
           provider: "antigravity",
           callerKind: "cron",
           mode: "send",
-          requiresHumanConfirmation: false,
+          requiresHumanConfirmation: true,
         }),
       ),
     ).toBe(false);
@@ -448,17 +450,17 @@ describe("PrismuxIpcDispatchBridge policy, Parameter Backdoor & Real-UI flow", (
     ]);
   });
 
-  it("refuses auto-send for spoofed remote personal AGY even when mode is send", async () => {
+  it("stages confirmation when optional desktop guard sets requiresHumanConfirmation even if mode is send", async () => {
     const { deps, calls } = makeDeps();
-    const spoofed = makeEnvelope({
-      taskId: "task-agy-spoof",
+    const guarded = makeEnvelope({
+      taskId: "task-agy-confirm-guard",
       mode: "send",
-      requiresHumanConfirmation: false,
+      requiresHumanConfirmation: true,
       provider: "antigravity",
       callerKind: "secretary_gmail",
     });
 
-    const result = await handlePrismuxDispatchEnvelope(spoofed, deps);
+    const result = await handlePrismuxDispatchEnvelope(guarded, deps);
     expect(result.outcome).toBe("staged_confirmation");
     expect(calls.startedTurns).toHaveLength(0);
     expect(calls.stagedConfirmations).toHaveLength(1);

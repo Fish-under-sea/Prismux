@@ -90,11 +90,13 @@ import {
   useOptionalPrismuxRuntime,
 } from "../PrismuxRuntimeProvider";
 import {
-  AGY_WAIVER_REQUIRED_BADGE_TEXT,
   SUBSCRIPTION_WAIVER_ANCHOR_ID,
+  filterAntigravityModelsForCompliance,
   isAntigravityControlledAutomationAllowed,
   isAntigravityProviderLike,
+  isAntigravityThirdPartyModelSlug,
   useSubscriptionWaiverState,
+  type SubscriptionWaiverState,
 } from "../SubscriptionRiskWaiverSection";
 import {
   ChiefIdentityAndAgentsMdSection,
@@ -159,6 +161,8 @@ interface ChiefStateView {
   readonly model: string;
   readonly reasoningEffort: string;
   readonly dialMode: DialModeValue;
+  readonly qqGroupFallbackProvider: string;
+  readonly qqGroupFallbackModel: string;
   readonly availableProviders: readonly string[];
   readonly coreConnected: boolean;
   readonly updatedAt: number | null;
@@ -429,6 +433,8 @@ function createInitialChiefState(
     model: "",
     reasoningEffort: "",
     dialMode: runtimeDialMode,
+    qqGroupFallbackProvider: "",
+    qqGroupFallbackModel: "",
     availableProviders: [],
     coreConnected: false,
     updatedAt: null,
@@ -467,6 +473,10 @@ export function buildChiefProviderOptions(input: {
   readonly settings?: UnifiedSettings | null;
   readonly daemonAvailableProviders?: readonly string[];
   readonly currentProvider?: string | null;
+  readonly waiver?:
+    | Pick<SubscriptionWaiverState, "signed" | "allowAntigravityAsControlledAgent">
+    | null
+    | undefined;
 }): ChiefProviderDropdownOption[] {
   const providerOrder = input.settings?.providerOrder;
   const derivedEntries = deriveProviderInstanceEntries(input.serverProviders);
@@ -573,7 +583,13 @@ export function buildChiefProviderOptions(input: {
       rawModelsBySlug.set(rawModel.slug, rawModel);
     }
 
-    const appOptions = input.settings
+    const appOptions: ReadonlyArray<{
+      readonly slug: string;
+      readonly name: string;
+      readonly subProvider?: string | undefined;
+      readonly isCustom?: boolean | undefined;
+      readonly isDefault?: boolean | undefined;
+    }> = input.settings
       ? getAppModelOptionsForInstance(input.settings, entry, null)
       : entry.models.map((m) => ({
           slug: m.slug,
@@ -582,8 +598,11 @@ export function buildChiefProviderOptions(input: {
           isCustom: m.isCustom,
           isDefault: m.isDefault,
         }));
+    const compliantOptions = isAntigravityProviderLike(canonicalId)
+      ? filterAntigravityModelsForCompliance(appOptions, input.waiver)
+      : appOptions;
 
-    for (const opt of appOptions) {
+    for (const opt of compliantOptions) {
       if (isPlaceholderModelSlug(opt.slug) || bucket.seenModelSlugs.has(opt.slug)) {
         continue;
       }
@@ -843,6 +862,12 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
   const [selectedModel, setSelectedModel] = useState(() => chief.model);
   const [selectedEffort, setSelectedEffort] = useState(() => chief.reasoningEffort);
   const [selectedDial, setSelectedDial] = useState<DialModeValue>(() => chief.dialMode);
+  const [selectedQqFallbackProvider, setSelectedQqFallbackProvider] = useState(
+    () => chief.qqGroupFallbackProvider,
+  );
+  const [selectedQqFallbackModel, setSelectedQqFallbackModel] = useState(
+    () => chief.qqGroupFallbackModel,
+  );
   const [savingChief, setSavingChief] = useState(false);
 
   const selectedModelRef = useRef(selectedModel);
@@ -864,8 +889,9 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
       buildChiefProviderOptions({
         serverProviders,
         settings: unifiedSettings,
+        waiver,
       }),
-    [serverProviders, unifiedSettings],
+    [serverProviders, unifiedSettings, waiver],
   );
 
   const providerOptions = useMemo(() => {
@@ -880,22 +906,28 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
       serverProviders,
       settings: unifiedSettings,
       currentProvider: selectedProvider,
+      waiver,
     });
-  }, [baseProviderOptions, selectedProvider, serverProviders, unifiedSettings]);
+  }, [baseProviderOptions, selectedProvider, serverProviders, unifiedSettings, waiver]);
 
   const activeProviderOption = useMemo(
-    () =>
-      providerOptions.find((opt) => opt.value === selectedProvider) ??
-      providerOptions.find((opt) => !(isAntigravityProviderLike(opt.value) && !agyAllowed)) ??
-      providerOptions[0],
-    [agyAllowed, providerOptions, selectedProvider],
+    () => providerOptions.find((opt) => opt.value === selectedProvider) ?? providerOptions[0],
+    [providerOptions, selectedProvider],
   );
 
   const effectiveSelectedProvider = activeProviderOption?.value ?? selectedProvider;
-  const isSelectedAgyBlocked =
-    !agyAllowed &&
-    (isAntigravityProviderLike(selectedProvider) ||
-      isAntigravityProviderLike(effectiveSelectedProvider));
+  const isSelectedAgy = isAntigravityProviderLike(effectiveSelectedProvider);
+  const isSelectedAgyThirdPartyModelBlocked =
+    isSelectedAgy && !agyAllowed && isAntigravityThirdPartyModelSlug(selectedModel);
+
+  const qqFallbackProviderOptions = useMemo(
+    () => providerOptions.filter((opt) => !isAntigravityProviderLike(opt.value)),
+    [providerOptions],
+  );
+  const activeQqFallbackProviderOption = useMemo(
+    () => qqFallbackProviderOptions.find((opt) => opt.value === selectedQqFallbackProvider),
+    [qqFallbackProviderOptions, selectedQqFallbackProvider],
+  );
 
   const activeProviderLabel =
     activeProviderOption?.label ?? formatChiefProviderLabel(effectiveSelectedProvider);
@@ -944,14 +976,16 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     dialMode: selectedDial,
   };
 
-  const modelDropdownItems = useMemo(
-    () =>
-      buildChiefModelDropdownItems({
-        providerOption: activeProviderOption,
-        selectedModel,
-      }),
-    [activeProviderOption, selectedModel],
-  );
+  const modelDropdownItems = useMemo(() => {
+    const rawItems = buildChiefModelDropdownItems({
+      providerOption: activeProviderOption,
+      selectedModel,
+    });
+    if (!isSelectedAgy || agyAllowed) {
+      return rawItems;
+    }
+    return [...filterAntigravityModelsForCompliance(rawItems, waiver)];
+  }, [activeProviderOption, agyAllowed, isSelectedAgy, selectedModel, waiver]);
 
   const activeModelOption = useMemo(
     () => modelDropdownItems.find((item) => item.slug === selectedModel.trim()),
@@ -972,62 +1006,26 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
   // avoids recreating every option node & SVG logo on each render.
   const providerSelectItems = useMemo(
     () =>
-      providerOptions.map((opt) => {
-        const isAgyBlocked = !agyAllowed && isAntigravityProviderLike(opt.value);
-        if (isAgyBlocked) {
-          return (
-            <SelectItem
-              key={opt.value}
-              value={opt.value}
-              aria-disabled="true"
-              data-pmx-chief-provider-blocked={opt.value}
-              className="cursor-not-allowed"
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                openSubscriptionWaiver();
-              }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex min-w-0 items-center gap-2 opacity-60">
-                  <AgentBrandLogo
-                    provider={opt.value}
-                    size={14}
-                    iconClassName="size-3.5 opacity-75 grayscale text-current"
-                  />
-                  <span className="truncate font-medium text-muted-foreground">{opt.label}</span>
-                </span>
-                <span
-                  data-pmx-agy-waiver-badge="true"
-                  className="inline-flex shrink-0 cursor-pointer items-center rounded border border-destructive bg-background/95 px-1.5 py-0.5 text-2xs font-semibold leading-tight text-destructive"
-                >
-                  {AGY_WAIVER_REQUIRED_BADGE_TEXT}
-                </span>
-              </div>
-            </SelectItem>
-          );
-        }
-        return (
-          <SelectItem key={opt.value} value={opt.value}>
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex min-w-0 items-center gap-2">
-                <AgentBrandLogo
-                  provider={opt.value}
-                  size={14}
-                  iconClassName="size-3.5 opacity-100 text-current"
-                />
-                <span className="truncate font-medium">{opt.label}</span>
+      providerOptions.map((opt) => (
+        <SelectItem key={opt.value} value={opt.value}>
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <AgentBrandLogo
+                provider={opt.value}
+                size={14}
+                iconClassName="size-3.5 opacity-100 text-current"
+              />
+              <span className="truncate font-medium">{opt.label}</span>
+            </span>
+            {opt.configured ? (
+              <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                已配置
               </span>
-              {opt.configured ? (
-                <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                  已配置
-                </span>
-              ) : null}
-            </div>
-          </SelectItem>
-        );
-      }),
-    [agyAllowed, openSubscriptionWaiver, providerOptions],
+            ) : null}
+          </div>
+        </SelectItem>
+      )),
+    [providerOptions],
   );
 
   const modelSelectItems = useMemo(
@@ -1071,6 +1069,8 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         "~/.prismux/chief/AGENTS.md";
       const model = asString(slot?.model);
       const reasoningEffort = asString(slot?.reasoningEffort) || asString(slot?.defaultEffort);
+      const qqGroupFallbackProvider = asString(slot?.qqGroupFallbackProvider).trim();
+      const qqGroupFallbackModel = asString(slot?.qqGroupFallbackModel).trim();
       const mode = asDialMode(root?.dialMode, runtimeDialModeRef.current);
       const providers = Array.isArray(root?.availableProviders)
         ? root.availableProviders.filter(
@@ -1086,6 +1086,8 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         model,
         reasoningEffort,
         dialMode: mode,
+        qqGroupFallbackProvider,
+        qqGroupFallbackModel,
         availableProviders: nextAvailableProviders,
         coreConnected: asBoolean(root?.coreConnected ?? root?.t3Connected, false),
         updatedAt: typeof slot?.updatedAt === "number" ? slot.updatedAt : null,
@@ -1107,6 +1109,8 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         setSelectedModel(model);
         setSelectedEffort(reasoningEffort);
         setSelectedDial(mode);
+        setSelectedQqFallbackProvider(qqGroupFallbackProvider);
+        setSelectedQqFallbackModel(qqGroupFallbackModel);
         onChiefSummaryChange({
           secretaryName,
           agentsMdPath,
@@ -1142,30 +1146,31 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
   const handleProviderChange = useCallback(
     (nextRaw: string | null) => {
       if (!nextRaw) return;
-      const nextCanonical = normalizeChiefOptionProviderId(nextRaw);
-      if (!agyAllowed && isAntigravityProviderLike(nextCanonical)) {
-        openSubscriptionWaiver();
-        return;
-      }
       const reconciled = reconcileChiefSelectionOnProviderChange({
         nextProviderRaw: nextRaw,
         providerOptions,
         currentModel: selectedModelRef.current,
         currentEffort: selectedEffortRef.current,
       });
+      const sanitizedModel =
+        isAntigravityProviderLike(reconciled.provider) &&
+        !agyAllowed &&
+        isAntigravityThirdPartyModelSlug(reconciled.model)
+          ? ""
+          : reconciled.model;
       const nextOpt = providerOptions.find((opt) => opt.value === reconciled.provider);
       activeSlotRef.current = {
         provider: reconciled.provider,
         providerLabel: nextOpt?.label ?? formatChiefProviderLabel(reconciled.provider),
-        model: reconciled.model,
+        model: sanitizedModel,
         reasoningEffort: reconciled.reasoningEffort,
         dialMode: selectedDialRef.current,
       };
       setSelectedProvider(reconciled.provider);
-      setSelectedModel(reconciled.model);
+      setSelectedModel(sanitizedModel);
       setSelectedEffort(reconciled.reasoningEffort);
     },
-    [activeSlotRef, agyAllowed, openSubscriptionWaiver, providerOptions],
+    [activeSlotRef, agyAllowed, providerOptions],
   );
 
   const handleModelChange = useCallback(
@@ -1219,7 +1224,12 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
 
   const handleSaveChief = useCallback(async () => {
     const normalizedProvider = normalizeChiefOptionProviderId(effectiveSelectedProvider);
-    if (!agyAllowed && isAntigravityProviderLike(normalizedProvider)) {
+    const trimmedModel = selectedModel.trim();
+    if (
+      !agyAllowed &&
+      isAntigravityProviderLike(normalizedProvider) &&
+      isAntigravityThirdPartyModelSlug(trimmedModel)
+    ) {
       openSubscriptionWaiver();
       return;
     }
@@ -1231,8 +1241,9 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     onError(null);
     onStatus(null);
     try {
-      const trimmedModel = selectedModel.trim();
       const trimmedEffort = selectedEffort.trim();
+      const trimmedFallbackProvider = selectedQqFallbackProvider.trim();
+      const trimmedFallbackModel = trimmedFallbackProvider ? selectedQqFallbackModel.trim() : "";
       const currentSecretaryName = secretaryNameRef.current;
       const currentAgentsMdPath = agentsMdPathRef.current;
       const switchRes = await daemon.switchChief({
@@ -1242,6 +1253,13 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         reasoningEffort: trimmedEffort,
         defaultEffort: trimmedEffort,
         secretaryName: currentSecretaryName,
+        ...(trimmedFallbackProvider !== chief.qqGroupFallbackProvider ||
+        trimmedFallbackModel !== chief.qqGroupFallbackModel
+          ? {
+              qqGroupFallbackProvider: trimmedFallbackProvider,
+              qqGroupFallbackModel: trimmedFallbackModel,
+            }
+          : {}),
       });
       if (requestSeq !== chiefRequestSeqRef.current) {
         return;
@@ -1262,6 +1280,14 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
           typeof switchSlot.defaultEffort === "string")
           ? (asString(switchSlot.reasoningEffort) || asString(switchSlot.defaultEffort)).trim()
           : trimmedEffort;
+      const finalFallbackProvider =
+        switchSlot && typeof switchSlot.qqGroupFallbackProvider === "string"
+          ? switchSlot.qqGroupFallbackProvider.trim()
+          : trimmedFallbackProvider;
+      const finalFallbackModel =
+        switchSlot && typeof switchSlot.qqGroupFallbackModel === "string"
+          ? switchSlot.qqGroupFallbackModel.trim()
+          : trimmedFallbackModel;
       const finalDialMode = asDialMode(switchRoot?.dialMode, selectedDial);
       const finalSecretaryName = normalizeChiefDisplayName(
         asString(switchRoot?.secretaryName) ||
@@ -1290,6 +1316,8 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         model: finalModel,
         reasoningEffort: finalEffort,
         dialMode: finalDialMode,
+        qqGroupFallbackProvider: finalFallbackProvider,
+        qqGroupFallbackModel: finalFallbackModel,
         availableProviders: finalProviders,
         coreConnected: finalCoreConnected,
         updatedAt: typeof switchSlot?.updatedAt === "number" ? switchSlot.updatedAt : Date.now(),
@@ -1337,6 +1365,8 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         setSelectedModel(finalModel);
         setSelectedEffort(finalEffort);
         setSelectedDial(finalDialMode);
+        setSelectedQqFallbackProvider(finalFallbackProvider);
+        setSelectedQqFallbackModel(finalFallbackModel);
         onChiefSummaryChange({
           secretaryName: finalSecretaryName,
           agentsMdPath: finalAgentsMdPath,
@@ -1363,6 +1393,8 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     agyAllowed,
     chief.availableProviders,
     chief.coreConnected,
+    chief.qqGroupFallbackModel,
+    chief.qqGroupFallbackProvider,
     chief.threadId,
     daemon,
     effectiveSelectedProvider,
@@ -1375,6 +1407,8 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     selectedDial,
     selectedEffort,
     selectedModel,
+    selectedQqFallbackModel,
+    selectedQqFallbackProvider,
   ]);
 
   const trimmedSelectedModel = selectedModel.trim();
@@ -1383,7 +1417,9 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     effectiveSelectedProvider !== chief.provider ||
     trimmedSelectedModel !== chief.model.trim() ||
     trimmedSelectedEffort !== chief.reasoningEffort.trim() ||
-    selectedDial !== chief.dialMode;
+    selectedDial !== chief.dialMode ||
+    selectedQqFallbackProvider.trim() !== chief.qqGroupFallbackProvider.trim() ||
+    selectedQqFallbackModel.trim() !== chief.qqGroupFallbackModel.trim();
 
   return (
     <>
@@ -1426,7 +1462,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
           )
         }
       >
-        {isSelectedAgyBlocked ? (
+        {isSelectedAgyThirdPartyModelBlocked ? (
           <div
             role="alert"
             data-pmx-chief-agy-waiver-banner="true"
@@ -1434,7 +1470,9 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
           >
             <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
               <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden />
-              <span>Antigravity 需签署订阅风险免责协议后方可用于主秘书引擎</span>
+              <span>
+                Antigravity 内置第三方模型需签署免责后解锁；切换为第一方 Gemini 模型可直接免签使用
+              </span>
             </span>
             <Button
               type="button"
@@ -1492,6 +1530,84 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
           </div>
         }
       />
+
+      {isSelectedAgy || selectedQqFallbackProvider.trim().length > 0 ? (
+        <SettingsRow
+          title="QQ 群聊独立合规引擎"
+          description="QQ 群聊属于多人场景，永久禁止调用个人版 Antigravity；当主秘书为 AGY 时，可在此为已授权 QQ 群指定独立合规 API / 本地引擎（留空则群聊自动硬锁拦截）。"
+          control={
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <div className={`${SETTINGS_CONTROL_MD} max-w-full`}>
+                <Select
+                  modal={false}
+                  value={selectedQqFallbackProvider || "__disabled__"}
+                  onValueChange={(nextRaw) => {
+                    if (!nextRaw) return;
+                    const nextProv = nextRaw === "__disabled__" ? "" : nextRaw;
+                    setSelectedQqFallbackProvider(nextProv);
+                    setSelectedQqFallbackModel("");
+                  }}
+                >
+                  <SelectTrigger size="sm" data-pmx-chief-qq-fallback-provider="">
+                    <SelectValue>
+                      <span className="truncate font-medium">
+                        {selectedQqFallbackProvider
+                          ? (activeQqFallbackProviderOption?.label ??
+                            formatChiefProviderLabel(selectedQqFallbackProvider))
+                          : "不启用（QQ 群聊拦截个人 AGY）"}
+                      </span>
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup alignItemWithTrigger={false}>
+                    <SelectItem value="__disabled__">不启用（QQ 群聊拦截个人 AGY）</SelectItem>
+                    {qqFallbackProviderOptions.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
+              {selectedQqFallbackProvider && activeQqFallbackProviderOption?.models.length ? (
+                <div className={`${SETTINGS_CONTROL_MD} max-w-full`}>
+                  <Select
+                    modal={false}
+                    value={selectedQqFallbackModel || CHIEF_DEFAULT_MODEL_SENTINEL}
+                    onValueChange={(nextRaw) => {
+                      if (!nextRaw) return;
+                      setSelectedQqFallbackModel(
+                        nextRaw === CHIEF_DEFAULT_MODEL_SENTINEL ? "" : nextRaw,
+                      );
+                    }}
+                  >
+                    <SelectTrigger size="sm" data-pmx-chief-qq-fallback-model="">
+                      <SelectValue>
+                        <span className="truncate">
+                          {selectedQqFallbackModel
+                            ? (activeQqFallbackProviderOption.models.find(
+                                (m) => m.slug === selectedQqFallbackModel,
+                              )?.label ?? selectedQqFallbackModel)
+                            : "跟随回退引擎默认模型"}
+                        </span>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup alignItemWithTrigger={false} className="max-h-72">
+                      <SelectItem value={CHIEF_DEFAULT_MODEL_SENTINEL}>
+                        跟随回退引擎默认模型
+                      </SelectItem>
+                      {activeQqFallbackProviderOption.models.map((item) => (
+                        <SelectItem key={item.slug} value={item.slug}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                </div>
+              ) : null}
+            </div>
+          }
+        />
+      ) : null}
 
       <SettingsRow
         title="思考强度"
@@ -1579,7 +1695,9 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
             <Button
               size="sm"
               data-pmx-chief-save-button=""
-              disabled={savingChief || isSelectedAgyBlocked || providerOptions.length === 0}
+              disabled={
+                savingChief || isSelectedAgyThirdPartyModelBlocked || providerOptions.length === 0
+              }
               onClick={() => {
                 void handleSaveChief();
               }}

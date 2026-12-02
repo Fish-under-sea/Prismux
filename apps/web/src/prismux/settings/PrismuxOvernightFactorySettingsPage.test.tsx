@@ -141,7 +141,10 @@ const SAMPLE_LIVE_PROVIDERS: ServerProvider[] = [
     driver: "antigravity",
     displayName: "Antigravity",
     enabled: true,
-    models: [{ slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false, capabilities: null }],
+    models: [
+      { slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false, capabilities: null },
+      { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", isCustom: false, capabilities: null },
+    ],
   }),
 ];
 
@@ -333,21 +336,46 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     const emptyOptions = buildOvernightLiveProviderOptions({ serverProviders: [] });
     expect(emptyOptions.map((p) => p.id)).toEqual(["chief"]);
 
-    // AGY compliance guard blocks direct AGY and chief->AGY
-    const directAgyCheck = evaluateOvernightAgyCompliance({
+    // 2026-12-01 Section 6: AGY + first-party Gemini is exempt without waiver (third-party models hidden/locked)
+    const agyOptUnsigned = options.find((p) => p.id === "antigravity");
+    expect(agyOptUnsigned?.models.map((m) => m.slug)).toEqual(["gemini-3-pro"]);
+
+    const directAgyGeminiCheck = evaluateOvernightAgyCompliance({
       agentProvider: "antigravity",
+      agentModel: "gemini-3-pro",
       waiver: UNSIGNED_WAIVER,
     });
-    expect(directAgyCheck.blocked).toBe(true);
-    expect(directAgyCheck.badgeLabel).toBe("需签署免责");
+    expect(directAgyGeminiCheck.blocked).toBe(false);
+    expect(directAgyGeminiCheck.isAgyActive).toBe(true);
+    expect(directAgyGeminiCheck.badgeLabel).toBe("官方 agy · Gemini 免签");
 
-    const chiefAgyCheck = evaluateOvernightAgyCompliance({
+    const directAgyClaudeCheck = evaluateOvernightAgyCompliance({
+      agentProvider: "antigravity",
+      agentModel: "claude-sonnet-4-6",
+      waiver: UNSIGNED_WAIVER,
+    });
+    expect(directAgyClaudeCheck.blocked).toBe(true);
+    expect(directAgyClaudeCheck.reason).toBe("third_party_model_locked");
+    expect(directAgyClaudeCheck.badgeLabel).toBe("第三方模型需签署免责");
+
+    const chiefAgyClaudeCheck = evaluateOvernightAgyCompliance({
       agentProvider: "chief",
+      agentModel: "claude-sonnet-4-6",
       chiefProvider: "antigravity",
       waiver: UNSIGNED_WAIVER,
     });
-    expect(chiefAgyCheck.blocked).toBe(true);
-    expect(chiefAgyCheck.reason).toBe("chief_agy");
+    expect(chiefAgyClaudeCheck.blocked).toBe(true);
+    expect(chiefAgyClaudeCheck.reason).toBe("third_party_model_locked");
+
+    const wildcardSenderCheck = evaluateOvernightAgyCompliance({
+      agentProvider: "antigravity",
+      agentModel: "gemini-3-pro",
+      allowedSenders: ["*@team.dev"],
+      waiver: UNSIGNED_WAIVER,
+    });
+    expect(wildcardSenderCheck.blocked).toBe(false);
+    expect(wildcardSenderCheck.hasWildcardSenders).toBe(true);
+    expect(wildcardSenderCheck.senderWhitelistWarning).toContain("*@domain");
 
     const codexCheck = evaluateOvernightAgyCompliance({
       agentProvider: "codex",
@@ -741,15 +769,13 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     expect(imapHtml).not.toContain("OMP");
     expect(imapHtml).not.toContain('data-testid="overnight-provider-claude-code"');
 
-    // Grayed-out Antigravity pill with red-bordered red-text 需签署免责 badge
+    // Antigravity pill is unlocked for single-user official agy + Gemini with 4-layer circuit breaker
     expect(imapHtml).toContain('data-testid="overnight-provider-antigravity"');
-    expect(imapHtml).toContain('data-agy-blocked="true"');
-    expect(imapHtml).toContain('aria-disabled="true"');
-    expect(imapHtml).toContain("opacity-60");
-    expect(imapHtml).toContain('data-testid="overnight-provider-antigravity-waiver-badge"');
-    expect(imapHtml).toContain("border-destructive");
-    expect(imapHtml).toContain("text-destructive");
-    expect(imapHtml).toContain("需签署免责");
+    expect(imapHtml).toContain('data-testid="overnight-provider-antigravity-exempt-badge"');
+    expect(imapHtml).toContain("Gemini 免签");
+    expect(imapHtml).toContain('data-testid="overnight-circuit-breaker-card"');
+    expect(imapHtml).toContain('data-testid="overnight-reset-circuit-breaker-btn"');
+    expect(imapHtml).toContain('data-testid="overnight-cb-timeout-input"');
 
     // Live model selector synced with DeepSeek Harness (dsh)
     expect(imapHtml).toContain('data-testid="overnight-agent-model-select"');
@@ -766,29 +792,63 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     expect(imapHtml).toContain("审查分支");
     expect(imapHtml).toContain("白名单拦截");
 
-    // Saved legacy AGY config renders explicit red-bordered compliance warning strip & disables save
-    const legacyAgySnap = makeSnapshot({
-      enabled: true,
-      strategy: {
-        ...configuredImapSnap.config.strategy,
-        agentProvider: "agy",
+    // Saved AGY + third-party Claude model & wildcard sender renders compliance warning strip, wildcard alert, and circuit breaker live status
+    const agyThirdPartyAndWildcardSnap: DaemonOvernightConfigSnapshot = {
+      ...makeSnapshot({
+        enabled: true,
+        strategy: {
+          ...configuredImapSnap.config.strategy,
+          agentProvider: "agy",
+          agentModel: "claude-sonnet-4-6",
+          allowedSenders: ["*@team.dev"],
+        },
+      }),
+      runtime: {
+        ...makeSnapshot().runtime,
+        circuitBreaker: {
+          config: {
+            taskTimeoutMinutes: 15,
+            maxRetries: 3,
+            cooldownSeconds: 120,
+            consecutiveFailureThreshold: 3,
+            tripPauseMinutes: 30,
+            dailyTaskCap: 10,
+          },
+          state: {
+            dayKey: "2026-12-02",
+            dailyRuns: 2,
+            consecutiveFailures: 1,
+            lastRunStartedAt: 1_763_000_000_000,
+            lastRunCompletedAt: 1_763_000_030_000,
+            pausedUntil: null,
+            lastTripReason: null,
+          },
+          tripped: false,
+          effectiveDailyCapForAgy: 10,
+          remainingDailyRuns: 8,
+          cooldownRemainingMs: 0,
+          pauseRemainingMs: 0,
+        },
       },
-    });
-    const legacyAgyHtml = renderToStaticMarkup(
+    };
+    const agyThirdPartyHtml = renderToStaticMarkup(
       <PrismuxOvernightFactorySettingsPage
         standalone
         daemonReadyOverride
         serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
         settingsOverride={null}
         waiverOverride={UNSIGNED_WAIVER}
-        initialSnapshotOverride={legacyAgySnap}
+        initialSnapshotOverride={agyThirdPartyAndWildcardSnap}
         initialRunsOverride={[]}
         workspaceOptionsOverride={[]}
       />,
     );
-    expect(legacyAgyHtml).toContain('data-testid="overnight-agy-compliance-warning"');
-    expect(legacyAgyHtml).toContain('data-testid="overnight-agy-waiver-jump-btn"');
-    expect(legacyAgyHtml).toContain("需签署免责 · 前往设置");
+    expect(agyThirdPartyHtml).toContain('data-testid="overnight-agy-compliance-warning"');
+    expect(agyThirdPartyHtml).toContain('data-testid="overnight-agy-waiver-jump-btn"');
+    expect(agyThirdPartyHtml).toContain('data-testid="overnight-agy-wildcard-sender-warning"');
+    expect(agyThirdPartyHtml).toContain('data-testid="overnight-circuit-breaker-status-badge"');
+    expect(agyThirdPartyHtml).toContain("今日 2/10");
+    expect(agyThirdPartyHtml).toContain("连败 1/3");
 
     // Empty live providers list shows only `chief` + helpful hint linking to `/settings/providers`
     const noProvidersSnap = makeSnapshot({

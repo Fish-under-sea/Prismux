@@ -118,16 +118,10 @@ export function isRemoteOrNonHumanCaller(callerKind: string | null | undefined):
   return callerKind !== "human_desktop";
 }
 
-/** Auto-sends only for non-confirm `send` envelopes that do not remotely drive personal AGY. */
+/** Auto-sends when daemon policy returned `mode === "send"` and did not request human confirmation. */
 export function shouldAutoSendDispatch(envelope: PrismuxDispatchEnvelope): boolean {
   if (envelope.mode !== "send") return false;
   if (envelope.requiresHumanConfirmation) return false;
-  if (
-    isAntigravityDispatchProvider(envelope.provider) &&
-    isRemoteOrNonHumanCaller(envelope.callerKind)
-  ) {
-    return false;
-  }
   return true;
 }
 

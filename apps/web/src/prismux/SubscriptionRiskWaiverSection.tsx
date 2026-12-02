@@ -33,6 +33,8 @@ import {
   formatConfiguredProviderList,
   resolveConfiguredProviderDisplayName,
 } from "./providerDisplayName";
+import { isAntigravityThirdPartyModelSlug } from "./antigravityModelCompliance";
+export { isAntigravityThirdPartyModelSlug };
 
 export const SUBSCRIPTION_WAIVER_ENDPOINT = "/v1/security/subscription-waiver" as const;
 export const PROVIDERS_PROBE_ENDPOINT = "/v1/providers/probe" as const;
@@ -45,8 +47,10 @@ export const SUBSCRIPTION_WAIVER_ROUTE = "/settings/providers#subscription-risk-
 export const LEGACY_ANTIGRAVITY_LOCK_ANCHOR_ID = "antigravity-controlled-lock" as const;
 export const SUBSCRIPTION_WAIVER_CHANGE_EVENT = "prismux:subscription-waiver-change" as const;
 export const UNIFORM_API_CUSTOM_AUTH_LABEL = "API / 自定义端点注入（已放行）" as const;
+export const AGY_OFFICIAL_CLI_EXEMPT_LABEL = "官方 agy CLI（Gemini 单人免签已放行）" as const;
 export const AGY_WAIVER_REQUIRED_BADGE_TEXT = "需签署免责" as const;
 export const AGY_UNATTENDED_FORBIDDEN_BADGE_TEXT = "无人值守禁止个人 AGY · 查看合规" as const;
+export const AGY_WEBHOOK_FORBIDDEN_BADGE_TEXT = "Webhook 禁止个人 AGY · 查看合规" as const;
 export const AGY_TEXT_GEN_WAIVER_PILL_TEXT = "Antigravity 需签署免责 →" as const;
 
 export type ProviderProbeAuthMode =
@@ -83,6 +87,7 @@ export interface SubscriptionWaiverState {
   readonly signedAt: string | null;
   readonly allowAntigravityAsControlledAgent: boolean;
   readonly allowExternalSubscriptionAgentsInSwarm: boolean;
+  readonly requireDesktopConfirmationForRemoteAgy?: boolean;
   readonly defaultLocked: true;
 }
 
@@ -134,22 +139,47 @@ export function isAntigravityProviderInstance(
   );
 }
 
+/**
+ * Filters Antigravity model lists across UI pickers: hides bundled third-party models
+ * (such as Claude) whenever the user has not signed the unified waiver + enabled Switch A.
+ */
+export function filterAntigravityModelsForCompliance<T extends { readonly slug: string }>(
+  models: ReadonlyArray<T>,
+  waiver:
+    | Pick<SubscriptionWaiverState, "signed" | "allowAntigravityAsControlledAgent">
+    | null
+    | undefined,
+): ReadonlyArray<T> {
+  if (isAntigravityControlledAutomationAllowed(waiver)) {
+    return models;
+  }
+  return models.filter((model) => !isAntigravityThirdPartyModelSlug(model.slug));
+}
+
 export function resolveAntigravityComplianceBlock(input: {
   readonly entry: AntigravityProviderLikeInput | null | undefined;
   readonly waiver: Pick<SubscriptionWaiverState, "signed" | "allowAntigravityAsControlledAgent">;
-  readonly mode: "controlled" | "unattended";
+  readonly mode: "controlled" | "unattended" | "webhook";
   readonly onOpenWaiver: () => void;
 }): ProviderComplianceBlock | null {
   if (!isAntigravityProviderInstance(input.entry)) {
     return null;
+  }
+  if (input.mode === "webhook") {
+    return {
+      badgeText: AGY_WEBHOOK_FORBIDDEN_BADGE_TEXT,
+      tooltip:
+        "外部 Webhook 触发属于对外/多人场景，永久禁止调用个人版 Antigravity（AGY）：请改用 API / 本地引擎或查看合规说明",
+      onOpenWaiver: input.onOpenWaiver,
+    };
   }
   if (input.mode === "unattended") {
     const signed = input.waiver.signed === true;
     return {
       badgeText: signed ? AGY_UNATTENDED_FORBIDDEN_BADGE_TEXT : AGY_WAIVER_REQUIRED_BADGE_TEXT,
       tooltip: signed
-        ? "无人值守 / 定时任务永久禁止自动唤醒个人版 Antigravity：点击查看合规设置"
-        : "需签署免责：点击前往签署个人订阅风险免责协议（且定时任务永久禁止个人版 AGY）",
+        ? "外部 Webhook / 多人场景永久禁止自动唤醒个人版 Antigravity：点击查看合规设置"
+        : "需签署免责：点击前往签署个人订阅风险免责协议",
       onOpenWaiver: input.onOpenWaiver,
     };
   }
@@ -158,7 +188,7 @@ export function resolveAntigravityComplianceBlock(input: {
   }
   return {
     badgeText: AGY_WAIVER_REQUIRED_BADGE_TEXT,
-    tooltip: "需签署免责：点击前往签署个人订阅风险免责协议",
+    tooltip: "需签署免责：辅助纯文本生成与 AGY 内置第三方模型默认锁定，点击前往签署个人订阅风险免责协议",
     onOpenWaiver: input.onOpenWaiver,
   };
 }
@@ -229,6 +259,7 @@ const DEFAULT_WAIVER_STATE: SubscriptionWaiverState = {
   signedAt: null,
   allowAntigravityAsControlledAgent: false,
   allowExternalSubscriptionAgentsInSwarm: false,
+  requireDesktopConfirmationForRemoteAgy: false,
   defaultLocked: true,
 };
 
@@ -345,6 +376,8 @@ export function normalizeSubscriptionWaiverResponse(raw: unknown): SubscriptionW
     allowAntigravityAsControlledAgent: signed && record.allowAntigravityAsControlledAgent === true,
     allowExternalSubscriptionAgentsInSwarm:
       signed && record.allowExternalSubscriptionAgentsInSwarm === true,
+    // Independent safety guard toggle (no waiver required).
+    requireDesktopConfirmationForRemoteAgy: record.requireDesktopConfirmationForRemoteAgy === true,
     defaultLocked: true,
   };
 }
@@ -641,6 +674,31 @@ export function SubscriptionRiskWaiverSection({
     }
   };
 
+  const handleToggleRemoteConfirmGuard = async (nextChecked: boolean) => {
+    if (readOnly || saving || loading) return;
+    setSaving(true);
+    setErrorMessage(null);
+    try {
+      const response = await daemon.requestJson<SubscriptionWaiverState>(
+        SUBSCRIPTION_WAIVER_ENDPOINT,
+        {
+          method: "PUT",
+          body: JSON.stringify({
+            requireDesktopConfirmationForRemoteAgy: nextChecked,
+          }),
+        },
+      );
+      const normalized = normalizeSubscriptionWaiverResponse(response);
+      setWaiver(normalized);
+      publishSubscriptionWaiverState(normalized);
+      onWaiverChange?.(normalized);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "保存安全护栏设置失败，请重试。");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const isSigned = waiver.signed === true;
   const anySwitchActive =
     isSigned &&
@@ -728,8 +786,8 @@ export function SubscriptionRiskWaiverSection({
 
           <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
             {isSigned
-              ? "已签署个人订阅跨代理风险免责声明。你可以按需独立开启下方精细化开关；若要立即恢复全量硬锁，可随时一键撤销免责。无论是否签署，24h 无人值守 Cron / 夜间工场仍永久禁止自动唤醒个人版 AGY。"
-              : "为守护您的个人订阅账号合规（Google Antigravity / Anthropic Claude / OpenAI Codex），官方个人订阅 OAuth 模式默认锁定，禁止被跨代理自动化调用或拉入蜂群。使用付费 API Key 或 CCS / Magpie 自定义端点注入模式始终直接放行，不受任何限制。"}
+              ? "已签署个人订阅跨代理风险免责声明。你可以按需独立开启下方高风险开关；若要立即恢复锁定，可随时一键撤销免责。无论是否签署，QQ 群聊与外部 Webhook 仍永久禁止调用个人版 AGY。"
+              : "依据 2026-12-01 Google Antigravity 服务条款第 6 条：个人官方 agy 运行时下的 Gemini 模型单人全链路已免签放行；但 AGY 内置第三方模型（如 Claude）、辅助纯文本生成以及 Anthropic Claude / OpenAI Codex 个人订阅 OAuth 跨代理编排默认保持锁定，付费 API Key 或 CCS / Magpie 自定义端点始终直接放行。"}
           </p>
 
           {isSigned ? (
@@ -792,9 +850,16 @@ export function SubscriptionRiskWaiverSection({
         {visibleProbes.length > 0 ? (
           <div className="mt-2.5 flex flex-wrap gap-2" data-pmx-probe-badge-list="true">
             {visibleProbes.map((entry) => {
+              const isAgyEntry = isAntigravityProviderLike(entry.providerId);
               const isAllowedMode =
-                entry.authMode === "api_or_custom" || entry.authMode === "local";
-              const isSubscriptionMode = entry.authMode === "subscription_oauth";
+                entry.authMode === "api_or_custom" ||
+                entry.authMode === "local" ||
+                (isAgyEntry && entry.authMode === "subscription_oauth");
+              const isSubscriptionMode = !isAgyEntry && entry.authMode === "subscription_oauth";
+              const displayAuthLabel =
+                isAgyEntry && entry.authMode === "subscription_oauth"
+                  ? AGY_OFFICIAL_CLI_EXEMPT_LABEL
+                  : entry.authLabel;
               return (
                 <div
                   key={entry.providerId}
@@ -830,7 +895,7 @@ export function SubscriptionRiskWaiverSection({
                     ) : isSubscriptionMode ? (
                       <LockIcon className="size-2.5" aria-hidden />
                     ) : null}
-                    {entry.authLabel}
+                    {displayAuthLabel}
                   </Badge>
                   {entry.endpoint ? (
                     <span className="max-w-44 truncate font-mono text-2xs text-muted-foreground">
@@ -850,6 +915,52 @@ export function SubscriptionRiskWaiverSection({
         )}
       </div>
 
+      {/* 2026-12-01 AGY Single-User Compliant Exemption & Optional Safety Guard (NO waiver required) */}
+      <div
+        data-pmx-agy-compliance-summary="true"
+        className="mt-4 rounded-xl border border-success/35 bg-success/6 p-3.5"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-foreground">
+                Antigravity (agy) 单人官方通路与可选安全护栏（无需签署免责）
+              </span>
+              <Badge variant="success" size="sm">
+                2026-12-01 第 6 条已放行
+              </Badge>
+            </div>
+            <p className="text-2xs leading-relaxed text-muted-foreground">
+              通过本机未修改的官方 <code className="font-mono">agy acp</code> /{" "}
+              <code className="font-mono">agy -p</code> 使用 Google 第一方{" "}
+              <strong className="font-medium text-foreground">Gemini 模型</strong>
+              时，桌面主秘书、跨代理协作、本人唯一 QQ 私聊、精确个人邮箱白名单、四层熔断夜间工场与本机定时任务（间隔
+              ≥ 15 分钟）均默认免签放行。QQ 群聊与外部 Webhook 永久硬锁禁止个人版 AGY。
+            </p>
+          </div>
+        </div>
+        <div className="mt-3 flex items-start justify-between gap-4 border-t border-border/50 pt-3">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <span className="text-xs font-medium text-foreground">
+              远程 QQ 私聊 / 邮箱调用个人 AGY 前需桌面端二次确认
+            </span>
+            <p className="text-2xs leading-relaxed text-muted-foreground">
+              默认关闭（白名单本人远程消息直接执行）；开启后，来自本人 QQ
+              私聊或白名单邮箱的 AGY 请求会先就位至草稿标签页等待你手动放行。
+            </p>
+          </div>
+          <div className="shrink-0 pt-0.5">
+            <Switch
+              aria-label="远程 QQ 私聊 / 邮箱调用个人 AGY 前需桌面端二次确认"
+              data-pmx-agy-remote-confirm-switch="true"
+              checked={waiver.requireDesktopConfirmationForRemoteAgy === true}
+              disabled={readOnly || saving || loading}
+              onCheckedChange={(next) => void handleToggleRemoteConfirmGuard(next)}
+            />
+          </div>
+        </div>
+      </div>
+
       {/* Two Granular Switches — strictly disabled & locked grey until unified waiver is signed */}
       <div
         className={cn(
@@ -866,7 +977,7 @@ export function SubscriptionRiskWaiverSection({
           >
             <LockIcon className="size-3 shrink-0" aria-hidden />
             <span>
-              请先点击右上角「签署统一风险免责」，完成风险确认后方可解锁以下两项细粒度开关。
+              请先点击右上角「签署统一风险免责」，完成风险确认后方可解锁以下两项高风险开关。
             </span>
           </div>
         ) : null}
@@ -876,7 +987,7 @@ export function SubscriptionRiskWaiverSection({
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-foreground">
-                允许个人订阅态 Antigravity (AGY) 作为被控端/接受自动化调用
+                允许 Antigravity 高风险扩展（内置第三方模型如 Claude + 辅助纯文本生成）
               </span>
               {!isSigned ? (
                 <Badge variant="secondary" size="sm">
@@ -884,23 +995,24 @@ export function SubscriptionRiskWaiverSection({
                 </Badge>
               ) : waiver.allowAntigravityAsControlledAgent ? (
                 <Badge variant="warning" size="sm" data-pmx-waiver-switch-a-badge="enabled">
-                  已放行被控
+                  已放行高风险扩展
                 </Badge>
               ) : (
                 <Badge variant="secondary" size="sm" data-pmx-waiver-switch-a-badge="locked">
-                  仅总控模式
+                  仅限第一方 Gemini
                 </Badge>
               )}
             </div>
             <p className="text-2xs leading-relaxed text-muted-foreground">
-              默认仅允许您本人将 AGY 作为总控指挥官向外派发任务。开启后允许受控跨代理调用个人订阅态
-              AGY，但 24h 无人值守 Cron 与夜间工场仍永久禁止自动唤醒，远程 QQ / Gmail
-              仍强制草稿就位等待本人确认。
+              依据 2026-12-01 条款，Antigravity 内附带的第三方模型（如 Claude）仅限合作编辑器调用，
+              纯文本 JSON 生成也偏向无代理循环调用。开启后将在全部界面解锁 AGY
+              内置第三方模型及辅助纯文本生成（Commit/PR、思考翻译、语音整理）；QQ 群聊与外部
+              Webhook 仍永久硬锁禁止。
             </p>
           </div>
           <div className="shrink-0 pt-0.5">
             <Switch
-              aria-label="允许个人订阅态 Antigravity (AGY) 作为被控端/接受自动化调用"
+              aria-label="允许 Antigravity 高风险扩展（内置第三方模型如 Claude + 辅助纯文本生成）"
               data-pmx-waiver-switch="agy-controlled"
               checked={isSigned && waiver.allowAntigravityAsControlledAgent}
               disabled={switchesDisabled}
@@ -1016,10 +1128,11 @@ export function SubscriptionRiskWaiverSection({
                 <ul className="list-disc space-y-1.5 pl-4 text-foreground/85">
                   <li>
                     <strong className="font-medium text-foreground">
-                      Google Antigravity (AGY)
+                      Google Antigravity (AGY) 高风险扩展
                     </strong>
-                    ：个人订阅仅限本人主动交互，反向自动化调用存在 Google 服务端 403 封号风险；且
-                    24h 无人值守 Cron / 夜间工场永久禁止自动唤醒个人版 AGY。
+                    ：第一方 Gemini 单人官方 <code className="font-mono">agy</code>{" "}
+                    调用已按 2026-12-01 条款免签放行；但内置第三方模型（如 Claude）仅限合作编辑器，辅助纯文本生成亦存在条款争议，强行开启可能导致
+                    Antigravity 访问暂停或 403 拦截；QQ 群聊与外部 Webhook 永久硬锁禁止。
                   </li>
                   <li>
                     <strong className="font-medium text-foreground">

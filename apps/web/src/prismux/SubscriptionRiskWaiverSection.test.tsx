@@ -100,8 +100,10 @@ vi.mock("../components/ui/button", () => ({
 }));
 
 import {
+  AGY_OFFICIAL_CLI_EXEMPT_LABEL,
   AGY_UNATTENDED_FORBIDDEN_BADGE_TEXT,
   AGY_WAIVER_REQUIRED_BADGE_TEXT,
+  AGY_WEBHOOK_FORBIDDEN_BADGE_TEXT,
   AgyWaiverRequiredBadge,
   LEGACY_ANTIGRAVITY_LOCK_ANCHOR_ID,
   PROVIDERS_PROBE_ENDPOINT,
@@ -113,8 +115,10 @@ import {
   SubscriptionRiskWaiverSection,
   UNIFORM_API_CUSTOM_AUTH_LABEL,
   WAIVER_READ_WAIT_SECONDS,
+  filterAntigravityModelsForCompliance,
   isAntigravityControlledAutomationAllowed,
   isAntigravityProviderLike,
+  isAntigravityThirdPartyModelSlug,
   normalizeSubscriptionWaiverResponse,
   resetSubscriptionWaiverStateCache,
   resolveAntigravityComplianceBlock,
@@ -452,7 +456,9 @@ describe("SubscriptionRiskWaiverSection", () => {
     expect(html).toContain(`id="${SUBSCRIPTION_WAIVER_ANCHOR_ID}"`);
     expect(html).toContain(`id="${LEGACY_ANTIGRAVITY_LOCK_ANCHOR_ID}"`);
     expect(html).toContain("个人订阅跨代理编排与自动化风险免责");
-    expect(html).toContain("允许个人订阅态 Antigravity (AGY) 作为被控端/接受自动化调用");
+    expect(html).toContain('data-pmx-agy-compliance-summary="true"');
+    expect(html).toContain('data-pmx-agy-remote-confirm-switch="true"');
+    expect(html).toContain("允许 Antigravity 高风险扩展（内置第三方模型如 Claude + 辅助纯文本生成）");
     expect(html).toContain(
       "允许将官方个人订阅态外部 Agent（Codex / Claude 等）拉入蜂群与跨代理指挥",
     );
@@ -461,12 +467,13 @@ describe("SubscriptionRiskWaiverSection", () => {
     expect(html).not.toContain("订阅态高风险");
     expect(html).not.toContain("撤销免责并恢复硬锁");
 
-    // Defense-in-depth normalizer keeps both switches false when unsigned
+    // Defense-in-depth normalizer keeps both switches false when unsigned, while preserving non-waiver remote confirm guard
     expect(
       normalizeSubscriptionWaiverResponse({
         signed: false,
         allowAntigravityAsControlledAgent: true,
         allowExternalSubscriptionAgentsInSwarm: true,
+        requireDesktopConfirmationForRemoteAgy: true,
       }),
     ).toEqual({
       signed: false,
@@ -474,6 +481,7 @@ describe("SubscriptionRiskWaiverSection", () => {
       signedAt: null,
       allowAntigravityAsControlledAgent: false,
       allowExternalSubscriptionAgentsInSwarm: false,
+      requireDesktopConfirmationForRemoteAgy: true,
       defaultLocked: true,
     });
   });
@@ -833,15 +841,25 @@ describe("SubscriptionRiskWaiverSection", () => {
       }),
     ).toBeNull();
 
-    // Unattended / cron permanently blocks personal AGY (showing 需签署免责 when unsigned, 无人值守禁止个人 AGY · 查看合规 when signed)
+    // Webhook mode permanently blocks personal AGY even when waiver is signed
     expect(
       resolveAntigravityComplianceBlock({
         entry: { driverKind: "antigravity", instanceId: "antigravity" },
         waiver: unsignedWaiver,
-        mode: "unattended",
+        mode: "webhook",
         onOpenWaiver,
       })?.badgeText,
-    ).toBe(AGY_WAIVER_REQUIRED_BADGE_TEXT);
+    ).toBe(AGY_WEBHOOK_FORBIDDEN_BADGE_TEXT);
+    expect(
+      resolveAntigravityComplianceBlock({
+        entry: { driverKind: "antigravity", instanceId: "antigravity" },
+        waiver: signedAllowedWaiver,
+        mode: "webhook",
+        onOpenWaiver,
+      })?.badgeText,
+    ).toBe(AGY_WEBHOOK_FORBIDDEN_BADGE_TEXT);
+
+    // Legacy unattended alias stays blocked with explicit badge
     expect(
       resolveAntigravityComplianceBlock({
         entry: { driverKind: "antigravity", instanceId: "antigravity" },
@@ -850,6 +868,21 @@ describe("SubscriptionRiskWaiverSection", () => {
         onOpenWaiver,
       })?.badgeText,
     ).toBe(AGY_UNATTENDED_FORBIDDEN_BADGE_TEXT);
+
+    // 2026-12-01 Section 6: third-party AGY models are filtered out across UIs until Switch A is signed
+    expect(AGY_OFFICIAL_CLI_EXEMPT_LABEL).toContain("Gemini");
+    expect(isAntigravityThirdPartyModelSlug("gemini-3-pro")).toBe(false);
+    expect(isAntigravityThirdPartyModelSlug("claude-sonnet-4-6")).toBe(true);
+    const agyModels = [
+      { slug: "gemini-3-pro", name: "Gemini 3 Pro" },
+      { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6" },
+    ];
+    expect(
+      filterAntigravityModelsForCompliance(agyModels, unsignedWaiver).map((m) => m.slug),
+    ).toEqual(["gemini-3-pro"]);
+    expect(
+      filterAntigravityModelsForCompliance(agyModels, signedAllowedWaiver).map((m) => m.slug),
+    ).toEqual(["gemini-3-pro", "claude-sonnet-4-6"]);
 
     const badgeHtml = renderToStaticMarkup(<AgyWaiverRequiredBadge onClick={onOpenWaiver} />);
     expect(badgeHtml).toContain("需签署免责");

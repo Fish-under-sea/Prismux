@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -33,7 +34,14 @@ import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
-import type { ProviderComplianceBlock } from "../../prismux/SubscriptionRiskWaiverSection";
+import {
+  filterAntigravityModelsForCompliance,
+  isAntigravityControlledAutomationAllowed,
+  isAntigravityProviderInstance,
+  isAntigravityThirdPartyModelSlug,
+  useSubscriptionWaiverState,
+  type ProviderComplianceBlock,
+} from "../../prismux/SubscriptionRiskWaiverSection";
 import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
 import { takeOpenTarget, useComposerMenuProps } from "./composerEventScope";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -267,6 +275,29 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   });
   const alignPopupToComposerCard = Boolean(props.isComposerOwned || hasUnifiedFooter);
 
+  const waiver = useSubscriptionWaiverState();
+  const allowThirdPartyAgyModels = isAntigravityControlledAutomationAllowed(waiver);
+  const effectiveModelOptionsByInstance = useMemo(() => {
+    if (allowThirdPartyAgyModels) {
+      return props.modelOptionsByInstance;
+    }
+    let changed = false;
+    const filtered = new Map<ProviderInstanceId, ReadonlyArray<ModelEsque>>();
+    for (const [instanceId, options] of props.modelOptionsByInstance.entries()) {
+      const entry = props.instanceEntries.find((candidate) => candidate.instanceId === instanceId);
+      if (entry && isAntigravityProviderInstance(entry)) {
+        const nextOptions = filterAntigravityModelsForCompliance(options, waiver);
+        if (nextOptions.length !== options.length) {
+          changed = true;
+        }
+        filtered.set(instanceId, nextOptions);
+      } else {
+        filtered.set(instanceId, options);
+      }
+    }
+    return changed ? filtered : props.modelOptionsByInstance;
+  }, [allowThirdPartyAgyModels, props.instanceEntries, props.modelOptionsByInstance, waiver]);
+
   const activeEntry =
     props.instanceEntries.find((entry) => entry.instanceId === props.activeInstanceId) ?? null;
   const isAgentScoped = shouldScopeModelPickerToActiveAgent({
@@ -276,7 +307,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   });
 
   const activeInstanceId = props.activeInstanceId;
-  const selectedInstanceOptions = props.modelOptionsByInstance.get(activeInstanceId) ?? [];
+  const selectedInstanceOptions = effectiveModelOptionsByInstance.get(activeInstanceId) ?? [];
   const selectedModel =
     resolveModelPickerSelectedModel({
       driverKind: activeEntry?.driverKind,
@@ -353,6 +384,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       complianceBlock.onOpenWaiver();
       return;
     }
+    if (
+      targetEntry &&
+      isAntigravityProviderInstance(targetEntry) &&
+      !allowThirdPartyAgyModels &&
+      isAntigravityThirdPartyModelSlug(model)
+    ) {
+      return;
+    }
     props.onInstanceModelChange(instanceId, model);
     if (!docked) {
       setIsMenuOpen(false);
@@ -372,7 +411,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     const model = resolveModelPickerSelectedModel({
       driverKind: entry?.driverKind,
       model: selection.model,
-      options: props.modelOptionsByInstance.get(selection.instanceId) ?? [],
+      options: effectiveModelOptionsByInstance.get(selection.instanceId) ?? [],
     });
     return {
       ...selection,
@@ -455,7 +494,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
       instanceEntries={props.instanceEntries}
       {...(props.keybindings ? { keybindings: props.keybindings } : {})}
-      modelOptionsByInstance={props.modelOptionsByInstance}
+      modelOptionsByInstance={effectiveModelOptionsByInstance}
       terminalOpen={props.terminalOpen ?? false}
       onRequestClose={() => setIsMenuOpen(false)}
       {...(props.onOpenProviderSetup ? { onOpenProviderSetup: props.onOpenProviderSetup } : {})}

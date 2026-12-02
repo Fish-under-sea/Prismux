@@ -11,6 +11,7 @@ import { BTW_GUARDRAIL_CONTEXT_KIND } from "@prismux/core-shared/composerContext
 import type { AppModelOption } from "../../modelSelection";
 import { resolveAcpAgentBrandKey, resolveAgentBrandId } from "../../prismux/agentBrand";
 import type { DaemonProviderProbeItemDto } from "../../prismux/daemonClient";
+import { isAntigravityThirdPartyModelSlug } from "../../prismux/antigravityModelCompliance";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 
 export const COLLABORATOR_WAIVER_ROUTE = "/settings/providers#subscription-risk-waiver" as const;
@@ -545,15 +546,15 @@ export function evaluateCollaboratorGovernance(input: {
   const authMode = resolveCollaboratorAuthMode(input.entry, input.probes);
 
   if (authMode === "personal_agy") {
-    const allowed = isAntigravityControlledAllowed(input.waiver);
+    // 2026-12-01 Section 6 explicitly allows calling unmodified official `agy` as a
+    // tool/subagent from another harness for single-user workflows (first-party Gemini models
+    // require no waiver; bundled third-party models remain filtered unless Switch A is signed).
     return {
       authMode,
-      authBadgeLabel: "个人 AGY",
-      locked: !allowed,
-      lockReason: allowed ? null : "agy_waiver_required",
-      lockTooltip: allowed
-        ? null
-        : "个人 Antigravity 默认锁定：需先在提供商合规设置签署统一免责并允许受控协作",
+      authBadgeLabel: "官方 agy · Gemini",
+      locked: false,
+      lockReason: null,
+      lockTooltip: null,
       waiverRoute: COLLABORATOR_WAIVER_ROUTE,
     };
   }
@@ -591,21 +592,36 @@ export function pruneLockedCollaborators(input: {
   const normalized = normalizeCollaboratorSelections(input.selections);
   if (normalized.length === 0) return [];
   const entriesById = new Map(input.entries.map((entry) => [entry.instanceId, entry]));
+  const allowThirdPartyAgyModels = isAntigravityControlledAllowed(input.waiver);
 
   return normalized.filter((selection) => {
     const entry = entriesById.get(selection.providerInstanceId);
     if (!entry) {
-      // Fail-closed for unknown Antigravity-like ids even if the instance snapshot is absent.
-      if (isAntigravityEntry({ instanceId: selection.providerInstanceId })) {
-        return isAntigravityControlledAllowed(input.waiver);
+      if (
+        isAntigravityEntry({ instanceId: selection.providerInstanceId }) &&
+        !allowThirdPartyAgyModels &&
+        isAntigravityThirdPartyModelSlug(selection.model)
+      ) {
+        return false;
       }
       return true;
     }
-    return !evaluateCollaboratorGovernance({
+    const governance = evaluateCollaboratorGovernance({
       entry,
       probes: input.probes,
       waiver: input.waiver,
-    }).locked;
+    });
+    if (governance.locked) {
+      return false;
+    }
+    if (
+      governance.authMode === "personal_agy" &&
+      !allowThirdPartyAgyModels &&
+      isAntigravityThirdPartyModelSlug(selection.model)
+    ) {
+      return false;
+    }
+    return true;
   });
 }
 

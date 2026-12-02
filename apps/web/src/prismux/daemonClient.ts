@@ -144,6 +144,8 @@ export interface DaemonChiefSlotDto {
   model?: string;
   reasoningEffort?: string;
   defaultEffort?: string;
+  qqGroupFallbackProvider?: string;
+  qqGroupFallbackModel?: string;
   status?: string;
   updatedAt?: number;
   [key: string]: unknown;
@@ -940,6 +942,35 @@ export interface DaemonOvernightImapSmtpConfigDto {
   useSeparateSmtpPassword?: boolean;
 }
 
+export interface DaemonOvernightCircuitBreakerConfigDto {
+  taskTimeoutMinutes: number;
+  maxRetries: number;
+  cooldownSeconds: number;
+  consecutiveFailureThreshold: number;
+  tripPauseMinutes: number;
+  dailyTaskCap: number;
+}
+
+export interface DaemonOvernightCircuitBreakerStateDto {
+  dayKey: string;
+  dailyRuns: number;
+  consecutiveFailures: number;
+  lastRunStartedAt: number | null;
+  lastRunCompletedAt: number | null;
+  pausedUntil: number | null;
+  lastTripReason: string | null;
+}
+
+export interface DaemonOvernightCircuitBreakerSnapshotDto {
+  config: DaemonOvernightCircuitBreakerConfigDto;
+  state: DaemonOvernightCircuitBreakerStateDto;
+  tripped: boolean;
+  effectiveDailyCapForAgy: number;
+  remainingDailyRuns: number;
+  cooldownRemainingMs: number;
+  pauseRemainingMs: number;
+}
+
 export interface DaemonOvernightStrategyConfigDto {
   triggerTag: string;
   allowedSenders: string[];
@@ -952,6 +983,7 @@ export interface DaemonOvernightStrategyConfigDto {
   agentModel: string;
   oracleReviewEnabled: boolean;
   localWorktreeOnlyNoPush: boolean;
+  circuitBreaker?: DaemonOvernightCircuitBreakerConfigDto;
 }
 
 export interface DaemonOvernightConfigDto {
@@ -1053,6 +1085,7 @@ export interface DaemonOvernightConfigSnapshot {
     runsCount: number;
     activeRunsCount?: number;
     tasksCount?: number;
+    circuitBreaker?: DaemonOvernightCircuitBreakerSnapshotDto;
   };
 }
 
@@ -1931,6 +1964,8 @@ export class PrismuxDaemonClient {
     reasoningEffort?: string;
     defaultEffort?: string;
     secretaryName?: string;
+    qqGroupFallbackProvider?: string;
+    qqGroupFallbackModel?: string;
   }): Promise<DaemonChiefStatusResponse> {
     return this.requestJson<DaemonChiefStatusResponse>("/v1/chief/switch", {
       method: "POST",
@@ -2223,6 +2258,21 @@ export class PrismuxDaemonClient {
     return this.requestJson<DaemonOvernightConfigSnapshot>("/v1/overnight/config", {
       method: "PUT",
       body: JSON.stringify(payload),
+    });
+  }
+
+  resetOvernightCircuitBreaker(): Promise<{
+    ok: boolean;
+    circuitBreaker?: DaemonOvernightCircuitBreakerSnapshotDto;
+    message?: string;
+  }> {
+    return this.requestJson<{
+      ok: boolean;
+      circuitBreaker?: DaemonOvernightCircuitBreakerSnapshotDto;
+      message?: string;
+    }>("/v1/overnight/circuit-breaker/reset", {
+      method: "POST",
+      body: JSON.stringify({}),
     });
   }
 

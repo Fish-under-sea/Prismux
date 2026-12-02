@@ -73,6 +73,7 @@ import { primaryServerProvidersAtom } from "../../state/server";
 import { AgentBrandLogo } from "../agentBrand";
 import {
   prismuxDaemonClient,
+  type DaemonOvernightCircuitBreakerSnapshotDto,
   type DaemonOvernightConfigSnapshot,
   type DaemonOvernightInboundMode,
   type DaemonOvernightMailTestResponse,
@@ -170,6 +171,7 @@ type OvernightDaemonSubset = Pick<
       | "cancelOvernightRun"
       | "retryOvernightRun"
       | "deleteOvernightRun"
+      | "resetOvernightCircuitBreaker"
     >
   >;
 
@@ -403,6 +405,11 @@ function PrismuxOvernightFactoryShell({
   const [disconnectingGmail, setDisconnectingGmail] = useState<boolean>(false);
   const [savingStrategy, setSavingStrategy] = useState<boolean>(false);
   const [pollingNow, setPollingNow] = useState<boolean>(false);
+  const [circuitBreakerStatus, setCircuitBreakerStatus] =
+    useState<DaemonOvernightCircuitBreakerSnapshotDto | null>(
+      () => initialSnapshotOverride?.runtime?.circuitBreaker ?? null,
+    );
+  const [resettingCircuitBreaker, setResettingCircuitBreaker] = useState<boolean>(false);
 
   // Task Workbench composer & run action states
   const [taskTitle, setTaskTitle] = useState<string>("");
@@ -566,6 +573,7 @@ function PrismuxOvernightFactoryShell({
     setCredentialsFile(snapshot.credentialsFile);
     setLastPollAt(snapshot.runtime.lastPollAt);
     setLastPollError(snapshot.runtime.lastPollError);
+    setCircuitBreakerStatus(snapshot.runtime.circuitBreaker ?? null);
     if (snapshot.runtime.lastTestResult) {
       setTestResult(snapshot.runtime.lastTestResult);
     }
@@ -905,19 +913,48 @@ function PrismuxOvernightFactoryShell({
     };
   }, [daemon, hasActiveRuns, initialSnapshotOverride]);
 
-  const providerOptions = buildOvernightLiveProviderOptions({ serverProviders, settings });
+  const providerOptions = buildOvernightLiveProviderOptions({
+    serverProviders,
+    settings,
+    waiver,
+  });
   const liveConfiguredProviders = providerOptions.filter((item) => !item.isChief);
   const firstCompliantProvider = liveConfiguredProviders.find((item) => !item.isAntigravity);
   const activeProviderOption = providerOptions.find((item) => item.id === draft.agentProvider);
   const modelOptions = buildOvernightModelOptions({
     selectedProvider: activeProviderOption,
     currentModel: draft.agentModel,
-  });
-  const agyCompliance = evaluateOvernightAgyCompliance({
-    agentProvider: draft.agentProvider,
-    chiefProvider,
     waiver,
   });
+  const parsedAllowedSenders = parseAllowedSendersInput(draft.allowedSendersText);
+  const agyCompliance = evaluateOvernightAgyCompliance({
+    agentProvider: draft.agentProvider,
+    agentModel: draft.agentModel,
+    chiefProvider,
+    allowedSenders: parsedAllowedSenders,
+    waiver,
+  });
+
+  const handleResetCircuitBreaker = async () => {
+    if (!daemon.resetOvernightCircuitBreaker) {
+      setErrorMsg("当前 Daemon 版本不支持手动复位熔断器。");
+      return;
+    }
+    setResettingCircuitBreaker(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const res = await daemon.resetOvernightCircuitBreaker();
+      if (res.circuitBreaker) {
+        setCircuitBreakerStatus(res.circuitBreaker);
+      }
+      setStatusMsg(res.message || "已手动复位夜间工场防死循环熔断器。");
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "复位熔断器失败。");
+    } finally {
+      setResettingCircuitBreaker(false);
+    }
+  };
 
   const handleSaveMail = async () => {
     if (testRecipientSaveTimerRef.current !== null) {
@@ -1195,6 +1232,10 @@ function PrismuxOvernightFactoryShell({
       setErrorMsg(agyCompliance.warningMessage);
       return;
     }
+    if (agyCompliance.hasWildcardSenders && agyCompliance.senderWhitelistWarning) {
+      setErrorMsg(agyCompliance.senderWhitelistWarning);
+      return;
+    }
     setSavingStrategy(true);
     setErrorMsg(null);
     setStatusMsg(null);
@@ -1259,7 +1300,9 @@ function PrismuxOvernightFactoryShell({
     taskProviderOverride === "__default__" ? draft.agentProvider : taskProviderOverride;
   const taskAgyCompliance = evaluateOvernightAgyCompliance({
     agentProvider: effectiveTaskProvider,
+    agentModel: draft.agentModel,
     chiefProvider,
+    allowedSenders: parsedAllowedSenders,
     waiver,
   });
 
@@ -3466,13 +3509,11 @@ function PrismuxOvernightFactoryShell({
                   <SelectItem value="__default__">
                     跟随工场默认策略（{activeProviderOption?.label ?? draft.agentProvider}）
                   </SelectItem>
-                  {providerOptions
-                    .filter((prov) => !prov.isAntigravity)
-                    .map((prov) => (
-                      <SelectItem key={prov.id} value={prov.id}>
-                        {prov.label}
-                      </SelectItem>
-                    ))}
+                  {providerOptions.map((prov) => (
+                    <SelectItem key={prov.id} value={prov.id}>
+                      {prov.isAntigravity ? `${prov.label}（Gemini 免签）` : prov.label}
+                    </SelectItem>
+                  ))}
                 </SelectPopup>
               </Select>
             </div>
@@ -3872,8 +3913,22 @@ function PrismuxOvernightFactoryShell({
                   onChange={(e) =>
                     setDraft((prev) => ({ ...prev, allowedSendersText: e.target.value }))
                   }
-                  placeholder={"your-email@qq.com\nbackup@gmail.com\n*@your-team.dev"}
+                  placeholder={"your-email@qq.com\nbackup@gmail.com"}
                 />
+                {agyCompliance.senderWhitelistWarning ? (
+                  <p
+                    role="alert"
+                    data-testid="overnight-agy-wildcard-sender-warning"
+                    className="text-xs leading-relaxed text-destructive"
+                  >
+                    {agyCompliance.senderWhitelistWarning}
+                  </p>
+                ) : agyCompliance.isAgyActive ? (
+                  <p className="text-2xs leading-relaxed text-muted-foreground">
+                    个人版 Antigravity 仅受理白名单内精确个人邮箱（严禁使用 *@domain
+                    通配域名或空名单）。
+                  </p>
+                ) : null}
               </div>
             </div>
 
@@ -3931,46 +3986,6 @@ function PrismuxOvernightFactoryShell({
                   className="flex flex-wrap items-center gap-1.5"
                 >
                   {providerOptions.map((prov) => {
-                    if (prov.isAntigravity) {
-                      return (
-                        <Tooltip key={prov.id}>
-                          <TooltipTrigger
-                            render={
-                              <button
-                                type="button"
-                                data-testid="overnight-provider-antigravity"
-                                data-agy-blocked="true"
-                                aria-disabled="true"
-                                onClick={handleOpenWaiverSettings}
-                                className="inline-flex cursor-not-allowed items-center gap-2 rounded-lg border border-destructive/55 bg-muted/45 px-2.5 py-1 text-xs text-muted-foreground opacity-60 transition-all motion-reduce:transition-none hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-destructive"
-                              />
-                            }
-                          >
-                            <span className="inline-flex items-center gap-1.5 grayscale">
-                              <AgentBrandLogo
-                                provider="antigravity"
-                                size={14}
-                                monochrome
-                                className="shrink-0"
-                              />
-                              <span>{prov.label}</span>
-                            </span>
-                            <span
-                              data-testid="overnight-provider-antigravity-waiver-badge"
-                              className="inline-flex items-center rounded-md border border-destructive bg-background/95 px-1.5 py-0.5 text-2xs leading-none font-semibold text-destructive shadow-xs"
-                            >
-                              {agyCompliance.badgeLabel}
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipPopup side="top" sideOffset={6}>
-                            {agyCompliance.waiverAllowed
-                              ? "24h 无人值守夜间工场禁止使用个人版 Antigravity，点击前往查看合规策略"
-                              : "Antigravity 个人订阅需先签署免责协议且夜间无人值守不可用，点击前往签署与查看合规"}
-                          </TooltipPopup>
-                        </Tooltip>
-                      );
-                    }
-
                     const active = draft.agentProvider === prov.id;
                     return (
                       <button
@@ -4008,6 +4023,14 @@ function PrismuxOvernightFactoryShell({
                           />
                         )}
                         <span>{prov.label}</span>
+                        {prov.isAntigravity ? (
+                          <span
+                            data-testid="overnight-provider-antigravity-exempt-badge"
+                            className="rounded bg-success/15 px-1.5 py-0.5 text-3xs font-medium text-success-foreground"
+                          >
+                            Gemini 免签
+                          </span>
+                        ) : null}
                       </button>
                     );
                   })}
@@ -4202,13 +4225,180 @@ function PrismuxOvernightFactoryShell({
               </label>
             </div>
 
+            {/* 4-Layer Anti-Loop Circuit Breaker Guardrails */}
+            <div
+              data-testid="overnight-circuit-breaker-card"
+              data-pmx-work-panel-card="1"
+              className="space-y-3 rounded-xl border border-border/75 bg-card/75 p-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-foreground">
+                    <ShieldCheckIcon className="size-3.5 text-primary" />
+                    <span>防死循环四层熔断护栏</span>
+                    {circuitBreakerStatus ? (
+                      <Badge
+                        variant={
+                          circuitBreakerStatus.tripped ||
+                          circuitBreakerStatus.pauseRemainingMs > 0 ||
+                          Boolean(circuitBreakerStatus.state.lastTripReason)
+                            ? "warning"
+                            : "success"
+                        }
+                        size="sm"
+                        data-testid="overnight-circuit-breaker-status-badge"
+                      >
+                        今日 {circuitBreakerStatus.state.dailyRuns}/
+                        {circuitBreakerStatus.config.dailyTaskCap} · 连败{" "}
+                        {circuitBreakerStatus.state.consecutiveFailures}/
+                        {circuitBreakerStatus.config.consecutiveFailureThreshold}
+                        {circuitBreakerStatus.pauseRemainingMs > 0
+                          ? ` · 暂停剩余 ${Math.ceil(circuitBreakerStatus.pauseRemainingMs / 60000)} 分钟`
+                          : ""}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="text-2xs leading-relaxed text-muted-foreground">
+                    限制单任务超时、最大自愈重试、任务间冷却/连败自动暂停与单日任务上限，防止无人值守循环触发上游限流。
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  data-testid="overnight-reset-circuit-breaker-btn"
+                  data-pmx-work-panel-control="1"
+                  disabled={resettingCircuitBreaker}
+                  onClick={() => void handleResetCircuitBreaker()}
+                >
+                  {resettingCircuitBreaker ? "复位中..." : "手动复位熔断器"}
+                </Button>
+              </div>
+              {circuitBreakerStatus?.state.lastTripReason ? (
+                <p
+                  role="alert"
+                  data-testid="overnight-circuit-breaker-tripped-reason"
+                  className="rounded-lg border border-warning/45 bg-warning/10 px-2.5 py-1.5 text-xs text-warning-foreground"
+                >
+                  {circuitBreakerStatus.state.lastTripReason}
+                </p>
+              ) : null}
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                <label className="space-y-1">
+                  <span className="block text-2xs font-medium text-muted-foreground">
+                    单任务超时（分钟，1-60）
+                  </span>
+                  <Input
+                    size="sm"
+                    type="number"
+                    min={1}
+                    max={60}
+                    data-testid="overnight-cb-timeout-input"
+                    data-pmx-work-panel-control="1"
+                    value={draft.cbTaskTimeoutMinutes}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, cbTaskTimeoutMinutes: e.target.value }))
+                    }
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block text-2xs font-medium text-muted-foreground">
+                    单任务最大重试（0-5 次）
+                  </span>
+                  <Input
+                    size="sm"
+                    type="number"
+                    min={0}
+                    max={5}
+                    data-testid="overnight-cb-retries-input"
+                    data-pmx-work-panel-control="1"
+                    value={draft.cbMaxRetries}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, cbMaxRetries: e.target.value }))
+                    }
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block text-2xs font-medium text-muted-foreground">
+                    任务间冷却（秒，AGY ≥ 30）
+                  </span>
+                  <Input
+                    size="sm"
+                    type="number"
+                    min={0}
+                    max={3600}
+                    data-testid="overnight-cb-cooldown-input"
+                    data-pmx-work-panel-control="1"
+                    value={draft.cbCooldownSeconds}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, cbCooldownSeconds: e.target.value }))
+                    }
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block text-2xs font-medium text-muted-foreground">
+                    连败熔断阈值（1-10 次）
+                  </span>
+                  <Input
+                    size="sm"
+                    type="number"
+                    min={1}
+                    max={10}
+                    data-testid="overnight-cb-fail-threshold-input"
+                    data-pmx-work-panel-control="1"
+                    value={draft.cbConsecutiveFailureThreshold}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        cbConsecutiveFailureThreshold: e.target.value,
+                      }))
+                    }
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block text-2xs font-medium text-muted-foreground">
+                    连败自动暂停（分钟，5-240）
+                  </span>
+                  <Input
+                    size="sm"
+                    type="number"
+                    min={5}
+                    max={240}
+                    data-testid="overnight-cb-pause-minutes-input"
+                    data-pmx-work-panel-control="1"
+                    value={draft.cbTripPauseMinutes}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, cbTripPauseMinutes: e.target.value }))
+                    }
+                  />
+                </label>
+                <label className="space-y-1">
+                  <span className="block text-2xs font-medium text-muted-foreground">
+                    单日任务上限（AGY ≤ 20）
+                  </span>
+                  <Input
+                    size="sm"
+                    type="number"
+                    min={1}
+                    max={50}
+                    data-testid="overnight-cb-daily-cap-input"
+                    data-pmx-work-panel-control="1"
+                    value={draft.cbDailyTaskCap}
+                    onChange={(e) =>
+                      setDraft((prev) => ({ ...prev, cbDailyTaskCap: e.target.value }))
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <Button
                 type="button"
                 size="sm"
                 variant="default"
                 data-testid="overnight-save-strategy-btn"
-                disabled={savingStrategy || agyCompliance.blocked}
+                disabled={savingStrategy || agyCompliance.blocked || agyCompliance.hasWildcardSenders}
                 aria-busy={savingStrategy}
                 onClick={() => void handleSaveStrategy()}
               >
@@ -4217,7 +4407,11 @@ function PrismuxOvernightFactoryShell({
               </Button>
               {agyCompliance.blocked ? (
                 <span className="text-xs text-destructive">
-                  当前执行代理触发 Antigravity 无人值守风控拦截，请先改选合规代理再保存。
+                  当前所选为未解锁的 Antigravity 内置第三方模型，请改选 Gemini 模型或先签署免责。
+                </span>
+              ) : agyCompliance.hasWildcardSenders ? (
+                <span className="text-xs text-destructive">
+                  个人版 Antigravity 禁止通配发件人域名，请改为精确个人邮箱后再保存。
                 </span>
               ) : null}
             </div>

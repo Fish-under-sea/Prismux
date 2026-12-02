@@ -497,23 +497,23 @@ describe("composerCollaborators.logic — unified waiver & subscription risk gov
     expect(ollamaGov.authBadgeLabel).toBe("API / 本地");
   });
 
-  it("locks personal AGY unless waiver is signed AND allowAntigravityAsControlledAgent is true", () => {
-    const locked = evaluateCollaboratorGovernance({
+  it("allows single-user official AGY + Gemini without waiver (2026-12-01 Section 6)", () => {
+    const defaultAgy = evaluateCollaboratorGovernance({
       entry: agyEntry,
       probes: DEFAULT_PROBES,
       waiver: LOCKED_WAIVER,
     });
-    expect(locked.locked).toBe(true);
-    expect(locked.authBadgeLabel).toBe("个人 AGY");
-    expect(locked.lockReason).toBe("agy_waiver_required");
-    expect(locked.waiverRoute).toBe(COLLABORATOR_WAIVER_ROUTE);
+    expect(defaultAgy.locked).toBe(false);
+    expect(defaultAgy.authBadgeLabel).toBe("官方 agy · Gemini");
+    expect(defaultAgy.lockReason).toBeNull();
+    expect(defaultAgy.waiverRoute).toBe(COLLABORATOR_WAIVER_ROUTE);
 
     const signedWithoutToggle = evaluateCollaboratorGovernance({
       entry: agyEntry,
       probes: DEFAULT_PROBES,
       waiver: SIGNED_BOTH_OFF_WAIVER,
     });
-    expect(signedWithoutToggle.locked).toBe(true);
+    expect(signedWithoutToggle.locked).toBe(false);
 
     const unlocked = evaluateCollaboratorGovernance({
       entry: agyEntry,
@@ -550,9 +550,10 @@ describe("composerCollaborators.logic — unified waiver & subscription risk gov
     expect(unlocked.locked).toBe(false);
   });
 
-  it("fail-closes locked collaborators on send when waiver is revoked", () => {
+  it("keeps single-user AGY + Gemini while fail-closing AGY third-party models and external OAuth when waiver is unsigned", () => {
     const selections: ComposerCollaboratorSelection[] = [
       { providerInstanceId: agyEntry.instanceId, model: "gemini-2.5-pro", maxCount: 1 },
+      { providerInstanceId: agyEntry.instanceId, model: "claude-sonnet-4-6", maxCount: 1 },
       { providerInstanceId: claudeOAuthEntry.instanceId, model: "claude-sonnet-4-6", maxCount: 1 },
       { providerInstanceId: dshEntry.instanceId, model: "deepseek-reasoner", maxCount: 2 },
     ];
@@ -565,6 +566,12 @@ describe("composerCollaborators.logic — unified waiver & subscription risk gov
     });
     expect(pruned).toEqual([
       {
+        id: "antigravity#1",
+        providerInstanceId: agyEntry.instanceId,
+        model: "gemini-2.5-pro",
+        maxCount: 1,
+      },
+      {
         id: "dsh#1",
         providerInstanceId: dshEntry.instanceId,
         model: "deepseek-reasoner",
@@ -572,14 +579,23 @@ describe("composerCollaborators.logic — unified waiver & subscription risk gov
       },
     ]);
 
-    const agyOnlyContext = attachComposerCollaboratorsToContext({
+    const agyThirdPartyOnlyContext = attachComposerCollaboratorsToContext({
+      context: undefined,
+      collaborators: [selections[1]!],
+      providerInstanceEntries: ALL_ENTRIES,
+      probes: DEFAULT_PROBES,
+      waiver: LOCKED_WAIVER,
+    });
+    expect(agyThirdPartyOnlyContext).toBeUndefined();
+
+    const agyGeminiContext = attachComposerCollaboratorsToContext({
       context: undefined,
       collaborators: [selections[0]!],
       providerInstanceEntries: ALL_ENTRIES,
       probes: DEFAULT_PROBES,
       waiver: LOCKED_WAIVER,
     });
-    expect(agyOnlyContext).toBeUndefined();
+    expect(agyGeminiContext).toBeDefined();
   });
 });
 

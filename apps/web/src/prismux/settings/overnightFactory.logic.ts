@@ -23,7 +23,9 @@ import {
   toCanonicalChiefProviderId,
 } from "../agentBrand";
 import {
+  filterAntigravityModelsForCompliance,
   isAntigravityControlledAutomationAllowed,
+  isAntigravityThirdPartyModelSlug,
   type SubscriptionWaiverState,
 } from "../SubscriptionRiskWaiverSection";
 import type {
@@ -343,11 +345,21 @@ export interface OvernightLiveProviderOption {
 
 export interface OvernightAgyComplianceCheck {
   readonly blocked: boolean;
-  readonly reason: "direct_agy" | "chief_agy" | null;
+  readonly reason: "direct_agy" | "chief_agy" | "third_party_model_locked" | null;
   readonly waiverAllowed: boolean;
+  readonly isAgyActive: boolean;
+  readonly hasWildcardSenders: boolean;
+  readonly senderWhitelistWarning: string | null;
   readonly badgeLabel: string;
   readonly warningTitle: string;
   readonly warningMessage: string;
+}
+
+export function hasWildcardAllowedSenders(senders: ReadonlyArray<string>): boolean {
+  return senders.some((rule) => {
+    const trimmed = rule.trim().toLowerCase();
+    return trimmed === "*" || trimmed.startsWith("*@") || trimmed.includes("*");
+  });
 }
 
 const OBSOLETE_OVERNIGHT_PROVIDER_IDS = new Set(["omp", "oh-my-pi", "oh_my_pi"]);
@@ -409,6 +421,10 @@ function resolveCanonicalOvernightEntryId(entry: ProviderInstanceEntry): string 
 export function buildOvernightLiveProviderOptions(input: {
   readonly serverProviders: ReadonlyArray<ServerProvider>;
   readonly settings?: UnifiedSettings | null;
+  readonly waiver?:
+    | Pick<SubscriptionWaiverState, "signed" | "allowAntigravityAsControlledAgent">
+    | null
+    | undefined;
 }): OvernightLiveProviderOption[] {
   const providerOrder = input.settings?.providerOrder;
   const derivedEntries = deriveProviderInstanceEntries(input.serverProviders);
@@ -499,7 +515,13 @@ export function buildOvernightLiveProviderOptions(input: {
       bucket.label = defaultLabel;
     }
 
-    const appModelOptions = input.settings
+    const appModelOptions: ReadonlyArray<{
+      readonly slug: string;
+      readonly name: string;
+      readonly subProvider?: string | undefined;
+      readonly isCustom?: boolean | undefined;
+      readonly isDefault?: boolean | undefined;
+    }> = input.settings
       ? getAppModelOptionsForInstance(input.settings, entry, null)
       : entry.models.map((m) => ({
           slug: m.slug,
@@ -508,8 +530,11 @@ export function buildOvernightLiveProviderOptions(input: {
           isCustom: m.isCustom,
           isDefault: m.isDefault,
         }));
+    const compliantModelOptions = bucket.isAntigravity
+      ? filterAntigravityModelsForCompliance(appModelOptions, input.waiver)
+      : appModelOptions;
 
-    for (const opt of appModelOptions) {
+    for (const opt of compliantModelOptions) {
       if (isPlaceholderModelSlug(opt.slug) || bucket.seenModelSlugs.has(opt.slug)) {
         continue;
       }
@@ -583,14 +608,28 @@ export function buildOvernightLiveProviderOptions(input: {
 export function buildOvernightModelOptions(input: {
   readonly selectedProvider: OvernightLiveProviderOption | undefined;
   readonly currentModel: string;
+  readonly waiver?:
+    | Pick<SubscriptionWaiverState, "signed" | "allowAntigravityAsControlledAgent">
+    | null
+    | undefined;
 }): OvernightLiveModelOption[] {
-  const liveModels = input.selectedProvider?.models ?? [];
+  const rawLiveModels = input.selectedProvider?.models ?? [];
+  const liveModels = input.selectedProvider?.isAntigravity
+    ? [...filterAntigravityModelsForCompliance(rawLiveModels, input.waiver)]
+    : [...rawLiveModels];
   const trimmedCurrent = input.currentModel.trim();
   if (!trimmedCurrent) {
-    return [...liveModels];
+    return liveModels;
+  }
+  if (
+    input.selectedProvider?.isAntigravity &&
+    !isAntigravityControlledAutomationAllowed(input.waiver) &&
+    isAntigravityThirdPartyModelSlug(trimmedCurrent)
+  ) {
+    return liveModels;
   }
   if (liveModels.some((m) => m.slug === trimmedCurrent)) {
-    return [...liveModels];
+    return liveModels;
   }
   return [
     ...liveModels,
@@ -604,46 +643,48 @@ export function buildOvernightModelOptions(input: {
 }
 
 /**
- * Evaluates Antigravity compliance for 24h unattended Overnight Factory execution.
- * Personal AGY is non-compliant for unattended overnight automation and is always gated when unsigned
- * or pointed to via Chief Thread Slot.
+ * Evaluates Antigravity compliance for 2026-12-01 Section 6 Overnight Factory execution:
+ * - Single-user official `agy` + first-party Gemini models are exempt WITHOUT waiver (protected by
+ *   the 4-layer anti-loop circuit breaker and exact personal sender whitelist).
+ * - Bundled third-party models (such as Claude inside AGY) remain locked unless waiver + Switch A
+ *   are signed (`third_party_model_locked`).
+ * - Wildcard sender rules (`*@domain`) are flagged for personal AGY to uphold the single-user boundary.
  */
 export function evaluateOvernightAgyCompliance(input: {
   readonly agentProvider: string;
+  readonly agentModel?: string | null;
   readonly chiefProvider?: string | null;
+  readonly allowedSenders?: ReadonlyArray<string>;
   readonly waiver:
     | Pick<SubscriptionWaiverState, "signed" | "allowAntigravityAsControlledAgent">
     | null
     | undefined;
 }): OvernightAgyComplianceCheck {
   const waiverAllowed = isAntigravityControlledAutomationAllowed(input.waiver);
-  const badgeLabel = waiverAllowed ? "无人值守禁止个人 AGY" : "需签署免责";
+  const directAgy = isAntigravityOvernightProvider(input.agentProvider);
+  const chiefAgy =
+    input.agentProvider === "chief" && isAntigravityOvernightProvider(input.chiefProvider);
+  const isAgyActive = directAgy || chiefAgy;
+  const senders = input.allowedSenders ?? [];
+  const wildcardSenders = isAgyActive && hasWildcardAllowedSenders(senders);
+  const senderWhitelistWarning = !isAgyActive
+    ? null
+    : wildcardSenders
+      ? "个人版 Antigravity 入站邮件仅允许精确个人邮箱白名单，禁止使用 *@domain 等通配域名（防踩多用户共享红线）。"
+      : null;
 
-  if (isAntigravityOvernightProvider(input.agentProvider)) {
+  if (isAgyActive && isAntigravityThirdPartyModelSlug(input.agentModel) && !waiverAllowed) {
     return {
       blocked: true,
-      reason: "direct_agy",
+      reason: "third_party_model_locked",
       waiverAllowed,
-      badgeLabel,
-      warningTitle: waiverAllowed
-        ? "24h 无人值守夜间工场禁止使用个人版 Antigravity (AGY)"
-        : "Antigravity (AGY) 需签署免责且禁止用于无人值守夜间工场",
+      isAgyActive,
+      hasWildcardSenders: wildcardSenders,
+      senderWhitelistWarning,
+      badgeLabel: "第三方模型需签署免责",
+      warningTitle: "Antigravity 内置第三方模型（如 Claude）需签署免责后解锁",
       warningMessage:
-        "根据 Prismux 订阅风控护栏，夜间全自动工场属于无人值守自动化路径，禁止选用个人订阅 Antigravity 作为执行代理。请改选其他已启用的智能体，或前往「订阅风控免责」查看完整合规策略。",
-    };
-  }
-
-  if (input.agentProvider === "chief" && isAntigravityOvernightProvider(input.chiefProvider)) {
-    return {
-      blocked: true,
-      reason: "chief_agy",
-      waiverAllowed,
-      badgeLabel,
-      warningTitle: waiverAllowed
-        ? "主秘书槽位当前指向个人版 Antigravity（夜间无人值守将拦截）"
-        : "主秘书槽位当前指向未签署免责的 Antigravity (AGY)",
-      warningMessage:
-        "「跟随主秘书槽位」在当前主秘书为个人版 Antigravity 时会被夜间无人值守护栏拦截。请先为夜间工场指定其他已启用的合规执行代理，或前往「订阅风控免责」查看并调整配置。",
+        "依据 2026-12-01 服务条款第 6 条，夜间工场使用个人版 Antigravity 时 Google 第一方 Gemini 模型免签直通；内置第三方模型（如 Claude）默认锁定。请改选 Gemini 模型或留空跟随默认，或前往「订阅风控免责」签署并开启高风险扩展。",
     };
   }
 
@@ -651,7 +692,10 @@ export function evaluateOvernightAgyCompliance(input: {
     blocked: false,
     reason: null,
     waiverAllowed,
-    badgeLabel,
+    isAgyActive,
+    hasWildcardSenders: wildcardSenders,
+    senderWhitelistWarning,
+    badgeLabel: "官方 agy · Gemini 免签",
     warningTitle: "",
     warningMessage: "",
   };
@@ -709,6 +753,12 @@ export interface OvernightFactoryDraft {
   agentModel: string;
   oracleReviewEnabled: boolean;
   localWorktreeOnlyNoPush: boolean;
+  cbTaskTimeoutMinutes: string;
+  cbMaxRetries: string;
+  cbCooldownSeconds: string;
+  cbConsecutiveFailureThreshold: string;
+  cbTripPauseMinutes: string;
+  cbDailyTaskCap: string;
   hasGmailClientSecret: boolean;
   hasGmailRefreshToken: boolean;
   hasImapPassword: boolean;
@@ -1055,6 +1105,12 @@ export function createDefaultOvernightDraft(): OvernightFactoryDraft {
     agentModel: "",
     oracleReviewEnabled: true,
     localWorktreeOnlyNoPush: true,
+    cbTaskTimeoutMinutes: "15",
+    cbMaxRetries: "3",
+    cbCooldownSeconds: "120",
+    cbConsecutiveFailureThreshold: "3",
+    cbTripPauseMinutes: "30",
+    cbDailyTaskCap: "10",
     hasGmailClientSecret: false,
     hasGmailRefreshToken: false,
     hasImapPassword: false,
@@ -1184,6 +1240,14 @@ export function hydrateOvernightDraftFromSnapshot(
     agentModel: config.strategy.agentModel || "",
     oracleReviewEnabled: config.strategy.oracleReviewEnabled,
     localWorktreeOnlyNoPush: config.strategy.localWorktreeOnlyNoPush,
+    cbTaskTimeoutMinutes: String(config.strategy.circuitBreaker?.taskTimeoutMinutes ?? 15),
+    cbMaxRetries: String(config.strategy.circuitBreaker?.maxRetries ?? 3),
+    cbCooldownSeconds: String(config.strategy.circuitBreaker?.cooldownSeconds ?? 120),
+    cbConsecutiveFailureThreshold: String(
+      config.strategy.circuitBreaker?.consecutiveFailureThreshold ?? 3,
+    ),
+    cbTripPauseMinutes: String(config.strategy.circuitBreaker?.tripPauseMinutes ?? 30),
+    cbDailyTaskCap: String(config.strategy.circuitBreaker?.dailyTaskCap ?? 10),
     hasGmailClientSecret: secrets.hasGmailClientSecret,
     hasGmailRefreshToken: secrets.hasGmailRefreshToken,
     hasImapPassword: secrets.hasImapPassword,
@@ -1348,6 +1412,12 @@ export function buildOvernightMailSavePayload(
   };
 }
 
+function parseClampedInt(raw: string, fallback: number, min: number, max: number): number {
+  const n = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 export function buildOvernightStrategySavePayload(
   draft: OvernightFactoryDraft,
 ): DaemonOvernightConfigPatch {
@@ -1365,6 +1435,19 @@ export function buildOvernightStrategySavePayload(
       agentModel: draft.agentModel.trim(),
       oracleReviewEnabled: draft.oracleReviewEnabled,
       localWorktreeOnlyNoPush: draft.localWorktreeOnlyNoPush,
+      circuitBreaker: {
+        taskTimeoutMinutes: parseClampedInt(draft.cbTaskTimeoutMinutes, 15, 1, 60),
+        maxRetries: parseClampedInt(draft.cbMaxRetries, 3, 0, 5),
+        cooldownSeconds: parseClampedInt(draft.cbCooldownSeconds, 120, 0, 3600),
+        consecutiveFailureThreshold: parseClampedInt(
+          draft.cbConsecutiveFailureThreshold,
+          3,
+          1,
+          10,
+        ),
+        tripPauseMinutes: parseClampedInt(draft.cbTripPauseMinutes, 30, 5, 240),
+        dailyTaskCap: parseClampedInt(draft.cbDailyTaskCap, 10, 1, 50),
+      },
     },
   };
 }

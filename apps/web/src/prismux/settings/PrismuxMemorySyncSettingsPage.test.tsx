@@ -269,14 +269,24 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
       options.some((o) => /^(cursor|gemini|opencode|pi|omp|oh-my-pi)$/i.test(o.value)),
     ).toBe(false);
 
-    // Ensure placeholder slugs ("antigravity-default", "default") are filtered out while real & merged models stay.
-    expect(agyOpt?.models.map((m) => m.slug)).toEqual(["gemini-3-pro", "claude-sonnet-4-5"]);
+    // Ensure placeholder slugs ("antigravity-default", "default") AND unwaived AGY third-party models (Claude) are filtered out while first-party Gemini & merged models stay.
+    expect(agyOpt?.models.map((m) => m.slug)).toEqual(["gemini-3-pro"]);
     expect(dshOpt?.models.map((m) => m.slug)).toEqual(["deepseek-r1", "deepseek-v4-pro"]);
     expect(claudeOpt?.models.map((m) => m.slug)).toEqual([
       "claude-opus-5-5",
       "custom-claude-proxy",
     ]);
     expect(claudeOpt?.models[1]?.subtitle).toContain("OpenRouter");
+
+    // Once Switch A waiver is signed, AGY bundled third-party models become visible in Chief model list too
+    const signedAgyOptions = buildChiefProviderOptions({
+      serverProviders: mockProviders,
+      settings: null,
+      waiver: { signed: true, allowAntigravityAsControlledAgent: true },
+    });
+    expect(
+      signedAgyOptions.find((o) => o.value === "antigravity")?.models.map((m) => m.slug),
+    ).toEqual(["gemini-3-pro", "claude-sonnet-4-5"]);
   });
 
   it("orders Chief providers by settings.providerOrder and preserves user custom display names", () => {
@@ -531,7 +541,7 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
     expect(emptyHtml).toContain("智能体配置");
   });
 
-  it("renders DeepSeek Harness with whale icon (no hexagon) and blocks unsigned Antigravity with red waiver warning & disabled save button", () => {
+  it("renders DeepSeek Harness with whale icon, allows AGY + Gemini Chief without waiver alongside QQ group fallback engine, and hides third-party AGY models until Switch A", () => {
     const dshOnlyProviders = [
       makeMockProvider({
         instanceId: "acpRegistry_dsh",
@@ -556,17 +566,19 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
     expect(dshHtml).toContain(DSH_FISH_LOGO_PATH);
     expect(dshHtml).toContain(DSH_BRAND_COLOR);
 
-    // When only Antigravity is configured & waiver is unsigned, show red warning banner & disable save
+    // 2026-12-01 Section 6: Antigravity + Gemini is exempt WITHOUT waiver, shows no waiver blocker,
+    // and surfaces the compliant QQ group fallback engine row!
     const agyOnlyProviders = [
       makeMockProvider({
         instanceId: "antigravity",
         driver: "antigravity",
         models: [
           { slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false } as ServerProvider["models"][number],
+          { slug: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", isCustom: false } as ServerProvider["models"][number],
         ],
       }),
     ];
-    const blockedAgyHtml = renderToStaticMarkup(
+    const agyGeminiHtml = renderToStaticMarkup(
       <GTProvider locale="zh" translations={{}}>
         <PrismuxMemorySyncSettingsPage
           serverProvidersOverride={agyOnlyProviders}
@@ -576,12 +588,12 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
         />
       </GTProvider>,
     );
-    expect(blockedAgyHtml).toContain('data-pmx-chief-agy-waiver-banner="true"');
-    expect(blockedAgyHtml).toContain("Antigravity 需签署订阅风险免责协议后方可用于主秘书引擎");
-    expect(blockedAgyHtml).toContain("前往签署免责 →");
-    expect(blockedAgyHtml).toMatch(/data-pmx-chief-save-button=""[^>]*disabled|disabled[^>]*data-pmx-chief-save-button=""/);
+    expect(agyGeminiHtml).not.toContain('data-pmx-chief-agy-waiver-banner="true"');
+    expect(agyGeminiHtml).toContain("data-pmx-chief-qq-fallback-provider");
+    expect(agyGeminiHtml).toContain("QQ 群聊独立合规引擎");
+    expect(agyGeminiHtml).not.toContain("Claude Sonnet 4.5");
 
-    // Once waiver is signed + switch A ON, warning banner disappears and save button unlocks
+    // Once waiver is signed + Switch A ON, third-party models become selectable
     publishSubscriptionWaiverState({
       signed: true,
       waiverVersion: "v3-unified-2026",
@@ -601,6 +613,7 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
       </GTProvider>,
     );
     expect(allowedAgyHtml).not.toContain('data-pmx-chief-agy-waiver-banner="true"');
+    expect(allowedAgyHtml).toContain("data-pmx-chief-qq-fallback-provider");
   });
 
   it("preserves a compatibility fallback model item when a saved custom model is absent from the catalog", () => {
@@ -717,7 +730,11 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
 
     const toAgySharedModel = reconcileChiefSelectionOnProviderChange({
       nextProviderRaw: "antigravity",
-      providerOptions: options,
+      providerOptions: buildChiefProviderOptions({
+        serverProviders: mockProviders,
+        settings: null,
+        waiver: { signed: true, allowAntigravityAsControlledAgent: true },
+      }),
       currentModel: "claude-sonnet-4-5",
       currentEffort: "ultracode",
     });

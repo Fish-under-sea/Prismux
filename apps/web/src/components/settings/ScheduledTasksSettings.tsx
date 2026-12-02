@@ -1924,12 +1924,14 @@ function ScheduledTaskEditorForm({
     });
   };
   const getProviderComplianceBlock = (entry: ProviderInstanceEntry) =>
-    resolveAntigravityComplianceBlock({
-      entry,
-      waiver,
-      mode: "unattended",
-      onOpenWaiver: openSubscriptionWaiver,
-    });
+    draft.scheduleMode === "webhook"
+      ? resolveAntigravityComplianceBlock({
+          entry,
+          waiver,
+          mode: "webhook",
+          onOpenWaiver: openSubscriptionWaiver,
+        })
+      : null;
 
   const nonBlockedEntries = instanceEntries.filter(
     (entry) => getProviderComplianceBlock(entry) === null,

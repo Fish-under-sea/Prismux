@@ -23,6 +23,10 @@ import { prismuxDaemonClient } from "../../prismux/daemonClient";
 import {
   SUBSCRIPTION_WAIVER_ANCHOR_ID,
   SUBSCRIPTION_WAIVER_ROUTE,
+  filterAntigravityModelsForCompliance,
+  isAntigravityControlledAutomationAllowed,
+  isAntigravityProviderInstance,
+  isAntigravityThirdPartyModelSlug,
   useSubscriptionWaiverState,
 } from "../../prismux/SubscriptionRiskWaiverSection";
 import {
@@ -283,9 +287,22 @@ export function ComposerCollaboratorsPopoverView({
     return entry ? [entry] : [];
   });
 
+  const getCompliantModelOptions = (
+    entry: ProviderInstanceEntry,
+  ): ReadonlyArray<{ readonly slug: string; readonly name?: string | undefined }> | undefined => {
+    const options = modelOptionsByInstance.get(entry.instanceId);
+    if (!isAntigravityProviderInstance(entry)) {
+      return options;
+    }
+    if (options && options.length > 0) {
+      return filterAntigravityModelsForCompliance(options, waiver);
+    }
+    return filterAntigravityModelsForCompliance(entry.models, waiver);
+  };
+
   const handleToggleAgent = (entry: ProviderInstanceEntry, locked: boolean) => {
     if (locked) return;
-    const options = modelOptionsByInstance.get(entry.instanceId);
+    const options = getCompliantModelOptions(entry);
     const defaultModel = resolveDefaultModelForEntry(entry, options);
     onChangeSelections(
       toggleCollaboratorSelection(activeSelections, {
@@ -296,7 +313,7 @@ export function ComposerCollaboratorsPopoverView({
   };
 
   const handleAddModelRow = (entry: ProviderInstanceEntry) => {
-    const options = modelOptionsByInstance.get(entry.instanceId);
+    const options = getCompliantModelOptions(entry);
     const fallbackModel = resolveDefaultModelForEntry(entry, options);
     onChangeSelections(
       addCollaboratorModelRow(activeSelections, {
@@ -429,7 +446,7 @@ export function ComposerCollaboratorsPopoverView({
                   entry.instanceId,
                 );
                 const rawModelOptions = modelOptionsByInstance.get(entry.instanceId) ?? [];
-                const baseModelChoices: Array<CollaboratorModelChoice> =
+                const unfilteredModelChoices: Array<CollaboratorModelChoice> =
                   rawModelOptions.length > 0
                     ? rawModelOptions.map((option) => ({
                         slug: option.slug,
@@ -439,6 +456,11 @@ export function ComposerCollaboratorsPopoverView({
                         slug: model.slug,
                         label: model.name || model.slug,
                       }));
+                const isAgyEntry = isAntigravityProviderInstance(entry);
+                const allowThirdPartyAgy = isAntigravityControlledAutomationAllowed(waiver);
+                const baseModelChoices: Array<CollaboratorModelChoice> = isAgyEntry
+                  ? [...filterAntigravityModelsForCompliance(unfilteredModelChoices, waiver)]
+                  : unfilteredModelChoices;
                 const addModelDisabled = providerRemaining <= 0;
                 const addModelDisabledReason =
                   providerUsed >= MAX_COLLABORATOR_COUNT_PER_AGENT
@@ -577,11 +599,17 @@ export function ComposerCollaboratorsPopoverView({
                       <div className="mt-1.5 space-y-1.5 pl-5">
                         {providerRows.map((row, rowIndex) => {
                           const rowId = row.id ?? `${entry.instanceId}#${rowIndex + 1}`;
+                          const rowModelBlocked =
+                            isAgyEntry &&
+                            !allowThirdPartyAgy &&
+                            isAntigravityThirdPartyModelSlug(row.model);
+                          const effectiveRawModel = rowModelBlocked ? "" : row.model;
                           const rowChoices =
-                            row.model && !baseModelChoices.some((item) => item.slug === row.model)
-                              ? [{ slug: row.model, label: row.model }, ...baseModelChoices]
+                            effectiveRawModel &&
+                            !baseModelChoices.some((item) => item.slug === effectiveRawModel)
+                              ? [{ slug: effectiveRawModel, label: effectiveRawModel }, ...baseModelChoices]
                               : baseModelChoices;
-                          const effectiveModel = row.model || rowChoices[0]?.slug || "";
+                          const effectiveModel = effectiveRawModel || rowChoices[0]?.slug || "";
                           const decTestId =
                             rowIndex === 0
                               ? `composer-collab-dec-${entry.instanceId}`
