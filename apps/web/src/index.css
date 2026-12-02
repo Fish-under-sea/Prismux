@@ -3464,15 +3464,67 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
   animation: pmx-disclosure-enter 200ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* QQBOT progressive-disclosure stepper drawer: blooms out of the owning card and tucks back in */
+/* QQBOT progressive-disclosure stepper drawer: macOS Dock minimize/genie pop-out & vacuum recovery */
+@keyframes pmx-qq-genie-close {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scaleX(1) scaleY(1);
+    filter: blur(0px);
+    clip-path: inset(0% 0% 0% 0% round 16px);
+  }
+  38% {
+    opacity: 0.92;
+    transform: translateY(-8px) scaleX(0.62) scaleY(0.76);
+    filter: blur(0.8px);
+    clip-path: inset(0% 4% 2% 4% round 22px);
+  }
+  78% {
+    opacity: 0.42;
+    transform: translateY(-22px) scaleX(0.2) scaleY(0.22);
+    filter: blur(2.6px);
+    clip-path: inset(0% 10% 8% 10% round 28px);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-30px) scaleX(0.08) scaleY(0.03);
+    filter: blur(4px);
+    clip-path: inset(0% 14% 12% 14% round 32px);
+  }
+}
+
+@keyframes pmx-qq-card-absorb {
+  0% {
+    transform: scale(1);
+  }
+  42% {
+    transform: scale(0.975);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--pmx-accent, var(--primary)) 48%, transparent);
+  }
+  78% {
+    transform: scale(1.015);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.pmx-qq-step-card-absorbing {
+  animation: pmx-qq-card-absorb 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 .pmx-qq-step-collapse {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: grid-template-rows 300ms cubic-bezier(0.2, 1.04, 0.34, 1);
 }
 
 .pmx-qq-step-collapse[data-drawer-state="open"] {
   grid-template-rows: 1fr;
+}
+
+.pmx-qq-step-collapse[data-drawer-state="closing"] {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 280ms cubic-bezier(0.45, 0.02, 0.78, 0.2);
 }
 
 .pmx-qq-step-collapse-inner {
@@ -3482,18 +3534,26 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
 
 .pmx-qq-step-surface {
   position: relative;
-  transform-origin: var(--pmx-step-origin-x, 12.5%) top;
+  transform-origin: var(--pmx-step-origin-x, 12.5%) -10px;
   opacity: 0;
-  transform: translateY(-10px) scale(0.92);
+  transform: translateY(-24px) scaleX(0.16) scaleY(0.06);
+  filter: blur(3.5px);
   transition:
-    transform 250ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform, opacity;
+    transform 320ms cubic-bezier(0.2, 1.08, 0.34, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 240ms ease;
+  will-change: transform, opacity, filter;
 }
 
 .pmx-qq-step-collapse[data-drawer-state="open"] .pmx-qq-step-surface {
   opacity: 1;
-  transform: translateY(0) scale(1);
+  transform: translateY(0) scaleX(1) scaleY(1);
+  filter: blur(0px);
+}
+
+.pmx-qq-step-collapse[data-drawer-state="closing"] .pmx-qq-step-surface {
+  transition: none;
+  animation: pmx-qq-genie-close 280ms cubic-bezier(0.42, 0, 0.78, 0.2) forwards;
 }
 
 .pmx-qq-step-caret {
@@ -3510,12 +3570,35 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
   z-index: 2;
 }
 
+/* Smooth in-card pop-out trigger bar for QR virtual screen scanning */
+.pmx-qq-qr-bar-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease;
+}
+
+.pmx-qq-qr-bar-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.pmx-qq-qr-bar-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .pmx-disclosure-enter {
-    animation: none;
+  .pmx-disclosure-enter,
+  .pmx-qq-step-card-absorbing,
+  .pmx-qq-step-collapse[data-drawer-state="closing"] .pmx-qq-step-surface {
+    animation: none !important;
   }
   .pmx-qq-step-collapse,
-  .pmx-qq-step-surface {
+  .pmx-qq-step-surface,
+  .pmx-qq-qr-bar-collapse {
     transition-duration: 0.01ms !important;
   }
 }

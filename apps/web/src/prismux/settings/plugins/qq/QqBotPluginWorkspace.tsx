@@ -53,6 +53,7 @@ import {
   computeActiveGuideStep,
   computeInitialModeConfirmed,
   computeNextManualOverrideOnCardClick,
+  deriveQqRealtimeStatus,
   getDefaultCardOriginPercent,
   mapVirtualScreenClickToX11,
   resolveStepDrawerTarget,
@@ -282,12 +283,13 @@ export function QqBotPluginWorkspace() {
   const [outdatedPluginNotice, setOutdatedPluginNotice] = useState<string | null>(null);
   const [wslManualHint, setWslManualHint] = useState<string | null>(null);
 
-  // Progressive disclosure stepper state (Steps 1 -> 2 -> 3 auto-fold into their owning cards)
-  const [modeConfirmed, setModeConfirmed] = useState(true);
+  // Progressive disclosure stepper state (Steps 1 License -> 2 Mode -> 3 Deps auto-fold into cards)
+  const [modeConfirmed, setModeConfirmed] = useState(false);
   const modeConfirmedHydratedRef = useRef(false);
   const [manualStepOverride, setManualStepOverride] = useState<QqManualStepOverride>(null);
   const [mountedStep, setMountedStep] = useState<QqExpandableStep | null>(null);
   const [drawerState, setDrawerState] = useState<"closed" | "opening" | "open" | "closing">("closed");
+  const [absorbingStep, setAbsorbingStep] = useState<QqExpandableStep | null>(null);
   const [drawerOriginX, setDrawerOriginX] = useState<string>("12.5%");
   const stepperCardRefs = useRef<Partial<Record<QqGuideStep, HTMLButtonElement | null>>>({});
   const drawerHostRef = useRef<HTMLDivElement | null>(null);
@@ -379,6 +381,8 @@ export function QqBotPluginWorkspace() {
             licenseAccepted: statusRes.runtime.settings.licenseAccepted === true,
             isInstanceRunning:
               statusRes.runtime.phase === "ready" || statusRes.wsConnected === true,
+            activeMode: statusRes.runtime.activeMode,
+            wslDistro: statusRes.runtime.settings.wslDistro,
           }),
         );
       }
@@ -575,50 +579,6 @@ export function QqBotPluginWorkspace() {
   const installProgress = status?.runtime.installProgress;
   const logoSrc = resolvePrismuxLogoSrc();
 
-  const phaseBadge = (() => {
-    if (phase === "ready" && status?.wsConnected) {
-      return {
-        label: status?.runtime.botUin ? `在线 · ${status.runtime.botUin}` : "在线运行中",
-        cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-400",
-      };
-    }
-    if (phase === "ready" && !status?.wsConnected) {
-      return {
-        label: status?.runtime.botUin
-          ? `就绪 · ${status.runtime.botUin}（OneBot 重连中）`
-          : "NeroNet 就绪（OneBot 重连中）",
-        cls: "border-amber-500/40 bg-amber-500/15 text-amber-400",
-      };
-    }
-    if (status?.wsConnected) {
-      return {
-        label: status?.runtime.botUin ? `在线 · ${status.runtime.botUin}` : "在线运行中",
-        cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-400",
-      };
-    }
-    if (phase === "waiting_login" || phase === "starting" || phase === "installing") {
-      return {
-        label:
-          phase === "installing"
-            ? "部署运行时…"
-            : phase === "starting"
-              ? "启动中…"
-              : "等待扫码登录",
-        cls: "border-amber-500/40 bg-amber-500/15 text-amber-400",
-      };
-    }
-    if (phase === "error") {
-      return {
-        label: "运行异常",
-        cls: "border-destructive/40 bg-destructive/15 text-destructive",
-      };
-    }
-    return {
-      label: "已停止",
-      cls: "border-border/70 bg-muted/40 text-muted-foreground",
-    };
-  })();
-
   const webUiConsole = status?.runtime.webUiConsole ?? null;
   const effectiveConsoleLocalUrl = webUiCredentials?.localUrl ?? webUiConsole?.localUrl ?? null;
   const effectiveConsoleViaTunnel =
@@ -677,7 +637,7 @@ export function QqBotPluginWorkspace() {
   const handleSelectMode = async (mode: QqRuntimeMode) => {
     const title = MODE_CARDS.find((c) => c.mode === mode)?.title ?? mode;
     if (mode === activeMode) {
-      // Confirming the currently highlighted mode still folds Step 1 back into Card 1
+      // Confirming the currently highlighted mode folds Step 2 back into Card 2
       // and advances progressive disclosure to the next pending step.
       setModeConfirmed(true);
       setManualStepOverride(null);
@@ -699,10 +659,10 @@ export function QqBotPluginWorkspace() {
       await postJson(`${API_BASE}/license/accept`, { accepted });
       setManualStepOverride(null);
       const text = accepted
-        ? "已确认 PolyForm Noncommercial 1.0.0 许可与风控须知，现可按需补齐当前模式依赖。"
-        : "已撤回许可确认。";
+        ? "已永久确认 PolyForm Noncommercial 1.0.0 许可与账号风险须知（除非主动取消否则持续保留），现可选择运行模式。"
+        : "已撤回非商业许可确认，需重新同意后才能启动实例或安装依赖。";
       setFeedback({ tone: "ok", text });
-      toastManager.add({ type: "success", title: accepted ? "已确认许可" : "已撤回许可", description: text });
+      toastManager.add({ type: "success", title: accepted ? "已确认非商业许可" : "已撤回许可", description: text });
     });
   };
 
@@ -1000,7 +960,7 @@ export function QqBotPluginWorkspace() {
         actionLabel: `下载 NeroNet ${attribution.recommendedVersion} 运行时`,
         busyLabel: "下载并校验运行时中…",
         onAction: () => void handleInstallNeroNet("win-x64"),
-        ...(!licenseAccepted ? { disabledReason: "请先完成第 2 步同意许可" } : {}),
+        ...(!licenseAccepted ? { disabledReason: "请先完成第 1 步确认非商业许可" } : {}),
       },
     ];
   })();
@@ -1008,18 +968,64 @@ export function QqBotPluginWorkspace() {
   const allActiveDepsReady =
     activeModeAvailability?.readiness === "ready" ||
     (activeDepsChecklist.length > 0 && activeDepsChecklist.every((item) => item.ready));
-  const isInstanceRunning = phase === "ready" || status?.wsConnected === true;
   const currentGuideStep: QqGuideStep = computeActiveGuideStep({
-    modeConfirmed,
     licenseAccepted,
+    modeConfirmed,
     allActiveDepsReady,
   });
-  const desiredStep = resolveStepDrawerTarget({
+  const realtimeStatus = deriveQqRealtimeStatus({
+    loaded: status !== null,
+    phase,
+    wsConnected: status?.wsConnected === true,
+    botUin: effectiveConsoleBotUin,
+    wsUrl: status?.config.wsUrl ?? null,
+    isInstalling: isInstallingNow,
+    installPercent: installProgress?.percent,
+    qrPhase: qr?.phase ?? null,
+    hasQrImage: Boolean(qr?.imageDataUrl),
+    lastError: status?.runtime.lastError ?? null,
+    activeMode,
     currentGuideStep,
-    manualOverride: manualStepOverride,
   });
+  const phaseBadgeCls =
+    realtimeStatus.tone === "emerald"
+      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
+      : realtimeStatus.tone === "amber"
+        ? "border-amber-500/40 bg-amber-500/15 text-amber-400"
+        : realtimeStatus.tone === "destructive"
+          ? "border-destructive/40 bg-destructive/15 text-destructive"
+          : "border-border/70 bg-muted/40 text-muted-foreground";
+  const statusDotCls =
+    realtimeStatus.tone === "emerald"
+      ? "bg-emerald-400"
+      : realtimeStatus.tone === "amber"
+        ? "bg-amber-400"
+        : realtimeStatus.tone === "destructive"
+          ? "bg-destructive"
+          : "bg-muted-foreground/60";
+
+  // Returning users whose active mode deps are already ready automatically have Step 2 confirmed
+  // once envReport arrives (never overriding first-time users who haven't accepted license yet).
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- auto-confirms Step 2 for returning users with already-ready dependencies
+  useEffect(() => {
+    if (!modeConfirmed && licenseAccepted && allActiveDepsReady) {
+      setModeConfirmed(true);
+    }
+  }, [allActiveDepsReady, licenseAccepted, modeConfirmed]);
+
+  const desiredStep = status === null
+    ? null
+    : resolveStepDrawerTarget({
+        currentGuideStep,
+        manualOverride: manualStepOverride,
+      });
   const canStartInstance =
-    licenseAccepted && allActiveDepsReady && busyAction === null && !isInstallingNow;
+    status !== null &&
+    licenseAccepted &&
+    modeConfirmed &&
+    allActiveDepsReady &&
+    busyAction === null &&
+    !isInstallingNow;
   const displayedPluginVersion = status?.pluginVersion ?? installedPluginVersion;
   const effectiveWslManualHint = wslManualHint ?? status?.runtime.lastProvisionManualHint ?? null;
 
@@ -1109,11 +1115,14 @@ export function QqBotPluginWorkspace() {
         openStepFromCard(desiredStep);
       }
     } else {
-      // Phase 1: fold current panel back into its owning card
-      setDrawerOriginX(measureCardOriginX(currentMounted));
+      // Phase 1: macOS Dock minimize/genie vacuum recovery back into its owning card
+      const closingStep = currentMounted;
+      setDrawerOriginX(measureCardOriginX(closingStep));
       drawerStateRef.current = "closing";
       setDrawerState("closing");
+      setAbsorbingStep(closingStep);
       closeTimer = window.setTimeout(() => {
+        setAbsorbingStep((prev) => (prev === closingStep ? null : prev));
         if (desiredStep === null) {
           drawerStateRef.current = "closed";
           mountedStepRef.current = null;
@@ -1123,7 +1132,7 @@ export function QqBotPluginWorkspace() {
           // Phase 2: emerge next panel out from its owning card
           openStepFromCard(desiredStep);
         }
-      }, 220);
+      }, 285);
     }
 
     return () => {
@@ -1147,10 +1156,10 @@ export function QqBotPluginWorkspace() {
   // Auto-close zoomed virtual screen lightbox once QQ finishes login, and live-refresh while open.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- closes QR lightbox automatically when QQ transitions online
   useEffect(() => {
-    if (qrLightboxOpen && qr?.phase === "online") {
+    if (qrLightboxOpen && (qr?.phase === "online" || realtimeStatus.kind === "online")) {
       setQrLightboxOpen(false);
     }
-  }, [qr?.phase, qrLightboxOpen]);
+  }, [qr?.phase, qrLightboxOpen, realtimeStatus.kind]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- live-polls virtual screen frames while user has the zoom modal open
   useEffect(() => {
@@ -1200,15 +1209,31 @@ export function QqBotPluginWorkspace() {
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg font-semibold tracking-tight text-foreground">QQBOT</h1>
-                <span className={cn("rounded-full border px-2.5 py-0.5 text-xs font-medium", phaseBadge.cls)}>
-                  {phaseBadge.label}
+                <span
+                  data-qq-realtime-badge={realtimeStatus.kind}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium",
+                    phaseBadgeCls,
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full",
+                      statusDotCls,
+                      realtimeStatus.pulse && "animate-pulse",
+                    )}
+                    aria-hidden="true"
+                  />
+                  {realtimeStatus.badgeLabel}
                 </span>
                 <span className="rounded-full border border-border/60 bg-muted/30 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
                   {displayedPluginVersion ? `v${displayedPluginVersion} · ` : ""}OneBot v11 · NeroNet {attribution.recommendedVersion}
                 </span>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
-                {status?.runtime.statusMessage ?? "纯插件隔离运行：私聊直通 Prismux 主秘书，群聊物理锁死独立 SQLite 命名空间。"}
+                {realtimeStatus.kind === "online"
+                  ? "纯插件隔离运行：私聊直通 Prismux 主秘书，群聊物理锁死独立 SQLite 命名空间。"
+                  : realtimeStatus.headline}
               </p>
             </div>
           </div>
@@ -1239,10 +1264,10 @@ export function QqBotPluginWorkspace() {
                 variant={currentGuideStep === 4 ? "default" : "outline"}
                 disabled={!canStartInstance}
                 title={
-                  !modeConfirmed
-                    ? "请先完成第 1 步：选择运行模式"
-                    : !licenseAccepted
-                      ? "请先完成第 2 步：确认非商业许可"
+                  !licenseAccepted
+                    ? "请先完成第 1 步：确认非商业许可"
+                    : !modeConfirmed
+                      ? "请先完成第 2 步：选择运行模式"
                       : !allActiveDepsReady
                         ? "请先完成第 3 步：补齐当前模式依赖"
                         : "启动 QQBOT 实例并准备扫码"
@@ -1309,20 +1334,20 @@ export function QqBotPluginWorkspace() {
                 [
                   {
                     step: 1 as const,
-                    title: "选择运行模式",
-                    done: modeConfirmed,
-                    detail: activeModeCard.title,
+                    title: "确认非商业许可",
+                    done: licenseAccepted,
+                    detail: licenseAccepted ? "已永久确认" : "待确认",
                   },
                   {
                     step: 2 as const,
-                    title: "确认非商业许可",
-                    done: licenseAccepted,
-                    detail: licenseAccepted ? "已同意" : "待确认",
+                    title: "选择运行模式",
+                    done: licenseAccepted && modeConfirmed,
+                    detail: activeModeCard.title,
                   },
                   {
                     step: 3 as const,
                     title: "补齐当前模式依赖",
-                    done: allActiveDepsReady,
+                    done: licenseAccepted && modeConfirmed && allActiveDepsReady,
                     detail: allActiveDepsReady
                       ? "依赖已齐"
                       : `待完成 ${activeDepsChecklist.filter((d) => !d.ready).length} 项`,
@@ -1330,17 +1355,14 @@ export function QqBotPluginWorkspace() {
                   {
                     step: 4 as const,
                     title: "启动并扫码登录",
-                    done: isInstanceRunning,
-                    detail: isInstanceRunning
-                      ? "已在线"
-                      : currentGuideStep === 4
-                        ? "可立即启动"
-                        : "等待前序完成",
+                    done: realtimeStatus.step4Done,
+                    detail: realtimeStatus.step4Detail,
                   },
                 ] as const
               ).map((item) => {
                 const isCurrent = !item.done && currentGuideStep === item.step;
                 const isExpanded = item.step !== 4 && desiredStep === item.step;
+                const isAbsorbing = item.step !== 4 && absorbingStep === item.step;
                 const canToggleDrawer = item.step !== 4;
                 return (
                   <li
@@ -1348,6 +1370,7 @@ export function QqBotPluginWorkspace() {
                     data-guide-step={item.step}
                     data-guide-current={isCurrent ? "true" : "false"}
                     data-guide-expanded={isExpanded ? "true" : "false"}
+                    data-absorbing={isAbsorbing ? "true" : "false"}
                   >
                     <button
                       ref={(el) => {
@@ -1366,6 +1389,7 @@ export function QqBotPluginWorkspace() {
                       onClick={() => handleStepperCardClick(item.step)}
                       className={cn(
                         "group flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-all duration-150 active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        isAbsorbing && "pmx-qq-step-card-absorbing",
                         isExpanded
                           ? "border-primary/70 bg-primary/14 text-foreground shadow-[0_0_0_1px_color-mix(in_srgb,var(--pmx-accent,var(--primary))_35%,transparent)]"
                           : item.done
@@ -1423,19 +1447,67 @@ export function QqBotPluginWorkspace() {
                   <div className="pmx-qq-step-surface">
                     <span className="pmx-qq-step-caret" aria-hidden="true" />
 
-                    {/* Step 1: Three-Mode Selector */}
+                    {/* Step 1: Non-Commercial License Gate (persisted permanently unless revoked) */}
                     {mountedStep === 1 ? (
                       <section
                         data-qq-step1-panel="true"
+                        className="pmx-step-card rounded-2xl p-4 sm:p-5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-4">
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                              <ShieldCheckIcon className="size-4 text-primary" />
+                              <span>第 1 步 · NeroNet 按需运行时与非商业许可确认</span>
+                            </div>
+                            <p className="text-xs leading-relaxed text-muted-foreground">
+                              {attribution.nonCommercialSummary}
+                            </p>
+                            <p className="text-xs leading-relaxed text-amber-400/90">
+                              {attribution.riskNotice}
+                            </p>
+                            <p className="text-[11px] text-muted-foreground/85">
+                              确认后将持久化保存至插件数据目录，除非手动取消开关否则不会自动关闭或重复询问。
+                            </p>
+                          </div>
+                          <div className="flex flex-col items-end gap-2">
+                            <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs">
+                              <Switch
+                                checked={licenseAccepted}
+                                disabled={busyAction !== null}
+                                onCheckedChange={(checked) => void handleAcceptLicense(Boolean(checked))}
+                              />
+                              <span className="font-medium text-foreground">
+                                我已阅读并同意 PolyForm 非商业许可与账号风险须知
+                              </span>
+                            </label>
+                            {licenseAccepted ? (
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                onClick={() => setManualStepOverride("collapsed")}
+                              >
+                                <ChevronUpIcon className="size-3.5" />
+                                收起
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+                      </section>
+                    ) : null}
+
+                    {/* Step 2: Three-Mode Selector */}
+                    {mountedStep === 2 ? (
+                      <section
+                        data-qq-step2-panel="true"
                         className="pmx-step-card space-y-3 rounded-2xl p-4 sm:p-5"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <h2 className="text-sm font-semibold text-foreground">
-                              第 1 步 · 选择运行模式（三模式合一）
+                              第 2 步 · 选择运行模式（三模式合一）
                             </h2>
                             <span className="text-xs text-muted-foreground">
-                              选择后将自动收起至上方卡片并展开下一步；随时可点击顶部「选择运行模式」卡片切换
+                              选择后将回收至上方卡片并展开下一步；随时可点击顶部「选择运行模式」卡片切换
                             </span>
                           </div>
                           {modeConfirmed ? (
@@ -1548,51 +1620,6 @@ export function QqBotPluginWorkspace() {
                       </section>
                     ) : null}
 
-                    {/* Step 2: License Gate */}
-                    {mountedStep === 2 ? (
-                      <section
-                        data-qq-step2-panel="true"
-                        className="pmx-step-card rounded-2xl p-4 sm:p-5"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-4">
-                          <div className="min-w-0 flex-1 space-y-1.5">
-                            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                              <ShieldCheckIcon className="size-4 text-primary" />
-                              <span>第 2 步 · NeroNet 按需运行时与非商业许可确认</span>
-                            </div>
-                            <p className="text-xs leading-relaxed text-muted-foreground">
-                              {attribution.nonCommercialSummary}
-                            </p>
-                            <p className="text-xs leading-relaxed text-amber-400/90">
-                              {attribution.riskNotice}
-                            </p>
-                          </div>
-                          <div className="flex flex-col items-end gap-2">
-                            <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border/60 bg-background/50 px-3 py-2 text-xs">
-                              <Switch
-                                checked={licenseAccepted}
-                                disabled={busyAction !== null}
-                                onCheckedChange={(checked) => void handleAcceptLicense(Boolean(checked))}
-                              />
-                              <span className="font-medium text-foreground">
-                                我已阅读并同意 PolyForm 非商业许可与账号风险须知
-                              </span>
-                            </label>
-                            {licenseAccepted ? (
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                onClick={() => setManualStepOverride("collapsed")}
-                              >
-                                <ChevronUpIcon className="size-3.5" />
-                                收起
-                              </Button>
-                            ) : null}
-                          </div>
-                        </div>
-                      </section>
-                    ) : null}
-
                     {/* Step 3: Focused Dependency Preparation for Selected Mode */}
                     {mountedStep === 3 ? (
                       <section
@@ -1619,7 +1646,7 @@ export function QqBotPluginWorkspace() {
                                 disabled={busyAction !== null || isInstallingNow || !licenseAccepted}
                                 title={
                                   !licenseAccepted
-                                    ? "请先完成第 2 步同意许可"
+                                    ? "请先完成第 1 步确认非商业许可"
                                     : isInstallingNow
                                       ? "后台正在部署 WSL 依赖，请等待完成"
                                       : undefined
@@ -1643,7 +1670,7 @@ export function QqBotPluginWorkspace() {
                                 size="sm"
                                 variant={currentGuideStep === 3 ? "default" : "outline"}
                                 disabled={busyAction !== null || isInstallingNow || !licenseAccepted}
-                                title={!licenseAccepted ? "请先完成第 2 步同意许可" : undefined}
+                                title={!licenseAccepted ? "请先完成第 1 步确认非商业许可" : undefined}
                                 className="active:scale-[0.98] transition-transform"
                                 onClick={() => void handleProvisionWindowsDeps()}
                               >
@@ -1811,13 +1838,13 @@ export function QqBotPluginWorkspace() {
           </div>
         ) : null}
 
-        {/* Main Balanced Dual-Column Bento Workbench (items-start eliminates empty vertical voids) */}
+        {/* Main Balanced Dual-Column Bento Workbench (items-stretch aligns bottom edges cleanly) */}
         <div
           data-qq-main-grid="bento"
-          className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12"
+          className="grid grid-cols-1 items-stretch gap-4 xl:grid-cols-12"
         >
           {/* Left Column: Instance Status / QR + Penetrated NeroNet Console + Mode Env */}
-          <div className="flex flex-col gap-4 xl:col-span-6">
+          <div className="flex h-full flex-col gap-4 xl:col-span-6">
             {/* Card 1: QR Login & Instance Live Status */}
             <section
               ref={qrSectionRef}
@@ -1829,20 +1856,6 @@ export function QqBotPluginWorkspace() {
                   <span className="truncate">扫码登录与实例状态</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
-                  {qr?.imageDataUrl && qr.phase !== "online" ? (
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      className="whitespace-nowrap"
-                      onClick={() => {
-                        setQrLightboxZoomed(false);
-                        setQrLightboxOpen(true);
-                      }}
-                    >
-                      <Maximize2Icon className="size-3.5" />
-                      放大虚拟屏
-                    </Button>
-                  ) : null}
                   <Button
                     size="xs"
                     variant="outline"
@@ -1851,121 +1864,149 @@ export function QqBotPluginWorkspace() {
                     onClick={() => void handleRefreshQr()}
                   >
                     <RefreshCwIcon className={cn("size-3.5", busyAction === "qr" && "animate-spin")} />
-                    {qr?.phase === "online" ? "刷新状态" : "刷新画面 / 二维码"}
+                    {realtimeStatus.kind === "online" ? "刷新状态" : "刷新画面 / 状态"}
                   </Button>
                 </div>
               </div>
 
-              {/* Unified QR / Online Preview Stage */}
+              {/* Unified Compact Realtime Status Stage (never stretches card vertically when QR appears) */}
               <div
                 data-qq-qr-stage="true"
-                className={cn(
-                  "rounded-xl border border-border/60 bg-background/50",
-                  qr?.phase === "online"
-                    ? "px-3.5 py-3 text-left"
-                    : "flex flex-col items-center justify-center p-4 text-center",
-                )}
+                data-qq-realtime-kind={realtimeStatus.kind}
+                className="rounded-xl border border-border/60 bg-background/50 px-3.5 py-3 text-left"
               >
-                {qr?.phase === "online" ? (
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={cn(
-                        "mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border",
-                        status?.wsConnected
-                          ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-400"
-                          : "border-amber-500/40 bg-amber-500/12 text-amber-400",
-                      )}
-                    >
+                <div className="flex items-start gap-3">
+                  <div
+                    className={cn(
+                      "mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border",
+                      realtimeStatus.tone === "emerald"
+                        ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-400"
+                        : realtimeStatus.tone === "amber"
+                          ? "border-amber-500/40 bg-amber-500/12 text-amber-400"
+                          : realtimeStatus.tone === "destructive"
+                            ? "border-destructive/40 bg-destructive/12 text-destructive"
+                            : "border-border/60 bg-muted/30 text-muted-foreground",
+                    )}
+                  >
+                    {realtimeStatus.kind === "online" ? (
                       <CheckCircle2Icon className="size-5" />
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-foreground">{qr.message}</span>
+                    ) : realtimeStatus.kind === "error" ? (
+                      <ShieldAlertIcon className="size-5" />
+                    ) : realtimeStatus.kind === "starting" ||
+                      realtimeStatus.kind === "stopping" ||
+                      realtimeStatus.kind === "installing" ||
+                      realtimeStatus.kind === "loading" ? (
+                      <Loader2Icon className="size-5 animate-spin" />
+                    ) : (
+                      <QrCodeIcon className="size-5" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-foreground">
+                        {realtimeStatus.headline}
+                      </span>
+                      {realtimeStatus.kind === "online" || realtimeStatus.kind === "reconnecting" ? (
                         <span
                           className={cn(
                             "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap",
-                            status?.wsConnected
+                            realtimeStatus.kind === "online"
                               ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-400"
                               : "border-amber-500/40 bg-amber-500/12 text-amber-400",
                           )}
                         >
                           <Link2Icon className="size-3 shrink-0" />
-                          {status?.wsConnected
-                            ? `OneBot WS (${status.config.wsUrl})`
+                          {realtimeStatus.kind === "online"
+                            ? `OneBot WS (${status?.config.wsUrl ?? wsUrl})`
                             : "OneBot 重连中"}
                         </span>
-                        {!status?.wsConnected ? (
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            disabled={busyAction !== null}
-                            onClick={() => void handleReconnectOneBot()}
-                          >
-                            {busyAction === "reconnect-onebot" ? (
-                              <Loader2Icon className="size-3 animate-spin" />
-                            ) : (
-                              <RefreshCwIcon className="size-3" />
-                            )}
-                            立即重连 OneBot
-                          </Button>
-                        ) : null}
-                      </div>
-                      <p className="text-xs leading-relaxed text-muted-foreground">
-                        {status?.wsConnected
-                          ? "OneBot v11 实时链路正常（内置心跳保活与断线自动重连），可在右侧配置主秘书路由或发起本地环回自测。"
-                          : "NeroNet 已在线但 OneBot 通道暂未连上，点击「立即重连 OneBot」或等待 3 秒自动恢复。"}
-                      </p>
+                      ) : null}
+                      {realtimeStatus.kind === "reconnecting" ? (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={busyAction !== null}
+                          onClick={() => void handleReconnectOneBot()}
+                        >
+                          {busyAction === "reconnect-onebot" ? (
+                            <Loader2Icon className="size-3 animate-spin" />
+                          ) : (
+                            <RefreshCwIcon className="size-3" />
+                          )}
+                          立即重连 OneBot
+                        </Button>
+                      ) : null}
                     </div>
+                    <p className="text-xs leading-relaxed text-muted-foreground">
+                      {realtimeStatus.description}
+                    </p>
                   </div>
-                ) : qr?.imageDataUrl ? (
-                  <div className="flex w-full flex-col items-center gap-2.5">
-                    <button
-                      type="button"
-                      data-qq-qr-zoom-trigger="true"
-                      aria-label="点击放大查看并操作虚拟屏登录画面"
-                      onClick={() => {
-                        setQrLightboxZoomed(false);
-                        setQrLightboxOpen(true);
-                      }}
-                      className="group relative inline-flex max-w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-black/90 p-1 shadow-sm transition-all duration-150 hover:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    >
-                      <img
-                        src={qr.imageDataUrl}
-                        alt="QQ 扫码登录画面"
-                        className="max-h-72 max-w-full rounded-lg object-contain transition-transform duration-200 group-hover:scale-[1.015]"
-                        draggable={false}
-                      />
-                      <span className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white/95 shadow backdrop-blur-sm transition-opacity duration-150 group-hover:bg-primary/90">
-                        <Maximize2Icon className="size-3" />
-                        {activeMode === "wsl-linux" ? "点击放大并操作虚拟屏" : "点击放大查看"}
-                      </span>
-                    </button>
-                    <p className="text-xs text-foreground">{qr.message}</p>
-                    {qr.hintAutoLogin ? (
-                      <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-400">
-                        提示：点击上方虚拟屏放大后，可直接点击画面勾选「自动登录」或点击过期二维码刷新图标，重启后即可免扫码自动重连。
-                      </p>
+                </div>
+
+                {/* Auto-emerging in-card QR Virtual Screen Popup Trigger Bar (collapses automatically once online) */}
+                <div
+                  data-qq-qr-popup-trigger-bar="true"
+                  data-open={realtimeStatus.shouldShowVirtualScreenTrigger ? "true" : "false"}
+                  className="pmx-qq-qr-bar-collapse"
+                >
+                  <div className="pmx-qq-qr-bar-inner">
+                    {realtimeStatus.shouldShowVirtualScreenTrigger ? (
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-primary/40 bg-primary/10 px-3 py-2.5">
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                          {qr?.imageDataUrl ? (
+                            <button
+                              type="button"
+                              aria-label="点击放大虚拟屏二维码"
+                              onClick={() => {
+                                setQrLightboxZoomed(false);
+                                setQrLightboxOpen(true);
+                              }}
+                              className="group relative size-11 shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-border/70 bg-black/90 p-0.5 transition-transform hover:scale-105"
+                            >
+                              <img
+                                src={qr.imageDataUrl}
+                                alt="虚拟屏缩略预览"
+                                className="size-full rounded object-cover"
+                                draggable={false}
+                              />
+                            </button>
+                          ) : (
+                            <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-primary/35 bg-primary/15 text-primary">
+                              <QrCodeIcon className="size-5 animate-pulse" />
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-semibold text-foreground">
+                              {qr?.imageDataUrl
+                                ? activeMode === "wsl-linux"
+                                  ? "WSL 虚拟屏二维码已就绪"
+                                  : "QQ 登录二维码已就绪"
+                                : "虚拟屏正在等待二维码加载…"}
+                            </div>
+                            <div className="truncate text-[11px] text-muted-foreground">
+                              {activeMode === "wsl-linux"
+                                ? "点击右侧按钮放大交互并勾选「自动登录」，扫码后自动关闭"
+                                : "点击右侧按钮弹出高清大图扫码，登录成功后自动关闭"}
+                            </div>
+                          </div>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="default"
+                          data-qq-qr-zoom-trigger="true"
+                          className="shrink-0 whitespace-nowrap active:scale-[0.98] transition-transform"
+                          onClick={() => {
+                            setQrLightboxZoomed(false);
+                            setQrLightboxOpen(true);
+                          }}
+                        >
+                          <Maximize2Icon className="size-3.5" />
+                          {activeMode === "wsl-linux" ? "弹出虚拟屏扫码" : "放大二维码扫码"}
+                        </Button>
+                      </div>
                     ) : null}
                   </div>
-                ) : (
-                  <div className="flex w-full items-center gap-3 py-2 text-left">
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-muted/30 text-muted-foreground">
-                      <QrCodeIcon className="size-5" />
-                    </div>
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="text-xs font-semibold text-foreground">
-                        {qr?.message ?? "点击上方「启动实例」后即可在此同步扫码登录界面。"}
-                      </div>
-                      <p className="text-[11px] leading-relaxed text-muted-foreground">
-                        {activeMode === "win-local"
-                          ? "本机 QQ 模式：打开本机机器人 QQ 登录窗后点「刷新画面」可预览二维码，或在 QQ 窗口直接扫码完成挂载。"
-                          : activeMode === "win-isolated"
-                            ? "独立隔离模式：启动后会以沙箱目录拉起独立 QQ 并抓取其二维码窗口，登录成功后自动最小化隐藏。"
-                            : "WSL2 模式：启动后自动拉起 Xvfb 虚拟屏与 Linux QQ，点击「刷新画面」即可同步虚拟屏中的二维码。"}
-                      </p>
-                    </div>
-                  </div>
-                )}
+                </div>
               </div>
             </section>
 
@@ -2124,7 +2165,7 @@ export function QqBotPluginWorkspace() {
             ) : null}
 
             {/* Card 3: Mode-Specific Runtime Environment */}
-            <section className="pmx-step-card flex flex-col gap-3 rounded-2xl p-4">
+            <section className="pmx-step-card flex flex-1 flex-col gap-3 rounded-2xl p-4">
               {activeMode === "win-local" ? (
                 <>
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2312,7 +2353,7 @@ export function QqBotPluginWorkspace() {
           </div>
 
           {/* Right Column: Chief Routing & Group Isolation + Independent Loopback Test Card */}
-          <div className="flex flex-col gap-4 xl:col-span-6">
+          <div className="flex h-full flex-col gap-4 xl:col-span-6">
             {/* Card 4: Chief Secretary Routing & Physical Group Isolation */}
             <section className="pmx-step-card flex flex-col gap-3.5 rounded-2xl p-4">
               <div className="flex items-center justify-between gap-2">
@@ -2392,10 +2433,10 @@ export function QqBotPluginWorkspace() {
               </div>
             </section>
 
-            {/* Card 5: Independent Local Loopback Self-Test */}
+            {/* Card 5: Independent Local Loopback Self-Test (flex-1 aligns bottom edge cleanly with left column) */}
             <section
               data-qq-loopback-card="true"
-              className="pmx-step-card flex flex-col gap-3 rounded-2xl p-4"
+              className="pmx-step-card flex flex-1 flex-col gap-3 rounded-2xl p-4"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
@@ -2446,11 +2487,11 @@ export function QqBotPluginWorkspace() {
                 </Button>
               </div>
               {loopbackResult ? (
-                <pre className="max-h-36 overflow-auto rounded-lg border border-border/60 bg-background/60 p-2.5 font-mono text-[11px] text-muted-foreground">
+                <pre className="min-h-14 flex-1 max-h-40 overflow-auto rounded-lg border border-border/60 bg-background/60 p-2.5 font-mono text-[11px] text-muted-foreground">
                   {loopbackResult}
                 </pre>
               ) : (
-                <div className="rounded-lg border border-dashed border-border/60 bg-background/35 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+                <div className="flex min-h-14 flex-1 items-center rounded-lg border border-dashed border-border/60 bg-background/35 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
                   {loopbackType === "private"
                     ? "发送后将在本地回放一条来自「主人 QQ」的私聊消息，验证直通主秘书槽位与 private/chief 记忆上下文，不触发任何真实 QQ 发信。"
                     : "发送后将在本地回放一条群聊 @机器人 消息，验证白名单校验与 social/qq-group-<gid> 物理隔离，不触发任何真实 QQ 发信。"}
@@ -2695,14 +2736,23 @@ export function QqBotPluginWorkspace() {
                     <span>{qr?.message}</span>
                   )}
                 </span>
-                {qr?.screenBounds ? (
-                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground/80">
-                    Xvfb {qr.screenBounds.width}×{qr.screenBounds.height}
-                    {qr.screenBounds.trimmed
-                      ? ` (原屏 ${qr.screenBounds.fullWidth}×${qr.screenBounds.fullHeight})`
-                      : ""}
-                  </span>
-                ) : null}
+                <div className="flex items-center gap-2">
+                  {qr?.screenBounds ? (
+                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground/80">
+                      Xvfb {qr.screenBounds.width}×{qr.screenBounds.height}
+                      {qr.screenBounds.trimmed
+                        ? ` (原屏 ${qr.screenBounds.fullWidth}×${qr.screenBounds.fullHeight})`
+                        : ""}
+                    </span>
+                  ) : null}
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setQrLightboxOpen(false)}
+                  >
+                    扫码完成 · 关闭
+                  </Button>
+                </div>
               </div>
             </div>
           </DialogPopup>
