@@ -326,6 +326,7 @@ export function QqBotPluginWorkspace() {
   const [webUiCredentials, setWebUiCredentials] = useState<QqWebUiConsoleCredentials | null>(null);
   const [showInitialPassword, setShowInitialPassword] = useState(false);
   const [loadingWebUiCreds, setLoadingWebUiCreds] = useState(false);
+  const [logsCollapsed, setLogsCollapsed] = useState(false);
 
   const loadWebUiCredentials = useCallback(async () => {
     if (!daemon) return;
@@ -557,8 +558,10 @@ export function QqBotPluginWorkspace() {
           confirmedAudit: true,
         }),
       });
+      setConfigHydrated(false);
+      modeConfirmedHydratedRef.current = false;
       await Promise.all([loadEnvironment(), checkPluginCatalogVersion(false)]);
-      const msg = "QQBOT 插件已原地更新至最新版本并重新挂载，可继续补齐依赖。";
+      const msg = "QQBOT 插件已原地更新至最新版本并重新挂载，历史模式与路由配置已完整保留。";
       setFeedback({ tone: "ok", text: msg });
       toastManager.add({ type: "success", title: "QQBOT 插件更新完成", description: msg });
     });
@@ -1182,9 +1185,9 @@ export function QqBotPluginWorkspace() {
 
   return (
     <SettingsPageContainer>
-      <div data-qqbot-workspace="true" className="flex flex-col gap-6 pb-8">
+      <div data-qqbot-workspace="true" className="flex flex-col gap-4 pb-8">
         {/* Hero Status Header */}
-        <section className="pmx-step-card flex flex-wrap items-center justify-between gap-4 rounded-2xl p-5">
+        <section className="pmx-step-card flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-4">
           <div className="flex min-w-0 items-center gap-4">
             <div className="relative flex size-13 shrink-0 items-center justify-center rounded-2xl border border-border/70 bg-background/80 shadow-sm">
               <img
@@ -1808,162 +1811,189 @@ export function QqBotPluginWorkspace() {
           </div>
         ) : null}
 
-        {/* Main Dual-Column Workbench */}
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-          {/* Left: QR Login & Mode-Specific Process / Sandbox / WSL Control */}
-          <section
-            ref={qrSectionRef}
-            className="pmx-step-card flex flex-col gap-4 rounded-2xl p-5 xl:col-span-6"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <QrCodeIcon className="size-4 text-primary" />
-                <span>扫码登录与实例控制台</span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                {qr?.imageDataUrl && qr.phase !== "online" ? (
+        {/* Main Balanced Dual-Column Bento Workbench (items-start eliminates empty vertical voids) */}
+        <div
+          data-qq-main-grid="bento"
+          className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12"
+        >
+          {/* Left Column: Instance Status / QR + Penetrated NeroNet Console + Mode Env */}
+          <div className="flex flex-col gap-4 xl:col-span-6">
+            {/* Card 1: QR Login & Instance Live Status */}
+            <section
+              ref={qrSectionRef}
+              className="pmx-step-card flex flex-col gap-3 rounded-2xl p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
+                  <QrCodeIcon className="size-4 shrink-0 text-primary" />
+                  <span className="truncate">扫码登录与实例状态</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {qr?.imageDataUrl && qr.phase !== "online" ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="whitespace-nowrap"
+                      onClick={() => {
+                        setQrLightboxZoomed(false);
+                        setQrLightboxOpen(true);
+                      }}
+                    >
+                      <Maximize2Icon className="size-3.5" />
+                      放大虚拟屏
+                    </Button>
+                  ) : null}
                   <Button
                     size="xs"
                     variant="outline"
-                    onClick={() => {
-                      setQrLightboxZoomed(false);
-                      setQrLightboxOpen(true);
-                    }}
+                    disabled={busyAction !== null}
+                    className="whitespace-nowrap"
+                    onClick={() => void handleRefreshQr()}
                   >
-                    <Maximize2Icon className="size-3.5" />
-                    放大虚拟屏
+                    <RefreshCwIcon className={cn("size-3.5", busyAction === "qr" && "animate-spin")} />
+                    {qr?.phase === "online" ? "刷新状态" : "刷新画面 / 二维码"}
                   </Button>
-                ) : null}
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={busyAction !== null}
-                  onClick={() => void handleRefreshQr()}
-                >
-                  <RefreshCwIcon className={cn("size-3.5", busyAction === "qr" && "animate-spin")} />
-                  刷新登录画面 / 二维码
-                </Button>
+                </div>
               </div>
-            </div>
 
-            {/* Unified QR Login Preview Stage */}
-            <div
-              data-qq-qr-stage="true"
-              className="flex flex-col items-center justify-center rounded-xl border border-border/60 bg-background/50 p-4 text-center"
-            >
-              {qr?.phase === "online" ? (
-                <div className="flex flex-col items-center gap-2.5 py-5">
-                  <CheckCircle2Icon
-                    className={cn(
-                      "size-10",
-                      status?.wsConnected ? "text-emerald-400" : "text-amber-400",
-                    )}
-                  />
-                  <div className="text-sm font-semibold text-foreground">{qr.message}</div>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <span
+              {/* Unified QR / Online Preview Stage */}
+              <div
+                data-qq-qr-stage="true"
+                className={cn(
+                  "rounded-xl border border-border/60 bg-background/50",
+                  qr?.phase === "online"
+                    ? "px-3.5 py-3 text-left"
+                    : "flex flex-col items-center justify-center p-4 text-center",
+                )}
+              >
+                {qr?.phase === "online" ? (
+                  <div className="flex items-start gap-3">
+                    <div
                       className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+                        "mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl border",
                         status?.wsConnected
                           ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-400"
                           : "border-amber-500/40 bg-amber-500/12 text-amber-400",
                       )}
                     >
-                      <Link2Icon className="size-3" />
-                      {status?.wsConnected
-                        ? `OneBot WS 已连接 (${status.config.wsUrl})`
-                        : "OneBot WS 未连接（后台自动重连中）"}
-                    </span>
-                    {!status?.wsConnected ? (
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        disabled={busyAction !== null}
-                        onClick={() => void handleReconnectOneBot()}
-                      >
-                        {busyAction === "reconnect-onebot" ? (
-                          <Loader2Icon className="size-3 animate-spin" />
-                        ) : (
-                          <RefreshCwIcon className="size-3" />
-                        )}
-                        立即重连 OneBot
-                      </Button>
+                      <CheckCircle2Icon className="size-5" />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-foreground">{qr.message}</span>
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap",
+                            status?.wsConnected
+                              ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-400"
+                              : "border-amber-500/40 bg-amber-500/12 text-amber-400",
+                          )}
+                        >
+                          <Link2Icon className="size-3 shrink-0" />
+                          {status?.wsConnected
+                            ? `OneBot WS (${status.config.wsUrl})`
+                            : "OneBot 重连中"}
+                        </span>
+                        {!status?.wsConnected ? (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={busyAction !== null}
+                            onClick={() => void handleReconnectOneBot()}
+                          >
+                            {busyAction === "reconnect-onebot" ? (
+                              <Loader2Icon className="size-3 animate-spin" />
+                            ) : (
+                              <RefreshCwIcon className="size-3" />
+                            )}
+                            立即重连 OneBot
+                          </Button>
+                        ) : null}
+                      </div>
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        {status?.wsConnected
+                          ? "OneBot v11 实时链路正常（内置心跳保活与断线自动重连），可在右侧配置主秘书路由或发起本地环回自测。"
+                          : "NeroNet 已在线但 OneBot 通道暂未连上，点击「立即重连 OneBot」或等待 3 秒自动恢复。"}
+                      </p>
+                    </div>
+                  </div>
+                ) : qr?.imageDataUrl ? (
+                  <div className="flex w-full flex-col items-center gap-2.5">
+                    <button
+                      type="button"
+                      data-qq-qr-zoom-trigger="true"
+                      aria-label="点击放大查看并操作虚拟屏登录画面"
+                      onClick={() => {
+                        setQrLightboxZoomed(false);
+                        setQrLightboxOpen(true);
+                      }}
+                      className="group relative inline-flex max-w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-black/90 p-1 shadow-sm transition-all duration-150 hover:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    >
+                      <img
+                        src={qr.imageDataUrl}
+                        alt="QQ 扫码登录画面"
+                        className="max-h-72 max-w-full rounded-lg object-contain transition-transform duration-200 group-hover:scale-[1.015]"
+                        draggable={false}
+                      />
+                      <span className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white/95 shadow backdrop-blur-sm transition-opacity duration-150 group-hover:bg-primary/90">
+                        <Maximize2Icon className="size-3" />
+                        {activeMode === "wsl-linux" ? "点击放大并操作虚拟屏" : "点击放大查看"}
+                      </span>
+                    </button>
+                    <p className="text-xs text-foreground">{qr.message}</p>
+                    {qr.hintAutoLogin ? (
+                      <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-400">
+                        提示：点击上方虚拟屏放大后，可直接点击画面勾选「自动登录」或点击过期二维码刷新图标，重启后即可免扫码自动重连。
+                      </p>
                     ) : null}
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    {status?.wsConnected
-                      ? "OneBot v11 实时链路正常（内置心跳保活与断线自动重连），可在右侧测试私聊主秘书或群聊隔离转发。"
-                      : "NeroNet 已在线但 OneBot 通道暂未连上，点击「立即重连 OneBot」或等待 3 秒自动恢复。"}
-                  </p>
-                </div>
-              ) : qr?.imageDataUrl ? (
-                <div className="flex w-full flex-col items-center gap-2.5">
-                  <button
-                    type="button"
-                    data-qq-qr-zoom-trigger="true"
-                    aria-label="点击放大查看并操作虚拟屏登录画面"
-                    onClick={() => {
-                      setQrLightboxZoomed(false);
-                      setQrLightboxOpen(true);
-                    }}
-                    className="group relative inline-flex max-w-full cursor-zoom-in items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-black/90 p-1 shadow-sm transition-all duration-150 hover:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  >
-                    <img
-                      src={qr.imageDataUrl}
-                      alt="QQ 扫码登录画面"
-                      className="max-h-80 max-w-full rounded-lg object-contain transition-transform duration-200 group-hover:scale-[1.015]"
-                      draggable={false}
-                    />
-                    <span className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-black/75 px-2.5 py-1 text-[11px] font-medium text-white/95 shadow backdrop-blur-sm transition-opacity duration-150 group-hover:bg-primary/90">
-                      <Maximize2Icon className="size-3" />
-                      {activeMode === "wsl-linux" ? "点击放大并操作虚拟屏" : "点击放大查看"}
-                    </span>
-                  </button>
-                  <p className="text-xs text-foreground">{qr.message}</p>
-                  {qr.hintAutoLogin ? (
-                    <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-400">
-                      提示：点击上方虚拟屏放大后，可直接点击画面勾选「自动登录」或点击过期二维码刷新图标，重启后即可免扫码自动重连。
-                    </p>
-                  ) : null}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-2 py-6">
-                  <QrCodeIcon className="size-10 text-muted-foreground/60" />
-                  <div className="text-xs font-medium text-foreground">
-                    {qr?.message ?? "点击上方「启动实例」后即可在此同步扫码登录界面。"}
+                ) : (
+                  <div className="flex w-full items-center gap-3 py-2 text-left">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-muted/30 text-muted-foreground">
+                      <QrCodeIcon className="size-5" />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-xs font-semibold text-foreground">
+                        {qr?.message ?? "点击上方「启动实例」后即可在此同步扫码登录界面。"}
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        {activeMode === "win-local"
+                          ? "本机 QQ 模式：打开本机机器人 QQ 登录窗后点「刷新画面」可预览二维码，或在 QQ 窗口直接扫码完成挂载。"
+                          : activeMode === "win-isolated"
+                            ? "独立隔离模式：启动后会以沙箱目录拉起独立 QQ 并抓取其二维码窗口，登录成功后自动最小化隐藏。"
+                            : "WSL2 模式：启动后自动拉起 Xvfb 虚拟屏与 Linux QQ，点击「刷新画面」即可同步虚拟屏中的二维码。"}
+                      </p>
+                    </div>
                   </div>
-                  <p className="max-w-md text-[11px] text-muted-foreground">
-                    {activeMode === "win-local"
-                      ? "本机 QQ 模式：打开本机机器人 QQ 登录窗后点「刷新登录画面」可预览二维码，或在 QQ 窗口直接扫码完成挂载。"
-                      : activeMode === "win-isolated"
-                        ? "独立隔离模式：启动后会以沙箱目录拉起独立 QQ 并抓取其二维码窗口，登录成功后自动最小化隐藏。"
-                        : "WSL2 模式：启动后自动拉起 Xvfb 虚拟屏与 Linux QQ，点击「刷新登录画面」即可同步虚拟屏中的二维码。"}
-                  </p>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            </section>
 
-            {/* Penetrated NeroNet Management Console & Copyable Credentials Card */}
+            {/* Card 2: Penetrated NeroNet Management Console & Copyable Credentials */}
             {shouldShowConsoleCard ? (
-              <div
+              <section
                 data-qq-webui-console-card="true"
-                className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5 text-xs"
+                className="pmx-step-card flex flex-col gap-3 rounded-2xl border-primary/30 p-4 text-xs"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-semibold text-foreground">
-                    <GlobeIcon className="size-4 text-primary" />
-                    <span>NeroNet 管理控制台</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2 font-semibold text-foreground">
+                    <GlobeIcon className="size-4 shrink-0 text-primary" />
+                    <span className="truncate text-sm">NeroNet 管理控制台</span>
                     {effectiveConsoleViaTunnel ? (
-                      <span className="rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
-                        已穿透 WSL → 本机 Win
+                      <span
+                        title="已穿透 WSL → 本机 Windows 127.0.0.1 访问"
+                        className="shrink-0 whitespace-nowrap rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[10px] font-medium text-emerald-400"
+                      >
+                        WSL 穿透
                       </span>
                     ) : null}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <Button
                       size="xs"
                       variant="ghost"
                       disabled={loadingWebUiCreds}
+                      className="whitespace-nowrap"
                       onClick={() => void loadWebUiCredentials()}
                     >
                       <RefreshCwIcon className={cn("size-3", loadingWebUiCreds && "animate-spin")} />
@@ -1974,7 +2004,7 @@ export function QqBotPluginWorkspace() {
                         href={effectiveConsoleLocalUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex h-6 items-center gap-1 rounded-md border border-primary/40 bg-primary px-2.5 text-[11px] font-medium text-primary-foreground shadow-xs transition-transform hover:opacity-95 active:scale-[0.98]"
+                        className="inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-primary/40 bg-primary px-2.5 text-[11px] font-medium text-primary-foreground shadow-xs transition-transform hover:opacity-95 active:scale-[0.98]"
                       >
                         <ExternalLinkIcon className="size-3" />
                         打开控制台
@@ -1983,60 +2013,63 @@ export function QqBotPluginWorkspace() {
                   </div>
                 </div>
 
-                <div className="space-y-2">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {/* Penetrated Windows Console URL */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/60 px-2.5 py-2">
-                    <div className="min-w-0">
-                      <div className="text-[10px] text-muted-foreground">
-                        本机访问地址{effectiveConsoleViaTunnel ? "（Windows 穿透代理，自动映射 WSL 5099）" : ""}
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/55 px-2.5 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[10px] text-muted-foreground">
+                        {effectiveConsoleViaTunnel ? "本机穿透地址（映射 WSL 5099）" : "本机访问地址"}
                       </div>
-                      <div className="truncate font-mono text-xs text-foreground select-text">
-                        {effectiveConsoleLocalUrl ?? "启动就绪后自动生成本机穿透地址…"}
+                      <div className="mt-0.5 truncate font-mono text-xs text-foreground select-text">
+                        {effectiveConsoleLocalUrl ?? "启动就绪后自动生成…"}
                       </div>
                     </div>
                     {effectiveConsoleLocalUrl ? (
                       <Button
                         size="xs"
                         variant="outline"
+                        className="shrink-0 whitespace-nowrap"
                         onClick={() => void copyTextWithToast("控制台地址", effectiveConsoleLocalUrl)}
                       >
                         <CopyIcon className="size-3" />
-                        复制地址
+                        复制
                       </Button>
                     ) : null}
                   </div>
 
                   {/* Login Username / Bot QQ Hint */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/60 px-2.5 py-2">
-                    <div className="min-w-0">
-                      <div className="text-[10px] text-muted-foreground">登录用户名 / 机器人账号</div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-foreground">
-                        <span>{effectiveConsoleUsernameHint}</span>
-                        {effectiveConsoleBotUin ? (
-                          <span className="rounded border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] select-text">
-                            QQ: {effectiveConsoleBotUin}
-                          </span>
-                        ) : null}
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/55 px-2.5 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[10px] text-muted-foreground">
+                        {effectiveConsoleUsernameHint}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1.5 font-mono text-xs text-foreground select-text">
+                        <span className="truncate">
+                          {effectiveConsoleBotUin ? `QQ: ${effectiveConsoleBotUin}` : "待识别机器人 QQ"}
+                        </span>
                       </div>
                     </div>
                     {effectiveConsoleBotUin ? (
                       <Button
                         size="xs"
                         variant="outline"
+                        className="shrink-0 whitespace-nowrap"
                         onClick={() => void copyTextWithToast("机器人 QQ 号", effectiveConsoleBotUin)}
                       >
                         <CopyIcon className="size-3" />
-                        复制 QQ 号
+                        复制 QQ
                       </Button>
                     ) : null}
                   </div>
 
-                  {/* Initial Management Password */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/60 px-2.5 py-2">
+                  {/* Initial Management Password (Full Row) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/55 px-2.5 py-2 sm:col-span-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                        <KeyRoundIcon className="size-3" />
-                        <span>初始管理密码（直接粘贴至控制台「管理密码」框即可登录）</span>
+                        <KeyRoundIcon className="size-3 shrink-0" />
+                        <span className="truncate">
+                          初始管理密码（直接粘贴至控制台「管理密码」框即可登录）
+                        </span>
                       </div>
                       {webUiCredentials?.initialPassword ? (
                         <div className="mt-0.5 truncate font-mono text-xs text-foreground select-text">
@@ -2046,13 +2079,13 @@ export function QqBotPluginWorkspace() {
                         </div>
                       ) : effectiveConsolePasswordChanged ? (
                         <div className="mt-0.5 text-[11px] text-muted-foreground">
-                          你已修改为自定义管理密码（初始密码文件已由 NeroNet 自动删除）。
+                          已修改为自定义管理密码（初始密码文件已由 NeroNet 自动删除）。
                         </div>
                       ) : (
                         <div className="mt-0.5 text-[11px] text-muted-foreground">
                           {loadingWebUiCreds
                             ? "正在读取 NeroNet 初始密码…"
-                            : "尚未生成初始密码（首次登录 QQ 就绪后将自动显示，可点右上角「刷新凭证」）。"}
+                            : "尚未生成初始密码（首次登录 QQ 就绪后自动显示，可点右上角「刷新凭证」）。"}
                         </div>
                       )}
                     </div>
@@ -2061,6 +2094,7 @@ export function QqBotPluginWorkspace() {
                         <Button
                           size="xs"
                           variant="ghost"
+                          className="whitespace-nowrap"
                           aria-label={showInitialPassword ? "隐藏初始密码" : "显示初始密码"}
                           onClick={() => setShowInitialPassword((prev) => !prev)}
                         >
@@ -2074,6 +2108,7 @@ export function QqBotPluginWorkspace() {
                         <Button
                           size="xs"
                           variant="outline"
+                          className="whitespace-nowrap"
                           onClick={() =>
                             void copyTextWithToast("初始管理密码", webUiCredentials.initialPassword!)
                           }
@@ -2085,247 +2120,289 @@ export function QqBotPluginWorkspace() {
                     ) : null}
                   </div>
                 </div>
-              </div>
+              </section>
             ) : null}
 
-            {/* Mode-Specific Controls */}
-            {activeMode === "win-local" ? (
-              <div className="space-y-2.5 border-t border-border/50 pt-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-foreground">
-                    本机 QQ 进程列表（防误接个人主号）
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    BotPid: {settings?.winLocalBotPid ?? "自动"} · 保护主号 AdminPid:{" "}
-                    {settings?.winLocalAdminPid ?? "未设置"}
-                  </span>
-                </div>
-                {envReport && envReport.runningQqProcesses.length > 0 ? (
-                  <div className="space-y-1.5">
-                    {envReport.runningQqProcesses.map((proc) => {
-                      const isBot = settings?.winLocalBotPid === proc.pid;
-                      const isAdmin = settings?.winLocalAdminPid === proc.pid;
-                      return (
-                        <div
-                          key={proc.pid}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/40 px-3 py-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <div className="font-mono font-medium text-foreground">
+            {/* Card 3: Mode-Specific Runtime Environment */}
+            <section className="pmx-step-card flex flex-col gap-3 rounded-2xl p-4">
+              {activeMode === "win-local" ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      本机 QQ 进程列表（防误接个人主号）
+                    </span>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      BotPid: {settings?.winLocalBotPid ?? "自动"} · 主号保护:{" "}
+                      {settings?.winLocalAdminPid ?? "未设"}
+                    </span>
+                  </div>
+                  {envReport && envReport.runningQqProcesses.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {envReport.runningQqProcesses.map((proc) => {
+                        const isBot = settings?.winLocalBotPid === proc.pid;
+                        const isAdmin = settings?.winLocalAdminPid === proc.pid;
+                        return (
+                          <div
+                            key={proc.pid}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/45 px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0 font-mono font-medium text-foreground">
                               PID {proc.pid}{" "}
                               <span className="font-sans text-muted-foreground">
                                 {proc.windowTitle || "QQNT 进程"} ({proc.memoryMb} MB)
                               </span>
                             </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <Button
+                                size="xs"
+                                variant={isBot ? "default" : "outline"}
+                                onClick={() =>
+                                  void handleSetWinPids({
+                                    winLocalBotPid: isBot ? null : proc.pid,
+                                  })
+                                }
+                              >
+                                {isBot ? "已设为机器人" : "设为机器人"}
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant={isAdmin ? "secondary" : "ghost"}
+                                onClick={() =>
+                                  void handleSetWinPids({
+                                    winLocalAdminPid: isAdmin ? null : proc.pid,
+                                  })
+                                }
+                              >
+                                {isAdmin ? "已保护为主号" : "排除(主号)"}
+                              </Button>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1.5">
-                            <Button
-                              size="xs"
-                              variant={isBot ? "default" : "outline"}
-                              onClick={() =>
-                                void handleSetWinPids({
-                                  winLocalBotPid: isBot ? null : proc.pid,
-                                })
-                              }
-                            >
-                              {isBot ? "已设为机器人" : "设为机器人"}
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant={isAdmin ? "secondary" : "ghost"}
-                              onClick={() =>
-                                void handleSetWinPids({
-                                  winLocalAdminPid: isAdmin ? null : proc.pid,
-                                })
-                              }
-                            >
-                              {isAdmin ? "已保护为主号" : "排除(主号)"}
-                            </Button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    当前未检测到运行中的 Windows QQ 进程；请先启动并登录机器人 QQ，再点击「刷新探测」。
-                  </p>
-                )}
-              </div>
-            ) : null}
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      当前未检测到运行中的 Windows QQ 进程；请先启动并登录机器人 QQ，再点击「刷新探测」。
+                    </p>
+                  )}
+                </>
+              ) : null}
 
-            {activeMode === "win-isolated" ? (
-              <div className="space-y-3 border-t border-border/50 pt-3">
-                <div className="text-xs font-semibold text-foreground">
-                  Windows 沙箱隔离参数（无 WSL）
+              {activeMode === "win-isolated" ? (
+                <>
+                  <div className="text-xs font-semibold text-foreground">
+                    Windows 沙箱隔离参数（无 WSL）
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted-foreground">
+                      NTQQ 可执行文件路径（支持本机安装或便携副本）
+                    </label>
+                    <Input
+                      value={isolatedQqPath}
+                      onChange={(e) => setIsolatedQqPath(e.target.value)}
+                      placeholder="C:\Program Files\Tencent\QQNT\QQ.exe"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/45 px-3 py-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-medium text-foreground">登录成功后自动最小化隐藏隔离窗口</div>
+                      <div className="text-[11px] text-muted-foreground">
+                        启动时自动把已运行的个人 QQ PID 写入 -AdminPid 免疫名单
+                      </div>
+                    </div>
+                    <Switch
+                      checked={settings?.winIsolatedAutoHideOnReady !== false}
+                      onCheckedChange={(checked) =>
+                        void runAction("auto-hide", async () => {
+                          await postJson(`${API_BASE}/mode/settings`, {
+                            winIsolatedAutoHideOnReady: Boolean(checked),
+                          });
+                        })
+                      }
+                    />
+                  </div>
+                </>
+              ) : null}
+
+              {activeMode === "wsl-linux" ? (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                      <TerminalIcon className="size-3.5 text-primary" />
+                      <span>WSL2 Linux 隔离环境配置</span>
+                    </div>
+                    {envReport?.selectedWslReport ? (
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {envReport.selectedWslReport.distro}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-muted-foreground">目标 WSL 发行版</label>
+                      <Input
+                        value={wslDistroInput}
+                        onChange={(e) => setWslDistroInput(e.target.value)}
+                        placeholder={envReport?.wslDistros[0]?.name ?? "Ubuntu"}
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-muted-foreground">Xvfb 虚拟显示编号</label>
+                      <Input
+                        value={wslDisplayInput}
+                        onChange={(e) => setWslDisplayInput(e.target.value)}
+                        placeholder=":99"
+                        className="font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                  {envReport?.selectedWslReport ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          {
+                            label: "Node 24",
+                            value: envReport.selectedWslReport.nodeVersion ?? "缺失",
+                            ok: envReport.selectedWslReport.hasNode24,
+                          },
+                          {
+                            label: "Xvfb",
+                            value: envReport.selectedWslReport.hasXvfb ? "已就绪" : "缺失",
+                            ok: envReport.selectedWslReport.hasXvfb,
+                          },
+                          {
+                            label: "Linux QQ",
+                            value: envReport.selectedWslReport.hasLinuxQq ? "已安装" : "未安装",
+                            ok: envReport.selectedWslReport.hasLinuxQq,
+                          },
+                          {
+                            label: "截屏工具",
+                            value: envReport.selectedWslReport.hasCaptureTool ? "已就绪" : "缺失",
+                            ok: envReport.selectedWslReport.hasCaptureTool,
+                          },
+                          {
+                            label: "NeroNet Linux",
+                            value: envReport.selectedWslReport.hasNeroNet ? "已部署" : "未部署",
+                            ok: envReport.selectedWslReport.hasNeroNet,
+                          },
+                        ] as const
+                      ).map((chip) => (
+                        <span
+                          key={chip.label}
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px]",
+                            chip.ok
+                              ? "border-emerald-500/25 bg-emerald-500/8 text-foreground"
+                              : "border-amber-500/35 bg-amber-500/10 text-foreground",
+                          )}
+                        >
+                          <span className="text-muted-foreground">{chip.label}:</span>
+                          <b className={chip.ok ? "text-emerald-400" : "text-amber-400"}>
+                            {chip.value}
+                          </b>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
+            </section>
+          </div>
+
+          {/* Right Column: Chief Routing & Group Isolation + Independent Loopback Test Card */}
+          <div className="flex flex-col gap-4 xl:col-span-6">
+            {/* Card 4: Chief Secretary Routing & Physical Group Isolation */}
+            <section className="pmx-step-card flex flex-col gap-3.5 rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
+                  <ShieldCheckIcon className="size-4 shrink-0 text-emerald-400" />
+                  <span className="truncate">主秘书路由与群聊防泄密隔离</span>
                 </div>
+                <Button
+                  size="xs"
+                  disabled={busyAction !== null}
+                  className="shrink-0 whitespace-nowrap"
+                  onClick={() => void handleSaveOneBotConfig()}
+                >
+                  保存路由配置
+                </Button>
+              </div>
+
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3 py-2 text-xs leading-relaxed text-emerald-300/95">
+                物理记忆隔离：主人私聊直通主秘书槽位（
+                <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">
+                  private/chief
+                </code>
+                ）；群聊消息在 SQLite 查询底层硬编码绑定{" "}
+                <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">
+                  social/qq-group-&lt;gid&gt;
+                </code>
+                ，杜绝向群友泄露私密记忆与工作区上下文。
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div className="space-y-1">
-                  <label className="text-[11px] text-muted-foreground">
-                    NTQQ 可执行文件路径（支持本机安装或便携副本）
+                  <label className="text-[11px] font-medium text-muted-foreground">
+                    主人 QQ 号（私聊主秘书）
                   </label>
                   <Input
-                    value={isolatedQqPath}
-                    onChange={(e) => setIsolatedQqPath(e.target.value)}
-                    placeholder="C:\Program Files\Tencent\QQNT\QQ.exe"
+                    value={ownerQqId}
+                    onChange={(e) => setOwnerQqId(e.target.value)}
+                    placeholder="输入你的主号 QQ"
                     className="font-mono text-xs"
                   />
                 </div>
-                <div className="flex items-center justify-between rounded-lg border border-border/60 bg-background/40 px-3 py-2 text-xs">
-                  <div>
-                    <div className="font-medium text-foreground">登录成功后自动最小化隐藏隔离窗口</div>
-                    <div className="text-[11px] text-muted-foreground">
-                      启动时会自动把当前已运行的所有个人 QQ PID 写入 -AdminPid 免疫名单
-                    </div>
-                  </div>
-                  <Switch
-                    checked={settings?.winIsolatedAutoHideOnReady !== false}
-                    onCheckedChange={(checked) =>
-                      void runAction("auto-hide", async () => {
-                        await postJson(`${API_BASE}/mode/settings`, {
-                          winIsolatedAutoHideOnReady: Boolean(checked),
-                        });
-                      })
-                    }
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-muted-foreground">
+                    OneBot v11 WebSocket 地址
+                  </label>
+                  <Input
+                    value={wsUrl}
+                    onChange={(e) => setWsUrl(e.target.value)}
+                    placeholder="ws://127.0.0.1:3001"
+                    className="font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-1 sm:col-span-2">
+                  <label className="text-[11px] font-medium text-muted-foreground">
+                    授权群号白名单（逗号分隔；未在白名单内的群消息将直接丢弃）
+                  </label>
+                  <Input
+                    value={groupsText}
+                    onChange={(e) => setGroupsText(e.target.value)}
+                    placeholder="例如：123456789, 987654321"
+                    className="font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-1 sm:col-span-2">
+                  <label className="text-[11px] font-medium text-muted-foreground">
+                    OneBot Access Token（留空保持不变；
+                    {status?.config.hasAccessToken ? "当前已加密保存" : "当前未设置"}）
+                  </label>
+                  <Input
+                    type="password"
+                    value={accessTokenInput}
+                    onChange={(e) => setAccessTokenInput(e.target.value)}
+                    placeholder="可选：填入 NeroNet 管理界面生成的访问令牌"
+                    className="font-mono text-xs"
                   />
                 </div>
               </div>
-            ) : null}
+            </section>
 
-            {activeMode === "wsl-linux" ? (
-              <div className="space-y-3 border-t border-border/50 pt-3">
-                <div className="text-xs font-semibold text-foreground">WSL2 Linux 隔离环境配置</div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-muted-foreground">目标 WSL 发行版</label>
-                    <Input
-                      value={wslDistroInput}
-                      onChange={(e) => setWslDistroInput(e.target.value)}
-                      placeholder={envReport?.wslDistros[0]?.name ?? "Ubuntu"}
-                      className="font-mono text-xs"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-[11px] text-muted-foreground">Xvfb 虚拟显示编号</label>
-                    <Input
-                      value={wslDisplayInput}
-                      onChange={(e) => setWslDisplayInput(e.target.value)}
-                      placeholder=":99"
-                      className="font-mono text-xs"
-                    />
-                  </div>
+            {/* Card 5: Independent Local Loopback Self-Test */}
+            <section
+              data-qq-loopback-card="true"
+              className="pmx-step-card flex flex-col gap-3 rounded-2xl p-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <SendIcon className="size-3.5 text-primary" />
+                  <span>本地环回自测（免发真实 QQ 消息）</span>
                 </div>
-                {envReport?.selectedWslReport ? (
-                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-border/60 bg-background/40 p-2.5 text-[11px] sm:grid-cols-3">
-                    <span>
-                      Node 24:{" "}
-                      <b className={envReport.selectedWslReport.hasNode24 ? "text-emerald-400" : "text-amber-400"}>
-                        {envReport.selectedWslReport.nodeVersion ?? "缺失"}
-                      </b>
-                    </span>
-                    <span>
-                      Xvfb:{" "}
-                      <b className={envReport.selectedWslReport.hasXvfb ? "text-emerald-400" : "text-amber-400"}>
-                        {envReport.selectedWslReport.hasXvfb ? "已就绪" : "缺失"}
-                      </b>
-                    </span>
-                    <span>
-                      Linux QQ:{" "}
-                      <b className={envReport.selectedWslReport.hasLinuxQq ? "text-emerald-400" : "text-amber-400"}>
-                        {envReport.selectedWslReport.hasLinuxQq ? "已安装" : "未安装"}
-                      </b>
-                    </span>
-                    <span>
-                      截屏工具:{" "}
-                      <b className={envReport.selectedWslReport.hasCaptureTool ? "text-emerald-400" : "text-amber-400"}>
-                        {envReport.selectedWslReport.hasCaptureTool ? "已就绪" : "缺 scrot / imagemagick"}
-                      </b>
-                    </span>
-                    <span>
-                      NeroNet Linux:{" "}
-                      <b className={envReport.selectedWslReport.hasNeroNet ? "text-emerald-400" : "text-amber-400"}>
-                        {envReport.selectedWslReport.hasNeroNet ? "已部署" : "未部署"}
-                      </b>
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </section>
-
-          {/* Right: Chief Routing, Group Isolation & Loopback */}
-          <section className="pmx-step-card flex flex-col gap-4 rounded-2xl p-5 xl:col-span-6">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <ShieldCheckIcon className="size-4 text-emerald-400" />
-                <span>主秘书路由与群聊防泄密隔离</span>
-              </div>
-              <Button
-                size="xs"
-                disabled={busyAction !== null}
-                onClick={() => void handleSaveOneBotConfig()}
-              >
-                保存路由配置
-              </Button>
-            </div>
-
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-300/95">
-              物理记忆隔离保障：主人私聊直通主秘书槽位（`private/chief`）；群聊消息在 SQLite 查询底层硬编码绑定{" "}
-              <code className="rounded bg-black/20 px-1 py-0.5 font-mono text-[11px]">
-                social/qq-group-&lt;gid&gt;
-              </code>
-              ，物理杜绝向群友泄露私密记忆与工作区上下文。
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground">主人 QQ 号（私聊主秘书）</label>
-                <Input
-                  value={ownerQqId}
-                  onChange={(e) => setOwnerQqId(e.target.value)}
-                  placeholder="输入你的主号 QQ"
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground">OneBot v11 WebSocket 地址</label>
-                <Input
-                  value={wsUrl}
-                  onChange={(e) => setWsUrl(e.target.value)}
-                  placeholder="ws://127.0.0.1:3001"
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div className="space-y-1 sm:col-span-2">
-                <label className="text-[11px] font-medium text-muted-foreground">
-                  授权群号白名单（逗号分隔；未在白名单内的群消息将直接丢弃）
-                </label>
-                <Input
-                  value={groupsText}
-                  onChange={(e) => setGroupsText(e.target.value)}
-                  placeholder="例如：123456789, 987654321"
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div className="space-y-1 sm:col-span-2">
-                <label className="text-[11px] font-medium text-muted-foreground">
-                  OneBot Access Token（留空保持不变；
-                  {status?.config.hasAccessToken ? "当前已加密保存" : "当前未设置"}）
-                </label>
-                <Input
-                  type="password"
-                  value={accessTokenInput}
-                  onChange={(e) => setAccessTokenInput(e.target.value)}
-                  placeholder="可选：填入 NeroNet 管理界面生成的访问令牌"
-                  className="font-mono text-xs"
-                />
-              </div>
-            </div>
-
-            {/* Loopback Test Box */}
-            <div className="mt-auto space-y-2.5 border-t border-border/50 pt-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-foreground">本地环回自测（免发真实 QQ 消息）</span>
-                <div className="flex items-center gap-1">
+                <div className="flex shrink-0 items-center gap-1">
                   <Button
                     size="xs"
                     variant={loopbackType === "private" ? "default" : "outline"}
@@ -2361,6 +2438,7 @@ export function QqBotPluginWorkspace() {
                   size="sm"
                   variant="outline"
                   disabled={busyAction !== null}
+                  className="shrink-0 whitespace-nowrap"
                   onClick={() => void handleRunLoopback()}
                 >
                   <SendIcon className="size-3.5" />
@@ -2368,81 +2446,111 @@ export function QqBotPluginWorkspace() {
                 </Button>
               </div>
               {loopbackResult ? (
-                <pre className="max-h-32 overflow-auto rounded-lg border border-border/60 bg-background/60 p-2.5 font-mono text-[11px] text-muted-foreground">
+                <pre className="max-h-36 overflow-auto rounded-lg border border-border/60 bg-background/60 p-2.5 font-mono text-[11px] text-muted-foreground">
                   {loopbackResult}
                 </pre>
-              ) : null}
-            </div>
-          </section>
+              ) : (
+                <div className="rounded-lg border border-dashed border-border/60 bg-background/35 px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground">
+                  {loopbackType === "private"
+                    ? "发送后将在本地回放一条来自「主人 QQ」的私聊消息，验证直通主秘书槽位与 private/chief 记忆上下文，不触发任何真实 QQ 发信。"
+                    : "发送后将在本地回放一条群聊 @机器人 消息，验证白名单校验与 social/qq-group-<gid> 物理隔离，不触发任何真实 QQ 发信。"}
+                </div>
+              )}
+            </section>
+          </div>
         </div>
 
         {/* Live Runtime Logs Console */}
-        <section className="pmx-step-card rounded-2xl p-5">
+        <section className="pmx-step-card rounded-2xl p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
               <TerminalIcon className="size-4 text-primary" />
               <span>运行日志（已自动脱敏令牌）</span>
               <span className="font-mono text-xs text-muted-foreground">({filteredLogs.length})</span>
             </div>
-            <div className="flex items-center gap-1.5">
-              {(["all", "info", "warn", "error"] as const).map((lvl) => (
-                <Button
-                  key={lvl}
-                  size="xs"
-                  variant={logLevelFilter === lvl ? "default" : "ghost"}
-                  onClick={() => setLogLevelFilter(lvl)}
-                >
-                  {lvl === "all" ? "全部" : lvl.toUpperCase()}
-                </Button>
-              ))}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!logsCollapsed ? (
+                <>
+                  {(["all", "info", "warn", "error"] as const).map((lvl) => (
+                    <Button
+                      key={lvl}
+                      size="xs"
+                      variant={logLevelFilter === lvl ? "default" : "ghost"}
+                      onClick={() => setLogLevelFilter(lvl)}
+                    >
+                      {lvl === "all" ? "全部" : lvl.toUpperCase()}
+                    </Button>
+                  ))}
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busyAction !== null}
+                    onClick={() =>
+                      void runAction("clear-logs", async () => {
+                        await postJson(`${API_BASE}/logs/clear`, {});
+                      })
+                    }
+                  >
+                    <Trash2Icon className="size-3.5" />
+                    清空
+                  </Button>
+                </>
+              ) : null}
               <Button
                 size="xs"
-                variant="outline"
-                disabled={busyAction !== null}
-                onClick={() =>
-                  void runAction("clear-logs", async () => {
-                    await postJson(`${API_BASE}/logs/clear`, {});
-                  })
-                }
+                variant="ghost"
+                aria-expanded={!logsCollapsed}
+                onClick={() => setLogsCollapsed((prev) => !prev)}
               >
-                <Trash2Icon className="size-3.5" />
-                清空
+                {logsCollapsed ? (
+                  <>
+                    <ChevronDownIcon className="size-3.5" />
+                    展开日志
+                  </>
+                ) : (
+                  <>
+                    <ChevronUpIcon className="size-3.5" />
+                    收起
+                  </>
+                )}
               </Button>
             </div>
           </div>
-          <div className="mt-3 max-h-56 overflow-auto rounded-xl border border-border/60 bg-background/60 p-3 font-mono text-[11px] leading-5">
-            {filteredLogs.length === 0 ? (
-              <div className="text-muted-foreground">暂无运行日志。</div>
-            ) : (
-              filteredLogs.map((entry) => (
-                <div key={entry.id} className="flex gap-2">
-                  <span className="shrink-0 text-muted-foreground/70 tabular-nums">
-                    {new Date(entry.timestamp).toLocaleTimeString()}
-                  </span>
-                  <span
-                    className={cn(
-                      "w-11 shrink-0 uppercase",
-                      entry.level === "error"
-                        ? "text-destructive"
-                        : entry.level === "warn"
-                          ? "text-amber-400"
-                          : "text-emerald-400/90",
-                    )}
-                  >
-                    {entry.level}
-                  </span>
-                  <span className="shrink-0 text-primary/80">[{entry.source}]</span>
-                  <span className="min-w-0 break-all text-foreground/90">{entry.message}</span>
-                </div>
-              ))
-            )}
-          </div>
+          {!logsCollapsed ? (
+            <div className="mt-3 max-h-44 overflow-auto rounded-xl border border-border/60 bg-background/60 p-3 font-mono text-[11px] leading-5">
+              {filteredLogs.length === 0 ? (
+                <div className="text-muted-foreground">暂无运行日志。</div>
+              ) : (
+                filteredLogs.map((entry) => (
+                  <div key={entry.id} className="flex gap-2">
+                    <span className="shrink-0 text-muted-foreground/70 tabular-nums">
+                      {new Date(entry.timestamp).toLocaleTimeString()}
+                    </span>
+                    <span
+                      className={cn(
+                        "w-11 shrink-0 uppercase",
+                        entry.level === "error"
+                          ? "text-destructive"
+                          : entry.level === "warn"
+                            ? "text-amber-400"
+                            : "text-emerald-400/90",
+                      )}
+                    >
+                      {entry.level}
+                    </span>
+                    <span className="shrink-0 text-primary/80">[{entry.source}]</span>
+                    <span className="min-w-0 break-all text-foreground/90">{entry.message}</span>
+                  </div>
+                ))
+              )}
+            </div>
+          ) : null}
         </section>
 
         {/* Open-Source Attribution & Thanks Card */}
         <section
           data-qq-attribution-card="true"
-          className="pmx-step-card rounded-2xl p-5"
+          className="pmx-step-card rounded-2xl px-4 py-3.5"
         >
           <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <HeartHandshakeIcon className="size-4 text-primary" />
