@@ -1535,6 +1535,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
             showRunner
             runnerPreference={reasoningSliderConfig?.preference}
             runnerSizePercent={reasoningSliderConfig?.runnerSizePercent}
+            deepseekDefaultRunner={reasoningSliderConfig?.deepseekDefaultRunner}
             compact
             onChange={handleSliderEffortChange}
           />

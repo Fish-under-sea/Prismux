@@ -1248,6 +1248,7 @@ function ComposerUnifiedOptionsFooterBody(props: {
             showRunner
             runnerPreference={reasoningSliderConfig?.preference}
             runnerSizePercent={reasoningSliderConfig?.runnerSizePercent}
+            deepseekDefaultRunner={reasoningSliderConfig?.deepseekDefaultRunner}
             compact
             ariaLabel={gt("Reasoning effort")}
             onChange={handleSliderChange}

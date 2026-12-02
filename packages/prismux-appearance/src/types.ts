@@ -1,4 +1,7 @@
-import type { ReasoningRunnerPreference } from "./reasoningEffort/modelThemeMeta.js";
+import type {
+  DeepSeekDefaultRunner,
+  ReasoningRunnerPreference,
+} from "./reasoningEffort/modelThemeMeta.js";
 
 export type ThemeMode = "light" | "dark" | "glass";
 
@@ -34,6 +37,8 @@ export interface ReasoningSliderConfig {
   preference: ReasoningRunnerPreference;
   /** Runner visual scale percentage (50–125, step 5, default 100). */
   runnerSizePercent: number;
+  /** Default DeepSeek runner outfit used when `preference === 'auto'` matches DeepSeek ('deepseek' | 'deepseek-winter', default 'deepseek'). */
+  deepseekDefaultRunner?: DeepSeekDefaultRunner;
 }
 
 export interface ThinkingIndicatorConfig {
@@ -594,6 +599,7 @@ export const DEFAULT_THINKING_INDICATOR_CONFIG: ThinkingIndicatorConfig = {
 export const DEFAULT_REASONING_SLIDER_CONFIG: ReasoningSliderConfig = {
   preference: "auto",
   runnerSizePercent: 100,
+  deepseekDefaultRunner: "deepseek",
 };
 
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {

@@ -43,6 +43,7 @@ import {
   detectReasoningModelAutoTarget,
   getCachedReasoningRunnerSprite,
   loadReasoningRunnerSprite,
+  normalizeDeepSeekDefaultRunner,
   normalizeReasoningRunnerPreference,
   normalizeReasoningRunnerSizePercent,
   REASONING_MODEL_THEME_META,
@@ -51,6 +52,7 @@ import {
   REASONING_RUNNER_LOOP_MS,
   REASONING_RUNNER_SIZE_LIMITS,
   resolveReasoningSliderAppearance,
+  type DeepSeekDefaultRunner,
   type ReasoningModelFamily,
   type ReasoningRunnerPreference,
 } from "./modelThemeMeta.js";
@@ -80,6 +82,8 @@ export interface PrismuxReasoningEffortSliderProps {
   readonly runnerPreference?: ReasoningRunnerPreference | undefined;
   /** Runner visual size percentage (50–125, step 5, default 100). */
   readonly runnerSizePercent?: number | undefined;
+  /** Default DeepSeek runner outfit when `runnerPreference === 'auto'` matches DeepSeek ('deepseek' | 'deepseek-winter'). */
+  readonly deepseekDefaultRunner?: DeepSeekDefaultRunner | undefined;
   /** Available discrete effort levels (string ids or option descriptors). Defaults to family preset. */
   readonly options?: readonly (string | ReasoningEffortOption)[] | undefined;
   /** Currently selected effort value. */
@@ -134,6 +138,7 @@ export function PrismuxReasoningEffortSlider({
   themeFamily,
   runnerPreference,
   runnerSizePercent = REASONING_RUNNER_SIZE_LIMITS.defaultPercent,
+  deepseekDefaultRunner,
   options,
   value,
   onChange,
@@ -164,9 +169,20 @@ export function PrismuxReasoningEffortSlider({
     return showRunner ? "auto" : "off";
   }, [runnerPreference, showRunner]);
 
+  const normalizedDeepSeekDefault = useMemo<DeepSeekDefaultRunner>(
+    () => normalizeDeepSeekDefaultRunner(deepseekDefaultRunner),
+    [deepseekDefaultRunner],
+  );
+
   const resolvedAppearance = useMemo(
-    () => resolveReasoningSliderAppearance(effectivePreference, detectedFamily, autoTarget.runner),
-    [autoTarget.runner, detectedFamily, effectivePreference],
+    () =>
+      resolveReasoningSliderAppearance(
+        effectivePreference,
+        detectedFamily,
+        autoTarget.runner,
+        normalizedDeepSeekDefault,
+      ),
+    [autoTarget.runner, detectedFamily, effectivePreference, normalizedDeepSeekDefault],
   );
 
   const activeFamily = resolvedAppearance.family;

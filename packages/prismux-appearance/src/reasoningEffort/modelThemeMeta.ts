@@ -25,6 +25,13 @@ export type ReasoningModelFamily =
 
 export type ReasoningRunnerPreference = ReasoningRunnerId | 'auto' | 'off';
 
+export type DeepSeekDefaultRunner = 'deepseek' | 'deepseek-winter';
+
+export function normalizeDeepSeekDefaultRunner(raw: unknown): DeepSeekDefaultRunner {
+  if (raw === 'deepseek-winter' || raw === 'winter') return 'deepseek-winter';
+  return 'deepseek';
+}
+
 export interface ReasoningRunnerDescriptor {
   readonly id: ReasoningRunnerId;
   readonly family: ReasoningModelFamily;
@@ -119,20 +126,33 @@ export function normalizeReasoningRunnerSizePercent(raw: unknown): number {
 }
 
 /**
- * Resolve the effective track/trail family and runner character given user preference and
+ * Resolve the effective track/trail family and runner character given user preference,
  * detected model family (`off` = plain orb, `auto` = model default or unadapted fallback runner,
- * or fixed runner id).
+ * or fixed runner id), and optional DeepSeek default outfit ('deepseek' | 'deepseek-winter').
  */
 export function resolveReasoningSliderAppearance(
   preference: ReasoningRunnerPreference,
   modelFamily: ReasoningModelFamily,
   autoRunnerFallback?: ReasoningRunnerId | undefined,
+  deepseekDefaultRunner?: DeepSeekDefaultRunner | undefined,
 ): { readonly family: ReasoningModelFamily; readonly runner: ReasoningRunnerId | null } {
   if (preference === 'off') {
     return { family: modelFamily, runner: null };
   }
-  const runner: ReasoningRunnerId =
-    preference === 'auto' ? (autoRunnerFallback ?? modelFamily) : preference;
+  if (preference !== 'auto') {
+    return {
+      family: REASONING_RUNNER_FAMILY_MAP[preference],
+      runner: preference,
+    };
+  }
+  if (modelFamily === 'deepseek') {
+    const runner: ReasoningRunnerId =
+      deepseekDefaultRunner === 'deepseek-winter'
+        ? 'deepseek-winter'
+        : (autoRunnerFallback ?? 'deepseek');
+    return { family: 'deepseek', runner };
+  }
+  const runner: ReasoningRunnerId = autoRunnerFallback ?? modelFamily;
   return {
     family: REASONING_RUNNER_FAMILY_MAP[runner],
     runner,

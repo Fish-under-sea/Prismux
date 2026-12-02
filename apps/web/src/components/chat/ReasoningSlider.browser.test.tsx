@@ -152,6 +152,44 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
     expect(document.body.textContent).toContain("Qwen 娘");
     expect(document.body.textContent).not.toContain("千问娘");
 
+    // DeepSeek default outfit switcher toggles ordinary vs winter live in "Follow model" mode
+    const previewSlider = document.querySelector<HTMLElement>(
+      '[data-pmx-reasoning-slider-preview="1"] [data-pmx-reasoning-slider="1"]',
+    );
+    expect(previewSlider?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek");
+    expect(previewSlider?.querySelector('[data-pmx-re-speed="1"]')).not.toBeNull();
+    expect(previewSlider?.querySelector('[data-pmx-re-snow="1"]')).toBeNull();
+    expect(
+      document.querySelector('[data-pmx-deepseek-default-badge="deepseek"]'),
+    ).not.toBeNull();
+
+    const deepseekWinterDefaultRadio = document.querySelector<HTMLInputElement>(
+      '[data-pmx-deepseek-default="deepseek-winter"]',
+    );
+    expect(deepseekWinterDefaultRadio).not.toBeNull();
+    await userEvent.click(deepseekWinterDefaultRadio!);
+    expect(badge?.textContent).toBe("跟随模型 · 冬装 · 100%");
+    expect(onChangeSpy).toHaveBeenLastCalledWith({
+      preference: "auto",
+      runnerSizePercent: 100,
+      deepseekDefaultRunner: "deepseek-winter",
+    });
+    expect(previewSlider?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek-winter");
+    expect(previewSlider?.querySelector('[data-pmx-re-snow="1"]')).not.toBeNull();
+    expect(previewSlider?.querySelector('[data-pmx-re-speed="1"]')).toBeNull();
+    expect(
+      document.querySelector('[data-pmx-deepseek-default-badge="deepseek-winter"]'),
+    ).not.toBeNull();
+
+    // Switch DeepSeek default back to ordinary runner
+    const deepseekPlainDefaultRadio = document.querySelector<HTMLInputElement>(
+      '[data-pmx-deepseek-default="deepseek"]',
+    );
+    expect(deepseekPlainDefaultRadio).not.toBeNull();
+    await userEvent.click(deepseekPlainDefaultRadio!);
+    expect(badge?.textContent).toBe("跟随模型 · 100%");
+    expect(previewSlider?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek");
+
     const winterRadio = document.querySelector<HTMLInputElement>(
       '[data-pmx-reasoning-choice="deepseek-winter"]',
     );
@@ -161,12 +199,10 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
     expect(onChangeSpy).toHaveBeenLastCalledWith({
       preference: "deepseek-winter",
       runnerSizePercent: 100,
+      deepseekDefaultRunner: "deepseek",
     });
 
     // Preview slider updates immediately when fixed to deepseek-winter without touching any chat thread
-    const previewSlider = document.querySelector<HTMLElement>(
-      '[data-pmx-reasoning-slider-preview="1"] [data-pmx-reasoning-slider="1"]',
-    );
     expect(previewSlider?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek-winter");
 
     // Switching to plain-orb mode disables the size slider with explicit Chinese note
@@ -180,7 +216,7 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
     expect(previewSlider?.getAttribute("data-pmx-re-runner")).toBe("0");
     expect(document.body.textContent).toContain("当前为普通光球模式，人物大小不适用");
 
-    // Reset button restores default { preference: 'auto', runnerSizePercent: 100 }
+    // Reset button restores default { preference: 'auto', runnerSizePercent: 100, deepseekDefaultRunner: 'deepseek' }
     const resetBtn = document.querySelector<HTMLButtonElement>(
       '[data-pmx-reasoning-slider-reset="1"]',
     );

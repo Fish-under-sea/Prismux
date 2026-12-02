@@ -20,9 +20,11 @@ import { normalizeReasoningSliderConfig } from './glassEngine.js';
 import {
   getCachedReasoningRunnerSprite,
   loadAllReasoningRunnerSprites,
+  normalizeDeepSeekDefaultRunner,
   REASONING_RUNNER_DESCRIPTORS,
   REASONING_RUNNER_FRAME_COUNT,
   REASONING_RUNNER_SIZE_LIMITS,
+  type DeepSeekDefaultRunner,
   type ReasoningModelFamily,
   type ReasoningRunnerPreference,
 } from './reasoningEffort/modelThemeMeta.js';
@@ -46,9 +48,12 @@ function resolveBadgeLabel(slider: ReasoningSliderConfig): string {
   if (slider.preference === 'off') {
     return '普通光球';
   }
+  const deepseekDefault = normalizeDeepSeekDefaultRunner(slider.deepseekDefaultRunner);
   const name =
     slider.preference === 'auto'
-      ? '跟随模型'
+      ? deepseekDefault === 'deepseek-winter'
+        ? '跟随模型 · 冬装'
+        : '跟随模型'
       : (REASONING_RUNNER_DESCRIPTORS.find((item) => item.id === slider.preference)?.labelZh ??
         slider.preference);
   return `${name} · ${slider.runnerSizePercent}%`;
@@ -65,6 +70,7 @@ export function ReasoningSliderCard({
     config.reasoningSlider,
     DEFAULT_REASONING_SLIDER_CONFIG,
   );
+  const deepseekDefaultRunner = normalizeDeepSeekDefaultRunner(sliderConfig.deepseekDefaultRunner);
   const [previewLevel, setPreviewLevel] = useState<string>('medium');
   const [sprites, setSprites] = useState<Partial<Record<ReasoningRunnerId, string>>>(() => {
     const initial: Partial<Record<ReasoningRunnerId, string>> = {};
@@ -76,6 +82,7 @@ export function ReasoningSliderCard({
   });
 
   const groupId = useId();
+  const deepseekDefaultGroupId = useId();
   const sizeInputId = useId();
   const previewHintId = useId();
   const pickerDescId = useId();
@@ -124,6 +131,13 @@ export function ReasoningSliderCard({
     [updateSlider],
   );
 
+  const handleSelectDeepSeekDefault = useCallback(
+    (nextDefault: DeepSeekDefaultRunner) => {
+      updateSlider({ deepseekDefaultRunner: nextDefault });
+    },
+    [updateSlider],
+  );
+
   const handleReset = useCallback(() => {
     onChange({
       ...config,
@@ -132,9 +146,12 @@ export function ReasoningSliderCard({
   }, [config, onChange]);
 
   const isPlainOrb = sliderConfig.preference === 'off';
+  const isFollowModel = sliderConfig.preference === 'auto';
   const isDefault =
     sliderConfig.preference === DEFAULT_REASONING_SLIDER_CONFIG.preference &&
-    sliderConfig.runnerSizePercent === DEFAULT_REASONING_SLIDER_CONFIG.runnerSizePercent;
+    sliderConfig.runnerSizePercent === DEFAULT_REASONING_SLIDER_CONFIG.runnerSizePercent &&
+    deepseekDefaultRunner ===
+      normalizeDeepSeekDefaultRunner(DEFAULT_REASONING_SLIDER_CONFIG.deepseekDefaultRunner);
 
   const badgeText = resolveBadgeLabel(sliderConfig);
 
@@ -145,7 +162,7 @@ export function ReasoningSliderCard({
           <div className="pmx-rs-preview-copy">
             <span className="pmx-rs-preview-title">实时试拖预览</span>
             <span id={previewHintId} className="pmx-rs-preview-hint">
-              在此拖动仅用于预览 16 帧加速、5 行流光拖尾与缩放效果，不会改动当前会话的推理强度。
+              在此拖动仅用于预览 16 帧加速、高速气流尾迹 / 冬装雪花与缩放效果，不会改动当前会话的推理强度。
             </span>
           </div>
           <button
@@ -198,6 +215,7 @@ export function ReasoningSliderCard({
             themeFamily={activeModelFamily}
             runnerPreference={sliderConfig.preference}
             runnerSizePercent={sliderConfig.runnerSizePercent}
+            deepseekDefaultRunner={deepseekDefaultRunner}
             options={PREVIEW_SAMPLE_STOPS}
             value={previewLevel}
             onChange={setPreviewLevel}
@@ -243,9 +261,66 @@ export function ReasoningSliderCard({
           })}
         </div>
 
+        {/* DeepSeek Default Outfit Switcher (Ordinary vs Winter Snowflake) */}
+        <div
+          className={[
+            'pmx-rs-deepseek-default',
+            isFollowModel ? 'is-active' : 'is-standby',
+          ].join(' ')}
+          data-pmx-deepseek-default-section="1"
+        >
+          <div className="pmx-rs-deepseek-default-copy">
+            <div className="pmx-rs-deepseek-default-title-row">
+              <span className="pmx-rs-deepseek-default-title">DeepSeek 默认形象</span>
+              <span className="pmx-rs-deepseek-default-tag">
+                {isFollowModel ? '跟随模型已生效' : '切回「跟随模型」时生效'}
+              </span>
+            </div>
+            <span className="pmx-rs-deepseek-default-note">
+              命中 DeepSeek 系列模型时，默认启用普通大肥鱼（海蓝音速尾迹）或冬装大肥鱼（六角晶体飘雪）。
+            </span>
+          </div>
+          <div
+            className="pmx-rs-deepseek-pills"
+            role="radiogroup"
+            aria-label="DeepSeek 默认形象"
+          >
+            {(
+              [
+                { id: 'deepseek', label: '普通 · 大肥鱼' },
+                { id: 'deepseek-winter', label: '冬装 · 六角飘雪' },
+              ] as const
+            ).map((opt) => {
+              const selected = deepseekDefaultRunner === opt.id;
+              return (
+                <label
+                  key={opt.id}
+                  className={['pmx-rs-deepseek-pill', selected ? 'is-selected' : '']
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  <input
+                    type="radio"
+                    name={deepseekDefaultGroupId}
+                    value={opt.id}
+                    checked={selected}
+                    data-pmx-deepseek-default={opt.id}
+                    onChange={() => handleSelectDeepSeekDefault(opt.id)}
+                  />
+                  <span>{opt.label}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="pmx-rs-runner-grid">
           {REASONING_RUNNER_DESCRIPTORS.map((runner) => {
             const checked = sliderConfig.preference === runner.id;
+            const isDeepSeekDefaultBadge =
+              isFollowModel &&
+              (runner.id === 'deepseek' || runner.id === 'deepseek-winter') &&
+              runner.id === deepseekDefaultRunner;
             const spriteUri = sprites[runner.id];
             const thumbStyle = spriteUri
               ? ({
@@ -264,6 +339,14 @@ export function ReasoningSliderCard({
                   onChange={() => handleSelectPreference(runner.id)}
                 />
                 <span className="pmx-rs-runner-card-body">
+                  {isDeepSeekDefaultBadge ? (
+                    <span
+                      className="pmx-rs-runner-default-pill"
+                      data-pmx-deepseek-default-badge={runner.id}
+                    >
+                      默认
+                    </span>
+                  ) : null}
                   <span
                     className="pmx-rs-runner-thumb"
                     data-pmx-runner-thumb={runner.id}

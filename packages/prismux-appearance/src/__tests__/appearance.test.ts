@@ -165,6 +165,7 @@ import {
   getReasoningEffortThumbInsetPx,
   isPhantomReasoningEffortOption,
   loadReasoningRunnerSprite,
+  normalizeDeepSeekDefaultRunner,
   normalizeReasoningEffortOptions,
   resolveEffortStopIndex,
   resolveReasoningEffortContinuousIndexFromPointer,
@@ -1444,11 +1445,42 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.ok(Math.abs(midBetween - 1.5) < 1e-9);
     assert.ok(Math.abs(computeReasoningEffortStopProgress(1.5, 5) - 0.375) < 1e-9);
 
-    // Preference resolution & unadapted model fallback to deepseek-winter (大肥鱼·冬装)
+    // Preference resolution, DeepSeek default runner switcher & unadapted model fallback
     const autoGrok = resolveReasoningSliderAppearance("auto", "grok");
     assert.deepEqual(autoGrok, { family: "grok", runner: "grok" });
     const autoUnadapted = resolveReasoningSliderAppearance("auto", "deepseek", "deepseek-winter");
     assert.deepEqual(autoUnadapted, { family: "deepseek", runner: "deepseek-winter" });
+    assert.equal(normalizeDeepSeekDefaultRunner("deepseek-winter"), "deepseek-winter");
+    assert.equal(normalizeDeepSeekDefaultRunner("deepseek"), "deepseek");
+    assert.equal(normalizeDeepSeekDefaultRunner("invalid"), "deepseek");
+    assert.equal(normalizeDeepSeekDefaultRunner(undefined), "deepseek");
+    const autoDeepSeekWinterDefault = resolveReasoningSliderAppearance(
+      "auto",
+      "deepseek",
+      "deepseek",
+      "deepseek-winter",
+    );
+    assert.deepEqual(autoDeepSeekWinterDefault, {
+      family: "deepseek",
+      runner: "deepseek-winter",
+    });
+    const autoDeepSeekPlainDefault = resolveReasoningSliderAppearance(
+      "auto",
+      "deepseek",
+      "deepseek",
+      "deepseek",
+    );
+    assert.deepEqual(autoDeepSeekPlainDefault, {
+      family: "deepseek",
+      runner: "deepseek",
+    });
+    const autoClaudeUnaffected = resolveReasoningSliderAppearance(
+      "auto",
+      "claude",
+      "claude",
+      "deepseek-winter",
+    );
+    assert.deepEqual(autoClaudeUnaffected, { family: "claude", runner: "claude" });
     const winterFixed = resolveReasoningSliderAppearance("deepseek-winter", "openai");
     assert.deepEqual(winterFixed, {
       family: "deepseek",
@@ -1459,14 +1491,35 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
 
     // Normalization, default size 100%, Qwen 娘 label & backward-compatible .wb-theme snapshot round-trip
     assert.equal(DEFAULT_REASONING_SLIDER_CONFIG.runnerSizePercent, 100);
+    assert.equal(DEFAULT_REASONING_SLIDER_CONFIG.deepseekDefaultRunner, "deepseek");
     assert.deepEqual(normalizeReasoningSliderConfig(undefined), DEFAULT_REASONING_SLIDER_CONFIG);
     assert.deepEqual(
       normalizeReasoningSliderConfig({ preference: "deepseek-winter", runnerSizePercent: 93 }),
-      { preference: "deepseek-winter", runnerSizePercent: 95 },
+      {
+        preference: "deepseek-winter",
+        runnerSizePercent: 95,
+        deepseekDefaultRunner: "deepseek",
+      },
     );
     assert.deepEqual(
-      normalizeReasoningSliderConfig({ preference: "invalid" as never, runnerSizePercent: 999 }),
-      { preference: "auto", runnerSizePercent: 125 },
+      normalizeReasoningSliderConfig({
+        preference: "auto",
+        runnerSizePercent: 100,
+        deepseekDefaultRunner: "deepseek-winter",
+      }),
+      {
+        preference: "auto",
+        runnerSizePercent: 100,
+        deepseekDefaultRunner: "deepseek-winter",
+      },
+    );
+    assert.deepEqual(
+      normalizeReasoningSliderConfig({
+        preference: "invalid" as never,
+        runnerSizePercent: 999,
+        deepseekDefaultRunner: "unknown" as never,
+      }),
+      { preference: "auto", runnerSizePercent: 125, deepseekDefaultRunner: "deepseek" },
     );
     const normalizedConfig = normalizeAppearanceConfig({
       reasoningSlider: { preference: "grok", runnerSizePercent: 80 },
@@ -1474,11 +1527,13 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.deepEqual(normalizedConfig.reasoningSlider, {
       preference: "grok",
       runnerSizePercent: 80,
+      deepseekDefaultRunner: "deepseek",
     });
     const exported = exportWbThemeSnapshot(normalizedConfig, { name: "Grok Runner Theme" });
     assert.deepEqual(exported.appearance.reasoningSlider, {
       preference: "grok",
       runnerSizePercent: 80,
+      deepseekDefaultRunner: "deepseek",
     });
     const reimported = importWbThemeSnapshot(
       serializeWbThemeSnapshot(normalizedConfig, { name: "Grok Runner Theme" }),
@@ -1488,10 +1543,30 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
       assert.deepEqual(reimported.snapshot.appearance.reasoningSlider, {
         preference: "grok",
         runnerSizePercent: 80,
+        deepseekDefaultRunner: "deepseek",
       });
     }
 
-    // ReasoningSliderCard SSR smoke test (renders live preview, size slider, Qwen 娘 & all 12 choices)
+    const winterDefaultConfig = normalizeAppearanceConfig({
+      reasoningSlider: {
+        preference: "auto",
+        runnerSizePercent: 100,
+        deepseekDefaultRunner: "deepseek-winter",
+      },
+    });
+    const winterReimported = importWbThemeSnapshot(
+      serializeWbThemeSnapshot(winterDefaultConfig, { name: "Winter DeepSeek Default Theme" }),
+    );
+    assert.equal(winterReimported.ok, true);
+    if (winterReimported.ok) {
+      assert.deepEqual(winterReimported.snapshot.appearance.reasoningSlider, {
+        preference: "auto",
+        runnerSizePercent: 100,
+        deepseekDefaultRunner: "deepseek-winter",
+      });
+    }
+
+    // ReasoningSliderCard SSR smoke test (renders live preview, size slider, DeepSeek default switcher, Qwen 娘 & all 12 choices)
     const html = renderToStaticMarkup(
       createElement(ReasoningSliderCard, {
         config: normalizedConfig,
@@ -1504,8 +1579,21 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.match(html, /data-pmx-reasoning-choice="off"/);
     assert.match(html, /data-pmx-reasoning-choice="deepseek-winter"/);
     assert.match(html, /data-pmx-reasoning-choice="grok"/);
+    assert.match(html, /data-pmx-deepseek-default="deepseek"/);
+    assert.match(html, /data-pmx-deepseek-default="deepseek-winter"/);
     assert.match(html, /Qwen 娘/);
     assert.doesNotMatch(html, /千问娘/);
+
+    const winterDefaultHtml = renderToStaticMarkup(
+      createElement(ReasoningSliderCard, {
+        config: winterDefaultConfig,
+        onChange: () => undefined,
+      }),
+    );
+    assert.match(winterDefaultHtml, /跟随模型 · 冬装 · 100%/);
+    assert.match(winterDefaultHtml, /data-pmx-deepseek-default-badge="deepseek-winter"/);
+    assert.match(winterDefaultHtml, /data-pmx-re-snow="1"/);
+    assert.doesNotMatch(winterDefaultHtml, /data-pmx-re-speed="1"/);
   });
 
   it("delivers 100% full-bleed track fill at Max, zero-gap edge-clamped mascot geometry & aligned pointer drag math across all stop counts (N=2..7)", () => {

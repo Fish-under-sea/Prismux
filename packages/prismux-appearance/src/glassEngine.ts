@@ -38,6 +38,7 @@ import {
   type ThinkingIndicatorMode,
 } from "./types.js";
 import {
+  normalizeDeepSeekDefaultRunner,
   normalizeReasoningRunnerPreference,
   normalizeReasoningRunnerSizePercent,
 } from "./reasoningEffort/modelThemeMeta.js";
@@ -560,6 +561,7 @@ export function normalizeReasoningSliderConfig(
   const src = raw && typeof raw === "object" ? raw : {};
   const fallbackPref = normalizeReasoningRunnerPreference(base.preference);
   const fallbackSize = normalizeReasoningRunnerSizePercent(base.runnerSizePercent);
+  const fallbackDeepSeek = normalizeDeepSeekDefaultRunner(base.deepseekDefaultRunner);
   return {
     preference:
       src.preference !== undefined
@@ -569,6 +571,10 @@ export function normalizeReasoningSliderConfig(
       src.runnerSizePercent !== undefined
         ? normalizeReasoningRunnerSizePercent(src.runnerSizePercent)
         : fallbackSize,
+    deepseekDefaultRunner:
+      src.deepseekDefaultRunner !== undefined
+        ? normalizeDeepSeekDefaultRunner(src.deepseekDefaultRunner)
+        : fallbackDeepSeek,
   };
 }
 
