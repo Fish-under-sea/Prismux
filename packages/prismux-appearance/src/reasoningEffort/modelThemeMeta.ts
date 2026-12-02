@@ -127,8 +127,12 @@ export function normalizeReasoningRunnerSizePercent(raw: unknown): number {
 
 /**
  * Resolve the effective track/trail family and runner character given user preference,
- * detected model family (`off` = plain orb, `auto` = model default or unadapted fallback runner,
+ * detected model family (`off` = plain orb, `auto` = model default or unadapted winter fallback,
  * or fixed runner id), and optional DeepSeek default outfit ('deepseek' | 'deepseek-winter').
+ *
+ * Unadapted / unmatched models (`autoRunnerFallback === 'deepseek-winter'`, e.g. hy4 / mimo / seed)
+ * always fall back to `'deepseek-winter'` (冬装大肥鱼), while explicitly matched DeepSeek models
+ * honor `deepseekDefaultRunner` (default `'deepseek'` 普通大肥鱼).
  */
 export function resolveReasoningSliderAppearance(
   preference: ReasoningRunnerPreference,
@@ -145,13 +149,12 @@ export function resolveReasoningSliderAppearance(
       runner: preference,
     };
   }
+  if (autoRunnerFallback === 'deepseek-winter') {
+    return { family: 'deepseek', runner: 'deepseek-winter' };
+  }
   if (modelFamily === 'deepseek') {
     const runner: ReasoningRunnerId =
-      deepseekDefaultRunner === 'deepseek-winter'
-        ? 'deepseek-winter'
-        : deepseekDefaultRunner === 'deepseek'
-          ? 'deepseek'
-          : (autoRunnerFallback ?? 'deepseek');
+      deepseekDefaultRunner === 'deepseek-winter' ? 'deepseek-winter' : 'deepseek';
     return { family: 'deepseek', runner };
   }
   const runner: ReasoningRunnerId = autoRunnerFallback ?? modelFamily;
@@ -384,7 +387,7 @@ function matchReasoningModelFamily(
     return 'openai';
   }
 
-  if (p.includes('deepseek') || p.includes('deep-seek')) {
+  if ((p.includes('deepseek') || p.includes('deep-seek')) && !p.includes('harness')) {
     return 'deepseek';
   }
 
@@ -405,8 +408,8 @@ export function detectReasoningModelFamily(
 
 /**
  * Detect the auto-mode track family and runner character for a model.
- * Adapted families use their own runner; unadapted/unknown models fall back to `'deepseek'`
- * (普通大肥鱼) on the DeepSeek track (overridable to `'deepseek-winter'` via `deepseekDefaultRunner`).
+ * Adapted families use their own runner; unadapted/unknown models (e.g. hy4, mimo, seed)
+ * fall back to `'deepseek-winter'` (冬装大肥鱼) on the DeepSeek track.
  */
 export function detectReasoningModelAutoTarget(
   modelId?: string | null,
@@ -421,7 +424,7 @@ export function detectReasoningModelAutoTarget(
   if (matchedFamily !== null) {
     return { family: matchedFamily, runner: matchedFamily, matched: true };
   }
-  return { family: 'deepseek', runner: 'deepseek', matched: false };
+  return { family: 'deepseek', runner: 'deepseek-winter', matched: false };
 }
 
 export function resolveReasoningModelThemeMeta(

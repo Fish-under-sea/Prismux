@@ -226,7 +226,7 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
     expect(sizeSlider?.disabled).toBe(false);
   });
 
-  it("falls back to ordinary deepseek (普通大肥鱼) by default for unadapted models, switches to deepseek-winter when configured, and restores Gemini rainbow track", async () => {
+  it("falls back to deepseek-winter (冬装大肥鱼) for unadapted models (hy4/mimo/seed/llama), uses ordinary deepseek by default for matched DeepSeek models, and restores Gemini rainbow track", async () => {
     using _scope = createReasoningSliderTestScope();
     const root = document.documentElement;
     root.classList.add("dark");
@@ -234,18 +234,45 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
 
     await render(
       <div className="flex flex-col gap-6 p-6" style={{ width: 420 }}>
-        <div data-testid="unadapted-slider">
+        <div data-testid="unadapted-hy4-slider">
           <PrismuxReasoningEffortSlider
-            modelId="llama-3.3-70b-instruct"
+            modelId="hy4"
+            provider="deepseek-harness"
+            deepseekDefaultRunner="deepseek"
+            options={["low", "medium", "high"]}
+            value="medium"
+          />
+        </div>
+        <div data-testid="unadapted-mimo-slider">
+          <PrismuxReasoningEffortSlider
+            modelId="mimo-v2-pro"
+            provider="acpRegistry"
+            deepseekDefaultRunner="deepseek"
+            options={["low", "medium", "high"]}
+            value="medium"
+          />
+        </div>
+        <div data-testid="unadapted-seed-slider">
+          <PrismuxReasoningEffortSlider
+            modelId="seed-thinking-1.5"
             provider="custom-gateway"
             options={["low", "medium", "high"]}
             value="medium"
           />
         </div>
-        <div data-testid="unadapted-winter-slider">
+        <div data-testid="matched-deepseek-default-slider">
           <PrismuxReasoningEffortSlider
-            modelId="llama-3.3-70b-instruct"
-            provider="custom-gateway"
+            modelId="deepseek-reasoner"
+            provider="deepseek"
+            deepseekDefaultRunner="deepseek"
+            options={["low", "medium", "high"]}
+            value="medium"
+          />
+        </div>
+        <div data-testid="matched-deepseek-winter-slider">
+          <PrismuxReasoningEffortSlider
+            modelId="deepseek-reasoner"
+            provider="deepseek"
             deepseekDefaultRunner="deepseek-winter"
             options={["low", "medium", "high"]}
             value="medium"
@@ -262,18 +289,29 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
       </div>,
     );
 
-    const unadapted = document.querySelector<HTMLElement>(
-      '[data-testid="unadapted-slider"] [data-pmx-reasoning-slider="1"]',
-    );
-    expect(unadapted?.getAttribute("data-pmx-re-theme")).toBe("deepseek");
-    expect(unadapted?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek");
-    expect(unadapted?.getAttribute("data-pmx-re-runner-size")).toBe("100");
+    for (const id of ["unadapted-hy4-slider", "unadapted-mimo-slider", "unadapted-seed-slider"]) {
+      const el = document.querySelector<HTMLElement>(
+        `[data-testid="${id}"] [data-pmx-reasoning-slider="1"]`,
+      );
+      expect(el?.getAttribute("data-pmx-re-theme")).toBe("deepseek");
+      expect(el?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek-winter");
+      expect(el?.getAttribute("data-pmx-re-runner-size")).toBe("100");
+      expect(el?.querySelector('[data-pmx-re-snow="1"]')).not.toBeNull();
+    }
 
-    const unadaptedWinter = document.querySelector<HTMLElement>(
-      '[data-testid="unadapted-winter-slider"] [data-pmx-reasoning-slider="1"]',
+    const deepseekPlain = document.querySelector<HTMLElement>(
+      '[data-testid="matched-deepseek-default-slider"] [data-pmx-reasoning-slider="1"]',
     );
-    expect(unadaptedWinter?.getAttribute("data-pmx-re-theme")).toBe("deepseek");
-    expect(unadaptedWinter?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek-winter");
+    expect(deepseekPlain?.getAttribute("data-pmx-re-theme")).toBe("deepseek");
+    expect(deepseekPlain?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek");
+    expect(deepseekPlain?.querySelector('[data-pmx-re-speed="1"]')).not.toBeNull();
+
+    const deepseekWinter = document.querySelector<HTMLElement>(
+      '[data-testid="matched-deepseek-winter-slider"] [data-pmx-reasoning-slider="1"]',
+    );
+    expect(deepseekWinter?.getAttribute("data-pmx-re-theme")).toBe("deepseek");
+    expect(deepseekWinter?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek-winter");
+    expect(deepseekWinter?.querySelector('[data-pmx-re-snow="1"]')).not.toBeNull();
 
     const gemini = document.querySelector<HTMLElement>(
       '[data-testid="gemini-slider"] [data-pmx-reasoning-slider="1"]',

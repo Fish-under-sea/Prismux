@@ -152,6 +152,7 @@ import {
   computeReasoningEffortThumbAnchorX,
   computeReasoningRunnerVisualScale,
   createReasoningRadiationClock,
+  detectReasoningModelAutoTarget,
   detectReasoningModelFamily,
   drawReasoningDragTrail,
   drawReasoningRadiation,
@@ -1445,18 +1446,49 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.ok(Math.abs(midBetween - 1.5) < 1e-9);
     assert.ok(Math.abs(computeReasoningEffortStopProgress(1.5, 5) - 0.375) < 1e-9);
 
-    // Preference resolution, DeepSeek default runner switcher & unadapted model fallback (defaults to ordinary 'deepseek')
+    // Preference resolution, DeepSeek default runner switcher & unadapted model winter fallback
+    assert.deepEqual(detectReasoningModelAutoTarget("hy4", null, "deepseek-harness"), {
+      family: "deepseek",
+      runner: "deepseek-winter",
+      matched: false,
+    });
+    assert.deepEqual(detectReasoningModelAutoTarget("mimo-v2", "MiMo", "acpRegistry"), {
+      family: "deepseek",
+      runner: "deepseek-winter",
+      matched: false,
+    });
+    assert.deepEqual(detectReasoningModelAutoTarget("seed-1.6", null, "custom-gateway"), {
+      family: "deepseek",
+      runner: "deepseek-winter",
+      matched: false,
+    });
+    assert.deepEqual(detectReasoningModelAutoTarget("deepseek-reasoner", null, "deepseek"), {
+      family: "deepseek",
+      runner: "deepseek",
+      matched: true,
+    });
     const autoGrok = resolveReasoningSliderAppearance("auto", "grok");
     assert.deepEqual(autoGrok, { family: "grok", runner: "grok" });
-    const autoUnadaptedDefault = resolveReasoningSliderAppearance("auto", "deepseek", "deepseek");
-    assert.deepEqual(autoUnadaptedDefault, { family: "deepseek", runner: "deepseek" });
-    const autoUnadaptedExplicitPlain = resolveReasoningSliderAppearance(
+    const autoUnadaptedWinterDefault = resolveReasoningSliderAppearance(
+      "auto",
+      "deepseek",
+      "deepseek-winter",
+    );
+    assert.deepEqual(autoUnadaptedWinterDefault, {
+      family: "deepseek",
+      runner: "deepseek-winter",
+    });
+    // Even when DeepSeek default outfit is ordinary 'deepseek', unadapted models (hy4/mimo/seed) stay on deepseek-winter
+    const autoUnadaptedWinterWithPlainDefault = resolveReasoningSliderAppearance(
       "auto",
       "deepseek",
       "deepseek-winter",
       "deepseek",
     );
-    assert.deepEqual(autoUnadaptedExplicitPlain, { family: "deepseek", runner: "deepseek" });
+    assert.deepEqual(autoUnadaptedWinterWithPlainDefault, {
+      family: "deepseek",
+      runner: "deepseek-winter",
+    });
     assert.equal(normalizeDeepSeekDefaultRunner("deepseek-winter"), "deepseek-winter");
     assert.equal(normalizeDeepSeekDefaultRunner("deepseek"), "deepseek");
     assert.equal(normalizeDeepSeekDefaultRunner("invalid"), "deepseek");
@@ -4990,6 +5022,31 @@ describe("RC.3 Liquid Glass Theme Substrates (`GlassThemeBase` 6-substrate syste
         `${name} must mark unselected substrate button aria-pressed="false"`,
       );
     }
+
+    // LiquidGlassCard supports showThemeBase={false} to avoid duplicating 主题基底 when paired with ThemePaletteCard
+    const glassWithoutThemeBase = renderToStaticMarkup(
+      createElement(LiquidGlassCard, {
+        config: selectedCfg,
+        onChange: noop,
+        onOpenColorPicker: noop,
+        showThemeBase: false,
+      }),
+    );
+    assert.ok(
+      !glassWithoutThemeBase.includes('data-pmx-theme-base-section="1"'),
+      "LiquidGlassCard with showThemeBase={false} must omit duplicate 主题基底 section",
+    );
+
+    // Input caret color row uses the same trailing button order ([清除] before color pill) as 全局强调色
+    const caretIdx = paletteHtml.indexOf("输入光标颜色");
+    assert.ok(caretIdx > 0, "ThemePaletteCard must render 输入光标颜色 row");
+    const caretSlice = paletteHtml.slice(caretIdx, caretIdx + 700);
+    const clearBtnPos = caretSlice.indexOf("typo-clear-btn");
+    const pillBtnPos = caretSlice.indexOf("typo-pill-btn");
+    assert.ok(
+      clearBtnPos > 0 && pillBtnPos > clearBtnPos,
+      "输入光标颜色 row must place 清除 button before color swatch pill to align with 全局强调色",
+    );
 
     // Verify source/built switching callbacks and complete CSS substrate + fallback coverage
     const here = path.dirname(fileURLToPath(import.meta.url));

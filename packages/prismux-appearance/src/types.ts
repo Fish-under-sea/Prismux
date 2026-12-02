@@ -33,11 +33,11 @@ export type ThinkingGlassMode = "off" | "glass" | "native";
 export type ThinkingIndicatorMode = "default" | "custom";
 
 export interface ReasoningSliderConfig {
-  /** 'auto' follows active model family (unadapted models fall back to DeepSeek default runner), 'off' renders plain glowing orb, or a fixed 16-frame runner id. */
+  /** 'auto' follows active model family (unadapted models fall back to 'deepseek-winter'), 'off' renders plain glowing orb, or a fixed 16-frame runner id. */
   preference: ReasoningRunnerPreference;
   /** Runner visual scale percentage (50–125, step 5, default 100). */
   runnerSizePercent: number;
-  /** Default DeepSeek runner outfit used when `preference === 'auto'` matches DeepSeek or unadapted models ('deepseek' | 'deepseek-winter', default 'deepseek'). */
+  /** Default DeepSeek runner outfit used when `preference === 'auto'` matches DeepSeek models ('deepseek' | 'deepseek-winter', default 'deepseek'). */
   deepseekDefaultRunner?: DeepSeekDefaultRunner;
 }
 
