@@ -1745,7 +1745,7 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     // 1. DeepSeek dark remains pure ocean-blue (strictly zero purple drift)
     const deepseekBlock = extractThemeBlock("deepseek");
     assert.match(deepseekBlock, /--pmx-re-track-dark:\s*#133457/);
-    assert.match(deepseekBlock, /#1f5c94[\s\S]*#358ad1[\s\S]*#68b4f7[\s\S]*#b3d7ff/);
+    assert.match(deepseekBlock, /#154678[\s\S]*#2069b2[\s\S]*#358ee0[\s\S]*#63b5fa/);
     assert.equal(deepseekBlock.includes("#7449c7"), false);
     assert.equal(deepseekBlock.includes("#5d35a0"), false);
 

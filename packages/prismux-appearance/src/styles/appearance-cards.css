@@ -1489,17 +1489,17 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   --pmx-re-track-dark: #133457;
   --pmx-re-track-dark-fill: linear-gradient(
     90deg,
-    #1f5c94 0%,
-    #358ad1 34%,
-    #68b4f7 68%,
-    #b3d7ff 100%
+    #154678 0%,
+    #2069b2 34%,
+    #358ee0 68%,
+    #63b5fa 100%
   );
   --pmx-re-track-dark-peak: linear-gradient(
     90deg,
-    #1b4d7d 0%,
-    #2f78ba 30%,
-    #57a8eb 62%,
-    #8bc5fa 100%
+    #18508a 0%,
+    #2578c7 30%,
+    #3e9eed 62%,
+    #78c3ff 100%
   );
   --pmx-re-track-light: #e5f0ff;
   --pmx-re-track-fill: linear-gradient(
@@ -1647,21 +1647,21 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="kimi"] {
-  /* Radiant Lunar Champagne Gold (48°): zero GPT violet overlap; luminous moon-gold dark & translucent champagne light */
+  /* Radiant Lunar Champagne Gold (48°): luminous molten moon-gold preserving crisp screen wave & speed-line contrast */
   --pmx-re-track-dark: #2c2210;
   --pmx-re-track-dark-fill: linear-gradient(
     90deg,
-    #855e10 0%,
-    #c9961d 34%,
-    #f2cb4d 68%,
-    #fff3b8 100%
+    #5c3f0a 0%,
+    #8f6410 34%,
+    #c48e1a 68%,
+    #e8b82e 100%
   );
   --pmx-re-track-dark-peak: linear-gradient(
     90deg,
-    #9c6e0e 0%,
-    #e0aa22 30%,
-    #ffdc5e 64%,
-    #fff9d6 100%
+    #6e4c0b 0%,
+    #a87612 30%,
+    #dba220 64%,
+    #f7ca40 100%
   );
   --pmx-re-track-light: #fdf9ea;
   --pmx-re-track-fill: linear-gradient(
@@ -1685,21 +1685,21 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="glm"] {
-  /* Spirit-Fox Emerald Jade (142°): luminous emerald-green dark & translucent mint-leaf light (distinct from DeepSeek ocean blue) */
+  /* Spirit-Fox Emerald Jade (142°): luminous emerald-jade dark preserving crisp screen wave & speed-line contrast */
   --pmx-re-track-dark: #0c2b1a;
   --pmx-re-track-dark-fill: linear-gradient(
     90deg,
-    #10783c 0%,
-    #1ab85c 34%,
-    #42e884 68%,
-    #bdffd6 100%
+    #0b542b 0%,
+    #118543 34%,
+    #18b55b 68%,
+    #2cd675 100%
   );
   --pmx-re-track-dark-peak: linear-gradient(
     90deg,
-    #148c46 0%,
-    #22cf6b 30%,
-    #63f59b 64%,
-    #d9ffe8 100%
+    #0e6634 0%,
+    #159c4f 30%,
+    #20cc69 64%,
+    #40e688 100%
   );
   --pmx-re-track-light: #eafcf1;
   --pmx-re-track-fill: linear-gradient(
@@ -1723,21 +1723,21 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="qwen"] {
-  /* Electric Glacial Turquoise-Aqua (185°): pure crystal cyan-aqua (distinct from DeepSeek ocean blue, GLM emerald & GPT violet) */
+  /* Electric Glacial Turquoise-Aqua (185°): crystal cyan-aqua preserving crisp screen wave & speed-line contrast */
   --pmx-re-track-dark: #072b30;
   --pmx-re-track-dark-fill: linear-gradient(
     90deg,
-    #067482 0%,
-    #08b8cc 34%,
-    #2ee8f8 68%,
-    #c4fcff 100%
+    #06525c 0%,
+    #088291 34%,
+    #0ab4c9 68%,
+    #1ed6eb 100%
   );
   --pmx-re-track-dark-peak: linear-gradient(
     90deg,
-    #078899 0%,
-    #0ad1e6 30%,
-    #54f3ff 64%,
-    #e0feff 100%
+    #076370 0%,
+    #0999ab 30%,
+    #0ccbe0 64%,
+    #38e8fa 100%
   );
   --pmx-re-track-light: #e8fcff;
   --pmx-re-track-fill: linear-gradient(
@@ -1761,21 +1761,21 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="minimax"] {
-  /* Pearlescent Sakura-Magenta Conch (328°): luminous conch-pink dark & airy cherry-pearl light (distinct from Claude orange & Grok wine-crimson) */
+  /* Pearlescent Sakura-Magenta Conch (328°): luminous sakura-pink preserving crisp screen wave & speed-line contrast */
   --pmx-re-track-dark: #38122b;
   --pmx-re-track-dark-fill: linear-gradient(
     90deg,
-    #a11d69 0%,
-    #e03492 34%,
-    #ff70be 68%,
-    #ffd1eb 100%
+    #6b1347 0%,
+    #a31d6b 34%,
+    #d92d8f 68%,
+    #f752ad 100%
   );
   --pmx-re-track-dark-peak: linear-gradient(
     90deg,
-    #ba1e79 0%,
-    #f53fa2 30%,
-    #ff8acc 64%,
-    #ffe3f3 100%
+    #801654 0%,
+    #bd227b 30%,
+    #ed3aa0 64%,
+    #ff6ec0 100%
   );
   --pmx-re-track-light: #fff0f8;
   --pmx-re-track-fill: linear-gradient(
@@ -1906,10 +1906,13 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   inset: 0;
   width: 100%;
   height: 100%;
-  opacity: 0.94;
+  opacity: 1;
   image-rendering: pixelated;
   mix-blend-mode: screen;
   transition: filter 140ms ease;
+}
+.pmx-re-root[data-pmx-re-runner-id="deepseek-winter"] .pmx-re-flare {
+  opacity: 0.42;
 }
 .pmx-re-snow-canvas {
   position: absolute;
@@ -2132,8 +2135,34 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-slider[data-top] .pmx-re-tr
   animation-name: pmx-re-light-breathe;
 }
 html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-canvas {
-  opacity: 0.78;
+  opacity: 0.84;
   mix-blend-mode: multiply;
+}
+html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-flare {
+  background: radial-gradient(
+    ellipse at 100% 50%,
+    rgba(255, 255, 255, 0.98) 0 5%,
+    color-mix(in srgb, var(--pmx-re-track-accent) 30%, white) 13%,
+    color-mix(in srgb, var(--pmx-re-track-accent) 48%, transparent) 31%,
+    color-mix(in srgb, var(--pmx-re-track-accent) 16%, transparent) 53%,
+    transparent 75%
+  );
+  filter: blur(2px) saturate(1.12);
+}
+html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-flare::before {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--pmx-re-track-accent) 34%, transparent),
+    #ffffff,
+    color-mix(in srgb, var(--pmx-re-track-accent) 58%, transparent),
+    transparent
+  );
+  box-shadow: 0 0 7px color-mix(in srgb, var(--pmx-re-track-accent) 50%, transparent);
+}
+html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-flare::after {
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.94), transparent);
+  box-shadow: 0 0 7px color-mix(in srgb, var(--pmx-re-track-accent) 44%, transparent);
 }
 html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root.is-orb.is-dragging .pmx-re-knob,
 html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root.is-orb .pmx-re-slider[data-top] .pmx-re-knob {

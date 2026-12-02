@@ -71,8 +71,8 @@ export function stepReasoningRadiationClock(
   const avgDrag = (clock.dragAmount + nextDragAmount) / 2;
 
   clock.time += elapsed;
-  clock.waveTime += elapsed * (1 + 1.8 * avgDrag);
-  clock.particleDistance += elapsed * (0.065 + 0.095 * avgDrag);
+  clock.waveTime += elapsed * (1.16 + 2.0 * avgDrag);
+  clock.particleDistance += elapsed * (0.092 + 0.12 * avgDrag);
   clock.dragAmount = nextDragAmount;
   return clock;
 }
@@ -143,6 +143,9 @@ export function drawReasoningRadiation(
       ? state.particleDistance
       : time * (state.dragging ? 0.16 : 0.065);
 
+  const activeRunner = runner !== undefined ? runner : (state.runner ?? null);
+  const isWinterSnowRunner = activeRunner === 'deepseek-winter';
+
   const isGemini = family === 'gemini';
   const tint = family === 'deepseek' ? undefined : resolveReasoningEffectColor(family, isDark);
   const waveTint = isGemini
@@ -154,7 +157,7 @@ export function drawReasoningRadiation(
         ? '181 51 75'
         : '133 33 57'
       : tint;
-  const waveOpacity = isGemini ? (isDark ? 0.95 : 0.45) : 1;
+  const waveOpacity = isGemini ? (isDark ? 0.92 : 0.45) : 1;
 
   context.clearRect(0, 0, width, height);
   if (fillWidth <= 0) return;
@@ -226,19 +229,27 @@ export function drawReasoningRadiation(
     }
   }
 
-  for (let i = 0; i < 14; i += 1) {
+  // High-speed flying wind-tunnel streaks across the filled wake (serene/minimal on deepseek-winter)
+  const streakCount = isWinterSnowRunner ? 8 : 16;
+  for (let i = 0; i < streakCount; i += 1) {
     const travel =
-      (particleDistance * (0.78 + (i % 5) * 0.09) + i * 23) % Math.max(30, fillWidth + 64);
+      (particleDistance * (isWinterSnowRunner ? 0.62 : 0.9 + (i % 5) * 0.11) + i * 21) %
+      Math.max(30, fillWidth + 68);
     const particleX = fillWidth - travel;
-    if (particleX < -24 || particleX > width + 16) continue;
-    const particleY = 3 + ((i * 13 + Math.sin(time * 0.003 + i) * 5) % Math.max(7, height - 6));
-    const length = 4 + (i % 4) * 4 + dragAmount * 6;
+    if (particleX < -36 || particleX > width + 16) continue;
+    const particleY = 3 + ((i * 13 + Math.sin(time * 0.003 + i) * 4.5) % Math.max(7, height - 6));
+    const length = isWinterSnowRunner
+      ? 4 + (i % 3) * 3 + dragAmount * 5
+      : 14 + (i % 4) * 7 + dragAmount * 14;
+    const baseOpacity = isWinterSnowRunner
+      ? 0.28 + (i % 4) * 0.07
+      : 0.56 + (i % 5) * 0.095;
     drawReasoningRunnerStreak(context, family, i, isDark, {
       start: particleX,
       end: particleX + length,
       y: particleY,
-      height: i % 3 === 0 ? 2 : 1,
-      opacity: (0.42 + (i % 5) * 0.1) * (isGemini ? (isDark ? 1 : 0.72) : 1),
+      height: !isWinterSnowRunner && i % 3 === 0 ? 2 : 1,
+      opacity: Math.min(0.98, baseOpacity * (isGemini ? (isDark ? 0.92 : 0.78) : 1)),
     });
   }
 
@@ -264,10 +275,17 @@ export function drawReasoningRadiation(
   context.fillStyle = glow;
   context.fillRect(origin - 26, 0, 52, height);
 
-  // Anchor 5-row aerodynamic speed-line trail cleanly behind the edge-clamped thumb.
+  // Anchor 5-row aerodynamic speed-line slipstream directly behind the sprinting runner.
+  // Non-winter runners maintain continuous runners-v1 sprinting slipstream lines at idle (0.58)
+  // and ignite into turbo drag sprint (1.0) while dragging; `deepseek-winter` stays snow-focused.
   const thumbMargin = thumbInsetPx > 0 ? thumbInsetPx : state.showRunner === false ? 14 : 10;
   const thumbX = Math.max(thumbMargin, Math.min(origin, width - thumbMargin));
-  drawReasoningDragTrail(context, family, isDark, thumbX - 8, height, particleDistance, dragAmount);
+  const slipstreamAmount = isWinterSnowRunner
+    ? dragAmount * 0.35
+    : state.showRunner === false
+      ? dragAmount
+      : Math.max(0.58, dragAmount);
+  drawReasoningDragTrail(context, family, isDark, thumbX - 6, height, particleDistance, slipstreamAmount);
 
   // Per-family bespoke signature motifs inside the clipped track
   if (family === 'kimi') {
@@ -280,9 +298,8 @@ export function drawReasoningRadiation(
     drawMinimaxConchPearls(context, width, height, fillWidth, time, particleDistance, isDark);
   }
 
-  // Exclusive pixel snowflake trail for `deepseek-winter` (大肥鱼·冬装)
-  const activeRunner = runner !== undefined ? runner : (state.runner ?? null);
-  if (activeRunner === 'deepseek-winter') {
+  // Exclusive 6-fold hexagonal snowflake crystal trail for `deepseek-winter` (大肥鱼·冬装)
+  if (isWinterSnowRunner) {
     drawWinterSnowflakeTrail(
       context,
       width,

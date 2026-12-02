@@ -123,19 +123,19 @@ export function drawReasoningDragTrail(
 
   const clamped = Math.max(0, Math.min(1, amount));
   const opacity = Math.sqrt(clamped);
-  const length = 28 + clamped * 62;
+  const length = 34 + clamped * 68;
 
   for (let i = 0; i < REASONING_DRAG_TRAIL_ROWS.length; i += 1) {
     const row = REASONING_DRAG_TRAIL_ROWS[i]!;
-    const drift = i === 0 ? 0 : (distance * (0.75 + i * 0.12) + i * 13) % 36;
+    const drift = i === 0 ? 0 : (distance * (0.85 + i * 0.14) + i * 13) % 40;
     const end = head - drift;
     if (end <= 0) continue;
     drawReasoningRunnerStreak(context, family, i, isDark, {
-      start: end - length * (1 - i * 0.12),
+      start: end - length * (1 - i * 0.11),
       end,
       y: height * row,
       height: i === 0 ? 3 : 2,
-      opacity: opacity * (i === 0 ? 0.98 : 0.82),
+      opacity: opacity * (i === 0 ? 0.98 : 0.86),
     });
   }
 }
