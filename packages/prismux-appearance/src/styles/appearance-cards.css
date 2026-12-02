@@ -1685,35 +1685,41 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="glm"] {
-  --pmx-re-track-dark: linear-gradient(
+  /* Spirit-Fox Emerald Jade (142°): luminous emerald-green dark & translucent mint-leaf light (distinct from DeepSeek ocean blue) */
+  --pmx-re-track-dark: #0c2b1a;
+  --pmx-re-track-dark-fill: linear-gradient(
     90deg,
-    #122136 0%,
-    #1a3250 28%,
-    #224770 58%,
-    #2b6294 82%,
-    #3984bd 100%
+    #10783c 0%,
+    #1ab85c 34%,
+    #42e884 68%,
+    #bdffd6 100%
   );
-  --pmx-re-track-dark-fill: transparent;
-  --pmx-re-track-dark-peak: transparent;
-  --pmx-re-track-light: #ebf6fb;
+  --pmx-re-track-dark-peak: linear-gradient(
+    90deg,
+    #148c46 0%,
+    #22cf6b 30%,
+    #63f59b 64%,
+    #d9ffe8 100%
+  );
+  --pmx-re-track-light: #eafcf1;
   --pmx-re-track-fill: linear-gradient(
     90deg,
     #ffffff 0%,
-    #e0f7fc 22%,
-    #9be3f5 56%,
-    #2ab5e0 84%,
-    #0284c7 100%
+    #dcfce8 22%,
+    #86efad 56%,
+    #20c462 84%,
+    #12803e 100%
   );
   --pmx-re-track-peak: linear-gradient(
     90deg,
     #ffffff 0%,
-    #cef3fc 20%,
-    #74d4f2 52%,
-    #139ed4 82%,
-    #0369a1 100%
+    #c2fad8 20%,
+    #5ce390 52%,
+    #14ab52 82%,
+    #0c6932 100%
   );
-  --pmx-re-track-accent: #6ad5f5;
-  --pmx-re-track-accent-light: #147da7;
+  --pmx-re-track-accent: #68f5a2;
+  --pmx-re-track-accent-light: #0f7338;
 }
 
 .pmx-re-root[data-pmx-re-theme="qwen"] {

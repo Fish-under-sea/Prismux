@@ -193,8 +193,9 @@ export const REASONING_MODEL_THEME_META: Readonly<
     id: 'glm',
     displayName: 'GLM',
     spriteKey: 'glm',
-    accentLight: '#046899',
-    accentDark: '#59d2ff',
+    // WCAG >= 5.8:1 on #ffffff & ~12.8:1 on #0d1524 (Spirit-Fox Emerald Jade)
+    accentLight: '#0f7338',
+    accentDark: '#68f5a2',
   },
   qwen: {
     id: 'qwen',

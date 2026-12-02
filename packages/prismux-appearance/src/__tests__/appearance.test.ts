@@ -1757,12 +1757,15 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.equal(kimiBlock.includes("#4f46a8"), false);
     assert.equal(kimiBlock.includes("#776ad4"), false);
 
-    // 2. GLM & MiniMax light tracks start cleanly from translucent #ffffff (never dark navy/brown)
+    // 2. GLM uses luminous spirit-fox emerald jade (distinct from DeepSeek ocean blue) & translucent #ffffff light start
     const glmBlock = extractThemeBlock("glm");
+    assert.match(glmBlock, /--pmx-re-track-dark:\s*#0c2b1a/);
+    assert.match(glmBlock, /--pmx-re-track-dark-fill:\s*linear-gradient/);
     assert.match(glmBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.match(glmBlock, /--pmx-re-track-peak:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.equal(glmBlock.includes("#050811"), false);
-    assert.equal(glmBlock.includes("#03050a"), false);
+    assert.equal(glmBlock.includes("#122136"), false);
+    assert.equal(glmBlock.includes("#3984bd"), false);
 
     const minimaxBlock = extractThemeBlock("minimax");
     assert.match(minimaxBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);

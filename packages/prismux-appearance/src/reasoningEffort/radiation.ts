@@ -16,6 +16,7 @@ import {
 import type { ReasoningModelFamily } from './modelThemeMeta.js';
 import type { ReasoningRunnerId } from './runnerSprites.js';
 import {
+  drawGlmFoxFireSparks,
   drawKimiLunarStars,
   drawReasoningDragTrail,
   drawReasoningRunnerStreak,
@@ -269,6 +270,8 @@ export function drawReasoningRadiation(
   // Per-family bespoke signature motifs inside the clipped track
   if (family === 'kimi') {
     drawKimiLunarStars(context, width, height, fillWidth, time, particleDistance, isDark);
+  } else if (family === 'glm') {
+    drawGlmFoxFireSparks(context, width, height, fillWidth, time, particleDistance, isDark);
   }
 
   // Exclusive pixel snowflake trail for `deepseek-winter` (大肥鱼·冬装)

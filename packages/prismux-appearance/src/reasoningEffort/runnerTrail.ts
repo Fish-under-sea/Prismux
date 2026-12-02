@@ -40,8 +40,8 @@ const FAMILY_TRAIL_COLORS: Readonly<Record<ReasoningModelFamily, readonly TrailC
     ['255 246 196', '138 90 0'],
   ],
   glm: [
-    ['85 221 255', '12 106 150'],
-    ['132 168 230', '46 72 124'],
+    ['74 238 140', '16 128 62'],
+    ['186 255 210', '22 156 76'],
   ],
   qwen: [
     ['94 234 212', '15 148 136'],
@@ -489,6 +489,43 @@ export function drawKimiLunarStars(
       context.fillRect(cx, cy - 1, 1, 3);
     }
     context.fillStyle = `rgb(${starCore} / ${twinkle.toFixed(3)})`;
+    context.fillRect(cx, cy, 1, 1);
+    painted += 1;
+  }
+  return painted;
+}
+
+/**
+ * Paint rising spirit-fox emerald-jade diamond wisps along GLM's track wake.
+ */
+export function drawGlmFoxFireSparks(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fillWidth: number,
+  time: number,
+  distance: number,
+  isDark: boolean,
+): number {
+  if (fillWidth <= 10 || height < 8) return 0;
+  const span = Math.max(46, fillWidth + 14);
+  const wispCore = isDark ? '224 255 236' : '12 114 54';
+  const wispRim = isDark ? '74 242 142' : '24 168 82';
+  let painted = 0;
+
+  for (let i = 0; i < 8; i += 1) {
+    const travel = (distance * (0.42 + (i % 3) * 0.14) + i * (span / 8) + 8) % span;
+    const cx = Math.round(fillWidth - travel);
+    if (cx < 4 || cx > Math.min(fillWidth - 4, width - 4)) continue;
+    // Gently rising fox-fire float inside the track height
+    const lift = ((time * 0.012 + i * 3.7) % Math.max(8, height - 6));
+    const cy = Math.round(Math.max(3, Math.min(height - 4, height - 3 - lift)));
+    const pulse = 0.56 + 0.44 * Math.sin(time * 0.0046 + i * 2.1);
+
+    context.fillStyle = `rgb(${wispRim} / ${(pulse * 0.88).toFixed(3)})`;
+    context.fillRect(cx - 1, cy, 3, 1);
+    context.fillRect(cx, cy - 1, 1, 3);
+    context.fillStyle = `rgb(${wispCore} / ${pulse.toFixed(3)})`;
     context.fillRect(cx, cy, 1, 1);
     painted += 1;
   }
