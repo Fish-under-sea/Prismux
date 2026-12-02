@@ -36,8 +36,8 @@ const FAMILY_TRAIL_COLORS: Readonly<Record<ReasoningModelFamily, readonly TrailC
     ['255 224 146', '157 97 10'],
   ],
   kimi: [
-    ['166 154 255', '94 110 138'],
-    ['255 218 128', '168 114 20'],
+    ['255 218 96', '172 114 8'],
+    ['255 246 196', '138 90 0'],
   ],
   glm: [
     ['85 221 255', '12 106 150'],
@@ -448,5 +448,49 @@ export function drawWinterSnowOverlay(
     }
   }
 
+  return painted;
+}
+
+/**
+ * Paint twinkling 4-point silver-gold lunar starlight glints (✦) across Kimi's track wake.
+ */
+export function drawKimiLunarStars(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fillWidth: number,
+  time: number,
+  distance: number,
+  isDark: boolean,
+): number {
+  if (fillWidth <= 10 || height < 8) return 0;
+  const span = Math.max(48, fillWidth + 16);
+  const starCore = isDark ? '255 252 224' : '156 98 4';
+  const starRay = isDark ? '255 216 92' : '196 134 14';
+  const yRatios = [0.24, 0.72, 0.42, 0.28, 0.78, 0.54, 0.34] as const;
+  let painted = 0;
+
+  for (let i = 0; i < yRatios.length; i += 1) {
+    const travel = (distance * (0.34 + (i % 3) * 0.14) + i * (span / yRatios.length) + 10) % span;
+    const cx = Math.round(fillWidth - travel);
+    if (cx < 4 || cx > Math.min(fillWidth - 4, width - 4)) continue;
+    const cy = Math.round(
+      Math.max(3, Math.min(height - 4, height * yRatios[i]! + Math.sin(time * 0.0028 + i * 1.9) * 1.4)),
+    );
+    const twinkle = 0.45 + 0.55 * Math.pow(0.5 + 0.5 * Math.sin(time * 0.0052 + i * 2.4), 2);
+    const large = i % 2 === 0;
+
+    context.fillStyle = `rgb(${starRay} / ${(twinkle * 0.92).toFixed(3)})`;
+    if (large) {
+      context.fillRect(cx - 2, cy, 5, 1);
+      context.fillRect(cx, cy - 2, 1, 5);
+    } else {
+      context.fillRect(cx - 1, cy, 3, 1);
+      context.fillRect(cx, cy - 1, 1, 3);
+    }
+    context.fillStyle = `rgb(${starCore} / ${twinkle.toFixed(3)})`;
+    context.fillRect(cx, cy, 1, 1);
+    painted += 1;
+  }
   return painted;
 }

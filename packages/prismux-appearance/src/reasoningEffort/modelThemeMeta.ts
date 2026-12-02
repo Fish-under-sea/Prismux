@@ -185,8 +185,9 @@ export const REASONING_MODEL_THEME_META: Readonly<
     id: 'kimi',
     displayName: 'Kimi',
     spriteKey: 'kimi',
-    accentLight: '#3450b8',
-    accentDark: '#92b4ff',
+    // WCAG >= 5.9:1 on #ffffff & ~14.3:1 on #0d1524 (Radiant Lunar Champagne Gold)
+    accentLight: '#8a5a00',
+    accentDark: '#ffe074',
   },
   glm: {
     id: 'glm',

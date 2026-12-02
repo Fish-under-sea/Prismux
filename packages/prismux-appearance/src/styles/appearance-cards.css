@@ -1647,36 +1647,41 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="kimi"] {
-  /* Moonlit indigo-gold in dark; silver moonbeam to champagne lunar gold in light (distinct from GPT violet & DeepSeek blue) */
-  --pmx-re-track-dark: linear-gradient(
+  /* Radiant Lunar Champagne Gold (48°): zero GPT violet overlap; luminous moon-gold dark & translucent champagne light */
+  --pmx-re-track-dark: #2c2210;
+  --pmx-re-track-dark-fill: linear-gradient(
     90deg,
-    #232052 0%,
-    #352f78 28%,
-    #4f46a8 56%,
-    #776ad4 80%,
-    #c8a252 100%
+    #855e10 0%,
+    #c9961d 34%,
+    #f2cb4d 68%,
+    #fff3b8 100%
   );
-  --pmx-re-track-dark-fill: transparent;
-  --pmx-re-track-dark-peak: transparent;
-  --pmx-re-track-light: #f4f3ef;
+  --pmx-re-track-dark-peak: linear-gradient(
+    90deg,
+    #9c6e0e 0%,
+    #e0aa22 30%,
+    #ffdc5e 64%,
+    #fff9d6 100%
+  );
+  --pmx-re-track-light: #fdf9ea;
   --pmx-re-track-fill: linear-gradient(
     90deg,
     #ffffff 0%,
-    #e7ebf2 24%,
-    #b4c0d4 54%,
-    #d9b56a 82%,
-    #c9922c 100%
+    #fff7d6 22%,
+    #fce080 56%,
+    #e0a418 85%,
+    #b57a08 100%
   );
   --pmx-re-track-peak: linear-gradient(
     90deg,
     #ffffff 0%,
-    #dce3ee 20%,
-    #99aac4 48%,
-    #d6a442 78%,
-    #b87a14 100%
+    #ffefc0 20%,
+    #f8cf4e 52%,
+    #d19110 82%,
+    #946005 100%
   );
-  --pmx-re-track-accent: #b3a4ff;
-  --pmx-re-track-accent-light: #8f6720;
+  --pmx-re-track-accent: #ffe074;
+  --pmx-re-track-accent-light: #8a5a00;
 }
 
 .pmx-re-root[data-pmx-re-theme="glm"] {

@@ -16,6 +16,7 @@ import {
 import type { ReasoningModelFamily } from './modelThemeMeta.js';
 import type { ReasoningRunnerId } from './runnerSprites.js';
 import {
+  drawKimiLunarStars,
   drawReasoningDragTrail,
   drawReasoningRunnerStreak,
   drawWinterSnowflakeTrail,
@@ -264,6 +265,11 @@ export function drawReasoningRadiation(
   const thumbMargin = thumbInsetPx > 0 ? thumbInsetPx : state.showRunner === false ? 14 : 10;
   const thumbX = Math.max(thumbMargin, Math.min(origin, width - thumbMargin));
   drawReasoningDragTrail(context, family, isDark, thumbX - 8, height, particleDistance, dragAmount);
+
+  // Per-family bespoke signature motifs inside the clipped track
+  if (family === 'kimi') {
+    drawKimiLunarStars(context, width, height, fillWidth, time, particleDistance, isDark);
+  }
 
   // Exclusive pixel snowflake trail for `deepseek-winter` (大肥鱼·冬装)
   const activeRunner = runner !== undefined ? runner : (state.runner ?? null);

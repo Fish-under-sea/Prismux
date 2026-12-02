@@ -1749,6 +1749,14 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.equal(deepseekBlock.includes("#7449c7"), false);
     assert.equal(deepseekBlock.includes("#5d35a0"), false);
 
+    // 1b. Kimi uses radiant lunar champagne gold (distinct from GPT violet & Claude terracotta)
+    const kimiBlock = extractThemeBlock("kimi");
+    assert.match(kimiBlock, /--pmx-re-track-dark:\s*#2c2210/);
+    assert.match(kimiBlock, /--pmx-re-track-dark-fill:\s*linear-gradient/);
+    assert.match(kimiBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
+    assert.equal(kimiBlock.includes("#4f46a8"), false);
+    assert.equal(kimiBlock.includes("#776ad4"), false);
+
     // 2. GLM & MiniMax light tracks start cleanly from translucent #ffffff (never dark navy/brown)
     const glmBlock = extractThemeBlock("glm");
     assert.match(glmBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
