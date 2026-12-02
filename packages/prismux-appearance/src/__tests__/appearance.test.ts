@@ -1445,11 +1445,18 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.ok(Math.abs(midBetween - 1.5) < 1e-9);
     assert.ok(Math.abs(computeReasoningEffortStopProgress(1.5, 5) - 0.375) < 1e-9);
 
-    // Preference resolution, DeepSeek default runner switcher & unadapted model fallback
+    // Preference resolution, DeepSeek default runner switcher & unadapted model fallback (defaults to ordinary 'deepseek')
     const autoGrok = resolveReasoningSliderAppearance("auto", "grok");
     assert.deepEqual(autoGrok, { family: "grok", runner: "grok" });
-    const autoUnadapted = resolveReasoningSliderAppearance("auto", "deepseek", "deepseek-winter");
-    assert.deepEqual(autoUnadapted, { family: "deepseek", runner: "deepseek-winter" });
+    const autoUnadaptedDefault = resolveReasoningSliderAppearance("auto", "deepseek", "deepseek");
+    assert.deepEqual(autoUnadaptedDefault, { family: "deepseek", runner: "deepseek" });
+    const autoUnadaptedExplicitPlain = resolveReasoningSliderAppearance(
+      "auto",
+      "deepseek",
+      "deepseek-winter",
+      "deepseek",
+    );
+    assert.deepEqual(autoUnadaptedExplicitPlain, { family: "deepseek", runner: "deepseek" });
     assert.equal(normalizeDeepSeekDefaultRunner("deepseek-winter"), "deepseek-winter");
     assert.equal(normalizeDeepSeekDefaultRunner("deepseek"), "deepseek");
     assert.equal(normalizeDeepSeekDefaultRunner("invalid"), "deepseek");

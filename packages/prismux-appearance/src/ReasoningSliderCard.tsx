@@ -277,7 +277,7 @@ export function ReasoningSliderCard({
               </span>
             </div>
             <span className="pmx-rs-deepseek-default-note">
-              命中 DeepSeek 系列模型时，默认启用普通大肥鱼（海蓝音速尾迹）或冬装大肥鱼（六角晶体飘雪）。
+              命中 DeepSeek 或未适配模型时，默认启用普通大肥鱼（海蓝音速尾迹），也可切换为冬装大肥鱼（六角晶体飘雪）。
             </span>
           </div>
           <div

@@ -226,7 +226,7 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
     expect(sizeSlider?.disabled).toBe(false);
   });
 
-  it("falls back to deepseek-winter (大肥鱼·冬装) with 100% default size for unadapted models and restores Gemini rainbow track", async () => {
+  it("falls back to ordinary deepseek (普通大肥鱼) by default for unadapted models, switches to deepseek-winter when configured, and restores Gemini rainbow track", async () => {
     using _scope = createReasoningSliderTestScope();
     const root = document.documentElement;
     root.classList.add("dark");
@@ -238,6 +238,15 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
           <PrismuxReasoningEffortSlider
             modelId="llama-3.3-70b-instruct"
             provider="custom-gateway"
+            options={["low", "medium", "high"]}
+            value="medium"
+          />
+        </div>
+        <div data-testid="unadapted-winter-slider">
+          <PrismuxReasoningEffortSlider
+            modelId="llama-3.3-70b-instruct"
+            provider="custom-gateway"
+            deepseekDefaultRunner="deepseek-winter"
             options={["low", "medium", "high"]}
             value="medium"
           />
@@ -257,8 +266,14 @@ describe("PrismuxReasoningEffortSlider & ReasoningSliderCard (upstream v1.0.0 br
       '[data-testid="unadapted-slider"] [data-pmx-reasoning-slider="1"]',
     );
     expect(unadapted?.getAttribute("data-pmx-re-theme")).toBe("deepseek");
-    expect(unadapted?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek-winter");
+    expect(unadapted?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek");
     expect(unadapted?.getAttribute("data-pmx-re-runner-size")).toBe("100");
+
+    const unadaptedWinter = document.querySelector<HTMLElement>(
+      '[data-testid="unadapted-winter-slider"] [data-pmx-reasoning-slider="1"]',
+    );
+    expect(unadaptedWinter?.getAttribute("data-pmx-re-theme")).toBe("deepseek");
+    expect(unadaptedWinter?.getAttribute("data-pmx-re-runner-id")).toBe("deepseek-winter");
 
     const gemini = document.querySelector<HTMLElement>(
       '[data-testid="gemini-slider"] [data-pmx-reasoning-slider="1"]',

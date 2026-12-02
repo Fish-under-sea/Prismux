@@ -149,7 +149,9 @@ export function resolveReasoningSliderAppearance(
     const runner: ReasoningRunnerId =
       deepseekDefaultRunner === 'deepseek-winter'
         ? 'deepseek-winter'
-        : (autoRunnerFallback ?? 'deepseek');
+        : deepseekDefaultRunner === 'deepseek'
+          ? 'deepseek'
+          : (autoRunnerFallback ?? 'deepseek');
     return { family: 'deepseek', runner };
   }
   const runner: ReasoningRunnerId = autoRunnerFallback ?? modelFamily;
@@ -403,8 +405,8 @@ export function detectReasoningModelFamily(
 
 /**
  * Detect the auto-mode track family and runner character for a model.
- * Adapted families use their own runner; unadapted/unknown models fall back to `'deepseek-winter'`
- * (大肥鱼·冬装) on the DeepSeek track.
+ * Adapted families use their own runner; unadapted/unknown models fall back to `'deepseek'`
+ * (普通大肥鱼) on the DeepSeek track (overridable to `'deepseek-winter'` via `deepseekDefaultRunner`).
  */
 export function detectReasoningModelAutoTarget(
   modelId?: string | null,
@@ -419,7 +421,7 @@ export function detectReasoningModelAutoTarget(
   if (matchedFamily !== null) {
     return { family: matchedFamily, runner: matchedFamily, matched: true };
   }
-  return { family: 'deepseek', runner: 'deepseek-winter', matched: false };
+  return { family: 'deepseek', runner: 'deepseek', matched: false };
 }
 
 export function resolveReasoningModelThemeMeta(
