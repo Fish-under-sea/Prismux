@@ -111,7 +111,7 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
         instanceDisplayName: "Team Claude Proxy",
         isDefaultInstance: false,
       }),
-    ).toBe("Claude Code · via Team Claude Proxy");
+    ).toBe("Claude · via Team Claude Proxy");
 
     expect(
       formatModelSourceSubtitle({
@@ -122,30 +122,49 @@ describe("ProviderModelPicker.logic (Orca agent-scoped picker)", () => {
     ).toBe("Antigravity");
   });
 
-  it("partitions models into primary visible cards and folded More models (N) while pinning active & favorites", () => {
+  it("partitions models into primary visible cards (up to 10) and folded More models (N) while pinning active & favorites", () => {
+    expect(DEFAULT_AGENT_SCOPED_VISIBLE_MODELS).toBe(10);
     const codexId = ProviderInstanceId.make("codex");
-    const models = Array.from({ length: 9 }, (_, i) => ({
+
+    // Up to 10 non-legacy models stay completely unfolded (zero More models overflow)
+    const tenModels = Array.from({ length: 10 }, (_, i) => ({
+      slug: `gpt-ten-${i + 1}`,
+      instanceId: codexId,
+      isLegacy: false,
+    }));
+    const tenResult = partitionAgentScopedModels({
+      models: tenModels,
+      activeModelKey: `${codexId}:gpt-ten-1`,
+      favoriteModelKeys: new Set(),
+      keyOf: (m) => `${m.instanceId}:${m.slug}`,
+      maxPrimaryCount: DEFAULT_AGENT_SCOPED_VISIBLE_MODELS,
+    });
+    expect(tenResult.primaryModels).toHaveLength(10);
+    expect(tenResult.overflowModels).toHaveLength(0);
+
+    // 13 models fold the 3 overflow/legacy models while pinning active & favorite in primaryModels
+    const models = Array.from({ length: 13 }, (_, i) => ({
       slug: `gpt-model-${i + 1}`,
       instanceId: codexId,
-      isLegacy: i >= 7,
+      isLegacy: i >= 11,
     }));
 
     const result = partitionAgentScopedModels({
       models,
-      activeModelKey: `${codexId}:gpt-model-8`, // active is a legacy model at index 7!
-      favoriteModelKeys: new Set([`${codexId}:gpt-model-7`]),
+      activeModelKey: `${codexId}:gpt-model-12`, // active is a legacy model at index 11!
+      favoriteModelKeys: new Set([`${codexId}:gpt-model-11`]),
       keyOf: (m) => `${m.instanceId}:${m.slug}`,
       maxPrimaryCount: DEFAULT_AGENT_SCOPED_VISIBLE_MODELS,
     });
 
-    // Active model (8) and favorited model (7) MUST stay visible in primaryModels
-    expect(result.primaryModels.map((m) => m.slug)).toContain("gpt-model-8");
-    expect(result.primaryModels.map((m) => m.slug)).toContain("gpt-model-7");
+    // Active model (12) and favorited model (11) MUST stay visible in primaryModels
+    expect(result.primaryModels.map((m) => m.slug)).toContain("gpt-model-12");
+    expect(result.primaryModels.map((m) => m.slug)).toContain("gpt-model-11");
     expect(result.primaryModels).toHaveLength(DEFAULT_AGENT_SCOPED_VISIBLE_MODELS);
     expect(result.overflowModels.map((m) => m.slug)).toEqual([
-      "gpt-model-5",
-      "gpt-model-6",
       "gpt-model-9",
+      "gpt-model-10",
+      "gpt-model-13",
     ]);
   });
 

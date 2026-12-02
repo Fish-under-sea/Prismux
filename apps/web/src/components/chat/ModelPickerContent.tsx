@@ -1077,22 +1077,26 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         className={cn(
           "relative flex flex-row overflow-hidden",
           props.unifiedLayout
-            ? "h-[min(19.5rem,44vh)] w-full max-w-none"
+            ? "w-full max-w-none"
             : props.docked
               ? "w-screen max-w-90 max-sm:h-56 max-sm:w-full max-sm:max-w-none"
               : agentScoped
-                ? "max-h-86.5 w-[min(23.5rem,calc(100vw-1rem))]"
+                ? "max-h-[min(32rem,62vh)] w-[min(23.5rem,calc(100vw-1rem))]"
                 : "max-h-86.5 w-screen max-w-90",
         )}
         // Docked or unified, the popup sets the height; a minimum here would overflow short windows.
         style={
-          props.docked || props.unifiedLayout || agentScoped
-            ? undefined
-            : isSearching
-              ? { height: searchHeight }
-              : {
-                  minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
-                }
+          props.unifiedLayout
+            ? {
+                height: `min(max(13rem, calc(${visibleModels.length + (legacySection ? 1 : 0)} * 3.25rem + 5.5rem)), 28rem, 52vh)`,
+              }
+            : props.docked || agentScoped
+              ? undefined
+              : isSearching
+                ? { height: searchHeight }
+                : {
+                    minHeight: `min(calc(var(--spacing) * ${tallestTabUnits + LIST_CHROME_UNITS} + 1px), calc(var(--spacing) * 86.5))`,
+                  }
         }
         data-model-picker-content="true"
         data-model-picker-agent-scoped={agentScoped ? "true" : undefined}

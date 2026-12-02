@@ -9,7 +9,7 @@ import type { ModelEsque } from "./providerIconUtils";
 
 export { orderProviderInstanceEntries };
 
-export const DEFAULT_AGENT_SCOPED_VISIBLE_MODELS = 6;
+export const DEFAULT_AGENT_SCOPED_VISIBLE_MODELS = 10;
 
 /**
  * Orders a single provider instance's models according to `providerModelPreferences[instanceId].modelOrder`,
