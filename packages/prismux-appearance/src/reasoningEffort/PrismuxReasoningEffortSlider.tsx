@@ -224,6 +224,7 @@ export function PrismuxReasoningEffortSlider({
 
   const latestRef = useRef({
     activeFamily,
+    activeRunnerId,
     stops,
     committedIndex,
     thumbInsetPx,
@@ -243,6 +244,7 @@ export function PrismuxReasoningEffortSlider({
     thumbInsetPx,
     isMax: stops.length >= 2 && committedIndex === stops.length - 1,
     showRunner: effectiveShowRunner,
+    runner: activeRunnerId,
   });
   const redrawRef = useRef<(() => void) | null>(null);
   const windowPointerHandlersRef = useRef<{
@@ -269,13 +271,15 @@ export function PrismuxReasoningEffortSlider({
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- pushes slider progress and theme changes into imperative 2D canvas state
   useEffect(() => {
     latestRef.current.activeFamily = activeFamily;
+    latestRef.current.activeRunnerId = activeRunnerId;
     radiationRef.current.progress = progressRatio;
     radiationRef.current.dragging = dragging;
     radiationRef.current.thumbInsetPx = thumbInsetPx;
     radiationRef.current.isMax = isTop;
     radiationRef.current.showRunner = effectiveShowRunner;
+    radiationRef.current.runner = activeRunnerId;
     redrawRef.current?.();
-  }, [activeFamily, dragging, effectiveShowRunner, isTop, progressRatio, thumbInsetPx]);
+  }, [activeFamily, activeRunnerId, dragging, effectiveShowRunner, isTop, progressRatio, thumbInsetPx]);
 
   // Web Animations API frame-continuous speed-up: accelerates 720ms -> 420ms on drag without frame jump.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- adjusts running CSS animation playbackRate via Web Animations API
@@ -368,6 +372,7 @@ export function PrismuxReasoningEffortSlider({
         },
         latestRef.current.activeFamily,
         detectReasoningSliderDarkPolarity(),
+        latestRef.current.activeRunnerId,
       );
     };
 
@@ -566,6 +571,7 @@ export function PrismuxReasoningEffortSlider({
   useLayoutEffect(() => {
     latestRef.current = {
       activeFamily,
+      activeRunnerId,
       stops,
       committedIndex,
       thumbInsetPx,

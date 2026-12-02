@@ -155,6 +155,7 @@ import {
   detectReasoningModelFamily,
   drawReasoningDragTrail,
   drawReasoningRadiation,
+  drawWinterSnowflakeTrail,
   formatEffortLabel,
   formatReasoningEffortLabel,
   formatReasoningEffortShortLabel,
@@ -1725,6 +1726,134 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
       ["low", "high", "max"],
     );
     assert.equal(resolveEffortStopIndex(cleanedDsh, "provider_default"), 1); // cleanly defaults to 'high'
+  });
+
+  it("applies Issue #30 author refinements: translucent light GLM & MiniMax, softened light Gemini peak, pure ocean-blue DeepSeek dark, and deepseek-winter pixel snowflake trail", () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const css = fs.readFileSync(path.resolve(here, "../styles/appearance-cards.css"), "utf8");
+
+    const extractThemeBlock = (themeId: string): string => {
+      const marker = `.pmx-re-root[data-pmx-re-theme="${themeId}"]`;
+      const start = css.indexOf(marker);
+      assert.ok(start >= 0, `Expected CSS theme block for ${themeId}`);
+      const close = css.indexOf("}", start);
+      assert.ok(close > start, `Expected closing brace for ${themeId}`);
+      return css.slice(start, close + 1);
+    };
+
+    // 1. DeepSeek dark remains pure ocean-blue (strictly zero purple drift)
+    const deepseekBlock = extractThemeBlock("deepseek");
+    assert.match(deepseekBlock, /--pmx-re-track-dark:\s*#133457/);
+    assert.match(deepseekBlock, /#1f5c94[\s\S]*#358ad1[\s\S]*#68b4f7[\s\S]*#b3d7ff/);
+    assert.equal(deepseekBlock.includes("#7449c7"), false);
+    assert.equal(deepseekBlock.includes("#5d35a0"), false);
+
+    // 2. GLM & MiniMax light tracks start cleanly from translucent #ffffff (never dark navy/brown)
+    const glmBlock = extractThemeBlock("glm");
+    assert.match(glmBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
+    assert.match(glmBlock, /--pmx-re-track-peak:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
+    assert.equal(glmBlock.includes("#050811"), false);
+    assert.equal(glmBlock.includes("#03050a"), false);
+
+    const minimaxBlock = extractThemeBlock("minimax");
+    assert.match(minimaxBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
+    assert.match(minimaxBlock, /--pmx-re-track-peak:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
+    assert.equal(minimaxBlock.includes("#7c1a16"), false);
+    assert.equal(minimaxBlock.includes("#661210"), false);
+
+    // 3. Gemini light peak saturation is softened while preserving pastel rainbow fill & dark rainbow
+    const geminiBlock = extractThemeBlock("gemini");
+    assert.match(geminiBlock, /#fde09b[\s\S]*#86e3b6[\s\S]*#84c2fa[\s\S]*#b59df7[\s\S]*#f594b5/);
+    assert.equal(geminiBlock.includes("#fbbd23"), false);
+    assert.equal(geminiBlock.includes("#f43f5e"), false);
+
+    // 4. Pixel snowflake trail paints exclusively for `deepseek-winter` (dark & light, idle & dragging)
+    const makeRecordingCanvas = () => {
+      const rects: Array<{ x: number; y: number; w: number; h: number; fill: string }> = [];
+      let currentFill = "";
+      const ctx = {
+        get fillStyle() {
+          return currentFill;
+        },
+        set fillStyle(val: unknown) {
+          currentFill = String(val);
+        },
+        clearRect() {},
+        save() {},
+        restore() {},
+        beginPath() {},
+        rect() {},
+        clip() {},
+        fillRect(x: number, y: number, w: number, h: number) {
+          rects.push({ x, y, w, h, fill: currentFill });
+        },
+        createLinearGradient() {
+          return { addColorStop() {} };
+        },
+        createRadialGradient() {
+          return { addColorStop() {} };
+        },
+      } as unknown as CanvasRenderingContext2D;
+      return { ctx, rects };
+    };
+
+    const winterDarkIdle = makeRecordingCanvas();
+    const paintedIdle = drawWinterSnowflakeTrail(winterDarkIdle.ctx, 320, 28, 220, 200, 1200, 64, 0, true);
+    assert.ok(paintedIdle >= 5, `Expected >= 5 idle snowflakes, got ${paintedIdle}`);
+    assert.ok(
+      winterDarkIdle.rects.some((r) => r.w === 7 && r.h === 1),
+      "Expected 7x7 pixel crystal snowflake arms",
+    );
+    assert.ok(
+      winterDarkIdle.rects.some((r) => r.w === 5 && r.h === 1),
+      "Expected 5x5 pixel cross snowflake arms",
+    );
+
+    const winterDarkDrag = makeRecordingCanvas();
+    const paintedDrag = drawWinterSnowflakeTrail(winterDarkDrag.ctx, 320, 28, 220, 200, 1200, 64, 1, true);
+    assert.ok(
+      paintedDrag > paintedIdle,
+      `Expected extra flurry snowflakes while dragging (${paintedDrag} vs ${paintedIdle})`,
+    );
+
+    // Compare drawReasoningRadiation rect counts: deepseek-winter adds snowflake rects; plain deepseek does not
+    for (const isDark of [true, false]) {
+      const plainRec = makeRecordingCanvas();
+      drawReasoningRadiation(
+        plainRec.ctx,
+        320,
+        28,
+        1500,
+        { progress: 0.75, dragging: false, thumbInsetPx: 18, showRunner: true },
+        "deepseek",
+        isDark,
+        "deepseek",
+      );
+      const winterRec = makeRecordingCanvas();
+      drawReasoningRadiation(
+        winterRec.ctx,
+        320,
+        28,
+        1500,
+        { progress: 0.75, dragging: false, thumbInsetPx: 18, showRunner: true },
+        "deepseek",
+        isDark,
+        "deepseek-winter",
+      );
+      assert.ok(
+        winterRec.rects.length > plainRec.rects.length,
+        `deepseek-winter must draw pixel snowflakes on top of base radiation (isDark=${isDark})`,
+      );
+      assert.ok(
+        winterRec.rects.some(
+          (r) =>
+            r.w === 1 &&
+            r.h === 1 &&
+            r.fill.includes(isDark ? "255 255 255" : "14 94 188"),
+        ),
+        `deepseek-winter snowflake core pixel missing (isDark=${isDark})`,
+      );
+    }
   });
 });
 

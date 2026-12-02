@@ -352,6 +352,7 @@ export {
   drawReasoningDragTrail,
   drawReasoningRadiation,
   drawReasoningRunnerStreak,
+  drawWinterSnowflakeTrail,
   formatEffortLabel,
   formatReasoningEffortLabel,
   formatReasoningEffortShortLabel,

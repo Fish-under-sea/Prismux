@@ -14,9 +14,11 @@ import {
   computeReasoningEffortThumbAnchorX,
 } from './effortLevels.js';
 import type { ReasoningModelFamily } from './modelThemeMeta.js';
+import type { ReasoningRunnerId } from './runnerSprites.js';
 import {
   drawReasoningDragTrail,
   drawReasoningRunnerStreak,
+  drawWinterSnowflakeTrail,
   resolveReasoningEffectColor,
 } from './runnerTrail.js';
 
@@ -86,6 +88,8 @@ export interface ReasoningRadiationState {
   dragAmount?: number;
   /** Whether the chibi runner thumb is shown (used for drag-trail anchor offset). */
   showRunner?: boolean;
+  /** Active runner sprite id (e.g. `'deepseek-winter'` enables pixel snowflake trail). */
+  runner?: ReasoningRunnerId | null;
 }
 
 /** Detect Prismux dark polarity from the document root without querying OS prefers-color-scheme. */
@@ -108,6 +112,7 @@ export function drawReasoningRadiation(
   state: ReasoningRadiationState,
   family: ReasoningModelFamily = 'deepseek',
   isDark: boolean = detectReasoningSliderDarkPolarity(),
+  runner?: ReasoningRunnerId | null,
 ): void {
   const thumbInsetPx = state.thumbInsetPx ?? 0;
   const anchorX = computeReasoningEffortThumbAnchorX(state.progress, width, thumbInsetPx);
@@ -259,5 +264,21 @@ export function drawReasoningRadiation(
   const thumbMargin = thumbInsetPx > 0 ? thumbInsetPx : state.showRunner === false ? 14 : 10;
   const thumbX = Math.max(thumbMargin, Math.min(origin, width - thumbMargin));
   drawReasoningDragTrail(context, family, isDark, thumbX - 8, height, particleDistance, dragAmount);
+
+  // Exclusive pixel snowflake trail for `deepseek-winter` (大肥鱼·冬装)
+  const activeRunner = runner !== undefined ? runner : (state.runner ?? null);
+  if (activeRunner === 'deepseek-winter') {
+    drawWinterSnowflakeTrail(
+      context,
+      width,
+      height,
+      fillWidth,
+      thumbX - 4,
+      time,
+      particleDistance,
+      dragAmount,
+      isDark,
+    );
+  }
   context.restore();
 }

@@ -1606,11 +1606,11 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   --pmx-re-track-peak: linear-gradient(
     90deg,
     #ffffff 0%,
-    #fbbd23 15%,
-    #10b981 35%,
-    #3b82f6 55%,
-    #7c3aed 78%,
-    #f43f5e 100%
+    #fde09b 15%,
+    #86e3b6 35%,
+    #84c2fa 55%,
+    #b59df7 78%,
+    #f594b5 100%
   );
   --pmx-re-track-accent: #b8d4ff;
   --pmx-re-track-accent-light: #4b5db8;
@@ -1690,22 +1690,22 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
-  --pmx-re-track-light: #edf2f7;
+  --pmx-re-track-light: #ebf6fb;
   --pmx-re-track-fill: linear-gradient(
     90deg,
-    #050811 0%,
-    #0f1c2e 28%,
-    #162b47 60%,
-    #1e3d64 86%,
+    #ffffff 0%,
+    #e0f7fc 22%,
+    #9be3f5 56%,
+    #2ab5e0 84%,
     #0284c7 100%
   );
   --pmx-re-track-peak: linear-gradient(
     90deg,
-    #03050a 0%,
-    #0b1524 25%,
-    #12243d 55%,
-    #19365c 80%,
-    #0ea5e9 100%
+    #ffffff 0%,
+    #cef3fc 20%,
+    #74d4f2 52%,
+    #139ed4 82%,
+    #0369a1 100%
   );
   --pmx-re-track-accent: #6ad5f5;
   --pmx-re-track-accent-light: #147da7;
@@ -1755,22 +1755,22 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   );
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
-  --pmx-re-track-light: #fff5f2;
+  --pmx-re-track-light: #fff3f0;
   --pmx-re-track-fill: linear-gradient(
     90deg,
-    #7c1a16 0%,
-    #b82d20 28%,
-    #e84c2a 60%,
-    #ff6f43 86%,
-    #ff8e68 100%
+    #ffffff 0%,
+    #ffe6df 22%,
+    #ffb9a6 56%,
+    #ff7a5c 84%,
+    #eb4a34 100%
   );
   --pmx-re-track-peak: linear-gradient(
     90deg,
-    #661210 0%,
-    #a32418 25%,
-    #d94020 55%,
-    #f75d33 80%,
-    #ff7c52 100%
+    #ffffff 0%,
+    #ffd8cd 20%,
+    #ff9e85 52%,
+    #f55f42 82%,
+    #d63522 100%
   );
   --pmx-re-track-accent: #ff826e;
   --pmx-re-track-accent-light: #b8321c;
