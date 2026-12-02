@@ -209,8 +209,9 @@ export const REASONING_MODEL_THEME_META: Readonly<
     id: 'minimax',
     displayName: 'MiniMax',
     spriteKey: 'minimax',
-    accentLight: '#b83210',
-    accentDark: '#ff8a6b',
+    // WCAG >= 6.4:1 on #ffffff & ~9.5:1 on #0d1524 (Pearlescent Sakura-Magenta Conch)
+    accentLight: '#ab1664',
+    accentDark: '#ff8fd2',
   },
 };
 

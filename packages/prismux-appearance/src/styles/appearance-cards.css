@@ -1761,35 +1761,41 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="minimax"] {
-  --pmx-re-track-dark: linear-gradient(
+  /* Pearlescent Sakura-Magenta Conch (328°): luminous conch-pink dark & airy cherry-pearl light (distinct from Claude orange & Grok wine-crimson) */
+  --pmx-re-track-dark: #38122b;
+  --pmx-re-track-dark-fill: linear-gradient(
     90deg,
-    #4d191d 0%,
-    #7a2625 25%,
-    #b53a2a 52%,
-    #e85635 78%,
-    #ff8259 100%
+    #a11d69 0%,
+    #e03492 34%,
+    #ff70be 68%,
+    #ffd1eb 100%
   );
-  --pmx-re-track-dark-fill: transparent;
-  --pmx-re-track-dark-peak: transparent;
-  --pmx-re-track-light: #fff3f0;
+  --pmx-re-track-dark-peak: linear-gradient(
+    90deg,
+    #ba1e79 0%,
+    #f53fa2 30%,
+    #ff8acc 64%,
+    #ffe3f3 100%
+  );
+  --pmx-re-track-light: #fff0f8;
   --pmx-re-track-fill: linear-gradient(
     90deg,
     #ffffff 0%,
-    #ffe6df 22%,
-    #ffb9a6 56%,
-    #ff7a5c 84%,
-    #eb4a34 100%
+    #ffe2f2 22%,
+    #ffa8d8 56%,
+    #ee469f 84%,
+    #b8166c 100%
   );
   --pmx-re-track-peak: linear-gradient(
     90deg,
     #ffffff 0%,
-    #ffd8cd 20%,
-    #ff9e85 52%,
-    #f55f42 82%,
-    #d63522 100%
+    #ffcce9 20%,
+    #fa80c3 52%,
+    #db2a89 82%,
+    #990e58 100%
   );
-  --pmx-re-track-accent: #ff826e;
-  --pmx-re-track-accent-light: #b8321c;
+  --pmx-re-track-accent: #ff8fd2;
+  --pmx-re-track-accent-light: #ab1664;
 }
 
 .pmx-re-header {

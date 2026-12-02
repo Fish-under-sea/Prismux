@@ -48,8 +48,8 @@ const FAMILY_TRAIL_COLORS: Readonly<Record<ReasoningModelFamily, readonly TrailC
     ['196 252 255', '8 156 176'],
   ],
   minimax: [
-    ['255 120 106', '197 63 50'],
-    ['255 174 131', '193 85 47'],
+    ['255 118 196', '186 24 108'],
+    ['255 212 240', '156 16 88'],
   ],
 };
 
@@ -567,6 +567,47 @@ export function drawQwenCrystalPrisms(
     context.fillRect(cx - 1, cy + 1, 3, 1);
     context.fillStyle = `rgb(${facetCore} / ${shimmer.toFixed(3)})`;
     context.fillRect(cx - 1, cy, 3, 1);
+    painted += 1;
+  }
+  return painted;
+}
+
+/**
+ * Paint iridescent floating pixel pearl bubbles trailing behind MiniMax 海螺娘.
+ */
+export function drawMinimaxConchPearls(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fillWidth: number,
+  time: number,
+  distance: number,
+  isDark: boolean,
+): number {
+  if (fillWidth <= 10 || height < 8) return 0;
+  const span = Math.max(48, fillWidth + 16);
+  const ringColor = isDark ? '255 172 224' : '178 24 106';
+  const glintColor = isDark ? '255 244 252' : '138 14 78';
+  const lanes = [0.28, 0.72, 0.46, 0.24, 0.76, 0.54, 0.36] as const;
+  let painted = 0;
+
+  for (let i = 0; i < lanes.length; i += 1) {
+    const travel = (distance * (0.36 + (i % 3) * 0.13) + i * (span / lanes.length) + 10) % span;
+    const cx = Math.round(fillWidth - travel);
+    if (cx < 4 || cx > Math.min(fillWidth - 4, width - 4)) continue;
+    const cy = Math.round(
+      Math.max(3, Math.min(height - 4, height * lanes[i]! + Math.sin(time * 0.0026 + i * 1.8) * 1.8)),
+    );
+    const pulse = 0.58 + 0.42 * Math.sin(time * 0.0042 + i * 2.1);
+
+    // 4x4 hollow pixel pearl ring with top-left specular gleam
+    context.fillStyle = `rgb(${ringColor} / ${(pulse * 0.88).toFixed(3)})`;
+    context.fillRect(cx - 1, cy - 2, 2, 1);
+    context.fillRect(cx - 1, cy + 1, 2, 1);
+    context.fillRect(cx - 2, cy - 1, 1, 2);
+    context.fillRect(cx + 1, cy - 1, 1, 2);
+    context.fillStyle = `rgb(${glintColor} / ${pulse.toFixed(3)})`;
+    context.fillRect(cx - 1, cy - 1, 1, 1);
     painted += 1;
   }
   return painted;

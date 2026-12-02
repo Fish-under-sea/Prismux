@@ -1775,11 +1775,15 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     assert.equal(qwenBlock.includes("#a07cf8"), false);
     assert.equal(qwenBlock.includes("#7c5ce6"), false);
 
+    // 2c. MiniMax uses pearlescent sakura-magenta conch (distinct from Claude orange & Grok wine-crimson)
     const minimaxBlock = extractThemeBlock("minimax");
+    assert.match(minimaxBlock, /--pmx-re-track-dark:\s*#38122b/);
+    assert.match(minimaxBlock, /--pmx-re-track-dark-fill:\s*linear-gradient/);
     assert.match(minimaxBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.match(minimaxBlock, /--pmx-re-track-peak:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.equal(minimaxBlock.includes("#7c1a16"), false);
-    assert.equal(minimaxBlock.includes("#661210"), false);
+    assert.equal(minimaxBlock.includes("#b53a2a"), false);
+    assert.equal(minimaxBlock.includes("#eb4a34"), false);
 
     // 3. Gemini light peak saturation is softened while preserving pastel rainbow fill & dark rainbow
     const geminiBlock = extractThemeBlock("gemini");
