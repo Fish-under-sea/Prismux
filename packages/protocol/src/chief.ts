@@ -209,10 +209,14 @@ export interface ChiefSwitchRequest {
   reasoningEffort?: string;
   defaultEffort?: string;
   secretaryName?: string;
+  qqGroupFallbackProvider?: ChiefProviderKind | null;
+  qqGroupFallbackModel?: string | null;
 }
 
 export interface ChiefProfileUpdateRequest {
   secretaryName?: string;
+  qqGroupFallbackProvider?: ChiefProviderKind | null;
+  qqGroupFallbackModel?: string | null;
 }
 
 export interface ChiefAgentsMdResponse {
@@ -246,6 +250,13 @@ export interface ChiefThreadSlotState {
   model?: string;
   reasoningEffort?: string;
   defaultEffort?: string;
+  /**
+   * Optional dedicated non-Antigravity compliant provider used for authorized QQ group chats
+   * when the primary Chief slot runs on personal Antigravity (which is hard-locked against
+   * multi-user group chats under Section 6(c)).
+   */
+  qqGroupFallbackProvider?: ChiefProviderKind;
+  qqGroupFallbackModel?: string;
   injectedMcpServers: string[];
   createdAt: number;
   updatedAt: number;

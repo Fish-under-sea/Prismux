@@ -267,20 +267,31 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     );
   });
 
-  test("AntigravityPolicyGuard enforces complete role hard-lock matrix", () => {
+  test("AntigravityPolicyGuard enforces complete 2026-12-01 Section 6 role & hard-lock matrix", () => {
     const dataDir = makeTempDir("pmx-agy-guard-");
     const store = new AntigravityPolicyStore({ dataDir });
     const guard = new AntigravityPolicyGuard(store);
 
-    // 1. Human desktop commanding personal AGY -> 100% ALLOWED (`mode: "send"`)
-    const humanToAgy = guard.evaluateDispatch({
-      callerKind: "human_desktop",
-      targetProvider: "antigravity"
-    });
-    assert.equal(humanToAgy.allowed, true);
-    assert.equal(humanToAgy.decision, "allow");
-    assert.equal(humanToAgy.mode, "send");
-    assert.equal(humanToAgy.requiresHumanConfirmation, false);
+    // 1. Human desktop & single-user official agy + Gemini callers -> 100% ALLOWED without waiver
+    for (const singleUserCaller of [
+      "human_desktop",
+      "agent_subtask",
+      "internal_script",
+      "cron",
+      "overnight_factory",
+      "secretary_qq",
+      "secretary_gmail"
+    ] as const) {
+      const res = guard.evaluateDispatch({
+        callerKind: singleUserCaller,
+        targetProvider: "antigravity",
+        targetModelId: "gemini-4-neon"
+      });
+      assert.equal(res.allowed, true, `single-user ${singleUserCaller} Gemini allowed`);
+      assert.equal(res.decision, "allow");
+      assert.equal(res.mode, "send");
+      assert.equal(res.requiresHumanConfirmation, false);
+    }
 
     // 2. AGY commander dispatching outward to Codex / Claude Code / OpenCode / DSH -> 100% ALLOWED
     for (const worker of ["codex", "claudeAgent", "claude-code", "opencode", "dsh"]) {
@@ -293,36 +304,44 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       assert.equal(outward.requiresHumanConfirmation, false);
     }
 
-    // 3. Unattended cron & overnight_factory targeting AGY -> ALWAYS hard-denied (403 AGY_UNATTENDED_FORBIDDEN)
-    for (const unattended of ["cron", "overnight_factory"] as const) {
-      const denied = guard.evaluateDispatch({
-        callerKind: unattended,
-        targetProvider: "antigravity"
-      });
+    // 3. Multi-user QQ group, unverified sender, and external webhook targeting AGY -> PERMANENT 403 AGY_MULTI_USER_FORBIDDEN
+    for (const multiUserInput of [
+      { callerKind: "secretary_qq" as const, callerScope: "qq_group:9999", targetProvider: "antigravity" },
+      { callerKind: "cron" as const, isWebhook: true, targetProvider: "antigravity" },
+      { callerKind: "secretary_gmail" as const, ownerVerified: false, targetProvider: "antigravity" }
+    ]) {
+      const denied = guard.evaluateDispatch(multiUserInput);
       assert.equal(denied.allowed, false);
       assert.equal(denied.decision, "deny");
       assert.equal(denied.httpStatus, 403);
       assert.equal(denied.code, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
-      assert.equal(denied.reasonCode, "AGY_UNATTENDED_FORBIDDEN");
+      assert.equal(denied.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
     }
 
-    // 4. Other AI agents / scripts / post-stop loop targeting AGY -> hard-denied when locked (403 AGY_CONTROLLED_AGENT_LOCKED)
-    for (const automated of [
-      "agent_subtask",
-      "internal_script",
-      "post_stop_loop"
-    ] as const) {
+    // 4. Bundled third-party model (e.g. Claude inside AGY) -> hard-denied when unsigned (403 AGY_THIRD_PARTY_MODEL_LOCKED)
+    for (const caller of ["human_desktop", "agent_subtask", "overnight_factory"] as const) {
       const denied = guard.evaluateDispatch({
-        callerKind: automated,
-        targetProvider: "agy"
+        callerKind: caller,
+        targetProvider: "agy",
+        targetModelId: "claude-opus-5-5-thinking"
       });
       assert.equal(denied.allowed, false);
       assert.equal(denied.httpStatus, 403);
       assert.equal(denied.code, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
-      assert.equal(denied.reasonCode, "AGY_CONTROLLED_AGENT_LOCKED");
+      assert.equal(denied.reasonCode, "AGY_THIRD_PARTY_MODEL_LOCKED");
     }
 
-    // 5. Remote secretary (QQ / Gmail) requesting personal AGY -> NEVER auto-send; forced Draft-Only
+    // 5. Unconfirmed post_stop_loop auto-callback -> blocked (403 AGY_HUMAN_CONFIRMATION_REQUIRED)
+    const stopDenied = guard.evaluateDispatch({
+      callerKind: "post_stop_loop",
+      targetProvider: "antigravity"
+    });
+    assert.equal(stopDenied.allowed, false);
+    assert.equal(stopDenied.httpStatus, 403);
+    assert.equal(stopDenied.reasonCode, "AGY_HUMAN_CONFIRMATION_REQUIRED");
+
+    // 6. Optional remote confirmation toggle (no waiver needed) stages secretary_qq / secretary_gmail as Draft-Only
+    store.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
     for (const remote of ["secretary_qq", "secretary_gmail"] as const) {
       const staged = guard.evaluateDispatch({
         callerKind: remote,
@@ -336,31 +355,38 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       assert.equal(staged.requiresHumanConfirmation, true);
     }
 
-    // 6. Unlock controlled toggle WITH disclaimer -> cron & overnight_factory STILL hard-denied!
-    //    Stop-hook callback STILL blocked without human confirmation!
-    //    Remote secretary STILL forced Draft-Only!
+    // 7. Unlock Switch A WITH disclaimer -> bundled third-party model unlocks,
+    //    while QQ group / webhook STILL hard-denied and stop-hook STILL blocked!
     store.updatePolicy({
       allowAntigravityAsControlledAgent: true,
       disclaimerAccepted: true,
       disclaimerVersion: "v3-2026"
     });
 
-    const cronStillDenied = guard.evaluateDispatch({
-      callerKind: "cron",
-      targetProvider: "antigravity"
+    const thirdPartyUnlocked = guard.evaluateDispatch({
+      callerKind: "agent_subtask",
+      targetProvider: "antigravity",
+      targetModelId: "claude-opus-5-5-thinking"
     });
-    assert.equal(cronStillDenied.allowed, false);
-    assert.equal(cronStillDenied.code, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
-    assert.equal(cronStillDenied.reasonCode, "AGY_UNATTENDED_FORBIDDEN");
-    assert.equal(cronStillDenied.httpStatus, 403);
+    assert.equal(thirdPartyUnlocked.allowed, true);
+    assert.equal(thirdPartyUnlocked.mode, "send");
 
-    const overnightStillDenied = guard.evaluateDispatch({
-      callerKind: "overnight_factory",
+    const qqGroupStillDenied = guard.evaluateDispatch({
+      callerKind: "secretary_qq",
+      callerScope: "qq_group:9999",
       targetProvider: "antigravity"
     });
-    assert.equal(overnightStillDenied.allowed, false);
-    assert.equal(overnightStillDenied.code, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
-    assert.equal(overnightStillDenied.reasonCode, "AGY_UNATTENDED_FORBIDDEN");
+    assert.equal(qqGroupStillDenied.allowed, false);
+    assert.equal(qqGroupStillDenied.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
+    assert.equal(qqGroupStillDenied.httpStatus, 403);
+
+    const webhookStillDenied = guard.evaluateDispatch({
+      callerKind: "cron",
+      isWebhook: true,
+      targetProvider: "antigravity"
+    });
+    assert.equal(webhookStillDenied.allowed, false);
+    assert.equal(webhookStillDenied.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
 
     const stopHookStillDenied = guard.evaluateStopHookCallback("antigravity", {
       humanConfirmed: false
@@ -370,23 +396,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(stopHookStillDenied.code, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
     assert.equal(stopHookStillDenied.reasonCode, "AGY_HUMAN_CONFIRMATION_REQUIRED");
 
-    const qqStillDraftOnly = guard.evaluateDispatch({
-      callerKind: "secretary_qq",
-      targetProvider: "antigravity",
-      explicitAntigravityRequested: true
-    });
-    assert.equal(qqStillDraftOnly.decision, "stage_draft_only");
-    assert.equal(qqStillDraftOnly.mode, "draft_only");
-    assert.equal(qqStillDraftOnly.requiresHumanConfirmation, true);
-
-    const subtaskUnlocked = guard.evaluateDispatch({
-      callerKind: "agent_subtask",
-      targetProvider: "antigravity"
-    });
-    assert.equal(subtaskUnlocked.allowed, true);
-    assert.equal(subtaskUnlocked.mode, "send");
-
-    // 7. Confirmation guard ONLY accepts "human_desktop"
+    // 8. Confirmation guard ONLY accepts "human_desktop"
     assert.equal(
       guard.assertHumanDesktopConfirmation("human_desktop"),
       "human_desktop"
@@ -546,7 +556,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         err instanceof AntigravityGuardDeniedError &&
         err.statusCode === 403 &&
         err.code === "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED" &&
-        err.reasonCode === "AGY_CONTROLLED_AGENT_LOCKED"
+        err.reasonCode === "AGY_HUMAN_CONFIRMATION_REQUIRED"
     );
     // Allowed for automated worker callback
     assert.equal(backdoor.assertStopCallbackAllowed("codex").allowed, true);
@@ -624,42 +634,52 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     };
     assert.equal(badUnlockJson.error.code, "AGY_DISCLAIMER_REQUIRED");
 
-    // 2. Hard-deny unattended cron targeting AGY (HTTP 403 AGY_UNATTENDED_FORBIDDEN)
-    const cronDenyRes = await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
+    // 2. Hard-deny multi-user QQ group targeting AGY (HTTP 403 AGY_MULTI_USER_FORBIDDEN)
+    const qqGroupDenyRes = await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
-        prompt: "Run nightly cleanup",
+        prompt: "Reply to group chat via AGY",
         workspacePath: repoDir,
-        callerKind: "cron",
+        callerKind: "secretary_qq",
+        callerScope: "qq_group:999",
         provider: "antigravity"
       })
     });
-    assert.equal(cronDenyRes.status, 403);
-    const cronDenyJson = (await cronDenyRes.json()) as {
-      error: { code: string };
+    assert.equal(qqGroupDenyRes.status, 403);
+    const qqGroupDenyJson = (await qqGroupDenyRes.json()) as {
+      error: { code: string; reasonCode?: string };
     };
-    assert.equal(cronDenyJson.error.code, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
+    assert.equal(qqGroupDenyJson.error.code, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
+    assert.equal(qqGroupDenyJson.error.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
 
-    // 3. Hard-deny agent_subtask targeting AGY while locked (HTTP 403 AGY_CONTROLLED_AGENT_LOCKED)
-    const subtaskDenyRes = await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
+    // 3. Hard-deny bundled third-party model (Claude inside AGY) while unsigned (HTTP 403 AGY_THIRD_PARTY_MODEL_LOCKED)
+    const thirdPartyDenyRes = await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
-        prompt: "Callback commander automatically",
+        prompt: "Use AGY bundled Claude without waiver",
         workspacePath: repoDir,
         callerKind: "agent_subtask",
-        provider: "antigravity"
+        provider: "antigravity",
+        modelId: "claude-opus-5-5-thinking"
       })
     });
-    assert.equal(subtaskDenyRes.status, 403);
-    const subtaskDenyJson = (await subtaskDenyRes.json()) as {
-      error: { code: string };
+    assert.equal(thirdPartyDenyRes.status, 403);
+    const thirdPartyDenyJson = (await thirdPartyDenyRes.json()) as {
+      error: { code: string; reasonCode?: string };
     };
-    assert.equal(subtaskDenyJson.error.code, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
+    assert.equal(thirdPartyDenyJson.error.code, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
+    assert.equal(thirdPartyDenyJson.error.reasonCode, "AGY_THIRD_PARTY_MODEL_LOCKED");
 
-    // 4. Offline queueing (tray / locked screen / no SSE renderer connected yet):
+    // 4. Enable optional remote confirmation guard (no waiver required) -> offline queueing:
     //    Dispatch a QQ remote personal-AGY request -> HTTP 202 Draft-Only staged & queued!
+    const confirmGuardRes = await fetch(`${ready.httpUrl}/v1/security/subscription-waiver`, {
+      method: "PUT",
+      headers: authHeaders,
+      body: JSON.stringify({ requireDesktopConfirmationForRemoteAgy: true })
+    });
+    assert.equal(confirmGuardRes.status, 200);
     const qqDraftRes = await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
       method: "POST",
       headers: authHeaders,
@@ -913,7 +933,9 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(r1.envelope.status, "running");
     assert.deepEqual(executedHeadless, ["headless-codex-1:codex:default"]);
 
-    // Remote personal-AGY draft NEVER runs headless executor
+    // Remote personal-AGY with default direct-pass runs headless fallback with official agy + Gemini,
+    // while enabling optional desktop confirmation guard keeps it staged as draft_only with NO headless spawn!
+    policyStore.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
     const r2 = await hub.dispatchThread({
       taskId: "headless-agy-draft",
       prompt: "请用 AGY 帮我设计页面",
@@ -1017,28 +1039,33 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(sentEmails.length, 1);
     assert.match(sentEmails[0]!.html, /ArtifactResultBackdoor 直出/);
 
-    // 2. Unattended overnight_factory targeting personal AGY -> HARD-REFUSED (403 AGY_UNATTENDED_FORBIDDEN)
+    // 2. OvernightFactory targeting personal AGY with bundled third-party model -> HARD-REFUSED (403 AGY_THIRD_PARTY_MODEL_LOCKED)
     await assert.rejects(
       () =>
         factory.runEmailPipeline(
           {
-            messageId: "<v3-unattended-agy@gmail.com>",
+            messageId: "<v3-unattended-agy-claude@gmail.com>",
             from: "Owner <owner@gmail.com>",
             to: ["owner+factory@gmail.com"],
-            subject: "#factory Run overnight refactor",
-            textBody: "provider: antigravity\nRefactor everything automatically."
+            subject: "#factory Run overnight refactor with Claude via AGY",
+            textBody: "Refactor everything automatically."
           },
-          { callerKind: "overnight_factory" }
+          {
+            callerKind: "overnight_factory",
+            agentProvider: "antigravity",
+            agentModel: "claude-opus-5-5-thinking"
+          }
         ),
       (err: unknown) =>
         err instanceof AntigravityGuardDeniedError &&
         err.statusCode === 403 &&
         err.code === "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED" &&
-        err.reasonCode === "AGY_UNATTENDED_FORBIDDEN"
+        err.reasonCode === "AGY_THIRD_PARTY_MODEL_LOCKED"
     );
     assert.equal(codingRunCount, 1);
 
-    // 3. Interactive Gmail (`secretary_gmail`) explicitly requesting personal AGY -> stages Draft-Only + Worktree + Memory + Email notice!
+    // 3. Interactive Gmail (`secretary_gmail`) explicitly requesting personal AGY WITH optional desktop confirm guard -> stages Draft-Only + Worktree + Memory + Email notice!
+    policyStore.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
     const draftResult = await factory.runEmailPipeline(
       {
         messageId: "<v3-gmail-agy-draft@gmail.com>",
@@ -1071,7 +1098,8 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(stagedList.total, 1);
     assert.equal(stagedList.tasks[0]?.taskId, draftResult.jobId);
 
-    // 4. OvernightRouteService rejects configuring unattended agentProvider to personal Antigravity
+    // 4. OvernightRouteService allows personal AGY + Gemini, rejects bundled third-party Claude model (403 AGY_THIRD_PARTY_MODEL_LOCKED)
+    //    and rejects wildcard sender rules (*@team.dev) with AGY (403 AGY_MULTI_USER_FORBIDDEN)
     const routeService = new OvernightRouteService({
       dataDir: rootDir,
       policyGuard,
@@ -1081,13 +1109,25 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     await assert.rejects(
       () =>
         routeService.updateConfig(
-          { strategy: { agentProvider: "antigravity" } },
+          { strategy: { agentProvider: "antigravity", agentModel: "claude-opus-5-5-thinking" } },
           "owner_chief"
         ),
       (err: unknown) =>
         err instanceof Error &&
         (err as { code?: string; statusCode?: number }).code ===
-          "AGY_UNATTENDED_FORBIDDEN" &&
+          "AGY_THIRD_PARTY_MODEL_LOCKED" &&
+        (err as { statusCode?: number }).statusCode === 403
+    );
+    await assert.rejects(
+      () =>
+        routeService.updateConfig(
+          { strategy: { agentProvider: "antigravity", allowedSenders: ["*@team.dev"] } },
+          "owner_chief"
+        ),
+      (err: unknown) =>
+        err instanceof Error &&
+        (err as { code?: string; statusCode?: number }).code ===
+          "AGY_MULTI_USER_FORBIDDEN" &&
         (err as { statusCode?: number }).statusCode === 403
     );
     routeService.stop();

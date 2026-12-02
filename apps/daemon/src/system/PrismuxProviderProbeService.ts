@@ -44,6 +44,7 @@ export const AUTH_LABEL_CCS_MAGPIE = AUTH_LABEL_API_CUSTOM;
 export const AUTH_LABEL_API_KEY = "API Key（已放行）" as const;
 export const AUTH_LABEL_CLOUD_IAM = "云厂商 API / IAM（已放行）" as const;
 export const AUTH_LABEL_LOCAL_RUNTIME = "本地运行时（已放行）" as const;
+export const AUTH_LABEL_AGY_OFFICIAL_CLI = "官方 agy CLI（Gemini 单人免签已放行）" as const;
 export const AUTH_LABEL_SUBSCRIPTION_OAUTH = "官方个人订阅 OAuth（默认锁定）" as const;
 export const AUTH_LABEL_UNAUTHENTICATED = "未登录 / 未配置鉴权" as const;
 export const AUTH_LABEL_NOT_INSTALLED = "未安装 CLI" as const;
@@ -1122,12 +1123,12 @@ export function classifyProviderAuth(
       };
     }
 
-    // Local `agy` CLI personal login = `subscription_oauth`.
+    // Local `agy` CLI personal login = `subscription_oauth` (Gemini single-user paths exempt under 2026-12-01 Section 6).
     return {
       authMode: "subscription_oauth",
       authSource: "official_oauth",
       endpoint: null,
-      authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
+      authLabel: AUTH_LABEL_AGY_OFFICIAL_CLI,
       explicitlyUnauthenticated: false,
     };
   }

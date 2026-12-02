@@ -1006,6 +1006,8 @@ export type OrchestratorMcpDeleteScheduledTaskResult =
 
 export const OrchestratorMcpSubscriptionBlockedReasonCode = Schema.Literals([
   "AGY_UNATTENDED_FORBIDDEN",
+  "AGY_MULTI_USER_FORBIDDEN",
+  "AGY_THIRD_PARTY_MODEL_LOCKED",
   "AGY_CONTROLLED_AGENT_LOCKED",
   "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED",
 ]);

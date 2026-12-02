@@ -66,6 +66,8 @@ export const SUBSCRIPTION_WAIVER_SETTINGS_ROUTE =
 
 export type SubscriptionOrchestrationBlockedReasonCode =
   | "AGY_UNATTENDED_FORBIDDEN"
+  | "AGY_MULTI_USER_FORBIDDEN"
+  | "AGY_THIRD_PARTY_MODEL_LOCKED"
   | "AGY_CONTROLLED_AGENT_LOCKED"
   | "AGY_HUMAN_CONFIRMATION_REQUIRED"
   | "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED";
@@ -73,9 +75,12 @@ export type SubscriptionOrchestrationBlockedReasonCode =
 export type AntigravityGuardErrorCode =
   | "AGY_DISCLAIMER_REQUIRED"
   | "AGY_UNATTENDED_FORBIDDEN"
+  | "AGY_MULTI_USER_FORBIDDEN"
+  | "AGY_THIRD_PARTY_MODEL_LOCKED"
   | "AGY_CONTROLLED_AGENT_LOCKED"
   | "AGY_HUMAN_CONFIRMATION_REQUIRED"
   | "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED"
+  | "OVERNIGHT_CIRCUIT_BREAKER_TRIPPED"
   | typeof SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE;
 
 export type AntigravityGuardDecisionKind =
@@ -87,12 +92,25 @@ export interface SubscriptionWaiverRecord {
   signed: boolean;
   waiverVersion: string | null;
   signedAt: string | null;
+  /**
+   * Unlocks Antigravity high-risk extensions that remain outside 2026-12-01 Section 6
+   * single-user first-party exemptions:
+   * 1. Non-Gemini third-party models bundled in Antigravity (e.g. Claude, restricted to partner IDEs).
+   * 2. Auxiliary pure-text JSON generation (commit/PR writing, reasoning translation, voice cleanup).
+   */
   allowAntigravityAsControlledAgent: boolean;
   allowExternalSubscriptionAgentsInSwarm: boolean;
+  /**
+   * Optional user preference (no waiver required): when true, remote owner QQ DM / email
+   * requests targeting personal Antigravity stage as Draft-Only awaiting desktop confirmation.
+   * Defaults to `false` (direct execution via unmodified official `agy acp` / `agy -p`).
+   */
+  requireDesktopConfirmationForRemoteAgy?: boolean;
 }
 
 export interface SubscriptionWaiverResponse extends SubscriptionWaiverRecord {
   defaultLocked: true;
+  requireDesktopConfirmationForRemoteAgy: boolean;
 }
 
 export interface SubscriptionWaiverUpdateRequest {
@@ -100,6 +118,7 @@ export interface SubscriptionWaiverUpdateRequest {
   waiverVersion?: string;
   allowAntigravityAsControlledAgent?: boolean;
   allowExternalSubscriptionAgentsInSwarm?: boolean;
+  requireDesktopConfirmationForRemoteAgy?: boolean;
 }
 
 export interface SubscriptionOrchestrationBlockedPayload {
@@ -219,6 +238,8 @@ export interface DispatchThreadRequest {
   memoryContextSummary?: string;
   replyChannel?: DispatchReplyChannel;
   threadId?: string;
+  callerScope?: string;
+  ownerVerified?: boolean;
   probeSnapshot?: Partial<
     Pick<
       PrismuxProviderProbeSnapshot,
@@ -334,4 +355,34 @@ export function isAntigravityProvider(provider: unknown): boolean {
     return false;
   }
   return ANTIGRAVITY_PROVIDER_RE.test(normalized);
+}
+
+const ANTIGRAVITY_FIRST_PARTY_MODEL_RE =
+  /^(?:(?:google|models|antigravity)[/:])?(?:gemini|gemma)(?:$|[-_./:\s])|^orchestrator(?:$|[-_./:\s(])|^antigravity(?:$|[-_./:\s])/i;
+
+/**
+ * Returns `true` when `modelId` identifies a third-party non-Gemini model bundled inside
+ * Google Antigravity (e.g. `claude-opus-5-5-high`, `claude-sonnet-5-5-medium`, `gpt-oss-*`).
+ *
+ * Under the 2026-12-01 Antigravity Section 6 terms, Google first-party Gemini models are
+ * permitted across any third-party ACP client, whereas bundled third-party models (such as
+ * Claude) are restricted to designated partner editors (JetBrains, Zed, Xcode, etc.).
+ * Empty / placeholder defaults (`""`, `"default"`, `"auto"`, `"antigravity-default"`) resolve
+ * to Antigravity's native Gemini default and return `false`.
+ */
+export function isAntigravityThirdPartyModel(modelId: unknown): boolean {
+  if (typeof modelId !== "string") {
+    return false;
+  }
+  const normalized = modelId.trim().toLowerCase();
+  if (
+    normalized.length === 0 ||
+    normalized === "default" ||
+    normalized === "auto" ||
+    normalized === "antigravity-default" ||
+    normalized === "antigravity-commander"
+  ) {
+    return false;
+  }
+  return !ANTIGRAVITY_FIRST_PARTY_MODEL_RE.test(normalized);
 }

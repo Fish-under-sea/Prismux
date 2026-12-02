@@ -53,13 +53,16 @@ export interface SubscriptionWaiverStoreOptions {
 
 export type AntigravityPolicyStoreOptions = SubscriptionWaiverStoreOptions;
 
-function createDefaultWaiverRecord(): SubscriptionWaiverRecord {
+function createDefaultWaiverRecord(
+  requireDesktopConfirmationForRemoteAgy = false
+): SubscriptionWaiverRecord {
   return {
     signed: false,
     waiverVersion: null,
     signedAt: null,
     allowAntigravityAsControlledAgent: false,
-    allowExternalSubscriptionAgentsInSwarm: false
+    allowExternalSubscriptionAgentsInSwarm: false,
+    requireDesktopConfirmationForRemoteAgy
   };
 }
 
@@ -130,6 +133,8 @@ export class SubscriptionWaiverStore {
         this.record.allowAntigravityAsControlledAgent,
       allowExternalSubscriptionAgentsInSwarm:
         this.record.allowExternalSubscriptionAgentsInSwarm,
+      requireDesktopConfirmationForRemoteAgy:
+        this.record.requireDesktopConfirmationForRemoteAgy === true,
       defaultLocked: true
     };
   }
@@ -175,6 +180,19 @@ export class SubscriptionWaiverStore {
       );
     }
 
+    const requireRemoteConfirmRaw =
+      rawInput["requireDesktopConfirmationForRemoteAgy"];
+    if (
+      requireRemoteConfirmRaw !== undefined &&
+      typeof requireRemoteConfirmRaw !== "boolean"
+    ) {
+      throw new SubscriptionWaiverError(
+        400,
+        "INVALID_WAIVER_PAYLOAD",
+        'Field "requireDesktopConfirmationForRemoteAgy" must be a boolean.'
+      );
+    }
+
     const versionRaw = rawInput["waiverVersion"];
     if (versionRaw !== undefined && typeof versionRaw !== "string") {
       throw new SubscriptionWaiverError(
@@ -192,13 +210,20 @@ export class SubscriptionWaiverStore {
         : {}),
       ...(allowSwarmRaw !== undefined
         ? { allowExternalSubscriptionAgentsInSwarm: allowSwarmRaw }
+        : {}),
+      ...(requireRemoteConfirmRaw !== undefined
+        ? { requireDesktopConfirmationForRemoteAgy: requireRemoteConfirmRaw }
         : {})
     };
+
+    const nextRequireRemoteConfirm =
+      input.requireDesktopConfirmationForRemoteAgy ??
+      (this.record.requireDesktopConfirmationForRemoteAgy === true);
 
     const nextSigned =
       input.signed !== undefined ? input.signed : this.record.signed;
 
-    // Attempting to enable either toggle while unsigned MUST fail with HTTP 400 WAIVER_SIGNATURE_REQUIRED.
+    // Attempting to enable either high-risk waiver toggle while unsigned MUST fail with HTTP 400 WAIVER_SIGNATURE_REQUIRED.
     if (
       !nextSigned &&
       (input.allowAntigravityAsControlledAgent === true ||
@@ -207,13 +232,13 @@ export class SubscriptionWaiverStore {
       throw new SubscriptionWaiverError(
         400,
         "WAIVER_SIGNATURE_REQUIRED",
-        "启用个人订阅跨代理编排或 Antigravity 受控开关前，必须先签署统一风险免责声明（signed: true）。"
+        "启用 Antigravity 高风险扩展（内置第三方模型/纯文本生成）或外部个人订阅跨代理开关前，必须先签署统一风险免责声明（signed: true）。"
       );
     }
 
-    // Setting signed: false immediately revokes waiver & hard-locks BOTH toggles to false.
+    // Setting signed: false (or updating non-waiver preferences while unsigned) keeps BOTH high-risk toggles locked OFF.
     if (input.signed === false || !nextSigned) {
-      this.record = createDefaultWaiverRecord();
+      this.record = createDefaultWaiverRecord(nextRequireRemoteConfirm);
       writeJsonAtomic(this.filePath, this.record);
       return this.getWaiver();
     }
@@ -236,7 +261,8 @@ export class SubscriptionWaiverStore {
         this.record.allowAntigravityAsControlledAgent,
       allowExternalSubscriptionAgentsInSwarm:
         input.allowExternalSubscriptionAgentsInSwarm ??
-        this.record.allowExternalSubscriptionAgentsInSwarm
+        this.record.allowExternalSubscriptionAgentsInSwarm,
+      requireDesktopConfirmationForRemoteAgy: nextRequireRemoteConfirm
     };
 
     writeJsonAtomic(this.filePath, this.record);
@@ -244,7 +270,9 @@ export class SubscriptionWaiverStore {
   }
 
   revokeWaiver(): SubscriptionWaiverResponse {
-    this.record = createDefaultWaiverRecord();
+    const keepRemoteConfirm =
+      this.record.requireDesktopConfirmationForRemoteAgy === true;
+    this.record = createDefaultWaiverRecord(keepRemoteConfirm);
     writeJsonAtomic(this.filePath, this.record);
     return this.getWaiver();
   }
@@ -386,10 +414,13 @@ export class SubscriptionWaiverStore {
       const allowAgy = parsed["allowAntigravityAsControlledAgent"] === true;
       const allowSwarm =
         parsed["allowExternalSubscriptionAgentsInSwarm"] === true;
+      const requireRemoteConfirm =
+        parsed["requireDesktopConfirmationForRemoteAgy"] === true;
 
-      // Fail-closed invariant: unsigned or missing signature metadata forces all locks closed.
+      // Fail-closed invariant: unsigned or missing signature metadata forces high-risk locks closed,
+      // while preserving optional non-waiver safety preferences.
       if (!signed || signedAt === null || waiverVersion === null) {
-        return createDefaultWaiverRecord();
+        return createDefaultWaiverRecord(requireRemoteConfirm);
       }
 
       return {
@@ -397,7 +428,8 @@ export class SubscriptionWaiverStore {
         waiverVersion,
         signedAt,
         allowAntigravityAsControlledAgent: allowAgy,
-        allowExternalSubscriptionAgentsInSwarm: allowSwarm
+        allowExternalSubscriptionAgentsInSwarm: allowSwarm,
+        requireDesktopConfirmationForRemoteAgy: requireRemoteConfirm
       };
     } catch {
       return createDefaultWaiverRecord();

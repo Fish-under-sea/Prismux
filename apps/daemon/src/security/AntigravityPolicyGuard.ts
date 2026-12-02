@@ -1,8 +1,9 @@
 import {
-  CANONICAL_PROVIDER_DISPLAY_NAMES,
   SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
   SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
   isAntigravityProvider,
+  isAntigravityThirdPartyModel,
+  parseQqGroupScope,
   resolveCanonicalProviderDisplayName,
   type AntigravityGuardDecision,
   type AntigravityGuardErrorCode,
@@ -15,6 +16,7 @@ import {
   type SubscriptionWaiverResponse,
 } from "@prismux/protocol";
 import {
+  AUTH_LABEL_AGY_OFFICIAL_CLI,
   AUTH_LABEL_API_CUSTOM,
   AUTH_LABEL_LOCAL_RUNTIME,
   AUTH_LABEL_SUBSCRIPTION_OAUTH,
@@ -37,6 +39,12 @@ export interface AntigravityGuardEvaluationInput {
   explicitAntigravityRequested?: boolean;
   isStopHookCallback?: boolean;
   humanConfirmed?: boolean;
+  /** Optional caller scope (e.g. `"owner_chief"` or `"qq_group:<gid>"`) for multi-user hard-lock checks. */
+  callerScope?: string;
+  /** When explicitly `false`, indicates an unverified/non-owner external caller (hard-blocked for personal AGY). */
+  ownerVerified?: boolean;
+  /** When `true`, indicates a public/external webhook trigger (hard-blocked for personal AGY). */
+  isWebhook?: boolean;
   /** Optional explicit probe snapshot override for deterministic tests or pre-resolved auth state. */
   probeSnapshot?: GuardProbeSnapshotOverride | null;
 }
@@ -103,7 +111,12 @@ export class SubscriptionOrchestrationBlockedError extends AntigravityGuardDenie
   }
 }
 
-const UNATTENDED_CALLER_KINDS: ReadonlySet<DispatchCallerKind> = new Set([
+const AGY_EXEMPT_SINGLE_USER_CALLERS: ReadonlySet<DispatchCallerKind> = new Set([
+  "human_desktop",
+  "agent_subtask",
+  "swarm",
+  "internal_script",
+  "antigravity_commander",
   "cron",
   "overnight_factory",
 ]);
@@ -111,14 +124,6 @@ const UNATTENDED_CALLER_KINDS: ReadonlySet<DispatchCallerKind> = new Set([
 const REMOTE_SECRETARY_CALLER_KINDS: ReadonlySet<DispatchCallerKind> = new Set([
   "secretary_qq",
   "secretary_gmail",
-]);
-
-const CONTROLLED_AUTOMATION_CALLER_KINDS: ReadonlySet<DispatchCallerKind> = new Set([
-  "agent_subtask",
-  "swarm",
-  "internal_script",
-  "post_stop_loop",
-  "antigravity_commander",
 ]);
 
 const EXTERNAL_SWARM_OR_CROSS_AGENT_CALLERS: ReadonlySet<DispatchCallerKind> = new Set([
@@ -143,25 +148,29 @@ function isWaiverStore(value: unknown): value is SubscriptionWaiverStore {
 }
 
 /**
- * Central unified guard protecting personal subscription OAuth accounts across
- * Antigravity (AGY) and external agents (Codex / Claude Code / etc.):
+ * Central unified guard aligned with the 2026-12-01 Google Antigravity Section 6 Terms of Service
+ * and external personal subscription OAuth protection:
  *
  * 1. `api_or_custom` / `local` (CCS / Magpie / API Key / DSH / OpenCode / `requiresOpenaiAuth === false`):
  *    100% ALLOWED with ZERO waiver required!
- * 2. Personal `antigravity` (`subscription_oauth`):
- *    - `human_desktop` -> 100% ALLOWED (`mode: "send"`).
- *    - `cron` / `overnight_factory` -> ALWAYS HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED` (`reasonCode: "AGY_UNATTENDED_FORBIDDEN"`).
- *    - `secretary_qq` / `secretary_gmail` -> ALWAYS forced `draft_only` (`awaiting_human_confirmation`).
- *    - Stop-hook callbacks without `humanConfirmed === true` -> ALWAYS HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED`.
- *    - Controlled automation (`agent_subtask` / `swarm` / `internal_script` / `antigravity_commander`) ->
- *      HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED` (`reasonCode: "AGY_CONTROLLED_AGENT_LOCKED"`)
+ * 2. Personal `antigravity` (`subscription_oauth`, unmodified local `agy acp` / `agy -p`):
+ *    - Multi-user / external webhook / unverified caller (`qq_group:*`, `isWebhook`, `ownerVerified === false`):
+ *      PERMANENT HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED` (`reasonCode: "AGY_MULTI_USER_FORBIDDEN"`).
+ *    - Third-party bundled models inside Antigravity (e.g. Claude / GPT, outside Gemini first-party scope):
+ *      HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED` (`reasonCode: "AGY_THIRD_PARTY_MODEL_LOCKED"`)
  *      unless `waiver.signed && waiver.allowAntigravityAsControlledAgent`.
+ *    - Stop-hook auto-callback loop without `humanConfirmed === true`:
+ *      HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED` (`reasonCode: "AGY_HUMAN_CONFIRMATION_REQUIRED"`) to prevent runaway recursion.
+ *    - Single-user official `agy` Gemini paths (`human_desktop`, `agent_subtask`, `swarm`,
+ *      `antigravity_commander`, `internal_script`, `overnight_factory`, `cron`):
+ *      100% ALLOWED without signing any waiver!
+ *    - Owner-only remote secretary (`secretary_qq`, `secretary_gmail`):
+ *      ALLOWED directly (`mode: "send"`) by default without waiver; degrades to `stage_draft_only` (HTTP 202)
+ *      only when the user explicitly opts into `requireDesktopConfirmationForRemoteAgy: true`.
  * 3. External `subscription_oauth` agents (`codex` / `claudeAgent` / etc.):
  *    - `human_desktop` -> 100% ALLOWED.
- *    - Swarm / cross-agent / automated callers (`agent_subtask` / `swarm` / `internal_script` /
- *      `secretary_*` / `cron` / `overnight_factory` / `antigravity_commander` / `post_stop_loop`) ->
- *      HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED` (`reasonCode: "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED"`)
- *      unless `waiver.signed && waiver.allowExternalSubscriptionAgentsInSwarm`.
+ *    - Swarm / cross-agent / automated callers -> HTTP 403 `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED`
+ *      (`reasonCode: "EXTERNAL_SUBSCRIPTION_SWARM_LOCKED"`) unless `waiver.signed && waiver.allowExternalSubscriptionAgentsInSwarm`.
  */
 export class SubscriptionOrchestrationGuard {
   private readonly store: SubscriptionWaiverStore;
@@ -218,7 +227,9 @@ export class SubscriptionOrchestrationGuard {
     const authLabel =
       resolvedProbe?.authLabel ??
       (authMode === "subscription_oauth"
-        ? AUTH_LABEL_SUBSCRIPTION_OAUTH
+        ? targetIsAntigravity
+          ? AUTH_LABEL_AGY_OFFICIAL_CLI
+          : AUTH_LABEL_SUBSCRIPTION_OAUTH
         : authMode === "local"
           ? AUTH_LABEL_LOCAL_RUNTIME
           : AUTH_LABEL_API_CUSTOM);
@@ -259,10 +270,12 @@ export class SubscriptionOrchestrationGuard {
 
     const waiver = this.store.getWaiver();
 
-    // 3. Personal Antigravity (`subscription_oauth`) protection matrix
+    // 3. Personal Antigravity (`subscription_oauth`) 2026-12-01 Section 6 protection matrix
     if (targetIsAntigravity) {
-      // 3a. Unattended 24h loops (Cron / OvernightFactory) MUST NEVER wake personal AGY under any waiver!
-      if (UNATTENDED_CALLER_KINDS.has(input.callerKind)) {
+      // 3a. Multi-user / QQ group / public webhook / unverified external sender -> PERMANENT HARD-LOCK (Section 6(c)).
+      const isGroupCaller =
+        typeof input.callerScope === "string" && parseQqGroupScope(input.callerScope) !== null;
+      if (isGroupCaller || input.isWebhook === true || input.ownerVerified === false) {
         return {
           allowed: false,
           decision: "deny",
@@ -271,25 +284,46 @@ export class SubscriptionOrchestrationGuard {
           requiresHumanConfirmation: false,
           httpStatus: 403,
           code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
-          reasonCode: "AGY_UNATTENDED_FORBIDDEN",
+          reasonCode: "AGY_MULTI_USER_FORBIDDEN",
           providerId: "antigravity",
           authMode: "subscription_oauth",
           authLabel,
           settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
-          reason: `24h 无人值守任务（Cron / OvernightFactory）严禁自动唤醒个人版 Antigravity（AGY），即使受控开关已解锁也强制拦截；请改用 API 模式或 ${CANONICAL_PROVIDER_DISPLAY_NAMES.codex} / ${CANONICAL_PROVIDER_DISPLAY_NAMES.claudeAgent} / ${CANONICAL_PROVIDER_DISPLAY_NAMES.opencode}。`,
+          reason:
+            "AGY_MULTI_USER_FORBIDDEN: 个人版 Antigravity（AGY）永久禁止用于 QQ 群聊、公网 Webhook 或非本人白名单触发（防踩多用户共享订阅红线），即使签署免责也强制拦截；请使用 GEMINI_API_KEY、DSH 或其他合规 API 通道。",
           targetIsAntigravity: true,
         };
       }
 
-      // 3b. Stop-hook auto-callback guard: NEVER auto-re-invoke personal AGY without human confirmation.
+      // 3b. Bundled third-party non-Gemini models (e.g. Claude inside AGY) -> restricted to partner IDEs;
+      // locked by default across all Prismux surfaces unless unified waiver + AGY high-risk switch is enabled.
+      if (
+        isAntigravityThirdPartyModel(input.targetModelId) &&
+        !(waiver.signed && waiver.allowAntigravityAsControlledAgent)
+      ) {
+        return {
+          allowed: false,
+          decision: "deny",
+          mode: "draft_only",
+          status: "denied",
+          requiresHumanConfirmation: false,
+          httpStatus: 403,
+          code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
+          reasonCode: "AGY_THIRD_PARTY_MODEL_LOCKED",
+          providerId: "antigravity",
+          authMode: "subscription_oauth",
+          authLabel,
+          settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
+          reason: `AGY_THIRD_PARTY_MODEL_LOCKED: Antigravity 内置第三方模型（${input.targetModelId}）在 2026-12-01 条款中仅限指定合作编辑器调用；默认不对非合作界面开放。请改用 Google 一方 Gemini 模型（免签直通），或在设置中签署风险免责并开启高风险解锁。`,
+          targetIsAntigravity: true,
+        };
+      }
+
+      // 3c. Stop-hook auto-callback anti-loop guard: prevent runaway recursive Stop-hook callbacks without confirmation.
       if (
         (input.isStopHookCallback === true || input.callerKind === "post_stop_loop") &&
         input.humanConfirmed !== true
       ) {
-        const reasonCode: SubscriptionOrchestrationBlockedReasonCode =
-          waiver.signed && waiver.allowAntigravityAsControlledAgent
-            ? "AGY_HUMAN_CONFIRMATION_REQUIRED"
-            : "AGY_CONTROLLED_AGENT_LOCKED";
         return {
           allowed: false,
           decision: "deny",
@@ -298,53 +332,33 @@ export class SubscriptionOrchestrationGuard {
           requiresHumanConfirmation: true,
           httpStatus: 403,
           code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
-          reasonCode,
+          reasonCode: "AGY_HUMAN_CONFIRMATION_REQUIRED",
           providerId: "antigravity",
           authMode: "subscription_oauth",
           authLabel,
           settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
           reason:
-            "禁止在子任务 Stop 钩子或跨代理自动闭环中未经人工确认回调个人版 Antigravity（AGY）。",
+            "为防止 Stop 钩子异常自激死循环触发滥用限流，未经确认的 post_stop_loop 自动回调个人版 Antigravity（AGY）默认拦截。",
           targetIsAntigravity: true,
         };
       }
 
-      // 3c. Remote secretary (QQ / Gmail) requesting personal AGY -> NEVER auto-send; forced Draft-Only!
+      // 3d. Owner-only remote secretary (QQ DM / whitelisted Gmail) -> allowed directly by default under 2026-12-01 Section 6;
+      // optionally stages Draft-Only if the user explicitly enabled `requireDesktopConfirmationForRemoteAgy`.
       if (REMOTE_SECRETARY_CALLER_KINDS.has(input.callerKind)) {
-        return {
-          allowed: true,
-          decision: "stage_draft_only",
-          mode: "draft_only",
-          status: "awaiting_human_confirmation",
-          requiresHumanConfirmation: true,
-          httpStatus: 202,
-          providerId: "antigravity",
-          authMode: "subscription_oauth",
-          authLabel,
-          reason:
-            "远程秘书请求调用个人版 Antigravity（AGY）：已允许召回记忆并准备隔离 Worktree 草稿，硬锁定为 Draft-Only，必须由本人在桌面端手动点击确认放行。",
-          targetIsAntigravity: true,
-        };
-      }
-
-      // 3d. Controlled automation targeting personal AGY -> requires unified waiver + Switch A!
-      if (CONTROLLED_AUTOMATION_CALLER_KINDS.has(input.callerKind)) {
-        if (!(waiver.signed && waiver.allowAntigravityAsControlledAgent)) {
+        if (waiver.requireDesktopConfirmationForRemoteAgy === true) {
           return {
-            allowed: false,
-            decision: "deny",
+            allowed: true,
+            decision: "stage_draft_only",
             mode: "draft_only",
-            status: "denied",
-            requiresHumanConfirmation: false,
-            httpStatus: 403,
-            code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
-            reasonCode: "AGY_CONTROLLED_AGENT_LOCKED",
+            status: "awaiting_human_confirmation",
+            requiresHumanConfirmation: true,
+            httpStatus: 202,
             providerId: "antigravity",
             authMode: "subscription_oauth",
             authLabel,
-            settingsRoute: SUBSCRIPTION_WAIVER_SETTINGS_ROUTE,
             reason:
-              "当前 Antigravity (AGY) 运行在官方个人订阅模式，默认锁定为「仅总控模式」，禁止其他 AI 代理、蜂群或脚本作为受控节点自动调用；如需解锁请在设置中签署风险免责声明并开启受控开关。",
+              "已开启「远程 QQ / 邮箱调用 AGY 前需桌面确认」可选安全开关：已准备隔离草稿，等待您在桌面端点击确认放行。",
             targetIsAntigravity: true,
           };
         }
@@ -358,13 +372,16 @@ export class SubscriptionOrchestrationGuard {
           providerId: "antigravity",
           authMode: "subscription_oauth",
           authLabel,
-          reason: `Unified risk waiver (${waiver.waiverVersion ?? "signed"}) + Switch A active; allowing controlled Antigravity dispatch from "${input.callerKind}".`,
+          reason: `Owner-verified remote secretary (${input.callerKind}) targeting unmodified official Antigravity (agy) is allowed without waiver under 2026-12-01 Section 6.`,
           targetIsAntigravity: true,
         };
       }
 
-      // 3e. Human desktop directly commanding personal AGY -> 100% ALLOWED.
-      if (input.callerKind === "human_desktop") {
+      // 3e. Single-user official `agy` paths (desktop, subagent/tool delegation, swarm, overnight factory, local cron) -> 100% ALLOWED without waiver!
+      if (
+        AGY_EXEMPT_SINGLE_USER_CALLERS.has(input.callerKind) ||
+        (input.callerKind === "post_stop_loop" && input.humanConfirmed === true)
+      ) {
         return {
           allowed: true,
           decision: "allow",
@@ -375,7 +392,7 @@ export class SubscriptionOrchestrationGuard {
           providerId: "antigravity",
           authMode: "subscription_oauth",
           authLabel,
-          reason: "Human desktop commander invocation of Antigravity (AGY) is allowed.",
+          reason: `Single-user unmodified official Antigravity (agy) invocation from "${input.callerKind}" is allowed without waiver under 2026-12-01 Section 6.`,
           targetIsAntigravity: true,
         };
       }
@@ -389,7 +406,7 @@ export class SubscriptionOrchestrationGuard {
         requiresHumanConfirmation: false,
         httpStatus: 403,
         code: SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE,
-        reasonCode: "AGY_CONTROLLED_AGENT_LOCKED",
+        reasonCode: "AGY_MULTI_USER_FORBIDDEN",
         providerId: "antigravity",
         authMode: "subscription_oauth",
         authLabel,

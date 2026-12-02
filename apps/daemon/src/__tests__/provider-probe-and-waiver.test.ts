@@ -375,8 +375,16 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       signedAt: null,
       allowAntigravityAsControlledAgent: false,
       allowExternalSubscriptionAgentsInSwarm: false,
+      requireDesktopConfirmationForRemoteAgy: false,
       defaultLocked: true
     });
+
+    // Independent safety guard toggle works WITHOUT signing the waiver
+    const confirmOn = store.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
+    assert.equal(confirmOn.signed, false);
+    assert.equal(confirmOn.requireDesktopConfirmationForRemoteAgy, true);
+    const confirmOff = store.updateWaiver({ requireDesktopConfirmationForRemoteAgy: false });
+    assert.equal(confirmOff.requireDesktopConfirmationForRemoteAgy, false);
 
     assert.throws(
       () => store.updateWaiver({ allowAntigravityAsControlledAgent: true }),
@@ -419,6 +427,7 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       signedAt: null,
       allowAntigravityAsControlledAgent: false,
       allowExternalSubscriptionAgentsInSwarm: false,
+      requireDesktopConfirmationForRemoteAgy: false,
       defaultLocked: true
     });
 
@@ -525,7 +534,26 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       assert.equal(humanOk.allowed, true, `${provider} human_desktop allowed`);
     }
 
-    // 3. Sign waiver + enable Switch A ONLY -> controlled AGY allowed, external OAuth STILL blocked!
+    // 3. Before waiver: personal AGY + Gemini is exempt (2026-12-01 Section 6),
+    //    while personal AGY + third-party Claude model is locked (`AGY_THIRD_PARTY_MODEL_LOCKED`),
+    //    and external subscription OAuth stays locked (`EXTERNAL_SUBSCRIPTION_SWARM_LOCKED`)!
+    assert.equal(
+      guard.evaluateDispatch({
+        callerKind: "swarm",
+        targetProvider: "antigravity",
+        targetModelId: "gemini-4-neon"
+      }).allowed,
+      true
+    );
+    const thirdPartyBlocked = guard.evaluateDispatch({
+      callerKind: "swarm",
+      targetProvider: "antigravity",
+      targetModelId: "claude-opus-5-5-thinking"
+    });
+    assert.equal(thirdPartyBlocked.allowed, false);
+    assert.equal(thirdPartyBlocked.reasonCode, "AGY_THIRD_PARTY_MODEL_LOCKED");
+
+    // Sign waiver + enable Switch A ONLY -> AGY third-party model unlocked, external OAuth STILL blocked!
     store.updateWaiver({
       signed: true,
       allowAntigravityAsControlledAgent: true,
@@ -534,7 +562,8 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(
       guard.evaluateDispatch({
         callerKind: "swarm",
-        targetProvider: "antigravity"
+        targetProvider: "antigravity",
+        targetModelId: "claude-opus-5-5-thinking"
       }).allowed,
       true
     );
@@ -578,21 +607,31 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       true
     );
 
-    // Unattended cron/overnight_factory targeting personal AGY STILL hard-blocked!
-    const cronAgy = guard.evaluateDispatch({
-      callerKind: "cron",
+    // Multi-user QQ group & external webhook targeting personal AGY STILL permanently hard-blocked!
+    const qqGroupAgy = guard.evaluateDispatch({
+      callerKind: "secretary_qq",
+      callerScope: "qq_group:8888",
       targetProvider: "antigravity"
     });
-    assert.equal(cronAgy.allowed, false);
-    assert.equal(cronAgy.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
-    assert.equal(cronAgy.reasonCode, "AGY_UNATTENDED_FORBIDDEN");
+    assert.equal(qqGroupAgy.allowed, false);
+    assert.equal(qqGroupAgy.code, SUBSCRIPTION_ORCHESTRATION_BLOCKED_CODE);
+    assert.equal(qqGroupAgy.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
 
-    // 5. Revoke waiver -> BOTH personal AGY and external OAuth IMMEDIATELY hard-locked again!
+    const webhookAgy = guard.evaluateDispatch({
+      callerKind: "cron",
+      isWebhook: true,
+      targetProvider: "antigravity"
+    });
+    assert.equal(webhookAgy.allowed, false);
+    assert.equal(webhookAgy.reasonCode, "AGY_MULTI_USER_FORBIDDEN");
+
+    // 5. Revoke waiver -> BOTH AGY third-party models and external OAuth IMMEDIATELY hard-locked again!
     store.revokeWaiver();
     assert.equal(
       guard.evaluateDispatch({
         callerKind: "swarm",
-        targetProvider: "antigravity"
+        targetProvider: "antigravity",
+        targetModelId: "claude-opus-5-5-thinking"
       }).allowed,
       false
     );
