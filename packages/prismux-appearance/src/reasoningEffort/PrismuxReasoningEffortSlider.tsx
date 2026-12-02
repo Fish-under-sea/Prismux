@@ -27,7 +27,9 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+  computeReasoningEffortFillWidth,
   computeReasoningEffortStopProgress,
+  computeReasoningEffortThumbAnchorX,
   computeReasoningRunnerVisualScale,
   getReasoningEffortThumbInsetPx,
   normalizeReasoningEffortOptions,
@@ -59,6 +61,7 @@ import {
   stepReasoningRadiationClock,
   type ReasoningRadiationState,
 } from "./radiation.js";
+import { drawWinterSnowOverlay } from "./runnerTrail.js";
 
 export interface PrismuxReasoningEffortSliderProps {
   /** Model identifier (e.g. "claude-opus-4-6", "gpt-5.4-codex", "gemini-2.5-pro", "grok-4"). */
@@ -213,6 +216,7 @@ export function PrismuxReasoningEffortSlider({
   const [dragging, setDragging] = useState<boolean>(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const snowCanvasRef = useRef<HTMLCanvasElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const knobRef = useRef<HTMLSpanElement>(null);
 
@@ -330,6 +334,10 @@ export function PrismuxReasoningEffortSlider({
 
     let width = 1;
     let height = 1;
+    let snowWidth = 0;
+    let snowHeight = 0;
+    let snowPixelW = 0;
+    let snowPixelH = 0;
     let frameId = 0;
     let isVisible = true;
     const clock = createReasoningRadiationClock();
@@ -352,6 +360,8 @@ export function PrismuxReasoningEffortSlider({
       canvas.width = Math.max(1, Math.round(width * dpr));
       canvas.height = Math.max(1, Math.round(height * dpr));
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
+      snowPixelW = 0;
+      snowPixelH = 0;
     };
 
     const drawFrame = (now: number): void => {
@@ -359,6 +369,8 @@ export function PrismuxReasoningEffortSlider({
       const elapsed = staticMode ? 0 : Math.max(0, now - lastNow);
       lastNow = now;
       stepReasoningRadiationClock(clock, elapsed, radiationRef.current.dragging, staticMode);
+      const isDark = detectReasoningSliderDarkPolarity();
+      const currentRunner = latestRef.current.activeRunnerId;
       drawReasoningRadiation(
         context,
         width,
@@ -371,9 +383,56 @@ export function PrismuxReasoningEffortSlider({
           dragAmount: clock.dragAmount,
         },
         latestRef.current.activeFamily,
-        detectReasoningSliderDarkPolarity(),
-        latestRef.current.activeRunnerId,
+        isDark,
+        currentRunner,
       );
+
+      // Paint crisp normal-blend floating snowfall overlay exclusively for `deepseek-winter`
+      const snowCanvas = snowCanvasRef.current;
+      if (currentRunner === "deepseek-winter" && snowCanvas) {
+        const snowCtx = snowCanvas.getContext("2d");
+        if (snowCtx) {
+          const dpr = Math.min(typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1, 2);
+          const sBounds = snowCanvas.getBoundingClientRect();
+          const nextSw = Math.max(1, sBounds.width || width + 8);
+          const nextSh = Math.max(1, sBounds.height || height + 24);
+          const nextPw = Math.max(1, Math.round(nextSw * dpr));
+          const nextPh = Math.max(1, Math.round(nextSh * dpr));
+          if (nextPw !== snowPixelW || nextPh !== snowPixelH) {
+            snowWidth = nextSw;
+            snowHeight = nextSh;
+            snowPixelW = nextPw;
+            snowPixelH = nextPh;
+            snowCanvas.width = nextPw;
+            snowCanvas.height = nextPh;
+            snowCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          }
+          const inset = radiationRef.current.thumbInsetPx ?? 0;
+          const anchorX = computeReasoningEffortThumbAnchorX(
+            radiationRef.current.progress,
+            width,
+            inset,
+          );
+          const fillW = computeReasoningEffortFillWidth(
+            radiationRef.current.progress,
+            width,
+            inset,
+            radiationRef.current.isMax ?? false,
+          );
+          const padX = Math.max(0, (snowWidth - width) / 2);
+          drawWinterSnowOverlay(
+            snowCtx,
+            snowWidth,
+            snowHeight,
+            fillW + padX,
+            anchorX + padX,
+            clock.time,
+            clock.particleDistance,
+            clock.dragAmount,
+            isDark,
+          );
+        }
+      }
     };
 
     const stopLoop = (): void => {
@@ -725,6 +784,14 @@ export function PrismuxReasoningEffortSlider({
             <canvas ref={canvasRef} className="pmx-re-canvas" />
             <span className="pmx-re-flare" />
           </div>
+          {activeRunnerId === "deepseek-winter" ? (
+            <canvas
+              ref={snowCanvasRef}
+              className="pmx-re-snow-canvas"
+              data-pmx-re-snow="1"
+              aria-hidden="true"
+            />
+          ) : null}
           <input
             ref={inputRef}
             type="range"

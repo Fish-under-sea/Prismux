@@ -155,6 +155,7 @@ import {
   detectReasoningModelFamily,
   drawReasoningDragTrail,
   drawReasoningRadiation,
+  drawWinterSnowOverlay,
   drawWinterSnowflakeTrail,
   formatEffortLabel,
   formatReasoningEffortLabel,
@@ -1849,11 +1850,48 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
           (r) =>
             r.w === 1 &&
             r.h === 1 &&
-            r.fill.includes(isDark ? "255 255 255" : "14 94 188"),
+            r.fill.includes(isDark ? "255 255 255" : "6 74 166"),
         ),
         `deepseek-winter snowflake core pixel missing (isDark=${isDark})`,
       );
     }
+
+    // 5. Normal-blend floating snow overlay renders 9x9/7x7/5x5 crystals with contrast halo & mounts ONLY for deepseek-winter
+    for (const isDark of [true, false]) {
+      const overlayIdle = makeRecordingCanvas();
+      const idleCount = drawWinterSnowOverlay(overlayIdle.ctx, 328, 52, 224, 204, 1400, 72, 0, isDark);
+      assert.ok(idleCount >= 14, `Expected >= 14 overlay snowflakes, got ${idleCount}`);
+      assert.ok(
+        overlayIdle.rects.some((r) => r.w === 9 && r.h === 1),
+        `Expected 9x9 ornate pixel snowflake arms in overlay (isDark=${isDark})`,
+      );
+      assert.ok(
+        overlayIdle.rects.some((r) => r.fill.includes("255 255 255")),
+        `Expected crisp pure snow-white crystal core in normal-blend overlay (isDark=${isDark})`,
+      );
+
+      const overlayDrag = makeRecordingCanvas();
+      const dragCount = drawWinterSnowOverlay(overlayDrag.ctx, 328, 52, 224, 204, 1400, 72, 1, isDark);
+      assert.ok(
+        dragCount > idleCount,
+        `Expected blizzard burst snowflakes while dragging (${dragCount} vs ${idleCount})`,
+      );
+    }
+
+    const winterSliderHtml = renderToStaticMarkup(
+      createElement(PrismuxReasoningEffortSlider, {
+        runnerPreference: "deepseek-winter",
+        value: "high",
+      }),
+    );
+    const plainSliderHtml = renderToStaticMarkup(
+      createElement(PrismuxReasoningEffortSlider, {
+        runnerPreference: "deepseek",
+        value: "high",
+      }),
+    );
+    assert.match(winterSliderHtml, /data-pmx-re-snow="1"/);
+    assert.doesNotMatch(plainSliderHtml, /data-pmx-re-snow="1"/);
   });
 });
 
