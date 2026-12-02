@@ -1189,4 +1189,74 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       await runtime.dispose();
     }
   });
+
+  test(
+    "preserves activeMode (wsl-linux), licenseAccepted, wslDistro, ownerQqId and authorizedGroups across plugin upgrades using persistent dataDir",
+    async () => {
+    const persistentDataDir = mkdtempSync(join(tmpdir(), "prismux-qq-upgrade-data-"));
+    tempDirs.push(persistentDataDir);
+    const credMap = new Map<string, string>();
+    const makeCtx = (version: string) => ({
+      manifest: { ...manifest, version },
+      realm: "daemon" as const,
+      distribution: "managed" as const,
+      dataDir: persistentDataDir,
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      effect: () => {},
+      credentials: {
+        get: async (k: string) => credMap.get(k) ?? null,
+        set: async (k: string, v: string) => {
+          credMap.set(k, v);
+        },
+        delete: async (k: string) => {
+          credMap.delete(k);
+        }
+      }
+    });
+
+    // Simulate v0.2.9-rc.8 saving WSL mode, license acceptance, and OneBot routing
+    const runtimeV1 = new QqPluginRuntime(makeCtx("0.2.9-rc.8"), {
+      autoAdoptRunning: false
+    });
+    try {
+      const controllerV1 = runtimeV1.getController();
+      controllerV1.updateSettings({
+        activeMode: "wsl-linux",
+        wslDistro: "Ubuntu-24.04",
+        wslDisplay: ":99"
+      });
+      controllerV1.acceptLicense(true);
+      await runtimeV1.configure({
+        mode: "forward-ws",
+        wsUrl: "ws://127.0.0.1:3021",
+        ownerQqId: "3922300018",
+        authorizedGroups: ["888888", "999999"],
+        accessToken: "persisted-upgrade-token"
+      });
+    } finally {
+      await runtimeV1.dispose();
+    }
+
+    // Simulate mounting upgraded v0.2.9-rc.9 against the same persistent plugin-data/qq dir
+    const runtimeV2 = new QqPluginRuntime(makeCtx("0.2.9-rc.9"), {
+      autoAdoptRunning: false
+    });
+    try {
+      await runtimeV2.hydrateStoredToken();
+      const snapshotV2 = runtimeV2.getController().getSnapshot();
+      assert.equal(snapshotV2.activeMode, "wsl-linux");
+      assert.equal(snapshotV2.settings.activeMode, "wsl-linux");
+      assert.equal(snapshotV2.settings.wslDistro, "Ubuntu-24.04");
+      assert.equal(snapshotV2.settings.wslDisplay, ":99");
+      assert.equal(snapshotV2.settings.licenseAccepted, true);
+
+      const statusV2 = runtimeV2.getStatus();
+      assert.equal(statusV2.config.ownerQqId, "3922300018");
+      assert.equal(statusV2.config.wsUrl, "ws://127.0.0.1:3021");
+      assert.deepEqual(statusV2.config.authorizedGroups, ["888888", "999999"]);
+      assert.equal(statusV2.config.hasAccessToken, true);
+    } finally {
+      await runtimeV2.dispose();
+    }
+  });
 });

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -41,9 +42,12 @@ import {
   checkPackageEngineCompatibility,
   checkTopLevelEngineCompatibility,
   compareSemver,
+  migrateLegacyPluginDataDir,
   parseSemver,
+  resolvePluginDataDir,
   satisfiesSemverRange,
   searchCommunityPlugins,
+  type CordisPluginContext,
   type CordisPluginModule
 } from "../index.js";
 
@@ -1481,4 +1485,218 @@ test("CordisPluginHost: concurrent mount/remount/unmount on same pluginId serial
     timers: 0,
     effects: 0
   });
+});
+
+test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve persistent plugin-data, migrate legacy installPath/snapshots losslessly, and separate uninstall purge semantics", async () => {
+  const workDir = mkdtempSync(join(tmpdir(), "prismux-plugin-data-persist-"));
+  const pluginsDir = join(workDir, "plugins");
+  const pluginDataRoot = join(workDir, "plugin-data");
+  mkdirSync(pluginsDir, { recursive: true });
+
+  const makeArchive = (version: string, marker: string) => {
+    const manifest: PluginManifest = {
+      id: "qq",
+      version,
+      realms: ["daemon"],
+      permissions: ["hooks:subscribe"],
+      modelVisible: false
+    };
+    const archiveBytes = gzipSync(
+      createTestUstarArchive([
+        {
+          path: "package/package.json",
+          content: JSON.stringify({
+            name: "@prismux/plugin-qq",
+            version,
+            engines: { prismux: ">=0.1.0" },
+            prismux: manifest
+          })
+        },
+        {
+          path: "package/plugin.manifest.json",
+          content: JSON.stringify(manifest)
+        },
+        {
+          path: "package/dist/index.js",
+          content: `export const marker = "${marker}";\n`
+        }
+      ])
+    );
+    const sha256 = createHash("sha256").update(archiveBytes).digest("hex");
+    return { manifest, archiveBytes, sha256 };
+  };
+
+  try {
+    const installer = new CordisStreamingInstaller({
+      pluginsDir,
+      pluginDataRoot,
+      hostVersion: "0.2.9"
+    });
+    const host = new CordisPluginHost("daemon", { pluginDataRoot });
+    const credentials: PluginCredentialsHandle = {
+      async get() {
+        return null;
+      },
+      async set() {},
+      async delete() {}
+    };
+
+    // 1. Install v1 and verify ctx.dataDir resolves to decoupled plugin-data/qq
+    const v1 = makeArchive("0.2.8", "v1-code");
+    const installedV1 = await installer.installOfficialEntry(
+      {
+        id: "qq",
+        packageName: "@prismux/plugin-qq",
+        version: "0.2.8",
+        engines: { prismux: ">=0.1.0" },
+        status: "verified",
+        downloadUrl: "https://example.invalid/qq-0.2.8.wb-plugin",
+        sha256: v1.sha256,
+        realms: ["daemon"],
+        permissions: ["hooks:subscribe"],
+        modelVisible: false,
+        description: "QQ test v1"
+      },
+      v1.archiveBytes,
+      { confirmedAudit: true, hostVersion: "0.2.9" }
+    );
+
+    let capturedDataDirV1: string | undefined;
+    await host.mountPlugin(
+      installedV1,
+      {
+        manifest: v1.manifest,
+        apply(ctx: CordisPluginContext) {
+          capturedDataDirV1 = ctx.dataDir;
+          mkdirSync(join(ctx.dataDir!, "runtime-data"), { recursive: true });
+          writeFileSync(
+            join(ctx.dataDir!, "onebot-config.json"),
+            JSON.stringify({
+              mode: "forward-ws",
+              wsUrl: "ws://127.0.0.1:3021",
+              ownerQqId: "3922300018",
+              authorizedGroups: ["111222333"]
+            }),
+            "utf8"
+          );
+          writeFileSync(
+            join(ctx.dataDir!, "runtime-data", "mode-settings.json"),
+            JSON.stringify({
+              activeMode: "wsl-linux",
+              wslDistro: "Ubuntu-24.04",
+              licenseAccepted: true
+            }),
+            "utf8"
+          );
+        }
+      },
+      credentials
+    );
+
+    const expectedDataDir = resolve(pluginDataRoot, "qq");
+    assert.equal(capturedDataDirV1, expectedDataDir);
+    assert.notEqual(capturedDataDirV1, installedV1.installPath);
+
+    // 2. Simulate legacy user data left inside old plugins/qq + an older snapshot
+    //    AND verify newer files in plugin-data/qq are NEVER overwritten by legacy copies!
+    writeFileSync(
+      join(installedV1.installPath, "onebot-config.json"),
+      JSON.stringify({ ownerQqId: "OLD_SHOULD_NOT_OVERWRITE" }),
+      "utf8"
+    );
+    mkdirSync(join(installedV1.installPath, "runtime-data"), { recursive: true });
+    writeFileSync(
+      join(installedV1.installPath, "runtime-data", "legacy-cache.txt"),
+      "migrated-from-old-install-dir",
+      "utf8"
+    );
+    const oldSnapDir = join(pluginsDir, ".snapshots", "qq", "0.2.7", "runtime-data");
+    mkdirSync(oldSnapDir, { recursive: true });
+    writeFileSync(join(oldSnapDir, "snapshot-only.txt"), "migrated-from-snapshot", "utf8");
+
+    // 3. Atomically upgrade to v2
+    await host.unmountPlugin("qq");
+    const v2 = makeArchive("0.2.9", "v2-code");
+    const installedV2 = await installer.installOfficialEntry(
+      {
+        id: "qq",
+        packageName: "@prismux/plugin-qq",
+        version: "0.2.9",
+        engines: { prismux: ">=0.1.0" },
+        status: "verified",
+        downloadUrl: "https://example.invalid/qq-0.2.9.wb-plugin",
+        sha256: v2.sha256,
+        realms: ["daemon"],
+        permissions: ["hooks:subscribe"],
+        modelVisible: false,
+        description: "QQ test v2"
+      },
+      v2.archiveBytes,
+      { confirmedAudit: true, hostVersion: "0.2.9" }
+    );
+
+    assert.match(readFileSync(join(installedV2.installPath, "dist", "index.js"), "utf8"), /v2-code/);
+
+    let capturedDataDirV2: string | undefined;
+    await host.mountPlugin(
+      installedV2,
+      {
+        manifest: v2.manifest,
+        apply(ctx: CordisPluginContext) {
+          capturedDataDirV2 = ctx.dataDir;
+        }
+      },
+      credentials
+    );
+
+    assert.equal(capturedDataDirV2, expectedDataDir);
+    // All existing user config survived upgrade untouched & was NOT clobbered by legacy copy
+    const onebotCfg = JSON.parse(
+      readFileSync(join(expectedDataDir, "onebot-config.json"), "utf8")
+    ) as { ownerQqId: string; authorizedGroups: string[] };
+    assert.equal(onebotCfg.ownerQqId, "3922300018");
+    assert.deepEqual(onebotCfg.authorizedGroups, ["111222333"]);
+    const modeCfg = JSON.parse(
+      readFileSync(join(expectedDataDir, "runtime-data", "mode-settings.json"), "utf8")
+    ) as { activeMode: string; wslDistro: string; licenseAccepted: boolean };
+    assert.equal(modeCfg.activeMode, "wsl-linux");
+    assert.equal(modeCfg.wslDistro, "Ubuntu-24.04");
+    assert.equal(modeCfg.licenseAccepted, true);
+    // Missing legacy files were migrated cleanly from old installPath & snapshot
+    assert.equal(
+      readFileSync(join(expectedDataDir, "runtime-data", "legacy-cache.txt"), "utf8"),
+      "migrated-from-old-install-dir"
+    );
+    assert.equal(
+      readFileSync(join(expectedDataDir, "runtime-data", "snapshot-only.txt"), "utf8"),
+      "migrated-from-snapshot"
+    );
+    // Package-owned code/metadata MUST NOT leak into plugin-data/qq
+    assert.equal(existsSync(join(expectedDataDir, "package.json")), false);
+    assert.equal(existsSync(join(expectedDataDir, "dist")), false);
+    assert.equal(existsSync(join(expectedDataDir, ".prismux-install.json")), false);
+
+    // 4. Default uninstall removes code + snapshots while preserving persistent plugin-data
+    await host.uninstallPlugin("qq");
+    await installer.uninstall("qq");
+    assert.equal(existsSync(join(pluginsDir, "qq")), false);
+    assert.equal(existsSync(join(expectedDataDir, "onebot-config.json")), true);
+
+    // 5. Explicit purgeData: true removes persistent plugin-data
+    await installer.uninstall("qq", { purgeData: true });
+    assert.equal(existsSync(expectedDataDir), false);
+
+    // 6. Direct helper coverage: derived path + idempotent migration
+    assert.equal(
+      resolvePluginDataDir("demo", { installPath: join(workDir, "plugins", "demo") }),
+      join(workDir, "plugin-data", "demo")
+    );
+    const noopMigration = migrateLegacyPluginDataDir({
+      pluginId: "demo",
+      targetDataDir: join(workDir, "plugin-data", "demo")
+    });
+    assert.deepEqual(noopMigration.migratedFiles, []);
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
 });

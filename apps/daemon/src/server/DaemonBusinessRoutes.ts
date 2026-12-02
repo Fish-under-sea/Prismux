@@ -246,7 +246,10 @@ export interface DaemonBusinessContext {
     pluginId: string,
     enabled: boolean,
   ) => Promise<{ pluginId: string; enabled: boolean }>;
-  onUninstallPlugin?: (pluginId: string) => Promise<void>;
+  onUninstallPlugin?: (
+    pluginId: string,
+    options?: { purgeData?: boolean },
+  ) => Promise<void>;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -3377,21 +3380,31 @@ export class DaemonBusinessService {
       );
     }
 
+    const purgeData = rawBody["purgeData"] === true;
+
     if (this.ctx.onUninstallPlugin) {
-      await this.ctx.onUninstallPlugin(pluginId);
+      await this.ctx.onUninstallPlugin(pluginId, { purgeData });
     } else {
       await this.ctx.pluginHost.uninstallPlugin(pluginId);
       if (this.ctx.pluginInstaller) {
-        await this.ctx.pluginInstaller.uninstall(pluginId);
+        await this.ctx.pluginInstaller.uninstall(pluginId, { purgeData });
       }
     }
 
-    this.recordPluginLog(pluginId, "info", "daemon", `已卸载插件 ${pluginId}。`);
+    this.recordPluginLog(
+      pluginId,
+      "info",
+      "daemon",
+      purgeData
+        ? `已卸载插件 ${pluginId} 并清理持久化数据目录。`
+        : `已卸载插件 ${pluginId}（历史配置已保留在 plugin-data/${pluginId}）。`,
+    );
 
     return {
       ok: true,
       pluginId,
       uninstalled: true,
+      dataPurged: purgeData,
     };
   }
 

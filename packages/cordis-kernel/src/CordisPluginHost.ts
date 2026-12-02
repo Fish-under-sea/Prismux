@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import type {
   HookExecutionResult,
   HookInvocationContext,
@@ -29,6 +31,10 @@ import {
   type DeclarativeUiPanelSpec,
   type JsonSafeRecord
 } from "./DeclarativeUi.js";
+import {
+  migrateLegacyPluginDataDir,
+  resolvePluginDataDir
+} from "./pluginDataStorage.js";
 
 export interface PluginResourceCounts {
   routes: number;
@@ -139,6 +145,12 @@ export interface CordisPluginHostAdapters {
 
 export interface CordisPluginHostOptions {
   adapters?: CordisPluginHostAdapters;
+  /**
+   * Persistent root directory for per-plugin user data (e.g. `~/.prismux/plugin-data`).
+   * Physically separated from `record.installPath` (`~/.prismux/plugins/<pluginId>`) so
+   * plugin upgrades never wipe configuration or runtime state.
+   */
+  pluginDataRoot?: string;
 }
 
 /**
@@ -253,6 +265,7 @@ export class CordisPluginHost {
   private readonly scopes = new Map<string, ReversibleEffectScope>();
   private readonly realm: PluginRealm;
   private readonly adapters: CordisPluginHostAdapters;
+  private readonly pluginDataRoot: string | undefined;
 
   private readonly routes = new Map<string, RegisteredRouteEntry>();
   private readonly hooks = new Map<string, RegisteredPluginHookEntry>();
@@ -288,6 +301,17 @@ export class CordisPluginHost {
   constructor(realm: PluginRealm, options?: CordisPluginHostOptions) {
     this.realm = realm;
     this.adapters = options?.adapters ?? {};
+    this.pluginDataRoot =
+      options?.pluginDataRoot && options.pluginDataRoot.trim().length > 0
+        ? resolve(options.pluginDataRoot)
+        : undefined;
+  }
+
+  getPluginDataDir(pluginId: string, installPath?: string): string | undefined {
+    return resolvePluginDataDir(pluginId, {
+      pluginDataRoot: this.pluginDataRoot,
+      installPath
+    });
   }
 
   getRealm(): PluginRealm {
@@ -578,11 +602,34 @@ export class CordisPluginHost {
       return id;
     };
 
+    const resolvedDataDir = resolvePluginDataDir(pluginId, {
+      pluginDataRoot: this.pluginDataRoot,
+      installPath: record.installPath
+    });
+    if (resolvedDataDir) {
+      const shouldPrepareOnDisk =
+        this.pluginDataRoot !== undefined ||
+        (record.installPath !== undefined &&
+          (existsSync(record.installPath) || existsSync(dirname(resolve(record.installPath)))));
+      if (shouldPrepareOnDisk) {
+        try {
+          mkdirSync(resolvedDataDir, { recursive: true });
+          migrateLegacyPluginDataDir({
+            pluginId,
+            targetDataDir: resolvedDataDir,
+            installPath: record.installPath
+          });
+        } catch {
+          // Best-effort data directory initialization/migration should not break mount.
+        }
+      }
+    }
+
     const ctx: CordisPluginContext = {
       manifest: module.manifest,
       realm: this.realm,
       distribution: record.distribution,
-      ...(record.installPath ? { dataDir: record.installPath } : {}),
+      ...(resolvedDataDir ? { dataDir: resolvedDataDir } : {}),
       ...(this.adapters.hostBridge ? { host: this.adapters.hostBridge } : {}),
       credentials,
       logger,

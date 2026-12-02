@@ -383,7 +383,7 @@ export class QqRuntimeController {
     const baseDir =
       options?.pluginDataDir && options.pluginDataDir.trim().length > 0
         ? resolve(options.pluginDataDir, "runtime-data")
-        : resolve(homedir(), ".prismux", "plugins", "qq", "runtime-data");
+        : resolve(homedir(), ".prismux", "plugin-data", "qq", "runtime-data");
     this.runtimeDataDir = baseDir;
     this.settingsFilePath = resolve(this.runtimeDataDir, "mode-settings.json");
     this.logs = new QqLogRingBuffer(400);

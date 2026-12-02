@@ -204,7 +204,11 @@ export interface PluginContext {
   readonly manifest: PluginManifest;
   readonly realm: PluginRealm;
   readonly distribution: PluginDistribution;
-  /** Isolated install/storage root directory owned exclusively by this plugin. */
+  /**
+   * Persistent per-plugin user data directory (e.g. `~/.prismux/plugin-data/<pluginId>`),
+   * physically decoupled from the atomically-replaced code directory (`installPath`) so
+   * plugin upgrades never wipe user configuration or runtime state.
+   */
   readonly dataDir?: string;
   /** Optional host runtime bridge supplied by Prismux Daemon for Chief/Memory/Dispatch access. */
   readonly host?: PluginHostBridge;

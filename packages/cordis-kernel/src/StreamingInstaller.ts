@@ -47,6 +47,11 @@ import {
   satisfiesSemverRange,
   type EngineCompatibilityResult
 } from "./semver.js";
+import {
+  derivePluginDataRootFromPluginsDir,
+  migrateLegacyPluginDataDir,
+  resolvePluginDataDir
+} from "./pluginDataStorage.js";
 
 const TAR_BLOCK_SIZE = 512;
 const DEFAULT_REGISTRY_URL = UPDATE_ENDPOINTS.npmRegistry;
@@ -196,6 +201,15 @@ export interface InstalledPluginDetails extends InstalledPluginRecord {
   ignoredInstallScripts: string[];
 }
 
+export interface UninstallPluginOptions {
+  /**
+   * When `true`, also removes the plugin's persistent user data directory
+   * (`~/.prismux/plugin-data/<pluginId>`). Defaults to `false` so reinstalls
+   * and troubleshooting uninstall/reinstall flows preserve user configuration.
+   */
+  purgeData?: boolean;
+}
+
 export interface StreamingNpmInstaller {
   installFromNpm(options: StreamingInstallOptions): Promise<InstalledPluginRecord>;
   installOfficialEntry(
@@ -203,11 +217,17 @@ export interface StreamingNpmInstaller {
     archiveBytes: Uint8Array,
     options?: OfficialInstallOptions
   ): Promise<InstalledPluginRecord>;
-  uninstall(pluginId: string): Promise<void>;
+  uninstall(pluginId: string, options?: UninstallPluginOptions): Promise<void>;
 }
 
 export interface CordisStreamingInstallerOptions {
   pluginsDir: string;
+  /**
+   * Optional persistent user data root (e.g. `~/.prismux/plugin-data`).
+   * Defaults to sibling `plugin-data` when `pluginsDir` ends with `plugins`,
+   * or `<pluginsDir>/.plugin-data` otherwise.
+   */
+  pluginDataRoot?: string;
   hostVersion: string;
   defaultRegistryUrl?: string;
   defaultFallbackRegistryUrl?: string;
@@ -1815,6 +1835,7 @@ export async function searchCommunityPlugins(
  */
 export class CordisStreamingInstaller implements StreamingNpmInstaller {
   private readonly pluginsDir: string;
+  private readonly pluginDataRoot: string;
   private readonly hostVersion: string;
   private readonly defaultRegistryUrl: string;
   private readonly defaultFallbackRegistryUrl: string;
@@ -1835,6 +1856,10 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     }
 
     this.pluginsDir = resolve(options.pluginsDir);
+    this.pluginDataRoot =
+      options.pluginDataRoot && options.pluginDataRoot.trim().length > 0
+        ? resolve(options.pluginDataRoot)
+        : derivePluginDataRootFromPluginsDir(this.pluginsDir);
     this.hostVersion = options.hostVersion;
     this.defaultRegistryUrl = normalizeBaseUrl(
       options.defaultRegistryUrl ?? DEFAULT_REGISTRY_URL
@@ -1876,6 +1901,21 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
   getPluginsDir(): string {
     return this.pluginsDir;
+  }
+
+  getPluginDataRoot(): string {
+    return this.pluginDataRoot;
+  }
+
+  getPluginDataDir(pluginId: string): string {
+    const safeId = validateSafePluginId(pluginId);
+    const resolved = resolvePluginDataDir(safeId, {
+      pluginDataRoot: this.pluginDataRoot
+    });
+    if (!resolved) {
+      throw new Error(`Unable to resolve plugin data dir for "${safeId}".`);
+    }
+    return resolved;
   }
 
   async loadOfficialCatalog(catalogPath: string): Promise<OfficialPluginCatalog> {
@@ -2255,7 +2295,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     }
   }
 
-  async uninstall(pluginId: string): Promise<void> {
+  async uninstall(pluginId: string, options?: UninstallPluginOptions): Promise<void> {
     const safeId = validateSafePluginId(pluginId);
     const targetDir = resolve(this.pluginsDir, safeId);
     const rel = relative(this.pluginsDir, targetDir);
@@ -2265,6 +2305,15 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     rmSync(targetDir, { recursive: true, force: true });
     const snapDir = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
     rmSync(snapDir, { recursive: true, force: true });
+
+    if (options?.purgeData === true) {
+      const dataDir = this.getPluginDataDir(safeId);
+      const dataRel = relative(this.pluginDataRoot, dataDir);
+      if (dataRel.startsWith("..") || isAbsolute(dataRel) || dataRel === "" || dataRel.includes(sep)) {
+        throw new Error(`Unsafe plugin data purge path: "${dataDir}".`);
+      }
+      rmSync(dataDir, { recursive: true, force: true });
+    }
   }
 
   private async installFromRegistryBase(
@@ -2626,6 +2675,21 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     if (!hasExisting) {
       await moveDirectoryResilient(stagedPluginRoot, targetDir);
       return;
+    }
+
+    // Preserve any legacy user config/runtime data still residing inside the old installPath
+    // (or earlier snapshots) into `~/.prismux/plugin-data/<pluginId>` BEFORE atomic replacement,
+    // without ever overwriting newer files already present in plugin-data.
+    try {
+      const persistentDataDir = this.getPluginDataDir(pluginId);
+      migrateLegacyPluginDataDir({
+        pluginId,
+        targetDataDir: persistentDataDir,
+        installPath: targetDir,
+        snapshotsRoot: resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, pluginId)
+      });
+    } catch {
+      // Best-effort legacy migration should never block an install/upgrade.
     }
 
     this.saveVersionSnapshot(targetDir, pluginId, nextVersion);

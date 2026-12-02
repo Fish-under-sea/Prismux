@@ -428,7 +428,9 @@ export class PrismuxDaemon {
     // Official plugins (qq) are NEVER preinstalled by default.
     // Provide the typed host bridge so Daemon plugins (e.g. @prismux/plugin-qq) can talk
     // directly to the Chief Secretary, physically-isolated SQLite memory, and Dispatch Hub.
+    const pluginDataRoot = join(options.dataDir, "plugin-data");
     this.pluginHost = new CordisPluginHost("daemon", {
+      pluginDataRoot,
       adapters: {
         hostBridge: {
           getDaemonUrl: () => this.readyInfo?.httpUrl,
@@ -468,6 +470,7 @@ export class PrismuxDaemon {
     const resolvedHostVersion = options.hostVersion ?? resolveDaemonPackageVersion();
     this.pluginInstaller = new CordisStreamingInstaller({
       pluginsDir: join(options.dataDir, "plugins"),
+      pluginDataRoot,
       hostVersion: resolvedHostVersion,
       ...(options.officialPluginSources?.allowInsecureLoopbackForTesting === true
         ? { allowInsecureLoopbackForTesting: true }
@@ -635,7 +638,7 @@ export class PrismuxDaemon {
       resourceMonitorService: this.resourceMonitorService,
       onMountPlugin: (record, mod) => this.mountPluginModule(record, mod),
       onTogglePlugin: (pluginId, enabled) => this.togglePlugin(pluginId, enabled),
-      onUninstallPlugin: (pluginId) => this.uninstallPlugin(pluginId),
+      onUninstallPlugin: (pluginId, opts) => this.uninstallPlugin(pluginId, opts),
     });
     this.businessService.restorePersistedSyncConfig();
     this.overnightRouteService = new OvernightRouteService({
@@ -742,9 +745,12 @@ export class PrismuxDaemon {
     return { pluginId, enabled: true };
   }
 
-  async uninstallPlugin(pluginId: string): Promise<void> {
+  async uninstallPlugin(
+    pluginId: string,
+    options?: { purgeData?: boolean },
+  ): Promise<void> {
     await this.pluginHost.uninstallPlugin(pluginId);
-    await this.pluginInstaller.uninstall(pluginId);
+    await this.pluginInstaller.uninstall(pluginId, options);
     this.pluginModules.delete(pluginId);
     this.diagnosticsService.clearCache();
   }
