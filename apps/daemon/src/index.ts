@@ -93,6 +93,7 @@ export * from "./memory/MemoryHttpHandlers.js";
 export * from "./sandbox/WorktreeSandbox.js";
 export * from "./security/AntigravityPolicyGuard.js";
 export * from "./security/AntigravityPolicyStore.js";
+export * from "./workflows/OvernightCircuitBreaker.js";
 export * from "./workflows/OvernightFactory.js";
 export * from "./chief/ChiefMemoryDreamEngine.js";
 export * from "./chief/ChiefObsidianCurator.js";

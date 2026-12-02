@@ -16,6 +16,13 @@ import {
 } from "../handoff/HandoffEngine.js";
 import { LifecycleHookBus } from "../hooks/LifecycleHookBus.js";
 import {
+  OVERNIGHT_AGY_MAX_DAILY_TASK_CAP,
+  OVERNIGHT_AGY_MIN_COOLDOWN_SECONDS,
+  OVERNIGHT_CIRCUIT_BREAKER_DEFAULTS,
+  OvernightCircuitBreaker,
+  normalizeOvernightCircuitBreakerConfig,
+} from "../workflows/OvernightCircuitBreaker.js";
+import {
   GmailOAuth2InboundAdapter,
   ImapIdleInboundAdapter,
   OVERNIGHT_FACTORY_MILESTONE,
@@ -892,24 +899,30 @@ test("createDefaultOvernightCodingExecutor preserves native CLI identity, hard-b
   assert.ok(stages.includes("reporting"));
   assert.ok(stages.includes("completed"));
 
-  // 2. Personal AGY hard-blocked even directly inside default coding executor
-  await assert.rejects(
-    () =>
-      factory.runEmailPipeline(
-        {
-          messageId: "<default-exec-agy@qq.com>",
-          from: "owner@qq.com",
-          to: ["owner@qq.com"],
-          subject: "#factory Try AGY",
-          textBody: "Should fail",
-        },
-        {
-          agentProvider: "antigravity",
-          allowNoFileChanges: true,
-        },
-      ),
-    /AGY|Antigravity/i,
+  // 2. Official agy -p single-user execution with Gemini runs cleanly (2026-12-01 Section 6),
+  //    while bundled third-party models inside AGY remain blocked without waiver.
+  const agyRes = await factory.runEmailPipeline(
+    {
+      messageId: "<default-exec-agy-gemini@qq.com>",
+      from: "owner@qq.com",
+      to: ["owner@qq.com"],
+      subject: "#factory Audit readme with AGY Gemini",
+      textBody: "Review readme via official agy -p",
+    },
+    {
+      agentProvider: "antigravity",
+      agentModel: "gemini-4-neon",
+      agentTimeoutMs: 120_000,
+      allowNoFileChanges: true,
+    },
   );
+  assert.equal(agyRes.status, "completed");
+  assert.equal(capturedInvocations.length, 2);
+  assert.equal(capturedInvocations[1]?.command, "/mock/bin/agy");
+  assert.ok(capturedInvocations[1]?.args.includes("-p"));
+  assert.ok(capturedInvocations[1]?.args.includes("--print-timeout"));
+  assert.ok(capturedInvocations[1]?.args.includes("120s"));
+  assert.ok(capturedInvocations[1]?.args.includes("gemini-4-neon"));
 
   // 3. Pre-aborted AbortSignal throws OvernightTaskCancelledError cleanly
   const controller = new AbortController();
@@ -1001,4 +1014,102 @@ test("OvernightFactory default coding executor survives immediate-exit subproces
     clearInterval(tickTimer);
   }
   assert.ok(timerTicks >= 1, "Event loop timers must continue ticking during async git operations");
+});
+
+test("OvernightCircuitBreaker enforces 4-layer anti-loop limits, AGY hard ceilings, persistence, and manual reset", () => {
+  const rootDir = mkdtempSync(join(tmpdir(), "prismux-cb-"));
+  tempDirs.push(rootDir);
+
+  // Layer 1 & 2: normalization + clamping
+  const normalized = normalizeOvernightCircuitBreakerConfig({
+    taskTimeoutMinutes: 999,
+    maxRetries: 99,
+    cooldownSeconds: -10,
+    consecutiveFailureThreshold: 0,
+    tripPauseMinutes: 500,
+    dailyTaskCap: 500,
+  });
+  assert.equal(normalized.taskTimeoutMinutes, 60);
+  assert.equal(normalized.maxRetries, 5);
+  assert.equal(normalized.cooldownSeconds, 0);
+  assert.equal(normalized.consecutiveFailureThreshold, 1);
+  assert.equal(normalized.tripPauseMinutes, 240);
+  assert.equal(normalized.dailyTaskCap, 100);
+  assert.equal(OVERNIGHT_CIRCUIT_BREAKER_DEFAULTS.taskTimeoutMinutes, 15);
+  assert.equal(OVERNIGHT_CIRCUIT_BREAKER_DEFAULTS.maxRetries, 3);
+  assert.equal(OVERNIGHT_CIRCUIT_BREAKER_DEFAULTS.cooldownSeconds, 120);
+  assert.equal(OVERNIGHT_CIRCUIT_BREAKER_DEFAULTS.dailyTaskCap, 10);
+
+  let fakeNow = new Date(2026, 11, 2, 10, 0, 0).getTime();
+  const breaker = new OvernightCircuitBreaker({
+    dataDir: rootDir,
+    now: () => fakeNow,
+    config: {
+      cooldownSeconds: 0,
+      dailyTaskCap: 50,
+      consecutiveFailureThreshold: 3,
+      tripPauseMinutes: 30,
+    },
+  });
+
+  // Layer 3a: AGY enforces minimum 30s cooldown even when config cooldownSeconds = 0, while manual triggers bypass cooldown
+  assert.equal(breaker.evaluate({ provider: "antigravity", source: "email" }).allowed, true);
+  breaker.recordRunStarted(fakeNow);
+  breaker.recordRunFinished({ succeeded: true, nowMs: fakeNow + 1_000 });
+  fakeNow += 10_000;
+  const agyCooldown = breaker.evaluate({ provider: "antigravity", source: "email" });
+  assert.equal(agyCooldown.allowed, false);
+  assert.equal(agyCooldown.code, "OVERNIGHT_CIRCUIT_BREAKER_TRIPPED");
+  assert.ok((agyCooldown.retryAfterMs ?? 0) > 0);
+  assert.equal(breaker.evaluate({ provider: "antigravity", source: "manual" }).allowed, true);
+
+  // After AGY minimum cooldown elapses, automated email runs are allowed again
+  fakeNow += OVERNIGHT_AGY_MIN_COOLDOWN_SECONDS * 1000;
+  assert.equal(breaker.evaluate({ provider: "antigravity", source: "email" }).allowed, true);
+
+  // Layer 3b: 3 consecutive failures trip auto-pause for 30 minutes and persist across restart
+  for (let i = 0; i < 3; i += 1) {
+    breaker.recordRunStarted(fakeNow);
+    breaker.recordRunFinished({ succeeded: false, nowMs: fakeNow + 500 });
+    fakeNow += 60_000;
+  }
+  const pausedDecision = breaker.evaluate({ provider: "antigravity", source: "manual" });
+  assert.equal(pausedDecision.allowed, false);
+  assert.equal(pausedDecision.code, "OVERNIGHT_CIRCUIT_BREAKER_TRIPPED");
+  assert.equal(pausedDecision.snapshot.tripped, true);
+  assert.ok(pausedDecision.snapshot.pauseRemainingMs > 0);
+
+  // Persisted state survives restart
+  const reloaded = new OvernightCircuitBreaker({
+    dataDir: rootDir,
+    now: () => fakeNow,
+    config: {
+      cooldownSeconds: 0,
+      dailyTaskCap: 50,
+      consecutiveFailureThreshold: 3,
+      tripPauseMinutes: 30,
+    },
+  });
+  assert.equal(reloaded.evaluate({ provider: "antigravity", source: "manual" }).allowed, false);
+
+  // Manual reset restores clean state immediately
+  const resetSnap = reloaded.reset(fakeNow);
+  assert.equal(resetSnap.tripped, false);
+  assert.equal(resetSnap.state.dailyRuns, 0);
+  assert.equal(resetSnap.state.consecutiveFailures, 0);
+
+  // Layer 4: AGY hard daily ceiling (20) caps dailyTaskCap=50, while non-AGY uses configured 50
+  for (let i = 0; i < OVERNIGHT_AGY_MAX_DAILY_TASK_CAP; i += 1) {
+    reloaded.recordRunStarted(fakeNow);
+    reloaded.recordRunFinished({ succeeded: true, nowMs: fakeNow + 100 });
+    fakeNow += 60_000;
+  }
+  const agyCap = reloaded.evaluate({ provider: "antigravity", source: "manual" });
+  assert.equal(agyCap.allowed, false);
+  assert.equal(agyCap.code, "OVERNIGHT_CIRCUIT_BREAKER_TRIPPED");
+  assert.equal(reloaded.evaluate({ provider: "codex", source: "manual" }).allowed, true);
+
+  // Next local calendar day rolls over dailyRuns cleanly
+  fakeNow = new Date(2026, 11, 3, 9, 0, 0).getTime();
+  assert.equal(reloaded.evaluate({ provider: "antigravity", source: "email" }).allowed, true);
 });

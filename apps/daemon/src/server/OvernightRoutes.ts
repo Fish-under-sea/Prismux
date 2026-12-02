@@ -13,6 +13,7 @@ import {
   BRAND,
   CANONICAL_PROVIDER_DISPLAY_NAMES,
   isAntigravityProvider,
+  isAntigravityThirdPartyModel,
   type CallerScope,
   type DispatchCallerKind,
 } from "@prismux/protocol";
@@ -50,6 +51,13 @@ import {
   type OvernightExecutionStage,
   type OvernightSecretaryBrain,
 } from "../workflows/OvernightFactory.js";
+import {
+  OVERNIGHT_CIRCUIT_BREAKER_DEFAULTS,
+  OvernightCircuitBreaker,
+  normalizeOvernightCircuitBreakerConfig,
+  type OvernightCircuitBreakerConfig,
+  type OvernightCircuitBreakerSnapshot,
+} from "../workflows/OvernightCircuitBreaker.js";
 import { BusinessRouteError } from "./DaemonBusinessRoutes.js";
 
 const execFileAsync = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -524,6 +532,7 @@ export interface OvernightStrategyConfig {
   secretaryBrain?: OvernightSecretaryBrain;
   oracleReviewEnabled: boolean;
   localWorktreeOnlyNoPush: boolean;
+  circuitBreaker?: OvernightCircuitBreakerConfig;
 }
 
 export interface OvernightFactoryPersistedConfig {
@@ -687,6 +696,7 @@ export interface OvernightConfigSnapshot {
     runsCount: number;
     activeRunsCount: number;
     tasksCount: number;
+    circuitBreaker?: OvernightCircuitBreakerSnapshot;
   };
 }
 
@@ -946,6 +956,36 @@ export function isSenderAllowed(senderRaw: string, allowedSenders: readonly stri
   return false;
 }
 
+/**
+ * Returns true if any whitelist entry is a wildcard domain rule (e.g. `*@team.dev`).
+ */
+export function hasWildcardSenderRules(allowedSenders: readonly string[]): boolean {
+  return allowedSenders.some((entry) => extractEmailAddress(entry).startsWith("*@"));
+}
+
+/**
+ * Strict single-owner sender whitelist check used when personal Antigravity (AGY) is active:
+ * rejects empty whitelists and ignores any `*@domain` wildcard rules to prevent multi-user
+ * subscription sharing under Section 6(c). Only exact personal email matches pass.
+ */
+export function isStrictPersonalSenderAllowed(
+  senderRaw: string,
+  allowedSenders: readonly string[],
+): boolean {
+  const normalizedSender = extractEmailAddress(senderRaw);
+  if (normalizedSender.length === 0 || normalizedSender.startsWith("*@")) return false;
+  for (const entry of allowedSenders) {
+    const rule = extractEmailAddress(entry);
+    if (rule.length === 0 || rule.startsWith("*@")) {
+      continue;
+    }
+    if (normalizedSender === rule) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isWithinExecutionWindow(
   strategy: Pick<OvernightStrategyConfig, "windowMode" | "windowStart" | "windowEnd">,
   nowMs: number = Date.now(),
@@ -1016,6 +1056,7 @@ export function createDefaultOvernightConfig(): OvernightFactoryPersistedConfig 
       secretaryBrain: "codex",
       oracleReviewEnabled: false,
       localWorktreeOnlyNoPush: true,
+      circuitBreaker: { ...OVERNIGHT_CIRCUIT_BREAKER_DEFAULTS },
     },
   };
 }
@@ -1150,7 +1191,8 @@ function normalizePersistedConfig(raw: unknown): OvernightFactoryPersistedConfig
     secretaryBrain:
       stratRaw["secretaryBrain"] === "gemini-api" ||
       stratRaw["secretaryBrain"] === "codex" ||
-      stratRaw["secretaryBrain"] === "claude-code"
+      stratRaw["secretaryBrain"] === "claude-code" ||
+      stratRaw["secretaryBrain"] === "antigravity"
         ? stratRaw["secretaryBrain"]
         : base.strategy.secretaryBrain,
     oracleReviewEnabled:
@@ -1161,6 +1203,10 @@ function normalizePersistedConfig(raw: unknown): OvernightFactoryPersistedConfig
       typeof stratRaw["localWorktreeOnlyNoPush"] === "boolean"
         ? stratRaw["localWorktreeOnlyNoPush"]
         : true,
+    circuitBreaker: normalizeOvernightCircuitBreakerConfig(
+      stratRaw["circuitBreaker"],
+      base.strategy.circuitBreaker,
+    ),
   };
 
   return {
@@ -2205,6 +2251,8 @@ export class OvernightRouteService {
   private readonly runsPath: string;
   private readonly tasksPath: string;
   private readonly overnightFactory: OvernightFactory;
+  private readonly policyGuard: AntigravityPolicyGuard | undefined;
+  private readonly circuitBreaker: OvernightCircuitBreaker;
   private readonly credentialStore: EncryptedPluginCredentialStore | undefined;
   private readonly chiefManager: ChiefThreadManager | undefined;
   private readonly chiefSessionManager: ChiefSessionManager | undefined;
@@ -2256,6 +2304,7 @@ export class OvernightRouteService {
         ...(options.dispatchHub !== undefined ? { dispatchHub: options.dispatchHub } : {}),
         codingExecutor: createDefaultOvernightCodingExecutor(),
       });
+    this.policyGuard = options.policyGuard;
     this.credentialStore = options.credentialStore;
     this.chiefManager = options.chiefManager;
     this.chiefSessionManager = options.chiefSessionManager;
@@ -2264,6 +2313,11 @@ export class OvernightRouteService {
     this.now = this.hooks.now ?? (() => Date.now());
 
     this.config = this.loadPersistedConfig();
+    this.circuitBreaker = new OvernightCircuitBreaker({
+      dataDir: options.dataDir,
+      config: this.config.strategy.circuitBreaker,
+      now: this.now,
+    });
     this.runs = this.loadPersistedRuns();
     this.tasks = this.loadPersistedTasks();
 
@@ -2905,6 +2959,7 @@ export class OvernightRouteService {
         runsCount: this.runs.length,
         activeRunsCount: this.activeRunControllers.size,
         tasksCount: this.tasks.length,
+        circuitBreaker: this.circuitBreaker.getSnapshot(this.now()),
       },
     };
   }
@@ -3104,15 +3159,7 @@ export class OvernightRouteService {
         next.strategy.targetWorkspaceDir = st["targetWorkspaceDir"].trim();
       }
       if (typeof st["agentProvider"] === "string" && st["agentProvider"].trim().length > 0) {
-        const candidateProvider = st["agentProvider"].trim();
-        if (isAntigravityProvider(candidateProvider)) {
-          throw new BusinessRouteError(
-            403,
-            "AGY_UNATTENDED_FORBIDDEN",
-            "24h 无人值守夜间工场禁止将执行节点配置为个人版 Antigravity（AGY），请使用 codex / claudeAgent / opencode。",
-          );
-        }
-        next.strategy.agentProvider = candidateProvider;
+        next.strategy.agentProvider = st["agentProvider"].trim();
       }
       if (typeof st["agentModel"] === "string") {
         next.strategy.agentModel = st["agentModel"].trim();
@@ -3120,7 +3167,8 @@ export class OvernightRouteService {
       if (
         st["secretaryBrain"] === "gemini-api" ||
         st["secretaryBrain"] === "codex" ||
-        st["secretaryBrain"] === "claude-code"
+        st["secretaryBrain"] === "claude-code" ||
+        st["secretaryBrain"] === "antigravity"
       ) {
         next.strategy.secretaryBrain = st["secretaryBrain"];
       }
@@ -3129,6 +3177,29 @@ export class OvernightRouteService {
       }
       if (typeof st["localWorktreeOnlyNoPush"] === "boolean") {
         next.strategy.localWorktreeOnlyNoPush = st["localWorktreeOnlyNoPush"];
+      }
+      if (isPlainRecord(st["circuitBreaker"])) {
+        next.strategy.circuitBreaker = normalizeOvernightCircuitBreakerConfig(
+          st["circuitBreaker"],
+          next.strategy.circuitBreaker,
+        );
+      }
+      const effectiveProviderAfterUpdate = this.resolveEffectiveAgentProvider(
+        next.strategy.agentProvider,
+      );
+      this.assertOvernightProviderAndModelAllowed(
+        effectiveProviderAfterUpdate,
+        next.strategy.agentModel,
+      );
+      if (
+        isAntigravityProvider(effectiveProviderAfterUpdate) &&
+        next.strategy.allowedSenders.some((entry) => entry.includes("*"))
+      ) {
+        throw new BusinessRouteError(
+          403,
+          "AGY_MULTI_USER_FORBIDDEN",
+          "个人版 Antigravity（AGY）仅允许精确本人发件人白名单邮箱（例如 me@gmail.com），禁止配置 *@domain 通配符规则（防踩多用户共享订阅红线）。",
+        );
       }
     }
 
@@ -3203,6 +3274,9 @@ export class OvernightRouteService {
     }
 
     this.config = next;
+    if (next.strategy.circuitBreaker) {
+      this.circuitBreaker.updateConfig(next.strategy.circuitBreaker);
+    }
     this.persistConfig();
     this.reconfigurePollTimer();
     this.onConfigChanged?.();
@@ -5019,10 +5093,21 @@ export class OvernightRouteService {
           continue;
         }
 
+        const effectiveProvider = this.resolveEffectiveAgentProvider(config.strategy.agentProvider);
+        const targetIsAgy = isAntigravityProvider(effectiveProvider);
+
         // Physical security boundary: enforce sender whitelist before any code execution!
-        if (!isSenderAllowed(email.from, config.strategy.allowedSenders)) {
+        // Personal Antigravity (AGY) enforces strict exact-email personal whitelist (rejects `*@domain` wildcards).
+        const senderAllowed = targetIsAgy
+          ? isStrictPersonalSenderAllowed(email.from, config.strategy.allowedSenders)
+          : isSenderAllowed(email.from, config.strategy.allowedSenders);
+        if (!senderAllowed) {
           blockedByWhitelistCount += 1;
           this.overnightFactory.markMessageProcessed(email.messageId);
+          const wildcardBlocked =
+            targetIsAgy &&
+            !isStrictPersonalSenderAllowed(email.from, config.strategy.allowedSenders) &&
+            isSenderAllowed(email.from, config.strategy.allowedSenders);
           const blockedRecord: OvernightRunRecord = {
             id: `run-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`,
             jobId: `blocked-${NodeCrypto.randomUUID().slice(0, 8)}`,
@@ -5036,8 +5121,9 @@ export class OvernightRouteService {
             branchName: null,
             changedFilesCount: 0,
             testPassed: null,
-            oracleSummary:
-              config.strategy.allowedSenders.length === 0
+            oracleSummary: wildcardBlocked
+              ? "个人版 Antigravity 禁止通过域通配符（*@domain）触发，请在发件人白名单中填写主人精确个人邮箱。"
+              : config.strategy.allowedSenders.length === 0
                 ? "发件人白名单为空，已按安全策略拦截陌生邮件触发。"
                 : "发件人不在白名单中，已物理拦截代码执行。",
             reviewComments: [],
@@ -5045,10 +5131,47 @@ export class OvernightRouteService {
             reportSent: false,
             createdAt: polledAt,
             completedAt: this.now(),
-            errorMessage: "发件人未命中白名单（已安全拦截）。",
+            errorMessage: wildcardBlocked
+              ? "AGY_MULTI_USER_FORBIDDEN: 个人版 Antigravity 仅允许精确个人白名单邮箱触发（禁止 *@domain 通配符）。"
+              : "发件人未命中白名单（已安全拦截）。",
           };
           this.appendRun(blockedRecord);
           newRuns.push(blockedRecord);
+          continue;
+        }
+
+        // Anti-loop & rate-limit circuit breaker check before waking any automated agent!
+        const breakerDecision = this.circuitBreaker.evaluate({
+          provider: effectiveProvider,
+          source: "email",
+          nowMs: this.now(),
+        });
+        if (!breakerDecision.allowed) {
+          const breakerRecord: OvernightRunRecord = {
+            id: `run-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`,
+            jobId: `breaker-${NodeCrypto.randomUUID().slice(0, 8)}`,
+            messageId: email.messageId,
+            threadId: "",
+            subject: email.subject || "(无主题)",
+            sender: extractEmailAddress(email.from) || email.from,
+            status: "blocked_policy",
+            stage: "failed",
+            source: "email",
+            provider: effectiveProvider,
+            model: config.strategy.agentModel || null,
+            branchName: null,
+            changedFilesCount: 0,
+            testPassed: null,
+            oracleSummary: breakerDecision.reason ?? "夜间工场防死循环熔断器生效中，已跳过本次执行。",
+            reviewComments: [],
+            deepLink: null,
+            reportSent: false,
+            createdAt: polledAt,
+            completedAt: this.now(),
+            errorMessage: `${breakerDecision.code ?? "OVERNIGHT_CIRCUIT_BREAKER_TRIPPED"}: ${breakerDecision.reason ?? "熔断器已触发"}`,
+          };
+          this.appendRun(breakerRecord);
+          newRuns.push(breakerRecord);
           continue;
         }
 
@@ -5106,14 +5229,34 @@ export class OvernightRouteService {
     return raw;
   }
 
-  private assertProviderAllowedForUnattended(provider: string): void {
-    if (isAntigravityProvider(provider)) {
-      throw new BusinessRouteError(
-        403,
-        "AGY_UNATTENDED_FORBIDDEN",
-        `24h 无人值守夜间工场严禁使用个人版 ${CANONICAL_PROVIDER_DISPLAY_NAMES.antigravity}（AGY），请改选 ${CANONICAL_PROVIDER_DISPLAY_NAMES.codex} / ${CANONICAL_PROVIDER_DISPLAY_NAMES.claudeAgent} / ${CANONICAL_PROVIDER_DISPLAY_NAMES.opencode} / DSH 等合规代理。`,
-      );
+  private assertOvernightProviderAndModelAllowed(provider: string, model?: string): void {
+    if (!isAntigravityProvider(provider)) {
+      return;
     }
+    if (isAntigravityThirdPartyModel(model)) {
+      const waiver = this.policyGuard?.getWaiver();
+      if (!(waiver?.signed && waiver.allowAntigravityAsControlledAgent)) {
+        throw new BusinessRouteError(
+          403,
+          "AGY_THIRD_PARTY_MODEL_LOCKED",
+          `个人版 ${CANONICAL_PROVIDER_DISPLAY_NAMES.antigravity}（AGY）内置第三方模型（${model}）按 2026-12-01 条款限合作编辑器调用，默认不开放。请改用 Gemini 系列模型（免签直通），或在「设置 → 智能体 → 风险免责」签署并开启高风险解锁。`,
+        );
+      }
+    }
+  }
+
+  resetCircuitBreaker(trustedCallerScope: CallerScope): {
+    ok: true;
+    circuitBreaker: OvernightCircuitBreakerSnapshot;
+    message: string;
+  } {
+    assertOwnerChief(trustedCallerScope, "/v1/overnight/circuit-breaker/reset");
+    const circuitBreaker = this.circuitBreaker.reset(this.now());
+    return {
+      ok: true,
+      circuitBreaker,
+      message: "已手动复位夜间工场防死循环熔断器（当日计数与连败暂停已清零）。",
+    };
   }
 
   private resolveDefaultReportRecipient(config: OvernightFactoryPersistedConfig): string {
@@ -5196,6 +5339,7 @@ export class OvernightRouteService {
         ? verifyCommand.trim()
         : `"${process.execPath}" -e "process.exit(0)"`;
 
+    this.circuitBreaker.recordRunStarted(this.now());
     try {
       const callerKind: DispatchCallerKind = "overnight_factory";
       const result = await this.overnightFactory.runEmailPipeline(email, {
@@ -5210,6 +5354,9 @@ export class OvernightRouteService {
         ...(config.strategy.secretaryBrain
           ? { secretaryBrain: config.strategy.secretaryBrain }
           : {}),
+        maxSelfHealAttempts: this.circuitBreaker.getMaxRetries(),
+        agentTimeoutMs: this.circuitBreaker.getTaskTimeoutMs(),
+        ownerVerified: true,
         enableOracleReview: config.strategy.oracleReviewEnabled,
         outboundMailer,
         ...(input.reportRecipient ? { reportRecipient: input.reportRecipient } : {}),
@@ -5228,11 +5375,13 @@ export class OvernightRouteService {
         record.status = "cancelled";
         record.stage = "cancelled";
         record.completedAt = this.now();
+        this.circuitBreaker.recordRunFinished({ succeeded: false, cancelled: true, nowMs: record.completedAt });
         this.persistRuns();
         return record;
       }
 
       const completedAt = this.now();
+      this.circuitBreaker.recordRunFinished({ succeeded: true, nowMs: completedAt });
       record.jobId = result.jobId;
       record.threadId = result.threadId;
       record.status =
@@ -5278,6 +5427,11 @@ export class OvernightRouteService {
           : `执行失败：${msg}`;
       record.completedAt = this.now();
       record.errorMessage = msg;
+      this.circuitBreaker.recordRunFinished({
+        succeeded: false,
+        cancelled: isCancelled || isPolicyBlocked,
+        nowMs: record.completedAt,
+      });
       this.appendRunLog(record, record.stage, record.oracleSummary, isCancelled ? "warn" : "error");
 
       if (
@@ -5423,7 +5577,11 @@ export class OvernightRouteService {
         ? rawBody["provider"].trim()
         : this.config.strategy.agentProvider;
     const effectiveProvider = this.resolveEffectiveAgentProvider(rawProvider);
-    this.assertProviderAllowedForUnattended(effectiveProvider);
+    const taskModel =
+      typeof rawBody["model"] === "string"
+        ? rawBody["model"].trim()
+        : this.config.strategy.agentModel;
+    this.assertOvernightProviderAndModelAllowed(effectiveProvider, taskModel);
 
     const title =
       typeof rawBody["title"] === "string" && rawBody["title"].trim().length > 0
@@ -5480,8 +5638,13 @@ export class OvernightRouteService {
     }
     if (typeof rawBody["provider"] === "string" && rawBody["provider"].trim().length > 0) {
       const effectiveProvider = this.resolveEffectiveAgentProvider(rawBody["provider"].trim());
-      this.assertProviderAllowedForUnattended(effectiveProvider);
+      const nextModel =
+        typeof rawBody["model"] === "string" ? rawBody["model"].trim() : task.model;
+      this.assertOvernightProviderAndModelAllowed(effectiveProvider, nextModel);
       task.provider = rawBody["provider"].trim();
+    } else if (typeof rawBody["model"] === "string") {
+      const effectiveProvider = this.resolveEffectiveAgentProvider(task.provider);
+      this.assertOvernightProviderAndModelAllowed(effectiveProvider, rawBody["model"].trim());
     }
     if (typeof rawBody["title"] === "string" && rawBody["title"].trim().length > 0) {
       task.title = rawBody["title"].trim();
@@ -5597,12 +5760,26 @@ export class OvernightRouteService {
         ? rawBody["provider"].trim()
         : this.config.strategy.agentProvider;
     const effectiveProvider = this.resolveEffectiveAgentProvider(requestedProvider);
-    this.assertProviderAllowedForUnattended(effectiveProvider);
-
     const model =
       typeof rawBody["model"] === "string"
         ? rawBody["model"].trim()
         : this.config.strategy.agentModel;
+    this.assertOvernightProviderAndModelAllowed(effectiveProvider, model);
+
+    const runSourceForBreaker: "manual" | "scheduled" =
+      rawBody["source"] === "scheduled" ? "scheduled" : "manual";
+    const breakerDecision = this.circuitBreaker.evaluate({
+      provider: effectiveProvider,
+      source: runSourceForBreaker,
+      nowMs: this.now(),
+    });
+    if (!breakerDecision.allowed) {
+      throw new BusinessRouteError(
+        429,
+        "OVERNIGHT_CIRCUIT_BREAKER_TRIPPED",
+        breakerDecision.reason ?? "夜间工场防死循环熔断器已触发，请稍后再试或手动复位。",
+      );
+    }
     const verifyCommand =
       typeof rawBody["verifyCommand"] === "string" ? rawBody["verifyCommand"].trim() : "";
     const title =

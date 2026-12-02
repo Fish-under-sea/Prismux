@@ -54,7 +54,7 @@ import {
   type WorktreeSandboxPolicy,
 } from "../sandbox/WorktreeSandbox.js";
 import { sanitizeChildEnv } from "../core/CoreServerSupervisor.js";
-import { getDefaultCliExtraDirs } from "../system/CliBinaryDiscovery.js";
+import { findPackagedAntigravityCli, getDefaultCliExtraDirs } from "../system/CliBinaryDiscovery.js";
 import {
   buildSafeCliSpawnSpec,
   decodeWindowsProcessOutput,
@@ -260,7 +260,7 @@ export interface FactoryCommandResult {
   combinedOutput: string;
 }
 
-export type OvernightSecretaryBrain = "gemini-api" | "codex" | "claude-code";
+export type OvernightSecretaryBrain = "gemini-api" | "codex" | "claude-code" | "antigravity";
 
 export interface FactoryMorningReport {
   jobId: string;
@@ -308,6 +308,7 @@ export interface CodingAgentExecutionContext {
   lastTestFailure?: string;
   routedProvider?: string;
   routedModelId?: string;
+  timeoutMs?: number;
   signal?: AbortSignal;
   onLog?: (message: string, level?: "info" | "warn" | "error") => void;
   sandbox: WorktreeSandbox;
@@ -403,6 +404,8 @@ export interface OvernightFactoryOptions extends Partial<FactoryInboundConfig> {
   maxSelfHealAttempts?: number;
   cleanupWorktree?: boolean;
   testTimeoutMs?: number;
+  agentTimeoutMs?: number;
+  ownerVerified?: boolean;
   machineId?: string;
   now?: () => number;
 }
@@ -416,6 +419,8 @@ export interface FactoryRunOptions {
   maxSelfHealAttempts?: number;
   cleanupWorktree?: boolean;
   testTimeoutMs?: number;
+  agentTimeoutMs?: number;
+  ownerVerified?: boolean;
   callerKind?: DispatchCallerKind;
   agentProvider?: string;
   agentModel?: string;
@@ -1520,6 +1525,9 @@ const DEFAULT_PLACEHOLDER_MODELS = new Set([
 
 function normalizeExecutorProvider(raw: string | undefined): string {
   const lower = (raw ?? "codex").trim().toLowerCase();
+  if (isAntigravityProvider(lower)) {
+    return "antigravity";
+  }
   if (
     lower === "claude" ||
     lower === "claude-code" ||
@@ -1535,22 +1543,40 @@ function normalizeExecutorProvider(raw: string | undefined): string {
   return raw?.trim() || "codex";
 }
 
-function buildOvernightCliAgentPlan(
+export function buildOvernightCliAgentPlan(
   provider: string,
   modelId: string | undefined,
   prompt: string,
+  options?: { timeoutMs?: number },
 ): OvernightCliAgentPlan {
   const canonical = normalizeExecutorProvider(provider);
-  if (isAntigravityProvider(canonical)) {
-    throw new AntigravityGuardDeniedError(
-      "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED",
-      "24h 无人值守夜间工场严禁调用个人版 Antigravity（AGY）。",
-    );
-  }
   const effectiveModel =
     modelId && !DEFAULT_PLACEHOLDER_MODELS.has(modelId.trim()) ? modelId.trim() : undefined;
 
   switch (canonical) {
+    case "antigravity": {
+      // 2026-12-01 Section 6: unmodified local official `agy -p` headless execution with hard timeout & sandbox.
+      const printTimeoutSec = Math.max(
+        30,
+        Math.min(3600, Math.ceil((options?.timeoutMs ?? 15 * 60 * 1000) / 1000)),
+      );
+      return {
+        commands: ["agy"],
+        args: [
+          "-p",
+          "--output-format",
+          "text",
+          "--mode",
+          "accept-edits",
+          "--sandbox",
+          "--print-timeout",
+          `${printTimeoutSec}s`,
+          ...(effectiveModel ? ["--model", effectiveModel] : []),
+        ],
+        stdinPrompt: prompt,
+        providerLabel: CANONICAL_PROVIDER_DISPLAY_NAMES.antigravity,
+      };
+    }
     case "claudeAgent":
       return {
         commands: ["claude"],
@@ -1795,10 +1821,15 @@ export function createDefaultOvernightCodingExecutor(
       throw new OvernightTaskCancelledError();
     }
     const provider = normalizeExecutorProvider(ctx.routedProvider);
+    const effectiveTimeoutMs = Math.max(5_000, ctx.timeoutMs ?? timeoutMs);
     const prompt = buildOvernightAgentPrompt(ctx);
-    const plan = buildOvernightCliAgentPlan(provider, ctx.routedModelId, prompt);
+    const plan = buildOvernightCliAgentPlan(provider, ctx.routedModelId, prompt, {
+      timeoutMs: effectiveTimeoutMs,
+    });
 
-    const executablePath = findExec(plan.commands);
+    const executablePath =
+      findExec(plan.commands) ??
+      (provider === "antigravity" ? findPackagedAntigravityCli() : null);
     if (!executablePath) {
       throw new Error(
         `未在系统 PATH 中检测到 ${plan.providerLabel} CLI（${plan.commands.join(" / ")}）。请先安装并登录对应 CLI，或在执行策略中切换为已安装的合规执行代理。`,
@@ -1816,7 +1847,7 @@ export function createDefaultOvernightCodingExecutor(
       cwd: ctx.worktreePath,
       env: ctx.isolationSpec.env,
       ...(plan.stdinPrompt !== undefined ? { stdinPrompt: plan.stdinPrompt } : {}),
-      timeoutMs,
+      timeoutMs: effectiveTimeoutMs,
       ...(ctx.signal ? { signal: ctx.signal } : {}),
       onLine: (line, level) => ctx.onLog?.(line, level),
     });
@@ -2097,6 +2128,9 @@ export class OvernightFactory {
         targetProvider: routedTarget.provider,
         targetModelId: routedTarget.modelId,
         explicitAntigravityRequested: routedTarget.explicitAntigravityRequested,
+        ...(runOptions?.ownerVerified !== undefined
+          ? { ownerVerified: runOptions.ownerVerified }
+          : {}),
       });
 
       if (!guardDecision.allowed) {
@@ -2888,6 +2922,7 @@ export class OvernightFactory {
         testCommand: stageA.repoTarget.testCommand,
         ...(lastTestFailure !== undefined ? { lastTestFailure } : {}),
         ...(routedMeta?.provider ? { routedProvider: routedMeta.provider } : {}),
+        ...(runOptions?.agentTimeoutMs !== undefined ? { timeoutMs: runOptions.agentTimeoutMs } : {}),
         ...(routedMeta?.modelId ? { routedModelId: routedMeta.modelId } : {}),
         ...(runOptions?.signal ? { signal: runOptions.signal } : {}),
         onLog: (message, level = "info") => {

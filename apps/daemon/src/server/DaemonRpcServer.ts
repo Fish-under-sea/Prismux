@@ -1701,6 +1701,8 @@ export class DaemonRpcServer {
         !result.ok &&
         typeof result.error === "string" &&
         (result.error.includes("AGY_UNATTENDED_FORBIDDEN") ||
+          result.error.includes("AGY_MULTI_USER_FORBIDDEN") ||
+          result.error.includes("AGY_THIRD_PARTY_MODEL_LOCKED") ||
           result.error.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"));
       writeJsonResponse(res, result.ok ? 200 : isPolicyBlocked ? 403 : 502, result);
       return true;
@@ -2940,6 +2942,11 @@ export class DaemonRpcServer {
       if (method === "POST" && pathname === "/v1/overnight/run-now") {
         const rawBody = await readJsonBody(req);
         const result = await this.overnightService.runManualTask(rawBody, trustedCallerScope);
+        writeJsonResponse(res, 200, result);
+        return true;
+      }
+      if (method === "POST" && pathname === "/v1/overnight/circuit-breaker/reset") {
+        const result = this.overnightService.resetCircuitBreaker(trustedCallerScope);
         writeJsonResponse(res, 200, result);
         return true;
       }

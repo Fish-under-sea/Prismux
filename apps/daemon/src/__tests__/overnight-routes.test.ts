@@ -817,20 +817,52 @@ describe("OvernightRouteService & /v1/overnight/* API (encrypted credentials, OA
       assert.equal(testConnJson.ok, false);
       assert.equal(testConnJson.outbound.ok, false);
 
-      // Task CRUD endpoints (/v1/overnight/tasks) and AGY 403 enforcement over HTTP
-      const agyTaskRes = await fetch(`${ready.httpUrl}/v1/overnight/tasks`, {
+      // Task CRUD endpoints (/v1/overnight/tasks): AGY + bundled third-party model returns 403 AGY_THIRD_PARTY_MODEL_LOCKED,
+      // while AGY + Gemini is allowed without waiver; wildcard sender rules are blocked for personal AGY!
+      const agyThirdPartyTaskRes = await fetch(`${ready.httpUrl}/v1/overnight/tasks`, {
         method: "POST",
         headers: authHeaders,
         body: JSON.stringify({
-          title: "Forbidden AGY Task",
+          title: "Locked AGY Third-Party Model Task",
           prompt: "Do work",
           workspaceDir: dir,
           provider: "antigravity",
+          model: "claude-opus-5-5-thinking",
         }),
       });
-      assert.equal(agyTaskRes.status, 403);
-      const agyTaskJson = (await agyTaskRes.json()) as { error?: { code?: string } };
-      assert.equal(agyTaskJson.error?.code, "AGY_UNATTENDED_FORBIDDEN");
+      assert.equal(agyThirdPartyTaskRes.status, 403);
+      const agyThirdPartyJson = (await agyThirdPartyTaskRes.json()) as { error?: { code?: string } };
+      assert.equal(agyThirdPartyJson.error?.code, "AGY_THIRD_PARTY_MODEL_LOCKED");
+
+      // Wildcard sender whitelist rejected when targeting personal AGY
+      const wildcardAgyRes = await fetch(`${ready.httpUrl}/v1/overnight/config`, {
+        method: "PUT",
+        headers: authHeaders,
+        body: JSON.stringify({
+          strategy: {
+            agentProvider: "antigravity",
+            allowedSenders: ["*@team.dev"],
+          },
+        }),
+      });
+      assert.equal(wildcardAgyRes.status, 403);
+      const wildcardAgyJson = (await wildcardAgyRes.json()) as { error?: { code?: string } };
+      assert.equal(wildcardAgyJson.error?.code, "AGY_MULTI_USER_FORBIDDEN");
+
+      // Circuit breaker reset endpoint succeeds cleanly over authenticated HTTP
+      const resetCbRes = await fetch(`${ready.httpUrl}/v1/overnight/circuit-breaker/reset`, {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({}),
+      });
+      assert.equal(resetCbRes.status, 200);
+      const resetCbJson = (await resetCbRes.json()) as {
+        ok: boolean;
+        circuitBreaker?: { tripped: boolean; state?: { dailyRuns: number } };
+      };
+      assert.equal(resetCbJson.ok, true);
+      assert.equal(resetCbJson.circuitBreaker?.tripped, false);
+      assert.equal(resetCbJson.circuitBreaker?.state?.dailyRuns, 0);
 
       const createTaskRes = await fetch(`${ready.httpUrl}/v1/overnight/tasks`, {
         method: "POST",
@@ -1454,22 +1486,35 @@ describe("OvernightRouteService & /v1/overnight/* API (encrypted credentials, OA
         "owner_chief",
       );
 
-      // 1. Personal AGY hard block (both direct `antigravity` and `chief` when chief -> antigravity)
+      // 1. Personal AGY + bundled third-party model blocked (direct `antigravity` & `chief`),
+      //    while AGY + Gemini runs cleanly under the 4-layer circuit breaker!
       await assert.rejects(
         () =>
           service.runManualTask(
-            { title: "Direct AGY", prompt: "fix", workspaceDir: repoDir, provider: "antigravity" },
+            {
+              title: "Direct AGY Third-Party",
+              prompt: "fix",
+              workspaceDir: repoDir,
+              provider: "antigravity",
+              model: "claude-opus-5-5-thinking",
+            },
             "owner_chief",
           ),
-        (err: unknown) => (err as { code?: string }).code === "AGY_UNATTENDED_FORBIDDEN",
+        (err: unknown) => (err as { code?: string }).code === "AGY_THIRD_PARTY_MODEL_LOCKED",
       );
       await assert.rejects(
         () =>
           service.runManualTask(
-            { title: "Chief->AGY", prompt: "fix", workspaceDir: repoDir, provider: "chief" },
+            {
+              title: "Chief->AGY Third-Party",
+              prompt: "fix",
+              workspaceDir: repoDir,
+              provider: "chief",
+              model: "claude-sonnet-5-5",
+            },
             "owner_chief",
           ),
-        (err: unknown) => (err as { code?: string }).code === "AGY_UNATTENDED_FORBIDDEN",
+        (err: unknown) => (err as { code?: string }).code === "AGY_THIRD_PARTY_MODEL_LOCKED",
       );
 
       // 2. Create queued task & execute via runTaskById -> real worktree branch + completion email report
@@ -1541,6 +1586,8 @@ describe("OvernightRouteService & /v1/overnight/* API (encrypted credentials, OA
       assert.equal(deleted.deletedId, retried.run.id);
 
       // 5. Inbound email polling executes once, then persists messageId dedup across service restart!
+      // Reset circuit breaker after back-to-back manual test runs so the automated email poll isn't held by the 120s cooldown.
+      service.resetCircuitBreaker("owner_chief");
       const poll1 = await service.pollNow({}, "owner_chief");
       assert.equal(poll1.executedCount, 1);
       assert.equal(poll1.skippedDuplicateCount, 0);
