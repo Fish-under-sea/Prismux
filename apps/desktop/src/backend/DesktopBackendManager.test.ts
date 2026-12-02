@@ -871,10 +871,7 @@ describe("DesktopBackendManager", () => {
     "self-heals after a 0xFFFF7003 (4294930435) native startup crash by disabling compile cache on retry",
     () =>
       Effect.gen(function* () {
-        const spawnedCommands: Array<{
-          readonly args: ReadonlyArray<string>;
-          readonly env: Readonly<Record<string, string | undefined>> | undefined;
-        }> = [];
+        const spawnedCommands: Array<ChildProcess.StandardCommand> = [];
         const firstExit = yield* Deferred.make<void>();
         const ready = yield* Deferred.make<void>();
         const exitSecond = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
@@ -899,7 +896,7 @@ describe("DesktopBackendManager", () => {
               Effect.gen(function* () {
                 const attempt = spawnedCommands.length + 1;
                 if (command._tag === "StandardCommand") {
-                  spawnedCommands.push({ args: command.args, env: command.options.env });
+                  spawnedCommands.push(command);
                 }
                 if (attempt === 1) {
                   // Simulate Electron 44 / V8 CodeCache CHECK abort 0xFFFF7003 (4294930435).
@@ -941,10 +938,10 @@ describe("DesktopBackendManager", () => {
 
         assert.equal(spawnedCommands.length, 2);
         assert.include(spawnedCommands[0]!.args, "--require");
-        assert.equal(spawnedCommands[0]!.env?.PRISMUX_DISABLE_COMPILE_CACHE, undefined);
+        assert.equal(spawnedCommands[0]!.options.env?.PRISMUX_DISABLE_COMPILE_CACHE, undefined);
         assert.deepEqual(spawnedCommands[1]!.args, ["/server/bin.mjs", "--bootstrap-fd", "3"]);
-        assert.equal(spawnedCommands[1]!.env?.PRISMUX_DISABLE_COMPILE_CACHE, "1");
-        assert.equal(spawnedCommands[1]!.env?.NODE_DISABLE_COMPILE_CACHE, "1");
+        assert.equal(spawnedCommands[1]!.options.env?.PRISMUX_DISABLE_COMPILE_CACHE, "1");
+        assert.equal(spawnedCommands[1]!.options.env?.NODE_DISABLE_COMPILE_CACHE, "1");
         assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
 
         yield* instance.stop();
