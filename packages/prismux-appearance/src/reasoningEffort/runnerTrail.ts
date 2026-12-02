@@ -564,6 +564,134 @@ export function drawWinterSnowOverlay(
 }
 
 /**
+ * Paint a dedicated normal-blend high-speed aerodynamic slipstream & sonic wind-streak overlay
+ * inside the clipped track for all non-winter runners (explicitly excluding `deepseek-winter`).
+ *
+ * Uses `normal` blend (not `multiply`) so pure white-hot speed cores gleam crisply across BOTH
+ * dark and light colored tracks, and extends cleanly past enlarged (100%+) chibi runner widths
+ * so the full 1:1 `runners-v1` sprinting speed feel is unmistakably visible at idle & drag.
+ */
+export function drawRunningSpeedLinesOverlay(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fillWidth: number,
+  anchorX: number,
+  family: ReasoningModelFamily,
+  time: number,
+  distance: number,
+  dragAmount: number,
+  isDark: boolean,
+  runnerVisualScale = 1,
+): number {
+  context.clearRect(0, 0, width, height);
+  if (width < 12 || height < 8 || fillWidth <= 6) return 0;
+
+  const clampedDrag = Math.max(0, Math.min(1, dragAmount));
+  // Always-on cruising sprint (0.82) ramping up to full turbo afterburner (1.0) on drag
+  const power = 0.82 + 0.18 * Math.sqrt(clampedDrag);
+  const accentRgb = resolveReasoningEffectColor(family, isDark, 0);
+  const altRgb = resolveReasoningEffectColor(family, isDark, 1);
+
+  context.save();
+  context.beginPath();
+  context.rect(0, 0, fillWidth, height);
+  context.clip();
+
+  let painted = 0;
+
+  // Compute trailing edge of the chibi runner so blazing speed cores remain fully visible
+  // streaming out behind her hair/cape even at 100%..125% runner scale.
+  const spriteClearance = Math.min(26, Math.max(8, 9 * runnerVisualScale));
+  const streamHead = Math.min(fillWidth, anchorX - spriteClearance * 0.45);
+  const baseLength = (78 + spriteClearance * 1.45) * (0.9 + 0.32 * clampedDrag);
+
+  // 6 staggered blazing horizontal aerodynamic slipstream beams right behind the runner
+  const slipstreamSpecs: ReadonlyArray<{
+    readonly yRatio: number;
+    readonly lenScale: number;
+    readonly heightPx: number;
+    readonly speedMul: number;
+    readonly driftSpan: number;
+    readonly alphaMul: number;
+    readonly whiteCoreRatio: number;
+  }> = [
+    { yRatio: 0.5, lenScale: 1.08, heightPx: 3.0, speedMul: 0.0, driftSpan: 0, alphaMul: 1.0, whiteCoreRatio: 0.62 },
+    { yRatio: 0.3, lenScale: 0.92, heightPx: 2.2, speedMul: 0.95, driftSpan: 28, alphaMul: 0.92, whiteCoreRatio: 0.56 },
+    { yRatio: 0.72, lenScale: 0.88, heightPx: 2.2, speedMul: 1.12, driftSpan: 32, alphaMul: 0.9, whiteCoreRatio: 0.54 },
+    { yRatio: 0.17, lenScale: 0.72, heightPx: 1.5, speedMul: 1.28, driftSpan: 38, alphaMul: 0.78, whiteCoreRatio: 0.48 },
+    { yRatio: 0.84, lenScale: 0.68, heightPx: 1.5, speedMul: 1.35, driftSpan: 40, alphaMul: 0.76, whiteCoreRatio: 0.48 },
+    { yRatio: 0.6, lenScale: 0.82, heightPx: 1.8, speedMul: 1.05, driftSpan: 24, alphaMul: 0.85, whiteCoreRatio: 0.52 },
+  ];
+
+  for (let i = 0; i < slipstreamSpecs.length; i += 1) {
+    const spec = slipstreamSpecs[i]!;
+    const drift =
+      spec.driftSpan > 0 ? (distance * spec.speedMul + i * 17) % spec.driftSpan : 0;
+    const endX = streamHead - drift;
+    const len = Math.max(26, baseLength * spec.lenScale);
+    const startX = endX - len;
+    if (endX <= 2) continue;
+
+    const y = Math.max(1, Math.min(height - spec.heightPx - 1, height * spec.yRatio - spec.heightPx / 2));
+    const beamColor = i % 2 === 0 ? accentRgb : altRgb;
+    const alpha = Math.min(1, power * spec.alphaMul);
+
+    // Outer luminous colored aerodynamic wake halo
+    const outerGrad = context.createLinearGradient(startX, 0, endX, 0);
+    outerGrad.addColorStop(0, `rgb(${beamColor} / 0)`);
+    outerGrad.addColorStop(0.35, `rgb(${beamColor} / ${(alpha * (isDark ? 0.55 : 0.34)).toFixed(3)})`);
+    outerGrad.addColorStop(0.78, `rgb(${beamColor} / ${(alpha * (isDark ? 0.88 : 0.62)).toFixed(3)})`);
+    outerGrad.addColorStop(1, `rgb(255 255 255 / ${(alpha * (isDark ? 0.96 : 0.92)).toFixed(3)})`);
+    context.fillStyle = outerGrad;
+    context.fillRect(startX, y - 0.5, len, spec.heightPx + 1);
+
+    // Razor-sharp pure-white sonic speed core (visible in BOTH Dark & Light via normal blend!)
+    const coreStart = startX + len * (1 - spec.whiteCoreRatio);
+    const coreLen = endX - coreStart;
+    if (coreLen > 4) {
+      const coreGrad = context.createLinearGradient(coreStart, 0, endX, 0);
+      coreGrad.addColorStop(0, 'rgb(255 255 255 / 0)');
+      coreGrad.addColorStop(0.45, `rgb(255 255 255 / ${(alpha * (isDark ? 0.82 : 0.78)).toFixed(3)})`);
+      coreGrad.addColorStop(0.88, `rgb(255 255 255 / ${(alpha * 0.98).toFixed(3)})`);
+      coreGrad.addColorStop(1, `rgb(255 255 255 / ${alpha.toFixed(3)})`);
+      context.fillStyle = coreGrad;
+      context.fillRect(coreStart, y + (spec.heightPx > 2 ? 0.5 : 0), coreLen, Math.max(1, spec.heightPx - 0.8));
+    }
+    painted += 1;
+  }
+
+  // 12 fast-flying horizontal sonic dash needles racing across the entire filled track
+  const dashCount = 12;
+  const travelSpan = Math.max(48, fillWidth + 56);
+  for (let i = 0; i < dashCount; i += 1) {
+    const speed = 1.05 + (i % 4) * 0.22;
+    const travel = (distance * speed + i * (travelSpan / dashCount) + 18) % travelSpan;
+    const endX = fillWidth - travel;
+    const dashLen = 16 + (i % 4) * 8 + clampedDrag * 16;
+    const startX = endX - dashLen;
+    if (endX <= 0 || startX >= fillWidth) continue;
+
+    const yLane = 2 + ((i * 7.3 + Math.sin(time * 0.0028 + i * 1.4) * 2.2) % Math.max(6, height - 5));
+    const dashH = i % 3 === 0 ? 1.8 : 1.2;
+    const dashAlpha = Math.min(0.95, (0.48 + (i % 4) * 0.11) * power);
+    const dashRgb = i % 2 === 0 ? accentRgb : altRgb;
+
+    const dashGrad = context.createLinearGradient(startX, 0, endX, 0);
+    dashGrad.addColorStop(0, `rgb(${dashRgb} / 0)`);
+    dashGrad.addColorStop(0.55, `rgb(${dashRgb} / ${(dashAlpha * (isDark ? 0.72 : 0.45)).toFixed(3)})`);
+    dashGrad.addColorStop(0.9, `rgb(255 255 255 / ${(dashAlpha * (isDark ? 0.95 : 0.9)).toFixed(3)})`);
+    dashGrad.addColorStop(1, `rgb(255 255 255 / ${dashAlpha.toFixed(3)})`);
+    context.fillStyle = dashGrad;
+    context.fillRect(startX, yLane, dashLen, dashH);
+    painted += 1;
+  }
+
+  context.restore();
+  return painted;
+}
+
+/**
  * Paint twinkling 4-point silver-gold lunar starlight glints (✦) across Kimi's track wake.
  */
 export function drawKimiLunarStars(

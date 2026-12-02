@@ -61,7 +61,7 @@ import {
   stepReasoningRadiationClock,
   type ReasoningRadiationState,
 } from "./radiation.js";
-import { drawWinterSnowOverlay } from "./runnerTrail.js";
+import { drawRunningSpeedLinesOverlay, drawWinterSnowOverlay } from "./runnerTrail.js";
 
 export interface PrismuxReasoningEffortSliderProps {
   /** Model identifier (e.g. "claude-opus-4-6", "gpt-5.4-codex", "gemini-2.5-pro", "grok-4"). */
@@ -216,6 +216,7 @@ export function PrismuxReasoningEffortSlider({
   const [dragging, setDragging] = useState<boolean>(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const speedCanvasRef = useRef<HTMLCanvasElement>(null);
   const snowCanvasRef = useRef<HTMLCanvasElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const knobRef = useRef<HTMLSpanElement>(null);
@@ -229,6 +230,7 @@ export function PrismuxReasoningEffortSlider({
   const latestRef = useRef({
     activeFamily,
     activeRunnerId,
+    runnerVisualScale,
     stops,
     committedIndex,
     thumbInsetPx,
@@ -276,6 +278,7 @@ export function PrismuxReasoningEffortSlider({
   useEffect(() => {
     latestRef.current.activeFamily = activeFamily;
     latestRef.current.activeRunnerId = activeRunnerId;
+    latestRef.current.runnerVisualScale = runnerVisualScale;
     radiationRef.current.progress = progressRatio;
     radiationRef.current.dragging = dragging;
     radiationRef.current.thumbInsetPx = thumbInsetPx;
@@ -283,7 +286,16 @@ export function PrismuxReasoningEffortSlider({
     radiationRef.current.showRunner = effectiveShowRunner;
     radiationRef.current.runner = activeRunnerId;
     redrawRef.current?.();
-  }, [activeFamily, activeRunnerId, dragging, effectiveShowRunner, isTop, progressRatio, thumbInsetPx]);
+  }, [
+    activeFamily,
+    activeRunnerId,
+    dragging,
+    effectiveShowRunner,
+    isTop,
+    progressRatio,
+    runnerVisualScale,
+    thumbInsetPx,
+  ]);
 
   // Web Animations API frame-continuous speed-up: accelerates 720ms -> 420ms on drag without frame jump.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- adjusts running CSS animation playbackRate via Web Animations API
@@ -334,6 +346,10 @@ export function PrismuxReasoningEffortSlider({
 
     let width = 1;
     let height = 1;
+    let speedWidth = 0;
+    let speedHeight = 0;
+    let speedPixelW = 0;
+    let speedPixelH = 0;
     let snowWidth = 0;
     let snowHeight = 0;
     let snowPixelW = 0;
@@ -360,6 +376,8 @@ export function PrismuxReasoningEffortSlider({
       canvas.width = Math.max(1, Math.round(width * dpr));
       canvas.height = Math.max(1, Math.round(height * dpr));
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
+      speedPixelW = 0;
+      speedPixelH = 0;
       snowPixelW = 0;
       snowPixelH = 0;
     };
@@ -387,6 +405,56 @@ export function PrismuxReasoningEffortSlider({
         currentRunner,
       );
 
+      const inset = radiationRef.current.thumbInsetPx ?? 0;
+      const anchorX = computeReasoningEffortThumbAnchorX(
+        radiationRef.current.progress,
+        width,
+        inset,
+      );
+      const fillW = computeReasoningEffortFillWidth(
+        radiationRef.current.progress,
+        width,
+        inset,
+        radiationRef.current.isMax ?? false,
+      );
+
+      // Paint crisp normal-blend aerodynamic white-core speed beams for all non-winter runners
+      const speedCanvas = speedCanvasRef.current;
+      if (currentRunner !== "deepseek-winter" && currentRunner !== null && speedCanvas) {
+        const speedCtx = speedCanvas.getContext("2d");
+        if (speedCtx) {
+          const baseDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+          const speedDpr = Math.max(2, Math.min(baseDpr, 3));
+          const spBounds = speedCanvas.getBoundingClientRect();
+          const nextSw = Math.max(1, spBounds.width || width);
+          const nextSh = Math.max(1, spBounds.height || height);
+          const nextPw = Math.max(1, Math.round(nextSw * speedDpr));
+          const nextPh = Math.max(1, Math.round(nextSh * speedDpr));
+          if (nextPw !== speedPixelW || nextPh !== speedPixelH) {
+            speedWidth = nextSw;
+            speedHeight = nextSh;
+            speedPixelW = nextPw;
+            speedPixelH = nextPh;
+            speedCanvas.width = nextPw;
+            speedCanvas.height = nextPh;
+            speedCtx.setTransform(speedDpr, 0, 0, speedDpr, 0, 0);
+          }
+          drawRunningSpeedLinesOverlay(
+            speedCtx,
+            speedWidth,
+            speedHeight,
+            fillW,
+            anchorX,
+            latestRef.current.activeFamily,
+            clock.time,
+            clock.particleDistance,
+            clock.dragAmount,
+            isDark,
+            latestRef.current.runnerVisualScale,
+          );
+        }
+      }
+
       // Paint crisp supersampled normal-blend 6-fold hexagonal snow crystals exclusively for `deepseek-winter`
       const snowCanvas = snowCanvasRef.current;
       if (currentRunner === "deepseek-winter" && snowCanvas) {
@@ -409,18 +477,6 @@ export function PrismuxReasoningEffortSlider({
             snowCanvas.height = nextPh;
             snowCtx.setTransform(snowDpr, 0, 0, snowDpr, 0, 0);
           }
-          const inset = radiationRef.current.thumbInsetPx ?? 0;
-          const anchorX = computeReasoningEffortThumbAnchorX(
-            radiationRef.current.progress,
-            width,
-            inset,
-          );
-          const fillW = computeReasoningEffortFillWidth(
-            radiationRef.current.progress,
-            width,
-            inset,
-            radiationRef.current.isMax ?? false,
-          );
           const padX = Math.max(0, (snowWidth - width) / 2);
           drawWinterSnowOverlay(
             snowCtx,
@@ -633,6 +689,7 @@ export function PrismuxReasoningEffortSlider({
     latestRef.current = {
       activeFamily,
       activeRunnerId,
+      runnerVisualScale,
       stops,
       committedIndex,
       thumbInsetPx,
@@ -784,6 +841,14 @@ export function PrismuxReasoningEffortSlider({
           <div className="pmx-re-track" aria-hidden="true" />
           <div className="pmx-re-fx" aria-hidden="true">
             <canvas ref={canvasRef} className="pmx-re-canvas" />
+            {activeRunnerId !== null && activeRunnerId !== "deepseek-winter" ? (
+              <canvas
+                ref={speedCanvasRef}
+                className="pmx-re-speed-canvas"
+                data-pmx-re-speed="1"
+                aria-hidden="true"
+              />
+            ) : null}
             <span className="pmx-re-flare" />
           </div>
           {activeRunnerId === "deepseek-winter" ? (

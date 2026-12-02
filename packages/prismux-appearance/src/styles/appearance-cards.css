@@ -1486,21 +1486,17 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 
 /* ── 9 Brand Track Theme Variable Table ──────────────────────────────────── */
 .pmx-re-root[data-pmx-re-theme="deepseek"] {
-  --pmx-re-track-dark: #133457;
-  --pmx-re-track-dark-fill: linear-gradient(
-    90deg,
-    #154678 0%,
-    #2069b2 34%,
-    #358ee0 68%,
-    #63b5fa 100%
+  /* Pure ocean-blue 5-stop jewel gradient (zero purple drift): deep wave troughs + luminous sky destination */
+  --pmx-re-track-dark: linear-gradient(
+    100deg,
+    #0a223b 0%,
+    #113761 25%,
+    #1a5794 52%,
+    #287ecc 78%,
+    #4fa8f7 100%
   );
-  --pmx-re-track-dark-peak: linear-gradient(
-    90deg,
-    #18508a 0%,
-    #2578c7 30%,
-    #3e9eed 62%,
-    #78c3ff 100%
-  );
+  --pmx-re-track-dark-fill: transparent;
+  --pmx-re-track-dark-peak: transparent;
   --pmx-re-track-light: #e5f0ff;
   --pmx-re-track-fill: linear-gradient(
     90deg,
@@ -1647,22 +1643,17 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="kimi"] {
-  /* Radiant Lunar Champagne Gold (48°): luminous molten moon-gold preserving crisp screen wave & speed-line contrast */
-  --pmx-re-track-dark: #2c2210;
-  --pmx-re-track-dark-fill: linear-gradient(
-    90deg,
-    #5c3f0a 0%,
-    #8f6410 34%,
-    #c48e1a 68%,
-    #e8b82e 100%
+  /* Radiant Lunar Champagne Gold (48°): high-contrast 5-stop jewel gradient so screen wave bands & speed lines pop */
+  --pmx-re-track-dark: linear-gradient(
+    100deg,
+    #332408 0%,
+    #523b0d 25%,
+    #7d5913 52%,
+    #b5821b 78%,
+    #ebc034 100%
   );
-  --pmx-re-track-dark-peak: linear-gradient(
-    90deg,
-    #6e4c0b 0%,
-    #a87612 30%,
-    #dba220 64%,
-    #f7ca40 100%
-  );
+  --pmx-re-track-dark-fill: transparent;
+  --pmx-re-track-dark-peak: transparent;
   --pmx-re-track-light: #fdf9ea;
   --pmx-re-track-fill: linear-gradient(
     90deg,
@@ -1685,22 +1676,17 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="glm"] {
-  /* Spirit-Fox Emerald Jade (142°): luminous emerald-jade dark preserving crisp screen wave & speed-line contrast */
-  --pmx-re-track-dark: #0c2b1a;
-  --pmx-re-track-dark-fill: linear-gradient(
-    90deg,
-    #0b542b 0%,
-    #118543 34%,
-    #18b55b 68%,
-    #2cd675 100%
+  /* Spirit-Fox Emerald Jade (142°): high-contrast 5-stop jewel gradient so screen wave bands & speed lines pop */
+  --pmx-re-track-dark: linear-gradient(
+    100deg,
+    #082917 0%,
+    #0e4527 25%,
+    #146b3b 52%,
+    #1d9e56 78%,
+    #34d97c 100%
   );
-  --pmx-re-track-dark-peak: linear-gradient(
-    90deg,
-    #0e6634 0%,
-    #159c4f 30%,
-    #20cc69 64%,
-    #40e688 100%
-  );
+  --pmx-re-track-dark-fill: transparent;
+  --pmx-re-track-dark-peak: transparent;
   --pmx-re-track-light: #eafcf1;
   --pmx-re-track-fill: linear-gradient(
     90deg,
@@ -1723,22 +1709,17 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="qwen"] {
-  /* Electric Glacial Turquoise-Aqua (185°): crystal cyan-aqua preserving crisp screen wave & speed-line contrast */
-  --pmx-re-track-dark: #072b30;
-  --pmx-re-track-dark-fill: linear-gradient(
-    90deg,
-    #06525c 0%,
-    #088291 34%,
-    #0ab4c9 68%,
-    #1ed6eb 100%
+  /* Electric Glacial Turquoise-Aqua (185°): high-contrast 5-stop jewel gradient so screen wave bands & speed lines pop */
+  --pmx-re-track-dark: linear-gradient(
+    100deg,
+    #06272e 0%,
+    #0a424d 25%,
+    #0e6675 52%,
+    #1496ab 78%,
+    #28d1eb 100%
   );
-  --pmx-re-track-dark-peak: linear-gradient(
-    90deg,
-    #076370 0%,
-    #0999ab 30%,
-    #0ccbe0 64%,
-    #38e8fa 100%
-  );
+  --pmx-re-track-dark-fill: transparent;
+  --pmx-re-track-dark-peak: transparent;
   --pmx-re-track-light: #e8fcff;
   --pmx-re-track-fill: linear-gradient(
     90deg,
@@ -1761,22 +1742,17 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
 }
 
 .pmx-re-root[data-pmx-re-theme="minimax"] {
-  /* Pearlescent Sakura-Magenta Conch (328°): luminous sakura-pink preserving crisp screen wave & speed-line contrast */
-  --pmx-re-track-dark: #38122b;
-  --pmx-re-track-dark-fill: linear-gradient(
-    90deg,
-    #6b1347 0%,
-    #a31d6b 34%,
-    #d92d8f 68%,
-    #f752ad 100%
+  /* Pearlescent Sakura-Magenta Conch (328°): high-contrast 5-stop jewel gradient so screen wave bands & speed lines pop */
+  --pmx-re-track-dark: linear-gradient(
+    100deg,
+    #380e28 0%,
+    #5c1642 25%,
+    #8c2164 52%,
+    #c4308c 78%,
+    #f75cb5 100%
   );
-  --pmx-re-track-dark-peak: linear-gradient(
-    90deg,
-    #801654 0%,
-    #bd227b 30%,
-    #ed3aa0 64%,
-    #ff6ec0 100%
-  );
+  --pmx-re-track-dark-fill: transparent;
+  --pmx-re-track-dark-peak: transparent;
   --pmx-re-track-light: #fff0f8;
   --pmx-re-track-fill: linear-gradient(
     90deg,
@@ -1910,6 +1886,19 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   image-rendering: pixelated;
   mix-blend-mode: screen;
   transition: filter 140ms ease;
+}
+.pmx-re-speed-canvas {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  mix-blend-mode: normal;
+  pointer-events: none;
+  transition: filter 140ms ease;
+}
+.pmx-re-root.is-dragging .pmx-re-speed-canvas {
+  filter: saturate(1.35) brightness(1.18);
 }
 .pmx-re-root[data-pmx-re-runner-id="deepseek-winter"] .pmx-re-flare {
   opacity: 0.42;

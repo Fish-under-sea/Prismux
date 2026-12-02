@@ -155,6 +155,7 @@ import {
   detectReasoningModelFamily,
   drawReasoningDragTrail,
   drawReasoningRadiation,
+  drawRunningSpeedLinesOverlay,
   drawWinterSnowOverlay,
   drawWinterSnowflakeTrail,
   formatEffortLabel,
@@ -1742,25 +1743,23 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
       return css.slice(start, close + 1);
     };
 
-    // 1. DeepSeek dark remains pure ocean-blue (strictly zero purple drift)
+    // 1. DeepSeek dark remains pure ocean-blue 5-stop jewel gradient (strictly zero purple drift)
     const deepseekBlock = extractThemeBlock("deepseek");
-    assert.match(deepseekBlock, /--pmx-re-track-dark:\s*#133457/);
-    assert.match(deepseekBlock, /#154678[\s\S]*#2069b2[\s\S]*#358ee0[\s\S]*#63b5fa/);
+    assert.match(deepseekBlock, /--pmx-re-track-dark:\s*linear-gradient/);
+    assert.match(deepseekBlock, /#0a223b[\s\S]*#113761[\s\S]*#1a5794[\s\S]*#287ecc[\s\S]*#4fa8f7/);
     assert.equal(deepseekBlock.includes("#7449c7"), false);
     assert.equal(deepseekBlock.includes("#5d35a0"), false);
 
     // 1b. Kimi uses radiant lunar champagne gold (distinct from GPT violet & Claude terracotta)
     const kimiBlock = extractThemeBlock("kimi");
-    assert.match(kimiBlock, /--pmx-re-track-dark:\s*#2c2210/);
-    assert.match(kimiBlock, /--pmx-re-track-dark-fill:\s*linear-gradient/);
+    assert.match(kimiBlock, /--pmx-re-track-dark:\s*linear-gradient[\s\S]*#ebc034/);
     assert.match(kimiBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.equal(kimiBlock.includes("#4f46a8"), false);
     assert.equal(kimiBlock.includes("#776ad4"), false);
 
     // 2. GLM uses luminous spirit-fox emerald jade (distinct from DeepSeek ocean blue) & translucent #ffffff light start
     const glmBlock = extractThemeBlock("glm");
-    assert.match(glmBlock, /--pmx-re-track-dark:\s*#0c2b1a/);
-    assert.match(glmBlock, /--pmx-re-track-dark-fill:\s*linear-gradient/);
+    assert.match(glmBlock, /--pmx-re-track-dark:\s*linear-gradient[\s\S]*#34d97c/);
     assert.match(glmBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.match(glmBlock, /--pmx-re-track-peak:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.equal(glmBlock.includes("#050811"), false);
@@ -1769,16 +1768,14 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
 
     // 2b. Qwen uses pure electric glacial turquoise-aqua (zero GPT violet overlap)
     const qwenBlock = extractThemeBlock("qwen");
-    assert.match(qwenBlock, /--pmx-re-track-dark:\s*#072b30/);
-    assert.match(qwenBlock, /--pmx-re-track-dark-fill:\s*linear-gradient/);
+    assert.match(qwenBlock, /--pmx-re-track-dark:\s*linear-gradient[\s\S]*#28d1eb/);
     assert.match(qwenBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.equal(qwenBlock.includes("#a07cf8"), false);
     assert.equal(qwenBlock.includes("#7c5ce6"), false);
 
     // 2c. MiniMax uses pearlescent sakura-magenta conch (distinct from Claude orange & Grok wine-crimson)
     const minimaxBlock = extractThemeBlock("minimax");
-    assert.match(minimaxBlock, /--pmx-re-track-dark:\s*#38122b/);
-    assert.match(minimaxBlock, /--pmx-re-track-dark-fill:\s*linear-gradient/);
+    assert.match(minimaxBlock, /--pmx-re-track-dark:\s*linear-gradient[\s\S]*#f75cb5/);
     assert.match(minimaxBlock, /--pmx-re-track-fill:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.match(minimaxBlock, /--pmx-re-track-peak:\s*linear-gradient\(\s*90deg,\s*#ffffff\s+0%/);
     assert.equal(minimaxBlock.includes("#7c1a16"), false);
@@ -1940,7 +1937,28 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
       }),
     );
     assert.match(winterSliderHtml, /data-pmx-re-snow="1"/);
+    assert.doesNotMatch(winterSliderHtml, /data-pmx-re-speed="1"/);
     assert.doesNotMatch(plainSliderHtml, /data-pmx-re-snow="1"/);
+    assert.match(plainSliderHtml, /data-pmx-re-speed="1"/);
+
+    // 6. Normal-blend speed-lines overlay draws 6 slipstream beams + sonic dashes in BOTH Dark & Light
+    for (const isDark of [true, false]) {
+      const speedRec = makeRecordingCanvas();
+      const paintedSpeed = drawRunningSpeedLinesOverlay(
+        speedRec.ctx,
+        320,
+        28,
+        240,
+        240,
+        "kimi",
+        1500,
+        96,
+        0,
+        isDark,
+        2,
+      );
+      assert.ok(paintedSpeed >= 12, `Expected >= 12 speed-line beams/dashes (isDark=${isDark}), got ${paintedSpeed}`);
+    }
   });
 });
 

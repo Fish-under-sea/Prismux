@@ -62,6 +62,7 @@ export {
   REASONING_DRAG_TRAIL_ROWS,
   drawReasoningDragTrail,
   drawReasoningRunnerStreak,
+  drawRunningSpeedLinesOverlay,
   drawWinterSnowOverlay,
   drawWinterSnowflakeTrail,
   resolveReasoningEffectColor,
