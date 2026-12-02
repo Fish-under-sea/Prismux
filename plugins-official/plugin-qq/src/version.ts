@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 
-const FALLBACK_PLUGIN_QQ_VERSION = "0.3.0-rc.2";
+const FALLBACK_PLUGIN_QQ_VERSION = "0.3.1-rc.1";
 
 export function readBundledPluginManifestVersion(
   fallback: string = FALLBACK_PLUGIN_QQ_VERSION
