@@ -979,4 +979,37 @@ describe("@prismux/plugin-qq", () => {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  test("hard-locks owner private whitelist: empty default refuses placeholder 10001 and rejects non-numeric/wildcard IDs", async () => {
+    // 1. Default config leaves ownerQqId blank (zero hardcoded placeholder "10001")
+    const hDefault = createTestPluginHarness("daemon");
+    const rDefault = applyWithOptions(hDefault.ctx);
+    assert.equal(rDefault.getStatus().config.ownerQqId, "");
+    const denied10001 = await rDefault.handleInboundMessage({
+      messageType: "private",
+      userId: "10001",
+      rawMessage: "冒充默认占位主人发私聊"
+    });
+    assert.equal(denied10001.handled, false);
+    assert.equal(denied10001.route, "ignored_non_owner_private");
+    await hDefault.dispose();
+
+    // 2. Rejects wildcard, multi-id, and non-numeric ownerQqId values cleanly
+    const badIds = ["*", "10001,20002", "abc123", "123", "012345"];
+    for (const badId of badIds) {
+      const hBad = createTestPluginHarness("daemon");
+      const rBad = applyWithOptions(hBad.ctx);
+      await assert.rejects(
+        () =>
+          rBad.configure({
+            mode: "forward-ws",
+            wsUrl: "ws://127.0.0.1:3001",
+            ownerQqId: badId,
+            authorizedGroups: []
+          }),
+        /single numeric QQ UIN|唯一主人 QQ 号/
+      );
+      await hBad.dispose();
+    }
+  });
 });

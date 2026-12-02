@@ -28,6 +28,7 @@ import {
   buildOneBotSendPrivateMsgAction,
   detectBotMention,
   extractPlainTextFromSegments,
+  isValidOwnerQqId,
   parseOneBotMessageSegments,
   type OneBotActionPayload,
   type OneBotConnectionConfig,
@@ -125,13 +126,13 @@ export function formatQqDispatchReply(result: QqDaemonDispatchResult): string {
   ) {
     return [
       `【个人版 AGY 草稿已就位 · 待桌面确认】`,
-      `按安全硬锁定规则，QQ 远程绝不会自动触发个人版 Antigravity（AGY）。`,
+      `当前已开启「远程调用个人版 AGY 需桌面确认」安全开关，已先为您准备好草稿。`,
       `任务 ID：${env.taskId}`,
       `Worktree / 工作区：${targetPath}`,
       ...(env.memoryContextSummary
         ? [`已召回记忆：${env.memoryContextSummary}`]
         : []),
-      `请回到桌面端 Prismux 点击「确认放行并发送」后正式执行。`
+      `请回到桌面端 Prismux 点击「确认放行并发送」后正式执行（或在设置中关闭该可选开关以直接执行）。`
     ].join("\n");
   }
 
@@ -639,14 +640,17 @@ export class QqMessageRouter {
     const plainText = extractPlainTextFromSegments(segments);
 
     if (message.messageType === "private") {
-      if (message.userId !== this.config.ownerQqId) {
+      const configuredOwner = this.config.ownerQqId.trim();
+      if (!isValidOwnerQqId(configuredOwner) || message.userId.trim() !== configuredOwner) {
         return {
           handled: false,
           route: "ignored_non_owner_private",
           plainText,
           segments: [],
           outboundActions: [],
-          reason: `Private sender "${message.userId}" is not configured ownerQqId.`
+          reason: !isValidOwnerQqId(configuredOwner)
+            ? "Owner QQ whitelist (ownerQqId) is not configured with a valid single numeric QQ UIN; refusing all private messages."
+            : `Private sender "${message.userId}" is not configured ownerQqId.`
         };
       }
 
@@ -687,6 +691,8 @@ export class QqMessageRouter {
                 ? { branchName: overrides.branchName }
                 : {}),
               callerKind: "secretary_qq",
+              callerScope: "owner_chief",
+              ownerVerified: true,
               taskCategory:
                 overrides?.taskCategory ?? inferQqTaskCategory(plainText),
               ...(overrides?.provider !== undefined

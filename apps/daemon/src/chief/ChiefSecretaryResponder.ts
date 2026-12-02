@@ -163,30 +163,28 @@ export class ChiefSecretaryResponder {
   ): Promise<PluginChiefReplyResult> {
     const slot = this.chiefManager.getSlot();
     const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
-    const providerLabel = formatProviderDisplay(slot.activeProvider);
-
-    if (!isSupportedObsidianCurationProvider(slot.activeProvider)) {
-      return {
-        ok: false,
-        reply: "",
-        secretaryName,
-        provider: slot.activeProvider,
-        model: slot.model,
-        error: `当前主秘书引擎 ${providerLabel} 暂不支持无头自动回复，请在 Prismux 设置中切换主秘书引擎。`,
-      };
-    }
-
     const groupId = parseQqGroupScope(callerScope) ?? undefined;
     const isGroupScope = groupId !== undefined;
     const lockedNamespace: MemoryNamespace | undefined = groupId
       ? formatQqGroupNamespace(groupId)
       : undefined;
 
-    // AGY P0 #2 compliance guard: personal Antigravity (AGY) MUST NEVER run headless
-    // for external QQ group messages or bypass `draft_only` confirmation on QQ private chats.
-    let policyApproved = false;
-    if (isAntigravityProvider(slot.activeProvider)) {
-      if (isGroupScope) {
+    let effectiveProvider = slot.activeProvider;
+    let effectiveModel = slot.model;
+
+    // Section 6(c) hard-lock: personal Antigravity (AGY) MUST NEVER serve multi-user QQ group chats.
+    // When the owner configures a dedicated compliant QQ group fallback engine (e.g. DSH / Gemini API),
+    // seamlessly route authorized group replies through that engine while keeping personal AGY isolated.
+    if (isGroupScope && isAntigravityProvider(effectiveProvider)) {
+      const fallbackProvider = slot.qqGroupFallbackProvider;
+      if (
+        fallbackProvider &&
+        !isAntigravityProvider(fallbackProvider) &&
+        isSupportedObsidianCurationProvider(fallbackProvider)
+      ) {
+        effectiveProvider = fallbackProvider;
+        effectiveModel = slot.qqGroupFallbackModel;
+      } else {
         return {
           ok: false,
           reply: "",
@@ -194,23 +192,69 @@ export class ChiefSecretaryResponder {
           provider: slot.activeProvider,
           model: slot.model,
           error:
-            "AGY_UNATTENDED_FORBIDDEN: QQ 授权群聊禁止调用个人版 Antigravity（AGY），请在 Prismux 设置中切换主秘书引擎为 API Key 或本地合规模型（如 DSH / Claude / Codex / Gemini）。",
+            "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊永久禁止调用个人版 Antigravity（AGY）以防多用户共享订阅红线。请在 Prismux 设置中配置「QQ 群聊独立合规引擎」（如 DSH / Gemini API / Codex / Claude），或切换主秘书引擎。",
         };
       }
+    }
 
+    const providerLabel = formatProviderDisplay(effectiveProvider);
+
+    if (!isSupportedObsidianCurationProvider(effectiveProvider)) {
+      return {
+        ok: false,
+        reply: "",
+        secretaryName,
+        provider: effectiveProvider,
+        model: effectiveModel,
+        error: `当前主秘书引擎 ${providerLabel} 暂不支持无头自动回复，请在 Prismux 设置中切换主秘书引擎。`,
+      };
+    }
+
+    // 2026-12-01 Section 6 compliance guard:
+    // - Owner-only QQ private DM (`owner_chief` + `qq_private`) and owner direct calls are allowed
+    //   directly via unmodified official `agy acp` (Gemini models) without signing a waiver,
+    //   unless the user explicitly opted into `requireDesktopConfirmationForRemoteAgy`.
+    // - Bundled third-party models inside AGY (e.g. Claude) remain locked unless waiver + switch active.
+    let policyApproved = false;
+    if (isAntigravityProvider(effectiveProvider)) {
       if (request.channel === "qq_private") {
         const decision = this.policyGuard?.evaluateDispatch({
           callerKind: "secretary_qq",
-          targetProvider: slot.activeProvider,
-          ...(slot.model ? { targetModelId: slot.model } : {}),
+          targetProvider: effectiveProvider,
+          ...(effectiveModel ? { targetModelId: effectiveModel } : {}),
+          callerScope,
+          ownerVerified: callerScope === "owner_chief",
         });
-        if (decision === undefined || !decision.allowed || decision.mode !== "send") {
+        if (decision === undefined) {
+          return {
+            ok: false,
+            reply: "",
+            secretaryName,
+            provider: effectiveProvider,
+            model: effectiveModel,
+            error:
+              "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 调用个人版 Antigravity（AGY）必须通过策略守卫校验。",
+          };
+        }
+        if (!decision.allowed) {
+          return {
+            ok: false,
+            reply: "",
+            secretaryName,
+            provider: effectiveProvider,
+            model: effectiveModel,
+            error: `${decision.reasonCode ?? decision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${decision.reason}`,
+          };
+        }
+        if (decision.decision === "stage_draft_only" || decision.mode !== "send") {
           if (this.dispatchHub) {
             try {
               const dispatched = await this.dispatchHub.dispatchThread({
                 callerKind: "secretary_qq",
-                provider: slot.activeProvider,
-                ...(slot.model ? { modelId: slot.model } : {}),
+                callerScope,
+                ownerVerified: callerScope === "owner_chief",
+                provider: effectiveProvider,
+                ...(effectiveModel ? { modelId: effectiveModel } : {}),
                 explicitAntigravityRequested: true,
                 prompt: message,
                 workspacePath: this.chiefManager.workspacePath,
@@ -222,10 +266,10 @@ export class ChiefSecretaryResponder {
               });
               return {
                 ok: true,
-                reply: `【Antigravity 安全护栏 · 已暂存待桌面确认】当前主秘书引擎为个人版 Antigravity（AGY），已按合规策略将您的 QQ 私聊请求暂存为草稿（任务号：${dispatched.envelope.taskId}），不会在后台无头自动调用 agy。请在 Prismux 桌面端确认后执行，或在设置中切换主秘书为 API/本地引擎。`,
+                reply: `【Antigravity 可选桌面确认 · 已暂存草稿】您已开启远程调用 AGY 需桌面确认，已将本次 QQ 私聊请求暂存为草稿（任务号：${dispatched.envelope.taskId}）。请在 Prismux 桌面端确认后执行，或在设置中关闭该可选确认开关以直接回复。`,
                 secretaryName,
-                provider: slot.activeProvider,
-                model: slot.model,
+                provider: effectiveProvider,
+                model: effectiveModel,
               };
             } catch (err: unknown) {
               const detail = err instanceof Error ? err.message : String(err);
@@ -233,8 +277,8 @@ export class ChiefSecretaryResponder {
                 ok: false,
                 reply: "",
                 secretaryName,
-                provider: slot.activeProvider,
-                model: slot.model,
+                provider: effectiveProvider,
+                model: effectiveModel,
                 error: detail.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED")
                   ? detail
                   : `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: ${detail}`,
@@ -245,10 +289,10 @@ export class ChiefSecretaryResponder {
             ok: false,
             reply: "",
             secretaryName,
-            provider: slot.activeProvider,
-            model: slot.model,
+            provider: effectiveProvider,
+            model: effectiveModel,
             error:
-              "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 个人版 Antigravity（AGY）禁止经 QQ 私聊无头直连执行，需经桌面端 Draft-Only 人工确认或在设置中切换非个人订阅引擎。",
+              "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 已开启远程调用个人版 Antigravity（AGY）需桌面确认，请回到桌面端确认执行。",
           };
         }
         policyApproved = true;
@@ -258,25 +302,27 @@ export class ChiefSecretaryResponder {
             ok: false,
             reply: "",
             secretaryName,
-            provider: slot.activeProvider,
-            model: slot.model,
+            provider: effectiveProvider,
+            model: effectiveModel,
             error:
-              "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 无头调用个人版 Antigravity（AGY）必须通过订阅编排策略守卫并签署免责协议（/settings/providers#subscription-risk-waiver）。",
+              "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 无头调用个人版 Antigravity（AGY）必须通过策略守卫校验。",
           };
         }
         const decision = this.policyGuard.evaluateDispatch({
           callerKind: "internal_script",
-          targetProvider: slot.activeProvider,
-          ...(slot.model ? { targetModelId: slot.model } : {}),
+          targetProvider: effectiveProvider,
+          ...(effectiveModel ? { targetModelId: effectiveModel } : {}),
+          callerScope,
+          ownerVerified: callerScope === "owner_chief",
         });
         if (!decision.allowed || decision.mode !== "send") {
           return {
             ok: false,
             reply: "",
             secretaryName,
-            provider: slot.activeProvider,
-            model: slot.model,
-            error: `${decision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${decision.reason}`,
+            provider: effectiveProvider,
+            model: effectiveModel,
+            error: `${decision.reasonCode ?? decision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${decision.reason}`,
           };
         }
         policyApproved = true;
@@ -353,8 +399,8 @@ export class ChiefSecretaryResponder {
           callerScope,
           source: sessionSource,
           secretaryName,
-          provider: slot.activeProvider,
-          ...(slot.model ? { model: slot.model } : {}),
+          provider: effectiveProvider,
+          ...(effectiveModel ? { model: effectiveModel } : {}),
           workspacePath: isGroupScope ? null : this.chiefManager.workspacePath,
           groupId: groupId ?? null,
         })
@@ -452,9 +498,9 @@ export class ChiefSecretaryResponder {
 
     const cwd = this.chiefManager.workspacePath;
     const resolved = await this.resolveInvocation({
-      provider: slot.activeProvider,
+      provider: effectiveProvider,
       prompt,
-      model: slot.model,
+      model: effectiveModel,
       cwd,
     });
 
@@ -463,8 +509,8 @@ export class ChiefSecretaryResponder {
         ok: false,
         reply: "",
         secretaryName,
-        provider: slot.activeProvider,
-        model: slot.model,
+        provider: effectiveProvider,
+        model: effectiveModel,
         error: resolved.unsupportedReason,
       };
     }
@@ -506,8 +552,8 @@ export class ChiefSecretaryResponder {
         ok: false,
         reply: "",
         secretaryName,
-        provider: slot.activeProvider,
-        model: slot.model,
+        provider: effectiveProvider,
+        model: effectiveModel,
         error: outcome.error ?? `${providerLabel} 未返回有效回复。`,
       };
     }
@@ -523,8 +569,8 @@ export class ChiefSecretaryResponder {
         sessionId: resolvedSession.session.id,
         userContent: message,
         assistantContent: replyText,
-        provider: slot.activeProvider,
-        ...(slot.model ? { model: slot.model } : {}),
+        provider: effectiveProvider,
+        ...(effectiveModel ? { model: effectiveModel } : {}),
         ...(request.senderName ? { senderName: request.senderName } : {}),
         providerSessionId:
           outcome.providerSessionId !== undefined
@@ -538,8 +584,8 @@ export class ChiefSecretaryResponder {
       ok: true,
       reply: replyText,
       secretaryName,
-      provider: slot.activeProvider,
-      model: slot.model,
+      provider: effectiveProvider,
+      model: effectiveModel,
       ...(resolvedSession ? { sessionId: resolvedSession.session.id } : {}),
     };
   }

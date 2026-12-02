@@ -143,6 +143,19 @@ function isSafeIdToken(value: unknown): value is string {
   );
 }
 
+/**
+ * Validates that `ownerQqId` is a single explicit numeric QQ UIN (5–13 digits, no wildcards,
+ * no comma-separated lists, no empty/unconfigured placeholder) so private Chief Secretary
+ * sessions strictly lock to one owner account under Antigravity Section 6(c).
+ */
+export function isValidOwnerQqId(value: unknown): value is string {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  return /^[1-9]\d{4,12}$/.test(trimmed);
+}
+
 export function buildOneBotAuthHeaders(
   accessToken?: string,
   botQqId?: string
@@ -279,8 +292,10 @@ export function validateOneBotConnectionConfig(
     }
   }
 
-  if (!isSafeIdToken(config.ownerQqId)) {
-    errors.push("ownerQqId must be a non-empty string without spaces or path separators.");
+  if (!isValidOwnerQqId(config.ownerQqId)) {
+    errors.push(
+      "ownerQqId must be a single numeric QQ UIN (5-13 digits, no wildcards or multiple IDs)."
+    );
   }
 
   if (!Array.isArray(config.authorizedGroups)) {

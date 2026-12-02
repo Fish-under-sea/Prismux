@@ -18,6 +18,7 @@ import {
   CHIEF_PROVIDER_KINDS,
   DEFAULT_CHIEF_SECRETARY_NAME,
   DIAL_MODES,
+  isAntigravityProvider,
   isRetiredChiefProviderKind,
   normalizeChiefProviderKind,
   normalizeChiefReasoningEffort,
@@ -59,6 +60,8 @@ export interface ChiefThreadManagerOptions {
 export interface ChiefSwitchOptions {
   secretaryName?: string;
   dialMode?: DialMode;
+  qqGroupFallbackProvider?: ChiefProviderKind | null;
+  qqGroupFallbackModel?: string | null;
 }
 
 interface ChiefWorkspaceMarker {
@@ -81,6 +84,24 @@ function assertValidProvider(provider: unknown): ChiefProviderKind {
   if (normalized === null) {
     throw new Error(
       `Invalid Chief provider "${String(provider)}". Expected a valid non-retired provider ID (builtin: ${CHIEF_PROVIDER_KINDS.join(", ")}, or a configured ACP/custom provider ID).`,
+    );
+  }
+  return normalized;
+}
+
+function assertValidQqGroupFallbackProvider(
+  provider: unknown,
+): ChiefProviderKind | undefined {
+  if (provider === undefined || provider === null) {
+    return undefined;
+  }
+  if (typeof provider === "string" && provider.trim().length === 0) {
+    return undefined;
+  }
+  const normalized = assertValidProvider(provider);
+  if (isAntigravityProvider(normalized)) {
+    throw new Error(
+      "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊独立回退引擎禁止设置为个人版 Antigravity（AGY），请选择 DSH / Gemini API / Codex / Claude 等合规引擎。",
     );
   }
   return normalized;
@@ -214,6 +235,12 @@ function cloneSlotState(state: ChiefThreadSlotState): ChiefThreadSlotState {
     agentsMdPath: state.agentsMdPath,
     ...(state.model !== undefined ? { model: state.model } : {}),
     ...(state.reasoningEffort !== undefined ? { reasoningEffort: state.reasoningEffort } : {}),
+    ...(state.qqGroupFallbackProvider !== undefined
+      ? { qqGroupFallbackProvider: state.qqGroupFallbackProvider }
+      : {}),
+    ...(state.qqGroupFallbackModel !== undefined
+      ? { qqGroupFallbackModel: state.qqGroupFallbackModel }
+      : {}),
     injectedMcpServers: [...state.injectedMcpServers],
     createdAt: state.createdAt,
     updatedAt: state.updatedAt,
@@ -450,7 +477,11 @@ export class ChiefThreadManager {
    * forcing a provider switch, and synchronizes the controlled identity header in `AGENTS.md`
    * while preserving user-authored body content intact.
    */
-  updateProfile(input: { secretaryName?: string }): ChiefThreadSlotState {
+  updateProfile(input: {
+    secretaryName?: string;
+    qqGroupFallbackProvider?: ChiefProviderKind | null;
+    qqGroupFallbackModel?: string | null;
+  }): ChiefThreadSlotState {
     if (this.slot === undefined) {
       throw new Error(
         "ChiefThreadManager is not initialized. Call init() before updating profile.",
@@ -460,11 +491,33 @@ export class ChiefThreadManager {
       assertValidSecretaryName(input.secretaryName) ??
       this.slot.secretaryName ??
       DEFAULT_CHIEF_SECRETARY_NAME;
+    const nextFallbackProvider =
+      input.qqGroupFallbackProvider !== undefined
+        ? assertValidQqGroupFallbackProvider(input.qqGroupFallbackProvider)
+        : this.slot.qqGroupFallbackProvider;
+    const nextFallbackModel =
+      input.qqGroupFallbackModel !== undefined
+        ? typeof input.qqGroupFallbackModel === "string" &&
+          input.qqGroupFallbackModel.trim().length > 0
+          ? input.qqGroupFallbackModel.trim()
+          : undefined
+        : nextFallbackProvider === undefined
+          ? undefined
+          : this.slot.qqGroupFallbackModel;
     const now = Date.now();
+    const {
+      qqGroupFallbackProvider: _oldFallbackProvider,
+      qqGroupFallbackModel: _oldFallbackModel,
+      ...baseSlot
+    } = this.slot;
     const nextSlot: ChiefThreadSlotState = {
-      ...this.slot,
+      ...baseSlot,
       secretaryName: nextName,
       agentsMdPath: this.agentsMdPath,
+      ...(nextFallbackProvider !== undefined
+        ? { qqGroupFallbackProvider: nextFallbackProvider }
+        : {}),
+      ...(nextFallbackModel !== undefined ? { qqGroupFallbackModel: nextFallbackModel } : {}),
       updatedAt: now,
     };
     this.persistSlotToDisk(nextSlot, this.dialMode);
@@ -561,6 +614,19 @@ export class ChiefThreadManager {
       options?.dialMode !== undefined ? assertValidDialMode(options.dialMode) : this.dialMode;
     const nextSecretaryName =
       requestedSecretaryName ?? this.slot.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME;
+    const nextFallbackProvider =
+      options?.qqGroupFallbackProvider !== undefined
+        ? assertValidQqGroupFallbackProvider(options.qqGroupFallbackProvider)
+        : this.slot.qqGroupFallbackProvider;
+    const nextFallbackModel =
+      options?.qqGroupFallbackModel !== undefined
+        ? typeof options.qqGroupFallbackModel === "string" &&
+          options.qqGroupFallbackModel.trim().length > 0
+          ? options.qqGroupFallbackModel.trim()
+          : undefined
+        : nextFallbackProvider === undefined
+          ? undefined
+          : this.slot.qqGroupFallbackModel;
     const now = Date.now();
 
     const switchRecord: ChiefSwitchRecord = {
@@ -579,6 +645,10 @@ export class ChiefThreadManager {
       agentsMdPath: this.agentsMdPath,
       ...(normalizedModel !== undefined ? { model: normalizedModel } : {}),
       ...(normalizedEffort !== undefined ? { reasoningEffort: normalizedEffort } : {}),
+      ...(nextFallbackProvider !== undefined
+        ? { qqGroupFallbackProvider: nextFallbackProvider }
+        : {}),
+      ...(nextFallbackModel !== undefined ? { qqGroupFallbackModel: nextFallbackModel } : {}),
       injectedMcpServers: normalizeMcpServers(this.slot.injectedMcpServers),
       createdAt: this.slot.createdAt,
       updatedAt: now,
@@ -710,6 +780,18 @@ export class ChiefThreadManager {
         ? parsed.updatedAt
         : createdAt;
 
+    const rawFallbackProvider = normalizeChiefProviderKind(parsed.qqGroupFallbackProvider);
+    const qqGroupFallbackProvider =
+      rawFallbackProvider !== null && !isAntigravityProvider(rawFallbackProvider)
+        ? rawFallbackProvider
+        : undefined;
+    const qqGroupFallbackModel =
+      qqGroupFallbackProvider !== undefined &&
+      typeof parsed.qqGroupFallbackModel === "string" &&
+      parsed.qqGroupFallbackModel.trim().length > 0
+        ? parsed.qqGroupFallbackModel.trim()
+        : undefined;
+
     return {
       slot: {
         threadId,
@@ -719,6 +801,8 @@ export class ChiefThreadManager {
         agentsMdPath: this.agentsMdPath,
         ...(model !== undefined ? { model } : {}),
         ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+        ...(qqGroupFallbackProvider !== undefined ? { qqGroupFallbackProvider } : {}),
+        ...(qqGroupFallbackModel !== undefined ? { qqGroupFallbackModel } : {}),
         injectedMcpServers: normalizeMcpServers(parsed.injectedMcpServers),
         createdAt,
         updatedAt,

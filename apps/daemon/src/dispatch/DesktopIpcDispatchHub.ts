@@ -10,7 +10,6 @@ import {
 import { basename, dirname, join } from "node:path";
 import process from "node:process";
 import {
-  isAntigravityProvider,
   isDispatchCallerKind,
   isDispatchReasoningEffort,
   isDispatchTaskCategory,
@@ -267,6 +266,12 @@ export class DesktopIpcDispatchHub {
         targetProvider: routed.provider,
         targetModelId: routed.modelId,
         explicitAntigravityRequested: routed.explicitAntigravityRequested,
+        ...(request.callerScope !== undefined
+          ? { callerScope: request.callerScope }
+          : {}),
+        ...(request.ownerVerified !== undefined
+          ? { ownerVerified: request.ownerVerified }
+          : {}),
         ...(request.probeSnapshot !== undefined
           ? { probeSnapshot: request.probeSnapshot }
           : {})
@@ -334,12 +339,11 @@ export class DesktopIpcDispatchHub {
       this.pendingQueue.set(taskId, envelope);
     }
 
-    // Headless fallback for non-AGY auto tasks when no Electron renderer is connected.
+    // Headless fallback for policy-approved auto tasks when no Electron renderer is connected.
     if (
       queuedForRenderer &&
       envelope.mode === "send" &&
       !envelope.requiresHumanConfirmation &&
-      !isAntigravityProvider(envelope.provider) &&
       this.headlessExecutor !== undefined
     ) {
       const runningEnvelope: PrismuxDispatchEnvelope = {
@@ -747,6 +751,13 @@ export class DesktopIpcDispatchHub {
       ...(typeof raw["threadId"] === "string" &&
       raw["threadId"].trim().length > 0
         ? { threadId: raw["threadId"].trim() }
+        : {}),
+      ...(typeof raw["callerScope"] === "string" &&
+      raw["callerScope"].trim().length > 0
+        ? { callerScope: raw["callerScope"].trim() }
+        : {}),
+      ...(typeof raw["ownerVerified"] === "boolean"
+        ? { ownerVerified: raw["ownerVerified"] }
         : {}),
       ...(probeSnapshot !== undefined ? { probeSnapshot } : {})
     };

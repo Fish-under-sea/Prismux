@@ -1019,7 +1019,9 @@ export function createChiefObsidianAgentCurator(
       const guardDecision = options.policyGuard.evaluateDispatch({
         callerKind: "internal_script",
         targetProvider: resolvedProvider,
-        ...(resolvedModel ? { targetModelId: resolvedModel } : {})
+        ...(resolvedModel ? { targetModelId: resolvedModel } : {}),
+        callerScope: "owner_chief",
+        ownerVerified: true
       });
       if (!guardDecision.allowed || guardDecision.mode !== "send") {
         return {

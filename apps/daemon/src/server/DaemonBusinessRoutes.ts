@@ -39,6 +39,8 @@ import {
   MEMORY_KINDS,
   PLUGIN_INSTALL_METADATA_FILENAME,
   RETIRED_OFFICIAL_PLUGIN_IDS,
+  isAntigravityProvider,
+  isAntigravityThirdPartyModel,
   isRetiredChiefProviderKind,
   isValidMemoryNamespace,
   normalizeChiefProviderKind,
@@ -1041,10 +1043,47 @@ export class DaemonBusinessService {
         : rawBody["defaultEffort"],
     );
     const secretaryName = parseSecretaryName(rawBody["secretaryName"]);
+    let qqGroupFallbackProvider: ChiefProviderKind | null | undefined;
+    if ("qqGroupFallbackProvider" in rawBody) {
+      const rawFallback = rawBody["qqGroupFallbackProvider"];
+      if (rawFallback === null || (typeof rawFallback === "string" && rawFallback.trim() === "")) {
+        qqGroupFallbackProvider = null;
+      } else {
+        const parsedFallback = parseProvider(rawFallback);
+        if (isAntigravityProvider(parsedFallback)) {
+          throw new BusinessRouteError(
+            403,
+            "AGY_MULTI_USER_FORBIDDEN",
+            "QQ 授权群聊独立回退引擎禁止设置为个人版 Antigravity（AGY），请选择 DSH / Gemini API / Codex / Claude 等合规引擎。",
+          );
+        }
+        qqGroupFallbackProvider = parsedFallback;
+      }
+    }
+    const qqGroupFallbackModel: string | null | undefined =
+      "qqGroupFallbackModel" in rawBody
+        ? typeof rawBody["qqGroupFallbackModel"] === "string" &&
+          rawBody["qqGroupFallbackModel"].trim().length > 0
+          ? rawBody["qqGroupFallbackModel"].trim()
+          : null
+        : undefined;
+
+    if (isAntigravityProvider(provider) && isAntigravityThirdPartyModel(model)) {
+      const waiver = this.ctx.policyGuard?.getWaiver();
+      if (!(waiver?.signed && waiver.allowAntigravityAsControlledAgent)) {
+        throw new BusinessRouteError(
+          403,
+          "AGY_THIRD_PARTY_MODEL_LOCKED",
+          `Antigravity 内置第三方模型（${model}）按 2026-12-01 条款限指定合作编辑器调用，默认不开放。请改用 Gemini 系列模型（免签直通），或在「设置 → 智能体 → 风险免责」签署并开启高风险解锁。`,
+        );
+      }
+    }
 
     const switchOptions = {
       ...(secretaryName !== undefined ? { secretaryName } : {}),
       ...(dialMode !== undefined ? { dialMode } : {}),
+      ...(qqGroupFallbackProvider !== undefined ? { qqGroupFallbackProvider } : {}),
+      ...(qqGroupFallbackModel !== undefined ? { qqGroupFallbackModel } : {}),
     };
     const slot = await this.ctx.chiefManager.switchProvider(
       provider,
@@ -1085,9 +1124,35 @@ export class DaemonBusinessService {
       throw new BusinessRouteError(400, "INVALID_PARAMS", "Request body must be a JSON object.");
     }
     const secretaryName = parseSecretaryName(rawBody["secretaryName"]);
-    const slot = this.ctx.chiefManager.updateProfile(
-      secretaryName !== undefined ? { secretaryName } : {},
-    );
+    let qqGroupFallbackProvider: ChiefProviderKind | null | undefined;
+    if ("qqGroupFallbackProvider" in rawBody) {
+      const rawFallback = rawBody["qqGroupFallbackProvider"];
+      if (rawFallback === null || (typeof rawFallback === "string" && rawFallback.trim() === "")) {
+        qqGroupFallbackProvider = null;
+      } else {
+        const parsedFallback = parseProvider(rawFallback);
+        if (isAntigravityProvider(parsedFallback)) {
+          throw new BusinessRouteError(
+            403,
+            "AGY_MULTI_USER_FORBIDDEN",
+            "QQ 授权群聊独立回退引擎禁止设置为个人版 Antigravity（AGY），请选择 DSH / Gemini API / Codex / Claude 等合规引擎。",
+          );
+        }
+        qqGroupFallbackProvider = parsedFallback;
+      }
+    }
+    const qqGroupFallbackModel: string | null | undefined =
+      "qqGroupFallbackModel" in rawBody
+        ? typeof rawBody["qqGroupFallbackModel"] === "string" &&
+          rawBody["qqGroupFallbackModel"].trim().length > 0
+          ? rawBody["qqGroupFallbackModel"].trim()
+          : null
+        : undefined;
+    const slot = this.ctx.chiefManager.updateProfile({
+      ...(secretaryName !== undefined ? { secretaryName } : {}),
+      ...(qqGroupFallbackProvider !== undefined ? { qqGroupFallbackProvider } : {}),
+      ...(qqGroupFallbackModel !== undefined ? { qqGroupFallbackModel } : {}),
+    });
     return {
       ok: true,
       slot: {

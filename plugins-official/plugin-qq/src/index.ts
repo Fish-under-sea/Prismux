@@ -287,7 +287,7 @@ function savePersistedOneBotConfig(dataDir: string | undefined, config: OneBotCo
 const DEFAULT_QQ_CONNECTION_CONFIG: OneBotConnectionConfig = {
   mode: "forward-ws",
   wsUrl: "ws://127.0.0.1:3001",
-  ownerQqId: "10001",
+  ownerQqId: "",
   authorizedGroups: [],
   implementation: "neronet"
 };

@@ -114,14 +114,14 @@ test("ChiefSecretaryResponder routes owner private QQ replies with AGENTS.md & p
   }
 });
 
-test("AGY P0 #2: ChiefSecretaryResponder hard-blocks personal Antigravity in QQ groups and forces draft_only on QQ private (0 headless agy spawns)", async () => {
+test("AGY 2026-12-01: ChiefSecretaryResponder hard-blocks personal AGY in QQ groups (or routes to fallback), allows direct owner QQ DM with Gemini, supports optional confirm guard, and locks third-party models", async () => {
   const dir = mkdtempSync(join(tmpdir(), "prismux-chief-agy-guard-"));
   const ptyPool = new PersistentPtyPool();
   try {
     const chiefManager = new ChiefThreadManager({
       dataDir: dir,
       defaultProvider: "antigravity",
-      defaultModel: "gemini-3-pro",
+      defaultModel: "gemini-4-neon",
       defaultSecretaryName: "小棱",
     });
     await chiefManager.init();
@@ -138,29 +138,31 @@ test("AGY P0 #2: ChiefSecretaryResponder hard-blocks personal Antigravity in QQ 
     });
 
     let headlessSpawns = 0;
+    const spawnedProviders: string[] = [];
     const responder = new ChiefSecretaryResponder({
       chiefManager,
       dispatchHub,
       policyGuard,
-      resolveInvocation: async ({ prompt }) => ({
+      resolveInvocation: async ({ provider, prompt }) => ({
         mode: "acp-single-turn",
-        provider: "antigravity",
-        executablePath: "mock-agy",
+        provider,
+        executablePath: provider === "antigravity" ? "mock-agy" : `mock-${provider}`,
         args: ["acp"],
         acpPrompt: prompt,
-        label: "Antigravity",
+        label: provider === "antigravity" ? "Antigravity" : provider,
       }),
-      runAcp: async () => {
+      runAcp: async (spec) => {
         headlessSpawns += 1;
-        return { ok: true, output: "SHOULD_NEVER_RUN" };
+        spawnedProviders.push(spec.provider ?? "unknown");
+        return { ok: true, output: `OK:${spec.provider}` };
       },
       runCli: async () => {
         headlessSpawns += 1;
-        return { ok: true, output: "SHOULD_NEVER_RUN" };
+        return { ok: true, output: "OK:cli" };
       },
     });
 
-    // 1. QQ group caller MUST be hard-blocked with AGY_UNATTENDED_FORBIDDEN and 0 headless spawns
+    // 1. QQ group caller MUST be permanently hard-blocked with AGY_MULTI_USER_FORBIDDEN and 0 headless spawns when no fallback is configured
     const groupRes = await responder.reply({
       callerScope: "qq_group:8888",
       channel: "qq_group",
@@ -168,34 +170,51 @@ test("AGY P0 #2: ChiefSecretaryResponder hard-blocks personal Antigravity in QQ 
       message: "帮我问下 Antigravity 今天天气",
     });
     assert.equal(groupRes.ok, false);
-    assert.ok(groupRes.error?.includes("AGY_UNATTENDED_FORBIDDEN"));
+    assert.ok(groupRes.error?.includes("AGY_MULTI_USER_FORBIDDEN"));
     assert.equal(headlessSpawns, 0);
 
-    // 2. Owner QQ private message MUST stage draft_only via dispatchHub instead of headless agy acp
-    const privRes = await responder.reply({
+    // 2. Owner QQ private message with official agy + Gemini executes directly WITHOUT waiver (2026-12-01 Section 6)
+    const privDirectRes = await responder.reply({
       callerScope: "owner_chief",
       channel: "qq_private",
       message: "帮我整理一下今天的工作日报",
     });
-    assert.equal(privRes.ok, true);
-    assert.ok(privRes.reply.includes("草稿") || privRes.reply.includes("确认"));
-    assert.equal(headlessSpawns, 0);
+    assert.equal(privDirectRes.ok, true);
+    assert.equal(privDirectRes.reply, "OK:antigravity");
+    assert.equal(headlessSpawns, 1);
+    assert.equal(dispatchHub.listTasks().tasks.length, 0);
+
+    // 3. Enabling optional safety guard (`requireDesktopConfirmationForRemoteAgy`) without waiver stages Draft-Only
+    waiverStore.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
+    const privStagedRes = await responder.reply({
+      callerScope: "owner_chief",
+      channel: "qq_private",
+      message: "再帮我整理一份周报",
+    });
+    assert.equal(privStagedRes.ok, true);
+    assert.ok(privStagedRes.reply.includes("草稿") || privStagedRes.reply.includes("确认"));
+    assert.equal(headlessSpawns, 1);
     const stagedTasks = dispatchHub.listTasks().tasks;
     assert.equal(stagedTasks.length, 1);
     assert.equal(stagedTasks[0]?.mode, "draft_only");
     assert.equal(stagedTasks[0]?.status, "awaiting_human_confirmation");
+    waiverStore.updateWaiver({ requireDesktopConfirmationForRemoteAgy: false });
 
-    // 3. Generic headless channel with unsigned waiver is blocked with ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED
-    const genericRes = await responder.reply({
+    // 4. Bundled third-party model (e.g. Claude inside AGY) is locked with AGY_THIRD_PARTY_MODEL_LOCKED when unsigned
+    await chiefManager.switchProvider("antigravity", "claude-opus-5-5-thinking");
+    const thirdPartyBlockedRes = await responder.reply({
       callerScope: "owner_chief",
-      channel: "generic",
-      message: "automated headless ping",
+      channel: "qq_private",
+      message: "尝试调用 AGY 内置 Claude",
     });
-    assert.equal(genericRes.ok, false);
-    assert.ok(genericRes.error?.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"));
-    assert.equal(headlessSpawns, 0);
+    assert.equal(thirdPartyBlockedRes.ok, false);
+    assert.ok(thirdPartyBlockedRes.error?.includes("AGY_THIRD_PARTY_MODEL_LOCKED"));
+    assert.equal(headlessSpawns, 1);
 
-    // 4. Over HTTP POST /v1/chief/reply, policy-blocked QQ group AGY request returns HTTP 403
+    // Restore Gemini model on Chief
+    await chiefManager.switchProvider("antigravity", "gemini-4-neon");
+
+    // 5. Over HTTP POST /v1/chief/reply, policy-blocked QQ group AGY request returns HTTP 403
     const pairingManager = new PairingManager({ initialAuthToken: "owner-tok" });
     pairingManager.registerScopedToken("group-tok", "qq_group:8888", "qq-group-test");
     const server = new DaemonRpcServer({
@@ -223,8 +242,23 @@ test("AGY P0 #2: ChiefSecretaryResponder hard-blocks personal Antigravity in QQ 
       assert.equal(httpRes.status, 403);
       const body = (await httpRes.json()) as { ok: boolean; error?: string };
       assert.equal(body.ok, false);
-      assert.ok(body.error?.includes("AGY_UNATTENDED_FORBIDDEN"));
-      assert.equal(headlessSpawns, 0);
+      assert.ok(body.error?.includes("AGY_MULTI_USER_FORBIDDEN"));
+      assert.equal(headlessSpawns, 1);
+
+      // 6. Configuring a compliant QQ group fallback engine routes authorized QQ group chats cleanly without touching personal AGY
+      await chiefManager.switchProvider("antigravity", "gemini-4-neon", undefined, {
+        qqGroupFallbackProvider: "dsh",
+        qqGroupFallbackModel: "deepseek-reasoner",
+      });
+      const fallbackRes = await responder.reply({
+        callerScope: "qq_group:8888",
+        channel: "qq_group",
+        groupId: "8888",
+        message: "群聊路由至独立合规引擎测试",
+      });
+      assert.equal(fallbackRes.ok, true);
+      assert.equal(fallbackRes.reply, "OK:dsh");
+      assert.equal(spawnedProviders.at(-1), "dsh");
     } finally {
       await server.stop();
     }

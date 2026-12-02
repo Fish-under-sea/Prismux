@@ -588,9 +588,9 @@ describe("Chief custom identity, independent AGENTS.md & Obsidian Agent curation
     const waiverStore = new SubscriptionWaiverStore({ dataDir });
     const policyGuard = new SubscriptionOrchestrationGuard(waiverStore);
 
-    // 1. Unsigned waiver: createChiefObsidianAgentCurator degrades cleanly without invoking runAcp
+    // 1a. Unsigned waiver + bundled third-party model (Claude inside AGY): degrades cleanly without invoking runAcp
     let agyRunCalls = 0;
-    const blockedCurator = createChiefObsidianAgentCurator({
+    const curator = createChiefObsidianAgentCurator({
       policyGuard,
       resolveInvocation: async ({ prompt }) => ({
         mode: "acp-single-turn",
@@ -602,10 +602,21 @@ describe("Chief custom identity, independent AGENTS.md & Obsidian Agent curation
       }),
       runAcp: async () => {
         agyRunCalls += 1;
-        return { ok: true, output: "[]" };
+        return {
+          ok: true,
+          output: JSON.stringify([
+            {
+              title: "AGY Gemini 策展条目",
+              summary: "官方 agy acp 使用 Gemini 免签完成整理。",
+              kind: "fact",
+              tags: ["agy", "gemini"],
+              sourceFile: "note.md",
+            },
+          ]),
+        };
       },
     });
-    const blockedOutcome = await blockedCurator({
+    const blockedThirdPartyOutcome = await curator({
       vaultPath: dataDir,
       defaultNamespace: "private/chief",
       notes: [
@@ -619,15 +630,38 @@ describe("Chief custom identity, independent AGENTS.md & Obsidian Agent curation
         },
       ],
       provider: "antigravity",
+      model: "claude-opus-5-5-thinking",
       signal: new AbortController().signal,
     });
-    assert.ok(blockedOutcome !== null);
-    assert.equal(blockedOutcome.items.length, 0);
+    assert.ok(blockedThirdPartyOutcome !== null);
+    assert.equal(blockedThirdPartyOutcome.items.length, 0);
     assert.equal(agyRunCalls, 0);
     assert.ok(
-      blockedOutcome.warnings?.some((w) => w.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED")),
-      `Expected policy warning, got ${JSON.stringify(blockedOutcome.warnings)}`,
+      blockedThirdPartyOutcome.warnings?.some((w) => w.includes("AGY_THIRD_PARTY_MODEL_LOCKED")),
+      `Expected third-party model lock warning, got ${JSON.stringify(blockedThirdPartyOutcome.warnings)}`,
     );
+
+    // 1b. Unsigned waiver + Google first-party Gemini model: exempt under 2026-12-01 Section 6 and runs via official agy acp!
+    const geminiAllowedOutcome = await curator({
+      vaultPath: dataDir,
+      defaultNamespace: "private/chief",
+      notes: [
+        {
+          sourceFile: "note.md",
+          title: "Test",
+          namespace: "private/chief",
+          body: "hello",
+          tags: [],
+          redactedSecretCount: 0,
+        },
+      ],
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      signal: new AbortController().signal,
+    });
+    assert.ok(geminiAllowedOutcome !== null);
+    assert.equal(geminiAllowedOutcome.items.length, 1);
+    assert.equal(agyRunCalls, 1);
 
     // 2. Direct runHeadlessAcpSingleTurn with provider=antigravity & no policyApproved fails closed
     const directDenied = await runHeadlessAcpSingleTurn(
