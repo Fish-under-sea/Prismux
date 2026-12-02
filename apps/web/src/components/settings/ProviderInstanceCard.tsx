@@ -99,7 +99,6 @@ import { AgentInstallPrompt } from "./AgentInstallPrompt";
 import type { ProviderLaunchMode } from "./prismuxProviderMode";
 import type { ProviderRemovalKind } from "./ProviderSettingsPanel.logic";
 import { formatAgentBrandName } from "../../prismux/agentBrand";
-import { ProviderCliVersionBadge } from "../../prismux/providers/ProviderCliVersionBadge";
 
 const ENVIRONMENT_VARIABLE_NAME_PATTERN = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
@@ -1184,16 +1183,11 @@ export function ProviderInstanceCard({
     <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">{headerAction}</span>
   ) : null;
 
-  const versionCodeNode = (
-    <ProviderCliVersionBadge
-      provider={cliMeta?.id ?? String(instance.driver)}
-      currentVersion={liveProvider?.version ?? null}
-      displayName={displayName}
-      environmentId={environmentId}
-      readOnly={readOnly}
-      disableAutoCheck={isMissingCli}
-    />
-  );
+  const versionCodeNode = versionLabel ? (
+    <code className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums select-text">
+      {versionLabel}
+    </code>
+  ) : null;
 
   const statusDotNode =
     statusKey === "warning" || statusKey === "error" ? (

@@ -211,19 +211,28 @@ describe("ProviderInstanceCard dual-entry deletion controls", () => {
     expect(chatInactiveButton).not.toContain("bg-primary");
   });
 
-  it("mounts ProviderCliVersionBadge in the editor header for live CLI versions", () => {
-    const codexId = ProviderInstanceId.make("codex");
-    const codexDriver = ProviderDriverKind.make("codex");
+  it("renders static CLI version and preserves native versionAdvisory update check without in-place auto-updater", () => {
+    const claudeId = ProviderInstanceId.make("claudeAgent");
+    const claudeDriver = ProviderDriverKind.make("claudeAgent");
     const liveProvider: ServerProvider = {
-      instanceId: codexId,
-      driver: codexDriver,
-      displayName: "Codex",
+      instanceId: claudeId,
+      driver: claudeDriver,
+      displayName: "Claude",
       enabled: true,
       installed: true,
-      version: "0.172.0",
+      version: "2.1.331",
       status: "ready",
       auth: { status: "authenticated" },
       checkedAt: IsoDateTime.make("2026-11-24T00:00:00.000Z"),
+      versionAdvisory: {
+        status: "behind_latest",
+        currentVersion: "2.1.331",
+        latestVersion: "2.1.334",
+        updateCommand: "claude update",
+        canUpdate: true,
+        checkedAt: IsoDateTime.make("2026-11-24T00:00:00.000Z"),
+        message: "Install the update now or review provider settings.",
+      },
       models: [],
       slashCommands: [],
       skills: [],
@@ -231,25 +240,15 @@ describe("ProviderInstanceCard dual-entry deletion controls", () => {
 
     const editorHtml = renderCard({
       mode: "editor",
-      instanceId: codexId,
-      instance: { driver: codexDriver, displayName: "Codex", enabled: true },
+      instanceId: claudeId,
+      instance: { driver: claudeDriver, displayName: "Claude", enabled: true },
       liveProvider,
       readOnly: false,
     });
-    expect(editorHtml).toContain('data-cli-version-badge="codex"');
-    expect(editorHtml).toContain('data-cli-version-state="latest"');
-    expect(editorHtml).toContain("v0.172.0");
-
-    const readOnlyHtml = renderCard({
-      mode: "editor",
-      instanceId: codexId,
-      instance: { driver: codexDriver, displayName: "Codex", enabled: true },
-      liveProvider,
-      readOnly: true,
-    });
-    expect(readOnlyHtml).toContain('data-cli-version-badge="codex"');
-    expect(readOnlyHtml).toContain('data-cli-version-state="readonly"');
-    expect(readOnlyHtml).toContain("v0.172.0");
+    expect(editorHtml).not.toContain("data-cli-version-badge");
+    expect(editorHtml).toContain("v2.1.331");
+    expect(editorHtml).toContain("v2.1.334");
+    expect(editorHtml).toContain('aria-label="Update available, view details"');
   });
 
   it("renders pure DeepSeek whale icon without DH initials badge even when legacy accentColor is stored", () => {
