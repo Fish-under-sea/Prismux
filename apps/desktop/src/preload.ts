@@ -7,7 +7,6 @@ import type {
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
-  PrismuxDispatchEnvelope,
   PrismuxTrayActionPayload,
   PrismuxWindowOcclusion,
 } from "@prismux/core-contracts";
@@ -32,56 +31,6 @@ function isSnapShotEvent(value: unknown): value is DesktopSnapShotEvent {
     (id === undefined || typeof id === "string")
   );
 }
-
-const MAX_BUFFERED_PRISMUX_DISPATCH_ENVELOPES = 50;
-
-function isPrismuxDispatchEnvelope(value: unknown): value is PrismuxDispatchEnvelope {
-  if (typeof value !== "object" || value === null) return false;
-  const record = value as Record<string, unknown>;
-  return (
-    typeof record.taskId === "string" &&
-    record.taskId.trim().length > 0 &&
-    (record.mode === "send" || record.mode === "draft_only") &&
-    typeof record.workspacePath === "string" &&
-    typeof record.prompt === "string" &&
-    typeof record.provider === "string" &&
-    typeof record.modelId === "string" &&
-    typeof record.reasoningEffort === "string" &&
-    typeof record.callerKind === "string" &&
-    typeof record.requiresHumanConfirmation === "boolean"
-  );
-}
-
-const prismuxDispatchListeners = new Set<(envelope: PrismuxDispatchEnvelope) => void>();
-const bufferedPrismuxDispatchEnvelopes: PrismuxDispatchEnvelope[] = [];
-
-ipcRenderer.on(
-  IpcChannels.PRISMUX_DISPATCH_THREAD_CHANNEL,
-  (_event: Electron.IpcRendererEvent, payload: unknown) => {
-    if (!isPrismuxDispatchEnvelope(payload)) return;
-    if (prismuxDispatchListeners.size === 0) {
-      const existingIndex = bufferedPrismuxDispatchEnvelopes.findIndex(
-        (entry) => entry.taskId === payload.taskId,
-      );
-      if (existingIndex >= 0) {
-        bufferedPrismuxDispatchEnvelopes[existingIndex] = payload;
-      } else {
-        if (bufferedPrismuxDispatchEnvelopes.length >= MAX_BUFFERED_PRISMUX_DISPATCH_ENVELOPES) {
-          bufferedPrismuxDispatchEnvelopes.shift();
-        }
-        bufferedPrismuxDispatchEnvelopes.push(payload);
-      }
-      return;
-    }
-    for (const listener of prismuxDispatchListeners) {
-      try {
-        listener(payload);
-      } catch {
-        // Isolate listener failures so every subscriber receives the envelope.
-      }
-    }
-  },
-);
 
 const LOCAL_ENVIRONMENT_BOOTSTRAPS_CACHE_TTL_MS = 2_000;
 const PRELOAD_BOOTSTRAP_SYNC_CHANNELS = [
@@ -792,33 +741,4 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     relaunchApp: () => ipcRenderer.invoke(IpcChannels.PRISMUX_RELAUNCH_APP_CHANNEL),
     toggleDevTools: () => ipcRenderer.invoke(IpcChannels.PRISMUX_TOGGLE_DEVTOOLS_CHANNEL),
   },
-  onPrismuxDispatchThread: (listener) => {
-    prismuxDispatchListeners.add(listener);
-    if (bufferedPrismuxDispatchEnvelopes.length > 0) {
-      const queued = bufferedPrismuxDispatchEnvelopes.splice(
-        0,
-        bufferedPrismuxDispatchEnvelopes.length,
-      );
-      queueMicrotask(() => {
-        if (!prismuxDispatchListeners.has(listener)) {
-          bufferedPrismuxDispatchEnvelopes.unshift(...queued);
-          return;
-        }
-        for (const envelope of queued) {
-          try {
-            listener(envelope);
-          } catch {
-            // Continue flushing remaining queued envelopes.
-          }
-        }
-      });
-    }
-    return () => {
-      prismuxDispatchListeners.delete(listener);
-    };
-  },
-  confirmPrismuxDispatch: (taskId) =>
-    ipcRenderer.invoke(IpcChannels.PRISMUX_DISPATCH_CONFIRM_CHANNEL, taskId),
-  cancelPrismuxDispatch: (taskId) =>
-    ipcRenderer.invoke(IpcChannels.PRISMUX_DISPATCH_CANCEL_CHANNEL, taskId),
 } satisfies DesktopBridge);

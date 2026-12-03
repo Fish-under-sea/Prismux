@@ -1453,12 +1453,6 @@ export interface DesktopBridge {
   };
   /** Prismux host bridge (daemon endpoint, window occlusion 0-FPS signal, wallpaper pickers, updater feed). */
   prismux?: PrismuxDesktopBridge;
-  /** Real-UI IPC task dispatch stream from Prismux Daemon (`GET /v1/dispatch/events`). */
-  onPrismuxDispatchThread?: (listener: (envelope: PrismuxDispatchEnvelope) => void) => () => void;
-  /** Human desktop confirmation unlocking a staged Draft-Only dispatch task. */
-  confirmPrismuxDispatch?: (taskId: string) => Promise<PrismuxDispatchActionResult>;
-  /** Human desktop cancellation discarding a staged Draft-Only dispatch task. */
-  cancelPrismuxDispatch?: (taskId: string) => Promise<PrismuxDispatchActionResult>;
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */

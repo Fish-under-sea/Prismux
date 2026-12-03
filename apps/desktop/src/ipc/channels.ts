@@ -171,6 +171,3 @@ export const PRISMUX_RELOAD_WINDOW_CHANNEL = "desktop:prismux:reload-window";
 export const PRISMUX_FORCE_RELOAD_WINDOW_CHANNEL = "desktop:prismux:force-reload-window";
 export const PRISMUX_RELAUNCH_APP_CHANNEL = "desktop:prismux:relaunch-app";
 export const PRISMUX_TOGGLE_DEVTOOLS_CHANNEL = "desktop:prismux:toggle-devtools";
-export const PRISMUX_DISPATCH_THREAD_CHANNEL = "prismux:dispatch-thread";
-export const PRISMUX_DISPATCH_CONFIRM_CHANNEL = "prismux:dispatch:confirm";
-export const PRISMUX_DISPATCH_CANCEL_CHANNEL = "prismux:dispatch:cancel";
