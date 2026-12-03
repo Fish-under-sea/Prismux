@@ -617,17 +617,16 @@ const dispatchTurnRoute = HttpRouter.add(
           }
         : null;
 
-    if (replyTarget !== null) {
-      yield* completionBridge.registerAsyncTurn({
-        runId: sent.run.id,
-        threadId: ensured.threadId,
-        correlationId,
-        source,
-        replyTarget,
-      });
-    }
-
     if (waitTimeoutMs === 0) {
+      if (replyTarget !== null) {
+        yield* completionBridge.registerAsyncTurn({
+          runId: sent.run.id,
+          threadId: ensured.threadId,
+          correlationId,
+          source,
+          replyTarget,
+        });
+      }
       return HttpServerResponse.jsonUnsafe(
         {
           ok: true,
@@ -645,6 +644,8 @@ const dispatchTurnRoute = HttpRouter.add(
       );
     }
 
+    // Wait BEFORE registering async completion callback so a turn settling synchronously
+    // inside the fast-ack window can NEVER race with ChiefCompletionBridge and double-send!
     const waited = yield* threadManagement
       .waitForThread({
         projectId: ensured.project.id,
@@ -661,6 +662,55 @@ const dispatchTurnRoute = HttpRouter.add(
       );
 
     if (waited.timedOut) {
+      if (replyTarget !== null) {
+        yield* completionBridge.registerAsyncTurn({
+          runId: sent.run.id,
+          threadId: ensured.threadId,
+          correlationId,
+          source,
+          replyTarget,
+        });
+      }
+      // Race-free re-check: if the run reached a terminal status in the tiny gap between
+      // waitForThread timing out and registerAsyncTurn, claim it synchronously so neither
+      // silent drops nor duplicate async callbacks can occur.
+      const postTimeoutRecords = yield* threadManagement
+        .getThreadRecords(ensured.threadId, ["messages", "runs"])
+        .pipe(Effect.orElseSucceed(() => null));
+      const postRun = postTimeoutRecords?.runs.find((r) => r.id === sent.run.id);
+      const isAlreadyTerminal =
+        postRun !== undefined &&
+        (postRun.status === "completed" ||
+          postRun.status === "failed" ||
+          postRun.status === "cancelled" ||
+          postRun.status === "interrupted");
+      if (isAlreadyTerminal && postTimeoutRecords !== null) {
+        const claimed = yield* completionBridge.consumeAsyncTurn(sent.run.id);
+        if (claimed !== null || replyTarget === null) {
+          const replyText = ChiefCompletionBridge.extractLatestAssistantReplyForRun(
+            postTimeoutRecords.messages,
+            sent.run.id,
+          );
+          return HttpServerResponse.jsonUnsafe(
+            {
+              ok: postRun.status !== "failed",
+              settled: true,
+              fastAck: false,
+              environmentId: ensured.environmentId,
+              projectId: ensured.project.id,
+              threadId: ensured.threadId,
+              runId: sent.run.id,
+              delivery: sent.delivery,
+              correlationId,
+              status: postRun.status,
+              replyText,
+              ...(postRun.status === "failed" ? { error: "主秘书回合执行失败。" } : {}),
+            },
+            { status: 200, headers: NO_STORE },
+          );
+        }
+      }
+
       return HttpServerResponse.jsonUnsafe(
         {
           ok: true,
@@ -677,9 +727,6 @@ const dispatchTurnRoute = HttpRouter.add(
         { status: 202, headers: NO_STORE },
       );
     }
-
-    // Settled synchronously within the fast-ack window: disarm async callback to avoid duplicate push.
-    yield* completionBridge.consumeAsyncTurn(sent.run.id);
 
     const records = yield* threadManagement
       .getThreadRecords(ensured.threadId, ["messages", "runs"])

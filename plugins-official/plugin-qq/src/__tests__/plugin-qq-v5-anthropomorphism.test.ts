@@ -15,6 +15,7 @@ import {
   applyWithOptions,
   buildAgentDeployPrompt,
   buildOneBotAdapterPreset,
+  buildQqDeliveryPlan,
   buildTtsRecommendationsForTier,
   classifyVramTier,
   DEFAULT_GROUP_PACING_CONFIG,
@@ -24,7 +25,10 @@ import {
   manifest,
   OneBotCapabilityAdapter,
   OneBotWsBridge,
+  normalizeProbedGpus,
   readNeroNetActionsState,
+  renderMarkdownReportCardPng,
+  sanitizeGpuAdapterName,
   sanitizeStickerText,
   StickerLibraryStore,
   testLocalTtsEndpoint,
@@ -338,14 +342,40 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     assert.equal(reloaded.needsRestart, true);
   });
 
-  test("Hardware VRAM classifier, loopback-only TTS SSRF guard, and 4 Agent deploy prompts", async () => {
+  test("Hardware VRAM classifier, UTF-16LE GPU byte decoder, 2026 SOTA TTS tiers, loopback-only SSRF guard, and isolation-aware Agent deploy prompts", async () => {
     assert.equal(classifyVramTier(0), "0gb_cpu");
     assert.equal(classifyVramTier(6), "4_6gb");
     assert.equal(classifyVramTier(12), "8_12gb");
     assert.equal(classifyVramTier(24), "16gb_plus");
 
+    // Decode raw Windows REG_BINARY UTF-16LE byte arrays (e.g. Intel iGPU AdapterString)
+    const rawIntelBytes =
+      "73 0 110 0 116 0 101 0 108 0 40 0 82 0 41 0 32 0 82 0 97 0 112 0 116 0 111 0 114 0 76 0 97 0 107 0 101 0 45 0 83 0 32 0 77 0 111 0 98 0 105 0 108 0 101 0 32 0 71 0 114 0 97 0 112 0 104 0 105 0 99 0 115 0 32 0 67 0 111 0 110 0 116 0 114 0 111 0 108 0 108 0 101 0 114 0 0 0";
+    assert.equal(
+      sanitizeGpuAdapterName(rawIntelBytes),
+      "Intel(R) RaptorLake-S Mobile Graphics Controller"
+    );
+
+    // Filter out 0 MB virtual display adapters and sort descending by VRAM
+    const normalizedGpus = normalizeProbedGpus([
+      { name: "GameViewer Virtual Display Adapter", vendor: "unknown", vramMb: 0, source: "windows-registry" },
+      { name: rawIntelBytes, vendor: "unknown", vramMb: 0, source: "windows-registry" },
+      { name: "NVIDIA GeForce RTX 4090 Laptop GPU", vendor: "nvidia", vramMb: 16384, source: "nvidia-smi" }
+    ]);
+    assert.equal(normalizedGpus.length, 2);
+    assert.equal(normalizedGpus[0]?.name, "NVIDIA GeForce RTX 4090 Laptop GPU");
+    assert.equal(normalizedGpus[1]?.name, "Intel(R) RaptorLake-S Mobile Graphics Controller");
+    assert.equal(normalizedGpus[1]?.vendor, "intel");
+
+    // 2026 SOTA TTS tiers include Kokoro-82M-v1.1-zh, Fun-CosyVoice3, Qwen3-TTS, Breeze TTS 2 & Fish Audio S2-Pro (2.5)
+    const rec0 = buildTtsRecommendationsForTier("0gb_cpu");
+    assert.ok(rec0.recommendations.some((r) => r.recommended && /Kokoro-82M-v1\.1-zh/.test(r.name)));
+    const rec4 = buildTtsRecommendationsForTier("4_6gb");
+    assert.ok(rec4.recommendations.some((r) => r.recommended && /Fun-CosyVoice3-0\.5B/.test(r.name) && /Qwen3-TTS-0\.6B/.test(r.name)));
     const rec8 = buildTtsRecommendationsForTier("8_12gb");
-    assert.ok(rec8.recommendations.some((r) => r.recommended && r.id === "gpt-sovits-v2"));
+    assert.ok(rec8.recommendations.some((r) => r.recommended && /Breeze TTS 2/.test(r.name) && /Qwen3-TTS-1\.7B/.test(r.name)));
+    const rec16 = buildTtsRecommendationsForTier("16gb_plus");
+    assert.ok(rec16.recommendations.some((r) => r.recommended && /Breeze TTS 2/.test(r.name) && /Fish Audio S2-Pro/.test(r.name)));
 
     // SSRF guard rejects remote non-loopback hosts
     const ssrfBlocked = await testLocalTtsEndpoint("http://169.254.169.254/latest/meta-data");
@@ -355,11 +385,41 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     for (const scenario of ["tts_deploy", "external_onebot", "community_plugins", "sticker_tagging"] as const) {
       const built = buildAgentDeployPrompt({
         scenario,
-        secretaryName: "兰度若",
-        pluginDataDir: "/tmp/prismux-qq-data"
+        secretaryName: "区区",
+        pluginDataDir: "/tmp/prismux-qq-data",
+        hardware: {
+          probedAt: Date.now(),
+          platform: "win32",
+          systemMemoryGb: 32,
+          gpus: normalizedGpus,
+          bestVramGb: 16,
+          tier: "16gb_plus",
+          tierLabel: rec16.tierLabel,
+          tierSummary: rec16.tierSummary,
+          ffmpegAvailable: true,
+          pythonAvailable: true,
+          recommendations: rec16.recommendations
+        },
+        runtimeContext: {
+          activeMode: "wsl-linux",
+          wslDistro: "Ubuntu-24.04",
+          oneBotWsUrl: "ws://127.0.0.1:3021"
+        }
       });
       assert.ok(built.prompt.length > 80);
       assert.ok(built.targetDir.includes("prismux-qq-data"));
+      assert.match(built.prompt, /WSL2/);
+      assert.match(built.prompt, /Ubuntu-24\.04/);
+      if (scenario === "tts_deploy") {
+        assert.match(built.prompt, /Breeze TTS 2/);
+        assert.match(built.prompt, /Fish Audio S2-Pro/);
+        assert.equal(built.prompt.includes("73 0 110 0"), false);
+        assert.equal(built.prompt.includes("GameViewer"), false);
+      }
+      if (scenario === "community_plugins") {
+        assert.match(built.prompt, /~\/\.prismux\/chief\/AGENTS\.md/);
+        assert.match(built.prompt, /~\/\.prismux-qq-wsl\/neronet/);
+      }
     }
   });
 
@@ -578,5 +638,108 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
       runtime.getLogs({ level: "warn" }).some((l) => l.message.includes("AGY_MULTI_USER_FORBIDDEN")),
       "Group failure must be recorded into runtime log buffer"
     );
+  });
+
+  test("Agent-driven <<<MSG>>> & <<<CARD>>> delivery avoids mechanical chopping, detects structured status reports, and suppresses duplicate sends", async () => {
+    // 1. Agent explicit <<<MSG>>> honored 1:1 without isolating short interjections or kaomoji
+    const agentChosen = [
+      "*猫耳猛地竖了起来，尾巴在身后轻轻晃成小爱心*",
+      "<<<MSG>>>",
+      "呜……主人突然说这种话，本喵的心跳都要漏半拍了啦！(//ฅωฅ//)",
+      "<<<MSG>>>",
+      "猫猫也一直都在这里等着主人呀～呼噜呼噜～"
+    ].join("\n");
+    const explicitPlan = buildQqDeliveryPlan(agentChosen, {
+      enableMultiSegment: true,
+      enableReportCards: true
+    });
+    assert.equal(explicitPlan.length, 3);
+    assert.equal(explicitPlan[0]?.kind, "text");
+    assert.equal(explicitPlan[1]?.kind, "text");
+    assert.ok(explicitPlan[1]?.kind === "text" && explicitPlan[1].text.includes("(//ฅωฅ//)"));
+
+    // 2. Implicit structured workspace status report -> natural intro bubbles + single rich report card PNG!
+    const statusReport = [
+      "*竖起猫耳，快速翻完手头的工作台面板，乖巧地向主人敬了个礼*",
+      "",
+      "主人晚上好！主秘书「区区」为您汇报当前全局状态喵～",
+      "",
+      "### 1. 工作区与项目（共 3 个）",
+      "- **区区的工作区**：`C:/Users/Fish/.prismux/chief-workspace`",
+      "- **Prismux**：`D:/Fish-code/Prismux`",
+      "- **No project**：`C:/Users/Fish/.prismux/scratch`",
+      "",
+      "### 2. 会话与任务状态（共 9 个会话）",
+      "- **运行中（1 个）**：仅当前主秘书会话 [区区 · 持久主对话](prismux-thread://v2/b9b53d38/chief-main-86d6b874) 正在运行。",
+      "- **已完成（8 个）**：其余会话均已处于 `completed` 状态，目前**无阻塞、无排队、无运行中的后台子任务**。",
+      "",
+      "### 3. 通信与定时任务",
+      "- **邮箱通道**：处于「统一接入主秘书」模式，近期暂无入站白名单邮件记录。",
+      "- **定时任务**：本次查询未获定时任务列表权限，暂未读取。",
+      "",
+      "目前整个工作台干净清爽，随时可以接受主人的新指令哦！喵o(=•ェ•=)m~"
+    ].join("\n");
+
+    const reportPlan = buildQqDeliveryPlan(statusReport, {
+      enableMultiSegment: true,
+      enableReportCards: true
+    });
+    assert.equal(reportPlan.length, 4);
+    assert.equal(reportPlan[0]?.kind, "text");
+    assert.equal(reportPlan[1]?.kind, "text");
+    assert.equal(reportPlan[2]?.kind, "text");
+    assert.equal(reportPlan[3]?.kind, "report_card");
+    if (reportPlan[1]?.kind === "text" && reportPlan[2]?.kind === "text") {
+      assert.equal(reportPlan[1].text, "主人晚上好！");
+      assert.equal(reportPlan[2].text, "主秘书「区区」为您汇报当前全局状态喵～");
+    }
+    if (reportPlan[3]?.kind === "report_card") {
+      assert.ok(!reportPlan[3].markdown.includes("prismux-thread://"), "Internal thread URIs must be stripped");
+      assert.ok(reportPlan[3].markdown.includes("区区 · 持久主对话"));
+      // Verify live PNG rendering on Windows / Chromium-equipped hosts
+      if (process.platform === "win32") {
+        const rendered = await renderMarkdownReportCardPng(reportPlan[3].markdown, {
+          title: "主秘书「区区」· 全局状态汇报"
+        });
+        assert.equal(rendered.ok, true, rendered.error);
+        assert.ok(rendered.pngBase64 && rendered.pngBase64.length > 500);
+        const rawBytes = Buffer.from(rendered.pngBase64, "base64");
+        assert.equal(rawBytes[0], 0x89);
+        assert.equal(rawBytes[1], 0x50);
+        assert.equal(rawBytes[2], 0x4e);
+        assert.equal(rawBytes[3], 0x47);
+      }
+    }
+
+    // 3. Outbound 20s dedup blocks duplicate sends of identical replies
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-dedup-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: { get: async () => null, set: async () => undefined, delete: async () => undefined },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined
+    };
+    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
+    cleanups.push(() => runtime.dispose());
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      authorizedGroups: []
+    });
+    const sent: Array<{ action: string; params: Record<string, unknown> }> = [];
+    (runtime as unknown as { wsBridge: unknown }).wsBridge = {
+      isConnected: () => true,
+      sendAction: (a: { action: string; params: Record<string, unknown> }) => sent.push(a),
+      callAction: async () => ({ status: "ok", retcode: 0, data: {} }),
+      close: async () => undefined
+    };
+    await runtime.sendPrivateToOwner("主人晚上好～", { immediate: true });
+    await runtime.sendPrivateToOwner("主人晚上好～", { immediate: true });
+    assert.equal(sent.filter((a) => a.action === "send_private_msg").length, 1);
   });
 });

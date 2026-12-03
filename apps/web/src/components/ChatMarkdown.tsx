@@ -2063,8 +2063,20 @@ const MarkdownSource = memo(function MarkdownSource({
   );
 });
 
+function stripQqDeliveryDirectives(raw: string): string {
+  if (!raw.includes("<<<")) {
+    return raw;
+  }
+  return raw
+    .replace(/(?:^|\r?\n)\s*<<<MSG>>>\s*(?:\r?\n|$)/gi, "\n\n")
+    .replace(/(?:^|\r?\n)\s*<<<(?:END_)?CARD>>>\s*(?:\r?\n|$)/gi, "\n\n")
+    .replace(/<<<(?:MSG|CARD|END_CARD)>>>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function ChatMarkdown({
-  text,
+  text: rawText,
   className,
   inline = false,
   lineBreaks = false,
@@ -2073,6 +2085,7 @@ function ChatMarkdown({
   renderInsights = false,
   ...props
 }: ChatMarkdownProps) {
+  const text = stripQqDeliveryDirectives(rawText);
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.
   const streamingBlocks =

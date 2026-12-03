@@ -326,7 +326,11 @@ const make = Effect.gen(function* () {
       const locks = yield* KeyedLock.makeRunner<ThreadId>();
       yield* forkParked(
         Stream.runForEach(engine.streamDomainEvents, (event) => {
-          if (event.type !== "run.updated" && event.type !== "subagent.updated") {
+          if (
+            event.type !== "run.updated" &&
+            event.type !== "subagent.updated" &&
+            event.type !== "turn-item.updated"
+          ) {
             return Effect.void;
           }
           return locks.run(event.threadId, handle(event));

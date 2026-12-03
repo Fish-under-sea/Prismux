@@ -55,51 +55,55 @@ export function buildTtsRecommendationsForTier(tier: HardwareVramTier): {
 } {
   const all: TtsModelRecommendation[] = [
     {
-      id: "edge-tts",
-      name: "Edge-TTS / Kokoro-82M / Piper（零显存轻量化）",
+      id: "kokoro-82m-zh",
+      name: "Kokoro-82M-v1.1-zh / Piper / Edge-TTS（零显存 CPU 极速档）",
       tier: "0gb_cpu",
       minVramGb: 0,
       supportsVoiceClone: false,
       runtimeType: "local_cpu",
       defaultPort: 5050,
-      summary: "无需独立显卡，CPU 秒级合成自然中文语音，适合轻薄本或不想占用显存的主人。",
+      summary:
+        "Apache-2.0 82M 轻量榜首：无需独显即可在 CPU 亚秒级合成自然中英文语音；亦可选 Piper 或轻量 Edge-TTS 本地封装，零显存占用。",
       repoUrl: "https://github.com/hexgrad/kokoro",
       recommended: tier === "0gb_cpu"
     },
     {
-      id: "fish-speech-s1-mini",
-      name: "Fish Speech S1-mini / CosyVoice2-0.5B（4–6 GB 入门克隆）",
+      id: "cosyvoice3-qwen3-0.6b",
+      name: "Fun-CosyVoice3-0.5B / Qwen3-TTS-0.6B / Breeze-TTS-2.cpp（4–6 GB 入门克隆档）",
       tier: "4_6gb",
       minVramGb: 4,
       supportsVoiceClone: true,
       runtimeType: "local_gpu",
       defaultPort: 8080,
-      summary: "4–6 GB 显存即可运行零样本音色克隆，支持自然停顿与情绪语调。",
-      repoUrl: "https://github.com/fishaudio/fish-speech",
+      summary:
+        "4–6 GB 显存轻量克隆 SOTA：Apache-2.0 协议的 Fun-CosyVoice3-0.5B（18+ 方言/双向流式）与 Qwen3-TTS-0.6B（3 秒克隆/低延迟），亦可部署 Breeze-TTS-2.cpp 量化版。",
+      repoUrl: "https://github.com/FunAudioLLM/CosyVoice",
       recommended: tier === "4_6gb"
     },
     {
-      id: "gpt-sovits-v2",
-      name: "GPT-SoVITS v2/v3 · CosyVoice2-0.5B · F5-TTS（8–12 GB 甜点档）",
+      id: "breeze-tts-2-qwen3-1.7b",
+      name: "Breeze TTS 2 / Qwen3-TTS-1.7B / Fun-CosyVoice3 / VoxCPM2（8–12 GB 甜点全能档）",
       tier: "8_12gb",
       minVramGb: 8,
       supportsVoiceClone: true,
       runtimeType: "local_gpu",
       defaultPort: 9880,
-      summary: "8–12 GB 显存黄金平衡档：极高中文拟人度、支持二次元角色音色微调与低延迟流式输出。",
-      repoUrl: "https://github.com/RVC-Boss/GPT-SoVITS",
+      summary:
+        "8–12 GB 显存高表现力 SOTA：Breeze TTS 2（约 7.7 GiB，中英双语 + 音色设计/导演控制 + [笑]/[叹气]）与 Apache-2.0 的 Qwen3-TTS-1.7B（~100ms 首包）/ VoxCPM2（2B）。",
+      repoUrl: "https://github.com/breezeblue-ai/breeze-tts",
       recommended: tier === "8_12gb"
     },
     {
-      id: "indextts2-fish15",
-      name: "Fish Speech 1.5 / IndexTTS-2 / GPT-SoVITS v4（16 GB+ 旗舰档）",
+      id: "breeze-tts-2-fish-s2-pro",
+      name: "Breeze TTS 2 (--fast-all) / Fish Audio S2-Pro (2.5) / Qwen3-TTS-1.7B / IndexTTS-2（16 GB+ 旗舰档）",
       tier: "16gb_plus",
       minVramGb: 16,
       supportsVoiceClone: true,
       runtimeType: "local_gpu",
       defaultPort: 9880,
-      summary: "16 GB 及以上显存旗舰体验：电影级情绪表达、笑声/叹气拟声词与高并发低延迟。",
-      repoUrl: "https://github.com/index-tts/index-tts",
+      summary:
+        "16 GB+ 显存开源榜首旗舰：Breeze TTS 2 高速模式（~14.4 GiB，极低延迟实时流式与自然语言导演控制）与 Fish Audio S2-Pro（4.4B 双自回归 / 80+ 语种 / [laugh][whispers] 韵律），另可选 Apache-2.0 商用友好之 Qwen3-TTS-1.7B 与 IndexTTS-2。",
+      repoUrl: "https://github.com/breezeblue-ai/breeze-tts",
       recommended: tier === "16gb_plus"
     }
   ];
@@ -107,19 +111,19 @@ export function buildTtsRecommendationsForTier(tier: HardwareVramTier): {
   const meta: Record<HardwareVramTier, { label: string; summary: string }> = {
     "0gb_cpu": {
       label: "零显存 / CPU 档（< 4 GB VRAM）",
-      summary: "推荐免显存轻量引擎（Kokoro-82M / Piper / Edge-TTS），不挤占本地开发内存。"
+      summary: "推荐 Kokoro-82M-v1.1-zh（Apache-2.0）、Piper 或轻量 Edge-TTS，不挤占本地开发内存。"
     },
     "4_6gb": {
       label: "入门独显档（4–6 GB VRAM）",
-      summary: "推荐 Fish Speech S1-mini 或 CosyVoice2-0.5B 量化版，兼顾音色克隆与显存余量。"
+      summary: "推荐 Fun-CosyVoice3-0.5B、Qwen3-TTS-0.6B（均 Apache-2.0）或 Breeze-TTS-2.cpp 量化版。"
     },
     "8_12gb": {
       label: "主流甜点档（8–12 GB VRAM）",
-      summary: "推荐 GPT-SoVITS v2/v3、CosyVoice2-0.5B 或 F5-TTS，中文拟人表现极佳。"
+      summary: "推荐 Breeze TTS 2（~7.7 GiB）、Qwen3-TTS-1.7B（Apache-2.0）、Fun-CosyVoice3 或 VoxCPM2。"
     },
     "16gb_plus": {
       label: "旗舰大显存档（16 GB+ VRAM）",
-      summary: "推荐 Fish Speech 1.5、IndexTTS-2 或 GPT-SoVITS v4，可开启情绪与精细韵律控制。"
+      summary: "推荐 Breeze TTS 2 (--fast-all)、Fish Audio S2-Pro (2.5)、Qwen3-TTS-1.7B 或 IndexTTS-2，支持电影级情感与精细韵律控制。"
     }
   };
 
@@ -128,6 +132,91 @@ export function buildTtsRecommendationsForTier(tier: HardwareVramTier): {
     tierSummary: meta[tier].summary,
     recommendations: all
   };
+}
+
+/**
+ * Decodes raw Windows registry `REG_BINARY` UTF-16LE byte arrays accidentally stringified by
+ * PowerShell (e.g. `"73 0 110 0 116 0 101 0 108 0 ... 0 0"` -> `"Intel..."`) and strips NUL/control chars.
+ */
+export function sanitizeGpuAdapterName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  const tokens = trimmed.split(/[\s,]+/).filter(Boolean);
+  if (tokens.length >= 8 && tokens.every((t) => /^\d{1,3}$/.test(t))) {
+    const bytes = tokens.map((t) => Number.parseInt(t, 10));
+    if (bytes.every((b) => b >= 0 && b <= 255)) {
+      let oddCount = 0;
+      let oddZeroCount = 0;
+      for (let i = 1; i < bytes.length; i += 2) {
+        oddCount += 1;
+        if (bytes[i] === 0) oddZeroCount += 1;
+      }
+      const looksUtf16Le = bytes.length % 2 === 0 && oddCount > 0 && oddZeroCount / oddCount >= 0.6;
+      const decoded = Buffer.from(bytes)
+        .toString(looksUtf16Le ? "utf16le" : "utf8")
+        .replace(/\u0000+/g, "")
+        .replace(/[\x00-\x1f\x7f]+/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (decoded.length >= 3) {
+        return decoded;
+      }
+    }
+  }
+
+  return trimmed
+    .replace(/\u0000+/g, "")
+    .replace(/[\x00-\x1f\x7f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const VIRTUAL_DISPLAY_PATTERN =
+  /virtual\s*display|gameviewer|parsec\s+virtual|iddsample|spacedesk|microsoft\s+basic\s+display|remote\s+desktop|luminoncore|citrix\s+indirect|oray|sunshine\s+virtual|moonlight\s+virtual/i;
+
+export function isVirtualDisplayAdapter(name: string): boolean {
+  return VIRTUAL_DISPLAY_PATTERN.test(name);
+}
+
+/**
+ * Sanitizes, deduplicates, filters out 0 MB virtual display adapters (when real GPUs exist),
+ * and sorts probed GPUs descending by VRAM so flagship discrete GPUs always appear first.
+ */
+export function normalizeProbedGpus(gpus: readonly GpuHardwareInfo[]): GpuHardwareInfo[] {
+  const dedup = new Map<string, GpuHardwareInfo>();
+  for (const rawGpu of gpus) {
+    const cleanName = sanitizeGpuAdapterName(rawGpu.name);
+    if (!cleanName) continue;
+    const normalized: GpuHardwareInfo = {
+      ...rawGpu,
+      name: cleanName,
+      vendor: detectVendor(cleanName),
+      vramMb: Number.isFinite(rawGpu.vramMb) ? Math.max(0, Math.round(rawGpu.vramMb)) : 0
+    };
+    const key = cleanName.toLowerCase();
+    const existing = dedup.get(key);
+    if (
+      !existing ||
+      normalized.vramMb > existing.vramMb ||
+      (normalized.vramMb === existing.vramMb &&
+        normalized.source === "nvidia-smi" &&
+        existing.source !== "nvidia-smi")
+    ) {
+      dedup.set(key, normalized);
+    }
+  }
+
+  const all = Array.from(dedup.values());
+  const nonVirtual = all.filter((g) => !(g.vramMb === 0 && isVirtualDisplayAdapter(g.name)));
+  const selected = nonVirtual.length > 0 ? nonVirtual : all;
+
+  return selected.sort((a, b) => {
+    if (b.vramMb !== a.vramMb) return b.vramMb - a.vramMb;
+    if (a.source === "nvidia-smi" && b.source !== "nvidia-smi") return -1;
+    if (b.source === "nvidia-smi" && a.source !== "nvidia-smi") return 1;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 function detectVendor(name: string): GpuHardwareInfo["vendor"] {
@@ -184,12 +273,13 @@ async function probeWindowsRegistryGpus(): Promise<GpuHardwareInfo[]> {
     "$root = 'HKLM:\\SYSTEM\\ControlSet001\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}'",
     "Get-ChildItem -Path $root -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\\d{4}$' } | ForEach-Object {",
     "  $p = Get-ItemProperty -Path $_.PSPath -ErrorAction SilentlyContinue",
-    "  $name = $p.'HardwareInformation.AdapterString'",
-    "  if (-not $name) { $name = $p.DriverDesc }",
+    "  $rawName = $p.'HardwareInformation.AdapterString'",
+    "  if ($rawName -is [byte[]]) { $name = [System.Text.Encoding]::Unicode.GetString($rawName).Trim([char]0) } elseif ($rawName) { $name = [string]$rawName } else { $name = '' }",
+    "  if (-not $name -and $p.DriverDesc) { $name = [string]$p.DriverDesc }",
     "  $qw = $p.'HardwareInformation.qwMemorySize'",
     "  $mb = 0",
     "  if ($qw -is [int64] -or $qw -is [uint64] -or $qw -is [int32]) { $mb = [math]::Round([double]$qw / 1MB) }",
-    "  if ($name) { $items += [pscustomobject]@{ name = [string]$name; vramMb = [int]$mb } }",
+    "  if ($name) { $items += [pscustomobject]@{ name = $name.Trim(); vramMb = [int]$mb } }",
     "}",
     "$items | ConvertTo-Json -Compress"
   ].join("; ");
@@ -208,7 +298,8 @@ async function probeWindowsRegistryGpus(): Promise<GpuHardwareInfo[]> {
     for (const item of list) {
       if (typeof item !== "object" || item === null) continue;
       const obj = item as Record<string, unknown>;
-      const name = typeof obj["name"] === "string" ? obj["name"].trim() : "";
+      const rawName = typeof obj["name"] === "string" ? obj["name"] : "";
+      const name = sanitizeGpuAdapterName(rawName);
       const vramMb = typeof obj["vramMb"] === "number" ? Math.max(0, Math.round(obj["vramMb"])) : 0;
       if (!name) continue;
       gpus.push({
@@ -275,11 +366,7 @@ export async function probeHardwareForQqTts(): Promise<QqHardwareRecommendationR
   let gpus: GpuHardwareInfo[] = [...nvidiaGpus];
   if (process.platform === "win32") {
     const regGpus = await probeWindowsRegistryGpus();
-    for (const g of regGpus) {
-      if (!gpus.some((n) => n.name.toLowerCase() === g.name.toLowerCase())) {
-        gpus.push(g);
-      }
-    }
+    gpus.push(...regGpus);
   } else if (process.platform === "darwin" && process.arch === "arm64") {
     // Apple Silicon unified memory: ~70% usable for ML workloads
     gpus.push({
@@ -291,6 +378,8 @@ export async function probeHardwareForQqTts(): Promise<QqHardwareRecommendationR
   } else if (process.platform === "linux" && gpus.length === 0) {
     gpus = probeLinuxSysfsGpus();
   }
+
+  gpus = normalizeProbedGpus(gpus);
 
   const maxVramMb = gpus.reduce((max, g) => Math.max(max, g.vramMb), 0);
   const bestVramGb = Math.round((maxVramMb / 1024) * 10) / 10;

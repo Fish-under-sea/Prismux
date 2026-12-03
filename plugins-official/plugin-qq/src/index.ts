@@ -18,6 +18,14 @@ import {
   type OneBotGroupNoticeEntry
 } from "./capabilityAdapter.js";
 import {
+  buildQqDeliveryPlan,
+  QQ_CARD_CLOSE_TOKEN,
+  QQ_CARD_OPEN_TOKEN,
+  QQ_MSG_SPLIT_TOKEN,
+  type BuildQqDeliveryPlanOptions,
+  type QqDeliveryItem
+} from "./deliveryPlan.js";
+import {
   AntiRiskRateLimiter,
   DEFAULT_GROUP_ATMOSPHERE_CONFIG,
   GroupAtmosphereGuard,
@@ -25,6 +33,14 @@ import {
   type CircuitBreakerStatus,
   type GroupAtmosphereGuardConfig
 } from "./humanize.js";
+import {
+  parseReportMarkdown,
+  renderMarkdownReportCardPng,
+  sanitizeInternalPrismuxLinks,
+  type ParsedReportDocument,
+  type ReportCardRenderOptions,
+  type ReportCardRenderResult
+} from "./reportCardRenderer.js";
 import {
   buildOneBotSendGroupMsgAction,
   buildOneBotSendPrivateMsgAction,
@@ -97,8 +113,10 @@ import {
 
 export * from "./onebot.js";
 export * from "./capabilityAdapter.js";
+export * from "./deliveryPlan.js";
 export * from "./humanize.js";
 export * from "./pacing.js";
+export * from "./reportCardRenderer.js";
 export * from "./stickerStore.js";
 export * from "./router.js";
 export * from "./runtime/index.js";
@@ -468,6 +486,10 @@ export class QqPluginRuntime {
   private readonly pluginDataDir?: string;
   private readonly chiefBridgeConnected: boolean;
   private wsBridge: OneBotWsBridge | null = null;
+  private connectTransportInFlight: Promise<void> | null = null;
+  private readonly seenInboundMessageIds = new Map<string, number>();
+  private readonly recentOutboundDigests = new Map<string, number>();
+  private lastKnownSecretaryName = "主秘书";
   private config: OneBotConnectionConfig;
   private disposed = false;
 
@@ -565,11 +587,14 @@ export class QqPluginRuntime {
               intent: dispatchCtx.intent
             });
             if (chiefRes.ok && chiefRes.reply.trim().length > 0) {
-              const plan = humanizeReplyText(chiefRes.reply, {
-                stripMarkdown: this.governance.features.enableMarkdownClean
-              });
-              if (plan.silent) return "";
-              return plan.text || chiefRes.reply.trim();
+              if (typeof chiefRes.secretaryName === "string" && chiefRes.secretaryName.trim().length > 0) {
+                this.lastKnownSecretaryName = chiefRes.secretaryName.trim();
+              }
+              // Check `[SILENT]` / `<thinking>` without prematurely stripping rich Markdown or
+              // `<<<MSG>>>` / `<<<CARD>>>` directives needed by `deliverPlannedReply`.
+              const probe = humanizeReplyText(chiefRes.reply, { stripMarkdown: false });
+              if (probe.silent) return "";
+              return chiefRes.reply.replace(/<(?:thinking|thought)>[\s\S]*?<\/(?:thinking|thought)>/gi, "").trim();
             }
             this.ctx.logger.warn("Chief Secretary reply failed for QQ private message", {
               error: chiefRes.error ?? "empty_reply"
@@ -974,6 +999,124 @@ export class QqPluginRuntime {
     return this.capabilityAdapter.listGroupNotices(this.wsBridge, groupId);
   }
 
+  private isDuplicateOutboundDelivery(targetKey: string, rawText: string, now = Date.now()): boolean {
+    for (const [k, ts] of this.recentOutboundDigests.entries()) {
+      if (now - ts > 20_000) this.recentOutboundDigests.delete(k);
+    }
+    const normalized = rawText.replace(/\s+/g, " ").trim();
+    if (!normalized) return false;
+    const digestKey = `${targetKey}::${normalized.slice(0, 240)}::${normalized.length}`;
+    const prev = this.recentOutboundDigests.get(digestKey);
+    if (prev !== undefined && now - prev < 20_000) {
+      return true;
+    }
+    this.recentOutboundDigests.set(digestKey, now);
+    return false;
+  }
+
+  private async sleepDeliveryDelay(delayMs: number): Promise<boolean> {
+    if (this.disposed || delayMs <= 0) return !this.disposed;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, delayMs);
+      if (typeof timer.unref === "function") timer.unref();
+    });
+    return !this.disposed;
+  }
+
+  private async deliverPlannedReply(input: {
+    readonly bridge: OneBotWsBridge;
+    readonly target: { readonly kind: "private"; readonly userId: string } | { readonly kind: "group"; readonly groupId: string };
+    readonly rawText: string;
+    readonly allowSegment: boolean;
+    readonly allowReportCards: boolean;
+    readonly immediate?: boolean;
+  }): Promise<{ ok: boolean; sentCount: number; cardCount: number; deduplicated?: boolean; error?: string }> {
+    const trimmed = input.rawText.trim();
+    if (!trimmed) return { ok: true, sentCount: 0, cardCount: 0 };
+    const targetKey =
+      input.target.kind === "private" ? `dm:${input.target.userId}` : `grp:${input.target.groupId}`;
+    if (this.isDuplicateOutboundDelivery(targetKey, trimmed)) {
+      this.controller
+        .getLogBuffer()
+        .push("info", "onebot", `已自动拦截 20s 内重复发信（${targetKey}），防止双发刷屏。`);
+      return { ok: true, sentCount: 0, cardCount: 0, deduplicated: true };
+    }
+
+    const plan = buildQqDeliveryPlan(trimmed, {
+      enableMultiSegment: input.allowSegment,
+      stripMarkdown: input.allowSegment ? this.governance.features.enableMarkdownClean : false,
+      enableReportCards: input.allowReportCards,
+      reportCardTitle: `主秘书「${this.lastKnownSecretaryName}」· 工作台状态汇报`,
+      baseTypingDelayMs: this.governance.pacing.baseTypingDelayMs,
+      perCharDelayMs: this.governance.pacing.perCharDelayMs,
+      maxBubbleDelayMs: this.governance.pacing.maxSegmentDelayMs
+    });
+
+    if (plan.length === 0) return { ok: true, sentCount: 0, cardCount: 0 };
+
+    if (
+      input.target.kind === "private" &&
+      plan.length > 1 &&
+      this.governance.features.enableTypingIndicator
+    ) {
+      void this.capabilityAdapter
+        .setInputStatus(input.bridge, input.target.userId, 1)
+        .catch(() => undefined);
+    }
+
+    let sentCount = 0;
+    let cardCount = 0;
+    for (let idx = 0; idx < plan.length; idx += 1) {
+      const item = plan[idx]!;
+      if (!input.bridge.isConnected() || this.disposed) break;
+      if (!input.immediate && idx > 0 && item.delayMs > 0) {
+        const alive = await this.sleepDeliveryDelay(item.delayMs);
+        if (!alive || !input.bridge.isConnected()) break;
+      }
+
+      if (item.kind === "report_card") {
+        const rendered = await renderMarkdownReportCardPng(item.markdown, {
+          title: item.title ?? `主秘书「${this.lastKnownSecretaryName}」· 工作台状态汇报`,
+          footer: "Prismux · 富文本状态汇报"
+        });
+        if (rendered.ok && rendered.pngBase64) {
+          const segs: OneBotMessageSegment[] = [
+            { type: "image", data: { file: `base64://${rendered.pngBase64}` } }
+          ];
+          input.bridge.sendAction(
+            input.target.kind === "private"
+              ? buildOneBotSendPrivateMsgAction(input.target.userId, segs)
+              : buildOneBotSendGroupMsgAction(input.target.groupId, segs)
+          );
+          this.rateLimiter.recordSendSuccess();
+          sentCount += 1;
+          cardCount += 1;
+          continue;
+        }
+        // Graceful fallback to clean text if local card renderer is unavailable.
+        const fallbackText = item.plainFallback || item.markdown;
+        input.bridge.sendAction(
+          input.target.kind === "private"
+            ? buildOneBotSendPrivateMsgAction(input.target.userId, fallbackText)
+            : buildOneBotSendGroupMsgAction(input.target.groupId, fallbackText)
+        );
+        this.rateLimiter.recordSendSuccess();
+        sentCount += 1;
+        continue;
+      }
+
+      input.bridge.sendAction(
+        input.target.kind === "private"
+          ? buildOneBotSendPrivateMsgAction(input.target.userId, item.text)
+          : buildOneBotSendGroupMsgAction(input.target.groupId, item.text)
+      );
+      this.rateLimiter.recordSendSuccess();
+      sentCount += 1;
+    }
+
+    return { ok: true, sentCount, cardCount };
+  }
+
   async sendPrivateToOwner(
     text: string,
     options?: { readonly segmented?: boolean; readonly immediate?: boolean }
@@ -984,36 +1127,19 @@ export class QqPluginRuntime {
     if (!this.wsBridge?.isConnected()) {
       return { ok: false, error: "OneBot WebSocket 未连接" };
     }
-    const shouldSegment =
+    const allowSegment =
       options?.segmented !== false && this.governance.features.enableMultiSegment;
-    const cleaned =
-      options?.segmented !== false && this.governance.features.enableMarkdownClean
-        ? humanizeReplyText(text, { stripMarkdown: true }).text || text.trim()
-        : text.trim();
-    if (!cleaned) return { ok: true };
+    const allowReportCards = options?.segmented !== false;
     try {
-      const bridge = this.wsBridge;
-      if (shouldSegment) {
-        const planned = this.pacingEngine.planSegments(cleaned);
-        if (planned.length > 1) {
-          if (this.governance.features.enableTypingIndicator) {
-            void this.capabilityAdapter.setInputStatus(bridge, ownerId, 1).catch(() => undefined);
-          }
-          await this.pacingEngine.dispatchSegmentedReply(
-            cleaned,
-            (seg) => {
-              if (!bridge.isConnected() || this.disposed) return;
-              bridge.sendAction(buildOneBotSendPrivateMsgAction(ownerId, seg.text));
-              this.rateLimiter.recordSendSuccess();
-            },
-            { immediate: options?.immediate }
-          );
-          return { ok: true };
-        }
-      }
-      bridge.sendAction(buildOneBotSendPrivateMsgAction(ownerId, cleaned));
-      this.rateLimiter.recordSendSuccess();
-      return { ok: true };
+      const res = await this.deliverPlannedReply({
+        bridge: this.wsBridge,
+        target: { kind: "private", userId: ownerId },
+        rawText: text,
+        allowSegment,
+        allowReportCards,
+        immediate: options?.immediate
+      });
+      return res.ok ? { ok: true } : { ok: false, error: res.error };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       this.handleDeliveryFailure(msg);
@@ -1196,17 +1322,41 @@ export class QqPluginRuntime {
   }
 
   async generateDeployPrompt(
-    options: Omit<BuildDeployPromptOptions, "pluginDataDir" | "hardware"> & { includeHardware?: boolean }
+    options: Omit<BuildDeployPromptOptions, "pluginDataDir" | "hardware" | "runtimeContext"> & {
+      includeHardware?: boolean;
+    }
   ) {
     this.assertActive();
     const hardware =
       options.includeHardware !== false && options.scenario === "tts_deploy"
         ? await probeHardwareForQqTts().catch(() => null)
         : null;
+    const snap = this.controller.getSnapshot();
+    const neronetWinDir = this.controller.getNeroNetManager().getPlatformDir("win-x64");
     return buildAgentDeployPrompt({
       ...options,
+      secretaryName: options.secretaryName?.trim() || this.lastKnownSecretaryName,
       pluginDataDir: this.pluginDataDir,
-      hardware
+      hardware,
+      runtimeContext: {
+        activeMode: snap.activeMode,
+        ...(snap.settings.wslDistro?.trim() ? { wslDistro: snap.settings.wslDistro.trim() } : {}),
+        ...(this.config.wsUrl?.trim() ? { oneBotWsUrl: this.config.wsUrl.trim() } : {}),
+        ...(this.config.implementation ? { implementation: this.config.implementation } : {}),
+        neronetLinuxDir: "~/.prismux-qq-wsl/neronet",
+        neronetWindowsDir: neronetWinDir,
+        ...(this.pluginDataDir
+          ? {
+              winIsolatedDataDir: join(
+                this.pluginDataDir,
+                "runtime-data",
+                "instances",
+                "win-isolated",
+                "neronet-data"
+              )
+            }
+          : {})
+      }
     });
   }
 
@@ -1351,131 +1501,161 @@ export class QqPluginRuntime {
 
   async connectTransport(): Promise<void> {
     this.assertActive();
-    if (this.wsBridge !== null) {
-      await this.wsBridge.close();
-      this.wsBridge = null;
+    if (this.connectTransportInFlight !== null) {
+      return this.connectTransportInFlight;
     }
-    this.capabilityAdapter.setImplementation(this.config.implementation ?? "neronet");
-    this.capabilityAdapter.resetForNewConnection();
-    const bridge = new OneBotWsBridge(this.config, {
-      autoReconnect: this.config.mode === "forward-ws",
-      onOpen: () => {
-        if (!this.disposed) {
-          this.controller
-            .getLogBuffer()
-            .push("info", "onebot", `OneBot WebSocket 通道已连通 (${this.config.wsUrl})。`);
-          this.capabilityAdapter.resetForNewConnection();
-          void this.capabilityAdapter.probe(bridge).catch(() => undefined);
-        }
-      },
-      onClose: () => {
-        if (!this.disposed && this.wsBridge === bridge) {
-          this.controller
-            .getLogBuffer()
-            .push("warn", "onebot", `OneBot WebSocket 连接已断开，正在自动重连 (${this.config.wsUrl})…`);
-        }
-      },
-      onNotice: async (notice) => {
-        if (this.disposed || !this.governance.features.enablePokeReply) {
-          return;
-        }
-        const botId = String(notice.self_id ?? this.config.botQqId ?? "").trim();
-        if (!botId || String(notice.target_id) !== botId) {
-          return;
-        }
-        if (String(notice.user_id) === botId) {
-          return;
-        }
-        const groupId = notice.group_id ? String(notice.group_id) : undefined;
-        if (groupId) {
-          if (!this.config.authorizedGroups.includes(groupId)) return;
-          const lim = this.rateLimiter.tryConsume(groupId, "poke");
-          if (!lim.allowed) return;
-          await this.capabilityAdapter.sendPoke(bridge, { groupId, userId: String(notice.user_id) });
-        } else if (String(notice.user_id) === this.config.ownerQqId.trim()) {
-          await this.capabilityAdapter.sendPoke(bridge, { userId: String(notice.user_id) });
-        }
-      },
-      onMessage: async (event) => {
-        if (this.disposed) {
-          return;
-        }
-        // Best-effort mark-read and private typing indicator before routing.
-        if (this.governance.features.enableMarkRead && bridge.isConnected()) {
-          void this.capabilityAdapter
-            .markAsRead(bridge, {
-              messageType: event.message_type,
-              userId: String(event.user_id),
-              groupId: event.group_id !== undefined ? String(event.group_id) : undefined,
-              messageId: event.message_id
-            })
-            .catch(() => undefined);
-        }
-        if (
-          event.message_type === "private" &&
-          String(event.user_id) === this.config.ownerQqId.trim() &&
-          this.governance.features.enableTypingIndicator &&
-          bridge.isConnected()
-        ) {
-          void this.capabilityAdapter.setInputStatus(bridge, String(event.user_id), 1).catch(() => undefined);
-        }
-
-        const routed = await this.router.routeOneBotEvent(event);
-        if (!routed.handled || !bridge.isConnected()) {
-          return;
-        }
-        if (
-          routed.route === "authorized_group_reply" &&
-          this.governance.features.enableMultiSegment &&
-          routed.segments.length > 1 &&
-          event.group_id !== undefined
-        ) {
-          const gid = String(event.group_id);
-          await this.pacingEngine.dispatchSegmentedReply(routed.replyText ?? "", (seg) => {
-            if (!bridge.isConnected() || this.disposed) return;
-            try {
-              bridge.sendAction(buildOneBotSendGroupMsgAction(gid, seg.text));
-              this.rateLimiter.recordSendSuccess();
-            } catch (err) {
-              this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
-            }
-          });
-          return;
-        }
-        if (
-          routed.route === "owner_private_chief" &&
-          this.governance.features.enableMultiSegment &&
-          routed.segments.length > 1
-        ) {
-          const uid = String(event.user_id);
-          await this.pacingEngine.dispatchSegmentedReply(routed.replyText ?? "", (seg) => {
-            if (!bridge.isConnected() || this.disposed) return;
-            try {
-              bridge.sendAction(buildOneBotSendPrivateMsgAction(uid, seg.text));
-              this.rateLimiter.recordSendSuccess();
-            } catch (err) {
-              this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
-            }
-          });
-          return;
-        }
-        for (const action of routed.outboundActions) {
-          try {
-            bridge.sendAction(action);
-            this.rateLimiter.recordSendSuccess();
-          } catch (err) {
-            this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
+    const runConnect = async () => {
+      if (this.wsBridge !== null) {
+        await this.wsBridge.close();
+        this.wsBridge = null;
+      }
+      this.capabilityAdapter.setImplementation(this.config.implementation ?? "neronet");
+      this.capabilityAdapter.resetForNewConnection();
+      const bridge = new OneBotWsBridge(this.config, {
+        autoReconnect: this.config.mode === "forward-ws",
+        onOpen: () => {
+          if (!this.disposed) {
+            this.controller
+              .getLogBuffer()
+              .push("info", "onebot", `OneBot WebSocket 通道已连通 (${this.config.wsUrl})。`);
+            this.capabilityAdapter.resetForNewConnection();
+            void this.capabilityAdapter.probe(bridge).catch(() => undefined);
           }
+        },
+        onClose: () => {
+          if (!this.disposed && this.wsBridge === bridge) {
+            this.controller
+              .getLogBuffer()
+              .push("warn", "onebot", `OneBot WebSocket 连接已断开，正在自动重连 (${this.config.wsUrl})…`);
+          }
+        },
+        onNotice: async (notice) => {
+          if (this.disposed || !this.governance.features.enablePokeReply) {
+            return;
+          }
+          const botId = String(notice.self_id ?? this.config.botQqId ?? "").trim();
+          if (!botId || String(notice.target_id) !== botId) {
+            return;
+          }
+          if (String(notice.user_id) === botId) {
+            return;
+          }
+          const groupId = notice.group_id ? String(notice.group_id) : undefined;
+          if (groupId) {
+            if (!this.config.authorizedGroups.includes(groupId)) return;
+            const lim = this.rateLimiter.tryConsume(groupId, "poke");
+            if (!lim.allowed) return;
+            await this.capabilityAdapter.sendPoke(bridge, { groupId, userId: String(notice.user_id) });
+          } else if (String(notice.user_id) === this.config.ownerQqId.trim()) {
+            await this.capabilityAdapter.sendPoke(bridge, { userId: String(notice.user_id) });
+          }
+        },
+        onMessage: async (event) => {
+          if (this.disposed || this.wsBridge !== bridge) {
+            return;
+          }
+          // Deduplicate OneBot inbound message_id replays (60s window) so reconnects never double-reply.
+          const inboundMsgId =
+            event.message_id !== undefined && event.message_id !== null
+              ? `${event.message_type}:${event.group_id ?? event.user_id}:${String(event.message_id)}`
+              : null;
+          if (inboundMsgId) {
+            const now = Date.now();
+            for (const [k, ts] of this.seenInboundMessageIds.entries()) {
+              if (now - ts > 60_000) this.seenInboundMessageIds.delete(k);
+            }
+            if (this.seenInboundMessageIds.has(inboundMsgId)) {
+              return;
+            }
+            this.seenInboundMessageIds.set(inboundMsgId, now);
+          }
+
+          // Best-effort mark-read and private typing indicator before routing.
+          if (this.governance.features.enableMarkRead && bridge.isConnected()) {
+            void this.capabilityAdapter
+              .markAsRead(bridge, {
+                messageType: event.message_type,
+                userId: String(event.user_id),
+                groupId: event.group_id !== undefined ? String(event.group_id) : undefined,
+                messageId: event.message_id
+              })
+              .catch(() => undefined);
+          }
+          if (
+            event.message_type === "private" &&
+            String(event.user_id) === this.config.ownerQqId.trim() &&
+            this.governance.features.enableTypingIndicator &&
+            bridge.isConnected()
+          ) {
+            void this.capabilityAdapter.setInputStatus(bridge, String(event.user_id), 1).catch(() => undefined);
+          }
+
+          const routed = await this.router.routeOneBotEvent(event);
+          if (!routed.handled || !bridge.isConnected()) {
+            return;
+          }
+          if (routed.route === "authorized_group_reply" && event.group_id !== undefined) {
+            const gid = String(event.group_id);
+            const rawReply = routed.replyText ?? "";
+            if (rawReply.trim().length > 0) {
+              try {
+                await this.deliverPlannedReply({
+                  bridge,
+                  target: { kind: "group", groupId: gid },
+                  rawText: rawReply,
+                  allowSegment: this.governance.features.enableMultiSegment,
+                  allowReportCards: false
+                });
+              } catch (err) {
+                this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
+              }
+            }
+            return;
+          }
+          if (routed.route === "owner_private_chief") {
+            const uid = String(event.user_id);
+            const rawReply = routed.replyText ?? "";
+            if (rawReply.trim().length > 0) {
+              try {
+                await this.deliverPlannedReply({
+                  bridge,
+                  target: { kind: "private", userId: uid },
+                  rawText: rawReply,
+                  allowSegment: this.governance.features.enableMultiSegment,
+                  allowReportCards: true
+                });
+              } catch (err) {
+                this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
+              }
+            }
+            return;
+          }
+          for (const action of routed.outboundActions) {
+            try {
+              bridge.sendAction(action);
+              this.rateLimiter.recordSendSuccess();
+            } catch (err) {
+              this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
+            }
+          }
+        },
+        onError: (err) => {
+          this.ctx.logger.warn("OneBot WebSocket transport error", {
+            error: err.message
+          });
         }
-      },
-      onError: (err) => {
-        this.ctx.logger.warn("OneBot WebSocket transport error", {
-          error: err.message
-        });
+      });
+      this.wsBridge = bridge;
+      await bridge.connect();
+    };
+
+    const promise = runConnect().finally(() => {
+      if (this.connectTransportInFlight === promise) {
+        this.connectTransportInFlight = null;
       }
     });
-    await bridge.connect();
-    this.wsBridge = bridge;
+    this.connectTransportInFlight = promise;
+    return promise;
   }
 
   async handleInboundMessage(message: QqInboundMessage): Promise<QqRouteResult> {
