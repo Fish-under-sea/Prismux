@@ -1,4 +1,86 @@
+export type GroupTriggerMode = "at_only" | "at_and_keywords" | "at_keywords_and_chime";
+
+export type AnthropomorphismPresetId =
+  | "restrained_secretary"
+  | "group_buddy"
+  | "immersive_companion";
+
+export interface AnthropomorphismPresetSpec {
+  readonly id: AnthropomorphismPresetId;
+  readonly label: string;
+  readonly description: string;
+  readonly triggerMode: GroupTriggerMode;
+  readonly cooldownMs: number;
+  readonly randomChimeProbability: number;
+  readonly enableTypingIndicator: boolean;
+  readonly enableMarkRead: boolean;
+  readonly enableEmojiReaction: boolean;
+  readonly enableStickerReply: boolean;
+  readonly enablePokeReply: boolean;
+  readonly enableMarkdownClean: boolean;
+  readonly enableMultiSegment: boolean;
+  readonly quietHoursEnabled: boolean;
+  readonly staleCancelThreshold: number;
+}
+
+export const ANTHROPOMORPHISM_PRESETS: Readonly<
+  Record<AnthropomorphismPresetId, AnthropomorphismPresetSpec>
+> = {
+  restrained_secretary: {
+    id: "restrained_secretary",
+    label: "克制秘书",
+    description: "默认推荐：仅 @ 触发、零随机插话、清晰短句去 Markdown、开启夜间静音与频控保护，稳妥且自然。",
+    triggerMode: "at_only",
+    cooldownMs: 25_000,
+    randomChimeProbability: 0,
+    enableTypingIndicator: true,
+    enableMarkRead: true,
+    enableEmojiReaction: false,
+    enableStickerReply: false,
+    enablePokeReply: false,
+    enableMarkdownClean: true,
+    enableMultiSegment: true,
+    quietHoursEnabled: true,
+    staleCancelThreshold: 3
+  },
+  group_buddy: {
+    id: "group_buddy",
+    label: "群友搭子",
+    description: "温和活跃：支持 @ + 自定义关键词、偶尔贴表情回应与表情包互动，保持反刷屏冷却与防注入隔离。",
+    triggerMode: "at_and_keywords",
+    cooldownMs: 18_000,
+    randomChimeProbability: 0.04,
+    enableTypingIndicator: true,
+    enableMarkRead: true,
+    enableEmojiReaction: true,
+    enableStickerReply: true,
+    enablePokeReply: true,
+    enableMarkdownClean: true,
+    enableMultiSegment: true,
+    quietHoursEnabled: true,
+    staleCancelThreshold: 3
+  },
+  immersive_companion: {
+    id: "immersive_companion",
+    label: "沉浸拟人",
+    description: "高拟人表现：开启低频随机接茬、输入态/已读/表情贴纸/戳一戳回戳全链路体验，仍受安全风控与群沙箱约束。",
+    triggerMode: "at_keywords_and_chime",
+    cooldownMs: 15_000,
+    randomChimeProbability: 0.08,
+    enableTypingIndicator: true,
+    enableMarkRead: true,
+    enableEmojiReaction: true,
+    enableStickerReply: true,
+    enablePokeReply: true,
+    enableMarkdownClean: true,
+    enableMultiSegment: true,
+    quietHoursEnabled: true,
+    staleCancelThreshold: 3
+  }
+};
+
 export interface GroupPacingConfig {
+  triggerMode?: GroupTriggerMode;
   cooldownMs: number;
   keywords: string[];
   randomChimeProbability: number;
@@ -48,9 +130,10 @@ export interface SplitHumanSegmentsOptions {
 }
 
 export const DEFAULT_GROUP_PACING_CONFIG: GroupPacingConfig = {
-  cooldownMs: 15_000,
-  keywords: ["棱镜", "Prismux", "早报", "帮忙", "代码", "构建"],
-  randomChimeProbability: 0.08,
+  triggerMode: "at_only",
+  cooldownMs: 25_000,
+  keywords: ["棱镜", "Prismux", "早报"],
+  randomChimeProbability: 0,
   maxSegmentsPerReply: 5,
   maxCharsPerSegment: 46,
   baseTypingDelayMs: 320,
@@ -251,7 +334,16 @@ export class GroupPacingEngine {
   private disposed = false;
 
   constructor(config?: Partial<GroupPacingConfig>) {
+    const inferredTriggerMode: GroupTriggerMode =
+      config?.triggerMode ??
+      (config?.randomChimeProbability !== undefined && config.randomChimeProbability > 0
+        ? "at_keywords_and_chime"
+        : config?.keywords !== undefined && config.keywords.length > 0
+          ? "at_and_keywords"
+          : (DEFAULT_GROUP_PACING_CONFIG.triggerMode ?? "at_only"));
+
     this.config = {
+      triggerMode: inferredTriggerMode,
       cooldownMs: Math.max(0, config?.cooldownMs ?? DEFAULT_GROUP_PACING_CONFIG.cooldownMs),
       keywords: [...(config?.keywords ?? DEFAULT_GROUP_PACING_CONFIG.keywords)],
       randomChimeProbability: clampProbability(
@@ -346,6 +438,16 @@ export class GroupPacingEngine {
       };
     }
 
+    const triggerMode = this.config.triggerMode ?? "at_only";
+    if (triggerMode === "at_only") {
+      return {
+        shouldReply: false,
+        reason: "no_trigger",
+        cooldownRemainingMs: 0,
+        bypassedCooldown: false
+      };
+    }
+
     const lowerText = signal.text.toLowerCase();
     for (const keyword of this.config.keywords) {
       const normalized = keyword.trim();
@@ -363,18 +465,20 @@ export class GroupPacingEngine {
       }
     }
 
-    const randomFn = options?.randomFn ?? Math.random;
-    const probability = this.config.randomChimeProbability;
-    if (probability > 0 && signal.text.trim().length > 0 && randomFn() < probability) {
-      if (!dryRun) {
-        this.lastReplyByGroup.set(signal.groupId, now);
+    if (triggerMode === "at_keywords_and_chime") {
+      const randomFn = options?.randomFn ?? Math.random;
+      const probability = this.config.randomChimeProbability;
+      if (probability > 0 && signal.text.trim().length > 0 && randomFn() < probability) {
+        if (!dryRun) {
+          this.lastReplyByGroup.set(signal.groupId, now);
+        }
+        return {
+          shouldReply: true,
+          reason: "random_chime",
+          cooldownRemainingMs: 0,
+          bypassedCooldown: false
+        };
       }
-      return {
-        shouldReply: true,
-        reason: "random_chime",
-        cooldownRemainingMs: 0,
-        bypassedCooldown: false
-      };
     }
 
     return {

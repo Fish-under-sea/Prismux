@@ -6,7 +6,7 @@ import type { PluginCredentialsHandle } from "@prismux/protocol";
 export const DEFAULT_ONEBOT_PORTS = [3001, 3002, 5700, 6700, 8080, 8081] as const;
 export const ONEBOT_ACCESS_TOKEN_CREDENTIAL_KEY = "onebot_access_token" as const;
 
-export type OneBotImplementation = "neronet" | "napcat" | "lagrange" | "generic";
+export type OneBotImplementation = "neronet" | "napcat" | "snowluma" | "lagrange" | "generic";
 
 export interface OneBotConnectionConfig {
   mode: "forward-ws" | "reverse-ws";
@@ -94,12 +94,32 @@ export interface OneBotInboundMessageEvent {
   };
 }
 
+export interface OneBotNoticePokeEvent {
+  post_type: "notice";
+  notice_type: "notify";
+  sub_type: "poke";
+  self_id?: number | string;
+  user_id: number | string;
+  target_id: number | string;
+  group_id?: number | string;
+  time?: number;
+}
+
 export interface OneBotActionPayload<
   TAction extends string = string,
   TParams extends Record<string, unknown> = Record<string, unknown>
 > {
   action: TAction;
   params: TParams;
+  echo?: string;
+}
+
+export interface OneBotActionResponse<TData = unknown> {
+  status: "ok" | "async" | "failed" | string;
+  retcode: number;
+  data?: TData;
+  message?: string;
+  wording?: string;
   echo?: string;
 }
 
@@ -209,6 +229,23 @@ export function buildOneBotAdapterPreset(
       reversePath,
       authHeaderFormat: "query_or_bearer",
       notes: "NapCatQQ OneBot v11 WebSocket adapter preset"
+    };
+  }
+
+  if (implementation === "snowluma") {
+    const defaultPort = mode === "forward-ws" ? 3001 : 8080;
+    const port = options?.port ?? defaultPort;
+    return {
+      implementation,
+      mode,
+      defaultPort,
+      wsUrl:
+        mode === "forward-ws"
+          ? `ws://${host}:${port}`
+          : `ws://${host}:${port}${reversePath}`,
+      reversePath,
+      authHeaderFormat: "query_or_bearer",
+      notes: "SnowLuma / NapCat-compatible OneBot v11 WebSocket adapter preset (WebUI default port 5099)"
     };
   }
 
@@ -706,6 +743,54 @@ export function parseOneBotEvent(raw: unknown): OneBotInboundMessageEvent | null
   };
 }
 
+export function parseOneBotNoticeEvent(raw: unknown): OneBotNoticePokeEvent | null {
+  if (typeof raw !== "object" || raw === null) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj["post_type"] !== "notice" || obj["notice_type"] !== "notify" || obj["sub_type"] !== "poke") {
+    return null;
+  }
+  if (obj["user_id"] === undefined || obj["user_id"] === null) {
+    return null;
+  }
+  if (obj["target_id"] === undefined || obj["target_id"] === null) {
+    return null;
+  }
+  return {
+    post_type: "notice",
+    notice_type: "notify",
+    sub_type: "poke",
+    self_id:
+      typeof obj["self_id"] === "string" || typeof obj["self_id"] === "number"
+        ? obj["self_id"]
+        : undefined,
+    user_id: String(obj["user_id"]),
+    target_id: String(obj["target_id"]),
+    group_id:
+      obj["group_id"] !== undefined && obj["group_id"] !== null
+        ? String(obj["group_id"])
+        : undefined,
+    time: typeof obj["time"] === "number" ? obj["time"] : undefined
+  };
+}
+
+export function isOneBotActionUnsupportedError(res: OneBotActionResponse | undefined | null): boolean {
+  if (!res) return false;
+  if (res.retcode === 1404 || res.retcode === 404) {
+    return true;
+  }
+  const text = `${res.message ?? ""} ${res.wording ?? ""}`.toLowerCase();
+  return (
+    text.includes("unsupported") ||
+    text.includes("not supported") ||
+    text.includes("not found") ||
+    text.includes("neronet_action_disabled") ||
+    text.includes("disabled") ||
+    text.includes("unknown action")
+  );
+}
+
 export function buildOneBotSendPrivateMsgAction(
   userId: string,
   message: string | OneBotMessageSegment[],
@@ -734,6 +819,191 @@ export function buildOneBotSendGroupMsgAction(
     },
     echo
   };
+}
+
+export function buildOneBotGetSupportedActionsAction(echo?: string): OneBotActionPayload<"get_supported_actions", Record<string, never>> {
+  return { action: "get_supported_actions", params: {}, echo };
+}
+
+export function buildOneBotGetGroupListAction(echo?: string): OneBotActionPayload<"get_group_list", Record<string, never>> {
+  return { action: "get_group_list", params: {}, echo };
+}
+
+export function buildOneBotGetGroupMemberInfoAction(
+  groupId: string,
+  userId: string,
+  noCache = false,
+  echo?: string
+): OneBotActionPayload<"get_group_member_info", { group_id: string; user_id: string; no_cache: boolean }> {
+  return {
+    action: "get_group_member_info",
+    params: { group_id: groupId, user_id: userId, no_cache: noCache },
+    echo
+  };
+}
+
+export function buildOneBotGetGroupNoticeAction(
+  groupId: string,
+  echo?: string
+): OneBotActionPayload<"_get_group_notice", { group_id: string }> {
+  return { action: "_get_group_notice", params: { group_id: groupId }, echo };
+}
+
+/**
+ * Text-only group notice action (no image parameter) for full compatibility with NeroNet & NapCat.
+ */
+export function buildOneBotSendGroupNoticeAction(
+  groupId: string,
+  content: string,
+  echo?: string
+): OneBotActionPayload<"_send_group_notice", { group_id: string; content: string }> {
+  return {
+    action: "_send_group_notice",
+    params: { group_id: groupId, content },
+    echo
+  };
+}
+
+export function buildOneBotDelGroupNoticeAction(
+  groupId: string,
+  noticeId: string,
+  echo?: string
+): OneBotActionPayload<"_del_group_notice", { group_id: string; notice_id: string }> {
+  return {
+    action: "_del_group_notice",
+    params: { group_id: groupId, notice_id: noticeId },
+    echo
+  };
+}
+
+export function buildOneBotGetEssenceMsgListAction(
+  groupId: string,
+  echo?: string
+): OneBotActionPayload<"get_essence_msg_list", { group_id: string }> {
+  return { action: "get_essence_msg_list", params: { group_id: groupId }, echo };
+}
+
+export function buildOneBotSetInputStatusAction(
+  userId: string,
+  eventType = 1,
+  echo?: string
+): OneBotActionPayload<"set_input_status", { user_id: string; event_type: number }> {
+  return { action: "set_input_status", params: { user_id: userId, event_type: eventType }, echo };
+}
+
+export function buildOneBotMarkPrivateMsgAsReadAction(
+  userId: string,
+  echo?: string
+): OneBotActionPayload<"mark_private_msg_as_read", { user_id: string }> {
+  return { action: "mark_private_msg_as_read", params: { user_id: userId }, echo };
+}
+
+export function buildOneBotMarkGroupMsgAsReadAction(
+  groupId: string,
+  echo?: string
+): OneBotActionPayload<"mark_group_msg_as_read", { group_id: string }> {
+  return { action: "mark_group_msg_as_read", params: { group_id: groupId }, echo };
+}
+
+export function buildOneBotMarkMsgAsReadAction(
+  messageId: string | number,
+  echo?: string
+): OneBotActionPayload<"mark_msg_as_read", { message_id: string | number }> {
+  return { action: "mark_msg_as_read", params: { message_id: messageId }, echo };
+}
+
+export function buildOneBotSetGroupReactionAction(
+  groupId: string,
+  messageId: string | number,
+  code: string,
+  isAdd = true,
+  echo?: string
+): OneBotActionPayload<"set_group_reaction", { group_id: string; message_id: string | number; code: string; is_add: boolean }> {
+  return {
+    action: "set_group_reaction",
+    params: { group_id: groupId, message_id: messageId, code, is_add: isAdd },
+    echo
+  };
+}
+
+export function buildOneBotSetMsgEmojiLikeAction(
+  messageId: string | number,
+  emojiId: string,
+  set = true,
+  echo?: string
+): OneBotActionPayload<"set_msg_emoji_like", { message_id: string | number; emoji_id: string; set: boolean }> {
+  return {
+    action: "set_msg_emoji_like",
+    params: { message_id: messageId, emoji_id: emojiId, set },
+    echo
+  };
+}
+
+export function buildOneBotFetchCustomFaceAction(
+  count = 48,
+  echo?: string
+): OneBotActionPayload<"fetch_custom_face", { count: number }> {
+  return { action: "fetch_custom_face", params: { count }, echo };
+}
+
+export function buildOneBotSendCustomFaceAction(
+  target: { groupId?: string; userId?: string; file: string },
+  echo?: string
+): OneBotActionPayload<"send_custom_face", { group_id?: string; user_id?: string; file: string }> {
+  return {
+    action: "send_custom_face",
+    params: {
+      ...(target.groupId ? { group_id: target.groupId } : {}),
+      ...(target.userId ? { user_id: target.userId } : {}),
+      file: target.file
+    },
+    echo
+  };
+}
+
+export function buildOneBotGroupPokeAction(
+  groupId: string,
+  userId: string,
+  echo?: string
+): OneBotActionPayload<"group_poke", { group_id: string; user_id: string }> {
+  return { action: "group_poke", params: { group_id: groupId, user_id: userId }, echo };
+}
+
+export function buildOneBotFriendPokeAction(
+  userId: string,
+  echo?: string
+): OneBotActionPayload<"friend_poke", { user_id: string }> {
+  return { action: "friend_poke", params: { user_id: userId }, echo };
+}
+
+export function buildOneBotSetGroupBanAction(
+  groupId: string,
+  userId: string,
+  durationSec: number,
+  echo?: string
+): OneBotActionPayload<"set_group_ban", { group_id: string; user_id: string; duration: number }> {
+  return {
+    action: "set_group_ban",
+    params: { group_id: groupId, user_id: userId, duration: Math.max(0, Math.floor(durationSec)) },
+    echo
+  };
+}
+
+export function buildOneBotSetGroupWholeBanAction(
+  groupId: string,
+  enable: boolean,
+  echo?: string
+): OneBotActionPayload<"set_group_whole_ban", { group_id: string; enable: boolean }> {
+  return { action: "set_group_whole_ban", params: { group_id: groupId, enable }, echo };
+}
+
+export function buildOneBotSetGroupCardAction(
+  groupId: string,
+  userId: string,
+  card: string,
+  echo?: string
+): OneBotActionPayload<"set_group_card", { group_id: string; user_id: string; card: string }> {
+  return { action: "set_group_card", params: { group_id: groupId, user_id: userId, card }, echo };
 }
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -943,6 +1213,7 @@ function attachWsFrameReader(
 
 export interface OneBotWsBridgeHandlers {
   onMessage?: (event: OneBotInboundMessageEvent) => void | Promise<void>;
+  onNotice?: (event: OneBotNoticePokeEvent) => void | Promise<void>;
   onRawFrame?: (json: unknown) => void;
   onError?: (error: Error) => void;
   onOpen?: () => void;
@@ -951,9 +1222,15 @@ export interface OneBotWsBridgeHandlers {
   autoReconnect?: boolean;
 }
 
+interface PendingOneBotEcho {
+  resolve: (res: OneBotActionResponse) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 /**
  * Zero-dependency RFC 6455 WebSocket transport supporting both OneBot `forward-ws`
- * (client connecting to NapCatQQ/Lagrange.Core/NeroNet) and `reverse-ws` (local HTTP upgrade server).
+ * (client connecting to NapCatQQ/SnowLuma/Lagrange.Core/NeroNet) and `reverse-ws` (local HTTP upgrade server).
  */
 export class OneBotWsBridge {
   private readonly config: OneBotConnectionConfig;
@@ -967,6 +1244,8 @@ export class OneBotWsBridge {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private readonly pendingEchoes = new Map<string, PendingOneBotEcho>();
+  private echoSeq = 0;
 
   constructor(
     config: OneBotConnectionConfig,
@@ -1072,6 +1351,54 @@ export class OneBotWsBridge {
     this.sendFn(JSON.stringify(action));
   }
 
+  /**
+   * Sends a OneBot v11 action frame with a unique `echo` correlation ID and awaits
+   * its structured response without blocking concurrent inbound message frames.
+   */
+  callAction<TData = unknown>(
+    action: string,
+    params: Record<string, unknown> = {},
+    timeoutMs = 8_000
+  ): Promise<OneBotActionResponse<TData>> {
+    if (!this.connected || this.sendFn === null) {
+      return Promise.reject(new Error("OneBotWsBridge is not connected."));
+    }
+    this.echoSeq += 1;
+    const echo = `pmx-echo-${Date.now()}-${this.echoSeq}`;
+    const effectiveTimeout = Math.max(200, Math.floor(timeoutMs));
+
+    return new Promise<OneBotActionResponse<TData>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingEchoes.delete(echo);
+        reject(new Error(`OneBot action "${action}" timed out after ${effectiveTimeout}ms.`));
+      }, effectiveTimeout);
+      if (typeof timer.unref === "function") {
+        timer.unref();
+      }
+      this.pendingEchoes.set(echo, {
+        resolve: (res) => resolve(res as OneBotActionResponse<TData>),
+        reject,
+        timer
+      });
+
+      try {
+        this.sendFn!(JSON.stringify({ action, params, echo }));
+      } catch (err) {
+        clearTimeout(timer);
+        this.pendingEchoes.delete(echo);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  private rejectAllPendingEchoes(reason: string): void {
+    for (const [echo, entry] of this.pendingEchoes.entries()) {
+      clearTimeout(entry.timer);
+      this.pendingEchoes.delete(echo);
+      entry.reject(new Error(reason));
+    }
+  }
+
   private handleIncomingText(rawText: string): void {
     let parsed: unknown;
     try {
@@ -1080,9 +1407,48 @@ export class OneBotWsBridge {
       return;
     }
     this.handlers.onRawFrame?.(parsed);
+
+    // 1. Resolve correlated `callAction` echo frames immediately.
+    if (typeof parsed === "object" && parsed !== null) {
+      const obj = parsed as Record<string, unknown>;
+      const echo = typeof obj["echo"] === "string" ? obj["echo"] : undefined;
+      if (echo && this.pendingEchoes.has(echo)) {
+        const pending = this.pendingEchoes.get(echo)!;
+        clearTimeout(pending.timer);
+        this.pendingEchoes.delete(echo);
+        pending.resolve({
+          status: typeof obj["status"] === "string" ? obj["status"] : "ok",
+          retcode: typeof obj["retcode"] === "number" ? obj["retcode"] : 0,
+          data: obj["data"],
+          message: typeof obj["message"] === "string" ? obj["message"] : undefined,
+          wording: typeof obj["wording"] === "string" ? obj["wording"] : undefined,
+          echo
+        });
+        return;
+      }
+    }
+
+    // 2. Dispatch notice poke events asynchronously.
+    const notice = parseOneBotNoticeEvent(parsed);
+    if (notice !== null) {
+      void Promise.resolve(this.handlers.onNotice?.(notice)).catch((err) => {
+        this.handlers.onError?.(err instanceof Error ? err : new Error(String(err)));
+      });
+      return;
+    }
+
+    // 3. Dispatch inbound message events while dropping self-loopback echoes.
     const event = parseOneBotEvent(parsed);
     if (event !== null) {
-      void this.handlers.onMessage?.(event);
+      if (
+        event.post_type === "message_sent" ||
+        (event.self_id !== undefined && String(event.user_id) === String(event.self_id))
+      ) {
+        return;
+      }
+      void Promise.resolve(this.handlers.onMessage?.(event)).catch((err) => {
+        this.handlers.onError?.(err instanceof Error ? err : new Error(String(err)));
+      });
     }
   }
 
@@ -1151,6 +1517,7 @@ export class OneBotWsBridge {
             this.activeClosers.delete(wire.close);
             this.connected = false;
             this.sendFn = null;
+            this.rejectAllPendingEchoes("OneBot WebSocket connection closed.");
             this.handlers.onClose?.();
             this.scheduleForwardReconnect();
           },
@@ -1299,6 +1666,7 @@ export class OneBotWsBridge {
     this.clearHeartbeatTimer();
     this.connected = false;
     this.sendFn = null;
+    this.rejectAllPendingEchoes("OneBotWsBridge closed.");
 
     for (const closer of Array.from(this.activeClosers)) {
       try {

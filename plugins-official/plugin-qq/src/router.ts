@@ -220,6 +220,7 @@ export interface QqInboundMessage {
   segments?: OneBotMessageSegment[];
   botQqId?: string;
   senderNickname?: string;
+  senderRole?: "owner" | "admin" | "member";
   timestamp?: number;
   mentionsBot?: boolean;
   isLoopback?: boolean;
@@ -629,6 +630,10 @@ export class QqMessageRouter {
           ? String(event.self_id)
           : this.config.botQqId,
       senderNickname: event.sender?.card || event.sender?.nickname,
+      senderRole:
+        event.sender?.role === "owner" || event.sender?.role === "admin"
+          ? event.sender.role
+          : "member",
       timestamp:
         event.time !== undefined ? event.time * 1000 : Date.now()
     });
