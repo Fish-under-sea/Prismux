@@ -6,12 +6,18 @@ import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
 import { useComposerMenuState } from "./useComposerMenuState";
-import { ComposerPermissionsSection, type RuntimeModeOption } from "./ComposerFooterControls";
+import {
+  ChiefExclusivePermissionsCard,
+  ComposerPermissionsSection,
+  type ChiefWorkspaceExclusiveMode,
+  type RuntimeModeOption,
+} from "./ComposerFooterControls";
 
 export const CompactComposerControlsMenu = memo(function CompactComposerControlsMenu(props: {
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   showPermissions: boolean;
+  chiefWorkspaceMode?: ChiefWorkspaceExclusiveMode | undefined;
   size?: "sm" | "xs";
   /** Close the portaled popup when its trigger hides. */
   hidden?: boolean;
@@ -44,11 +50,17 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
       </MenuTrigger>
       <MenuPopup align="start" {...composerFloatingLayerProps}>
         {props.showPermissions ? (
-          <ComposerPermissionsSection
-            runtimeMode={props.runtimeMode}
-            runtimeModeOptions={props.runtimeModeOptions}
-            onRuntimeModeChange={props.onRuntimeModeChange}
-          />
+          props.chiefWorkspaceMode ? (
+            <ChiefExclusivePermissionsCard
+              secretaryName={props.chiefWorkspaceMode.secretaryName}
+            />
+          ) : (
+            <ComposerPermissionsSection
+              runtimeMode={props.runtimeMode}
+              runtimeModeOptions={props.runtimeModeOptions}
+              onRuntimeModeChange={props.onRuntimeModeChange}
+            />
+          )
         ) : null}
       </MenuPopup>
     </Menu>

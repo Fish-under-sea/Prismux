@@ -251,7 +251,10 @@ export function makeAntigravityAcpAdapterFlavor(
     capabilities: AntigravityProviderCapabilitiesV2,
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
+    // Use immutable `gateway` MCP tool exposure (`DIRECT_TOOLS` + `tool_search` + `prismux_invoke`)
+    // so `tools/list` stays compact & 100% static across turns (preserving Prompt Cache).
     mcpOverHttp: true,
+    deferMcpTools: "gateway",
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({

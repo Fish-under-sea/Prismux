@@ -34,6 +34,20 @@ export function isChiefWorkspaceCwd(cwd: string | null | undefined): boolean {
   );
 }
 
+/**
+ * Extracts the human-readable Chief Secretary display name from a Chief workspace project title
+ * (e.g. `"区区的工作区"` -> `"区区"`), falling back to `"主秘书"`.
+ */
+export function extractChiefSecretaryName(projectTitle: string | null | undefined): string {
+  const trimmed = (projectTitle ?? "").trim();
+  if (trimmed.length === 0) return "主秘书";
+  if (trimmed.endsWith("的工作区")) {
+    const stripped = trimmed.slice(0, -"的工作区".length).trim();
+    if (stripped.length > 0) return stripped;
+  }
+  return trimmed;
+}
+
 const READONLY_KINDS = new Set(["read", "search", "think"]);
 
 interface RiskPatternRule {
@@ -43,6 +57,14 @@ interface RiskPatternRule {
   readonly pattern: RegExp;
 }
 
+/**
+ * Strictly catastrophic / irreversible operations that MUST pause in Chief Secretary
+ * bounded-autonomy mode and request confirmation from the owner (Desktop + QQ DM).
+ *
+ * Routine workspace reads, searches, builds, tests, normal edits, local feature branch ops,
+ * regenerable build-cache cleanups (`dist`/`node_modules`/`.work`/temp), and Prismux MCP
+ * orchestration MUST NEVER match these rules.
+ */
 const EXTREME_RISK_COMMAND_RULES: ReadonlyArray<RiskPatternRule> = [
   {
     category: "system_or_disk",
@@ -60,10 +82,10 @@ const EXTREME_RISK_COMMAND_RULES: ReadonlyArray<RiskPatternRule> = [
   },
   {
     category: "irreversible_git",
-    summaryZh: "不可逆 Git 覆盖 / 强推 / 清空操作",
-    reasonZh: "检测到不可逆 Git 操作（force push / reset --hard / clean -fdx / 删除远程分支），可能丢失未提交或远端历史。",
+    summaryZh: "不可逆 Git 强推 / 硬重置 / 清空忽略文件",
+    reasonZh: "检测到不可逆 Git 操作（force push / reset --hard / clean -fdx / 强删主干分支），可能永久丢失历史或本地环境配置。",
     pattern:
-      /\bgit\s+(?:push\b[^\n]*(?:--force\b|-f\b|--force-with-lease\b|--delete\b)|reset\s+--hard\b|clean\s+-[a-z]*f[a-z]*d|\bbranch\s+-D\b)/i,
+      /\bgit\s+(?:push\b[^\n]*(?:--force\b|-f\b|--force-with-lease\b|--delete\b)|reset\s+--hard\b|clean\s+(?:-[a-z]*f[a-z]*x|-[a-z]*x[a-z]*f)\b|branch\s+-D\s+(?:main|master|production|release)\b)/i,
   },
   {
     category: "destructive_database",
@@ -83,8 +105,119 @@ const EXTREME_RISK_COMMAND_RULES: ReadonlyArray<RiskPatternRule> = [
 const SENSITIVE_PATH_PATTERN =
   /(?:~[\\/]|[/\\])(?:\.prismux[/\\](?:credentials|data[/\\]memory\.db|chief)|\.ssh[/\\]|\.gitconfig\b|\.git-credentials\b|\.npmrc\b)|\\AppData\\Local\\Programs\\Prismux\b|\/etc\/(?:passwd|shadow|sudoers)\b|C:\\Windows\\System32\b/i;
 
-const DESTRUCTIVE_VERB_PATTERN =
-  /\b(?:rm|del|erase|unlink|remove|delete|rmdir|truncate|wipe|overwrite|clear|destroy|format|mv|move)\b|删除|清空|覆写|移除/i;
+/** Benign Windows system executables under System32 that are routinely invoked for read-only / shell execution. */
+const BENIGN_SYSTEM32_EXEC_RE =
+  /C:\\Windows\\System32\\(?:WindowsPowerShell\\v1\.0\\powershell\.exe|cmd\.exe|wbem\\wmic\.exe|tasklist\.exe|where\.exe|findstr\.exe|ipconfig\.exe|systeminfo\.exe|netstat\.exe|chcp\.com)\b/gi;
+
+/** Explicit shell write / delete / overwrite / ACL verbs required before flagging a sensitive path inside `execute`. */
+const SHELL_MUTATION_VERB_PATTERN =
+  /(?:^|[\s;&|(])(?:rm|rmdir|rd|del|erase|unlink|shred|truncate|mv|move|cp|copy|tee|chmod|chown|icacls|takeown|Remove-Item|Set-Content|Out-File|Add-Content|Clear-Content|Move-Item|Rename-Item|Copy-Item|New-Item|Set-Acl)\b|(?:^|[^0-9])>{1,2}\s*\S/i;
+
+/** Strictly read-only inspection / search / commit-message command prefixes that never execute destructive sub-payloads. */
+const SAFE_READONLY_SEGMENT_PREFIX_RE =
+  /^(?:git\s+(?:grep|log|show|diff|status|rev-parse|describe|tag\s+-l|branch(?:\s+(?:--list|-a|-r|-v|--all|--remotes|--verbose))*\s*$|commit\s+[^\n]*-m\b)|(?:rg|grep|egrep|fgrep|findstr|Select-String|Get-Content|Get-ChildItem|Get-Item|Get-CimInstance|Get-WmiObject|Get-ComputerInfo|Get-Process|Get-Service|Get-PSDrive|Get-Volume|Get-NetIPAddress|ls|dir|cat|type|head|tail|wc|pwd|whoami|hostname|systeminfo|uname|df|free|echo|Write-Output|Write-Host)\b)/i;
+
+/** Harmless regenerable build/cache leaf directories safe for local recursive cleanup. */
+const HARMLESS_BUILD_CACHE_DIR_NAMES = new Set([
+  "dist",
+  "build",
+  ".turbo",
+  ".next",
+  ".nuxt",
+  ".vite",
+  ".cache",
+  ".work",
+  "coverage",
+  "node_modules",
+  "__pycache__",
+  ".pytest_cache",
+  "target/debug",
+  "target/release",
+]);
+
+function isHarmlessRecursiveDeleteSegment(segment: string): boolean {
+  const trimmed = segment.trim();
+  // Match `rm -rf <targets...>`
+  const rmMatch =
+    /^rm\s+(?:(?:-[a-z]+|--recursive|--force)\s+)+(.+)$/i.exec(trimmed);
+  // Match `Remove-Item [-Path] <target> -Recurse -Force` (either flag order)
+  const psMatch =
+    /^Remove-Item\b(?:\s+-LiteralPath|\s+-Path)?\s+["']?([^\s"';&|]+)["']?\s+(?:-[a-z]+\s*)+$/i.exec(
+      trimmed,
+    );
+
+  const rawTargets = rmMatch
+    ? rmMatch[1]!.trim().split(/\s+/).filter((tok) => !tok.startsWith("-"))
+    : psMatch
+      ? [psMatch[1]!.trim()]
+      : null;
+
+  if (!rawTargets || rawTargets.length === 0) return false;
+
+  return rawTargets.every((rawTarget) => {
+    const cleaned = rawTarget.replace(/^["']|["']$/g, "").replaceAll("\\", "/").replace(/\/+$/, "");
+    if (!cleaned || cleaned.includes("..") || cleaned.includes("*")) return false;
+    // Allow explicit temp scratch subpaths (must be a child under $env:TEMP or /tmp, never temp root itself)
+    if (
+      /^(?:\$env:TEMP|\$\{?TMPDIR\}?|\/tmp)\/[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/i.test(cleaned)
+    ) {
+      return true;
+    }
+    // Never allow absolute paths or drive roots for build-cache allowlist
+    if (cleaned.startsWith("/") || cleaned.startsWith("~") || /^[a-z]:/i.test(cleaned)) {
+      return false;
+    }
+    const normalizedRel = cleaned.replace(/^\.\//, "");
+    if (HARMLESS_BUILD_CACHE_DIR_NAMES.has(normalizedRel)) {
+      return true;
+    }
+    // Also allow monorepo subpackage build output like `apps/web/dist` or `packages/shared/dist`
+    const lastSeg = normalizedRel.split("/").pop() ?? "";
+    return (
+      /^(?:apps|packages|plugins-official)\/[A-Za-z0-9._-]+\/(?:dist|build|\.turbo|coverage|\.vite|node_modules)$/.test(
+        normalizedRel,
+      ) && HARMLESS_BUILD_CACHE_DIR_NAMES.has(lastSeg)
+    );
+  });
+}
+
+function splitShellCommandSegments(commandText: string): string[] {
+  const segments: string[] = [];
+  let buf = "";
+  let inSingle = false;
+  let inDouble = false;
+
+  for (let i = 0; i < commandText.length; i += 1) {
+    const ch = commandText[i]!;
+    const next = commandText[i + 1];
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      buf += ch;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      buf += ch;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      if (ch === "\n" || ch === ";") {
+        if (buf.trim()) segments.push(buf.trim());
+        buf = "";
+        continue;
+      }
+      if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) {
+        if (buf.trim()) segments.push(buf.trim());
+        buf = "";
+        i += 1;
+        continue;
+      }
+    }
+    buf += ch;
+  }
+  if (buf.trim()) segments.push(buf.trim());
+  return segments;
+}
 
 function extractRawInputText(rawInput: unknown): {
   readonly commandText: string;
@@ -133,9 +266,10 @@ function extractRawInputText(rawInput: unknown): {
 
 /**
  * Deterministic 0-token extreme high-risk classifier for Chief Secretary Dedicated Mode
- * (`秘书区专用模式`). Normal workspace operations, Prismux MCP orchestration, reads, edits,
- * builds, tests, and subagent launches return `{ isExtremeHighRisk: false }` (auto-allowed).
- * ONLY genuinely catastrophic / irreversible / credential-destructive actions trigger approval.
+ * (`<秘书名> · 智行护航`). Normal workspace operations, Prismux MCP orchestration, reads,
+ * searches, edits, builds, tests, local cache cleanups, and subagent launches return
+ * `{ isExtremeHighRisk: false }` (auto-allowed). ONLY genuinely catastrophic / irreversible /
+ * credential-destructive actions trigger approval (Desktop + QQ DM).
  */
 export function assessExtremeHighRiskOperation(
   input: ChiefExtremeRiskInput,
@@ -175,27 +309,46 @@ export function assessExtremeHighRiskOperation(
     return { isExtremeHighRisk: false };
   }
 
-  const commandSurface = [raw.commandText, detail, title].filter(Boolean).join("\n");
-  for (const rule of EXTREME_RISK_COMMAND_RULES) {
-    if (rule.pattern.test(commandSurface)) {
-      return {
-        isExtremeHighRisk: true,
-        category: rule.category,
-        summaryZh: rule.summaryZh,
-        reasonZh: rule.reasonZh,
-      };
+  // Evaluate shell commands segment-by-segment so read-only queries (`git grep "DROP TABLE"`,
+  // `git commit -m "fix rm -rf"`, `Get-ComputerInfo`) and harmless build-cache cleanups
+  // (`rm -rf dist`) NEVER trigger false-positive QQ approval prompts.
+  const primaryCommand = raw.commandText || detail || title;
+  const segments = splitShellCommandSegments(primaryCommand);
+
+  for (const segment of segments) {
+    if (SAFE_READONLY_SEGMENT_PREFIX_RE.test(segment) && !/[`|]|\$\(/.test(segment)) {
+      continue;
+    }
+    if (isHarmlessRecursiveDeleteSegment(segment)) {
+      continue;
+    }
+    for (const rule of EXTREME_RISK_COMMAND_RULES) {
+      if (rule.pattern.test(segment)) {
+        return {
+          isExtremeHighRisk: true,
+          category: rule.category,
+          summaryZh: rule.summaryZh,
+          reasonZh: rule.reasonZh,
+        };
+      }
     }
   }
 
-  // Deleting or overwriting sensitive core directories / credentials / Prismux install
-  const pathSurface = [raw.pathText, raw.commandText, detail, title].filter(Boolean).join("\n");
-  const isMutation =
-    kind === "delete" ||
-    kind === "edit" ||
-    kind === "move" ||
-    kind === "execute" ||
-    DESTRUCTIVE_VERB_PATTERN.test(commandSurface);
-  if (isMutation && SENSITIVE_PATH_PATTERN.test(pathSurface)) {
+  // Deleting or overwriting sensitive core directories / credentials / Prismux install.
+  // For `execute`, require an actual mutating shell verb (reading `~/.gitconfig` or invoking
+  // `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe` is NOT a mutation!).
+  const sanitizedCommandSurface = primaryCommand.replace(BENIGN_SYSTEM32_EXEC_RE, "");
+  const pathSurface = [raw.pathText, sanitizedCommandSurface, detail, title]
+    .filter(Boolean)
+    .join("\n")
+    .replace(BENIGN_SYSTEM32_EXEC_RE, "");
+
+  const isFileMutationKind = kind === "delete" || kind === "edit" || kind === "move";
+  const isShellMutation =
+    (kind === "execute" || kind === "command" || kind === "" || kind === "other") &&
+    SHELL_MUTATION_VERB_PATTERN.test(sanitizedCommandSurface);
+
+  if ((isFileMutationKind || isShellMutation) && SENSITIVE_PATH_PATTERN.test(pathSurface)) {
     // Allow Chief to read/edit its own AGENTS.md safely without triggering credential alarm
     const touchesOnlyChiefAgentsMd =
       /\.prismux[/\\]chief[/\\]agents\.md\b/i.test(pathSurface) &&

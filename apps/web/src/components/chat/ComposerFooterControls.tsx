@@ -1,7 +1,7 @@
 import type { ModelSelection, ProviderInstanceId, RuntimeMode } from "@prismux/core-contracts";
 import { createModelSelection } from "@prismux/core-shared/model";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronDownIcon, LockIcon } from "lucide-react";
+import { CheckCircle2Icon, ChevronDownIcon, LockIcon, ShieldAlertIcon, ShieldCheckIcon } from "lucide-react";
 import { type ComponentProps, memo, useId, useRef } from "react";
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
@@ -20,6 +20,81 @@ import {
 } from "./runtimeModeConfig";
 import { useComposerMenuState } from "./useComposerMenuState";
 
+export interface ChiefWorkspaceExclusiveMode {
+  readonly secretaryName: string;
+}
+
+export function formatChiefExclusiveModeTitle(secretaryName: string): string {
+  const clean = secretaryName.trim() || "主秘书";
+  return `${clean} · 智行护航`;
+}
+
+/**
+ * Dedicated Chief Secretary permission popover card (completely independent from
+ * regular project workspaces' 3 generic permission radio options).
+ */
+export function ChiefExclusivePermissionsCard(props: {
+  readonly secretaryName: string;
+}) {
+  const modeTitle = formatChiefExclusiveModeTitle(props.secretaryName);
+  return (
+    <div
+      data-chief-exclusive-permissions="true"
+      className="flex w-full min-w-72 flex-col gap-2 p-2"
+    >
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <span className="font-medium text-[11px] text-muted-foreground">
+          主秘书专属权限 · 独立于普通项目
+        </span>
+        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 font-medium text-[10px] text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-400/15 dark:text-emerald-300">
+          <span className="size-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+          已启用
+        </span>
+      </div>
+
+      <div className="rounded-xl border border-emerald-500/28 bg-emerald-500/[0.07] px-3 py-2.5 dark:border-emerald-400/24 dark:bg-emerald-400/[0.08]">
+        <div className="flex items-center gap-2 text-emerald-700 text-sm font-semibold dark:text-emerald-300">
+          <ShieldCheckIcon aria-hidden="true" className="size-4 shrink-0" />
+          <span className="truncate">{modeTitle}</span>
+        </div>
+        <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
+          有界完全访问：常规事务顺畅直行，仅极度高危操作自动暂停并向主人 QQ 推送审批。
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-1.5 px-0.5 pt-0.5">
+        <div className="flex items-start gap-2 rounded-lg bg-foreground/[0.03] px-2.5 py-2 dark:bg-white/[0.03]">
+          <CheckCircle2Icon
+            aria-hidden="true"
+            className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-foreground text-xs">日常免打扰直行</div>
+            <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+              读写代码、系统状态查询、构建测试、清理本地缓存与派发子代理编排全部自动放行。
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-start gap-2 rounded-lg bg-amber-500/[0.06] px-2.5 py-2 dark:bg-amber-400/[0.07]">
+          <ShieldAlertIcon
+            aria-hidden="true"
+            className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="font-medium text-amber-700 text-xs dark:text-amber-300">
+              仅极度高危拦截并推送 QQ 审批
+            </div>
+            <div className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
+              不可逆磁盘/系统破坏、递归强删非缓存目录、Git 强推/硬重置、清库 SQL、公开发布或篡改核心凭据。
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export type RuntimeModeOption = {
   mode: RuntimeMode;
   disabledReason?: string;
@@ -35,6 +110,8 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   emphasized?: boolean;
   /** Locks permissions to read-only inside BTW side-question tabs (hides `full-access` toggle). */
   readOnlyBtwLock?: boolean;
+  /** Chief Secretary workspace exclusive bounded-autonomy mode (replaces generic 3-mode menu). */
+  chiefWorkspaceMode?: ChiefWorkspaceExclusiveMode | undefined;
   onRuntimeModeChange: (mode: RuntimeMode) => void;
 }) {
   const gt = useGT();
@@ -71,6 +148,73 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
           旁路提问（BTW）已锁定为只读安全模式（approval-required），仅允许查代码与只读命令，禁止修改工作区文件。
         </TooltipPopup>
       </Tooltip>
+    );
+  }
+
+  if (props.chiefWorkspaceMode) {
+    if (accessDisplay === "hidden") return null;
+    const modeTitle = formatChiefExclusiveModeTitle(props.chiefWorkspaceMode.secretaryName);
+    const chiefTooltip = `${modeTitle}（主秘书专属）：常规操作自动直行，仅极度高危操作暂停并同步推送 QQ 审批。`;
+    return (
+      <Menu
+        open={open}
+        onOpenChange={setOpen}
+        onOpenChangeComplete={(isOpen) =>
+          focusRequestedPermission(isOpen, permissionsChipRef.current)
+        }
+      >
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <MenuTrigger
+                render={
+                  <ComposerControl
+                    ref={permissionsChipRef}
+                    data-composer-shortcut="composer.mode"
+                    data-composer-permission-shield="true"
+                    data-chief-exclusive-mode="true"
+                    data-permission-mode="full-access"
+                    size={size}
+                    className="gap-1 px-1.5 text-emerald-600 hover:bg-emerald-500/12 hover:text-emerald-700 data-popup-open:bg-emerald-500/14 dark:text-emerald-400 dark:hover:text-emerald-300"
+                    aria-label={modeTitle}
+                  />
+                }
+              />
+            }
+          >
+            <ComposerControlIcon
+              icon={ShieldCheckIcon}
+              size={size}
+              className="text-emerald-600 dark:text-emerald-400"
+            />
+            <span
+              data-composer-control-label
+              className={cn(
+                accessDisplay === "icon" ? "sr-only" : "text-xs font-medium",
+                "text-emerald-700 dark:text-emerald-300",
+              )}
+            >
+              {modeTitle}
+            </span>
+            <ChevronDownIcon
+              aria-hidden="true"
+              data-composer-control-chevron
+              className="size-3 opacity-70"
+            />
+          </TooltipTrigger>
+          <TooltipPopup side="top">{chiefTooltip}</TooltipPopup>
+        </Tooltip>
+        <MenuPopup
+          side="top"
+          align="start"
+          className="w-[min(21rem,calc(100vw-1.5rem))] p-0.5"
+          {...composerFloatingLayerProps}
+        >
+          <ChiefExclusivePermissionsCard
+            secretaryName={props.chiefWorkspaceMode.secretaryName}
+          />
+        </MenuPopup>
+      </Menu>
     );
   }
   const runtimeModeOption =

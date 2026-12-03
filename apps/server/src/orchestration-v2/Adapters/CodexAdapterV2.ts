@@ -726,13 +726,20 @@ function permissionsResponseFromDecision(input: {
   readonly decision: ProviderApprovalDecision;
   readonly permissions: CodexSchema.PermissionsRequestApprovalParams["permissions"];
 }): CodexSchema.PermissionsRequestApprovalResponse {
-  if (input.decision !== "accept" && input.decision !== "acceptForSession") {
+  if (
+    input.decision !== "accept" &&
+    input.decision !== "acceptForSession" &&
+    input.decision !== "acceptAlways"
+  ) {
     return { permissions: {}, scope: "turn" };
   }
 
   return {
     permissions: input.permissions,
-    scope: input.decision === "acceptForSession" ? "session" : "turn",
+    scope:
+      input.decision === "acceptForSession" || input.decision === "acceptAlways"
+        ? "session"
+        : "turn",
   };
 }
 
@@ -2148,6 +2155,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
+        // Freeze Turn-1 developer-context prompt/preview/device intent per native thread so
+        // Turn 2+ never mutates `additionalContext` based on ephemeral prompt keywords (which
+        // forces Codex to re-inject developer instructions and drops Prompt Cache to 0%).
+        const frozenContextIntentByThread = new Map<
+          string,
+          {
+            readonly prompt: string;
+            readonly hasOpenPreview: boolean;
+            readonly hasOpenDeviceSession: boolean;
+            readonly hasLinkedEnvironments: boolean;
+          }
+        >();
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
         // Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
@@ -6352,6 +6371,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
 
             const requestKind = providerRequestKindFromPermissions(payload.permissions);
+            const allowance = sessionAllowance(payload.threadId, context);
+            if (allowance.has(requestKind)) {
+              return permissionsResponseFromDecision({
+                decision: "acceptForSession",
+                permissions: payload.permissions,
+              });
+            }
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
               nativeItemId: payload.itemId,
@@ -6395,6 +6421,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               ),
             );
+            if (resolved === "acceptForSession" || resolved === "acceptAlways") {
+              allowance.add(requestKind);
+            }
             return permissionsResponseFromDecision({
               decision: resolved,
               permissions: payload.permissions,
@@ -7902,6 +7931,33 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 withAppServerDeadline("config/read"),
               );
+            const existingIntent = frozenContextIntentByThread.get(threadId);
+            const hasExistingTurns =
+              turnInput.nativeThreadHasTurns === true || turnInput.providerTurnOrdinal > 1;
+            const stableIntent =
+              existingIntent ??
+              (hasExistingTurns
+                ? {
+                    // Resumed thread after process restart: omit per-turn keyword toggling so
+                    // developer context stays stable across turns.
+                    prompt: "",
+                    hasOpenPreview: false,
+                    hasOpenDeviceSession: false,
+                    hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+                  }
+                : {
+                    prompt: turnInput.message.text,
+                    hasOpenPreview: mcpSession?.hasOpenPreview === true,
+                    hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
+                    hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+                  });
+            if (existingIntent === undefined) {
+              frozenContextIntentByThread.set(threadId, stableIntent);
+              if (frozenContextIntentByThread.size > 256) {
+                const oldest = frozenContextIntentByThread.keys().next().value;
+                if (oldest !== undefined) frozenContextIntentByThread.delete(oldest);
+              }
+            }
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
               nativeThreadId: threadId,
@@ -7911,11 +7967,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               hasPrismuxMcp: mcpSession !== undefined,
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
-              prompt: turnInput.message.text,
+              ...(stableIntent.prompt.length > 0 ? { prompt: stableIntent.prompt } : {}),
               isSubagent: turnInput.appThread.lineage.relationshipToParent === "subagent",
-              hasOpenPreview: mcpSession?.hasOpenPreview === true,
-              hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
-              hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+              hasOpenPreview: stableIntent.hasOpenPreview,
+              hasOpenDeviceSession: stableIntent.hasOpenDeviceSession,
+              hasLinkedEnvironments: stableIntent.hasLinkedEnvironments,
               omitServiceTier: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(codexTurnConfig?.configuredReasoningSummary === undefined

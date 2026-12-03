@@ -4586,6 +4586,10 @@ export default function ChatView(props: ChatViewProps) {
                                 runtimeMode={runtimeMode}
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 readOnlyBtwLock={isBtwThread}
+                                isChiefWorkspace={
+                                  isChiefWorkspaceProject(activeProject) ||
+                                  activeThread.id.startsWith("chief-main-")
+                                }
                                 lockedProvider={modelPickerLockedProvider}
                                 providerStatuses={providerStatuses as ServerProvider[]}
                                 providerCatalogKnown={serverConfig !== null}

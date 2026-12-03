@@ -480,14 +480,32 @@ function extractAcpUsageUpdateCounters(
     "promptTokens",
     "prompt_tokens",
   ]);
-  const rawCachedRead = readUsageCounter(candidate, [
-    "cachedReadTokens",
-    "cachedInputTokens",
-    "cacheReadTokens",
-    "cached_read_tokens",
-    "cached_input_tokens",
-    "cache_read_input_tokens",
-  ]);
+  const promptTokensDetails =
+    typeof candidate.promptTokensDetails === "object" && candidate.promptTokensDetails !== null
+      ? (candidate.promptTokensDetails as Record<string, unknown>)
+      : typeof candidate.prompt_tokens_details === "object" &&
+          candidate.prompt_tokens_details !== null
+        ? (candidate.prompt_tokens_details as Record<string, unknown>)
+        : typeof candidate.inputTokensDetails === "object" && candidate.inputTokensDetails !== null
+          ? (candidate.inputTokensDetails as Record<string, unknown>)
+          : typeof candidate.input_tokens_details === "object" &&
+              candidate.input_tokens_details !== null
+            ? (candidate.input_tokens_details as Record<string, unknown>)
+            : undefined;
+  const rawCachedRead =
+    readUsageCounter(candidate, [
+      "cachedReadTokens",
+      "cachedInputTokens",
+      "cacheReadTokens",
+      "cachedContentTokenCount",
+      "cached_read_tokens",
+      "cached_input_tokens",
+      "cache_read_input_tokens",
+      "cached_content_token_count",
+    ]) ??
+    (promptTokensDetails === undefined
+      ? undefined
+      : readUsageCounter(promptTokensDetails, ["cachedTokens", "cached_tokens"]));
   const rawCachedWrite = readUsageCounter(candidate, [
     "cachedWriteTokens",
     "cacheCreationTokens",
@@ -1914,7 +1932,7 @@ function selectPermissionOptionId(
 ): string | undefined {
   const optionIdOfKind = (kind: EffectAcpSchema.PermissionOption["kind"]) =>
     request.options.find((option) => option.kind === kind)?.optionId;
-  if (decision === "acceptForSession") {
+  if (decision === "acceptForSession" || decision === "acceptAlways") {
     // Agents may offer only allow_once, and answering "cancelled" would stop the turn the user approved.
     return optionIdOfKind("allow_always") ?? optionIdOfKind("allow_once");
   }
@@ -2568,6 +2586,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
         // Client terminals run with server privileges; apply turn policy and prior user approvals.
         const clientPolicyGrants = makeAcpClientPolicyGrants();
+        // Per-session standing approval memory for `acceptForSession`, ensuring subsequent tool
+        // permission requests of the same kind within this session auto-approve reliably even if
+        // the upstream ACP agent does not cache `allow_always` across tool calls or only offers `allow_once`.
+        const sessionApprovedRequestKindsBySessionId = new Map<string, Set<ProviderRequestKind>>();
+        const hasSessionApprovedRequestKind = (
+          sessionId: string,
+          requestKind: ProviderRequestKind,
+        ): boolean => sessionApprovedRequestKindsBySessionId.get(sessionId)?.has(requestKind) === true;
+        const recordSessionApprovedRequestKind = (
+          sessionId: string,
+          requestKind: ProviderRequestKind,
+        ): void => {
+          let kinds = sessionApprovedRequestKindsBySessionId.get(sessionId);
+          if (kinds === undefined) {
+            kinds = new Set<ProviderRequestKind>();
+            sessionApprovedRequestKindsBySessionId.set(sessionId, kinds);
+          }
+          kinds.add(requestKind);
+        };
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy =
           input.runtimePolicy;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
@@ -6255,9 +6292,30 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 usageUpdateCounters !== undefined
               ) {
                 const updatedAt = DateTime.formatIso(yield* DateTime.now);
+                const previousLive = context.liveTokenUsage;
+                const mergedCounters: AcpTurnLiveTokenUsage = {
+                  ...usageUpdateCounters,
+                  // Preserve positive cache counters observed earlier in the same turn when a
+                  // subsequent streaming `usage_update` frame omits cache fields (prevents 0% flash).
+                  ...(usageUpdateCounters.cachedInputTokens === undefined &&
+                  previousLive?.cachedInputTokens !== undefined &&
+                  previousLive.cachedInputTokens > 0
+                    ? {
+                        cachedInputTokens: Math.min(
+                          previousLive.cachedInputTokens,
+                          usageUpdateCounters.inputTokens ?? previousLive.cachedInputTokens,
+                        ),
+                      }
+                    : {}),
+                  ...(usageUpdateCounters.cacheCreationTokens === undefined &&
+                  previousLive?.cacheCreationTokens !== undefined &&
+                  previousLive.cacheCreationTokens > 0
+                    ? { cacheCreationTokens: previousLive.cacheCreationTokens }
+                    : {}),
+                };
                 const rootLiveUsage = buildAcpProviderTurnTokenUsage({
                   contextUsage: stateEvent.usage,
-                  sample: { liveTokenUsage: usageUpdateCounters },
+                  sample: { liveTokenUsage: mergedCounters },
                   updatedAt,
                 });
                 if (rootLiveUsage !== undefined) {
@@ -7920,13 +7978,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   // tool already seen under the same id so policy can tell a
                   // read from a write.
                   const knownKind = context?.tools.get(params.toolCall.toolCallId)?.kind;
-                  const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
+                  const effectiveParams =
                     params.toolCall.kind == null && knownKind !== undefined
                       ? { ...params, toolCall: { ...params.toolCall, kind: knownKind } }
-                      : params,
+                      : params;
+                  const disposition = dispositionFor(
+                    context?.input.runtimePolicy ?? latestRuntimePolicy,
+                    effectiveParams,
                   );
-                  if (disposition === "allow") {
+                  const effectiveRequestKind = providerRequestKind(
+                    parsePermissionRequest(effectiveParams).kind,
+                  );
+                  if (
+                    disposition === "allow" ||
+                    (disposition === "ask" &&
+                      hasSessionApprovedRequestKind(params.sessionId, effectiveRequestKind))
+                  ) {
                     const optionId = selectAutoApprovedPermissionOption(answerableParams);
                     return {
                       _tag: "Immediate" as const,
@@ -8008,12 +8075,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 !offeredOptions.some((option) => option.decision === "acceptForSession")
                   ? "accept"
                   : answered;
-              if (decision === "accept" || decision === "acceptForSession") {
+              if (
+                decision === "accept" ||
+                decision === "acceptForSession" ||
+                decision === "acceptAlways"
+              ) {
+                const isSessionStandingGrant =
+                  decision === "acceptForSession" || decision === "acceptAlways";
+                const resolvedKnownKind =
+                  params.toolCall.kind ?? context.tools.get(params.toolCall.toolCallId)?.kind;
+                const effectivePermission =
+                  params.toolCall.kind == null && resolvedKnownKind !== undefined
+                    ? parsePermissionRequest({
+                        ...params,
+                        toolCall: { ...params.toolCall, kind: resolvedKnownKind },
+                      })
+                    : parsedPermission;
                 clientPolicyGrants.recordApproval({
-                  toolKind: parsedPermission.kind,
-                  scope: decision === "acceptForSession" ? "session" : "turn",
+                  toolKind: effectivePermission.kind,
+                  scope: isSessionStandingGrant ? "session" : "turn",
                   turnKey: String(context.providerTurnId),
                 });
+                if (isSessionStandingGrant) {
+                  recordSessionApprovedRequestKind(
+                    params.sessionId,
+                    providerRequestKind(effectivePermission.kind),
+                  );
+                }
               }
               const response = (() => {
                 if (decision === "cancel") {
@@ -9048,12 +9136,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             mergedOtherUsage !== undefined;
 
           if (context.promptUsage !== undefined) {
-            const mapped = acpPerTurnPromptUsage(
+            const rawMapped = acpPerTurnPromptUsage(
               context.promptUsage,
               hasSubagents,
               status,
               flavor.geminiPromptUsage,
             );
+            // If PromptResponse.usage omitted `cachedReadTokens` while streaming `usage_update`
+            // already reported positive cached input tokens for this turn, retain it (clamped).
+            const liveCached = context.liveTokenUsage?.cachedInputTokens;
+            const mapped =
+              rawMapped.usageStatus !== "unavailable" &&
+              rawMapped.inputTokens !== undefined &&
+              rawMapped.inputTokens > 0 &&
+              rawMapped.cachedInputTokens === undefined &&
+              liveCached !== undefined &&
+              liveCached > 0
+                ? {
+                    ...rawMapped,
+                    cachedInputTokens: Math.min(liveCached, rawMapped.inputTokens),
+                  }
+                : rawMapped;
             return mergedOtherUsage === undefined
               ? mapped
               : { ...mapped, otherUsage: mergedOtherUsage };

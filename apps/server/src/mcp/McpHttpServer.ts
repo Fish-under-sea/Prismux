@@ -1590,16 +1590,42 @@ const layerDeferredListing = McpServer.visibility(
   Effect.gen(function* () {
     const exposure = yield* McpToolExposure.McpToolExposure;
     const memoryClient = yield* Effect.serviceOption(MemoryDaemonClient.MemoryDaemonClient);
+    // Pin memory MCP tool visibility per providerSessionId on first `tools/list` so transient
+    // daemon blips or background config changes never mutate `tools/list` mid-session and bust
+    // Prompt Cache down to 0%.
+    const pinnedMemoryVisibleBySession = new Map<string, boolean>();
+    const MAX_PINNED_MEMORY_SESSIONS = 256;
+    const resolveSessionMemoryVisible = Effect.fnUntraced(function* (
+      providerSessionId: string | undefined,
+    ) {
+      if (Option.isNone(memoryClient)) return true;
+      if (providerSessionId !== undefined) {
+        const pinned = pinnedMemoryVisibleBySession.get(providerSessionId);
+        if (pinned !== undefined) {
+          return pinned;
+        }
+      }
+      const enabled = yield* memoryClient.value.isMcpToolsEnabled();
+      if (providerSessionId !== undefined) {
+        pinnedMemoryVisibleBySession.set(providerSessionId, enabled);
+        if (pinnedMemoryVisibleBySession.size > MAX_PINNED_MEMORY_SESSIONS) {
+          const oldest = pinnedMemoryVisibleBySession.keys().next().value;
+          if (oldest !== undefined) pinnedMemoryVisibleBySession.delete(oldest);
+        }
+      }
+      return enabled;
+    });
     // Untraced: it runs once per tool on every list request.
     return Effect.fnUntraced(function* ({ method, target, headers }: McpServer.MiddlewareOptions) {
       if (method !== "tools/list") return true;
+      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+      const scopeVal = Option.getOrUndefined(scope);
+      const providerSessionId = scopeVal?.thread?.providerSessionId;
       if (MEMORY_TOOL_NAMES.has(target) && Option.isSome(memoryClient)) {
-        if (!(yield* memoryClient.value.isMcpToolsEnabled())) {
+        if (!(yield* resolveSessionMemoryVisible(providerSessionId))) {
           return false;
         }
       }
-      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const scopeVal = Option.getOrUndefined(scope);
       if (CHIEF_CHANNEL_TOOL_NAMES.has(target)) {
         return (
           scopeVal?.isChiefWorkspace === true &&
@@ -1607,7 +1633,6 @@ const layerDeferredListing = McpServer.visibility(
           scopeVal.thread.subagent !== true
         );
       }
-      const providerSessionId = scopeVal?.thread?.providerSessionId;
       const requestedMode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
       const effectiveMode =
         requestedMode === undefined ? undefined : resolveMcpToolExposureMode(requestedMode);

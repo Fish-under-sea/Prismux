@@ -4509,14 +4509,19 @@ export function permissionResultFromDecision(input: {
   /** Under an administrator's ceiling, Prismux's mode is the only one; Claude cannot switch it. */
   readonly managedCeiling?: boolean;
 }): PermissionResult {
-  if (input.decision === "accept" || input.decision === "acceptForSession") {
+  if (
+    input.decision === "accept" ||
+    input.decision === "acceptForSession" ||
+    input.decision === "acceptAlways"
+  ) {
+    const isSessionStandingGrant =
+      input.decision === "acceptForSession" || input.decision === "acceptAlways";
     return {
       behavior: "allow",
       updatedInput: input.toolInput,
       toolUseID: input.toolUseID,
-      decisionClassification:
-        input.decision === "acceptForSession" ? "user_permanent" : "user_temporary",
-      ...(input.decision === "acceptForSession"
+      decisionClassification: isSessionStandingGrant ? "user_permanent" : "user_temporary",
+      ...(isSessionStandingGrant
         ? {
             updatedPermissions: toSessionPermissionUpdates(
               input.toolName,
@@ -6107,6 +6112,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
         });
         const openedNativeThreads = yield* Ref.make(new Set<string>());
+        // Freeze Turn-1 system-prompt intent inputs per native thread so resumed Claude turns
+        // preserve byte-identical `systemPrompt.append` and never drop Prompt Cache to 0%.
+        const frozenSystemPromptSeedByNativeThread = new Map<
+          string,
+          {
+            readonly prompt: string | undefined;
+            readonly hasOpenPreview: boolean;
+            readonly hasOpenDeviceSession: boolean;
+            readonly hasLinkedEnvironments: boolean;
+          }
+        >();
         // Sessions Claude Code reported gone on resume; resumeThread fails them into a fresh session.
         const missingNativeThreads = new Set<string>();
         const pdfBudgets = new Map<string, ReturnType<typeof makeClaudeAttachmentBudget>>();
@@ -6127,6 +6143,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           new Map<string, PendingClaudeRuntimeRequest>(),
         );
         const mcpElicitationSessionGrants = yield* Ref.make(new Set<string>());
+        const sessionApprovedRequestKinds = yield* Ref.make(new Set<ProviderRequestKind>());
         // Background local_bash tasks can trigger wake turns on the query stream with no active provider turn.
         const lastTurnRouteByNativeThread = yield* Ref.make(
           new Map<
@@ -12858,6 +12875,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
 
           const requestKind = providerRequestKindFromClaudeTool(toolName);
+          const standingGrantAllowed =
+            callbackOptions.suppressAlwaysAllowRule !== true &&
+            context.input.runtimePolicy.maxRuntimeMode === undefined;
+          if (
+            standingGrantAllowed &&
+            (yield* Ref.get(sessionApprovedRequestKinds)).has(requestKind)
+          ) {
+            return {
+              behavior: "allow",
+              updatedInput: toolInput,
+              toolUseID: callbackOptions.toolUseID,
+              decisionClassification: "user_permanent",
+            } satisfies PermissionResult;
+          }
           // The user approves the command itself; Claude's title and description only summarize it.
           const command = inputRecordValue(nativeToolInput, "command");
           const prompt =
@@ -12922,6 +12953,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
           );
           if (!(yield* Deferred.isDone(decision))) yield* cancelWithdrawnRequest(artifacts);
+          if (
+            standingGrantAllowed &&
+            (resolvedDecision.decision === "acceptForSession" ||
+              resolvedDecision.decision === "acceptAlways")
+          ) {
+            yield* Ref.update(sessionApprovedRequestKinds, (current) => {
+              const updated = new Set(current);
+              updated.add(requestKind);
+              return updated;
+            });
+          }
 
           return permissionResultFromDecision({
             toolName,
@@ -13372,6 +13414,31 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
+          const existingSeed = frozenSystemPromptSeedByNativeThread.get(nativeThreadId);
+          const stablePromptSeed =
+            existingSeed ??
+            (shouldResume
+              ? {
+                  // On cold process restart resume, avoid mutating `systemPrompt.append` from
+                  // ephemeral per-turn user keywords.
+                  prompt: undefined,
+                  hasOpenPreview: false,
+                  hasOpenDeviceSession: false,
+                  hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+                }
+              : {
+                  prompt: turnInput.message.text,
+                  hasOpenPreview: mcpSession?.hasOpenPreview === true,
+                  hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
+                  hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+                });
+          if (existingSeed === undefined) {
+            frozenSystemPromptSeedByNativeThread.set(nativeThreadId, stablePromptSeed);
+            if (frozenSystemPromptSeedByNativeThread.size > 256) {
+              const oldest = frozenSystemPromptSeedByNativeThread.keys().next().value;
+              if (oldest !== undefined) frozenSystemPromptSeedByNativeThread.delete(oldest);
+            }
+          }
           const queryOptions = makeClaudeQueryOptions({
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -13407,11 +13474,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
-            prompt: turnInput.message.text,
+            ...(stablePromptSeed.prompt !== undefined ? { prompt: stablePromptSeed.prompt } : {}),
             isSubagent: turnInput.appThread.lineage.relationshipToParent === "subagent",
-            hasOpenPreview: mcpSession?.hasOpenPreview === true,
-            hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
-            hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+            hasOpenPreview: stablePromptSeed.hasOpenPreview,
+            hasOpenDeviceSession: stablePromptSeed.hasOpenDeviceSession,
+            hasLinkedEnvironments: stablePromptSeed.hasLinkedEnvironments,
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

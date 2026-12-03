@@ -420,12 +420,21 @@ export function deriveSessionTelemetryFromProjection(input: {
     }
   }
 
+  const isStreamingLatestTurn =
+    latestTurn !== null && (latestTurn.status === "running" || latestTurn.status === "pending");
+  const latestTurnMissingLiveCacheYet =
+    isStreamingLatestTurn &&
+    latestTokens.cachedInputTokens === 0 &&
+    latestTokens.cacheCreationTokens === 0 &&
+    totalCached > 0;
   const latestCacheHitRate =
-    computeCacheHitRate(
-      latestTokens.uncachedInputTokens,
-      latestTokens.cachedInputTokens,
-      latestTokens.cacheCreationTokens,
-    ) ?? computeCacheHitRate(totalUncached, totalCached, totalCacheCreate);
+    (latestTurnMissingLiveCacheYet
+      ? computeCacheHitRate(totalUncached, totalCached, totalCacheCreate)
+      : computeCacheHitRate(
+          latestTokens.uncachedInputTokens,
+          latestTokens.cachedInputTokens,
+          latestTokens.cacheCreationTokens,
+        )) ?? computeCacheHitRate(totalUncached, totalCached, totalCacheCreate);
 
   const assistantCharCount = countStreamingOutputChars(serverProjection);
 

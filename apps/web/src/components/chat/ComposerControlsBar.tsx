@@ -9,6 +9,7 @@ import { ComposerControl } from "./ComposerControl";
 import {
   ComposerFooterModeControls,
   ComposerModelPicker,
+  type ChiefWorkspaceExclusiveMode,
   type RuntimeModeOption,
 } from "./ComposerFooterControls";
 import {
@@ -60,6 +61,7 @@ export function ComposerControlsBar(props: {
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   readOnlyBtwLock?: boolean | undefined;
+  chiefWorkspaceMode?: ChiefWorkspaceExclusiveMode | undefined;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
   composerControlsCollapsed: boolean;
   composerControlsHidden: boolean;
@@ -179,6 +181,7 @@ export function ComposerControlsBar(props: {
               accessDisplay={accessDisplay}
               emphasized={!accessMatchesDefault}
               readOnlyBtwLock={props.readOnlyBtwLock === true}
+              chiefWorkspaceMode={props.chiefWorkspaceMode}
               onRuntimeModeChange={handleRuntimeModeChange}
             />
           ),
@@ -300,6 +303,7 @@ export function ComposerControlsBar(props: {
             hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
             // Permissions join the overflow only when their normal home is in it.
             showPermissions={overflowShowsPermissions && props.readOnlyBtwLock !== true}
+            chiefWorkspaceMode={props.chiefWorkspaceMode}
             onRuntimeModeChange={handleRuntimeModeChange}
           />
         </div>

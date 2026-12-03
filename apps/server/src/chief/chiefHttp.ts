@@ -314,6 +314,7 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
 
   let threadId: ThreadId | null = null;
   let existingRuntimeMode: RuntimeMode | null = null;
+  let existingModelSelection: ModelSelection | null = null;
   let createdThread = false;
 
   if (!input.forceNewThread) {
@@ -330,6 +331,7 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
       ) {
         threadId = preferred.id;
         existingRuntimeMode = preferred.runtimeMode;
+        existingModelSelection = preferred.modelSelection;
       }
     }
 
@@ -344,6 +346,7 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
           .getThreadShell(activeMain.id)
           .pipe(Effect.orElseSucceed(() => null));
         existingRuntimeMode = shell?.runtimeMode ?? null;
+        existingModelSelection = shell?.modelSelection ?? null;
       }
     }
   }
@@ -371,9 +374,8 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
     });
     threadId = newThreadId;
     createdThread = true;
-  } else if (existingRuntimeMode === "auto") {
-    // Auto-migrate legacy v0.3.2-rc.1 Chief threads stuck in "auto" (which Antigravity downgraded
-    // to "approval-required") into Chief Dedicated full-access mode.
+  } else if (existingRuntimeMode !== "full-access") {
+    // Enforce Chief Dedicated Bounded Full-Access Mode on existing Chief Main Threads.
     yield* threadManagement
       .dispatch({
         type: "thread.runtime-mode.set",
@@ -384,11 +386,25 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
       .pipe(Effect.ignore);
   }
 
+  // Preserve the existing live Chief thread's exact `modelSelection` (including native option IDs
+  // like `thought_level` vs `reasoningEffort`) whenever the caller didn't explicitly switch to a
+  // different provider/model, avoiding redundant `configureSession` RPCs that bust Prompt Cache
+  // when alternating between Desktop and QQ/Email!
+  const effectiveModelSelection =
+    existingModelSelection !== null &&
+    existingModelSelection.instanceId === modelSelection.instanceId &&
+    (input.model === undefined ||
+      input.model.trim().length === 0 ||
+      input.model.trim() === "default" ||
+      existingModelSelection.model === modelSelection.model)
+      ? existingModelSelection
+      : modelSelection;
+
   return {
     environmentId,
     project,
     threadId,
-    modelSelection,
+    modelSelection: effectiveModelSelection,
     createdProject,
     createdThread,
   };

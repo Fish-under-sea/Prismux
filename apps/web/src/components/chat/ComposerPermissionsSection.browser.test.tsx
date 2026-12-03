@@ -180,3 +180,43 @@ it("returns focus to the editor when picking the default hides the chip", async 
   await vi.waitFor(() => expect(handle.focusAtEnd).toHaveBeenCalled());
   await expect.element(screen.getByRole("button", { name: "Model" })).not.toHaveFocus();
 });
+
+it("renders dynamic Chief Secretary exclusive bounded-autonomy mode without generic 3-mode radio list", async () => {
+  const onModeChange = vi.fn();
+  const { ui } = withComposer(
+    <ComposerFooterModeControls
+      runtimeMode="full-access"
+      runtimeModeOptions={options}
+      accessDisplay="label"
+      chiefWorkspaceMode={{ secretaryName: "区区" }}
+      onRuntimeModeChange={onModeChange}
+    />,
+  );
+  await using screen = await render(ui, { router: false });
+
+  const trigger = screen.getByRole("button", { name: "区区 · 智行护航" });
+  await expect.element(trigger).toBeVisible();
+  await expect.element(trigger).toHaveAttribute("data-chief-exclusive-mode", "true");
+
+  await userEvent.click(trigger);
+
+  await expect.element(page.getByText("主秘书专属权限 · 独立于普通项目")).toBeVisible();
+  await expect.element(page.getByText("日常免打扰直行")).toBeVisible();
+  await expect.element(page.getByText("仅极度高危拦截并推送 QQ 审批")).toBeVisible();
+  expect(document.querySelectorAll('[role="menuitemradio"]').length).toBe(0);
+  expect(onModeChange).not.toHaveBeenCalled();
+});
+
+it("adapts Chief exclusive mode label dynamically to the configured secretary name", async () => {
+  const { ui } = withComposer(
+    <ComposerFooterModeControls
+      runtimeMode="full-access"
+      runtimeModeOptions={options}
+      accessDisplay="label"
+      chiefWorkspaceMode={{ secretaryName: "小喵" }}
+      onRuntimeModeChange={vi.fn()}
+    />,
+  );
+  await using screen = await render(ui, { router: false });
+  await expect.element(screen.getByRole("button", { name: "小喵 · 智行护航" })).toBeVisible();
+});

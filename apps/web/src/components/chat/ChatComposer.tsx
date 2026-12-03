@@ -41,7 +41,10 @@ import type {
   ThreadId,
 } from "@prismux/core-contracts";
 import { explainApprovalOperation } from "@prismux/core-shared/approvalGuide";
-import { isChiefWorkspaceCwd } from "@prismux/core-shared/chiefExtremeRiskGuard";
+import {
+  extractChiefSecretaryName,
+  isChiefWorkspaceCwd,
+} from "@prismux/core-shared/chiefExtremeRiskGuard";
 import { ComposerPendingApprovalCard } from "./ComposerPendingApprovalCard";
 import {
   EnvironmentRequestInvalidError,
@@ -1299,6 +1302,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (approval) => !heldRequestIds.has(approval.requestId),
   ).length;
   const isChiefWorkspace = isChiefWorkspaceProp ?? isChiefWorkspaceCwd(gitCwd);
+  const chiefWorkspaceMode =
+    isChiefWorkspace && props.readOnlyBtwLock !== true
+      ? { secretaryName: extractChiefSecretaryName(projectName) }
+      : undefined;
+  const handleEffectiveRuntimeModeChange = (mode: RuntimeMode) => {
+    if (chiefWorkspaceMode) return;
+    handleRuntimeModeChange(mode);
+  };
   const showComposerApprovalCard =
     activePendingApproval !== null && onRespondToApproval !== undefined;
   const activePendingApprovalExtremeRisk =
@@ -2892,7 +2903,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       defaultRuntimeMode={props.defaultRuntimeMode}
       compatibleRuntimeModeOptions={compatibleRuntimeModeOptions}
       readOnlyBtwLock={props.readOnlyBtwLock}
-      handleRuntimeModeChange={handleRuntimeModeChange}
+      chiefWorkspaceMode={chiefWorkspaceMode}
+      handleRuntimeModeChange={handleEffectiveRuntimeModeChange}
       composerControlsCollapsed={composerControlsCollapsed}
       effortDisplay={settings.effortDisplay}
       permissionsShownInStrip={
@@ -4011,7 +4023,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           {showComposerTopDrawer ? (
-            <ComposerBanner.Attachment>
+            <ComposerBanner.Attachment className="will-change-[transform,opacity] transition-[opacity,transform] duration-[180ms] ease-[cubic-bezier(0.32,0.72,0,1)] starting:translate-y-1.5 starting:opacity-0 motion-reduce:transition-none motion-reduce:starting:translate-y-0">
               <ComposerBanner.Root
                 data-chat-composer-top-drawer="true"
                 variant={
@@ -4468,7 +4480,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         accessDisplay="icon"
                         emphasized={compatibleRuntimeMode !== props.defaultRuntimeMode}
                         readOnlyBtwLock={props.readOnlyBtwLock === true}
-                        onRuntimeModeChange={handleRuntimeModeChange}
+                        chiefWorkspaceMode={chiefWorkspaceMode}
+                        onRuntimeModeChange={handleEffectiveRuntimeModeChange}
                       />
                     ) : null}
                     <div
