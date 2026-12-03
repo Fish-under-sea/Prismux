@@ -264,6 +264,10 @@ const PRISMUX_MCP_TOOLS: Readonly<Record<string, PrismuxMcpToolDefinition>> = {
   tool_search: tool(["Search", "Searching", "Searched", "Prismux tools"], "capabilities"),
   prismux_invoke: tool(["Run", "Running", "Ran", "a Prismux tool"], "capabilities"),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
+  ask_user_question: tool(
+    ["Ask", "Asking", "Asked", "the user to choose"],
+    "question-read",
+  ),
   create_threads: tool(["Create", "Creating", "Created", "Prismux threads"], "thread-create"),
   prismux_thread_start: tool(["Start", "Starting", "Started", "a Prismux thread"], "thread-create"),
   prismux_thread_list: tool(["List", "Listing", "Listed", "Prismux threads"], "thread-list"),
@@ -519,6 +523,22 @@ const PRISMUX_MCP_TOOLS: Readonly<Record<string, PrismuxMcpToolDefinition>> = {
   prismux_memory_save: tool(["Save", "Saving", "Saved", "to memory"], "memory-save"),
   prismux_memory_forget: tool(["Forget", "Forgetting", "Forgot", "a memory entry"], "memory-forget"),
   prismux_memory_context: tool(["Read", "Reading", "Read", "memory context"], "memory-context"),
+  prismux_chief_reply_channel: tool(
+    ["Reply", "Replying", "Replied", "to owner channel"],
+    "send-to-user",
+  ),
+  prismux_chief_check_email: tool(
+    ["Check", "Checking", "Checked", "whitelisted inbox"],
+    "capabilities",
+  ),
+  prismux_chief_group_announce: tool(
+    ["Publish", "Publishing", "Published", "a QQ group announcement"],
+    "send-to-user",
+  ),
+  prismux_chief_publish_public_status: tool(
+    ["Publish", "Publishing", "Published", "sanitized task status"],
+    "capabilities",
+  ),
 };
 
 export const PRISMUX_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(PRISMUX_MCP_TOOLS));

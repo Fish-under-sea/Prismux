@@ -5,7 +5,10 @@ import {
   MessageId,
   type ModelSelection,
   ProjectId,
+  type ProviderApprovalDecision,
   ProviderInstanceId,
+  type RuntimeMode,
+  RuntimeRequestId,
   type ServerProvider,
   ThreadId,
 } from "@prismux/core-contracts";
@@ -144,13 +147,63 @@ export function resolveChiefModelSelection(input: {
           providerModels[0]?.slug ??
           (instanceId === "antigravity" ? "gemini-3-flash" : "default");
 
-  const effort = input.requestedEffort?.trim();
-  const options: ModelSelection["options"] =
-    effort && effort.length > 0 && effort !== "default"
-      ? [{ id: "reasoningEffort", value: effort }]
-      : input.fallbackSelection?.instanceId === instanceId
+  const REASONING_OPTION_IDS = new Set([
+    "reasoningEffort",
+    "reasoning_effort",
+    "thought_level",
+    "thinking_level",
+  ]);
+  const matchedModelObj = providerModels.find((m) => m.slug === resolvedModel);
+  const descriptorPool = [
+    ...(matchedModelObj?.capabilities?.optionDescriptors ?? []),
+    ...providerModels.flatMap((m) => m.capabilities?.optionDescriptors ?? []),
+  ];
+  const reasoningDescriptor =
+    descriptorPool.find((d) => d.type === "select" && d.role === "reasoning") ??
+    descriptorPool.find((d) => d.type === "select" && REASONING_OPTION_IDS.has(d.id));
+  const fallbackReasoningId =
+    matchedProvider?.driver === "antigravity" ||
+    String(instanceId).toLowerCase() === "antigravity"
+      ? "thought_level"
+      : "reasoningEffort";
+  const reasoningOptionId = reasoningDescriptor?.id ?? fallbackReasoningId;
+
+  const preservedFallbackOptions =
+    input.fallbackSelection?.instanceId === instanceId
+      ? (input.fallbackSelection.options ?? []).filter(
+          (opt) => opt.id !== reasoningOptionId && !REASONING_OPTION_IDS.has(opt.id),
+        )
+      : [];
+
+  let options: ModelSelection["options"];
+  if (input.requestedEffort !== undefined) {
+    const effort = input.requestedEffort.trim();
+    if (effort.length === 0 || effort.toLowerCase() === "default") {
+      options = preservedFallbackOptions.length > 0 ? preservedFallbackOptions : undefined;
+    } else {
+      let resolvedEffortValue = effort;
+      if (reasoningDescriptor?.type === "select") {
+        const lower = effort.toLowerCase();
+        const exact = reasoningDescriptor.options.find((opt) => opt.id === effort);
+        const caseInsensitive =
+          exact ??
+          reasoningDescriptor.options.find(
+            (opt) =>
+              (typeof opt.id === "string" && opt.id.trim().toLowerCase() === lower) ||
+              (typeof opt.label === "string" && opt.label.trim().toLowerCase() === lower),
+          );
+        if (caseInsensitive !== undefined) {
+          resolvedEffortValue = caseInsensitive.id;
+        }
+      }
+      options = [...preservedFallbackOptions, { id: reasoningOptionId, value: resolvedEffortValue }];
+    }
+  } else {
+    options =
+      input.fallbackSelection?.instanceId === instanceId
         ? input.fallbackSelection.options
         : undefined;
+  }
 
   return {
     instanceId,
@@ -238,14 +291,21 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
     });
     project = bootstrapped.project;
     createdProject = bootstrapped.created;
-  } else if (project.title !== workspaceTitle) {
+  } else if (
+    project.title !== workspaceTitle ||
+    input.provider !== undefined ||
+    input.model !== undefined ||
+    input.reasoningEffort !== undefined
+  ) {
     const commandId = CommandId.make(`chief:rename-project:${yield* random.uuidV4()}`);
     project = yield* projectService
       .update({
         commandId,
         projectId: project.id,
         title: workspaceTitle,
-        ...(input.provider !== undefined || input.model !== undefined
+        ...(input.provider !== undefined ||
+        input.model !== undefined ||
+        input.reasoningEffort !== undefined
           ? { defaultModelSelection: modelSelection }
           : {}),
       })
@@ -253,6 +313,7 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
   }
 
   let threadId: ThreadId | null = null;
+  let existingRuntimeMode: RuntimeMode | null = null;
   let createdThread = false;
 
   if (!input.forceNewThread) {
@@ -268,6 +329,7 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
         preferred.lineage.parentThreadId === null
       ) {
         threadId = preferred.id;
+        existingRuntimeMode = preferred.runtimeMode;
       }
     }
 
@@ -278,6 +340,10 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
       const activeMain = existingThreads.find((entry) => entry.lineage.parentThreadId === null);
       if (activeMain !== undefined) {
         threadId = activeMain.id;
+        const shell = yield* threadManagement
+          .getThreadShell(activeMain.id)
+          .pipe(Effect.orElseSucceed(() => null));
+        existingRuntimeMode = shell?.runtimeMode ?? null;
       }
     }
   }
@@ -294,7 +360,9 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
       title: mainTitle,
       titleRenamed: true,
       modelSelection,
-      runtimeMode: "auto",
+      // Chief Dedicated Mode: full-access open (paired with ChiefExtremeRiskGuard for catastrophic actions only)
+      // instead of "auto", which downgraded to "approval-required" on Antigravity.
+      runtimeMode: "full-access",
       interactionMode: "default",
       branch: null,
       worktreePath: null,
@@ -303,6 +371,17 @@ const ensureChiefWorkspace = Effect.fn("ChiefHttp.ensureChiefWorkspace")(functio
     });
     threadId = newThreadId;
     createdThread = true;
+  } else if (existingRuntimeMode === "auto") {
+    // Auto-migrate legacy v0.3.2-rc.1 Chief threads stuck in "auto" (which Antigravity downgraded
+    // to "approval-required") into Chief Dedicated full-access mode.
+    yield* threadManagement
+      .dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make(`chief:upgrade-runtime-mode:${yield* random.uuidV4()}`),
+        threadId,
+        runtimeMode: "full-access",
+      })
+      .pipe(Effect.ignore);
   }
 
   return {
@@ -376,7 +455,12 @@ const configureRoute = HttpRouter.add(
     const secretaryName = readOptionalString(body, "secretaryName");
     const provider = readOptionalString(body, "provider");
     const model = readOptionalString(body, "model");
-    const reasoningEffort = readOptionalString(body, "reasoningEffort");
+    const hasExplicitEffort = "reasoningEffort" in body;
+    const reasoningEffort = hasExplicitEffort
+      ? typeof body["reasoningEffort"] === "string"
+        ? body["reasoningEffort"].trim()
+        : ""
+      : undefined;
 
     const ensured = yield* ensureChiefWorkspace({
       secretaryName,
@@ -391,7 +475,8 @@ const configureRoute = HttpRouter.add(
     if (
       ensured.project.title !== nextTitle ||
       provider !== undefined ||
-      model !== undefined
+      model !== undefined ||
+      hasExplicitEffort
     ) {
       yield* projectService
         .update({
@@ -403,7 +488,7 @@ const configureRoute = HttpRouter.add(
         .pipe(Effect.ignore);
     }
 
-    if (provider !== undefined || model !== undefined || reasoningEffort !== undefined) {
+    if (provider !== undefined || model !== undefined || hasExplicitEffort) {
       yield* threadManagement
         .dispatch({
           type: "thread.model-selection.set",
@@ -909,7 +994,7 @@ const launchWorktreeTaskRoute = HttpRouter.add(
       title,
       titleRenamed: true,
       modelSelection,
-      runtimeMode: "auto",
+      runtimeMode: "full-access",
       interactionMode: "default",
       workspaceStrategy,
       initialMessage: {
@@ -951,6 +1036,73 @@ const launchWorktreeTaskRoute = HttpRouter.add(
   ),
 );
 
+const VALID_APPROVAL_DECISIONS = new Set<ProviderApprovalDecision>([
+  "accept",
+  "acceptForSession",
+  "acceptAlways",
+  "decline",
+  "cancel",
+]);
+
+const approvalRespondRoute = HttpRouter.add(
+  "POST",
+  "/api/internal/chief/approval-respond",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const random = yield* SecureRandom.SecureRandom;
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+
+    const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => ({})));
+    const body = isRecord(rawBody) ? rawBody : {};
+    const threadId = readOptionalString(body, "threadId");
+    const requestId = readOptionalString(body, "requestId");
+    const decisionRaw = readOptionalString(body, "decision") as ProviderApprovalDecision | undefined;
+    const feedback = readOptionalString(body, "feedback");
+
+    if (!threadId || !requestId || !decisionRaw || !VALID_APPROVAL_DECISIONS.has(decisionRaw)) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: false,
+          error: 'Fields "threadId", "requestId", and valid "decision" are required.',
+        },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+
+    yield* threadManagement.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make(`chief:approval-respond:${yield* random.uuidV4()}`),
+      threadId: ThreadId.make(threadId),
+      requestId: RuntimeRequestId.make(requestId),
+      decision: decisionRaw,
+      ...(feedback !== undefined ? { feedback } : {}),
+    });
+
+    return HttpServerResponse.jsonUnsafe(
+      {
+        ok: true,
+        threadId,
+        requestId,
+        decision: decisionRaw,
+      },
+      { status: 200, headers: NO_STORE },
+    );
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.succeed(
+        HttpServerResponse.jsonUnsafe(
+          {
+            ok: false,
+            error: formatChiefError(error),
+          },
+          { status: 500, headers: NO_STORE },
+        ),
+      ),
+    ),
+  ),
+);
+
 export const layer = Layer.mergeAll(
   ensureRoute,
   configureRoute,
@@ -958,4 +1110,5 @@ export const layer = Layer.mergeAll(
   rotateRoute,
   statusRoute,
   launchWorktreeTaskRoute,
+  approvalRespondRoute,
 );

@@ -1,5 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import type { RuntimeMode } from "@prismux/core-contracts";
+import {
+  assessExtremeHighRiskOperation,
+  isChiefWorkspaceCwd,
+} from "@prismux/core-shared/chiefExtremeRiskGuard";
 import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -195,10 +199,28 @@ export function acpPermissionDisposition(
   runtimePolicy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ): AcpPermissionDisposition {
-  return acpOperationDisposition(runtimePolicy, {
+  const base = acpOperationDisposition(runtimePolicy, {
     kind: request.toolCall.kind,
     locations: request.toolCall.locations,
   });
+  // Chief Secretary Dedicated Mode: Chief Workspace runs with full-access open for smooth
+  // autonomy, EXCEPT genuinely catastrophic / extreme high-risk operations which pause for
+  // desktop + QQ private chat approval.
+  if (
+    base === "allow" &&
+    runtimePolicy.runtimeMode === "full-access" &&
+    isChiefWorkspaceCwd(runtimePolicy.cwd)
+  ) {
+    const assessment = assessExtremeHighRiskOperation({
+      title: request.toolCall.title,
+      kind: request.toolCall.kind,
+      rawInput: request.toolCall.rawInput,
+    });
+    if (assessment.isExtremeHighRisk) {
+      return "ask";
+    }
+  }
+  return base;
 }
 
 export function acpMcpToolApprovalElicitationDisposition(

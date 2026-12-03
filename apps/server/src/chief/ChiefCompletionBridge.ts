@@ -11,6 +11,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@prismux/core-shared/KeyedLock";
+import { assessExtremeHighRiskOperation } from "@prismux/core-shared/chiefExtremeRiskGuard";
 import * as MemoryDaemonClient from "../memory/MemoryDaemonClient.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -103,6 +104,7 @@ const make = Effect.gen(function* () {
 
   const pendingTurns = new Map<string, ChiefPendingTurnRegistration>();
   const deliveredRunIds = new Set<string>();
+  const pushedApprovalRequestIds = new Set<string>();
   const publicStatuses = new Map<string, ChiefPublicTaskStatus>();
 
   const pruneExpiredPending = (now: number) => {
@@ -211,6 +213,65 @@ const make = Effect.gen(function* () {
               ...(errorText !== undefined ? { error: errorText } : {}),
             },
             { timeoutMs: 8_000 },
+          );
+        }
+        return;
+      }
+
+      if (event.type === "turn-item.updated") {
+        const item = event.payload;
+        if (item.type !== "approval_request" || daemonClient.postOwnerDaemonJson === undefined) {
+          return;
+        }
+        const threadShell = yield* projections
+          .getThreadShell(event.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (threadShell === null) return;
+        const projectOpt = yield* projects
+          .getById(threadShell.projectId, { includeDeleted: true })
+          .pipe(Effect.orElseSucceed(() => ({ _tag: "None" as const })));
+        if (projectOpt._tag !== "Some" || !isChiefWorkspacePath(projectOpt.value.workspaceRoot)) {
+          return;
+        }
+        const isTerminal =
+          item.status === "completed" || item.status === "failed" || item.status === "cancelled";
+        if (!isTerminal) {
+          if (pushedApprovalRequestIds.has(item.requestId)) return;
+          pushedApprovalRequestIds.add(item.requestId);
+          if (pushedApprovalRequestIds.size > 512) {
+            const oldest = Array.from(pushedApprovalRequestIds).slice(0, 256);
+            for (const id of oldest) pushedApprovalRequestIds.delete(id);
+          }
+          const risk = assessExtremeHighRiskOperation({
+            title: item.title,
+            detail: item.prompt ?? item.reason,
+            kind: item.requestKind,
+          });
+          yield* daemonClient.postOwnerDaemonJson(
+            "/v1/chief/approval-requested",
+            {
+              threadId: event.threadId,
+              requestId: item.requestId,
+              requestKind: item.requestKind,
+              title: item.title ?? null,
+              detail: item.prompt ?? item.title ?? "",
+              reason: item.reason ?? null,
+              isExtremeHighRisk: risk.isExtremeHighRisk,
+              riskCategory: risk.category ?? null,
+              riskSummary: risk.summaryZh ?? null,
+              riskReason: risk.reasonZh ?? null,
+            },
+            { timeoutMs: 6_000 },
+          );
+        } else if (pushedApprovalRequestIds.delete(item.requestId)) {
+          yield* daemonClient.postOwnerDaemonJson(
+            "/v1/chief/approval-resolved",
+            {
+              threadId: event.threadId,
+              requestId: item.requestId,
+              status: item.status,
+            },
+            { timeoutMs: 4_000 },
           );
         }
         return;

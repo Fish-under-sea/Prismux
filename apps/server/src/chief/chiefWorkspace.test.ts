@@ -87,7 +87,7 @@ describe("resolveChiefModelSelection", () => {
     expect(sel.model).toBe("claude-sonnet-5");
   });
 
-  it("maps agy alias with explicit model and reasoning effort", () => {
+  it("maps agy alias with explicit model and Antigravity thought_level reasoning effort", () => {
     const sel = resolveChiefModelSelection({
       requestedProvider: "agy",
       requestedModel: "gemini-3-pro",
@@ -97,7 +97,57 @@ describe("resolveChiefModelSelection", () => {
     });
     expect(sel.instanceId).toBe("antigravity");
     expect(sel.model).toBe("gemini-3-pro");
-    expect(sel.options).toEqual([{ id: "reasoningEffort", value: "high" }]);
+    expect(sel.options).toEqual([{ id: "thought_level", value: "high" }]);
+  });
+
+  it("matches advertised provider reasoning descriptor & case-insensitive choice values and clears on empty/default", () => {
+    const providersWithCaps: ServerProvider[] = [
+      {
+        ...(providers[0] as unknown as Record<string, unknown>),
+        models: [
+          {
+            slug: "gemini-4-hydrogen",
+            name: "Gemini 4 Hydrogen",
+            isDefault: true,
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "thought_level",
+                  label: "Thinking Level",
+                  role: "reasoning",
+                  type: "select",
+                  options: [
+                    { id: "low", label: "Low" },
+                    { id: "medium", label: "Medium" },
+                    { id: "high", label: "High" },
+                    { id: "xhigh", label: "XHigh" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      } as unknown as ServerProvider,
+    ];
+
+    const sel = resolveChiefModelSelection({
+      requestedProvider: "antigravity",
+      requestedModel: "gemini-4-hydrogen",
+      requestedEffort: "Low",
+      providers: providersWithCaps,
+      fallbackSelection: null,
+    });
+    expect(sel.options).toEqual([{ id: "thought_level", value: "low" }]);
+
+    const cleared = resolveChiefModelSelection({
+      requestedProvider: "antigravity",
+      requestedModel: "gemini-4-hydrogen",
+      requestedEffort: "",
+      providers: providersWithCaps,
+      fallbackSelection: sel,
+    });
+    expect(cleared.options).toBeUndefined();
   });
 });
 

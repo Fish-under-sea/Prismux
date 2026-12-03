@@ -3,6 +3,14 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./chiefExtremeRiskGuard": {
+      "types": "./src/chiefExtremeRiskGuard.ts",
+      "import": "./src/chiefExtremeRiskGuard.ts"
+    },
+    "./approvalGuide": {
+      "types": "./src/approvalGuide.ts",
+      "import": "./src/approvalGuide.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

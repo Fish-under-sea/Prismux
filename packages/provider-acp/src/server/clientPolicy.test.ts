@@ -132,6 +132,54 @@ describe("acpPermissionDisposition", () => {
     }
   });
 
+  it("Chief Workspace full-access auto-allows normal ops and asks ONLY for extreme high-risk ops", () => {
+    const chiefCwd = NodePath.resolve(process.cwd(), ".prismux", "chief-workspace");
+    const chiefPolicy: AcpRuntimePolicy = {
+      runtimeMode: "full-access",
+      cwd: chiefCwd,
+    };
+    const makeToolReq = (
+      kind: NonNullable<EffectAcpSchema.RequestPermissionRequest["toolCall"]["kind"]>,
+      title: string,
+      rawInput?: unknown,
+    ): EffectAcpSchema.RequestPermissionRequest => ({
+      options: [],
+      sessionId: "chief-session",
+      toolCall: {
+        kind,
+        title,
+        ...(rawInput !== undefined ? { rawInput } : {}),
+        toolCallId: `tool-${title}`,
+      },
+    });
+
+    assert.equal(
+      acpPermissionDisposition(
+        chiefPolicy,
+        makeToolReq("other", "Run mcp_prismux_prismux_project", { action: "list" }),
+      ),
+      "allow",
+    );
+    assert.equal(
+      acpPermissionDisposition(chiefPolicy, makeToolReq("execute", "pnpm test", { command: "pnpm test" })),
+      "allow",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        chiefPolicy,
+        makeToolReq("execute", "Delete folder", { command: "rm -rf /workspace/prod" }),
+      ),
+      "ask",
+    );
+    assert.equal(
+      acpPermissionDisposition(
+        chiefPolicy,
+        makeToolReq("execute", "Force push", { command: "git push --force origin main" }),
+      ),
+      "ask",
+    );
+  });
+
   it.effect("denies mutations through workspace symlinks that escape the writable roots", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

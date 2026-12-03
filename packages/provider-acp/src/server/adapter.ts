@@ -119,6 +119,7 @@ import {
   ACP_EMPTY_OPTION_VALUE,
   ACP_SESSION_MODE_OPTION_ID,
   flattenSelectChoices,
+  isAcpThoughtLevelOption,
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
@@ -8761,15 +8762,34 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             },
           );
           const availableConfigIds = new Set(configOptions.map((option) => option.id));
+          const thoughtLevelOption = configOptions.find(isAcpThoughtLevelOption);
+          const THOUGHT_OPTION_ALIAS_IDS = new Set([
+            "reasoningEffort",
+            "reasoning_effort",
+            "thought_level",
+            "thinking_level",
+          ]);
           const hasNativeConfigWithSyntheticModeId = availableConfigIds.has(
             ACP_SESSION_MODE_OPTION_ID,
           );
           const modeSelection = hasNativeConfigWithSyntheticModeId
             ? undefined
             : optionSelections.find((selection) => selection.id === ACP_SESSION_MODE_OPTION_ID);
-          const configSelections = hasNativeConfigWithSyntheticModeId
+          const rawConfigSelections = hasNativeConfigWithSyntheticModeId
             ? optionSelections
             : optionSelections.filter((selection) => selection.id !== ACP_SESSION_MODE_OPTION_ID);
+          // Map generic reasoning option aliases (e.g. `reasoningEffort` from Chief config) onto
+          // the live ACP session's advertised thought-level option id (e.g. `thought_level`).
+          const configSelections = rawConfigSelections.map((selection) => {
+            if (
+              !availableConfigIds.has(selection.id) &&
+              thoughtLevelOption !== undefined &&
+              THOUGHT_OPTION_ALIAS_IDS.has(selection.id)
+            ) {
+              return { ...selection, id: thoughtLevelOption.id };
+            }
+            return selection;
+          });
           // Probe descriptors union models; skip options absent from the live session and use agent defaults.
           const unsupportedConfigIds = configSelections
             .map((selection) => selection.id)
@@ -8788,23 +8808,34 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (!availableConfigIds.has(selection.id)) continue;
             // Advertised values union models; skip per-model rejections instead of failing session open.
             const option = configOptions.find((candidate) => candidate.id === selection.id);
+            let valueToApply = selection.value;
             if (
               option !== undefined &&
               option.type === "select" &&
-              typeof selection.value === "string"
+              typeof valueToApply === "string"
             ) {
               const advertisedValues = option.options.flatMap((entry) =>
                 "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
               );
-              if (!advertisedValues.includes(selection.value)) continue;
+              if (!advertisedValues.includes(valueToApply)) {
+                const lower = valueToApply.trim().toLowerCase();
+                const matchedCaseInsensitive = advertisedValues.find(
+                  (candidate) => candidate.trim().toLowerCase() === lower,
+                );
+                if (matchedCaseInsensitive !== undefined) {
+                  valueToApply = matchedCaseInsensitive;
+                } else {
+                  continue;
+                }
+              }
             }
-            yield* runtime.setConfigOption(selection.id, selection.value).pipe(
+            yield* runtime.setConfigOption(selection.id, valueToApply).pipe(
               Effect.catchTags({
                 AcpRequestError: (error) =>
                   error.code === -32602
                     ? Effect.logWarning("ACP session rejected a configuration option value", {
                         optionId: selection.id,
-                        value: selection.value,
+                        value: valueToApply,
                         detail: error.message,
                       })
                     : Effect.fail(error),
