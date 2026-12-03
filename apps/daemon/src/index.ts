@@ -614,7 +614,8 @@ export class PrismuxDaemon {
           }
           return this.qqOutboundHandlers.sendPrivateMessage(targetId, payload.message, {
             correlationId: payload.correlationId,
-            source: "chief_async_settled",
+            source: payload.source ?? "chief_async_settled",
+            ...(payload.segmented !== undefined ? { segmented: payload.segmented } : {}),
           });
         }
         return this.overnightRouteService.sendChiefOutboundEmail({
@@ -765,11 +766,27 @@ export class PrismuxDaemon {
         }
         return this.qqOutboundHandlers.sendGroupAnnouncement(groupId, text, opts);
       },
-      getQqChannelStatus: () =>
-        this.qqOutboundHandlers?.getStatus?.() ?? {
-          connected: false,
-          authorizedGroupCount: this.qqGroupPolicyStore.listPolicies().length,
-        },
+      getQqChannelStatus: () => {
+        const pluginStatus = this.qqOutboundHandlers?.getStatus?.();
+        const mergedGroups = new Set<string>(
+          this.qqGroupPolicyStore.listPolicies().map((p) => p.groupId),
+        );
+        for (const gid of pluginStatus?.authorizedGroups ?? []) {
+          if (typeof gid === "string" && gid.trim().length > 0) {
+            mergedGroups.add(gid.trim());
+          }
+        }
+        const authorizedGroupCount = Math.max(
+          pluginStatus?.authorizedGroupCount ?? 0,
+          mergedGroups.size,
+        );
+        return {
+          connected: pluginStatus?.connected ?? false,
+          ...(pluginStatus?.ownerQqId ? { ownerQqId: pluginStatus.ownerQqId } : {}),
+          authorizedGroupCount,
+          authorizedGroups: Array.from(mergedGroups),
+        };
+      },
       pairingManager: this.pairingManager,
       pluginHost: this.pluginHost,
       onTogglePlugin: (pluginId, enabled) => this.togglePlugin(pluginId, enabled),

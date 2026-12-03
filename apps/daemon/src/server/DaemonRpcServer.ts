@@ -59,6 +59,8 @@ import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { ChiefSecretaryResponder } from "../chief/ChiefSecretaryResponder.js";
 import type {
+  ChiefApprovalRequestedPayload,
+  ChiefApprovalResolvedPayload,
   ChiefIngressDispatcher,
   ChiefTurnSettledPayload,
 } from "../chief/ChiefIngressDispatcher.js";
@@ -139,6 +141,7 @@ export interface DaemonRpcServerOptions {
     readonly connected: boolean;
     readonly ownerQqId?: string;
     readonly authorizedGroupCount: number;
+    readonly authorizedGroups?: readonly string[];
   };
   pairingManager: PairingManager;
   pluginHost?: CordisPluginHost;
@@ -1791,6 +1794,7 @@ export class DaemonRpcServer {
         activeProvider: slot.activeProvider,
         ...(slot.model ? { model: slot.model } : {}),
         ...(slot.reasoningEffort ? { reasoningEffort: slot.reasoningEffort } : {}),
+        dialMode: this.chiefManager.getDialMode(),
         serverEnvironmentId: serverStatus?.environmentId ?? slot.serverEnvironmentId,
         serverProjectId: serverStatus?.projectId ?? slot.serverProjectId,
         serverThreadId: serverStatus?.threadId ?? slot.serverThreadId,
@@ -1799,7 +1803,10 @@ export class DaemonRpcServer {
         publicStatuses: serverStatus?.publicStatuses ?? [],
         maxConcurrentSubagents: policy.delegation.maxConcurrentSubagents,
         qqPrivateConnected: qqStatus.connected,
+        qqOwnerBound: Boolean(qqStatus.ownerQqId && qqStatus.ownerQqId.trim().length > 0),
         qqAuthorizedGroupCount: qqStatus.authorizedGroupCount,
+        qqAuthorizedGroups: qqStatus.authorizedGroups ?? [],
+        pendingApprovalCount: this.chiefIngress?.listPendingApprovals().length ?? 0,
         ...(slot.qqGroupFallbackProvider
           ? { qqGroupFallbackProvider: slot.qqGroupFallbackProvider }
           : {}),
@@ -2016,6 +2023,69 @@ export class DaemonRpcServer {
       return true;
     }
 
+    if (method === "POST" && pathname === "/v1/chief/approval-requested") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/approval-requested.`,
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const result = this.chiefIngress
+        ? await this.chiefIngress.handleApprovalRequested(
+            body as unknown as ChiefApprovalRequestedPayload,
+          )
+        : {
+            accepted: false,
+            pushed: false,
+            detail: "ChiefIngressDispatcher is not initialized.",
+          };
+      writeJsonResponse(res, 200, { ok: result.accepted, ...result });
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/approval-resolved") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/approval-resolved.`,
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const result = this.chiefIngress
+        ? this.chiefIngress.handleApprovalResolved(
+            body as unknown as ChiefApprovalResolvedPayload,
+          )
+        : { removed: false };
+      writeJsonResponse(res, 200, { ok: true, ...result });
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/chief/approvals") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/approvals.`,
+        );
+      }
+      writeJsonResponse(res, 200, {
+        ok: true,
+        approvals: this.chiefIngress?.listPendingApprovals() ?? [],
+      });
+      return true;
+    }
+
     if (method === "POST" && pathname === "/v1/chief/subagent-settled") {
       const trustedCallerScope = this.authenticateHttpRequest(req, res);
       if (trustedCallerScope === null) return true;
@@ -2071,6 +2141,14 @@ export class DaemonRpcServer {
           "FORBIDDEN_SCOPE",
           `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/qq-groups.`,
         );
+      }
+      if (this.qqGroupPolicyStore) {
+        const pluginGroups = this.getQqChannelStatus?.()?.authorizedGroups ?? [];
+        for (const gid of pluginGroups) {
+          if (typeof gid === "string" && /^\d{5,15}$/.test(gid.trim())) {
+            this.qqGroupPolicyStore.upsertPolicy(gid.trim(), {});
+          }
+        }
       }
       writeJsonResponse(res, 200, {
         ok: true,
@@ -3340,6 +3418,21 @@ export class DaemonRpcServer {
         pluginId: targetPluginId,
         query: queryRecord,
       });
+      // Keep Daemon's QqGroupPolicyStore synced immediately whenever the user saves QQ authorizedGroups.
+      if (
+        targetPluginId === "qq" &&
+        upperMethod === "POST" &&
+        subPath === "/config" &&
+        this.qqGroupPolicyStore &&
+        isRecord(parsedBody) &&
+        Array.isArray(parsedBody["authorizedGroups"])
+      ) {
+        for (const rawGid of parsedBody["authorizedGroups"]) {
+          if (typeof rawGid === "string" && /^\d{5,15}$/.test(rawGid.trim())) {
+            this.qqGroupPolicyStore.upsertPolicy(rawGid.trim(), {});
+          }
+        }
+      }
       if (
         isRecord(output) &&
         typeof output["statusCode"] === "number" &&

@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { SqliteMemoryStore } from "@prismux/memory-core";
 import { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
-import { ChiefIngressDispatcher } from "../chief/ChiefIngressDispatcher.js";
+import {
+  ChiefIngressDispatcher,
+  parseQqApprovalCommand,
+} from "../chief/ChiefIngressDispatcher.js";
 import { CoreChiefBridgeClient } from "../chief/CoreChiefBridgeClient.js";
 import { GroupChatWorkerPool, sanitizeGroupOutput } from "../chief/GroupChatWorkerPool.js";
 import { QqGroupPolicyStore } from "../chief/QqGroupPolicyStore.js";
@@ -384,6 +387,145 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
       assert.equal(pollRes2.skippedDuplicateCount, 1);
       void codingStarted;
       service.stop();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("pushes extreme high-risk Chief approvals to Owner QQ DM as intact card and resolves via QQ DM reply", async () => {
+    assert.deepEqual(parseQqApprovalCommand("批准"), { decision: "accept" });
+    assert.deepEqual(parseQqApprovalCommand("批准 #A101"), { decision: "accept", shortCode: "A101" });
+    assert.deepEqual(parseQqApprovalCommand("拒绝 A102！"), { decision: "decline", shortCode: "A102" });
+    assert.equal(parseQqApprovalCommand("好的我同意你明天再去处理吧"), null);
+
+    const dir = makeTempDir("pmx-chief-v5-qq-approval-");
+    try {
+      const chiefManager = new ChiefThreadManager({
+        dataDir: dir,
+        defaultProvider: "antigravity",
+        defaultSecretaryName: "区区",
+      });
+      await chiefManager.init();
+      const policyStore = new QqGroupPolicyStore(dir);
+      const groupPool = new GroupChatWorkerPool({
+        chiefManager,
+        policyStore,
+        debounceMs: 0,
+      });
+
+      const approvalResponses: Array<Record<string, unknown>> = [];
+      let turnDispatchCount = 0;
+      const mockFetch = (async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        if (url.endsWith("/api/internal/chief/approval-respond")) {
+          approvalResponses.push(body as Record<string, unknown>);
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              threadId: body.threadId,
+              requestId: body.requestId,
+              decision: body.decision,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.endsWith("/api/internal/chief/dispatch-turn")) {
+          turnDispatchCount += 1;
+          return new Response(
+            JSON.stringify({ ok: true, settled: true, fastAck: false, replyText: "普通对话回复" }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as typeof fetch;
+
+      const coreBridge = new CoreChiefBridgeClient({
+        coreHttpUrl: "http://127.0.0.1:49999",
+        coreToken: "test-token",
+        fetchImpl: mockFetch,
+      });
+
+      const pushedOutbound: Array<{ message: string; segmented?: boolean; source?: string }> = [];
+      const dispatcher = new ChiefIngressDispatcher({
+        chiefManager,
+        coreBridge,
+        groupPool,
+        ownerDebounceMs: 0,
+        onPushOwnerOutbound: async (payload) => {
+          pushedOutbound.push({
+            message: payload.message,
+            segmented: payload.segmented,
+            source: payload.source,
+          });
+          return { ok: true };
+        },
+      });
+
+      // 1. When NO approval is pending, "同意" goes to normal conversation (NOT intercepted)
+      const normalRes = await dispatcher.dispatchPluginReply({
+        callerScope: "owner_chief",
+        channel: "qq_private",
+        senderId: "1661715118",
+        message: "同意",
+      });
+      assert.equal(normalRes.ok, true);
+      assert.equal(normalRes.reply, "普通对话回复");
+      assert.equal(turnDispatchCount, 1);
+
+      // 2. Register an extreme high-risk approval -> pushes unsegmented card with #A101
+      const reqRes = await dispatcher.handleApprovalRequested({
+        threadId: "chief-main-1",
+        requestId: "req-danger-1",
+        requestKind: "command",
+        detail: "rm -rf /workspace/prod",
+        isExtremeHighRisk: true,
+        riskSummary: "极度高危操作：递归强制删除",
+        riskReason: "将永久删除目录及其全部内容",
+      });
+      assert.equal(reqRes.accepted, true);
+      assert.equal(reqRes.pushed, true);
+      assert.equal(reqRes.shortCode, "A101");
+      assert.equal(pushedOutbound.length, 1);
+      assert.equal(pushedOutbound[0]?.segmented, false);
+      assert.equal(pushedOutbound[0]?.source, "chief_extreme_approval");
+      assert.match(pushedOutbound[0]!.message, /#A101/);
+      assert.match(pushedOutbound[0]!.message, /rm -rf \/workspace\/prod/);
+
+      // 3. Owner replies "批准" in QQ DM -> immediately resolves without invoking dispatch-turn
+      const approveRes = await dispatcher.dispatchPluginReply({
+        callerScope: "owner_chief",
+        channel: "qq_private",
+        senderId: "1661715118",
+        message: "批准",
+      });
+      assert.equal(approveRes.ok, true);
+      assert.match(approveRes.reply, /已批准高危操作（#A101）/);
+      assert.equal(turnDispatchCount, 1);
+      assert.equal(approvalResponses.length, 1);
+      assert.equal(approvalResponses[0]?.requestId, "req-danger-1");
+      assert.equal(approvalResponses[0]?.decision, "accept");
+      assert.equal(dispatcher.listPendingApprovals().length, 0);
+
+      // 4. Register a second approval and test "拒绝 A102"
+      const req2 = await dispatcher.handleApprovalRequested({
+        threadId: "chief-main-1",
+        requestId: "req-danger-2",
+        requestKind: "command",
+        detail: "git push --force origin main",
+        isExtremeHighRisk: true,
+      });
+      assert.equal(req2.shortCode, "A102");
+      const denyRes = await dispatcher.dispatchPluginReply({
+        callerScope: "owner_chief",
+        channel: "qq_private",
+        senderId: "1661715118",
+        message: "拒绝 A102",
+      });
+      assert.equal(denyRes.ok, true);
+      assert.match(denyRes.reply, /已拒绝高危操作（#A102）/);
+      assert.equal(approvalResponses[1]?.decision, "decline");
+      assert.equal(dispatcher.listPendingApprovals().length, 0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -112,6 +112,21 @@ export interface CoreChiefLaunchWorktreeTaskResponse {
   readonly error?: string;
 }
 
+export interface CoreChiefApprovalRespondRequest {
+  readonly threadId: string;
+  readonly requestId: string;
+  readonly decision: "accept" | "acceptForSession" | "acceptAlways" | "decline" | "cancel";
+  readonly feedback?: string | undefined;
+}
+
+export interface CoreChiefApprovalRespondResponse {
+  readonly ok: boolean;
+  readonly threadId?: string;
+  readonly requestId?: string;
+  readonly decision?: string;
+  readonly error?: string;
+}
+
 /**
  * Derives a loopback HTTP base URL from either an explicit HTTP health/base URL or a WS URL.
  */
@@ -269,6 +284,28 @@ export class CoreChiefBridgeClient {
       return { ok: false, error: res.error ?? `HTTP ${res.status || "unreachable"}` };
     }
     return res.data as CoreChiefLaunchWorktreeTaskResponse;
+  }
+
+  async respondChiefApproval(
+    request: CoreChiefApprovalRespondRequest,
+  ): Promise<CoreChiefApprovalRespondResponse> {
+    const res = await this.requestJson(
+      "POST",
+      "/api/internal/chief/approval-respond",
+      request,
+      15_000,
+    );
+    if (!res.ok) {
+      return { ok: false, error: res.error ?? `HTTP ${res.status || "unreachable"}` };
+    }
+    const data = (res.data ?? {}) as Partial<CoreChiefApprovalRespondResponse>;
+    return {
+      ok: data.ok !== false,
+      ...(data.threadId !== undefined ? { threadId: data.threadId } : {}),
+      ...(data.requestId !== undefined ? { requestId: data.requestId } : {}),
+      ...(data.decision !== undefined ? { decision: data.decision } : {}),
+      ...(data.error !== undefined ? { error: data.error } : {}),
+    };
   }
 
   private async requestJson(

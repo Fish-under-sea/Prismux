@@ -39,6 +39,81 @@ export interface ChiefTurnSettledPayload {
   readonly error?: string | undefined;
 }
 
+export interface ChiefApprovalRequestedPayload {
+  readonly threadId: string;
+  readonly runId?: string | undefined;
+  readonly requestId: string;
+  readonly requestKind?: string | undefined;
+  readonly title?: string | undefined;
+  readonly detail?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly isExtremeHighRisk?: boolean | undefined;
+  readonly riskCategory?: string | undefined;
+  readonly riskSummary?: string | undefined;
+  readonly riskReason?: string | undefined;
+  readonly createdAt?: number | undefined;
+}
+
+export interface ChiefApprovalResolvedPayload {
+  readonly threadId?: string | undefined;
+  readonly requestId: string;
+  readonly status?: string | undefined;
+}
+
+export interface ChiefPendingApprovalItem {
+  readonly shortCode: string;
+  readonly threadId: string;
+  readonly runId?: string | undefined;
+  readonly requestId: string;
+  readonly requestKind: string;
+  readonly title?: string | undefined;
+  readonly detail?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly isExtremeHighRisk: boolean;
+  readonly riskCategory?: string | undefined;
+  readonly riskSummary?: string | undefined;
+  readonly riskReason?: string | undefined;
+  readonly createdAt: number;
+}
+
+export interface ParsedQqApprovalCommand {
+  readonly decision: "accept" | "decline";
+  readonly shortCode?: string | undefined;
+}
+
+const QQ_APPROVE_CMD_RE =
+  /^(?:\/)?(?:批准|同意|通过|放行|允许|确认执行|approve|allow)(?:\s+#?([A-Za-z]\d{2,4}))?[！!。.？?]*$/i;
+const QQ_DECLINE_CMD_RE =
+  /^(?:\/)?(?:拒绝|不同意|取消|拦截|驳回|禁止|deny|reject|cancel)(?:\s+#?([A-Za-z]\d{2,4}))?[！!。.？?]*$/i;
+
+/**
+ * Parses an explicit QQ DM remote approval command (e.g. `批准`, `批准 A101`, `拒绝`, `拒绝 #A101`).
+ * Only matches standalone commands so ordinary conversation sentences are never hijacked.
+ */
+export function parseQqApprovalCommand(text: string): ParsedQqApprovalCommand | null {
+  const normalized = text.trim();
+  if (normalized.length === 0 || normalized.length > 48) {
+    return null;
+  }
+  const approveMatch = QQ_APPROVE_CMD_RE.exec(normalized);
+  if (approveMatch) {
+    const code = approveMatch[1]?.toUpperCase();
+    return {
+      decision: "accept",
+      ...(code ? { shortCode: code } : {}),
+    };
+  }
+  const declineMatch = QQ_DECLINE_CMD_RE.exec(normalized);
+  if (declineMatch) {
+    const code = declineMatch[1]?.toUpperCase();
+    return {
+      decision: "decline",
+      ...(code ? { shortCode: code } : {}),
+    };
+  }
+  return null;
+}
+
 export interface ChiefIngressDispatcherOptions {
   readonly chiefManager: ChiefThreadManager;
   readonly coreBridge?: CoreChiefBridgeClient;
@@ -55,6 +130,8 @@ export interface ChiefIngressDispatcherOptions {
     readonly subject?: string | undefined;
     readonly inReplyTo?: string | undefined;
     readonly correlationId?: string | undefined;
+    readonly segmented?: boolean | undefined;
+    readonly source?: string | undefined;
   }) => Promise<{ readonly ok: boolean; readonly error?: string }>;
 }
 
@@ -67,6 +144,7 @@ interface QueuedOwnerTask {
 const DEFAULT_OWNER_DEBOUNCE_MS = 1_500;
 const DEFAULT_DEDUP_TTL_MS = 10 * 60 * 1_000;
 const MAX_DEDUP_CACHE_ENTRIES = 512;
+const PENDING_APPROVAL_TTL_MS = 15 * 60 * 1_000;
 
 /**
  * Dual-lane, non-blocking Chief Ingress Dispatcher.
@@ -92,6 +170,8 @@ export class ChiefIngressDispatcher {
 
   private readonly ownerQueue: QueuedOwnerTask[] = [];
   private readonly dedupCache = new Map<string, { readonly seenAt: number; readonly result?: PluginChiefReplyResult }>();
+  private readonly pendingApprovals = new Map<string, ChiefPendingApprovalItem>();
+  private nextApprovalCodeSeq = 101;
   private ownerProcessing = false;
   private p0DebounceTimer: NodeJS.Timeout | undefined;
   private pendingP0Batch: QueuedOwnerTask[] = [];
@@ -135,6 +215,13 @@ export class ChiefIngressDispatcher {
     const source: ChiefOwnerIngressItem["source"] =
       request.channel === "qq_private" ? "qq_private" : "generic";
     const correlationId = request.correlationId?.trim() || `chief-${randomUUID().slice(0, 12)}`;
+
+    // Intercept explicit owner QQ DM remote approval replies (`批准` / `批准 A101` / `拒绝`)
+    // immediately BEFORE debounce/queue so an awaiting Chief thread never deadlocks.
+    const approvalResult = await this.tryHandleOwnerApprovalCommand(message, source, correlationId);
+    if (approvalResult !== null) {
+      return approvalResult;
+    }
 
     return this.enqueueOwner({
       priority: 0,
@@ -229,6 +316,8 @@ export class ChiefIngressDispatcher {
         message: text,
         targetId: target.targetId,
         correlationId: payload.correlationId,
+        segmented: true,
+        source: "chief_async_settled",
       });
       return {
         pushed: res.ok,
@@ -252,6 +341,220 @@ export class ChiefIngressDispatcher {
     }
 
     return { pushed: false, detail: "Unsupported reply target." };
+  }
+
+  /**
+   * Called by Daemon HTTP `POST /v1/chief/approval-requested` when a Chief Workspace thread pauses
+   * on an approval request (typically extreme high-risk operations in Chief full-access mode).
+   * Pushes an unsegmented approval card to the owner's whitelisted QQ private chat so the owner
+   * can approve or deny directly via QQ DM (`批准` / `拒绝`).
+   */
+  async handleApprovalRequested(
+    payload: ChiefApprovalRequestedPayload,
+  ): Promise<{
+    readonly accepted: boolean;
+    readonly pushed: boolean;
+    readonly shortCode?: string;
+    readonly detail: string;
+  }> {
+    this.pruneExpiredApprovals();
+    const requestId = typeof payload.requestId === "string" ? payload.requestId.trim() : "";
+    const threadId = typeof payload.threadId === "string" ? payload.threadId.trim() : "";
+    if (!requestId || !threadId) {
+      return { accepted: false, pushed: false, detail: "Missing threadId or requestId." };
+    }
+    const existing = this.pendingApprovals.get(requestId);
+    if (existing) {
+      return {
+        accepted: true,
+        pushed: false,
+        shortCode: existing.shortCode,
+        detail: "Approval already registered.",
+      };
+    }
+
+    const shortCode = `A${this.nextApprovalCodeSeq}`;
+    this.nextApprovalCodeSeq = this.nextApprovalCodeSeq >= 999 ? 101 : this.nextApprovalCodeSeq + 1;
+
+    const item: ChiefPendingApprovalItem = {
+      shortCode,
+      threadId,
+      ...(payload.runId ? { runId: payload.runId } : {}),
+      requestId,
+      requestKind: payload.requestKind?.trim() || "command",
+      ...(payload.title ? { title: payload.title } : {}),
+      ...(payload.detail ? { detail: payload.detail } : {}),
+      ...(payload.reason ? { reason: payload.reason } : {}),
+      isExtremeHighRisk: payload.isExtremeHighRisk !== false,
+      ...(payload.riskCategory ? { riskCategory: payload.riskCategory } : {}),
+      ...(payload.riskSummary ? { riskSummary: payload.riskSummary } : {}),
+      ...(payload.riskReason ? { riskReason: payload.riskReason } : {}),
+      createdAt: typeof payload.createdAt === "number" ? payload.createdAt : Date.now(),
+    };
+    this.pendingApprovals.set(requestId, item);
+
+    if (!this.onPushOwnerOutbound) {
+      return {
+        accepted: true,
+        pushed: false,
+        shortCode,
+        detail: "Approval recorded; QQ outbound handler unavailable.",
+      };
+    }
+
+    const slot = this.chiefManager.getSlot();
+    const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
+    const rawDetail = (item.detail || item.title || item.reason || "待确认的高危操作").trim();
+    const compactDetail =
+      rawDetail.length > 400 ? `${rawDetail.slice(0, 397)}...` : rawDetail;
+    const headline = item.isExtremeHighRisk
+      ? `【${secretaryName} · 极度高危操作审批 #${shortCode}】`
+      : `【${secretaryName} · 权限审批请求 #${shortCode}】`;
+    const lines = [
+      headline,
+      `触发原因：${item.riskSummary || item.reason || "命中高危操作安全护栏"}`,
+      ...(item.riskReason ? [`安全说明：${item.riskReason}`] : []),
+      `待执行操作：${compactDetail}`,
+      "请直接回复指令：",
+      `· 回复「批准」或「批准 ${shortCode}」→ 放行执行`,
+      `· 回复「拒绝」或「拒绝 ${shortCode}」→ 拦截取消`,
+      "（也可直接在 Prismux 桌面端输入框上方审批框操作）",
+    ];
+
+    const pushRes = await this.onPushOwnerOutbound({
+      channel: "qq_private",
+      message: lines.join("\n"),
+      correlationId: requestId,
+      segmented: false,
+      source: "chief_extreme_approval",
+    });
+
+    return {
+      accepted: true,
+      pushed: pushRes.ok,
+      shortCode,
+      detail: pushRes.ok
+        ? `Pushed approval card #${shortCode} to owner QQ DM.`
+        : (pushRes.error ?? "QQ approval push failed."),
+    };
+  }
+
+  handleApprovalResolved(payload: ChiefApprovalResolvedPayload): { readonly removed: boolean } {
+    const requestId = typeof payload.requestId === "string" ? payload.requestId.trim() : "";
+    if (!requestId) {
+      return { removed: false };
+    }
+    return { removed: this.pendingApprovals.delete(requestId) };
+  }
+
+  listPendingApprovals(): ChiefPendingApprovalItem[] {
+    this.pruneExpiredApprovals();
+    return Array.from(this.pendingApprovals.values()).toSorted((a, b) => b.createdAt - a.createdAt);
+  }
+
+  private async tryHandleOwnerApprovalCommand(
+    message: string,
+    source: ChiefOwnerIngressItem["source"],
+    correlationId: string,
+  ): Promise<PluginChiefReplyResult | null> {
+    this.pruneExpiredApprovals();
+    if (this.pendingApprovals.size === 0) {
+      return null;
+    }
+    const parsed = parseQqApprovalCommand(message);
+    if (!parsed) {
+      return null;
+    }
+    // Outside qq_private, only honor commands with an explicit shortCode to avoid colliding with desktop text.
+    if (source !== "qq_private" && !parsed.shortCode) {
+      return null;
+    }
+
+    const slot = this.chiefManager.getSlot();
+    const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
+    const active = this.listPendingApprovals();
+    const target = parsed.shortCode
+      ? active.find((item) => item.shortCode.toUpperCase() === parsed.shortCode)
+      : active[0];
+
+    if (!target) {
+      const codes = active.map((item) => `#${item.shortCode}`).join("、");
+      return {
+        ok: true,
+        accepted: true,
+        fastAck: false,
+        reply: `未找到编号为 #${parsed.shortCode} 的待审批高危操作。当前待审批编号：${codes}。`,
+        correlationId,
+        secretaryName,
+        provider: slot.activeProvider,
+        model: slot.model,
+      };
+    }
+
+    if (!this.coreBridge?.isConfigured()) {
+      return {
+        ok: false,
+        accepted: false,
+        reply: `无法执行远程审批（#${target.shortCode}）：核心服务端桥接未连接，请在桌面端审批框中操作。`,
+        correlationId,
+        secretaryName,
+        provider: slot.activeProvider,
+        model: slot.model,
+        error: "Core chief bridge is not configured.",
+      };
+    }
+
+    const decision = parsed.decision;
+    const res = await this.coreBridge.respondChiefApproval({
+      threadId: target.threadId,
+      requestId: target.requestId,
+      decision,
+      feedback:
+        decision === "accept"
+          ? `经主人 QQ 私聊远程批准（#${target.shortCode}）`
+          : `经主人 QQ 私聊远程拒绝（#${target.shortCode}）`,
+    });
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        accepted: false,
+        reply: `远程审批 #${target.shortCode} 提交失败：${res.error ?? "核心服务端响应失败"}，请检查桌面端审批框。`,
+        correlationId,
+        secretaryName,
+        provider: slot.activeProvider,
+        model: slot.model,
+        error: res.error,
+      };
+    }
+
+    this.pendingApprovals.delete(target.requestId);
+    const remainingCount = this.pendingApprovals.size;
+    const suffix =
+      remainingCount > 0 ? `（还有 ${remainingCount} 条待审批操作）` : "";
+    return {
+      ok: true,
+      accepted: true,
+      fastAck: false,
+      reply:
+        decision === "accept"
+          ? `✅ 已批准高危操作（#${target.shortCode}），${secretaryName}已恢复执行！${suffix}`
+          : `🛑 已拒绝高危操作（#${target.shortCode}），已安全拦截并通知${secretaryName}。${suffix}`,
+      correlationId,
+      threadId: target.threadId,
+      secretaryName,
+      provider: slot.activeProvider,
+      model: slot.model,
+    };
+  }
+
+  private pruneExpiredApprovals(): void {
+    const now = Date.now();
+    for (const [key, entry] of this.pendingApprovals.entries()) {
+      if (now - entry.createdAt > PENDING_APPROVAL_TTL_MS) {
+        this.pendingApprovals.delete(key);
+      }
+    }
   }
 
   private flushP0DebounceBatch(): void {
