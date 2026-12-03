@@ -108,8 +108,10 @@ function registerDesktopSchemePrivilegesSync(): void {
         supportFetchAPI: true,
         corsEnabled: true,
         stream: true,
-        // Custom schemes must opt into V8 caching; dev URLs serve changing code.
-        codeCache: true,
+        // Disable Electron 44 custom-scheme V8 CodeCache: mismatched/relocated bytecode
+        // caches on lazy-loaded Vite chunks cause intermittent renderer 0xC0000005 /
+        // 0xFFFF7003 (-36861) crashes; local app.asar reads are already sub-5ms.
+        codeCache: false,
       },
     },
     {
@@ -227,6 +229,7 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   return new Response(request.method === "HEAD" ? null : new Uint8Array(contents), {
     headers: {
       "content-type": Option.getOrElse(Mime.getType(filePath), () => "application/octet-stream"),
+      "cache-control": "no-store",
     },
   });
 });

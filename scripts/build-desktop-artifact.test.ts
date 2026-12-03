@@ -2284,5 +2284,19 @@ it.effect(
       assert.include(script, 'WinShell::UninstShortcut "$newDesktopLink"');
       assert.include(script, 'Delete "$newDesktopLink"');
       assert.include(script, 'WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"');
+
+      // Custom close-check eliminates false "Prismux cannot be closed" prompts by:
+      // scoping to $INSTDIR\, excluding self/parent PIDs, draining headless children
+      // and kernel/Defender locks before old-uninstaller atomicRMDir runs.
+      assert.include(script, "!macro customCheckAppRunning");
+      assert.include(script, "PRISMUX_SELF_PID");
+      assert.include(script, "taskkill.exe");
+      assert.include(script, "prismux-resource-monitor.exe");
+      assert.include(script, "[IO.File]::Open(");
+      // Ensure PRISMUX_INSTALL_DIR is restored after customAppRunningMessages clears it.
+      const restoreIdx = script.indexOf(
+        "; Restore PRISMUX_INSTALL_DIR since customAppRunningMessages clears it on exit.",
+      );
+      assert.isAbove(restoreIdx, -1);
     }).pipe(Effect.provide(NodeServices.layer)),
 );

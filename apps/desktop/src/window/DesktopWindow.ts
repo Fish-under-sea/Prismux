@@ -567,6 +567,8 @@ export const make = Effect.gen(function* () {
     yield* previewManager.reapplyZoom();
   });
 
+  let purgedInitialCodeCache = false;
+
   const createWindow = Effect.fn("desktop.window.createWindow")(function* (): Effect.fn.Return<
     Option.Option<Electron.BrowserWindow>,
     DesktopWindowError
@@ -1262,6 +1264,12 @@ export const make = Effect.gen(function* () {
             return;
           }
           rendererRecoveryTimestamps.push(now + reloadInMs);
+          // Purge any potentially corrupted V8 bytecode caches before reloading renderer.
+          yield* Effect.promise(() =>
+            typeof window.webContents.session?.clearCodeCaches === "function"
+              ? window.webContents.session.clearCodeCaches({}).catch(() => undefined)
+              : Promise.resolve(),
+          );
           yield* Effect.sleep(reloadInMs);
           if (!window.isDestroyed()) {
             loadApplication();
@@ -1300,6 +1308,17 @@ export const make = Effect.gen(function* () {
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
+    if (
+      !purgedInitialCodeCache &&
+      typeof window.webContents.session?.clearCodeCaches === "function"
+    ) {
+      purgedInitialCodeCache = true;
+      // Purge stale V8 bytecode caches from earlier builds before initial renderer load
+      // to prevent Electron 44 / V8 CodeCache CHECK aborts (0xFFFF7003 / 0xC0000005).
+      yield* Effect.promise(() =>
+        window.webContents.session.clearCodeCaches({}).catch(() => undefined),
+      );
+    }
     loadApplication();
     if (environment.isDevelopment) {
       window.webContents.openDevTools({ mode: "detach" });

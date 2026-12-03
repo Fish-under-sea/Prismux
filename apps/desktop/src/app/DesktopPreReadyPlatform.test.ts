@@ -302,19 +302,20 @@ describe("DesktopPreReadyPlatform", () => {
   );
 
   it.effect(
-    "enables PlatformHEVCDecoderSupport on Windows and caps disk-cache-size without clobbering existing switches",
+    "enables PlatformHEVCDecoderSupport on Windows, caps disk-cache-size, and raises V8 heap ceiling without clobbering existing switches",
     () =>
       Effect.gen(function* () {
-        // Case 1: no existing enable-features or disk-cache-size switch
+        // Case 1: no existing enable-features, disk-cache-size, or js-flags switch
         hasSwitchMock.mockReturnValue(false);
         getSwitchValueMock.mockReturnValue("");
         yield* DesktopPreReadyPlatform.make;
         assert.deepEqual(appendSwitchMock.mock.calls, [
           ["enable-features", "PlatformHEVCDecoderSupport"],
           ["disk-cache-size", "268435456"],
+          ["js-flags", "--max-old-space-size=4096"],
         ]);
 
-        // Case 2: existing enable-features gets merged cleanly; disk-cache-size appended
+        // Case 2: existing enable-features gets merged cleanly; disk-cache-size & js-flags appended
         appendSwitchMock.mockClear();
         hasSwitchMock.mockImplementation((name: string) => name === "enable-features");
         getSwitchValueMock.mockImplementation((name: string) =>
@@ -324,19 +325,23 @@ describe("DesktopPreReadyPlatform", () => {
         assert.deepEqual(appendSwitchMock.mock.calls, [
           ["enable-features", "HardwareMediaKeyHandling,WebGPU,PlatformHEVCDecoderSupport"],
           ["disk-cache-size", "268435456"],
+          ["js-flags", "--max-old-space-size=4096"],
         ]);
 
-        // Case 3: both already present -> no duplicate append
+        // Case 3: all switches already present -> no duplicate append
         appendSwitchMock.mockClear();
         hasSwitchMock.mockImplementation(
-          (name: string) => name === "enable-features" || name === "disk-cache-size",
+          (name: string) =>
+            name === "enable-features" || name === "disk-cache-size" || name === "js-flags",
         );
         getSwitchValueMock.mockImplementation((name: string) =>
           name === "enable-features"
             ? "WebGPU,PlatformHEVCDecoderSupport"
             : name === "disk-cache-size"
               ? "536870912"
-              : "",
+              : name === "js-flags"
+                ? "--max-old-space-size=8192"
+                : "",
         );
         yield* DesktopPreReadyPlatform.make;
         assert.equal(appendSwitchMock.mock.calls.length, 0);

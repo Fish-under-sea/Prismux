@@ -244,6 +244,14 @@ export const make = Effect.gen(function* () {
       Electron.app.commandLine.appendSwitch("disk-cache-size", nextDiskCacheSize);
     }
 
+    // Prevent Electron 44 renderer V8 old-space OOM/crash spikes during long multi-thread sessions.
+    if (
+      platform === "win32" &&
+      !Electron.app.commandLine.hasSwitch("js-flags")
+    ) {
+      Electron.app.commandLine.appendSwitch("js-flags", "--max-old-space-size=4096");
+    }
+
     return { linux, linuxPasswordStoreCommandLine };
   });
 }).pipe(Effect.withSpan("desktop.electron.configureBeforeReady"));

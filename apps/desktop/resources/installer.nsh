@@ -59,6 +59,131 @@
   Pop $0
 !macroend
 
+; Replaces electron-builder's default _CHECK_APP_RUNNING to eliminate false-positive
+; "Prismux cannot be closed" retry dialogs during upgrades:
+; 1. Scopes process discovery strictly to "$INSTDIR\" (trailing slash normalized) while
+;    excluding the installer/uninstaller PID, its parent installer PID, and PowerShell.
+; 2. Distinguishes visibly open Prismux windows from lingering background/exiting child
+;    processes (prismux-daemon, server.asar, acp-mcp-bridge, prismux-resource-monitor.exe),
+;    silently draining headless children without spurious prompts.
+; 3. Performs graceful CloseMainWindow() followed by full process-tree termination
+;    (taskkill /F /T + Stop-Process -Force) with exit polling up to ~7.5s, then drains
+;    kernel/Defender file locks on core executables/ASARs before uninstallOldVersion runs.
+!macro customCheckAppRunning
+  !define _PRISMUX_CHK_ID ${__LINE__}
+  !insertmacro IS_POWERSHELL_AVAILABLE
+  Var /GLOBAL appRunningMessage
+  Var /GLOBAL appClosingMessage
+  Var /GLOBAL appCannotBeClosedMessage
+
+  Push $R0
+  Push $R1
+  Push $R2
+
+  ${If} "$INSTDIR" == ""
+    Goto prismux_check_done_${_PRISMUX_CHK_ID}
+  ${EndIf}
+
+  ${If} ${isUpdated}
+    Sleep 300
+  ${EndIf}
+
+  System::Call 'kernel32::GetCurrentProcessId() i .R2'
+
+  ${If} $IsPowerShellAvailable == 0
+    System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", t "$INSTDIR")'
+    System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", t "$R2")'
+
+    ; Probe: exit 0 = none, exit 1 = headless/background/exiting only, exit 2 = visible UI window
+    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if(-not $$env:PRISMUX_INSTALL_DIR){exit 0};$$r=$$env:PRISMUX_INSTALL_DIR.TrimEnd('\')+'\';$$s=[int]$$env:PRISMUX_SELF_PID;$$all=Get-CimInstance Win32_Process;$$pp=($$all|?{$$_.ProcessId -eq $$s}).ParentProcessId;$$m=@($$all|?{$$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$r,'OrdinalIgnoreCase') -and $$_.ProcessId -ne $$s -and $$_.ProcessId -ne $$pp -and $$_.ProcessId -ne $$PID});if($$m.Count -eq 0){exit 0};$$vis=$$false;foreach($$x in $$m){$$gp=Get-Process -Id $$x.ProcessId -EA 0;if($$gp -and $$gp.MainWindowHandle -ne 0){$$vis=$$true;break}};if($$vis){exit 2}else{exit 1}"`
+    Pop $R0
+
+    ${If} $R0 == 0
+      Goto prismux_ps_drain_${_PRISMUX_CHK_ID}
+    ${EndIf}
+
+    StrCpy $appRunningMessage "$(appRunning)"
+    StrCpy $appClosingMessage "$(appClosing)"
+    StrCpy $appCannotBeClosedMessage "$(appCannotBeClosed)"
+    !insertmacro customAppRunningMessages
+    ; Restore PRISMUX_INSTALL_DIR since customAppRunningMessages clears it on exit.
+    System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", t "$INSTDIR")'
+
+    ${If} $R0 == 2
+      ${If} ${Silent}
+      ${OrIf} ${isUpdated}
+        Sleep 600
+      ${Else}
+        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$appRunningMessage" /SD IDOK IDOK prismux_ps_close_${_PRISMUX_CHK_ID}
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", p 0)'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", p 0)'
+        Quit
+      ${EndIf}
+    ${EndIf}
+
+    prismux_ps_close_${_PRISMUX_CHK_ID}:
+      DetailPrint "$appClosingMessage"
+      nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if(-not $$env:PRISMUX_INSTALL_DIR){exit 0};$$r=$$env:PRISMUX_INSTALL_DIR.TrimEnd('\')+'\';$$s=[int]$$env:PRISMUX_SELF_PID;$$tk=Join-Path $$env:SystemRoot 'System32\taskkill.exe';$$get={param($$a)$$pp=($$a|?{$$_.ProcessId -eq $$s}).ParentProcessId;@($$a|?{$$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$r,'OrdinalIgnoreCase') -and $$_.ProcessId -ne $$s -and $$_.ProcessId -ne $$pp -and $$_.ProcessId -ne $$PID})};$$m=&$$get (Get-CimInstance Win32_Process);foreach($$x in $$m){$$gp=Get-Process -Id $$x.ProcessId -EA 0;if($$gp -and $$gp.MainWindowHandle -ne 0){$$null=$$gp.CloseMainWindow()}};for($$i=0;$$i -lt 6;$$i++){$$m=&$$get (Get-CimInstance Win32_Process);if($$m.Count -eq 0){exit 0};Start-Sleep -Milliseconds 250};for($$i=0;$$i -lt 24;$$i++){$$m=&$$get (Get-CimInstance Win32_Process);if($$m.Count -eq 0){exit 0};foreach($$x in $$m){& $$tk /F /T /PID $$x.ProcessId *>$$null;Stop-Process -Id $$x.ProcessId -Force -EA 0};Start-Sleep -Milliseconds 250};exit 1"`
+      Pop $R0
+      ${If} $R0 != 0
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$appCannotBeClosedMessage" /SD IDCANCEL IDRETRY prismux_ps_close_${_PRISMUX_CHK_ID}
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", p 0)'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", p 0)'
+        Quit
+      ${EndIf}
+
+    prismux_ps_drain_${_PRISMUX_CHK_ID}:
+      ; Wait briefly until Windows kernel / Defender releases locks on core binaries & ASARs
+      ; so old-uninstaller atomicRMDir never hits transient sharing violations.
+      nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "if(-not $$env:PRISMUX_INSTALL_DIR){exit 0};$$r=$$env:PRISMUX_INSTALL_DIR.TrimEnd('\')+'\';$$chk=@('${APP_EXECUTABLE_FILENAME}','Prismux.exe','resources\app.asar','resources\server.asar','resources\resource-monitor\prismux-resource-monitor.exe');for($$i=0;$$i -lt 16;$$i++){$$busy=$$false;foreach($$f in $$chk){$$p=Join-Path $$r $$f;if(Test-Path -LiteralPath $$p){try{$$fs=[IO.File]::Open($$p,'Open','Read','None');$$fs.Close()}catch{$$busy=$$true;break}}};if(-not $$busy){exit 0};Start-Sleep -Milliseconds 200};exit 0"`
+      Pop $R0
+
+    System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", p 0)'
+    System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", p 0)'
+  ${Else}
+    ; Fallback when PowerShell is unavailable or restricted.
+    nsExec::Exec `"$CmdPath" /C tasklist /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${APP_EXECUTABLE_FILENAME}\""`
+    Pop $R0
+    ${If} $R0 == 0
+      StrCpy $appRunningMessage "$(appRunning)"
+      StrCpy $appClosingMessage "$(appClosing)"
+      StrCpy $appCannotBeClosedMessage "$(appCannotBeClosed)"
+      ${IfNot} ${Silent}
+      ${AndIfNot} ${isUpdated}
+        MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$appRunningMessage" /SD IDOK IDOK prismux_cmd_close_${_PRISMUX_CHK_ID}
+        Quit
+      ${EndIf}
+
+      prismux_cmd_close_${_PRISMUX_CHK_ID}:
+        DetailPrint "$appClosingMessage"
+        StrCpy $R1 0
+        prismux_cmd_loop_${_PRISMUX_CHK_ID}:
+          IntOp $R1 $R1 + 1
+          nsExec::Exec `"$CmdPath" /C taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}" /FI "PID ne $R2" >NUL 2>&1`
+          Pop $R0
+          nsExec::Exec `"$CmdPath" /C taskkill /F /T /IM "prismux-resource-monitor.exe" >NUL 2>&1`
+          Pop $R0
+          Sleep 1000
+          nsExec::Exec `"$CmdPath" /C tasklist /FI "IMAGENAME eq ${APP_EXECUTABLE_FILENAME}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${APP_EXECUTABLE_FILENAME}\""`
+          Pop $R0
+          ${If} $R0 == 0
+            ${If} $R1 >= 4
+              MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$appCannotBeClosedMessage" /SD IDCANCEL IDRETRY prismux_cmd_close_${_PRISMUX_CHK_ID}
+              Quit
+            ${Else}
+              Goto prismux_cmd_loop_${_PRISMUX_CHK_ID}
+            ${EndIf}
+          ${EndIf}
+    ${EndIf}
+  ${EndIf}
+
+  prismux_check_done_${_PRISMUX_CHK_ID}:
+    Pop $R2
+    Pop $R1
+    Pop $R0
+  !undef _PRISMUX_CHK_ID
+!macroend
+
 !ifndef BUILD_UNINSTALLER
   ; Define sweep helpers inside customHeader so electron-builder's common.nsh / multiUser.nsh
   ; defines (${APP_EXECUTABLE_FILENAME}, ${INSTALL_REGISTRY_KEY}, ${UNINSTALL_REGISTRY_KEY})
