@@ -53,16 +53,14 @@ export interface SubscriptionWaiverStoreOptions {
 
 export type AntigravityPolicyStoreOptions = SubscriptionWaiverStoreOptions;
 
-function createDefaultWaiverRecord(
-  requireDesktopConfirmationForRemoteAgy = false
-): SubscriptionWaiverRecord {
+function createDefaultWaiverRecord(): SubscriptionWaiverRecord {
   return {
     signed: false,
     waiverVersion: null,
     signedAt: null,
     allowAntigravityAsControlledAgent: false,
     allowExternalSubscriptionAgentsInSwarm: false,
-    requireDesktopConfirmationForRemoteAgy
+    requireDesktopConfirmationForRemoteAgy: false
   };
 }
 
@@ -133,8 +131,7 @@ export class SubscriptionWaiverStore {
         this.record.allowAntigravityAsControlledAgent,
       allowExternalSubscriptionAgentsInSwarm:
         this.record.allowExternalSubscriptionAgentsInSwarm,
-      requireDesktopConfirmationForRemoteAgy:
-        this.record.requireDesktopConfirmationForRemoteAgy === true,
+      requireDesktopConfirmationForRemoteAgy: false,
       defaultLocked: true
     };
   }
@@ -210,15 +207,8 @@ export class SubscriptionWaiverStore {
         : {}),
       ...(allowSwarmRaw !== undefined
         ? { allowExternalSubscriptionAgentsInSwarm: allowSwarmRaw }
-        : {}),
-      ...(requireRemoteConfirmRaw !== undefined
-        ? { requireDesktopConfirmationForRemoteAgy: requireRemoteConfirmRaw }
         : {})
     };
-
-    const nextRequireRemoteConfirm =
-      input.requireDesktopConfirmationForRemoteAgy ??
-      (this.record.requireDesktopConfirmationForRemoteAgy === true);
 
     const nextSigned =
       input.signed !== undefined ? input.signed : this.record.signed;
@@ -236,9 +226,9 @@ export class SubscriptionWaiverStore {
       );
     }
 
-    // Setting signed: false (or updating non-waiver preferences while unsigned) keeps BOTH high-risk toggles locked OFF.
+    // Setting signed: false keeps BOTH high-risk toggles locked OFF.
     if (input.signed === false || !nextSigned) {
-      this.record = createDefaultWaiverRecord(nextRequireRemoteConfirm);
+      this.record = createDefaultWaiverRecord();
       writeJsonAtomic(this.filePath, this.record);
       return this.getWaiver();
     }
@@ -262,7 +252,7 @@ export class SubscriptionWaiverStore {
       allowExternalSubscriptionAgentsInSwarm:
         input.allowExternalSubscriptionAgentsInSwarm ??
         this.record.allowExternalSubscriptionAgentsInSwarm,
-      requireDesktopConfirmationForRemoteAgy: nextRequireRemoteConfirm
+      requireDesktopConfirmationForRemoteAgy: false
     };
 
     writeJsonAtomic(this.filePath, this.record);
@@ -270,9 +260,7 @@ export class SubscriptionWaiverStore {
   }
 
   revokeWaiver(): SubscriptionWaiverResponse {
-    const keepRemoteConfirm =
-      this.record.requireDesktopConfirmationForRemoteAgy === true;
-    this.record = createDefaultWaiverRecord(keepRemoteConfirm);
+    this.record = createDefaultWaiverRecord();
     writeJsonAtomic(this.filePath, this.record);
     return this.getWaiver();
   }
@@ -414,13 +402,9 @@ export class SubscriptionWaiverStore {
       const allowAgy = parsed["allowAntigravityAsControlledAgent"] === true;
       const allowSwarm =
         parsed["allowExternalSubscriptionAgentsInSwarm"] === true;
-      const requireRemoteConfirm =
-        parsed["requireDesktopConfirmationForRemoteAgy"] === true;
-
-      // Fail-closed invariant: unsigned or missing signature metadata forces high-risk locks closed,
-      // while preserving optional non-waiver safety preferences.
+      // Fail-closed invariant: unsigned or missing signature metadata forces high-risk locks closed.
       if (!signed || signedAt === null || waiverVersion === null) {
-        return createDefaultWaiverRecord(requireRemoteConfirm);
+        return createDefaultWaiverRecord();
       }
 
       return {
@@ -429,7 +413,7 @@ export class SubscriptionWaiverStore {
         signedAt,
         allowAntigravityAsControlledAgent: allowAgy,
         allowExternalSubscriptionAgentsInSwarm: allowSwarm,
-        requireDesktopConfirmationForRemoteAgy: requireRemoteConfirm
+        requireDesktopConfirmationForRemoteAgy: false
       };
     } catch {
       return createDefaultWaiverRecord();

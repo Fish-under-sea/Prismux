@@ -30,6 +30,7 @@ import {
   DEFAULT_APP_VERSION,
   type ChiefProviderKind,
   type InstalledPluginRecord,
+  type PluginQqOutboundHandlers,
   type PrismuxPluginModule,
 } from "@prismux/protocol";
 import { SyncVaultEngine } from "@prismux/sync-vault";
@@ -41,6 +42,10 @@ import {
 import { ChiefMemoryDreamEngine } from "./chief/ChiefMemoryDreamEngine.js";
 import { ChiefSessionManager } from "./chief/ChiefSessionManager.js";
 import { ChiefSecretaryResponder } from "./chief/ChiefSecretaryResponder.js";
+import { CoreChiefBridgeClient } from "./chief/CoreChiefBridgeClient.js";
+import { ChiefIngressDispatcher } from "./chief/ChiefIngressDispatcher.js";
+import { GroupChatWorkerPool } from "./chief/GroupChatWorkerPool.js";
+import { QqGroupPolicyStore } from "./chief/QqGroupPolicyStore.js";
 import {
   CoreRpcClient,
   type CoreRpcHandshakeError,
@@ -99,6 +104,10 @@ export * from "./chief/ChiefMemoryDreamEngine.js";
 export * from "./chief/ChiefObsidianCurator.js";
 export * from "./chief/ChiefSessionManager.js";
 export * from "./chief/ChiefThreadManager.js";
+export * from "./chief/CoreChiefBridgeClient.js";
+export * from "./chief/ChiefIngressDispatcher.js";
+export * from "./chief/GroupChatWorkerPool.js";
+export * from "./chief/QqGroupPolicyStore.js";
 export * from "./server/CorsOrigin.js";
 export * from "./server/PairingManager.js";
 export * from "./server/CliUpdateRoutes.js";
@@ -285,8 +294,14 @@ export class PrismuxDaemon {
   readonly chiefSessionManager: ChiefSessionManager;
   readonly chiefDreamEngine: ChiefMemoryDreamEngine;
   readonly chiefResponder: ChiefSecretaryResponder;
+  readonly coreChiefBridge: CoreChiefBridgeClient;
+  readonly qqGroupPolicyStore: QqGroupPolicyStore;
+  readonly groupChatWorkerPool: GroupChatWorkerPool;
+  readonly chiefIngress: ChiefIngressDispatcher;
   readonly pairingManager: PairingManager;
   readonly rpcServer: DaemonRpcServer;
+
+  private qqOutboundHandlers: PluginQqOutboundHandlers | undefined;
 
   private readonly pluginMasterKey: Buffer;
   private readonly pluginModules = new Map<string, PrismuxPluginModule | CordisPluginModule>();
@@ -438,6 +453,30 @@ export class PrismuxDaemon {
           getDaemonToken: () => this.options.authToken,
           queryMemory: async (request) => this.memoryStore.query(request),
           askChief: async (request) => this.chiefResponder.reply(request),
+          sendQqPrivateMessage: async (userId, text, meta) => {
+            if (!this.qqOutboundHandlers) {
+              return { ok: false, error: "QQ plugin outbound handler is not active." };
+            }
+            return this.qqOutboundHandlers.sendPrivateMessage(userId, text, meta);
+          },
+          sendQqGroupAnnouncement: async (groupId, text, options) => {
+            if (!this.qqOutboundHandlers) {
+              return {
+                ok: false,
+                mode: "local_only" as const,
+                error: "QQ plugin outbound handler is not active.",
+              };
+            }
+            return this.qqOutboundHandlers.sendGroupAnnouncement(groupId, text, options);
+          },
+          registerQqOutboundHandlers: (handlers) => {
+            this.qqOutboundHandlers = handlers;
+            return () => {
+              if (this.qqOutboundHandlers === handlers) {
+                this.qqOutboundHandlers = undefined;
+              }
+            };
+          },
           dispatchThread: async (request) => {
             try {
               const dispatched = await this.dispatchHub.dispatchThread(request);
@@ -530,11 +569,18 @@ export class PrismuxDaemon {
         : {}),
     });
 
+    this.coreChiefBridge = new CoreChiefBridgeClient({
+      coreHttpUrl: resolvedCoreHealthUrl,
+      coreUrl: resolvedCoreUrl,
+      coreToken: resolvedCoreToken,
+    });
+    this.qqGroupPolicyStore = new QqGroupPolicyStore(options.dataDir);
     this.chiefManager = new ChiefThreadManager({
       dataDir: options.dataDir,
       defaultProvider: options.defaultChiefProvider,
       defaultModel: options.defaultChiefModel,
       rpcClient: this.coreRpcClient,
+      coreBridge: this.coreChiefBridge,
     });
     this.chiefResponder = new ChiefSecretaryResponder({
       chiefManager: this.chiefManager,
@@ -543,6 +589,43 @@ export class PrismuxDaemon {
       dispatchHub: this.dispatchHub,
       policyGuard: this.subscriptionOrchestrationGuard,
     });
+    this.groupChatWorkerPool = new GroupChatWorkerPool({
+      chiefManager: this.chiefManager,
+      sessionManager: this.chiefSessionManager,
+      memoryStore: this.memoryStore,
+      policyStore: this.qqGroupPolicyStore,
+      getPublicTaskStatuses: async () => {
+        if (!this.coreChiefBridge.isConfigured()) return [];
+        const st = await this.coreChiefBridge.getStatus();
+        return st.publicStatuses;
+      },
+    });
+    this.chiefIngress = new ChiefIngressDispatcher({
+      chiefManager: this.chiefManager,
+      coreBridge: this.coreChiefBridge,
+      groupPool: this.groupChatWorkerPool,
+      policyGuard: this.subscriptionOrchestrationGuard,
+      fallbackOwnerReply: (req) => this.chiefResponder.replyDirectFallback(req),
+      onPushOwnerOutbound: async (payload) => {
+        if (payload.channel === "qq_private") {
+          const targetId = payload.targetId || this.qqOutboundHandlers?.getStatus?.().ownerQqId || "";
+          if (!this.qqOutboundHandlers || !targetId) {
+            return { ok: false, error: "QQ 插件未在线或未绑定主人 QQ 号。" };
+          }
+          return this.qqOutboundHandlers.sendPrivateMessage(targetId, payload.message, {
+            correlationId: payload.correlationId,
+            source: "chief_async_settled",
+          });
+        }
+        return this.overnightRouteService.sendChiefOutboundEmail({
+          recipient: payload.recipient,
+          subject: payload.subject,
+          text: payload.message,
+          inReplyTo: payload.inReplyTo,
+        });
+      },
+    });
+    this.chiefResponder.setIngressDispatcher(this.chiefIngress);
 
     this.pairingManager = new PairingManager({
       initialAuthToken: options.authToken,
@@ -651,6 +734,8 @@ export class PrismuxDaemon {
       dispatchHub: this.dispatchHub,
       chiefManager: this.chiefManager,
       chiefSessionManager: this.chiefSessionManager,
+      coreChiefBridge: this.coreChiefBridge,
+      chiefIngress: this.chiefIngress,
       onConfigChanged: () => this.diagnosticsService.clearCache(),
     });
 
@@ -665,6 +750,26 @@ export class PrismuxDaemon {
       chiefSessionManager: this.chiefSessionManager,
       chiefDreamEngine: this.chiefDreamEngine,
       chiefResponder: this.chiefResponder,
+      coreChiefBridge: this.coreChiefBridge,
+      chiefIngress: this.chiefIngress,
+      qqGroupPolicyStore: this.qqGroupPolicyStore,
+      onSendQqPrivateMessage: async (userId, text, meta) => {
+        if (!this.qqOutboundHandlers) {
+          return { ok: false, error: "QQ 插件未在线。" };
+        }
+        return this.qqOutboundHandlers.sendPrivateMessage(userId, text, meta);
+      },
+      onSendQqGroupAnnouncement: async (groupId, text, opts) => {
+        if (!this.qqOutboundHandlers) {
+          return { ok: false, mode: "local_only", error: "QQ 插件未在线。" };
+        }
+        return this.qqOutboundHandlers.sendGroupAnnouncement(groupId, text, opts);
+      },
+      getQqChannelStatus: () =>
+        this.qqOutboundHandlers?.getStatus?.() ?? {
+          connected: false,
+          authorizedGroupCount: this.qqGroupPolicyStore.listPolicies().length,
+        },
       pairingManager: this.pairingManager,
       pluginHost: this.pluginHost,
       onTogglePlugin: (pluginId, enabled) => this.togglePlugin(pluginId, enabled),

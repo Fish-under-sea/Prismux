@@ -58,6 +58,12 @@ import type { ChiefMemoryDreamEngine } from "../chief/ChiefMemoryDreamEngine.js"
 import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { ChiefSecretaryResponder } from "../chief/ChiefSecretaryResponder.js";
+import type {
+  ChiefIngressDispatcher,
+  ChiefTurnSettledPayload,
+} from "../chief/ChiefIngressDispatcher.js";
+import type { CoreChiefBridgeClient } from "../chief/CoreChiefBridgeClient.js";
+import type { QqGroupPolicyStore } from "../chief/QqGroupPolicyStore.js";
 import type { HandoffEngine, HandoffTranscriptMessage } from "../handoff/HandoffEngine.js";
 import type { LifecycleHookBus } from "../hooks/LifecycleHookBus.js";
 import { handleMemoryExtraRoute, MemoryHttpService } from "../memory/MemoryHttpHandlers.js";
@@ -111,6 +117,29 @@ export interface DaemonRpcServerOptions {
   chiefSessionManager?: ChiefSessionManager;
   chiefDreamEngine?: ChiefMemoryDreamEngine;
   chiefResponder?: ChiefSecretaryResponder;
+  coreChiefBridge?: CoreChiefBridgeClient;
+  chiefIngress?: ChiefIngressDispatcher;
+  qqGroupPolicyStore?: QqGroupPolicyStore;
+  onSendQqPrivateMessage?: (
+    userId: string,
+    text: string,
+    meta?: { readonly correlationId?: string; readonly source?: string },
+  ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
+  onSendQqGroupAnnouncement?: (
+    groupId: string,
+    text: string,
+    options?: { readonly title?: string; readonly preferQqNotice?: boolean },
+  ) => Promise<{
+    readonly ok: boolean;
+    readonly mode?: "qq_notice" | "group_broadcast" | "local_only";
+    readonly noticeId?: string;
+    readonly error?: string;
+  }>;
+  getQqChannelStatus?: () => {
+    readonly connected: boolean;
+    readonly ownerQqId?: string;
+    readonly authorizedGroupCount: number;
+  };
   pairingManager: PairingManager;
   pluginHost?: CordisPluginHost;
   onTogglePlugin?: (
@@ -553,6 +582,12 @@ export class DaemonRpcServer {
   private readonly chiefSessionManager: ChiefSessionManager | undefined;
   private readonly chiefDreamEngine: ChiefMemoryDreamEngine | undefined;
   private readonly chiefResponder: ChiefSecretaryResponder | undefined;
+  private readonly coreChiefBridge: CoreChiefBridgeClient | undefined;
+  private readonly chiefIngress: ChiefIngressDispatcher | undefined;
+  private readonly qqGroupPolicyStore: QqGroupPolicyStore | undefined;
+  private readonly onSendQqPrivateMessage: DaemonRpcServerOptions["onSendQqPrivateMessage"];
+  private readonly onSendQqGroupAnnouncement: DaemonRpcServerOptions["onSendQqGroupAnnouncement"];
+  private readonly getQqChannelStatus: DaemonRpcServerOptions["getQqChannelStatus"];
   private readonly startedAt: number;
   private readonly pairingRateLimitMaxRequests: number;
   private readonly pairingRateLimitWindowMs: number;
@@ -617,6 +652,12 @@ export class DaemonRpcServer {
     this.chiefSessionManager = options.chiefSessionManager;
     this.chiefDreamEngine = options.chiefDreamEngine;
     this.chiefResponder = options.chiefResponder;
+    this.coreChiefBridge = options.coreChiefBridge;
+    this.chiefIngress = options.chiefIngress;
+    this.qqGroupPolicyStore = options.qqGroupPolicyStore;
+    this.onSendQqPrivateMessage = options.onSendQqPrivateMessage;
+    this.onSendQqGroupAnnouncement = options.onSendQqGroupAnnouncement;
+    this.getQqChannelStatus = options.getQqChannelStatus;
     this.startedAt = options.startedAt ?? Date.now();
     this.pairingRateLimitMaxRequests = Math.max(
       1,
@@ -1694,8 +1735,24 @@ export class DaemonRpcServer {
         channel,
         ...(typeof body["senderId"] === "string" ? { senderId: body["senderId"] } : {}),
         ...(typeof body["senderName"] === "string" ? { senderName: body["senderName"] } : {}),
+        ...(body["senderRole"] === "owner" ||
+        body["senderRole"] === "admin" ||
+        body["senderRole"] === "member"
+          ? { senderRole: body["senderRole"] }
+          : {}),
         ...(typeof body["groupId"] === "string" ? { groupId: body["groupId"] } : {}),
+        ...(typeof body["messageId"] === "string" ? { messageId: body["messageId"] } : {}),
+        ...(typeof body["correlationId"] === "string"
+          ? { correlationId: body["correlationId"] }
+          : {}),
         ...(typeof body["intent"] === "string" ? { intent: body["intent"] } : {}),
+        ...(isRecord(body["groupContext"])
+          ? {
+              groupContext: body["groupContext"] as Parameters<
+                ChiefSecretaryResponder["reply"]
+              >[0]["groupContext"],
+            }
+          : {}),
       });
       const isPolicyBlocked =
         !result.ok &&
@@ -1705,6 +1762,467 @@ export class DaemonRpcServer {
           result.error.includes("AGY_THIRD_PARTY_MODEL_LOCKED") ||
           result.error.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"));
       writeJsonResponse(res, result.ok ? 200 : isPolicyBlocked ? 403 : 502, result);
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/chief/status") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/status.`,
+        );
+      }
+      const slot = this.chiefManager.getSlot();
+      const policy = this.chiefManager.getUnifiedPolicy();
+      const serverStatus = this.coreChiefBridge?.isConfigured()
+        ? await this.coreChiefBridge.getStatus()
+        : null;
+      const qqStatus = this.getQqChannelStatus?.() ?? {
+        connected: false,
+        authorizedGroupCount: this.qqGroupPolicyStore?.listPolicies().length ?? 0,
+      };
+      const overnightCfg = this.overnightService?.getConfig();
+      writeJsonResponse(res, 200, {
+        ok: true,
+        secretaryName: slot.secretaryName ?? "主秘书",
+        activeProvider: slot.activeProvider,
+        ...(slot.model ? { model: slot.model } : {}),
+        ...(slot.reasoningEffort ? { reasoningEffort: slot.reasoningEffort } : {}),
+        serverEnvironmentId: serverStatus?.environmentId ?? slot.serverEnvironmentId,
+        serverProjectId: serverStatus?.projectId ?? slot.serverProjectId,
+        serverThreadId: serverStatus?.threadId ?? slot.serverThreadId,
+        mainThreadRunning: serverStatus?.mainThreadRunning === true,
+        activeSubagents: serverStatus?.activeSubagents ?? [],
+        publicStatuses: serverStatus?.publicStatuses ?? [],
+        maxConcurrentSubagents: policy.delegation.maxConcurrentSubagents,
+        qqPrivateConnected: qqStatus.connected,
+        qqAuthorizedGroupCount: qqStatus.authorizedGroupCount,
+        ...(slot.qqGroupFallbackProvider
+          ? { qqGroupFallbackProvider: slot.qqGroupFallbackProvider }
+          : {}),
+        emailEnabled: overnightCfg?.enabled === true,
+        emailIntakeMode:
+          overnightCfg?.strategy.emailIntakeMode ?? policy.channels.emailIntakeMode,
+        overnightEnabled: overnightCfg?.enabled === true,
+        pendingQueueDepth: this.chiefIngress?.getPendingQueueDepth() ?? 0,
+        delegationPolicy: policy.delegation,
+        channelPolicy: policy.channels,
+        updatedAt: Date.now(),
+      });
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/ensure") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/ensure.`,
+        );
+      }
+      if (!this.coreChiefBridge?.isConfigured()) {
+        writeJsonResponse(res, 503, {
+          ok: false,
+          error: "核心编排服务端未连接，暂无法创建主秘书工作区会话。",
+        });
+        return true;
+      }
+      const slot = this.chiefManager.getSlot();
+      const ensured = await this.coreChiefBridge.ensure({
+        secretaryName: slot.secretaryName,
+        provider: slot.activeProvider,
+        model: slot.model,
+        reasoningEffort: slot.reasoningEffort,
+        workspaceRoot: this.chiefManager.workspacePath,
+        preferredThreadId: slot.serverThreadId,
+      });
+      if (ensured.ok && ensured.projectId && ensured.threadId) {
+        this.chiefManager.updateServerBinding({
+          serverEnvironmentId: ensured.environmentId,
+          serverProjectId: ensured.projectId,
+          serverThreadId: ensured.threadId,
+        });
+      }
+      writeJsonResponse(res, ensured.ok ? 200 : 502, ensured);
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/rotate") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/rotate.`,
+        );
+      }
+      if (!this.coreChiefBridge?.isConfigured()) {
+        writeJsonResponse(res, 503, {
+          ok: false,
+          error: "核心编排服务端未连接，暂无法轮转主秘书会话。",
+        });
+        return true;
+      }
+      const slot = this.chiefManager.getSlot();
+      const rotated = await this.coreChiefBridge.rotate({
+        secretaryName: slot.secretaryName,
+        provider: slot.activeProvider,
+        model: slot.model,
+        reasoningEffort: slot.reasoningEffort,
+        workspaceRoot: this.chiefManager.workspacePath,
+        preferredThreadId: slot.serverThreadId,
+      });
+      if (rotated.ok && rotated.projectId && rotated.threadId) {
+        this.chiefManager.updateServerBinding({
+          serverEnvironmentId: rotated.environmentId,
+          serverProjectId: rotated.projectId,
+          serverThreadId: rotated.threadId,
+        });
+      }
+      writeJsonResponse(res, rotated.ok ? 200 : 502, rotated);
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/chief/policy") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to read /v1/chief/policy.`,
+        );
+      }
+      writeJsonResponse(res, 200, {
+        ok: true,
+        policy: this.chiefManager.getUnifiedPolicy(),
+      });
+      return true;
+    }
+
+    if ((method === "PUT" || method === "POST") && pathname === "/v1/chief/policy") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to update /v1/chief/policy.`,
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const updated = this.chiefManager.updateUnifiedPolicy({
+        ...(isRecord(body["delegation"]) ? { delegation: body["delegation"] } : {}),
+        ...(isRecord(body["channels"]) ? { channels: body["channels"] } : {}),
+      });
+      writeJsonResponse(res, 200, { ok: true, policy: updated });
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/outbound") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/outbound.`,
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const channel = body["channel"];
+      const message = typeof body["message"] === "string" ? body["message"].trim() : "";
+      if (message.length === 0) {
+        throw new BusinessRouteError(400, "INVALID_PARAMS", 'Field "message" is required.');
+      }
+      if (channel === "qq_private") {
+        const qqStatus = this.getQqChannelStatus?.();
+        const targetId =
+          (typeof body["targetId"] === "string" && body["targetId"].trim()) ||
+          qqStatus?.ownerQqId ||
+          "";
+        if (!this.onSendQqPrivateMessage || !targetId) {
+          writeJsonResponse(res, 503, {
+            ok: false,
+            delivered: false,
+            error: "QQ 插件未在线或未绑定主人唯一 QQ 号。",
+          });
+          return true;
+        }
+        const pushed = await this.onSendQqPrivateMessage(targetId, message, {
+          ...(typeof body["correlationId"] === "string"
+            ? { correlationId: body["correlationId"] }
+            : {}),
+          source: "chief_outbound",
+        });
+        writeJsonResponse(res, pushed.ok ? 200 : 502, {
+          ok: pushed.ok,
+          delivered: pushed.ok,
+          detail: pushed.ok ? "已推送至主人 QQ 私聊。" : (pushed.error ?? "QQ 私聊推送失败。"),
+          ...(pushed.error ? { error: pushed.error } : {}),
+        });
+        return true;
+      }
+      if (channel === "email") {
+        if (!this.overnightService) {
+          writeJsonResponse(res, 503, {
+            ok: false,
+            delivered: false,
+            error: "邮箱通道服务未初始化。",
+          });
+          return true;
+        }
+        const sent = await this.overnightService.sendChiefOutboundEmail({
+          recipient: typeof body["recipient"] === "string" ? body["recipient"] : undefined,
+          subject: typeof body["subject"] === "string" ? body["subject"] : undefined,
+          text: message,
+          inReplyTo: typeof body["inReplyTo"] === "string" ? body["inReplyTo"] : undefined,
+        });
+        writeJsonResponse(res, sent.ok ? 200 : 502, {
+          ok: sent.ok,
+          delivered: sent.ok,
+          detail: sent.ok ? "已发送回复邮件给主人。" : (sent.error ?? "邮件发送失败。"),
+          ...(sent.error ? { error: sent.error } : {}),
+        });
+        return true;
+      }
+      throw new BusinessRouteError(400, "INVALID_PARAMS", 'Channel must be "qq_private" or "email".');
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/turn-settled") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/turn-settled.`,
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const settled = this.chiefIngress
+        ? await this.chiefIngress.handleTurnSettled(body as unknown as ChiefTurnSettledPayload)
+        : { pushed: false, detail: "ChiefIngressDispatcher is not initialized." };
+      writeJsonResponse(res, 200, { ok: true, ...settled });
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/subagent-settled") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/subagent-settled.`,
+        );
+      }
+      await readJsonBody(req);
+      writeJsonResponse(res, 200, { ok: true });
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/email-check") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/email-check.`,
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      if (!this.overnightService) {
+        writeJsonResponse(res, 200, {
+          ok: true,
+          available: false,
+          polled: false,
+          intakeMode: "unified_chief",
+          recentEmails: [],
+          summary: "邮箱服务未启用。",
+        });
+        return true;
+      }
+      const resData = await this.overnightService.checkRecentEmailsForChief({
+        triggerPoll: body["triggerPoll"] === true,
+        limit: typeof body["limit"] === "number" ? body["limit"] : 10,
+      });
+      writeJsonResponse(res, 200, { ok: true, ...resData });
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/chief/qq-groups") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/qq-groups.`,
+        );
+      }
+      writeJsonResponse(res, 200, {
+        ok: true,
+        groups: this.qqGroupPolicyStore?.listPolicies() ?? [],
+      });
+      return true;
+    }
+
+    const qqGroupPolicyMatch = /^\/v1\/chief\/qq-groups\/([^/]+)\/policy$/.exec(pathname);
+    if (qqGroupPolicyMatch) {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access QQ group policy.`,
+        );
+      }
+      if (!this.qqGroupPolicyStore) {
+        throw new BusinessRouteError(503, "SERVICE_UNAVAILABLE", "QQ group policy store unavailable.");
+      }
+      const groupId = decodeURIComponent(qqGroupPolicyMatch[1]!);
+      if (method === "GET") {
+        writeJsonResponse(res, 200, {
+          ok: true,
+          policy: this.qqGroupPolicyStore.getPolicy(groupId),
+        });
+        return true;
+      }
+      if (method === "PUT" || method === "POST") {
+        const rawBody = await readJsonBody(req);
+        const body = isRecord(rawBody) ? rawBody : {};
+        const policy = this.qqGroupPolicyStore.upsertPolicy(groupId, {
+          ...(typeof body["groupName"] === "string" ? { groupName: body["groupName"] } : {}),
+          ...(typeof body["chatEnabled"] === "boolean" ? { chatEnabled: body["chatEnabled"] } : {}),
+          ...(typeof body["allowAnnouncements"] === "boolean"
+            ? { allowAnnouncements: body["allowAnnouncements"] }
+            : {}),
+          ...(typeof body["allowEssenceReference"] === "boolean"
+            ? { allowEssenceReference: body["allowEssenceReference"] }
+            : {}),
+          ...(typeof body["allowReadOnlyProgressQuery"] === "boolean"
+            ? { allowReadOnlyProgressQuery: body["allowReadOnlyProgressQuery"] }
+            : {}),
+        });
+        writeJsonResponse(res, 200, { ok: true, policy });
+        return true;
+      }
+      if (method === "DELETE") {
+        const deleted = this.qqGroupPolicyStore.deletePolicy(groupId);
+        writeJsonResponse(res, 200, { ok: true, deleted });
+        return true;
+      }
+    }
+
+    const qqGroupAnnounceMatch = /^\/v1\/chief\/qq-groups\/([^/]+)\/announce$/.exec(pathname);
+    if (method === "POST" && qqGroupAnnounceMatch) {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to publish QQ group announcements.`,
+        );
+      }
+      const groupId = decodeURIComponent(qqGroupAnnounceMatch[1]!);
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const content = typeof body["content"] === "string" ? body["content"].trim() : "";
+      if (content.length === 0) {
+        throw new BusinessRouteError(400, "INVALID_PARAMS", 'Field "content" is required.');
+      }
+      const title = typeof body["title"] === "string" ? body["title"].trim() : undefined;
+      const preferQqNotice = body["preferQqNotice"] !== false;
+      const createdBy =
+        body["createdBy"] === "owner_qq" || body["createdBy"] === "chief_secretary"
+          ? body["createdBy"]
+          : "owner_desktop";
+
+      let mode: "qq_notice" | "group_broadcast" | "local_only" = "local_only";
+      let noticeId: string | undefined;
+      let sendDetail = "已保存到本群本地公告库（QQ 插件当前未连接，上线后可随时重发）。";
+
+      if (this.onSendQqGroupAnnouncement) {
+        const pushed = await this.onSendQqGroupAnnouncement(groupId, content, {
+          title,
+          preferQqNotice,
+        });
+        if (pushed.ok) {
+          mode = pushed.mode ?? "group_broadcast";
+          noticeId = pushed.noticeId;
+          sendDetail =
+            mode === "qq_notice"
+              ? "已同步发布为 QQ 群原生公告并归档到本地公告库。"
+              : "已通过群消息播报并归档到本地公告库（NeroNet 未开 group-notice 或非管理员时的优雅降级）。";
+        } else if (pushed.error) {
+          sendDetail = `已归档到本地公告库；QQ 下发降级：${pushed.error}`;
+        }
+      }
+
+      const entry = this.qqGroupPolicyStore?.addAnnouncement(groupId, {
+        title,
+        content,
+        createdBy,
+        syncedToQqNotice: mode === "qq_notice",
+        qqNoticeId: noticeId,
+      });
+
+      if (this.memoryStore) {
+        await this.memoryStore
+          .upsert({
+            namespace: `social/qq-group-${groupId}`,
+            kind: "fact",
+            title: `群公告 · ${title || "最新公告"}`,
+            content,
+            sourceRef: `qq-group-notice:${groupId}`,
+            importance: 0.9,
+            machineId: this.machineId,
+          })
+          .catch(() => undefined);
+      }
+
+      writeJsonResponse(res, 200, {
+        ok: true,
+        published: true,
+        groupId,
+        mode,
+        noticeId,
+        announcement: entry,
+        detail: sendDetail,
+      });
+      return true;
+    }
+
+    const qqGroupAnnDeleteMatch =
+      /^\/v1\/chief\/qq-groups\/([^/]+)\/announcements\/([^/]+)$/.exec(pathname);
+    if (method === "DELETE" && qqGroupAnnDeleteMatch) {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to delete QQ group announcements.`,
+        );
+      }
+      const groupId = decodeURIComponent(qqGroupAnnDeleteMatch[1]!);
+      const annId = decodeURIComponent(qqGroupAnnDeleteMatch[2]!);
+      const deleted = this.qqGroupPolicyStore?.deleteAnnouncement(groupId, annId) ?? false;
+      writeJsonResponse(res, 200, { ok: true, deleted });
       return true;
     }
 

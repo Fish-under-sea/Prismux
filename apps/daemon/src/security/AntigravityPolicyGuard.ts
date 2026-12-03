@@ -343,25 +343,9 @@ export class SubscriptionOrchestrationGuard {
         };
       }
 
-      // 3d. Owner-only remote secretary (QQ DM / whitelisted Gmail) -> allowed directly by default under 2026-12-01 Section 6;
-      // optionally stages Draft-Only if the user explicitly enabled `requireDesktopConfirmationForRemoteAgy`.
+      // 3d. Owner-only remote secretary (QQ DM / whitelisted Gmail) -> allowed directly under 2026-12-01 Section 6.
+      // Legacy frontend draft-staging (`stage_draft_only` / simulated desktop composer hijack) was removed in Chief v5.
       if (REMOTE_SECRETARY_CALLER_KINDS.has(input.callerKind)) {
-        if (waiver.requireDesktopConfirmationForRemoteAgy === true) {
-          return {
-            allowed: true,
-            decision: "stage_draft_only",
-            mode: "draft_only",
-            status: "awaiting_human_confirmation",
-            requiresHumanConfirmation: true,
-            httpStatus: 202,
-            providerId: "antigravity",
-            authMode: "subscription_oauth",
-            authLabel,
-            reason:
-              "已开启「远程 QQ / 邮箱调用 AGY 前需桌面确认」可选安全开关：已准备隔离草稿，等待您在桌面端点击确认放行。",
-            targetIsAntigravity: true,
-          };
-        }
         return {
           allowed: true,
           decision: "allow",

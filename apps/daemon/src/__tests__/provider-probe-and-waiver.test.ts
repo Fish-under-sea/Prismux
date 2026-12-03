@@ -379,10 +379,10 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
       defaultLocked: true
     });
 
-    // Independent safety guard toggle works WITHOUT signing the waiver
+    // Deprecated remote draft confirmation toggle converges cleanly to false in Chief v5
     const confirmOn = store.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
     assert.equal(confirmOn.signed, false);
-    assert.equal(confirmOn.requireDesktopConfirmationForRemoteAgy, true);
+    assert.equal(confirmOn.requireDesktopConfirmationForRemoteAgy, false);
     const confirmOff = store.updateWaiver({ requireDesktopConfirmationForRemoteAgy: false });
     assert.equal(confirmOff.requireDesktopConfirmationForRemoteAgy, false);
 

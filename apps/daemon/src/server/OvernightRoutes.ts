@@ -19,6 +19,8 @@ import {
 } from "@prismux/protocol";
 import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
+import type { ChiefIngressDispatcher } from "../chief/ChiefIngressDispatcher.js";
+import type { CoreChiefBridgeClient } from "../chief/CoreChiefBridgeClient.js";
 import type { DesktopIpcDispatchHub } from "../dispatch/DesktopIpcDispatchHub.js";
 import {
   AntigravityGuardDeniedError,
@@ -532,6 +534,7 @@ export interface OvernightStrategyConfig {
   secretaryBrain?: OvernightSecretaryBrain;
   oracleReviewEnabled: boolean;
   localWorktreeOnlyNoPush: boolean;
+  emailIntakeMode?: "unified_chief" | "factory_tag_only";
   circuitBreaker?: OvernightCircuitBreakerConfig;
 }
 
@@ -630,6 +633,8 @@ export interface OvernightRunRecord {
   jobId: string;
   messageId: string;
   threadId: string;
+  serverProjectId?: string | null;
+  serverThreadId?: string | null;
   subject: string;
   sender: string;
   status: OvernightRunStatus;
@@ -823,6 +828,8 @@ export interface OvernightRouteServiceOptions {
   dispatchHub?: DesktopIpcDispatchHub;
   chiefManager?: ChiefThreadManager;
   chiefSessionManager?: ChiefSessionManager;
+  coreChiefBridge?: CoreChiefBridgeClient;
+  chiefIngress?: ChiefIngressDispatcher;
   onConfigChanged?: () => void;
   networkHooks?: OvernightNetworkHooks;
 }
@@ -1056,6 +1063,7 @@ export function createDefaultOvernightConfig(): OvernightFactoryPersistedConfig 
       secretaryBrain: "codex",
       oracleReviewEnabled: false,
       localWorktreeOnlyNoPush: true,
+      emailIntakeMode: "unified_chief",
       circuitBreaker: { ...OVERNIGHT_CIRCUIT_BREAKER_DEFAULTS },
     },
   };
@@ -1203,6 +1211,8 @@ function normalizePersistedConfig(raw: unknown): OvernightFactoryPersistedConfig
       typeof stratRaw["localWorktreeOnlyNoPush"] === "boolean"
         ? stratRaw["localWorktreeOnlyNoPush"]
         : true,
+    emailIntakeMode:
+      stratRaw["emailIntakeMode"] === "factory_tag_only" ? "factory_tag_only" : "unified_chief",
     circuitBreaker: normalizeOvernightCircuitBreakerConfig(
       stratRaw["circuitBreaker"],
       base.strategy.circuitBreaker,
@@ -2256,6 +2266,8 @@ export class OvernightRouteService {
   private readonly credentialStore: EncryptedPluginCredentialStore | undefined;
   private readonly chiefManager: ChiefThreadManager | undefined;
   private readonly chiefSessionManager: ChiefSessionManager | undefined;
+  private readonly coreChiefBridge: CoreChiefBridgeClient | undefined;
+  private chiefIngress: ChiefIngressDispatcher | undefined;
   private readonly onConfigChanged: (() => void) | undefined;
   private readonly hooks: OvernightNetworkHooks;
   private readonly now: () => number;
@@ -2308,6 +2320,8 @@ export class OvernightRouteService {
     this.credentialStore = options.credentialStore;
     this.chiefManager = options.chiefManager;
     this.chiefSessionManager = options.chiefSessionManager;
+    this.coreChiefBridge = options.coreChiefBridge;
+    this.chiefIngress = options.chiefIngress;
     this.onConfigChanged = options.onConfigChanged;
     this.hooks = options.networkHooks ?? {};
     this.now = this.hooks.now ?? (() => Date.now());
@@ -2347,6 +2361,104 @@ export class OvernightRouteService {
 
   getRunsCount(): number {
     return this.runs.length;
+  }
+
+  setChiefIngress(dispatcher: ChiefIngressDispatcher | undefined): void {
+    this.chiefIngress = dispatcher;
+  }
+
+  async sendChiefOutboundEmail(input: {
+    readonly recipient?: string | undefined;
+    readonly subject?: string | undefined;
+    readonly text: string;
+    readonly inReplyTo?: string | undefined;
+  }): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    try {
+      const secrets = await this.readSecrets();
+      const recipient =
+        input.recipient?.trim() ||
+        this.config.testRecipient.trim() ||
+        this.resolveDefaultReportRecipient(this.config);
+      if (!recipient) {
+        return { ok: false, error: "未配置收件人邮箱地址。" };
+      }
+      const mailer = await this.createMailerForConfig(this.config, secrets);
+      const subject = input.subject?.trim()
+        ? input.subject.trim().startsWith("Re:")
+          ? input.subject.trim()
+          : `Re: ${input.subject.trim()}`
+        : `[${BRAND.appName} 主秘书回复]`;
+      await mailer.send({
+        to: [recipient],
+        subject,
+        text: input.text,
+        html: `<div style="font-family:system-ui,-apple-system,sans-serif;line-height:1.65;white-space:pre-wrap;">${input.text
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")}</div>`,
+        ...(input.inReplyTo ? { inReplyTo: input.inReplyTo, references: [input.inReplyTo] } : {}),
+      });
+      return { ok: true };
+    } catch (error: unknown) {
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  async checkRecentEmailsForChief(input: {
+    readonly triggerPoll?: boolean;
+    readonly limit?: number;
+  }): Promise<{
+    readonly available: boolean;
+    readonly polled: boolean;
+    readonly intakeMode: string;
+    readonly recentEmails: Array<{
+      readonly messageId: string;
+      readonly from: string;
+      readonly subject: string;
+      readonly receivedAt: string;
+      readonly snippet: string;
+      readonly status: string;
+    }>;
+    readonly summary: string;
+  }> {
+    const intakeMode =
+      this.config.strategy.emailIntakeMode ??
+      this.chiefManager?.getUnifiedPolicy().channels.emailIntakeMode ??
+      "unified_chief";
+    let polled = false;
+    if (input.triggerPoll === true && !this.pollingInFlight) {
+      try {
+        await this.pollNow({}, "owner_chief");
+        polled = true;
+      } catch {
+        // Non-fatal: still return persisted recent email history below.
+      }
+    }
+    const limit = Math.max(1, Math.min(20, input.limit ?? 10));
+    const emailRuns = this.runs
+      .filter((r) => r.source === "email")
+      .slice(0, limit)
+      .map((r) => ({
+        messageId: r.messageId,
+        from: r.sender,
+        subject: r.subject,
+        receivedAt: new Date(r.createdAt).toISOString(),
+        snippet: (r.prompt ?? r.oracleSummary ?? "").replace(/\s+/g, " ").trim().slice(0, 180),
+        status: r.status,
+      }));
+    return {
+      available: this.config.enabled || emailRuns.length > 0,
+      polled,
+      intakeMode,
+      recentEmails: emailRuns,
+      summary:
+        emailRuns.length === 0
+          ? `邮箱通道当前为「${intakeMode === "unified_chief" ? "统一接入主秘书" : "仅 #factory 夜间工场"}」模式，近期暂无入站白名单邮件记录。`
+          : `最近收到 ${emailRuns.length} 封白名单邮件记录（当前模式：${intakeMode === "unified_chief" ? "统一接入主秘书" : "仅 #factory 夜间工场"}）。`,
+    };
   }
 
   startSchedulerIfEnabled(): void {
@@ -3177,6 +3289,9 @@ export class OvernightRouteService {
       }
       if (typeof st["localWorktreeOnlyNoPush"] === "boolean") {
         next.strategy.localWorktreeOnlyNoPush = st["localWorktreeOnlyNoPush"];
+      }
+      if (st["emailIntakeMode"] === "unified_chief" || st["emailIntakeMode"] === "factory_tag_only") {
+        next.strategy.emailIntakeMode = st["emailIntakeMode"];
       }
       if (isPlainRecord(st["circuitBreaker"])) {
         next.strategy.circuitBreaker = normalizeOvernightCircuitBreakerConfig(
@@ -5081,14 +5196,22 @@ export class OvernightRouteService {
       const newRuns: OvernightRunRecord[] = [];
 
       const triggerTag = config.strategy.triggerTag || "#factory";
+      const intakeMode =
+        config.strategy.emailIntakeMode ??
+        this.chiefManager?.getUnifiedPolicy().channels.emailIntakeMode ??
+        "unified_chief";
+      const waitForCompletion = body["sync"] === true;
 
       for (const email of pollResult.messages) {
-        if (!matchesFactoryTrigger(email, triggerTag)) {
+        const isFactoryTagged = matchesFactoryTrigger(email, triggerTag);
+        if (!isFactoryTagged && (intakeMode !== "unified_chief" || !this.chiefIngress)) {
           continue;
         }
-        matchedCount += 1;
 
         if (this.overnightFactory.hasProcessedMessage(email.messageId)) {
+          if (isFactoryTagged) {
+            matchedCount += 1;
+          }
           skippedDuplicateCount += 1;
           continue;
         }
@@ -5096,11 +5219,121 @@ export class OvernightRouteService {
         const effectiveProvider = this.resolveEffectiveAgentProvider(config.strategy.agentProvider);
         const targetIsAgy = isAntigravityProvider(effectiveProvider);
 
-        // Physical security boundary: enforce sender whitelist before any code execution!
+        // Physical security boundary: enforce sender whitelist before any execution!
         // Personal Antigravity (AGY) enforces strict exact-email personal whitelist (rejects `*@domain` wildcards).
         const senderAllowed = targetIsAgy
           ? isStrictPersonalSenderAllowed(email.from, config.strategy.allowedSenders)
           : isSenderAllowed(email.from, config.strategy.allowedSenders);
+
+        // Regular inbox emails (no #factory tag) in unified_chief mode: silently ignore non-whitelisted senders
+        // to avoid flooding factory run history with general inbox spam; accept whitelisted owner mail cleanly.
+        if (!isFactoryTagged) {
+          if (!senderAllowed) {
+            continue;
+          }
+          matchedCount += 1;
+          this.overnightFactory.markMessageProcessed(email.messageId);
+          const senderAddr = extractEmailAddress(email.from) || email.from;
+          const runId = `run-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`;
+          const chiefMailRecord: OvernightRunRecord = {
+            id: runId,
+            jobId: `chief-mail-${NodeCrypto.randomUUID().slice(0, 8)}`,
+            messageId: email.messageId,
+            threadId: this.chiefManager?.getSlot().serverThreadId ?? "",
+            serverProjectId: this.chiefManager?.getSlot().serverProjectId ?? null,
+            serverThreadId: this.chiefManager?.getSlot().serverThreadId ?? null,
+            subject: email.subject || "(无主题)",
+            sender: senderAddr,
+            status: "running",
+            stage: "queued",
+            source: "email",
+            provider: this.chiefManager?.getSlot().activeProvider ?? effectiveProvider,
+            model: this.chiefManager?.getSlot().model ?? null,
+            prompt: email.textBody ?? email.htmlBody ?? email.subject ?? "",
+            branchName: null,
+            changedFilesCount: 0,
+            testPassed: null,
+            oracleSummary: "已交由主秘书工作区统一受理（P2 优先级异步队列）。",
+            reviewComments: [],
+            deepLink: this.chiefManager?.getSlot().serverThreadId
+              ? `prismux://thread/${this.chiefManager.getSlot().serverThreadId}`
+              : null,
+            reportSent: false,
+            reportRecipient: senderAddr,
+            createdAt: polledAt,
+            startedAt: polledAt,
+            completedAt: polledAt,
+            errorMessage: null,
+          };
+          this.appendRun(chiefMailRecord);
+          executedCount += 1;
+          newRuns.push(chiefMailRecord);
+
+          if (this.chiefIngress) {
+            const mailPrompt = [
+              `主题：${email.subject || "(无主题)"}`,
+              `发件人：${senderAddr}`,
+              "",
+              (email.textBody ?? email.htmlBody ?? "").trim() || "(邮件正文为空)",
+            ].join("\n");
+            void this.chiefIngress
+              .enqueueOwner({
+                priority: 2,
+                source: "email",
+                text: mailPrompt,
+                senderLabel: senderAddr,
+                messageId: email.messageId,
+                correlationId: `email-${runId}`,
+                replyTarget: {
+                  kind: "email",
+                  recipient: senderAddr,
+                  subject: email.subject || "(无主题)",
+                  inReplyTo: email.messageId,
+                },
+              })
+              .then(async (res) => {
+                if (res.threadId) {
+                  chiefMailRecord.threadId = res.threadId;
+                  chiefMailRecord.serverThreadId = res.threadId;
+                  chiefMailRecord.deepLink = `prismux://thread/${res.threadId}`;
+                }
+                if (res.ok && !res.fastAck && res.reply.trim().length > 0) {
+                  const sent = await this.sendChiefOutboundEmail({
+                    recipient: senderAddr,
+                    subject: email.subject || "(无主题)",
+                    text: res.reply,
+                    inReplyTo: email.messageId,
+                  });
+                  chiefMailRecord.reportSent = sent.ok;
+                  chiefMailRecord.status = "completed";
+                  chiefMailRecord.stage = "completed";
+                  chiefMailRecord.oracleSummary = res.reply.slice(0, 320);
+                  chiefMailRecord.completedAt = this.now();
+                  await adapter.acknowledgeProcessed?.(email.messageId);
+                } else if (res.ok && res.fastAck) {
+                  chiefMailRecord.oracleSummary = "主秘书已受理并委派处理，完成后将自动回邮。";
+                } else {
+                  chiefMailRecord.status = "failed";
+                  chiefMailRecord.stage = "failed";
+                  chiefMailRecord.errorMessage = res.error ?? "主秘书受理邮件失败。";
+                  chiefMailRecord.completedAt = this.now();
+                }
+                this.persistRuns();
+                this.syncRunTraceSessionSafe(chiefMailRecord);
+              })
+              .catch((err: unknown) => {
+                chiefMailRecord.status = "failed";
+                chiefMailRecord.stage = "failed";
+                chiefMailRecord.errorMessage = err instanceof Error ? err.message : String(err);
+                chiefMailRecord.completedAt = this.now();
+                this.persistRuns();
+              });
+          }
+          continue;
+        }
+
+        matchedCount += 1;
+
         if (!senderAllowed) {
           blockedByWhitelistCount += 1;
           this.overnightFactory.markMessageProcessed(email.messageId);
@@ -5175,11 +5408,79 @@ export class OvernightRouteService {
           continue;
         }
 
-        const runRecord = await this.executeInboundEmailJob(email, config, secrets);
-        executedCount += 1;
-        newRuns.push(runRecord);
-        if (runRecord.status === "completed") {
-          await adapter.acknowledgeProcessed?.(email.messageId);
+        // Mark processed immediately so rapid subsequent polls or daemon restarts never duplicate the job.
+        this.overnightFactory.markMessageProcessed(email.messageId);
+
+        // Preferred v5 path: launch a real visible Prismux Worktree thread on `apps/server` (< 200ms)!
+        const workspaceDir = config.strategy.targetWorkspaceDir.trim();
+        if (!waitForCompletion && this.coreChiefBridge?.isConfigured() && workspaceDir && NodeFS.existsSync(workspaceDir)) {
+          const senderAddr = extractEmailAddress(email.from) || email.from;
+          const runId = `run-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`;
+          const launched = await this.coreChiefBridge.launchWorktreeTask({
+            workspaceRoot: workspaceDir,
+            title: `夜间工场 · ${email.subject || "(无主题)"}`,
+            prompt: [
+              `[夜间工场 #factory 邮件任务 · 发件人：${senderAddr}]`,
+              `主题：${email.subject || "(无主题)"}`,
+              "",
+              (email.textBody ?? email.htmlBody ?? "").trim() || email.subject || "",
+            ].join("\n"),
+            provider: effectiveProvider,
+            ...(config.strategy.agentModel ? { model: config.strategy.agentModel } : {}),
+            parentThreadId: this.chiefManager?.getSlot().serverThreadId,
+          });
+          if (launched.ok && launched.threadId) {
+            this.circuitBreaker.recordRunStarted(this.now());
+            const launchedRecord: OvernightRunRecord = {
+              id: runId,
+              jobId: `wt-${NodeCrypto.randomUUID().slice(0, 8)}`,
+              messageId: email.messageId,
+              threadId: launched.threadId,
+              serverProjectId: launched.projectId ?? null,
+              serverThreadId: launched.threadId,
+              subject: email.subject || "(无主题)",
+              sender: senderAddr,
+              status: "running",
+              stage: "preparing_worktree",
+              source: "email",
+              workspaceDir,
+              provider: launched.providerInstanceId ?? effectiveProvider,
+              model: launched.model ?? (config.strategy.agentModel || null),
+              prompt: email.textBody ?? email.htmlBody ?? email.subject ?? "",
+              branchName: null,
+              changedFilesCount: 0,
+              testPassed: null,
+              oracleSummary: `已在 Prismux 启动实时隔离 Worktree 子代理线程（${launched.threadId}），可随时打开围观或插话。`,
+              reviewComments: [],
+              deepLink: `prismux://thread/${launched.threadId}`,
+              reportSent: false,
+              reportRecipient: senderAddr,
+              createdAt: polledAt,
+              startedAt: polledAt,
+              completedAt: polledAt,
+              errorMessage: null,
+            };
+            this.appendRun(launchedRecord);
+            executedCount += 1;
+            newRuns.push(launchedRecord);
+            await adapter.acknowledgeProcessed?.(email.messageId);
+            continue;
+          }
+        }
+
+        // Non-blocking background execution for headless OvernightFactory pipeline:
+        // releases `pollingInFlight` immediately instead of stalling for 15 minutes!
+        if (waitForCompletion) {
+          const runRecord = await this.executeInboundEmailJob(email, config, secrets);
+          executedCount += 1;
+          newRuns.push(runRecord);
+          if (runRecord.status === "completed") {
+            await adapter.acknowledgeProcessed?.(email.messageId);
+          }
+        } else {
+          const queuedRecord = this.enqueueInboundEmailJobAsync(email, config, secrets, adapter);
+          executedCount += 1;
+          newRuns.push(queuedRecord);
         }
       }
 
@@ -5475,6 +5776,82 @@ export class OvernightRouteService {
 
       return record;
     }
+  }
+
+  private enqueueInboundEmailJobAsync(
+    email: InboundEmailMessage,
+    config: OvernightFactoryPersistedConfig,
+    secrets: ResolvedOvernightSecrets,
+    adapter: MailInboundAdapter,
+  ): OvernightRunRecord {
+    const startedAt = this.now();
+    const sender = extractEmailAddress(email.from) || email.from;
+    const workspaceDir = config.strategy.targetWorkspaceDir.trim();
+    const resolvedProvider = this.resolveEffectiveAgentProvider(config.strategy.agentProvider);
+    const runId = `run-${startedAt}-${NodeCrypto.randomUUID().slice(0, 6)}`;
+    const record: OvernightRunRecord = {
+      id: runId,
+      jobId: `fac-${startedAt}-${NodeCrypto.randomUUID().slice(0, 6)}`,
+      messageId: email.messageId,
+      threadId: "",
+      subject: email.subject || "(无主题)",
+      sender,
+      status: "queued",
+      stage: "queued",
+      source: "email",
+      taskId: null,
+      workspaceDir: workspaceDir || null,
+      provider: resolvedProvider,
+      model: config.strategy.agentModel || null,
+      prompt: email.textBody ?? email.htmlBody ?? email.subject ?? "",
+      branchName: null,
+      commitSha: null,
+      changedFilesCount: 0,
+      changedFiles: [],
+      diffSummary: null,
+      testPassed: null,
+      oracleSummary: "已异步入队等待执行。",
+      reviewComments: [],
+      deepLink: null,
+      reportSent: false,
+      reportRecipient: sender,
+      logs: [],
+      createdAt: startedAt,
+      startedAt: null,
+      completedAt: startedAt,
+      errorMessage: null,
+    };
+    this.appendRun(record);
+
+    const controller = new AbortController();
+    this.activeRunControllers.set(runId, controller);
+    const promise = this.executeJobIntoRunRecord({
+      record,
+      email,
+      workspaceDir,
+      provider: resolvedProvider,
+      model: config.strategy.agentModel,
+      verifyCommand: "",
+      sendEmailReport: true,
+      reportRecipient: sender,
+      allowNoFileChanges: true,
+      config,
+      secrets,
+      controller,
+    })
+      .then(async (finished) => {
+        if (finished.status === "completed") {
+          await adapter.acknowledgeProcessed?.(email.messageId);
+        }
+        return finished;
+      })
+      .catch(() => record)
+      .finally(() => {
+        this.activeRunControllers.delete(runId);
+        this.activeRunPromises.delete(runId);
+      });
+    this.activeRunPromises.set(runId, promise);
+    return record;
   }
 
   private async executeInboundEmailJob(

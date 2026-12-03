@@ -184,21 +184,19 @@ test("AGY 2026-12-01: ChiefSecretaryResponder hard-blocks personal AGY in QQ gro
     assert.equal(headlessSpawns, 1);
     assert.equal(dispatchHub.listTasks().tasks.length, 0);
 
-    // 3. Enabling optional safety guard (`requireDesktopConfirmationForRemoteAgy`) without waiver stages Draft-Only
-    waiverStore.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
-    const privStagedRes = await responder.reply({
+    // 3. Deprecated `requireDesktopConfirmationForRemoteAgy` converges to `false` in Chief v5
+    //    (legacy frontend simulated draft staging removed; official `agy acp` executes directly)
+    const updatedWaiver = waiverStore.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
+    assert.equal(updatedWaiver.requireDesktopConfirmationForRemoteAgy, false);
+    const privDirectAgain = await responder.reply({
       callerScope: "owner_chief",
       channel: "qq_private",
       message: "再帮我整理一份周报",
     });
-    assert.equal(privStagedRes.ok, true);
-    assert.ok(privStagedRes.reply.includes("草稿") || privStagedRes.reply.includes("确认"));
-    assert.equal(headlessSpawns, 1);
-    const stagedTasks = dispatchHub.listTasks().tasks;
-    assert.equal(stagedTasks.length, 1);
-    assert.equal(stagedTasks[0]?.mode, "draft_only");
-    assert.equal(stagedTasks[0]?.status, "awaiting_human_confirmation");
-    waiverStore.updateWaiver({ requireDesktopConfirmationForRemoteAgy: false });
+    assert.equal(privDirectAgain.ok, true);
+    assert.equal(privDirectAgain.reply, "OK:antigravity");
+    assert.equal(headlessSpawns, 2);
+    assert.equal(dispatchHub.listTasks().tasks.length, 0);
 
     // 4. Bundled third-party model (e.g. Claude inside AGY) is locked with AGY_THIRD_PARTY_MODEL_LOCKED when unsigned
     await chiefManager.switchProvider("antigravity", "claude-opus-5-5-thinking");
@@ -209,7 +207,7 @@ test("AGY 2026-12-01: ChiefSecretaryResponder hard-blocks personal AGY in QQ gro
     });
     assert.equal(thirdPartyBlockedRes.ok, false);
     assert.ok(thirdPartyBlockedRes.error?.includes("AGY_THIRD_PARTY_MODEL_LOCKED"));
-    assert.equal(headlessSpawns, 1);
+    assert.equal(headlessSpawns, 2);
 
     // Restore Gemini model on Chief
     await chiefManager.switchProvider("antigravity", "gemini-4-neon");
@@ -243,7 +241,7 @@ test("AGY 2026-12-01: ChiefSecretaryResponder hard-blocks personal AGY in QQ gro
       const body = (await httpRes.json()) as { ok: boolean; error?: string };
       assert.equal(body.ok, false);
       assert.ok(body.error?.includes("AGY_MULTI_USER_FORBIDDEN"));
-      assert.equal(headlessSpawns, 1);
+      assert.equal(headlessSpawns, 2);
 
       // 6. Configuring a compliant QQ group fallback engine routes authorized QQ group chats cleanly without touching personal AGY
       await chiefManager.switchProvider("antigravity", "gemini-4-neon", undefined, {

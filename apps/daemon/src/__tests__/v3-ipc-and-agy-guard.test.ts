@@ -340,19 +340,19 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(stopDenied.httpStatus, 403);
     assert.equal(stopDenied.reasonCode, "AGY_HUMAN_CONFIRMATION_REQUIRED");
 
-    // 6. Optional remote confirmation toggle (no waiver needed) stages secretary_qq / secretary_gmail as Draft-Only
+    // 6. Deprecated remote draft confirmation toggle converges to direct-send in Chief v5 (no simulated draft hijack)
     store.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
     for (const remote of ["secretary_qq", "secretary_gmail"] as const) {
-      const staged = guard.evaluateDispatch({
+      const allowed = guard.evaluateDispatch({
         callerKind: remote,
         targetProvider: "antigravity",
         explicitAntigravityRequested: true
       });
-      assert.equal(staged.allowed, true);
-      assert.equal(staged.decision, "stage_draft_only");
-      assert.equal(staged.mode, "draft_only");
-      assert.equal(staged.status, "awaiting_human_confirmation");
-      assert.equal(staged.requiresHumanConfirmation, true);
+      assert.equal(allowed.allowed, true);
+      assert.equal(allowed.decision, "allow");
+      assert.equal(allowed.mode, "send");
+      assert.equal(allowed.status, "dispatched");
+      assert.equal(allowed.requiresHumanConfirmation, false);
     }
 
     // 7. Unlock Switch A WITH disclaimer -> bundled third-party model unlocks,
@@ -672,15 +672,8 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(thirdPartyDenyJson.error.code, "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED");
     assert.equal(thirdPartyDenyJson.error.reasonCode, "AGY_THIRD_PARTY_MODEL_LOCKED");
 
-    // 4. Enable optional remote confirmation guard (no waiver required) -> offline queueing:
-    //    Dispatch a QQ remote personal-AGY request -> HTTP 202 Draft-Only staged & queued!
-    const confirmGuardRes = await fetch(`${ready.httpUrl}/v1/security/subscription-waiver`, {
-      method: "PUT",
-      headers: authHeaders,
-      body: JSON.stringify({ requireDesktopConfirmationForRemoteAgy: true })
-    });
-    assert.equal(confirmGuardRes.status, 200);
-    const qqDraftRes = await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
+    // 4. Chief v5: Owner QQ remote personal-AGY Gemini request dispatches directly (HTTP 200, no simulated draft hijack)
+    const qqDirectRes = await fetch(`${ready.httpUrl}/v1/dispatch/thread`, {
       method: "POST",
       headers: authHeaders,
       body: JSON.stringify({
@@ -695,17 +688,16 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
         replyChannel: { kind: "qq", targetId: "10001" }
       })
     });
-    assert.equal(qqDraftRes.status, 202);
-    const qqDraftJson = (await qqDraftRes.json()) as {
+    assert.equal(qqDirectRes.status, 200);
+    const qqDirectJson = (await qqDirectRes.json()) as {
       ok: boolean;
       queuedForRenderer: boolean;
       envelope: PrismuxDispatchEnvelope;
     };
-    assert.equal(qqDraftJson.ok, true);
-    assert.equal(qqDraftJson.queuedForRenderer, true);
-    assert.equal(qqDraftJson.envelope.mode, "draft_only");
-    assert.equal(qqDraftJson.envelope.status, "awaiting_human_confirmation");
-    assert.equal(qqDraftJson.envelope.requiresHumanConfirmation, true);
+    assert.equal(qqDirectJson.ok, true);
+    assert.equal(qqDirectJson.envelope.mode, "send");
+    assert.equal(qqDirectJson.envelope.status, "queued");
+    assert.equal(qqDirectJson.envelope.requiresHumanConfirmation, false);
 
     // 5. Connect SSE client -> immediately receives `connected` + flushed queued `dispatch_thread`!
     const sse = await openSseClient(
@@ -715,35 +707,43 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     cleanups.push(() => sse.close());
 
     await sse.waitForEvent((e) => e.event === "connected");
-    const flushedDraftEvt = await sse.waitForEvent(
+    const flushedEvt = await sse.waitForEvent(
       (e) =>
         e.event === "dispatch_thread" &&
         (e.data as PrismuxDispatchEnvelope).taskId === "qq-agy-draft-001"
     );
-    const flushedEnvelope = flushedDraftEvt.data as PrismuxDispatchEnvelope;
-    assert.equal(flushedEnvelope.mode, "draft_only");
-    assert.equal(flushedEnvelope.status, "awaiting_human_confirmation");
-    assert.equal(flushedEnvelope.requiresHumanConfirmation, true);
+    const flushedEnvelope = flushedEvt.data as PrismuxDispatchEnvelope;
+    assert.equal(flushedEnvelope.mode, "send");
+    assert.equal(flushedEnvelope.status, "dispatched");
 
-    // 6. GET /v1/dispatch/tasks lists the awaiting_human_confirmation draft
+    // 6. GET /v1/dispatch/tasks lists the dispatched task
     const tasksRes = await fetch(
-      `${ready.httpUrl}/v1/dispatch/tasks?status=awaiting_human_confirmation`,
+      `${ready.httpUrl}/v1/dispatch/tasks`,
       { headers: authHeaders }
     );
     assert.equal(tasksRes.status, 200);
     const tasksJson = (await tasksRes.json()) as {
       ok: boolean;
       total: number;
-      awaitingConfirmationCount: number;
       tasks: PrismuxDispatchEnvelope[];
     };
-    assert.equal(tasksJson.total, 1);
-    assert.equal(tasksJson.awaitingConfirmationCount, 1);
-    assert.equal(tasksJson.tasks[0]?.taskId, "qq-agy-draft-001");
+    assert.ok(tasksJson.total >= 1);
+    assert.ok(tasksJson.tasks.some((t) => t.taskId === "qq-agy-draft-001"));
 
-    // 7. Non-human confirmation attempt MUST fail with HTTP 403
+    // 7. Explicit stageDraftTask still enforces human-only confirmation guard at hub level
+    const stagedManually = daemon.dispatchHub.stageDraftTask({
+      taskId: "manual-stage-001",
+      prompt: "Manual confirm check",
+      workspacePath: repoDir,
+      provider: "antigravity",
+      modelId: "gemini-3-flash",
+      reasoningEffort: "default",
+      callerKind: "secretary_qq",
+      confirmationReason: "test",
+    });
+    assert.equal(stagedManually.status, "awaiting_human_confirmation");
     const badConfirmRes = await fetch(
-      `${ready.httpUrl}/v1/dispatch/qq-agy-draft-001/confirm`,
+      `${ready.httpUrl}/v1/dispatch/manual-stage-001/confirm`,
       {
         method: "POST",
         headers: authHeaders,
@@ -756,9 +756,8 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     };
     assert.equal(badConfirmJson.error.code, "AGY_HUMAN_CONFIRMATION_REQUIRED");
 
-    // 8. Human desktop confirmation unlocks Draft-Only -> `confirmed_sent` & emits `dispatch_confirmed`
     const okConfirmRes = await fetch(
-      `${ready.httpUrl}/v1/dispatch/qq-agy-draft-001/confirm`,
+      `${ready.httpUrl}/v1/dispatch/manual-stage-001/confirm`,
       {
         method: "POST",
         headers: authHeaders,
@@ -777,7 +776,7 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     const confirmedEvt = await sse.waitForEvent(
       (e) =>
         e.event === "dispatch_confirmed" &&
-        (e.data as PrismuxDispatchEnvelope).taskId === "qq-agy-draft-001"
+        (e.data as PrismuxDispatchEnvelope).taskId === "manual-stage-001"
     );
     assert.equal(
       (confirmedEvt.data as PrismuxDispatchEnvelope).status,
@@ -933,19 +932,18 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     assert.equal(r1.envelope.status, "running");
     assert.deepEqual(executedHeadless, ["headless-codex-1:codex:default"]);
 
-    // Remote personal-AGY with default direct-pass runs headless fallback with official agy + Gemini,
-    // while enabling optional desktop confirmation guard keeps it staged as draft_only with NO headless spawn!
+    // Chief v5: remote owner personal-AGY with Gemini runs directly (legacy draft-staging removed)
     policyStore.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
     const r2 = await hub.dispatchThread({
-      taskId: "headless-agy-draft",
+      taskId: "headless-agy-direct",
       prompt: "请用 AGY 帮我设计页面",
       workspacePath: dataDir,
       callerKind: "secretary_qq",
       provider: "antigravity"
     });
-    assert.equal(r2.envelope.status, "awaiting_human_confirmation");
-    assert.equal(r2.envelope.mode, "draft_only");
-    assert.equal(executedHeadless.length, 1);
+    assert.equal(r2.envelope.status, "running");
+    assert.equal(r2.envelope.mode, "send");
+    assert.equal(executedHeadless.length, 2);
   });
 
   test("OvernightFactory v3: skips heavy Oracle second-review by default, hard-refuses unattended AGY, and stages interactive Gmail AGY requests as Draft-Only", async () => {
@@ -1064,11 +1062,12 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
     );
     assert.equal(codingRunCount, 1);
 
-    // 3. Interactive Gmail (`secretary_gmail`) explicitly requesting personal AGY WITH optional desktop confirm guard -> stages Draft-Only + Worktree + Memory + Email notice!
+    // 3. Chief v5: Owner Gmail (`secretary_gmail`) requesting personal AGY Gemini executes directly
+    //    via official agy + worktree without staging simulated drafts!
     policyStore.updateWaiver({ requireDesktopConfirmationForRemoteAgy: true });
-    const draftResult = await factory.runEmailPipeline(
+    const directGmailResult = await factory.runEmailPipeline(
       {
-        messageId: "<v3-gmail-agy-draft@gmail.com>",
+        messageId: "<v3-gmail-agy-direct@gmail.com>",
         from: "Owner <owner@gmail.com>",
         to: ["owner+factory@gmail.com"],
         subject: "#factory 请用个人版 Antigravity 优化 Liquid Glass 横幅",
@@ -1076,27 +1075,10 @@ describe("Prismux v3 IPC Dispatch Hub + AGY Hard-Lock Role Guard + Double Backdo
       },
       { callerKind: "secretary_gmail" }
     );
-    assert.equal(draftResult.status, "awaiting_human_confirmation");
-    assert.equal(draftResult.requiresHumanConfirmation, true);
-    assert.equal(draftResult.worktreeCleaned, false);
-    assert.ok(draftResult.worktreePath && existsSync(draftResult.worktreePath));
-    assert.ok(draftResult.memoryContext.length >= 1);
-    assert.equal(draftResult.dispatchEnvelope?.mode, "draft_only");
-    assert.equal(
-      draftResult.dispatchEnvelope?.status,
-      "awaiting_human_confirmation"
-    );
-    assert.equal(codingRunCount, 1); // Coding executor MUST NOT run before human confirmation!
+    assert.equal(directGmailResult.status, "completed");
+    assert.equal(Boolean(directGmailResult.requiresHumanConfirmation), false);
+    assert.equal(codingRunCount, 2);
     assert.equal(sentEmails.length, 2);
-    assert.match(sentEmails[1]!.subject, /待确认草稿/);
-    assert.match(sentEmails[1]!.html, /确认放行并发送/);
-
-    // Confirm task was also registered on DesktopIpcDispatchHub
-    const stagedList = dispatchHub.listTasks({
-      status: "awaiting_human_confirmation"
-    });
-    assert.equal(stagedList.total, 1);
-    assert.equal(stagedList.tasks[0]?.taskId, draftResult.jobId);
 
     // 4. OvernightRouteService allows personal AGY + Gemini, rejects bundled third-party Claude model (403 AGY_THIRD_PARTY_MODEL_LOCKED)
     //    and rejects wildcard sender rules (*@team.dev) with AGY (403 AGY_MULTI_USER_FORBIDDEN)

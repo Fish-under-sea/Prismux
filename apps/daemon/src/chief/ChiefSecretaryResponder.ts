@@ -24,8 +24,9 @@ import {
 import type { ChiefSessionManager } from "./ChiefSessionManager.js";
 import { detectExplicitMemoryIntent } from "./ChiefMemoryDreamEngine.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
+import type { ChiefIngressDispatcher } from "./ChiefIngressDispatcher.js";
 
-const DEFAULT_CHIEF_REPLY_TIMEOUT_MS = 60_000;
+const DEFAULT_CHIEF_REPLY_TIMEOUT_MS = 300_000;
 const MAX_HISTORY_TURNS_PER_CHANNEL = 12;
 const MAX_TRACKED_CHANNELS = 64;
 const MAX_AGENTS_MD_CHARS = 4_000;
@@ -94,6 +95,7 @@ export class ChiefSecretaryResponder {
   private readonly runAcp: NonNullable<ChiefSecretaryResponderOptions["runAcp"]>;
   private readonly historyByChannel = new Map<string, ChannelHistoryTurn[]>();
   private readonly queueByChannel = new Map<string, Promise<unknown>>();
+  private ingressDispatcher: ChiefIngressDispatcher | undefined;
 
   constructor(options: ChiefSecretaryResponderOptions) {
     this.chiefManager = options.chiefManager;
@@ -108,7 +110,18 @@ export class ChiefSecretaryResponder {
     this.runAcp = options.runAcp ?? runHeadlessAcpSingleTurn;
   }
 
+  setIngressDispatcher(dispatcher: ChiefIngressDispatcher | undefined): void {
+    this.ingressDispatcher = dispatcher;
+  }
+
   async reply(request: PluginChiefReplyRequest): Promise<PluginChiefReplyResult> {
+    if (this.ingressDispatcher) {
+      return this.ingressDispatcher.dispatchPluginReply(request);
+    }
+    return this.replyDirectFallback(request);
+  }
+
+  async replyDirectFallback(request: PluginChiefReplyRequest): Promise<PluginChiefReplyResult> {
     const rawScope = typeof request.callerScope === "string" ? request.callerScope.trim() : "";
     if (!isValidCallerScope(rawScope)) {
       return {
@@ -244,55 +257,6 @@ export class ChiefSecretaryResponder {
             provider: effectiveProvider,
             model: effectiveModel,
             error: `${decision.reasonCode ?? decision.code ?? "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED"}: ${decision.reason}`,
-          };
-        }
-        if (decision.decision === "stage_draft_only" || decision.mode !== "send") {
-          if (this.dispatchHub) {
-            try {
-              const dispatched = await this.dispatchHub.dispatchThread({
-                callerKind: "secretary_qq",
-                callerScope,
-                ownerVerified: callerScope === "owner_chief",
-                provider: effectiveProvider,
-                ...(effectiveModel ? { modelId: effectiveModel } : {}),
-                explicitAntigravityRequested: true,
-                prompt: message,
-                workspacePath: this.chiefManager.workspacePath,
-                replyChannel: {
-                  kind: "qq",
-                  ...(request.senderId ? { targetId: request.senderId } : {}),
-                  label: "QQ 私聊主秘书",
-                },
-              });
-              return {
-                ok: true,
-                reply: `【Antigravity 可选桌面确认 · 已暂存草稿】您已开启远程调用 AGY 需桌面确认，已将本次 QQ 私聊请求暂存为草稿（任务号：${dispatched.envelope.taskId}）。请在 Prismux 桌面端确认后执行，或在设置中关闭该可选确认开关以直接回复。`,
-                secretaryName,
-                provider: effectiveProvider,
-                model: effectiveModel,
-              };
-            } catch (err: unknown) {
-              const detail = err instanceof Error ? err.message : String(err);
-              return {
-                ok: false,
-                reply: "",
-                secretaryName,
-                provider: effectiveProvider,
-                model: effectiveModel,
-                error: detail.includes("ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED")
-                  ? detail
-                  : `ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: ${detail}`,
-              };
-            }
-          }
-          return {
-            ok: false,
-            reply: "",
-            secretaryName,
-            provider: effectiveProvider,
-            model: effectiveModel,
-            error:
-              "ERR_SUBSCRIPTION_ORCHESTRATION_BLOCKED: 已开启远程调用个人版 Antigravity（AGY）需桌面确认，请回到桌面端确认执行。",
           };
         }
         policyApproved = true;
