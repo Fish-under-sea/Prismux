@@ -100,6 +100,8 @@ import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
+import { isChiefWorkspaceProject } from "./sidebar/sidebarWorkspaceGrouping";
+import { ChiefWorkspaceBanner } from "../prismux/ChiefWorkspaceBanner";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
@@ -4165,6 +4167,22 @@ export default function ChatView(props: ChatViewProps) {
           >
             <ThreadFind onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
+            {isChiefWorkspaceProject(activeProject) || activeThread.id.startsWith("chief-main-") ? (
+              <div className="px-[var(--workspace-gutter)] pt-2.5">
+                <ChiefWorkspaceBanner
+                  environmentId={activeThread.environmentId}
+                  onRotatedToThread={(nextRef) => {
+                    void navigate({
+                      to: "/$environmentId/$threadId",
+                      params: {
+                        environmentId: nextRef.environmentId,
+                        threadId: nextRef.threadId,
+                      },
+                    });
+                  }}
+                />
+              </div>
+            ) : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}
               providerStatus={visibleProviderStatus}

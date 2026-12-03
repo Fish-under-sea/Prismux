@@ -82,6 +82,45 @@ export function resolveSidebarModelShortName(input: {
 
 export const PRIMARY_WORKTREE_SENTINEL = "__primary__" as const;
 
+const CHIEF_WORKSPACE_PATH_RE = /(?:^|[\\/])chief-workspace$/i;
+
+/**
+ * Returns true when `rawPath` points to Prismux's dedicated Chief Secretary workspace
+ * (`~/.prismux/chief-workspace` or `<customDataDir>/chief-workspace`), which is presented in
+ * its own top-level sidebar capsule above the local host group instead of inside ordinary project folders.
+ */
+export function isChiefWorkspacePath(rawPath: string | null | undefined): boolean {
+  if (typeof rawPath !== "string") return false;
+  const cleaned = rawPath.trim().replace(/[\\/]+$/, "");
+  if (!cleaned) return false;
+  return CHIEF_WORKSPACE_PATH_RE.test(cleaned);
+}
+
+export function isChiefWorkspaceProject(
+  project:
+    | {
+        readonly id?: string | null | undefined;
+        readonly workspaceRoot?: string | null | undefined;
+        readonly cwd?: string | null | undefined;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!project) return false;
+  if (typeof project.id === "string" && project.id.startsWith("chief-ws-")) {
+    return true;
+  }
+  return isChiefWorkspacePath(project.workspaceRoot ?? project.cwd);
+}
+
+export function formatChiefWorkspaceCapsuleTitle(secretaryName: string | null | undefined): string {
+  const clean = secretaryName?.trim() ?? "";
+  if (!clean || clean === "主秘书" || clean === "Prismux 主秘书" || clean === "Prismux 首席秘书") {
+    return "秘书的工作区";
+  }
+  return `${clean}的工作区`;
+}
+
 export type SidebarWorkspaceStatus = "working" | "attention" | "failed" | "ready" | "idle";
 
 export interface SidebarWorkspaceGroup<

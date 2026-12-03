@@ -743,6 +743,7 @@ export interface OvernightFactoryDraft {
   smtpPasswordInput: string;
   useSeparateSmtpPassword: boolean;
   triggerTag: string;
+  emailIntakeMode: "unified_chief" | "factory_tag_only";
   allowedSendersText: string;
   windowMode: DaemonOvernightWindowMode;
   windowStart: string;
@@ -1095,6 +1096,7 @@ export function createDefaultOvernightDraft(): OvernightFactoryDraft {
     smtpPasswordInput: "",
     useSeparateSmtpPassword: false,
     triggerTag: "#factory",
+    emailIntakeMode: "unified_chief",
     allowedSendersText: "",
     windowMode: "scheduled",
     windowStart: "23:00",
@@ -1230,6 +1232,8 @@ export function hydrateOvernightDraftFromSnapshot(
     smtpPasswordInput: "",
     useSeparateSmtpPassword: config.imapSmtp.useSeparateSmtpPassword === true,
     triggerTag: config.strategy.triggerTag || "#factory",
+    emailIntakeMode:
+      config.strategy.emailIntakeMode === "factory_tag_only" ? "factory_tag_only" : "unified_chief",
     allowedSendersText: formatAllowedSendersInput(config.strategy.allowedSenders),
     windowMode: config.strategy.windowMode,
     windowStart: config.strategy.windowStart || "23:00",
@@ -1425,6 +1429,7 @@ export function buildOvernightStrategySavePayload(
     enabled: draft.enabled,
     strategy: {
       triggerTag: draft.triggerTag.trim() || "#factory",
+      emailIntakeMode: draft.emailIntakeMode,
       allowedSenders: parseAllowedSendersInput(draft.allowedSendersText),
       windowMode: draft.windowMode,
       windowStart: draft.windowStart.trim() || "23:00",

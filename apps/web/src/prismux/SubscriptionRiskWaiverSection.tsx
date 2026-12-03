@@ -376,8 +376,8 @@ export function normalizeSubscriptionWaiverResponse(raw: unknown): SubscriptionW
     allowAntigravityAsControlledAgent: signed && record.allowAntigravityAsControlledAgent === true,
     allowExternalSubscriptionAgentsInSwarm:
       signed && record.allowExternalSubscriptionAgentsInSwarm === true,
-    // Independent safety guard toggle (no waiver required).
-    requireDesktopConfirmationForRemoteAgy: record.requireDesktopConfirmationForRemoteAgy === true,
+    // Deprecated legacy draft-confirmation flag always converges to false under Chief v5.
+    requireDesktopConfirmationForRemoteAgy: false,
     defaultLocked: true,
   };
 }
@@ -674,31 +674,6 @@ export function SubscriptionRiskWaiverSection({
     }
   };
 
-  const handleToggleRemoteConfirmGuard = async (nextChecked: boolean) => {
-    if (readOnly || saving || loading) return;
-    setSaving(true);
-    setErrorMessage(null);
-    try {
-      const response = await daemon.requestJson<SubscriptionWaiverState>(
-        SUBSCRIPTION_WAIVER_ENDPOINT,
-        {
-          method: "PUT",
-          body: JSON.stringify({
-            requireDesktopConfirmationForRemoteAgy: nextChecked,
-          }),
-        },
-      );
-      const normalized = normalizeSubscriptionWaiverResponse(response);
-      setWaiver(normalized);
-      publishSubscriptionWaiverState(normalized);
-      onWaiverChange?.(normalized);
-    } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "保存安全护栏设置失败，请重试。");
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const isSigned = waiver.signed === true;
   const anySwitchActive =
     isSigned &&
@@ -915,16 +890,16 @@ export function SubscriptionRiskWaiverSection({
         )}
       </div>
 
-      {/* 2026-12-01 AGY Single-User Compliant Exemption & Optional Safety Guard (NO waiver required) */}
+      {/* 2026-12-01 AGY Single-User Compliant Exemption (NO waiver required) */}
       <div
         data-pmx-agy-compliance-summary="true"
-        className="mt-4 rounded-xl border border-success/35 bg-success/6 p-3.5"
+        className="pmx-continuity-card mt-4 rounded-xl border border-success/35 bg-success/6 p-3.5"
       >
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-foreground">
-                Antigravity (agy) 单人官方通路与可选安全护栏（无需签署免责）
+                Antigravity (agy) 单人官方通路（原生直连 · 无需签署免责）
               </span>
               <Badge variant="success" size="sm">
                 2026-12-01 第 6 条已放行
@@ -934,29 +909,10 @@ export function SubscriptionRiskWaiverSection({
               通过本机未修改的官方 <code className="font-mono">agy acp</code> /{" "}
               <code className="font-mono">agy -p</code> 使用 Google 第一方{" "}
               <strong className="font-medium text-foreground">Gemini 模型</strong>
-              时，桌面主秘书、跨代理协作、本人唯一 QQ 私聊、精确个人邮箱白名单、四层熔断夜间工场与本机定时任务（间隔
-              ≥ 15 分钟）均默认免签放行。QQ 群聊与外部 Webhook 永久硬锁禁止个人版 AGY。
+              时，桌面主秘书工作区、原生子代理/蜂群协作、本人唯一 QQ 私聊、精确个人邮箱白名单、四层熔断夜间工场与本机定时任务（间隔
+              ≥ 15 分钟）均默认免签直连执行（已彻底移除旧式模拟输入/草稿劫持）。QQ 群聊与外部
+              Webhook 永久硬锁禁止个人版 AGY。
             </p>
-          </div>
-        </div>
-        <div className="mt-3 flex items-start justify-between gap-4 border-t border-border/50 pt-3">
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <span className="text-xs font-medium text-foreground">
-              远程 QQ 私聊 / 邮箱调用个人 AGY 前需桌面端二次确认
-            </span>
-            <p className="text-2xs leading-relaxed text-muted-foreground">
-              默认关闭（白名单本人远程消息直接执行）；开启后，来自本人 QQ
-              私聊或白名单邮箱的 AGY 请求会先就位至草稿标签页等待你手动放行。
-            </p>
-          </div>
-          <div className="shrink-0 pt-0.5">
-            <Switch
-              aria-label="远程 QQ 私聊 / 邮箱调用个人 AGY 前需桌面端二次确认"
-              data-pmx-agy-remote-confirm-switch="true"
-              checked={waiver.requireDesktopConfirmationForRemoteAgy === true}
-              disabled={readOnly || saving || loading}
-              onCheckedChange={(next) => void handleToggleRemoteConfirmGuard(next)}
-            />
           </div>
         </div>
       </div>

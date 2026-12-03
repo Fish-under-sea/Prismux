@@ -1,0 +1,1815 @@
+/* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 QQBOT Anthropomorphism, Sticker Studio & Optional Hardware-Tiered Extensions UI */
+import {
+  CheckCircle2Icon,
+  ClipboardCopyIcon,
+  CpuIcon,
+  FolderSearchIcon,
+  ImagePlusIcon,
+  LockIcon,
+  MegaphoneIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  SaveIcon,
+  ShieldAlertIcon,
+  ShieldCheckIcon,
+  SparklesIcon,
+  TagIcon,
+  Trash2Icon,
+  UploadIcon,
+  Volume2Icon,
+  WandSparklesIcon,
+} from "lucide-react";
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  SettingsSegmentedTabs,
+  type SettingsSegmentedTabItem,
+} from "../../../../components/settings/SettingsSegmentedTabs";
+import { Badge } from "../../../../components/ui/badge";
+import { Button } from "../../../../components/ui/button";
+import { Input } from "../../../../components/ui/input";
+import { Switch } from "../../../../components/ui/switch";
+import { Textarea } from "../../../../components/ui/textarea";
+import { toastManager } from "../../../../components/ui/toast";
+import { cn } from "../../../../lib/utils";
+import { ContinuityDisclosure, ContinuityPillGroup } from "../../../motion/ContinuityMotion";
+
+const API_BASE = "/v1/plugins/runtime/qq";
+
+type AnthropomorphismPresetId = "restrained_secretary" | "group_buddy" | "immersive_companion";
+type GroupTriggerMode = "at_only" | "at_and_keywords" | "at_keywords_and_chime";
+type DeployPromptScenario =
+  | "tts_deploy"
+  | "external_onebot"
+  | "community_plugins"
+  | "sticker_tagging";
+
+const STICKER_EMOTION_LABELS: Readonly<Record<string, string>> = {
+  happy: "开心",
+  laugh: "大笑",
+  cute: "卖萌",
+  shy: "害羞",
+  speechless: "无语",
+  shocked: "震惊",
+  sad: "委屈",
+  angry: "生气",
+  confused: "疑惑",
+  tired: "摸鱼",
+  agree: "赞同",
+  greeting: "打招呼",
+};
+
+interface GovernancePayload {
+  preset: AnthropomorphismPresetId;
+  pacing: {
+    triggerMode?: GroupTriggerMode;
+    cooldownMs: number;
+    keywords: string[];
+    randomChimeProbability: number;
+  };
+  atmosphere: {
+    staleCancelThreshold: number;
+    quietHoursEnabled: boolean;
+    quietStart: string;
+    quietEnd: string;
+    allowMentionDuringQuietHours: boolean;
+    botQqBlacklist: string[];
+  };
+  features: {
+    enableTypingIndicator: boolean;
+    enableMarkRead: boolean;
+    enableEmojiReaction: boolean;
+    enableStickerReply: boolean;
+    enablePokeReply: boolean;
+    enableMarkdownClean: boolean;
+    enableMultiSegment: boolean;
+    optionalTtsEnabled: boolean;
+    optionalTtsEndpoint: string;
+    optionalTtsVoice: string;
+  };
+}
+
+interface CircuitBreakerView {
+  open: boolean;
+  consecutiveErrors: number;
+  resumeAt: number | null;
+  lastError: string | null;
+}
+
+interface CapabilitiesResponse {
+  ok: true;
+  live: {
+    probed: boolean;
+    implementation: string;
+    supportedActions: string[];
+    blacklistedActions: string[];
+    supports: {
+      groupNotice: boolean;
+      groupAdmin: boolean;
+      reaction: boolean;
+      inputStatus: boolean;
+      markRead: boolean;
+      poke: boolean;
+      essence: boolean;
+      customFace: boolean;
+      groupList: boolean;
+    };
+  };
+  neronetActions: {
+    found: boolean;
+    configPath: string | null;
+    categories: Record<string, boolean>;
+    webCredentialsRiskDetected: boolean;
+    strictSegments: boolean | null;
+    needsRestart: boolean;
+    warning?: string;
+  };
+}
+
+interface StickerItem {
+  id: string;
+  fileName: string;
+  emotion: string;
+  scenes: string[];
+  caption: string;
+  character: string;
+  scope: string;
+  weight: number;
+  enabled: boolean;
+  source: string;
+  previewDataUrl?: string | null;
+}
+
+interface HardwareReport {
+  platform: string;
+  systemMemoryGb: number;
+  gpus: Array<{ name: string; vendor: string; vramMb: number; source: string }>;
+  bestVramGb: number;
+  tier: string;
+  tierLabel: string;
+  tierSummary: string;
+  ffmpegAvailable: boolean;
+  pythonAvailable: boolean;
+  recommendations: Array<{
+    id: string;
+    name: string;
+    tier: string;
+    minVramGb: number;
+    supportsVoiceClone: boolean;
+    defaultPort: number;
+    summary: string;
+    repoUrl: string;
+    recommended: boolean;
+  }>;
+}
+
+interface DeployPromptView {
+  scenario: DeployPromptScenario;
+  title: string;
+  targetDir: string;
+  prompt: string;
+  safetyNotes: string[];
+}
+
+export interface QqAnthropomorphismStudioProps {
+  readonly daemonRequestJson: <T>(path: string, init?: RequestInit) => Promise<T>;
+  readonly authorizedGroups: readonly string[];
+  readonly wsConnected: boolean;
+  readonly onRestartRuntime?: () => Promise<void>;
+}
+
+async function copyToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
+  daemonRequestJson,
+  authorizedGroups,
+  wsConnected,
+  onRestartRuntime,
+}: QqAnthropomorphismStudioProps) {
+  const [governance, setGovernance] = useState<GovernancePayload | null>(null);
+  const [breaker, setBreaker] = useState<CircuitBreakerView | null>(null);
+  const [caps, setCaps] = useState<CapabilitiesResponse | null>(null);
+  const [keywordsText, setKeywordsText] = useState("棱镜, Prismux, 早报");
+  const [botBlacklistText, setBotBlacklistText] = useState("");
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+
+  // Per-group notice & read-only progress policy state
+  const [selectedGroupId, setSelectedGroupId] = useState<string>(authorizedGroups[0] ?? "");
+  const [groupNoticeText, setGroupNoticeText] = useState("");
+  const [groupAllowProgress, setGroupAllowProgress] = useState(false);
+
+  // Sticker Studio state
+  const [stickers, setStickers] = useState<StickerItem[]>([]);
+  const [stickerEmotionFilter, setStickerEmotionFilter] = useState<string>("all");
+  const [stickerSearch, setStickerSearch] = useState("");
+  const [stickerUploadEmotion, setStickerUploadEmotion] = useState("cute");
+  const [stickerUploadScope, setStickerUploadScope] = useState("global");
+  const [stickerFolderPath, setStickerFolderPath] = useState("");
+  const [editingSticker, setEditingSticker] = useState<StickerItem | null>(null);
+  const [editScenesText, setEditScenesText] = useState("");
+  const [selectedStickerIds, setSelectedStickerIds] = useState<string[]>([]);
+  const [batchEmotion, setBatchEmotion] = useState("cute");
+  const [batchScope, setBatchScope] = useState("global");
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Hardware & Deploy Prompts state
+  const [hardware, setHardware] = useState<HardwareReport | null>(null);
+  const [activePrompt, setActivePrompt] = useState<DeployPromptView | null>(null);
+  const [ttsTestResult, setTtsTestResult] = useState<string | null>(null);
+
+  // Sync selectedGroupId when authorizedGroups loads
+  useEffect(() => {
+    if (!selectedGroupId && authorizedGroups[0]) {
+      setSelectedGroupId(authorizedGroups[0]);
+    }
+  }, [authorizedGroups, selectedGroupId]);
+
+  const loadGovernanceAndCaps = useCallback(async () => {
+    try {
+      const [govRes, capRes] = await Promise.all([
+        daemonRequestJson<{
+          ok?: boolean;
+          governance?: GovernancePayload;
+          circuitBreaker?: CircuitBreakerView;
+        }>(`${API_BASE}/governance`),
+        daemonRequestJson<CapabilitiesResponse>(`${API_BASE}/neronet/capabilities`).catch(
+          () => null,
+        ),
+      ]);
+      if (govRes?.governance) {
+        setGovernance(govRes.governance);
+        setKeywordsText((govRes.governance.pacing.keywords ?? []).join(", "));
+        setBotBlacklistText((govRes.governance.atmosphere.botQqBlacklist ?? []).join(", "));
+      }
+      if (govRes?.circuitBreaker) {
+        setBreaker(govRes.circuitBreaker);
+      }
+      if (capRes?.ok) {
+        setCaps(capRes);
+      }
+    } catch {
+      // Plugin may not be mounted yet.
+    }
+  }, [daemonRequestJson]);
+
+  const loadStickers = useCallback(async () => {
+    try {
+      const res = await daemonRequestJson<{ ok?: boolean; stickers?: StickerItem[] }>(
+        `${API_BASE}/stickers?includePreview=1`,
+      );
+      if (Array.isArray(res?.stickers)) {
+        setStickers(res.stickers);
+      }
+    } catch {
+      // Ignore transient errors.
+    }
+  }, [daemonRequestJson]);
+
+  const loadGroupPolicy = useCallback(
+    async (gid: string) => {
+      if (!gid) return;
+      try {
+        const res = await daemonRequestJson<{
+          policy?: { allowReadOnlyProgressQuery?: boolean };
+        }>(`/v1/chief/qq-groups`);
+        const list = (res as { groups?: Array<{ groupId: string; allowReadOnlyProgressQuery?: boolean }> })
+          ?.groups;
+        const found = list?.find((g) => g.groupId === gid);
+        setGroupAllowProgress(found?.allowReadOnlyProgressQuery === true);
+      } catch {
+        setGroupAllowProgress(false);
+      }
+    },
+    [daemonRequestJson],
+  );
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- loads QQ anthropomorphism studio state on mount
+  useEffect(() => {
+    void loadGovernanceAndCaps();
+    void loadStickers();
+  }, [loadGovernanceAndCaps, loadStickers]);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs per-group policy when selected group changes
+  useEffect(() => {
+    if (selectedGroupId) {
+      void loadGroupPolicy(selectedGroupId);
+    }
+  }, [loadGroupPolicy, selectedGroupId]);
+
+  const handleApplyPreset = async (preset: AnthropomorphismPresetId) => {
+    setBusyKey("preset");
+    try {
+      const res = await daemonRequestJson<{ governance?: GovernancePayload }>(
+        `${API_BASE}/governance/preset`,
+        {
+          method: "POST",
+          body: JSON.stringify({ preset }),
+        },
+      );
+      if (res?.governance) {
+        setGovernance(res.governance);
+        toastManager.add({
+          type: "success",
+          title: `已切换至「${preset === "restrained_secretary" ? "克制秘书" : preset === "group_buddy" ? "群友搭子" : "沉浸拟人"}」预设`,
+        });
+      }
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "切换预设失败",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveGovernance = async () => {
+    if (!governance) return;
+    setBusyKey("save-gov");
+    try {
+      const keywords = keywordsText
+        .split(/[,，\n]/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      const botQqBlacklist = botBlacklistText
+        .split(/[,，\s\n]/)
+        .map((id) => id.trim())
+        .filter(Boolean);
+      const res = await daemonRequestJson<{ governance?: GovernancePayload }>(
+        `${API_BASE}/governance`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            preset: governance.preset,
+            pacing: { ...governance.pacing, keywords },
+            atmosphere: { ...governance.atmosphere, botQqBlacklist },
+            features: governance.features,
+          }),
+        },
+      );
+      if (res?.governance) setGovernance(res.governance);
+      toastManager.add({ type: "success", title: "已保存群聊治理与拟人化配置" });
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "保存失败",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleToggleNeroNetCategory = async (category: string, enabled: boolean) => {
+    setBusyKey(`nn-${category}`);
+    try {
+      const res = await daemonRequestJson<{ neronetActions: CapabilitiesResponse["neronetActions"] }>(
+        `${API_BASE}/neronet/actions`,
+        {
+          method: "POST",
+          body: JSON.stringify({ categories: { [category]: enabled } }),
+        },
+      );
+      if (res?.neronetActions) {
+        setCaps((prev) => (prev ? { ...prev, neronetActions: res.neronetActions } : prev));
+        toastManager.add({
+          type: "info",
+          title: `已更新 NeroNet ${category} 开关`,
+          description: "需重启 NeroNet 实例后生效。",
+        });
+      }
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "修改 NeroNet 动作开关被拦截",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleResetBreaker = async () => {
+    setBusyKey("reset-breaker");
+    try {
+      const res = await daemonRequestJson<{ circuitBreaker: CircuitBreakerView }>(
+        `${API_BASE}/governance/reset-breaker`,
+        { method: "POST", body: JSON.stringify({}) },
+      );
+      if (res?.circuitBreaker) setBreaker(res.circuitBreaker);
+      toastManager.add({ type: "success", title: "风控熔断器已手动复位" });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handlePublishGroupNotice = async () => {
+    const gid = selectedGroupId.trim();
+    const content = groupNoticeText.trim();
+    if (!gid || !content) {
+      toastManager.add({ type: "warning", title: "请先选择授权群号并填写公告正文" });
+      return;
+    }
+    setBusyKey("publish-notice");
+    try {
+      const res = await daemonRequestJson<{
+        ok?: boolean;
+        method?: string;
+        error?: string;
+      }>(`${API_BASE}/group-notices/publish`, {
+        method: "POST",
+        body: JSON.stringify({ groupId: gid, content }),
+      });
+      if (res?.ok) {
+        setGroupNoticeText("");
+        toastManager.add({
+          type: "success",
+          title:
+            res.method === "group_notice"
+              ? "已通过原生群公告接口发布"
+              : "已自动回退为【群公告】群消息发送",
+        });
+      } else {
+        toastManager.add({
+          type: "error",
+          title: "发布群公告失败",
+          description: res?.error ?? "请确认 OneBot 已连接",
+        });
+      }
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "发布群公告失败",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleToggleGroupProgressOptIn = async (checked: boolean) => {
+    const gid = selectedGroupId.trim();
+    if (!gid) return;
+    setGroupAllowProgress(checked);
+    try {
+      await daemonRequestJson(`/v1/chief/qq-groups/${encodeURIComponent(gid)}/policy`, {
+        method: "PUT",
+        body: JSON.stringify({ allowReadOnlyProgressQuery: checked }),
+      });
+      toastManager.add({
+        type: "success",
+        title: checked
+          ? `群 ${gid} 已开启脱敏只读进度查询`
+          : `群 ${gid} 已关闭只读进度查询`,
+      });
+    } catch {
+      setGroupAllowProgress(!checked);
+    }
+  };
+
+  // --- Sticker Studio Handlers ---
+  const uploadFilesList = async (files: FileList | File[], source: "upload" | "clipboard") => {
+    setBusyKey("sticker-upload");
+    let imported = 0;
+    let dedup = 0;
+    try {
+      for (const file of Array.from(files)) {
+        if (!file.type.startsWith("image/")) continue;
+        const b64 = await fileToBase64(file);
+        const res = await daemonRequestJson<{ ok?: boolean; deduplicated?: boolean; error?: string }>(
+          `${API_BASE}/stickers/upload`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              base64Data: b64,
+              fileName: file.name,
+              mimeType: file.type,
+              emotion: stickerUploadEmotion,
+              scope: stickerUploadScope,
+              source,
+            }),
+          },
+        );
+        if (res?.ok) {
+          if (res.deduplicated) dedup += 1;
+          else imported += 1;
+        }
+      }
+      await loadStickers();
+      toastManager.add({
+        type: "success",
+        title: `表情包导入完成：新增 ${imported} 张${dedup > 0 ? `，自动去重 ${dedup} 张` : ""}`,
+      });
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "上传表情包失败",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleStickerDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    if (event.dataTransfer.files?.length) {
+      void uploadFilesList(event.dataTransfer.files, "upload");
+    }
+  };
+
+  const handleStickerPaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+    if (files.length > 0) {
+      event.preventDefault();
+      void uploadFilesList(files, "clipboard");
+    }
+  };
+
+  const handleScanStickerFolder = async () => {
+    if (!stickerFolderPath.trim()) {
+      toastManager.add({ type: "warning", title: "请填写本地表情包目录路径" });
+      return;
+    }
+    setBusyKey("sticker-scan");
+    try {
+      const res = await daemonRequestJson<{
+        ok?: boolean;
+        imported?: number;
+        deduplicated?: number;
+        skipped?: number;
+        error?: string;
+      }>(`${API_BASE}/stickers/scan-folder`, {
+        method: "POST",
+        body: JSON.stringify({ folderPath: stickerFolderPath.trim(), scope: stickerUploadScope }),
+      });
+      if (res?.ok) {
+        await loadStickers();
+        toastManager.add({
+          type: "success",
+          title: `文件夹扫描完成：新增 ${res.imported ?? 0} 张（去重 ${res.deduplicated ?? 0}，跳过 ${res.skipped ?? 0}）`,
+        });
+      } else {
+        toastManager.add({ type: "error", title: "扫描目录失败", description: res?.error });
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSyncQqFavorites = async () => {
+    setBusyKey("sticker-qqfav");
+    try {
+      const res = await daemonRequestJson<{
+        ok?: boolean;
+        imported?: number;
+        deduplicated?: number;
+        error?: string;
+      }>(`${API_BASE}/stickers/sync-qq-favorites`, {
+        method: "POST",
+        body: JSON.stringify({ count: 64 }),
+      });
+      if (res?.ok) {
+        await loadStickers();
+        toastManager.add({
+          type: "success",
+          title: `已只读同步 QQ 收藏表情：新增 ${res.imported ?? 0} 张`,
+        });
+      } else {
+        toastManager.add({
+          type: "warning",
+          title: "当前后端暂不支持同步 QQ 收藏表情",
+          description: res?.error,
+        });
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSaveStickerEdit = async () => {
+    if (!editingSticker) return;
+    setBusyKey("sticker-save");
+    try {
+      const scenes = editScenesText
+        .split(/[,，、\s]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await daemonRequestJson(`${API_BASE}/stickers/update`, {
+        method: "POST",
+        body: JSON.stringify({
+          id: editingSticker.id,
+          patch: {
+            emotion: editingSticker.emotion,
+            scenes,
+            caption: editingSticker.caption,
+            character: editingSticker.character,
+            scope: editingSticker.scope,
+            weight: editingSticker.weight,
+          },
+        }),
+      });
+      setEditingSticker(null);
+      await loadStickers();
+      toastManager.add({ type: "success", title: "表情包详细标签已更新" });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleBatchUpdateTags = async () => {
+    if (selectedStickerIds.length === 0) return;
+    setBusyKey("sticker-batch");
+    try {
+      await daemonRequestJson(`${API_BASE}/stickers/batch-tags`, {
+        method: "POST",
+        body: JSON.stringify({
+          ids: selectedStickerIds,
+          patch: { emotion: batchEmotion, scope: batchScope },
+        }),
+      });
+      setSelectedStickerIds([]);
+      await loadStickers();
+      toastManager.add({
+        type: "success",
+        title: `已批量更新 ${selectedStickerIds.length} 张表情包标签`,
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeleteSticker = async (id: string) => {
+    await daemonRequestJson(`${API_BASE}/stickers/delete`, {
+      method: "POST",
+      body: JSON.stringify({ id }),
+    });
+    if (editingSticker?.id === id) setEditingSticker(null);
+    setSelectedStickerIds((prev) => prev.filter((item) => item !== id));
+    await loadStickers();
+  };
+
+  // --- Hardware Probe & Deploy Prompts ---
+  const handleProbeHardware = async () => {
+    setBusyKey("hw-probe");
+    try {
+      const res = await daemonRequestJson<{ ok?: boolean; hardware?: HardwareReport }>(
+        `${API_BASE}/hardware/recommend`,
+      );
+      if (res?.hardware) {
+        setHardware(res.hardware);
+        toastManager.add({
+          type: "success",
+          title: `硬件检测完成：${res.hardware.tierLabel}`,
+        });
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleGeneratePrompt = async (
+    scenario: DeployPromptScenario,
+    preferredTtsModelId?: string,
+  ) => {
+    setBusyKey(`prompt-${scenario}`);
+    try {
+      const res = await daemonRequestJson<{ ok?: boolean; result?: DeployPromptView }>(
+        `${API_BASE}/deploy-prompt`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            scenario,
+            preferredTtsModelId,
+            includeHardware: scenario === "tts_deploy",
+          }),
+        },
+      );
+      if (res?.result) {
+        setActivePrompt(res.result);
+      }
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleTestLocalTts = async () => {
+    const endpoint = governance?.features.optionalTtsEndpoint?.trim() ?? "";
+    if (!endpoint) {
+      toastManager.add({ type: "warning", title: "请先填写本机 TTS 服务地址（仅限 127.0.0.1）" });
+      return;
+    }
+    setBusyKey("tts-test");
+    try {
+      const res = await daemonRequestJson<{ ok?: boolean; message?: string }>(
+        `${API_BASE}/tts/test`,
+        {
+          method: "POST",
+          body: JSON.stringify({ endpointUrl: endpoint }),
+        },
+      );
+      setTtsTestResult(res?.message ?? (res?.ok ? "本机 TTS 已就绪" : "连通失败"));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const visibleStickers = stickers.filter((s) => {
+    if (stickerEmotionFilter !== "all" && s.emotion !== stickerEmotionFilter) return false;
+    if (stickerSearch.trim()) {
+      const q = stickerSearch.trim().toLowerCase();
+      return (
+        s.caption.toLowerCase().includes(q) ||
+        s.character.toLowerCase().includes(q) ||
+        s.scenes.some((sc) => sc.toLowerCase().includes(q)) ||
+        s.emotion.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const tabs: SettingsSegmentedTabItem[] = [
+    {
+      id: "governance",
+      label: "群聊治理与拟人化",
+      badge: governance?.preset === "restrained_secretary" ? "克制" : governance?.preset === "group_buddy" ? "搭子" : "沉浸",
+      content: (
+        <div className="space-y-4">
+          {/* 3-Tier Anthropomorphism Preset Strip */}
+          <div className="pmx-continuity-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/50 p-3.5">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                <SparklesIcon className="size-3.5 text-primary" />
+                <span>拟人化档位预设</span>
+                <Badge variant="outline" size="sm">
+                  受防注入沙箱与风控熔断保护
+                </Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                默认「克制秘书」（仅 @ 触发、零随机插话），可按群氛围一键切换并微调。
+              </p>
+            </div>
+            <ContinuityPillGroup
+              ariaLabel="拟人化档位预设"
+              value={governance?.preset ?? "restrained_secretary"}
+              onChange={(preset) => void handleApplyPreset(preset)}
+              options={[
+                { id: "restrained_secretary", label: "克制秘书（推荐）" },
+                { id: "group_buddy", label: "群友搭子" },
+                { id: "immersive_companion", label: "沉浸拟人" },
+              ]}
+            />
+          </div>
+
+          {/* 2-Column Aligned Grid: Trigger/Atmosphere + Feature Switches */}
+          {governance ? (
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div className="space-y-3 rounded-xl border border-border/60 bg-background/45 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-foreground">触发节奏与群氛围保护</span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={busyKey !== null}
+                    onClick={() => void handleSaveGovernance()}
+                  >
+                    <SaveIcon className="size-3" />
+                    保存治理配置
+                  </Button>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="text-[11px] text-muted-foreground">群聊触发模式</span>
+                  <ContinuityPillGroup
+                    ariaLabel="群聊触发模式"
+                    size="sm"
+                    fullWidth
+                    value={governance.pacing.triggerMode ?? "at_only"}
+                    onChange={(mode) =>
+                      setGovernance((prev) =>
+                        prev ? { ...prev, pacing: { ...prev.pacing, triggerMode: mode } } : prev,
+                      )
+                    }
+                    options={[
+                      { id: "at_only", label: "仅 @ 触发" },
+                      { id: "at_and_keywords", label: "@ + 关键词" },
+                      { id: "at_keywords_and_chime", label: "+ 低频接茬" },
+                    ]}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted-foreground">群发言冷却（秒）</label>
+                    <Input
+                      type="number"
+                      min={5}
+                      max={300}
+                      className="font-mono text-xs"
+                      value={Math.round(governance.pacing.cooldownMs / 1000)}
+                      onChange={(e) =>
+                        setGovernance((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                pacing: {
+                                  ...prev.pacing,
+                                  cooldownMs: Math.max(5, Number(e.target.value) || 15) * 1000,
+                                },
+                              }
+                            : prev,
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted-foreground">
+                      Stale-Cancel 过期条数
+                    </label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={15}
+                      className="font-mono text-xs"
+                      value={governance.atmosphere.staleCancelThreshold}
+                      onChange={(e) =>
+                        setGovernance((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                atmosphere: {
+                                  ...prev.atmosphere,
+                                  staleCancelThreshold: Math.max(1, Number(e.target.value) || 3),
+                                },
+                              }
+                            : prev,
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] text-muted-foreground">
+                    自定义群触发词（逗号分隔；已移除代码/构建等易误触词）
+                  </label>
+                  <Input
+                    className="text-xs"
+                    value={keywordsText}
+                    onChange={(e) => setKeywordsText(e.target.value)}
+                    placeholder="棱镜, Prismux, 早报"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2">
+                  <div>
+                    <div className="text-xs font-medium text-foreground">
+                      群聊夜间静音（{governance.atmosphere.quietStart}–{governance.atmosphere.quietEnd}）
+                    </div>
+                    <div className="text-[10.5px] text-muted-foreground">
+                      仅抑制群聊打扰，永不阻塞主人私聊
+                    </div>
+                  </div>
+                  <Switch
+                    aria-label="群聊夜间静音"
+                    checked={governance.atmosphere.quietHoursEnabled}
+                    onCheckedChange={(checked) =>
+                      setGovernance((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              atmosphere: { ...prev.atmosphere, quietHoursEnabled: checked },
+                            }
+                          : prev,
+                      )
+                    }
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] text-muted-foreground">
+                    机器人防互回黑名单（逗号分隔 QQ 号）
+                  </label>
+                  <Input
+                    className="font-mono text-xs"
+                    value={botBlacklistText}
+                    onChange={(e) => setBotBlacklistText(e.target.value)}
+                    placeholder="例如：2854196310"
+                  />
+                </div>
+              </div>
+
+              {/* Right Column: Humanize Features + Live Capabilities & NeroNet Actions */}
+              <div className="space-y-3 rounded-xl border border-border/60 bg-background/45 p-3.5">
+                <div className="text-xs font-semibold text-foreground">拟人化行为开关</div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {(
+                    [
+                      ["enableMarkdownClean", "QQ 去 Markdown 清洗", "去除 ** / ### 保持自然口语"],
+                      ["enableMultiSegment", "自然短句分段发送", "带打字节奏避免整墙刷屏"],
+                      ["enableTypingIndicator", "私聊「对方正在输入」", "建连支持时自动显示"],
+                      ["enableMarkRead", "自动上报消息已读", "降低机器感"],
+                      ["enableEmojiReaction", "群消息贴表情回应", "NeroNet / NapCat 自动适配"],
+                      ["enableStickerReply", "按语境发表情包", "仅使用当前群可见标签库"],
+                      ["enablePokeReply", "戳一戳轻互动回戳", "受每 2 分钟 1 次频控保护"],
+                    ] as const
+                  ).map(([key, label, hint]) => (
+                    <div
+                      key={key}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/60 px-2.5 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[11.5px] font-medium text-foreground">
+                          {label}
+                        </div>
+                        <div className="truncate text-[10px] text-muted-foreground">{hint}</div>
+                      </div>
+                      <Switch
+                        size="sm"
+                        aria-label={label}
+                        checked={governance.features[key]}
+                        onCheckedChange={(checked) =>
+                          setGovernance((prev) =>
+                            prev
+                              ? { ...prev, features: { ...prev.features, [key]: checked } }
+                              : prev,
+                          )
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                {/* Live OneBot Capabilities + NeroNet Actions Sync */}
+                <div className="rounded-lg border border-border/60 bg-background/60 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11.5px] font-semibold text-foreground">
+                      OneBot 实时能力灯 & NeroNet 动作开关
+                    </span>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost-muted"
+                      onClick={() => void loadGovernanceAndCaps()}
+                    >
+                      <RefreshCwIcon className="size-3" />
+                      重探能力
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ["群列表", caps?.live.supports.groupList],
+                        ["群公告", caps?.live.supports.groupNotice],
+                        ["表情回应", caps?.live.supports.reaction],
+                        ["输入态", caps?.live.supports.inputStatus],
+                        ["已读", caps?.live.supports.markRead],
+                        ["戳一戳", caps?.live.supports.poke],
+                        ["精华消息", caps?.live.supports.essence],
+                        ["收藏表情", caps?.live.supports.customFace],
+                      ] as const
+                    ).map(([label, ok]) => (
+                      <Badge
+                        key={label}
+                        size="sm"
+                        variant={wsConnected && ok ? "success" : "outline"}
+                      >
+                        {label}
+                      </Badge>
+                    ))}
+                  </div>
+                  {caps?.neronetActions ? (
+                    <div className="space-y-1.5 border-t border-border/50 pt-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          NeroNet <code className="font-mono">group-notice</code>（原生发群公告）
+                        </span>
+                        <Switch
+                          size="sm"
+                          aria-label="NeroNet group-notice"
+                          checked={caps.neronetActions.categories["group-notice"] === true}
+                          disabled={busyKey !== null}
+                          onCheckedChange={(v) => void handleToggleNeroNetCategory("group-notice", v)}
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          NeroNet <code className="font-mono">group-admin</code>（仅主人授权群管）
+                        </span>
+                        <Switch
+                          size="sm"
+                          aria-label="NeroNet group-admin"
+                          checked={caps.neronetActions.categories["group-admin"] === true}
+                          disabled={busyKey !== null}
+                          onCheckedChange={(v) => void handleToggleNeroNetCategory("group-admin", v)}
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10.5px] text-destructive/90">
+                        <span className="inline-flex items-center gap-1">
+                          <LockIcon className="size-3" />
+                          <code>web-credentials</code> 已永久硬锁禁止开启（防泄露 QQ Cookie）
+                        </span>
+                        {caps.neronetActions.needsRestart && onRestartRuntime ? (
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="warning-outline"
+                            onClick={() => void onRestartRuntime()}
+                          >
+                            重启生效
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* Bottom Row: Group Notice Publisher + Circuit Breaker */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="space-y-2.5 rounded-xl border border-border/60 bg-background/45 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <MegaphoneIcon className="size-3.5 text-primary" />
+                  授权群公告发布与单群进度授权
+                </span>
+                <select
+                  aria-label="选择授权群号"
+                  value={selectedGroupId}
+                  onChange={(e) => setSelectedGroupId(e.target.value)}
+                  className="h-7 rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground"
+                >
+                  {authorizedGroups.length === 0 ? (
+                    <option value="">请先添加授权群号</option>
+                  ) : (
+                    authorizedGroups.map((gid) => (
+                      <option key={gid} value={gid}>
+                        群 {gid}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-background/55 px-3 py-2">
+                <div>
+                  <div className="text-[11.5px] font-medium text-foreground">
+                    允许本群查询脱敏公开进度（默认关闭）
+                  </div>
+                  <div className="text-[10.5px] text-muted-foreground">
+                    仅返回主人主动发布的脱敏条目，绝不暴露工作区路径、代码或私聊内容
+                  </div>
+                </div>
+                <Switch
+                  size="sm"
+                  aria-label="允许本群查询脱敏公开进度"
+                  checked={groupAllowProgress}
+                  disabled={!selectedGroupId}
+                  onCheckedChange={(checked) => void handleToggleGroupProgressOptIn(checked)}
+                />
+              </div>
+              <div className="flex gap-2">
+                <Input
+                  value={groupNoticeText}
+                  onChange={(e) => setGroupNoticeText(e.target.value)}
+                  placeholder="输入纯文本群公告内容（未开 group-notice 时自动降级为【群公告】消息）"
+                  className="min-w-0 flex-1 text-xs"
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={!selectedGroupId || !groupNoticeText.trim() || busyKey !== null}
+                  onClick={() => void handlePublishGroupNotice()}
+                >
+                  发布公告
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-border/60 bg-background/45 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  {breaker?.open ? (
+                    <ShieldAlertIcon className="size-3.5 text-destructive" />
+                  ) : (
+                    <ShieldCheckIcon className="size-3.5 text-success" />
+                  )}
+                  反风控频控与 30 分钟熔断器
+                </span>
+                <Badge variant={breaker?.open ? "destructive" : "success"} size="sm">
+                  {breaker?.open ? "已熔断暂停" : "运行正常"}
+                </Badge>
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                单群上限：消息 4 次/分 · 表情回应 2 次/分 · 戳一戳 1 次/2分 · 表情包 1 次/3分；连续发信失败 3 次自动熔断 30 分钟保护账号。
+              </p>
+              <div className="flex items-center justify-between border-t border-border/50 pt-2 text-[11px] text-muted-foreground">
+                <span>
+                  连续错误计数：<strong className="font-mono text-foreground">{breaker?.consecutiveErrors ?? 0}</strong>
+                  {breaker?.lastError ? ` · 最近：${breaker.lastError}` : ""}
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={busyKey !== null}
+                  onClick={() => void handleResetBreaker()}
+                >
+                  <RotateCcwIcon className="size-3" />
+                  手动复位
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "stickers",
+      label: "表情包工坊",
+      badge: stickers.length,
+      content: (
+        <div className="space-y-4">
+          {/* 4-Way Convenient Import Strip */}
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+            {/* Drag & Drop + Ctrl+V Paste + File Picker */}
+            <div
+              tabIndex={0}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={handleStickerDrop}
+              onPaste={handleStickerPaste}
+              className="pmx-continuity-card flex flex-col justify-between gap-3 rounded-xl border-2 border-dashed border-border/80 bg-background/45 p-3.5 outline-none focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-ring lg:col-span-7"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <ImagePlusIcon className="size-4 text-primary" />
+                  <span>拖拽图片、选文件或聚焦此处直接 Ctrl + V 粘贴入库</span>
+                </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/gif,image/webp"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void uploadFilesList(e.target.files, "upload");
+                      e.target.value = "";
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={busyKey !== null}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <UploadIcon className="size-3" />
+                  选择图片
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <span>默认情绪：</span>
+                <select
+                  aria-label="导入默认情绪"
+                  value={stickerUploadEmotion}
+                  onChange={(e) => setStickerUploadEmotion(e.target.value)}
+                  className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                >
+                  {Object.entries(STICKER_EMOTION_LABELS).map(([k, label]) => (
+                    <option key={k} value={k}>
+                      {label} ({k})
+                    </option>
+                  ))}
+                </select>
+                <span>可见域：</span>
+                <select
+                  aria-label="导入可见域"
+                  value={stickerUploadScope}
+                  onChange={(e) => setStickerUploadScope(e.target.value)}
+                  className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                >
+                  <option value="global">全局可用 (global)</option>
+                  <option value="private_only">仅主人私聊 (private_only)</option>
+                  {authorizedGroups.map((gid) => (
+                    <option key={gid} value={`group:${gid}`}>
+                      仅群 {gid}
+                    </option>
+                  ))}
+                </select>
+                <span className="ml-auto text-[10.5px]">SHA-256 自动去重 · 单张 ≤ 2 MB</span>
+              </div>
+            </div>
+
+            {/* Folder Scan + QQ Favorites Sync + Agent Visual Tagging Prompt */}
+            <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-border/60 bg-background/45 p-3.5 lg:col-span-5">
+              <div className="flex gap-2">
+                <Input
+                  value={stickerFolderPath}
+                  onChange={(e) => setStickerFolderPath(e.target.value)}
+                  placeholder="本地表情包文件夹（按子目录名自动标情绪）"
+                  className="min-w-0 flex-1 text-xs"
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={busyKey !== null}
+                  onClick={() => void handleScanStickerFolder()}
+                >
+                  <FolderSearchIcon className="size-3" />
+                  扫描导入
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={!wsConnected || busyKey !== null}
+                  onClick={() => void handleSyncQqFavorites()}
+                >
+                  <RefreshCwIcon className="size-3" />
+                  只读同步 QQ 收藏表情
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="secondary"
+                  disabled={busyKey !== null}
+                  onClick={() => {
+                    void handleGeneratePrompt("sticker_tagging").then(async () => {
+                      toastManager.add({
+                        type: "info",
+                        title: "已生成表情包批量视觉打标提示词",
+                        description: "请切换到「可选增强与社区部署」查看或复制。",
+                      });
+                    });
+                  }}
+                >
+                  <WandSparklesIcon className="size-3" />
+                  生成 Agent 批量打标提示词
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* Filter Bar + Batch Tag Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant={stickerEmotionFilter === "all" ? "default" : "outline"}
+                onClick={() => setStickerEmotionFilter("all")}
+              >
+                全部 ({stickers.length})
+              </Button>
+              {Object.entries(STICKER_EMOTION_LABELS).map(([key, label]) => (
+                <Button
+                  key={key}
+                  type="button"
+                  size="xs"
+                  variant={stickerEmotionFilter === key ? "default" : "ghost-muted"}
+                  onClick={() => setStickerEmotionFilter(key)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+            <Input
+              value={stickerSearch}
+              onChange={(e) => setStickerSearch(e.target.value)}
+              placeholder="搜索场景/画面/角色…"
+              className="w-44 text-xs"
+            />
+          </div>
+
+          <ContinuityDisclosure open={selectedStickerIds.length > 0}>
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-primary/40 bg-primary/8 px-3 py-2 text-xs">
+              <span className="font-medium text-foreground">
+                已选中 {selectedStickerIds.length} 张表情包：
+              </span>
+              <select
+                value={batchEmotion}
+                onChange={(e) => setBatchEmotion(e.target.value)}
+                className="h-7 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                {Object.entries(STICKER_EMOTION_LABELS).map(([k, label]) => (
+                  <option key={k} value={k}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={batchScope}
+                onChange={(e) => setBatchScope(e.target.value)}
+                className="h-7 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="global">全局</option>
+                <option value="private_only">仅私聊</option>
+                {authorizedGroups.map((gid) => (
+                  <option key={gid} value={`group:${gid}`}>
+                    仅群 {gid}
+                  </option>
+                ))}
+              </select>
+              <Button type="button" size="xs" onClick={() => void handleBatchUpdateTags()}>
+                批量应用标签
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost-muted"
+                onClick={() => setSelectedStickerIds([])}
+              >
+                取消选择
+              </Button>
+            </div>
+          </ContinuityDisclosure>
+
+          {/* Inline Detailed Tag Editor */}
+          <ContinuityDisclosure open={editingSticker !== null}>
+            {editingSticker ? (
+              <div className="space-y-2.5 rounded-xl border border-primary/45 bg-card/85 p-3.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <TagIcon className="size-3.5 text-primary" />
+                    编辑表情包详细标签（{editingSticker.id}）
+                  </span>
+                  <div className="flex gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost-muted"
+                      onClick={() => setEditingSticker(null)}
+                    >
+                      取消
+                    </Button>
+                    <Button type="button" size="xs" onClick={() => void handleSaveStickerEdit()}>
+                      <SaveIcon className="size-3" />
+                      保存标签
+                    </Button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted-foreground">主情绪（12 选 1）</label>
+                    <select
+                      value={editingSticker.emotion}
+                      onChange={(e) =>
+                        setEditingSticker({ ...editingSticker, emotion: e.target.value })
+                      }
+                      className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                    >
+                      {Object.entries(STICKER_EMOTION_LABELS).map(([k, label]) => (
+                        <option key={k} value={k}>
+                          {label} ({k})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted-foreground">
+                      触发语境词（逗号分隔）
+                    </label>
+                    <Input
+                      value={editScenesText}
+                      onChange={(e) => setEditScenesText(e.target.value)}
+                      placeholder="夸奖, 晚安, 修好Bug"
+                      className="text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted-foreground">作用域物理隔离</label>
+                    <select
+                      value={editingSticker.scope}
+                      onChange={(e) =>
+                        setEditingSticker({ ...editingSticker, scope: e.target.value })
+                      }
+                      className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                    >
+                      <option value="global">全局可用 (global)</option>
+                      <option value="private_only">仅主人私聊 (private_only)</option>
+                      {authorizedGroups.map((gid) => (
+                        <option key={gid} value={`group:${gid}`}>
+                          仅群 {gid}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1 sm:col-span-2">
+                    <label className="text-[11px] text-muted-foreground">
+                      单行画面描述（供模型精准挑选，自动防注入清洗）
+                    </label>
+                    <Input
+                      value={editingSticker.caption}
+                      onChange={(e) =>
+                        setEditingSticker({ ...editingSticker, caption: e.target.value })
+                      }
+                      placeholder="例如：猫猫竖起大拇指比赞"
+                      className="text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] text-muted-foreground">角色名（可选）</label>
+                    <Input
+                      value={editingSticker.character}
+                      onChange={(e) =>
+                        setEditingSticker({ ...editingSticker, character: e.target.value })
+                      }
+                      placeholder="例如：兰度若"
+                      className="text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : null}
+          </ContinuityDisclosure>
+
+          {/* Sticker Thumbnail Grid */}
+          {visibleStickers.length === 0 ? (
+            <div className="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-border/60 bg-background/30 text-xs text-muted-foreground">
+              暂无匹配的表情包。试试拖拽图片、按 Ctrl + V 粘贴或扫描本地表情目录！
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6">
+              {visibleStickers.map((stk) => {
+                const selected = selectedStickerIds.includes(stk.id);
+                return (
+                  <div
+                    key={stk.id}
+                    className={cn(
+                      "pmx-continuity-card group flex flex-col gap-1.5 rounded-xl border p-2",
+                      selected
+                        ? "border-primary/70 bg-primary/8"
+                        : "border-border/60 bg-background/55 hover:border-border",
+                    )}
+                  >
+                    <div className="relative flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-muted/40">
+                      {stk.previewDataUrl ? (
+                        <img
+                          src={stk.previewDataUrl}
+                          alt={stk.caption || stk.fileName}
+                          className="size-full object-contain"
+                          loading="lazy"
+                        />
+                      ) : (
+                        <ImagePlusIcon className="size-6 text-muted-foreground/50" />
+                      )}
+                      <input
+                        type="checkbox"
+                        aria-label={`选择表情包 ${stk.id}`}
+                        checked={selected}
+                        onChange={(e) =>
+                          setSelectedStickerIds((prev) =>
+                            e.target.checked
+                              ? [...prev, stk.id]
+                              : prev.filter((item) => item !== stk.id),
+                          )
+                        }
+                        className="absolute top-1.5 left-1.5 size-3.5 cursor-pointer accent-primary"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <Badge variant="outline" size="sm" className="text-[10px]">
+                        {STICKER_EMOTION_LABELS[stk.emotion] ?? stk.emotion}
+                      </Badge>
+                      <span className="truncate text-[10px] text-muted-foreground">
+                        {stk.scope === "global"
+                          ? "全局"
+                          : stk.scope === "private_only"
+                            ? "仅私聊"
+                            : stk.scope}
+                      </span>
+                    </div>
+                    <div className="truncate text-[11px] font-medium text-foreground">
+                      {stk.caption || stk.fileName}
+                    </div>
+                    {stk.scenes.length > 0 ? (
+                      <div className="truncate text-[10px] text-muted-foreground">
+                        {stk.scenes.join(" · ")}
+                      </div>
+                    ) : null}
+                    <div className="mt-auto flex items-center justify-between pt-1">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost-muted"
+                        onClick={() => {
+                          setEditingSticker(stk);
+                          setEditScenesText(stk.scenes.join(", "));
+                        }}
+                      >
+                        <TagIcon className="size-3" />
+                        标签
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost-destructive"
+                        aria-label="删除表情包"
+                        onClick={() => void handleDeleteSticker(stk.id)}
+                      >
+                        <Trash2Icon className="size-3" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "extensions",
+      label: "可选增强与社区部署",
+      badge: hardware ? `${hardware.bestVramGb}GB` : "可选",
+      content: (
+        <div className="space-y-4">
+          {/* Hardware Probe & 4-Tier Optional TTS Matrix */}
+          <div className="space-y-3 rounded-xl border border-border/60 bg-background/45 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <CpuIcon className="size-4 text-primary" />
+                  <span>本机显存探测与开源语音（TTS）推荐</span>
+                  <Badge variant="outline" size="sm">
+                    完全可选 · 未安装不影响文字与表情包
+                  </Badge>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  实测本机 GPU 显存、ffmpeg 与 Python 环境，自动推荐最合适的本地开源模型并生成一键 Agent 部署提示词。
+                </p>
+              </div>
+              <Button
+                type="button"
+                size="xs"
+                disabled={busyKey !== null}
+                onClick={() => void handleProbeHardware()}
+              >
+                <RefreshCwIcon className={busyKey === "hw-probe" ? "size-3 animate-spin" : "size-3"} />
+                检测本机显存与环境
+              </Button>
+            </div>
+
+            {hardware ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/35 bg-primary/6 px-3 py-2 text-xs">
+                  <Badge variant="info" size="sm">
+                    {hardware.tierLabel}
+                  </Badge>
+                  <span className="text-foreground">
+                    {hardware.gpus.length > 0
+                      ? hardware.gpus
+                          .map((g) => `${g.name} (${(g.vramMb / 1024).toFixed(1)} GB)`)
+                          .join(" / ")
+                      : "未检测到独立显卡（CPU 模式）"}
+                  </span>
+                  <span className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
+                    <span>内存 {hardware.systemMemoryGb} GB</span>
+                    <span>ffmpeg：{hardware.ffmpegAvailable ? "✓" : "未装"}</span>
+                    <span>Python：{hardware.pythonAvailable ? "✓" : "未装"}</span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                  {hardware.recommendations.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className={cn(
+                        "pmx-continuity-card flex flex-col justify-between gap-2 rounded-xl border p-3",
+                        rec.recommended
+                          ? "border-primary/55 bg-primary/6"
+                          : "border-border/60 bg-background/55",
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-semibold text-foreground">{rec.name}</span>
+                        {rec.recommended ? (
+                          <Badge variant="success" size="sm">
+                            本机推荐
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        {rec.summary}
+                      </p>
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="font-mono text-[10.5px] text-muted-foreground">
+                          127.0.0.1:{rec.defaultPort} · {rec.supportsVoiceClone ? "支持音色克隆" : "免克隆轻量"}
+                        </span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant={rec.recommended ? "default" : "outline"}
+                          onClick={() => void handleGeneratePrompt("tts_deploy", rec.id)}
+                        >
+                          生成部署提示词
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {/* Optional Local TTS Endpoint Binding */}
+            {governance ? (
+              <div className="flex flex-wrap items-center gap-2 border-t border-border/50 pt-3">
+                <Volume2Icon className="size-3.5 shrink-0 text-primary" />
+                <span className="text-xs font-medium text-foreground">本机 TTS 端点（可选）</span>
+                <Input
+                  value={governance.features.optionalTtsEndpoint}
+                  onChange={(e) =>
+                    setGovernance((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            features: { ...prev.features, optionalTtsEndpoint: e.target.value },
+                          }
+                        : prev,
+                    )
+                  }
+                  placeholder="http://127.0.0.1:9880"
+                  className="w-56 font-mono text-xs"
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={busyKey !== null}
+                  onClick={() => void handleTestLocalTts()}
+                >
+                  测试连通性
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost-muted"
+                  disabled={busyKey !== null}
+                  onClick={() => void handleSaveGovernance()}
+                >
+                  保存
+                </Button>
+                {ttsTestResult ? (
+                  <span className="text-[11px] text-muted-foreground">{ttsTestResult}</span>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          {/* 4 One-Click Personalized Agent Deploy Prompts */}
+          <div className="space-y-3 rounded-xl border border-border/60 bg-background/45 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <WandSparklesIcon className="size-3.5 text-primary" />
+                  <span>一键复制 Agent 部署提示词（固定落盘至 ~/.prismux/plugin-data/qq/）</span>
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  生成后直接粘贴给主秘书或任意 Coding Agent，即可按本机硬件与安全红线完成部署与审计。
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {(
+                [
+                  ["tts_deploy", "1. 部署本机可选 TTS"],
+                  ["external_onebot", "2. 接入外部 NapCat / SL"],
+                  ["community_plugins", "3. 社区插件与人设审计"],
+                  ["sticker_tagging", "4. 表情包视觉批量打标"],
+                ] as const
+              ).map(([scenario, label]) => (
+                <Button
+                  key={scenario}
+                  type="button"
+                  size="sm"
+                  variant={activePrompt?.scenario === scenario ? "default" : "outline"}
+                  disabled={busyKey !== null}
+                  onClick={() => void handleGeneratePrompt(scenario)}
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+
+            <ContinuityDisclosure open={activePrompt !== null}>
+              {activePrompt ? (
+                <div className="space-y-2 rounded-xl border border-primary/40 bg-background/70 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-foreground">
+                        {activePrompt.title}
+                      </div>
+                      <div className="truncate font-mono text-[10.5px] text-muted-foreground">
+                        目标目录：{activePrompt.targetDir}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="xs"
+                      onClick={() => {
+                        void copyToClipboard(activePrompt.prompt).then((ok) => {
+                          toastManager.add({
+                            type: ok ? "success" : "warning",
+                            title: ok ? "已复制提示词，可直接发给 Agent 执行" : "请手动选中下方文本复制",
+                          });
+                        });
+                      }}
+                    >
+                      <ClipboardCopyIcon className="size-3" />
+                      一键复制提示词
+                    </Button>
+                  </div>
+                  <Textarea
+                    readOnly
+                    rows={8}
+                    value={activePrompt.prompt}
+                    className="font-mono text-[11px] leading-relaxed"
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    {activePrompt.safetyNotes.map((note) => (
+                      <span
+                        key={note}
+                        className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground"
+                      >
+                        <CheckCircle2Icon className="size-3 text-success" />
+                        {note}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </ContinuityDisclosure>
+          </div>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <section
+      data-testid="qq-anthropomorphism-studio"
+      className="pmx-step-card rounded-2xl p-4"
+    >
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <SparklesIcon className="size-4 text-primary" />
+            <span>QQBOT 拟人化治理、表情包工坊与可选扩展中心</span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            统一管理群聊防注入沙箱与拟人节奏、多后端能力同步、4 通道表情包打标以及按本机显存定制的可选扩展。
+          </p>
+        </div>
+      </div>
+
+      <SettingsSegmentedTabs
+        tabs={tabs}
+        defaultTabId="governance"
+        syncHash={false}
+        ariaLabel="QQBOT 拟人化与扩展分区"
+      />
+    </section>
+  );
+});

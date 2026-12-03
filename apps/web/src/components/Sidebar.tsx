@@ -340,10 +340,13 @@ import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
 } from "./sidebar/SidebarProjectFolderHeader";
+import { SidebarChiefWorkspaceCapsule } from "./sidebar/SidebarChiefWorkspaceCapsule";
 import { SidebarHostGroupCapsule } from "./sidebar/SidebarHostGroupCapsule";
 import { SidebarWorkspaceCard } from "./sidebar/SidebarWorkspaceCard";
 import {
   groupProjectFoldersByHost,
+  isChiefWorkspacePath,
+  isChiefWorkspaceProject,
   type SidebarHostDescriptor,
 } from "./sidebar/sidebarWorkspaceGrouping";
 import { useRightPanelStore } from "../rightPanelStore";
@@ -643,7 +646,16 @@ function useSidebarThreads(input: {
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
+      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty)
+          .filter(
+            (folder) =>
+              !isChiefWorkspacePath(folder.group.workspaceRoot) &&
+              !(
+                folder.group.memberProjects.length > 0 &&
+                folder.group.memberProjects.every((member) => isChiefWorkspaceProject(member))
+              ),
+          )
+          .map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -1229,8 +1241,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
+  const chiefProjectKeys = new Set(
+    projects
+      .filter((project) => isChiefWorkspaceProject(project))
+      .map((project) => `${project.environmentId}:${project.id}`),
+  );
   const filteredProjectThreads = filterSidebarProjectThreads(
-    listedThreads,
+    listedThreads.filter(
+      (thread) =>
+        !thread.id.startsWith("chief-main-") &&
+        !chiefProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+    ),
     orcaPrefs,
     localLastVisitedAtById,
   );
@@ -4414,6 +4435,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           continue;
                         }
                         if (projectFolders !== null && item.marker === "active-placeholder") {
+                          const primaryEnvId =
+                            orcaEnvironments.find((env) => env.isPrimary)?.environmentId ??
+                            orcaEnvironments[0]?.environmentId ??
+                            null;
+                          items.push(
+                            <SidebarChiefWorkspaceCapsule
+                              key="chief-workspace-capsule"
+                              activeThreadId={routeThreadRef?.threadId ?? null}
+                              activeEnvironmentId={routeThreadRef?.environmentId ?? null}
+                              primaryEnvironmentId={primaryEnvId}
+                              onNavigateToThread={navigateToThread}
+                            />,
+                          );
                           if (useOrcaCompactTree && orcaHostGroups !== null) {
                             for (const hostGroup of orcaHostGroups) {
                               const isHostCollapsed = collapsedHostEnvIds.has(

@@ -71,6 +71,8 @@ import { cn } from "../../lib/utils";
 import { useProjects } from "../../state/entities";
 import { primaryServerProvidersAtom } from "../../state/server";
 import { AgentBrandLogo } from "../agentBrand";
+import { ContinuityPillGroup } from "../motion/ContinuityMotion";
+import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import {
   prismuxDaemonClient,
   type DaemonOvernightCircuitBreakerSnapshotDto,
@@ -329,6 +331,7 @@ function PrismuxOvernightFactoryShell({
   readonly onOpenExternalUrl: (url: string) => void;
 }) {
   const navigate = useNavigate();
+  const primaryEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const navigateToMainApp = useNavigateToMainApp();
   const topbarPortal = useWorkspaceTopbarPortal();
   const [draft, setDraft] = useState<OvernightFactoryDraft>(() =>
@@ -3932,6 +3935,39 @@ function PrismuxOvernightFactoryShell({
               </div>
             </div>
 
+            {/* Email Intake Mode Continuity Switcher (Chief v5 Unified vs #factory Only) */}
+            <div
+              data-testid="overnight-email-intake-mode"
+              className="pmx-continuity-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/65 bg-background/55 px-3.5 py-2.5"
+            >
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-foreground">
+                  <MailCheckIcon className="size-3.5 text-primary" />
+                  <span>白名单邮件受理模式</span>
+                  <Badge variant="success" size="sm">
+                    {draft.emailIntakeMode === "unified_chief" ? "主秘书统一受理" : "仅工场标签"}
+                  </Badge>
+                </div>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  {draft.emailIntakeMode === "unified_chief"
+                    ? "带 #factory 的邮件直接拉起可见 Worktree 编码会话；其余白名单邮件自动转入主秘书持久主线程受理并异步回信，零阻塞。"
+                    : "仅处理标题含 #factory（或自定义触发标签）的白名单邮件，忽略其他普通往来邮件。"}
+                </p>
+              </div>
+              <ContinuityPillGroup
+                ariaLabel="白名单邮件受理模式"
+                size="sm"
+                value={draft.emailIntakeMode}
+                onChange={(nextMode) =>
+                  setDraft((prev) => ({ ...prev, emailIntakeMode: nextMode }))
+                }
+                options={[
+                  { id: "unified_chief", label: "统一主秘书受理" },
+                  { id: "factory_tag_only", label: "仅 #factory" },
+                ]}
+              />
+            </div>
+
             {/* Workspace Directory */}
             <div className="space-y-2">
               <label className="space-y-1">
@@ -4575,6 +4611,28 @@ function PrismuxOvernightFactoryShell({
                         >
                           <RotateCcwIcon className="size-3" />
                           重跑
+                        </Button>
+                      ) : null}
+                      {run.serverThreadId ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="default"
+                          data-testid="overnight-run-open-thread-btn"
+                          onClick={() => {
+                            const envId =
+                              run.serverEnvironmentId ?? primaryEnvironmentId ?? "primary";
+                            void navigate({
+                              to: "/$environmentId/$threadId",
+                              params: {
+                                environmentId: envId,
+                                threadId: run.serverThreadId!,
+                              },
+                            });
+                          }}
+                        >
+                          <ExternalLinkIcon className="size-3" />
+                          打开实时会话 →
                         </Button>
                       ) : null}
                       {run.deepLink ? (

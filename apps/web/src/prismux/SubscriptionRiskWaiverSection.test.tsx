@@ -457,7 +457,7 @@ describe("SubscriptionRiskWaiverSection", () => {
     expect(html).toContain(`id="${LEGACY_ANTIGRAVITY_LOCK_ANCHOR_ID}"`);
     expect(html).toContain("个人订阅跨代理编排与自动化风险免责");
     expect(html).toContain('data-pmx-agy-compliance-summary="true"');
-    expect(html).toContain('data-pmx-agy-remote-confirm-switch="true"');
+    expect(html).not.toContain('data-pmx-agy-remote-confirm-switch="true"');
     expect(html).toContain("允许 Antigravity 高风险扩展（内置第三方模型如 Claude + 辅助纯文本生成）");
     expect(html).toContain(
       "允许将官方个人订阅态外部 Agent（Codex / Claude 等）拉入蜂群与跨代理指挥",
@@ -467,7 +467,7 @@ describe("SubscriptionRiskWaiverSection", () => {
     expect(html).not.toContain("订阅态高风险");
     expect(html).not.toContain("撤销免责并恢复硬锁");
 
-    // Defense-in-depth normalizer keeps both switches false when unsigned, while preserving non-waiver remote confirm guard
+    // Defense-in-depth normalizer keeps both switches false when unsigned and converges legacy remote-confirm flag to false
     expect(
       normalizeSubscriptionWaiverResponse({
         signed: false,
@@ -481,7 +481,7 @@ describe("SubscriptionRiskWaiverSection", () => {
       signedAt: null,
       allowAntigravityAsControlledAgent: false,
       allowExternalSubscriptionAgentsInSwarm: false,
-      requireDesktopConfirmationForRemoteAgy: true,
+      requireDesktopConfirmationForRemoteAgy: false,
       defaultLocked: true,
     });
   });

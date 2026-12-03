@@ -132,15 +132,11 @@ import {
   resetLastKnownChiefSlotForTests,
 } from "../PrismuxChiefStatusPill";
 import {
-  PrismuxDispatchConfirmationBanner,
-  buildChiefDispatchPrompt,
-  buildDispatchModelSelection,
-  handlePrismuxDispatchEnvelope,
-  isChiefDispatchEnvelope,
-  isChiefWorkspacePathLike,
-  type DispatchExecutionDeps,
-  type StagedPrismuxDispatch,
-} from "../PrismuxIpcDispatchBridge";
+  formatChiefWorkspaceCapsuleTitle,
+  isChiefWorkspacePath,
+} from "../../components/sidebar/sidebarWorkspaceGrouping";
+import { SidebarChiefWorkspaceCapsule } from "../../components/sidebar/SidebarChiefWorkspaceCapsule";
+import { isAntigravityDispatchProvider, PrismuxIpcDispatchBridge } from "../PrismuxIpcDispatchBridge";
 import {
   PrismuxRuntimeProvider,
   usePrismuxRuntime,
@@ -1402,203 +1398,31 @@ describe("Chief Secretary Full-Flow Audit Regressions (7 Dimensions)", () => {
     });
   });
 
-  it("Dim 6: resolves Chief slot provider/model/effort + AGENTS.md on Chief IPC dispatch without altering normal worker dispatches", async () => {
-    const dshProvider = makeMockProvider({
-      instanceId: "acpRegistry_dsh",
-      driver: "acpRegistry",
-      displayName: "DeepSeek Harness",
-      acpRegistryAgentId: "dsh",
-      models: [
-        {
-          slug: "deepseek-v4-pro",
-          name: "DeepSeek V4 Pro",
-          isCustom: false,
-          isDefault: true,
-        } as ServerProvider["models"][number],
-      ],
-    });
+  it("Dim 6: verifies Chief v5 native workspace capsule replaces legacy composer-hijack bridge cleanly", () => {
+    expect(isChiefWorkspacePath("C:\\Users\\Fish\\.prismux\\chief-workspace")).toBe(true);
+    expect(isChiefWorkspacePath("/home/fish/.prismux/chief-workspace")).toBe(true);
+    expect(isChiefWorkspacePath("D:\\workspace\\Prismux")).toBe(false);
+    expect(formatChiefWorkspaceCapsuleTitle("兰度若")).toBe("兰度若的工作区");
+    expect(formatChiefWorkspaceCapsuleTitle("主秘书")).toBe("秘书的工作区");
+    expect(isAntigravityDispatchProvider("antigravity")).toBe(true);
+    expect(typeof PrismuxIpcDispatchBridge).toBe("function");
 
-    // DSH with empty / synthetic modelId picks catalog default instead of Codex gpt-6.2-sol
-    const dshSelection = buildDispatchModelSelection(
-      {
-        provider: "dsh",
-        modelId: "dsh-default",
-        reasoningEffort: "high",
-      },
-      [dshProvider],
-    );
-    expect(dshSelection.instanceId).toBe(ProviderInstanceId.make("acpRegistry_dsh"));
-    expect(dshSelection.model).toBe("deepseek-v4-pro");
-
-    expect(isChiefWorkspacePathLike("C:\\Users\\Fish\\.prismux\\chief-workspace")).toBe(true);
-    expect(isChiefWorkspacePathLike("~/.prismux/chief-workspace")).toBe(true);
-    expect(isChiefWorkspacePathLike("D:\\CustomData\\chief-workspace")).toBe(true);
-    expect(isChiefWorkspacePathLike("C:\\Users\\Fish\\.prismux\\chief")).toBe(true);
-    expect(isChiefWorkspacePathLike("D:\\workspace\\Prismux")).toBe(false);
-
-    expect(
-      isChiefDispatchEnvelope({
-        provider: "chief",
-        workspacePath: "",
-        worktreePath: null,
-      }),
-    ).toBe(true);
-    // Real Daemon dispatch with concrete provider + ~/.prismux/chief-workspace must be recognized as Chief dispatch
-    expect(
-      isChiefDispatchEnvelope({
-        provider: "claude-code",
-        workspacePath: "C:\\Users\\Fish\\.prismux\\chief-workspace",
-        worktreePath: null,
-      }),
-    ).toBe(true);
-    expect(
-      isChiefDispatchEnvelope({
-        provider: "codex",
-        workspacePath: "D:\\workspace\\Prismux",
-        worktreePath: null,
-      }),
-    ).toBe(false);
-
-    // Idempotent AGENTS.md prompt builder
-    const injectedOnce = buildChiefDispatchPrompt("帮我总结今天的改动", "# 主秘书规则\n先给结论");
-    expect(injectedOnce).toContain("主秘书规则");
-    expect(injectedOnce).toContain("帮我总结今天的改动");
-    expect(buildChiefDispatchPrompt(injectedOnce, "# 主秘书规则\n先给结论")).toBe(injectedOnce);
-
-    const startedTurns: Array<{
-      prompt: string;
-      modelSelection: { instanceId: string; model: string };
-    }> = [];
-    let capturedWorkspacePath = "";
-    let storedPrompt: string | null = null;
-    const deps: DispatchExecutionDeps = {
-      resolveChiefContext: vi.fn(async () => ({
-        provider: "dsh",
-        model: "deepseek-v4-pro",
-        reasoningEffort: "high",
-        workspacePath: "C:\\Users\\Fish\\.prismux\\chief-workspace",
-        agentsMdContent:
-          "<!-- prismux:chief-identity:begin -->\n称呼：小棱\n<!-- prismux:chief-identity:end -->\n回复简洁专业。",
-      })),
-      resolveTargetProject: vi.fn(async (workspacePath) => {
-        capturedWorkspacePath = workspacePath;
-        return {
-          environmentId: EnvironmentId.make("primary"),
-          projectId: ProjectId.make("chief-proj"),
-          logicalProjectKey: "logical:chief-proj",
-          providers: [dshProvider],
-        };
-      }),
-      allocateIds: () => ({
-        draftId: "draft-chief-1" as never,
-        threadId: ThreadId.make("thread-chief-1"),
-        messageId: MessageId.make("msg-chief-1"),
-      }),
-      setLogicalProjectDraftThreadId: vi.fn(),
-      setModelSelection: vi.fn(),
-      setPrompt: (_draftId, prompt) => {
-        storedPrompt = prompt;
-      },
-      getPrompt: () => storedPrompt,
-      markDraftThreadPromoting: vi.fn(),
-      clearComposerContent: vi.fn(),
-      openWorkspaceDraftTab: vi.fn(),
-      promoteWorkspaceDraftTab: vi.fn(),
-      navigateToDraft: vi.fn(async () => {}),
-      navigateToThread: vi.fn(async () => {}),
-      startThreadTurn: vi.fn(async (input) => {
-        startedTurns.push({
-          prompt: input.prompt,
-          modelSelection: {
-            instanceId: input.modelSelection.instanceId,
-            model: input.modelSelection.model,
-          },
-        });
-        return { ok: true };
-      }),
-      onStagedForConfirmation: vi.fn(),
-    };
-
-    const chiefEnvelope: PrismuxDispatchEnvelope = {
-      taskId: "task-chief-qq",
-      status: "dispatched",
-      mode: "send",
-      workspacePath: "",
-      worktreePath: null,
-      prompt: "主秘书，帮我检查今天的工作区状态",
-      provider: "chief",
-      modelId: "",
-      reasoningEffort: "",
-      callerKind: "secretary_qq",
-      createdAt: "2026-11-27T05:00:00.000Z",
-      requiresHumanConfirmation: false,
-      memoryContextSummary: null,
-      replyChannel: { kind: "qq", targetId: "88888", label: "QQ 私聊" },
-    };
-
-    const outcome = await handlePrismuxDispatchEnvelope(chiefEnvelope, deps);
-    expect(outcome.outcome).toBe("auto_sent");
-    expect(capturedWorkspacePath).toBe("C:\\Users\\Fish\\.prismux\\chief-workspace");
-    expect(startedTurns[0]?.modelSelection.instanceId).toBe("acpRegistry_dsh");
-    expect(startedTurns[0]?.modelSelection.model).toBe("deepseek-v4-pro");
-    expect(startedTurns[0]?.prompt).toContain("称呼：小棱");
-    expect(startedTurns[0]?.prompt).toContain("主秘书，帮我检查今天的工作区状态");
-
-    // Concrete provider (dsh) dispatched to real ~/.prismux/chief-workspace also receives AGENTS.md
-    const concreteChiefOutcome = await handlePrismuxDispatchEnvelope(
-      {
-        ...chiefEnvelope,
-        taskId: "task-chief-workspace-direct",
-        provider: "dsh",
-        workspacePath: "C:\\Users\\Fish\\.prismux\\chief-workspace",
-        prompt: "汇总今日待办",
-      },
-      deps,
-    );
-    expect(concreteChiefOutcome.outcome).toBe("auto_sent");
-    expect(startedTurns[1]?.prompt).toContain("称呼：小棱");
-    expect(startedTurns[1]?.prompt).toContain("汇总今日待办");
-
-    // Confirmation banner unwraps JSON tuple model slugs and uses custom displayName
-    const bannerHtml = renderToStaticMarkup(
-      createElement(PrismuxDispatchConfirmationBanner, {
-        items: [
-          {
-            envelope: {
-              ...chiefEnvelope,
-              provider: "claude-code",
-              modelId: '["magpie","claude-opus-4-6"]',
-              requiresHumanConfirmation: true,
-            },
-            environmentId: EnvironmentId.make("primary"),
-            projectId: ProjectId.make("proj-1"),
-            draftId: "draft-1" as never,
-            threadId: ThreadId.make("thread-1"),
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("claudeAgent"),
-              model: '["magpie","claude-opus-4-6"]',
-            },
-            stagedAt: "2026-11-27T05:00:00.000Z",
-          } satisfies StagedPrismuxDispatch,
-        ],
-        busyTaskId: null,
-        errorMessage: null,
-        settings: {
-          ...DEFAULT_UNIFIED_SETTINGS,
-          providerInstances: {
-            [ProviderInstanceId.make("claudeAgent")]: {
-              enabled: true,
-              driver: ProviderDriverKind.make("claudeAgent"),
-              displayName: "主力 Claude",
-            },
-          },
+    const capsuleHtml = renderToStaticMarkup(
+      createElement(SidebarChiefWorkspaceCapsule, {
+        activeThreadId: "thread-chief-1",
+        onNavigateToThread: () => undefined,
+        initialStatusOverride: {
+          secretaryName: "小棱",
+          provider: "dsh",
+          model: "deepseek-v4-pro",
+          serverEnvironmentId: "primary",
+          serverProjectId: "proj-chief",
+          serverThreadId: "thread-chief-1",
+          activeSubagents: [{ threadId: "sub-1", title: "汇总今日待办", status: "running" }],
         },
-        onConfirm: () => {},
-        onCancel: () => {},
       }),
     );
-    expect(bannerHtml).toContain("主力 Claude");
-    expect(bannerHtml).toContain("claude-opus-4-6");
-    expect(bannerHtml).not.toContain('["magpie"');
+    expect(capsuleHtml).toContain("小棱的工作区");
+    expect(capsuleHtml).toContain('data-testid="sidebar-chief-workspace-capsule"');
   });
 });

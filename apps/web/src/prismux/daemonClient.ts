@@ -971,8 +971,11 @@ export interface DaemonOvernightCircuitBreakerSnapshotDto {
   pauseRemainingMs: number;
 }
 
+export type DaemonOvernightEmailIntakeMode = "unified_chief" | "factory_tag_only";
+
 export interface DaemonOvernightStrategyConfigDto {
   triggerTag: string;
+  emailIntakeMode?: DaemonOvernightEmailIntakeMode;
   allowedSenders: string[];
   windowMode: DaemonOvernightWindowMode;
   windowStart: string;
@@ -1164,6 +1167,9 @@ export interface DaemonOvernightRunRecordDto {
   oracleSummary: string;
   reviewComments: string[];
   deepLink: string | null;
+  serverEnvironmentId?: string | null;
+  serverProjectId?: string | null;
+  serverThreadId?: string | null;
   reportSent: boolean;
   reportRecipient?: string | null;
   logs?: DaemonOvernightRunLogEntryDto[];

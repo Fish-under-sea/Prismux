@@ -102,6 +102,7 @@ import {
   ChiefIdentityAndAgentsMdSection,
   type ActiveChiefSlotSnapshot,
 } from "./ChiefIdentityAndAgentsMdSection";
+import { ChiefUnifiedChannelMatrixCard } from "./ChiefUnifiedChannelMatrixCard";
 import { ChiefSessionManagerSection } from "./ChiefSessionManagerSection";
 import { ObsidianAgentImportCard } from "./ObsidianAgentImportCard";
 import { PrismuxMemoryEngineSection } from "./PrismuxMemoryEngineSection";
@@ -1881,6 +1882,16 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
             onError={handleError}
             onStatus={handleStatus}
           />
+
+          <div className="px-4 pt-1 pb-4 sm:px-5">
+            <ChiefUnifiedChannelMatrixCard
+              daemon={daemon}
+              secretaryName={chiefSummary.secretaryName}
+              daemonReady={daemonReady}
+              onError={handleError}
+              onStatus={handleStatus}
+            />
+          </div>
         </SettingsSection>
       ),
     },
