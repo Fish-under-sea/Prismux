@@ -52,7 +52,7 @@ export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
       ) : null}
       <span
         data-testid="sidebar-host-count"
-        className="inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full border border-sidebar-border/70 px-1 text-3xs leading-none font-medium text-sidebar-muted-foreground tabular-nums"
+        className="ml-auto inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full border border-sidebar-border/70 px-1 text-3xs leading-none font-medium text-sidebar-muted-foreground tabular-nums"
       >
         {workspaceCount}
       </span>

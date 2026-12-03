@@ -351,6 +351,67 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
     }
   };
 
+  const loadCapabilitiesOnly = useCallback(async () => {
+    try {
+      const capRes = await daemonRequestJson<CapabilitiesResponse>(
+        `${API_BASE}/neronet/capabilities`,
+      );
+      if (capRes?.ok) {
+        setCaps(capRes);
+      }
+    } catch {
+      // Ignore transient probe errors.
+    }
+  }, [daemonRequestJson]);
+
+  const persistGovernancePatch = useCallback(
+    async (
+      updater: (prev: GovernancePayload) => GovernancePayload,
+      successHint?: string,
+    ) => {
+      if (!governance) return;
+      const previous = governance;
+      const next = updater(previous);
+      setGovernance(next);
+      try {
+        const keywords = keywordsText
+          .split(/[,，\n]/)
+          .map((k) => k.trim())
+          .filter(Boolean);
+        const botQqBlacklist = botBlacklistText
+          .split(/[,，\s\n]/)
+          .map((id) => id.trim())
+          .filter(Boolean);
+        const res = await daemonRequestJson<{ governance?: GovernancePayload }>(
+          `${API_BASE}/governance`,
+          {
+            method: "POST",
+            body: JSON.stringify({
+              preset: next.preset,
+              pacing: { ...next.pacing, keywords },
+              atmosphere: { ...next.atmosphere, botQqBlacklist },
+              features: next.features,
+            }),
+          },
+        );
+        if (res?.governance) {
+          setGovernance(res.governance);
+        }
+        if (successHint) {
+          toastManager.add({ type: "success", title: successHint });
+        }
+      } catch (err) {
+        setGovernance(previous);
+        toastManager.add({
+          type: "error",
+          title: "保存开关失败，已自动回滚",
+          description: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+    [botBlacklistText, daemonRequestJson, governance, keywordsText],
+  );
+
   const handleSaveGovernance = async () => {
     if (!governance) return;
     setBusyKey("save-gov");
@@ -822,9 +883,10 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                     fullWidth
                     value={governance.pacing.triggerMode ?? "at_only"}
                     onChange={(mode) =>
-                      setGovernance((prev) =>
-                        prev ? { ...prev, pacing: { ...prev.pacing, triggerMode: mode } } : prev,
-                      )
+                      void persistGovernancePatch((prev) => ({
+                        ...prev,
+                        pacing: { ...prev.pacing, triggerMode: mode },
+                      }))
                     }
                     options={[
                       { id: "at_only", label: "仅 @ 触发" },
@@ -910,14 +972,10 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                     aria-label="群聊夜间静音"
                     checked={governance.atmosphere.quietHoursEnabled}
                     onCheckedChange={(checked) =>
-                      setGovernance((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              atmosphere: { ...prev.atmosphere, quietHoursEnabled: checked },
-                            }
-                          : prev,
-                      )
+                      void persistGovernancePatch((prev) => ({
+                        ...prev,
+                        atmosphere: { ...prev.atmosphere, quietHoursEnabled: checked },
+                      }))
                     }
                   />
                 </div>
@@ -965,11 +1023,10 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                         aria-label={label}
                         checked={governance.features[key]}
                         onCheckedChange={(checked) =>
-                          setGovernance((prev) =>
-                            prev
-                              ? { ...prev, features: { ...prev.features, [key]: checked } }
-                              : prev,
-                          )
+                          void persistGovernancePatch((prev) => ({
+                            ...prev,
+                            features: { ...prev.features, [key]: checked },
+                          }))
                         }
                       />
                     </div>
@@ -986,7 +1043,7 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                       type="button"
                       size="xs"
                       variant="ghost-muted"
-                      onClick={() => void loadGovernanceAndCaps()}
+                      onClick={() => void loadCapabilitiesOnly()}
                     >
                       <RefreshCwIcon className="size-3" />
                       重探能力

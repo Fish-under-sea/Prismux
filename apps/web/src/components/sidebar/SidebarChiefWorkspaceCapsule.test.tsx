@@ -48,5 +48,9 @@ describe("SidebarChiefWorkspaceCapsule & chief workspace path helpers", () => {
     expect(html).toContain('data-testid="sidebar-chief-workspace-capsule"');
     expect(html).toContain("兰度若的工作区");
     expect(html).toContain(">2<");
+    expect(html).toContain("ml-auto");
+    // Must not render the removed right-side dropdown chevron toggle
+    expect(html).not.toContain("aria-expanded");
+    expect(html).toContain('data-testid="sidebar-chief-active-subagents"');
   });
 });

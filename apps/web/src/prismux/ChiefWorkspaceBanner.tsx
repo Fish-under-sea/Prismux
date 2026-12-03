@@ -1,14 +1,19 @@
-/* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 Chief Workspace compact status banner */
+/* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 Chief Workspace centered live banner & redesigned Bento dashboard */
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
+import { formatEffortLabel } from "@prismux/appearance";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@prismux/core-contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   BotIcon,
+  ChevronDownIcon,
   MailIcon,
   MessageSquareIcon,
+  RefreshCwIcon,
   RotateCwIcon,
   Settings2Icon,
+  ShieldAlertIcon,
   ShieldCheckIcon,
+  SparklesIcon,
   UsersIcon,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
@@ -16,103 +21,164 @@ import { memo, useCallback, useEffect, useState } from "react";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
-import { useChatCanvas } from "../components/chat/ChatCanvasContext";
 import { formatChiefWorkspaceCapsuleTitle } from "../components/sidebar/sidebarWorkspaceGrouping";
+import { cn } from "../lib/utils";
 import { AgentBrandLogo } from "./agentBrand";
 import { prismuxDaemonClient } from "./daemonClient";
+import { ContinuityDisclosure } from "./motion/ContinuityMotion";
 import {
   CHIEF_SLOT_UPDATED_EVENT,
   type ChiefSlotBroadcastDetail,
 } from "./PrismuxChiefStatusPill";
 import { useOptionalPrismuxRuntime } from "./PrismuxRuntimeProvider";
 
+export const PRISMUX_QQ_CONFIG_UPDATED_EVENT = "prismux:qq-config-updated";
+
+interface ChiefSubagentItem {
+  readonly threadId: string;
+  readonly title: string;
+  readonly status: string;
+  readonly provider?: string;
+}
+
 interface ChiefBannerState {
   readonly secretaryName: string;
   readonly provider: string;
   readonly model: string;
-  readonly activeSubagentsCount: number;
-  readonly qqDmBound: boolean;
+  readonly reasoningEffort: string | null;
+  readonly dialMode: string;
+  readonly activeSubagents: ReadonlyArray<ChiefSubagentItem>;
+  readonly maxConcurrentSubagents: number;
+  readonly qqPrivateConnected: boolean;
+  readonly qqOwnerBound: boolean;
   readonly qqGroupCount: number;
+  readonly qqAuthorizedGroups: ReadonlyArray<string>;
+  readonly qqGroupFallbackProvider: string | null;
+  readonly emailEnabled: boolean;
   readonly emailIntakeMode: string;
+  readonly pendingApprovalCount: number;
+  readonly updatedAt: number | null;
 }
 
 export interface ChiefWorkspaceBannerProps {
   readonly environmentId: EnvironmentId;
+  readonly onNavigateToThread?: (ref: ScopedThreadRef) => void;
   readonly onRotatedToThread?: (ref: ScopedThreadRef) => void;
 }
 
+const DIAL_MODE_BADGE_LABELS: Readonly<Record<string, string>> = {
+  agent: "Agent · 自主执行",
+  oracle: "Oracle · 深度架构",
+  review: "Review · 只读挑刺",
+};
+
 /**
- * Low-density liquid-glass command bar mounted at the top of ChatView ONLY when viewing
- * `~/.prismux/chief-workspace`. Surfaces live engine, multi-channel bindings (QQ DM /
- * Group Sandbox / Email), active delegated subagents, and quick rotate/settings controls.
+ * Dynamically centered liquid-glass command bar + redesigned Bento dashboard mounted
+ * inside `~/.prismux/chief-workspace`.
+ * - Tracks `--pmx-chat-content-max-width` identically to ChatComposer & MessagesTimeline
+ *   (zero hardcoded pixel offsets or asymmetric padding).
+ * - Continuously refreshes via 8s polling, window focus, Chief slot updates, and QQ config updates.
+ * - Clicking the dashboard toggle smoothly reveals a structured 3-column Bento overview panel.
  */
 export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
   environmentId,
+  onNavigateToThread,
   onRotatedToThread,
 }: ChiefWorkspaceBannerProps) {
   const navigate = useNavigate();
   const runtime = useOptionalPrismuxRuntime();
-  const chatCanvas = useChatCanvas();
   const [state, setState] = useState<ChiefBannerState | null>(null);
+  const [dashboardOpen, setDashboardOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [rotating, setRotating] = useState(false);
 
-  const floatingOverviewReservePx =
-    chatCanvas?.detailsCardPlacement && chatCanvas.container.width > 0
-      ? Math.max(
-          0,
-          Math.ceil(chatCanvas.container.width - chatCanvas.detailsCardPlacement.x + 12),
-        )
-      : 0;
-
-  const loadStatus = useCallback(async () => {
-    if (runtime && !runtime.daemonInfo.ready) return;
-    try {
-      const res = await prismuxDaemonClient.requestJson<{
-        secretaryName?: string;
-        activeProvider?: string;
-        model?: string;
-        qqPrivateConnected?: boolean;
-        qqAuthorizedGroupCount?: number;
-        emailIntakeMode?: string;
-        channelPolicy?: { emailIntakeMode?: string };
-        slot?: {
+  const loadStatus = useCallback(
+    async (manual = false) => {
+      if (runtime && !runtime.daemonInfo.ready) return;
+      if (manual) setRefreshing(true);
+      try {
+        const res = await prismuxDaemonClient.requestJson<{
           secretaryName?: string;
           activeProvider?: string;
-          provider?: string;
           model?: string;
-          channelPolicy?: { emailIntakeMode?: string };
-        };
-        activeSubagents?: unknown[];
-        channels?: {
-          qqDmBound?: boolean;
-          qqGroupCount?: number;
+          reasoningEffort?: string;
+          dialMode?: string;
+          qqPrivateConnected?: boolean;
+          qqOwnerBound?: boolean;
+          qqAuthorizedGroupCount?: number;
+          qqAuthorizedGroups?: string[];
+          qqGroupFallbackProvider?: string;
+          emailEnabled?: boolean;
           emailIntakeMode?: string;
-        };
-      }>("/v1/chief/status");
-      const slot = res?.slot;
-      setState({
-        secretaryName: (res?.secretaryName ?? slot?.secretaryName)?.trim() || "主秘书",
-        provider: res?.activeProvider || slot?.activeProvider || slot?.provider || "codex",
-        model: res?.model || slot?.model || "",
-        activeSubagentsCount: Array.isArray(res?.activeSubagents) ? res.activeSubagents.length : 0,
-        qqDmBound: res?.qqPrivateConnected === true || res?.channels?.qqDmBound === true,
-        qqGroupCount: res?.qqAuthorizedGroupCount ?? res?.channels?.qqGroupCount ?? 0,
-        emailIntakeMode:
-          res?.emailIntakeMode ??
-          res?.channels?.emailIntakeMode ??
-          res?.channelPolicy?.emailIntakeMode ??
-          slot?.channelPolicy?.emailIntakeMode ??
-          "unified_chief",
-      });
-    } catch {
-      // Non-fatal while daemon warms up.
-    }
-  }, [runtime]);
+          maxConcurrentSubagents?: number;
+          pendingApprovalCount?: number;
+          updatedAt?: number;
+          channelPolicy?: { emailIntakeMode?: string };
+          slot?: {
+            secretaryName?: string;
+            activeProvider?: string;
+            provider?: string;
+            model?: string;
+            reasoningEffort?: string;
+            channelPolicy?: { emailIntakeMode?: string };
+          };
+          activeSubagents?: ChiefSubagentItem[];
+          channels?: {
+            qqDmBound?: boolean;
+            qqGroupCount?: number;
+            emailIntakeMode?: string;
+          };
+        }>("/v1/chief/status");
+        const slot = res?.slot;
+        const groups = Array.isArray(res?.qqAuthorizedGroups) ? res.qqAuthorizedGroups : [];
+        const groupCount = Math.max(
+          groups.length,
+          typeof res?.qqAuthorizedGroupCount === "number"
+            ? res.qqAuthorizedGroupCount
+            : (res?.channels?.qqGroupCount ?? 0),
+        );
+        const qqConnected = res?.qqPrivateConnected === true;
+        const qqOwnerBound =
+          qqConnected || res?.qqOwnerBound === true || res?.channels?.qqDmBound === true;
+        setState({
+          secretaryName: (res?.secretaryName ?? slot?.secretaryName)?.trim() || "主秘书",
+          provider: res?.activeProvider || slot?.activeProvider || slot?.provider || "codex",
+          model: res?.model || slot?.model || "",
+          reasoningEffort:
+            (res?.reasoningEffort ?? slot?.reasoningEffort)?.trim() || null,
+          dialMode: res?.dialMode || "agent",
+          activeSubagents: Array.isArray(res?.activeSubagents) ? res.activeSubagents : [],
+          maxConcurrentSubagents:
+            typeof res?.maxConcurrentSubagents === "number" ? res.maxConcurrentSubagents : 4,
+          qqPrivateConnected: qqConnected,
+          qqOwnerBound,
+          qqGroupCount: groupCount,
+          qqAuthorizedGroups: groups,
+          qqGroupFallbackProvider: res?.qqGroupFallbackProvider?.trim() || null,
+          emailEnabled: res?.emailEnabled === true,
+          emailIntakeMode:
+            res?.emailIntakeMode ??
+            res?.channels?.emailIntakeMode ??
+            res?.channelPolicy?.emailIntakeMode ??
+            slot?.channelPolicy?.emailIntakeMode ??
+            "unified_chief",
+          pendingApprovalCount:
+            typeof res?.pendingApprovalCount === "number" ? res.pendingApprovalCount : 0,
+          updatedAt: typeof res?.updatedAt === "number" ? res.updatedAt : Date.now(),
+        });
+      } catch {
+        // Non-fatal while daemon warms up.
+      } finally {
+        if (manual) setRefreshing(false);
+      }
+    },
+    [runtime],
+  );
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- loads Chief workspace banner status & responds to slot updates
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to live Chief/QQ updates, window focus, and 8s refresh interval
   useEffect(() => {
     void loadStatus();
-    const onUpdated = (event: Event) => {
+    const onChiefUpdated = (event: Event) => {
       const detail = (event as CustomEvent<ChiefSlotBroadcastDetail | undefined>).detail;
       if (detail) {
         setState((prev) =>
@@ -122,15 +188,38 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                 secretaryName: detail.secretaryName?.trim() || prev.secretaryName,
                 provider: detail.provider || prev.provider,
                 model: detail.model ?? prev.model,
+                reasoningEffort:
+                  detail.reasoningEffort !== undefined
+                    ? detail.reasoningEffort
+                    : prev.reasoningEffort,
+                dialMode: detail.dialMode ?? prev.dialMode,
               }
             : null,
         );
       }
       void loadStatus();
     };
-    window.addEventListener(CHIEF_SLOT_UPDATED_EVENT, onUpdated);
+    const onQqUpdated = () => {
+      void loadStatus();
+    };
+    const onWindowFocus = () => {
+      if (document.visibilityState === "visible") {
+        void loadStatus();
+      }
+    };
+    window.addEventListener(CHIEF_SLOT_UPDATED_EVENT, onChiefUpdated);
+    window.addEventListener(PRISMUX_QQ_CONFIG_UPDATED_EVENT, onQqUpdated);
+    window.addEventListener("focus", onWindowFocus);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadStatus();
+      }
+    }, 8_000);
     return () => {
-      window.removeEventListener(CHIEF_SLOT_UPDATED_EVENT, onUpdated);
+      window.removeEventListener(CHIEF_SLOT_UPDATED_EVENT, onChiefUpdated);
+      window.removeEventListener(PRISMUX_QQ_CONFIG_UPDATED_EVENT, onQqUpdated);
+      window.removeEventListener("focus", onWindowFocus);
+      window.clearInterval(timer);
     };
   }, [loadStatus]);
 
@@ -172,76 +261,263 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
   };
 
   const title = formatChiefWorkspaceCapsuleTitle(state?.secretaryName);
+  const qqStatusLabel = state?.qqPrivateConnected
+    ? "直连"
+    : state?.qqOwnerBound
+      ? "已绑定"
+      : "未绑定";
+  const qqStatusDotClass = state?.qqPrivateConnected
+    ? "bg-emerald-400"
+    : state?.qqOwnerBound
+      ? "bg-amber-400"
+      : "bg-muted-foreground/45";
+  const emailStatusLabel = state?.emailEnabled
+    ? state.emailIntakeMode === "factory_tag_only"
+      ? "仅 #factory"
+      : "统一受理"
+    : "未启用";
+  const isGroupAgyBlocked =
+    state !== null &&
+    (state.provider === "antigravity" || state.provider === "agy") &&
+    !state.qqGroupFallbackProvider;
 
   return (
     <div
-      className="w-full transition-[padding] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
-      style={
-        floatingOverviewReservePx > 0
-          ? { paddingInlineEnd: `${floatingOverviewReservePx}px` }
-          : undefined
-      }
+      data-testid="chief-workspace-banner-container"
+      className="mx-auto mb-2 w-full min-w-0 max-w-[var(--pmx-chat-content-max-width,var(--chat-content-max-width,960px))]"
     >
       <div
         data-testid="chief-workspace-banner"
-        className="pmx-continuity-panel-enter-fade mx-auto mb-2 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 rounded-xl border border-border/65 bg-card/75 px-3.5 py-2 text-xs shadow-xs backdrop-blur-md"
+        className="pmx-continuity-panel-enter-fade overflow-hidden rounded-2xl border border-border/65 bg-card/78 text-xs shadow-[0_6px_22px_rgba(0,0,0,0.14),inset_0_1px_0_rgba(255,255,255,0.09)] backdrop-blur-xl transition-[border-color,background-color] duration-200"
       >
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
-          {state?.provider ? (
-            <AgentBrandLogo provider={state.provider} size={14} />
-          ) : (
-            <BotIcon className="size-3.5 text-primary" />
-          )}
-          <span>{title}</span>
-        </span>
-        {state?.model ? (
-          <Badge variant="outline" size="sm" className="font-mono text-[10.5px]">
-            {state.model}
-          </Badge>
-        ) : null}
-        <span className="hidden h-3 w-px bg-border/70 sm:inline-block" aria-hidden />
-        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          <MessageSquareIcon className="size-3 text-primary/80" />
-          QQ私聊 {state?.qqDmBound ? "直连" : "未绑定"}
-        </span>
-        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          <ShieldCheckIcon className="size-3 text-success" />
-          群沙箱 {state?.qqGroupCount ?? 0} 群
-        </span>
-        <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-          <MailIcon className="size-3 text-info" />
-          邮件 {state?.emailIntakeMode === "factory_tag_only" ? "仅 #factory" : "统一受理"}
-        </span>
-        {state && state.activeSubagentsCount > 0 ? (
-          <Badge variant="info" size="sm" className="gap-1">
-            <UsersIcon className="size-3" />
-            {state.activeSubagentsCount} 个子代理执行中
-          </Badge>
-        ) : null}
-      </div>
+        {/* Top Centered Slim Command Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
+              {state?.provider ? (
+                <AgentBrandLogo provider={state.provider} size={14} />
+              ) : (
+                <BotIcon className="size-3.5 text-primary" />
+              )}
+              <span>{title}</span>
+            </span>
 
-      <div className="flex shrink-0 items-center gap-1.5">
-        <Button
-          size="xs"
-          variant="outline"
-          disabled={rotating}
-          onClick={() => void handleRotate()}
-          title="将当前对话摘要沉淀到单文件记忆并开启全新主秘书线程"
-        >
-          <RotateCwIcon className={rotating ? "size-3 animate-spin" : "size-3"} />
-          轮换会话
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost-muted"
-          onClick={() => void navigate({ to: "/settings/memory" })}
-          title="配置主秘书引擎、身份、并发委派策略与多渠道规则"
-        >
-          <Settings2Icon className="size-3" />
-          设置
-        </Button>
-      </div>
+            {state?.model ? (
+              <Badge variant="outline" size="sm" className="font-mono text-[10.5px]">
+                {state.model}
+                {state.reasoningEffort ? ` · ${formatEffortLabel(state.reasoningEffort)}` : ""}
+              </Badge>
+            ) : null}
+
+            <span className="hidden h-3 w-px bg-border/70 sm:inline-block" aria-hidden />
+
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span className={cn("size-1.5 rounded-full", qqStatusDotClass)} aria-hidden />
+              <span>QQ私聊 {qqStatusLabel}</span>
+            </span>
+
+            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+              <ShieldCheckIcon
+                className={cn(
+                  "size-3",
+                  state && state.qqGroupCount > 0 ? "text-emerald-400" : "text-muted-foreground/70",
+                )}
+              />
+              <span>群沙箱 {state?.qqGroupCount ?? 0} 群</span>
+            </span>
+
+            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+              <MailIcon
+                className={cn(
+                  "size-3",
+                  state?.emailEnabled ? "text-info" : "text-muted-foreground/70",
+                )}
+              />
+              <span>邮件 {emailStatusLabel}</span>
+            </span>
+
+            {state && state.activeSubagents.length > 0 ? (
+              <Badge variant="info" size="sm" className="gap-1">
+                <UsersIcon className="size-3" />
+                {state.activeSubagents.length} 子代理运行中
+              </Badge>
+            ) : null}
+
+            {state && state.pendingApprovalCount > 0 ? (
+              <Badge variant="error" size="sm" className="gap-1 animate-pulse">
+                <ShieldAlertIcon className="size-3" />
+                {state.pendingApprovalCount} 条高危待批
+              </Badge>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              disabled={refreshing}
+              aria-label="刷新主秘书实时状态"
+              title="立即刷新 QQ / 群沙箱 / 邮件 / 子代理实时状态"
+              onClick={() => void loadStatus(true)}
+            >
+              <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
+            </Button>
+            <Button
+              size="xs"
+              variant={dashboardOpen ? "secondary" : "ghost-muted"}
+              aria-expanded={dashboardOpen}
+              data-testid="chief-dashboard-toggle"
+              onClick={() => setDashboardOpen((prev) => !prev)}
+            >
+              <SparklesIcon className="size-3 text-primary" />
+              <span>总览</span>
+              <ChevronDownIcon
+                className={cn(
+                  "size-3 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]",
+                  dashboardOpen && "rotate-180",
+                )}
+              />
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={rotating}
+              onClick={() => void handleRotate()}
+              title="将当前对话摘要沉淀到单文件记忆并开启全新主秘书线程"
+            >
+              <RotateCwIcon className={rotating ? "size-3 animate-spin" : "size-3"} />
+              轮换
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => void navigate({ to: "/settings/memory" })}
+              title="配置主秘书引擎、身份、并发委派策略与多渠道规则"
+            >
+              <Settings2Icon className="size-3" />
+              设置
+            </Button>
+          </div>
+        </div>
+
+        {/* Redesigned 3-Column Bento Liquid-Glass Dropdown Dashboard */}
+        <ContinuityDisclosure open={dashboardOpen}>
+          <div
+            data-testid="chief-workspace-dashboard"
+            className="border-t border-border/55 bg-background/40 px-3.5 py-3"
+          >
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+              {/* Bento Card 1: Engine & Dedicated Permission Mode */}
+              <div className="flex flex-col justify-between gap-2 rounded-xl border border-border/60 bg-card/65 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground">
+                    主秘书引擎与权限护栏
+                  </span>
+                  <Badge variant="outline" size="sm">
+                    {DIAL_MODE_BADGE_LABELS[state?.dialMode ?? "agent"] ?? "Agent · 自主执行"}
+                  </Badge>
+                </div>
+                <div className="space-y-1 text-[11.5px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">当前模型</span>
+                    <span className="truncate font-mono font-medium text-foreground">
+                      {state?.model || "跟随引擎默认"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">思考强度</span>
+                    <span className="font-medium text-foreground">
+                      {state?.reasoningEffort ? formatEffortLabel(state.reasoningEffort) : "跟随默认"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">权限策略</span>
+                    <span className="font-medium text-emerald-400">全放开 · 高危推 QQ 审批</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Bento Card 2: Unified Multi-Channel Live Matrix */}
+              <div className="flex flex-col justify-between gap-2 rounded-xl border border-border/60 bg-card/65 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground">
+                    全渠道实时联动
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void navigate({ to: "/settings/plugin/$pluginId", params: { pluginId: "qq" } })}
+                    className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
+                  >
+                    管理 QQBOT
+                  </button>
+                </div>
+                <div className="space-y-1.5 text-[11.5px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                      <MessageSquareIcon className="size-3 text-primary/80" />
+                      QQ 私聊主线
+                    </span>
+                    <span className="font-medium text-foreground">{qqStatusLabel}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                      <ShieldCheckIcon className="size-3 text-emerald-400" />
+                      群聊防注入沙箱
+                    </span>
+                    <span className="font-medium text-foreground">
+                      {state?.qqGroupCount ?? 0} 个授权群
+                      {isGroupAgyBlocked ? "（待配合规引擎）" : ""}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                      <MailIcon className="size-3 text-info" />
+                      邮件工单通道
+                    </span>
+                    <span className="font-medium text-foreground">{emailStatusLabel}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Bento Card 3: Active Delegated Subagents */}
+              <div className="flex flex-col justify-between gap-2 rounded-xl border border-border/60 bg-card/65 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-muted-foreground">
+                    并行子代理编排
+                  </span>
+                  <span className="font-mono text-[10.5px] text-muted-foreground">
+                    {state?.activeSubagents.length ?? 0} / {state?.maxConcurrentSubagents ?? 4}
+                  </span>
+                </div>
+                {state && state.activeSubagents.length > 0 ? (
+                  <div className="flex max-h-20 flex-col gap-1 overflow-auto">
+                    {state.activeSubagents.map((sub) => (
+                      <button
+                        key={sub.threadId}
+                        type="button"
+                        onClick={() => {
+                          if (onNavigateToThread) {
+                            onNavigateToThread(
+                              scopeThreadRef(environmentId, sub.threadId as ThreadId),
+                            );
+                          }
+                        }}
+                        className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-border/50 bg-background/60 px-2 py-1 text-left text-[11px] text-foreground transition-colors hover:border-primary/45 hover:bg-primary/8"
+                      >
+                        <span className="size-1.5 shrink-0 rounded-full bg-primary animate-pulse" />
+                        <span className="min-w-0 flex-1 truncate">{sub.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] leading-relaxed text-muted-foreground">
+                    当前无后台子代理运行。主秘书接到编码、长排查或邮件任务时将自动异步委派，保持主对话秒回流畅。
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        </ContinuityDisclosure>
       </div>
     </div>
   );

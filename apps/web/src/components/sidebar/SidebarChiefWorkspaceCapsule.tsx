@@ -1,13 +1,12 @@
-/* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 Chief Secretary Chinese workspace capsule */
+/* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 Chief Secretary unified workspace capsule */
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@prismux/core-contracts";
-import { ChevronRightIcon, Loader2Icon, SparklesIcon } from "lucide-react";
+import { Loader2Icon, SparklesIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { AgentBrandLogo } from "../../prismux/agentBrand";
 import { prismuxDaemonClient, type PrismuxDaemonClient } from "../../prismux/daemonClient";
-import { ContinuityDisclosure } from "../../prismux/motion/ContinuityMotion";
 import {
   CHIEF_SLOT_UPDATED_EVENT,
   type ChiefSlotBroadcastDetail,
@@ -67,10 +66,18 @@ function normalizeStatusPayload(raw: unknown): ChiefStatusSnapshotLite | null {
   const activeSubagents = Array.isArray(obj.activeSubagents)
     ? (obj.activeSubagents as ChiefStatusSnapshotLite["activeSubagents"])
     : [];
-  const channelSummary =
+  const channelSummary: ChiefStatusSnapshotLite["channelSummary"] =
     typeof obj.channels === "object" && obj.channels !== null
       ? (obj.channels as ChiefStatusSnapshotLite["channelSummary"])
-      : undefined;
+      : {
+          qqDmBound: obj.qqPrivateConnected === true || obj.qqOwnerBound === true,
+          qqGroupCount:
+            typeof obj.qqAuthorizedGroupCount === "number" ? obj.qqAuthorizedGroupCount : 0,
+          ...(typeof obj.emailIntakeMode === "string"
+            ? { emailIntakeMode: obj.emailIntakeMode }
+            : {}),
+          mainThreadBusy: obj.mainThreadRunning === true,
+        };
 
   return {
     secretaryName,
@@ -86,9 +93,9 @@ function normalizeStatusPayload(raw: unknown): ChiefStatusSnapshotLite | null {
 }
 
 /**
- * Top-level Chief Secretary Workspace capsule mounted directly above the local host group
- * (`本地 Windows`) with 1:1 capsule geometry. Clicking ensures/resumes the persistent Chief
- * Main Thread; expanding smoothly reveals the main thread and active delegated subagents.
+ * Top-level Chief Secretary Workspace capsule mounted directly above `SidebarHostGroupCapsule`
+ * (`本地 Windows`) with 1:1 unified capsule geometry, right-aligned count pill, and single-click
+ * entry semantics (zero extra chevron button).
  */
 export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceCapsule({
   activeThreadId,
@@ -102,7 +109,6 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
   const [status, setStatus] = useState<ChiefStatusSnapshotLite | null>(
     initialStatusOverride ?? null,
   );
-  const [expanded, setExpanded] = useState(false);
   const [opening, setOpening] = useState(false);
 
   const fetchStatus = useCallback(async () => {
@@ -186,8 +192,8 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
         }));
         onNavigateToThread(scopeThreadRef(targetEnvId, targetThreadId as ThreadId));
       }
+      void fetchStatus();
     } catch {
-      // Fallback: if already bound locally, navigate directly
       if (status?.serverThreadId && (status.serverEnvironmentId || primaryEnvironmentId)) {
         onNavigateToThread(
           scopeThreadRef(
@@ -202,93 +208,59 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
   };
 
   return (
-    <li
-      data-testid="sidebar-chief-workspace-capsule"
-      className="mt-1 mb-1 list-none"
-    >
-      <div
+    <li data-testid="sidebar-chief-workspace-capsule" className="mt-1 mb-1 list-none">
+      <button
+        type="button"
+        data-testid="sidebar-chief-workspace-trigger"
+        onClick={() => void handleOpenChiefWorkspace()}
+        title={`进入${title}（持久化主秘书会话，统一受理桌面 / QQ 私聊 / 邮件）`}
         className={cn(
-          "group/chief-capsule flex h-7 w-full items-center gap-1 rounded-lg border px-1.5 text-left text-xs transition-[background-color,border-color,box-shadow] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-left text-xs transition-[background-color,border-color,box-shadow,scale] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none outline-none active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           isChiefMainActive
             ? "border-primary/45 bg-primary/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
             : "border-sidebar-border/60 bg-sidebar-control-surface/35 hover:border-sidebar-border/90 hover:bg-sidebar-control-surface/60",
         )}
       >
-        <button
-          type="button"
-          data-testid="sidebar-chief-workspace-trigger"
-          onClick={() => void handleOpenChiefWorkspace()}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1 py-0.5 text-left outline-none active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          title={`进入${title}（持久化主秘书会话，统一受理桌面 / QQ 私聊 / 邮件）`}
+        {opening ? (
+          <Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary" />
+        ) : status?.provider ? (
+          <span className="relative flex size-3.5 shrink-0 items-center justify-center">
+            <AgentBrandLogo provider={status.provider} size={14} />
+            {isBusy ? (
+              <span
+                aria-hidden="true"
+                className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-primary ring-1 ring-sidebar animate-pulse"
+              />
+            ) : null}
+          </span>
+        ) : (
+          <SparklesIcon className="size-3.5 shrink-0 text-primary" />
+        )}
+        <span
+          data-testid="sidebar-chief-workspace-label"
+          className="truncate font-semibold tracking-tight text-sidebar-foreground/95"
         >
-          {opening ? (
-            <Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary" />
-          ) : status?.provider ? (
-            <span className="relative flex size-3.5 shrink-0 items-center justify-center">
-              <AgentBrandLogo provider={status.provider} size={14} />
-              {isBusy ? (
-                <span
-                  aria-hidden="true"
-                  className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-primary ring-1 ring-sidebar animate-pulse"
-                />
-              ) : null}
-            </span>
-          ) : (
-            <SparklesIcon className="size-3.5 shrink-0 text-primary" />
+          {title}
+        </span>
+        <span
+          data-testid="sidebar-chief-workspace-count"
+          className={cn(
+            "ml-auto inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full border px-1 text-3xs leading-none font-medium tabular-nums",
+            activeSubagentCount > 0
+              ? "border-primary/45 bg-primary/14 text-primary"
+              : "border-sidebar-border/70 text-sidebar-muted-foreground",
           )}
-          <span
-            data-testid="sidebar-chief-workspace-label"
-            className="truncate font-semibold tracking-tight text-sidebar-foreground/95"
-          >
-            {title}
-          </span>
-          <span
-            data-testid="sidebar-chief-workspace-count"
-            className={cn(
-              "ml-auto inline-flex h-4.5 min-w-4.5 shrink-0 items-center justify-center rounded-full border px-1 text-3xs leading-none font-medium tabular-nums",
-              activeSubagentCount > 0
-                ? "border-primary/40 bg-primary/14 text-primary"
-                : "border-sidebar-border/70 text-sidebar-muted-foreground",
-            )}
-          >
-            {activeSubagentCount > 0 ? activeSubagentCount : 1}
-          </span>
-        </button>
+        >
+          {activeSubagentCount > 0 ? activeSubagentCount : 1}
+        </span>
+      </button>
 
-        {activeSubagentCount > 0 || status?.serverThreadId ? (
-          <button
-            type="button"
-            aria-label={expanded ? `收起${title}列表` : `展开${title}与子代理`}
-            aria-expanded={expanded}
-            onClick={() => setExpanded((prev) => !prev)}
-            className="inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-sidebar-muted-foreground/80 transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          >
-            <ChevronRightIcon
-              className={cn(
-                "size-3 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
-                expanded && "rotate-90",
-              )}
-            />
-          </button>
-        ) : null}
-      </div>
-
-      <ContinuityDisclosure open={expanded}>
-        <div className="mt-1 ml-2.5 space-y-0.5 border-l border-sidebar-border/60 pl-2">
-          <button
-            type="button"
-            onClick={() => void handleOpenChiefWorkspace()}
-            className={cn(
-              "flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              isChiefMainActive
-                ? "bg-primary/12 font-medium text-foreground"
-                : "text-sidebar-muted-foreground hover:bg-sidebar-accent/55 hover:text-sidebar-foreground",
-            )}
-          >
-            <span className="size-1.5 shrink-0 rounded-full bg-success" />
-            <span className="truncate">{status?.secretaryName || "主秘书"} · 持久主会话</span>
-          </button>
-          {status?.activeSubagents.map((sub) => {
+      {activeSubagentCount > 0 && status ? (
+        <div
+          data-testid="sidebar-chief-active-subagents"
+          className="mt-1 space-y-0.5 pl-2.5"
+        >
+          {status.activeSubagents.map((sub) => {
             const subActive = activeThreadId === sub.threadId;
             const envId = (status.serverEnvironmentId ?? primaryEnvironmentId) as
               | EnvironmentId
@@ -303,19 +275,24 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
                   }
                 }}
                 className={cn(
-                  "flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  "flex w-full cursor-pointer items-center gap-2 rounded-md border px-2 py-1 text-left text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   subActive
-                    ? "bg-primary/12 font-medium text-foreground"
-                    : "text-sidebar-muted-foreground hover:bg-sidebar-accent/55 hover:text-sidebar-foreground",
+                    ? "border-primary/35 bg-primary/12 font-medium text-foreground"
+                    : "border-transparent text-sidebar-muted-foreground hover:border-sidebar-border/50 hover:bg-sidebar-control-surface/45 hover:text-sidebar-foreground",
                 )}
               >
                 <span className="size-1.5 shrink-0 rounded-full bg-primary animate-pulse" />
-                <span className="truncate">{sub.title}</span>
+                <span className="min-w-0 flex-1 truncate">{sub.title}</span>
+                {sub.provider ? (
+                  <span className="shrink-0 font-mono text-[9.5px] opacity-65">
+                    {sub.provider}
+                  </span>
+                ) : null}
               </button>
             );
           })}
         </div>
-      </ContinuityDisclosure>
+      ) : null}
     </li>
   );
 });
