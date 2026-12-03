@@ -541,7 +541,10 @@ export interface OvernightStrategyConfig {
 export interface OvernightFactoryPersistedConfig {
   schemaVersion: 1;
   updatedAt: number;
+  /** Independent toggle for Nightly Factory automated worktree jobs (`#factory` + scheduled tasks). */
   enabled: boolean;
+  /** Independent toggle for Email channel background polling (can be ON while Nightly Factory is OFF). */
+  emailEnabled: boolean;
   mode: FactoryInboundMode;
   emailProvider: OvernightEmailProvider;
   agentMailAddress: string;
@@ -693,6 +696,8 @@ export interface OvernightConfigSnapshot {
   mailStatus: OvernightMailChannelStatusSummary;
   runtime: {
     pollerActive: boolean;
+    emailPollerActive: boolean;
+    factoryActive: boolean;
     inAllowedWindow: boolean;
     oauthPending: boolean;
     lastPollAt: number | null;
@@ -1025,6 +1030,7 @@ export function createDefaultOvernightConfig(): OvernightFactoryPersistedConfig 
     schemaVersion: 1,
     updatedAt: 0,
     enabled: false,
+    emailEnabled: false,
     mode: "imap",
     emailProvider: "imap_smtp",
     agentMailAddress: "",
@@ -1076,6 +1082,10 @@ function normalizePersistedConfig(raw: unknown): OvernightFactoryPersistedConfig
   const rawMode: FactoryInboundMode =
     raw["mode"] === "gmail-oauth2" || raw["mode"] === "imap" ? raw["mode"] : base.mode;
   const enabled = typeof raw["enabled"] === "boolean" ? raw["enabled"] : base.enabled;
+  // Backwards-compatible migration: legacy configs without `emailEnabled` inherit `enabled`;
+  // once persisted, `emailEnabled` and `enabled` (Nightly Factory) evolve completely independently.
+  const emailEnabled =
+    typeof raw["emailEnabled"] === "boolean" ? raw["emailEnabled"] : enabled;
 
   const gmailRaw = isPlainRecord(raw["gmail"]) ? raw["gmail"] : {};
   const gmail: OvernightGmailConfig = {
@@ -1226,6 +1236,7 @@ function normalizePersistedConfig(raw: unknown): OvernightFactoryPersistedConfig
         ? raw["updatedAt"]
         : 0,
     enabled,
+    emailEnabled,
     mode,
     emailProvider,
     agentMailAddress,
@@ -2450,13 +2461,13 @@ export class OvernightRouteService {
         status: r.status,
       }));
     return {
-      available: this.config.enabled || emailRuns.length > 0,
+      available: this.config.emailEnabled || emailRuns.length > 0,
       polled,
       intakeMode,
       recentEmails: emailRuns,
       summary:
         emailRuns.length === 0
-          ? `邮箱通道当前为「${intakeMode === "unified_chief" ? "统一接入主秘书" : "仅 #factory 夜间工场"}」模式，近期暂无入站白名单邮件记录。`
+          ? `邮箱通道当前${this.config.emailEnabled ? "已启用" : "未启用"}（模式：${intakeMode === "unified_chief" ? "统一接入主秘书" : "仅 #factory 夜间工场"}），近期暂无入站白名单邮件记录。`
           : `最近收到 ${emailRuns.length} 封白名单邮件记录（当前模式：${intakeMode === "unified_chief" ? "统一接入主秘书" : "仅 #factory 夜间工场"}）。`,
     };
   }
@@ -2499,7 +2510,7 @@ export class OvernightRouteService {
     }
 
     return {
-      enabled: this.config.enabled === true,
+      enabled: this.config.emailEnabled === true,
       configured,
       provider,
       address,
@@ -3051,20 +3062,36 @@ export class OvernightRouteService {
       clearInterval(this.pollTimer);
       this.pollTimer = undefined;
     }
-    if (!this.config.enabled) {
+    // Decoupled scheduler: Email polling runs whenever `emailEnabled` is true (independent of
+    // Nightly Factory), and Nightly Factory scheduled tasks run whenever `enabled` is true.
+    if (!this.config.emailEnabled && !this.config.enabled) {
       return;
     }
     const intervalMs = Math.max(60_000, this.config.strategy.pollIntervalMinutes * 60_000);
     this.pollTimer = setInterval(() => {
-      if (!this.config.enabled) return;
+      if (!this.config.emailEnabled && !this.config.enabled) return;
       const now = this.now();
-      if (!isWithinExecutionWindow(this.config.strategy, now)) {
+      const inFactoryWindow = isWithinExecutionWindow(this.config.strategy, now);
+      const factoryRunnableNow = this.config.enabled && inFactoryWindow;
+      const intakeMode =
+        this.config.strategy.emailIntakeMode ??
+        this.chiefManager?.getUnifiedPolicy().channels.emailIntakeMode ??
+        "unified_chief";
+      const shouldPollEmail =
+        this.config.emailEnabled &&
+        (intakeMode === "unified_chief" || factoryRunnableNow);
+      if (shouldPollEmail) {
+        void this.pollNow(
+          { scheduledEmailOnly: !factoryRunnableNow },
+          "owner_chief",
+        ).catch(() => {
+          // Error already recorded in lastPollError.
+        });
+      }
+      if (!factoryRunnableNow) {
         return;
       }
-      void this.pollNow({}, "owner_chief").catch(() => {
-        // Error already recorded in lastPollError.
-      });
-      // Also trigger enabled scheduled overnight tasks at most once per 12h window.
+      // Trigger enabled scheduled Nightly Factory tasks at most once per 12h window.
       const twelveHoursMs = 12 * 60 * 60 * 1000;
       for (const task of this.tasks) {
         if (!task.enabled || task.triggerMode !== "scheduled") continue;
@@ -3108,7 +3135,10 @@ export class OvernightRouteService {
       agentMail,
       mailStatus,
       runtime: {
-        pollerActive: this.pollTimer !== undefined && this.config.enabled,
+        pollerActive:
+          this.pollTimer !== undefined && (this.config.emailEnabled || this.config.enabled),
+        emailPollerActive: this.pollTimer !== undefined && this.config.emailEnabled,
+        factoryActive: this.config.enabled,
         inAllowedWindow: isWithinExecutionWindow(this.config.strategy, this.now()),
         oauthPending: this.pendingOAuth.size > 0,
         lastPollAt: this.lastPollAt,
@@ -3161,6 +3191,11 @@ export class OvernightRouteService {
 
     if (typeof rawBody["enabled"] === "boolean") {
       next.enabled = rawBody["enabled"];
+    } else if (typeof rawBody["factoryEnabled"] === "boolean") {
+      next.enabled = rawBody["factoryEnabled"];
+    }
+    if (typeof rawBody["emailEnabled"] === "boolean") {
+      next.emailEnabled = rawBody["emailEnabled"];
     }
     if (isOvernightEmailProvider(rawBody["emailProvider"])) {
       next.emailProvider = rawBody["emailProvider"];
@@ -5247,9 +5282,17 @@ export class OvernightRouteService {
         this.chiefManager?.getUnifiedPolicy().channels.emailIntakeMode ??
         "unified_chief";
       const waitForCompletion = body["sync"] === true;
+      const scheduledEmailOnly = body["scheduledEmailOnly"] === true;
 
       for (const email of pollResult.messages) {
-        const isFactoryTagged = matchesFactoryTrigger(email, triggerTag);
+        const rawFactoryTagged = matchesFactoryTrigger(email, triggerTag);
+        // When background polling runs for Email Channel while Nightly Factory is OFF or outside its night window,
+        // never launch Nightly Factory worktree jobs and never consume `#factory` emails prematurely so scheduled
+        // night runs still pick them up when the window opens.
+        if (rawFactoryTagged && scheduledEmailOnly) {
+          continue;
+        }
+        const isFactoryTagged = rawFactoryTagged;
         if (!isFactoryTagged && (intakeMode !== "unified_chief" || !this.chiefIngress)) {
           continue;
         }

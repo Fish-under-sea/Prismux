@@ -106,6 +106,7 @@ import {
   applyOvernightMailPreset,
   buildAgentMailActionTestPayload,
   buildOvernightConnectionChecklist,
+  buildOvernightEmailPolicySavePayload,
   buildOvernightLiveProviderOptions,
   buildOvernightMailSavePayload,
   buildOvernightModelOptions,
@@ -177,9 +178,13 @@ type OvernightDaemonSubset = Pick<
     >
   >;
 
+export type OvernightWorkspaceViewMode = "factory" | "email";
+
 export interface PrismuxOvernightFactorySettingsPageProps {
   /** Render inside a standalone work-panel PrismuxStageFrame (auto-enabled on `/overnight-factory`). */
   readonly standalone?: boolean;
+  /** Optional initial decoupled workspace panel mode (`"email"` or `"factory"`). */
+  readonly initialViewModeOverride?: OvernightWorkspaceViewMode;
   /** Optional overrides for isolated unit tests without full runtime context. */
   readonly daemonOverride?: OvernightDaemonSubset;
   readonly daemonReadyOverride?: boolean;
@@ -301,6 +306,7 @@ function OvernightSectionCard({
 
 function PrismuxOvernightFactoryShell({
   standalone,
+  initialViewMode,
   daemon,
   daemonReady,
   daemonBaseUrl,
@@ -316,6 +322,7 @@ function PrismuxOvernightFactoryShell({
   onOpenExternalUrl,
 }: {
   readonly standalone: boolean;
+  readonly initialViewMode: OvernightWorkspaceViewMode;
   readonly daemon: OvernightDaemonSubset;
   readonly daemonReady: boolean;
   readonly daemonBaseUrl: string;
@@ -402,6 +409,32 @@ function PrismuxOvernightFactoryShell({
   const [loading, setLoading] = useState<boolean>(false);
   const [detectingEnv, setDetectingEnv] = useState<boolean>(false);
   const [savingMail, setSavingMail] = useState<boolean>(false);
+  const [savingEmailPolicy, setSavingEmailPolicy] = useState<boolean>(false);
+  const [workspaceViewMode, setWorkspaceViewMode] =
+    useState<OvernightWorkspaceViewMode>(initialViewMode);
+  // Sync view mode when external route navigation changes URL hash (`#email` <-> `#factory`).
+  const [prevInitialViewMode, setPrevInitialViewMode] =
+    useState<OvernightWorkspaceViewMode>(initialViewMode);
+  if (prevInitialViewMode !== initialViewMode) {
+    setPrevInitialViewMode(initialViewMode);
+    setWorkspaceViewMode(initialViewMode);
+  }
+  const handleSelectWorkspaceViewMode = (nextMode: OvernightWorkspaceViewMode) => {
+    setWorkspaceViewMode(nextMode);
+    if (nextMode === "email") {
+      setMailExpanded(true);
+    }
+    if (typeof window !== "undefined") {
+      try {
+        const nextHash = nextMode === "email" ? "#email" : "#factory";
+        if (window.location.hash !== nextHash) {
+          window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}${nextHash}`);
+        }
+      } catch {
+        // Ignore history restrictions in non-browser/test hosts.
+      }
+    }
+  };
   const [testingMail, setTestingMail] = useState<boolean>(false);
   const [sendingReport, setSendingReport] = useState<boolean>(false);
   const [startingOAuth, setStartingOAuth] = useState<boolean>(false);
@@ -1279,12 +1312,57 @@ function PrismuxOvernightFactoryShell({
       }
       setStatusMsg(
         nextEnabled
-          ? "已启用夜间全自动工场（将在允许时段按轮询间隔监听匹配邮件）。"
-          : "已关闭夜间全自动工场并暂停后台邮件轮询。",
+          ? "已独立开启夜间全自动工场（将在允许时段执行定时任务与 #factory 邮件任务）。"
+          : "已关闭夜间全自动工场（邮箱通道保持独立状态不变）。",
       );
     } catch (err) {
       setDraft((prev) => ({ ...prev, enabled: !nextEnabled }));
       setErrorMsg(err instanceof Error ? err.message : "切换夜间工场启用状态失败。");
+    }
+  };
+
+  const handleToggleEmailEnabled = async (nextEnabled: boolean) => {
+    setDraft((prev) => ({ ...prev, emailEnabled: nextEnabled }));
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      // Strictly decoupled: ONLY updates `emailEnabled` without touching Nightly Factory (`enabled`).
+      const updated = await daemon.updateOvernightConfig({ emailEnabled: nextEnabled });
+      applySnapshot(updated, false);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("prismux:overnight-config-updated"));
+      }
+      setStatusMsg(
+        nextEnabled
+          ? "已独立开启邮箱通道与 24h 后台收信轮询（无需开启夜间工场）。"
+          : "已暂停邮箱通道后台收信轮询（夜间工场状态不受影响）。",
+      );
+    } catch (err) {
+      setDraft((prev) => ({ ...prev, emailEnabled: !nextEnabled }));
+      setErrorMsg(err instanceof Error ? err.message : "切换邮箱通道状态失败。");
+    }
+  };
+
+  const handleSaveEmailPolicy = async () => {
+    setSavingEmailPolicy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const payload = buildOvernightEmailPolicySavePayload(draft);
+      const updated = await daemon.updateOvernightConfig(payload);
+      applySnapshot(updated, false);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("prismux:overnight-config-updated"));
+      }
+      setStatusMsg(
+        updated.config.emailEnabled
+          ? "邮箱入站路由与发件人白名单已保存并立即生效（独立运行，无需开启夜间工场）。"
+          : "邮箱入站路由与发件人白名单已保存（邮箱通道当前待命）。",
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "保存邮箱路由策略失败。");
+    } finally {
+      setSavingEmailPolicy(false);
     }
   };
 
@@ -1550,14 +1628,76 @@ function PrismuxOvernightFactoryShell({
       <Badge variant={daemonReady ? "success" : "warning"}>
         {daemonReady ? "Daemon 在线" : "Daemon 离线"}
       </Badge>
-      <Badge variant={draft.enabled ? "success" : "secondary"}>
-        {draft.enabled ? "已启用" : "默认关闭 · 待命"}
-      </Badge>
+      {workspaceViewMode === "email" ? (
+        <Badge variant={draft.emailEnabled ? "success" : "secondary"}>
+          {draft.emailEnabled ? "邮箱通道已开启" : "邮箱通道待命"}
+        </Badge>
+      ) : (
+        <Badge variant={draft.enabled ? "success" : "secondary"}>
+          {draft.enabled ? "夜间工场已启用" : "夜间工场待命"}
+        </Badge>
+      )}
       <Badge variant="outline">
         <LockIcon className="size-3" />
         凭据 0600 加密密封
       </Badge>
     </>
+  );
+
+  const workspaceModeSwitcher = (
+    <div
+      data-testid="overnight-workspace-mode-switcher"
+      className="inline-flex items-center rounded-xl border border-border/70 bg-background/55 p-0.5 backdrop-blur-md"
+      role="tablist"
+      aria-label="切换邮箱管理与夜间工场面板"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={workspaceViewMode === "email"}
+        data-testid="workspace-tab-email"
+        onClick={() => handleSelectWorkspaceViewMode("email")}
+        className={cn(
+          "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-[background-color,color,box-shadow] duration-150",
+          workspaceViewMode === "email"
+            ? "bg-primary/16 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] ring-1 ring-primary/35"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <MailIcon className="size-3.5 text-info" aria-hidden="true" />
+        <span>邮箱管理</span>
+        <span
+          aria-hidden="true"
+          className={cn(
+            "size-1.5 rounded-full",
+            draft.emailEnabled ? "bg-emerald-400" : "bg-muted-foreground/35",
+          )}
+        />
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={workspaceViewMode === "factory"}
+        data-testid="workspace-tab-factory"
+        onClick={() => handleSelectWorkspaceViewMode("factory")}
+        className={cn(
+          "inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-[background-color,color,box-shadow] duration-150",
+          workspaceViewMode === "factory"
+            ? "bg-primary/16 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] ring-1 ring-primary/35"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <MoonStarIcon className="size-3.5 text-primary" aria-hidden="true" />
+        <span>夜间工场</span>
+        <span
+          aria-hidden="true"
+          className={cn(
+            "size-1.5 rounded-full",
+            draft.enabled ? "bg-primary" : "bg-muted-foreground/35",
+          )}
+        />
+      </button>
+    </div>
   );
 
   const alertBanners = (
@@ -1697,7 +1837,7 @@ function PrismuxOvernightFactoryShell({
         </div>
       </div>
 
-      {/* KPI 4: 邮箱收发通道 */}
+      {/* KPI 4: 关联邮箱通道（已独立解耦，点击直达邮箱管理面板） */}
       <div
         data-pmx-work-panel-card="1"
         className="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-border/75 bg-card/75 px-3.5 py-2.5 shadow-xs/5"
@@ -1709,16 +1849,16 @@ function PrismuxOvernightFactoryShell({
               style={PMX_ACCENT_ICON_STYLE}
               aria-hidden="true"
             />
-            邮箱收发通道
+            关联邮箱通道
           </span>
           <Badge
             data-testid="overnight-kpi-mail-badge"
-            variant={mailConfigured ? "success" : "secondary"}
+            variant={draft.emailEnabled ? "success" : mailConfigured ? "warning" : "secondary"}
           >
-            {mailConfigured ? "已配置 · 已就绪" : "待配置"}
+            {draft.emailEnabled ? "已独立开启" : mailConfigured ? "已配置 · 待开启" : "待配置"}
           </Badge>
         </div>
-        <div className="min-w-0 space-y-0.5">
+        <div className="min-w-0 space-y-1">
           <div className="truncate text-sm font-semibold text-foreground">
             {draft.mode === "gmail-oauth2"
               ? draft.gmailConnected && draft.gmailBoundEmail
@@ -1728,22 +1868,312 @@ function PrismuxOvernightFactoryShell({
                 ? activeAgentMailEmail || "Agent 邮箱 · agently-cli"
                 : draft.email.trim() || `${activePresetSpec.label} · IMAP/SMTP`}
           </div>
-          <div className="truncate text-xs text-muted-foreground">
-            {draft.mode === "gmail-oauth2"
-              ? draft.gmailConnected
-                ? "Google OAuth2 · 已在线绑定"
-                : "Google OAuth2 · 待完成浏览器授权"
-              : isAgentMailSelected
-                ? activeAgentMailEmail
-                  ? `agent.qq.com · 已配置${draft.agentMailVersion ? ` (v${draft.agentMailVersion})` : ""}`
-                  : draft.agentMailCliInstalled
-                    ? `agent.qq.com · 已装 CLI${draft.agentMailVersion ? ` v${draft.agentMailVersion}` : ""}，待授权`
-                    : "agent.qq.com · 待安装 agently-cli"
-                : `${activePresetSpec.label} · ${draft.imapHost || "自定义主机"}:${draft.imapPort || "993"}`}
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="truncate">
+              {draft.emailEnabled
+                ? "邮箱与工场独立运行"
+                : "可独立前往邮箱面板开启"}
+            </span>
+            <button
+              type="button"
+              data-testid="factory-goto-email-btn"
+              onClick={() => handleSelectWorkspaceViewMode("email")}
+              className="shrink-0 cursor-pointer font-medium text-primary hover:underline"
+            >
+              管理邮箱 →
+            </button>
           </div>
         </div>
       </div>
     </div>
+  );
+
+  const emailInboundRuns = runs.filter((item) => item.source === "email");
+  const emailDisplayAddress =
+    draft.mode === "gmail-oauth2"
+      ? draft.gmailBoundEmail || "Gmail OAuth2"
+      : isAgentMailSelected
+        ? activeAgentMailEmail || "Agent 邮箱 · agently-cli"
+        : draft.email.trim() || `${activePresetSpec.label} · 未填写地址`;
+
+  const emailKpiStrip = (
+    <div
+      data-testid="email-kpi-strip"
+      className="grid w-full grid-cols-1 gap-3 md:grid-cols-3"
+    >
+      {/* Email KPI 1: 独立邮箱通道开关 */}
+      <div
+        data-pmx-work-panel-card="1"
+        className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border/75 bg-card/75 px-4 py-3 shadow-xs/5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <MailCheckIcon className="size-3.5 shrink-0 text-info" aria-hidden="true" />
+            邮箱通道总开关（与工场解耦）
+          </span>
+          <Switch
+            aria-label="独立启用邮箱通道与后台收信轮询"
+            data-testid="email-enabled-switch"
+            checked={draft.emailEnabled}
+            onCheckedChange={(checked) => void handleToggleEmailEnabled(checked)}
+          />
+        </div>
+        <div className="min-w-0 space-y-0.5">
+          <div className="truncate text-sm font-semibold text-foreground">
+            {draft.emailEnabled ? "已开启 · 24h 独立收信中" : "已关闭 · 仅手动拉取/发信"}
+          </div>
+          <div className="truncate text-xs text-muted-foreground tabular-nums">
+            开启邮箱不强制开启夜间工场 · 每 {draft.pollIntervalMinutes || "5"} 分钟轮询
+          </div>
+        </div>
+      </div>
+
+      {/* Email KPI 2: 入站路由与白名单 */}
+      <div
+        data-pmx-work-panel-card="1"
+        className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border/75 bg-card/75 px-4 py-3 shadow-xs/5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <ShieldCheckIcon className="size-3.5 shrink-0 text-success-foreground" aria-hidden="true" />
+            入站受理与发件人白名单
+          </span>
+          <Badge variant={parsedWhitelistCount > 0 ? "success" : "warning"}>
+            {parsedWhitelistCount > 0 ? `${parsedWhitelistCount} 位精确白名单` : "未设白名单"}
+          </Badge>
+        </div>
+        <div className="min-w-0 space-y-0.5">
+          <div className="truncate text-sm font-semibold text-foreground">
+            {draft.emailIntakeMode === "unified_chief"
+              ? "统一接入主秘书线程"
+              : `仅处理 ${draft.triggerTag || "#factory"} 邮件`}
+          </div>
+          <div className="truncate text-xs text-muted-foreground">
+            {parsedWhitelistCount > 0
+              ? "非白名单发件人将被物理拦截，零触发风险"
+              : "请至少填写 1 个本人精确邮箱地址"}
+          </div>
+        </div>
+      </div>
+
+      {/* Email KPI 3: 绑定邮箱与立即拉取 */}
+      <div
+        data-pmx-work-panel-card="1"
+        className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border/75 bg-card/75 px-4 py-3 shadow-xs/5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <MailIcon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+            当前收发邮箱
+          </span>
+          <Badge variant={mailConfigured ? "success" : "secondary"}>
+            {mailConfigured ? "通道就绪" : "待完成配置"}
+          </Badge>
+        </div>
+        <div className="flex items-end justify-between gap-2">
+          <div className="min-w-0 space-y-0.5">
+            <div className="truncate text-sm font-semibold text-foreground">
+              {emailDisplayAddress}
+            </div>
+            <div className="truncate text-xs text-muted-foreground tabular-nums">
+              上次拉取：{formatOvernightTimestamp(lastPollAt)}
+            </div>
+          </div>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="email-poll-now-btn"
+            disabled={pollingNow || !daemonReady}
+            aria-busy={pollingNow}
+            onClick={() => void handlePollNow()}
+          >
+            <RefreshCwIcon className={cn("size-3", pollingNow && "animate-spin")} />
+            立即拉取
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const emailRoutingSection = (
+    <OvernightSectionCard
+      standalone={standalone}
+      id="email-routing-policy"
+      title="邮箱入站受理与发件人白名单"
+      icon={<ShieldCheckIcon className="size-4" style={PMX_ACCENT_ICON_STYLE} />}
+      className="flex h-full flex-col"
+      headerAction={
+        <Button
+          type="button"
+          size="xs"
+          variant="default"
+          data-testid="email-save-policy-btn"
+          disabled={savingEmailPolicy || !daemonReady}
+          aria-busy={savingEmailPolicy}
+          onClick={() => void handleSaveEmailPolicy()}
+        >
+          <SaveIcon className="size-3.5" />
+          {savingEmailPolicy ? "保存中..." : "保存邮箱策略"}
+        </Button>
+      }
+    >
+      <div data-testid="email-routing-section" className="space-y-4 p-4">
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          此处的邮箱受理策略与发件人白名单完全独立于「夜间工场」：你可以只开邮箱通道让主秘书全天候收发你的私人邮件，而保持夜间代码工场关闭。
+        </p>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-foreground">入站邮件受理模式</span>
+            <ToggleGroup
+              variant="segmented"
+              aria-label="入站邮件受理模式"
+              value={[draft.emailIntakeMode]}
+              onValueChange={(next) => {
+                const val = next[0];
+                if (val === "unified_chief" || val === "factory_tag_only") {
+                  setDraft((prev) => ({ ...prev, emailIntakeMode: val }));
+                }
+              }}
+            >
+              <Toggle value="unified_chief">统一接入主秘书</Toggle>
+              <Toggle value="factory_tag_only">仅 #factory 工场</Toggle>
+            </ToggleGroup>
+            <p className="text-[11px] text-muted-foreground">
+              {draft.emailIntakeMode === "unified_chief"
+                ? "白名单发件人的普通邮件直入主秘书持久对话并自动回邮；开启夜间工场时 #factory 自动立项。"
+                : "仅匹配触发标签的邮件才会受理（需在「夜间工场」面板开启工场才会执行）。"}
+            </p>
+          </div>
+
+          <label className="space-y-1.5">
+            <span className="block text-xs font-medium text-foreground">后台收信轮询间隔（分钟）</span>
+            <Input
+              size="sm"
+              type="number"
+              min={1}
+              max={1440}
+              data-testid="email-poll-interval-input"
+              data-pmx-work-panel-control="1"
+              value={draft.pollIntervalMinutes}
+              onChange={(e) =>
+                setDraft((prev) => ({ ...prev, pollIntervalMinutes: e.target.value }))
+              }
+            />
+            <p className="text-[11px] text-muted-foreground">
+              建议 3–10 分钟；开启邮箱通道后全天候独立轮询，不受夜间工场时间窗口限制。
+            </p>
+          </label>
+        </div>
+
+        <label className="block space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <ShieldAlertIcon className="size-3.5 text-warning" />
+              精确发件人白名单（一行一个个人邮箱地址）
+            </span>
+            <Badge variant={parsedWhitelistCount > 0 ? "success" : "warning"} size="sm">
+              已配置 {parsedWhitelistCount} 个
+            </Badge>
+          </div>
+          <Textarea
+            size="sm"
+            rows={4}
+            data-testid="email-whitelist-textarea"
+            data-pmx-work-panel-control="1"
+            value={draft.allowedSendersText}
+            onChange={(e) =>
+              setDraft((prev) => ({ ...prev, allowedSendersText: e.target.value }))
+            }
+            placeholder={"owner@example.com\nbackup@qq.com"}
+          />
+          <p className="text-[11px] text-muted-foreground">
+            安全红线：默认留空时拦截所有外部邮件；使用个人版 Antigravity 主秘书时严禁填写 *@domain 域通配符。
+          </p>
+        </label>
+      </div>
+    </OvernightSectionCard>
+  );
+
+  const emailInboxSection = (
+    <OvernightSectionCard
+      standalone={standalone}
+      id="email-inbox-history"
+      title="近期入站邮件受理记录"
+      icon={<MailIcon className="size-4" style={PMX_ACCENT_ICON_STYLE} />}
+      className="flex h-full flex-col"
+      headerAction={
+        <Badge variant={emailInboundRuns.length > 0 ? "info" : "secondary"}>
+          {emailInboundRuns.length} 封记录
+        </Badge>
+      }
+    >
+      <div data-testid="email-inbox-section" className="space-y-3 p-4">
+        {emailInboundRuns.length === 0 ? (
+          <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/70 bg-muted/15 px-4 py-8 text-center text-xs text-muted-foreground">
+            <MailIcon className="size-5 opacity-60" aria-hidden="true" />
+            <div className="font-medium text-foreground/85">暂无白名单入站邮件记录</div>
+            <p className="max-w-xs leading-relaxed">
+              完成上方邮箱配置、添加白名单发件人并开启「邮箱通道总开关」后，发给该邮箱的邮件将在此展示受理与回邮状态。
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {emailInboundRuns.slice(0, 12).map((record) => {
+              const badge = formatOvernightRunStatusBadge(record.status);
+              return (
+                <div
+                  key={record.id}
+                  data-pmx-work-panel-card="1"
+                  className="space-y-1.5 rounded-xl border border-border/65 bg-background/55 px-3 py-2.5 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold text-foreground">{record.subject}</div>
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        来自 {record.sender} · {formatOvernightTimestamp(record.createdAt)}
+                      </div>
+                    </div>
+                    <Badge variant={badge.variant} size="sm">
+                      {badge.label}
+                    </Badge>
+                  </div>
+                  {record.oracleSummary ? (
+                    <p className="line-clamp-2 text-[11.5px] leading-relaxed text-muted-foreground">
+                      {record.oracleSummary}
+                    </p>
+                  ) : null}
+                  {record.errorMessage ? (
+                    <p className="text-[11px] text-destructive">{record.errorMessage}</p>
+                  ) : null}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-muted-foreground">
+                    <span>{record.reportSent ? "✓ 已自动回邮" : "等待/未回邮"}</span>
+                    {record.serverThreadId && primaryEnvironmentId ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void navigate({
+                            to: "/$environmentId/$threadId",
+                            params: {
+                              environmentId: primaryEnvironmentId,
+                              threadId: record.serverThreadId!,
+                            },
+                          })
+                        }
+                        className="cursor-pointer font-medium text-primary hover:underline"
+                      >
+                        查看处理会话 →
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </OvernightSectionCard>
   );
 
   const renderMailTestRow = (options: { readonly includeSaveButton: boolean }) => (
@@ -4772,19 +5202,26 @@ function PrismuxOvernightFactoryShell({
             data-testid="prismux-overnight-factory-page"
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
           >
-            {/* Unified Compact Full-Bleed Header Bar: aligned 1:1 with Tasks / Board / Scheduled Tasks */}
+            {/* Unified Compact Full-Bleed Header Bar with Decoupled Email / Factory Mode Switcher */}
             <header className="flex flex-none flex-wrap items-center justify-between gap-2.5 border-b border-border/65 px-4 py-2.5">
               <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                 <span
                   className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg"
                   style={PMX_ACCENT_BADGE_STYLE}
                 >
-                  <MoonStarIcon className="size-4" aria-hidden="true" />
+                  {workspaceViewMode === "email" ? (
+                    <MailIcon className="size-4" aria-hidden="true" />
+                  ) : (
+                    <MoonStarIcon className="size-4" aria-hidden="true" />
+                  )}
                 </span>
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <h1 className="truncate text-sm font-semibold tracking-tight text-foreground">
-                    夜间全自动工场（Overnight Factory）与邮箱绑定
+                    {workspaceViewMode === "email"
+                      ? "邮箱管理中心（Email Channel）"
+                      : "夜间全自动工场（Overnight Factory）"}
                   </h1>
+                  {workspaceModeSwitcher}
                   {statusBadges}
                 </div>
               </div>
@@ -4830,7 +5267,7 @@ function PrismuxOvernightFactoryShell({
                         size="icon-sm"
                         data-testid="overnight-factory-close-button"
                         onClick={() => void navigateToMainApp()}
-                        aria-label="关闭夜间全自动工场"
+                        aria-label="关闭当前工作面板"
                       />
                     }
                   >
@@ -4843,28 +5280,44 @@ function PrismuxOvernightFactoryShell({
               </div>
             </header>
 
-            {/* Full-Bleed Edge-to-Edge Body (Overnight Factory FIRST, Mail Channel full-width below) */}
+            {/* Decoupled Full-Bleed Workspace Body */}
             <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 scrollbar-gutter-both">
-              <div className="flex w-full min-w-0 flex-col gap-4">
-                {alertBanners}
-                {kpiStrip}
-
+              {workspaceViewMode === "email" ? (
                 <div
-                  data-testid="overnight-workbench-grid"
-                  className="grid w-full min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-12"
+                  data-testid="prismux-email-panel"
+                  className="flex w-full min-w-0 flex-col gap-4"
                 >
-                  <div className="flex min-w-0 flex-col xl:col-span-7">{taskWorkbenchSection}</div>
-                  <div className="flex min-w-0 flex-col xl:col-span-5">{runsHistorySection}</div>
+                  {alertBanners}
+                  {emailKpiStrip}
+                  <div data-testid="overnight-mail-band" className="w-full min-w-0">
+                    {mailBindingSection}
+                  </div>
+                  <div className="grid w-full min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-12">
+                    <div className="flex min-w-0 flex-col xl:col-span-7">{emailRoutingSection}</div>
+                    <div className="flex min-w-0 flex-col xl:col-span-5">{emailInboxSection}</div>
+                  </div>
                 </div>
+              ) : (
+                <div
+                  data-testid="prismux-factory-panel"
+                  className="flex w-full min-w-0 flex-col gap-4"
+                >
+                  {alertBanners}
+                  {kpiStrip}
 
-                <div data-testid="overnight-strategy-band" className="w-full min-w-0">
-                  {strategySection}
-                </div>
+                  <div
+                    data-testid="overnight-workbench-grid"
+                    className="grid w-full min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-12"
+                  >
+                    <div className="flex min-w-0 flex-col xl:col-span-7">{taskWorkbenchSection}</div>
+                    <div className="flex min-w-0 flex-col xl:col-span-5">{runsHistorySection}</div>
+                  </div>
 
-                <div data-testid="overnight-mail-band" className="w-full min-w-0">
-                  {mailBindingSection}
+                  <div data-testid="overnight-strategy-band" className="w-full min-w-0">
+                    {strategySection}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </PrismuxStageFrame>
@@ -4886,11 +5339,18 @@ function PrismuxOvernightFactoryShell({
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg"
             style={PMX_ACCENT_BADGE_STYLE}
           >
-            <MoonStarIcon className="size-4" aria-hidden="true" />
+            {workspaceViewMode === "email" ? (
+              <MailIcon className="size-4" aria-hidden="true" />
+            ) : (
+              <MoonStarIcon className="size-4" aria-hidden="true" />
+            )}
           </span>
           <span className="text-sm font-semibold tracking-tight text-foreground">
-            夜间全自动工场（Overnight Factory）与邮箱绑定
+            {workspaceViewMode === "email"
+              ? "邮箱管理中心（Email Channel）"
+              : "夜间全自动工场（Overnight Factory）"}
           </span>
+          {workspaceModeSwitcher}
           {statusBadges}
         </div>
 
@@ -4926,30 +5386,43 @@ function PrismuxOvernightFactoryShell({
         </div>
       </div>
 
-      {alertBanners}
-      {kpiStrip}
+      {workspaceViewMode === "email" ? (
+        <div data-testid="prismux-email-panel" className="flex w-full min-w-0 flex-col gap-5">
+          {alertBanners}
+          {emailKpiStrip}
+          <div data-testid="overnight-mail-band" className="w-full min-w-0">
+            {mailBindingSection}
+          </div>
+          <div className="grid w-full min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-12">
+            <div className="flex min-w-0 flex-col xl:col-span-7">{emailRoutingSection}</div>
+            <div className="flex min-w-0 flex-col xl:col-span-5">{emailInboxSection}</div>
+          </div>
+        </div>
+      ) : (
+        <div data-testid="prismux-factory-panel" className="flex w-full min-w-0 flex-col gap-5">
+          {alertBanners}
+          {kpiStrip}
 
-      <div
-        data-testid="overnight-workbench-grid"
-        className="grid w-full min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-12"
-      >
-        <div className="flex min-w-0 flex-col xl:col-span-7">{taskWorkbenchSection}</div>
-        <div className="flex min-w-0 flex-col xl:col-span-5">{runsHistorySection}</div>
-      </div>
+          <div
+            data-testid="overnight-workbench-grid"
+            className="grid w-full min-w-0 grid-cols-1 items-stretch gap-4 xl:grid-cols-12"
+          >
+            <div className="flex min-w-0 flex-col xl:col-span-7">{taskWorkbenchSection}</div>
+            <div className="flex min-w-0 flex-col xl:col-span-5">{runsHistorySection}</div>
+          </div>
 
-      <div data-testid="overnight-strategy-band" className="w-full min-w-0">
-        {strategySection}
-      </div>
-
-      <div data-testid="overnight-mail-band" className="w-full min-w-0">
-        {mailBindingSection}
-      </div>
+          <div data-testid="overnight-strategy-band" className="w-full min-w-0">
+            {strategySection}
+          </div>
+        </div>
+      )}
     </SettingsPageContainer>
   );
 }
 
 export function PrismuxOvernightFactorySettingsPage({
   standalone,
+  initialViewModeOverride,
   daemonOverride,
   daemonReadyOverride,
   daemonBaseUrlOverride,
@@ -4964,8 +5437,13 @@ export function PrismuxOvernightFactorySettingsPage({
   workspaceOptionsOverride,
   onOpenExternalUrl,
 }: PrismuxOvernightFactorySettingsPageProps = {}) {
-  const pathname = useLocation({ select: (loc) => loc.pathname });
-  const isStandaloneWorkPanel = standalone ?? pathname === "/overnight-factory";
+  const locationInfo = useLocation({
+    select: (loc) => ({ pathname: loc.pathname, hash: loc.hash }),
+  });
+  const isStandaloneWorkPanel = standalone ?? locationInfo.pathname === "/overnight-factory";
+  const resolvedInitialViewMode: OvernightWorkspaceViewMode =
+    initialViewModeOverride ??
+    (locationInfo.hash.replace(/^#/, "").toLowerCase() === "email" ? "email" : "factory");
   const runtime = useOptionalPrismuxRuntime();
   const projects = useProjects();
   const liveServerProviders = useAtomValue(primaryServerProvidersAtom);
@@ -4992,6 +5470,7 @@ export function PrismuxOvernightFactorySettingsPage({
   return (
     <PrismuxOvernightFactoryShell
       standalone={isStandaloneWorkPanel}
+      initialViewMode={resolvedInitialViewMode}
       daemon={daemon}
       daemonReady={daemonReady}
       daemonBaseUrl={daemonBaseUrl}

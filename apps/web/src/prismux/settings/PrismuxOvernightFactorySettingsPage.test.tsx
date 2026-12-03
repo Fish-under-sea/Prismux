@@ -34,6 +34,7 @@ import {
   GMAIL_OAUTH_TUTORIAL_STEPS,
   OVERNIGHT_MAIL_PRESETS,
   applyOvernightMailPreset,
+  buildOvernightEmailPolicySavePayload,
   buildOvernightLiveProviderOptions,
   buildOvernightMailSavePayload,
   buildOvernightModelOptions,
@@ -557,14 +558,29 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     expect(parseAllowedSendersInput("a@b.com; c@d.com, a@b.com")).toEqual(["a@b.com", "c@d.com"]);
   });
 
-  it("defaults embedded unconfigured channels to collapsed while standalone workbench renders full-bleed with Generic IMAP/SMTP expanded", () => {
+  it("decouples Email Management and Nightly Factory panels cleanly with independent switches, top mode tabs, and full-bleed layouts", () => {
     const emptySnap = makeSnapshot();
     expect(shouldDefaultExpandMailChannel(emptySnap, false)).toBe(false);
     expect(shouldDefaultExpandMailChannel(emptySnap, true)).toBe(true);
     expect(shouldDefaultExpandStrategy(emptySnap)).toBe(false);
 
-    // Embedded settings view keeps collapsed default when unconfigured
-    const collapsedHtml = renderToStaticMarkup(
+    // Email policy save payload is strictly decoupled from Nightly Factory `enabled`
+    const emailOnlyPayload = buildOvernightEmailPolicySavePayload({
+      ...createDefaultOvernightDraft(),
+      emailEnabled: true,
+      enabled: false,
+      emailIntakeMode: "unified_chief",
+      allowedSendersText: "Boss@QQ.com\nboss@qq.com",
+      pollIntervalMinutes: "3",
+    });
+    expect(emailOnlyPayload.emailEnabled).toBe(true);
+    expect(emailOnlyPayload.enabled).toBeUndefined();
+    expect(emailOnlyPayload.strategy?.emailIntakeMode).toBe("unified_chief");
+    expect(emailOnlyPayload.strategy?.allowedSenders).toEqual(["boss@qq.com"]);
+    expect(emailOnlyPayload.strategy?.pollIntervalMinutes).toBe(3);
+
+    // Default embedded Factory view renders decoupled Factory panel + mode switcher without raw mail form
+    const factoryEmbeddedHtml = renderToStaticMarkup(
       <PrismuxOvernightFactorySettingsPage
         daemonReadyOverride
         serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
@@ -575,19 +591,21 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
         workspaceOptionsOverride={[]}
       />,
     );
-    expect(collapsedHtml).toContain("夜间全自动工场（Overnight Factory）与邮箱绑定");
-    expect(collapsedHtml).toContain("通道未配置（已折叠）");
-    expect(collapsedHtml).toContain("默认关闭 · 待命");
-    expect(collapsedHtml).toContain("凭据 0600 加密密封");
-    expect(collapsedHtml).toContain("立即拉取邮件");
-    expect(collapsedHtml).not.toContain('data-testid="overnight-imap-form"');
-    expect(collapsedHtml).not.toContain('data-testid="overnight-whitelist-textarea"');
+    expect(factoryEmbeddedHtml).toContain("夜间全自动工场（Overnight Factory）");
+    expect(factoryEmbeddedHtml).toContain('data-testid="prismux-factory-panel"');
+    expect(factoryEmbeddedHtml).toContain('data-testid="workspace-tab-email"');
+    expect(factoryEmbeddedHtml).toContain('data-testid="workspace-tab-factory"');
+    expect(factoryEmbeddedHtml).toContain('data-testid="factory-goto-email-btn"');
+    expect(factoryEmbeddedHtml).toContain("默认关闭 · 待命");
+    expect(factoryEmbeddedHtml).toContain("凭据 0600 加密密封");
+    expect(factoryEmbeddedHtml).not.toContain('data-testid="overnight-imap-form"');
+    expect(factoryEmbeddedHtml).not.toContain('data-testid="overnight-whitelist-textarea"');
 
-    // Standalone `/overnight-factory` full-bleed workbench removes narrow max-w-5xl, shows KPI strip,
-    // 2-column xl:grid-cols-12 layout, and expands Generic IMAP/SMTP immediately with IMAP toggle FIRST
-    const standaloneHtml = renderToStaticMarkup(
+    // Standalone Factory panel renders full-bleed KPI strip + 12-col workbench + strategy band
+    const standaloneFactoryHtml = renderToStaticMarkup(
       <PrismuxOvernightFactorySettingsPage
         standalone
+        initialViewModeOverride="factory"
         daemonReadyOverride
         daemonBaseUrlOverride="http://127.0.0.1:47777"
         serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
@@ -598,23 +616,45 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
         workspaceOptionsOverride={[]}
       />,
     );
-    expect(standaloneHtml).not.toContain("max-w-5xl");
-    expect(standaloneHtml).toContain('data-testid="overnight-kpi-strip"');
-    expect(standaloneHtml).toContain('data-testid="overnight-workbench-grid"');
-    expect(standaloneHtml).toContain('data-testid="overnight-strategy-band"');
-    expect(standaloneHtml).toContain("xl:grid-cols-12");
-    expect(standaloneHtml).toContain("xl:col-span-7");
-    expect(standaloneHtml).toContain("xl:col-span-5");
-    expect(standaloneHtml).not.toContain('data-testid="overnight-header-poll-now-btn"');
-    expect(standaloneHtml).toContain('data-testid="overnight-poll-now-btn"');
-    expect(
-      (standaloneHtml.match(/data-testid="overnight-(?:header-)?poll-now-btn"/g) ?? []).length,
-    ).toBe(1);
-    expect(standaloneHtml).toContain('data-testid="overnight-imap-form"');
-    expect(standaloneHtml).toContain("谷歌邮箱 (Gmail)");
+    expect(standaloneFactoryHtml).not.toContain("max-w-5xl");
+    expect(standaloneFactoryHtml).toContain('data-testid="prismux-factory-panel"');
+    expect(standaloneFactoryHtml).toContain('data-testid="overnight-kpi-strip"');
+    expect(standaloneFactoryHtml).toContain('data-testid="overnight-workbench-grid"');
+    expect(standaloneFactoryHtml).toContain('data-testid="overnight-strategy-band"');
+    expect(standaloneFactoryHtml).toContain("xl:grid-cols-12");
+    expect(standaloneFactoryHtml).toContain("xl:col-span-7");
+    expect(standaloneFactoryHtml).toContain("xl:col-span-5");
+    expect(standaloneFactoryHtml).not.toContain('data-testid="overnight-mail-band"');
 
-    const imapTogglePos = standaloneHtml.indexOf('data-testid="overnight-mode-imap"');
-    const gmailTogglePos = standaloneHtml.indexOf('data-testid="overnight-mode-gmail"');
+    // Standalone Email panel renders decoupled Email Management Center with independent switch + IMAP first
+    const emailOnlySnap = makeSnapshot({ emailEnabled: true, enabled: false });
+    const standaloneEmailHtml = renderToStaticMarkup(
+      <PrismuxOvernightFactorySettingsPage
+        standalone
+        initialViewModeOverride="email"
+        daemonReadyOverride
+        daemonBaseUrlOverride="http://127.0.0.1:47777"
+        serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
+        settingsOverride={null}
+        waiverOverride={UNSIGNED_WAIVER}
+        initialSnapshotOverride={emailOnlySnap}
+        initialRunsOverride={[]}
+        workspaceOptionsOverride={[]}
+      />,
+    );
+    expect(standaloneEmailHtml).toContain("邮箱管理中心");
+    expect(standaloneEmailHtml).toContain('data-testid="prismux-email-panel"');
+    expect(standaloneEmailHtml).toContain('data-testid="email-enabled-switch"');
+    expect(standaloneEmailHtml).toContain('data-testid="email-routing-section"');
+    expect(standaloneEmailHtml).toContain('data-testid="email-inbox-section"');
+    expect(standaloneEmailHtml).not.toContain('data-testid="overnight-header-poll-now-btn"');
+    expect(standaloneEmailHtml).toContain('data-testid="email-poll-now-btn"');
+    expect(standaloneEmailHtml).toContain('data-testid="overnight-imap-form"');
+    expect(standaloneEmailHtml).toContain("谷歌邮箱 (Gmail)");
+    expect(standaloneEmailHtml).not.toContain('data-testid="overnight-task-workbench"');
+
+    const imapTogglePos = standaloneEmailHtml.indexOf('data-testid="overnight-mode-imap"');
+    const gmailTogglePos = standaloneEmailHtml.indexOf('data-testid="overnight-mode-gmail"');
     expect(imapTogglePos).toBeGreaterThan(-1);
     expect(gmailTogglePos).toBeGreaterThan(imapTogglePos);
   });
@@ -640,6 +680,7 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     const html = renderToStaticMarkup(
       <PrismuxOvernightFactorySettingsPage
         standalone
+        initialViewModeOverride="email"
         daemonReadyOverride
         serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
         settingsOverride={null}
@@ -655,10 +696,11 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     expect(html).toContain("直达生成应用专用密码");
   });
 
-  it("renders live-only providers (deduplicated dsh whale, zero OMP, grayed-out AGY with red 需签署免责), live models, Gmail OAuth2 tutorial & run history", () => {
+  it("renders live-only providers (deduplicated dsh whale, zero OMP, AGY compliance & 4-layer circuit breaker), live models, Gmail OAuth2 tutorial & run history across decoupled views", () => {
     const configuredImapSnap = makeSnapshot(
       {
         enabled: true,
+        emailEnabled: true,
         mode: "imap",
         imapSmtp: {
           preset: "qq",
@@ -732,9 +774,10 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
       },
     ];
 
-    const imapHtml = renderToStaticMarkup(
+    const emailImapHtml = renderToStaticMarkup(
       <PrismuxOvernightFactorySettingsPage
         standalone
+        initialViewModeOverride="email"
         daemonReadyOverride
         serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
         settingsOverride={null}
@@ -744,53 +787,67 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
         workspaceOptionsOverride={[{ title: "Prismux", cwd: "D:\\Fish-code\\AGY\\Prismux" }]}
       />,
     );
-    expect(imapHtml).toContain('data-testid="overnight-imap-form"');
-    expect(imapHtml).toContain("谷歌邮箱 (Gmail)");
-    expect(imapHtml).toContain("QQ 邮箱");
-    expect(imapHtml).toContain("Agent 邮箱");
-    expect(imapHtml).toContain("Outlook / Exchange");
-    expect(imapHtml).toContain("网易邮箱（163 / 126）");
-    expect(imapHtml).toContain("自定义");
+    expect(emailImapHtml).toContain('data-testid="overnight-imap-form"');
+    expect(emailImapHtml).toContain("谷歌邮箱 (Gmail)");
+    expect(emailImapHtml).toContain("QQ 邮箱");
+    expect(emailImapHtml).toContain("Agent 邮箱");
+    expect(emailImapHtml).toContain("Outlook / Exchange");
+    expect(emailImapHtml).toContain("网易邮箱（163 / 126）");
+    expect(emailImapHtml).toContain("自定义");
     const presetOrder = ["gmail", "qq", "agent_mail", "outlook", "netease", "custom"] as const;
     const presetPositions = presetOrder.map((id) =>
-      imapHtml.indexOf(`data-testid="overnight-preset-${id}"`),
+      emailImapHtml.indexOf(`data-testid="overnight-preset-${id}"`),
     );
     expect(presetPositions.every((pos) => pos > -1)).toBe(true);
     for (let i = 1; i < presetPositions.length; i += 1) {
       expect(presetPositions[i]!).toBeGreaterThan(presetPositions[i - 1]!);
     }
+    expect(emailImapHtml).toContain("已密封保存");
+    expect(emailImapHtml).toContain("保存邮箱配置");
+    expect(emailImapHtml).toContain("测试收发连通性");
+    expect(emailImapHtml).toContain("发送测试早报");
+
+    const factoryHtml = renderToStaticMarkup(
+      <PrismuxOvernightFactorySettingsPage
+        standalone
+        initialViewModeOverride="factory"
+        daemonReadyOverride
+        serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
+        settingsOverride={null}
+        waiverOverride={UNSIGNED_WAIVER}
+        initialSnapshotOverride={configuredImapSnap}
+        initialRunsOverride={sampleRuns}
+        workspaceOptionsOverride={[{ title: "Prismux", cwd: "D:\\Fish-code\\AGY\\Prismux" }]}
+      />,
+    );
 
     // Live providers: deduplicated DeepSeek Harness (dsh) with blue whale #4176E6 SVG, zero OMP, zero disabled Claude Code
-    const dshPillMatches = imapHtml.match(/data-testid="overnight-provider-dsh"/g) ?? [];
+    const dshPillMatches = factoryHtml.match(/data-testid="overnight-provider-dsh"/g) ?? [];
     expect(dshPillMatches).toHaveLength(1);
-    expect(imapHtml).toContain("DeepSeek Harness (dsh)");
-    expect(imapHtml).toContain("#4176E6");
-    expect(imapHtml).not.toContain('data-testid="overnight-provider-omp"');
-    expect(imapHtml).not.toContain("OMP");
-    expect(imapHtml).not.toContain('data-testid="overnight-provider-claude-code"');
+    expect(factoryHtml).toContain("DeepSeek Harness (dsh)");
+    expect(factoryHtml).toContain("#4176E6");
+    expect(factoryHtml).not.toContain('data-testid="overnight-provider-omp"');
+    expect(factoryHtml).not.toContain("OMP");
+    expect(factoryHtml).not.toContain('data-testid="overnight-provider-claude-code"');
 
     // Antigravity pill is unlocked for single-user official agy + Gemini with 4-layer circuit breaker
-    expect(imapHtml).toContain('data-testid="overnight-provider-antigravity"');
-    expect(imapHtml).toContain('data-testid="overnight-provider-antigravity-exempt-badge"');
-    expect(imapHtml).toContain("Gemini 免签");
-    expect(imapHtml).toContain('data-testid="overnight-circuit-breaker-card"');
-    expect(imapHtml).toContain('data-testid="overnight-reset-circuit-breaker-btn"');
-    expect(imapHtml).toContain('data-testid="overnight-cb-timeout-input"');
+    expect(factoryHtml).toContain('data-testid="overnight-provider-antigravity"');
+    expect(factoryHtml).toContain('data-testid="overnight-provider-antigravity-exempt-badge"');
+    expect(factoryHtml).toContain("Gemini 免签");
+    expect(factoryHtml).toContain('data-testid="overnight-circuit-breaker-card"');
+    expect(factoryHtml).toContain('data-testid="overnight-reset-circuit-breaker-btn"');
+    expect(factoryHtml).toContain('data-testid="overnight-cb-timeout-input"');
 
     // Live model selector synced with DeepSeek Harness (dsh)
-    expect(imapHtml).toContain('data-testid="overnight-agent-model-select"');
-    expect(imapHtml).toContain("DeepSeek Reasoner");
-    expect(imapHtml).toContain("已同步 DeepSeek Harness (dsh) 的 2 个实时配置模型");
+    expect(factoryHtml).toContain('data-testid="overnight-agent-model-select"');
+    expect(factoryHtml).toContain("DeepSeek Reasoner");
+    expect(factoryHtml).toContain("已同步 DeepSeek Harness (dsh) 的 2 个实时配置模型");
 
-    expect(imapHtml).toContain("已密封保存");
-    expect(imapHtml).toContain("保存邮箱配置");
-    expect(imapHtml).toContain("测试收发连通性");
-    expect(imapHtml).toContain("发送测试早报");
-    expect(imapHtml).toContain("Oracle 只读挑刺审校");
-    expect(imapHtml).toContain("安全保护：仅提交本地隔离 Worktree 分支");
-    expect(imapHtml).toContain("factory/1124-dark-contrast");
-    expect(imapHtml).toContain("审查分支");
-    expect(imapHtml).toContain("白名单拦截");
+    expect(factoryHtml).toContain("Oracle 只读挑刺审校");
+    expect(factoryHtml).toContain("安全保护：仅提交本地隔离 Worktree 分支");
+    expect(factoryHtml).toContain("factory/1124-dark-contrast");
+    expect(factoryHtml).toContain("审查分支");
+    expect(factoryHtml).toContain("白名单拦截");
 
     // Saved AGY + third-party Claude model & wildcard sender renders compliance warning strip, wildcard alert, and circuit breaker live status
     const agyThirdPartyAndWildcardSnap: DaemonOvernightConfigSnapshot = {
@@ -834,6 +891,7 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     const agyThirdPartyHtml = renderToStaticMarkup(
       <PrismuxOvernightFactorySettingsPage
         standalone
+        initialViewModeOverride="factory"
         daemonReadyOverride
         serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
         settingsOverride={null}
@@ -861,6 +919,7 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     const noProvidersHtml = renderToStaticMarkup(
       <PrismuxOvernightFactorySettingsPage
         standalone
+        initialViewModeOverride="factory"
         daemonReadyOverride
         serverProvidersOverride={[]}
         settingsOverride={null}
@@ -876,8 +935,7 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     expect(noProvidersHtml).toContain("前往配置智能体");
     expect(noProvidersHtml).not.toContain('data-testid="overnight-provider-codex"');
 
-    // Unconnected Gmail OAuth2 mode opens interactive 5-step tutorial by default, shows direct quick-jump links,
-    // quick-switch button to Generic Gmail IMAP, and live Daemon callback URL (never literal `<daemonPort>`).
+    // Unconnected Gmail OAuth2 mode opens interactive 5-step tutorial by default in Email panel
     const unconnectedGmailSnap = makeSnapshot({
       mode: "gmail-oauth2",
       gmail: {
@@ -891,6 +949,7 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     const unconnectedGmailHtml = renderToStaticMarkup(
       <PrismuxOvernightFactorySettingsPage
         standalone
+        initialViewModeOverride="email"
         daemonReadyOverride
         daemonBaseUrlOverride="http://127.0.0.1:43999"
         serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
@@ -934,6 +993,7 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     const connectedGmailHtml = renderToStaticMarkup(
       <PrismuxOvernightFactorySettingsPage
         standalone
+        initialViewModeOverride="email"
         daemonReadyOverride
         serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
         settingsOverride={null}
@@ -952,7 +1012,7 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     expect(connectedGmailHtml).toContain("Refresh Token 已密封保存");
   });
 
-  it("displays Agent Mail ready/configured badge immediately on live probe, renders outbound failure hint, task queue workbench, live run logs/cancel controls, and full-width settings container", () => {
+  it("displays Agent Mail ready/configured badge in Email panel, task queue workbench & live run logs in Factory panel, and full-width settings container", () => {
     const autoDetectedAgentSnap: DaemonOvernightConfigSnapshot = {
       ...makeSnapshot(),
       agentMail: {
@@ -1069,9 +1129,10 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
       },
     ];
 
-    // Embedded `/settings/overnight-factory` view uses full-width container (max-w-none)
-    const embeddedHtml = renderToStaticMarkup(
+    // Embedded Email view uses full-width container and auto-collapses verified Agent Mail cleanly
+    const embeddedEmailHtml = renderToStaticMarkup(
       <PrismuxOvernightFactorySettingsPage
+        initialViewModeOverride="email"
         daemonReadyOverride
         serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
         settingsOverride={null}
@@ -1082,51 +1143,56 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
         workspaceOptionsOverride={[{ title: "Prismux", cwd: "D:\\Fish-code\\AGY\\Prismux" }]}
       />,
     );
+    expect(embeddedEmailHtml).toContain("max-w-none");
+    expect(embeddedEmailHtml).not.toContain("max-w-5xl");
+    expect(embeddedEmailHtml).toContain("Agent 邮箱已配置 · fishundersea@agent.qq.com");
+    expect(embeddedEmailHtml).toContain("Agent 邮箱已验证");
+    expect(embeddedEmailHtml).toContain('data-mail-view-mode="agent_mail_verified_compact"');
+    expect(embeddedEmailHtml).toContain('data-testid="overnight-agent-mail-verified-summary"');
+    expect(embeddedEmailHtml).toContain("agently-cli 已安装 v1.0.18");
+    expect(embeddedEmailHtml).toContain("日发信额度 50");
+    expect(embeddedEmailHtml).toContain("展开配置 / 切换邮箱");
+    expect(embeddedEmailHtml).toContain('data-testid="overnight-redetect-env-btn"');
+    expect(embeddedEmailHtml).toContain('data-testid="overnight-mail-test-row"');
+    expect(embeddedEmailHtml).toContain('data-testid="overnight-test-mail-btn"');
+    expect(embeddedEmailHtml).toContain('data-testid="overnight-send-report-btn"');
+    expect(embeddedEmailHtml).toContain('data-testid="overnight-test-recipient-input"');
+    expect(embeddedEmailHtml).not.toContain('data-testid="overnight-connection-checklist"');
+    expect(embeddedEmailHtml).not.toContain('data-testid="overnight-mailbox-presets-grid"');
+    expect(embeddedEmailHtml).not.toContain('data-testid="overnight-agent-mail-card"');
+    expect(embeddedEmailHtml).not.toContain('data-testid="overnight-save-mail-btn"');
+    expect(embeddedEmailHtml).toContain('data-testid="overnight-outbound-hint"');
+    expect(embeddedEmailHtml).toContain("请检查授权码或重新完成 OAuth 授权。");
 
-    // Full-width settings layout (no narrow max-w-5xl / max-w-4xl)
-    expect(embeddedHtml).toContain("max-w-none");
-    expect(embeddedHtml).not.toContain("max-w-5xl");
-
-    // Live Agent Mail auto-collapses original onboarding wizard into compact verified summary + test-only pathway
-    expect(embeddedHtml).toContain("Agent 邮箱已配置 · fishundersea@agent.qq.com");
-    expect(embeddedHtml).toContain("已配置 · 已就绪");
-    expect(embeddedHtml).toContain('data-mail-view-mode="agent_mail_verified_compact"');
-    expect(embeddedHtml).toContain('data-testid="overnight-agent-mail-verified-summary"');
-    expect(embeddedHtml).toContain("agently-cli 已安装 v1.0.18");
-    expect(embeddedHtml).toContain("日发信额度 50");
-    expect(embeddedHtml).toContain("展开配置 / 切换邮箱");
-    expect(embeddedHtml).toContain('data-testid="overnight-redetect-env-btn"');
-    expect(embeddedHtml).toContain('data-testid="overnight-mail-test-row"');
-    expect(embeddedHtml).toContain('data-testid="overnight-test-mail-btn"');
-    expect(embeddedHtml).toContain('data-testid="overnight-send-report-btn"');
-    expect(embeddedHtml).toContain('data-testid="overnight-test-recipient-input"');
-
-    // Original onboarding/preset wizard & save button are hidden while auto-collapsed
-    expect(embeddedHtml).not.toContain('data-testid="overnight-connection-checklist"');
-    expect(embeddedHtml).not.toContain('data-testid="overnight-mailbox-presets-grid"');
-    expect(embeddedHtml).not.toContain('data-testid="overnight-agent-mail-card"');
-    expect(embeddedHtml).not.toContain('data-testid="overnight-save-mail-btn"');
-
-    // Outbound failure hint still rendered cleanly beneath the compact test bar
-    expect(embeddedHtml).toContain('data-testid="overnight-outbound-hint"');
-    expect(embeddedHtml).toContain("请检查授权码或重新完成 OAuth 授权。");
-
-    // End-to-end Task Queue & Immediate Run workbench rendered
-    expect(embeddedHtml).toContain('data-testid="overnight-task-workbench"');
-    expect(embeddedHtml).toContain('data-testid="overnight-run-now-btn"');
-    expect(embeddedHtml).toContain('data-testid="overnight-create-task-btn"');
-    expect(embeddedHtml).toContain('data-testid="overnight-task-row"');
-    expect(embeddedHtml).toContain("夜间回归测试修复");
-
-    // Live running task shows stage badge, auto-expanded logs, and cancel button
-    expect(embeddedHtml).toContain('data-testid="overnight-run-stage-badge"');
-    expect(embeddedHtml).toContain("代理编码中");
-    expect(embeddedHtml).toContain('data-testid="overnight-run-logs"');
-    expect(embeddedHtml).toContain("已创建隔离 Git Worktree 分支 factory/1126-fix-tests");
-    expect(embeddedHtml).toContain('data-testid="overnight-run-cancel-btn"');
+    // Embedded Factory view renders Task Queue & Live Running logs cleanly with full-width layout
+    const embeddedFactoryHtml = renderToStaticMarkup(
+      <PrismuxOvernightFactorySettingsPage
+        initialViewModeOverride="factory"
+        daemonReadyOverride
+        serverProvidersOverride={SAMPLE_LIVE_PROVIDERS}
+        settingsOverride={null}
+        waiverOverride={UNSIGNED_WAIVER}
+        initialSnapshotOverride={autoDetectedAgentSnap}
+        initialRunsOverride={liveRuns}
+        initialTasksOverride={sampleTasks}
+        workspaceOptionsOverride={[{ title: "Prismux", cwd: "D:\\Fish-code\\AGY\\Prismux" }]}
+      />,
+    );
+    expect(embeddedFactoryHtml).toContain("max-w-none");
+    expect(embeddedFactoryHtml).not.toContain("max-w-5xl");
+    expect(embeddedFactoryHtml).toContain('data-testid="overnight-task-workbench"');
+    expect(embeddedFactoryHtml).toContain('data-testid="overnight-run-now-btn"');
+    expect(embeddedFactoryHtml).toContain('data-testid="overnight-create-task-btn"');
+    expect(embeddedFactoryHtml).toContain('data-testid="overnight-task-row"');
+    expect(embeddedFactoryHtml).toContain("夜间回归测试修复");
+    expect(embeddedFactoryHtml).toContain('data-testid="overnight-run-stage-badge"');
+    expect(embeddedFactoryHtml).toContain("代理编码中");
+    expect(embeddedFactoryHtml).toContain('data-testid="overnight-run-logs"');
+    expect(embeddedFactoryHtml).toContain("已创建隔离 Git Worktree 分支 factory/1126-fix-tests");
+    expect(embeddedFactoryHtml).toContain('data-testid="overnight-run-cancel-btn"');
   });
 
-  it("places Overnight Factory workbench & strategy ahead of mail channel in both standalone and settings views, keeps test buttons & recipient input on one row, and expands Agent Mail setup on demand", () => {
+  it("keeps Email Management & Nightly Factory cleanly separated, keeps test buttons & recipient input on one row, and expands Agent Mail setup on demand", () => {
     const verifiedAgentSnap: DaemonOvernightConfigSnapshot = {
       ...makeSnapshot(),
       agentMail: {
@@ -1184,35 +1250,6 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
         />,
       );
 
-    // 1. Standalone verified Agent Mail: Overnight Factory FIRST, Mail auto-collapsed with test-only row
-    const standaloneVerifiedHtml = renderPage({
-      standalone: true,
-      initialSnapshotOverride: verifiedAgentSnap,
-    });
-    expect(standaloneVerifiedHtml).toContain('data-mail-view-mode="agent_mail_verified_compact"');
-    expect(standaloneVerifiedHtml).toContain('data-testid="overnight-agent-mail-verified-summary"');
-    expect(standaloneVerifiedHtml).toContain("复制邮箱");
-    expect(standaloneVerifiedHtml).toContain("展开配置 / 切换邮箱");
-    expect(standaloneVerifiedHtml).not.toContain('data-testid="overnight-mailbox-presets-grid"');
-    expect(standaloneVerifiedHtml).not.toContain('data-testid="overnight-agent-mail-card"');
-    expect(standaloneVerifiedHtml).not.toContain('data-testid="overnight-save-mail-btn"');
-
-    // Overnight Factory workbench, runs & strategy MUST all precede mail section (never squeezed below email wall)
-    const standaloneTaskPos = standaloneVerifiedHtml.indexOf(
-      'data-testid="overnight-task-workbench"',
-    );
-    const standaloneRunsPos = standaloneVerifiedHtml.indexOf(
-      'data-testid="overnight-runs-section"',
-    );
-    const standaloneStrategyPos = standaloneVerifiedHtml.indexOf(
-      'data-testid="overnight-strategy-section"',
-    );
-    const standaloneMailPos = standaloneVerifiedHtml.indexOf('data-testid="overnight-mail-band"');
-    expect(standaloneTaskPos).toBeGreaterThan(-1);
-    expect(standaloneRunsPos).toBeGreaterThan(standaloneTaskPos);
-    expect(standaloneStrategyPos).toBeGreaterThan(standaloneRunsPos);
-    expect(standaloneMailPos).toBeGreaterThan(standaloneStrategyPos);
-
     // Helper to extract the exact balanced <div>...</div> for a given data-testid
     const extractDivByTestId = (html: string, testId: string): string => {
       const marker = `data-testid="${testId}"`;
@@ -1240,22 +1277,53 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
       throw new Error(`Unclosed div for ${testId}`);
     };
 
+    // 1. Standalone Factory view: Workbench -> Runs -> Strategy, companion Email KPI links to Email Management without embedding mail setup
+    const standaloneFactoryHtml = renderPage({
+      standalone: true,
+      initialViewModeOverride: "factory",
+      initialSnapshotOverride: verifiedAgentSnap,
+    });
+    const standaloneTaskPos = standaloneFactoryHtml.indexOf('data-testid="overnight-task-workbench"');
+    const standaloneRunsPos = standaloneFactoryHtml.indexOf('data-testid="overnight-runs-section"');
+    const standaloneStrategyPos = standaloneFactoryHtml.indexOf(
+      'data-testid="overnight-strategy-section"',
+    );
+    expect(standaloneTaskPos).toBeGreaterThan(-1);
+    expect(standaloneRunsPos).toBeGreaterThan(standaloneTaskPos);
+    expect(standaloneStrategyPos).toBeGreaterThan(standaloneRunsPos);
+    expect(standaloneFactoryHtml).not.toContain('data-testid="overnight-mail-band"');
+    expect(standaloneFactoryHtml).toContain('data-testid="factory-goto-email-btn"');
+
     const standaloneWorkbenchSlice = extractDivByTestId(
-      standaloneVerifiedHtml,
+      standaloneFactoryHtml,
       "overnight-workbench-grid",
     );
     expect(standaloneWorkbenchSlice).not.toContain('data-testid="overnight-strategy-section"');
-    const standaloneStrategyBandPos = standaloneVerifiedHtml.indexOf(
-      'data-testid="overnight-strategy-band"',
+    expect(standaloneFactoryHtml.indexOf('data-testid="overnight-strategy-band"')).toBeGreaterThan(
+      standaloneFactoryHtml.indexOf('data-testid="overnight-workbench-grid"'),
     );
-    const standaloneWorkbenchGridPos = standaloneVerifiedHtml.indexOf(
-      'data-testid="overnight-workbench-grid"',
-    );
-    expect(standaloneStrategyBandPos).toBeGreaterThan(standaloneWorkbenchGridPos);
-    expect(standaloneMailPos).toBeGreaterThan(standaloneStrategyBandPos);
 
-    // 2. Test buttons and recipient input MUST live inside the SAME horizontal flex row (input on right)
-    const testRowSlice = extractDivByTestId(standaloneVerifiedHtml, "overnight-mail-test-row");
+    // 2. Standalone Email view with verified Agent Mail: auto-collapsed summary + horizontal test row + routing & inbox
+    const standaloneEmailVerifiedHtml = renderPage({
+      standalone: true,
+      initialViewModeOverride: "email",
+      initialSnapshotOverride: verifiedAgentSnap,
+    });
+    expect(standaloneEmailVerifiedHtml).toContain(
+      'data-mail-view-mode="agent_mail_verified_compact"',
+    );
+    expect(standaloneEmailVerifiedHtml).toContain(
+      'data-testid="overnight-agent-mail-verified-summary"',
+    );
+    expect(standaloneEmailVerifiedHtml).toContain("复制邮箱");
+    expect(standaloneEmailVerifiedHtml).toContain("展开配置 / 切换邮箱");
+    expect(standaloneEmailVerifiedHtml).not.toContain('data-testid="overnight-mailbox-presets-grid"');
+    expect(standaloneEmailVerifiedHtml).not.toContain('data-testid="overnight-agent-mail-card"');
+    expect(standaloneEmailVerifiedHtml).not.toContain('data-testid="overnight-save-mail-btn"');
+    expect(standaloneEmailVerifiedHtml).toContain('data-testid="email-routing-section"');
+    expect(standaloneEmailVerifiedHtml).toContain('data-testid="email-inbox-section"');
+
+    const testRowSlice = extractDivByTestId(standaloneEmailVerifiedHtml, "overnight-mail-test-row");
     expect(testRowSlice).toContain("flex flex-wrap items-center");
     const testMailBtnPos = testRowSlice.indexOf('data-testid="overnight-test-mail-btn"');
     const sendReportBtnPos = testRowSlice.indexOf('data-testid="overnight-send-report-btn"');
@@ -1267,9 +1335,9 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     expect(recipientInputPos).toBeGreaterThan(recipientGroupPos);
 
     // 3. Expanding verified Agent Mail (`initialMailSetupExpandedOverride`) reveals full setup/presets
-    // while keeping Overnight Factory FIRST and keeping save + test buttons + recipient on ONE row
     const standaloneExpandedHtml = renderPage({
       standalone: true,
+      initialViewModeOverride: "email",
       initialSnapshotOverride: verifiedAgentSnap,
       initialMailSetupExpandedOverride: true,
     });
@@ -1279,9 +1347,6 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     expect(standaloneExpandedHtml).toContain('data-testid="overnight-agent-mail-card"');
     expect(standaloneExpandedHtml).toContain('data-testid="overnight-save-mail-btn"');
     expect(standaloneExpandedHtml).toContain("收起配置");
-    expect(standaloneExpandedHtml.indexOf('data-testid="overnight-task-workbench"')).toBeLessThan(
-      standaloneExpandedHtml.indexOf('data-testid="overnight-mail-band"'),
-    );
     const expandedRowSlice = extractDivByTestId(standaloneExpandedHtml, "overnight-mail-test-row");
     expect(expandedRowSlice).toContain("flex flex-wrap items-center");
     const saveBtnPos = expandedRowSlice.indexOf('data-testid="overnight-save-mail-btn"');
@@ -1295,9 +1360,10 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     expect(expSendBtnPos).toBeGreaterThan(expTestBtnPos);
     expect(expRecipientPos).toBeGreaterThan(expSendBtnPos);
 
-    // 4. Unverified Agent Mail starts expanded cleanly in both standalone & embedded settings
+    // 4. Unverified Agent Mail starts expanded cleanly in Email panel
     const unverifiedStandaloneHtml = renderPage({
       standalone: true,
+      initialViewModeOverride: "email",
       initialSnapshotOverride: unverifiedAgentSnap,
     });
     expect(unverifiedStandaloneHtml).toContain('data-mail-view-mode="expanded_setup"');
@@ -1306,28 +1372,22 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
       'data-testid="overnight-agent-mail-verified-summary"',
     );
 
-    // 5. Embedded settings view uses full-width 12-col workbench FIRST and Mail band below
-    const embeddedVerifiedHtml = renderPage({
+    // 5. Embedded settings Factory & Email views both use full-width 12-col layout
+    const embeddedFactoryHtml = renderPage({
       standalone: false,
+      initialViewModeOverride: "factory",
       initialSnapshotOverride: verifiedAgentSnap,
     });
-    expect(embeddedVerifiedHtml).toContain("max-w-none");
-    expect(embeddedVerifiedHtml).toContain('data-testid="overnight-workbench-grid"');
-    expect(embeddedVerifiedHtml).toContain('data-testid="overnight-strategy-band"');
-    expect(embeddedVerifiedHtml).toContain("xl:grid-cols-12");
-    expect(extractDivByTestId(embeddedVerifiedHtml, "overnight-workbench-grid")).not.toContain(
+    expect(embeddedFactoryHtml).toContain("max-w-none");
+    expect(embeddedFactoryHtml).toContain('data-testid="overnight-workbench-grid"');
+    expect(embeddedFactoryHtml).toContain('data-testid="overnight-strategy-band"');
+    expect(embeddedFactoryHtml).toContain("xl:grid-cols-12");
+    expect(extractDivByTestId(embeddedFactoryHtml, "overnight-workbench-grid")).not.toContain(
       'data-testid="overnight-strategy-section"',
     );
-    expect(embeddedVerifiedHtml.indexOf('data-testid="overnight-strategy-band"')).toBeGreaterThan(
-      embeddedVerifiedHtml.indexOf('data-testid="overnight-workbench-grid"'),
+    expect(embeddedFactoryHtml.indexOf('data-testid="overnight-strategy-band"')).toBeGreaterThan(
+      embeddedFactoryHtml.indexOf('data-testid="overnight-workbench-grid"'),
     );
-    expect(embeddedVerifiedHtml.indexOf('data-testid="overnight-strategy-band"')).toBeLessThan(
-      embeddedVerifiedHtml.indexOf('data-testid="overnight-mail-band"'),
-    );
-    expect(embeddedVerifiedHtml.indexOf('data-testid="overnight-task-workbench"')).toBeLessThan(
-      embeddedVerifiedHtml.indexOf('data-testid="overnight-mail-band"'),
-    );
-    expect(embeddedVerifiedHtml).toContain('data-mail-view-mode="agent_mail_verified_compact"');
 
     // 6. Verified Agent Mail compact view preserves persisted custom testRecipient instead of resetting to agentMailAddress
     const verifiedAgentWithCustomRecipientSnap: DaemonOvernightConfigSnapshot = {
@@ -1341,6 +1401,7 @@ describe("PrismuxOvernightFactorySettingsPage & overnightFactory.logic", () => {
     };
     const customRecipientCompactHtml = renderPage({
       standalone: true,
+      initialViewModeOverride: "email",
       initialSnapshotOverride: verifiedAgentWithCustomRecipientSnap,
     });
     expect(customRecipientCompactHtml).toContain(

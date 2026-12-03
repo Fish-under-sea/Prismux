@@ -703,6 +703,7 @@ export function evaluateOvernightAgyCompliance(input: {
 
 export interface OvernightFactoryDraft {
   enabled: boolean;
+  emailEnabled: boolean;
   mode: DaemonOvernightInboundMode;
   emailProvider: OvernightEmailProvider;
   agentMailAddress: string;
@@ -1058,6 +1059,7 @@ export function createDefaultOvernightDraft(): OvernightFactoryDraft {
   const qq = OVERNIGHT_MAIL_PRESETS.find((item) => item.id === "qq") ?? OVERNIGHT_MAIL_PRESETS[0]!;
   return {
     enabled: false,
+    emailEnabled: false,
     mode: "imap",
     emailProvider: "imap_smtp",
     agentMailAddress: "",
@@ -1190,6 +1192,7 @@ export function hydrateOvernightDraftFromSnapshot(
 
   return {
     enabled: config.enabled,
+    emailEnabled: typeof config.emailEnabled === "boolean" ? config.emailEnabled : config.enabled,
     mode: effectiveMode,
     emailProvider: effectiveMode === "gmail-oauth2" ? "gmail_oauth2" : emailProvider,
     agentMailAddress: resolvedAgentMailAddr,
@@ -1420,6 +1423,19 @@ function parseClampedInt(raw: string, fallback: number, min: number, max: number
   const n = Number.parseInt(raw.trim(), 10);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
+}
+
+export function buildOvernightEmailPolicySavePayload(
+  draft: OvernightFactoryDraft,
+): DaemonOvernightConfigPatch {
+  return {
+    emailEnabled: draft.emailEnabled,
+    strategy: {
+      emailIntakeMode: draft.emailIntakeMode,
+      allowedSenders: parseAllowedSendersInput(draft.allowedSendersText),
+      pollIntervalMinutes: parsePollMinutes(draft.pollIntervalMinutes, 5),
+    },
+  };
 }
 
 export function buildOvernightStrategySavePayload(

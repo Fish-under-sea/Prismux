@@ -1837,4 +1837,144 @@ describe("OvernightRouteService & /v1/overnight/* API (encrypted credentials, OA
       NodeFS.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("decouples Email Channel (emailEnabled) from Nightly Factory (enabled) across config, runtime status, Chief summary, and scheduled email-only polling", async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pmx-email-decouple-"));
+    try {
+      const store = new EncryptedPluginCredentialStore({
+        dataDir: dir,
+        masterKey: NodeCrypto.randomBytes(32),
+      });
+      const chiefReceivedSubjects: string[] = [];
+      let factoryExecutorInvoked = 0;
+
+      const fakeChiefIngress = {
+        enqueueOwner: async (input: { replyTarget?: { subject?: string } }) => {
+          if (input.replyTarget?.subject) {
+            chiefReceivedSubjects.push(input.replyTarget.subject);
+          }
+          return {
+            ok: true,
+            fastAck: false,
+            threadId: "chief-thread-decouple",
+            reply: `主秘书已收到：${input.replyTarget?.subject ?? ""}`,
+          };
+        },
+      };
+
+      const svc = new OvernightRouteService({
+        dataDir: dir,
+        credentialStore: store,
+        chiefIngress: fakeChiefIngress as never,
+        overnightFactory: new OvernightFactory({
+          worktreeBaseDir: NodePath.join(dir, "worktrees"),
+          cleanupWorktree: true,
+          codingExecutor: async () => {
+            factoryExecutorInvoked += 1;
+          },
+        }),
+        networkHooks: {
+          now: () => FIXED_TEST_EPOCH_MS,
+          createInboundAdapter: () => ({
+            mode: "imap",
+            pollIncremental: async () => ({
+              messages: [
+                {
+                  messageId: "<chief-msg-1@qq.com>",
+                  from: "owner@qq.com",
+                  to: ["bot@qq.com"],
+                  subject: "帮我看一下日程",
+                  textBody: "明天有哪些安排？",
+                },
+                {
+                  messageId: "<factory-msg-2@qq.com>",
+                  from: "owner@qq.com",
+                  to: ["bot@qq.com"],
+                  subject: "#factory 自动重构某个模块",
+                  textBody: "把某模块重写一下",
+                },
+              ],
+            }),
+          }),
+          createOutboundMailer: () => ({
+            send: async () => ({
+              messageId: "<reply-1@prismux.local>",
+              acceptedAt: FIXED_TEST_EPOCH_MS,
+              provider: "smtp",
+            }),
+          }),
+        },
+      });
+
+      // 1. Enable Email Channel ONLY while keeping Nightly Factory OFF (`enabled: false`)
+      const snap = await svc.updateConfig(
+        {
+          emailEnabled: true,
+          enabled: false,
+          mode: "imap",
+          imapSmtp: {
+            preset: "qq",
+            email: "bot@qq.com",
+            imapHost: "imap.qq.com",
+            imapPort: 993,
+            imapSecure: true,
+            smtpHost: "smtp.qq.com",
+            smtpPort: 465,
+            smtpSecure: true,
+          },
+          secrets: {
+            imapPassword: "auth-code-decouple",
+          },
+          strategy: {
+            emailIntakeMode: "unified_chief",
+            allowedSenders: ["owner@qq.com"],
+            pollIntervalMinutes: 5,
+          },
+        },
+        "owner_chief",
+      );
+
+      assert.equal(snap.config.emailEnabled, true);
+      assert.equal(snap.config.enabled, false);
+      assert.equal(snap.runtime.emailPollerActive, true);
+      assert.equal(snap.runtime.factoryActive, false);
+      assert.equal(snap.runtime.pollerActive, true);
+      assert.equal(svc.getFastEmailChannelSummary().enabled, true);
+
+      // 2. Scheduled email-only poll processes ordinary Chief mail without running Nightly Factory jobs
+      const pollRes = await svc.pollNow({ scheduledEmailOnly: true }, "owner_chief");
+      assert.equal(pollRes.ok, true);
+      assert.equal(chiefReceivedSubjects.includes("帮我看一下日程"), true);
+      assert.equal(factoryExecutorInvoked, 0);
+
+      // 3. Turning Nightly Factory ON does not clobber emailEnabled, and turning Email OFF leaves Factory intact
+      const snapFactoryOn = await svc.updateConfig({ enabled: true }, "owner_chief");
+      assert.equal(snapFactoryOn.config.enabled, true);
+      assert.equal(snapFactoryOn.config.emailEnabled, true);
+
+      const snapEmailOff = await svc.updateConfig({ emailEnabled: false }, "owner_chief");
+      assert.equal(snapEmailOff.config.emailEnabled, false);
+      assert.equal(snapEmailOff.config.enabled, true);
+      assert.equal(svc.getFastEmailChannelSummary().enabled, false);
+      svc.stop();
+
+      // 4. Legacy config without `emailEnabled` field inherits `enabled` seamlessly on load
+      const legacyDir = NodeFS.mkdtempSync(NodePath.join(dir, "legacy-"));
+      NodeFS.writeFileSync(
+        NodePath.join(legacyDir, "overnight-factory.json"),
+        JSON.stringify({ schemaVersion: 1, enabled: true, mode: "imap" }),
+        "utf8",
+      );
+      const legacySvc = new OvernightRouteService({
+        dataDir: legacyDir,
+        credentialStore: store,
+      });
+      const legacySnap = await legacySvc.getConfigSnapshot("owner_chief");
+      assert.equal(legacySnap.config.enabled, true);
+      assert.equal(legacySnap.config.emailEnabled, true);
+      legacySvc.stop();
+    } finally {
+      NodeFS.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

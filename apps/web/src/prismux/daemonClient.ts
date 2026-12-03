@@ -993,6 +993,7 @@ export interface DaemonOvernightConfigDto {
   schemaVersion: 1;
   updatedAt: number;
   enabled: boolean;
+  emailEnabled?: boolean;
   mode: DaemonOvernightInboundMode;
   emailProvider?: DaemonOvernightEmailProvider;
   agentMailAddress?: string;
@@ -1080,6 +1081,8 @@ export interface DaemonOvernightConfigSnapshot {
   mailStatus?: DaemonOvernightMailStatusDto;
   runtime: {
     pollerActive: boolean;
+    emailPollerActive?: boolean;
+    factoryActive?: boolean;
     inAllowedWindow: boolean;
     oauthPending: boolean;
     lastPollAt: number | null;
@@ -1094,6 +1097,7 @@ export interface DaemonOvernightConfigSnapshot {
 
 export interface DaemonOvernightConfigPatch {
   enabled?: boolean;
+  emailEnabled?: boolean;
   mode?: DaemonOvernightInboundMode;
   emailProvider?: DaemonOvernightEmailProvider;
   agentMailAddress?: string;

@@ -193,17 +193,18 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
     setTogglingEmail(true);
     setEmailEnabled(nextEnabled);
     try {
+      // Decoupled: toggling Email Channel ONLY updates `emailEnabled` and never forces Nightly Factory ON.
       await daemon.requestJson("/v1/overnight/config", {
         method: "PUT",
-        body: JSON.stringify({ enabled: nextEnabled }),
+        body: JSON.stringify({ emailEnabled: nextEnabled }),
       });
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("prismux:overnight-config-updated"));
       }
       onStatus(
         nextEnabled
-          ? "已启用白名单邮箱轮询接入主秘书与夜间工场。"
-          : "已暂停白名单邮箱后台轮询。",
+          ? "已独立开启邮箱通道与后台收信轮询（无需开启夜间工场）。"
+          : "已暂停邮箱通道后台轮询。",
       );
       void loadPolicyAndStatus();
     } catch (err) {
@@ -416,7 +417,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <MailIcon className="size-3.5 text-info" />
-              白名单邮箱与夜间工场
+              白名单邮箱通道（独立解耦）
             </span>
             <Badge
               variant={emailEnabled ? "success" : emailConfigured ? "warning" : "outline"}
@@ -439,28 +440,39 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             ) : (
               "精确白名单发件人受理："
             )}
-            普通邮件直入主秘书线程，<code className="font-mono">#factory</code> 自动开独立 Worktree 会话并受四层熔断保护。
+            可独立开启 24h 收信接入主秘书，无需启用夜间工场；如需无人值守代码工场可在工场面板单独开启。
           </p>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 pt-2">
             <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-foreground">
               <Switch
                 size="sm"
-                aria-label="启用邮箱接入与后台轮询"
+                aria-label="独立启用邮箱接入与后台轮询"
                 disabled={!daemonReady || togglingEmail}
                 checked={emailEnabled}
                 onCheckedChange={(checked) => void handleToggleEmailChannel(checked)}
               />
-              <span>{emailEnabled ? "邮箱接入已开启" : "开启邮箱接入与轮询"}</span>
+              <span>{emailEnabled ? "邮箱通道已开启" : "独立开启邮箱通道"}</span>
             </label>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost-muted"
-              onClick={() => void navigate({ to: "/settings/overnight-factory" })}
-            >
-              配置邮箱与工场
-              <ArrowUpRightIcon className="size-3" />
-            </Button>
+            <div className="flex flex-wrap items-center gap-1">
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost-muted"
+                onClick={() => void navigate({ to: "/overnight-factory", hash: "email" })}
+              >
+                邮箱管理
+                <ArrowUpRightIcon className="size-3" />
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost-muted"
+                onClick={() => void navigate({ to: "/overnight-factory", hash: "factory" })}
+              >
+                夜间工场
+                <ArrowUpRightIcon className="size-3" />
+              </Button>
+            </div>
           </div>
         </div>
       </div>
