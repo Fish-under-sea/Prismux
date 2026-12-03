@@ -100,6 +100,9 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import * as MemoryDaemonClient from "../memory/MemoryDaemonClient.ts";
 import { MEMORY_TOOL_NAMES, MemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as MemoryHandlers from "./toolkits/memory/handlers.ts";
+import { isChiefWorkspacePath } from "../chief/chiefWorkspace.ts";
+import { CHIEF_CHANNEL_TOOL_NAMES, ChiefChannelToolkit } from "./toolkits/chief/tools.ts";
+import * as ChiefChannelHandlers from "./toolkits/chief/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
@@ -304,6 +307,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       readonly forge?: boolean;
       readonly isGitRepo?: boolean;
       readonly hasIssueTracker?: boolean;
+      readonly isChiefWorkspace?: boolean;
     }> =>
       Option.isNone(projections)
         ? Effect.succeed({})
@@ -315,20 +319,35 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                 : pullRequests.value
                     .servesProject(thread.projectId)
                     .pipe(Effect.orElseSucceed(() => undefined));
+              const projectEffect = Option.isNone(projectService)
+                ? Effect.succeedNone
+                : projectService.value
+                    .getById(thread.projectId)
+                    .pipe(Effect.orElseSucceed(() => Option.none()));
               const isGitRepoEffect: Effect.Effect<boolean | undefined> =
                 Option.isNone(vcsDriver) || Option.isNone(projectService)
                   ? Effect.undefined
-                  : projectService.value.getById(thread.projectId).pipe(
-                      Effect.flatMap(
-                        Option.match({
-                          onNone: () => Effect.undefined,
-                          onSome: (project) => vcsDriver.value.isInsideWorkTree(project.workspaceRoot),
-                        }),
+                  : projectEffect.pipe(
+                      Effect.flatMap((projectOpt) =>
+                        Option.isSome(projectOpt)
+                          ? vcsDriver.value.isInsideWorkTree(projectOpt.value.workspaceRoot)
+                          : Effect.undefined,
                       ),
                       Effect.orElseSucceed(() => undefined),
                     );
-              return Effect.all({ forge: forgeEffect, isGitRepo: isGitRepoEffect }).pipe(
-                Effect.flatMap(({ forge, isGitRepo }) => {
+              const isChiefWorkspaceEffect: Effect.Effect<boolean | undefined> = projectEffect.pipe(
+                Effect.map((projectOpt) =>
+                  Option.isSome(projectOpt)
+                    ? isChiefWorkspacePath(projectOpt.value.workspaceRoot)
+                    : undefined,
+                ),
+              );
+              return Effect.all({
+                forge: forgeEffect,
+                isGitRepo: isGitRepoEffect,
+                isChiefWorkspace: isChiefWorkspaceEffect,
+              }).pipe(
+                Effect.flatMap(({ forge, isGitRepo, isChiefWorkspace }) => {
                   const hasIssueTrackerEffect: Effect.Effect<boolean | undefined> =
                     forge === true
                       ? Effect.succeed(true)
@@ -345,6 +364,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                       ...(forge === undefined ? {} : { forge }),
                       ...(isGitRepo === undefined ? {} : { isGitRepo }),
                       ...(hasIssueTracker === undefined ? {} : { hasIssueTracker }),
+                      ...(isChiefWorkspace === undefined ? {} : { isChiefWorkspace }),
                     })),
                   );
                 }),
@@ -1374,6 +1394,11 @@ const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.
 
 export const layerMemoryToolkit = toolkitRegistration(MemoryToolkit, MemoryHandlers.layer);
 
+export const layerChiefChannelToolkit = toolkitRegistration(
+  ChiefChannelToolkit,
+  ChiefChannelHandlers.layer,
+);
+
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
@@ -1574,7 +1599,15 @@ const layerDeferredListing = McpServer.visibility(
         }
       }
       const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
-      const providerSessionId = Option.getOrUndefined(scope)?.thread?.providerSessionId;
+      const scopeVal = Option.getOrUndefined(scope);
+      if (CHIEF_CHANNEL_TOOL_NAMES.has(target)) {
+        return (
+          scopeVal?.isChiefWorkspace === true &&
+          scopeVal.thread !== undefined &&
+          scopeVal.thread.subagent !== true
+        );
+      }
+      const providerSessionId = scopeVal?.thread?.providerSessionId;
       const requestedMode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
       const effectiveMode =
         requestedMode === undefined ? undefined : resolveMcpToolExposureMode(requestedMode);
@@ -1590,10 +1623,12 @@ const layerDeferredListing = McpServer.visibility(
   { global: true },
 );
 
-/** Outside layerTools: the clients its budget measures never list `tool_search`. */
+/** Outside layerTools: the clients its budget measures never list `tool_search` or Chief-only channel tools. */
 export const layerToolSearch = Layer.mergeAll(
   toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
   layerDeferredListing,
 ).pipe(Layer.provide(layerToolExposure));
 
-export const layer = layerMcpTransport(Layer.mergeAll(layerTools, layerToolSearch));
+export const layer = layerMcpTransport(
+  Layer.mergeAll(layerTools, layerChiefChannelToolkit, layerToolSearch),
+);

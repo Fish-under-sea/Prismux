@@ -132,6 +132,12 @@ export interface MemoryContextRequest {
   readonly limit?: number | undefined;
 }
 
+export interface OwnerDaemonJsonResponse {
+  readonly ok: boolean;
+  readonly status: number;
+  readonly data: unknown;
+}
+
 export interface MemoryDaemonClientService {
   readonly isConfigured: () => boolean;
   readonly getConfig: () => Effect.Effect<MemoryRuntimeConfig>;
@@ -141,6 +147,15 @@ export interface MemoryDaemonClientService {
   readonly save: (request: MemorySaveRequest) => Effect.Effect<MemorySaveOutcome>;
   readonly forget: (request: MemoryForgetRequest) => Effect.Effect<MemoryForgetOutcome>;
   readonly context: (request: MemoryContextRequest) => Effect.Effect<MemorySearchOutcome>;
+  readonly getOwnerDaemonJson?: (
+    path: string,
+    options?: { readonly timeoutMs?: number | undefined },
+  ) => Effect.Effect<OwnerDaemonJsonResponse>;
+  readonly postOwnerDaemonJson?: (
+    path: string,
+    body: unknown,
+    options?: { readonly timeoutMs?: number | undefined },
+  ) => Effect.Effect<OwnerDaemonJsonResponse>;
 }
 
 export class MemoryDaemonClient extends Context.Service<
@@ -622,6 +637,38 @@ export function make(options: MemoryDaemonClientOptions): MemoryDaemonClientServ
           timeoutMs: readTimeoutMs,
         });
         return res.ok ? parseSearchOutcome(res.data) : EMPTY_SEARCH_OUTCOME;
+      });
+    }),
+    getOwnerDaemonJson: Effect.fn("MemoryDaemonClient.getOwnerDaemonJson")(function* (
+      path: string,
+      opts?: { readonly timeoutMs?: number | undefined },
+    ) {
+      return yield* Effect.promise(async () => {
+        if (!configured || !path.startsWith("/v1/")) {
+          return { ok: false, status: 0, data: null };
+        }
+        return await requestJson(path, {
+          method: "GET",
+          token: ownerToken,
+          timeoutMs: Math.max(200, opts?.timeoutMs ?? readTimeoutMs),
+        });
+      });
+    }),
+    postOwnerDaemonJson: Effect.fn("MemoryDaemonClient.postOwnerDaemonJson")(function* (
+      path: string,
+      body: unknown,
+      opts?: { readonly timeoutMs?: number | undefined },
+    ) {
+      return yield* Effect.promise(async () => {
+        if (!configured || !path.startsWith("/v1/")) {
+          return { ok: false, status: 0, data: null };
+        }
+        return await requestJson(path, {
+          method: "POST",
+          token: ownerToken,
+          body,
+          timeoutMs: Math.max(200, opts?.timeoutMs ?? writeTimeoutMs),
+        });
       });
     }),
   });

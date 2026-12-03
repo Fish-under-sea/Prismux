@@ -208,6 +208,8 @@ import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
+import * as ChiefCompletionBridge from "./chief/ChiefCompletionBridge.ts";
+import * as ChiefHttp from "./chief/chiefHttp.ts";
 import * as NetService from "@prismux/core-shared/Net";
 import {
   disableTailscaleServe,
@@ -658,6 +660,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service = yield* ChiefCompletionBridge.ChiefCompletionBridge;
+      yield* service.start();
+    }),
+  ).pipe(Layer.provideMerge(ChiefCompletionBridge.layer), Layer.provide(ProjectionStoreV2.layer)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
@@ -783,6 +791,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerReasoningTranslationRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    ChiefHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,

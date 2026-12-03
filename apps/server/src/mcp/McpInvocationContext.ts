@@ -163,6 +163,8 @@ export interface McpInvocationScope {
   readonly isGitRepo?: boolean;
   /** False when the calling thread's project has neither a forge nor a bound issue tracker (e.g. Linear). */
   readonly hasIssueTracker?: boolean;
+  /** True when the calling thread belongs to Prismux's dedicated Chief Secretary supervisor workspace. */
+  readonly isChiefWorkspace?: boolean;
   /** Effective MCP tool exposure mode negotiated for the current request (`full` | `deferred` | `gateway`). */
   readonly toolExposureMode?: "full" | "deferred" | "gateway";
 }
@@ -298,6 +300,17 @@ export const hiddenWhileLinksOffAndSubagents = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.linkedEnvironments !== false && scope?.thread?.subagent !== true;
+};
+
+/** `McpSchema.EnabledWhen` for Chief Secretary channel tools: visible ONLY on non-subagent Chief Workspace threads. */
+export const chiefWorkspaceOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    scope?.isChiefWorkspace === true &&
+    scope.thread !== undefined &&
+    scope.thread.subagent !== true
+  );
 };
 
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"

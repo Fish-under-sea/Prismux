@@ -299,11 +299,13 @@ describe("Antigravity (agy) ban-proof compliance static guard", () => {
       }
     }
 
-    // Also verify PrismuxIpcDispatchBridge enforces human confirmation gating for draft_only / remote AGY.
+    // Verify Chief v5 completely removed legacy simulated-input / composer-draft hijacking
+    // while retaining the unified SubscriptionOrchestrationBlockedDialog listener.
     expect(NodeFS.existsSync(IPC_DISPATCH_BRIDGE_PATH)).toBe(true);
     const bridgeContents = NodeFS.readFileSync(IPC_DISPATCH_BRIDGE_PATH, "utf8");
-    expect(bridgeContents).toContain("shouldAutoSendDispatch");
-    expect(bridgeContents).toContain("requiresHumanConfirmation");
-    expect(bridgeContents).toContain("远程请求调用个人版 Antigravity（AGY）——已就位至草稿标签页，等待本人二次确认放行");
+    expect(bridgeContents).toContain("PRISMUX_SUBSCRIPTION_BLOCKED_EVENT");
+    expect(bridgeContents).toContain("SubscriptionOrchestrationBlockedDialog");
+    expect(bridgeContents).not.toContain("onPrismuxDispatchThread");
+    expect(bridgeContents).not.toContain("shouldAutoSendDispatch");
   });
 });

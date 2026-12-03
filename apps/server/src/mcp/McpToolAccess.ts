@@ -423,6 +423,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClientsAndSubagents,
   McpInvocationContext.hiddenWithoutForgeAndSubagents,
   McpInvocationContext.hiddenWhileLinksOffAndSubagents,
+  McpInvocationContext.chiefWorkspaceOnly,
 ]);
 
 /**

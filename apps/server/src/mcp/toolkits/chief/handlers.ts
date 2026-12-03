@@ -1,0 +1,198 @@
+import { OrchestratorMcpFailure } from "@prismux/core-contracts";
+import * as Effect from "effect/Effect";
+import * as ChiefCompletionBridge from "../../../chief/ChiefCompletionBridge.ts";
+import * as MemoryDaemonClient from "../../../memory/MemoryDaemonClient.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { ChiefChannelToolkit } from "./tools.ts";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const assertChiefSupervisorScope = Effect.fn("mcp.chief.assertSupervisorScope")(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.isChiefWorkspace !== true || scope.thread === undefined || scope.thread.subagent === true) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message:
+        "Chief channel tools are restricted strictly to the non-subagent Chief Secretary main thread.",
+    });
+  }
+  return scope;
+});
+
+const requireDaemonClient = Effect.fn("mcp.chief.requireDaemonClient")(function* () {
+  const client = yield* MemoryDaemonClient.MemoryDaemonClient;
+  if (!client.isConfigured() || client.postOwnerDaemonJson === undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "orchestration_error",
+      message: "Prismux Daemon loopback bridge is not configured on this server.",
+    });
+  }
+  return client as MemoryDaemonClient.MemoryDaemonClientService & {
+    readonly postOwnerDaemonJson: NonNullable<
+      MemoryDaemonClient.MemoryDaemonClientService["postOwnerDaemonJson"]
+    >;
+    readonly getOwnerDaemonJson: NonNullable<
+      MemoryDaemonClient.MemoryDaemonClientService["getOwnerDaemonJson"]
+    >;
+  };
+});
+
+export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
+  prismux_chief_reply_channel: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      yield* assertChiefSupervisorScope();
+      const daemon = yield* requireDaemonClient();
+      const res = yield* daemon.postOwnerDaemonJson(
+        "/v1/chief/outbound",
+        {
+          channel: input.channel,
+          message: input.message,
+          ...(input.recipient !== undefined ? { recipient: input.recipient } : {}),
+          ...(input.subject !== undefined ? { subject: input.subject } : {}),
+          ...(input.inReplyTo !== undefined ? { inReplyTo: input.inReplyTo } : {}),
+          ...(input.correlationId !== undefined ? { correlationId: input.correlationId } : {}),
+        },
+        { timeoutMs: 8_000 },
+      );
+      const data = isRecord(res.data) ? res.data : {};
+      if (!res.ok) {
+        return {
+          delivered: false,
+          channel: input.channel,
+          detail:
+            typeof data["error"] === "string"
+              ? data["error"]
+              : `Daemon outbound delivery failed (HTTP ${res.status || "unreachable"}).`,
+        };
+      }
+      return {
+        delivered: data["delivered"] !== false,
+        channel: input.channel,
+        detail:
+          typeof data["detail"] === "string"
+            ? data["detail"]
+            : input.channel === "qq_private"
+              ? "已推送至主人 QQ 私聊。"
+              : "已通过邮件回复主人。",
+      };
+    }),
+  ),
+
+  prismux_chief_check_email: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      yield* assertChiefSupervisorScope();
+      const daemon = yield* requireDaemonClient();
+      const res = yield* daemon.postOwnerDaemonJson(
+        "/v1/chief/email-check",
+        {
+          triggerPoll: input.triggerPoll === true,
+          limit: input.limit ?? 10,
+        },
+        { timeoutMs: 10_000 },
+      );
+      const data = isRecord(res.data) ? res.data : {};
+      if (!res.ok) {
+        return {
+          available: false,
+          polled: false,
+          intakeMode: "unknown",
+          recentEmails: [],
+          summary:
+            typeof data["error"] === "string"
+              ? data["error"]
+              : "无法读取邮箱状态（请确认已启用邮箱通道）。",
+        };
+      }
+      const rawEmails = Array.isArray(data["recentEmails"]) ? data["recentEmails"] : [];
+      const recentEmails = rawEmails
+        .filter((item): item is Record<string, unknown> => isRecord(item))
+        .map((item) => ({
+          messageId: String(item["messageId"] ?? ""),
+          from: String(item["from"] ?? ""),
+          subject: String(item["subject"] ?? ""),
+          receivedAt: String(item["receivedAt"] ?? ""),
+          snippet: String(item["snippet"] ?? ""),
+          status: String(item["status"] ?? "received"),
+        }));
+      return {
+        available: data["available"] !== false,
+        polled: data["polled"] === true,
+        intakeMode: typeof data["intakeMode"] === "string" ? data["intakeMode"] : "unified_chief",
+        recentEmails,
+        summary:
+          typeof data["summary"] === "string"
+            ? data["summary"]
+            : `共检索到 ${recentEmails.length} 封最近白名单邮件。`,
+      };
+    }),
+  ),
+
+  prismux_chief_group_announce: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      yield* assertChiefSupervisorScope();
+      const daemon = yield* requireDaemonClient();
+      const cleanGroupId = input.groupId.trim();
+      if (!/^\d{5,15}$/.test(cleanGroupId)) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `Invalid QQ groupId "${cleanGroupId}". Expected 5-15 digits.`,
+        });
+      }
+      const res = yield* daemon.postOwnerDaemonJson(
+        `/v1/chief/qq-groups/${encodeURIComponent(cleanGroupId)}/announce`,
+        {
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          content: input.content,
+          preferQqNotice: input.preferQqNotice !== false,
+          createdBy: "chief_secretary",
+        },
+        { timeoutMs: 10_000 },
+      );
+      const data = isRecord(res.data) ? res.data : {};
+      if (!res.ok) {
+        return {
+          published: false,
+          groupId: cleanGroupId,
+          mode: "failed",
+          detail:
+            typeof data["error"] === "string"
+              ? data["error"]
+              : `群公告发布失败（HTTP ${res.status || "unreachable"}）。`,
+        };
+      }
+      return {
+        published: data["published"] !== false,
+        groupId: cleanGroupId,
+        mode: typeof data["mode"] === "string" ? data["mode"] : "local_only",
+        detail:
+          typeof data["detail"] === "string"
+            ? data["detail"]
+            : "已向授权 QQ 群写入并播报公告。",
+      };
+    }),
+  ),
+
+  prismux_chief_publish_public_status: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      yield* assertChiefSupervisorScope();
+      const bridge = yield* ChiefCompletionBridge.ChiefCompletionBridge;
+      const entry = yield* bridge.publishPublicStatus({
+        id: input.id,
+        title: input.title,
+        stage: input.stage,
+        status: input.status,
+        publishedByOwner: true,
+      });
+      return {
+        id: entry.id,
+        title: entry.title,
+        stage: entry.stage,
+        status: entry.status,
+        updatedAt: entry.updatedAt,
+      };
+    }),
+  ),
+});

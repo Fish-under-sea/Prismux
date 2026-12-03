@@ -46,6 +46,11 @@ import {
   prepareTurnMemoryRecall,
   type TurnMemoryRecallPlan,
 } from "../memory/TurnMemoryRecall.ts";
+import {
+  buildChiefSupervisorContextBlock,
+  isChiefWorkspacePath,
+  readChiefAgentsMdIfPresent,
+} from "../chief/chiefWorkspace.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2144,6 +2149,27 @@ export const layer: Layer.Layer<
               ? ""
               : sideChatHandoff.summaryText;
           let memoryRecall: TurnMemoryRecallPlan = { text: "", injection: null };
+          let chiefSupervisorContext = "";
+          const projectOption = yield* projects
+            .getById(projection.thread.projectId, { includeDeleted: true })
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          const resolvedProject = Option.getOrUndefined(projectOption);
+          if (
+            !compact &&
+            !slashCommand &&
+            !nativeThreadHasTurns &&
+            projection.thread.lineage.parentThreadId === null &&
+            isChiefWorkspacePath(resolvedProject?.workspaceRoot)
+          ) {
+            const titleRaw = resolvedProject?.title ?? "";
+            const secretaryName = titleRaw.endsWith("的工作区")
+              ? titleRaw.slice(0, -"的工作区".length) || "主秘书"
+              : "主秘书";
+            chiefSupervisorContext = buildChiefSupervisorContextBlock({
+              secretaryName,
+              agentsMdContent: readChiefAgentsMdIfPresent(),
+            });
+          }
           if (
             Option.isSome(memoryClientOption) &&
             canAttemptMemoryRecall &&
@@ -2151,9 +2177,6 @@ export const layer: Layer.Layer<
             !slashCommand &&
             !(turnInput.resume && userText === "")
           ) {
-            const projectOption = yield* projects
-              .getById(projection.thread.projectId, { includeDeleted: true })
-              .pipe(Effect.orElseSucceed(() => Option.none()));
             const memoryContextBoundary = contextBoundaryOrdinal({
               runs: projection.runs,
               turnItems: projection.turnItems,
@@ -2161,8 +2184,8 @@ export const layer: Layer.Layer<
             memoryRecall = yield* prepareTurnMemoryRecall({
               memoryClient: memoryClientOption.value,
               thread: projection.thread,
-              workspaceRoot: Option.getOrUndefined(projectOption)?.workspaceRoot,
-              projectTitle: Option.getOrUndefined(projectOption)?.title,
+              workspaceRoot: resolvedProject?.workspaceRoot,
+              projectTitle: resolvedProject?.title,
               contextBoundary: memoryContextBoundary,
               userText,
               nativeThreadHasTurns,
@@ -2179,7 +2202,13 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, memoryRecall.text, restartNote]
+          const context = [
+            chiefSupervisorContext,
+            delivery.context,
+            sideChatContext,
+            memoryRecall.text,
+            restartNote,
+          ]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
