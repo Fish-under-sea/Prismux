@@ -85,6 +85,7 @@ export type AntigravityGuardErrorCode =
 
 export type AntigravityGuardDecisionKind =
   | "allow"
+  /** @deprecated Legacy frontend draft-staging mode removed in Chief v5; kept only for archive read compatibility. */
   | "stage_draft_only"
   | "deny";
 
@@ -101,16 +102,17 @@ export interface SubscriptionWaiverRecord {
   allowAntigravityAsControlledAgent: boolean;
   allowExternalSubscriptionAgentsInSwarm: boolean;
   /**
-   * Optional user preference (no waiver required): when true, remote owner QQ DM / email
-   * requests targeting personal Antigravity stage as Draft-Only awaiting desktop confirmation.
-   * Defaults to `false` (direct execution via unmodified official `agy acp` / `agy -p`).
+   * @deprecated Legacy desktop draft-confirmation toggle removed in Chief v5 (replaced by
+   * native official `agy acp` orchestration + strict single-owner whitelists + 4-layer circuit breaker).
+   * Kept optional only for backward-compatible parsing of older `subscription-waiver.json` files.
    */
   requireDesktopConfirmationForRemoteAgy?: boolean;
 }
 
 export interface SubscriptionWaiverResponse extends SubscriptionWaiverRecord {
   defaultLocked: true;
-  requireDesktopConfirmationForRemoteAgy: boolean;
+  /** @deprecated Always `false` in Chief v5+. */
+  requireDesktopConfirmationForRemoteAgy?: boolean;
 }
 
 export interface SubscriptionWaiverUpdateRequest {
@@ -118,6 +120,7 @@ export interface SubscriptionWaiverUpdateRequest {
   waiverVersion?: string;
   allowAntigravityAsControlledAgent?: boolean;
   allowExternalSubscriptionAgentsInSwarm?: boolean;
+  /** @deprecated Ignored in Chief v5+. */
   requireDesktopConfirmationForRemoteAgy?: boolean;
 }
 

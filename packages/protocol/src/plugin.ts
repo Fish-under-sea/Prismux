@@ -156,6 +156,20 @@ export interface PluginLogger {
   error(message: string, meta?: Record<string, unknown>): void;
 }
 
+export interface PluginChiefReplyGroupContext {
+  readonly groupName?: string;
+  readonly announcements?: readonly string[];
+  readonly essenceHighlights?: readonly string[];
+  readonly allowReadOnlyProgressQuery?: boolean;
+  readonly anthropomorphismPreset?: "restrained_secretary" | "group_buddy" | "immersive_companion";
+  readonly availableStickers?: ReadonlyArray<{
+    readonly id: string;
+    readonly emotion: string;
+    readonly scenes: readonly string[];
+    readonly caption: string;
+  }>;
+}
+
 export interface PluginChiefReplyRequest {
   /** Verified caller scope enforced at the plugin boundary (`owner_chief` or `qq_group:<gid>`). */
   readonly callerScope: CallerScope;
@@ -165,18 +179,50 @@ export interface PluginChiefReplyRequest {
   readonly channel: "qq_private" | "qq_group" | "generic";
   readonly senderId?: string;
   readonly senderName?: string;
+  readonly senderRole?: "owner" | "admin" | "member";
   readonly groupId?: string;
+  readonly messageId?: string;
+  readonly correlationId?: string;
   readonly intent?: string;
+  readonly groupContext?: PluginChiefReplyGroupContext;
 }
 
 export interface PluginChiefReplyResult {
   readonly ok: boolean;
   readonly reply: string;
+  readonly accepted?: boolean;
+  readonly fastAck?: boolean;
+  readonly correlationId?: string;
+  readonly threadId?: string;
+  readonly runId?: string;
   readonly secretaryName?: string;
   readonly provider?: string;
   readonly model?: string;
   readonly sessionId?: string;
   readonly error?: string;
+}
+
+export interface PluginQqOutboundHandlers {
+  readonly sendPrivateMessage: (
+    userId: string,
+    text: string,
+    meta?: { readonly correlationId?: string; readonly source?: string }
+  ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
+  readonly sendGroupAnnouncement: (
+    groupId: string,
+    text: string,
+    options?: { readonly title?: string; readonly preferQqNotice?: boolean }
+  ) => Promise<{
+    readonly ok: boolean;
+    readonly mode?: "qq_notice" | "group_broadcast" | "local_only";
+    readonly noticeId?: string;
+    readonly error?: string;
+  }>;
+  readonly getStatus?: () => {
+    readonly connected: boolean;
+    readonly ownerQqId?: string;
+    readonly authorizedGroupCount: number;
+  };
 }
 
 export interface PluginHostBridge {
@@ -188,6 +234,25 @@ export interface PluginHostBridge {
   readonly queryMemory?: (request: MemoryQueryRequest) => Promise<MemoryQueryResponse>;
   /** Invokes the configured Chief Secretary engine with AGENTS.md identity & scoped memory. */
   readonly askChief?: (request: PluginChiefReplyRequest) => Promise<PluginChiefReplyResult>;
+  /** Pushes an async owner-scoped QQ private message back through the active QQ plugin bridge. */
+  readonly sendQqPrivateMessage?: (
+    userId: string,
+    text: string,
+    meta?: { readonly correlationId?: string; readonly source?: string }
+  ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
+  /** Publishes an owner-authorized announcement to a whitelisted QQ group (never callable by group chat). */
+  readonly sendQqGroupAnnouncement?: (
+    groupId: string,
+    text: string,
+    options?: { readonly title?: string; readonly preferQqNotice?: boolean }
+  ) => Promise<{
+    readonly ok: boolean;
+    readonly mode?: "qq_notice" | "group_broadcast" | "local_only";
+    readonly noticeId?: string;
+    readonly error?: string;
+  }>;
+  /** Registers active QQ plugin outbound handlers with the Daemon host (returns cleanup disposer). */
+  readonly registerQqOutboundHandlers?: (handlers: PluginQqOutboundHandlers) => () => void;
   /** Dispatches a coding/factory thread through Daemon's dual-track Parameter Backdoor. */
   readonly dispatchThread?: (
     request: DispatchThreadRequest

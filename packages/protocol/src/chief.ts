@@ -241,6 +241,111 @@ export interface ChiefSystemContext {
   systemPrompt: string;
 }
 
+export type ChiefEmailIntakeMode = "unified_chief" | "factory_tag_only";
+
+export interface ChiefDelegationPolicy {
+  /** Force heavy coding/iteration/multi-step tasks onto asynchronous subagent threads. */
+  enforceSubagentForHeavyWork: boolean;
+  /** Maximum concurrent delegated subagents owned by Chief Secretary (1–8, default 4). */
+  maxConcurrentSubagents: number;
+  /** Wait window (ms) before emitting a fast-ack receipt and switching to async pushback (default 12000). */
+  fastAckTimeoutMs: number;
+  /** Optional default provider for delegated subagents (falls back to workspace/Chief default). */
+  defaultSubagentProvider?: ChiefProviderKind;
+  /** Optional default model for delegated subagents. */
+  defaultSubagentModel?: string;
+}
+
+export interface ChiefChannelPolicy {
+  /** Share one persistent Chief Main Thread across Desktop `{秘书名}的工作区` and Owner QQ DM (default true). */
+  shareMainThreadAcrossDesktopAndQq: boolean;
+  /** How whitelisted owner emails are handled: unified Chief intake (default) or `#factory`-only. */
+  emailIntakeMode: ChiefEmailIntakeMode;
+  /** Global default for whether authorized QQ groups may read sanitized public task progress (default false). */
+  qqGroupReadOnlyStatusEnabled: boolean;
+}
+
+export interface ChiefUnifiedPolicy {
+  delegation: ChiefDelegationPolicy;
+  channels: ChiefChannelPolicy;
+}
+
+export const DEFAULT_CHIEF_DELEGATION_POLICY: Readonly<ChiefDelegationPolicy> = {
+  enforceSubagentForHeavyWork: true,
+  maxConcurrentSubagents: 4,
+  fastAckTimeoutMs: 12_000
+};
+
+export const DEFAULT_CHIEF_CHANNEL_POLICY: Readonly<ChiefChannelPolicy> = {
+  shareMainThreadAcrossDesktopAndQq: true,
+  emailIntakeMode: "unified_chief",
+  qqGroupReadOnlyStatusEnabled: false
+};
+
+export interface QqGroupAnnouncementEntry {
+  id: string;
+  groupId: string;
+  title: string;
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+  createdBy: "owner_desktop" | "owner_qq" | "chief_secretary" | "qq_notice_sync";
+  syncedToQqNotice?: boolean;
+  qqNoticeId?: string;
+}
+
+export interface QqGroupPolicyConfig {
+  groupId: string;
+  groupName?: string;
+  chatEnabled: boolean;
+  allowAnnouncements: boolean;
+  allowEssenceReference: boolean;
+  allowReadOnlyProgressQuery: boolean;
+  announcements: QqGroupAnnouncementEntry[];
+  updatedAt: number;
+}
+
+export interface ChiefPublicTaskStatusEntry {
+  id: string;
+  title: string;
+  stage: string;
+  status: "queued" | "running" | "completed" | "blocked";
+  updatedAt: number;
+  publishedByOwner: boolean;
+}
+
+export interface ChiefActiveSubagentSummary {
+  threadId: string;
+  projectId: string;
+  projectName?: string;
+  title: string;
+  status: string;
+  provider?: string;
+  model?: string;
+  branch?: string;
+  updatedAt: number;
+}
+
+export interface ChiefChannelStatusSnapshot {
+  secretaryName: string;
+  activeProvider: ChiefProviderKind;
+  model?: string;
+  serverEnvironmentId?: string;
+  serverProjectId?: string;
+  serverThreadId?: string;
+  mainThreadRunning: boolean;
+  activeSubagents: ChiefActiveSubagentSummary[];
+  maxConcurrentSubagents: number;
+  qqPrivateConnected: boolean;
+  qqAuthorizedGroupCount: number;
+  qqGroupFallbackProvider?: ChiefProviderKind;
+  emailEnabled: boolean;
+  emailIntakeMode: ChiefEmailIntakeMode;
+  overnightEnabled: boolean;
+  pendingQueueDepth: number;
+  updatedAt: number;
+}
+
 export interface ChiefThreadSlotState {
   threadId: string;
   workspacePath: string;
@@ -257,6 +362,12 @@ export interface ChiefThreadSlotState {
    */
   qqGroupFallbackProvider?: ChiefProviderKind;
   qqGroupFallbackModel?: string;
+  /** Bound `apps/server` Chief Workspace environment, project, and persistent main thread IDs. */
+  serverEnvironmentId?: string;
+  serverProjectId?: string;
+  serverThreadId?: string;
+  delegationPolicy?: ChiefDelegationPolicy;
+  channelPolicy?: ChiefChannelPolicy;
   injectedMcpServers: string[];
   createdAt: number;
   updatedAt: number;
@@ -308,6 +419,7 @@ export const CHIEF_SESSION_SOURCES = [
   "chief_direct",
   "qq_private",
   "qq_group",
+  "email",
   "obsidian_import",
   "overnight_factory",
   "dispatch_task",
