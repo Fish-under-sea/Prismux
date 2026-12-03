@@ -2069,8 +2069,25 @@ function stripQqDeliveryDirectives(raw: string): string {
   }
   return raw
     .replace(/(?:^|\r?\n)\s*<<<MSG>>>\s*(?:\r?\n|$)/gi, "\n\n")
-    .replace(/(?:^|\r?\n)\s*<<<(?:END_)?CARD>>>\s*(?:\r?\n|$)/gi, "\n\n")
-    .replace(/<<<(?:MSG|CARD|END_CARD)>>>/gi, "")
+    .replace(
+      /<<<HTML_CARD>>>([\s\S]*?)<<<END_HTML_CARD>>>/gi,
+      (_match, inner: string) => {
+        const plain = inner
+          .replace(/<style[\s\S]*?<\/style>/gi, " ")
+          .replace(/<script[\s\S]*?<\/script>/gi, " ")
+          .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+          .replace(/<br\s*\/?>/gi, "\n")
+          .replace(/<\/(?:div|p|li|tr|h[1-6]|section|header|footer)>/gi, "\n")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/[ \t]+\n/g, "\n")
+          .replace(/\n{3,}/g, "\n\n")
+          .replace(/[ \t]{2,}/g, " ")
+          .trim();
+        return plain.length > 0 ? `\n\n${plain}\n\n` : "\n\n";
+      },
+    )
+    .replace(/(?:^|\r?\n)\s*<<<(?:END_)?(?:HTML_)?CARD>>>\s*(?:\r?\n|$)/gi, "\n\n")
+    .replace(/<<<(?:MSG|(?:END_)?(?:HTML_)?CARD)>>>/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }

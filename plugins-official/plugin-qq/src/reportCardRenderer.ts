@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,9 +11,9 @@ export interface ReportCardRenderOptions {
   readonly badge?: string;
   /** Footer label (defaults to "Prismux · 富文本状态汇报"). */
   readonly footer?: string;
-  /** Logical card width in DIP (rendered at 2x / 192 DPI). Defaults to 680. */
+  /** Logical card width in DIP (rendered at 2x / 192 DPI). Defaults to 720. */
   readonly widthDip?: number;
-  /** Timeout in ms for renderer subprocess. Defaults to 12000. */
+  /** Timeout in ms for renderer subprocess. Defaults to 15000. */
   readonly timeoutMs?: number;
 }
 
@@ -22,7 +22,7 @@ export interface ReportCardRenderResult {
   readonly pngBase64?: string;
   readonly widthPx?: number;
   readonly heightPx?: number;
-  readonly engine?: "wpf" | "chromium";
+  readonly engine?: "chromium-cdp" | "chromium" | "wpf";
   readonly error?: string;
 }
 
@@ -42,6 +42,8 @@ export type ReportBlock =
       readonly kind: "bullet";
       readonly spans: ReadonlyArray<ReportInlineSpan>;
       readonly accent?: "emerald" | "cyan" | "amber" | "muted";
+      readonly rawText?: string;
+      readonly indent?: number;
     }
   | {
       readonly kind: "paragraph";
@@ -240,14 +242,35 @@ export function parseReportMarkdown(
       continue;
     }
 
-    // Bullet item (`- `, `* `, `• `, `· `)
+    // Bullet item (`- `, `* `, `• `, `· `, preserving indent depth for nested sub-items like drives)
+    const leadingSpaces = /^([ \t]*)/.exec(rawLine)?.[1]?.replaceAll("\t", "  ").length ?? 0;
     const bulletMatch = /^[-*•·]\s+(.+)$/.exec(trimmed);
     if (bulletMatch) {
       const bulletBody = bulletMatch[1]!.trim();
       blocks.push({
         kind: "bullet",
         spans: parseInlineMarkdownSpans(bulletBody),
-        accent: inferBulletAccent(bulletBody)
+        accent: inferBulletAccent(bulletBody),
+        rawText: sanitizeInternalPrismuxLinks(bulletBody),
+        indent: leadingSpaces >= 2 ? 1 : 0
+      });
+      i += 1;
+      continue;
+    }
+
+    // Standalone Key：Value spec line without leading bullet (e.g. `操作系统：Windows 11`)
+    const bareKvMatch =
+      /^(?:\*\*)?([A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff\s/+-]{0,18})(?:\*\*)?\s*([：:])\s*(\S.+)$/.exec(
+        trimmed
+      );
+    if (bareKvMatch && !trimmed.startsWith("http")) {
+      const cleanRaw = sanitizeInternalPrismuxLinks(trimmed);
+      blocks.push({
+        kind: "bullet",
+        spans: parseInlineMarkdownSpans(trimmed),
+        accent: inferBulletAccent(trimmed),
+        rawText: cleanRaw,
+        indent: leadingSpaces >= 2 ? 1 : 0
       });
       i += 1;
       continue;
@@ -673,63 +696,494 @@ function renderSpansHtml(spans: ReadonlyArray<ReportInlineSpan>): string {
     .join("");
 }
 
-/**
- * Generates a self-contained dark liquid-glass HTML card for Chromium headless fallback on macOS/Linux.
- */
-export function buildReportCardHtml(doc: ParsedReportDocument, widthDip = 680): string {
-  const blocksHtml = doc.blocks
-    .map((blk) => {
-      switch (blk.kind) {
-        case "section":
-          return `<div class="sec">${blk.numberLabel ? `<span class="num">${escapeHtml(blk.numberLabel)}</span>` : ""}<span>${escapeHtml(blk.text)}</span></div>`;
-        case "bullet":
-          return `<div class="bul"><span class="dot dot-${blk.accent ?? "emerald"}"></span><div class="bt">${renderSpansHtml(blk.spans)}</div></div>`;
-        case "code":
-          return `<pre class="code">${escapeHtml(blk.code)}</pre>`;
-        case "divider":
-          return `<hr class="div"/>`;
-        case "table": {
-          const head = blk.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
-          const body = blk.rows
-            .map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`)
-            .join("");
-          return `<table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
-        }
-        case "paragraph":
-          return blk.tone === "closing"
-            ? `<div class="note">${renderSpansHtml(blk.spans)}</div>`
-            : `<p class="p">${renderSpansHtml(blk.spans)}</p>`;
-      }
-    })
-    .join("\n");
+type SpecIconKind =
+  | "os"
+  | "cpu"
+  | "ram"
+  | "gpu"
+  | "disk"
+  | "workspace"
+  | "session"
+  | "mail"
+  | "clock"
+  | "network"
+  | "spark";
 
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+function renderInlineSvgIcon(kind: SpecIconKind, size = 18): string {
+  const attrs = `width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"`;
+  switch (kind) {
+    case "os":
+      return `<svg ${attrs}><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8M12 17v4"/><path d="M9 8.5h6M9 11.5h4" opacity="0.75"/></svg>`;
+    case "cpu":
+      return `<svg ${attrs}><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="0.8" fill="currentColor" fill-opacity="0.22"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>`;
+    case "ram":
+      return `<svg ${attrs}><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 17v2.5M10 17v2.5M14 17v2.5M18 17v2.5"/><rect x="5.5" y="10" width="3" height="4" rx="0.5" fill="currentColor" fill-opacity="0.25"/><rect x="10.5" y="10" width="3" height="4" rx="0.5" fill="currentColor" fill-opacity="0.25"/><rect x="15.5" y="10" width="3" height="4" rx="0.5" fill="currentColor" fill-opacity="0.25"/></svg>`;
+    case "gpu":
+      return `<svg ${attrs}><rect x="2" y="5" width="20" height="14" rx="2.5"/><circle cx="9" cy="12" r="3.4"/><circle cx="9" cy="12" r="1" fill="currentColor"/><path d="M15.5 9.5h3.5M15.5 12h3.5M15.5 14.5h2.5"/></svg>`;
+    case "disk":
+      return `<svg ${attrs}><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v6.5c0 1.66 3.58 3 8 3s8-1.34 8-3V5.5"/><path d="M4 12v6.5c0 1.66 3.58 3 8 3s8-1.34 8-3V12"/></svg>`;
+    case "workspace":
+      return `<svg ${attrs}><path d="M3 7a2 2 0 0 1 2-2h4.2l2 2H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>`;
+    case "session":
+      return `<svg ${attrs}><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></svg>`;
+    case "mail":
+      return `<svg ${attrs}><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/></svg>`;
+    case "clock":
+      return `<svg ${attrs}><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>`;
+    case "network":
+      return `<svg ${attrs}><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>`;
+    default:
+      return `<svg ${attrs}><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2L12 3Z"/></svg>`;
+  }
+}
+
+function inferSpecIconKind(label: string): SpecIconKind {
+  if (/操作系统|系统版本|OS\b|Windows|macOS|Linux/i.test(label)) return "os";
+  if (/处理器|CPU\b|芯片|Core|Ryzen/i.test(label)) return "cpu";
+  if (/内存|RAM\b|Memory/i.test(label)) return "ram";
+  if (/显卡|GPU\b|图形|显示适配器/i.test(label)) return "gpu";
+  if (/磁盘|硬盘|存储|空间|Disk|Storage|SSD|NVMe/i.test(label)) return "disk";
+  if (/工作区|项目|目录|Workspace|Project/i.test(label)) return "workspace";
+  if (/会话|任务|状态|进程|运行|Session|Task/i.test(label)) return "session";
+  if (/邮箱|邮件|Mail|Email/i.test(label)) return "mail";
+  if (/定时|时间|计划|日程|Cron|Schedule/i.test(label)) return "clock";
+  if (/网络|代理|通道|接口|IP|Network|Proxy/i.test(label)) return "network";
+  return "spark";
+}
+
+function accentToneForIcon(kind: SpecIconKind): "emerald" | "cyan" | "violet" | "amber" | "sky" {
+  switch (kind) {
+    case "cpu":
+      return "cyan";
+    case "ram":
+      return "violet";
+    case "gpu":
+      return "emerald";
+    case "disk":
+      return "sky";
+    case "mail":
+    case "clock":
+      return "amber";
+    default:
+      return "emerald";
+  }
+}
+
+interface ParsedDriveCapacity {
+  readonly driveLabel: string;
+  readonly usedGb: number;
+  readonly freeGb: number;
+  readonly totalGb: number;
+  readonly usedPercent: number;
+  readonly unit: string;
+  readonly rawNote: string;
+}
+
+function parseDriveCapacity(line: string): ParsedDriveCapacity | null {
+  const clean = line.replace(/\*\*/g, "").trim();
+  // Match patterns like `C: 剩余 574.8 GB / 总计 1028 GB` or `D 盘：已用 281.4 GB / 总计 852.1 GB`
+  const freeTotalMatch =
+    /^([A-Za-z]:|\/[^\s：:]{0,16}|[A-Za-z]\s*盘|[\u4e00-\u9fffA-Za-z0-9_-]{1,12})\s*[：:\s]\s*(?:剩余|可用|free)\s*([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|MB)\s*\/\s*(?:总计|总共|共|total)?\s*([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|MB)/i.exec(
+      clean
+    );
+  if (freeTotalMatch) {
+    const unit = freeTotalMatch[5]!.toUpperCase();
+    const freeVal = Number.parseFloat(freeTotalMatch[2]!);
+    const totalVal = Number.parseFloat(freeTotalMatch[4]!);
+    if (Number.isFinite(freeVal) && Number.isFinite(totalVal) && totalVal > 0) {
+      const normalizedFree =
+        freeTotalMatch[3]!.toUpperCase() === "TB" && unit === "GB" ? freeVal * 1024 : freeVal;
+      const usedVal = Math.max(0, totalVal - normalizedFree);
+      const pct = Math.max(0, Math.min(100, (usedVal / totalVal) * 100));
+      return {
+        driveLabel: freeTotalMatch[1]!.trim(),
+        usedGb: usedVal,
+        freeGb: normalizedFree,
+        totalGb: totalVal,
+        usedPercent: pct,
+        unit,
+        rawNote: clean
+      };
+    }
+  }
+
+  const usedTotalMatch =
+    /^([A-Za-z]:|\/[^\s：:]{0,16}|[A-Za-z]\s*盘|[\u4e00-\u9fffA-Za-z0-9_-]{1,12})\s*[：:\s]\s*(?:已用|使用|used)?\s*([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|MB)\s*\/\s*(?:总计|总共|共|total)?\s*([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|MB)/i.exec(
+      clean
+    );
+  if (usedTotalMatch) {
+    const unit = usedTotalMatch[5]!.toUpperCase();
+    const usedVal = Number.parseFloat(usedTotalMatch[2]!);
+    const totalVal = Number.parseFloat(usedTotalMatch[4]!);
+    if (Number.isFinite(usedVal) && Number.isFinite(totalVal) && totalVal > 0) {
+      const pct = Math.max(0, Math.min(100, (usedVal / totalVal) * 100));
+      return {
+        driveLabel: usedTotalMatch[1]!.trim(),
+        usedGb: usedVal,
+        freeGb: Math.max(0, totalVal - usedVal),
+        totalGb: totalVal,
+        usedPercent: pct,
+        unit,
+        rawNote: clean
+      };
+    }
+  }
+  return null;
+}
+
+interface ParsedSpecTile {
+  readonly label: string;
+  readonly value: string;
+  readonly valueSpans: ReadonlyArray<ReportInlineSpan>;
+  readonly icon: SpecIconKind;
+  readonly subItems: ReadonlyArray<string>;
+}
+
+function tryExtractSpecTile(
+  blk: Extract<ReportBlock, { kind: "bullet" }>
+): { readonly label: string; readonly value: string; readonly isGroupHeader: boolean } | null {
+  const raw = (blk.rawText ?? blk.spans.map((s) => s.text).join("")).trim();
+  const match =
+    /^(?:\*\*)?([A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff\s/+-]{0,18})(?:\*\*)?\s*[：:]\s*(.*)$/.exec(
+      raw
+    );
+  if (!match) return null;
+  const label = match[1]!.trim();
+  const value = match[2]!.trim();
+  if (label.length === 0 || label.length > 20) return null;
+  return { label, value, isGroupHeader: value.length === 0 };
+}
+
+function renderSpecTileHtml(tile: ParsedSpecTile, isFullWidth: boolean): string {
+  const tone = accentToneForIcon(tile.icon);
+  const iconSvg = renderInlineSvgIcon(tile.icon, 18);
+
+  // Storage card with visual SVG/CSS capacity bars when drives are detected
+  const parsedDrives = tile.subItems
+    .map((item) => parseDriveCapacity(item))
+    .filter((d): d is ParsedDriveCapacity => d !== null);
+
+  if (parsedDrives.length > 0) {
+    const drivesHtml = parsedDrives
+      .map((d) => {
+        const pctStr = d.usedPercent.toFixed(1);
+        const barClass =
+          d.usedPercent >= 88 ? "bar-rose" : d.usedPercent >= 72 ? "bar-amber" : "bar-emerald";
+        const freeStr = Number.isInteger(d.freeGb) ? String(d.freeGb) : d.freeGb.toFixed(1);
+        const totalStr = Number.isInteger(d.totalGb) ? String(d.totalGb) : d.totalGb.toFixed(1);
+        return `<div class="drive-row">
+          <div class="drive-top">
+            <span class="drive-pill">${escapeHtml(d.driveLabel)}</span>
+            <span class="drive-stats">剩余 <strong>${escapeHtml(freeStr)} ${escapeHtml(d.unit)}</strong> <span class="muted">/ 总计 ${escapeHtml(totalStr)} ${escapeHtml(d.unit)}</span></span>
+            <span class="drive-pct ${barClass}-text">已用 ${pctStr}%</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill ${barClass}" style="width:${Math.max(4, Math.round(d.usedPercent))}%"></div></div>
+        </div>`;
+      })
+      .join("");
+    return `<div class="spec-tile spec-full tone-${tone}">
+      <div class="spec-head">
+        <span class="spec-ico tone-ico-${tone}">${iconSvg}</span>
+        <span class="spec-lbl">${escapeHtml(tile.label)}</span>
+        <span class="spec-tag">${parsedDrives.length} 个分区</span>
+      </div>
+      ${tile.value ? `<div class="spec-sub">${renderSpansHtml(tile.valueSpans)}</div>` : ""}
+      <div class="drive-list">${drivesHtml}</div>
+    </div>`;
+  }
+
+  // Highlight parenthesized secondary spec (e.g. `(24 核 32 线程)` or `(系统识别可用 63.6 GB)`) as subtle pill/subtext
+  const parenMatch = /^([^（(]+?)\s*[（(]([^）)]+)[）)]\s*$/.exec(tile.value);
+  let valueHtml: string;
+  if (parenMatch && tile.subItems.length === 0) {
+    const mainVal = parenMatch[1]!.trim();
+    const metaVal = parenMatch[2]!.trim();
+    const isHeroNumber = /^\d+(?:\.\d+)?\s*(?:GB|TB|MB|核|GHz)$/i.test(mainVal);
+    valueHtml = `<div class="${isHeroNumber ? "spec-val spec-hero" : "spec-val"}">${renderSpansHtml(parseInlineMarkdownSpans(mainVal))}</div>
+      <div class="spec-meta">${escapeHtml(metaVal)}</div>`;
+  } else {
+    valueHtml = `<div class="spec-val">${renderSpansHtml(tile.valueSpans)}</div>`;
+  }
+
+  const subItemsHtml =
+    tile.subItems.length > 0
+      ? `<div class="spec-sublist">${tile.subItems
+          .map((s) => `<div class="spec-subitem"><span class="subdot"></span><span>${renderSpansHtml(parseInlineMarkdownSpans(s))}</span></div>`)
+          .join("")}</div>`
+      : "";
+
+  return `<div class="spec-tile ${isFullWidth ? "spec-full" : ""} tone-${tone}">
+    <div class="spec-head">
+      <span class="spec-ico tone-ico-${tone}">${iconSvg}</span>
+      <span class="spec-lbl">${escapeHtml(tile.label)}</span>
+    </div>
+    ${tile.value ? valueHtml : ""}
+    ${subItemsHtml}
+  </div>`;
+}
+
+function renderReportBlocksHtml(blocks: ReadonlyArray<ReportBlock>): string {
+  const out: string[] = [];
+  let idx = 0;
+
+  while (idx < blocks.length) {
+    const blk = blocks[idx]!;
+
+    // Detect a contiguous run of Key:Value spec bullets (e.g. Hardware Spec Sheet) -> Infographic Grid!
+    if (blk.kind === "bullet" && (blk.indent ?? 0) === 0 && tryExtractSpecTile(blk) !== null) {
+      const tiles: ParsedSpecTile[] = [];
+      let cursor = idx;
+      while (cursor < blocks.length) {
+        const current = blocks[cursor]!;
+        if (current.kind !== "bullet") break;
+        if ((current.indent ?? 0) > 0) {
+          if (tiles.length > 0) {
+            const subText = (current.rawText ?? current.spans.map((s) => s.text).join("")).trim();
+            const prev = tiles[tiles.length - 1]!;
+            tiles[tiles.length - 1] = { ...prev, subItems: [...prev.subItems, subText] };
+            cursor += 1;
+            continue;
+          }
+          break;
+        }
+        const parsed = tryExtractSpecTile(current);
+        if (!parsed) break;
+        const subItems: string[] = [];
+        let lookahead = cursor + 1;
+        while (lookahead < blocks.length) {
+          const nextBlk = blocks[lookahead]!;
+          if (nextBlk.kind !== "bullet") break;
+          const nextRaw = (nextBlk.rawText ?? nextBlk.spans.map((s) => s.text).join("")).trim();
+          const isDriveChild =
+            parsed.isGroupHeader &&
+            (/^[A-Za-z]:\s*/.test(nextRaw) || parseDriveCapacity(nextRaw) !== null);
+          if ((nextBlk.indent ?? 0) > 0 || isDriveChild) {
+            subItems.push(nextRaw);
+            lookahead += 1;
+          } else {
+            break;
+          }
+        }
+        tiles.push({
+          label: parsed.label,
+          value: parsed.value,
+          valueSpans: parseInlineMarkdownSpans(parsed.value),
+          icon: inferSpecIconKind(parsed.label),
+          subItems
+        });
+        cursor = lookahead;
+      }
+
+      // Render as modern HTML+SVG liquid-glass infographic tiles when >= 3 structured specs appear
+      if (tiles.length >= 3) {
+        const tilesHtml = tiles
+          .map((tile, tIdx) => {
+            const isFull =
+              tile.subItems.length > 0 ||
+              tile.value.length > 36 ||
+              tile.icon === "os" ||
+              tile.icon === "gpu" ||
+              tile.icon === "disk" ||
+              (tiles.length % 2 === 1 && tIdx === tiles.length - 1);
+            return renderSpecTileHtml(tile, isFull);
+          })
+          .join("\n");
+        out.push(`<div class="spec-grid">${tilesHtml}</div>`);
+        idx = cursor;
+        continue;
+      }
+    }
+
+    switch (blk.kind) {
+      case "section": {
+        const secIcon = inferSpecIconKind(blk.text);
+        out.push(
+          `<div class="sec">${
+            blk.numberLabel
+              ? `<span class="num">${escapeHtml(blk.numberLabel)}</span>`
+              : `<span class="sec-ico">${renderInlineSvgIcon(secIcon, 15)}</span>`
+          }<span>${escapeHtml(blk.text)}</span></div>`
+        );
+        break;
+      }
+      case "bullet":
+        out.push(
+          `<div class="bul${(blk.indent ?? 0) > 0 ? " bul-sub" : ""}"><span class="dot dot-${blk.accent ?? "emerald"}"></span><div class="bt">${renderSpansHtml(blk.spans)}</div></div>`
+        );
+        break;
+      case "code":
+        out.push(`<pre class="code">${escapeHtml(blk.code)}</pre>`);
+        break;
+      case "divider":
+        out.push(`<hr class="div"/>`);
+        break;
+      case "table": {
+        const head = blk.headers.map((h) => `<th>${escapeHtml(h)}</th>`).join("");
+        const body = blk.rows
+          .map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`)
+          .join("");
+        out.push(
+          `<div class="tbl-wrap"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+        );
+        break;
+      }
+      case "paragraph":
+        out.push(
+          blk.tone === "closing"
+            ? `<div class="note"><span class="note-ico">${renderInlineSvgIcon("spark", 15)}</span><div>${renderSpansHtml(blk.spans)}</div></div>`
+            : `<p class="p">${renderSpansHtml(blk.spans)}</p>`
+        );
+        break;
+    }
+    idx += 1;
+  }
+
+  return out.join("\n");
+}
+
+const REPORT_CARD_BASE_CSS = `
 *{box-sizing:border-box;margin:0;padding:0}
-body{width:${widthDip}px;background:#090d10;padding:14px;font-family:"Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC",system-ui,sans-serif;color:#d0dbe2}
-.card{border-radius:16px;border:1.2px solid #233834;background:linear-gradient(135deg,#131c20,#0e1418 55%,#10191c);overflow:hidden}
-.accent{height:4px;background:linear-gradient(90deg,#22c55e,#10b981 45%,#38bdf8)}
-.hd{display:flex;align-items:center;justify-content:space-between;padding:16px 22px 14px;border-bottom:1px solid #1e2c31}
-.ht{display:flex;align-items:center;gap:10px;font-size:16.5px;font-weight:600;color:#f4f8fa}
-.sdot{width:9px;height:9px;border-radius:999px;background:#22c55e;flex-shrink:0}
-.badge{border-radius:999px;background:#162b24;border:1px solid #265543;padding:3px 10px;font:600 11.5px ui-monospace,monospace;color:#6ee7b7}
-.bd{padding:16px 22px 14px}
-.sec{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:700;color:#f1f6f9;margin:14px 0 7px}
+html,body{background:#070b0f;color:#d6e2ea;font-family:"Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+#pmx-card-root{padding:18px;background:radial-gradient(circle at 12% 0%,rgba(16,185,129,0.16),transparent 42%),radial-gradient(circle at 88% 100%,rgba(56,189,248,0.14),transparent 46%),#070b0f}
+.card{position:relative;border-radius:20px;border:1px solid rgba(148,196,188,0.22);background:linear-gradient(155deg,rgba(19,30,36,0.96),rgba(11,18,23,0.98) 54%,rgba(14,24,29,0.96));box-shadow:inset 0 1px 0 rgba(255,255,255,0.12),0 20px 44px rgba(0,0,0,0.52);overflow:hidden}
+.card::before{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(148,196,188,0.08) 1px,transparent 1px);background-size:18px 18px;opacity:0.45}
+.accent{height:4px;background:linear-gradient(90deg,#22c55e 0%,#10b981 36%,#38bdf8 72%,#818cf8 100%)}
+.hd{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 24px 16px;border-bottom:1px solid rgba(148,196,188,0.14);background:linear-gradient(180deg,rgba(255,255,255,0.035),transparent)}
+.ht{display:flex;align-items:center;gap:11px;font-size:17px;font-weight:700;letter-spacing:0.2px;color:#f5fafc}
+.emblem{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:10px;background:linear-gradient(135deg,rgba(34,197,94,0.26),rgba(56,189,248,0.22));border:1px solid rgba(110,231,183,0.34);color:#6ee7b7;flex-shrink:0}
+.badge{border-radius:999px;background:rgba(16,185,129,0.14);border:1px solid rgba(52,211,153,0.32);padding:4px 11px;font:600 11.5px ui-monospace,"Cascadia Code",monospace;color:#6ee7b7;white-space:nowrap}
+.bd{position:relative;padding:18px 24px 18px}
+.spec-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:4px 0 8px}
+.spec-tile{position:relative;border-radius:14px;padding:13px 15px;border:1px solid rgba(148,196,188,0.16);background:linear-gradient(160deg,rgba(24,38,45,0.78),rgba(13,22,28,0.88));box-shadow:inset 0 1px 0 rgba(255,255,255,0.08)}
+.spec-full{grid-column:1 / -1}
+.spec-head{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.spec-ico{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:9px;flex-shrink:0}
+.tone-ico-emerald{background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.32);color:#6ee7b7}
+.tone-ico-cyan{background:rgba(6,182,212,0.16);border:1px solid rgba(34,211,238,0.32);color:#67e8f9}
+.tone-ico-violet{background:rgba(139,92,246,0.16);border:1px solid rgba(167,139,250,0.32);color:#c4b5fd}
+.tone-ico-sky{background:rgba(56,189,248,0.16);border:1px solid rgba(125,211,252,0.32);color:#7dd3fc}
+.tone-ico-amber{background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.32);color:#fcd34d}
+.spec-lbl{font-size:12px;font-weight:600;color:#92abb8;letter-spacing:0.3px}
+.spec-tag{margin-left:auto;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(125,211,252,0.24);padding:2px 8px;font-size:11px;font-weight:600;color:#7dd3fc}
+.spec-val{font-size:14px;font-weight:600;line-height:1.5;color:#f2f8fb;word-break:break-word}
+.spec-hero{font-size:21px;font-weight:700;letter-spacing:-0.3px;color:#ffffff;line-height:1.25}
+.spec-meta{margin-top:4px;font-size:12px;color:#8fa8b6;line-height:1.45}
+.spec-sub{margin-bottom:8px;font-size:12.5px;color:#b2c7d3}
+.spec-sublist{display:flex;flex-direction:column;gap:5px;margin-top:6px}
+.spec-subitem{display:flex;align-items:flex-start;gap:7px;font-size:12.5px;line-height:1.5;color:#c7d8e2}
+.subdot{width:5px;height:5px;border-radius:999px;background:#38bdf8;margin-top:7px;flex-shrink:0}
+.drive-list{display:flex;flex-direction:column;gap:10px;margin-top:4px}
+.drive-row{display:flex;flex-direction:column;gap:5px}
+.drive-top{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.drive-pill{border-radius:6px;background:rgba(56,189,248,0.16);border:1px solid rgba(125,211,252,0.3);padding:1.5px 7px;font:700 12px ui-monospace,monospace;color:#bae6fd}
+.drive-stats{color:#d8e6ee;font-size:12.5px}
+.drive-stats strong{color:#f8fcfe;font-weight:600}
+.drive-stats .muted{color:#86a0ae}
+.drive-pct{margin-left:auto;font:700 12px ui-monospace,monospace}
+.bar-emerald-text{color:#6ee7b7}.bar-amber-text{color:#fcd34d}.bar-rose-text{color:#fda4af}
+.bar-track{height:8px;border-radius:999px;background:rgba(15,23,30,0.92);border:1px solid rgba(148,196,188,0.14);overflow:hidden}
+.bar-fill{height:100%;border-radius:999px}
+.bar-emerald{background:linear-gradient(90deg,#10b981,#38bdf8)}
+.bar-amber{background:linear-gradient(90deg,#f59e0b,#fbbf24)}
+.bar-rose{background:linear-gradient(90deg,#f43f5e,#fb7185)}
+.sec{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:700;color:#f3f9fc;margin:16px 0 8px}
 .sec:first-child{margin-top:0}
-.num{border-radius:6px;background:#152e25;border:1px solid #255945;padding:1.5px 6px;font:700 11.5px ui-monospace,monospace;color:#4ade80}
-.bul{display:flex;align-items:flex-start;gap:10px;margin:5px 0 5px 4px;font-size:13.5px;line-height:1.6}
-.dot{width:5.5px;height:5.5px;border-radius:999px;margin-top:8px;flex-shrink:0}
+.sec-ico{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:7px;background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.3);color:#6ee7b7}
+.num{border-radius:7px;background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.32);padding:2px 7px;font:700 11.5px ui-monospace,monospace;color:#4ade80}
+.bul{display:flex;align-items:flex-start;gap:10px;margin:6px 0 6px 4px;font-size:13.5px;line-height:1.65}
+.bul-sub{margin-left:20px;font-size:13px;color:#b8cbd6}
+.dot{width:6px;height:6px;border-radius:999px;margin-top:8px;flex-shrink:0}
 .dot-emerald{background:#34d399}.dot-amber{background:#fbbf24}.dot-cyan{background:#38bdf8}.dot-muted{background:#64748b}
-.b{color:#f3f8fa;font-weight:600}.i{color:#9fb3be;font-style:italic}
-.ic{border-radius:5px;background:#192830;border:1px solid #263b46;padding:1px 5px;font:12px ui-monospace,monospace;color:#6ee7b7}
-.code{border-radius:10px;background:#0b1115;border:1px solid #1f2e36;padding:10px 12px;margin:8px 0;font:12px/1.5 ui-monospace,monospace;color:#a7f3d0;white-space:pre-wrap;word-break:break-word}
-.tbl{width:100%;border-collapse:collapse;margin:8px 0;font-size:12px;border:1px solid #22333b;border-radius:10px;overflow:hidden}
-.tbl th{background:#132128;color:#9ae6b4;text-align:left;padding:7px 10px}
-.tbl td{border-top:1px solid #1a272e;padding:6px 10px;color:#d2dee4}
-.p{font-size:13.5px;line-height:1.6;margin:5px 0}
-.note{border-radius:10px;background:#13221e;border:1px solid #22463a;padding:9px 13px;margin-top:12px;font-size:13px;line-height:1.55;color:#b8e8d3}
-.div{border:0;border-top:1px solid #1e2d33;margin:10px 0}
-.ft{padding:9px 22px 12px;border-top:1px solid #1a262b;font-size:11px;color:#6e8490}
-</style></head><body><div class="card"><div class="accent"></div><div class="hd"><div class="ht"><span class="sdot"></span><span>${escapeHtml(doc.title)}</span></div><span class="badge">${escapeHtml(doc.badge)}</span></div><div class="bd">${blocksHtml}</div><div class="ft">${escapeHtml(doc.footer)}</div></div></body></html>`;
+.b{color:#f6fbfe;font-weight:600}.i{color:#9fb6c2;font-style:italic}
+.ic{border-radius:6px;background:rgba(25,43,53,0.92);border:1px solid rgba(94,154,173,0.28);padding:1.5px 6px;font:12px ui-monospace,"Cascadia Code",monospace;color:#6ee7b7}
+.code{border-radius:12px;background:#0a1116;border:1px solid rgba(148,196,188,0.18);padding:11px 14px;margin:10px 0;font:12px/1.55 ui-monospace,"Cascadia Code",monospace;color:#a7f3d0;white-space:pre-wrap;word-break:break-word}
+.tbl-wrap{border-radius:12px;border:1px solid rgba(148,196,188,0.18);overflow:hidden;margin:10px 0}
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{background:rgba(19,37,46,0.94);color:#86efac;text-align:left;padding:8px 12px;font-weight:600}
+.tbl td{border-top:1px solid rgba(148,196,188,0.12);padding:7px 12px;color:#d6e3ea}
+.tbl tbody tr:nth-child(even){background:rgba(255,255,255,0.02)}
+.p{font-size:13.5px;line-height:1.65;margin:6px 0}
+.note{display:flex;align-items:flex-start;gap:9px;border-radius:12px;background:linear-gradient(135deg,rgba(16,185,129,0.14),rgba(56,189,248,0.08));border:1px solid rgba(52,211,153,0.28);padding:11px 14px;margin-top:14px;font-size:13px;line-height:1.6;color:#c9f2e1}
+.note-ico{color:#4ade80;margin-top:2px;flex-shrink:0}
+.div{border:0;border-top:1px solid rgba(148,196,188,0.14);margin:12px 0}
+.ft{position:relative;display:flex;align-items:center;justify-content:space-between;padding:10px 24px 13px;border-top:1px solid rgba(148,196,188,0.12);font-size:11px;color:#738c99}
+.ft-brand{display:inline-flex;align-items:center;gap:6px;color:#8ba7b5}
+.ft-dot{width:6px;height:6px;border-radius:999px;background:#22c55e}
+`;
+
+/**
+ * Generates a self-contained dark liquid-glass HTML+SVG infographic card for Chromium rendering.
+ */
+export function buildReportCardHtml(doc: ParsedReportDocument, widthDip = 720): string {
+  const blocksHtml = renderReportBlocksHtml(doc.blocks);
+  const headerIcon: SpecIconKind = /系统配置|硬件|主机/.test(doc.title) ? "cpu" : "spark";
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self' data:;"><style>
+body{width:${widthDip}px}
+${REPORT_CARD_BASE_CSS}
+</style></head><body><div id="pmx-card-root"><div class="card"><div class="accent"></div><div class="hd"><div class="ht"><span class="emblem">${renderInlineSvgIcon(headerIcon, 17)}</span><span>${escapeHtml(doc.title)}</span></div><span class="badge">${escapeHtml(doc.badge)}</span></div><div class="bd">${blocksHtml}</div><div class="ft"><span class="ft-brand"><span class="ft-dot"></span><span>${escapeHtml(doc.footer)}</span></span><span>Prismux Liquid Glass</span></div></div></div></body></html>`;
+}
+
+/**
+ * Sanitizes Agent-authored custom HTML+SVG card markup for safe offline headless rendering:
+ * strips scripts, iframes, external URLs, and inline event handlers while keeping rich HTML+CSS+SVG.
+ */
+export function sanitizeCustomCardHtml(rawHtml: string): string {
+  let clean = rawHtml
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<(?:iframe|object|embed|applet|base|link|meta|form)[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|form)>/gi, "")
+    .replace(/<(?:iframe|object|embed|applet|base|link|meta|form)[^>]*\/?>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(?:href|src|xlink:href)\s*=\s*["']\s*(?:javascript:|vbscript:|https?:|file:|\/\/)[^"']*["']/gi, 'href="#"')
+    .replace(/url\(\s*["']?\s*(?:https?:|file:|\/\/)[^)]*\)/gi, "none");
+  clean = clean.trim();
+  return clean;
+}
+
+/**
+ * Wraps sanitized custom HTML+SVG markup in Prismux's dark liquid-glass stage shell.
+ */
+export function buildCustomHtmlCardDocument(
+  rawHtml: string,
+  options?: ReportCardRenderOptions
+): string {
+  const widthDip = Math.max(480, Math.min(960, Math.floor(options?.widthDip ?? 720)));
+  const sanitized = sanitizeCustomCardHtml(rawHtml);
+  const now = new Date();
+  const badge =
+    options?.badge?.trim() ||
+    `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  const title = options?.title?.trim() || "主秘书 · 可视化信息卡片";
+  const footer = options?.footer?.trim() || "Prismux · HTML/SVG 视觉卡";
+
+  // If the Agent supplied a full HTML document, extract its styles & body cleanly.
+  const styleBlocks: string[] = [];
+  const withoutStyle = sanitized.replace(/<style[^>]*>([\s\S]*?)<\/style>/gi, (_m, css: string) => {
+    styleBlocks.push(css);
+    return "";
+  });
+  const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(withoutStyle);
+  const innerContent = (bodyMatch ? bodyMatch[1]! : withoutStyle)
+    .replace(/<!doctype[^>]*>/gi, "")
+    .replace(/<\/?(?:html|head|body)[^>]*>/gi, "")
+    .trim();
+
+  const customCss = styleBlocks.join("\n");
+  const wrapsOwnHeader = /class\s*=\s*["'][^"']*\b(?:card|pmx-card|dashboard|panel)\b/i.test(
+    innerContent
+  );
+
+  const stageBody = wrapsOwnHeader
+    ? `<div class="custom-stage">${innerContent}</div>`
+    : `<div class="card"><div class="accent"></div><div class="hd"><div class="ht"><span class="emblem">${renderInlineSvgIcon("spark", 17)}</span><span>${escapeHtml(title)}</span></div><span class="badge">${escapeHtml(badge)}</span></div><div class="bd custom-stage">${innerContent}</div><div class="ft"><span class="ft-brand"><span class="ft-dot"></span><span>${escapeHtml(footer)}</span></span><span>Prismux HTML · SVG</span></div></div>`;
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self' data:;"><style>
+body{width:${widthDip}px}
+${REPORT_CARD_BASE_CSS}
+.custom-stage{position:relative;width:100%}
+.custom-stage svg{max-width:100%;height:auto}
+${customCss}
+</style></head><body><div id="pmx-card-root">${stageBody}</div></body></html>`;
 }
 
 function execFilePromise(
@@ -754,12 +1208,17 @@ function execFilePromise(
 }
 
 function findHeadlessBrowserExecutable(): string | null {
+  const envOverride = process.env["PRISMUX_HEADLESS_BROWSER"]?.trim();
+  if (envOverride && existsSync(envOverride)) {
+    return envOverride;
+  }
   const candidates =
     process.platform === "win32"
       ? [
           "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
           "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"
         ]
       : process.platform === "darwin"
         ? [
@@ -767,7 +1226,7 @@ function findHeadlessBrowserExecutable(): string | null {
             "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
             "/Applications/Chromium.app/Contents/MacOS/Chromium"
           ]
-        : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome"];
+        : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/microsoft-edge"];
 
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
@@ -775,24 +1234,400 @@ function findHeadlessBrowserExecutable(): string | null {
   return null;
 }
 
+function readPngDimensions(buf: Buffer): { readonly widthPx?: number; readonly heightPx?: number } {
+  if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return {
+      widthPx: buf.readUInt32BE(16),
+      heightPx: buf.readUInt32BE(20)
+    };
+  }
+  return {};
+}
+
+interface CdpMessage {
+  id?: number;
+  method?: string;
+  sessionId?: string;
+  result?: Record<string, unknown>;
+  error?: { message?: string };
+}
+
 /**
- * Renders structured Markdown into a crisp 2x Retina dark liquid-glass PNG card (`base64`)
- * suitable for OneBot v11 `{ type: "image", data: { file: "base64://..." } }` delivery.
+ * Captures an HTML+SVG document at exact pixel-perfect DOM height (2x Retina) via Chromium/Edge CDP
+ * using Node 24's built-in WebSocket (zero external npm dependencies).
+ */
+async function renderHtmlWithChromiumCdp(
+  browserPath: string,
+  htmlPath: string,
+  profileDir: string,
+  widthDip: number,
+  timeoutMs: number
+): Promise<ReportCardRenderResult | null> {
+  const WebSocketCtor = (globalThis as unknown as { WebSocket?: typeof WebSocket }).WebSocket;
+  if (typeof WebSocketCtor !== "function") {
+    return null;
+  }
+
+  const fileUrl = `file:///${htmlPath.replaceAll("\\", "/").replace(/^\/+/, "")}`;
+  const child = spawn(
+    browserPath,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--disable-extensions",
+      "--disable-background-networking",
+      "--disable-default-apps",
+      "--no-first-run",
+      "--hide-scrollbars",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profileDir}`,
+      "about:blank"
+    ],
+    { stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
+  );
+
+  let ws: WebSocket | null = null;
+  const deadline = Date.now() + timeoutMs;
+  const remainingMs = () => Math.max(500, deadline - Date.now());
+
+  try {
+    const wsUrl = await new Promise<string>((resolve, reject) => {
+      let stderrBuf = "";
+      const timer = setTimeout(() => {
+        reject(new Error("Chromium CDP startup timeout"));
+      }, Math.min(8_000, remainingMs()));
+      const onData = (chunk: Buffer) => {
+        stderrBuf += chunk.toString("utf8");
+        const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderrBuf);
+        if (match) {
+          clearTimeout(timer);
+          child.stderr.off("data", onData);
+          resolve(match[1]!);
+        }
+      };
+      child.stderr.on("data", onData);
+      child.once("error", (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`Chromium exited before CDP ready (code=${code ?? "null"})`));
+      });
+    });
+
+    ws = new WebSocketCtor(wsUrl);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("CDP WebSocket open timeout")), remainingMs());
+      ws!.addEventListener("open", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      ws!.addEventListener("error", () => {
+        clearTimeout(timer);
+        reject(new Error("CDP WebSocket connection error"));
+      });
+    });
+
+    let nextId = 1;
+    const pending = new Map<number, { resolve: (val: Record<string, unknown>) => void; reject: (err: Error) => void }>();
+    const eventWaiters: Array<{ predicate: (msg: CdpMessage) => boolean; resolve: () => void }> = [];
+
+    ws.addEventListener("message", (event) => {
+      try {
+        const raw = typeof event.data === "string" ? event.data : String(event.data);
+        const msg = JSON.parse(raw) as CdpMessage;
+        if (typeof msg.id === "number") {
+          const entry = pending.get(msg.id);
+          if (entry) {
+            pending.delete(msg.id);
+            if (msg.error) {
+              entry.reject(new Error(msg.error.message || "CDP command failed"));
+            } else {
+              entry.resolve(msg.result ?? {});
+            }
+          }
+          return;
+        }
+        for (let i = eventWaiters.length - 1; i >= 0; i -= 1) {
+          const waiter = eventWaiters[i]!;
+          if (waiter.predicate(msg)) {
+            eventWaiters.splice(i, 1);
+            waiter.resolve();
+          }
+        }
+      } catch {
+        // Ignore non-JSON frames.
+      }
+    });
+
+    const sendCdp = (
+      method: string,
+      params?: Record<string, unknown>,
+      sessionId?: string
+    ): Promise<Record<string, unknown>> =>
+      new Promise((resolve, reject) => {
+        const id = nextId++;
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error(`CDP timeout on ${method}`));
+        }, remainingMs());
+        pending.set(id, {
+          resolve: (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          reject: (err) => {
+            clearTimeout(timer);
+            reject(err);
+          }
+        });
+        const payload: Record<string, unknown> = { id, method };
+        if (params) payload["params"] = params;
+        if (sessionId) payload["sessionId"] = sessionId;
+        ws!.send(JSON.stringify(payload));
+      });
+
+    const waitForEvent = (predicate: (msg: CdpMessage) => boolean, ms: number): Promise<void> =>
+      new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          const idx = eventWaiters.findIndex((w) => w.resolve === wrappedResolve);
+          if (idx >= 0) eventWaiters.splice(idx, 1);
+          resolve();
+        }, ms);
+        const wrappedResolve = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        eventWaiters.push({ predicate, resolve: wrappedResolve });
+      });
+
+    const targetRes = await sendCdp("Target.createTarget", { url: "about:blank" });
+    const targetId = String(targetRes["targetId"] ?? "");
+    if (!targetId) return null;
+
+    const attachRes = await sendCdp("Target.attachToTarget", { targetId, flatten: true });
+    const sessionId = String(attachRes["sessionId"] ?? "");
+    if (!sessionId) return null;
+
+    await sendCdp("Page.enable", {}, sessionId);
+    await sendCdp(
+      "Emulation.setDeviceMetricsOverride",
+      { width: widthDip, height: 900, deviceScaleFactor: 2, mobile: false },
+      sessionId
+    );
+
+    const loadDone = waitForEvent(
+      (msg) => msg.sessionId === sessionId && msg.method === "Page.loadEventFired",
+      Math.min(5_000, remainingMs())
+    );
+    await sendCdp("Page.navigate", { url: fileUrl }, sessionId);
+    await loadDone;
+
+    // Wait for fonts & layout settle, then measure exact `#pmx-card-root` height!
+    const evalRes = await sendCdp(
+      "Runtime.evaluate",
+      {
+        expression: `(async () => {
+          if (document.fonts && document.fonts.ready) { await document.fonts.ready; }
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const el = document.getElementById('pmx-card-root') || document.body;
+          const rect = el.getBoundingClientRect();
+          return Math.ceil(Math.max(rect.height, el.scrollHeight, 120));
+        })()`,
+        awaitPromise: true,
+        returnByValue: true
+      },
+      sessionId
+    );
+
+    const rawHeight = (evalRes["result"] as { value?: unknown } | undefined)?.value;
+    const measuredHeight =
+      typeof rawHeight === "number" && Number.isFinite(rawHeight)
+        ? Math.max(120, Math.min(3_200, Math.ceil(rawHeight)))
+        : 640;
+
+    await sendCdp(
+      "Emulation.setDeviceMetricsOverride",
+      { width: widthDip, height: measuredHeight, deviceScaleFactor: 2, mobile: false },
+      sessionId
+    );
+
+    await sendCdp(
+      "Runtime.evaluate",
+      {
+        expression: `new Promise(r => requestAnimationFrame(() => r(true)))`,
+        awaitPromise: true,
+        returnByValue: true
+      },
+      sessionId
+    );
+
+    const shotRes = await sendCdp(
+      "Page.captureScreenshot",
+      {
+        format: "png",
+        fromSurface: true,
+        clip: { x: 0, y: 0, width: widthDip, height: measuredHeight, scale: 1 }
+      },
+      sessionId
+    );
+
+    const pngBase64 = typeof shotRes["data"] === "string" ? shotRes["data"] : "";
+    if (pngBase64.length > 64) {
+      const dims = readPngDimensions(Buffer.from(pngBase64, "base64"));
+      return {
+        ok: true,
+        pngBase64,
+        ...(dims.widthPx ? { widthPx: dims.widthPx } : {}),
+        ...(dims.heightPx ? { heightPx: dims.heightPx } : {}),
+        engine: "chromium-cdp"
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    try {
+      ws?.close();
+    } catch {
+      // ignore
+    }
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function renderHtmlDocumentToPng(
+  htmlDocument: string,
+  workDir: string,
+  widthDip: number,
+  estimatedHeight: number,
+  timeoutMs: number
+): Promise<ReportCardRenderResult | null> {
+  const browser = findHeadlessBrowserExecutable();
+  if (!browser) return null;
+
+  const htmlPath = join(workDir, "card.html");
+  const profileDir = join(workDir, "browser-profile");
+  writeFileSync(htmlPath, htmlDocument, "utf8");
+
+  // 1. Primary: Exact DOM-measured height via Chromium/Edge CDP (2x Retina, zero clipping, zero empty void)
+  const cdpResult = await renderHtmlWithChromiumCdp(
+    browser,
+    htmlPath,
+    profileDir,
+    widthDip,
+    timeoutMs
+  );
+  if (cdpResult?.ok) {
+    return cdpResult;
+  }
+
+  // 2. Fallback: Single-shot `--headless=new --screenshot`
+  const pngPath = join(workDir, "card.png");
+  try {
+    await execFilePromise(
+      browser,
+      [
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        "--hide-scrollbars",
+        "--force-device-scale-factor=2",
+        `--window-size=${widthDip},${estimatedHeight}`,
+        `--screenshot=${pngPath}`,
+        `file:///${htmlPath.replaceAll("\\", "/").replace(/^\/+/, "")}`
+      ],
+      timeoutMs
+    );
+    if (existsSync(pngPath)) {
+      const buf = readFileSync(pngPath);
+      if (buf.length > 64) {
+        const dims = readPngDimensions(buf);
+        return {
+          ok: true,
+          pngBase64: buf.toString("base64"),
+          ...(dims.widthPx ? { widthPx: dims.widthPx } : {}),
+          ...(dims.heightPx ? { heightPx: dims.heightPx } : {}),
+          engine: "chromium"
+        };
+      }
+    }
+  } catch {
+    // Fall through to WPF fallback on Windows if available.
+  }
+  return null;
+}
+
+/**
+ * Renders Agent-authored custom HTML+SVG markup (`<<<HTML_CARD>>>...<<<END_HTML_CARD>>>`)
+ * into a crisp 2x Retina PNG card (`base64`) after strict offline sanitization.
+ */
+export async function renderCustomHtmlCardPng(
+  rawHtml: string,
+  options?: ReportCardRenderOptions
+): Promise<ReportCardRenderResult> {
+  const widthDip = Math.max(480, Math.min(960, Math.floor(options?.widthDip ?? 720)));
+  const timeoutMs = Math.max(3_000, Math.min(25_000, Math.floor(options?.timeoutMs ?? 15_000)));
+  const workDir = mkdtempSync(join(tmpdir(), "prismux-qq-htmlcard-"));
+
+  try {
+    const htmlDocument = buildCustomHtmlCardDocument(rawHtml, { ...options, widthDip });
+    const htmlRes = await renderHtmlDocumentToPng(htmlDocument, workDir, widthDip, 720, timeoutMs);
+    if (htmlRes?.ok) {
+      return htmlRes;
+    }
+    return { ok: false, error: "当前环境无可用本地 Chromium/Edge HTML 卡片渲染器。" };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err)
+    };
+  } finally {
+    try {
+      rmSync(workDir, { recursive: true, force: true });
+    } catch {
+      // Best-effort temp dir cleanup.
+    }
+  }
+}
+
+/**
+ * Renders structured Markdown or hardware/system spec sheets into a crisp 2x Retina
+ * dark liquid-glass HTML+SVG PNG card (`base64`) suitable for OneBot v11 image delivery.
  *
  * Engine order:
- * 1. Windows: native PowerShell 5.1 + WPF `RenderTargetBitmap` (192 DPI, pixel-exact auto height, zero external deps)
- * 2. Cross-platform fallback: system headless Chromium / Edge / Chrome
+ * 1. Cross-platform Headless Chromium / Edge via CDP exact DOM-measured height (full HTML5 + CSS3 + inline SVG icons & capacity bars)
+ * 2. Headless Chromium / Edge `--screenshot` fallback
+ * 3. Windows PowerShell 5.1 + WPF `RenderTargetBitmap` (192 DPI) fallback if no Chromium/Edge is installed
  */
 export async function renderMarkdownReportCardPng(
   markdown: string,
   options?: ReportCardRenderOptions
 ): Promise<ReportCardRenderResult> {
   const doc = parseReportMarkdown(markdown, options);
-  const widthDip = Math.max(480, Math.min(920, Math.floor(options?.widthDip ?? 680)));
-  const timeoutMs = Math.max(3_000, Math.min(25_000, Math.floor(options?.timeoutMs ?? 12_000)));
+  const widthDip = Math.max(480, Math.min(960, Math.floor(options?.widthDip ?? 720)));
+  const timeoutMs = Math.max(3_000, Math.min(25_000, Math.floor(options?.timeoutMs ?? 15_000)));
   const workDir = mkdtempSync(join(tmpdir(), "prismux-qq-card-"));
 
   try {
+    const estHeight = Math.min(2400, Math.max(440, 200 + doc.blocks.length * 54));
+    const htmlRes = await renderHtmlDocumentToPng(
+      buildReportCardHtml(doc, widthDip),
+      workDir,
+      widthDip,
+      estHeight,
+      timeoutMs
+    );
+    if (htmlRes?.ok) {
+      return htmlRes;
+    }
+
     if (process.platform === "win32") {
       const psPath = join(
         process.env["SystemRoot"] || "C:\\Windows",
@@ -838,38 +1673,6 @@ export async function renderMarkdownReportCardPng(
               engine: "wpf"
             };
           }
-        }
-      }
-    }
-
-    const browser = findHeadlessBrowserExecutable();
-    if (browser) {
-      const htmlPath = join(workDir, "card.html");
-      const pngPath = join(workDir, "card.png");
-      writeFileSync(htmlPath, buildReportCardHtml(doc, widthDip), "utf8");
-      // Estimate generous vertical viewport height for headless fallback.
-      const estHeight = Math.min(2400, Math.max(420, 180 + doc.blocks.length * 46));
-      await execFilePromise(
-        browser,
-        [
-          "--headless=new",
-          "--disable-gpu",
-          "--no-sandbox",
-          "--force-device-scale-factor=2",
-          `--window-size=${widthDip},${estHeight}`,
-          `--screenshot=${pngPath}`,
-          `file://${htmlPath.replaceAll("\\", "/")}`
-        ],
-        timeoutMs
-      );
-      if (existsSync(pngPath)) {
-        const buf = readFileSync(pngPath);
-        if (buf.length > 64) {
-          return {
-            ok: true,
-            pngBase64: buf.toString("base64"),
-            engine: "chromium"
-          };
         }
       }
     }

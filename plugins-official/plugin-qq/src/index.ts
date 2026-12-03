@@ -21,6 +21,8 @@ import {
   buildQqDeliveryPlan,
   QQ_CARD_CLOSE_TOKEN,
   QQ_CARD_OPEN_TOKEN,
+  QQ_HTML_CARD_CLOSE_TOKEN,
+  QQ_HTML_CARD_OPEN_TOKEN,
   QQ_MSG_SPLIT_TOKEN,
   type BuildQqDeliveryPlanOptions,
   type QqDeliveryItem
@@ -35,7 +37,9 @@ import {
 } from "./humanize.js";
 import {
   parseReportMarkdown,
+  renderCustomHtmlCardPng,
   renderMarkdownReportCardPng,
+  sanitizeCustomCardHtml,
   sanitizeInternalPrismuxLinks,
   type ParsedReportDocument,
   type ReportCardRenderOptions,
@@ -1074,11 +1078,17 @@ export class QqPluginRuntime {
         if (!alive || !input.bridge.isConnected()) break;
       }
 
-      if (item.kind === "report_card") {
-        const rendered = await renderMarkdownReportCardPng(item.markdown, {
-          title: item.title ?? `主秘书「${this.lastKnownSecretaryName}」· 工作台状态汇报`,
-          footer: "Prismux · 富文本状态汇报"
-        });
+      if (item.kind === "report_card" || item.kind === "html_card") {
+        const rendered =
+          item.kind === "html_card"
+            ? await renderCustomHtmlCardPng(item.html, {
+                title: item.title ?? `主秘书「${this.lastKnownSecretaryName}」· 可视化卡片`,
+                footer: "Prismux · HTML/SVG 视觉卡"
+              })
+            : await renderMarkdownReportCardPng(item.markdown, {
+                title: item.title ?? `主秘书「${this.lastKnownSecretaryName}」· 工作台状态汇报`,
+                footer: "Prismux · 富文本状态汇报"
+              });
         if (rendered.ok && rendered.pngBase64) {
           const segs: OneBotMessageSegment[] = [
             { type: "image", data: { file: `base64://${rendered.pngBase64}` } }
@@ -1094,7 +1104,8 @@ export class QqPluginRuntime {
           continue;
         }
         // Graceful fallback to clean text if local card renderer is unavailable.
-        const fallbackText = item.plainFallback || item.markdown;
+        const fallbackText =
+          item.plainFallback || (item.kind === "report_card" ? item.markdown : "主秘书已发送可视化卡片。");
         input.bridge.sendAction(
           input.target.kind === "private"
             ? buildOneBotSendPrivateMsgAction(input.target.userId, fallbackText)

@@ -16,6 +16,7 @@ import {
   buildAgentDeployPrompt,
   buildOneBotAdapterPreset,
   buildQqDeliveryPlan,
+  buildReportCardHtml,
   buildTtsRecommendationsForTier,
   classifyVramTier,
   DEFAULT_GROUP_PACING_CONFIG,
@@ -26,8 +27,11 @@ import {
   OneBotCapabilityAdapter,
   OneBotWsBridge,
   normalizeProbedGpus,
+  parseReportMarkdown,
   readNeroNetActionsState,
+  renderCustomHtmlCardPng,
   renderMarkdownReportCardPng,
+  sanitizeCustomCardHtml,
   sanitizeGpuAdapterName,
   sanitizeStickerText,
   StickerLibraryStore,
@@ -741,5 +745,92 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     await runtime.sendPrivateToOwner("主人晚上好～", { immediate: true });
     await runtime.sendPrivateToOwner("主人晚上好～", { immediate: true });
     assert.equal(sent.filter((a) => a.action === "send_private_msg").length, 1);
+  });
+
+  test("auto-renders hardware/system spec replies into HTML+SVG infographic cards, prevents wall-of-text/mid-paren chopping, and sanitizes <<<HTML_CARD>>>", async () => {
+    // 1. Key-value hardware spec sheet (0 markdown headings) -> auto-detected as HTML+SVG spec card!
+    const sysConfigReply = [
+      "*竖起猫耳快速扫了一遍系统信息，惊叹地晃了晃尾巴*",
+      "",
+      "主人这台电脑配置好顶呀！本喵帮您查清楚啦：",
+      "",
+      "· 操作系统：Microsoft Windows 11 专业工作站版 (64 位，10.0.26100，Build 26100)",
+      "· 处理器：Intel Core i9-14900HX (24 核 32 线程)",
+      "· 内存：64 GB (系统识别可用 63.6 GB)",
+      "· 显卡：NVIDIA GeForce RTX 4090 Laptop GPU + Intel UHD Graphics (另有 GameViewer 虚拟显示适配器)",
+      "· 磁盘空间：",
+      "  · C: 剩余 574.8 GB / 总计 1028 GB",
+      "  · D: 剩余 570.7 GB / 总计 852.1 GB",
+      "",
+      "这么豪华的配置，跑代码、开多代理都完全不在话下呢~ 喵o(=•ェ•=)m~"
+    ].join("\n");
+
+    const specPlan = buildQqDeliveryPlan(sysConfigReply, {
+      enableMultiSegment: true,
+      enableReportCards: true,
+      reportCardTitle: "主秘书「区区」· 工作台状态汇报"
+    });
+    const specCard = specPlan.find((item) => item.kind === "report_card");
+    assert.ok(specCard && specCard.kind === "report_card", "System spec sheet must render as a report card");
+    assert.equal(specCard.title, "主秘书「区区」· 本机系统配置面板");
+    const specHtml = buildReportCardHtml(parseReportMarkdown(specCard.markdown, { title: specCard.title }), 720);
+    assert.ok(specHtml.includes("spec-grid"), "HTML card should render 2-column spec-grid layout");
+    assert.ok(specHtml.includes("<svg"), "HTML card should include inline vector SVG icons");
+    assert.ok(specHtml.includes("已用 44.1%"), "HTML card should compute C: drive capacity bar");
+    assert.ok(specHtml.includes("已用 33.0%"), "HTML card should compute D: drive capacity bar");
+    assert.ok(
+      specPlan.every((item) => item.kind !== "text" || !item.text.includes("(64 位，")),
+      "Never chop mid-parenthesis into broken text bubbles"
+    );
+
+    // 2. Casual multi-paragraph + long final paragraph -> balanced natural bubbles, no isolated 3-char spam, no giant tail lump
+    const casualReply = [
+      "*猫耳软软地垂下来又轻轻抖了抖，尾巴圈住主人的手腕，整只猫直接扑进主人怀里蹭个不停*",
+      "",
+      "唔唔……",
+      "",
+      "凌晨一点多了主人怎么还不睡，还跑来这么直球地撩本喵……",
+      "",
+      "(//ฅωฅ//)",
+      "",
+      "猫猫也超级超级想主人的！呼噜呼噜～ 不过这么晚了还不休息的话，本喵可是会心疼的哦。快去躺下盖好被子吧，猫猫会乖乖守在屏幕后面陪你到天亮的～ 晚安安，主人！ 喵o(=•ェ•=)m~"
+    ].join("\n");
+
+    const casualPlan = buildQqDeliveryPlan(casualReply, {
+      enableMultiSegment: true,
+      enableReportCards: true
+    });
+    assert.ok(casualPlan.length >= 3 && casualPlan.length <= 5, `Expected 3..5 balanced bubbles, got ${casualPlan.length}`);
+    for (const item of casualPlan) {
+      assert.equal(item.kind, "text");
+      if (item.kind === "text") {
+        assert.ok(item.text.length >= 12, `Tiny isolated spam bubble leaked: "${item.text}"`);
+        assert.ok(item.text.length <= 95, `Giant wall-of-text bubble leaked (${item.text.length} chars)`);
+      }
+    }
+
+    // 3. Explicit <<<HTML_CARD>>> sanitization & Chromium CDP live PNG rendering
+    const unsafeHtml = `<div class="box" onclick="alert(1)"><script>fetch("https://evil.test")</script><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg><h3>系统总览</h3><p>状态正常</p></div>`;
+    const sanitized = sanitizeCustomCardHtml(unsafeHtml);
+    assert.ok(!sanitized.includes("<script"), "Scripts must be stripped");
+    assert.ok(!sanitized.includes("onclick"), "Event handlers must be stripped");
+    assert.ok(sanitized.includes("<svg"), "Inline SVG must be preserved");
+
+    const htmlPlan = buildQqDeliveryPlan(
+      `主人请看定制图～\n<<<HTML_CARD>>>\n${unsafeHtml}\n<<<END_HTML_CARD>>>`,
+      { enableMultiSegment: true, enableReportCards: true }
+    );
+    assert.equal(htmlPlan.length, 2);
+    assert.equal(htmlPlan[0]?.kind, "text");
+    assert.equal(htmlPlan[1]?.kind, "html_card");
+
+    if (process.platform === "win32" && htmlPlan[1]?.kind === "html_card") {
+      const renderedCustom = await renderCustomHtmlCardPng(htmlPlan[1].html, {
+        title: "主秘书「区区」· 定制 SVG 卡片"
+      });
+      assert.equal(renderedCustom.ok, true, renderedCustom.error);
+      assert.equal(renderedCustom.engine, "chromium-cdp");
+      assert.ok(renderedCustom.pngBase64 && renderedCustom.pngBase64.length > 500);
+    }
   });
 });

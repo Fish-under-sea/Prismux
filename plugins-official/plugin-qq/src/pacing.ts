@@ -148,25 +148,114 @@ function clampProbability(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+function splitOutsideEnclosures(
+  input: string,
+  isDelimiter: (ch: string, nextCh: string | undefined, text: string, idx: number) => boolean
+): string[] {
+  const parts: string[] = [];
+  let buf = "";
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let inDoubleQuote = false;
+  let inBacktick = false;
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]!;
+    const nextCh = input[i + 1];
+    buf += ch;
+
+    if (ch === "`") {
+      inBacktick = !inBacktick;
+      continue;
+    }
+    if (inBacktick) continue;
+
+    if (ch === '"' || ch === "“") {
+      inDoubleQuote = ch === '"' ? !inDoubleQuote : true;
+      continue;
+    }
+    if (ch === "”") {
+      inDoubleQuote = false;
+      continue;
+    }
+    if (ch === "(" || ch === "（") {
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ")" || ch === "）") {
+      parenDepth = Math.max(0, parenDepth - 1);
+      continue;
+    }
+    if (ch === "[" || ch === "【" || ch === "「" || ch === "『") {
+      bracketDepth += 1;
+      continue;
+    }
+    if (ch === "]" || ch === "】" || ch === "」" || ch === "』") {
+      bracketDepth = Math.max(0, bracketDepth - 1);
+      continue;
+    }
+    if (ch === "{") {
+      braceDepth += 1;
+      continue;
+    }
+    if (ch === "}") {
+      braceDepth = Math.max(0, braceDepth - 1);
+      continue;
+    }
+
+    if (
+      parenDepth === 0 &&
+      bracketDepth === 0 &&
+      braceDepth === 0 &&
+      !inDoubleQuote &&
+      isDelimiter(ch, nextCh, input, i)
+    ) {
+      // Absorb consecutive trailing sentence terminators / closing quotes (e.g. `……`, `？！`, `~`)
+      while (
+        i + 1 < input.length &&
+        /[。！？!?～~…\.）)」』”"\]】]/.test(input[i + 1]!)
+      ) {
+        i += 1;
+        buf += input[i]!;
+      }
+      const trimmedPart = buf.trim();
+      if (trimmedPart.length > 0) {
+        parts.push(trimmedPart);
+      }
+      buf = "";
+    }
+  }
+
+  const tail = buf.trim();
+  if (tail.length > 0) {
+    parts.push(tail);
+  }
+  return parts;
+}
+
 function splitLongClause(clause: string, maxChars: number): string[] {
   const trimmed = clause.trim();
-  if (trimmed.length <= maxChars) {
+  // Never mechanically chop structured bullet/spec lines or short clauses on commas.
+  if (trimmed.length <= maxChars || /^[-*•·]\s+/.test(trimmed)) {
     return trimmed.length > 0 ? [trimmed] : [];
   }
 
+  // Only split on top-level commas/semicolons strictly OUTSIDE parentheses, quotes, and code.
+  const clausePieces = splitOutsideEnclosures(
+    trimmed,
+    (ch) => ch === "，" || ch === "," || ch === "；" || ch === ";"
+  );
+
   const subParts: string[] = [];
   let buffer = "";
-  const clausePieces = trimmed.split(/(?<=[，,、：:])\s*/);
-
   for (const piece of clausePieces) {
     const cleanPiece = piece.trim();
-    if (cleanPiece.length === 0) {
-      continue;
-    }
+    if (cleanPiece.length === 0) continue;
     if (buffer.length === 0) {
       buffer = cleanPiece;
     } else if (buffer.length + 1 + cleanPiece.length <= maxChars) {
-      buffer = `${buffer} ${cleanPiece}`;
+      buffer = `${buffer}${/[a-zA-Z0-9]$/.test(buffer) && /^[a-zA-Z0-9]/.test(cleanPiece) ? " " : ""}${cleanPiece}`;
     } else {
       subParts.push(buffer);
       buffer = cleanPiece;
@@ -176,47 +265,12 @@ function splitLongClause(clause: string, maxChars: number): string[] {
     subParts.push(buffer);
   }
 
-  const finalParts: string[] = [];
-  for (const part of subParts) {
-    if (part.length <= maxChars) {
-      finalParts.push(part);
-      continue;
-    }
-    let remaining = part;
-    while (remaining.length > maxChars) {
-      let cut = remaining.lastIndexOf(" ", maxChars);
-      if (cut < Math.floor(maxChars * 0.45)) {
-        // Avoid slicing through a protected placeholder token (__PMX_TOK_n__).
-        const tokenBoundary = remaining.slice(0, maxChars).lastIndexOf("__PMX_TOK_");
-        if (tokenBoundary > 0) {
-          cut = tokenBoundary;
-        } else if (remaining.startsWith("__PMX_TOK_")) {
-          const closingIdx = remaining.indexOf("__", "__PMX_TOK_".length);
-          cut = closingIdx > 0 ? closingIdx + 2 : maxChars;
-        } else {
-          cut = maxChars;
-        }
-      }
-      const head = remaining.slice(0, cut).trim();
-      if (head.length > 0) {
-        finalParts.push(head);
-      }
-      remaining = remaining.slice(cut).trim();
-      if (head.length === 0) {
-        break;
-      }
-    }
-    if (remaining.length > 0) {
-      finalParts.push(remaining);
-    }
-  }
-
-  return finalParts;
+  return subParts.length > 0 ? subParts : [trimmed];
 }
 
 /**
  * Splits a conversational reply into short, human-like segments and plans
- * natural typing delays while protecting URLs, file paths, and version numbers.
+ * natural typing delays while protecting URLs, file paths, parentheses, kaomoji, and versions.
  */
 export function splitHumanSegments(
   replyText: string,
@@ -228,7 +282,7 @@ export function splitHumanSegments(
   }
 
   const maxSegments = Math.max(1, Math.floor(options?.maxSegments ?? 5));
-  const maxCharsPerSegment = Math.max(16, Math.floor(options?.maxCharsPerSegment ?? 46));
+  const maxCharsPerSegment = Math.max(24, Math.floor(options?.maxCharsPerSegment ?? 72));
   const baseTypingDelayMs = Math.max(40, Math.floor(options?.baseTypingDelayMs ?? 320));
   const perCharDelayMs = Math.max(5, Math.floor(options?.perCharDelayMs ?? 42));
   const maxSegmentDelayMs = Math.max(
@@ -236,10 +290,10 @@ export function splitHumanSegments(
     Math.floor(options?.maxSegmentDelayMs ?? 2400)
   );
 
-  // Protect URLs, file names, and decimal/version numbers from mid-token splitting.
+  // Protect URLs, file names, kaomoji, and decimal/version numbers from mid-token splitting.
   const protectedTokens: string[] = [];
   const masked = trimmed.replace(
-    /https?:\/\/[^\s，。！？；：、（）()【】[\]"'<>]+|[a-zA-Z0-9_/-]+(?:\.[a-zA-Z0-9_-]+)+/g,
+    /https?:\/\/[^\s，。！？；：、（）()【】[\]"'<>]+|[a-zA-Z0-9_/-]+(?:\.[a-zA-Z0-9_-]+)+|[^\s]{0,3}[oO]\(=[^)\n]{1,12}=\)[^\s]{0,4}|\(\/\/[^)\n]{1,12}\/\/\)/g,
     (match) => {
       const tokenId = `__PMX_TOK_${protectedTokens.length}__`;
       protectedTokens.push(match);
@@ -260,10 +314,22 @@ export function splitHumanSegments(
 
   const rawSentences: string[] = [];
   for (const line of lines) {
-    const parts = line
-      .split(/(?<=[。！？～~…；;])|(?<=[.!?])(?=\s|$)/)
-      .map((part) => part.trim())
-      .filter((part) => part.length > 0);
+    // Keep roleplay action lines (`*...*`) and bullet items intact without internal chopping.
+    if (/^\*[^*]+\*$/.test(line) || /^[-*•·]\s+/.test(line)) {
+      const restored = restoreTokens(line).trim();
+      if (restored.length > 0) rawSentences.push(restored);
+      continue;
+    }
+
+    const parts = splitOutsideEnclosures(line, (ch, nextCh) => {
+      if (ch === "。" || ch === "！" || ch === "？" || ch === "～" || ch === "~" || ch === "…" || ch === "；" || ch === ";") {
+        return true;
+      }
+      if ((ch === "." || ch === "!" || ch === "?") && (nextCh === undefined || /\s/.test(nextCh))) {
+        return true;
+      }
+      return false;
+    });
 
     for (const part of parts) {
       for (const piece of splitLongClause(part, maxCharsPerSegment)) {
@@ -279,26 +345,41 @@ export function splitHumanSegments(
     rawSentences.push(trimmed);
   }
 
-  // Merge tiny trailing punctuation-only fragments into the previous segment.
+  // Merge tiny trailing punctuation/kaomoji-only fragments into the previous segment.
   const merged: string[] = [];
   for (const sentence of rawSentences) {
     const lastIdx = merged.length - 1;
     if (
       lastIdx >= 0 &&
-      /^[~～!！?？。…、，,.]+$/.test(sentence)
+      (/^[~～!！?？。…、，,.]+$/.test(sentence) ||
+        /^(?:\(\/\/[^)]+\/\/\)|[^\s]{0,3}[oO]\(=[^)]+=\)[^\s]{0,4})$/.test(sentence))
     ) {
-      merged[lastIdx] = `${merged[lastIdx] ?? ""}${sentence}`;
+      merged[lastIdx] = `${merged[lastIdx] ?? ""}${sentence.startsWith("(") ? " " : ""}${sentence}`;
     } else {
       merged.push(sentence);
     }
   }
 
-  // Cap segment count without dropping any trailing content.
-  if (merged.length > maxSegments) {
-    const head = merged.slice(0, maxSegments - 1);
-    const tail = merged.slice(maxSegments - 1).join(" ");
-    merged.length = 0;
-    merged.push(...head, tail);
+  // Balance segment count by repeatedly merging the shortest adjacent pair instead of
+  // dumping all remaining sentences into one giant last bubble!
+  while (merged.length > maxSegments) {
+    let bestIdx = 0;
+    let bestCombined = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < merged.length - 1; i += 1) {
+      const a = merged[i]!;
+      const b = merged[i + 1]!;
+      // Prefer not merging a pure `*action*` line with dialogue unless unavoidable.
+      const actionPenalty = /^\*[^*]+\*$/.test(a) || /^\*[^*]+\*$/.test(b) ? 40 : 0;
+      const score = a.length + b.length + actionPenalty;
+      if (score < bestCombined) {
+        bestCombined = score;
+        bestIdx = i;
+      }
+    }
+    const left = merged[bestIdx]!;
+    const right = merged[bestIdx + 1]!;
+    const joiner = /^[-*•·]/.test(right) || /^\*[^*]+\*$/.test(left) ? "\n" : " ";
+    merged.splice(bestIdx, 2, `${left}${joiner}${right}`);
   }
 
   let cumulativeDelayMs = 0;
