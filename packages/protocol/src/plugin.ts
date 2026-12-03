@@ -206,7 +206,11 @@ export interface PluginQqOutboundHandlers {
   readonly sendPrivateMessage: (
     userId: string,
     text: string,
-    meta?: { readonly correlationId?: string; readonly source?: string }
+    meta?: {
+      readonly correlationId?: string;
+      readonly source?: string;
+      readonly segmented?: boolean;
+    }
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
   readonly sendGroupAnnouncement: (
     groupId: string,
@@ -222,6 +226,7 @@ export interface PluginQqOutboundHandlers {
     readonly connected: boolean;
     readonly ownerQqId?: string;
     readonly authorizedGroupCount: number;
+    readonly authorizedGroups?: readonly string[];
   };
 }
 
@@ -238,7 +243,11 @@ export interface PluginHostBridge {
   readonly sendQqPrivateMessage?: (
     userId: string,
     text: string,
-    meta?: { readonly correlationId?: string; readonly source?: string }
+    meta?: {
+      readonly correlationId?: string;
+      readonly source?: string;
+      readonly segmented?: boolean;
+    }
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
   /** Publishes an owner-authorized announcement to a whitelisted QQ group (never callable by group chat). */
   readonly sendQqGroupAnnouncement?: (

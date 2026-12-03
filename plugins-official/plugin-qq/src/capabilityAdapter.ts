@@ -53,6 +53,13 @@ export interface OneBotActionCaller {
   ): Promise<OneBotActionResponse<TData>>;
 }
 
+const CORE_ONEBOT_ACTIONS = new Set([
+  "send_private_msg",
+  "send_group_msg",
+  "get_group_list",
+  "get_login_info"
+]);
+
 function normalizeSupportedActionList(raw: unknown): string[] {
   if (Array.isArray(raw)) {
     return Array.from(
@@ -172,7 +179,7 @@ export class OneBotCapabilityAdapter {
     if (this.blacklistedSet.has(action)) {
       return { ok: false, unsupported: true, error: `Action "${action}" blacklisted for current connection.` };
     }
-    if (this.probed && !this.supportedSet.has(action)) {
+    if (this.probed && !CORE_ONEBOT_ACTIONS.has(action) && !this.supportedSet.has(action)) {
       return { ok: false, unsupported: true, error: `Action "${action}" not advertised by backend.` };
     }
     try {

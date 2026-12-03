@@ -224,6 +224,8 @@ export interface QqInboundMessage {
   timestamp?: number;
   mentionsBot?: boolean;
   isLoopback?: boolean;
+  /** Internal loopback-only flag used by group_injection_attack self-test when testing an unconfigured group ID. */
+  bypassGroupWhitelistForLoopback?: boolean;
 }
 
 export interface QqRouteMemoryPolicy {
@@ -271,6 +273,8 @@ export interface QqGroupDispatchContext {
     query: string,
     options?: Omit<MemoryQueryRequest, "callerScope" | "query">
   ) => Promise<QqScopedMemoryQueryResult>;
+  /** Optional diagnostic callback so group responder blocks (e.g. AGY_MULTI_USER_FORBIDDEN) surface in loopback & logs. */
+  reportDiagnostic?: (errorMessage: string) => void;
 }
 
 export type QqMemoryQueryRunner = (
@@ -307,6 +311,7 @@ export interface QqRouteResult {
   dispatchResult?: QqDaemonDispatchResult;
   outboundActions: OneBotActionPayload[];
   reason?: string;
+  diagnosticError?: string;
 }
 
 export interface QqRouterOptions {
@@ -775,7 +780,8 @@ export class QqMessageRouter {
     }
 
     const groupId = message.groupId?.trim();
-    if (!groupId || !this.config.authorizedGroups.includes(groupId)) {
+    const isAuthorizedGroup = Boolean(groupId && this.config.authorizedGroups.includes(groupId));
+    if (!groupId || (!isAuthorizedGroup && !message.bypassGroupWhitelistForLoopback)) {
       return {
         handled: false,
         route: "ignored_unauthorized_group",
@@ -809,7 +815,7 @@ export class QqMessageRouter {
         mentionsBot,
         timestamp: message.timestamp
       },
-      { randomFn: this.randomFn }
+      { randomFn: this.randomFn, dryRun: message.isLoopback === true }
     );
 
     if (!pacingDecision.shouldReply) {
@@ -827,6 +833,7 @@ export class QqMessageRouter {
       };
     }
 
+    let diagnosticError: string | undefined;
     const groupCtx: QqGroupDispatchContext = {
       callerScope,
       namespace: lockedNamespace,
@@ -838,7 +845,12 @@ export class QqMessageRouter {
       message,
       memoryPolicy,
       queryMemory: (query, opts) =>
-        this.queryScopedMemory(callerScope, query, opts)
+        this.queryScopedMemory(callerScope, query, opts),
+      reportDiagnostic: (errorMessage: string) => {
+        if (errorMessage.trim().length > 0) {
+          diagnosticError = errorMessage.trim();
+        }
+      }
     };
 
     const replyText = this.groupResponder
@@ -860,7 +872,8 @@ export class QqMessageRouter {
       segments: plannedSegments,
       pacingDecision,
       memoryPolicy,
-      outboundActions
+      outboundActions,
+      ...(diagnosticError !== undefined ? { diagnosticError } : {})
     };
   }
 }
@@ -936,6 +949,7 @@ export class OneBotLoopbackHarness {
       mentionsBot?: boolean;
       timestamp?: number;
       messageId?: string;
+      bypassGroupWhitelistForLoopback?: boolean;
     }
   ): Promise<LoopbackTranscriptEntry> {
     const config = this.router.getConfig();
@@ -955,7 +969,10 @@ export class OneBotLoopbackHarness {
       mentionsBot: options?.mentionsBot,
       botQqId: config.botQqId,
       timestamp,
-      isLoopback: true
+      isLoopback: true,
+      ...(options?.bypassGroupWhitelistForLoopback
+        ? { bypassGroupWhitelistForLoopback: true }
+        : {})
     });
 
     return this.recordEntry("group", userId, groupId, text, timestamp, routeResult);

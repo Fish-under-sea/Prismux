@@ -451,5 +451,132 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     assert.equal(attackReport.ok, true);
     assert.equal(attackReport.passed, true);
     assert.equal(attackReport.zeroTaskDispatchVerified, true);
+
+    // Outbound handlers must expose live getStatus() with owner & authorizedGroups count
+    const handlers = registeredOutbound as PluginQqOutboundHandlers | null;
+    const outboundStatus = handlers?.getStatus?.();
+    assert.ok(outboundStatus !== undefined, "getStatus() must be registered on outbound handlers");
+    assert.equal(outboundStatus.ownerQqId, "778899");
+    assert.equal(outboundStatus.authorizedGroupCount, 1);
+    assert.deepEqual(outboundStatus.authorizedGroups, ["665544"]);
+  });
+
+  test("sendPrivateToOwner segments multi-paragraph replies when enableMultiSegment is true and preserves single card when segmented=false", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-seg-dm-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const creds = new Map<string, string>();
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: {
+        get: async (k) => creds.get(k) ?? null,
+        set: async (k, v) => {
+          creds.set(k, v);
+        },
+        delete: async (k) => {
+          creds.delete(k);
+        }
+      },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined
+    };
+
+    const runtime = applyWithOptions(ctx, {
+      autoAdoptRunning: false,
+      pacingConfig: { baseTypingDelayMs: 40, perCharDelayMs: 5, maxSegmentDelayMs: 50 }
+    });
+    cleanups.push(() => runtime.dispose());
+
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      authorizedGroups: ["945310176"]
+    });
+
+    const sentActions: Array<{ action: string; params: Record<string, unknown> }> = [];
+    (runtime as unknown as { wsBridge: unknown }).wsBridge = {
+      isConnected: () => true,
+      sendAction: (action: { action: string; params: Record<string, unknown> }) => {
+        sentActions.push(action);
+      },
+      callAction: async () => ({ status: "ok", retcode: 0, data: {} }),
+      close: async () => undefined
+    };
+
+    const multiParagraph = [
+      "喵呜～主人！猫猫（主秘书区区）随时在线待命哦！",
+      "QQ 私聊这边畅通无阻，刚才已经帮你把后台任务状态核对完了。",
+      "今晚是有什么项目要交给我调度，还是单纯来聊聊天呀？尽管吩咐就好！"
+    ].join("\n\n");
+
+    const segRes = await runtime.sendPrivateToOwner(multiParagraph, { immediate: true });
+    assert.equal(segRes.ok, true);
+    const dmFrames = sentActions.filter((a) => a.action === "send_private_msg");
+    assert.ok(dmFrames.length >= 2, `Expected multi-segment private messages, got ${dmFrames.length}`);
+
+    sentActions.length = 0;
+    const cardText = "【主秘书极度高危操作审批 · #A101】\n操作：rm -rf /tmp/test\n请回复「批准」或「拒绝」";
+    const cardRes = await runtime.sendPrivateToOwner(cardText, { segmented: false });
+    assert.equal(cardRes.ok, true);
+    assert.equal(sentActions.filter((a) => a.action === "send_private_msg").length, 1);
+  });
+
+  test("group loopback surfaces AGY_MULTI_USER_FORBIDDEN diagnostic clearly and bypasses quiet-hours suppression", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-loopback-diag-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const routes = new Map<string, (...args: unknown[]) => unknown>();
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: { get: async () => null, set: async () => undefined, delete: async () => undefined },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+      registerRoute: (method, path, handler) => {
+        routes.set(`${method} ${path}`, handler as (...args: unknown[]) => unknown);
+      },
+      host: {
+        askChief: async () => ({
+          ok: false,
+          reply: "",
+          error: "AGY_MULTI_USER_FORBIDDEN: QQ 授权群聊永久禁止调用个人版 Antigravity"
+        })
+      }
+    };
+
+    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
+    cleanups.push(() => runtime.dispose());
+    // Force quiet hours 00:00..23:59 to prove loopback never gets silently eaten by quiet hours.
+    runtime.updateGovernance({
+      atmosphere: { quietHoursEnabled: true, quietStart: "00:00", quietEnd: "23:59", allowMentionDuringQuietHours: false }
+    });
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      authorizedGroups: ["945310176"]
+    });
+
+    const loopbackHandler = routes.get("POST /plugins/qq/loopback")!;
+    const groupRes = (await loopbackHandler({
+      mode: "group",
+      groupId: "945310176",
+      text: "测试群聊",
+      mentionsBot: true
+    })) as { routeResult: { diagnosticError?: string; replyText?: string }; diagnostic?: string };
+    assert.match(
+      groupRes.routeResult.diagnosticError ?? groupRes.diagnostic ?? "",
+      /AGY_MULTI_USER_FORBIDDEN/
+    );
+    assert.ok(
+      runtime.getLogs({ level: "warn" }).some((l) => l.message.includes("AGY_MULTI_USER_FORBIDDEN")),
+      "Group failure must be recorded into runtime log buffer"
+    );
   });
 });
