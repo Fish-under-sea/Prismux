@@ -424,15 +424,17 @@ function PrismuxOvernightFactoryShell({
     if (nextMode === "email") {
       setMailExpanded(true);
     }
-    if (typeof window !== "undefined") {
-      try {
-        const nextHash = nextMode === "email" ? "#email" : "#factory";
-        if (window.location.hash !== nextHash) {
-          window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}${nextHash}`);
-        }
-      } catch {
-        // Ignore history restrictions in non-browser/test hosts.
-      }
+    // IMPORTANT: Never mutate `window.history.replaceState` directly with `#email` / `#factory`.
+    // In Electron (`createHashHistory()`), the route path lives inside `window.location.hash`
+    // (`#/overnight-factory`); overwriting `location.hash` wipes the route path and kicks
+    // TanStack Router to a nonexistent `/email` or `/factory` route (blank screen).
+    if (standalone) {
+      void navigate({
+        to: "/overnight-factory",
+        hash: nextMode,
+        replace: true,
+        resetScroll: false,
+      });
     }
   };
   const [testingMail, setTestingMail] = useState<boolean>(false);
