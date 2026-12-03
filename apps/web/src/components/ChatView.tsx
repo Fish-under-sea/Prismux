@@ -4168,9 +4168,18 @@ export default function ChatView(props: ChatViewProps) {
             <ThreadFind onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             {isChiefWorkspaceProject(activeProject) || activeThread.id.startsWith("chief-main-") ? (
-              <div className="px-[var(--workspace-gutter)] pt-2.5">
+              <div className="w-full px-3 pt-2.5 sm:px-5">
                 <ChiefWorkspaceBanner
                   environmentId={activeThread.environmentId}
+                  onNavigateToThread={(nextRef) => {
+                    void navigate({
+                      to: "/$environmentId/$threadId",
+                      params: {
+                        environmentId: nextRef.environmentId,
+                        threadId: nextRef.threadId,
+                      },
+                    });
+                  }}
                   onRotatedToThread={(nextRef) => {
                     void navigate({
                       to: "/$environmentId/$threadId",
@@ -4570,6 +4579,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}
                                 onHeldRequestIdsChange={onHeldRequestIdsChange}
+                                onRespondToApproval={onRespondToApprovalStable}
                                 pendingUserInputs={pendingUserInputs}
                                 activePendingIsResponding={activePendingIsResponding}
                                 respondingRequestIds={respondingRequestIds}

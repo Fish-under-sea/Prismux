@@ -338,11 +338,18 @@ describe("resolveIdleCompaction", () => {
 });
 
 describe("ClientSettings notifications", () => {
-  it("enables notifications out of the box when settings omit notification preferences", () => {
-    expect(decodeClientSettings({}).notificationMode).toBe("notifications");
-    expect(decodeClientSettings({}).inAppNotificationsEnabled).toBe(true);
+  it("enables notifications and approval/completion sounds out of the box (with Chief muted by default)", () => {
+    const defaults = decodeClientSettings({});
+    expect(defaults.notificationMode).toBe("notifications-and-sound");
+    expect(defaults.inAppNotificationsEnabled).toBe(true);
+    expect(defaults.approvalSoundEnabled).toBe(true);
+    expect(defaults.completionSoundEnabled).toBe(true);
+    expect(defaults.chiefSoundEnabled).toBe(false);
     expect(decodeClientSettingsPatch({})).not.toHaveProperty("inAppNotificationsEnabled");
     expect(decodeClientSettingsPatch({})).not.toHaveProperty("notificationMode");
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("approvalSoundEnabled");
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("completionSoundEnabled");
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("chiefSoundEnabled");
   });
 });
 
@@ -583,7 +590,10 @@ describe("Prismux privacy-safe default server settings", () => {
     expect(client.effortDisplay).toBe("bars");
     expect(client.mathRenderingEnabled).toBe(true);
     expect(client.inAppNotificationsEnabled).toBe(true);
-    expect(client.notificationMode).toBe("notifications");
+    expect(client.notificationMode).toBe("notifications-and-sound");
+    expect(client.approvalSoundEnabled).toBe(true);
+    expect(client.completionSoundEnabled).toBe(true);
+    expect(client.chiefSoundEnabled).toBe(false);
     expect(client.language).toBe("system");
     expect(client.environmentIdentificationMode).toBe("artwork");
     expect(client.diffFilesCollapsed).toBe(true);

@@ -29,6 +29,7 @@ import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  ProviderApprovalDecision,
   PreviewAnnotationPayload,
   ThreadContextRecord,
   EnvironmentContextRecord,
@@ -39,6 +40,9 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@prismux/core-contracts";
+import { explainApprovalOperation } from "@prismux/core-shared/approvalGuide";
+import { isChiefWorkspaceCwd } from "@prismux/core-shared/chiefExtremeRiskGuard";
+import { ComposerPendingApprovalCard } from "./ComposerPendingApprovalCard";
 import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
@@ -456,6 +460,11 @@ export interface ChatComposerProps {
   activePendingApproval: PendingApproval | null;
   pendingApprovals: PendingApproval[];
   onHeldRequestIdsChange: (requestIds: ReadonlySet<string>) => void;
+  onRespondToApproval?: (
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+  ) => Promise<unknown>;
+  isChiefWorkspace?: boolean;
   pendingUserInputs: PendingUserInput[];
   activePendingIsResponding: boolean;
   respondingRequestIds: RuntimeRequestId[];
@@ -594,6 +603,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activePendingApproval: incomingPendingApproval,
     pendingApprovals,
     onHeldRequestIdsChange,
+    onRespondToApproval,
+    isChiefWorkspace: isChiefWorkspaceProp,
     pendingUserInputs: incomingPendingUserInputs,
     activePendingIsResponding: incomingPendingIsResponding,
     respondingRequestIds,
@@ -1284,7 +1295,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const isChoiceOnlyPendingQuestion =
     activePendingProgress?.activeQuestion?.allowCustomAnswer === false;
-  const showComposerTopDrawer = pendingUserInputs.length > 0;
+  const visiblePendingApprovalCount = pendingApprovals.filter(
+    (approval) => !heldRequestIds.has(approval.requestId),
+  ).length;
+  const isChiefWorkspace = isChiefWorkspaceProp ?? isChiefWorkspaceCwd(gitCwd);
+  const showComposerApprovalCard =
+    activePendingApproval !== null && onRespondToApproval !== undefined;
+  const activePendingApprovalExtremeRisk =
+    activePendingApproval !== null &&
+    explainApprovalOperation({
+      detail: activePendingApproval.detail,
+      reason: activePendingApproval.reason,
+      requestKind: activePendingApproval.requestKind,
+      appName: activePendingApproval.appName,
+      isChiefWorkspace,
+    }).level === "danger";
+  const showComposerTopDrawer = pendingUserInputs.length > 0 || showComposerApprovalCard;
   const showCollapsedMobilePromptRow = isComposerCollapsedMobile;
   const showComposerAttachAction =
     fileStagingLimit !== null &&
@@ -3986,7 +4012,29 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <ComposerBannerStack items={shelfItems} />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
-              <ComposerBanner.Root data-chat-composer-top-drawer="true" variant="info">
+              <ComposerBanner.Root
+                data-chat-composer-top-drawer="true"
+                variant={
+                  showComposerApprovalCard
+                    ? activePendingApprovalExtremeRisk
+                      ? "error"
+                      : "warning"
+                    : "info"
+                }
+              >
+                {showComposerApprovalCard && activePendingApproval && onRespondToApproval ? (
+                  <ComposerPendingApprovalCard
+                    approval={activePendingApproval}
+                    pendingCount={visiblePendingApprovalCount}
+                    isResponding={
+                      activePendingIsResponding ||
+                      respondingRequestIds.includes(activePendingApproval.requestId)
+                    }
+                    canOperateThread={canOperateThread}
+                    isChiefWorkspace={isChiefWorkspace}
+                    onRespondToApproval={onRespondToApproval}
+                  />
+                ) : null}
                 {pendingUserInputs.length > 0 ? (
                   <ComposerPendingUserInputPanel
                     pendingUserInputs={pendingUserInputs}

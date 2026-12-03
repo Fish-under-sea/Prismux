@@ -1,6 +1,7 @@
 import { type RuntimeRequestId, type ScopedThreadRef } from "@prismux/core-contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
-import { useGT } from "gt-react";
+import { useGT, useLocale } from "gt-react";
+import { HelpCircleIcon } from "lucide-react";
 import { memo, use, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -85,6 +86,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   onDismiss: (requestId: RuntimeRequestId) => void;
 }) {
   const gt = useGT();
+  const locale = useLocale();
+  const isZhLocale = locale.toLowerCase().startsWith("zh");
   // Message-mode requests remain answerable after their provider turn ends.
   const canRespond = prompt.responseCapability !== "not_resumable";
   const responseDisabled = disabled || isResponding || !canRespond;
@@ -214,12 +217,27 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
         className="px-4 py-1.5"
       >
         <ComposerBanner.Content>
+          <HelpCircleIcon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span
-            className={cn("min-w-0 truncate text-muted-foreground", isCollapsed && "max-w-1/2")}
+            className={cn(
+              "min-w-0 truncate font-medium text-foreground/90",
+              isCollapsed && "max-w-1/2",
+            )}
             dir={textDirection(activeQuestion.header)}
           >
             {activeQuestion.header}
           </span>
+          {activeQuestion.options.length > 0 ? (
+            <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] leading-none font-medium text-primary">
+              {activeQuestion.multiSelect
+                ? isZhLocale
+                  ? "多选"
+                  : "Multi-select"
+                : isZhLocale
+                  ? "单选"
+                  : "Single choice"}
+            </span>
+          ) : null}
           {isCollapsed ? (
             <>
               <ComposerBanner.Separator />
@@ -272,7 +290,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               className={cn("pt-0.5 text-foreground/85", questionTextAlign)}
             />
             {/* Rows span the header row's width so the radios align with the question text and the shortcut column sits under the dismiss button. */}
-            <div className="-ms-2 mt-1.5 sm:-ms-1.5">
+            <div className="-ms-1 mt-2 flex flex-col gap-1">
               {activeQuestion.options.map((option, index) => {
                 const optionValue = option.value ?? option.label;
                 const isOptimisticallySelected =
@@ -282,8 +300,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   isOptimisticallySelected || draftSelectedOptions?.[index] === true;
                 const className = cn(
                   questionTextAlign,
-                  "group flex w-full items-start gap-2.5 rounded-md bg-transparent py-1.5 ps-2 sm:ps-1.5 outline-none transition-colors duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/25",
-                  isSelected ? "text-foreground" : "text-foreground/70 hover:bg-muted/30",
+                  "group flex w-full items-start gap-2.5 rounded-lg border px-2.5 py-2 outline-none transition-[background-color,border-color,color,box-shadow] duration-150 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/35",
+                  isSelected
+                    ? "border-primary/45 bg-primary/10 text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                    : "border-transparent bg-transparent text-foreground/80 hover:border-border/60 hover:bg-muted/35",
                   (disabled || isResponding) && "opacity-50 cursor-not-allowed",
                   !disabled && !isResponding && "cursor-pointer",
                 );
@@ -344,6 +364,13 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 );
               })}
             </div>
+            {activeQuestion.options.length > 0 && isZhLocale ? (
+              <p className="mt-1.5 text-[11px] text-muted-foreground">
+                {activeQuestion.multiSelect
+                  ? "可勾选多个选项（按数字键 1–9 切换），完成后在下方点击提交或补充自定义说明。"
+                  : "按数字键 1–9 或点击选项即可快速选择，也可直接在下方输入框输入自定义回答。"}
+              </p>
+            ) : null}
           </ComposerBanner.Body>
         </ComposerBanner.Scroll>
       </CollapsiblePanel>

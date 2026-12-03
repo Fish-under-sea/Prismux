@@ -102,3 +102,42 @@ describe("playNotificationSound", () => {
     expect(audio.started).toBe(1);
   });
 });
+
+describe("shouldPlayThreadNotificationSound", () => {
+  it("plays approval and completion sounds by default on normal workspaces and mutes Chief workspace by default", async () => {
+    const { shouldPlayThreadNotificationSound } = await import("./threadNotifications");
+    const defaults = {
+      notificationMode: "notifications-and-sound" as const,
+      approvalSoundEnabled: true,
+      completionSoundEnabled: true,
+      chiefSoundEnabled: false,
+    };
+
+    expect(shouldPlayThreadNotificationSound(defaults, "input", false)).toBe(true);
+    expect(shouldPlayThreadNotificationSound(defaults, "completion", false)).toBe(true);
+    expect(shouldPlayThreadNotificationSound(defaults, "input", true)).toBe(false);
+    expect(shouldPlayThreadNotificationSound(defaults, "completion", true)).toBe(false);
+
+    // Individual toggles work cleanly
+    expect(
+      shouldPlayThreadNotificationSound({ ...defaults, approvalSoundEnabled: false }, "input", false),
+    ).toBe(false);
+    expect(
+      shouldPlayThreadNotificationSound(
+        { ...defaults, completionSoundEnabled: false },
+        "completion",
+        false,
+      ),
+    ).toBe(false);
+    expect(
+      shouldPlayThreadNotificationSound({ ...defaults, chiefSoundEnabled: true }, "input", true),
+    ).toBe(true);
+    expect(
+      shouldPlayThreadNotificationSound(
+        { ...defaults, notificationMode: "notifications" },
+        "input",
+        false,
+      ),
+    ).toBe(false);
+  });
+});

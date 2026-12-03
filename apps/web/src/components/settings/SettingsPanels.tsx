@@ -300,6 +300,11 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
       ? [gt("Thread notifications")]
       : []),
+    ...(settings.approvalSoundEnabled !== DEFAULT_UNIFIED_SETTINGS.approvalSoundEnabled ||
+    settings.completionSoundEnabled !== DEFAULT_UNIFIED_SETTINGS.completionSoundEnabled ||
+    settings.chiefSoundEnabled !== DEFAULT_UNIFIED_SETTINGS.chiefSoundEnabled
+      ? [gt("Notification sounds")]
+      : []),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt("In-app notifications")]
       : []),
@@ -488,6 +493,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       language: DEFAULT_UNIFIED_SETTINGS.language,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
+      approvalSoundEnabled: DEFAULT_UNIFIED_SETTINGS.approvalSoundEnabled,
+      completionSoundEnabled: DEFAULT_UNIFIED_SETTINGS.completionSoundEnabled,
+      chiefSoundEnabled: DEFAULT_UNIFIED_SETTINGS.chiefSoundEnabled,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,

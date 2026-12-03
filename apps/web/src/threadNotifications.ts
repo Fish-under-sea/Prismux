@@ -21,6 +21,38 @@ export function hasDesktopNotifications(mode: NotificationMode) {
   return mode === "notifications" || mode === "notifications-and-sound";
 }
 
+export interface ThreadNotificationSoundSettings {
+  readonly notificationMode: NotificationMode;
+  readonly approvalSoundEnabled?: boolean | undefined;
+  readonly completionSoundEnabled?: boolean | undefined;
+  readonly chiefSoundEnabled?: boolean | undefined;
+}
+
+/**
+ * Evaluates whether a notification sound should play for a given thread event.
+ * - Ordinary workspaces: approval/input & completion sounds are ON by default and individually toggleable.
+ * - Chief Secretary workspace: muted by default (`chiefSoundEnabled: false`) to avoid background chatter,
+ *   unless explicitly enabled by the user.
+ */
+export function shouldPlayThreadNotificationSound(
+  settings: ThreadNotificationSoundSettings,
+  kind: "completion" | "input",
+  isChiefWorkspace: boolean,
+): boolean {
+  if (!hasNotificationSound(settings.notificationMode)) {
+    return false;
+  }
+  if (isChiefWorkspace) {
+    if (settings.chiefSoundEnabled !== true) {
+      return false;
+    }
+  }
+  if (kind === "completion") {
+    return settings.completionSoundEnabled !== false;
+  }
+  return settings.approvalSoundEnabled !== false;
+}
+
 const TAG_HASH_OFFSET_BASIS = 0xcbf29ce484222325n;
 const TAG_HASH_PRIME = 0x100000001b3n;
 const TAG_HASH_MASK = 0xffffffffffffffffn;
@@ -117,20 +149,44 @@ export async function playNotificationSound(
   kind: "completion" | "input",
   shouldPlay: () => boolean,
 ) {
-  if (!audioContext || audioContext.state !== "running") return;
-  const context = audioContext;
+  if (!shouldPlay()) return;
   const url = kind === "completion" ? completionUrl : inputUrl;
-  try {
-    const decoded = await loadNotificationBuffer(context, url);
-    if (!shouldPlay() || context.state !== "running") return;
-    // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
-    if (context.currentTime < (playingUntil.get(url) ?? 0)) return;
-    const source = context.createBufferSource();
-    source.buffer = decoded;
-    source.connect(context.destination);
-    source.start();
-    playingUntil.set(url, context.currentTime + decoded.duration);
-  } catch {
-    // A failed load is retried on the next alert.
+  if (!audioContext && typeof AudioContext !== "undefined") {
+    try {
+      audioContext = new AudioContext();
+    } catch {
+      audioContext = undefined;
+    }
+  }
+  if (audioContext && audioContext.state === "suspended") {
+    await audioContext.resume().catch(() => undefined);
+  }
+  if (audioContext && audioContext.state === "running") {
+    const context = audioContext;
+    try {
+      const decoded = await loadNotificationBuffer(context, url);
+      if (!shouldPlay() || context.state !== "running") return;
+      // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
+      if (context.currentTime < (playingUntil.get(url) ?? 0)) return;
+      const source = context.createBufferSource();
+      source.buffer = decoded;
+      source.connect(context.destination);
+      source.start();
+      playingUntil.set(url, context.currentTime + decoded.duration);
+      return;
+    } catch {
+      // A failed load is retried on the next alert.
+      return;
+    }
+  }
+  // Fallback for environments where AudioContext remained suspended (e.g. cold Electron launch).
+  if (typeof Audio !== "undefined") {
+    try {
+      const element = new Audio(url);
+      element.volume = 0.85;
+      await element.play();
+    } catch {
+      // Autoplay blocked before first gesture; will play after gesture unlocks AudioContext.
+    }
   }
 }

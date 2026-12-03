@@ -46,6 +46,7 @@ import {
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { Switch } from "../../components/ui/switch";
 import {
   Select,
   SelectItem,
@@ -65,7 +66,8 @@ import {
   type SettingsSegmentedTabItem,
 } from "../../components/settings/SettingsSegmentedTabs";
 import { unwrapUsageModelSlug } from "../../components/usage/usageCallTelemetryStore";
-import { usePrimarySettings } from "../../hooks/useSettings";
+import { updateClientSettings, usePrimarySettings } from "../../hooks/useSettings";
+import { unlockNotificationAudio } from "../../threadNotifications";
 import { getAppModelOptionsForInstance } from "../../modelSelection";
 import {
   brandProviderInstanceEntries,
@@ -1709,6 +1711,31 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
           </div>
         </div>
       </SettingsRow>
+
+      <SettingsRow
+        title="秘书区专用权限模式"
+        description="主秘书工作区默认全权限放开，常规读写、MCP 与子代理编排零打扰直通；仅命中极度高危操作（强制删库/删目录、git push --force、修改敏感凭据等）时才会暂停审批，并同步推送审批卡片到主人 QQ 私聊，支持直接回复「批准」/「拒绝」远程审批。"
+        control={
+          <Badge variant="success" size="sm">
+            全放开 · 极度高危 QQ 私聊审批
+          </Badge>
+        }
+      />
+
+      <SettingsRow
+        title="主秘书工作区提示音"
+        description="普通工作区的权限审批与任务完成默认开启提示音；主秘书工作区默认静音（避免 QQ/邮件常驻任务频繁响铃），如需开启请切换右侧开关。"
+        control={
+          <Switch
+            checked={liveSettings.chiefSoundEnabled}
+            aria-label="主秘书工作区提示音"
+            onCheckedChange={(checked) => {
+              if (checked) unlockNotificationAudio();
+              void updateClientSettings({ chiefSoundEnabled: Boolean(checked) });
+            }}
+          />
+        }
+      />
     </>
   );
 });

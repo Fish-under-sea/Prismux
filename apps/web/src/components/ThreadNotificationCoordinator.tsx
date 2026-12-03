@@ -9,6 +9,7 @@ import { isShownUnderParent } from "@prismux/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseThreadKey, threadKey } from "@prismux/client-runtime/state/entities";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@prismux/core-contracts";
+import { isChiefWorkspaceCwd } from "@prismux/core-shared/chiefExtremeRiskGuard";
 import { monitorHoldsWakeCompletion } from "@prismux/core-shared/orchestrationV2PendingBackgroundWork";
 import type { ClientSettings } from "@prismux/core-contracts/settings";
 import * as Option from "effect/Option";
@@ -30,6 +31,7 @@ import {
   hasNotificationSound,
   playNotificationSound,
   setNotificationBadge,
+  shouldPlayThreadNotificationSound,
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
@@ -142,7 +144,17 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
+    const clientSettings = getClientSettings();
+    const { notificationMode: mode, inAppNotificationsEnabled } = clientSettings;
+    const shell = registry.get(environmentShell.stateValueAtom(environmentId));
+    const threadProject =
+      shell.status === "live" && Option.isSome(shell.snapshot)
+        ? shell.snapshot.value.projects.find((p) => p.id === thread.projectId)
+        : undefined;
+    const isChiefThread =
+      isChiefWorkspaceCwd(threadProject?.workspaceRoot) ||
+      String(thread.id).startsWith("chief-main-") ||
+      String(thread.projectId).startsWith("chief-ws-");
     const active = activeThread();
     const title =
       kind === "completion"
@@ -156,9 +168,9 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
-    if (hasNotificationSound(mode)) {
+    if (shouldPlayThreadNotificationSound(clientSettings, kind, isChiefThread)) {
       void playNotificationSound(kind, () =>
-        hasNotificationSound(getClientSettings().notificationMode),
+        shouldPlayThreadNotificationSound(getClientSettings(), kind, isChiefThread),
       );
     }
     if (

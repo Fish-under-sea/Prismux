@@ -3,7 +3,7 @@ import {
   type ProviderApprovalOption,
   type RuntimeRequestId,
 } from "@prismux/core-contracts";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
@@ -40,6 +40,50 @@ const DEFAULT_APPROVAL_OPTIONS = [
   },
 ] satisfies ReadonlyArray<ProviderApprovalOption>;
 
+function localizeProviderApprovalLabelZh(
+  label: string,
+  decision: ProviderApprovalDecision,
+): string {
+  const normalized = label.trim().toLowerCase();
+  if (normalized === "allow once" || normalized === "allow" || normalized === "approve" || normalized === "yes") {
+    return "本次允许";
+  }
+  if (
+    normalized === "allow for this session" ||
+    normalized === "allow for session" ||
+    normalized === "always allow this session" ||
+    normalized === "allow in session" ||
+    normalized === "yes, for this session"
+  ) {
+    return "本会话始终允许";
+  }
+  if (
+    normalized === "allow always" ||
+    normalized === "always allow" ||
+    normalized === "always" ||
+    normalized === "yes, always"
+  ) {
+    return "始终允许";
+  }
+  if (normalized === "deny" || normalized === "decline" || normalized === "reject" || normalized === "no") {
+    return "拒绝";
+  }
+  if (normalized === "reject once" || normalized === "deny once") {
+    return "本次拒绝";
+  }
+  if (normalized === "reject always" || normalized === "deny always" || normalized === "never allow") {
+    return "始终拒绝";
+  }
+  if (normalized === "cancel" || normalized === "abort") {
+    return "取消";
+  }
+  // Fallback when provider sends a generic single word in English
+  if (decision === "accept" && /^allow\b/i.test(normalized)) {
+    return `允许（${label.trim()}）`;
+  }
+  return label;
+}
+
 export const ComposerPendingApprovalActions = memo(function ComposerPendingApprovalActions({
   presentation = "composer",
   requestId,
@@ -50,9 +94,18 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
   const gt = useGT();
+  const locale = useLocale();
   const m = useMessages();
-  // Provider options carry server-authored labels; only the built-in defaults are translated.
-  const optionLabel = (label: string) => (options === DEFAULT_APPROVAL_OPTIONS ? m(label) : label);
+  const isZhLocale = locale.toLowerCase().startsWith("zh");
+  // Built-in defaults translate via gt-react; provider-authored English option labels localize cleanly in zh locales.
+  const optionLabel = (option: ProviderApprovalOption) => {
+    if (options === DEFAULT_APPROVAL_OPTIONS) {
+      return m(option.label);
+    }
+    return isZhLocale
+      ? localizeProviderApprovalLabelZh(option.label, option.decision)
+      : option.label;
+  };
   const primaryOptions = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",
   );
@@ -76,7 +129,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <>
             {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
             <span className={presentation === "inline" ? "whitespace-normal" : "max-w-40 truncate"}>
-              {optionLabel(option.label)}
+              {optionLabel(option)}
             </span>
           </>
         );
@@ -140,7 +193,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                 >
                   {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
                   <span className="min-w-0 whitespace-normal wrap-break-word">
-                    {optionLabel(option.label)}
+                    {optionLabel(option)}
                   </span>
                 </MenuItem>
               );
