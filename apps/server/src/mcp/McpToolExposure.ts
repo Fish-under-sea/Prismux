@@ -10,6 +10,7 @@ export const PRISMUX_INVOKE = "prismux_invoke";
  */
 export const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "send_to_user",
+  "ask_user_question",
   "request_secret",
   "orchestrator_capabilities",
   "delegate_task",

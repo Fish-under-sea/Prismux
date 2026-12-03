@@ -11,6 +11,8 @@ import {
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpDeleteScheduledTaskResult,
   OrchestratorMcpEnvironmentTarget,
+  OrchestratorMcpAskUserQuestionInput,
+  OrchestratorMcpAskUserQuestionResult,
   OrchestratorMcpRequestSecretInput,
   OrchestratorMcpRequestSecretResult,
   OrchestratorMcpFailure,
@@ -201,6 +203,20 @@ const RequestSecretTool = Tool.make("request_secret", {
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const AskUserQuestionTool = Tool.make("ask_user_question", {
+  description:
+    "Ask the user 1-4 structured single/multi-select questions in an interactive choice card above the composer, then wait for their selection or custom answer.",
+  parameters: OrchestratorMcpAskUserQuestionInput,
+  success: OrchestratorMcpAskUserQuestionResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Ask user a multiple-choice question")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClientsAndSubagents);
+
 const ThreadListTool = Tool.make("prismux_thread_list", {
   description:
     "List threads newest first, in one project or with `allProjects`. Page with `cursor`.",
@@ -336,6 +352,7 @@ export const OrchestratorToolkit = Toolkit.make(
   BackgroundWaitTool,
   ScheduledTaskTool,
   RequestSecretTool,
+  AskUserQuestionTool,
   ThreadListTool,
   ThreadReadTool,
   ThreadUpdateTool,

@@ -1407,3 +1407,104 @@ it("requestSecret delivers a fields card as one file per field", async () => {
     });
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
+
+it("askUserQuestion opens an interactive user_input_request card and returns the user's structured answer", async () => {
+  const dispatched: Array<{
+    readonly type: string;
+    readonly requestId?: string;
+    readonly requestStatus?: string;
+  }> = [];
+  let polls = 0;
+
+  const projection = () => {
+    const card = dispatched.find((command) => command.type === "user_input_request.record");
+    polls += card === undefined ? 0 : 1;
+    return {
+      thread: baseThread({
+        threadId: parentThreadId,
+        title: "Parent",
+        instanceId: parentInstanceId,
+        model: "deepseek-v4",
+      }),
+      runs: [
+        { ...makeRun({ id: activeRunId, ordinal: 1, status: "running" }), rootNodeId: taskId },
+      ],
+      visibleTurnItems: [],
+      turnItems: [],
+      runtimeRequests:
+        card?.requestId === undefined
+          ? []
+          : [
+              {
+                id: card.requestId,
+                nodeId: `node:mcp-question:${card.requestId}`,
+                providerTurnId: null,
+                nativeRequestRef: null,
+                kind: "user_input",
+                status: polls >= 2 ? "resolved" : "pending",
+                responseCapability: { type: "mcp" },
+                createdAt: now,
+                resolvedAt: polls >= 2 ? now : null,
+                ...(polls >= 2 ? { answers: { framework: "React 19" } } : {}),
+              },
+            ],
+      messages: [],
+      contextTransfers: [],
+      subagents: [],
+      updatedAt: now,
+    } as unknown as OrchestrationV2ThreadProjection;
+  };
+
+  const layer = layerOrchestratorService.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.sync(projection),
+          getThreadShell: () =>
+            Effect.sync(() => projection().thread as unknown as OrchestrationV2ThreadShell),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command as never);
+              return undefined as never;
+            }),
+        } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        } satisfies Partial<ProviderRegistry.ProviderRegistry["Service"]>),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  await Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    const result = yield* service.askUserQuestion(makeScope(), {
+      questions: [
+        {
+          id: "framework",
+          header: "前端框架",
+          question: "请选择要使用的框架方案？",
+          options: [
+            { label: "React 19", description: "推荐，与当前工作台一致" },
+            { label: "Vue 3", description: "轻量渐进式" },
+          ],
+        },
+      ],
+    });
+    expect(result).toEqual({
+      status: "answered",
+      answers: { framework: "React 19" },
+      summary: "前端框架: React 19",
+    });
+    expect(dispatched[0]).toMatchObject({
+      type: "user_input_request.record",
+      requestStatus: "pending",
+    });
+  }).pipe(Effect.provide(layer), Effect.runPromise);
+});

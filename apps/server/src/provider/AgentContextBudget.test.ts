@@ -195,7 +195,8 @@ it.effect("gateway first-turn tool list stays within compact main-thread and sub
       ({ tool }) =>
         tool.name !== "orchestrator_capabilities" &&
         tool.name !== "delegate_task" &&
-        tool.name !== "task_status",
+        tool.name !== "task_status" &&
+        tool.name !== "ask_user_question",
     );
     const gatewaySubagentBytes = utf8Bytes(
       JSON.stringify(
@@ -206,8 +207,8 @@ it.effect("gateway first-turn tool list stays within compact main-thread and sub
         })),
       ),
     );
-    expect(gatewayMainTools.length).toBeLessThanOrEqual(9);
-    expect(gatewayMainBytes).toBeLessThanOrEqual(6_500);
+    expect(gatewayMainTools.length).toBeLessThanOrEqual(10);
+    expect(gatewayMainBytes).toBeLessThanOrEqual(8_000);
     expect(gatewaySubagentBytes).toBeLessThanOrEqual(3_800);
   }).pipe(Effect.provide(layerAdvertisedToolsWithSearch)),
 );

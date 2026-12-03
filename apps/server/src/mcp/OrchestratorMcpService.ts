@@ -23,8 +23,12 @@ import {
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDeleteScheduledTaskInput,
+  type OrchestratorMcpAskUserQuestionInput,
+  type OrchestratorMcpAskUserQuestionResult,
   type OrchestratorMcpRequestSecretInput,
   type OrchestratorMcpRequestSecretResult,
+  type OrchestrationV2UserInputQuestion,
+  RuntimeRequestId,
   type OrchestratorMcpDeleteScheduledTaskResult,
   type OrchestratorMcpListScheduledTasksResult,
   type OrchestratorMcpScheduledTask,
@@ -241,6 +245,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpRequestSecretInput,
   ) => Effect.Effect<OrchestratorMcpRequestSecretResult, OrchestratorMcpFailure>;
+  readonly askUserQuestion: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpAskUserQuestionInput,
+  ) => Effect.Effect<OrchestratorMcpAskUserQuestionResult, OrchestratorMcpFailure>;
   readonly listThreads: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadListInput,
@@ -3123,6 +3131,187 @@ const make = Effect.gen(function* () {
         );
       }
       return { status, secretRef: secretRef.value };
+    }),
+
+    askUserQuestion: Effect.fn("OrchestratorMcpService.askUserQuestion")(function* (scope, input) {
+      const { scope: threadScope, parent } = yield* loadThreadCaller(scope, "ask_user_question");
+      const threadId = threadScope.thread.threadId;
+      const run = ThreadManagementService.latestActiveRun(parent);
+      if (
+        run === undefined ||
+        run.rootNodeId === null ||
+        run.providerInstanceId !== threadScope.thread.providerInstanceId
+      ) {
+        return yield* failure(
+          "parent_not_active",
+          "Asking the user a question requires an active run owned by this MCP provider session.",
+        );
+      }
+
+      const runId = run.id;
+      const nodeId = run.rootNodeId;
+      const key = `${runId}:${yield* requestKey(input.clientRequestId)}`;
+      const requestId = RuntimeRequestId.make(
+        `mcp-question:${stablePart(threadId)}:${stablePart(key)}`,
+      );
+      const turnItemId = TurnItemId.make(
+        `turn-item:user-input-request:${stablePart(threadId)}:${stablePart(key)}`,
+      );
+
+      const usedIds = new Set<string>();
+      const normalizedQuestions: Array<OrchestrationV2UserInputQuestion> = input.questions.map(
+        (raw, index) => {
+          const baseId = raw.id?.trim() || `q${index + 1}`;
+          let id = baseId;
+          let suffix = 2;
+          while (usedIds.has(id)) {
+            id = `${baseId}_${suffix}`;
+            suffix += 1;
+          }
+          usedIds.add(id);
+          const header = (raw.header?.trim() || `问题 ${index + 1}`).slice(0, 40);
+          const options = (raw.options ?? []).map((opt) => ({
+            label: opt.label.trim(),
+            description: (opt.description ?? "").trim(),
+          }));
+          return {
+            id,
+            header,
+            question: raw.question.trim(),
+            options,
+            ...(raw.multiSelect === true ? { multiSelect: true } : {}),
+            ...(raw.allowCustomAnswer === false ? { allowCustomAnswer: false } : {}),
+          };
+        },
+      );
+
+      const record = (requestStatus: "pending" | "cancelled") =>
+        threadManagement
+          .dispatch({
+            type: "user_input_request.record",
+            commandId: stableCommandId({
+              scope,
+              requestKey: key,
+              operation: `user-input-${requestStatus}`,
+            }),
+            threadId,
+            runId,
+            nodeId,
+            requestId,
+            turnItemId,
+            questions: normalizedQuestions,
+            requestStatus,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "orchestration_error",
+                `Could not record the user question: ${errorMessage(error)}`,
+              ),
+            ),
+          );
+
+      yield* record("pending");
+
+      const closeCard = record("cancelled").pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not close a user question card", { error: error.message }),
+        ),
+      );
+
+      const outcome = yield* Effect.gen(function* () {
+        while (true) {
+          const projection = yield* threadManagement
+            .getThreadRecords(threadId, ["runs", "runtimeRequests"], {
+              runIds: [runId],
+              messageRoles: [],
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                failure(
+                  "orchestration_error",
+                  `Unable to read the user question state: ${errorMessage(error)}`,
+                ),
+              ),
+            );
+          const req = projection.runtimeRequests.find((candidate) => candidate.id === requestId);
+          if (req !== undefined && req.status !== "pending") {
+            return req;
+          }
+          const current = projection.runs.find((candidate) => candidate.id === runId);
+          if (
+            current === undefined ||
+            ThreadManagementService.isTerminalRunStatus(current.status) ||
+            current.rootNodeId !== nodeId
+          ) {
+            yield* record("cancelled");
+            return null;
+          }
+          yield* Effect.sleep(Duration.millis(250));
+        }
+      }).pipe(
+        Effect.timeoutOption(
+          Duration.millis(
+            Math.min(
+              input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
+              MAX_SECRET_REQUEST_TIMEOUT_MS,
+            ),
+          ),
+        ),
+        Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : closeCard)),
+      );
+
+      if (Option.isNone(outcome)) {
+        yield* closeCard;
+        return {
+          status: "timed_out" as const,
+          note: "The user did not answer in time. Proceed with your recommended default or ask again later.",
+        };
+      }
+
+      const resolved = outcome.value;
+      if (
+        resolved === null ||
+        resolved.status === "cancelled" ||
+        resolved.status === "expired" ||
+        resolved.decision === "cancel" ||
+        resolved.decision === "decline"
+      ) {
+        return {
+          status: "cancelled" as const,
+          note: "The user dismissed or cancelled the question card.",
+        };
+      }
+
+      const answers: Record<string, string | Array<string>> = {};
+      const summaryLines: Array<string> = [];
+      for (const question of normalizedQuestions) {
+        const rawAnswer = resolved.answers?.[question.id];
+        let normalized: string | Array<string> = "";
+        if (typeof rawAnswer === "string") {
+          normalized = rawAnswer;
+        } else if (Array.isArray(rawAnswer)) {
+          normalized = [...rawAnswer];
+        } else if (
+          typeof rawAnswer === "object" &&
+          rawAnswer !== null &&
+          "answers" in rawAnswer &&
+          Array.isArray((rawAnswer as { answers: unknown }).answers)
+        ) {
+          normalized = [
+            ...(rawAnswer as { answers: ReadonlyArray<string> }).answers,
+          ];
+        }
+        answers[question.id] = normalized;
+        const formatted = Array.isArray(normalized) ? normalized.join(" / ") : normalized;
+        summaryLines.push(`${question.header}: ${formatted || "(未填写)"}`);
+      }
+
+      return {
+        status: "answered" as const,
+        answers,
+        summary: summaryLines.join("\n"),
+      };
     }),
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {

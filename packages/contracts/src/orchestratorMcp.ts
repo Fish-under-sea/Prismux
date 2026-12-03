@@ -922,6 +922,67 @@ export const OrchestratorMcpRequestSecretResult = Schema.Union([
 ]);
 export type OrchestratorMcpRequestSecretResult = typeof OrchestratorMcpRequestSecretResult.Type;
 
+export const OrchestratorMcpAskUserQuestionOption = Schema.Struct({
+  label: TrimmedNonEmptyString.annotate({
+    description: "Short option label shown on the choice button.",
+  }),
+  description: Schema.optional(Schema.String).annotate({
+    description: "Optional brief explanation of this choice.",
+  }),
+});
+
+export const OrchestratorMcpAskUserQuestionItem = Schema.Struct({
+  id: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: "Optional stable answer key (defaults to q1, q2, ...).",
+  }),
+  header: Schema.optional(TrimmedNonEmptyString).annotate({
+    description: "Short tag/title shown above the question (<= 30 chars).",
+  }),
+  question: TrimmedNonEmptyString.annotate({
+    description: "Full question prompt shown to the user.",
+  }),
+  options: Schema.optional(
+    Schema.Array(OrchestratorMcpAskUserQuestionOption).check(Schema.isMaxLength(8)),
+  ).annotate({
+    description: "2-6 concrete options for the user to choose from; omit for free-text only.",
+  }),
+  multiSelect: Schema.optional(Schema.Boolean).annotate({
+    description: "Allow selecting multiple options (default false).",
+  }),
+  allowCustomAnswer: Schema.optional(Schema.Boolean).annotate({
+    description: "Allow typing a custom answer in addition to options (default true).",
+  }),
+});
+
+export const OrchestratorMcpAskUserQuestionInput = Schema.Struct({
+  questions: Schema.Array(OrchestratorMcpAskUserQuestionItem)
+    .check(Schema.isMinLength(1), Schema.isMaxLength(4))
+    .annotate({
+      description: "1 to 4 structured questions presented in an interactive choice card.",
+    }),
+  timeoutMs: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 60 * 60 * 1_000 })),
+  ),
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+});
+export type OrchestratorMcpAskUserQuestionInput = typeof OrchestratorMcpAskUserQuestionInput.Type;
+
+export const OrchestratorMcpAskUserQuestionResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("answered"),
+    answers: Schema.Record(
+      Schema.String,
+      Schema.Union([Schema.String, Schema.Array(Schema.String)]),
+    ),
+    summary: Schema.String,
+  }),
+  Schema.Struct({
+    status: Schema.Literals(["cancelled", "timed_out"]),
+    note: Schema.String,
+  }),
+]);
+export type OrchestratorMcpAskUserQuestionResult = typeof OrchestratorMcpAskUserQuestionResult.Type;
+
 export const OrchestratorMcpEnvironmentLinkInput = Schema.Struct({
   environmentId: Schema.optional(EnvironmentId).annotate({
     description:
