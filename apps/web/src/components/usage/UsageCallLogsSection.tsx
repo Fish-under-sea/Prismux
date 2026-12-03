@@ -14,6 +14,7 @@ import { cn } from "../../lib/utils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import {
   clampTtftToDuration,
   formatCacheHitRate,
@@ -281,40 +282,63 @@ export function UsageCallLogsSection({
       {/* Filter & Sort toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label={m(USAGE_CALL_LOG_MESSAGES.filterAllProviders)}
+          <Select
             value={providerFilter}
-            onChange={(event) => {
-              setProviderFilter(event.target.value);
+            onValueChange={(next) => {
+              if (typeof next !== "string") return;
+              setProviderFilter(next);
               setModelFilter("all");
               setPage(1);
             }}
-            className="h-7 rounded-md border border-border bg-background/80 px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <option value="all">{m(USAGE_CALL_LOG_MESSAGES.filterAllProviders)}</option>
-            {availableProviders.map((provider) => (
-              <option key={provider} value={provider}>
-                {resolveUsageProviderDisplay(provider, configuredEntries, fallbackAcpLabel).label}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              size="compact"
+              aria-label={m(USAGE_CALL_LOG_MESSAGES.filterAllProviders)}
+              className="w-auto min-w-28 max-w-48"
+            >
+              <SelectValue>
+                {providerFilter === "all"
+                  ? m(USAGE_CALL_LOG_MESSAGES.filterAllProviders)
+                  : resolveUsageProviderDisplay(providerFilter, configuredEntries, fallbackAcpLabel)
+                      .label}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup alignItemWithTrigger={false}>
+              <SelectItem value="all">{m(USAGE_CALL_LOG_MESSAGES.filterAllProviders)}</SelectItem>
+              {availableProviders.map((provider) => (
+                <SelectItem key={provider} value={provider}>
+                  {resolveUsageProviderDisplay(provider, configuredEntries, fallbackAcpLabel).label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
 
-          <select
-            aria-label={m(USAGE_CALL_LOG_MESSAGES.filterAllModels)}
+          <Select
             value={modelFilter}
-            onChange={(event) => {
-              setModelFilter(event.target.value);
+            onValueChange={(next) => {
+              if (typeof next !== "string") return;
+              setModelFilter(next);
               setPage(1);
             }}
-            className="h-7 max-w-52 rounded-md border border-border bg-background/80 px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <option value="all">{m(USAGE_CALL_LOG_MESSAGES.filterAllModels)}</option>
-            {availableModels.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              size="compact"
+              aria-label={m(USAGE_CALL_LOG_MESSAGES.filterAllModels)}
+              className="w-auto min-w-32 max-w-60"
+            >
+              <SelectValue>
+                {modelFilter === "all" ? m(USAGE_CALL_LOG_MESSAGES.filterAllModels) : modelFilter}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup alignItemWithTrigger={false}>
+              <SelectItem value="all">{m(USAGE_CALL_LOG_MESSAGES.filterAllModels)}</SelectItem>
+              {availableModels.map((model) => (
+                <SelectItem key={model} value={model}>
+                  {model}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
 
           {hasActiveFilter ? (
             <Button
@@ -333,17 +357,35 @@ export function UsageCallLogsSection({
 
         <div className="flex items-center gap-1.5">
           <span className="text-muted-foreground">{m(USAGE_CALL_LOG_MESSAGES.sortBy)}:</span>
-          <select
-            aria-label={m(USAGE_CALL_LOG_MESSAGES.sortBy)}
+          <Select
             value={sortField}
-            onChange={(event) => setSortField(event.target.value as CallLogsSortField)}
-            className="h-7 rounded-md border border-border bg-background/80 px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onValueChange={(next) => {
+              if (typeof next !== "string") return;
+              setSortField(next as CallLogsSortField);
+            }}
           >
-            <option value="timestamp">{m(USAGE_CALL_LOG_MESSAGES.sortTime)}</option>
-            <option value="ttftMs">{m(USAGE_CALL_LOG_MESSAGES.sortTtft)}</option>
-            <option value="tps">{m(USAGE_CALL_LOG_MESSAGES.sortTps)}</option>
-            <option value="cacheHitRate">{m(USAGE_CALL_LOG_MESSAGES.sortCacheHit)}</option>
-          </select>
+            <SelectTrigger
+              size="compact"
+              aria-label={m(USAGE_CALL_LOG_MESSAGES.sortBy)}
+              className="w-auto min-w-24"
+            >
+              <SelectValue>
+                {sortField === "timestamp"
+                  ? m(USAGE_CALL_LOG_MESSAGES.sortTime)
+                  : sortField === "ttftMs"
+                    ? m(USAGE_CALL_LOG_MESSAGES.sortTtft)
+                    : sortField === "tps"
+                      ? m(USAGE_CALL_LOG_MESSAGES.sortTps)
+                      : m(USAGE_CALL_LOG_MESSAGES.sortCacheHit)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="timestamp">{m(USAGE_CALL_LOG_MESSAGES.sortTime)}</SelectItem>
+              <SelectItem value="ttftMs">{m(USAGE_CALL_LOG_MESSAGES.sortTtft)}</SelectItem>
+              <SelectItem value="tps">{m(USAGE_CALL_LOG_MESSAGES.sortTps)}</SelectItem>
+              <SelectItem value="cacheHitRate">{m(USAGE_CALL_LOG_MESSAGES.sortCacheHit)}</SelectItem>
+            </SelectPopup>
+          </Select>
           <Button
             size="icon-xs"
             variant="outline"

@@ -6,6 +6,7 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   BotIcon,
   ChevronDownIcon,
+  FactoryIcon,
   MailIcon,
   MessageSquareIcon,
   RefreshCwIcon,
@@ -33,6 +34,7 @@ import {
 import { useOptionalPrismuxRuntime } from "./PrismuxRuntimeProvider";
 
 export const PRISMUX_QQ_CONFIG_UPDATED_EVENT = "prismux:qq-config-updated";
+export const PRISMUX_OVERNIGHT_CONFIG_UPDATED_EVENT = "prismux:overnight-config-updated";
 
 interface ChiefSubagentItem {
   readonly threadId: string;
@@ -55,6 +57,8 @@ interface ChiefBannerState {
   readonly qqAuthorizedGroups: ReadonlyArray<string>;
   readonly qqGroupFallbackProvider: string | null;
   readonly emailEnabled: boolean;
+  readonly emailConfigured: boolean;
+  readonly emailAddress: string | null;
   readonly emailIntakeMode: string;
   readonly pendingApprovalCount: number;
   readonly updatedAt: number | null;
@@ -73,10 +77,10 @@ const DIAL_MODE_BADGE_LABELS: Readonly<Record<string, string>> = {
 };
 
 /**
- * Dynamically centered liquid-glass command bar + redesigned Bento dashboard mounted
+ * Dynamically centered compact liquid-glass command bar + redesigned Bento dashboard mounted
  * inside `~/.prismux/chief-workspace`.
- * - Tracks `--pmx-chat-content-max-width` identically to ChatComposer & MessagesTimeline
- *   (zero hardcoded pixel offsets or asymmetric padding).
+ * - Preserves compact original bar length (`w-fit max-w-3xl`, expanding to `w-full max-w-3xl`
+ *   only when the Bento overview is open) while staying naturally centered via flexbox.
  * - Continuously refreshes via 8s polling, window focus, Chief slot updates, and QQ config updates.
  * - Clicking the dashboard toggle smoothly reveals a structured 3-column Bento overview panel.
  */
@@ -109,6 +113,8 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
           qqAuthorizedGroups?: string[];
           qqGroupFallbackProvider?: string;
           emailEnabled?: boolean;
+          emailConfigured?: boolean;
+          emailAddress?: string;
           emailIntakeMode?: string;
           maxConcurrentSubagents?: number;
           pendingApprovalCount?: number;
@@ -124,8 +130,11 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
           };
           activeSubagents?: ChiefSubagentItem[];
           channels?: {
+            qqPrivateConnected?: boolean;
             qqDmBound?: boolean;
             qqGroupCount?: number;
+            emailEnabled?: boolean;
+            emailConfigured?: boolean;
             emailIntakeMode?: string;
           };
         }>("/v1/chief/status");
@@ -137,7 +146,8 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
             ? res.qqAuthorizedGroupCount
             : (res?.channels?.qqGroupCount ?? 0),
         );
-        const qqConnected = res?.qqPrivateConnected === true;
+        const qqConnected =
+          res?.qqPrivateConnected === true || res?.channels?.qqPrivateConnected === true;
         const qqOwnerBound =
           qqConnected || res?.qqOwnerBound === true || res?.channels?.qqDmBound === true;
         setState({
@@ -155,7 +165,12 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
           qqGroupCount: groupCount,
           qqAuthorizedGroups: groups,
           qqGroupFallbackProvider: res?.qqGroupFallbackProvider?.trim() || null,
-          emailEnabled: res?.emailEnabled === true,
+          emailEnabled: res?.emailEnabled === true || res?.channels?.emailEnabled === true,
+          emailConfigured:
+            res?.emailConfigured === true ||
+            res?.channels?.emailConfigured === true ||
+            Boolean(res?.emailAddress && res.emailAddress.trim().length > 0),
+          emailAddress: res?.emailAddress?.trim() || null,
           emailIntakeMode:
             res?.emailIntakeMode ??
             res?.channels?.emailIntakeMode ??
@@ -209,6 +224,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
     };
     window.addEventListener(CHIEF_SLOT_UPDATED_EVENT, onChiefUpdated);
     window.addEventListener(PRISMUX_QQ_CONFIG_UPDATED_EVENT, onQqUpdated);
+    window.addEventListener(PRISMUX_OVERNIGHT_CONFIG_UPDATED_EVENT, onQqUpdated);
     window.addEventListener("focus", onWindowFocus);
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -218,6 +234,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
     return () => {
       window.removeEventListener(CHIEF_SLOT_UPDATED_EVENT, onChiefUpdated);
       window.removeEventListener(PRISMUX_QQ_CONFIG_UPDATED_EVENT, onQqUpdated);
+      window.removeEventListener(PRISMUX_OVERNIGHT_CONFIG_UPDATED_EVENT, onQqUpdated);
       window.removeEventListener("focus", onWindowFocus);
       window.clearInterval(timer);
     };
@@ -275,23 +292,38 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
     ? state.emailIntakeMode === "factory_tag_only"
       ? "仅 #factory"
       : "统一受理"
-    : "未启用";
+    : state?.emailConfigured
+      ? "已配置·待开启"
+      : "未配置";
   const isGroupAgyBlocked =
     state !== null &&
     (state.provider === "antigravity" || state.provider === "agy") &&
     !state.qqGroupFallbackProvider;
 
+  const openQqSettings = () => {
+    void navigate({ to: "/settings/plugin/$pluginId", params: { pluginId: "qq" } });
+  };
+  const openEmailFactorySettings = () => {
+    void navigate({ to: "/settings/overnight-factory" });
+  };
+  const openChiefSettings = () => {
+    void navigate({ to: "/settings/memory" });
+  };
+
   return (
     <div
       data-testid="chief-workspace-banner-container"
-      className="mx-auto mb-2 w-full min-w-0 max-w-[var(--pmx-chat-content-max-width,var(--chat-content-max-width,960px))]"
+      className="mx-auto mb-2 flex w-full min-w-0 justify-center"
     >
       <div
         data-testid="chief-workspace-banner"
-        className="pmx-continuity-panel-enter-fade overflow-hidden rounded-2xl border border-border/65 bg-card/78 text-xs shadow-[0_6px_22px_rgba(0,0,0,0.14),inset_0_1px_0_rgba(255,255,255,0.09)] backdrop-blur-xl transition-[border-color,background-color] duration-200"
+        className={cn(
+          "pmx-continuity-panel-enter-fade overflow-hidden rounded-2xl border border-border/65 bg-card/78 text-xs shadow-[0_6px_22px_rgba(0,0,0,0.14),inset_0_1px_0_rgba(255,255,255,0.09)] backdrop-blur-xl transition-[width,max-width,border-color,background-color] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]",
+          dashboardOpen ? "w-full max-w-3xl" : "w-fit max-w-4xl",
+        )}
       >
-        {/* Top Centered Slim Command Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2">
+        {/* Top Centered Compact Command Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-3.5 py-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
               {state?.provider ? (
@@ -311,12 +343,22 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
 
             <span className="hidden h-3 w-px bg-border/70 sm:inline-block" aria-hidden />
 
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <button
+              type="button"
+              onClick={openQqSettings}
+              title="点击前往 QQBOT 配置"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground"
+            >
               <span className={cn("size-1.5 rounded-full", qqStatusDotClass)} aria-hidden />
               <span>QQ私聊 {qqStatusLabel}</span>
-            </span>
+            </button>
 
-            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+            <button
+              type="button"
+              onClick={openQqSettings}
+              title="点击管理授权 QQ 群沙箱"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground"
+            >
               <ShieldCheckIcon
                 className={cn(
                   "size-3",
@@ -324,17 +366,30 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                 )}
               />
               <span>群沙箱 {state?.qqGroupCount ?? 0} 群</span>
-            </span>
+            </button>
 
-            <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+            <button
+              type="button"
+              onClick={openEmailFactorySettings}
+              title={
+                state?.emailAddress
+                  ? `已绑定邮箱 ${state.emailAddress}，点击前往邮箱与夜间工场配置`
+                  : "点击前往邮箱接入与夜间工场配置"
+              }
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground"
+            >
               <MailIcon
                 className={cn(
                   "size-3",
-                  state?.emailEnabled ? "text-info" : "text-muted-foreground/70",
+                  state?.emailEnabled
+                    ? "text-info"
+                    : state?.emailConfigured
+                      ? "text-amber-400"
+                      : "text-muted-foreground/70",
                 )}
               />
               <span>邮件 {emailStatusLabel}</span>
-            </span>
+            </button>
 
             {state && state.activeSubagents.length > 0 ? (
               <Badge variant="info" size="sm" className="gap-1">
@@ -361,6 +416,24 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
               onClick={() => void loadStatus(true)}
             >
               <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label="快捷前往 QQBOT 配置"
+              title="快捷前往 QQBOT 配置"
+              onClick={openQqSettings}
+            >
+              <MessageSquareIcon className="size-3" />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label="快捷前往邮箱接入与夜间工场配置"
+              title="快捷前往邮箱接入与夜间工场配置"
+              onClick={openEmailFactorySettings}
+            >
+              <FactoryIcon className="size-3" />
             </Button>
             <Button
               size="xs"
@@ -391,7 +464,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
             <Button
               size="xs"
               variant="ghost-muted"
-              onClick={() => void navigate({ to: "/settings/memory" })}
+              onClick={openChiefSettings}
               title="配置主秘书引擎、身份、并发委派策略与多渠道规则"
             >
               <Settings2Icon className="size-3" />
@@ -443,13 +516,23 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                   <span className="text-[11px] font-semibold text-muted-foreground">
                     全渠道实时联动
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => void navigate({ to: "/settings/plugin/$pluginId", params: { pluginId: "qq" } })}
-                    className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
-                  >
-                    管理 QQBOT
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={openQqSettings}
+                      className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
+                    >
+                      QQBOT
+                    </button>
+                    <span className="text-border/80">·</span>
+                    <button
+                      type="button"
+                      onClick={openEmailFactorySettings}
+                      className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
+                    >
+                      邮箱/工场
+                    </button>
+                  </div>
                 </div>
                 <div className="space-y-1.5 text-[11.5px]">
                   <div className="flex items-center justify-between gap-2">

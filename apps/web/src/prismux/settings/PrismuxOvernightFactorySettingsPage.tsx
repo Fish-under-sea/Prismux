@@ -983,6 +983,9 @@ function PrismuxOvernightFactoryShell({
         testRecipientDirtyRef.current = false;
       }
       applySnapshot(updated, false);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("prismux:overnight-config-updated"));
+      }
       setStatusMsg(
         draft.preset === "agent_mail"
           ? "Agent 邮箱配置已保存。"
@@ -1246,6 +1249,9 @@ function PrismuxOvernightFactoryShell({
       const payload = buildOvernightStrategySavePayload(draft);
       const updated = await daemon.updateOvernightConfig(payload);
       applySnapshot(updated, false);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("prismux:overnight-config-updated"));
+      }
       setStatusMsg(
         updated.config.enabled
           ? "夜间工场执行策略已保存并启动后台轮询调度。"
@@ -1268,6 +1274,9 @@ function PrismuxOvernightFactoryShell({
     try {
       const updated = await daemon.updateOvernightConfig({ enabled: nextEnabled });
       applySnapshot(updated, false);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("prismux:overnight-config-updated"));
+      }
       setStatusMsg(
         nextEnabled
           ? "已启用夜间全自动工场（将在允许时段按轮询间隔监听匹配邮件）。"

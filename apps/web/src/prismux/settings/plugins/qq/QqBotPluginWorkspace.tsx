@@ -54,6 +54,7 @@ import {
 } from "../../../../components/ui/dialog";
 import { Input } from "../../../../components/ui/input";
 import { Switch } from "../../../../components/ui/switch";
+import { Textarea } from "../../../../components/ui/textarea";
 import { toastManager } from "../../../../components/ui/toast";
 import { useOptionalPrismuxRuntime } from "../../../PrismuxRuntimeProvider";
 import { resolvePrismuxLogoSrc } from "../../../PrismuxBootSplash";
@@ -66,6 +67,7 @@ import {
   computeNextManualOverrideOnCardClick,
   deriveQqRealtimeStatus,
   getDefaultCardOriginPercent,
+  isGuideStateHydratedForAutoOpen,
   mapVirtualScreenClickToX11,
   resolveStepDrawerTarget,
   type QqExpandableStep,
@@ -287,6 +289,7 @@ export function QqBotPluginWorkspace() {
 
   const [status, setStatus] = useState<QqPluginStatusResponse | null>(null);
   const [envReport, setEnvReport] = useState<QqEnvironmentReport | null>(null);
+  const [envDetectSettled, setEnvDetectSettled] = useState(false);
   const [logs, setLogs] = useState<readonly QqLogEntry[]>([]);
   const [logLevelFilter, setLogLevelFilter] = useState<"all" | "info" | "warn" | "error">("all");
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -438,6 +441,8 @@ export function QqBotPluginWorkspace() {
       }
     } catch {
       // Non-fatal: env report can be refreshed manually
+    } finally {
+      setEnvDetectSettled(true);
     }
   }, [daemon, isolatedQqPath, wslDistroInput]);
 
@@ -1110,13 +1115,28 @@ export function QqBotPluginWorkspace() {
     ];
   })();
 
+  const isInstanceRunningOrOnline =
+    phase === "ready" ||
+    phase === "waiting_login" ||
+    phase === "starting" ||
+    status?.wsConnected === true;
   const allActiveDepsReady =
     activeModeAvailability?.readiness === "ready" ||
     (activeDepsChecklist.length > 0 && activeDepsChecklist.every((item) => item.ready));
+  const effectiveAllDepsReady = allActiveDepsReady || isInstanceRunningOrOnline;
+  const effectiveModeConfirmed =
+    modeConfirmed ||
+    computeInitialModeConfirmed({
+      licenseAccepted,
+      isInstanceRunning: isInstanceRunningOrOnline,
+      allActiveDepsReady: effectiveAllDepsReady,
+      activeMode,
+      wslDistro: settings?.wslDistro,
+    });
   const currentGuideStep: QqGuideStep = computeActiveGuideStep({
     licenseAccepted,
-    modeConfirmed,
-    allActiveDepsReady,
+    modeConfirmed: effectiveModeConfirmed,
+    allActiveDepsReady: effectiveAllDepsReady,
   });
   const realtimeStatus = deriveQqRealtimeStatus({
     loaded: status !== null,
@@ -1153,22 +1173,31 @@ export function QqBotPluginWorkspace() {
   // once envReport arrives (never overriding first-time users who haven't accepted license yet).
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- auto-confirms Step 2 for returning users with already-ready dependencies
   useEffect(() => {
-    if (!modeConfirmed && licenseAccepted && allActiveDepsReady) {
+    if (!modeConfirmed && licenseAccepted && effectiveAllDepsReady) {
       setModeConfirmed(true);
     }
-  }, [allActiveDepsReady, licenseAccepted, modeConfirmed]);
+  }, [effectiveAllDepsReady, licenseAccepted, modeConfirmed]);
 
-  const desiredStep = status === null
-    ? null
-    : resolveStepDrawerTarget({
-        currentGuideStep,
-        manualOverride: manualStepOverride,
-      });
+  const guideHydratedForAutoOpen = isGuideStateHydratedForAutoOpen({
+    statusLoaded: status !== null,
+    licenseAccepted,
+    envReportSettled: envReport !== null || envDetectSettled,
+    isInstanceRunningOrOnline,
+  });
+  const desiredStep =
+    status === null
+      ? null
+      : manualStepOverride === null && !guideHydratedForAutoOpen
+        ? null
+        : resolveStepDrawerTarget({
+            currentGuideStep,
+            manualOverride: manualStepOverride,
+          });
   const canStartInstance =
     status !== null &&
     licenseAccepted &&
-    modeConfirmed &&
-    allActiveDepsReady &&
+    effectiveModeConfirmed &&
+    effectiveAllDepsReady &&
     busyAction === null &&
     !isInstallingNow;
   const displayedPluginVersion = status?.pluginVersion ?? installedPluginVersion;
@@ -1411,9 +1440,9 @@ export function QqBotPluginWorkspace() {
                 title={
                   !licenseAccepted
                     ? "请先完成第 1 步：确认非商业许可"
-                    : !modeConfirmed
+                    : !effectiveModeConfirmed
                       ? "请先完成第 2 步：选择运行模式"
-                      : !allActiveDepsReady
+                      : !effectiveAllDepsReady
                         ? "请先完成第 3 步：补齐当前模式依赖"
                         : "启动 QQBOT 实例并准备扫码"
                 }
@@ -1481,21 +1510,24 @@ export function QqBotPluginWorkspace() {
                     step: 1 as const,
                     title: "确认非商业许可",
                     done: licenseAccepted,
-                    detail: licenseAccepted ? "已永久确认" : "待确认",
+                    detail: status === null ? "同步中…" : licenseAccepted ? "已永久确认" : "待确认",
                   },
                   {
                     step: 2 as const,
                     title: "选择运行模式",
-                    done: licenseAccepted && modeConfirmed,
-                    detail: activeModeCard.title,
+                    done: licenseAccepted && effectiveModeConfirmed,
+                    detail: status === null ? "同步中…" : activeModeCard.title,
                   },
                   {
                     step: 3 as const,
                     title: "补齐当前模式依赖",
-                    done: licenseAccepted && modeConfirmed && allActiveDepsReady,
-                    detail: allActiveDepsReady
-                      ? "依赖已齐"
-                      : `待完成 ${activeDepsChecklist.filter((d) => !d.ready).length} 项`,
+                    done: licenseAccepted && effectiveModeConfirmed && effectiveAllDepsReady,
+                    detail:
+                      status === null || (!effectiveAllDepsReady && !envDetectSettled)
+                        ? "检测环境中…"
+                        : effectiveAllDepsReady
+                          ? "依赖已齐"
+                          : `待完成 ${activeDepsChecklist.filter((d) => !d.ready).length} 项`,
                   },
                   {
                     step: 4 as const,
@@ -1655,7 +1687,7 @@ export function QqBotPluginWorkspace() {
                               选择后将回收至上方卡片并展开下一步；随时可点击顶部「选择运行模式」卡片切换
                             </span>
                           </div>
-                          {modeConfirmed ? (
+                          {effectiveModeConfirmed ? (
                             <Button
                               size="xs"
                               variant="ghost"
@@ -1753,7 +1785,7 @@ export function QqBotPluginWorkspace() {
                                     <span className="line-clamp-2">{availability.summary}</span>
                                     {selected ? (
                                       <span className="shrink-0 font-medium text-primary">
-                                        {modeConfirmed ? "点击确认收起" : "点击确认"}
+                                        {effectiveModeConfirmed ? "点击确认收起" : "点击确认"}
                                       </span>
                                     ) : null}
                                   </div>
@@ -2681,31 +2713,48 @@ export function QqBotPluginWorkspace() {
                   ]}
                 />
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="space-y-2">
                 {loopbackType !== "private" ? (
-                  <Input
-                    value={loopbackGroupId}
-                    onChange={(e) => setLoopbackGroupId(e.target.value)}
-                    placeholder="测试群号"
-                    className="w-32 font-mono text-xs"
-                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Input
+                      value={loopbackGroupId}
+                      onChange={(e) => setLoopbackGroupId(e.target.value)}
+                      placeholder="测试群号（留空默认取白名单首群）"
+                      className="min-w-44 flex-1 font-mono text-xs sm:max-w-64"
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busyAction !== null}
+                      className="ml-auto shrink-0 whitespace-nowrap"
+                      onClick={() => void handleRunLoopback()}
+                    >
+                      <SendIcon className="size-3.5" />
+                      发送环回测试
+                    </Button>
+                  </div>
                 ) : null}
-                <Input
-                  value={loopbackText}
-                  onChange={(e) => setLoopbackText(e.target.value)}
-                  placeholder="输入测试消息内容…"
-                  className="min-w-0 flex-1 text-xs"
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busyAction !== null}
-                  className="shrink-0 whitespace-nowrap"
-                  onClick={() => void handleRunLoopback()}
-                >
-                  <SendIcon className="size-3.5" />
-                  发送环回测试
-                </Button>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                  <Textarea
+                    rows={2}
+                    value={loopbackText}
+                    onChange={(e) => setLoopbackText(e.target.value)}
+                    placeholder="输入测试消息内容（支持完整多行长句与注入攻击测试文本）…"
+                    className="min-h-14 min-w-0 flex-1 resize-y text-xs leading-relaxed"
+                  />
+                  {loopbackType === "private" ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busyAction !== null}
+                      className="shrink-0 self-end whitespace-nowrap"
+                      onClick={() => void handleRunLoopback()}
+                    >
+                      <SendIcon className="size-3.5" />
+                      发送环回测试
+                    </Button>
+                  ) : null}
+                </div>
               </div>
               {loopbackDiagnostic ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/45 bg-warning/10 px-3 py-2 text-[11.5px] leading-relaxed text-warning-foreground">

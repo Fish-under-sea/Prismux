@@ -3722,6 +3722,20 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
     box-shadow var(--pmx-dur-fast) var(--pmx-ease-continuity);
 }
 
+/* Theme-synced native <select> popup guard (prevents Windows white-on-white OS popups
+   on any external package or plugin native select, without @media prefers-color-scheme). */
+html.dark select {
+  color-scheme: dark;
+}
+html:not(.dark) select {
+  color-scheme: light;
+}
+select option,
+select optgroup {
+  background-color: var(--popover);
+  color: var(--popover-foreground);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pmx-continuity-capsule-indicator {
     transition: opacity var(--pmx-dur-reduced) ease !important;

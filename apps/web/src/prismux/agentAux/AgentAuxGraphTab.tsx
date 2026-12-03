@@ -25,6 +25,7 @@ import {
 } from "react";
 
 import { observeResize } from "~/lib/observeResize";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "~/components/ui/select";
 import { AgentBrandLogo, renderBundledBrandSvg } from "../agentBrand";
 import {
   formatAuxBoardMemberHandle,
@@ -618,30 +619,51 @@ export const AgentAuxGraphTab = memo(function AgentAuxGraphTab({
               </button>
             </div>
 
-            <select
-              className="pmx-aux-select pmx-aux-select--compact"
+            <Select
               value={replayPacing}
-              aria-label={s.graphPacingAria}
-              onChange={(e) => setReplayPacing(e.target.value as ReplayPacingMode)}
+              onValueChange={(next) => {
+                if (next === "even" || next === "real") {
+                  setReplayPacing(next);
+                }
+              }}
             >
-              <option value="even">{s.graphPacingEven}</option>
-              <option value="real">{s.graphPacingReal}</option>
-            </select>
+              <SelectTrigger
+                size="compact"
+                aria-label={s.graphPacingAria}
+                className="w-auto min-w-20"
+              >
+                <SelectValue>
+                  {replayPacing === "real" ? s.graphPacingReal : s.graphPacingEven}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup alignItemWithTrigger={false}>
+                <SelectItem value="even">{s.graphPacingEven}</SelectItem>
+                <SelectItem value="real">{s.graphPacingReal}</SelectItem>
+              </SelectPopup>
+            </Select>
 
-            <select
-              className="pmx-aux-select pmx-aux-select--compact"
+            <Select
               value={String(replaySpeed)}
-              aria-label={s.graphSpeedAria}
-              onChange={(e) =>
-                setReplaySpeed(Number(e.target.value) as (typeof SPEED_OPTIONS)[number])
-              }
+              onValueChange={(next) => {
+                if (typeof next !== "string") return;
+                setReplaySpeed(Number(next) as (typeof SPEED_OPTIONS)[number]);
+              }}
             >
-              {SPEED_OPTIONS.map((sp) => (
-                <option key={sp} value={String(sp)}>
-                  {sp}×
-                </option>
-              ))}
-            </select>
+              <SelectTrigger
+                size="compact"
+                aria-label={s.graphSpeedAria}
+                className="w-auto min-w-16"
+              >
+                <SelectValue>{replaySpeed}×</SelectValue>
+              </SelectTrigger>
+              <SelectPopup alignItemWithTrigger={false}>
+                {SPEED_OPTIONS.map((sp) => (
+                  <SelectItem key={sp} value={String(sp)}>
+                    {sp}×
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           </div>
         </div>
 

@@ -2461,6 +2461,52 @@ export class OvernightRouteService {
     };
   }
 
+  /**
+   * Synchronous zero-I/O summary of email channel configuration & active enablement
+   * for high-frequency `GET /v1/chief/status` probes.
+   */
+  getFastEmailChannelSummary(): {
+    readonly enabled: boolean;
+    readonly configured: boolean;
+    readonly provider: OvernightEmailProvider;
+    readonly address: string | null;
+    readonly intakeMode: "unified_chief" | "factory_tag_only";
+  } {
+    const provider = this.config.emailProvider;
+    const intakeMode =
+      this.config.strategy.emailIntakeMode === "factory_tag_only"
+        ? "factory_tag_only"
+        : "unified_chief";
+    let configured = false;
+    let address: string | null = null;
+
+    if (provider === "agent_mail" || this.config.imapSmtp.preset === "agent_mail") {
+      const addr =
+        this.config.agentMailAddress.trim() ||
+        this.agentMailProbeCache?.authorizedEmail?.trim() ||
+        "";
+      configured = addr.length > 0 || this.agentMailProbeCache?.loggedIn === true;
+      address = addr || null;
+    } else if (provider === "gmail_oauth2" || this.config.mode === "gmail-oauth2") {
+      const addr = this.config.gmail.boundEmail.trim();
+      configured = this.config.gmail.connected === true || addr.length > 0;
+      address = addr || null;
+    } else {
+      const addr = this.config.imapSmtp.email.trim() || this.config.imapSmtp.imapUsername.trim();
+      const host = this.config.imapSmtp.imapHost.trim();
+      configured = addr.length > 0 && host.length > 0;
+      address = addr || null;
+    }
+
+    return {
+      enabled: this.config.enabled === true,
+      configured,
+      provider,
+      address,
+      intakeMode,
+    };
+  }
+
   startSchedulerIfEnabled(): void {
     this.reconfigurePollTimer();
   }

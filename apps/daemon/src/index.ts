@@ -608,7 +608,7 @@ export class PrismuxDaemon {
       fallbackOwnerReply: (req) => this.chiefResponder.replyDirectFallback(req),
       onPushOwnerOutbound: async (payload) => {
         if (payload.channel === "qq_private") {
-          const targetId = payload.targetId || this.qqOutboundHandlers?.getStatus?.().ownerQqId || "";
+          const targetId = payload.targetId || this.readLiveQqChannelStatus().ownerQqId || "";
           if (!this.qqOutboundHandlers || !targetId) {
             return { ok: false, error: "QQ 插件未在线或未绑定主人 QQ 号。" };
           }
@@ -766,27 +766,7 @@ export class PrismuxDaemon {
         }
         return this.qqOutboundHandlers.sendGroupAnnouncement(groupId, text, opts);
       },
-      getQqChannelStatus: () => {
-        const pluginStatus = this.qqOutboundHandlers?.getStatus?.();
-        const mergedGroups = new Set<string>(
-          this.qqGroupPolicyStore.listPolicies().map((p) => p.groupId),
-        );
-        for (const gid of pluginStatus?.authorizedGroups ?? []) {
-          if (typeof gid === "string" && gid.trim().length > 0) {
-            mergedGroups.add(gid.trim());
-          }
-        }
-        const authorizedGroupCount = Math.max(
-          pluginStatus?.authorizedGroupCount ?? 0,
-          mergedGroups.size,
-        );
-        return {
-          connected: pluginStatus?.connected ?? false,
-          ...(pluginStatus?.ownerQqId ? { ownerQqId: pluginStatus.ownerQqId } : {}),
-          authorizedGroupCount,
-          authorizedGroups: Array.from(mergedGroups),
-        };
-      },
+      getQqChannelStatus: () => this.readLiveQqChannelStatus(),
       pairingManager: this.pairingManager,
       pluginHost: this.pluginHost,
       onTogglePlugin: (pluginId, enabled) => this.togglePlugin(pluginId, enabled),
@@ -819,6 +799,87 @@ export class PrismuxDaemon {
 
   getChiefWorkspacePath(): string {
     return join(this.options.dataDir, BRAND.chiefWorkspaceDir);
+  }
+
+  /**
+   * Reads live QQ private/group binding status from the mounted QQ plugin.
+   * Prefers `qqOutboundHandlers.getStatus()`, with a backwards-compatible fallback to the
+   * mounted `GET /plugins/qq/status` route so older installed `@prismux/plugin-qq` builds
+   * still report live owner binding and authorized group counts immediately.
+   */
+  private readLiveQqChannelStatus(): {
+    connected: boolean;
+    ownerQqId?: string;
+    authorizedGroupCount: number;
+    authorizedGroups: string[];
+  } {
+    let connected = false;
+    let ownerQqId: string | undefined;
+    const mergedGroups = new Set<string>(
+      this.qqGroupPolicyStore.listPolicies().map((p) => p.groupId),
+    );
+
+    const directStatus = this.qqOutboundHandlers?.getStatus?.();
+    if (directStatus) {
+      connected = directStatus.connected === true;
+      if (typeof directStatus.ownerQqId === "string" && directStatus.ownerQqId.trim().length > 0) {
+        ownerQqId = directStatus.ownerQqId.trim();
+      }
+      for (const gid of directStatus.authorizedGroups ?? []) {
+        if (typeof gid === "string" && gid.trim().length > 0) {
+          mergedGroups.add(gid.trim());
+        }
+      }
+    }
+
+    if (!directStatus || (!ownerQqId && !connected)) {
+      try {
+        const matched = this.pluginHost.matchRoute("GET", "/plugins/qq/status");
+        if (matched && matched.pluginId === "qq" && typeof matched.handler === "function") {
+          const raw = (matched.handler as () => unknown)();
+          if (
+            typeof raw === "object" &&
+            raw !== null &&
+            !("then" in raw && typeof (raw as { then?: unknown }).then === "function")
+          ) {
+            const snap = raw as {
+              wsConnected?: unknown;
+              config?: { ownerQqId?: unknown; authorizedGroups?: unknown };
+            };
+            if (snap.wsConnected === true) {
+              connected = true;
+            }
+            if (
+              !ownerQqId &&
+              typeof snap.config?.ownerQqId === "string" &&
+              snap.config.ownerQqId.trim().length > 0
+            ) {
+              ownerQqId = snap.config.ownerQqId.trim();
+            }
+            if (Array.isArray(snap.config?.authorizedGroups)) {
+              for (const gid of snap.config.authorizedGroups) {
+                if (typeof gid === "string" && gid.trim().length > 0) {
+                  mergedGroups.add(gid.trim());
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // Non-fatal if plugin route is unavailable during teardown.
+      }
+    }
+
+    const authorizedGroupCount = Math.max(
+      directStatus?.authorizedGroupCount ?? 0,
+      mergedGroups.size,
+    );
+    return {
+      connected,
+      ...(ownerQqId ? { ownerQqId } : {}),
+      authorizedGroupCount,
+      authorizedGroups: Array.from(mergedGroups),
+    };
   }
 
   isRunning(): boolean {

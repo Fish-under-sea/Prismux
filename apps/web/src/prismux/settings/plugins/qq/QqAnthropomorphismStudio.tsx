@@ -36,6 +36,13 @@ import {
 import { Badge } from "../../../../components/ui/badge";
 import { Button } from "../../../../components/ui/button";
 import { Input } from "../../../../components/ui/input";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../../../../components/ui/select";
 import { Switch } from "../../../../components/ui/switch";
 import { Textarea } from "../../../../components/ui/textarea";
 import { toastManager } from "../../../../components/ui/toast";
@@ -1128,29 +1135,43 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                   <MegaphoneIcon className="size-3.5 text-primary" />
                   授权群公告发布与单群进度授权
                 </span>
-                <select
-                  aria-label="选择授权群号"
-                  value={selectedGroupId}
-                  onChange={(e) => setSelectedGroupId(e.target.value)}
-                  className="h-7 rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground"
+                <Select
+                  value={selectedGroupId || "__none__"}
+                  onValueChange={(next) => {
+                    if (typeof next !== "string") return;
+                    setSelectedGroupId(next === "__none__" ? "" : next);
+                  }}
                 >
-                  {authorizedGroups.length === 0 ? (
-                    <option value="">请先添加授权群号</option>
-                  ) : (
-                    authorizedGroups.map((gid) => (
-                      <option key={gid} value={gid}>
-                        群 {gid}
-                      </option>
-                    ))
-                  )}
-                </select>
+                  <SelectTrigger
+                    size="compact"
+                    aria-label="选择授权群号"
+                    className="w-auto min-w-32 font-mono text-xs"
+                  >
+                    <SelectValue>
+                      {selectedGroupId ? `群 ${selectedGroupId}` : "请先添加授权群号"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {authorizedGroups.length === 0 ? (
+                      <SelectItem value="__none__" disabled>
+                        请先添加授权群号
+                      </SelectItem>
+                    ) : (
+                      authorizedGroups.map((gid) => (
+                        <SelectItem key={gid} value={gid}>
+                          群 {gid}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectPopup>
+                </Select>
               </div>
               <div className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-background/55 px-3 py-2">
-                <div>
+                <div className="min-w-0">
                   <div className="text-[11.5px] font-medium text-foreground">
                     允许本群查询脱敏公开进度（默认关闭）
                   </div>
-                  <div className="text-[10.5px] text-muted-foreground">
+                  <div className="text-[10.5px] leading-relaxed text-muted-foreground">
                     仅返回主人主动发布的脱敏条目，绝不暴露工作区路径、代码或私聊内容
                   </div>
                 </div>
@@ -1162,21 +1183,24 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                   onCheckedChange={(checked) => void handleToggleGroupProgressOptIn(checked)}
                 />
               </div>
-              <div className="flex gap-2">
-                <Input
+              <div className="space-y-2">
+                <Textarea
+                  rows={2}
                   value={groupNoticeText}
                   onChange={(e) => setGroupNoticeText(e.target.value)}
                   placeholder="输入纯文本群公告内容（未开 group-notice 时自动降级为【群公告】消息）"
-                  className="min-w-0 flex-1 text-xs"
+                  className="min-h-16 w-full resize-y text-xs leading-relaxed"
                 />
-                <Button
-                  type="button"
-                  size="xs"
-                  disabled={!selectedGroupId || !groupNoticeText.trim() || busyKey !== null}
-                  onClick={() => void handlePublishGroupNotice()}
-                >
-                  发布公告
-                </Button>
+                <div className="flex justify-end">
+                  <Button
+                    type="button"
+                    size="xs"
+                    disabled={!selectedGroupId || !groupNoticeText.trim() || busyKey !== null}
+                    onClick={() => void handlePublishGroupNotice()}
+                  >
+                    发布公告
+                  </Button>
+                </div>
               </div>
             </div>
 
@@ -1264,33 +1288,55 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
               </div>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                 <span>默认情绪：</span>
-                <select
-                  aria-label="导入默认情绪"
+                <Select
                   value={stickerUploadEmotion}
-                  onChange={(e) => setStickerUploadEmotion(e.target.value)}
-                  className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  onValueChange={(next) => {
+                    if (typeof next === "string") setStickerUploadEmotion(next);
+                  }}
                 >
-                  {Object.entries(STICKER_EMOTION_LABELS).map(([k, label]) => (
-                    <option key={k} value={k}>
-                      {label} ({k})
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger size="compact" aria-label="导入默认情绪" className="w-auto min-w-28">
+                    <SelectValue>
+                      {STICKER_EMOTION_LABELS[stickerUploadEmotion]
+                        ? `${STICKER_EMOTION_LABELS[stickerUploadEmotion]} (${stickerUploadEmotion})`
+                        : stickerUploadEmotion}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup alignItemWithTrigger={false}>
+                    {Object.entries(STICKER_EMOTION_LABELS).map(([k, label]) => (
+                      <SelectItem key={k} value={k}>
+                        {label} ({k})
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
                 <span>可见域：</span>
-                <select
-                  aria-label="导入可见域"
+                <Select
                   value={stickerUploadScope}
-                  onChange={(e) => setStickerUploadScope(e.target.value)}
-                  className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                  onValueChange={(next) => {
+                    if (typeof next === "string") setStickerUploadScope(next);
+                  }}
                 >
-                  <option value="global">全局可用 (global)</option>
-                  <option value="private_only">仅主人私聊 (private_only)</option>
-                  {authorizedGroups.map((gid) => (
-                    <option key={gid} value={`group:${gid}`}>
-                      仅群 {gid}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger size="compact" aria-label="导入可见域" className="w-auto min-w-32">
+                    <SelectValue>
+                      {stickerUploadScope === "global"
+                        ? "全局可用 (global)"
+                        : stickerUploadScope === "private_only"
+                          ? "仅主人私聊 (private_only)"
+                          : stickerUploadScope.startsWith("group:")
+                            ? `仅群 ${stickerUploadScope.slice("group:".length)}`
+                            : stickerUploadScope}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup alignItemWithTrigger={false}>
+                    <SelectItem value="global">全局可用 (global)</SelectItem>
+                    <SelectItem value="private_only">仅主人私聊 (private_only)</SelectItem>
+                    {authorizedGroups.map((gid) => (
+                      <SelectItem key={gid} value={`group:${gid}`}>
+                        仅群 {gid}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
                 <span className="ml-auto text-[10.5px]">SHA-256 自动去重 · 单张 ≤ 2 MB</span>
               </div>
             </div>
@@ -1384,30 +1430,50 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
               <span className="font-medium text-foreground">
                 已选中 {selectedStickerIds.length} 张表情包：
               </span>
-              <select
+              <Select
                 value={batchEmotion}
-                onChange={(e) => setBatchEmotion(e.target.value)}
-                className="h-7 rounded-md border border-input bg-background px-2 text-xs"
+                onValueChange={(next) => {
+                  if (typeof next === "string") setBatchEmotion(next);
+                }}
               >
-                {Object.entries(STICKER_EMOTION_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-              <select
+                <SelectTrigger size="compact" aria-label="批量情绪标签" className="w-auto min-w-24">
+                  <SelectValue>{STICKER_EMOTION_LABELS[batchEmotion] ?? batchEmotion}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup alignItemWithTrigger={false}>
+                  {Object.entries(STICKER_EMOTION_LABELS).map(([k, label]) => (
+                    <SelectItem key={k} value={k}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Select
                 value={batchScope}
-                onChange={(e) => setBatchScope(e.target.value)}
-                className="h-7 rounded-md border border-input bg-background px-2 text-xs"
+                onValueChange={(next) => {
+                  if (typeof next === "string") setBatchScope(next);
+                }}
               >
-                <option value="global">全局</option>
-                <option value="private_only">仅私聊</option>
-                {authorizedGroups.map((gid) => (
-                  <option key={gid} value={`group:${gid}`}>
-                    仅群 {gid}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger size="compact" aria-label="批量可见域" className="w-auto min-w-24">
+                  <SelectValue>
+                    {batchScope === "global"
+                      ? "全局"
+                      : batchScope === "private_only"
+                        ? "仅私聊"
+                        : batchScope.startsWith("group:")
+                          ? `仅群 ${batchScope.slice("group:".length)}`
+                          : batchScope}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup alignItemWithTrigger={false}>
+                  <SelectItem value="global">全局</SelectItem>
+                  <SelectItem value="private_only">仅私聊</SelectItem>
+                  {authorizedGroups.map((gid) => (
+                    <SelectItem key={gid} value={`group:${gid}`}>
+                      仅群 {gid}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
               <Button type="button" size="xs" onClick={() => void handleBatchUpdateTags()}>
                 批量应用标签
               </Button>
@@ -1449,19 +1515,29 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <div className="space-y-1">
                     <label className="text-[11px] text-muted-foreground">主情绪（12 选 1）</label>
-                    <select
+                    <Select
                       value={editingSticker.emotion}
-                      onChange={(e) =>
-                        setEditingSticker({ ...editingSticker, emotion: e.target.value })
-                      }
-                      className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                      onValueChange={(next) => {
+                        if (typeof next === "string") {
+                          setEditingSticker({ ...editingSticker, emotion: next });
+                        }
+                      }}
                     >
-                      {Object.entries(STICKER_EMOTION_LABELS).map(([k, label]) => (
-                        <option key={k} value={k}>
-                          {label} ({k})
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger size="sm" aria-label="编辑主情绪" className="w-full text-xs">
+                        <SelectValue>
+                          {STICKER_EMOTION_LABELS[editingSticker.emotion]
+                            ? `${STICKER_EMOTION_LABELS[editingSticker.emotion]} (${editingSticker.emotion})`
+                            : editingSticker.emotion}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup alignItemWithTrigger={false}>
+                        {Object.entries(STICKER_EMOTION_LABELS).map(([k, label]) => (
+                          <SelectItem key={k} value={k}>
+                            {label} ({k})
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11px] text-muted-foreground">
@@ -1476,21 +1552,35 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                   </div>
                   <div className="space-y-1">
                     <label className="text-[11px] text-muted-foreground">作用域物理隔离</label>
-                    <select
+                    <Select
                       value={editingSticker.scope}
-                      onChange={(e) =>
-                        setEditingSticker({ ...editingSticker, scope: e.target.value })
-                      }
-                      className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                      onValueChange={(next) => {
+                        if (typeof next === "string") {
+                          setEditingSticker({ ...editingSticker, scope: next });
+                        }
+                      }}
                     >
-                      <option value="global">全局可用 (global)</option>
-                      <option value="private_only">仅主人私聊 (private_only)</option>
-                      {authorizedGroups.map((gid) => (
-                        <option key={gid} value={`group:${gid}`}>
-                          仅群 {gid}
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger size="sm" aria-label="编辑作用域" className="w-full text-xs">
+                        <SelectValue>
+                          {editingSticker.scope === "global"
+                            ? "全局可用 (global)"
+                            : editingSticker.scope === "private_only"
+                              ? "仅主人私聊 (private_only)"
+                              : editingSticker.scope.startsWith("group:")
+                                ? `仅群 ${editingSticker.scope.slice("group:".length)}`
+                                : editingSticker.scope}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup alignItemWithTrigger={false}>
+                        <SelectItem value="global">全局可用 (global)</SelectItem>
+                        <SelectItem value="private_only">仅主人私聊 (private_only)</SelectItem>
+                        {authorizedGroups.map((gid) => (
+                          <SelectItem key={gid} value={`group:${gid}`}>
+                            仅群 {gid}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
                   </div>
                   <div className="space-y-1 sm:col-span-2">
                     <label className="text-[11px] text-muted-foreground">
@@ -1657,7 +1747,11 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                   <span className="text-foreground">
                     {hardware.gpus.length > 0
                       ? hardware.gpus
-                          .map((g) => `${g.name} (${(g.vramMb / 1024).toFixed(1)} GB)`)
+                          .map((g) =>
+                            g.vramMb > 0
+                              ? `${g.name} (${(g.vramMb / 1024).toFixed(1)} GB)`
+                              : `${g.name} (共享显存)`,
+                          )
                           .join(" / ")
                       : "未检测到独立显卡（CPU 模式）"}
                   </span>

@@ -5,6 +5,7 @@ import {
   computeNextManualOverrideOnCardClick,
   deriveQqRealtimeStatus,
   getDefaultCardOriginPercent,
+  isGuideStateHydratedForAutoOpen,
   mapVirtualScreenClickToX11,
   resolveStepDrawerTarget,
 } from "./qqGuideStepperModel";
@@ -101,6 +102,58 @@ describe("qqGuideStepperModel", () => {
     expect(getDefaultCardOriginPercent(1)).toBe("12.5%");
     expect(getDefaultCardOriginPercent(2)).toBe("37.5%");
     expect(getDefaultCardOriginPercent(3)).toBe("62.5%");
+  });
+
+  it("defers auto-opening Step 2/3 until env-detect settles so confirmed drawers never flash open and shut", () => {
+    // Before status loads: never auto-open
+    expect(
+      isGuideStateHydratedForAutoOpen({
+        statusLoaded: false,
+        licenseAccepted: false,
+        envReportSettled: false,
+        isInstanceRunningOrOnline: false,
+      }),
+    ).toBe(false);
+
+    // Brand-new user (license not yet accepted): Step 1 can open immediately from status alone
+    expect(
+      isGuideStateHydratedForAutoOpen({
+        statusLoaded: true,
+        licenseAccepted: false,
+        envReportSettled: false,
+        isInstanceRunningOrOnline: false,
+      }),
+    ).toBe(true);
+
+    // Returning user, license accepted, instance stopped, env-detect still pending: hold drawer closed!
+    expect(
+      isGuideStateHydratedForAutoOpen({
+        statusLoaded: true,
+        licenseAccepted: true,
+        envReportSettled: false,
+        isInstanceRunningOrOnline: false,
+      }),
+    ).toBe(false);
+
+    // Once env-detect settles: safe to evaluate Step 2/3/4 cleanly
+    expect(
+      isGuideStateHydratedForAutoOpen({
+        statusLoaded: true,
+        licenseAccepted: true,
+        envReportSettled: true,
+        isInstanceRunningOrOnline: false,
+      }),
+    ).toBe(true);
+
+    // Returning user with active/online instance: already hydrated immediately (Step 4 -> stays collapsed)
+    expect(
+      isGuideStateHydratedForAutoOpen({
+        statusLoaded: true,
+        licenseAccepted: true,
+        envReportSettled: false,
+        isInstanceRunningOrOnline: true,
+      }),
+    ).toBe(true);
   });
 
   it("derives accurate SSOT realtime status across loading, waiting_login (triggers QR button), reconnecting, online, error & stopped", () => {

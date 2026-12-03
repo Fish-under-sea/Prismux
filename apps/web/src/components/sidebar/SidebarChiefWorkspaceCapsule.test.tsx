@@ -24,7 +24,7 @@ describe("SidebarChiefWorkspaceCapsule & chief workspace path helpers", () => {
     expect(formatChiefWorkspaceCapsuleTitle("兰度若")).toBe("兰度若的工作区");
   });
 
-  it("renders top-level capsule with live secretary name and active subagent badge", () => {
+  it("renders unified expandable capsule with right-aligned count pill, persistent main session row, and active subagents", () => {
     const snapshot: ChiefStatusSnapshotLite = {
       secretaryName: "兰度若",
       provider: "antigravity",
@@ -38,19 +38,34 @@ describe("SidebarChiefWorkspaceCapsule & chief workspace path helpers", () => {
       ],
     };
 
-    const html = renderToStaticMarkup(
+    const expandedHtml = renderToStaticMarkup(
       <SidebarChiefWorkspaceCapsule
         activeThreadId="thread-chief-1"
         onNavigateToThread={() => undefined}
         initialStatusOverride={snapshot}
       />,
     );
-    expect(html).toContain('data-testid="sidebar-chief-workspace-capsule"');
-    expect(html).toContain("兰度若的工作区");
-    expect(html).toContain(">2<");
-    expect(html).toContain("ml-auto");
-    // Must not render the removed right-side dropdown chevron toggle
-    expect(html).not.toContain("aria-expanded");
-    expect(html).toContain('data-testid="sidebar-chief-active-subagents"');
+    expect(expandedHtml).toContain('data-testid="sidebar-chief-workspace-capsule"');
+    expect(expandedHtml).toContain("兰度若的工作区");
+    // 1 persistent main thread + 2 active subagents = 3
+    expect(expandedHtml).toContain(">3<");
+    expect(expandedHtml).toContain("ml-auto");
+    // Unified click-to-expand semantics (matches SidebarHostGroupCapsule) without chevron arrow
+    expect(expandedHtml).toContain('aria-expanded="true"');
+    expect(expandedHtml).toContain('data-open="true"');
+    expect(expandedHtml).toContain('data-testid="sidebar-chief-main-thread-trigger"');
+    expect(expandedHtml).toContain("兰度若 · 持久主会话");
+    expect(expandedHtml).toContain('data-testid="sidebar-chief-active-subagents"');
+
+    const collapsedHtml = renderToStaticMarkup(
+      <SidebarChiefWorkspaceCapsule
+        activeThreadId="thread-chief-1"
+        onNavigateToThread={() => undefined}
+        initialStatusOverride={snapshot}
+        initialExpanded={false}
+      />,
+    );
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(collapsedHtml).toContain('data-open="false"');
   });
 });

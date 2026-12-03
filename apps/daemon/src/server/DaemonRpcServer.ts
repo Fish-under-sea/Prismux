@@ -1788,6 +1788,16 @@ export class DaemonRpcServer {
         authorizedGroupCount: this.qqGroupPolicyStore?.listPolicies().length ?? 0,
       };
       const overnightCfg = this.overnightService?.getConfig();
+      const emailSummary = this.overnightService?.getFastEmailChannelSummary();
+      const qqOwnerBound = Boolean(
+        qqStatus.connected || (qqStatus.ownerQqId && qqStatus.ownerQqId.trim().length > 0),
+      );
+      const effectiveEmailIntakeMode =
+        emailSummary?.intakeMode ??
+        overnightCfg?.strategy.emailIntakeMode ??
+        policy.channels.emailIntakeMode;
+      const emailEnabled = emailSummary?.enabled ?? overnightCfg?.enabled === true;
+      const emailConfigured = emailSummary?.configured === true;
       writeJsonResponse(res, 200, {
         ok: true,
         secretaryName: slot.secretaryName ?? "主秘书",
@@ -1803,17 +1813,28 @@ export class DaemonRpcServer {
         publicStatuses: serverStatus?.publicStatuses ?? [],
         maxConcurrentSubagents: policy.delegation.maxConcurrentSubagents,
         qqPrivateConnected: qqStatus.connected,
-        qqOwnerBound: Boolean(qqStatus.ownerQqId && qqStatus.ownerQqId.trim().length > 0),
+        qqOwnerBound,
         qqAuthorizedGroupCount: qqStatus.authorizedGroupCount,
         qqAuthorizedGroups: qqStatus.authorizedGroups ?? [],
         pendingApprovalCount: this.chiefIngress?.listPendingApprovals().length ?? 0,
         ...(slot.qqGroupFallbackProvider
           ? { qqGroupFallbackProvider: slot.qqGroupFallbackProvider }
           : {}),
-        emailEnabled: overnightCfg?.enabled === true,
-        emailIntakeMode:
-          overnightCfg?.strategy.emailIntakeMode ?? policy.channels.emailIntakeMode,
-        overnightEnabled: overnightCfg?.enabled === true,
+        emailEnabled,
+        emailConfigured,
+        ...(emailSummary?.address ? { emailAddress: emailSummary.address } : {}),
+        ...(emailSummary?.provider ? { emailProvider: emailSummary.provider } : {}),
+        emailIntakeMode: effectiveEmailIntakeMode,
+        overnightEnabled: emailEnabled,
+        channels: {
+          qqPrivateConnected: qqStatus.connected,
+          qqDmBound: qqOwnerBound,
+          qqGroupCount: qqStatus.authorizedGroupCount,
+          emailEnabled,
+          emailConfigured,
+          emailIntakeMode: effectiveEmailIntakeMode,
+          mainThreadBusy: serverStatus?.mainThreadRunning === true,
+        },
         pendingQueueDepth: this.chiefIngress?.getPendingQueueDepth() ?? 0,
         delegationPolicy: policy.delegation,
         channelPolicy: policy.channels,

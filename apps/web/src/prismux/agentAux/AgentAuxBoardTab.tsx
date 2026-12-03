@@ -2,6 +2,7 @@ import { ArrowDownIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "~/components/ui/select";
 import {
   formatAuxBoardMemberHandle,
   formatAuxBoardStatusTag,
@@ -433,33 +434,61 @@ export const AgentAuxBoardTab = memo(function AgentAuxBoardTab({
         {filtersOpen ? (
           <div className="pmx-aux-filters" data-testid="aux-board-filters">
             <div className="pmx-aux-filter-row">
-              <select
-                className="pmx-aux-select"
-                value={senderFilter}
-                aria-label={s.boardSenderAll}
-                onChange={(e) => onChangeSenderFilter(e.target.value)}
+              <Select
+                value={senderFilter || "__all_senders__"}
+                onValueChange={(next) => {
+                  if (typeof next !== "string") return;
+                  onChangeSenderFilter(next === "__all_senders__" ? "" : next);
+                }}
               >
-                <option value="">{s.boardSenderAll}</option>
-                {teamMembers.map((m) => (
-                  <option key={m.id} value={m.name}>
-                    {displayMemberHandle(m.name)}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="pmx-aux-select"
-                value={recipientFilter}
-                aria-label={s.boardRecipientAll}
-                onChange={(e) => setRecipientFilter(e.target.value)}
+                <SelectTrigger
+                  size="compact"
+                  aria-label={s.boardSenderAll}
+                  className="w-auto min-w-28"
+                >
+                  <SelectValue>
+                    {senderFilter ? displayMemberHandle(senderFilter) : s.boardSenderAll}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup alignItemWithTrigger={false}>
+                  <SelectItem value="__all_senders__">{s.boardSenderAll}</SelectItem>
+                  {teamMembers.map((m) => (
+                    <SelectItem key={m.id} value={m.name}>
+                      {displayMemberHandle(m.name)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <Select
+                value={recipientFilter || "__all_recipients__"}
+                onValueChange={(next) => {
+                  if (typeof next !== "string") return;
+                  setRecipientFilter(next === "__all_recipients__" ? "" : next);
+                }}
               >
-                <option value="">{s.boardRecipientAll}</option>
-                <option value="__all__">{s.boardBroadcastAllOption}</option>
-                {teamMembers.map((m) => (
-                  <option key={m.id} value={m.name}>
-                    {displayMemberHandle(m.name)}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger
+                  size="compact"
+                  aria-label={s.boardRecipientAll}
+                  className="w-auto min-w-28"
+                >
+                  <SelectValue>
+                    {recipientFilter === "__all__"
+                      ? s.boardBroadcastAllOption
+                      : recipientFilter
+                        ? displayMemberHandle(recipientFilter)
+                        : s.boardRecipientAll}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup alignItemWithTrigger={false}>
+                  <SelectItem value="__all_recipients__">{s.boardRecipientAll}</SelectItem>
+                  <SelectItem value="__all__">{s.boardBroadcastAllOption}</SelectItem>
+                  {teamMembers.map((m) => (
+                    <SelectItem key={m.id} value={m.name}>
+                      {displayMemberHandle(m.name)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
               <label className="pmx-aux-switch ml-auto">
                 <input
                   type="checkbox"

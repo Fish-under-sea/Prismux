@@ -1,12 +1,13 @@
 /* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 Chief Secretary unified workspace capsule */
 import { scopeThreadRef } from "@prismux/client-runtime/environment";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@prismux/core-contracts";
-import { Loader2Icon, SparklesIcon } from "lucide-react";
+import { Loader2Icon, RefreshCwIcon, SparklesIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { AgentBrandLogo } from "../../prismux/agentBrand";
 import { prismuxDaemonClient, type PrismuxDaemonClient } from "../../prismux/daemonClient";
+import { ContinuityDisclosure } from "../../prismux/motion/ContinuityMotion";
 import {
   CHIEF_SLOT_UPDATED_EVENT,
   type ChiefSlotBroadcastDetail,
@@ -30,6 +31,7 @@ export interface ChiefStatusSnapshotLite {
   }>;
   readonly channelSummary?: {
     readonly qqDmBound?: boolean;
+    readonly qqPrivateConnected?: boolean;
     readonly qqGroupCount?: number;
     readonly emailIntakeMode?: string;
     readonly mainThreadBusy?: boolean;
@@ -43,6 +45,7 @@ export interface SidebarChiefWorkspaceCapsuleProps {
   readonly onNavigateToThread: (ref: ScopedThreadRef) => void;
   readonly daemonOverride?: Pick<PrismuxDaemonClient, "requestJson">;
   readonly initialStatusOverride?: ChiefStatusSnapshotLite | null;
+  readonly initialExpanded?: boolean;
 }
 
 function normalizeStatusPayload(raw: unknown): ChiefStatusSnapshotLite | null {
@@ -70,6 +73,7 @@ function normalizeStatusPayload(raw: unknown): ChiefStatusSnapshotLite | null {
     typeof obj.channels === "object" && obj.channels !== null
       ? (obj.channels as ChiefStatusSnapshotLite["channelSummary"])
       : {
+          qqPrivateConnected: obj.qqPrivateConnected === true,
           qqDmBound: obj.qqPrivateConnected === true || obj.qqOwnerBound === true,
           qqGroupCount:
             typeof obj.qqAuthorizedGroupCount === "number" ? obj.qqAuthorizedGroupCount : 0,
@@ -94,8 +98,9 @@ function normalizeStatusPayload(raw: unknown): ChiefStatusSnapshotLite | null {
 
 /**
  * Top-level Chief Secretary Workspace capsule mounted directly above `SidebarHostGroupCapsule`
- * (`本地 Windows`) with 1:1 unified capsule geometry, right-aligned count pill, and single-click
- * entry semantics (zero extra chevron button).
+ * (`本地 Windows`) with 1:1 unified capsule geometry, right-aligned count pill, zero chevron
+ * clutter, and unified click-to-expand/collapse semantics revealing the persistent Chief main
+ * thread card and active delegated subagents underneath.
  */
 export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceCapsule({
   activeThreadId,
@@ -103,24 +108,33 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
   onNavigateToThread,
   daemonOverride,
   initialStatusOverride,
+  initialExpanded = true,
 }: SidebarChiefWorkspaceCapsuleProps) {
   const runtime = useOptionalPrismuxRuntime();
   const daemon = daemonOverride ?? prismuxDaemonClient;
   const [status, setStatus] = useState<ChiefStatusSnapshotLite | null>(
     initialStatusOverride ?? null,
   );
+  const [expanded, setExpanded] = useState(initialExpanded);
   const [opening, setOpening] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const fetchStatus = useCallback(async () => {
-    if (!daemonOverride && runtime && !runtime.daemonInfo.ready) return;
-    try {
-      const res = await daemon.requestJson<unknown>("/v1/chief/status");
-      const parsed = normalizeStatusPayload(res);
-      if (parsed) setStatus(parsed);
-    } catch {
-      // Daemon may still be starting; keep last known snapshot gracefully.
-    }
-  }, [daemon, daemonOverride, runtime]);
+  const fetchStatus = useCallback(
+    async (manual = false) => {
+      if (!daemonOverride && runtime && !runtime.daemonInfo.ready) return;
+      if (manual) setRefreshing(true);
+      try {
+        const res = await daemon.requestJson<unknown>("/v1/chief/status");
+        const parsed = normalizeStatusPayload(res);
+        if (parsed) setStatus(parsed);
+      } catch {
+        // Daemon may still be starting; keep last known snapshot gracefully.
+      } finally {
+        if (manual) setRefreshing(false);
+      }
+    },
+    [daemon, daemonOverride, runtime],
+  );
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to Chief slot renames and periodic lightweight status updates
   useEffect(() => {
@@ -141,23 +155,52 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       }));
       void fetchStatus();
     };
+    const handleQqUpdated = () => {
+      void fetchStatus();
+    };
     window.addEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
+    window.addEventListener("prismux:qq-config-updated", handleQqUpdated);
     const timer = window.setInterval(() => {
       void fetchStatus();
     }, 15_000);
     return () => {
       window.removeEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
+      window.removeEventListener("prismux:qq-config-updated", handleQqUpdated);
       window.clearInterval(timer);
     };
   }, [fetchStatus, initialStatusOverride]);
 
   const title = formatChiefWorkspaceCapsuleTitle(status?.secretaryName);
+  const secretaryDisplayName = status?.secretaryName?.trim() || "主秘书";
   const isChiefMainActive =
     Boolean(activeThreadId) &&
     Boolean(status?.serverThreadId) &&
     activeThreadId === status?.serverThreadId;
   const activeSubagentCount = status?.activeSubagents.length ?? 0;
+  const totalThreadCount = 1 + activeSubagentCount;
   const isBusy = status?.channelSummary?.mainThreadBusy === true || activeSubagentCount > 0;
+  const subtitleParts: string[] = [];
+  if (status?.model) {
+    subtitleParts.push(status.model);
+  } else if (status?.provider) {
+    subtitleParts.push(status.provider);
+  }
+  if (status?.channelSummary?.qqPrivateConnected) {
+    subtitleParts.push("QQ直连");
+  } else if (status?.channelSummary?.qqDmBound) {
+    subtitleParts.push("QQ已绑定");
+  }
+  const mainThreadSubtitle = subtitleParts.join(" · ") || "chief-workspace";
+
+  const handleToggleExpanded = () => {
+    setExpanded((prev) => {
+      const next = !prev;
+      if (next && initialStatusOverride === undefined) {
+        void fetchStatus();
+      }
+      return next;
+    });
+  };
 
   const handleOpenChiefWorkspace = async () => {
     if (opening) return;
@@ -212,18 +255,18 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       <button
         type="button"
         data-testid="sidebar-chief-workspace-trigger"
-        onClick={() => void handleOpenChiefWorkspace()}
-        title={`进入${title}（持久化主秘书会话，统一受理桌面 / QQ 私聊 / 邮件）`}
+        aria-expanded={expanded}
+        aria-label={`${title} (${totalThreadCount})：点击展开或收起`}
+        onClick={handleToggleExpanded}
+        title={`点击展开或收起${title}`}
         className={cn(
           "flex h-7 w-full cursor-pointer items-center gap-2 rounded-lg border px-2.5 text-left text-xs transition-[background-color,border-color,box-shadow,scale] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none outline-none active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          isChiefMainActive
+          isChiefMainActive && !expanded
             ? "border-primary/45 bg-primary/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
             : "border-sidebar-border/60 bg-sidebar-control-surface/35 hover:border-sidebar-border/90 hover:bg-sidebar-control-surface/60",
         )}
       >
-        {opening ? (
-          <Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary" />
-        ) : status?.provider ? (
+        {status?.provider ? (
           <span className="relative flex size-3.5 shrink-0 items-center justify-center">
             <AgentBrandLogo provider={status.provider} size={14} />
             {isBusy ? (
@@ -251,48 +294,136 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
               : "border-sidebar-border/70 text-sidebar-muted-foreground",
           )}
         >
-          {activeSubagentCount > 0 ? activeSubagentCount : 1}
+          {totalThreadCount}
         </span>
       </button>
 
-      {activeSubagentCount > 0 && status ? (
+      <ContinuityDisclosure open={expanded}>
         <div
-          data-testid="sidebar-chief-active-subagents"
-          className="mt-1 space-y-0.5 pl-2.5"
+          data-testid="sidebar-chief-workspace-children"
+          className="mt-1 py-0.5"
         >
-          {status.activeSubagents.map((sub) => {
-            const subActive = activeThreadId === sub.threadId;
-            const envId = (status.serverEnvironmentId ?? primaryEnvironmentId) as
-              | EnvironmentId
-              | undefined;
-            return (
+          <div
+            data-testid="sidebar-chief-main-card"
+            className={cn(
+              "group/chief-card rounded-xl px-2 py-1.5 transition-colors",
+              isChiefMainActive
+                ? "border border-sidebar-border/80 bg-sidebar-row-active/45"
+                : "border border-transparent hover:border-sidebar-border/55 hover:bg-sidebar-control-surface/35",
+            )}
+          >
+            <div className="flex h-6 min-w-0 items-center gap-2">
               <button
-                key={sub.threadId}
                 type="button"
-                onClick={() => {
-                  if (envId) {
-                    onNavigateToThread(scopeThreadRef(envId, sub.threadId as ThreadId));
-                  }
-                }}
-                className={cn(
-                  "flex w-full cursor-pointer items-center gap-2 rounded-md border px-2 py-1 text-left text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  subActive
-                    ? "border-primary/35 bg-primary/12 font-medium text-foreground"
-                    : "border-transparent text-sidebar-muted-foreground hover:border-sidebar-border/50 hover:bg-sidebar-control-surface/45 hover:text-sidebar-foreground",
-                )}
+                tabIndex={expanded ? 0 : -1}
+                data-testid="sidebar-chief-main-thread-trigger"
+                onClick={() => void handleOpenChiefWorkspace()}
+                title={`进入${secretaryDisplayName}的持久化主秘书会话`}
+                className="flex h-6 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-0.5 text-left outline-none transition-colors hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
-                <span className="size-1.5 shrink-0 rounded-full bg-primary animate-pulse" />
-                <span className="min-w-0 flex-1 truncate">{sub.title}</span>
-                {sub.provider ? (
-                  <span className="shrink-0 font-mono text-[9.5px] opacity-65">
-                    {sub.provider}
-                  </span>
-                ) : null}
+                <span className="flex w-3 shrink-0 items-center justify-center">
+                  {opening ? (
+                    <Loader2Icon className="size-3 shrink-0 animate-spin text-primary" />
+                  ) : isBusy ? (
+                    <svg
+                      aria-hidden
+                      viewBox="0 0 12 12"
+                      fill="none"
+                      className="size-3 shrink-0 animate-spin text-warning motion-reduce:animate-none"
+                    >
+                      <circle
+                        cx="6"
+                        cy="6"
+                        r="4.25"
+                        stroke="currentColor"
+                        strokeWidth="1.75"
+                        strokeOpacity="0.22"
+                      />
+                      <path
+                        d="M6 1.75A4.25 4.25 0 1 1 1.75 6"
+                        stroke="currentColor"
+                        strokeWidth="1.75"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  ) : (
+                    <span
+                      aria-hidden
+                      className="inline-block size-2 shrink-0 rounded-full bg-success"
+                    />
+                  )}
+                </span>
+                <span className="min-w-0 truncate text-sm leading-tight font-medium text-sidebar-foreground/95">
+                  {secretaryDisplayName} · 持久主会话
+                </span>
+                <span className="inline-flex h-4 shrink-0 items-center rounded bg-sidebar-control-surface px-1.5 text-3xs leading-none font-medium text-sidebar-muted-foreground">
+                  主会话
+                </span>
               </button>
-            );
-          })}
+            </div>
+
+            <div className="flex h-5 min-w-0 items-center justify-between gap-1.5 pr-0.5 pl-5">
+              <span className="min-w-0 truncate text-2xs leading-none text-sidebar-muted-foreground/85">
+                {mainThreadSubtitle}
+              </span>
+              <button
+                type="button"
+                tabIndex={expanded ? 0 : -1}
+                disabled={refreshing}
+                aria-label="刷新主秘书状态"
+                title="刷新主秘书状态"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void fetchStatus(true);
+                }}
+                className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-sidebar-muted-foreground opacity-0 transition-opacity outline-none group-hover/chief-card:opacity-65 hover:!opacity-100 hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              >
+                <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
+              </button>
+            </div>
+
+            {activeSubagentCount > 0 && status ? (
+              <div
+                data-testid="sidebar-chief-active-subagents"
+                className="mt-1 space-y-0.5 pl-3"
+              >
+                {status.activeSubagents.map((sub) => {
+                  const subActive = activeThreadId === sub.threadId;
+                  const envId = (status.serverEnvironmentId ?? primaryEnvironmentId) as
+                    | EnvironmentId
+                    | undefined;
+                  return (
+                    <button
+                      key={sub.threadId}
+                      type="button"
+                      tabIndex={expanded ? 0 : -1}
+                      onClick={() => {
+                        if (envId) {
+                          onNavigateToThread(scopeThreadRef(envId, sub.threadId as ThreadId));
+                        }
+                      }}
+                      className={cn(
+                        "flex w-full cursor-pointer items-center gap-2 rounded-md border px-2 py-1 text-left text-[11px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        subActive
+                          ? "border-primary/35 bg-primary/12 font-medium text-foreground"
+                          : "border-transparent text-sidebar-muted-foreground hover:border-sidebar-border/50 hover:bg-sidebar-control-surface/45 hover:text-sidebar-foreground",
+                      )}
+                    >
+                      <span className="size-1.5 shrink-0 rounded-full bg-primary animate-pulse" />
+                      <span className="min-w-0 flex-1 truncate">{sub.title}</span>
+                      {sub.provider ? (
+                        <span className="shrink-0 font-mono text-[9.5px] opacity-65">
+                          {sub.provider}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
         </div>
-      ) : null}
+      </ContinuityDisclosure>
     </li>
   );
 });

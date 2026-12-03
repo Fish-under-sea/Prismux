@@ -89,6 +89,22 @@ export function resolveStepDrawerTarget(input: {
   return input.currentGuideStep === 4 ? null : input.currentGuideStep;
 }
 
+/**
+ * Prevents already-confirmed / ready setup drawers (Step 2 / Step 3) from flashing open
+ * during the async gap between fast `/status` hydration and slower `/env-detect` completion.
+ */
+export function isGuideStateHydratedForAutoOpen(input: {
+  readonly statusLoaded: boolean;
+  readonly licenseAccepted: boolean;
+  readonly envReportSettled: boolean;
+  readonly isInstanceRunningOrOnline: boolean;
+}): boolean {
+  if (!input.statusLoaded) return false;
+  if (!input.licenseAccepted) return true;
+  if (input.isInstanceRunningOrOnline) return true;
+  return input.envReportSettled;
+}
+
 export function computeNextManualOverrideOnCardClick(input: {
   readonly clickedStep: QqGuideStep;
   readonly currentlyOpenStep: QqExpandableStep | null;

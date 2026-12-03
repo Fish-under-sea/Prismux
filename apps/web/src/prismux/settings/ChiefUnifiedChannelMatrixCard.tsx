@@ -78,6 +78,11 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
   const [activeSubagentsCount, setActiveSubagentsCount] = useState(0);
   const [qqGroupCount, setQqGroupCount] = useState(0);
   const [qqDmBound, setQqDmBound] = useState(false);
+  const [qqPrivateConnected, setQqPrivateConnected] = useState(false);
+  const [emailEnabled, setEmailEnabled] = useState(false);
+  const [emailConfigured, setEmailConfigured] = useState(false);
+  const [emailAddress, setEmailAddress] = useState<string | null>(null);
+  const [togglingEmail, setTogglingEmail] = useState(false);
   const [saving, setSaving] = useState(false);
   const [openingWorkspace, setOpeningWorkspace] = useState(false);
   const [rotating, setRotating] = useState(false);
@@ -95,7 +100,22 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
         }>("/v1/chief/policy"),
         daemon.requestJson<{
           activeSubagents?: unknown[];
-          channels?: { qqDmBound?: boolean; qqGroupCount?: number };
+          qqPrivateConnected?: boolean;
+          qqOwnerBound?: boolean;
+          qqAuthorizedGroupCount?: number;
+          qqAuthorizedGroups?: string[];
+          emailEnabled?: boolean;
+          emailConfigured?: boolean;
+          emailAddress?: string;
+          emailIntakeMode?: string;
+          channels?: {
+            qqPrivateConnected?: boolean;
+            qqDmBound?: boolean;
+            qqGroupCount?: number;
+            emailEnabled?: boolean;
+            emailConfigured?: boolean;
+            emailIntakeMode?: string;
+          };
         }>("/v1/chief/status"),
       ]);
       if (policyRes?.policy) {
@@ -118,18 +138,81 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
         setActiveSubagentsCount(
           Array.isArray(statusRes.activeSubagents) ? statusRes.activeSubagents.length : 0,
         );
-        setQqDmBound(statusRes.channels?.qqDmBound === true);
-        setQqGroupCount(statusRes.channels?.qqGroupCount ?? 0);
+        const liveConnected =
+          statusRes.qqPrivateConnected === true ||
+          statusRes.channels?.qqPrivateConnected === true;
+        const liveBound =
+          liveConnected ||
+          statusRes.qqOwnerBound === true ||
+          statusRes.channels?.qqDmBound === true;
+        const liveGroupCount = Math.max(
+          Array.isArray(statusRes.qqAuthorizedGroups) ? statusRes.qqAuthorizedGroups.length : 0,
+          typeof statusRes.qqAuthorizedGroupCount === "number"
+            ? statusRes.qqAuthorizedGroupCount
+            : 0,
+          typeof statusRes.channels?.qqGroupCount === "number"
+            ? statusRes.channels.qqGroupCount
+            : 0,
+        );
+        setQqPrivateConnected(liveConnected);
+        setQqDmBound(liveBound);
+        setQqGroupCount(liveGroupCount);
+        setEmailEnabled(
+          statusRes.emailEnabled === true || statusRes.channels?.emailEnabled === true,
+        );
+        setEmailConfigured(
+          statusRes.emailConfigured === true ||
+            statusRes.channels?.emailConfigured === true ||
+            Boolean(statusRes.emailAddress && statusRes.emailAddress.trim().length > 0),
+        );
+        setEmailAddress(statusRes.emailAddress?.trim() || null);
       }
     } catch {
       // Best-effort hydration on older daemon snapshots.
     }
   }, [daemon, daemonReady]);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- fetches Chief unified policy & channel status when daemon becomes ready
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- fetches Chief unified policy & live channel status when daemon becomes ready or channel settings change
   useEffect(() => {
     void loadPolicyAndStatus();
+    const onChannelUpdated = () => {
+      void loadPolicyAndStatus();
+    };
+    window.addEventListener("prismux:qq-config-updated", onChannelUpdated);
+    window.addEventListener("prismux:overnight-config-updated", onChannelUpdated);
+    window.addEventListener("focus", onChannelUpdated);
+    return () => {
+      window.removeEventListener("prismux:qq-config-updated", onChannelUpdated);
+      window.removeEventListener("prismux:overnight-config-updated", onChannelUpdated);
+      window.removeEventListener("focus", onChannelUpdated);
+    };
   }, [loadPolicyAndStatus]);
+
+  const handleToggleEmailChannel = async (nextEnabled: boolean) => {
+    if (togglingEmail) return;
+    setTogglingEmail(true);
+    setEmailEnabled(nextEnabled);
+    try {
+      await daemon.requestJson("/v1/overnight/config", {
+        method: "PUT",
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("prismux:overnight-config-updated"));
+      }
+      onStatus(
+        nextEnabled
+          ? "已启用白名单邮箱轮询接入主秘书与夜间工场。"
+          : "已暂停白名单邮箱后台轮询。",
+      );
+      void loadPolicyAndStatus();
+    } catch (err) {
+      setEmailEnabled(!nextEnabled);
+      onError(err instanceof Error ? err.message : "切换邮箱接入状态失败");
+    } finally {
+      setTogglingEmail(false);
+    }
+  };
 
   const handleSavePolicy = async () => {
     if (saving) return;
@@ -270,49 +353,115 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
           </p>
         </div>
 
-        <div className="pmx-continuity-card flex flex-col justify-between gap-2 rounded-xl border border-border/60 bg-background/55 p-3.5">
+        <div className="pmx-continuity-card flex flex-col justify-between gap-2.5 rounded-xl border border-border/60 bg-background/55 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <MessageSquareIcon className="size-3.5 text-primary" />
               本人 QQ 私聊（单号白名单）
             </span>
-            <Badge variant={qqDmBound ? "success" : "outline"} size="sm">
-              {qqDmBound ? "已直连主线程" : "待配置 QQBOT"}
+            <Badge
+              variant={qqPrivateConnected ? "success" : qqDmBound ? "warning" : "outline"}
+              size="sm"
+            >
+              {qqPrivateConnected ? "已直连主线程" : qqDmBound ? "已绑定 · 待重连" : "待配置 QQBOT"}
             </Badge>
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             与桌面主会话共享上下文与记忆，附带 <code className="font-mono">[QQ私聊]</code> 来源标记，子代理完工后直达回推。
           </p>
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-muted"
+              onClick={() =>
+                void navigate({ to: "/settings/plugin/$pluginId", params: { pluginId: "qq" } })
+              }
+            >
+              前往 QQBOT 配置
+              <ArrowUpRightIcon className="size-3" />
+            </Button>
+          </div>
         </div>
 
-        <div className="pmx-continuity-card flex flex-col justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5">
+        <div className="pmx-continuity-card flex flex-col justify-between gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <ShieldCheckIcon className="size-3.5 text-emerald-500" />
               授权 QQ 群聊（防注入隔离沙箱）
             </span>
-            <Badge variant="outline" size="sm">
+            <Badge variant={qqGroupCount > 0 ? "success" : "outline"} size="sm">
               {qqGroupCount} 个群 · 禁派任务
             </Badge>
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             独立无工具 Worker 池 + SQLite 单群命名空间物理隔离 + 永久禁个人 AGY，仅支持闲聊、公告精华查询与脱敏只读进度。
           </p>
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-muted"
+              onClick={() =>
+                void navigate({ to: "/settings/plugin/$pluginId", params: { pluginId: "qq" } })
+              }
+            >
+              管理群白名单与沙箱
+              <ArrowUpRightIcon className="size-3" />
+            </Button>
+          </div>
         </div>
 
-        <div className="pmx-continuity-card flex flex-col justify-between gap-2 rounded-xl border border-border/60 bg-background/55 p-3.5">
+        <div className="pmx-continuity-card flex flex-col justify-between gap-2.5 rounded-xl border border-border/60 bg-background/55 p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <MailIcon className="size-3.5 text-info" />
               白名单邮箱与夜间工场
             </span>
-            <Badge variant="info" size="sm">
-              {policy.channels.emailIntakeMode === "factory_tag_only" ? "仅 #factory" : "统一主秘书受理"}
+            <Badge
+              variant={emailEnabled ? "success" : emailConfigured ? "warning" : "outline"}
+              size="sm"
+            >
+              {emailEnabled
+                ? policy.channels.emailIntakeMode === "factory_tag_only"
+                  ? "已启用 · 仅 #factory"
+                  : "已启用 · 统一主秘书"
+                : emailConfigured
+                  ? "已配置 · 待开启"
+                  : "未配置邮箱"}
             </Badge>
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
-            精确白名单发件人受理：普通邮件直入主秘书线程，<code className="font-mono">#factory</code> 自动开独立 Worktree 会话并受四层熔断保护。
+            {emailAddress ? (
+              <>
+                已绑定邮箱 <code className="font-mono text-foreground/90">{emailAddress}</code>；
+              </>
+            ) : (
+              "精确白名单发件人受理："
+            )}
+            普通邮件直入主秘书线程，<code className="font-mono">#factory</code> 自动开独立 Worktree 会话并受四层熔断保护。
           </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 pt-2">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] font-medium text-foreground">
+              <Switch
+                size="sm"
+                aria-label="启用邮箱接入与后台轮询"
+                disabled={!daemonReady || togglingEmail}
+                checked={emailEnabled}
+                onCheckedChange={(checked) => void handleToggleEmailChannel(checked)}
+              />
+              <span>{emailEnabled ? "邮箱接入已开启" : "开启邮箱接入与轮询"}</span>
+            </label>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => void navigate({ to: "/settings/overnight-factory" })}
+            >
+              配置邮箱与工场
+              <ArrowUpRightIcon className="size-3" />
+            </Button>
+          </div>
         </div>
       </div>
 
