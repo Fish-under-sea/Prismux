@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
   useCallback,
@@ -8,6 +9,7 @@ import {
 } from "react";
 
 import { cn } from "../../lib/utils";
+import { useContinuityIndicator } from "../../prismux/motion/ContinuityMotion";
 import {
   SETTINGS_REVEAL_TARGET_EVENT,
   type SettingsRevealTargetEventDetail,
@@ -159,7 +161,8 @@ export function SettingsSegmentedTabs({
     null,
   );
   const lastSyncedSearchTargetRef = useRef<string | null>(searchTargetId);
-  const tabButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const tabButtonRefs = useRef<Map<string, HTMLElement>>(new Map());
 
   const resolvedTabId = (() => {
     const candidate = isControlled ? activeTabId : uncontrolledTabId;
@@ -167,6 +170,9 @@ export function SettingsSegmentedTabs({
     if (tabs.some((tab) => tab.id === defaultTabId)) return defaultTabId;
     return tabs[0]?.id ?? "";
   })();
+
+  const { geometry: capsuleGeometry, moving: capsuleMoving, direction: slideDirection } =
+    useContinuityIndicator(resolvedTabId, tabListRef, tabButtonRefs);
 
   const selectTab = useCallback(
     (nextTabId: string) => {
@@ -270,6 +276,21 @@ export function SettingsSegmentedTabs({
     tabButtonRefs.current.get(nextId)?.focus();
   };
 
+  const capsuleIndicatorStyle: CSSProperties | undefined = capsuleGeometry.ready
+    ? {
+        width: `${capsuleGeometry.width}px`,
+        height: `${capsuleGeometry.height}px`,
+        transform: `translate3d(${capsuleGeometry.x}px, ${capsuleGeometry.y}px, 0) scaleY(${capsuleMoving ? 0.91 : 1})`,
+      }
+    : undefined;
+
+  const panelEnterClass =
+    slideDirection === "right"
+      ? "pmx-continuity-panel-enter-right"
+      : slideDirection === "left"
+        ? "pmx-continuity-panel-enter-left"
+        : "pmx-continuity-panel-enter-fade";
+
   return (
     <div
       data-slot="settings-segmented-tabs"
@@ -277,11 +298,20 @@ export function SettingsSegmentedTabs({
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
+          ref={tabListRef}
           role="tablist"
           aria-label={ariaLabel}
           data-slot="tabs-list"
-          className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-border/60 bg-muted/40 p-1"
+          className="relative inline-flex max-w-full flex-wrap items-center gap-1 rounded-full border border-border/65 bg-muted/45 p-1 backdrop-blur-xs"
         >
+          {capsuleGeometry.ready ? (
+            <span
+              aria-hidden="true"
+              data-slot="tabs-sliding-capsule"
+              style={capsuleIndicatorStyle}
+              className="pmx-continuity-capsule-indicator pointer-events-none absolute top-0 left-0 z-0 rounded-full border border-border/75 bg-background/95 shadow-[0_2px_8px_-3px_rgba(15,23,42,0.18)] dark:bg-card/95 dark:shadow-[0_4px_12px_-4px_rgba(0,0,0,0.55)]"
+            />
+          ) : null}
           {tabs.map((tab) => {
             const isActive = tab.id === activeTab?.id;
             return (
@@ -306,9 +336,12 @@ export function SettingsSegmentedTabs({
                 onClick={() => selectTab(tab.id)}
                 onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
                 className={cn(
-                  "inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-3.5 py-1 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+                  "relative z-1 inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-3.5 py-1 text-xs font-medium whitespace-nowrap transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none",
                   isActive
-                    ? "bg-background font-semibold text-foreground shadow-xs"
+                    ? cn(
+                        "font-semibold text-foreground",
+                        !capsuleGeometry.ready && "bg-background shadow-xs",
+                      )
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -317,9 +350,9 @@ export function SettingsSegmentedTabs({
                   <span
                     data-slot="settings-tab-badge"
                     className={cn(
-                      "inline-flex min-w-4 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium tabular-nums",
+                      "inline-flex min-w-4 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] leading-none font-medium tabular-nums transition-colors duration-150",
                       isActive
-                        ? "bg-foreground/12 text-current"
+                        ? "bg-primary/14 text-primary"
                         : "bg-foreground/8 text-muted-foreground",
                     )}
                   >
@@ -339,12 +372,13 @@ export function SettingsSegmentedTabs({
 
       {activeTab ? (
         <div
+          key={activeTab.id}
           role="tabpanel"
           id={`settings-tabpanel-${activeTab.id}`}
           aria-labelledby={`settings-tab-${activeTab.id}`}
           data-slot="settings-tab-panel"
           data-active-tab={activeTab.id}
-          className={cn("flex flex-col gap-7", panelClassName)}
+          className={cn("flex flex-col gap-7", panelEnterClass, panelClassName)}
         >
           {activeTab.content}
         </div>

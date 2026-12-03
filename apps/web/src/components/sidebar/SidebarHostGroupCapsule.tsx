@@ -60,9 +60,9 @@ export const SidebarHostGroupCapsule = memo(function SidebarHostGroupCapsule({
   );
 
   const capsuleClassName = cn(
-    "flex h-7 w-full items-center gap-2 rounded-lg border border-sidebar-border/60 bg-sidebar-control-surface/35 px-2.5 text-left text-xs transition-colors outline-none",
+    "flex h-7 w-full items-center gap-2 rounded-lg border border-sidebar-border/60 bg-sidebar-control-surface/35 px-2.5 text-left text-xs transition-[background-color,border-color,box-shadow,scale] duration-150 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none outline-none",
     onToggle &&
-      "cursor-pointer hover:border-sidebar-border/85 hover:bg-sidebar-control-surface/55 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+      "cursor-pointer hover:border-sidebar-border/90 hover:bg-sidebar-control-surface/60 active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
   );
 
   return (

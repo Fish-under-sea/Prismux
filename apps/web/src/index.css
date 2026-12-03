@@ -3602,3 +3602,149 @@ html[data-pmx-glass="1"] [data-slot="popover-popup"]:has([data-turn-usage-popove
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   Prismux Global Continuity Motion Language (0-Token Pure Visual Layer)
+   Curve: cubic-bezier(0.32, 0.72, 0, 1) — fast launch, gentle settle
+   ========================================================================== */
+:root {
+  --pmx-ease-continuity: cubic-bezier(0.32, 0.72, 0, 1);
+  --pmx-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --pmx-dur-micro: 150ms;
+  --pmx-dur-fast: 200ms;
+  --pmx-dur-base: 260ms;
+  --pmx-dur-panel: 300ms;
+  --pmx-dur-reduced: 150ms;
+}
+
+.pmx-continuity-capsule-indicator {
+  transition:
+    transform var(--pmx-dur-base) var(--pmx-ease-continuity),
+    width var(--pmx-dur-base) var(--pmx-ease-continuity),
+    height var(--pmx-dur-fast) var(--pmx-ease-continuity);
+  will-change: transform, width;
+}
+
+.pmx-continuity-disclosure {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--pmx-dur-base) var(--pmx-ease-continuity);
+}
+
+.pmx-continuity-disclosure[data-open="true"] {
+  grid-template-rows: 1fr;
+}
+
+.pmx-continuity-disclosure-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.pmx-continuity-disclosure-content {
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+  transition:
+    opacity var(--pmx-dur-fast) var(--pmx-ease-continuity),
+    transform var(--pmx-dur-base) var(--pmx-ease-continuity);
+  will-change: opacity, transform;
+}
+
+.pmx-continuity-disclosure[data-open="true"] > .pmx-continuity-disclosure-inner > .pmx-continuity-disclosure-content {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+@keyframes pmx-tab-enter-from-right {
+  from {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pmx-tab-enter-from-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes pmx-tab-enter-fade {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.pmx-continuity-panel-enter-right {
+  animation: pmx-tab-enter-from-right 220ms var(--pmx-ease-continuity) both;
+}
+
+.pmx-continuity-panel-enter-left {
+  animation: pmx-tab-enter-from-left 220ms var(--pmx-ease-continuity) both;
+}
+
+.pmx-continuity-panel-enter-fade {
+  animation: pmx-tab-enter-fade 200ms var(--pmx-ease-continuity) both;
+}
+
+@keyframes pmx-stagger-reveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.pmx-continuity-stagger-item {
+  animation: pmx-stagger-reveal 240ms var(--pmx-ease-continuity) var(--pmx-stagger-delay, 0ms) both;
+}
+
+/* Tactile glass card hover: color/border/shadow only — ZERO translateY hover jump */
+.pmx-continuity-card {
+  transition:
+    border-color var(--pmx-dur-fast) var(--pmx-ease-continuity),
+    background-color var(--pmx-dur-fast) var(--pmx-ease-continuity),
+    box-shadow var(--pmx-dur-fast) var(--pmx-ease-continuity);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pmx-continuity-capsule-indicator {
+    transition: opacity var(--pmx-dur-reduced) ease !important;
+  }
+  .pmx-continuity-disclosure {
+    transition: none !important;
+  }
+  .pmx-continuity-disclosure-content {
+    transform: none !important;
+    transition: opacity var(--pmx-dur-reduced) ease !important;
+  }
+  .pmx-continuity-panel-enter-right,
+  .pmx-continuity-panel-enter-left,
+  .pmx-continuity-panel-enter-fade,
+  .pmx-continuity-stagger-item {
+    animation: pmx-reduced-fade var(--pmx-dur-reduced) ease both !important;
+  }
+  @keyframes pmx-reduced-fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
