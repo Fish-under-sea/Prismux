@@ -1155,6 +1155,22 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
       false,
       "ReasoningSliderCard.js must lazy-load sprites via modelThemeMeta rather than statically importing runnerSprites.js",
     );
+    // Upstream v1.0.1-alpha.1 (21ff4840) perf guard: NEVER call getBoundingClientRect() on overlay canvases per frame
+    assert.equal(
+      sliderBuilt.includes("speedCanvas.getBoundingClientRect"),
+      false,
+      "PrismuxReasoningEffortSlider must reuse ResizeObserver-cached dimensions instead of calling speedCanvas.getBoundingClientRect() per frame",
+    );
+    assert.equal(
+      sliderBuilt.includes("snowCanvas.getBoundingClientRect"),
+      false,
+      "PrismuxReasoningEffortSlider must reuse ResizeObserver-cached dimensions instead of calling snowCanvas.getBoundingClientRect() per frame",
+    );
+    assert.match(
+      sliderBuilt,
+      /IDLE_FRAME_INTERVAL_MS/,
+      "PrismuxReasoningEffortSlider must pace idle canvas ticks to avoid 165Hz/240Hz main-thread churn",
+    );
   });
 
   it("maps family effort presets, dynamic option lists, canonical English labels across all locales, and radiation/trail rendering cleanly", () => {

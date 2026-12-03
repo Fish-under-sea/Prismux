@@ -249,6 +249,28 @@ describe("ProviderInstanceCard dual-entry deletion controls", () => {
     expect(editorHtml).toContain("v2.1.331");
     expect(editorHtml).toContain("v2.1.334");
     expect(editorHtml).toContain('aria-label="Update available, view details"');
+
+    // List mode keeps the provider name readable alongside the update badge and places
+    // the installed version cleanly inline on the status row rather than crushing the name.
+    const listHtml = renderCard({
+      mode: "list",
+      instanceId: claudeId,
+      instance: { driver: claudeDriver, displayName: "Codex", enabled: true },
+      liveProvider: {
+        ...liveProvider,
+        version: "0.172.0",
+        versionAdvisory: {
+          ...liveProvider.versionAdvisory!,
+          currentVersion: "0.172.0",
+          latestVersion: "0.173.0",
+          updateCommand: "pnpm add -g --allow-scripts=@openai/codex @openai/codex@latest",
+        },
+      },
+      readOnly: false,
+    });
+    expect(listHtml).toContain("Codex");
+    expect(listHtml).toContain("v0.173.0");
+    expect(listHtml).toContain("· v0.172.0");
   });
 
   it("renders pure DeepSeek whale icon without DH initials badge even when legacy accentColor is stored", () => {

@@ -360,27 +360,40 @@ export function PrismuxReasoningEffortSlider({
         ? window.matchMedia("(prefers-reduced-motion: reduce)")
         : null;
 
+    const IDLE_FRAME_INTERVAL_MS = 1000 / 30;
+    const ACTIVE_FRAME_INTERVAL_MS = 1000 / 60;
+
     let width = 1;
     let height = 1;
     let speedWidth = 0;
     let speedHeight = 0;
     let speedPixelW = 0;
     let speedPixelH = 0;
+    let lastSpeedCanvas: HTMLCanvasElement | null = null;
+    let cachedSpeedCtx: CanvasRenderingContext2D | null = null;
     let snowWidth = 0;
     let snowHeight = 0;
     let snowPixelW = 0;
     let snowPixelH = 0;
+    let lastSnowCanvas: HTMLCanvasElement | null = null;
+    let cachedSnowCtx: CanvasRenderingContext2D | null = null;
     let frameId = 0;
     let isVisible = true;
+    let cachedStaticMode = Boolean(mq?.matches) || isGpuDisabledOnDocument();
+    let cachedIsDark = detectReasoningSliderDarkPolarity();
     const clock = createReasoningRadiationClock();
     let lastNow = typeof performance !== "undefined" ? performance.now() : 0;
+    let lastPaintedAt = 0;
 
-    const isStaticMode = (): boolean => Boolean(mq?.matches) || isGpuDisabledOnDocument();
+    const refreshEnvironmentFlags = (): void => {
+      cachedStaticMode = Boolean(mq?.matches) || isGpuDisabledOnDocument();
+      cachedIsDark = detectReasoningSliderDarkPolarity();
+    };
 
     const shouldAnimate = (): boolean => {
       if (!isVisible) return false;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
-      if (isStaticMode()) return false;
+      if (cachedStaticMode) return false;
       return typeof window !== "undefined" && typeof window.requestAnimationFrame === "function";
     };
 
@@ -399,11 +412,12 @@ export function PrismuxReasoningEffortSlider({
     };
 
     const drawFrame = (now: number): void => {
-      const staticMode = isStaticMode();
+      const staticMode = cachedStaticMode;
       const elapsed = staticMode ? 0 : Math.max(0, now - lastNow);
       lastNow = now;
+      lastPaintedAt = now;
       stepReasoningRadiationClock(clock, elapsed, radiationRef.current.dragging, staticMode);
-      const isDark = detectReasoningSliderDarkPolarity();
+      const isDark = cachedIsDark;
       const currentRunner = latestRef.current.activeRunnerId;
       drawReasoningRadiation(
         context,
@@ -434,18 +448,25 @@ export function PrismuxReasoningEffortSlider({
         radiationRef.current.isMax ?? false,
       );
 
-      // Paint crisp normal-blend aerodynamic white-core speed beams for all non-winter runners
+      // Cap supersampling at 2x (Retina-sharp without 3x pixel fill bloat on HiDPI screens).
+      const superDpr = 2;
+
+      // Paint crisp normal-blend aerodynamic white-core speed beams for all non-winter runners.
+      // Reuses ResizeObserver-cached main canvas size (inset: 0) to eliminate per-frame layout reflows
+      // (ported from HanaAyane/dsh-reasoning-effort commit 21ff4840).
       const speedCanvas = speedCanvasRef.current;
       if (currentRunner !== "deepseek-winter" && currentRunner !== null && speedCanvas) {
-        const speedCtx = speedCanvas.getContext("2d");
-        if (speedCtx) {
-          const baseDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-          const speedDpr = Math.max(2, Math.min(baseDpr, 3));
-          const spBounds = speedCanvas.getBoundingClientRect();
-          const nextSw = Math.max(1, spBounds.width || width);
-          const nextSh = Math.max(1, spBounds.height || height);
-          const nextPw = Math.max(1, Math.round(nextSw * speedDpr));
-          const nextPh = Math.max(1, Math.round(nextSh * speedDpr));
+        if (speedCanvas !== lastSpeedCanvas) {
+          lastSpeedCanvas = speedCanvas;
+          cachedSpeedCtx = speedCanvas.getContext("2d");
+          speedPixelW = 0;
+          speedPixelH = 0;
+        }
+        if (cachedSpeedCtx) {
+          const nextSw = width;
+          const nextSh = height;
+          const nextPw = Math.max(1, Math.round(nextSw * superDpr));
+          const nextPh = Math.max(1, Math.round(nextSh * superDpr));
           if (nextPw !== speedPixelW || nextPh !== speedPixelH) {
             speedWidth = nextSw;
             speedHeight = nextSh;
@@ -453,10 +474,10 @@ export function PrismuxReasoningEffortSlider({
             speedPixelH = nextPh;
             speedCanvas.width = nextPw;
             speedCanvas.height = nextPh;
-            speedCtx.setTransform(speedDpr, 0, 0, speedDpr, 0, 0);
+            cachedSpeedCtx.setTransform(superDpr, 0, 0, superDpr, 0, 0);
           }
           drawRunningSpeedLinesOverlay(
-            speedCtx,
+            cachedSpeedCtx,
             speedWidth,
             speedHeight,
             fillW,
@@ -471,19 +492,22 @@ export function PrismuxReasoningEffortSlider({
         }
       }
 
-      // Paint crisp supersampled normal-blend 6-fold hexagonal snow crystals exclusively for `deepseek-winter`
+      // Paint crisp supersampled normal-blend 6-fold hexagonal snow crystals exclusively for `deepseek-winter`.
+      // Matches `.pmx-re-snow-canvas` (`inset: -14px -6px`) without per-frame getBoundingClientRect() reflows.
       const snowCanvas = snowCanvasRef.current;
       if (currentRunner === "deepseek-winter" && snowCanvas) {
-        const snowCtx = snowCanvas.getContext("2d");
-        if (snowCtx) {
-          const baseDpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-          // Supersample at >= 2x so fine 60° crystal dendrite branches stay razor-sharp even on 1x displays
-          const snowDpr = Math.max(2, Math.min(baseDpr, 3));
-          const sBounds = snowCanvas.getBoundingClientRect();
-          const nextSw = Math.max(1, sBounds.width || width + 12);
-          const nextSh = Math.max(1, sBounds.height || height + 28);
-          const nextPw = Math.max(1, Math.round(nextSw * snowDpr));
-          const nextPh = Math.max(1, Math.round(nextSh * snowDpr));
+        if (snowCanvas !== lastSnowCanvas) {
+          lastSnowCanvas = snowCanvas;
+          cachedSnowCtx = snowCanvas.getContext("2d");
+          snowPixelW = 0;
+          snowPixelH = 0;
+        }
+        if (cachedSnowCtx) {
+          const padX = 6;
+          const nextSw = width + padX * 2;
+          const nextSh = height + 28;
+          const nextPw = Math.max(1, Math.round(nextSw * superDpr));
+          const nextPh = Math.max(1, Math.round(nextSh * superDpr));
           if (nextPw !== snowPixelW || nextPh !== snowPixelH) {
             snowWidth = nextSw;
             snowHeight = nextSh;
@@ -491,11 +515,10 @@ export function PrismuxReasoningEffortSlider({
             snowPixelH = nextPh;
             snowCanvas.width = nextPw;
             snowCanvas.height = nextPh;
-            snowCtx.setTransform(snowDpr, 0, 0, snowDpr, 0, 0);
+            cachedSnowCtx.setTransform(superDpr, 0, 0, superDpr, 0, 0);
           }
-          const padX = Math.max(0, (snowWidth - width) / 2);
           drawWinterSnowOverlay(
-            snowCtx,
+            cachedSnowCtx,
             snowWidth,
             snowHeight,
             fillW + padX,
@@ -521,7 +544,13 @@ export function PrismuxReasoningEffortSlider({
     };
 
     const tick = (now: number): void => {
-      drawFrame(now);
+      const targetInterval =
+        radiationRef.current.dragging || clock.dragAmount > 0.005
+          ? ACTIVE_FRAME_INTERVAL_MS
+          : IDLE_FRAME_INTERVAL_MS;
+      if (lastPaintedAt === 0 || now - lastPaintedAt >= targetInterval - 1.5) {
+        drawFrame(now);
+      }
       if (shouldAnimate()) {
         frameId = window.requestAnimationFrame(tick);
       } else {
@@ -531,6 +560,7 @@ export function PrismuxReasoningEffortSlider({
 
     const syncLoop = (): void => {
       stopLoop();
+      refreshEnvironmentFlags();
       const now = typeof performance !== "undefined" ? performance.now() : 1200;
       lastNow = now;
       drawFrame(now);
@@ -595,8 +625,9 @@ export function PrismuxReasoningEffortSlider({
     }
 
     redrawRef.current = () => {
-      if (isStaticMode() || frameId === 0) {
-        const now = typeof performance !== "undefined" ? performance.now() : 1200;
+      // Force immediate paint on prop/drag changes even while idle-paced
+      const now = typeof performance !== "undefined" ? performance.now() : 1200;
+      if (cachedStaticMode || frameId === 0 || radiationRef.current.dragging) {
         drawFrame(now);
       }
     };

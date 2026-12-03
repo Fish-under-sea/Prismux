@@ -129,56 +129,64 @@ export const ComposerPendingApprovalCard = memo(function ComposerPendingApproval
       ) : null}
 
       {/* Structured Chinese Approval Guide Card (What / Impact & Risk / Facts / Advice) */}
-      {!guideCollapsed ? (
-        <div
-          data-approval-guide-card="true"
-          className={cn(
-            "flex flex-col gap-1.5 rounded-xl border px-3 py-2.5 text-[11.5px] leading-relaxed",
-            isDanger
-              ? "border-destructive/35 bg-destructive/8"
-              : isInfo
-                ? "border-info/30 bg-info/7"
-                : "border-warning/35 bg-warning/8",
-          )}
-        >
-          <div className="grid gap-1.5 sm:grid-cols-2">
-            <div className="space-y-0.5">
-              <div className="text-[11px] font-semibold text-muted-foreground">
-                这次审批正在做什么
+      <div
+        aria-hidden={guideCollapsed}
+        className={cn(
+          "grid transition-[grid-template-rows,opacity] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+          guideCollapsed ? "grid-rows-[0fr] opacity-0" : "grid-rows-[1fr] opacity-100",
+        )}
+      >
+        <div className="overflow-hidden">
+          <div
+            data-approval-guide-card="true"
+            className={cn(
+              "flex flex-col gap-1.5 rounded-xl border px-3 py-2.5 text-[11.5px] leading-relaxed",
+              isDanger
+                ? "border-destructive/35 bg-destructive/8"
+                : isInfo
+                  ? "border-info/30 bg-info/7"
+                  : "border-warning/35 bg-warning/8",
+            )}
+          >
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              <div className="space-y-0.5">
+                <div className="text-[11px] font-semibold text-muted-foreground">
+                  这次审批正在做什么
+                </div>
+                <div className="text-foreground">{guide.whatZh}</div>
               </div>
-              <div className="text-foreground">{guide.whatZh}</div>
-            </div>
-            <div className="space-y-0.5">
-              <div
-                className={cn(
-                  "text-[11px] font-semibold",
-                  isDanger
-                    ? "text-destructive"
-                    : isInfo
-                      ? "text-info"
-                      : "text-warning-foreground",
-                )}
-              >
-                会影响什么与风险评估
+              <div className="space-y-0.5">
+                <div
+                  className={cn(
+                    "text-[11px] font-semibold",
+                    isDanger
+                      ? "text-destructive"
+                      : isInfo
+                        ? "text-info"
+                        : "text-warning-foreground",
+                  )}
+                >
+                  会影响什么与风险评估
+                </div>
+                <div className="text-foreground">{guide.impactZh}</div>
               </div>
-              <div className="text-foreground">{guide.impactZh}</div>
             </div>
+
+            {guide.facts.length > 0 ? (
+              <ul className="mt-0.5 flex flex-wrap gap-x-4 gap-y-1 border-t border-border/45 pt-1.5 text-[11px]">
+                {guide.facts.map((fact, idx) => (
+                  <li key={`${fact.label}-${idx}`} className="flex min-w-0 items-baseline gap-1">
+                    <span className="shrink-0 font-medium text-muted-foreground">{fact.label}：</span>
+                    <span className="break-words text-foreground/90">{fact.value}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            <div className="text-[11px] text-muted-foreground">{guide.adviceZh}</div>
           </div>
-
-          {guide.facts.length > 0 ? (
-            <ul className="mt-0.5 flex flex-wrap gap-x-4 gap-y-1 border-t border-border/45 pt-1.5 text-[11px]">
-              {guide.facts.map((fact, idx) => (
-                <li key={`${fact.label}-${idx}`} className="flex min-w-0 items-baseline gap-1">
-                  <span className="shrink-0 font-medium text-muted-foreground">{fact.label}：</span>
-                  <span className="break-words text-foreground/90">{fact.value}</span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-
-          <div className="text-[11px] text-muted-foreground">{guide.adviceZh}</div>
         </div>
-      ) : null}
+      </div>
 
       {approval.fullAccessOverride ? (
         <p className="text-[11px] text-muted-foreground">

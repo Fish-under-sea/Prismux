@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 const SOUND_SECONDS = 0.6;
 
-const audio = { currentTime: 0, started: 0 };
+const audio = { currentTime: 0, started: 0, synthOscillators: 0 };
 
 class FakeAudioContext {
   state = "running";
@@ -25,6 +25,26 @@ class FakeAudioContext {
       },
     };
   }
+  createOscillator() {
+    return {
+      type: "sine",
+      frequency: { setValueAtTime() {} },
+      connect() {},
+      start() {
+        audio.synthOscillators += 1;
+      },
+      stop() {},
+    };
+  }
+  createGain() {
+    return {
+      gain: {
+        setValueAtTime() {},
+        exponentialRampToValueAtTime() {},
+      },
+      connect() {},
+    };
+  }
 }
 
 async function loadUnlocked() {
@@ -37,6 +57,7 @@ beforeEach(() => {
   vi.resetModules();
   audio.currentTime = 0;
   audio.started = 0;
+  audio.synthOscillators = 0;
   vi.stubGlobal("AudioContext", FakeAudioContext);
   vi.stubGlobal(
     "fetch",
@@ -59,15 +80,19 @@ describe("playNotificationSound", () => {
     expect(audio.started).toBe(2);
   });
 
-  it("retries failed preloads on an alert rather than every gesture", async () => {
+  it("retries failed preloads on an alert rather than every gesture and plays synthesized chime fallback when MP3 fetch fails", async () => {
     vi.mocked(fetch).mockRejectedValue(new Error("offline"));
     const { unlockNotificationAudio, playNotificationSound } = await loadUnlocked();
     await playNotificationSound("completion", () => true);
     expect(fetch).toHaveBeenCalledTimes(2);
+    // Synthesized harmonic chime plays immediately instead of silently swallowing!
+    expect(audio.synthOscillators).toBe(2);
 
     unlockNotificationAudio();
     expect(fetch).toHaveBeenCalledTimes(2);
 
+    // Advance past chime duration so next real alert retries fetch and uses MP3 buffer
+    audio.currentTime = 1;
     vi.mocked(fetch).mockResolvedValue(new Response(new ArrayBuffer(0)));
     await playNotificationSound("completion", () => true);
     expect(fetch).toHaveBeenCalledTimes(3);

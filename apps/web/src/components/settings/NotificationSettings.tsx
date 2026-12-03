@@ -17,6 +17,25 @@ import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
+const USER_INPUT_WAIT_TIMEOUT_OPTIONS: ReadonlyArray<{
+  readonly seconds: number;
+  readonly label: string;
+}> = [
+  { seconds: 300, label: "5 分钟" },
+  { seconds: 600, label: "10 分钟" },
+  { seconds: 900, label: "15 分钟" },
+  { seconds: 1800, label: "30 分钟（默认）" },
+  { seconds: 3600, label: "60 分钟" },
+  { seconds: 7200, label: "120 分钟（2 小时）" },
+];
+
+function formatUserInputWaitTimeoutLabel(seconds: number): string {
+  const preset = USER_INPUT_WAIT_TIMEOUT_OPTIONS.find((item) => item.seconds === seconds);
+  if (preset) return preset.label;
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  return `${minutes} 分钟`;
+}
+
 export function NotificationSettings() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -25,10 +44,21 @@ export function NotificationSettings() {
   const approvalSoundEnabled = useScopedSettings((settings) => settings.approvalSoundEnabled);
   const completionSoundEnabled = useScopedSettings((settings) => settings.completionSoundEnabled);
   const chiefSoundEnabled = useScopedSettings((settings) => settings.chiefSoundEnabled);
+  const userInputWaitTimeoutSeconds = useScopedSettings(
+    (settings) => settings.userInputWaitTimeoutSeconds,
+  );
   const updateSettings = useUpdateScopedSettings();
   const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
   const [requesting, setRequesting] = useState(false);
   const soundActive = hasNotificationSound(mode);
+
+  const ensureSoundModeEnabled = () => {
+    if (soundActive) return {};
+    return {
+      notificationMode:
+        mode === "notifications" ? ("notifications-and-sound" as const) : ("sound" as const),
+    };
+  };
 
   return (
     <>
@@ -105,8 +135,8 @@ export function NotificationSettings() {
       />
 
       <SettingsRow
-        title="权限审批提示音"
-        description="当普通工作区出现权限审批或等待用户输入时播放提示音（默认开启）。"
+        title="审批与选择框提示音"
+        description="当普通工作区出现权限审批或交互选择卡片时播放提示音（默认开启）。"
         control={
           <div className="flex items-center gap-2">
             <Button
@@ -115,19 +145,22 @@ export function NotificationSettings() {
               type="button"
               onClick={() => {
                 unlockNotificationAudio();
-                void playNotificationSound("input", () => true);
+                void playNotificationSound("approval", () => true);
               }}
             >
               <Volume2Icon className="size-3.5" />
               试听
             </Button>
             <Switch
-              checked={approvalSoundEnabled}
-              disabled={!soundActive}
-              aria-label="权限审批提示音"
+              checked={soundActive && approvalSoundEnabled}
+              aria-label="审批与选择框提示音"
               onCheckedChange={(checked) => {
-                if (checked) unlockNotificationAudio();
-                updateSettings({ approvalSoundEnabled: Boolean(checked) });
+                const next = Boolean(checked);
+                if (next) unlockNotificationAudio();
+                updateSettings({
+                  ...(next ? ensureSoundModeEnabled() : {}),
+                  approvalSoundEnabled: next,
+                });
               }}
             />
           </div>
@@ -152,12 +185,15 @@ export function NotificationSettings() {
               试听
             </Button>
             <Switch
-              checked={completionSoundEnabled}
-              disabled={!soundActive}
+              checked={soundActive && completionSoundEnabled}
               aria-label="任务完成提示音"
               onCheckedChange={(checked) => {
-                if (checked) unlockNotificationAudio();
-                updateSettings({ completionSoundEnabled: Boolean(checked) });
+                const next = Boolean(checked);
+                if (next) unlockNotificationAudio();
+                updateSettings({
+                  ...(next ? ensureSoundModeEnabled() : {}),
+                  completionSoundEnabled: next,
+                });
               }}
             />
           </div>
@@ -166,17 +202,52 @@ export function NotificationSettings() {
 
       <SettingsRow
         title="主秘书工作区提示音"
-        description="主秘书常驻处理 QQ / 邮件与子代理编排，默认静音以免频繁打扰；开启后将在主秘书完成或极度高危审批时播放音效。"
+        description="主秘书常驻处理 QQ / 邮件与子代理编排，默认静音以免频繁打扰；开启后将在主秘书完成、提问或高危审批时播放音效。"
         control={
           <Switch
-            checked={chiefSoundEnabled}
-            disabled={!soundActive}
+            checked={soundActive && chiefSoundEnabled}
             aria-label="主秘书工作区提示音"
             onCheckedChange={(checked) => {
-              if (checked) unlockNotificationAudio();
-              updateSettings({ chiefSoundEnabled: Boolean(checked) });
+              const next = Boolean(checked);
+              if (next) unlockNotificationAudio();
+              updateSettings({
+                ...(next ? ensureSoundModeEnabled() : {}),
+                chiefSoundEnabled: next,
+              });
             }}
           />
+        }
+      />
+
+      <SettingsRow
+        title="选择框与提问等待超时"
+        description="代理弹出交互选择卡片后最长等待你作答的时间（默认 30 分钟，代理传入更短超时也会按此下限兜底，避免未及作答就过期）。"
+        control={
+          <Select
+            value={String(userInputWaitTimeoutSeconds)}
+            onValueChange={(value) => {
+              const parsed = Number.parseInt(String(value ?? ""), 10);
+              if (!Number.isFinite(parsed) || parsed < 60 || parsed > 7200) return;
+              updateSettings({ userInputWaitTimeoutSeconds: parsed });
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-full sm:w-56"
+              aria-label="选择框与提问等待超时"
+            >
+              <SelectValue>
+                {formatUserInputWaitTimeoutLabel(userInputWaitTimeoutSeconds)}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {USER_INPUT_WAIT_TIMEOUT_OPTIONS.map((option) => (
+                <SelectItem key={option.seconds} hideIndicator value={String(option.seconds)}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
         }
       />
     </>

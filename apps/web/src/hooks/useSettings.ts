@@ -156,7 +156,24 @@ async function hydrateClientSettings(): Promise<void> {
         return;
       }
       if (persistedSettings) {
-        replaceClientSettingsSnapshot({ ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings });
+        const merged: ClientSettings = { ...DEFAULT_CLIENT_SETTINGS, ...persistedSettings };
+        if (persistedSettings.soundDefaultsMigratedV1 !== true) {
+          // One-time upgrade for existing installs stuck on the legacy silent `"notifications"`
+          // default so normal workspace sounds are ON by default while Chief Secretary stays OFF.
+          const migrated: ClientSettings = {
+            ...merged,
+            ...(merged.notificationMode === "notifications"
+              ? { notificationMode: "notifications-and-sound" as const }
+              : {}),
+            soundDefaultsMigratedV1: true,
+          };
+          replaceClientSettingsSnapshot(migrated);
+          void enqueueClientSettingsPersistence(() =>
+            defaultClientSettingsPersistence(migrated),
+          ).catch(() => undefined);
+        } else {
+          replaceClientSettingsSnapshot(merged);
+        }
       }
       unsubscribeOtherTabClientSettings ??= subscribeBrowserClientSettingsWrites(
         refreshClientSettingsFromOtherTab,

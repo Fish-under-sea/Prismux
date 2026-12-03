@@ -1454,6 +1454,7 @@ html[data-pmx-reduced-transparency="1"] .pmx-plugin-overlay-surface {
   gap: 8px;
   width: 100%;
   min-width: 0;
+  contain: layout style;
   user-select: none;
   box-sizing: border-box;
 }
@@ -1874,6 +1875,7 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   inset: 0;
   overflow: hidden;
   border-radius: inherit;
+  contain: strict;
   pointer-events: none;
 }
 .pmx-re-canvas {
@@ -2065,6 +2067,7 @@ html:not(.dark):not([data-pmx-theme="dark"])
 }
 .pmx-re-root.is-runner.is-dragging .pmx-re-knob {
   transform: translate(-50%, -50%) scale(1.06);
+  will-change: transform;
   transition: filter 140ms ease;
   filter:
     drop-shadow(0 2px 1px rgba(0, 0, 0, 0.3))
@@ -2264,6 +2267,7 @@ html[data-pmx-glass="1"] .pmx-re-track {
   border-radius: 12px;
   border: 1px solid var(--dock-border, rgba(255, 255, 255, 0.12));
   background: rgba(15, 23, 42, 0.24);
+  contain: layout style;
 }
 html:not(.dark):not([data-pmx-theme="dark"]) .pmx-rs-preview-box {
   border-color: rgba(15, 23, 42, 0.1);
@@ -2535,6 +2539,7 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-rs-runner-default-pill {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
+  contain: layout style;
 }
 .pmx-rs-card.is-compact .pmx-rs-runner-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));

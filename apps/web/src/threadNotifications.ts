@@ -118,11 +118,18 @@ const buffers = new Map<string, Promise<AudioBuffer>>();
 /** When each sound's current playback ends, on the audio context's clock. */
 const playingUntil = new Map<string, number>();
 
+export type NotificationSoundKind = "completion" | "input" | "approval";
+
 function loadNotificationBuffer(context: AudioContext, url: string): Promise<AudioBuffer> {
   let buffer = buffers.get(url);
   if (!buffer) {
     buffer = fetch(url)
-      .then((response) => response.arrayBuffer())
+      .then((response) => {
+        if (response.ok === false) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        return response.arrayBuffer();
+      })
       .then((data) => context.decodeAudioData(data))
       .catch((error: unknown) => {
         buffers.delete(url);
@@ -133,10 +140,57 @@ function loadNotificationBuffer(context: AudioContext, url: string): Promise<Aud
   return buffer;
 }
 
+/**
+ * Pure Web Audio API harmonic chime fallback (zero network/decode dependency) so sound cues
+ * still play reliably on cold desktop boot or if bundled MP3 decoding fails.
+ */
+function playSynthesizedNotificationChime(
+  context: AudioContext,
+  kind: NotificationSoundKind,
+): number {
+  const now = context.currentTime;
+  const notes =
+    kind === "completion"
+      ? [
+          { freq: 880, offset: 0, duration: 0.14, gain: 0.12 },
+          { freq: 1174.66, offset: 0.09, duration: 0.22, gain: 0.14 },
+        ]
+      : kind === "approval"
+        ? [
+            { freq: 783.99, offset: 0, duration: 0.12, gain: 0.13 },
+            { freq: 1046.5, offset: 0.11, duration: 0.18, gain: 0.15 },
+          ]
+        : [
+            { freq: 659.25, offset: 0, duration: 0.11, gain: 0.12 },
+            { freq: 987.77, offset: 0.09, duration: 0.18, gain: 0.13 },
+          ];
+  let endTime = now;
+  for (const note of notes) {
+    const osc = context.createOscillator();
+    const env = context.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(note.freq, now + note.offset);
+    env.gain.setValueAtTime(0.0001, now + note.offset);
+    env.gain.exponentialRampToValueAtTime(note.gain, now + note.offset + 0.015);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + note.offset + note.duration);
+    osc.connect(env);
+    env.connect(context.destination);
+    osc.start(now + note.offset);
+    osc.stop(now + note.offset + note.duration + 0.02);
+    endTime = Math.max(endTime, now + note.offset + note.duration);
+  }
+  return endTime;
+}
+
 /** Called from a gesture so browsers allow later background playback. */
 export function unlockNotificationAudio() {
+  if (typeof AudioContext === "undefined") return;
   const firstUnlock = audioContext === undefined;
-  audioContext ??= new AudioContext();
+  try {
+    audioContext ??= new AudioContext();
+  } catch {
+    return;
+  }
   void audioContext.resume().catch(() => undefined);
   if (!firstUnlock) return;
   // Fetch and decode during interaction so the first alert is ready when the thread finishes.
@@ -146,11 +200,12 @@ export function unlockNotificationAudio() {
 }
 
 export async function playNotificationSound(
-  kind: "completion" | "input",
+  kind: NotificationSoundKind,
   shouldPlay: () => boolean,
 ) {
   if (!shouldPlay()) return;
   const url = kind === "completion" ? completionUrl : inputUrl;
+  const slotKey = kind === "completion" ? "completion" : "input";
   if (!audioContext && typeof AudioContext !== "undefined") {
     try {
       audioContext = new AudioContext();
@@ -163,20 +218,27 @@ export async function playNotificationSound(
   }
   if (audioContext && audioContext.state === "running") {
     const context = audioContext;
+    if (context.currentTime < (playingUntil.get(slotKey) ?? 0)) return;
     try {
       const decoded = await loadNotificationBuffer(context, url);
       if (!shouldPlay() || context.state !== "running") return;
-      // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
-      if (context.currentTime < (playingUntil.get(url) ?? 0)) return;
+      if (context.currentTime < (playingUntil.get(slotKey) ?? 0)) return;
       const source = context.createBufferSource();
       source.buffer = decoded;
       source.connect(context.destination);
       source.start();
-      playingUntil.set(url, context.currentTime + decoded.duration);
+      playingUntil.set(slotKey, context.currentTime + decoded.duration);
       return;
     } catch {
-      // A failed load is retried on the next alert.
-      return;
+      // Never swallow silently: synthesize a clean harmonic chime immediately if MP3 fetch/decode fails.
+      if (!shouldPlay() || context.state !== "running") return;
+      try {
+        const endAt = playSynthesizedNotificationChime(context, kind);
+        playingUntil.set(slotKey, endAt);
+        return;
+      } catch {
+        // Fall through to HTMLAudioElement fallback below.
+      }
     }
   }
   // Fallback for environments where AudioContext remained suspended (e.g. cold Electron launch).

@@ -175,6 +175,9 @@ const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
 const MAX_WAIT_TIMEOUT_MS = 45_000;
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_SECRET_REQUEST_TIMEOUT_MS = 60 * 60 * 1_000;
+const DEFAULT_USER_INPUT_TIMEOUT_MS = 30 * 60 * 1_000;
+const MAX_USER_INPUT_TIMEOUT_MS = 120 * 60 * 1_000;
+const USER_INPUT_POLL_INTERVAL_MS = 80;
 const TASK_WAKE_EVENTS = [
   { thread: "parent", eventType: "subagent.updated" },
   { thread: "child", eventType: "run.updated" },
@@ -3219,6 +3222,25 @@ const make = Effect.gen(function* () {
         ),
       );
 
+      const configuredWaitTimeoutMs = yield* serverSettings.getSettings.pipe(
+        Effect.map((settings) =>
+          Math.max(
+            60_000,
+            Math.min(
+              MAX_USER_INPUT_TIMEOUT_MS,
+              (settings.userInputWaitTimeoutSeconds ?? DEFAULT_USER_INPUT_TIMEOUT_MS / 1_000) *
+                1_000,
+            ),
+          ),
+        ),
+        Effect.orElseSucceed(() => DEFAULT_USER_INPUT_TIMEOUT_MS),
+      );
+      // Always honor the user's configured wait floor so agents never expire the choice card too early.
+      const effectiveWaitTimeoutMs = Math.min(
+        Math.max(configuredWaitTimeoutMs, input.timeoutMs ?? 0),
+        MAX_USER_INPUT_TIMEOUT_MS,
+      );
+
       const outcome = yield* Effect.gen(function* () {
         while (true) {
           const projection = yield* threadManagement
@@ -3247,17 +3269,10 @@ const make = Effect.gen(function* () {
             yield* record("cancelled");
             return null;
           }
-          yield* Effect.sleep(Duration.millis(250));
+          yield* Effect.sleep(Duration.millis(USER_INPUT_POLL_INTERVAL_MS));
         }
       }).pipe(
-        Effect.timeoutOption(
-          Duration.millis(
-            Math.min(
-              input.timeoutMs ?? DEFAULT_SECRET_REQUEST_TIMEOUT_MS,
-              MAX_SECRET_REQUEST_TIMEOUT_MS,
-            ),
-          ),
-        ),
+        Effect.timeoutOption(Duration.millis(effectiveWaitTimeoutMs)),
         Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : closeCard)),
       );
 

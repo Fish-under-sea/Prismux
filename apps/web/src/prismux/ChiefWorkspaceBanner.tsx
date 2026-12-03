@@ -6,10 +6,8 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   BotIcon,
   ChevronDownIcon,
-  FactoryIcon,
   MailIcon,
   MessageSquareIcon,
-  RefreshCwIcon,
   RotateCwIcon,
   Settings2Icon,
   ShieldAlertIcon,
@@ -93,13 +91,11 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
   const runtime = useOptionalPrismuxRuntime();
   const [state, setState] = useState<ChiefBannerState | null>(null);
   const [dashboardOpen, setDashboardOpen] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [rotating, setRotating] = useState(false);
 
   const loadStatus = useCallback(
-    async (manual = false) => {
+    async () => {
       if (runtime && !runtime.daemonInfo.ready) return;
-      if (manual) setRefreshing(true);
       try {
         const res = await prismuxDaemonClient.requestJson<{
           secretaryName?: string;
@@ -183,8 +179,6 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
         });
       } catch {
         // Non-fatal while daemon warms up.
-      } finally {
-        if (manual) setRefreshing(false);
       }
     },
     [runtime],
@@ -303,8 +297,11 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
   const openQqSettings = () => {
     void navigate({ to: "/settings/plugin/$pluginId", params: { pluginId: "qq" } });
   };
-  const openEmailFactorySettings = () => {
-    void navigate({ to: "/settings/overnight-factory" });
+  const openEmailSettings = () => {
+    void navigate({ to: "/overnight-factory", hash: "email" });
+  };
+  const openFactorySettings = () => {
+    void navigate({ to: "/overnight-factory", hash: "factory" });
   };
   const openChiefSettings = () => {
     void navigate({ to: "/settings/memory" });
@@ -370,11 +367,11 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
 
             <button
               type="button"
-              onClick={openEmailFactorySettings}
+              onClick={openEmailSettings}
               title={
                 state?.emailAddress
-                  ? `已绑定邮箱 ${state.emailAddress}，点击前往邮箱与夜间工场配置`
-                  : "点击前往邮箱接入与夜间工场配置"
+                  ? `已绑定邮箱 ${state.emailAddress}，点击前往独立邮箱管理面板`
+                  : "点击前往独立邮箱管理面板"
               }
               className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground"
             >
@@ -407,34 +404,6 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              disabled={refreshing}
-              aria-label="刷新主秘书实时状态"
-              title="立即刷新 QQ / 群沙箱 / 邮件 / 子代理实时状态"
-              onClick={() => void loadStatus(true)}
-            >
-              <RefreshCwIcon className={cn("size-3", refreshing && "animate-spin")} />
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label="快捷前往 QQBOT 配置"
-              title="快捷前往 QQBOT 配置"
-              onClick={openQqSettings}
-            >
-              <MessageSquareIcon className="size-3" />
-            </Button>
-            <Button
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label="快捷前往邮箱接入与夜间工场配置"
-              title="快捷前往邮箱接入与夜间工场配置"
-              onClick={openEmailFactorySettings}
-            >
-              <FactoryIcon className="size-3" />
-            </Button>
             <Button
               size="xs"
               variant={dashboardOpen ? "secondary" : "ghost-muted"}
@@ -527,10 +496,18 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                     <span className="text-border/80">·</span>
                     <button
                       type="button"
-                      onClick={openEmailFactorySettings}
+                      onClick={openEmailSettings}
                       className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
                     >
-                      邮箱/工场
+                      邮箱管理
+                    </button>
+                    <span className="text-border/80">·</span>
+                    <button
+                      type="button"
+                      onClick={openFactorySettings}
+                      className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
+                    >
+                      夜间工场
                     </button>
                   </div>
                 </div>

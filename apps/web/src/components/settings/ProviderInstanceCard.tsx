@@ -1283,15 +1283,21 @@ export function ProviderInstanceCard({
               : versionAdvisory.title}
         </TooltipPopup>
       </Tooltip>
-      <PopoverPopup side="bottom" align="end" width="md" aria-label={versionAdvisory.title}>
-        <div className="grid min-w-0 gap-3">
-          <div className="grid gap-0.5">
-            <p className="text-sm font-semibold leading-tight text-foreground">
+      <PopoverPopup
+        side="bottom"
+        align="end"
+        width="md"
+        initialFocus={false}
+        aria-label={versionAdvisory.title}
+      >
+        <div className="flex w-full min-w-0 flex-col gap-3">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <p className="min-w-0 text-sm font-semibold leading-tight text-foreground">
               {versionAdvisory.title}
             </p>
             <p
               className={cn(
-                "text-[11.5px] font-normal leading-[1.5] [overflow-wrap:anywhere]",
+                "min-w-0 text-[11.5px] font-normal leading-[1.5] [overflow-wrap:anywhere]",
                 versionAdvisory.emphasis === "strong" ? "text-warning" : "text-muted-foreground",
               )}
             >
@@ -1299,12 +1305,12 @@ export function ProviderInstanceCard({
             </p>
           </div>
           {effectiveUpdateCommand ? (
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               <p className="text-2xs text-muted-foreground">
                 <T>Run the official CLI update command in your terminal:</T>
               </p>
-              <div className="flex min-w-0 items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-0.5 pr-0.5 pl-2">
-                <code className="min-w-0 flex-1 truncate font-mono text-2xs text-foreground">
+              <div className="flex w-full min-w-0 items-start gap-1.5 rounded-md border border-border/70 bg-muted/40 py-1.5 pr-1 pl-2.5">
+                <code className="min-w-0 flex-1 break-all font-mono text-[11px] leading-relaxed text-foreground select-text">
                   {effectiveUpdateCommand}
                 </code>
                 <Tooltip>
@@ -1314,7 +1320,7 @@ export function ProviderInstanceCard({
                         type="button"
                         size="icon-xs"
                         variant="ghost-muted"
-                        className="shrink-0"
+                        className="mt-0.5 shrink-0"
                         onClick={() =>
                           copyToClipboard(effectiveUpdateCommand, { providerName: displayName })
                         }
@@ -1551,7 +1557,7 @@ export function ProviderInstanceCard({
               <span className="min-w-0 truncate text-[13.5px] font-semibold tracking-tight text-foreground">
                 {displayName}
               </span>
-              {versionLabel ? (
+              {versionLabel && !versionAdvisoryNode ? (
                 <code className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
                   {versionLabel}
                 </code>
@@ -1576,6 +1582,11 @@ export function ProviderInstanceCard({
                   {compactListStatus}
                 </span>
               </ProviderStatusDiagnostic>
+              {versionLabel && versionAdvisoryNode ? (
+                <code className="shrink-0 font-mono text-[10.5px] text-muted-foreground/85 tabular-nums">
+                  · {versionLabel}
+                </code>
+              ) : null}
               {isMissingCli && safeHomepageUrl ? (
                 <a
                   href={safeHomepageUrl}

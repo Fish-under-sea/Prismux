@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useCallback, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ChevronRightIcon, ImageIcon } from "lucide-react";
@@ -78,6 +78,49 @@ export const APPEARANCE_TAB_HASH_ANCHORS = {
   ] as const,
 } as const;
 
+const MemoizedThemeHeroCard = memo(ThemeHeroCard);
+const MemoizedThemePaletteCard = memo(ThemePaletteCard);
+const MemoizedThinkingIndicatorCard = memo(ThinkingIndicatorCard);
+const MemoizedReasoningSliderCard = memo(ReasoningSliderCard);
+const MemoizedBootSplashCard = memo(BootSplashCard);
+
+const WallpaperStatusStrip = memo(function WallpaperStatusStrip() {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const { wallpaperStore } = usePrismuxRuntime();
+  const wallpaperSnap = useWallpaperStore(wallpaperStore);
+  const selectedId = wallpaperSnap.settings.selectedId;
+  const activeWallpaper = selectedId
+    ? (wallpaperSnap.wallpapers.find((item) => item.id === selectedId) ?? null)
+    : null;
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/35 px-3 py-2 text-xs">
+      <div className="flex min-w-0 items-center gap-2">
+        <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="truncate text-foreground">
+          {activeWallpaper
+            ? gt("Current wallpaper: {title}", { title: activeWallpaper.title })
+            : gt("No wallpaper active (default stage)")}
+        </span>
+        {activeWallpaper ? (
+          <Badge variant={wallpaperSnap.settings.playing ? "success" : "secondary"}>
+            {wallpaperSnap.settings.playing ? gt("Rendering") : gt("Paused")}
+          </Badge>
+        ) : null}
+      </div>
+      <Button
+        size="xs"
+        variant="outline"
+        onClick={() => void navigate({ to: "/settings/wallpaper" })}
+      >
+        <T>Wallpaper engine</T>
+        <ChevronRightIcon className="size-3.5" />
+      </Button>
+    </div>
+  );
+});
+
 /** 3-tab Prismux appearance settings hub (`theme`, `glass`, `typography`). */
 export function PrismuxAppearanceIntegration({
   themeAdvancedSlot,
@@ -85,30 +128,25 @@ export function PrismuxAppearanceIntegration({
   readonly themeAdvancedSlot?: ReactNode;
 } = {}) {
   const gt = useGT();
-  const navigate = useNavigate();
   const {
     appearance,
     setAppearance,
     thinkingGifUrls,
     uploadThinkingGif,
     resetThinkingGif,
-    wallpaperStore,
   } = usePrismuxRuntime();
-  const wallpaperSnap = useWallpaperStore(wallpaperStore);
   const [pickerReq, setPickerReq] = useState<ColorPickerOpenRequest | null>(null);
 
-  const selectedId = wallpaperSnap.settings.selectedId;
-  const activeWallpaper = selectedId
-    ? (wallpaperSnap.wallpapers.find((item) => item.id === selectedId) ?? null)
-    : null;
+  const handleAppearanceChange = useCallback(
+    (next: AppearanceConfig) => {
+      setAppearance(next);
+    },
+    [setAppearance],
+  );
 
-  const handleAppearanceChange = (next: AppearanceConfig) => {
-    setAppearance(next);
-  };
-
-  const handleOpenColorPicker = (req: ColorPickerOpenRequest) => {
+  const handleOpenColorPicker = useCallback((req: ColorPickerOpenRequest) => {
     setPickerReq((prev) => (prev && isSamePickerSlot(prev.slot, req.slot) ? null : req));
-  };
+  }, []);
 
   const applySlotColor = (slot: ActiveColorPickerSlot, hex: string) => {
     setAppearance((prev) => {
@@ -194,40 +232,18 @@ export function PrismuxAppearanceIntegration({
     });
   };
 
-  const handleSnapshotFeedback = (feedback: {
-    readonly tone: "ok" | "error";
-    readonly message: string;
-  }) => {
-    toastManager.add({
-      type: feedback.tone === "error" ? "error" : "success",
-      title: feedback.message,
-    });
-  };
+  const handlePreviewBootSplash = useCallback(() => {
+    showPrismuxBootSplashPreview(5000);
+  }, []);
 
-  const wallpaperSlot = (
-    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/35 px-3 py-2 text-xs">
-      <div className="flex min-w-0 items-center gap-2">
-        <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate text-foreground">
-          {activeWallpaper
-            ? gt("Current wallpaper: {title}", { title: activeWallpaper.title })
-            : gt("No wallpaper active (default stage)")}
-        </span>
-        {activeWallpaper ? (
-          <Badge variant={wallpaperSnap.settings.playing ? "success" : "secondary"}>
-            {wallpaperSnap.settings.playing ? gt("Rendering") : gt("Paused")}
-          </Badge>
-        ) : null}
-      </div>
-      <Button
-        size="xs"
-        variant="outline"
-        onClick={() => void navigate({ to: "/settings/wallpaper" })}
-      >
-        <T>Wallpaper engine</T>
-        <ChevronRightIcon className="size-3.5" />
-      </Button>
-    </div>
+  const handleSnapshotFeedback = useCallback(
+    (feedback: { readonly tone: "ok" | "error"; readonly message: string }) => {
+      toastManager.add({
+        type: feedback.tone === "error" ? "error" : "success",
+        title: feedback.message,
+      });
+    },
+    [],
   );
 
   const tabs: ReadonlyArray<SettingsSegmentedTabItem> = [
@@ -237,11 +253,11 @@ export function PrismuxAppearanceIntegration({
       hashAnchors: APPEARANCE_TAB_HASH_ANCHORS.theme,
       content: (
         <div id="prismux-appearance" className="flex flex-col gap-5">
-          <ThemeHeroCard config={appearance} onChange={handleAppearanceChange}>
-            {wallpaperSlot}
-          </ThemeHeroCard>
+          <MemoizedThemeHeroCard config={appearance} onChange={handleAppearanceChange}>
+            <WallpaperStatusStrip />
+          </MemoizedThemeHeroCard>
 
-          <ThemePaletteCard
+          <MemoizedThemePaletteCard
             config={appearance}
             onChange={handleAppearanceChange}
             activeSlot={pickerReq?.slot ?? null}
@@ -249,7 +265,7 @@ export function PrismuxAppearanceIntegration({
           />
 
           <div id="thinking-indicator">
-            <ThinkingIndicatorCard
+            <MemoizedThinkingIndicatorCard
               config={appearance}
               onChange={handleAppearanceChange}
               thinkingGifUrls={thinkingGifUrls}
@@ -261,16 +277,14 @@ export function PrismuxAppearanceIntegration({
           </div>
 
           <div id="reasoning-slider">
-            <ReasoningSliderCard config={appearance} onChange={handleAppearanceChange} />
+            <MemoizedReasoningSliderCard config={appearance} onChange={handleAppearanceChange} />
           </div>
 
           <div id="boot-splash">
-            <BootSplashCard
+            <MemoizedBootSplashCard
               config={appearance}
               onChange={handleAppearanceChange}
-              onPreviewBootSplash={() => {
-                showPrismuxBootSplashPreview(5000);
-              }}
+              onPreviewBootSplash={handlePreviewBootSplash}
             />
           </div>
 

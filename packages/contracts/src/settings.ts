@@ -507,6 +507,7 @@ export const ClientSettingsSchema = Schema.Struct({
   approvalSoundEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   completionSoundEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   chiefSoundEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  soundDefaultsMigratedV1: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
@@ -1753,6 +1754,11 @@ export const ServerSettings = Schema.Struct({
 
   /** Sent by the Usage tab with each summary request to this environment; edit in settings.json. Invalid values are ignored. */
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
+
+  /** Wait timeout (seconds) for interactive choice/question cards (`ask_user_question`), 60s..7200s (default 1800s = 30 min). */
+  userInputWaitTimeoutSeconds: Schema.Int.check(
+    Schema.isBetween({ minimum: 60, maximum: 7200 }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(1800))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2162,6 +2168,10 @@ export const ServerSettingsPatch = Schema.Struct({
   usageModelAliases: Schema.optionalKey(
     Schema.Record(TrimmedNonEmptyString, Schema.NullOr(TrimmedNonEmptyString)),
   ),
+
+  userInputWaitTimeoutSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 60, maximum: 7200 })),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2225,6 +2235,7 @@ export const ClientSettingsPatch = Schema.Struct({
   approvalSoundEnabled: Schema.optionalKey(Schema.Boolean),
   completionSoundEnabled: Schema.optionalKey(Schema.Boolean),
   chiefSoundEnabled: Schema.optionalKey(Schema.Boolean),
+  soundDefaultsMigratedV1: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
   chatWidth: Schema.optionalKey(ChatWidth),
   effortDisplay: Schema.optionalKey(EffortDisplay),

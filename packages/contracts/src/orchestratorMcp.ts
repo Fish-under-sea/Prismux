@@ -884,8 +884,11 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
   }),
   /** Default 10 minutes. */
   timeoutMs: Schema.optional(
-    Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 60 * 60 * 1_000 })),
-  ),
+    Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 120 * 60 * 1_000 })),
+  ).annotate({
+    description:
+      "Optional wait timeout in ms (up to 120 min). Omit to use the user's configured Prismux wait timeout (default 30 minutes). Never pass short timeouts under 5 minutes.",
+  }),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId).annotate({
     description: "Retry key.",
   }),
@@ -961,8 +964,11 @@ export const OrchestratorMcpAskUserQuestionInput = Schema.Struct({
       description: "1 to 4 structured questions presented in an interactive choice card.",
     }),
   timeoutMs: Schema.optional(
-    Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 60 * 60 * 1_000 })),
-  ),
+    Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 120 * 60 * 1_000 })),
+  ).annotate({
+    description:
+      "Optional wait timeout in ms (up to 120 min). Omit to use the user's configured Prismux wait timeout (default 30 minutes). Never pass short timeouts under 5 minutes.",
+  }),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpAskUserQuestionInput = typeof OrchestratorMcpAskUserQuestionInput.Type;

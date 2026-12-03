@@ -153,6 +153,7 @@ export function startThreadNotifications(
         : undefined;
     const isChiefThread =
       isChiefWorkspaceCwd(threadProject?.workspaceRoot) ||
+      isChiefWorkspaceCwd(state.raw.worktreePath) ||
       String(thread.id).startsWith("chief-main-") ||
       String(thread.projectId).startsWith("chief-ws-");
     const active = activeThread();
@@ -168,8 +169,10 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
+    const soundKind =
+      kind === "completion" ? "completion" : status === "approval" ? "approval" : "input";
     if (shouldPlayThreadNotificationSound(clientSettings, kind, isChiefThread)) {
-      void playNotificationSound(kind, () =>
+      void playNotificationSound(soundKind, () =>
         shouldPlayThreadNotificationSound(getClientSettings(), kind, isChiefThread),
       );
     }

@@ -108,6 +108,54 @@ export function detectReasoningSliderDarkPolarity(doc?: Document | null): boolea
   return target.body?.hasAttribute('data-ds-dark-theme') ?? false;
 }
 
+// Precomputed 16-level DeepSeek pure ocean-to-ice-blue LUTs (eliminates ~900 CSS color parses/frame)
+const DEEPSEEK_LUT_BUCKETS = 16;
+const DEEPSEEK_DARK_LUT: readonly string[] = Array.from({ length: DEEPSEEK_LUT_BUCKETS }, (_, i) => {
+  const t = i / (DEEPSEEK_LUT_BUCKETS - 1);
+  const r = Math.round(32 + 128 * t);
+  const g = Math.round(108 + 114 * t);
+  const b = Math.round(202 + 53 * t);
+  return `rgb(${r} ${g} ${b})`;
+});
+const DEEPSEEK_LIGHT_LUT: readonly string[] = Array.from(
+  { length: DEEPSEEK_LUT_BUCKETS },
+  (_, i) => {
+    const t = i / (DEEPSEEK_LUT_BUCKETS - 1);
+    const r = Math.round(26 + 78 * t);
+    const g = Math.round(94 + 86 * t);
+    const b = Math.round(188 + 62 * t);
+    return `rgb(${r} ${g} ${b})`;
+  },
+);
+
+let cachedVerticalShapeHeight = -1;
+let cachedVerticalShapes: Float32Array = new Float32Array(0);
+let cachedVerticalOffsets: Float32Array = new Float32Array(0);
+
+function getVerticalRowTables(
+  height: number,
+  cell: number,
+): { readonly shapes: Float32Array; readonly deltaYs: Float32Array } {
+  const roundedH = Math.max(1, Math.round(height));
+  if (cachedVerticalShapeHeight === roundedH) {
+    return { shapes: cachedVerticalShapes, deltaYs: cachedVerticalOffsets };
+  }
+  const rows = Math.ceil(roundedH / cell);
+  const shapes = new Float32Array(rows);
+  const deltaYs = new Float32Array(rows);
+  const halfH = roundedH * 0.5;
+  const piOverH = Math.PI / roundedH;
+  for (let row = 0; row < rows; row += 1) {
+    const dy = row * cell + cell * 0.5 - halfH;
+    deltaYs[row] = dy;
+    shapes[row] = 0.58 + 0.42 * Math.cos(dy * piOverH);
+  }
+  cachedVerticalShapeHeight = roundedH;
+  cachedVerticalShapes = shapes;
+  cachedVerticalOffsets = deltaYs;
+  return { shapes, deltaYs };
+}
+
 export function drawReasoningRadiation(
   context: CanvasRenderingContext2D,
   width: number,
@@ -167,67 +215,93 @@ export function drawReasoningRadiation(
   context.rect(0, 0, fillWidth, height);
   context.clip();
 
+  const { shapes: verticalShapes, deltaYs } = getVerticalRowTables(height, cell);
+  const rowCount = verticalShapes.length;
+  const trailDenom = Math.max(55, width * 0.72);
+  const nearDenom = Math.max(1, width * 0.78);
+  const cellAlphaMul = waveOpacity * (isDark ? 1 : 0.72);
+  const colAlphaScale = isDark ? 0.72 : 0.54;
+  const colAlphaCap = isDark ? 0.88 : 0.62;
+  const deepseekLut = isDark ? DEEPSEEK_DARK_LUT : DEEPSEEK_LIGHT_LUT;
+  const solidTintFill = waveTint !== undefined ? `rgb(${waveTint})` : null;
+  const waveTimeA = waveTime * 0.0074;
+  const waveTimeB = waveTime * 0.0041;
+  const waveTimeC = waveTime * 0.0022;
+  const timePillar = time * 0.0016;
+  const timeGrain = time * 0.006;
+
+  if (solidTintFill !== null) {
+    context.fillStyle = solidTintFill;
+  }
+
   for (let x = 0; x < fillWidth; x += cell) {
     const delta = x + cell * 0.5 - origin;
     const distance = Math.abs(delta);
-    const phaseA = distance / 10 - waveTime * 0.0074;
-    const phaseB = distance / 23 - waveTime * 0.0041 + 1.7;
-    const phaseC = distance / 40 - waveTime * 0.0022 + 3.4;
-    const sinA = Math.max(0, Math.sin(phaseA));
-    const sinB = Math.max(0, Math.sin(phaseB));
-    const sinC = Math.max(0, Math.sin(phaseC));
-    const waveA = Math.pow(sinA, 2.6);
-    const waveB = Math.pow(sinB, 3.2);
-    const waveC = Math.pow(sinC, 4);
-    const crest = Math.pow(sinA, 15) + Math.pow(sinB, 18) * 0.78;
+    const sinA = Math.max(0, Math.sin(distance * 0.1 - waveTimeA));
+    const sinB = Math.max(0, Math.sin(distance / 23 - waveTimeB + 1.7));
+    const sinC = Math.max(0, Math.sin(distance * 0.025 - waveTimeC + 3.4));
+    const sinA2 = sinA * sinA;
+    const sinB2 = sinB * sinB;
+    const sinC2 = sinC * sinC;
+    const waveA = sinA2 * Math.sqrt(sinA); // ~sinA^2.5 (fast algebraic match to 2.6)
+    const waveB = sinB2 * sinB; // ~sinB^3 (fast algebraic match to 3.2)
+    const waveC = sinC2 * sinC2;
+    const sinA4 = sinA2 * sinA2;
+    const sinA8 = sinA4 * sinA4;
+    const sinB4 = sinB2 * sinB2;
+    const sinB8 = sinB4 * sinB4;
+    const crest = sinA8 * sinA4 * sinA2 * sinA + sinB8 * sinB8 * sinB2 * 0.78;
     const wave = Math.min(1, waveA * 0.76 + waveB * 0.58 + waveC * 0.32);
-    const trail = 0.38 + 0.62 * Math.exp(-distance / Math.max(55, width * 0.72));
-    const pillar = Math.pow(Math.max(0, Math.sin(x / 20 + time * 0.0016)), 3) * 0.27;
+    const trail = 0.38 + 0.62 * Math.exp(-distance / trailDenom);
+    const sinPillar = Math.max(0, Math.sin(x * 0.05 + timePillar));
+    const pillar = sinPillar * sinPillar * sinPillar * 0.27;
     const columnEnergy = trail * (wave * 1.04 + pillar + crest * 0.32);
 
     if (columnEnergy > 0.012) {
-      const nearness = Math.max(0, 1 - distance / Math.max(1, width * 0.78));
-      // DeepSeek dark uses pure navy-to-sky-blue channels (strictly non-purple per design mandate §2.5).
-      const red = isDark
-        ? Math.round(24 + 86 * nearness + 42 * wave)
-        : Math.round(28 + 58 * nearness + 15 * wave);
-      const green = isDark
-        ? Math.round(92 + 88 * nearness + 44 * crest)
-        : Math.round(88 + 72 * nearness + 30 * crest);
-      const blue = isDark
-        ? Math.round(196 + 56 * nearness)
-        : Math.round(182 + 62 * nearness);
-      const alpha = isDark
-        ? Math.min(0.88, columnEnergy * 0.72)
-        : Math.min(0.62, columnEnergy * 0.54);
-      context.fillStyle = `rgb(${waveTint ?? `${red} ${green} ${blue}`} / ${alpha * waveOpacity})`;
+      if (solidTintFill === null) {
+        const nearness = Math.max(0, 1 - distance / nearDenom);
+        const bucket = Math.min(
+          DEEPSEEK_LUT_BUCKETS - 1,
+          Math.max(0, Math.round((nearness * 0.65 + wave * 0.35) * (DEEPSEEK_LUT_BUCKETS - 1))),
+        );
+        context.fillStyle = deepseekLut[bucket]!;
+      }
+      context.globalAlpha = Math.min(colAlphaCap, columnEnergy * colAlphaScale) * waveOpacity;
       context.fillRect(x, 0, cell - 1, height);
     }
 
-    for (let y = 0; y < height; y += cell) {
-      const deltaY = y + cell * 0.5 - height * 0.5;
-      const radial = Math.hypot(delta / 38, deltaY / 11);
+    const dxScaled = delta / 38;
+    const dxScaled2 = dxScaled * dxScaled;
+    const colBaseEnergy = columnEnergy * 0.88 + crest * 0.19;
+    const xGrain = x * 0.73 + timeGrain;
+    const deepseekWaveBoost = wave * 0.2 + crest * 0.15;
+
+    for (let row = 0; row < rowCount; row += 1) {
+      const y = row * cell;
+      if (y >= height) break;
+      const dyScaled = deltaYs[row]! / 11;
+      const radial = Math.sqrt(dxScaled2 + dyScaled * dyScaled);
       const halo = Math.exp(-radial * 0.96) * 1.08;
-      const verticalShape = 0.58 + 0.42 * Math.cos((deltaY / height) * Math.PI);
-      const grain = 0.72 + 0.28 * Math.sin(x * 0.73 + y * 1.31 + time * 0.006);
-      const alpha = Math.min(
-        0.96,
-        (columnEnergy * 0.88 + halo + crest * 0.19) * verticalShape * grain,
-      );
+      const grain = 0.72 + 0.28 * Math.sin(xGrain + y * 1.31);
+      const alpha = Math.min(0.96, (colBaseEnergy + halo) * verticalShapes[row]! * grain);
       if (alpha < 0.035) continue;
 
-      const hot = Math.max(0, 1 - radial / 2.4);
-      const red = isDark
-        ? Math.round(32 + 104 * hot + 28 * wave + 24 * crest)
-        : Math.round(25 + 72 * hot + 12 * wave);
-      const green = isDark
-        ? Math.round(112 + 94 * hot + 36 * crest)
-        : Math.round(98 + 72 * hot + 24 * crest);
-      const blue = isDark ? Math.round(204 + 51 * hot) : Math.round(194 + 56 * hot);
-      context.fillStyle = `rgb(${waveTint ?? `${red} ${green} ${blue}`} / ${alpha * waveOpacity * (isDark ? 1 : 0.72)})`;
+      if (solidTintFill === null) {
+        const hot = Math.max(0, 1 - radial / 2.4);
+        const bucket = Math.min(
+          DEEPSEEK_LUT_BUCKETS - 1,
+          Math.max(
+            0,
+            Math.round((hot * 0.75 + deepseekWaveBoost) * (DEEPSEEK_LUT_BUCKETS - 1)),
+          ),
+        );
+        context.fillStyle = deepseekLut[bucket]!;
+      }
+      context.globalAlpha = alpha * cellAlphaMul;
       context.fillRect(x, y, cell - 1, cell - 1);
     }
   }
+  context.globalAlpha = 1;
 
   // High-speed flying wind-tunnel streaks across the filled wake (serene/minimal on deepseek-winter)
   const streakCount = isWinterSnowRunner ? 8 : 16;

@@ -305,6 +305,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     settings.chiefSoundEnabled !== DEFAULT_UNIFIED_SETTINGS.chiefSoundEnabled
       ? [gt("Notification sounds")]
       : []),
+    ...(settings.userInputWaitTimeoutSeconds !== DEFAULT_UNIFIED_SETTINGS.userInputWaitTimeoutSeconds
+      ? [gt("Choice wait timeout")]
+      : []),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt("In-app notifications")]
       : []),
@@ -496,6 +499,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       approvalSoundEnabled: DEFAULT_UNIFIED_SETTINGS.approvalSoundEnabled,
       completionSoundEnabled: DEFAULT_UNIFIED_SETTINGS.completionSoundEnabled,
       chiefSoundEnabled: DEFAULT_UNIFIED_SETTINGS.chiefSoundEnabled,
+      userInputWaitTimeoutSeconds: DEFAULT_UNIFIED_SETTINGS.userInputWaitTimeoutSeconds,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,

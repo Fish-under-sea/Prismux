@@ -4226,7 +4226,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             });
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
-            if (pending.method === "confirm" && requestInput.decision === "acceptForSession") {
+            if (
+              pending.method === "confirm" &&
+              (requestInput.decision === "acceptForSession" ||
+                requestInput.decision === "acceptAlways")
+            ) {
               sessionApprovals.add(pending.approvalKey);
             }
             const resolvedAt = yield* DateTime.now;
@@ -4970,7 +4974,13 @@ function piUiResponse(
   answers: Record<string, unknown> | undefined,
 ): PiRpcRecord {
   if (pending.method === "confirm") {
-    if (decision === "accept" || decision === "acceptForSession") return { confirmed: true };
+    if (
+      decision === "accept" ||
+      decision === "acceptForSession" ||
+      decision === "acceptAlways"
+    ) {
+      return { confirmed: true };
+    }
     if (decision === "decline") return { confirmed: false };
     return { cancelled: true };
   }
