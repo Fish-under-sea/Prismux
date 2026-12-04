@@ -2,8 +2,14 @@ import {
   ContextMenuItemSchema,
   ContextMenuSource,
   DesktopAppBrandingSchema,
+  DesktopDefaultBrowserInfoSchema,
   DesktopEnvironmentBootstrapSchema,
+  DesktopFileApplicationSchema,
+  DesktopGetDefaultBrowserInfoInputSchema,
   DesktopMediaReadSchema,
+  DesktopOpenWithApplicationInputSchema,
+  DesktopSaveFileAsInputSchema,
+  DesktopSaveFileAsResultSchema,
   DesktopThemeSchema,
   EDITORS,
   EditorId,
@@ -51,6 +57,15 @@ import {
   resolveWslPickFolderDefaultPath,
   wslUncPathToLinuxPath,
 } from "../../wsl/wslPathParsing.ts";
+import {
+  getDefaultBrowserInfo as queryNativeDefaultBrowserInfo,
+  listFileApplications as queryNativeFileApplications,
+  openWithApplication as launchNativeWithApplication,
+  saveFileAs as saveNativeFileAs,
+  showItemInFolder as revealNativeItemInFolder,
+  warmupDefaultBrowserInfo as warmupNativeDefaultBrowserInfo,
+  type ElectronNativeHooks,
+} from "../../nativeFileAssociations.ts";
 
 const ContextMenuPosition = Schema.Struct({
   x: Schema.Number,
@@ -572,4 +587,115 @@ export const restartAudioService = DesktopIpc.makeIpcMethod({
   payload: Schema.Void,
   result: Schema.Boolean,
   handler: ElectronAudio.restart,
+});
+
+function createElectronNativeFileHooks(owner?: Electron.BrowserWindow): ElectronNativeHooks {
+  return {
+    getFileIcon: async (filePath) => {
+      if (typeof Electron.app?.getFileIcon !== "function") return null;
+      const image = await Electron.app.getFileIcon(filePath, { size: "normal" });
+      if (!image || image.isEmpty()) return null;
+      const png = image.toPNG();
+      return png.length > 0 ? `data:image/png;base64,${png.toString("base64")}` : null;
+    },
+    openPath: async (filePath) => {
+      if (typeof Electron.shell?.openPath !== "function") return "openPath unavailable";
+      return Electron.shell.openPath(filePath);
+    },
+    showItemInFolder: (filePath) => {
+      Electron.shell?.showItemInFolder(filePath);
+    },
+    showSaveDialog: async (options) => {
+      const dialogOptions: Electron.SaveDialogOptions = {
+        defaultPath: options.defaultPath,
+        ...(options.title !== undefined ? { title: options.title } : {}),
+        ...(options.filters !== undefined ? { filters: options.filters } : {}),
+        ...(options.properties !== undefined ? { properties: options.properties } : {}),
+      };
+      return owner !== undefined && !owner.isDestroyed()
+        ? Electron.dialog.showSaveDialog(owner, dialogOptions)
+        : Electron.dialog.showSaveDialog(dialogOptions);
+    },
+    getDownloadsPath: () => {
+      try {
+        return Electron.app.getPath("downloads");
+      } catch {
+        return Electron.app.getPath("home");
+      }
+    },
+  };
+}
+
+export function warmupDesktopDefaultBrowserInfo(): void {
+  warmupNativeDefaultBrowserInfo({ electron: createElectronNativeFileHooks() });
+}
+
+export const shellListFileApplications = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SHELL_LIST_FILE_APPLICATIONS_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Array(DesktopFileApplicationSchema),
+  handler: Effect.fn("desktop.ipc.shell.listFileApplications")(function* (filePath) {
+    return yield* Effect.promise(() =>
+      queryNativeFileApplications(filePath, undefined, {
+        electron: createElectronNativeFileHooks(),
+      }).catch(() => []),
+    );
+  }),
+});
+
+export const shellGetDefaultBrowserInfo = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SHELL_GET_DEFAULT_BROWSER_INFO_CHANNEL,
+  payload: DesktopGetDefaultBrowserInfoInputSchema,
+  result: Schema.NullOr(DesktopDefaultBrowserInfoSchema),
+  handler: Effect.fn("desktop.ipc.shell.getDefaultBrowserInfo")(function* (options) {
+    return yield* Effect.promise(() =>
+      queryNativeDefaultBrowserInfo(options, {
+        electron: createElectronNativeFileHooks(),
+      }).catch(() => null),
+    );
+  }),
+});
+
+export const shellOpenWithApplication = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SHELL_OPEN_WITH_APPLICATION_CHANNEL,
+  payload: DesktopOpenWithApplicationInputSchema,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.shell.openWithApplication")(function* ({
+    filePath,
+    application,
+  }) {
+    return yield* Effect.promise(() =>
+      launchNativeWithApplication(filePath, application ?? null, {
+        electron: createElectronNativeFileHooks(),
+      }).catch(() => false),
+    );
+  }),
+});
+
+export const shellSaveFileAs = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SHELL_SAVE_FILE_AS_CHANNEL,
+  payload: DesktopSaveFileAsInputSchema,
+  result: DesktopSaveFileAsResultSchema,
+  handler: Effect.fn("desktop.ipc.shell.saveFileAs")(function* ({ sourcePath, suggestedName }) {
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
+    const owner = Option.getOrUndefined(yield* electronWindow.focusedMainOrFirst);
+    return yield* Effect.promise(() =>
+      saveNativeFileAs(sourcePath, suggestedName ?? null, {
+        electron: createElectronNativeFileHooks(owner),
+      }),
+    );
+  }),
+});
+
+export const shellShowItemInFolder = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SHELL_SHOW_ITEM_IN_FOLDER_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.shell.showItemInFolder")(function* (filePath) {
+    return yield* Effect.promise(() =>
+      revealNativeItemInFolder(filePath, {
+        electron: createElectronNativeFileHooks(),
+      }).catch(() => false),
+    );
+  }),
 });

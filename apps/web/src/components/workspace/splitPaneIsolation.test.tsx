@@ -24,6 +24,7 @@ import {
   resolveSplitRouteOwnership,
 } from "./splitPaneIsolation.logic";
 import { launchSecondaryPaneAgentDraft } from "./WorkspaceSplitContainer";
+import { resolveSplitPaneFocusRightPanelAction } from "./WorkspaceSplitRightPanelDock";
 import type { QuickLaunchAgentOption } from "./workspaceQuickLaunch.logic";
 import { PrismuxStageFrame, WorkspaceSplitPaneContext } from "./WorkspaceTopbarPortalContext";
 import { DEFAULT_PRIMARY_PANE_ID, useWorkspaceTabsStore } from "./workspaceTabsStore";
@@ -790,6 +791,111 @@ describe("Track #9: Split-pane thread, model, overview & right sidebar isolation
         </WorkspaceSplitPaneContext.Provider>,
       );
       expect(splitPaneMarkup).toContain('data-pmx-split-flat="1"');
+    });
+
+    it("M9: never resurrects a user-closed agent-aux surface when switching split pane focus", () => {
+      const auxSurface = {
+        id: "agent-aux" as const,
+        kind: "agent-aux" as const,
+        title: "智能体协同",
+        auxKind: "provider-subagents" as const,
+      };
+      const filesSurface = { id: "files" as const, kind: "files" as const };
+      const diffSurface = { id: "diff" as const, kind: "diff" as const };
+      const terminalSurface = {
+        id: "terminal:term-1" as const,
+        kind: "terminal" as const,
+        resourceId: "term-1",
+        terminalIds: ["term-1"],
+        activeTerminalId: "term-1",
+      };
+
+      // Case 1: Target thread ONLY had agent-aux which user closed; previous pane had non-portable terminal -> noop (never show!)
+      expect(
+        resolveSplitPaneFocusRightPanelAction({
+          previousSurface: terminalSurface,
+          nextState: {
+            isOpen: false,
+            activeSurfaceId: "agent-aux",
+            surfaces: [auxSurface],
+            agentAuxUserClosed: true,
+            dismissedAgentAuxEntityIds: ["acp-delegated:sub-1"],
+          },
+          nextActiveSurface: null,
+          nextIsServerThread: true,
+          nextHasProject: true,
+          nextDiffAvailable: true,
+        }),
+      ).toEqual({ type: "noop" });
+
+      // Case 2: Target thread ONLY had user-closed agent-aux; previous pane had portable diff -> follows diff, never resurrects agent-aux
+      expect(
+        resolveSplitPaneFocusRightPanelAction({
+          previousSurface: diffSurface,
+          nextState: {
+            isOpen: false,
+            activeSurfaceId: "agent-aux",
+            surfaces: [auxSurface],
+            agentAuxUserClosed: true,
+            dismissedAgentAuxEntityIds: ["acp-delegated:sub-1"],
+          },
+          nextActiveSurface: null,
+          nextIsServerThread: true,
+          nextHasProject: true,
+          nextDiffAvailable: true,
+        }),
+      ).toEqual({ type: "open", kind: "diff" });
+
+      // Case 3: Target thread had [agent-aux, files] collapsed while agent-aux was active -> activates safe files tab instead of agent-aux
+      expect(
+        resolveSplitPaneFocusRightPanelAction({
+          previousSurface: diffSurface,
+          nextState: {
+            isOpen: false,
+            activeSurfaceId: "agent-aux",
+            surfaces: [auxSurface, filesSurface],
+            agentAuxUserClosed: true,
+            dismissedAgentAuxEntityIds: ["acp-delegated:sub-1"],
+          },
+          nextActiveSurface: null,
+          nextIsServerThread: true,
+          nextHasProject: true,
+          nextDiffAvailable: true,
+        }),
+      ).toEqual({ type: "activate", surfaceId: "files" });
+
+      // Case 4: Previous pane had agent-aux open, switching to another thread whose agent-aux was user-closed -> noop
+      expect(
+        resolveSplitPaneFocusRightPanelAction({
+          previousSurface: auxSurface,
+          nextState: {
+            isOpen: false,
+            activeSurfaceId: "agent-aux",
+            surfaces: [auxSurface],
+            agentAuxUserClosed: true,
+          },
+          nextActiveSurface: null,
+          nextIsServerThread: true,
+          nextHasProject: true,
+          nextDiffAvailable: true,
+        }),
+      ).toEqual({ type: "noop" });
+
+      // Case 5: Target thread has actively open agent-aux that user did NOT close -> keeps it cleanly
+      expect(
+        resolveSplitPaneFocusRightPanelAction({
+          previousSurface: diffSurface,
+          nextState: {
+            isOpen: true,
+            activeSurfaceId: "agent-aux",
+            surfaces: [auxSurface],
+          },
+          nextActiveSurface: auxSurface,
+          nextIsServerThread: true,
+          nextHasProject: true,
+          nextDiffAvailable: true,
+        }),
+      ).toEqual({ type: "keep" });
     });
   });
 });

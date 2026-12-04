@@ -496,6 +496,10 @@ export function normalizeThinkingIndicatorConfig(
   );
   const pixelCrisp =
     typeof src.pixelCrisp === "boolean" ? src.pixelCrisp : Boolean(base.pixelCrisp);
+  const phraseRotation =
+    typeof src.phraseRotation === "boolean"
+      ? src.phraseRotation
+      : (base.phraseRotation ?? true);
   const revision = sanitizeThinkingRevision(src.revision, base.revision);
   const width = sanitizeNonNegInt(src.width, base.width, 4096);
   const height = sanitizeNonNegInt(src.height, base.height, 4096);
@@ -535,6 +539,7 @@ export function normalizeThinkingIndicatorConfig(
     mode,
     displaySizePx,
     pixelCrisp,
+    phraseRotation,
     revision,
     width,
     height,

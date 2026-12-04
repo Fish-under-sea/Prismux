@@ -6,25 +6,34 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@prismux/client-runtime/state/runtime";
-import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@prismux/core-contracts";
-import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
+import type {
+  ContextMenuSource,
+  DesktopFileApplication,
+  EnvironmentId,
+  ScopedThreadRef,
+} from "@prismux/core-contracts";
+import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useGT } from "gt-react";
 import { Code2Icon, FileTextIcon, FolderIcon } from "lucide-react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
-import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
 import { shouldOpenMarkdownFileLinkInEditor } from "../../markdown-links";
 import type { markdownFileCopyPaths } from "../../markdownFileHostPath";
 import { documentChipKindForFileName } from "../../pierre-icons";
+import { useFloatingWindowStore } from "../../prismux/floatingWindowStore";
 import { ContextChip } from "../ContextChip";
+import {
+  DshResourceContextMenu,
+  prepareFileContextMenuApplications,
+  readDesktopShellBridge,
+} from "../prismux/DshResourceContextMenu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useSharedTooltip, withSharedTooltip } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { FileTagChipContent } from "./FileTagChip";
 import {
   hasMarkdownFilePrimaryAction,
-  markdownFileCopyMenuItems,
   shouldUseMarkdownFileBrowserPrimaryAction,
 } from "./MarkdownFileLink.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
@@ -35,6 +44,8 @@ interface MarkdownFileLinkProps {
   href: string;
   targetPath: string;
   iconPath: string;
+  cwd?: string | undefined;
+  canUseShellActions?: boolean | undefined;
   isAppBundle?: boolean;
   workspaceRelativePath: string | null;
   panelPath: string | null;
@@ -45,6 +56,9 @@ interface MarkdownFileLinkProps {
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenInPanel: (panelPath: string, line: number | undefined) => void;
+  onOpenInFloat?: (() => void) | undefined;
+  resolveAbsolutePath?: (() => Promise<string>) | undefined;
+  onCanOperateHostCheck?: (() => boolean) | undefined;
   resolveDragPath: () => Promise<string>;
   resolveCopyPaths: () => Promise<ReturnType<typeof markdownFileCopyPaths>>;
   openInEditorMenuLabel: string;
@@ -156,8 +170,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   href,
   targetPath,
   iconPath,
+  cwd,
+  canUseShellActions,
   isAppBundle = false,
-  workspaceRelativePath,
+  workspaceRelativePath: _workspaceRelativePath,
   panelPath,
   line,
   label,
@@ -166,6 +182,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   threadRef,
   onOpen,
   onOpenInPanel,
+  onOpenInFloat,
+  resolveAbsolutePath,
+  onCanOperateHostCheck,
   openInEditorMenuLabel,
   onOpenInBrowser,
   onOpenMedia,
@@ -176,6 +195,22 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 }: MarkdownFileLinkProps) {
   const gt = useGT();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
+  const menuAbortRef = useRef<AbortController | null>(null);
+  const [contextMenuState, setContextMenuState] = useState<{
+    readonly position: { readonly x: number; readonly y: number };
+    readonly source: ContextMenuSource;
+    readonly filePathForApps: string;
+    readonly initialApplications: readonly DesktopFileApplication[];
+    readonly pendingApplications: Promise<readonly DesktopFileApplication[]> | null;
+  } | null>(null);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- aborts in-flight native file-association query on unmount
+  useEffect(
+    () => () => {
+      menuAbortRef.current?.abort();
+    },
+    [],
+  );
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
@@ -328,75 +363,190 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
             }),
           ])
         : value.then((text) => navigator.clipboard.writeText(text));
-    void Promise.all([write, value]).catch((error) => {
-      reportMarkdownActionFailure(
-        { operation: "copy-file-path", target: targetPath, copyTarget: title },
-        error,
-      );
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: failureTitle,
-          description: error instanceof Error ? error.message : gt("An error occurred."),
-        }),
-      );
-    });
+    void Promise.all([write, value]).then(
+      () => {
+        toastManager.add(
+          stackedThreadToast({
+            type: "success",
+            // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux-native Chinese toast aligned with DSH file menu
+            title: "已复制文件路径",
+          }),
+        );
+      },
+      (error) => {
+        reportMarkdownActionFailure(
+          { operation: "copy-file-path", target: targetPath, copyTarget: title },
+          error,
+        );
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: failureTitle,
+            description: error instanceof Error ? error.message : gt("An error occurred."),
+          }),
+        );
+      },
+    );
+  };
+
+  const canOperateHostNow = () => {
+    if (canUseShellActions === false) return false;
+    if (onCanOperateHostCheck && !onCanOperateHostCheck()) return false;
+    return true;
+  };
+
+  const resolveHostFilePath = async (): Promise<string> => {
+    if (resolveAbsolutePath) {
+      return resolveAbsolutePath();
+    }
+    const copyPaths = await resolveCopyPaths();
+    return copyPaths.fullPath;
+  };
+
+  const handleOpenInFloatWindow = () => {
+    if (onOpenInFloat) {
+      onOpenInFloat();
+      return;
+    }
+    void (async () => {
+      const fullPath = await resolveHostFilePath().catch(() => targetPath);
+      useFloatingWindowStore.getState().openFile({
+        filePath: panelPath ?? targetPath,
+        absolutePath: fullPath,
+        title: label,
+        line,
+        threadRef,
+        environmentId: environmentId ?? undefined,
+        cwd,
+      });
+    })();
+  };
+
+  const handleOpenWithNativeApp = (applicationId: string | null) => {
+    if (!canOperateHostNow()) return;
+    void (async () => {
+      const bridge = readDesktopShellBridge();
+      if (bridge && canUseShellActions !== false) {
+        try {
+          const fullPath = await resolveHostFilePath();
+          if (!canOperateHostNow()) return;
+          const opened = await bridge.openWithApplication(fullPath, applicationId);
+          if (opened) return;
+        } catch (cause) {
+          reportMarkdownActionFailure(
+            { operation: "open-file-in-editor", target: targetPath },
+            cause,
+          );
+        }
+      }
+      if (!canOperateHostNow()) return;
+      if (onOpen) {
+        handleOpenInEditor();
+      } else {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt("Unable to open file"),
+            // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux-native Chinese toast aligned with DSH file menu
+            description: "当前环境暂不支持使用外部应用打开此文件。",
+          }),
+        );
+      }
+    })();
+  };
+
+  const handleRevealNativeOrFallback = () => {
+    if (!canOperateHostNow()) return;
+    void (async () => {
+      const bridge = readDesktopShellBridge();
+      if (bridge && canUseShellActions !== false) {
+        try {
+          const fullPath = await resolveHostFilePath();
+          if (!canOperateHostNow()) return;
+          const revealed = await bridge.showItemInFolder(fullPath);
+          if (revealed) return;
+        } catch (cause) {
+          reportMarkdownActionFailure(
+            { operation: "reveal-file-in-file-manager", target: targetPath },
+            cause,
+          );
+        }
+      }
+      if (!canOperateHostNow()) return;
+      handleRevealInFileManager();
+    })();
+  };
+
+  const handleSaveFileAs = () => {
+    if (!canOperateHostNow()) return;
+    void (async () => {
+      const bridge = readDesktopShellBridge();
+      if (!bridge) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "info",
+            // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux-native Chinese toast aligned with DSH file menu
+            title: "请在桌面端另存为",
+            // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux-native Chinese toast aligned with DSH file menu
+            description: "浏览器环境暂不支持直接另存为本地文件。",
+          }),
+        );
+        return;
+      }
+      try {
+        const fullPath = await resolveHostFilePath();
+        if (!canOperateHostNow()) return;
+        const suggestedName = fullPath.replaceAll("\\", "/").split("/").pop() || label || "file";
+        const result = await bridge.saveFileAs(fullPath, suggestedName);
+        if (result.status === "saved") {
+          toastManager.add(
+            stackedThreadToast({
+              type: "success",
+              // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux-native Chinese toast aligned with DSH file menu
+              title: "文件已保存",
+              description: result.savedPath ?? undefined,
+            }),
+          );
+        }
+      } catch (cause) {
+        reportMarkdownActionFailure({ operation: "save-file-as", target: targetPath }, cause);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux-native Chinese toast aligned with DSH file menu
+            title: "另存为失败",
+            description:
+              // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux-native Chinese toast aligned with DSH file menu
+              cause instanceof Error ? cause.message : "请检查文件路径后重试。",
+          }),
+        );
+      }
+    })();
   };
 
   const showFileContextMenu = async (
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => {
-    const api = readLocalApi();
-    if (!api) return;
+    menuAbortRef.current?.abort();
+    const controller = new AbortController();
+    menuAbortRef.current = controller;
 
-    try {
-      const copyItems = markdownFileCopyMenuItems({ targetPath, workspaceRelativePath });
-      const clicked = await api.contextMenu.show(
-        [
-          ...(onOpenMedia ? ([{ id: "preview-media", label: gt("Preview media") }] as const) : []),
-          ...(onOpen ? ([{ id: "open", label: openInEditorMenuLabel }] as const) : []),
-          ...(onOpenInBrowser
-            ? ([{ id: "open-in-browser", label: gt("Open in integrated browser") }] as const)
-            : []),
-          ...(onReveal && revealLabel ? ([{ id: "reveal", label: revealLabel }] as const) : []),
-          ...copyItems.map(({ id, label }) => ({ id, label })),
-        ] as const,
-        position,
-        source,
-      );
+    const appLookupPath = iconPath || targetPath;
+    const prepared = canOperateHostNow()
+      ? await prepareFileContextMenuApplications(appLookupPath, {
+          signal: controller.signal,
+        })
+      : { initialApps: [] as readonly DesktopFileApplication[], pending: null };
+    if (controller.signal.aborted) return;
 
-      if (clicked === "preview-media") {
-        onOpenMedia?.();
-        return;
-      }
-      if (clicked === "open") {
-        handleOpenInEditor();
-        return;
-      }
-      if (clicked === "open-in-browser") {
-        handleOpenInBrowser();
-        return;
-      }
-      if (clicked === "reveal") {
-        handleRevealInFileManager();
-        return;
-      }
-      if (clicked === "copy-relative" || clicked === "copy-full") {
-        handleCopy(
-          () =>
-            resolveCopyPaths().then((paths) =>
-              clicked === "copy-relative" ? paths.relativePath : paths.fullPath,
-            ),
-          clicked === "copy-relative" ? "Relative path" : "Full path",
-        );
-      }
-    } catch (cause) {
-      reportMarkdownActionFailure(
-        { operation: "show-file-context-menu", target: targetPath },
-        cause,
-      );
-    }
+    setContextMenuState({
+      position,
+      source,
+      filePathForApps: appLookupPath,
+      initialApplications: prepared.initialApps,
+      pendingApplications: prepared.pending,
+    });
   };
 
   const handleContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
@@ -501,14 +651,65 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       />
     </ContextChip>
   );
-  if (sharedTooltip) return withSharedTooltip(chip, sharedTooltip);
+  const hostShellAllowed = canUseShellActions !== false;
+  const hasDesktopShell = Boolean(readDesktopShellBridge());
+  const canOpenSidebarItem = canOpenInPanel || onOpenMedia !== undefined || canOpenInBrowser;
+  const canRevealItem = hostShellAllowed && (hasDesktopShell || onReveal !== undefined);
+  const canOpenWithItem = hostShellAllowed && (hasDesktopShell || onOpen !== undefined);
+  const canSaveAsItem = hostShellAllowed;
+
+  const contextMenuOverlay = contextMenuState ? (
+    <DshResourceContextMenu
+      kind="file"
+      position={contextMenuState.position}
+      source={contextMenuState.source}
+      filePath={contextMenuState.filePathForApps}
+      initialApplications={contextMenuState.initialApplications}
+      pendingApplications={contextMenuState.pendingApplications}
+      canOpenInSidebar={canOpenSidebarItem}
+      canOpenInFloat={Boolean(panelPath || targetPath)}
+      canReveal={canRevealItem}
+      canOpenWithApp={canOpenWithItem}
+      canSaveAs={canSaveAsItem}
+      revealLabel={revealLabel}
+      // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux-native Chinese DSH file menu fallback label
+      fallbackOpenLabel={onOpen && !hasDesktopShell ? openInEditorMenuLabel : "用默认应用打开"}
+      onOpenInSidebar={() => {
+        if (useBrowserPrimaryAction && onOpenInBrowser) {
+          handleOpenInBrowser();
+        } else {
+          handleOpenInFilePreview();
+        }
+      }}
+      onOpenInFloat={handleOpenInFloatWindow}
+      onReveal={handleRevealNativeOrFallback}
+      onOpenWithApplication={handleOpenWithNativeApp}
+      onCopyPath={() =>
+        handleCopy(() => resolveCopyPaths().then((paths) => paths.fullPath), "Full path")
+      }
+      onSaveAs={handleSaveFileAs}
+      onClose={() => setContextMenuState(null)}
+    />
+  ) : null;
+
+  if (sharedTooltip) {
+    return (
+      <>
+        {withSharedTooltip(chip, sharedTooltip)}
+        {contextMenuOverlay}
+      </>
+    );
+  }
   return (
-    <Tooltip>
-      <TooltipTrigger render={chip} />
-      <TooltipPopup side="top" variant="code" className="pointer-events-auto">
-        {tooltipContent}
-      </TooltipPopup>
-    </Tooltip>
+    <>
+      <Tooltip>
+        <TooltipTrigger render={chip} />
+        <TooltipPopup side="top" variant="code" className="pointer-events-auto">
+          {tooltipContent}
+        </TooltipPopup>
+      </Tooltip>
+      {contextMenuOverlay}
+    </>
   );
 }, areMarkdownFileLinkPropsEqual);
 
@@ -520,6 +721,8 @@ function areMarkdownFileLinkPropsEqual(
     previous.href === next.href &&
     previous.targetPath === next.targetPath &&
     previous.iconPath === next.iconPath &&
+    previous.cwd === next.cwd &&
+    previous.canUseShellActions === next.canUseShellActions &&
     previous.environmentId === next.environmentId &&
     previous.workspaceRelativePath === next.workspaceRelativePath &&
     previous.panelPath === next.panelPath &&
@@ -531,6 +734,9 @@ function areMarkdownFileLinkPropsEqual(
     previous.isAppBundle === next.isAppBundle &&
     previous.onOpen === next.onOpen &&
     previous.onOpenInPanel === next.onOpenInPanel &&
+    previous.onOpenInFloat === next.onOpenInFloat &&
+    previous.resolveAbsolutePath === next.resolveAbsolutePath &&
+    previous.onCanOperateHostCheck === next.onCanOperateHostCheck &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
     previous.onOpenInBrowser === next.onOpenInBrowser &&
     previous.onOpenMedia === next.onOpenMedia &&

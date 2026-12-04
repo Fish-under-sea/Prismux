@@ -188,6 +188,25 @@ export {
 } from './BootSplashCard.js';
 
 export {
+  DEFAULT_THINKING_PHRASE_EN,
+  DEFAULT_THINKING_PHRASE_ZH,
+  THINKING_PHRASES,
+  THINKING_PHRASE_ROTATION_INTERVAL_MS,
+  advanceThinkingPhraseRotator,
+  createThinkingPhraseRotator,
+  createThinkingPhraseRotatorState,
+  getDefaultThinkingPhrase,
+  getThinkingPhraseText,
+  pickNextThinkingPhraseIndex,
+  resolveThinkingPhraseLocale,
+  stepThinkingPhrasePrng,
+  type ThinkingPhraseEntry,
+  type ThinkingPhraseLocale,
+  type ThinkingPhraseRotator,
+  type ThinkingPhraseRotatorState,
+} from './thinkingPhrases.js';
+
+export {
   ThinkingIndicatorCard,
   type ThinkingGifResolvedUrls,
   type ThinkingIndicatorCardProps,

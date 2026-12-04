@@ -15,6 +15,7 @@ const { fileURLToPath } = NodeURL;
 import {
   DEFAULT_APPEARANCE_CONFIG,
   DEFAULT_REASONING_SLIDER_CONFIG,
+  DEFAULT_THINKING_INDICATOR_CONFIG,
   DEFAULT_TYPOGRAPHY_FALLBACKS,
   GLASS_PRESETS,
   GLASS_THEME_BASE_IDS,
@@ -64,6 +65,7 @@ import {
   countCustomizedGlassZones,
   normalizeAppearanceConfig,
   normalizeReasoningSliderConfig,
+  normalizeThinkingIndicatorConfig,
   resetAllGlassZones,
   resetGlassZone,
   resolveAppearanceRuntime,
@@ -85,6 +87,19 @@ import {
   ThemePaletteCard,
   ThinkingIndicatorCard,
 } from "../AppearanceHeroAndCards.js";
+import {
+  DEFAULT_THINKING_PHRASE_EN,
+  DEFAULT_THINKING_PHRASE_ZH,
+  THINKING_PHRASES,
+  THINKING_PHRASE_ROTATION_INTERVAL_MS,
+  advanceThinkingPhraseRotator,
+  createThinkingPhraseRotator,
+  createThinkingPhraseRotatorState,
+  getDefaultThinkingPhrase,
+  getThinkingPhraseText,
+  pickNextThinkingPhraseIndex,
+  resolveThinkingPhraseLocale,
+} from "../thinkingPhrases.js";
 import {
   exportWbThemeSnapshot,
   importWbThemeSnapshot,
@@ -5621,7 +5636,18 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
     ] as const) {
       assert.ok(html.includes('data-pmx-thinking-indicator-section="1"'), `${label} missing section`);
       assert.ok(html.includes('data-pmx-thinking-preview-bar="1"'), `${label} missing preview bar`);
-      assert.ok(html.includes("正在处理，用时"), `${label} missing preview status text`);
+      assert.ok(
+        html.includes('data-pmx-thinking-preview-phrase="1"'),
+        `${label} missing rotating preview phrase node`,
+      );
+      assert.ok(
+        html.replace(/<[^>]+>/g, "").includes("正在处理，用时"),
+        `${label} missing preview status text`,
+      );
+      assert.ok(
+        html.includes('data-pmx-thinking-phrase-rotation="1"'),
+        `${label} missing playful phrase rotation toggle`,
+      );
       assert.ok(
         html.includes('media="(prefers-reduced-motion: reduce)"'),
         `${label} missing reduced-motion <source>`,
@@ -5913,5 +5939,114 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       cardsCss,
       /\.pmx-appearance\s+\.pmx-switch\[data-checked="1"\]\s+\.pmx-switch-thumb[\s\S]*?background:\s*#ffffff;[\s\S]*?border-color:\s*rgba\(0,\s*0,\s*0,\s*0\.08\);[\s\S]*?box-shadow:\s*0 1px 3px rgba\(0,\s*0,\s*0,\s*0\.38\)/,
     );
+  });
+
+  it("M5: exposes 30 bilingual thinking phrases with deterministic non-repeating rotator and persists phraseRotation preference", () => {
+    assert.ok(THINKING_PHRASES.length >= 28 && THINKING_PHRASES.length <= 36);
+    assert.equal(THINKING_PHRASE_ROTATION_INTERVAL_MS, 4500);
+    assert.equal(THINKING_PHRASES[0]?.zh, DEFAULT_THINKING_PHRASE_ZH);
+    assert.equal(THINKING_PHRASES[0]?.en, DEFAULT_THINKING_PHRASE_EN);
+    assert.equal(getDefaultThinkingPhrase("zh-CN"), "正在处理");
+    assert.equal(getDefaultThinkingPhrase("en-US"), "Working");
+    assert.equal(resolveThinkingPhraseLocale("zh-Hans"), "zh");
+    assert.equal(resolveThinkingPhraseLocale("en-GB"), "en");
+
+    // Every entry has distinct non-empty zh/en strings and unique ids
+    const seenIds = new Set<string>();
+    const seenZh = new Set<string>();
+    const seenEn = new Set<string>();
+    for (const entry of THINKING_PHRASES) {
+      assert.ok(entry.id.trim().length > 0);
+      assert.ok(entry.zh.trim().length > 0);
+      assert.ok(entry.en.trim().length > 0);
+      assert.equal(seenIds.has(entry.id), false, `duplicate phrase id: ${entry.id}`);
+      assert.equal(seenZh.has(entry.zh), false, `duplicate zh phrase: ${entry.zh}`);
+      assert.equal(seenEn.has(entry.en), false, `duplicate en phrase: ${entry.en}`);
+      seenIds.add(entry.id);
+      seenZh.add(entry.zh);
+      seenEn.add(entry.en);
+    }
+
+    // Pure deterministic seeded rotator starts at index 0 and never repeats consecutively across 500 steps
+    let stateA = createThinkingPhraseRotatorState(20261204);
+    let stateB = createThinkingPhraseRotatorState(20261204);
+    assert.equal(stateA.index, 0);
+    assert.equal(getThinkingPhraseText(stateA.index, "zh"), "正在处理");
+    const visited = new Set<number>([stateA.index]);
+
+    for (let step = 0; step < 500; step += 1) {
+      const prevIndex = stateA.index;
+      stateA = advanceThinkingPhraseRotator(stateA);
+      stateB = advanceThinkingPhraseRotator(stateB);
+      assert.equal(stateA.index, stateB.index, "same seed must produce identical sequence");
+      assert.equal(stateA.seed, stateB.seed);
+      assert.notEqual(stateA.index, prevIndex, `adjacent repeat at step ${step}`);
+      assert.ok(stateA.index >= 0 && stateA.index < THINKING_PHRASES.length);
+      visited.add(stateA.index);
+    }
+    assert.ok(visited.size >= 20, "rotator should cover a wide variety of phrases");
+
+    // Stateful convenience wrapper mirrors deterministic non-repeating behavior
+    const rotZh = createThinkingPhraseRotator({ seed: 42, locale: "zh" });
+    const rotEn = createThinkingPhraseRotator({ seed: 42, locale: "en" });
+    assert.equal(rotZh.current(), "正在处理");
+    assert.equal(rotEn.current(), "Working");
+    let prevZh = rotZh.current();
+    for (let i = 0; i < 40; i += 1) {
+      const nextZh = rotZh.next();
+      const nextEn = rotEn.next();
+      assert.notEqual(nextZh, prevZh);
+      assert.equal(rotZh.currentIndex(), rotEn.currentIndex());
+      assert.equal(nextEn, getThinkingPhraseText(rotEn.currentIndex(), "en"));
+      prevZh = nextZh;
+    }
+
+    // Small pool edge cases (poolLength <= 1 or 2)
+    assert.equal(pickNextThinkingPhraseIndex(0, 7, 1).index, 0);
+    assert.equal(pickNextThinkingPhraseIndex(0, 7, 2).index, 1);
+    assert.equal(pickNextThinkingPhraseIndex(1, 7, 2).index, 0);
+
+    // Config normalization defaults phraseRotation to true and preserves explicit false
+    assert.equal(DEFAULT_THINKING_INDICATOR_CONFIG.phraseRotation, true);
+    assert.equal(normalizeThinkingIndicatorConfig(undefined).phraseRotation, true);
+    assert.equal(normalizeThinkingIndicatorConfig({ phraseRotation: false }).phraseRotation, false);
+    assert.equal(normalizeThinkingIndicatorConfig({ phraseRotation: true }).phraseRotation, true);
+
+    // .wb-theme export/import preserves phraseRotation preference cleanly
+    const disabledCfg = normalizeAppearanceConfig({
+      thinkingIndicator: { phraseRotation: false },
+    });
+    const exported = exportWbThemeSnapshot(disabledCfg, { name: "Quiet Thinking" });
+    assert.equal(exported.appearance.thinkingIndicator.phraseRotation, false);
+    const imported = importWbThemeSnapshot(JSON.stringify(exported));
+    assert.equal(imported.ok, true);
+    if (imported.ok) {
+      assert.equal(imported.snapshot.appearance.thinkingIndicator.phraseRotation, false);
+    }
+
+    // ThinkingIndicatorCard reflects phraseRotation toggle state in both default and disabled modes
+    const noop = () => {};
+    const htmlOn = renderToStaticMarkup(
+      createElement(ThinkingIndicatorCard, {
+        config: normalizeAppearanceConfig({ thinkingIndicator: { phraseRotation: true } }),
+        onChange: noop,
+      }),
+    );
+    const htmlOff = renderToStaticMarkup(
+      createElement(ThinkingIndicatorCard, {
+        config: disabledCfg,
+        onChange: noop,
+      }),
+    );
+    assert.match(
+      htmlOn,
+      /<button[^>]*role="switch"[^>]*aria-checked="true"[^>]*data-pmx-thinking-phrase-rotation="1"[^>]*data-checked="1"/,
+    );
+    assert.match(
+      htmlOff,
+      /<button[^>]*role="switch"[^>]*aria-checked="false"[^>]*data-pmx-thinking-phrase-rotation="1"[^>]*data-checked="0"/,
+    );
+    assert.ok(htmlOn.includes('data-phrase-rotation="on"'));
+    assert.ok(htmlOff.includes('data-phrase-rotation="off"'));
   });
 });

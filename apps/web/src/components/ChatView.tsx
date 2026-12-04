@@ -342,6 +342,9 @@ import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
+import { FloatingResourceWindowHost } from "./prismux/FloatingResourceWindowHost";
+import { openUrlInPreview } from "../browser/openFileInPreview";
+import { previewEnvironment } from "../state/preview";
 import {
   BranchRestoreConfirmHost,
   DeviceSetupDialogHost,
@@ -598,6 +601,9 @@ export default function ChatView(props: ChatViewProps) {
   });
   const loadEarlierThreadHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
     label: "load earlier thread history",
+    reportFailure: false,
+  });
+  const openFloatingPreviewUrl = useAtomCommand(previewEnvironment.open, {
     reportFailure: false,
   });
   const { environments } = useEnvironments();
@@ -5153,6 +5159,27 @@ export default function ChatView(props: ChatViewProps) {
       {ownsRightPanel ? <LinkPullRequestDialogHost /> : null}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost threadKey={routeThreadKey} />
+      {ownsGlobalSideEffects ? (
+        <FloatingResourceWindowHost
+          environmentId={activeThread.environmentId}
+          threadRef={activeThreadRef}
+          cwd={activeWorkspaceRoot}
+          projectName={activeProject?.title ?? null}
+          projectId={activeProject?.id}
+          composerDraftTarget={composerDraftTarget}
+          keybindings={keybindings}
+          availableEditors={availableEditors}
+          workspaceMutationId={workspaceMutationId}
+          onDockUrl={(floatingWin) => {
+            if (!activeThreadRef || !floatingWin.url) return;
+            void openUrlInPreview({
+              threadRef: activeThreadRef,
+              url: floatingWin.url,
+              openPreview: openFloatingPreviewUrl,
+            });
+          }}
+        />
+      ) : null}
     </div>
   );
   return (

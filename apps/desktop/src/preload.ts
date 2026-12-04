@@ -377,6 +377,24 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL, url),
   startFileDrag: (input) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, input),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
+  shell: {
+    listFileApplications: (filePath: string) =>
+      ipcRenderer.invoke(IpcChannels.SHELL_LIST_FILE_APPLICATIONS_CHANNEL, filePath),
+    getDefaultBrowserInfo: (options) =>
+      ipcRenderer.invoke(IpcChannels.SHELL_GET_DEFAULT_BROWSER_INFO_CHANNEL, options),
+    openWithApplication: (filePath: string, application) =>
+      ipcRenderer.invoke(IpcChannels.SHELL_OPEN_WITH_APPLICATION_CHANNEL, {
+        filePath,
+        ...(application === undefined ? {} : { application }),
+      }),
+    saveFileAs: (sourcePath: string, suggestedName) =>
+      ipcRenderer.invoke(IpcChannels.SHELL_SAVE_FILE_AS_CHANNEL, {
+        sourcePath,
+        ...(suggestedName === undefined ? {} : { suggestedName }),
+      }),
+    showItemInFolder: (filePath: string) =>
+      ipcRenderer.invoke(IpcChannels.SHELL_SHOW_ITEM_IN_FOLDER_CHANNEL, filePath),
+  },
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   checkSystemPermission: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),

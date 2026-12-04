@@ -155,6 +155,12 @@ export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
 
+export const SHELL_LIST_FILE_APPLICATIONS_CHANNEL = "desktop:shell-list-file-applications";
+export const SHELL_GET_DEFAULT_BROWSER_INFO_CHANNEL = "desktop:shell-get-default-browser-info";
+export const SHELL_OPEN_WITH_APPLICATION_CHANNEL = "desktop:shell-open-with-application";
+export const SHELL_SAVE_FILE_AS_CHANNEL = "desktop:shell-save-file-as";
+export const SHELL_SHOW_ITEM_IN_FOLDER_CHANNEL = "desktop:shell-show-item-in-folder";
+
 export const PRISMUX_GET_DAEMON_INFO_CHANNEL = "desktop:prismux:get-daemon-info";
 export const PRISMUX_GET_WINDOW_OCCLUSION_CHANNEL = "desktop:prismux:get-window-occlusion";
 export const PRISMUX_WINDOW_OCCLUSION_CHANNEL = "desktop:prismux:window-occlusion";

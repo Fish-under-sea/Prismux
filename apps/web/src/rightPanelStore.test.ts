@@ -7,8 +7,10 @@ import { linkedThreadTitle } from "./linkedThreadSurface";
 import { reopenClosedView } from "./reopenClosedView";
 import {
   DEFAULT_RIGHT_PANEL_ACTIVITY_ORDER,
+  MAX_DISMISSED_AGENT_AUX_ENTITY_IDS,
   hostRightPanel,
   loadRightPanelActivityOrder,
+  mergeDismissedAgentAuxEntityIds,
   migratePersistedRightPanelState,
   pullRequestSurface,
   pullRequestSurfaceId,
@@ -30,6 +32,7 @@ beforeEach(() => {
     threadPanelVisibilityByThreadKey: {},
     userActionRevisionByThreadKey: {},
     closeRevisionByThreadKey: {},
+    knownAgentAuxEntityIdsByThreadKey: {},
   });
 });
 
@@ -1608,5 +1611,133 @@ describe("rightPanelStore", () => {
         providerBrand: "dsh",
       },
     ]);
+  });
+
+  it("M9: persists per-thread dismissedAgentAuxEntityIds (FIFO dedup, capped at 200) and agentAuxUserClosed across all close/switch/collapse paths & reloads", () => {
+    // 1. FIFO deduplication and 200-item cap
+    const overflow = mergeDismissedAgentAuxEntityIds(
+      ["e-0", "e-1", "e-1", "  "],
+      Array.from({ length: 210 }, (_, idx) => `e-${idx}`),
+    );
+    expect(overflow).toHaveLength(MAX_DISMISSED_AGENT_AUX_ENTITY_IDS);
+    expect(overflow[0]).toBe("e-10");
+    expect(overflow.at(-1)).toBe("e-209");
+
+    // 2. Closing via tab X, switching to another panel, or collapsing via hotkey all snapshot known entities
+    const dismissPaths: ReadonlyArray<{
+      readonly name: string;
+      readonly dismiss: () => void;
+    }> = [
+      {
+        name: "closeSurface",
+        dismiss: () => useRightPanelStore.getState().closeSurface(refA, "agent-aux"),
+      },
+      {
+        name: "closeAllSurfaces",
+        dismiss: () => useRightPanelStore.getState().closeAllSurfaces(refA),
+      },
+      {
+        name: "closeOtherSurfaces",
+        dismiss: () => {
+          const s = useRightPanelStore.getState();
+          s.open(refA, "diff");
+          s.activateSurface(refA, "agent-aux");
+          s.closeOtherSurfaces(refA, "diff");
+        },
+      },
+      {
+        name: "switch-via-open",
+        dismiss: () => useRightPanelStore.getState().open(refA, "files"),
+      },
+      {
+        name: "collapse-via-close",
+        dismiss: () => useRightPanelStore.getState().close(refA),
+      },
+      {
+        name: "collapse-via-toggleVisibility",
+        dismiss: () => useRightPanelStore.getState().toggleVisibility(refA),
+      },
+    ];
+
+    for (const scenario of dismissPaths) {
+      useRightPanelStore.setState({
+        byThreadKey: {},
+        threadPanelVisibilityByThreadKey: {},
+        userActionRevisionByThreadKey: {},
+        closeRevisionByThreadKey: {},
+        knownAgentAuxEntityIdsByThreadKey: {},
+      });
+      const store = useRightPanelStore.getState();
+      const entityA = `acp-delegated:sub-${scenario.name}-1`;
+      const entityB = `swarm:worker-${scenario.name}-2`;
+      store.syncKnownAgentAuxEntityIds(refA, [entityA, entityB]);
+      store.openAgentAux(
+        refA,
+        {
+          title: "多智能体协同",
+          auxKind: "provider-subagents",
+          provider: "acpRegistry",
+          activeCount: 2,
+        },
+        true,
+      );
+
+      scenario.dismiss();
+
+      const stateA = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+      expect(stateA.agentAuxUserClosed, scenario.name).toBe(true);
+      expect(stateA.dismissedAgentAuxEntityIds, scenario.name).toEqual([entityA, entityB]);
+      // Other threads remain completely isolated
+      const stateB = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB);
+      expect(stateB.agentAuxUserClosed).toBeUndefined();
+      expect(stateB.dismissedAgentAuxEntityIds).toBeUndefined();
+    }
+
+    // 3. Survives JSON persistence + migration even when surfaces array becomes empty
+    useRightPanelStore.setState({
+      byThreadKey: {},
+      threadPanelVisibilityByThreadKey: {},
+      userActionRevisionByThreadKey: {},
+      closeRevisionByThreadKey: {},
+      knownAgentAuxEntityIdsByThreadKey: {},
+    });
+    const store = useRightPanelStore.getState();
+    store.syncKnownAgentAuxEntityIds(refA, ["acp-delegated:sub-persist-1"]);
+    store.openAgentAux(
+      refA,
+      {
+        title: "Persist Check",
+        auxKind: "provider-subagents",
+        provider: "acpRegistry",
+      },
+      true,
+    );
+    store.closeSurface(refA, "agent-aux");
+    const persistedRaw = JSON.parse(
+      JSON.stringify({ byThreadKey: useRightPanelStore.getState().byThreadKey }),
+    );
+    const migrated = migratePersistedRightPanelState(persistedRaw);
+    const restoredA = selectThreadRightPanelState(migrated.byThreadKey, refA);
+    expect(restoredA.isOpen).toBe(false);
+    expect(restoredA.surfaces).toEqual([]);
+    expect(restoredA.agentAuxUserClosed).toBe(true);
+    expect(restoredA.dismissedAgentAuxEntityIds).toEqual(["acp-delegated:sub-persist-1"]);
+
+    // 4. Re-opening explicitly (or for a brand-new entity) clears agentAuxUserClosed while keeping dismissed history
+    useRightPanelStore.setState(migrated);
+    useRightPanelStore.getState().openAgentAux(
+      refA,
+      {
+        title: "Persist Check",
+        auxKind: "provider-subagents",
+        provider: "acpRegistry",
+      },
+      true,
+    );
+    const reopenedA = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(reopenedA.isOpen).toBe(true);
+    expect(reopenedA.activeSurfaceId).toBe("agent-aux");
+    expect(reopenedA.agentAuxUserClosed).toBeUndefined();
+    expect(reopenedA.dismissedAgentAuxEntityIds).toEqual(["acp-delegated:sub-persist-1"]);
   });
 });

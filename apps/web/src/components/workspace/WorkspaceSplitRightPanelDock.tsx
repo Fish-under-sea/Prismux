@@ -56,6 +56,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
   type RightPanelSurface,
+  type ThreadRightPanelState,
 } from "../../rightPanelStore";
 import { useDeviceState } from "~/state/device";
 import {
@@ -111,6 +112,81 @@ import { PrismuxStageFrame } from "./WorkspaceTopbarPortalContext";
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
 const SPLIT_DOCK_WIDTH_STORAGE_KEY = "prismux:split-right-panel-width";
+
+export type SplitPaneFocusRightPanelAction =
+  | { readonly type: "keep" }
+  | { readonly type: "open-session-assets" }
+  | { readonly type: "open"; readonly kind: "diff" | "files" | "pull-requests" }
+  | { readonly type: "activate"; readonly surfaceId: string }
+  | { readonly type: "show" }
+  | { readonly type: "noop" };
+
+/**
+ * Pure transition planner when split-pane focus switches while the unified right dock is open.
+ * Strictly guarantees a user-closed `"agent-aux"` panel on the target thread is NEVER resurrected.
+ */
+export function resolveSplitPaneFocusRightPanelAction(input: {
+  readonly previousSurface: RightPanelSurface | null;
+  readonly nextState: ThreadRightPanelState;
+  readonly nextActiveSurface: RightPanelSurface | null;
+  readonly nextIsServerThread: boolean;
+  readonly nextHasProject: boolean;
+  readonly nextDiffAvailable: boolean;
+}): SplitPaneFocusRightPanelAction {
+  const {
+    previousSurface,
+    nextState,
+    nextActiveSurface,
+    nextIsServerThread,
+    nextHasProject,
+    nextDiffAvailable,
+  } = input;
+  const suppressClosedAgentAux = nextState.agentAuxUserClosed === true;
+
+  if (
+    nextState.isOpen &&
+    nextActiveSurface &&
+    nextActiveSurface.kind !== "wallpaper" &&
+    !(suppressClosedAgentAux && nextActiveSurface.kind === "agent-aux")
+  ) {
+    return { type: "keep" };
+  }
+
+  const followableSurfaces = nextState.surfaces.filter(
+    (surface) =>
+      surface.kind !== "wallpaper" && !(suppressClosedAgentAux && surface.kind === "agent-aux"),
+  );
+
+  const action = resolveFollowSurfaceKindForPaneSwitch({
+    previousSurface,
+    nextThreadHasSurfaces: followableSurfaces.length > 0,
+    nextIsServerThread,
+    nextHasProject,
+    nextDiffAvailable,
+  });
+
+  if (action === "session-assets") {
+    return { type: "open-session-assets" };
+  }
+  if (action === "diff" || action === "files" || action === "pull-requests") {
+    return { type: "open", kind: action };
+  }
+  if (action === "show-existing") {
+    if (
+      suppressClosedAgentAux &&
+      (nextState.activeSurfaceId === "agent-aux" ||
+        !followableSurfaces.some((surface) => surface.id === nextState.activeSurfaceId))
+    ) {
+      const safeFallback = followableSurfaces[0];
+      return safeFallback ? { type: "activate", surfaceId: safeFallback.id } : { type: "noop" };
+    }
+    return { type: "show" };
+  }
+  if (suppressClosedAgentAux) {
+    return { type: "noop" };
+  }
+  return action === "show-empty" ? { type: "show" } : { type: "noop" };
+}
 
 export interface WorkspaceSplitRightPanelDockProps {
   readonly focusedContext: FocusedSplitRightPanelContext;
@@ -460,25 +536,22 @@ function BoundSplitThreadRightPanel(props: {
       const store = useRightPanelStore.getState();
       const nextState = selectThreadRightPanelState(store.byThreadKey, threadRef);
       const nextActive = selectActiveRightPanelSurface(store.byThreadKey, threadRef);
-      if (!(nextState.isOpen && nextActive && nextActive.kind !== "wallpaper")) {
-        const action = resolveFollowSurfaceKindForPaneSwitch({
-          previousSurface: previous.activeSurface,
-          nextThreadHasSurfaces: nextState.surfaces.some((s) => s.kind !== "wallpaper"),
-          nextIsServerThread: isServerThread,
-          nextHasProject: activeProject !== null,
-          nextDiffAvailable: diffAvailable,
-        });
-        if (action === "session-assets") {
-          store.openSessionAssets(threadRef);
-        } else if (action === "diff") {
-          store.open(threadRef, "diff");
-        } else if (action === "files") {
-          store.open(threadRef, "files");
-        } else if (action === "pull-requests") {
-          store.open(threadRef, "pull-requests");
-        } else {
-          store.show(threadRef);
-        }
+      const plan = resolveSplitPaneFocusRightPanelAction({
+        previousSurface: previous.activeSurface,
+        nextState,
+        nextActiveSurface: nextActive,
+        nextIsServerThread: isServerThread,
+        nextHasProject: activeProject !== null,
+        nextDiffAvailable: diffAvailable,
+      });
+      if (plan.type === "open-session-assets") {
+        store.openSessionAssets(threadRef);
+      } else if (plan.type === "open") {
+        store.open(threadRef, plan.kind);
+      } else if (plan.type === "activate") {
+        store.activateSurface(threadRef, plan.surfaceId);
+      } else if (plan.type === "show") {
+        store.show(threadRef);
       }
     }
     previousSurfaceRef.current = {
@@ -743,10 +816,20 @@ function BoundSplitThreadRightPanel(props: {
     isDesktop: isElectron,
   }));
 
-  // Filter out legacy per-thread "wallpaper" surface inside split mode since wallpaper is global.
-  const threadSurfaces = rightPanelState.surfaces.filter((surface) => surface.kind !== "wallpaper");
+  // Filter out legacy per-thread "wallpaper" surface inside split mode since wallpaper is global,
+  // and never surface a user-closed "agent-aux" panel via fallback while the thread panel is closed.
+  const suppressClosedAgentAux = Boolean(
+    rightPanelState.agentAuxUserClosed &&
+      (!rightPanelState.isOpen || activeRightPanelSurface?.kind !== "agent-aux"),
+  );
+  const threadSurfaces = rightPanelState.surfaces.filter(
+    (surface) =>
+      surface.kind !== "wallpaper" && !(suppressClosedAgentAux && surface.kind === "agent-aux"),
+  );
   const effectiveActiveSurface =
-    activeRightPanelSurface && activeRightPanelSurface.kind !== "wallpaper"
+    activeRightPanelSurface &&
+    activeRightPanelSurface.kind !== "wallpaper" &&
+    !(suppressClosedAgentAux && activeRightPanelSurface.kind === "agent-aux")
       ? activeRightPanelSurface
       : (threadSurfaces[0] ?? null);
 
@@ -1018,7 +1101,17 @@ export const WorkspaceSplitRightPanelDock = memo(function WorkspaceSplitRightPan
     store.setSplitGlobalWallpaperOpen(false);
     store.setSplitDockOpen(true);
     if (focusedContext.threadRef) {
-      store.show(focusedContext.threadRef);
+      const focusedState = selectThreadRightPanelState(store.byThreadKey, focusedContext.threadRef);
+      if (focusedState.agentAuxUserClosed && focusedState.activeSurfaceId === "agent-aux") {
+        const nonAuxSurface = focusedState.surfaces.find(
+          (surface) => surface.kind !== "wallpaper" && surface.kind !== "agent-aux",
+        );
+        if (nonAuxSurface) {
+          store.activateSurface(focusedContext.threadRef, nonAuxSurface.id);
+        }
+      } else {
+        store.show(focusedContext.threadRef);
+      }
     }
   });
 

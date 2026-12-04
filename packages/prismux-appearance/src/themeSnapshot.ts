@@ -191,6 +191,7 @@ export function exportWbThemeSnapshot(
         ...DEFAULT_THINKING_INDICATOR_CONFIG,
         displaySizePx: cleanConfig.thinkingIndicator.displaySizePx,
         pixelCrisp: cleanConfig.thinkingIndicator.pixelCrisp,
+        phraseRotation: cleanConfig.thinkingIndicator.phraseRotation ?? true,
       },
     },
   };
@@ -300,6 +301,7 @@ export function importWbThemeSnapshot(rawInput: string | unknown): WbThemeParseO
       ...DEFAULT_THINKING_INDICATOR_CONFIG,
       displaySizePx: normalizedAppearance.thinkingIndicator.displaySizePx,
       pixelCrisp: normalizedAppearance.thinkingIndicator.pixelCrisp,
+      phraseRotation: normalizedAppearance.thinkingIndicator.phraseRotation ?? true,
     },
   };
 

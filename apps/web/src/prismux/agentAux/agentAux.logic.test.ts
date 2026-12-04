@@ -11,6 +11,8 @@ import {
   buildAgentAuxViewModel,
   buildBeeTileBackground,
   buildHexPolygonPath,
+  collectKnownAgentAuxEntityIds,
+  collectLiveAgentAuxEntityIds,
   computeBeeHue,
   computeBeeRamp,
   computeHiveHexSlots,
@@ -733,7 +735,7 @@ describe("agentAux.logic", () => {
     expect(explorerMember?.nativeSteps?.[0]?.toolCalls[0]?.summary).toBe("ChatView.tsx");
   });
 
-  it("enforces strict one-shot activation-only auto-popup and parses sidecar://swarm links", () => {
+  it("enforces deterministic live-entity auto-popup with per-session dismissal memory, zero parentRunning false-popups, and parses sidecar://swarm links", () => {
     const liveModel = buildAgentAuxViewModel({
       provider: "antigravity",
       threadId: "t-1" as ThreadId,
@@ -742,16 +744,19 @@ describe("agentAux.logic", () => {
     });
     const opened = new Set<string>();
 
-    const key1 = shouldAutoOpenAgentAux({
+    // Deterministic live entity extraction ignores coordinator & killed workers
+    expect(collectLiveAgentAuxEntityIds(liveModel)).toEqual(["swarm:conv-worker-002"]);
+
+    const fresh1 = shouldAutoOpenAgentAux({
       isServerThread: true,
       threadKey: "env:t-1",
       model: liveModel,
       autoOpenedKeys: opened,
     });
-    expect(key1).toBe("env:t-1::agy-swarm:conv-root-001");
+    expect(fresh1).toEqual(["swarm:conv-worker-002"]);
 
-    // Once recorded, must NEVER auto-open again
-    opened.add(key1!);
+    // Once recorded in memory, must NOT auto-open again
+    for (const id of fresh1) opened.add(`env:t-1::${id}`);
     expect(
       shouldAutoOpenAgentAux({
         isServerThread: true,
@@ -759,9 +764,55 @@ describe("agentAux.logic", () => {
         model: liveModel,
         autoOpenedKeys: opened,
       }),
-    ).toBeNull();
+    ).toEqual([]);
 
-    // Historical / finished swarm with no live activity must NOT auto-open
+    // Once dismissed in persisted per-thread memory, stays suppressed even after full reload (empty autoOpenedKeys)
+    // AND even if activationKey jitters!
+    const dismissedSnapshot = collectKnownAgentAuxEntityIds(liveModel);
+    expect(dismissedSnapshot).toContain("swarm:conv-worker-002");
+    expect(dismissedSnapshot).toContain("swarm:conv-worker-003");
+    expect(
+      shouldAutoOpenAgentAux({
+        isServerThread: true,
+        threadKey: "env:t-1",
+        model: { ...liveModel, activationKey: "agy-swarm:jittered-key-999" },
+        dismissedEntityIds: dismissedSnapshot,
+        autoOpenedKeys: new Set(),
+      }),
+    ).toEqual([]);
+
+    // Spawning a brand-new live worker triggers auto-open ONLY for that new entity!
+    const withNewWorker = buildAgentAuxViewModel({
+      provider: "antigravity",
+      threadId: "t-1" as ThreadId,
+      daemonSnapshot: createAgySwarmSnapshot({
+        swarm: {
+          ...createAgySwarmSnapshot().swarm!,
+          members: [
+            ...createAgySwarmSnapshot().swarm!.members,
+            {
+              ...createAgySwarmSnapshot().swarm!.members[1]!,
+              name: "new-auditor",
+              conversationId: "conv-worker-004",
+              status: "working",
+              killed: false,
+            },
+          ],
+        },
+      }),
+      locale: "zh",
+    });
+    expect(
+      shouldAutoOpenAgentAux({
+        isServerThread: true,
+        threadKey: "env:t-1",
+        model: withNewWorker,
+        dismissedEntityIds: dismissedSnapshot,
+        autoOpenedKeys: new Set(),
+      }),
+    ).toEqual(["swarm:conv-worker-004"]);
+
+    // Historical / finished swarm with no live workers must NOT auto-open
     const finishedModel = buildAgentAuxViewModel({
       provider: "antigravity",
       threadId: "t-2" as ThreadId,
@@ -782,6 +833,7 @@ describe("agentAux.logic", () => {
     });
     expect(finishedModel.active).toBe(true);
     expect(finishedModel.hasLiveActivity).toBe(false);
+    expect(collectLiveAgentAuxEntityIds(finishedModel)).toEqual([]);
     expect(
       shouldAutoOpenAgentAux({
         isServerThread: true,
@@ -789,9 +841,10 @@ describe("agentAux.logic", () => {
         model: finishedModel,
         autoOpenedKeys: new Set(),
       }),
-    ).toBeNull();
+    ).toEqual([]);
 
-    // Initializing AGY swarm (when swarm tool signal detected in live turn) DOES auto-open
+    // Initializing AGY swarm (when swarm tool signal detected in live turn) DOES auto-open once,
+    // and stays dismissed once user closes it until a new worker spawns.
     const initializingModel = buildAgentAuxViewModel({
       provider: "antigravity",
       threadId: "t-init" as ThreadId,
@@ -822,7 +875,107 @@ describe("agentAux.logic", () => {
         autoOpenedKeys: new Set(),
         swarmSignalCount: 2,
       }),
-    ).toBe("env:t-init::agy-swarm:conv-root-001");
+    ).toEqual(["swarm-session:agy-swarm:conv-root-001"]);
+    expect(
+      shouldAutoOpenAgentAux({
+        isServerThread: true,
+        threadKey: "env:t-init",
+        model: initializingModel,
+        dismissedEntityIds: collectKnownAgentAuxEntityIds(initializingModel),
+        autoOpenedKeys: new Set(),
+        swarmSignalCount: 2,
+      }),
+    ).toEqual([]);
+
+    // M9: parentRunning with all ACP subagents already completed must NEVER set hasLiveActivity or auto-open!
+    const parentChattingAfterSubagentDone = buildAgentAuxViewModel({
+      provider: "codex",
+      threadId: "t-parent-run" as ThreadId,
+      daemonSnapshot: null,
+      threadShell: {
+        id: "t-parent-run" as ThreadId,
+        activeRunId: "run-parent-followup",
+        activityRunStatus: "running",
+        lineage: {},
+      } as unknown as OrchestrationV2ThreadShell,
+      projection: {
+        runs: [{ id: "run-parent-followup", status: "running" }],
+        subagents: [
+          {
+            id: "sub-old-1",
+            runId: "run-1",
+            status: "completed",
+            driver: "claudeAgent",
+            title: "Finished Subagent",
+            prompt: "Review diff",
+            result: "All clean",
+            childThreadId: "child-old-1" as ThreadId,
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection,
+      locale: "zh",
+    });
+    expect(parentChattingAfterSubagentDone.active).toBe(true);
+    expect(parentChattingAfterSubagentDone.hasLiveActivity).toBe(false);
+    expect(collectLiveAgentAuxEntityIds(parentChattingAfterSubagentDone)).toEqual([]);
+    expect(
+      shouldAutoOpenAgentAux({
+        isServerThread: true,
+        threadKey: "env:t-parent-run",
+        model: parentChattingAfterSubagentDone,
+        autoOpenedKeys: new Set(),
+      }),
+    ).toEqual([]);
+
+    // M9: dismissing an ACP subagent before childThreadId populates stays dismissed after childThreadId arrives
+    const subagentBeforeChildId = buildAgentAuxViewModel({
+      provider: "codex",
+      threadId: "t-alias" as ThreadId,
+      daemonSnapshot: null,
+      projection: {
+        subagents: [
+          {
+            id: "sub-alias-1",
+            status: "running",
+            driver: "claudeAgent",
+            title: "Alias Test",
+            prompt: "Inspect files",
+            childThreadId: null,
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection,
+      locale: "zh",
+    });
+    const dismissedBeforeChildId = collectKnownAgentAuxEntityIds(subagentBeforeChildId);
+    expect(dismissedBeforeChildId).toEqual(["acp-delegated:sub-alias-1"]);
+
+    const subagentAfterChildId = buildAgentAuxViewModel({
+      provider: "codex",
+      threadId: "t-alias" as ThreadId,
+      daemonSnapshot: null,
+      projection: {
+        subagents: [
+          {
+            id: "sub-alias-1",
+            status: "running",
+            driver: "claudeAgent",
+            title: "Alias Test",
+            prompt: "Inspect files",
+            childThreadId: "thread-child-alias-1" as ThreadId,
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection,
+      locale: "zh",
+    });
+    expect(
+      shouldAutoOpenAgentAux({
+        isServerThread: true,
+        threadKey: "env:t-alias",
+        model: subagentAfterChildId,
+        dismissedEntityIds: dismissedBeforeChildId,
+        autoOpenedKeys: new Set(),
+      }),
+    ).toEqual([]);
 
     // Draft / embedded thread must NOT auto-open
     expect(
@@ -832,7 +985,7 @@ describe("agentAux.logic", () => {
         model: liveModel,
         autoOpenedKeys: new Set(),
       }),
-    ).toBeNull();
+    ).toEqual([]);
     expect(
       shouldAutoOpenAgentAux({
         isServerThread: true,
@@ -841,7 +994,7 @@ describe("agentAux.logic", () => {
         model: liveModel,
         autoOpenedKeys: new Set(),
       }),
-    ).toBeNull();
+    ).toEqual([]);
 
     // Sidecar URI parsing & localized formatters
     expect(parseSidecarSwarmLink("sidecar://swarm/board")).toEqual({ swarmPath: "/board" });

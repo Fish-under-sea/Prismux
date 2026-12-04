@@ -224,34 +224,108 @@ describe("ComposerLiveTelemetryStrip 3 independent popovers (browser)", () => {
     expect(contextPopup.textContent).not.toContain("当前会话采样了多个模型");
 
     // Hover a breakdown row and verify interactive highlight propagates to bar slice & liquid vial stratum
-    const usedRow = contextPopup.querySelector<HTMLElement>('[data-context-category-row="used"]');
-    expect(usedRow).toBeTruthy();
-    await userEvent.hover(usedRow!);
+    const activeRow =
+      contextPopup.querySelector<HTMLElement>('[data-context-category-row="messages"]') ??
+      contextPopup.querySelector<HTMLElement>('[data-context-category-row="used"]');
+    expect(activeRow).toBeTruthy();
+    const activeCategoryKey = activeRow!.getAttribute("data-context-category-row")!;
+    await userEvent.hover(activeRow!);
     await expect
-      .poll(() => contextPopup.querySelector('[data-context-vial-stratum="used"]'))
+      .poll(() =>
+        contextPopup.querySelector(`[data-context-vial-stratum="${activeCategoryKey}"]`),
+      )
       .toBeTruthy();
     await expect
       .poll(() =>
         contextPopup
-          .querySelector('[data-context-bar-slice="used"]')
+          .querySelector(`[data-context-bar-slice="${activeCategoryKey}"]`)
           ?.getAttribute("data-highlighted"),
       )
       .toBe("true");
 
-    // Click the compact gauge toggle button to switch from test-tube to minimalist vertical bar and back
+    // Click the compact gauge toggle button to switch from test-tube to ultra-slim minimalist left rail and back
+    window.localStorage.removeItem("prismux.contextGaugeStyle");
+    const leftColVial = contextPopup.querySelector<HTMLElement>('[data-context-vial-column="true"]')!;
     const gaugeToggle = contextPopup.querySelector<HTMLButtonElement>(
       '[data-context-gauge-toggle="true"]',
-    );
+    )!;
     expect(gaugeToggle).toBeTruthy();
-    await userEvent.click(gaugeToggle!);
+
+    // In vial mode, toggle button is anchored on the LEFT side of the left column (top-2 left-2)
+    const vialColRect = leftColVial.getBoundingClientRect();
+    const vialToggleRect = gaugeToggle.getBoundingClientRect();
+    expect(vialToggleRect.left).toBeGreaterThanOrEqual(vialColRect.left - 1);
+    expect(vialToggleRect.right).toBeLessThanOrEqual(vialColRect.left + vialColRect.width / 2 + 8);
+
+    await userEvent.click(gaugeToggle);
     await expect
       .poll(() => contextPopup.querySelector('[data-context-minimal-bar="true"]'))
       .toBeTruthy();
+    expect(contextPopup.getAttribute("data-context-gauge-mode")).toBe("bar");
+    expect(window.localStorage.getItem("prismux.contextGaugeStyle")).toBe("bar");
     expect(contextPopup.querySelector('[data-context-vial="true"]')).toBeNull();
-    await userEvent.click(gaugeToggle!);
+    expect(contextPopup.querySelector('[data-context-minimal-ticks="true"]')).toBeNull();
+
+    // Bar mode geometry: compact 404px popover, <= 44px left rail, 8px slim bar, toggle at top of left rail
+    const barPopoverRect = contextPopup.getBoundingClientRect();
+    const barCol = contextPopup.querySelector<HTMLElement>('[data-context-vial-column="true"]')!;
+    const barColRect = barCol.getBoundingClientRect();
+    const barTrack = contextPopup.querySelector<HTMLElement>('[data-context-minimal-track="true"]')!;
+    const barTrackRect = barTrack.getBoundingClientRect();
+    const barToggleRect = gaugeToggle.getBoundingClientRect();
+    expect(barPopoverRect.width).toBeLessThanOrEqual(412);
+    expect(barColRect.width).toBeLessThanOrEqual(44);
+    expect(barTrackRect.width).toBeLessThanOrEqual(12);
+    expect(barToggleRect.left).toBeGreaterThanOrEqual(barColRect.left - 1);
+    expect(barToggleRect.right).toBeLessThanOrEqual(barColRect.right + 1);
+    expect(barToggleRect.bottom).toBeLessThanOrEqual(barTrackRect.top + 2);
+
+    // Zero redundant tick labels or stacked readout inside left rail; integrated into right breakdown header
+    expect(barCol.textContent?.trim() ?? "").toBe("");
+    const breakdownCol = contextPopup.querySelector<HTMLElement>(
+      '[data-context-breakdown-column="true"]',
+    )!;
+    const inlineSummary = breakdownCol.querySelector<HTMLElement>(
+      '[data-context-inline-summary="true"]',
+    )!;
+    expect(inlineSummary).toBeTruthy();
+    expect(inlineSummary.textContent).toContain("25.9%");
+    expect(inlineSummary.textContent).toContain("132.4k / 512.0k");
+
+    // Bidirectional hover highlight between right breakdown row and slim vertical bar segment
+    const minimalSegment = contextPopup.querySelector<HTMLElement>(
+      `[data-context-minimal-segment="${activeCategoryKey}"]`,
+    )!;
+    expect(minimalSegment).toBeTruthy();
+    await userEvent.hover(activeRow!);
+    await expect.poll(() => minimalSegment.getAttribute("data-highlighted")).toBe("true");
+    await userEvent.unhover(activeRow!);
+    await userEvent.hover(minimalSegment);
+    await expect.poll(() => activeRow!.getAttribute("data-highlighted")).toBe("true");
+    await expect
+      .poll(() =>
+        contextPopup
+          .querySelector(`[data-context-bar-slice="${activeCategoryKey}"]`)
+          ?.getAttribute("data-highlighted"),
+      )
+      .toBe("true");
+    await userEvent.unhover(minimalSegment);
+
+    // Toggle back to vial mode -> persists "vial" and keeps toggle anchored on the left
+    await userEvent.click(gaugeToggle);
     await expect
       .poll(() => contextPopup.querySelector('[data-context-vial="true"]'))
       .toBeTruthy();
+    expect(contextPopup.getAttribute("data-context-gauge-mode")).toBe("vial");
+    expect(window.localStorage.getItem("prismux.contextGaugeStyle")).toBe("vial");
+    const vialColRectAfter = contextPopup
+      .querySelector<HTMLElement>('[data-context-vial-column="true"]')!
+      .getBoundingClientRect();
+    const vialToggleRectAfter = gaugeToggle.getBoundingClientRect();
+    expect(vialToggleRectAfter.left).toBeGreaterThanOrEqual(vialColRectAfter.left - 1);
+    expect(vialToggleRectAfter.right).toBeLessThanOrEqual(
+      vialColRectAfter.left + vialColRectAfter.width / 2 + 8,
+    );
 
     // 4. Press Escape → closes Popover 3
     await userEvent.keyboard("{Escape}");
@@ -345,5 +419,56 @@ describe("ComposerLiveTelemetryStrip 3 independent popovers (browser)", () => {
 
     await screen.unmount();
     expect(getSessionTelemetryDetail("thread-clean-2")).toBeNull();
+  });
+
+  it("M14: restores persisted minimalist bar mode on fresh mount with <= 44px left rail, left toggle button, and right-header readout", async () => {
+    initializeGT({ defaultLocale: "zh", locales: ["en", "zh"] });
+    const prevMode = window.localStorage.getItem("prismux.contextGaugeStyle");
+    window.localStorage.setItem("prismux.contextGaugeStyle", "bar");
+
+    try {
+      const display = buildActiveMultiModelDisplay();
+      await using _screen = await render(
+        <GTProvider locale="zh" translations={{}}>
+          <div className="flex h-screen w-screen flex-col justify-end p-4">
+            <ComposerLiveTelemetryStripView display={display} compact />
+          </div>
+        </GTProvider>,
+      );
+
+      const contextTrigger = document.querySelector<HTMLButtonElement>(
+        '[data-telemetry-trigger="context"]',
+      )!;
+      await userEvent.click(contextTrigger);
+      await expect
+        .poll(() => document.querySelector('[data-telemetry-popover="context"]'))
+        .toBeTruthy();
+
+      const popup = document.querySelector<HTMLElement>('[data-telemetry-popover="context"]')!;
+      expect(popup.getAttribute("data-context-gauge-mode")).toBe("bar");
+      expect(popup.querySelector('[data-context-minimal-bar="true"]')).toBeTruthy();
+      expect(popup.querySelector('[data-context-vial="true"]')).toBeNull();
+      expect(popup.querySelector('[data-context-minimal-ticks="true"]')).toBeNull();
+
+      const leftCol = popup.querySelector<HTMLElement>('[data-context-vial-column="true"]')!;
+      const toggle = popup.querySelector<HTMLButtonElement>('[data-context-gauge-toggle="true"]')!;
+      const leftColRect = leftCol.getBoundingClientRect();
+      const toggleRect = toggle.getBoundingClientRect();
+      expect(leftColRect.width).toBeLessThanOrEqual(44);
+      expect(toggleRect.left).toBeGreaterThanOrEqual(leftColRect.left - 1);
+      expect(toggleRect.right).toBeLessThanOrEqual(leftColRect.right + 1);
+
+      const breakdownCol = popup.querySelector<HTMLElement>(
+        '[data-context-breakdown-column="true"]',
+      )!;
+      expect(breakdownCol.textContent).toContain("25.9%");
+      expect(breakdownCol.textContent).toContain("132.4k / 512.0k");
+    } finally {
+      if (prevMode === null) {
+        window.localStorage.removeItem("prismux.contextGaugeStyle");
+      } else {
+        window.localStorage.setItem("prismux.contextGaugeStyle", prevMode);
+      }
+    }
   });
 });

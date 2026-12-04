@@ -46,6 +46,8 @@ import {
 import {
   AssetWorkspaceAssetNotFoundError,
   AuthPreviewOperateScope,
+  type ContextMenuSource,
+  type DesktopDefaultBrowserInfo,
   type EditorId,
   type EnvironmentId,
   type ServerConfig,
@@ -110,10 +112,12 @@ import {
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
 } from "./preview/fileExplorerLabel";
+import { resolveExternalWebLinkHost } from "./chat/externalLinkContextMenu";
 import {
-  resolveExternalWebLinkHost,
-  showExternalLinkContextMenu,
-} from "./chat/externalLinkContextMenu";
+  DshResourceContextMenu,
+  prepareUrlContextMenuBrowser,
+} from "./prismux/DshResourceContextMenu";
+import { useFloatingWindowStore } from "../prismux/floatingWindowStore";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -1006,6 +1010,8 @@ function useChatMarkdownState(
             ? resolveWorkspaceFilePath(fileLinkMeta.filePath, cwd)
             : fileLinkMeta.filePath
         }
+        cwd={cwd}
+        canUseShellActions={canUseShellActions}
         isAppBundle={isAppBundle}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
@@ -1022,6 +1028,27 @@ function useChatMarkdownState(
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
         threadRef={threadRef}
+        onCanOperateHostCheck={() =>
+          environmentId !== null &&
+          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+        }
+        resolveAbsolutePath={async () => (await resolveHostPath()).absolutePath}
+        onOpenInFloat={() => {
+          void (async () => {
+            const hostPath = await resolveHostPath().catch(() => null);
+            const resolvedAbsolute =
+              hostPath?.absolutePath ?? resolvePathLinkTarget(fileLinkMeta.filePath, cwd ?? "");
+            useFloatingWindowStore.getState().openFile({
+              filePath: panelPath ?? fileLinkMeta.filePath,
+              absolutePath: resolvedAbsolute,
+              title: fileLinkMeta.basename,
+              line: fileLinkMeta.line,
+              threadRef,
+              environmentId: environmentId ?? undefined,
+              cwd,
+            });
+          })();
+        }}
         onOpen={
           canOpenApp
             ? async () =>
@@ -1253,6 +1280,23 @@ const CHAT_MARKDOWN_COMPONENTS = {
   },
   a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
     const gt = useGT();
+    const urlMenuAbortRef = useRef<AbortController | null>(null);
+    const [urlContextMenu, setUrlContextMenu] = useState<{
+      readonly href: string;
+      readonly position: { readonly x: number; readonly y: number };
+      readonly source: ContextMenuSource;
+      readonly canOpenInPreview: boolean;
+      readonly threadLinkAction?: "link-to-thread" | "unlink-from-thread" | undefined;
+      readonly initialBrowserInfo: DesktopDefaultBrowserInfo | null;
+      readonly pendingBrowserInfo: Promise<DesktopDefaultBrowserInfo | null> | null;
+    } | null>(null);
+    // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- aborts in-flight default browser icon query on unmount
+    useEffect(
+      () => () => {
+        urlMenuAbortRef.current?.abort();
+      },
+      [],
+    );
     const {
       canOperateHost,
       canOperatePreview,
@@ -1466,9 +1510,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
             if (!href || !faviconHost) return;
             event.preventDefault();
             event.stopPropagation();
-            const api = readLocalApi();
-            if (!api) return;
             const source = contextMenuSourceOf(event);
+            const position =
+              event.clientX === 0 && event.clientY === 0
+                ? (() => {
+                    const bounds = event.currentTarget.getBoundingClientRect();
+                    return { x: bounds.left, y: bounds.bottom };
+                  })()
+                : { x: event.clientX, y: event.clientY };
             const threadLinkAction = !canOperateHost
               ? undefined
               : linkedThreadPullRequestFor(href) !== null
@@ -1476,47 +1525,20 @@ const CHAT_MARKDOWN_COMPONENTS = {
                 : resolveThreadPullRequest(href) === null
                   ? undefined
                   : "link-to-thread";
-            void showExternalLinkContextMenu({
-              href,
-              canOpenInPreview,
-              threadLinkAction,
-              position: { x: event.clientX, y: event.clientY },
-              showContextMenu: (items, position) => api.contextMenu.show(items, position, source),
-              openInPreview: async (target) => {
-                const result = await openExternalLinkInPreview(target);
-                if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                  reportMarkdownActionFailure(
-                    { operation: "open-link-in-preview", target },
-                    result.cause,
-                  );
-                }
-              },
-              openExternal: (target) => api.shell.openExternal(target),
-              copyLink: (target) =>
-                writeTextToClipboard(target, {
-                  target: "link",
-                  unavailableMessage: msg("Clipboard API is unavailable while copying link."),
-                  failureMessage: msg("Failed to copy link to the clipboard."),
-                }),
-              updateThreadLink: updateThreadPullRequestLink,
-              reportFailure: (operation, cause) => {
-                reportMarkdownActionFailure({ operation, target: href }, cause);
-                if (
-                  operation === "link-pull-request-to-thread" ||
-                  operation === "unlink-pull-request-from-thread"
-                ) {
-                  toastManager.add(
-                    stackedThreadToast({
-                      type: "error",
-                      title:
-                        operation === "link-pull-request-to-thread"
-                          ? gt("Unable to link pull request")
-                          : gt("Unable to unlink pull request"),
-                      description: thrownErrorMessage(cause, m) ?? gt("The request failed."),
-                    }),
-                  );
-                }
-              },
+            urlMenuAbortRef.current?.abort();
+            const controller = new AbortController();
+            urlMenuAbortRef.current = controller;
+            void prepareUrlContextMenuBrowser({ signal: controller.signal }).then((prepared) => {
+              if (controller.signal.aborted) return;
+              setUrlContextMenu({
+                href,
+                position,
+                source,
+                canOpenInPreview,
+                threadLinkAction,
+                initialBrowserInfo: prepared.initialBrowser,
+                pendingBrowserInfo: prepared.pending,
+              });
             });
           }}
         >
@@ -1529,56 +1551,168 @@ const CHAT_MARKDOWN_COMPONENTS = {
           )}
         </a>
       );
+      const urlMenuOverlay = urlContextMenu ? (
+        <DshResourceContextMenu
+          kind="url"
+          url={urlContextMenu.href}
+          position={urlContextMenu.position}
+          source={urlContextMenu.source}
+          canOpenInSidebar={urlContextMenu.canOpenInPreview}
+          initialBrowserInfo={urlContextMenu.initialBrowserInfo}
+          pendingBrowserInfo={urlContextMenu.pendingBrowserInfo}
+          extraAction={
+            urlContextMenu.threadLinkAction
+              ? {
+                  id: urlContextMenu.threadLinkAction,
+                  label:
+                    urlContextMenu.threadLinkAction === "link-to-thread"
+                      ? gt("Link to thread")
+                      : gt("Unlink from thread"),
+                  onSelect: async () => {
+                    const action = urlContextMenu.threadLinkAction;
+                    if (!action) return;
+                    try {
+                      await updateThreadPullRequestLink(
+                        urlContextMenu.href,
+                        action === "link-to-thread",
+                      );
+                    } catch (cause) {
+                      const operation =
+                        action === "link-to-thread"
+                          ? "link-pull-request-to-thread"
+                          : "unlink-pull-request-from-thread";
+                      reportMarkdownActionFailure(
+                        { operation, target: urlContextMenu.href },
+                        cause,
+                      );
+                      toastManager.add(
+                        stackedThreadToast({
+                          type: "error",
+                          title:
+                            action === "link-to-thread"
+                              ? gt("Unable to link pull request")
+                              : gt("Unable to unlink pull request"),
+                          description: thrownErrorMessage(cause, m) ?? gt("The request failed."),
+                        }),
+                      );
+                    }
+                  },
+                }
+              : undefined
+          }
+          onOpenInSidebar={async () => {
+            const result = await openExternalLinkInPreview(urlContextMenu.href);
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              reportMarkdownActionFailure(
+                { operation: "open-link-in-preview", target: urlContextMenu.href },
+                result.cause,
+              );
+            }
+          }}
+          onOpenExternal={async () => {
+            const api = readLocalApi();
+            try {
+              if (api) {
+                await api.shell.openExternal(urlContextMenu.href);
+              } else {
+                window.open(urlContextMenu.href, "_blank", "noopener,noreferrer");
+              }
+            } catch (cause) {
+              reportMarkdownActionFailure(
+                { operation: "open-link-external", target: urlContextMenu.href },
+                cause,
+              );
+            }
+          }}
+          onCopyLink={async () => {
+            try {
+              const copied = await writeTextToClipboard(urlContextMenu.href, {
+                target: "link",
+                unavailableMessage: msg("Clipboard API is unavailable while copying link."),
+                failureMessage: msg("Failed to copy link to the clipboard."),
+              });
+              if (copied !== false) {
+                toastManager.add(
+                  stackedThreadToast({
+                    type: "success",
+                    // oxlint-disable-next-line prismux/no-untranslated-copy -- Prismux-native Chinese toast aligned with DSH URL menu
+                    title: "已复制链接地址",
+                  }),
+                );
+              }
+            } catch (cause) {
+              reportMarkdownActionFailure(
+                { operation: "copy-link", target: urlContextMenu.href },
+                cause,
+              );
+            }
+          }}
+          onClose={() => setUrlContextMenu(null)}
+        />
+      ) : null;
       if (!faviconHost || !href) {
         return link;
       }
       if (pullRequestPreviewTarget !== null) {
         return (
-          <PullRequestLinkPreview
-            link={link}
-            originalUrl={href}
-            target={pullRequestPreviewTarget}
-            confirmBeforeOpen={confirmBeforeOpen}
-            onOpenPullRequest={(targetUrl) =>
-              openChangeRequestLink(
-                {
-                  metaKey: false,
-                  ctrlKey: false,
-                  preventDefault: () => undefined,
-                  stopPropagation: () => undefined,
-                },
-                targetUrl,
-                undefined,
-                environmentId ?? undefined,
-              )
-            }
-            // A reference that is not a pull request may still be an issue this app can show.
-            onOpenFallback={async (url) => {
-              const opened = openIssueLink(
-                {
-                  metaKey: false,
-                  ctrlKey: false,
-                  preventDefault: () => undefined,
-                  stopPropagation: () => undefined,
-                },
-                url,
-                environmentId ?? undefined,
-                issueTrackers,
-              );
-              if (!opened) await openDeferredMarkdownLink(url);
-            }}
-            fallback={
-              issuePreviewTarget === null ? undefined : (
-                <IssueLinkPreviewFallback originalUrl={href} target={issuePreviewTarget} />
-              )
-            }
-          />
+          <>
+            <PullRequestLinkPreview
+              link={link}
+              originalUrl={href}
+              target={pullRequestPreviewTarget}
+              confirmBeforeOpen={confirmBeforeOpen}
+              onOpenPullRequest={(targetUrl) =>
+                openChangeRequestLink(
+                  {
+                    metaKey: false,
+                    ctrlKey: false,
+                    preventDefault: () => undefined,
+                    stopPropagation: () => undefined,
+                  },
+                  targetUrl,
+                  undefined,
+                  environmentId ?? undefined,
+                )
+              }
+              // A reference that is not a pull request may still be an issue this app can show.
+              onOpenFallback={async (url) => {
+                const opened = openIssueLink(
+                  {
+                    metaKey: false,
+                    ctrlKey: false,
+                    preventDefault: () => undefined,
+                    stopPropagation: () => undefined,
+                  },
+                  url,
+                  environmentId ?? undefined,
+                  issueTrackers,
+                );
+                if (!opened) await openDeferredMarkdownLink(url);
+              }}
+              fallback={
+                issuePreviewTarget === null ? undefined : (
+                  <IssueLinkPreviewFallback originalUrl={href} target={issuePreviewTarget} />
+                )
+              }
+            />
+            {urlMenuOverlay}
+          </>
         );
       }
       if (issuePreviewTarget !== null) {
-        return <IssueLinkPreview link={link} originalUrl={href} target={issuePreviewTarget} />;
+        return (
+          <>
+            <IssueLinkPreview link={link} originalUrl={href} target={issuePreviewTarget} />
+            {urlMenuOverlay}
+          </>
+        );
       }
-      return <SharedTooltipTrigger render={link} label={href} />;
+      return (
+        <>
+          <SharedTooltipTrigger render={link} label={href} />
+          {urlMenuOverlay}
+        </>
+      );
     }
 
     const label = nodeToPlainText(children);
@@ -2069,23 +2203,20 @@ function stripQqDeliveryDirectives(raw: string): string {
   }
   return raw
     .replace(/(?:^|\r?\n)\s*<<<MSG>>>\s*(?:\r?\n|$)/gi, "\n\n")
-    .replace(
-      /<<<HTML_CARD>>>([\s\S]*?)<<<END_HTML_CARD>>>/gi,
-      (_match, inner: string) => {
-        const plain = inner
-          .replace(/<style[\s\S]*?<\/style>/gi, " ")
-          .replace(/<script[\s\S]*?<\/script>/gi, " ")
-          .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
-          .replace(/<br\s*\/?>/gi, "\n")
-          .replace(/<\/(?:div|p|li|tr|h[1-6]|section|header|footer)>/gi, "\n")
-          .replace(/<[^>]+>/g, " ")
-          .replace(/[ \t]+\n/g, "\n")
-          .replace(/\n{3,}/g, "\n\n")
-          .replace(/[ \t]{2,}/g, " ")
-          .trim();
-        return plain.length > 0 ? `\n\n${plain}\n\n` : "\n\n";
-      },
-    )
+    .replace(/<<<HTML_CARD>>>([\s\S]*?)<<<END_HTML_CARD>>>/gi, (_match, inner: string) => {
+      const plain = inner
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(?:div|p|li|tr|h[1-6]|section|header|footer)>/gi, "\n")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim();
+      return plain.length > 0 ? `\n\n${plain}\n\n` : "\n\n";
+    })
     .replace(/(?:^|\r?\n)\s*<<<(?:END_)?(?:HTML_)?CARD>>>\s*(?:\r?\n|$)/gi, "\n\n")
     .replace(/<<<(?:MSG|(?:END_)?(?:HTML_)?CARD)>>>/gi, "")
     .replace(/\n{3,}/g, "\n\n")

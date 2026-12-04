@@ -62,6 +62,12 @@ import {
   setTheme,
   syncHtmlFullscreen,
   showContextMenu,
+  shellListFileApplications,
+  shellGetDefaultBrowserInfo,
+  shellOpenWithApplication,
+  shellSaveFileAs,
+  shellShowItemInFolder,
+  warmupDesktopDefaultBrowserInfo,
 } from "./methods/window.ts";
 import {
   acknowledgeSnapShot,
@@ -174,6 +180,12 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setTheme);
   yield* ipc.handle(showContextMenu);
   yield* ipc.handle(openExternal);
+  yield* ipc.handle(shellListFileApplications);
+  yield* ipc.handle(shellGetDefaultBrowserInfo);
+  yield* ipc.handle(shellOpenWithApplication);
+  yield* ipc.handle(shellSaveFileAs);
+  yield* ipc.handle(shellShowItemInFolder);
+  yield* Effect.sync(() => warmupDesktopDefaultBrowserInfo());
   yield* ipc.handle(readMedia);
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(cancelProviderAuthCallback);

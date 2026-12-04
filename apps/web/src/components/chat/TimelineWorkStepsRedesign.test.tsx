@@ -1294,7 +1294,8 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
       );
     };
 
-    // 2. DSH zh timed working state: copy unchanged, inline <picture> + reduced-motion <source>, smooth shimmer enabled
+    // 2. DSH zh timed working state: initial fallback phrase + timer + inline <picture> + reduced-motion <source>, smooth shimmer enabled
+    const stripTags = (markup: string) => markup.replace(/<[^>]+>/g, "");
     const zhTimedHtml = renderWorking({
       kind: "working",
       id: "working-zh-timed",
@@ -1302,8 +1303,9 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
       dshStyle: true,
       showDividerAbove: true,
     });
-    expect(zhTimedHtml).toContain("正在处理，用时 ");
-    expect(zhTimedHtml).toContain(" ···");
+    expect(zhTimedHtml).toContain('data-thinking-phrase="true"');
+    expect(stripTags(zhTimedHtml)).toContain("正在处理，用时 ");
+    expect(stripTags(zhTimedHtml)).toContain(" ···");
     expect(zhTimedHtml).not.toContain("PRTS神经元");
     expect(zhTimedHtml).not.toContain("深度求索中");
     expect(zhTimedHtml).toContain("<picture");
@@ -1329,7 +1331,8 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
       createdAt: null,
       dshStyle: true,
     });
-    expect(zhIdleHtml).toContain("正在处理 ···");
+    expect(zhIdleHtml).toContain('data-thinking-phrase="true"');
+    expect(stripTags(zhIdleHtml)).toContain("正在处理 ···");
     expect(zhIdleHtml).toContain('data-running-shimmer="true"');
     expect(zhIdleHtml).toContain('data-prts-neuron-icon="true"');
 
@@ -1343,8 +1346,8 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
       },
       { locale: "en-US" },
     );
-    expect(enTimedHtml).toContain("Working, ");
-    expect(enTimedHtml).toContain(" ···");
+    expect(stripTags(enTimedHtml)).toContain("Working, ");
+    expect(stripTags(enTimedHtml)).toContain(" ···");
     expect(enTimedHtml).toContain('data-running-shimmer="true"');
 
     const enIdleHtml = renderWorking(
@@ -1356,7 +1359,7 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
       },
       { locale: "en-US" },
     );
-    expect(enIdleHtml).toContain("Working ···");
+    expect(stripTags(enIdleHtml)).toContain("Working ···");
     expect(enIdleHtml).toContain('data-running-shimmer="true"');
 
     // 5. DSH worktree setup & compacting states keep exact copy + shimmer + PRTS icon
@@ -1399,7 +1402,7 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
     expect(compactingIdleHtml).toContain("Compacting…");
     expect(compactingIdleHtml).toContain('data-running-shimmer="true"');
 
-    // 6. Non-DSH fallback branch mounts PRTS icon + smooth shimmer and keeps exact copy
+    // 6. Non-DSH fallback branch mounts PRTS icon + smooth shimmer and keeps exact initial copy
     const nonDshTimedHtml = renderWorking(
       {
         kind: "working",
@@ -1409,7 +1412,7 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
       },
       { omitWorkStepsPolicy: true, locale: "en-US" },
     );
-    expect(nonDshTimedHtml).toContain("Working for ");
+    expect(stripTags(nonDshTimedHtml)).toContain("Working for ");
     expect(nonDshTimedHtml).toContain('data-prts-neuron-icon="true"');
     expect(nonDshTimedHtml).toContain('data-running-shimmer="true"');
 
@@ -1422,7 +1425,7 @@ describe("1:1 DSH NEXT Thinking & Command/Tool hierarchy & disclosure guarantees
       },
       { omitWorkStepsPolicy: true, locale: "en-US" },
     );
-    expect(nonDshIdleHtml).toContain("Working...");
+    expect(stripTags(nonDshIdleHtml)).toContain("Working...");
     expect(nonDshIdleHtml).toContain('data-prts-neuron-icon="true"');
     expect(nonDshIdleHtml).toContain('data-running-shimmer="true"');
 

@@ -13,6 +13,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { useRightPanelStore } from "../rightPanelStore";
+import { clearDshResourceMenuCaches } from "./prismux/DshResourceContextMenu";
 
 const state = vi.hoisted(() => ({
   allowed: true,
@@ -21,7 +22,6 @@ const state = vi.hoisted(() => ({
   link: vi.fn(),
   unlink: vi.fn(),
   search: vi.fn(),
-  choose: vi.fn(),
   openFile: vi.fn(),
   openExternal: vi.fn(),
   copy: vi.fn(),
@@ -92,7 +92,7 @@ vi.mock(import("../localApi"), async (original) => ({
   ...(await original()),
   readLocalApi: () =>
     ({
-      contextMenu: { show: state.choose },
+      contextMenu: { show: vi.fn() },
       shell: { openExternal: state.openExternal },
     }) as never,
 }));
@@ -129,6 +129,8 @@ const serverConfig = {
 
 function setup() {
   using stack = new DisposableStack();
+  clearDshResourceMenuCaches();
+  stack.defer(() => clearDshResourceMenuCaches());
   state.allowed = true;
   state.listeners.clear();
   state.pullRequests = [];
@@ -136,7 +138,6 @@ function setup() {
   state.link.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.unlink.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.search.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
-  state.choose.mockReset().mockResolvedValue(null);
   state.openFile.mockReset();
   state.openExternal.mockReset().mockResolvedValue(undefined);
   state.copy.mockReset().mockResolvedValue(undefined);
@@ -172,8 +173,16 @@ async function renderMarkdown(text: string) {
   });
 }
 
-function offeredActions() {
-  return state.choose.mock.lastCall![0].map((item: { id: string }) => item.id);
+function menuItem(id: string): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>(`[data-dsh-menu-item="${id}"]`);
+}
+
+function enabledMenuItemIds(): string[] {
+  const menu = document.querySelector('[data-dsh-context-menu="true"]');
+  if (!menu) return [];
+  return [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+    .filter((button) => !button.disabled)
+    .map((button) => button.dataset.dshMenuItem ?? "");
 }
 
 async function setAllowed(allowed: boolean) {
@@ -183,15 +192,31 @@ async function setAllowed(allowed: boolean) {
   });
 }
 
-it("removes host actions after revocation while keeping file preview and copying", async () => {
+it("disables host actions after revocation while keeping file preview and copying", async () => {
   using _setup = setup();
   await using screen = await renderMarkdown("[Readme](docs/readme.md)");
   await screen.openContextMenu();
-  expect(offeredActions()).toEqual(["open", "reveal", "copy-relative", "copy-full"]);
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-dsh-context-menu="true"]')).not.toBeNull(),
+  );
+  expect(enabledMenuItemIds()).toEqual([
+    "open-sidebar",
+    "open-float",
+    "reveal",
+    "open-with",
+    "copy-path",
+    "save-as",
+  ]);
+  await userEvent.keyboard("{Escape}");
+
   await setAllowed(false);
-  state.choose.mockResolvedValue("copy-full");
   await screen.openContextMenu();
-  expect(offeredActions()).toEqual(["copy-relative", "copy-full"]);
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-dsh-context-menu="true"]')).not.toBeNull(),
+  );
+  expect(enabledMenuItemIds()).toEqual(["open-sidebar", "open-float", "copy-path"]);
+
+  await userEvent.click(menuItem("copy-path")!);
   await vi.waitFor(() => expect(state.copy).toHaveBeenCalledWith("/work/docs/readme.md"));
   await act(async () => screen.anchor().click());
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
@@ -199,35 +224,39 @@ it("removes host actions after revocation while keeping file preview and copying
 });
 
 it.each(["[Docs](https://example.com/docs)", "[Readme](docs/readme.md)"])(
-  "tells the native menu for %s whether the keyboard opened it",
+  "focuses the first action for keyboard opening vs menu container for mouse right-click on %s",
   async (text) => {
     using _setup = setup();
     await using screen = await renderMarkdown(text);
     screen.anchor().focus();
     await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-    await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
+    await vi.waitFor(() => {
+      const firstEnabled = document.querySelector<HTMLButtonElement>(
+        '[data-dsh-context-menu="true"] button[role="menuitem"]:not(:disabled)',
+      );
+      expect(document.activeElement).toBe(firstEnabled);
+    });
+    await userEvent.keyboard("{Escape}");
+
     await userEvent.click(screen.anchor(), { button: "right" });
-    await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
+    await vi.waitFor(() => {
+      const menu = document.querySelector('[data-dsh-context-menu="true"]');
+      expect(menu).not.toBeNull();
+      expect(document.activeElement).toBe(menu);
+    });
   },
 );
 
-it("does not launch an editor after revocation during a native context menu", async () => {
+it("does not launch an editor after revocation while the context menu is open", async () => {
   using _setup = setup();
-  let choose: (action: string) => void = () => {
-    throw new Error("Menu not opened");
-  };
-  state.choose.mockImplementationOnce(
-    () =>
-      new Promise<string>((resolve) => {
-        choose = resolve;
-      }),
-  );
   await using screen = await renderMarkdown("[Readme](docs/readme.md)");
   await screen.openContextMenu();
-  expect(offeredActions()).toContain("open");
+  await vi.waitFor(() => expect(menuItem("open-with")).not.toBeNull());
+  const openBtn = menuItem("open-with")!;
+  expect(openBtn.disabled).toBe(false);
+  state.allowed = false;
   await act(async () => {
-    state.allowed = false;
-    choose("open");
+    openBtn.click();
   });
   expect(state.openEditor).not.toHaveBeenCalled();
 });
@@ -243,9 +272,10 @@ it("does not reveal a file after revocation during its workspace lookup", async 
         finishLookup = () => resolve(AsyncResult.success({ entries: [] }));
       }),
   );
-  state.choose.mockResolvedValue("reveal");
   await using screen = await renderMarkdown("[Readme](readme.md)");
   await screen.openContextMenu();
+  await vi.waitFor(() => expect(menuItem("reveal")).not.toBeNull());
+  await userEvent.click(menuItem("reveal")!);
   expect(state.search).toHaveBeenCalledOnce();
   await act(async () => {
     state.allowed = false;
@@ -255,32 +285,25 @@ it("does not reveal a file after revocation during its workspace lookup", async 
 });
 
 it.each(["link-to-thread", "unlink-from-thread"])(
-  "rechecks %s after a native context menu returns",
+  "rechecks %s after revocation while the URL context menu is open",
   async (action) => {
     using _setup = setup();
     state.pullRequests = action === "unlink-from-thread" ? [linkedPullRequest] : [];
     const command = action === "link-to-thread" ? state.link : state.unlink;
-    let choose: (action: string) => void = () => {
-      throw new Error("Menu not opened");
-    };
-    state.choose.mockImplementationOnce(
-      () =>
-        new Promise<string>((resolve) => {
-          choose = resolve;
-        }),
-    );
     await using screen = await renderMarkdown(`[Review](${linkedPullRequest.url})`);
     await screen.openContextMenu();
-    expect(offeredActions()).toContain(action);
+    await vi.waitFor(() => expect(menuItem(action)).not.toBeNull());
+    const actionBtn = menuItem(action)!;
+    state.allowed = false;
     await act(async () => {
-      state.allowed = false;
-      choose(action);
+      actionBtn.click();
     });
     expect(command).not.toHaveBeenCalled();
 
     await setAllowed(true);
-    state.choose.mockResolvedValue(action);
     await screen.openContextMenu();
+    await vi.waitFor(() => expect(menuItem(action)).not.toBeNull());
+    await userEvent.click(menuItem(action)!);
     await vi.waitFor(() =>
       expect(command).toHaveBeenCalledExactlyOnceWith({
         environmentId: threadRef.environmentId,
@@ -317,9 +340,19 @@ it("preserves keyboard activation of a file-options button", async () => {
   button.focus();
   for (const key of ["{Enter}", " "]) {
     await userEvent.keyboard(key);
-    await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("keyboard"));
-    state.choose.mockClear();
+    await vi.waitFor(() => {
+      const firstEnabled = document.querySelector<HTMLButtonElement>(
+        '[data-dsh-context-menu="true"] button[role="menuitem"]:not(:disabled)',
+      );
+      expect(firstEnabled).not.toBeNull();
+      expect(document.activeElement).toBe(firstEnabled);
+    });
+    await userEvent.keyboard("{Escape}");
   }
   await userEvent.click(button);
-  await vi.waitFor(() => expect(state.choose.mock.lastCall?.[2]).toBe("mouse"));
+  await vi.waitFor(() => {
+    const menu = document.querySelector('[data-dsh-context-menu="true"]');
+    expect(menu).not.toBeNull();
+    expect(document.activeElement).toBe(menu);
+  });
 });

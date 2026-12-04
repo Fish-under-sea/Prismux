@@ -1281,6 +1281,61 @@ export const PrismuxDispatchActionResultSchema: Schema.Codec<PrismuxDispatchActi
     error: Schema.optionalKey(Schema.String),
   });
 
+export const DesktopFileApplicationSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  iconDataUrl: Schema.NullOr(Schema.String),
+  isDefault: Schema.Boolean,
+  executablePath: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export type DesktopFileApplication = typeof DesktopFileApplicationSchema.Type;
+
+export const DesktopDefaultBrowserInfoSchema = Schema.Struct({
+  name: Schema.String,
+  executablePath: Schema.NullOr(Schema.String),
+  progId: Schema.NullOr(Schema.String),
+  iconDataUrl: Schema.NullOr(Schema.String),
+});
+export type DesktopDefaultBrowserInfo = typeof DesktopDefaultBrowserInfoSchema.Type;
+
+export const DesktopGetDefaultBrowserInfoInputSchema = Schema.UndefinedOr(
+  Schema.Struct({
+    refresh: Schema.optionalKey(Schema.Boolean),
+  }),
+);
+export type DesktopGetDefaultBrowserInfoInput = typeof DesktopGetDefaultBrowserInfoInputSchema.Type;
+
+export const DesktopOpenWithApplicationInputSchema = Schema.Struct({
+  filePath: Schema.String,
+  application: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export type DesktopOpenWithApplicationInput = typeof DesktopOpenWithApplicationInputSchema.Type;
+
+export const DesktopSaveFileAsInputSchema = Schema.Struct({
+  sourcePath: Schema.String,
+  suggestedName: Schema.optionalKey(Schema.NullOr(Schema.String)),
+});
+export type DesktopSaveFileAsInput = typeof DesktopSaveFileAsInputSchema.Type;
+
+export const DesktopSaveFileAsResultSchema = Schema.Struct({
+  status: Schema.Literals(["saved", "cancelled"]),
+  savedPath: Schema.NullOr(Schema.String),
+});
+export type DesktopSaveFileAsResult = typeof DesktopSaveFileAsResultSchema.Type;
+
+export interface DesktopShellBridge {
+  listFileApplications: (filePath: string) => Promise<readonly DesktopFileApplication[]>;
+  getDefaultBrowserInfo: (options?: {
+    readonly refresh?: boolean;
+  }) => Promise<DesktopDefaultBrowserInfo | null>;
+  openWithApplication: (filePath: string, application?: string | null) => Promise<boolean>;
+  saveFileAs: (
+    sourcePath: string,
+    suggestedName?: string | null,
+  ) => Promise<DesktopSaveFileAsResult>;
+  showItemInFolder: (filePath: string) => Promise<boolean>;
+}
+
 export interface PrismuxDesktopBridge {
   getDaemonInfo: () => Promise<PrismuxDaemonInfo>;
   getWindowOcclusion: () => Promise<PrismuxWindowOcclusion>;
@@ -1451,6 +1506,8 @@ export interface DesktopBridge {
     prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
     transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
   };
+  /** Native OS shell associations, real app/browser icons, open-with, save-as, and folder reveal. */
+  shell?: DesktopShellBridge;
   /** Prismux host bridge (daemon endpoint, window occlusion 0-FPS signal, wallpaper pickers, updater feed). */
   prismux?: PrismuxDesktopBridge;
 }

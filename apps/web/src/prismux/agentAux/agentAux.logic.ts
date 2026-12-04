@@ -1923,33 +1923,180 @@ export function computeMentionGraphLayout(input: {
 }
 
 // ---------------------------------------------------------------------------
-// Strict Activation-Only Auto-Popup Guard
+// Strict Activation-Only Auto-Popup Guard (Deterministic Live Entity Set)
 // ---------------------------------------------------------------------------
 
+export function canonicalAgentAuxMemberEntityId(member: AgentAuxMember): string | null {
+  if (member.isSystem || member.isCoordinator) return null;
+  const rawKey =
+    member.childThreadId?.trim() ||
+    member.conversationId?.trim() ||
+    member.id.trim() ||
+    member.name.trim();
+  if (!rawKey) return null;
+  return `${member.sourceKind}:${rawKey}`;
+}
+
+function collectAgentAuxMemberEntityKeys(member: AgentAuxMember): readonly string[] {
+  if (member.isSystem || member.isCoordinator) return [];
+  const keys = new Set<string>();
+  const primary = canonicalAgentAuxMemberEntityId(member);
+  if (primary) keys.add(primary);
+  const rawId = member.id.trim();
+  if (rawId) keys.add(`${member.sourceKind}:${rawId}`);
+  const rawConv = member.conversationId?.trim();
+  if (rawConv) keys.add(`${member.sourceKind}:${rawConv}`);
+  const rawChild = member.childThreadId?.trim();
+  if (rawChild) keys.add(`${member.sourceKind}:${rawChild}`);
+  return [...keys];
+}
+
+function canonicalAgentAuxSwarmSessionId(model: AgentAuxViewModel): string | null {
+  if (model.kind !== "agy-swarm") return null;
+  const fromActivation = model.activationKey?.trim();
+  if (fromActivation) return `swarm-session:${fromActivation}`;
+  const coord = model.members.find((m) => m.isCoordinator);
+  const coordKey = coord?.conversationId?.trim() || coord?.id.trim();
+  return coordKey ? `swarm-session:${coordKey}` : null;
+}
+
+function isAgentAuxMemberLive(member: AgentAuxMember): boolean {
+  if (member.isSystem || member.isCoordinator || member.killed) return false;
+  return (
+    member.status === "working" ||
+    member.status === "waiting_on" ||
+    member.status === "needs_you"
+  );
+}
+
+/**
+ * Deterministically extracts sorted, deduplicated canonical IDs of currently LIVE
+ * (non-coordinator, non-system, non-killed) ACP / subagent / swarm entities.
+ */
+export function collectLiveAgentAuxEntityIds(
+  model: AgentAuxViewModel,
+  options?: { readonly swarmSignalCount?: number },
+): readonly string[] {
+  if (!model.active || !model.kind || model.finished) {
+    return [];
+  }
+  const ids = new Set<string>();
+
+  for (const member of model.members) {
+    if (!isAgentAuxMemberLive(member)) continue;
+    const entityId = canonicalAgentAuxMemberEntityId(member);
+    if (entityId) ids.add(entityId);
+  }
+
+  for (const task of model.tasks) {
+    if (
+      task.status === "in_progress" &&
+      (task.source === "claude-tasks" || task.source === "codex-goals")
+    ) {
+      const taskId = task.id.trim();
+      if (taskId) ids.add(`task:${task.source}:${taskId}`);
+    }
+  }
+
+  // Initializing AGY swarm: coordinator invoked /swarm tool before the first worker flips to `working`
+  if (
+    ids.size === 0 &&
+    model.kind === "agy-swarm" &&
+    (options?.swarmSignalCount ?? 0) > 0 &&
+    model.members.length >= 1
+  ) {
+    const swarmSessionId = canonicalAgentAuxSwarmSessionId(model);
+    if (swarmSessionId) ids.add(swarmSessionId);
+  }
+
+  return [...ids].sort();
+}
+
+/**
+ * Extracts all known (live + completed + parked + killed) entity IDs & aliases in `model`
+ * so closing/switching away from `agent-aux` snapshots every known entity immediately.
+ */
+export function collectKnownAgentAuxEntityIds(model: AgentAuxViewModel): readonly string[] {
+  if (!model.active || !model.kind) {
+    return [];
+  }
+  const ids = new Set<string>();
+
+  for (const member of model.members) {
+    for (const key of collectAgentAuxMemberEntityKeys(member)) {
+      ids.add(key);
+    }
+  }
+
+  for (const task of model.tasks) {
+    if (task.source === "claude-tasks" || task.source === "codex-goals") {
+      const taskId = task.id.trim();
+      if (taskId) ids.add(`task:${task.source}:${taskId}`);
+    }
+  }
+
+  if (model.kind === "agy-swarm") {
+    const swarmSessionId = canonicalAgentAuxSwarmSessionId(model);
+    if (swarmSessionId) ids.add(swarmSessionId);
+  }
+
+  return [...ids].sort();
+}
+
+/**
+ * Returns genuinely NEW, live, non-dismissed entity IDs that justify auto-opening `agent-aux`.
+ * Returns an empty array when no brand-new live subagent/ACP/swarm entity exists.
+ */
 export function shouldAutoOpenAgentAux(input: {
   readonly isServerThread: boolean;
   readonly embedded?: boolean;
   readonly threadKey: string | null;
   readonly model: AgentAuxViewModel;
-  readonly autoOpenedKeys: ReadonlySet<string>;
-  readonly swarmSignalCount?: number;
-}): string | null {
-  if (!input.isServerThread || input.embedded || !input.threadKey) return null;
-  if (!input.model.active || !input.model.activationKey) {
-    return null;
+  readonly dismissedEntityIds?: readonly string[] | ReadonlySet<string> | undefined;
+  readonly autoOpenedKeys?: ReadonlySet<string> | undefined;
+  readonly swarmSignalCount?: number | undefined;
+}): readonly string[] {
+  if (!input.isServerThread || input.embedded || !input.threadKey) return [];
+  if (!input.model.active || !input.model.kind || input.model.finished) {
+    return [];
   }
-  const hasLiveOrInitializingSwarm =
-    input.model.hasLiveActivity ||
-    (input.model.kind === "agy-swarm" &&
-      (input.swarmSignalCount ?? 0) > 0 &&
-      !input.model.finished &&
-      input.model.members.length >= 1);
-  if (!hasLiveOrInitializingSwarm) {
-    return null;
+
+  const liveEntityIds = collectLiveAgentAuxEntityIds(
+    input.model,
+    input.swarmSignalCount !== undefined ? { swarmSignalCount: input.swarmSignalCount } : undefined,
+  );
+  if (liveEntityIds.length === 0) {
+    return [];
   }
-  const compositeKey = `${input.threadKey}::${input.model.activationKey}`;
-  if (input.autoOpenedKeys.has(compositeKey)) return null;
-  return compositeKey;
+
+  const dismissedSet: ReadonlySet<string> =
+    input.dismissedEntityIds instanceof Set
+      ? input.dismissedEntityIds
+      : new Set(input.dismissedEntityIds ?? []);
+
+  const aliasKeysByCanonical = new Map<string, readonly string[]>();
+  for (const member of input.model.members) {
+    if (!isAgentAuxMemberLive(member)) continue;
+    const primary = canonicalAgentAuxMemberEntityId(member);
+    if (primary) {
+      aliasKeysByCanonical.set(primary, collectAgentAuxMemberEntityKeys(member));
+    }
+  }
+
+  const freshEntityIds: string[] = [];
+  for (const entityId of liveEntityIds) {
+    const aliases = aliasKeysByCanonical.get(entityId) ?? [entityId];
+    if (aliases.some((alias) => dismissedSet.has(alias))) continue;
+    if (
+      input.autoOpenedKeys &&
+      aliases.some((alias) => input.autoOpenedKeys!.has(`${input.threadKey}::${alias}`))
+    ) {
+      continue;
+    }
+    freshEntityIds.push(entityId);
+  }
+
+  return freshEntityIds;
 }
 
 // ---------------------------------------------------------------------------
@@ -4380,11 +4527,11 @@ export function buildAgentAuxViewModel(input: BuildAgentAuxViewModelInput): Agen
   const allChildrenSettled =
     enrichedChildren.length > 0 &&
     enrichedChildren.every((m) => m.status === "done" || m.killed || m.status === "error");
-  const coordStatus: AgentAuxMemberVisualStatus = parentRunning
+  const coordStatus: AgentAuxMemberVisualStatus = anyChildActive
     ? "working"
     : allChildrenSettled
       ? "done"
-      : anyChildActive
+      : parentRunning
         ? "working"
         : "parked";
   const parentModel = formatAuxModelDisplayLabel(parentModelRaw) || brandDisplayName;
@@ -4534,13 +4681,13 @@ export function buildAgentAuxViewModel(input: BuildAgentAuxViewModelInput): Agen
   const retiredCount = enrichedChildren.filter((m) => m.killed).length;
   const liveMemberCount = allMembers.filter((m) => !m.killed).length;
 
-  const hasActiveTask = allTasks.some((t) => t.status === "in_progress");
+  const hasActiveTask = allTasks.some(
+    (t) =>
+      t.status === "in_progress" &&
+      (t.source === "claude-tasks" || t.source === "codex-goals"),
+  );
   const hasLiveActivity =
-    activeCount > 0 ||
-    anyChildActive ||
-    parentRunning ||
-    hasActiveTask ||
-    Boolean(snap?.hasLiveWork);
+    activeCount > 0 || anyChildActive || hasActiveTask || Boolean(snap?.hasLiveWork);
   const finished =
     !hasLiveActivity &&
     (enrichedChildren.length > 0

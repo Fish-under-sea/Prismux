@@ -242,8 +242,8 @@ export function RevertConfirmHost(props: {
       : null,
   );
   const fileRestore =
-    // The server refuses file restore outside an isolated worktree.
-    props.projection === null || props.worktreePath === null
+    // Support file restore on both isolated worktrees and non-concurrent main/non-Git workspaces.
+    props.projection === null
       ? null
       : rewindFileRestore({
           projection: props.projection,

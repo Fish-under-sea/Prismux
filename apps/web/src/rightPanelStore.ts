@@ -369,7 +369,36 @@ export function moveStripActivityItems(
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "prismux:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 16;
+const RIGHT_PANEL_STORAGE_VERSION = 17;
+
+export const MAX_DISMISSED_AGENT_AUX_ENTITY_IDS = 200;
+
+/**
+ * Appends unseen non-empty entity IDs in FIFO order and caps the queue at `limit` (default 200),
+ * evicting the oldest entries first.
+ */
+export function mergeDismissedAgentAuxEntityIds(
+  existing: readonly string[] | undefined,
+  incoming: readonly string[] | undefined,
+  limit = MAX_DISMISSED_AGENT_AUX_ENTITY_IDS,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const append = (list: readonly string[] | undefined) => {
+    if (!list) return;
+    for (const raw of list) {
+      if (typeof raw !== "string") continue;
+      const trimmed = raw.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  };
+  append(existing);
+  append(incoming);
+  if (limit <= 0) return [];
+  return out.length > limit ? out.slice(out.length - limit) : out;
+}
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -394,6 +423,10 @@ export interface ThreadRightPanelState {
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
   dismissedDeviceSurfaceIds?: string[];
+  /** Per-thread persisted FIFO deduplicated queue (capped at 200) of dismissed ACP/swarm/subagent entity IDs. */
+  dismissedAgentAuxEntityIds?: string[];
+  /** True when the user explicitly closed, collapsed, or switched away from the `agent-aux` panel in this thread. */
+  agentAuxUserClosed?: boolean;
   maximized?: true;
   proactiveDiffTurnId?: RunId;
 }
@@ -424,6 +457,16 @@ interface RightPanelStoreState {
   toggleSplitGlobalWallpaper: () => void;
   userActionRevisionByThreadKey: Record<string, number>;
   closeRevisionByThreadKey: Record<string, number>;
+  /** Transient in-memory snapshot of known ACP/swarm/subagent entity IDs per thread for instant dismissal capture. */
+  knownAgentAuxEntityIdsByThreadKey: Record<string, readonly string[]>;
+  /** Syncs the thread's latest known agent-aux entity IDs so closing/switching/collapsing snapshots them immediately. */
+  syncKnownAgentAuxEntityIds: (ref: ScopedThreadRef, entityIds: readonly string[]) => void;
+  /** Explicitly records dismissed agent-aux entity IDs (and optional user-closed flag) for a thread. */
+  dismissAgentAuxEntities: (
+    ref: ScopedThreadRef,
+    entityIds?: readonly string[],
+    markUserClosed?: boolean,
+  ) => void;
   getUserActionRevision: (ref: ScopedThreadRef) => number;
   markUserAction: (ref: ScopedThreadRef) => number;
   /** Refused if the user chose a panel after expectedUserActionRevision was read. */
@@ -759,6 +802,8 @@ const updateThreadStateMap = (
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
     !next.dismissedDeviceSurfaceIds?.length &&
+    !next.dismissedAgentAuxEntityIds?.length &&
+    !next.agentAuxUserClosed &&
     next.proactiveDiffTurnId === undefined
   ) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
@@ -865,23 +910,58 @@ const userActionOnThread = (
   revealsView: boolean,
 ): Partial<RightPanelStoreState> => {
   const before = state.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+  const knownAuxEntityIds = state.knownAgentAuxEntityIdsByThreadKey[threadKey] ?? [];
   const updated = updateThread(state, threadKey, (current) => {
     const next = updater(current);
     if (next === current) return current;
+    let resolved = next;
     const removedDevices = current.surfaces.filter(
       (surface) =>
         surface.kind === "device" && !next.surfaces.some((entry) => entry.id === surface.id),
     );
-    if (removedDevices.length === 0) return next;
-    return {
-      ...next,
-      dismissedDeviceSurfaceIds: [
-        ...new Set([
-          ...(next.dismissedDeviceSurfaceIds ?? []),
-          ...removedDevices.map((surface) => surface.id),
-        ]),
-      ],
-    };
+    if (removedDevices.length > 0) {
+      resolved = {
+        ...resolved,
+        dismissedDeviceSurfaceIds: [
+          ...new Set([
+            ...(resolved.dismissedDeviceSurfaceIds ?? []),
+            ...removedDevices.map((surface) => surface.id),
+          ]),
+        ],
+      };
+    }
+
+    const beforeHadAux = current.surfaces.some((surface) => surface.id === "agent-aux");
+    const afterHasAux = resolved.surfaces.some((surface) => surface.id === "agent-aux");
+    const userDismissedAgentAux =
+      (beforeHadAux && !afterHasAux) ||
+      (current.isOpen &&
+        current.activeSurfaceId === "agent-aux" &&
+        (!resolved.isOpen || resolved.activeSurfaceId !== "agent-aux")) ||
+      (beforeHadAux && current.isOpen && !resolved.isOpen);
+
+    if (userDismissedAgentAux) {
+      const mergedDismissed = mergeDismissedAgentAuxEntityIds(
+        resolved.dismissedAgentAuxEntityIds,
+        knownAuxEntityIds,
+      );
+      resolved = {
+        ...resolved,
+        agentAuxUserClosed: true,
+        ...(mergedDismissed.length > 0 ? { dismissedAgentAuxEntityIds: mergedDismissed } : {}),
+      };
+    } else if (
+      !closesView &&
+      revealsView &&
+      resolved.isOpen &&
+      resolved.activeSurfaceId === "agent-aux" &&
+      resolved.agentAuxUserClosed
+    ) {
+      const { agentAuxUserClosed: _cleared, ...rest } = resolved;
+      resolved = rest;
+    }
+
+    return resolved;
   });
   const after = updated.byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   const activeAfter = after.surfaces.find((surface) => surface.id === after.activeSurfaceId);
@@ -1109,6 +1189,14 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
               const activeSurfaceId =
                 persistedActiveSurfaceId ??
                 (isOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+              const dismissedAgentAuxEntityIds = Array.isArray(
+                validThreadState?.dismissedAgentAuxEntityIds,
+              )
+                ? mergeDismissedAgentAuxEntityIds(
+                    undefined,
+                    validThreadState.dismissedAgentAuxEntityIds,
+                  )
+                : [];
               return [
                 threadKey,
                 {
@@ -1125,6 +1213,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                             (id): id is string => typeof id === "string",
                           ),
                       }
+                    : {}),
+                  ...(dismissedAgentAuxEntityIds.length > 0 ? { dismissedAgentAuxEntityIds } : {}),
+                  ...(validThreadState?.agentAuxUserClosed === true
+                    ? { agentAuxUserClosed: true }
                     : {}),
                   ...(validThreadState?.maximized === true ? { maximized: true as const } : {}),
                 },
@@ -1230,6 +1322,58 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       userActionRevisionByThreadKey: {},
       closeRevisionByThreadKey: {},
+      knownAgentAuxEntityIdsByThreadKey: {},
+      syncKnownAgentAuxEntityIds: (ref, entityIds) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(rightPanelHostRef(ref));
+          const normalized = mergeDismissedAgentAuxEntityIds(undefined, entityIds);
+          const existing = state.knownAgentAuxEntityIdsByThreadKey[threadKey];
+          if (normalized.length === 0) {
+            if (!existing) return state;
+            const { [threadKey]: _removed, ...rest } = state.knownAgentAuxEntityIdsByThreadKey;
+            return { knownAgentAuxEntityIdsByThreadKey: rest };
+          }
+          if (
+            existing &&
+            existing.length === normalized.length &&
+            existing.every((id, index) => id === normalized[index])
+          ) {
+            return state;
+          }
+          return {
+            knownAgentAuxEntityIdsByThreadKey: {
+              ...state.knownAgentAuxEntityIdsByThreadKey,
+              [threadKey]: normalized,
+            },
+          };
+        }),
+      dismissAgentAuxEntities: (ref, entityIds, markUserClosed = true) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(rightPanelHostRef(ref));
+          const snapshot =
+            entityIds !== undefined
+              ? entityIds
+              : (state.knownAgentAuxEntityIdsByThreadKey[threadKey] ?? []);
+          return automaticUpdate(state, threadKey, (current) => {
+            const merged = mergeDismissedAgentAuxEntityIds(
+              current.dismissedAgentAuxEntityIds,
+              snapshot,
+            );
+            const nextUserClosed = markUserClosed ? true : current.agentAuxUserClosed;
+            const prevDismissed = current.dismissedAgentAuxEntityIds ?? [];
+            const dismissedUnchanged =
+              merged.length === prevDismissed.length &&
+              merged.every((id, idx) => id === prevDismissed[idx]);
+            if (dismissedUnchanged && nextUserClosed === current.agentAuxUserClosed) {
+              return current;
+            }
+            return {
+              ...current,
+              ...(merged.length > 0 ? { dismissedAgentAuxEntityIds: merged } : {}),
+              ...(nextUserClosed ? { agentAuxUserClosed: true } : {}),
+            };
+          });
+        }),
       getUserActionRevision: (ref) =>
         get().userActionRevisionByThreadKey[scopedThreadKey(ref)] ?? 0,
       markUserAction: (ref) => {
@@ -1391,8 +1535,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ...(input.activeCount !== undefined ? { activeCount: input.activeCount } : {}),
             };
             const exists = current.surfaces.some((entry) => entry.id === "agent-aux");
+            const { agentAuxUserClosed: _cleared, ...restCurrent } = current;
             return {
-              ...current,
+              ...restCurrent,
               isOpen: true,
               activeSurfaceId: "agent-aux",
               surfaces: exists
@@ -1969,7 +2114,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.threadPanelVisibilityByThreadKey) &&
             !(threadKey in state.userActionRevisionByThreadKey) &&
-            !(threadKey in state.closeRevisionByThreadKey)
+            !(threadKey in state.closeRevisionByThreadKey) &&
+            !(threadKey in state.knownAgentAuxEntityIdsByThreadKey)
           ) {
             return state;
           }
@@ -1980,11 +2126,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             state.userActionRevisionByThreadKey;
           const { [threadKey]: _closeRevision, ...closeRevisionByThreadKey } =
             state.closeRevisionByThreadKey;
+          const { [threadKey]: _knownAux, ...knownAgentAuxEntityIdsByThreadKey } =
+            state.knownAgentAuxEntityIdsByThreadKey;
           return {
             byThreadKey,
             threadPanelVisibilityByThreadKey,
             userActionRevisionByThreadKey,
             closeRevisionByThreadKey,
+            knownAgentAuxEntityIdsByThreadKey,
           };
         }),
       activityBarOrder: loadRightPanelActivityOrder(),

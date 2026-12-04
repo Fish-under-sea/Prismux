@@ -1,5 +1,13 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogList, WorkLogRow } from "./WorkLog";
+import {
+  THINKING_PHRASE_ROTATION_INTERVAL_MS,
+  advanceThinkingPhraseRotator,
+  createThinkingPhraseRotatorState,
+  getDefaultThinkingPhrase,
+  getThinkingPhraseText,
+  resolveThinkingPhraseLocale,
+} from "@prismux/appearance";
 import type { WorktreeSetupSnapshot } from "@prismux/core-contracts";
 import { type ToolActivityIcon } from "@prismux/core-contracts";
 import {
@@ -165,15 +173,65 @@ export function useProcessScroll(
 }
 
 function getDshWorkingCopy(locale: string | undefined) {
-  const isZh = (locale ?? "zh").toLowerCase().startsWith("zh");
+  const isZh = resolveThinkingPhraseLocale(locale) === "zh";
   return isZh
     ? {
-        prefix: "正在处理，用时 ",
+        timedSeparator: "，用时 ",
         suffix: " ···",
-        idle: "正在处理 ···",
         timerLocale: "zh" as const,
       }
-    : { prefix: "Working, ", suffix: " ···", idle: "Working ···", timerLocale: "en" as const };
+    : {
+        timedSeparator: ", ",
+        suffix: " ···",
+        timerLocale: "en" as const,
+      };
+}
+
+function AnimatedThinkingPhrase({
+  text,
+  transitionSeq,
+  rotationEnabled,
+}: {
+  readonly text: string;
+  readonly transitionSeq: number;
+  readonly rotationEnabled: boolean;
+}) {
+  const spanRef = useRef<HTMLSpanElement | null>(null);
+  const lastAnimatedSeqRef = useRef(0);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- triggers subtle 3px fade-in GPU animation on phrase rotation while honoring prefers-reduced-motion
+  useLayoutEffect(() => {
+    if (transitionSeq <= 0 || transitionSeq === lastAnimatedSeqRef.current) return;
+    lastAnimatedSeqRef.current = transitionSeq;
+    const el = spanRef.current;
+    if (!el || typeof el.animate !== "function") return;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReducedMotion) return;
+    el.animate(
+      [
+        { opacity: 0, transform: "translate3d(0, 3px, 0)" },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ],
+      {
+        duration: 280,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      },
+    );
+  }, [transitionSeq]);
+
+  return (
+    <span
+      ref={spanRef}
+      data-thinking-phrase="true"
+      data-phrase-rotation={rotationEnabled ? "on" : "off"}
+      className="inline-block"
+    >
+      {text}
+    </span>
+  );
 }
 
 function useDebouncedLiveTitle(value: string, active: boolean): string {
@@ -581,8 +639,35 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const ctx = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
+  const thinkingSlice = useOptionalPrismuxThinkingIndicator();
   const compacting = row.compacting === true || isCompacting;
+  const phraseRotationEnabled = thinkingSlice?.thinkingIndicator?.phraseRotation !== false;
+  const canRotatePhrase = phraseRotationEnabled && !isPreparingWorktree && !compacting;
+  const [phraseRotator, setPhraseRotator] = useState(() => createThinkingPhraseRotatorState());
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- rotates host-only playful thinking phrases every 4.5s without disturbing WorkingTimer
+  useEffect(() => {
+    if (!canRotatePhrase) return;
+    const timer = window.setInterval(() => {
+      setPhraseRotator((prev) => advanceThinkingPhraseRotator(prev));
+    }, THINKING_PHRASE_ROTATION_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [canRotatePhrase]);
+
   const dshWorkingCopy = getDshWorkingCopy(ctx.locale);
+  const phraseLocale = resolveThinkingPhraseLocale(ctx.locale);
+  const activePhraseIndex = phraseRotationEnabled ? phraseRotator.index : 0;
+  const activePhraseSeq = phraseRotationEnabled ? phraseRotator.step : 0;
+  const activePhrase = phraseRotationEnabled
+    ? getThinkingPhraseText(activePhraseIndex, phraseLocale)
+    : getDefaultThinkingPhrase(phraseLocale);
+  const phraseNode = (
+    <AnimatedThinkingPhrase
+      text={activePhrase}
+      transitionSeq={activePhraseSeq}
+      rotationEnabled={phraseRotationEnabled}
+    />
+  );
 
   if (row.dshStyle || ctx.workStepsPolicy !== undefined) {
     const dshLabel = isPreparingWorktree ? (
@@ -591,12 +676,16 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       <CompactingLabel createdAt={row.createdAt} locale={ctx.locale} />
     ) : row.createdAt ? (
       <span>
-        {dshWorkingCopy.prefix}
+        {phraseNode}
+        {dshWorkingCopy.timedSeparator}
         <WorkingTimer createdAt={row.createdAt} locale={dshWorkingCopy.timerLocale} />
         {dshWorkingCopy.suffix}
       </span>
     ) : (
-      <span>{dshWorkingCopy.idle}</span>
+      <span>
+        {phraseNode}
+        {dshWorkingCopy.suffix}
+      </span>
     );
 
     return (
@@ -619,16 +708,29 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     );
   }
 
+  const fallbackTimedSeparator =
+    phraseLocale === "zh"
+      ? dshWorkingCopy.timedSeparator
+      : activePhraseIndex === 0
+        ? " for "
+        : " · ";
+  const fallbackIdleSuffix = phraseLocale === "zh" ? dshWorkingCopy.suffix : "...";
+
   const label = isPreparingWorktree ? (
     <T>Setting up worktree…</T>
   ) : compacting ? (
     <CompactingLabel createdAt={row.createdAt} locale={ctx.locale} />
   ) : row.createdAt ? (
-    <T>
-      Working for <WorkingTimer createdAt={row.createdAt} locale={ctx.locale} />
-    </T>
+    <span>
+      {phraseNode}
+      {fallbackTimedSeparator}
+      <WorkingTimer createdAt={row.createdAt} locale={ctx.locale} />
+    </span>
   ) : (
-    <T>Working...</T>
+    <span>
+      {phraseNode}
+      {fallbackIdleSuffix}
+    </span>
   );
   return (
     <div data-running-status="true" className="border-b border-border/60 pb-2 pt-1">

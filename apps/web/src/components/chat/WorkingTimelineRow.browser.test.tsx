@@ -1,4 +1,6 @@
 import {
+  THINKING_PHRASES,
+  THINKING_PHRASE_ROTATION_INTERVAL_MS,
   applyPrismuxAppearanceToDocument,
   clearPrismuxAppearanceFromDocument,
   contrastRatioHex,
@@ -6,13 +8,13 @@ import {
 } from "@prismux/appearance";
 import { EnvironmentId, ThreadId } from "@prismux/core-contracts";
 import { GTProvider, initializeGT } from "gt-react";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page } from "vite-plus/test/browser";
 
 import "@prismux/appearance/styles.css";
 import "~/index.css";
 import { PrismuxRuntimeProvider } from "~/prismux/PrismuxRuntimeProvider";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { resolveWorkStepsPolicy } from "./dshWorkSteps.logic";
 import { PRTS_NEURON_ICON_DATA_URL, PRTS_NEURON_STATIC_DATA_URL } from "./prtsNeuronIcon";
 import { PrtsNeuronWorkingIcon, WorkingTimelineRow } from "./TimelineWorkGroupRows";
@@ -595,6 +597,144 @@ describe("WorkingTimelineRow PRTS neuron icon & smooth GPU shimmer browser verif
       );
       expect(fallbackPrtsImg).not.toBeNull();
       expect(fallbackPrtsImg?.src).toBe(PRTS_NEURON_ICON_DATA_URL);
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+      });
+    }
+  });
+
+  it("M5: rotates playful thinking phrases every 4.5s without resetting timer, respects prefers-reduced-motion, and locks to 正在处理 when phraseRotation is disabled", async () => {
+    initializeGT({ defaultLocale: "zh", locales: ["en", "zh"] });
+    await page.viewport(960, 480);
+    const session = cdp();
+    const prevStorage = window.localStorage.getItem("prismux.appearance.v1");
+    const knownZhPhrases = new Set(THINKING_PHRASES.map((entry) => entry.zh));
+    const animateSpy = vi.spyOn(Element.prototype, "animate");
+
+    using _cleanup = {
+      [Symbol.dispose]() {
+        animateSpy.mockRestore();
+        if (prevStorage === null) {
+          window.localStorage.removeItem("prismux.appearance.v1");
+        } else {
+          window.localStorage.setItem("prismux.appearance.v1", prevStorage);
+        }
+        clearPrismuxAppearanceFromDocument(document);
+      },
+    };
+
+    try {
+      // 1. Enabled rotation (default): starts on "正在处理", rotates every 4.5s without consecutive repeats,
+      // keeps the WorkingTimer DOM element intact, and runs subtle fade+shift enter animation.
+      window.localStorage.setItem(
+        "prismux.appearance.v1",
+        JSON.stringify(
+          normalizeAppearanceConfig({
+            themeMode: "dark",
+            thinkingIndicator: { phraseRotation: true },
+          }),
+        ),
+      );
+
+      using _timers = fakeTimers({ now: Date.parse("2026-11-26T10:00:12.000Z") });
+
+      {
+        await using _screen = await render(
+          <PrismuxRuntimeProvider>
+            <WorkingRowHarness
+              row={{
+                kind: "working",
+                id: "working-phrase-rotation-on",
+                createdAt: "2026-11-26T10:00:00.000Z",
+                dshStyle: true,
+              }}
+            />
+          </PrismuxRuntimeProvider>,
+          { router: "/" },
+        );
+
+        const bar = document.querySelector<HTMLElement>('[data-running-status-bar="true"]')!;
+        const phraseNode = bar.querySelector<HTMLElement>('[data-thinking-phrase="true"]')!;
+        const timerNode = bar.querySelector<HTMLElement>("span.tabular-nums")!;
+        expect(phraseNode).not.toBeNull();
+        expect(timerNode).not.toBeNull();
+        expect(phraseNode.textContent).toBe("正在处理");
+        expect(phraseNode.dataset.phraseRotation).toBe("on");
+        expect(timerNode.textContent).toBe("12秒");
+
+        let previousPhrase = phraseNode.textContent ?? "";
+        animateSpy.mockClear();
+
+        for (let step = 0; step < 6; step += 1) {
+          await act(async () => {
+            vi.advanceTimersByTime(THINKING_PHRASE_ROTATION_INTERVAL_MS);
+          });
+          const nextPhrase = phraseNode.textContent ?? "";
+          expect(knownZhPhrases.has(nextPhrase)).toBe(true);
+          expect(nextPhrase).not.toBe(previousPhrase);
+          // Timer DOM node is never unmounted or reset across phrase swaps
+          expect(bar.querySelector<HTMLElement>("span.tabular-nums")).toBe(timerNode);
+          expect(timerNode.textContent).not.toBe("0秒");
+          previousPhrase = nextPhrase;
+        }
+        expect(animateSpy).toHaveBeenCalled();
+
+        // Under prefers-reduced-motion: reduce, phrases still swap silently with zero enter animation
+        await session.send("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+        });
+        animateSpy.mockClear();
+        await act(async () => {
+          vi.advanceTimersByTime(THINKING_PHRASE_ROTATION_INTERVAL_MS);
+        });
+        const reducedPhrase = phraseNode.textContent ?? "";
+        expect(knownZhPhrases.has(reducedPhrase)).toBe(true);
+        expect(reducedPhrase).not.toBe(previousPhrase);
+        expect(animateSpy).not.toHaveBeenCalled();
+      }
+
+      await session.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+      });
+
+      // 2. Disabled rotation (`phraseRotation: false`): stays strictly locked on "正在处理"
+      window.localStorage.setItem(
+        "prismux.appearance.v1",
+        JSON.stringify(
+          normalizeAppearanceConfig({
+            themeMode: "dark",
+            thinkingIndicator: { phraseRotation: false },
+          }),
+        ),
+      );
+
+      {
+        await using _screen = await render(
+          <PrismuxRuntimeProvider>
+            <WorkingRowHarness
+              row={{
+                kind: "working",
+                id: "working-phrase-rotation-off",
+                createdAt: "2026-11-26T10:00:04.000Z",
+                dshStyle: true,
+              }}
+            />
+          </PrismuxRuntimeProvider>,
+          { router: "/" },
+        );
+
+        const bar = document.querySelector<HTMLElement>('[data-running-status-bar="true"]')!;
+        const phraseNode = bar.querySelector<HTMLElement>('[data-thinking-phrase="true"]')!;
+        expect(phraseNode.textContent).toBe("正在处理");
+        expect(phraseNode.dataset.phraseRotation).toBe("off");
+
+        await act(async () => {
+          vi.advanceTimersByTime(THINKING_PHRASE_ROTATION_INTERVAL_MS * 5);
+        });
+        expect(phraseNode.textContent).toBe("正在处理");
+        expect(bar.textContent).toContain("正在处理，用时 ");
+      }
     } finally {
       await session.send("Emulation.setEmulatedMedia", {
         features: [{ name: "prefers-reduced-motion", value: "no-preference" }],

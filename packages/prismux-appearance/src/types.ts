@@ -48,6 +48,8 @@ export interface ThinkingIndicatorConfig {
   displaySizePx: number;
   /** Enables `image-rendering: pixelated` for crisp small/pixel-art sprites (auto-true for <= 64px). */
   pixelCrisp: boolean;
+  /** Rotate playful host-only status phrases beside the working timer every ~4.5s (default true, 0 LLM tokens). */
+  phraseRotation?: boolean;
   /** Content-hash revision identifier for Daemon-persisted asset cache busting ('' when unset). */
   revision: string;
   /** Optimized GIF width in px (0 when unset). */
@@ -586,6 +588,7 @@ export const DEFAULT_THINKING_INDICATOR_CONFIG: ThinkingIndicatorConfig = {
   mode: "default",
   displaySizePx: THINKING_INDICATOR_LIMITS.defaultDisplaySizePx,
   pixelCrisp: false,
+  phraseRotation: true,
   revision: "",
   width: 0,
   height: 0,

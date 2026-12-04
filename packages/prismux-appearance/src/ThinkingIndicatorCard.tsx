@@ -1,5 +1,7 @@
 import {
   useCallback,
+  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -21,6 +23,13 @@ import {
   optimizeThinkingGif,
   type ThinkingGifOptimizationResult,
 } from "./thinkingGifOptimizer.js";
+import {
+  THINKING_PHRASE_ROTATION_INTERVAL_MS,
+  advanceThinkingPhraseRotator,
+  createThinkingPhraseRotatorState,
+  getDefaultThinkingPhrase,
+  getThinkingPhraseText,
+} from "./thinkingPhrases.js";
 
 export interface ThinkingGifResolvedUrls {
   readonly animatedUrl: string;
@@ -166,15 +175,57 @@ export function ThinkingIndicatorCard({
   className,
 }: ThinkingIndicatorCardProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewPhraseRef = useRef<HTMLSpanElement | null>(null);
+  const lastAnimatedPhraseStepRef = useRef(0);
   const [processing, setProcessing] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
   const [failedPreviewKey, setFailedPreviewKey] = useState<string | null>(null);
+  const [phraseState, setPhraseState] = useState(() => createThinkingPhraseRotatorState());
 
   const indicator: ThinkingIndicatorConfig = normalizeThinkingIndicatorConfig(
     config.thinkingIndicator,
   );
+  const phraseRotationEnabled = indicator.phraseRotation !== false;
+  const previewPhrase = phraseRotationEnabled
+    ? getThinkingPhraseText(phraseState.index, "zh")
+    : getDefaultThinkingPhrase("zh");
+  const previewPhraseStep = phraseRotationEnabled ? phraseState.step : 0;
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- drives 4.5s live preview phrase rotation timer inside ThinkingIndicatorCard
+  useEffect(() => {
+    if (!phraseRotationEnabled || typeof window === "undefined") return;
+    const timer = window.setInterval(() => {
+      setPhraseState((prev) => advanceThinkingPhraseRotator(prev));
+    }, THINKING_PHRASE_ROTATION_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [phraseRotationEnabled]);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- triggers subtle 3px fade-in GPU enter animation on preview phrase swap while honoring prefers-reduced-motion
+  useLayoutEffect(() => {
+    if (previewPhraseStep <= 0 || previewPhraseStep === lastAnimatedPhraseStepRef.current) {
+      return;
+    }
+    lastAnimatedPhraseStepRef.current = previewPhraseStep;
+    const el = previewPhraseRef.current;
+    if (!el || typeof el.animate !== "function") return;
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReducedMotion) return;
+    el.animate(
+      [
+        { opacity: 0, transform: "translate3d(0, 3px, 0)" },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ],
+      {
+        duration: 280,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+      },
+    );
+  }, [previewPhraseStep]);
 
   const resolvedAnimatedUrl =
     thinkingGifUrls?.animatedUrl || indicator.inlineGifDataUrl || "";
@@ -241,6 +292,11 @@ export function ThinkingIndicatorCard({
     if (!hasCustomAsset || processing) return;
     updateIndicator({ pixelCrisp: !indicator.pixelCrisp });
   }, [hasCustomAsset, indicator.pixelCrisp, processing, updateIndicator]);
+
+  const handleTogglePhraseRotation = useCallback(() => {
+    if (processing) return;
+    updateIndicator({ phraseRotation: !phraseRotationEnabled });
+  }, [phraseRotationEnabled, processing, updateIndicator]);
 
   const processGifFile = useCallback(
     async (file: File) => {
@@ -350,7 +406,10 @@ export function ThinkingIndicatorCard({
       } else {
         onChange({
           ...config,
-          thinkingIndicator: { ...DEFAULT_THINKING_INDICATOR_CONFIG },
+          thinkingIndicator: {
+            ...DEFAULT_THINKING_INDICATOR_CONFIG,
+            phraseRotation: phraseRotationEnabled,
+          },
         });
       }
       setFailedPreviewKey(null);
@@ -360,7 +419,15 @@ export function ThinkingIndicatorCard({
     } finally {
       setProcessing(false);
     }
-  }, [config, hasCustomAsset, indicator.mode, onChange, onResetThinkingGif, processing]);
+  }, [
+    config,
+    hasCustomAsset,
+    indicator.mode,
+    onChange,
+    onResetThinkingGif,
+    phraseRotationEnabled,
+    processing,
+  ]);
 
   const previewHeight = showingCustom ? indicator.displaySizePx : 32;
   const previewMaxWidth = Math.round(indicator.displaySizePx * 1.65);
@@ -411,7 +478,16 @@ export function ThinkingIndicatorCard({
           )}
         </span>
         <span className="pmx-thinking-preview-copy">
-          <span>正在处理，用时</span>
+          <span
+            ref={previewPhraseRef}
+            className="pmx-thinking-preview-phrase"
+            data-pmx-thinking-preview-phrase="1"
+            data-phrase-rotation={phraseRotationEnabled ? "on" : "off"}
+            style={{ display: "inline-block" }}
+          >
+            {previewPhrase}
+          </span>
+          <span>，用时</span>
           <span className="pmx-thinking-preview-sec">12秒</span>
           <span className="pmx-thinking-preview-dots" aria-hidden="true">
             ···
@@ -646,6 +722,31 @@ export function ThinkingIndicatorCard({
           <span className="pmx-switch-thumb" aria-hidden="true">
             {customControlsDisabled ? <DisabledCrossIcon variant="thumb" /> : null}
           </span>
+        </button>
+      </div>
+
+      {/* Playful phrase rotation switch (available for both default PRTS and custom GIF) */}
+      <div className="pmx-boot-toggle-row">
+        <div className="pmx-boot-toggle-meta">
+          <span className="pmx-boot-toggle-lbl">趣味语料轮换</span>
+          <span className="pmx-boot-toggle-note">
+            {compact
+              ? "每 4.5s 轮换思考态趣味文案，关闭则固定「正在处理」"
+              : "思考时每 4.5 秒无连续重复轮换趣味提示语；关闭后固定显示「正在处理」，纯宿主渲染 0 Token 开销"}
+          </span>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={phraseRotationEnabled}
+          disabled={processing}
+          aria-label="趣味语料轮换"
+          data-pmx-thinking-phrase-rotation="1"
+          data-checked={phraseRotationEnabled ? "1" : "0"}
+          className="pmx-switch"
+          onClick={handleTogglePhraseRotation}
+        >
+          <span className="pmx-switch-thumb" aria-hidden="true" />
         </button>
       </div>
 

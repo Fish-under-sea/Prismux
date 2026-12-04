@@ -12,7 +12,11 @@ import { useEffect, useRef, useState } from "react";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { providerInstanceEntriesFor, type ProviderInstanceEntry } from "../../providerInstances";
-import { useRightPanelStore } from "../../rightPanelStore";
+import {
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { useEnvironmentProviders } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -24,6 +28,7 @@ import {
 import { useAgentAuxLocale } from "./agentAux.i18n";
 import {
   buildAgentAuxViewModel,
+  collectKnownAgentAuxEntityIds,
   shouldAutoOpenAgentAux,
   toAgentAuxOverviewEntry,
   type AgentAuxOverviewEntryData,
@@ -703,11 +708,13 @@ export function useAgentAuxActivation(
 
   const overviewEntry = toAgentAuxOverviewEntry(model);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- pushes active agent-aux metadata and one-shot auto-open into external zustand right-panel store
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- syncs known entity IDs, refreshes metadata, and auto-opens only for genuinely new undismissed live entities
   useEffect(() => {
     if (!activeThreadRef || !model.active || !model.kind) return;
     const store = useRightPanelStore.getState();
+    const knownEntityIds = collectKnownAgentAuxEntityIds(model);
 
+    store.syncKnownAgentAuxEntityIds(activeThreadRef, knownEntityIds);
     store.updateAgentAux(activeThreadRef, {
       title: model.title || model.badgeLabel,
       auxKind: model.kind,
@@ -716,17 +723,28 @@ export function useAgentAuxActivation(
       activeCount: model.activeCount,
     });
 
-    const compositeKey = shouldAutoOpenAgentAux({
+    const hostRef = rightPanelHostRef(activeThreadRef);
+    const hostThreadKey = scopedThreadKey(hostRef);
+    const panelState = selectThreadRightPanelState(store.byThreadKey, hostRef);
+    const freshLiveEntityIds = shouldAutoOpenAgentAux({
       isServerThread,
       embedded,
-      threadKey,
+      threadKey: hostThreadKey,
       model,
+      dismissedEntityIds: panelState.dismissedAgentAuxEntityIds,
       autoOpenedKeys: autoOpenedActivationKeys,
       swarmSignalCount: swarmSignals.swarmSignalCount,
     });
-    if (!compositeKey) return;
+    if (freshLiveEntityIds.length === 0) return;
 
-    recordAutoOpenedActivationKey(compositeKey);
+    for (const entityId of freshLiveEntityIds) {
+      recordAutoOpenedActivationKey(`${hostThreadKey}::${entityId}`);
+    }
+
+    if (panelState.isOpen && panelState.activeSurfaceId === "agent-aux") {
+      return;
+    }
+
     store.openAgentAux(
       activeThreadRef,
       {
@@ -738,7 +756,7 @@ export function useAgentAuxActivation(
       },
       true,
     );
-  }, [activeThreadRef, embedded, isServerThread, model, threadKey, swarmSignals.swarmSignalCount]);
+  }, [activeThreadRef, embedded, isServerThread, model, swarmSignals.swarmSignalCount]);
 
   const openAuxPanel = () => {
     if (!activeThreadRef || !model.active || !model.kind) return;

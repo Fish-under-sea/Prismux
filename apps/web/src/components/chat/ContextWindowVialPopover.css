@@ -37,14 +37,52 @@
   --pmx-context-free-swatch: rgba(255, 255, 255, 0.24);
 }
 
+[data-telemetry-popover="context"][data-context-gauge-mode="bar"] {
+  width: 404px;
+}
+
 [data-context-vial-grid="true"] {
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr);
   gap: 12px;
 }
 
+[data-telemetry-popover="context"][data-context-gauge-mode="bar"] [data-context-vial-grid="true"] {
+  grid-template-columns: 36px minmax(0, 1fr);
+  gap: 8px;
+  align-items: stretch;
+}
+
+[data-telemetry-popover="context"][data-context-gauge-mode="bar"] [data-context-vial-column="true"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 8px 4px;
+  box-sizing: border-box;
+}
+
+[data-telemetry-popover="context"][data-context-gauge-mode="vial"]
+  [data-context-gauge-toggle="true"] {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: auto;
+  width: 24px;
+  height: 24px;
+}
+
+[data-telemetry-popover="context"][data-context-gauge-mode="bar"]
+  [data-context-gauge-toggle="true"] {
+  position: relative;
+  width: 24px;
+  height: 24px;
+}
+
 @media (max-width: 440px) {
-  [data-context-vial-grid="true"] {
+  [data-telemetry-popover="context"]:not([data-context-gauge-mode="bar"])
+    [data-context-vial-grid="true"] {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -55,8 +93,36 @@
 }
 
 [data-context-minimal-bar="true"] {
-  width: 104px;
-  height: 196px;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 144px;
+}
+
+[data-context-minimal-track="true"] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 8px;
+  min-height: 144px;
+  overflow: hidden;
+  border-radius: 9999px;
+}
+
+[data-context-minimal-fill="true"] {
+  display: flex;
+  flex-direction: column-reverse;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 9999px;
+}
+
+[data-context-minimal-segment] {
+  display: block;
+  width: 100%;
 }
 
 [data-context-breakdown-rows="true"] {
