@@ -38,18 +38,30 @@ describe("SidebarChiefWorkspaceCapsule & chief workspace path helpers", () => {
       ],
     };
 
-    const expandedHtml = renderToStaticMarkup(
+    const defaultCollapsedHtml = renderToStaticMarkup(
       <SidebarChiefWorkspaceCapsule
         activeThreadId="thread-chief-1"
         onNavigateToThread={() => undefined}
         initialStatusOverride={snapshot}
       />,
     );
-    expect(expandedHtml).toContain('data-testid="sidebar-chief-workspace-capsule"');
-    expect(expandedHtml).toContain("兰度若的工作区");
+    expect(defaultCollapsedHtml).toContain('data-testid="sidebar-chief-workspace-capsule"');
+    expect(defaultCollapsedHtml).toContain("兰度若的工作区");
     // 1 persistent main thread + 2 active subagents = 3
-    expect(expandedHtml).toContain(">3<");
-    expect(expandedHtml).toContain("ml-auto");
+    expect(defaultCollapsedHtml).toContain(">3<");
+    expect(defaultCollapsedHtml).toContain("ml-auto");
+    // Default collapsed on initial load (persisted via prismux:sidebar:chief-expanded)
+    expect(defaultCollapsedHtml).toContain('aria-expanded="false"');
+    expect(defaultCollapsedHtml).toContain('data-open="false"');
+
+    const expandedHtml = renderToStaticMarkup(
+      <SidebarChiefWorkspaceCapsule
+        activeThreadId="thread-chief-1"
+        onNavigateToThread={() => undefined}
+        initialStatusOverride={snapshot}
+        initialExpanded={true}
+      />,
+    );
     // Unified click-to-expand semantics (matches SidebarHostGroupCapsule) without chevron arrow
     expect(expandedHtml).toContain('aria-expanded="true"');
     expect(expandedHtml).toContain('data-open="true"');
@@ -57,15 +69,13 @@ describe("SidebarChiefWorkspaceCapsule & chief workspace path helpers", () => {
     expect(expandedHtml).toContain("兰度若 · 持久主会话");
     expect(expandedHtml).toContain('data-testid="sidebar-chief-active-subagents"');
 
-    const collapsedHtml = renderToStaticMarkup(
+    const disabledHtml = renderToStaticMarkup(
       <SidebarChiefWorkspaceCapsule
         activeThreadId="thread-chief-1"
         onNavigateToThread={() => undefined}
-        initialStatusOverride={snapshot}
-        initialExpanded={false}
+        initialStatusOverride={{ ...snapshot, enabled: false }}
       />,
     );
-    expect(collapsedHtml).toContain('aria-expanded="false"');
-    expect(collapsedHtml).toContain('data-open="false"');
+    expect(disabledHtml).toBe("");
   });
 });

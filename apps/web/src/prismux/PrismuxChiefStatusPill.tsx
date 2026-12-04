@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatEffortLabel } from "@prismux/appearance";
+import { BanIcon } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
@@ -18,6 +19,7 @@ import { resolveConfiguredProviderDisplayName } from "./providerDisplayName";
 import { useOptionalPrismuxRuntime, type PrismuxDialMode } from "./PrismuxRuntimeProvider";
 
 export interface ChiefSlotBroadcastDetail {
+  readonly enabled?: boolean;
   readonly provider: string;
   readonly model?: string | null;
   readonly reasoningEffort?: string | null;
@@ -36,7 +38,10 @@ let lastKnownChiefSlot: ChiefSlotBroadcastDetail | null = null;
  */
 export function emitChiefSlotUpdated(detail: ChiefSlotBroadcastDetail): void {
   const nextDialMode = detail.dialMode ?? lastKnownChiefSlot?.dialMode;
+  const nextEnabled =
+    detail.enabled !== undefined ? detail.enabled : (lastKnownChiefSlot?.enabled ?? true);
   lastKnownChiefSlot = {
+    enabled: nextEnabled,
     provider: detail.provider,
     model: detail.model ?? null,
     reasoningEffort: detail.reasoningEffort ?? null,
@@ -191,6 +196,9 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
               ? res.slot.agentsMdPath
               : null;
         const snapshot: ChiefSlotBroadcastDetail = {
+          enabled:
+            (res as { enabled?: unknown }).enabled !== false &&
+            (slotRec.enabled !== false),
           provider: nextProvider,
           model: nextModel,
           reasoningEffort: nextEffort,
@@ -245,7 +253,8 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
   const effectiveAgentsMdPath =
     (agentsMdPathProp !== undefined ? agentsMdPathProp : effectiveSlot?.agentsMdPath)?.trim() ||
     "~/.prismux/chief/AGENTS.md";
-  const effectiveOnline = onlineProp ?? daemonReady;
+  const effectiveEnabled = effectiveSlot?.enabled !== false;
+  const effectiveOnline = (onlineProp ?? daemonReady) && effectiveEnabled;
   const isGlassActive =
     isGlassActiveProp ??
     Boolean(
@@ -276,7 +285,11 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
   const modelLabel = formattedModel.length > 0 ? formattedModel : "跟随提供方默认";
   const effortLabel = formatEffortForTooltip(effectiveEffort);
   const dialLabel = DIAL_MODE_TOOLTIP_LABELS[effectiveDialMode];
-  const onlineLabel = effectiveOnline ? "在线" : "离线 / 本地预览";
+  const onlineLabel = !effectiveEnabled
+    ? "已关闭"
+    : effectiveOnline
+      ? "在线"
+      : "离线 / 本地预览";
 
   const ariaLabel = hasCustomName
     ? `${effectiveSecretaryName}（主秘书槽位）· 引擎：${brandName}，模型：${modelLabel}，默认思考强度：${effortLabel}，独立 AGENTS.md 已加载，喊「${effectiveSecretaryName}」即可唤起，档位：${dialLabel}，状态：${onlineLabel}，点击管理秘书与记忆设置`
@@ -302,13 +315,19 @@ export const PrismuxChiefStatusPill = memo(function PrismuxChiefStatusPill({
             )}
             aria-label={ariaLabel}
           >
-            <AgentBrandLogo
-              provider={effectiveProvider}
-              online={effectiveOnline}
-              breathing={effectiveOnline}
-              size={14}
-            />
-            <span className="truncate tracking-tight">{pillLabel}</span>
+            {effectiveEnabled ? (
+              <AgentBrandLogo
+                provider={effectiveProvider}
+                online={effectiveOnline}
+                breathing={effectiveOnline}
+                size={14}
+              />
+            ) : (
+              <BanIcon className="size-3.5 shrink-0 text-destructive" aria-hidden />
+            )}
+            <span className={cn("truncate tracking-tight", !effectiveEnabled && "line-through opacity-75")}>
+              {pillLabel}
+            </span>
           </button>
         }
       />

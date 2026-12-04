@@ -63,6 +63,8 @@ import type {
   ChiefApprovalResolvedPayload,
   ChiefIngressDispatcher,
   ChiefTurnSettledPayload,
+  ChiefUserInputRequestedPayload,
+  ChiefUserInputResolvedPayload,
 } from "../chief/ChiefIngressDispatcher.js";
 import type { CoreChiefBridgeClient } from "../chief/CoreChiefBridgeClient.js";
 import type { QqGroupPolicyStore } from "../chief/QqGroupPolicyStore.js";
@@ -73,6 +75,10 @@ import type { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
 import type { CliUpdateService } from "../system/CliUpdateService.js";
 import type { OfficialQuotaService } from "../system/OfficialQuotaService.js";
 import { PortKillError, type PortScannerService } from "../system/PortScannerService.js";
+import {
+  PortConflictResolver,
+  type PortConflictResolutionResult,
+} from "../system/PortConflictResolver.js";
 import {
   normalizeHostMetricsReport,
   type ResourceMonitorService,
@@ -143,6 +149,7 @@ export interface DaemonRpcServerOptions {
     readonly authorizedGroupCount: number;
     readonly authorizedGroups?: readonly string[];
   };
+  onChiefEnabledChanged?: (enabled: boolean) => void;
   pairingManager: PairingManager;
   pluginHost?: CordisPluginHost;
   onTogglePlugin?: (
@@ -171,6 +178,7 @@ export interface DaemonRpcServerOptions {
   cliUpdateService?: CliUpdateService;
   quotaService?: OfficialQuotaService;
   portScannerService?: PortScannerService;
+  portConflictResolver?: PortConflictResolver;
   resourceMonitorService?: ResourceMonitorService;
   storageQuotaService?: StorageQuotaService;
   agentAuxService?: AgentAuxService;
@@ -577,6 +585,7 @@ export class DaemonRpcServer {
   private readonly cliUpdateRouteService: CliUpdateRouteService | undefined;
   private readonly quotaService: OfficialQuotaService | undefined;
   private readonly portScannerService: PortScannerService | undefined;
+  private readonly portConflictResolver: PortConflictResolver | undefined;
   private readonly resourceMonitorService: ResourceMonitorService | undefined;
   private readonly storageQuotaService: StorageQuotaService | undefined;
   private readonly agentAuxService: AgentAuxService;
@@ -591,6 +600,7 @@ export class DaemonRpcServer {
   private readonly onSendQqPrivateMessage: DaemonRpcServerOptions["onSendQqPrivateMessage"];
   private readonly onSendQqGroupAnnouncement: DaemonRpcServerOptions["onSendQqGroupAnnouncement"];
   private readonly getQqChannelStatus: DaemonRpcServerOptions["getQqChannelStatus"];
+  private readonly onChiefEnabledChanged: DaemonRpcServerOptions["onChiefEnabledChanged"];
   private readonly startedAt: number;
   private readonly pairingRateLimitMaxRequests: number;
   private readonly pairingRateLimitWindowMs: number;
@@ -599,6 +609,7 @@ export class DaemonRpcServer {
   private httpServer: Server | undefined;
   private wss: WebSocketServer | undefined;
   private boundPort: number | undefined;
+  private portResolution: PortConflictResolutionResult | null = null;
   private activeStartPromise: Promise<void> | undefined;
   private activeStopPromise: Promise<void> | undefined;
   private readonly activeSockets = new Set<WebSocket>();
@@ -615,6 +626,7 @@ export class DaemonRpcServer {
     this.machineId = options.machineId ?? "local";
     this.ptyPool = options.ptyPool;
     this.chiefManager = options.chiefManager;
+    this.onChiefEnabledChanged = options.onChiefEnabledChanged;
     this.pairingManager = options.pairingManager;
     this.pluginHost = options.pluginHost;
     this.onTogglePlugin = options.onTogglePlugin;
@@ -646,6 +658,7 @@ export class DaemonRpcServer {
         : undefined;
     this.quotaService = options.quotaService;
     this.portScannerService = options.portScannerService;
+    this.portConflictResolver = options.portConflictResolver;
     this.resourceMonitorService = options.resourceMonitorService;
     this.storageQuotaService = options.storageQuotaService;
     this.agentAuxService = options.agentAuxService ?? new AgentAuxService();
@@ -690,10 +703,28 @@ export class DaemonRpcServer {
     return `ws://${hostForUrl}:${this.getPort()}/rpc`;
   }
 
-  getHealthResponse(): DaemonHealthResponse {
+  getPortConflictResolution(): PortConflictResolutionResult | null {
+    return this.portResolution;
+  }
+
+  getHealthResponse(): DaemonHealthResponse & {
+    port?: number;
+    portResolution?: PortConflictResolutionResult;
+    corePortResolution?: PortConflictResolutionResult;
+    portConflictNotices?: string[];
+  } {
     const supervisorStatus = this.coreSupervisor?.getStatus();
     const rpcStatus = this.coreRpcClient?.getStatus();
     const connected = rpcStatus?.connected ?? false;
+    const daemonPortResolution = this.portResolution;
+    const corePortResolution = supervisorStatus?.portResolution ?? null;
+    const portConflictNotices: string[] = [];
+    if (daemonPortResolution?.message) {
+      portConflictNotices.push(daemonPortResolution.message);
+    }
+    if (corePortResolution?.message) {
+      portConflictNotices.push(corePortResolution.message);
+    }
     return {
       ok: true,
       headless: this.headless,
@@ -704,10 +735,16 @@ export class DaemonRpcServer {
       activeProvider: this.chiefManager.getSlot().activeProvider,
       ptyCount: this.ptyPool.listSessions().length,
       uptimeMs: Math.max(0, Date.now() - this.startedAt),
+      ...(this.boundPort !== undefined ? { port: this.boundPort } : {}),
+      ...(daemonPortResolution !== null ? { portResolution: daemonPortResolution } : {}),
+      ...(corePortResolution !== null ? { corePortResolution } : {}),
+      ...(portConflictNotices.length > 0 ? { portConflictNotices } : {}),
     };
   }
 
-  getCoreBridgeStatus(): CoreBridgeStatus {
+  getCoreBridgeStatus(): CoreBridgeStatus & {
+    portResolution?: PortConflictResolutionResult;
+  } {
     const supervisorStatus = this.coreSupervisor?.getStatus();
     const rpcStatus = this.coreRpcClient?.getStatus();
     return {
@@ -722,6 +759,9 @@ export class DaemonRpcServer {
         : supervisorStatus?.lastError !== undefined
           ? { lastError: supervisorStatus.lastError }
           : {}),
+      ...(supervisorStatus?.portResolution !== undefined
+        ? { portResolution: supervisorStatus.portResolution }
+        : {}),
     };
   }
 
@@ -756,6 +796,27 @@ export class DaemonRpcServer {
   }
 
   private async performStart(): Promise<void> {
+    let listenPort = this.requestedPort;
+    let resolver: PortConflictResolver | undefined;
+    if (this.requestedPort > 0) {
+      resolver =
+        this.portConflictResolver ??
+        new PortConflictResolver({
+          ...(this.portScannerService !== undefined
+            ? { portScannerService: this.portScannerService }
+            : {}),
+        });
+      const resolution = await resolver.resolvePort({
+        role: "daemon",
+        host: this.host,
+        requestedPort: this.requestedPort,
+      });
+      this.portResolution = resolution;
+      listenPort = resolution.resolvedPort;
+    } else {
+      this.portResolution = null;
+    }
+
     const wss = new WebSocketServer({
       noServer: true,
       maxPayload: 4 * 1024 * 1024,
@@ -778,25 +839,59 @@ export class DaemonRpcServer {
     this.wss = wss;
     this.httpServer = server;
 
-    await new Promise<void>((resolveListen, rejectListen) => {
-      const onError = (err: Error) => {
-        server.off("listening", onListening);
-        rejectListen(err);
-      };
-      const onListening = () => {
-        server.off("error", onError);
-        const addr = server.address() as AddressInfo | null;
-        if (addr === null) {
-          rejectListen(new Error("DaemonRpcServer failed to resolve bound address."));
+    const tryListen = (portToBind: number): Promise<void> =>
+      new Promise<void>((resolveListen, rejectListen) => {
+        const onError = (err: Error) => {
+          server.off("listening", onListening);
+          rejectListen(err);
+        };
+        const onListening = () => {
+          server.off("error", onError);
+          const addr = server.address() as AddressInfo | null;
+          if (addr === null) {
+            rejectListen(new Error("DaemonRpcServer failed to resolve bound address."));
+            return;
+          }
+          this.boundPort = addr.port;
+          resolveListen();
+        };
+        server.once("error", onError);
+        server.once("listening", onListening);
+        server.listen(portToBind, this.host);
+      });
+
+    try {
+      await tryListen(listenPort);
+    } catch (error) {
+      const errno = (error as NodeJS.ErrnoException).code;
+      if (errno === "EADDRINUSE" && this.requestedPort > 0 && resolver !== undefined) {
+        const fallbackResolution = await resolver.resolvePort({
+          role: "daemon",
+          host: this.host,
+          requestedPort: Math.min(65535, listenPort + 1),
+        });
+        this.portResolution = {
+          ...fallbackResolution,
+          requestedPort: this.requestedPort,
+          reassigned: fallbackResolution.resolvedPort !== this.requestedPort,
+          action: "reassigned-fallback",
+          message: `Daemon 监听端口 ${this.requestedPort} 发生并发抢占，已自动切换至空闲端口 ${fallbackResolution.resolvedPort}。`,
+        };
+        try {
+          await tryListen(fallbackResolution.resolvedPort);
           return;
+        } catch (retryError) {
+          this.wss = undefined;
+          this.httpServer = undefined;
+          wss.close();
+          throw retryError;
         }
-        this.boundPort = addr.port;
-        resolveListen();
-      };
-      server.once("error", onError);
-      server.once("listening", onListening);
-      server.listen(this.requestedPort, this.host);
-    });
+      }
+      this.wss = undefined;
+      this.httpServer = undefined;
+      wss.close();
+      throw error;
+    }
   }
 
   private async performStop(): Promise<void> {
@@ -1640,6 +1735,32 @@ export class DaemonRpcServer {
       return true;
     }
 
+    if ((method === "PUT" || method === "POST") && pathname === "/v1/chief/enabled") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to toggle /v1/chief/enabled.`,
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      if (typeof body["enabled"] !== "boolean") {
+        throw new BusinessRouteError(400, "INVALID_PARAMS", 'Field "enabled" (boolean) is required.');
+      }
+      const slot = this.chiefManager.setEnabled(body["enabled"]);
+      this.onChiefEnabledChanged?.(slot.enabled !== false);
+      this.diagnosticsService?.clearCache();
+      writeJsonResponse(res, 200, {
+        ok: true,
+        enabled: slot.enabled !== false,
+        slot,
+      });
+      return true;
+    }
+
     if (method === "POST" && pathname === "/v1/chief/switch") {
       const trustedCallerScope = this.authenticateHttpRequest(req, res);
       if (trustedCallerScope === null) return true;
@@ -1715,11 +1836,19 @@ export class DaemonRpcServer {
           "Chief Secretary responder is not configured.",
         );
       }
-      const rawBody = await readJsonBody(req);
+      const rawBody = await readJsonBody(req, MAX_IMPORT_JSON_BODY_BYTES);
       const body =
         typeof rawBody === "object" && rawBody !== null && !Array.isArray(rawBody)
           ? (rawBody as Record<string, unknown>)
           : {};
+      if (!this.chiefManager.isEnabled()) {
+        writeJsonResponse(res, 409, {
+          ok: false,
+          reply: "",
+          error: "CHIEF_DISABLED: 主秘书功能已关闭。",
+        });
+        return true;
+      }
       const requestedScope =
         typeof body["callerScope"] === "string" ? body["callerScope"].trim() : "";
       // Physical isolation: non-owner scopes can NEVER escalate; owner_chief may narrow to qq_group:<gid>.
@@ -1749,6 +1878,13 @@ export class DaemonRpcServer {
           ? { correlationId: body["correlationId"] }
           : {}),
         ...(typeof body["intent"] === "string" ? { intent: body["intent"] } : {}),
+        ...(Array.isArray(body["attachments"])
+          ? {
+              attachments: body["attachments"] as Parameters<
+                ChiefSecretaryResponder["reply"]
+              >[0]["attachments"],
+            }
+          : {}),
         ...(isRecord(body["groupContext"])
           ? {
               groupContext: body["groupContext"] as Parameters<
@@ -1800,6 +1936,7 @@ export class DaemonRpcServer {
       const emailConfigured = emailSummary?.configured === true;
       writeJsonResponse(res, 200, {
         ok: true,
+        enabled: this.chiefManager.isEnabled(),
         secretaryName: slot.secretaryName ?? "主秘书",
         activeProvider: slot.activeProvider,
         ...(slot.model ? { model: slot.model } : {}),
@@ -1817,6 +1954,7 @@ export class DaemonRpcServer {
         qqAuthorizedGroupCount: qqStatus.authorizedGroupCount,
         qqAuthorizedGroups: qqStatus.authorizedGroups ?? [],
         pendingApprovalCount: this.chiefIngress?.listPendingApprovals().length ?? 0,
+        pendingUserInputCount: this.chiefIngress?.listPendingUserInputs().length ?? 0,
         ...(slot.qqGroupFallbackProvider
           ? { qqGroupFallbackProvider: slot.qqGroupFallbackProvider }
           : {}),
@@ -1852,6 +1990,13 @@ export class DaemonRpcServer {
           "FORBIDDEN_SCOPE",
           `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/ensure.`,
         );
+      }
+      if (!this.chiefManager.isEnabled()) {
+        writeJsonResponse(res, 409, {
+          ok: false,
+          error: { code: "CHIEF_DISABLED", message: "主秘书功能已关闭，已暂停主秘书会话确保。" },
+        });
+        return true;
       }
       if (!this.coreChiefBridge?.isConfigured()) {
         writeJsonResponse(res, 503, {
@@ -1889,6 +2034,13 @@ export class DaemonRpcServer {
           "FORBIDDEN_SCOPE",
           `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/rotate.`,
         );
+      }
+      if (!this.chiefManager.isEnabled()) {
+        writeJsonResponse(res, 409, {
+          ok: false,
+          error: { code: "CHIEF_DISABLED", message: "主秘书功能已关闭，已暂停主秘书会话轮转。" },
+        });
+        return true;
       }
       if (!this.coreChiefBridge?.isConfigured()) {
         writeJsonResponse(res, 503, {
@@ -1963,6 +2115,14 @@ export class DaemonRpcServer {
           "FORBIDDEN_SCOPE",
           `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/outbound.`,
         );
+      }
+      if (!this.chiefManager.isEnabled()) {
+        writeJsonResponse(res, 409, {
+          ok: false,
+          delivered: false,
+          error: { code: "CHIEF_DISABLED", message: "主秘书功能已关闭。" },
+        });
+        return true;
       }
       const rawBody = await readJsonBody(req);
       const body = isRecord(rawBody) ? rawBody : {};
@@ -2103,6 +2263,69 @@ export class DaemonRpcServer {
       writeJsonResponse(res, 200, {
         ok: true,
         approvals: this.chiefIngress?.listPendingApprovals() ?? [],
+      });
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/user-input-requested") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/user-input-requested.`,
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const result = this.chiefIngress
+        ? await this.chiefIngress.handleUserInputRequested(
+            body as unknown as ChiefUserInputRequestedPayload,
+          )
+        : {
+            accepted: false,
+            pushed: false,
+            detail: "ChiefIngressDispatcher is not initialized.",
+          };
+      writeJsonResponse(res, 200, { ok: result.accepted, ...result });
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/chief/user-input-resolved") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/user-input-resolved.`,
+        );
+      }
+      const rawBody = await readJsonBody(req);
+      const body = isRecord(rawBody) ? rawBody : {};
+      const result = this.chiefIngress
+        ? this.chiefIngress.handleUserInputResolved(
+            body as unknown as ChiefUserInputResolvedPayload,
+          )
+        : { removed: false };
+      writeJsonResponse(res, 200, { ok: true, ...result });
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/chief/user-inputs") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/user-inputs.`,
+        );
+      }
+      writeJsonResponse(res, 200, {
+        ok: true,
+        userInputs: this.chiefIngress?.listPendingUserInputs() ?? [],
       });
       return true;
     }
@@ -3563,6 +3786,53 @@ export class DaemonRpcServer {
           trustedCallerScope,
         );
         writeJsonResponse(res, 200, result);
+        return true;
+      }
+      if (method === "POST" && pathname === "/v1/overnight/email-check") {
+        if (trustedCallerScope !== "owner_chief") {
+          throw new BusinessRouteError(
+            403,
+            "FORBIDDEN_SCOPE",
+            `Scope "${trustedCallerScope}" is not permitted to access /v1/overnight/email-check.`,
+          );
+        }
+        const rawBody = await readJsonBody(req);
+        const body = isRecord(rawBody) ? rawBody : {};
+        const result = await this.overnightService.checkStandaloneEmails({
+          refresh: body["refresh"] !== false,
+          limit: typeof body["limit"] === "number" ? body["limit"] : 10,
+        });
+        writeJsonResponse(res, 200, { ok: true, ...result });
+        return true;
+      }
+      if (method === "POST" && pathname === "/v1/overnight/email-send") {
+        if (trustedCallerScope !== "owner_chief") {
+          throw new BusinessRouteError(
+            403,
+            "FORBIDDEN_SCOPE",
+            `Scope "${trustedCallerScope}" is not permitted to access /v1/overnight/email-send.`,
+          );
+        }
+        const rawBody = await readJsonBody(req);
+        const body = isRecord(rawBody) ? rawBody : {};
+        const subject = typeof body["subject"] === "string" ? body["subject"].trim() : "";
+        const text = typeof body["text"] === "string" ? body["text"].trim() : "";
+        if (!subject || !text) {
+          throw new BusinessRouteError(400, "INVALID_PARAMS", 'Fields "subject" and "text" are required.');
+        }
+        const sent = await this.overnightService.sendStandaloneEmail({
+          recipient: typeof body["recipient"] === "string" ? body["recipient"] : undefined,
+          subject,
+          text,
+          inReplyTo: typeof body["inReplyTo"] === "string" ? body["inReplyTo"] : undefined,
+        });
+        writeJsonResponse(res, sent.ok ? 200 : 502, {
+          ok: sent.ok,
+          delivered: sent.ok,
+          ...(sent.recipient ? { recipient: sent.recipient } : {}),
+          detail: sent.ok ? `已发送邮件至 ${sent.recipient ?? "默认收件人"}。` : (sent.error ?? "邮件发送失败。"),
+          ...(sent.error ? { error: sent.error } : {}),
+        });
         return true;
       }
       if (method === "POST" && pathname === "/v1/overnight/poll-now") {

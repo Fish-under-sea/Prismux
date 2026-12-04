@@ -36,6 +36,7 @@ import {
 } from "react";
 import {
   AlertTriangleIcon,
+  BanIcon,
   BotIcon,
   CheckCircle2Icon,
   DatabaseIcon,
@@ -157,6 +158,7 @@ export interface ResolvedChiefEffortSpec {
 }
 
 interface ChiefStateView {
+  readonly enabled: boolean;
   readonly threadId: string;
   readonly provider: string;
   readonly secretaryName: string;
@@ -172,6 +174,7 @@ interface ChiefStateView {
 }
 
 interface ChiefCommittedSummary {
+  readonly enabled: boolean;
   readonly secretaryName: string;
   readonly agentsMdPath: string;
   readonly provider: string;
@@ -429,6 +432,7 @@ function createInitialChiefState(
   runtimeDialMode: DialModeValue,
 ): ChiefStateView {
   return {
+    enabled: true,
     threadId: "",
     provider: normalizeChiefOptionProviderId(runtimeChiefProvider),
     secretaryName: DEFAULT_CHIEF_DISPLAY_NAME,
@@ -872,6 +876,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     () => chief.qqGroupFallbackModel,
   );
   const [savingChief, setSavingChief] = useState(false);
+  const [togglingChiefEnabled, setTogglingChiefEnabled] = useState(false);
 
   const selectedModelRef = useRef(selectedModel);
   selectedModelRef.current = selectedModel;
@@ -948,6 +953,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     lastReportedCommittedLabelRef.current = committedProviderLabel;
     startTransition(() => {
       onChiefSummaryChange({
+        enabled: chief.enabled,
         secretaryName: chief.secretaryName,
         agentsMdPath: chief.agentsMdPath,
         provider: chief.provider,
@@ -962,6 +968,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     chief.agentsMdPath,
     chief.coreConnected,
     chief.dialMode,
+    chief.enabled,
     chief.model,
     chief.provider,
     chief.reasoningEffort,
@@ -1081,7 +1088,10 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
           )
         : [];
       const nextAvailableProviders = providers;
+      const chiefEnabled =
+        asBoolean(root?.enabled, true) && asBoolean(slot?.enabled, true);
       const nextChief: ChiefStateView = {
+        enabled: chiefEnabled,
         threadId: asString(slot?.threadId),
         provider,
         secretaryName,
@@ -1115,6 +1125,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         setSelectedQqFallbackProvider(qqGroupFallbackProvider);
         setSelectedQqFallbackModel(qqGroupFallbackModel);
         onChiefSummaryChange({
+          enabled: chiefEnabled,
           secretaryName,
           agentsMdPath,
           provider,
@@ -1127,6 +1138,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
       });
 
       emitChiefSlotUpdated({
+        enabled: chiefEnabled,
         provider,
         model: model || null,
         reasoningEffort: reasoningEffort || null,
@@ -1311,7 +1323,12 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
           )
         : chief.availableProviders;
 
+      const finalEnabled = asBoolean(
+        switchRoot?.enabled ?? switchSlot?.enabled,
+        chief.enabled,
+      );
       const nextChief: ChiefStateView = {
+        enabled: finalEnabled,
         threadId: asString(switchSlot?.threadId) || chief.threadId,
         provider: finalProvider,
         secretaryName: finalSecretaryName,
@@ -1333,6 +1350,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
       lastReportedCommittedLabelRef.current = brandLabel;
 
       emitChiefSlotUpdated({
+        enabled: finalEnabled,
         provider: finalProvider,
         model: finalModel || null,
         reasoningEffort: finalEffort || null,
@@ -1371,6 +1389,7 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         setSelectedQqFallbackProvider(finalFallbackProvider);
         setSelectedQqFallbackModel(finalFallbackModel);
         onChiefSummaryChange({
+          enabled: finalEnabled,
           secretaryName: finalSecretaryName,
           agentsMdPath: finalAgentsMdPath,
           provider: finalProvider,
@@ -1424,8 +1443,94 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     selectedQqFallbackProvider.trim() !== chief.qqGroupFallbackProvider.trim() ||
     selectedQqFallbackModel.trim() !== chief.qqGroupFallbackModel.trim();
 
+  const handleToggleChiefEnabled = useCallback(
+    async (nextEnabled: boolean) => {
+      if (togglingChiefEnabled) return;
+      setTogglingChiefEnabled(true);
+      onError(null);
+      try {
+        await daemon.requestJson<{ ok?: boolean; enabled?: boolean }>("/v1/chief/enabled", {
+          method: "PUT",
+          body: JSON.stringify({ enabled: nextEnabled }),
+        });
+        const nextChief: ChiefStateView = {
+          ...chief,
+          enabled: nextEnabled,
+          updatedAt: Date.now(),
+        };
+        chiefStateCache.set(daemon as object, nextChief);
+        setChief(nextChief);
+        onChiefSummaryChange({
+          enabled: nextEnabled,
+          secretaryName: nextChief.secretaryName,
+          agentsMdPath: nextChief.agentsMdPath,
+          provider: nextChief.provider,
+          providerLabel: committedProviderLabel,
+          model: nextChief.model,
+          reasoningEffort: nextChief.reasoningEffort,
+          dialMode: nextChief.dialMode,
+          coreConnected: nextChief.coreConnected,
+        });
+        emitChiefSlotUpdated({
+          enabled: nextEnabled,
+          provider: nextChief.provider,
+          model: nextChief.model || null,
+          reasoningEffort: nextChief.reasoningEffort || null,
+          dialMode: nextChief.dialMode,
+          secretaryName: nextChief.secretaryName,
+          agentsMdPath: nextChief.agentsMdPath,
+        });
+        onStatus(
+          nextEnabled
+            ? "已重新启用主秘书功能：桌面主秘书工作区、QQ/邮件智能受理与夜间工场已恢复。"
+            : "已关闭主秘书功能：侧栏主秘书工作区已隐藏，QQ/群沙箱/智能邮件受理与夜间工场均已暂停且不再注入主秘书 MCP；普通对话仍可使用独立邮箱 MCP。",
+        );
+      } catch (err) {
+        onError(`切换主秘书开关失败：${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        setTogglingChiefEnabled(false);
+      }
+    },
+    [chief, committedProviderLabel, daemon, onChiefSummaryChange, onError, onStatus, togglingChiefEnabled],
+  );
+
   return (
     <>
+      <SettingsRow
+        title="启用主秘书"
+        description="开启后启用桌面主秘书工作区、QQ 私聊/群沙箱、邮件智能受理与夜间工场；关闭后上述功能同步暂停并标记封禁（不再创建主秘书 MCP），普通对话仍可正常使用独立邮箱 MCP。"
+        control={
+          <div className="flex items-center gap-2">
+            {!chief.enabled ? (
+              <Badge variant="error" size="sm" className="gap-1">
+                <BanIcon className="size-3" />
+                主秘书已关闭 · 已禁用
+              </Badge>
+            ) : null}
+            <Switch
+              data-testid="chief-master-enabled-switch"
+              aria-label="启用主秘书"
+              disabled={togglingChiefEnabled}
+              checked={chief.enabled !== false}
+              onCheckedChange={(checked) => void handleToggleChiefEnabled(checked)}
+            />
+          </div>
+        }
+      >
+        {!chief.enabled ? (
+          <div
+            role="status"
+            data-testid="chief-disabled-banner"
+            className="mt-2.5 mb-2 flex items-center gap-2 rounded-lg border border-destructive/45 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            <BanIcon className="size-3.5 shrink-0" aria-hidden />
+            <span>
+              主秘书当前已关闭：已隐藏侧栏工作区、停用 QQ 路由与夜间工场且不再向模型注入主秘书 MCP；你仍可在「邮箱管理」开启邮箱通道并在普通对话中调用独立邮箱 MCP（prismux_email_check / prismux_email_send）。
+            </span>
+          </div>
+        ) : null}
+      </SettingsRow>
+
       <SettingsRow
         title="主秘书引擎"
         description="选择负责主秘书对话的代理引擎，热切换保留当前上下文。"
@@ -1774,6 +1879,7 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [chiefSummary, setChiefSummary] = useState<ChiefCommittedSummary>(() => ({
+    enabled: cachedChief?.enabled ?? true,
     secretaryName: cachedChief?.secretaryName ?? DEFAULT_CHIEF_DISPLAY_NAME,
     agentsMdPath: cachedChief?.agentsMdPath ?? "~/.prismux/chief/AGENTS.md",
     provider: initialProvider,
@@ -1914,6 +2020,7 @@ const PrismuxMemorySyncSettingsPageShell = memo(function PrismuxMemorySyncSettin
             <ChiefUnifiedChannelMatrixCard
               daemon={daemon}
               secretaryName={chiefSummary.secretaryName}
+              chiefEnabled={chiefSummary.enabled}
               daemonReady={daemonReady}
               onError={handleError}
               onStatus={handleStatus}

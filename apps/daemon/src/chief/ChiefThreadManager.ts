@@ -272,6 +272,7 @@ function normalizeChannelPolicy(raw: unknown): ChiefChannelPolicy {
 
 function cloneSlotState(state: ChiefThreadSlotState): ChiefThreadSlotState {
   return {
+    enabled: state.enabled !== false,
     threadId: state.threadId,
     workspacePath: state.workspacePath,
     activeProvider: state.activeProvider,
@@ -475,6 +476,7 @@ export class ChiefThreadManager {
     const now = Date.now();
     this.ensureChiefAgentsMd(this.defaultSecretaryName);
     const initialSlot: ChiefThreadSlotState = {
+      enabled: true,
       threadId: `chief-${randomUUID()}`,
       workspacePath: this.workspacePath,
       activeProvider: this.defaultProvider,
@@ -503,6 +505,30 @@ export class ChiefThreadManager {
       );
     }
     return cloneSlotState(this.slot);
+  }
+
+  isEnabled(): boolean {
+    return this.slot?.enabled !== false;
+  }
+
+  setEnabled(enabled: boolean): ChiefThreadSlotState {
+    if (this.slot === undefined) {
+      throw new Error(
+        "ChiefThreadManager is not initialized. Call init() before toggling enabled state.",
+      );
+    }
+    const nextEnabled = enabled === true;
+    if ((this.slot.enabled !== false) === nextEnabled) {
+      return cloneSlotState(this.slot);
+    }
+    const nextSlot: ChiefThreadSlotState = {
+      ...this.slot,
+      enabled: nextEnabled,
+      updatedAt: Date.now(),
+    };
+    this.persistSlotToDisk(nextSlot, this.dialMode);
+    this.slot = nextSlot;
+    return cloneSlotState(nextSlot);
   }
 
   getDialMode(): DialMode {
@@ -767,6 +793,7 @@ export class ChiefThreadManager {
     };
 
     const nextSlot: ChiefThreadSlotState = {
+      enabled: this.slot.enabled !== false,
       threadId: this.slot.threadId,
       workspacePath: this.slot.workspacePath,
       activeProvider: nextProvider,
@@ -954,6 +981,7 @@ export class ChiefThreadManager {
 
     return {
       slot: {
+        enabled: parsed.enabled !== false,
         threadId,
         workspacePath,
         activeProvider,

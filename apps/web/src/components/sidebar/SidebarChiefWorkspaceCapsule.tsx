@@ -15,7 +15,10 @@ import {
 import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
 import { formatChiefWorkspaceCapsuleTitle } from "./sidebarWorkspaceGrouping";
 
+export const CHIEF_SIDEBAR_EXPANDED_STORAGE_KEY = "prismux:sidebar:chief-expanded" as const;
+
 export interface ChiefStatusSnapshotLite {
+  readonly enabled?: boolean;
   readonly secretaryName: string;
   readonly provider: string;
   readonly model: string;
@@ -83,7 +86,10 @@ function normalizeStatusPayload(raw: unknown): ChiefStatusSnapshotLite | null {
           mainThreadBusy: obj.mainThreadRunning === true,
         };
 
+  const enabled = obj.enabled !== false && slot.enabled !== false;
+
   return {
+    enabled,
     secretaryName,
     provider,
     model,
@@ -102,20 +108,40 @@ function normalizeStatusPayload(raw: unknown): ChiefStatusSnapshotLite | null {
  * clutter, and unified click-to-expand/collapse semantics revealing the persistent Chief main
  * thread card and active delegated subagents underneath.
  */
+function readPersistedChiefSidebarExpanded(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return false;
+    return window.localStorage.getItem(CHIEF_SIDEBAR_EXPANDED_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writePersistedChiefSidebarExpanded(expanded: boolean): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(CHIEF_SIDEBAR_EXPANDED_STORAGE_KEY, String(expanded));
+  } catch {
+    // Non-fatal storage error in private mode / tests.
+  }
+}
+
 export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceCapsule({
   activeThreadId,
   primaryEnvironmentId,
   onNavigateToThread,
   daemonOverride,
   initialStatusOverride,
-  initialExpanded = true,
+  initialExpanded,
 }: SidebarChiefWorkspaceCapsuleProps) {
   const runtime = useOptionalPrismuxRuntime();
   const daemon = daemonOverride ?? prismuxDaemonClient;
   const [status, setStatus] = useState<ChiefStatusSnapshotLite | null>(
     initialStatusOverride ?? null,
   );
-  const [expanded, setExpanded] = useState(initialExpanded);
+  const [expanded, setExpanded] = useState<boolean>(() =>
+    initialExpanded !== undefined ? initialExpanded : readPersistedChiefSidebarExpanded(),
+  );
   const [opening, setOpening] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -144,6 +170,7 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       const detail = (event as CustomEvent<ChiefSlotBroadcastDetail | undefined>).detail;
       if (!detail) return;
       setStatus((prev) => ({
+        enabled: detail.enabled !== undefined ? detail.enabled : (prev?.enabled ?? true),
         secretaryName: detail.secretaryName?.trim() || prev?.secretaryName || "主秘书",
         provider: detail.provider || prev?.provider || "codex",
         model: detail.model ?? prev?.model ?? "",
@@ -195,6 +222,7 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
   const handleToggleExpanded = () => {
     setExpanded((prev) => {
       const next = !prev;
+      writePersistedChiefSidebarExpanded(next);
       if (next && initialStatusOverride === undefined) {
         void fetchStatus();
       }
@@ -249,6 +277,10 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       setOpening(false);
     }
   };
+
+  if (status?.enabled === false) {
+    return null;
+  }
 
   return (
     <li data-testid="sidebar-chief-workspace-capsule" className="mt-1 mb-1 list-none">

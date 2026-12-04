@@ -82,6 +82,44 @@ export function readChiefAgentsMdIfPresent(explicitHome?: string | null): string
 }
 
 /**
+ * Reads `~/.prismux/chief-slot.json` to determine whether the Chief Secretary subsystem is enabled.
+ * Defaults to `true` when absent or unreadable so legacy installations remain uninterrupted.
+ */
+export function isChiefSecretaryEnabled(explicitHome?: string | null): boolean {
+  try {
+    const filePath = NodePath.join(resolvePrismuxHome(explicitHome), "chief-slot.json");
+    if (!NodeFs.existsSync(filePath)) {
+      return true;
+    }
+    const raw = JSON.parse(NodeFs.readFileSync(filePath, "utf8")) as { enabled?: unknown };
+    return raw.enabled !== false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Reads `~/.prismux/overnight-factory.json` to determine whether standalone Email MCP tools
+ * (`prismux_email_check` / `prismux_email_send`) may be exposed to regular conversations even
+ * when the Chief Secretary subsystem is disabled.
+ */
+export function isEmailMcpEnabled(explicitHome?: string | null): boolean {
+  try {
+    const filePath = NodePath.join(resolvePrismuxHome(explicitHome), "overnight-factory.json");
+    if (!NodeFs.existsSync(filePath)) {
+      return false;
+    }
+    const raw = JSON.parse(NodeFs.readFileSync(filePath, "utf8")) as {
+      emailEnabled?: unknown;
+      enabled?: unknown;
+    };
+    return raw.emailEnabled === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Builds the Turn-1 Chief Supervisor system discipline block injected ONLY on
  * non-subagent Chief Workspace threads (0 tokens on all regular project threads).
  */

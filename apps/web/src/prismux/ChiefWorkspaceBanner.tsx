@@ -4,6 +4,7 @@ import { formatEffortLabel } from "@prismux/appearance";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@prismux/core-contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  BanIcon,
   BotIcon,
   ChevronDownIcon,
   MailIcon,
@@ -42,6 +43,7 @@ interface ChiefSubagentItem {
 }
 
 interface ChiefBannerState {
+  readonly enabled: boolean;
   readonly secretaryName: string;
   readonly provider: string;
   readonly model: string;
@@ -98,6 +100,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
       if (runtime && !runtime.daemonInfo.ready) return;
       try {
         const res = await prismuxDaemonClient.requestJson<{
+          enabled?: boolean;
           secretaryName?: string;
           activeProvider?: string;
           model?: string;
@@ -147,6 +150,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
         const qqOwnerBound =
           qqConnected || res?.qqOwnerBound === true || res?.channels?.qqDmBound === true;
         setState({
+          enabled: res?.enabled !== false,
           secretaryName: (res?.secretaryName ?? slot?.secretaryName)?.trim() || "主秘书",
           provider: res?.activeProvider || slot?.activeProvider || slot?.provider || "codex",
           model: res?.model || slot?.model || "",
@@ -194,6 +198,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
           prev
             ? {
                 ...prev,
+                enabled: detail.enabled !== undefined ? detail.enabled : prev.enabled,
                 secretaryName: detail.secretaryName?.trim() || prev.secretaryName,
                 provider: detail.provider || prev.provider,
                 model: detail.model ?? prev.model,
@@ -294,11 +299,22 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
     (state.provider === "antigravity" || state.provider === "agy") &&
     !state.qqGroupFallbackProvider;
 
-  const openQqSettings = () => {
-    void navigate({ to: "/settings/plugin/$pluginId", params: { pluginId: "qq" } });
+  const openQqOwnerDmSettings = () => {
+    void navigate({
+      to: "/settings/plugin/$pluginId",
+      params: { pluginId: "qq" },
+      hash: "owner-dm",
+    });
+  };
+  const openQqGroupSandboxSettings = () => {
+    void navigate({
+      to: "/settings/plugin/$pluginId",
+      params: { pluginId: "qq" },
+      hash: "group-sandbox",
+    });
   };
   const openEmailSettings = () => {
-    void navigate({ to: "/overnight-factory", hash: "email" });
+    void navigate({ to: "/overnight-factory", hash: "email-routing" });
   };
   const openFactorySettings = () => {
     void navigate({ to: "/overnight-factory", hash: "factory" });
@@ -306,6 +322,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
   const openChiefSettings = () => {
     void navigate({ to: "/settings/memory" });
   };
+  const chiefDisabled = state?.enabled === false;
 
   return (
     <div
@@ -338,40 +355,60 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
               </Badge>
             ) : null}
 
+            {chiefDisabled ? (
+              <Badge variant="error" size="sm" className="gap-1">
+                <BanIcon className="size-3" />
+                主秘书已关闭 · 已禁用
+              </Badge>
+            ) : null}
+
             <span className="hidden h-3 w-px bg-border/70 sm:inline-block" aria-hidden />
 
             <button
               type="button"
-              onClick={openQqSettings}
-              title="点击前往 QQBOT 配置"
+              data-testid="chief-banner-jump-qq-dm"
+              onClick={openQqOwnerDmSettings}
+              title="精准定位至 QQBOT 主人私聊绑定配置"
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground"
             >
-              <span className={cn("size-1.5 rounded-full", qqStatusDotClass)} aria-hidden />
-              <span>QQ私聊 {qqStatusLabel}</span>
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  chiefDisabled ? "bg-destructive/75" : qqStatusDotClass,
+                )}
+                aria-hidden
+              />
+              <span>QQ私聊 {chiefDisabled ? "已禁用" : qqStatusLabel}</span>
             </button>
 
             <button
               type="button"
-              onClick={openQqSettings}
-              title="点击管理授权 QQ 群沙箱"
+              data-testid="chief-banner-jump-qq-group"
+              onClick={openQqGroupSandboxSettings}
+              title="精准定位至授权 QQ 群沙箱与白名单配置"
               className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground"
             >
-              <ShieldCheckIcon
-                className={cn(
-                  "size-3",
-                  state && state.qqGroupCount > 0 ? "text-emerald-400" : "text-muted-foreground/70",
-                )}
-              />
-              <span>群沙箱 {state?.qqGroupCount ?? 0} 群</span>
+              {chiefDisabled ? (
+                <BanIcon className="size-3 text-destructive/80" />
+              ) : (
+                <ShieldCheckIcon
+                  className={cn(
+                    "size-3",
+                    state && state.qqGroupCount > 0 ? "text-emerald-400" : "text-muted-foreground/70",
+                  )}
+                />
+              )}
+              <span>群沙箱 {chiefDisabled ? "已禁用" : `${state?.qqGroupCount ?? 0} 群`}</span>
             </button>
 
             <button
               type="button"
+              data-testid="chief-banner-jump-email"
               onClick={openEmailSettings}
               title={
                 state?.emailAddress
-                  ? `已绑定邮箱 ${state.emailAddress}，点击前往独立邮箱管理面板`
-                  : "点击前往独立邮箱管理面板"
+                  ? `已绑定邮箱 ${state.emailAddress}，精准定位至邮箱路由与独立 MCP 配置`
+                  : "精准定位至邮箱入站受理与独立 MCP 配置"
               }
               className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent/55 hover:text-foreground"
             >
@@ -385,7 +422,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                       : "text-muted-foreground/70",
                 )}
               />
-              <span>邮件 {emailStatusLabel}</span>
+              <span>邮件 {chiefDisabled ? "仅独立MCP" : emailStatusLabel}</span>
             </button>
 
             {state && state.activeSubagents.length > 0 ? (
@@ -488,10 +525,18 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={openQqSettings}
+                      onClick={openQqOwnerDmSettings}
                       className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
                     >
-                      QQBOT
+                      QQ私聊
+                    </button>
+                    <span className="text-border/80">·</span>
+                    <button
+                      type="button"
+                      onClick={openQqGroupSandboxSettings}
+                      className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
+                    >
+                      群沙箱
                     </button>
                     <span className="text-border/80">·</span>
                     <button

@@ -6,6 +6,7 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   AlertTriangleIcon,
   ArrowRightLeftIcon,
+  BanIcon,
   BookOpenIcon,
   BotIcon,
   CheckCircle2Icon,
@@ -62,6 +63,11 @@ import { Switch } from "../../components/ui/switch";
 import { Textarea } from "../../components/ui/textarea";
 import { Toggle, ToggleGroup } from "../../components/ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
+import {
+  CHIEF_SLOT_UPDATED_EVENT,
+  type ChiefSlotBroadcastDetail,
+} from "../PrismuxChiefStatusPill";
+import { getAnchorHighlightProps, useAnchorHighlight } from "./useAnchorHighlight";
 import {
   PrismuxStageFrame,
   useWorkspaceTopbarPortal,
@@ -175,6 +181,7 @@ type OvernightDaemonSubset = Pick<
       | "retryOvernightRun"
       | "deleteOvernightRun"
       | "resetOvernightCircuitBreaker"
+      | "requestJson"
     >
   >;
 
@@ -338,7 +345,35 @@ function PrismuxOvernightFactoryShell({
   readonly onOpenExternalUrl: (url: string) => void;
 }) {
   const navigate = useNavigate();
+  const routeHash = useLocation({ select: (loc) => loc.hash });
+  const highlightedAnchor = useAnchorHighlight(routeHash, ["email-routing", "email-routing-policy"]);
   const primaryEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const [chiefEnabled, setChiefEnabled] = useState<boolean>(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (daemonReady && typeof daemon.requestJson === "function") {
+      void daemon
+        .requestJson<{ enabled?: boolean }>("/v1/chief/status")
+        .then((res) => {
+          if (!cancelled && res) {
+            setChiefEnabled(res.enabled !== false);
+          }
+        })
+        .catch(() => undefined);
+    }
+    const handleChiefUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<ChiefSlotBroadcastDetail | undefined>).detail;
+      if (detail?.enabled !== undefined) {
+        setChiefEnabled(detail.enabled);
+      }
+    };
+    window.addEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
+    };
+  }, [daemon, daemonReady]);
   const navigateToMainApp = useNavigateToMainApp();
   const topbarPortal = useWorkspaceTopbarPortal();
   const [draft, setDraft] = useState<OvernightFactoryDraft>(() =>
@@ -1635,8 +1670,17 @@ function PrismuxOvernightFactoryShell({
           {draft.emailEnabled ? "邮箱通道已开启" : "邮箱通道待命"}
         </Badge>
       ) : (
-        <Badge variant={draft.enabled ? "success" : "secondary"}>
-          {draft.enabled ? "夜间工场已启用" : "夜间工场待命"}
+        <Badge variant={!chiefEnabled ? "error" : draft.enabled ? "success" : "secondary"}>
+          {!chiefEnabled ? (
+            <>
+              <BanIcon className="size-3" />
+              主秘书已关闭 · 已禁用
+            </>
+          ) : draft.enabled ? (
+            "夜间工场已启用"
+          ) : (
+            "夜间工场待命"
+          )}
         </Badge>
       )}
       <Badge variant="outline">
@@ -1704,6 +1748,31 @@ function PrismuxOvernightFactoryShell({
 
   const alertBanners = (
     <>
+      {!chiefEnabled ? (
+        <div
+          role="status"
+          data-testid="overnight-chief-disabled-banner"
+          data-pmx-work-panel-card="1"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/45 bg-destructive/10 px-4 py-2.5 text-xs text-destructive"
+        >
+          <span className="inline-flex min-w-0 items-center gap-2 font-medium">
+            <BanIcon className="size-4 shrink-0" />
+            <span>
+              {workspaceViewMode === "email"
+                ? "主秘书已关闭 · 邮件智能受理与自动派发已禁用（但下方邮箱配置与普通对话中的独立邮箱 MCP `prismux_email_check` / `prismux_email_send` 仍可正常使用）。"
+                : "主秘书已关闭 · 夜间工场定时调度与自动立项已禁用；如需使用请先在「主秘书与人设」中重新启用主秘书。"}
+            </span>
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="destructive-outline"
+            onClick={() => void navigate({ to: "/settings/memory" })}
+          >
+            前往主秘书设置
+          </Button>
+        </div>
+      ) : null}
       {errorMsg ? (
         <div
           role="alert"
@@ -1998,7 +2067,13 @@ function PrismuxOvernightFactoryShell({
     </div>
   );
 
+  const emailRoutingAnchorProps = getAnchorHighlightProps(highlightedAnchor, "email-routing");
   const emailRoutingSection = (
+    <div
+      {...emailRoutingAnchorProps}
+      data-testid="overnight-anchor-email-routing"
+      className="h-full rounded-xl transition-[border-color,box-shadow] duration-200"
+    >
     <OvernightSectionCard
       standalone={standalone}
       id="email-routing-policy"
@@ -2096,6 +2171,7 @@ function PrismuxOvernightFactoryShell({
         </label>
       </div>
     </OvernightSectionCard>
+    </div>
   );
 
   const emailInboxSection = (
@@ -5443,9 +5519,14 @@ export function PrismuxOvernightFactorySettingsPage({
     select: (loc) => ({ pathname: loc.pathname, hash: loc.hash }),
   });
   const isStandaloneWorkPanel = standalone ?? locationInfo.pathname === "/overnight-factory";
+  const normalizedRouteHash = locationInfo.hash.replace(/^#/, "").toLowerCase();
   const resolvedInitialViewMode: OvernightWorkspaceViewMode =
     initialViewModeOverride ??
-    (locationInfo.hash.replace(/^#/, "").toLowerCase() === "email" ? "email" : "factory");
+    (normalizedRouteHash === "email" ||
+    normalizedRouteHash === "email-routing" ||
+    normalizedRouteHash === "email-routing-policy"
+      ? "email"
+      : "factory");
   const runtime = useOptionalPrismuxRuntime();
   const projects = useProjects();
   const liveServerProviders = useAtomValue(primaryServerProvidersAtom);

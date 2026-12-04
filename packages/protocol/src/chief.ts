@@ -327,6 +327,8 @@ export interface ChiefActiveSubagentSummary {
 }
 
 export interface ChiefChannelStatusSnapshot {
+  /** Whether the Chief Secretary subsystem is globally enabled (default true). */
+  enabled?: boolean;
   secretaryName: string;
   activeProvider: ChiefProviderKind;
   model?: string;
@@ -347,6 +349,8 @@ export interface ChiefChannelStatusSnapshot {
 }
 
 export interface ChiefThreadSlotState {
+  /** Global master switch for Chief Secretary (default true when omitted). */
+  enabled?: boolean;
   threadId: string;
   workspacePath: string;
   activeProvider: ChiefProviderKind;
@@ -608,4 +612,28 @@ export interface ChiefSessionListResponse {
   sessions: ChiefSessionSummary[];
   storage: ChiefSessionStorageSummary;
   policy: ChiefSessionPolicy;
+}
+
+export interface ChiefUserInputOption {
+  readonly label: string;
+  readonly description?: string;
+}
+
+export interface ChiefUserInputQuestion {
+  readonly id: string;
+  readonly header?: string;
+  readonly question: string;
+  readonly multiSelect?: boolean;
+  readonly allowCustom?: boolean;
+  readonly options: readonly ChiefUserInputOption[];
+}
+
+export interface ChiefPendingUserInputRequest {
+  readonly requestId: string;
+  readonly threadId: string;
+  readonly turnId?: string;
+  readonly projectId?: string;
+  readonly title?: string;
+  readonly questions: readonly ChiefUserInputQuestion[];
+  readonly createdAt: number;
 }

@@ -996,8 +996,10 @@ export class DaemonBusinessService {
     const dialMode = this.ctx.chiefManager.getDialMode();
     return {
       ok: true,
+      enabled: slot.enabled !== false,
       slot: {
         ...slot,
+        enabled: slot.enabled !== false,
         provider: slot.activeProvider,
         secretaryName: slot.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME,
         agentsMdPath: slot.agentsMdPath,
@@ -1098,8 +1100,10 @@ export class DaemonBusinessService {
 
     return {
       ok: true,
+      enabled: slot.enabled !== false,
       slot: {
         ...slot,
+        enabled: slot.enabled !== false,
         provider: slot.activeProvider,
         secretaryName: slot.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME,
         agentsMdPath: slot.agentsMdPath,
@@ -1155,8 +1159,10 @@ export class DaemonBusinessService {
     });
     return {
       ok: true,
+      enabled: slot.enabled !== false,
       slot: {
         ...slot,
+        enabled: slot.enabled !== false,
         provider: slot.activeProvider,
         secretaryName: slot.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME,
         agentsMdPath: slot.agentsMdPath,

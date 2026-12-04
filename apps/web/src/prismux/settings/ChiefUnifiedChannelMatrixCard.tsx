@@ -2,6 +2,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowUpRightIcon,
+  BanIcon,
   BotIcon,
   CheckCircle2Icon,
   CpuIcon,
@@ -57,6 +58,7 @@ const DEFAULT_POLICY_VIEW: ChiefUnifiedPolicyView = {
 export interface ChiefUnifiedChannelMatrixCardProps {
   readonly daemon: Pick<PrismuxDaemonClient, "requestJson">;
   readonly secretaryName: string;
+  readonly chiefEnabled?: boolean;
   readonly daemonReady: boolean;
   readonly onError: (msg: string) => void;
   readonly onStatus: (msg: string) => void;
@@ -69,6 +71,7 @@ export interface ChiefUnifiedChannelMatrixCardProps {
 export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMatrixCard({
   daemon,
   secretaryName,
+  chiefEnabled = true,
   daemonReady,
   onError,
   onStatus,
@@ -295,9 +298,16 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             <h3 className="text-[13.5px] font-semibold tracking-tight text-foreground">
               多渠道统一口径与非阻塞并发调度
             </h3>
-            <Badge variant="success" size="sm">
-              原生编排 · 零模拟输入
-            </Badge>
+            {!chiefEnabled ? (
+              <Badge variant="error" size="sm" className="gap-1">
+                <BanIcon className="size-3" />
+                主秘书已关闭 · 已禁用
+              </Badge>
+            ) : (
+              <Badge variant="success" size="sm">
+                原生编排 · 零模拟输入
+              </Badge>
+            )}
             {activeSubagentsCount > 0 ? (
               <Badge variant="info" size="sm">
                 {activeSubagentsCount} 个子代理运行中
@@ -314,7 +324,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             type="button"
             size="xs"
             variant="outline"
-            disabled={!daemonReady || rotating}
+            disabled={!daemonReady || rotating || !chiefEnabled}
             onClick={() => void handleRotate()}
           >
             <RotateCwIcon className={rotating ? "size-3 animate-spin" : "size-3"} />
@@ -324,7 +334,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
             type="button"
             size="xs"
             variant="default"
-            disabled={!daemonReady || openingWorkspace}
+            disabled={!daemonReady || openingWorkspace || !chiefEnabled}
             onClick={() => void handleOpenWorkspace()}
           >
             {openingWorkspace ? (
@@ -345,9 +355,16 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
               <BotIcon className="size-3.5 text-primary" />
               桌面 · {workspaceTitle}
             </span>
-            <Badge variant="success" size="sm">
-              持久主线程
-            </Badge>
+            {!chiefEnabled ? (
+              <Badge variant="error" size="sm" className="gap-1">
+                <BanIcon className="size-3" />
+                主秘书已关闭 · 已禁用
+              </Badge>
+            ) : (
+              <Badge variant="success" size="sm">
+                持久主线程
+              </Badge>
+            )}
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             位于侧栏顶部与「本地 Windows」同级；轻量问答秒回，复杂编码/构建/长任务自动委派独立子代理并行推进。
@@ -360,12 +377,19 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
               <MessageSquareIcon className="size-3.5 text-primary" />
               本人 QQ 私聊（单号白名单）
             </span>
-            <Badge
-              variant={qqPrivateConnected ? "success" : qqDmBound ? "warning" : "outline"}
-              size="sm"
-            >
-              {qqPrivateConnected ? "已直连主线程" : qqDmBound ? "已绑定 · 待重连" : "待配置 QQBOT"}
-            </Badge>
+            {!chiefEnabled ? (
+              <Badge variant="error" size="sm" className="gap-1">
+                <BanIcon className="size-3" />
+                主秘书已关闭 · 已禁用
+              </Badge>
+            ) : (
+              <Badge
+                variant={qqPrivateConnected ? "success" : qqDmBound ? "warning" : "outline"}
+                size="sm"
+              >
+                {qqPrivateConnected ? "已直连主线程" : qqDmBound ? "已绑定 · 待重连" : "待配置 QQBOT"}
+              </Badge>
+            )}
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             与桌面主会话共享上下文与记忆，附带 <code className="font-mono">[QQ私聊]</code> 来源标记，子代理完工后直达回推。
@@ -376,10 +400,14 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
               size="xs"
               variant="ghost-muted"
               onClick={() =>
-                void navigate({ to: "/settings/plugin/$pluginId", params: { pluginId: "qq" } })
+                void navigate({
+                  to: "/settings/plugin/$pluginId",
+                  params: { pluginId: "qq" },
+                  hash: "owner-dm",
+                })
               }
             >
-              前往 QQBOT 配置
+              前往 QQBOT 私聊配置
               <ArrowUpRightIcon className="size-3" />
             </Button>
           </div>
@@ -391,9 +419,16 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
               <ShieldCheckIcon className="size-3.5 text-emerald-500" />
               授权 QQ 群聊（防注入隔离沙箱）
             </span>
-            <Badge variant={qqGroupCount > 0 ? "success" : "outline"} size="sm">
-              {qqGroupCount} 个群 · 禁派任务
-            </Badge>
+            {!chiefEnabled ? (
+              <Badge variant="error" size="sm" className="gap-1">
+                <BanIcon className="size-3" />
+                主秘书已关闭 · 已禁用
+              </Badge>
+            ) : (
+              <Badge variant={qqGroupCount > 0 ? "success" : "outline"} size="sm">
+                {qqGroupCount} 个群 · 禁派任务
+              </Badge>
+            )}
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
             独立无工具 Worker 池 + SQLite 单群命名空间物理隔离 + 永久禁个人 AGY，仅支持闲聊、公告精华查询与脱敏只读进度。
@@ -404,7 +439,11 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
               size="xs"
               variant="ghost-muted"
               onClick={() =>
-                void navigate({ to: "/settings/plugin/$pluginId", params: { pluginId: "qq" } })
+                void navigate({
+                  to: "/settings/plugin/$pluginId",
+                  params: { pluginId: "qq" },
+                  hash: "group-sandbox",
+                })
               }
             >
               管理群白名单与沙箱
@@ -423,13 +462,17 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
               variant={emailEnabled ? "success" : emailConfigured ? "warning" : "outline"}
               size="sm"
             >
-              {emailEnabled
-                ? policy.channels.emailIntakeMode === "factory_tag_only"
-                  ? "已启用 · 仅 #factory"
-                  : "已启用 · 统一主秘书"
-                : emailConfigured
-                  ? "已配置 · 待开启"
-                  : "未配置邮箱"}
+              {!chiefEnabled
+                ? emailEnabled
+                  ? "独立邮箱 MCP 可用（智能受理已暂停）"
+                  : "主秘书已关闭 · 可独立开邮箱 MCP"
+                : emailEnabled
+                  ? policy.channels.emailIntakeMode === "factory_tag_only"
+                    ? "已启用 · 仅 #factory"
+                    : "已启用 · 统一主秘书"
+                  : emailConfigured
+                    ? "已配置 · 待开启"
+                    : "未配置邮箱"}
             </Badge>
           </div>
           <p className="text-[11px] leading-relaxed text-muted-foreground">
@@ -458,7 +501,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
                 type="button"
                 size="xs"
                 variant="ghost-muted"
-                onClick={() => void navigate({ to: "/overnight-factory", hash: "email" })}
+                onClick={() => void navigate({ to: "/overnight-factory", hash: "email-routing" })}
               >
                 邮箱管理
                 <ArrowUpRightIcon className="size-3" />

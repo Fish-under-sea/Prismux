@@ -170,10 +170,37 @@ export interface PluginChiefReplyGroupContext {
   }>;
 }
 
+export type InboundMediaAttachmentKind =
+  | "image"
+  | "sticker"
+  | "video"
+  | "file"
+  | "audio";
+
+export interface InboundMediaAttachment {
+  readonly id?: string;
+  readonly kind: InboundMediaAttachmentKind;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly sizeBytes?: number;
+  /** Optional local file path already staged on host disk (preferred for large files/videos). */
+  readonly localPath?: string;
+  /** Optional raw base64 payload (or data URL) for small images/files. */
+  readonly base64?: string;
+  /** Optional remote URL fallback if neither localPath nor base64 was pre-downloaded. */
+  readonly url?: string;
+  /** Optional extracted video keyframe JPEG paths on disk for vision-capable models. */
+  readonly keyframePaths?: readonly string[];
+  /** Optional descriptive caption (e.g. sticker summary or email cid context). */
+  readonly caption?: string;
+  /** Optional QQ face/sticker ID. */
+  readonly emojiId?: string;
+}
+
 export interface PluginChiefReplyRequest {
   /** Verified caller scope enforced at the plugin boundary (`owner_chief` or `qq_group:<gid>`). */
   readonly callerScope: CallerScope;
-  /** Inbound user message plain text. */
+  /** Inbound user message plain text (may be empty when `attachments` is non-empty). */
   readonly message: string;
   /** Origin channel identifier for tone and formatting guidance. */
   readonly channel: "qq_private" | "qq_group" | "generic";
@@ -185,6 +212,7 @@ export interface PluginChiefReplyRequest {
   readonly correlationId?: string;
   readonly intent?: string;
   readonly groupContext?: PluginChiefReplyGroupContext;
+  readonly attachments?: ReadonlyArray<InboundMediaAttachment>;
 }
 
 export interface PluginChiefReplyResult {

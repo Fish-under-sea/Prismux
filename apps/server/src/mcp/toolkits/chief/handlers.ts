@@ -12,11 +12,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const assertChiefSupervisorScope = Effect.fn("mcp.chief.assertSupervisorScope")(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
-  if (scope.isChiefWorkspace !== true || scope.thread === undefined || scope.thread.subagent === true) {
+  if (
+    scope.chiefEnabled === false ||
+    scope.isChiefWorkspace !== true ||
+    scope.thread === undefined ||
+    scope.thread.subagent === true
+  ) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
       message:
-        "Chief channel tools are restricted strictly to the non-subagent Chief Secretary main thread.",
+        scope.chiefEnabled === false
+          ? "Chief Secretary subsystem is disabled; Chief channel tools are blocked."
+          : "Chief channel tools are restricted strictly to the non-subagent Chief Secretary main thread.",
     });
   }
   return scope;

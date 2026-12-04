@@ -48,6 +48,7 @@ import {
 } from "../memory/TurnMemoryRecall.ts";
 import {
   buildChiefSupervisorContextBlock,
+  isChiefSecretaryEnabled,
   isChiefWorkspacePath,
   readChiefAgentsMdIfPresent,
 } from "../chief/chiefWorkspace.ts";
@@ -2159,7 +2160,8 @@ export const layer: Layer.Layer<
             !slashCommand &&
             !nativeThreadHasTurns &&
             projection.thread.lineage.parentThreadId === null &&
-            isChiefWorkspacePath(resolvedProject?.workspaceRoot)
+            isChiefWorkspacePath(resolvedProject?.workspaceRoot) &&
+            isChiefSecretaryEnabled()
           ) {
             const titleRaw = resolvedProject?.title ?? "";
             const secretaryName = titleRaw.endsWith("的工作区")

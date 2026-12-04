@@ -16,6 +16,7 @@ import {
   isAntigravityThirdPartyModel,
   type CallerScope,
   type DispatchCallerKind,
+  type InboundMediaAttachment,
 } from "@prismux/protocol";
 import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
@@ -2378,6 +2379,141 @@ export class OvernightRouteService {
     this.chiefIngress = dispatcher;
   }
 
+  /**
+   * Pure read-only email check callable by standalone Email MCP (`prismux_email_check`)
+   * even when the Chief Secretary subsystem is disabled (never triggers smart intake or factory runs).
+   */
+  async checkStandaloneEmails(input: {
+    readonly refresh?: boolean;
+    readonly limit?: number;
+  }): Promise<{
+    readonly available: boolean;
+    readonly refreshed: boolean;
+    readonly provider: string;
+    readonly address: string | null;
+    readonly messages: Array<{
+      readonly messageId: string;
+      readonly from: string;
+      readonly subject: string;
+      readonly receivedAt: string;
+      readonly snippet: string;
+      readonly attachmentCount: number;
+    }>;
+    readonly summary: string;
+  }> {
+    const fast = this.getFastEmailChannelSummary();
+    const limit = Math.max(1, Math.min(20, input.limit ?? 10));
+    if (!this.config.emailEnabled && !fast.configured) {
+      return {
+        available: false,
+        refreshed: false,
+        provider: fast.provider,
+        address: fast.address,
+        messages: [],
+        summary: "邮箱通道未启用或未完成配置。",
+      };
+    }
+
+    if (input.refresh !== false) {
+      try {
+        const secrets = await this.readSecrets();
+        const adapter = await this.createInboundAdapterForConfig(this.config, secrets);
+        const pollRes = await adapter.pollIncremental();
+        const messages = pollRes.messages
+          .slice(0, limit)
+          .map((msg) => ({
+            messageId: msg.messageId,
+            from: msg.from,
+            subject: msg.subject || "(无主题)",
+            receivedAt: new Date(msg.receivedAt ?? this.now()).toISOString(),
+            snippet: (msg.textBody ?? msg.htmlBody ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
+            attachmentCount: msg.attachments?.length ?? 0,
+          }));
+        return {
+          available: true,
+          refreshed: true,
+          provider: fast.provider,
+          address: fast.address,
+          messages,
+          summary:
+            messages.length === 0
+              ? `已实时拉取收件箱（${fast.address ?? fast.provider}），暂无新邮件。`
+              : `已实时拉取收件箱（${fast.address ?? fast.provider}），共获取 ${messages.length} 封邮件。`,
+        };
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : String(error);
+        const fallbackRuns = this.runs
+          .filter((r) => r.source === "email")
+          .slice(0, limit)
+          .map((r) => ({
+            messageId: r.messageId,
+            from: r.sender,
+            subject: r.subject,
+            receivedAt: new Date(r.createdAt).toISOString(),
+            snippet: (r.prompt ?? r.oracleSummary ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
+            attachmentCount: 0,
+          }));
+        return {
+          available: fast.configured,
+          refreshed: false,
+          provider: fast.provider,
+          address: fast.address,
+          messages: fallbackRuns,
+          summary: `实时拉取失败（${msg}）；返回本地缓存的 ${fallbackRuns.length} 条记录。`,
+        };
+      }
+    }
+
+    const cachedRuns = this.runs
+      .filter((r) => r.source === "email")
+      .slice(0, limit)
+      .map((r) => ({
+        messageId: r.messageId,
+        from: r.sender,
+        subject: r.subject,
+        receivedAt: new Date(r.createdAt).toISOString(),
+        snippet: (r.prompt ?? r.oracleSummary ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
+        attachmentCount: 0,
+      }));
+    return {
+      available: this.config.emailEnabled || cachedRuns.length > 0,
+      refreshed: false,
+      provider: fast.provider,
+      address: fast.address,
+      messages: cachedRuns,
+      summary: `本地记录中共有 ${cachedRuns.length} 封邮件。`,
+    };
+  }
+
+  /**
+   * Pure outbound email send callable by standalone Email MCP (`prismux_email_send`)
+   * even when the Chief Secretary subsystem is disabled.
+   */
+  async sendStandaloneEmail(input: {
+    readonly recipient?: string | undefined;
+    readonly subject: string;
+    readonly text: string;
+    readonly inReplyTo?: string | undefined;
+  }): Promise<{ readonly ok: boolean; readonly recipient?: string; readonly error?: string }> {
+    const recipient =
+      input.recipient?.trim() ||
+      this.config.testRecipient.trim() ||
+      this.resolveDefaultReportRecipient(this.config);
+    if (!recipient) {
+      return { ok: false, error: "未指定收件人且未配置默认收件邮箱。" };
+    }
+    const res = await this.sendChiefOutboundEmail({
+      recipient,
+      subject: input.subject,
+      text: input.text,
+      inReplyTo: input.inReplyTo,
+    });
+    return {
+      ...res,
+      ...(res.ok ? { recipient } : {}),
+    };
+  }
+
   async sendChiefOutboundEmail(input: {
     readonly recipient?: string | undefined;
     readonly subject?: string | undefined;
@@ -3070,6 +3206,11 @@ export class OvernightRouteService {
     const intervalMs = Math.max(60_000, this.config.strategy.pollIntervalMinutes * 60_000);
     this.pollTimer = setInterval(() => {
       if (!this.config.emailEnabled && !this.config.enabled) return;
+      if (this.chiefManager && !this.chiefManager.isEnabled()) {
+        // Chief Secretary master toggle is OFF: disable autonomous email intake & Nightly Factory
+        // background polling; standalone Email MCP remains available on demand.
+        return;
+      }
       const now = this.now();
       const inFactoryWindow = isWithinExecutionWindow(this.config.strategy, now);
       const factoryRunnableNow = this.config.enabled && inFactoryWindow;
@@ -5153,14 +5294,20 @@ export class OvernightRouteService {
           }
           const listed = parseAgentMailListMessages(res.stdout);
           const triggerTag = config.strategy.triggerTag || "#factory";
-          // Hydrate full message body via `message +read --id <id>` for matched trigger emails.
+          const effectiveIntakeMode =
+            config.strategy.emailIntakeMode ??
+            this.chiefManager?.getUnifiedPolicy().channels.emailIntakeMode ??
+            "unified_chief";
+          // Hydrate full message body + attachments via `message +read --id <id>` for BOTH
+          // `#factory` trigger emails AND `unified_chief` inbox emails (fixing the previous bug
+          // where unified_chief emails only saw a short snippet without attachments).
           const hydrated: InboundEmailMessage[] = [];
           for (const msg of listed) {
-            if (
-              matchesFactoryTrigger(msg, triggerTag) &&
+            const shouldHydrate =
               msg.messageId.startsWith("msg_") &&
-              !this.overnightFactory.hasProcessedMessage(msg.messageId)
-            ) {
+              !this.overnightFactory.hasProcessedMessage(msg.messageId) &&
+              (matchesFactoryTrigger(msg, triggerTag) || effectiveIntakeMode === "unified_chief");
+            if (shouldHydrate) {
               try {
                 const readRes = await this.runAgentMailCli(
                   cliPath,
@@ -5180,6 +5327,48 @@ export class OvernightRouteService {
                         : "PLAIN";
                     const fullTo = extractAgentMailAddressList(data["to"]);
                     const fullFrom = extractAgentMailAddressFromField(data["from"]);
+                    const rawAtts = Array.isArray(data["attachments"]) ? data["attachments"] : [];
+                    const parsedAtts: InboundMediaAttachment[] = [];
+                    for (const rawAtt of rawAtts.slice(0, 16)) {
+                      if (!isPlainRecord(rawAtt)) continue;
+                      const attName =
+                        (typeof rawAtt["filename"] === "string" && rawAtt["filename"].trim()) ||
+                        (typeof rawAtt["name"] === "string" && rawAtt["name"].trim()) ||
+                        "attachment.bin";
+                      const attMime =
+                        (typeof rawAtt["content_type"] === "string" && rawAtt["content_type"].trim()) ||
+                        (typeof rawAtt["mime_type"] === "string" && rawAtt["mime_type"].trim()) ||
+                        (typeof rawAtt["mimeType"] === "string" && rawAtt["mimeType"].trim()) ||
+                        "application/octet-stream";
+                      const attUrl =
+                        (typeof rawAtt["download_url"] === "string" && rawAtt["download_url"].trim()) ||
+                        (typeof rawAtt["url"] === "string" && rawAtt["url"].trim()) ||
+                        undefined;
+                      const attBase64 =
+                        (typeof rawAtt["content_base64"] === "string" && rawAtt["content_base64"].trim()) ||
+                        (typeof rawAtt["base64"] === "string" && rawAtt["base64"].trim()) ||
+                        undefined;
+                      const attLocalPath =
+                        (typeof rawAtt["local_path"] === "string" && rawAtt["local_path"].trim()) ||
+                        (typeof rawAtt["path"] === "string" && rawAtt["path"].trim()) ||
+                        undefined;
+                      const kind: InboundMediaAttachment["kind"] = attMime.startsWith("image/")
+                        ? "image"
+                        : attMime.startsWith("video/")
+                          ? "video"
+                          : attMime.startsWith("audio/")
+                            ? "audio"
+                            : "file";
+                      parsedAtts.push({
+                        kind,
+                        name: attName,
+                        mimeType: attMime,
+                        ...(typeof rawAtt["size"] === "number" ? { sizeBytes: rawAtt["size"] } : {}),
+                        ...(attLocalPath ? { localPath: attLocalPath } : {}),
+                        ...(attBase64 ? { base64: attBase64 } : {}),
+                        ...(attUrl ? { url: attUrl } : {}),
+                      });
+                    }
                     hydrated.push({
                       ...msg,
                       ...(fullFrom ? { from: fullFrom } : {}),
@@ -5189,6 +5378,7 @@ export class OvernightRouteService {
                           ? { htmlBody: fullBody }
                           : { textBody: fullBody }
                         : {}),
+                      ...(parsedAtts.length > 0 ? { attachments: parsedAtts } : {}),
                     });
                     continue;
                   }
@@ -5283,6 +5473,21 @@ export class OvernightRouteService {
         "unified_chief";
       const waitForCompletion = body["sync"] === true;
       const scheduledEmailOnly = body["scheduledEmailOnly"] === true;
+      const chiefEnabled = this.chiefManager ? this.chiefManager.isEnabled() : true;
+
+      if (!chiefEnabled) {
+        return {
+          ok: true,
+          polledAt,
+          fetchedCount: pollResult.messages.length,
+          matchedCount: 0,
+          executedCount: 0,
+          blockedByWhitelistCount: 0,
+          skippedDuplicateCount: 0,
+          runs: [],
+          message: `主秘书已关闭，已跳过智能邮件受理与夜间工场执行（共拉取 ${pollResult.messages.length} 封邮件；可在普通对话中直接调用独立邮箱 MCP 收发邮件）。`,
+        };
+      }
 
       for (const email of pollResult.messages) {
         const rawFactoryTagged = matchesFactoryTrigger(email, triggerTag);
@@ -5370,6 +5575,9 @@ export class OvernightRouteService {
                 priority: 2,
                 source: "email",
                 text: mailPrompt,
+                ...(email.attachments && email.attachments.length > 0
+                  ? { attachments: email.attachments }
+                  : {}),
                 senderLabel: senderAddr,
                 messageId: email.messageId,
                 correlationId: `email-${runId}`,

@@ -165,6 +165,10 @@ export interface McpInvocationScope {
   readonly hasIssueTracker?: boolean;
   /** True when the calling thread belongs to Prismux's dedicated Chief Secretary supervisor workspace. */
   readonly isChiefWorkspace?: boolean;
+  /** False when the user globally disabled the Chief Secretary subsystem (default true). */
+  readonly chiefEnabled?: boolean;
+  /** True when the standalone Email channel is enabled (allows Email MCP tools even when Chief is off). */
+  readonly emailMcpEnabled?: boolean;
   /** Effective MCP tool exposure mode negotiated for the current request (`full` | `deferred` | `gateway`). */
   readonly toolExposureMode?: "full" | "deferred" | "gateway";
 }
@@ -302,12 +306,24 @@ export const hiddenWhileLinksOffAndSubagents = (): boolean => {
   return scope?.linkedEnvironments !== false && scope?.thread?.subagent !== true;
 };
 
-/** `McpSchema.EnabledWhen` for Chief Secretary channel tools: visible ONLY on non-subagent Chief Workspace threads. */
+/** `McpSchema.EnabledWhen` for Chief Secretary channel tools: visible ONLY on non-subagent Chief Workspace threads when Chief is enabled. */
 export const chiefWorkspaceOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return (
+    scope?.chiefEnabled !== false &&
     scope?.isChiefWorkspace === true &&
+    scope.thread !== undefined &&
+    scope.thread.subagent !== true
+  );
+};
+
+/** `McpSchema.EnabledWhen` for standalone Email MCP tools: available to regular non-subagent threads whenever Email is enabled (independent of Chief Secretary). */
+export const emailMcpOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    scope?.emailMcpEnabled === true &&
     scope.thread !== undefined &&
     scope.thread.subagent !== true
   );

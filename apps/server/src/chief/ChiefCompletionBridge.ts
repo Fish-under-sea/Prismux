@@ -105,6 +105,7 @@ const make = Effect.gen(function* () {
   const pendingTurns = new Map<string, ChiefPendingTurnRegistration>();
   const deliveredRunIds = new Set<string>();
   const pushedApprovalRequestIds = new Set<string>();
+  const pushedUserInputRequestIds = new Set<string>();
   const publicStatuses = new Map<string, ChiefPublicTaskStatus>();
 
   const pruneExpiredPending = (now: number) => {
@@ -220,7 +221,10 @@ const make = Effect.gen(function* () {
 
       if (event.type === "turn-item.updated") {
         const item = event.payload;
-        if (item.type !== "approval_request" || daemonClient.postOwnerDaemonJson === undefined) {
+        if (
+          (item.type !== "approval_request" && item.type !== "user_input_request") ||
+          daemonClient.postOwnerDaemonJson === undefined
+        ) {
           return;
         }
         const threadShell = yield* projections
@@ -234,38 +238,88 @@ const make = Effect.gen(function* () {
           return;
         }
         const isTerminal =
-          item.status === "completed" || item.status === "failed" || item.status === "cancelled";
-        if (!isTerminal) {
-          if (pushedApprovalRequestIds.has(item.requestId)) return;
-          pushedApprovalRequestIds.add(item.requestId);
-          if (pushedApprovalRequestIds.size > 512) {
-            const oldest = Array.from(pushedApprovalRequestIds).slice(0, 256);
-            for (const id of oldest) pushedApprovalRequestIds.delete(id);
+          item.status === "completed" ||
+          item.status === "failed" ||
+          item.status === "cancelled" ||
+          item.status === "interrupted";
+        if (item.type === "approval_request") {
+          if (!isTerminal) {
+            if (pushedApprovalRequestIds.has(item.requestId)) return;
+            pushedApprovalRequestIds.add(item.requestId);
+            if (pushedApprovalRequestIds.size > 512) {
+              const oldest = Array.from(pushedApprovalRequestIds).slice(0, 256);
+              for (const id of oldest) pushedApprovalRequestIds.delete(id);
+            }
+            const risk = assessExtremeHighRiskOperation({
+              title: item.title,
+              detail: item.prompt ?? item.reason,
+              kind: item.requestKind,
+            });
+            yield* daemonClient.postOwnerDaemonJson(
+              "/v1/chief/approval-requested",
+              {
+                threadId: event.threadId,
+                requestId: item.requestId,
+                requestKind: item.requestKind,
+                title: item.title ?? null,
+                detail: item.prompt ?? item.title ?? "",
+                reason: item.reason ?? null,
+                isExtremeHighRisk: risk.isExtremeHighRisk,
+                riskCategory: risk.category ?? null,
+                riskSummary: risk.summaryZh ?? null,
+                riskReason: risk.reasonZh ?? null,
+              },
+              { timeoutMs: 6_000 },
+            );
+          } else if (pushedApprovalRequestIds.delete(item.requestId)) {
+            yield* daemonClient.postOwnerDaemonJson(
+              "/v1/chief/approval-resolved",
+              {
+                threadId: event.threadId,
+                requestId: item.requestId,
+                status: item.status,
+              },
+              { timeoutMs: 4_000 },
+            );
           }
-          const risk = assessExtremeHighRiskOperation({
-            title: item.title,
-            detail: item.prompt ?? item.reason,
-            kind: item.requestKind,
-          });
+          return;
+        }
+
+        // item.type === "user_input_request": bidirectional sync between Desktop Ask-User panel & Owner QQ DM.
+        if (!isTerminal) {
+          if (pushedUserInputRequestIds.has(item.requestId)) return;
+          pushedUserInputRequestIds.add(item.requestId);
+          if (pushedUserInputRequestIds.size > 512) {
+            const oldest = Array.from(pushedUserInputRequestIds).slice(0, 256);
+            for (const id of oldest) pushedUserInputRequestIds.delete(id);
+          }
+          const nowMs = yield* Clock.currentTimeMillis;
           yield* daemonClient.postOwnerDaemonJson(
-            "/v1/chief/approval-requested",
+            "/v1/chief/user-input-requested",
             {
-              threadId: event.threadId,
               requestId: item.requestId,
-              requestKind: item.requestKind,
+              threadId: event.threadId,
+              turnId: item.runId,
+              projectId: threadShell.projectId,
               title: item.title ?? null,
-              detail: item.prompt ?? item.title ?? "",
-              reason: item.reason ?? null,
-              isExtremeHighRisk: risk.isExtremeHighRisk,
-              riskCategory: risk.category ?? null,
-              riskSummary: risk.summaryZh ?? null,
-              riskReason: risk.reasonZh ?? null,
+              questions: item.questions.map((q) => ({
+                id: q.id,
+                header: q.header,
+                question: q.question,
+                multiSelect: q.multiSelect === true,
+                allowCustom: q.allowCustomAnswer !== false,
+                options: q.options.map((opt) => ({
+                  label: opt.label,
+                  ...(opt.description ? { description: opt.description } : {}),
+                })),
+              })),
+              createdAt: nowMs,
             },
             { timeoutMs: 6_000 },
           );
-        } else if (pushedApprovalRequestIds.delete(item.requestId)) {
+        } else if (pushedUserInputRequestIds.delete(item.requestId)) {
           yield* daemonClient.postOwnerDaemonJson(
-            "/v1/chief/approval-resolved",
+            "/v1/chief/user-input-resolved",
             {
               threadId: event.threadId,
               requestId: item.requestId,

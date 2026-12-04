@@ -122,6 +122,13 @@ export class ChiefSecretaryResponder {
   }
 
   async replyDirectFallback(request: PluginChiefReplyRequest): Promise<PluginChiefReplyResult> {
+    if (!this.chiefManager.isEnabled()) {
+      return {
+        ok: false,
+        reply: "",
+        error: "CHIEF_DISABLED: 主秘书功能已关闭。",
+      };
+    }
     const rawScope = typeof request.callerScope === "string" ? request.callerScope.trim() : "";
     if (!isValidCallerScope(rawScope)) {
       return {

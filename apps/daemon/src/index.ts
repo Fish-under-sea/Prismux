@@ -383,12 +383,21 @@ export class PrismuxDaemon {
       dataDir: options.dataDir,
       memoryStore: this.memoryStore,
       machineId: this.machineId,
-      onExternalRefDeleted: (source, externalRefId) => {
+      onExternalRefDeleted: async (source, externalRefId) => {
         if (source === "overnight_factory") {
           this.overnightRouteService?.deleteRunByIdInternal(externalRefId);
           this.dispatchHub?.deleteTask(externalRefId);
         } else if (source === "dispatch_task") {
           this.dispatchHub?.deleteTask(externalRefId);
+        }
+        // M10.1: Keep Chief session deletion strictly synchronized with apps/server native thread cleanup.
+        const looksLikeServerThreadId =
+          externalRefId.startsWith("chief-main-") ||
+          externalRefId.startsWith("thread-") ||
+          source === "chief_direct" ||
+          source === "qq_private";
+        if (looksLikeServerThreadId && this.coreChiefBridge?.isConfigured()) {
+          await this.coreChiefBridge.deleteThread(externalRefId).catch(() => undefined);
         }
       },
     });
@@ -767,6 +776,14 @@ export class PrismuxDaemon {
         return this.qqOutboundHandlers.sendGroupAnnouncement(groupId, text, opts);
       },
       getQqChannelStatus: () => this.readLiveQqChannelStatus(),
+      onChiefEnabledChanged: (enabled) => {
+        if (enabled) {
+          this.chiefDreamEngine.startScheduler();
+          this.overnightRouteService.startSchedulerIfEnabled();
+        } else {
+          this.chiefDreamEngine.stopScheduler();
+        }
+      },
       pairingManager: this.pairingManager,
       pluginHost: this.pluginHost,
       onTogglePlugin: (pluginId, enabled) => this.togglePlugin(pluginId, enabled),
@@ -1057,6 +1074,9 @@ export class PrismuxDaemon {
     activeProvider: ChiefProviderKind;
     model?: string;
   }): Promise<void> {
+    if (!this.chiefManager.isEnabled()) {
+      return;
+    }
     const client = this.coreRpcClient;
     if (!client || !client.isConnected()) {
       return;
@@ -1284,7 +1304,9 @@ export class PrismuxDaemon {
       this.resourceMonitorService.start();
       this.overnightRouteService.startSchedulerIfEnabled();
       this.chiefSessionManager.startPeriodicCleanup();
-      this.chiefDreamEngine.startScheduler();
+      if (this.chiefManager.isEnabled()) {
+        this.chiefDreamEngine.startScheduler();
+      }
       // Non-blocking startup C-drive guardrails: prune old downloaded installers and crashed >24h factory worktrees.
       void this.appUpdater.cleanupUpdateCache().catch(() => {
         // Non-fatal startup cache pruning

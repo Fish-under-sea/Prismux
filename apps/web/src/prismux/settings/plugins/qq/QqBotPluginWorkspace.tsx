@@ -7,9 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import {
   ArrowUpCircleIcon,
+  BanIcon,
   CheckCircle2Icon,
   ChevronDownIcon,
   ChevronUpIcon,
@@ -57,8 +58,13 @@ import { Switch } from "../../../../components/ui/switch";
 import { Textarea } from "../../../../components/ui/textarea";
 import { toastManager } from "../../../../components/ui/toast";
 import { useOptionalPrismuxRuntime } from "../../../PrismuxRuntimeProvider";
+import {
+  CHIEF_SLOT_UPDATED_EVENT,
+  type ChiefSlotBroadcastDetail,
+} from "../../../PrismuxChiefStatusPill";
 import { resolvePrismuxLogoSrc } from "../../../PrismuxBootSplash";
 import { ContinuityPillGroup } from "../../../motion/ContinuityMotion";
+import { getAnchorHighlightProps, useAnchorHighlight } from "../../useAnchorHighlight";
 import { comparePluginSemver } from "../pluginCenterModel";
 import { QqAnthropomorphismStudio } from "./QqAnthropomorphismStudio";
 import {
@@ -226,6 +232,29 @@ interface QqPluginStatusResponse {
     };
     readonly lastProvisionManualHint?: string | null;
     readonly webUiConsole?: QqWebUiConsoleInfo | null;
+    readonly accountMismatch?: {
+      readonly detected: boolean;
+      readonly boundUin?: string | null;
+      readonly detectedUin?: string | null;
+      readonly dataDir?: string | null;
+      readonly mode?: string | null;
+      readonly message: string;
+      readonly detectedAt: string;
+    } | null;
+    readonly effectiveRuntimeDiagnostics?: {
+      readonly activeMode: string;
+      readonly runningMode?: string | null;
+      readonly effectiveDataDir?: string | null;
+      readonly boundUin?: string | null;
+      readonly wslDistro?: string | null;
+      readonly effectiveDisplay?: string | null;
+      readonly portReassignments?: ReadonlyArray<{
+        readonly name: string;
+        readonly originalPort: number;
+        readonly assignedPort: number;
+        readonly foreignProcess?: string | null;
+      }>;
+    } | null;
   };
 }
 
@@ -286,6 +315,8 @@ const API_BASE = "/v1/plugins/runtime/qq";
 export function QqBotPluginWorkspace() {
   const runtime = useOptionalPrismuxRuntime();
   const daemon = runtime?.daemon;
+  const routeHash = useLocation({ select: (loc) => loc.hash });
+  const highlightedAnchor = useAnchorHighlight(routeHash, ["owner-dm", "group-sandbox"]);
 
   const [status, setStatus] = useState<QqPluginStatusResponse | null>(null);
   const [envReport, setEnvReport] = useState<QqEnvironmentReport | null>(null);
@@ -345,12 +376,14 @@ export function QqBotPluginWorkspace() {
   const [loopbackDiagnostic, setLoopbackDiagnostic] = useState<string | null>(null);
   const [loopbackPassed, setLoopbackPassed] = useState<boolean | null>(null);
   const [chiefGroupAgyBlocked, setChiefGroupAgyBlocked] = useState(false);
+  const [chiefEnabled, setChiefEnabled] = useState(true);
 
   // NeroNet WebUI penetrated console credentials state (loaded on demand from authenticated daemon route)
   const [webUiCredentials, setWebUiCredentials] = useState<QqWebUiConsoleCredentials | null>(null);
   const [showInitialPassword, setShowInitialPassword] = useState(false);
   const [loadingWebUiCreds, setLoadingWebUiCreds] = useState(false);
   const [logsCollapsed, setLogsCollapsed] = useState(false);
+  const [rebindDialogOpen, setRebindDialogOpen] = useState(false);
 
   const loadWebUiCredentials = useCallback(async () => {
     if (!daemon) return;
@@ -488,9 +521,11 @@ export function QqBotPluginWorkspace() {
     if (!daemon) return;
     try {
       const chiefStatus = await daemon.requestJson<{
+        enabled?: boolean;
         activeProvider?: string;
         qqGroupFallbackProvider?: string;
       }>("/v1/chief/status");
+      setChiefEnabled(chiefStatus?.enabled !== false);
       const activeProvider = (chiefStatus?.activeProvider ?? "").trim().toLowerCase();
       const hasFallback =
         typeof chiefStatus?.qqGroupFallbackProvider === "string" &&
@@ -502,6 +537,20 @@ export function QqBotPluginWorkspace() {
       // Non-fatal: older daemon builds may not expose qqGroupFallbackProvider
     }
   }, [daemon]);
+
+  // Listen to live Chief master toggle updates from Memory/Chief settings.
+  useEffect(() => {
+    const handleChiefUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<ChiefSlotBroadcastDetail | undefined>).detail;
+      if (detail?.enabled !== undefined) {
+        setChiefEnabled(detail.enabled);
+      }
+    };
+    window.addEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
+    return () => {
+      window.removeEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
+    };
+  }, []);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- polls live QQBOT daemon plugin runtime state and environment report
   useEffect(() => {
@@ -630,6 +679,11 @@ export function QqBotPluginWorkspace() {
   const logoSrc = resolvePrismuxLogoSrc();
 
   const webUiConsole = status?.runtime.webUiConsole ?? null;
+  const accountMismatch = status?.runtime.accountMismatch?.detected
+    ? status.runtime.accountMismatch
+    : null;
+  const effectiveDiagnostics = status?.runtime.effectiveRuntimeDiagnostics ?? null;
+  const portReassignments = effectiveDiagnostics?.portReassignments ?? [];
   const effectiveConsoleLocalUrl = webUiCredentials?.localUrl ?? webUiConsole?.localUrl ?? null;
   const effectiveConsoleViaTunnel =
     webUiCredentials?.viaWslTunnel ?? webUiConsole?.viaWslTunnel ?? false;
@@ -832,6 +886,27 @@ export function QqBotPluginWorkspace() {
       await postJson(`${API_BASE}/mode/stop`, {});
       setWebUiCredentials(null);
       setFeedback({ tone: "ok", text: "已优雅停止 QQBOT 实例并回收子进程。" });
+    });
+  };
+
+  const handleConfirmRebindBot = async () => {
+    await runAction("rebind-bot", async () => {
+      const res = await postJson<{
+        ok?: boolean;
+        message?: string;
+        backupPath?: string | null;
+      }>(`${API_BASE}/rebind-bot`, { confirm: true });
+      setRebindDialogOpen(false);
+      setWebUiCredentials(null);
+      const text =
+        res?.message ??
+        "已安全备份并移除原机器人账号绑定记录，请点击「启动实例」重新扫码绑定新的 Bot 账号。";
+      setFeedback({ tone: "ok", text });
+      toastManager.add({
+        type: "success",
+        title: "已安全解绑原机器人账号",
+        description: text,
+      });
     });
   };
 
@@ -1403,6 +1478,15 @@ export function QqBotPluginWorkspace() {
                 <span className="rounded-full border border-border/60 bg-muted/30 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
                   {displayedPluginVersion ? `v${displayedPluginVersion} · ` : ""}OneBot v11 · NeroNet {attribution.recommendedVersion}
                 </span>
+                {!chiefEnabled ? (
+                  <span
+                    data-testid="qq-chief-disabled-badge"
+                    className="inline-flex items-center gap-1 rounded-full border border-destructive/50 bg-destructive/15 px-2.5 py-0.5 text-[11px] font-medium text-destructive"
+                  >
+                    <BanIcon className="size-3 shrink-0" />
+                    主秘书已关闭 · 已禁用
+                  </span>
+                ) : null}
               </div>
               <p className="mt-1 text-xs text-muted-foreground">
                 {realtimeStatus.kind === "online"
@@ -1495,6 +1579,72 @@ export function QqBotPluginWorkspace() {
             )}
           </div>
         </section>
+
+        {/* Issue #20: Prominent Account Mismatch Alert Banner & 2-Step Safe Rebind Entry */}
+        {accountMismatch ? (
+          <section
+            role="alert"
+            data-qq-account-mismatch-banner="true"
+            className="flex flex-col gap-3 rounded-2xl border border-destructive/55 bg-destructive/12 px-4 py-3.5 text-xs text-foreground"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <ShieldAlertIcon className="mt-0.5 size-4.5 shrink-0 text-destructive" />
+                <div className="min-w-0 space-y-1">
+                  <div className="font-semibold text-destructive">
+                    检测到机器人 QQ 账号错配（NERONET_ACCOUNT_MISMATCH）· 已拒绝接入防误绑
+                  </div>
+                  <p className="leading-relaxed text-foreground/90">{accountMismatch.message}</p>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="destructive"
+                data-qq-rebind-bot-trigger="true"
+                disabled={busyAction !== null}
+                className="shrink-0 whitespace-nowrap active:scale-[0.98] transition-transform"
+                onClick={() => setRebindDialogOpen(true)}
+              >
+                <RotateCcwIcon className="size-3.5" />
+                更换机器人账号
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 border-t border-destructive/25 pt-2 text-[11px]">
+              <span className="rounded-md border border-destructive/35 bg-background/60 px-2 py-0.5 font-mono">
+                已绑定号：{accountMismatch.boundUin ?? "未知"}
+              </span>
+              <span className="rounded-md border border-destructive/35 bg-background/60 px-2 py-0.5 font-mono">
+                检测到登录号：{accountMismatch.detectedUin ?? "未知"}
+              </span>
+              <span className="max-w-full truncate rounded-md border border-border/60 bg-background/60 px-2 py-0.5 font-mono select-text">
+                生效数据目录：{accountMismatch.dataDir ?? effectiveDiagnostics?.effectiveDataDir ?? "未知"}
+              </span>
+            </div>
+          </section>
+        ) : null}
+
+        {/* M2: Non-Destructive Port Reassignment Notice Banner */}
+        {portReassignments.length > 0 ? (
+          <div
+            role="status"
+            data-qq-port-reassignment-banner="true"
+            className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-500/45 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+          >
+            <ShieldAlertIcon className="size-4 shrink-0 text-amber-400" />
+            <span className="font-medium text-amber-300">端口冲突自动规避（未终止外部进程）：</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {portReassignments.map((item) => (
+                <span
+                  key={`${item.name}:${item.originalPort}:${item.assignedPort}`}
+                  className="rounded-md border border-amber-500/35 bg-background/50 px-2 py-0.5 font-mono text-[11px] text-foreground"
+                >
+                  {item.name}: {item.originalPort} → {item.assignedPort}
+                  {item.foreignProcess ? `（原占：${item.foreignProcess}）` : ""}
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         {/* 4-Step Interactive Progressive-Disclosure Stepper + Card-Anchored Animated Drawer */}
         <div className="space-y-2.5">
@@ -2185,6 +2335,67 @@ export function QqBotPluginWorkspace() {
                   </div>
                 </div>
               </div>
+
+              {/* Effective Runtime Diagnostics Panel */}
+              {effectiveDiagnostics ? (
+                <div
+                  data-qq-runtime-diagnostics="true"
+                  className="space-y-2 rounded-xl border border-border/60 bg-background/40 px-3 py-2.5 text-[11px]"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground/90">运行态诊断</span>
+                    {effectiveDiagnostics.boundUin || accountMismatch ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busyAction !== null}
+                        className="whitespace-nowrap"
+                        onClick={() => setRebindDialogOpen(true)}
+                      >
+                        <RotateCcwIcon className="size-3" />
+                        更换机器人账号
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/55 px-2.5 py-1.5">
+                      <span className="shrink-0 text-muted-foreground">配置 / 运行模式</span>
+                      <span className="truncate font-mono text-foreground">
+                        {effectiveDiagnostics.activeMode} / {effectiveDiagnostics.runningMode ?? "未运行"}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/55 px-2.5 py-1.5">
+                      <span className="shrink-0 text-muted-foreground">生效显示 / 绑定号</span>
+                      <span className="truncate font-mono text-foreground">
+                        {effectiveDiagnostics.effectiveDisplay
+                          ? `${effectiveDiagnostics.effectiveDisplay} · `
+                          : ""}
+                        {effectiveDiagnostics.boundUin ?? "未绑定"}
+                      </span>
+                    </div>
+                    <div className="flex flex-col gap-0.5 rounded-lg border border-border/50 bg-background/55 px-2.5 py-1.5 sm:col-span-2">
+                      <span className="text-[10px] text-muted-foreground">生效数据目录（effectiveDataDir）</span>
+                      <span className="break-all font-mono text-[11px] text-foreground select-text">
+                        {effectiveDiagnostics.effectiveDataDir ?? "—"}
+                      </span>
+                    </div>
+                  </div>
+                  {portReassignments.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[10px] font-medium text-amber-400">已自动规避端口：</span>
+                      {portReassignments.map((item) => (
+                        <span
+                          key={`diag-${item.name}:${item.originalPort}:${item.assignedPort}`}
+                          className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10.5px] text-amber-300"
+                        >
+                          {item.name} {item.originalPort}→{item.assignedPort}
+                          {item.foreignProcess ? ` (${item.foreignProcess})` : ""}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </section>
 
             {/* Card 2: Penetrated NeroNet Management Console & Copyable Credentials */}
@@ -2537,6 +2748,12 @@ export function QqBotPluginWorkspace() {
                 <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-foreground">
                   <ShieldCheckIcon className="size-4 shrink-0 text-emerald-400" />
                   <span className="truncate">主秘书路由与群聊防泄密隔离</span>
+                  {!chiefEnabled ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/50 bg-destructive/12 px-2 py-0.5 text-[10.5px] font-medium text-destructive">
+                      <BanIcon className="size-3" />
+                      主秘书已关闭 · 已禁用
+                    </span>
+                  ) : null}
                   {routingDirty ? (
                     <span className="shrink-0 rounded-full border border-warning/50 bg-warning/12 px-2 py-0.5 text-[10.5px] font-medium text-warning-foreground">
                       有未保存改动
@@ -2588,30 +2805,56 @@ export function QqBotPluginWorkspace() {
                 </div>
               ) : null}
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground">
-                    主人唯一 QQ 号（私聊直连主秘书）
-                  </label>
-                  <Input
-                    value={ownerQqId}
-                    onChange={(e) => setOwnerQqId(e.target.value)}
-                    placeholder="输入你本人的纯数字 QQ 号"
-                    className="font-mono text-xs"
-                  />
+              <div className="space-y-3">
+                {/* Precision anchor target: #owner-dm (QQ 私聊主秘书绑定) */}
+                <div
+                  {...getAnchorHighlightProps(highlightedAnchor, "owner-dm")}
+                  data-testid="qq-anchor-owner-dm"
+                  className="grid grid-cols-1 gap-2.5 rounded-xl border border-border/55 bg-background/45 p-3 transition-[border-color,box-shadow] duration-200 sm:grid-cols-2"
+                >
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground">
+                      主人唯一 QQ 号（私聊直连主秘书）
+                    </label>
+                    <Input
+                      value={ownerQqId}
+                      onChange={(e) => setOwnerQqId(e.target.value)}
+                      placeholder="输入你本人的纯数字 QQ 号"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-medium text-muted-foreground">
+                      OneBot v11 WebSocket 地址
+                    </label>
+                    <Input
+                      value={wsUrl}
+                      onChange={(e) => setWsUrl(e.target.value)}
+                      placeholder="ws://127.0.0.1:3001"
+                      className="font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1 sm:col-span-2">
+                    <label className="text-[11px] font-medium text-muted-foreground">
+                      OneBot Access Token（留空保持不变；
+                      {status?.config.hasAccessToken ? "当前已加密保存" : "当前未设置"}）
+                    </label>
+                    <Input
+                      type="password"
+                      value={accessTokenInput}
+                      onChange={(e) => setAccessTokenInput(e.target.value)}
+                      placeholder="可选：填入 NeroNet 管理界面生成的访问令牌"
+                      className="font-mono text-xs"
+                    />
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[11px] font-medium text-muted-foreground">
-                    OneBot v11 WebSocket 地址
-                  </label>
-                  <Input
-                    value={wsUrl}
-                    onChange={(e) => setWsUrl(e.target.value)}
-                    placeholder="ws://127.0.0.1:3001"
-                    className="font-mono text-xs"
-                  />
-                </div>
-                <div className="space-y-1 sm:col-span-2">
+
+                {/* Precision anchor target: #group-sandbox (授权群白名单与隔离沙箱) */}
+                <div
+                  {...getAnchorHighlightProps(highlightedAnchor, "group-sandbox")}
+                  data-testid="qq-anchor-group-sandbox"
+                  className="space-y-1.5 rounded-xl border border-border/55 bg-background/45 p-3 transition-[border-color,box-shadow] duration-200"
+                >
                   <div className="flex items-center justify-between gap-2">
                     <label className="text-[11px] font-medium text-muted-foreground">
                       授权群号白名单（逗号分隔；未在白名单内的群消息将直接丢弃）
@@ -2659,19 +2902,6 @@ export function QqBotPluginWorkspace() {
                       })}
                     </div>
                   ) : null}
-                </div>
-                <div className="space-y-1 sm:col-span-2">
-                  <label className="text-[11px] font-medium text-muted-foreground">
-                    OneBot Access Token（留空保持不变；
-                    {status?.config.hasAccessToken ? "当前已加密保存" : "当前未设置"}）
-                  </label>
-                  <Input
-                    type="password"
-                    value={accessTokenInput}
-                    onChange={(e) => setAccessTokenInput(e.target.value)}
-                    placeholder="可选：填入 NeroNet 管理界面生成的访问令牌"
-                    className="font-mono text-xs"
-                  />
                 </div>
               </div>
             </section>
@@ -3051,6 +3281,75 @@ export function QqBotPluginWorkspace() {
                     扫码完成 · 关闭
                   </Button>
                 </div>
+              </div>
+            </div>
+          </DialogPopup>
+        </Dialog>
+
+        {/* Two-Step Confirmation Dialog for Safe Bot Account Rebind (Issue #20) */}
+        <Dialog open={rebindDialogOpen} onOpenChange={setRebindDialogOpen}>
+          <DialogPopup
+            data-qq-rebind-bot-dialog="true"
+            className="w-[92vw] max-w-lg p-0"
+          >
+            <DialogHeader className="border-b border-border/60 px-5 py-4">
+              <DialogTitle className="flex items-center gap-2 text-base text-destructive">
+                <ShieldAlertIcon className="size-4.5 shrink-0" />
+                <span>确认更换机器人 QQ 账号？</span>
+              </DialogTitle>
+              <DialogDescription className="mt-1 text-xs leading-relaxed">
+                此操作将优雅停止当前 QQBOT 实例，并仅备份移除当前生效 NeroNet 数据目录下的账号绑定文件，以便重新扫码绑定新的专用机器人小号。
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-3 p-5 text-xs">
+              <div className="space-y-1.5 rounded-xl border border-border/60 bg-background/55 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">当前生效模式</span>
+                  <span className="font-mono text-foreground">
+                    {effectiveDiagnostics?.runningMode ?? activeMode}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">原绑定机器人号</span>
+                  <span className="font-mono text-foreground">
+                    {accountMismatch?.boundUin ?? effectiveDiagnostics?.boundUin ?? "未知"}
+                  </span>
+                </div>
+                <div className="space-y-0.5 border-t border-border/50 pt-1.5">
+                  <div className="text-[11px] text-muted-foreground">操作范围（仅备份并移除其下的 account-binding.json）</div>
+                  <div className="break-all font-mono text-[11px] text-foreground select-text">
+                    {accountMismatch?.dataDir ?? effectiveDiagnostics?.effectiveDataDir ?? "当前模式数据目录"}
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/8 px-3 py-2 text-[11.5px] leading-relaxed text-emerald-300">
+                安全承诺：本操作会将原绑定文件备份为{" "}
+                <code className="rounded bg-black/25 px-1 font-mono">account-binding.json.bak.&lt;时间戳&gt;</code>
+                ；<strong>绝不触碰</strong>你的 Windows 桌面 QQ 个人聊天数据，也<strong>绝不修改</strong>已保存的「主人唯一 QQ 号」白名单配置。
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busyAction === "rebind-bot"}
+                  onClick={() => setRebindDialogOpen(false)}
+                >
+                  取消
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  data-qq-rebind-bot-confirm="true"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleConfirmRebindBot()}
+                >
+                  {busyAction === "rebind-bot" ? (
+                    <Loader2Icon className="size-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcwIcon className="size-3.5" />
+                  )}
+                  {busyAction === "rebind-bot" ? "正在安全解绑…" : "确认更换机器人账号"}
+                </Button>
               </div>
             </div>
           </DialogPopup>

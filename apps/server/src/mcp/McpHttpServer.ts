@@ -100,9 +100,15 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import * as MemoryDaemonClient from "../memory/MemoryDaemonClient.ts";
 import { MEMORY_TOOL_NAMES, MemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as MemoryHandlers from "./toolkits/memory/handlers.ts";
-import { isChiefWorkspacePath } from "../chief/chiefWorkspace.ts";
+import {
+  isChiefSecretaryEnabled,
+  isChiefWorkspacePath,
+  isEmailMcpEnabled,
+} from "../chief/chiefWorkspace.ts";
 import { CHIEF_CHANNEL_TOOL_NAMES, ChiefChannelToolkit } from "./toolkits/chief/tools.ts";
 import * as ChiefChannelHandlers from "./toolkits/chief/handlers.ts";
+import { EMAIL_TOOL_NAMES, EmailToolkit } from "./toolkits/email/tools.ts";
+import * as EmailHandlers from "./toolkits/email/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
@@ -319,11 +325,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                 : pullRequests.value
                     .servesProject(thread.projectId)
                     .pipe(Effect.orElseSucceed(() => undefined));
-              const projectEffect = Option.isNone(projectService)
-                ? Effect.succeedNone
-                : projectService.value
-                    .getById(thread.projectId)
-                    .pipe(Effect.orElseSucceed(() => Option.none()));
+              const projectEffect =
+                Option.isNone(projectService) || typeof projectService.value.getById !== "function"
+                  ? Effect.succeedNone
+                  : Effect.suspend(() => projectService.value.getById(thread.projectId)).pipe(
+                      Effect.catchCause(() => Effect.succeedNone),
+                    );
               const isGitRepoEffect: Effect.Effect<boolean | undefined> =
                 Option.isNone(vcsDriver) || Option.isNone(projectService)
                   ? Effect.undefined
@@ -373,6 +380,23 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => ({})),
           ),
   });
+  // Freeze per-providerSessionId tool-visibility capabilities once on first MCP request so
+  // `tools/list` never mutates mid-session due to TTL expiry or settings toggles, preserving
+  // upstream LLM prompt cache prefixes across turns.
+  const frozenSessionCapabilities = new Map<
+    string,
+    {
+      readonly linkedEnvironments: boolean;
+      readonly forge?: boolean;
+      readonly isGitRepo?: boolean;
+      readonly hasIssueTracker?: boolean;
+      readonly isChiefWorkspace?: boolean;
+      readonly chiefEnabled: boolean;
+      readonly emailMcpEnabled: boolean;
+    }
+  >();
+  const MAX_FROZEN_SESSION_CAPABILITIES = 2_048;
+
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -403,21 +427,48 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const asked = withModeLimit(withSenderThread(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const linkedEnvironments = yield* linksEnabled;
-    if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
+    const liveLinkedEnvironments = yield* linksEnabled;
+    if (limited.client?.linked === true && !liveLinkedEnvironments) return linkedEnvironmentsOff;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
-    const projectCaps =
-      limited.thread === undefined
-        ? {}
-        : yield* Cache.get(projectCapabilitiesOfThread, limited.thread.threadId);
+    const sessionFreezeKey = limited.thread?.providerSessionId;
+    let frozenCaps =
+      sessionFreezeKey === undefined ? undefined : frozenSessionCapabilities.get(sessionFreezeKey);
+    if (frozenCaps === undefined) {
+      const projectCaps =
+        limited.thread === undefined
+          ? {}
+          : yield* Cache.get(projectCapabilitiesOfThread, limited.thread.threadId);
+      frozenCaps = {
+        linkedEnvironments: liveLinkedEnvironments,
+        chiefEnabled: isChiefSecretaryEnabled(),
+        emailMcpEnabled: isEmailMcpEnabled(),
+        ...projectCaps,
+      };
+      if (sessionFreezeKey !== undefined) {
+        frozenSessionCapabilities.set(sessionFreezeKey, frozenCaps);
+        if (frozenSessionCapabilities.size > MAX_FROZEN_SESSION_CAPABILITIES) {
+          const oldestKey = frozenSessionCapabilities.keys().next().value;
+          if (oldestKey !== undefined) frozenSessionCapabilities.delete(oldestKey);
+        }
+      }
+    }
     const headerExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     const toolExposureMode: McpToolExposureMode | undefined =
       headerExposure === undefined ? undefined : resolveMcpToolExposureMode(headerExposure);
     return {
       ...limited,
-      linkedEnvironments,
+      linkedEnvironments: frozenCaps.linkedEnvironments,
       origin,
-      ...projectCaps,
+      ...(frozenCaps.forge === undefined ? {} : { forge: frozenCaps.forge }),
+      ...(frozenCaps.isGitRepo === undefined ? {} : { isGitRepo: frozenCaps.isGitRepo }),
+      ...(frozenCaps.hasIssueTracker === undefined
+        ? {}
+        : { hasIssueTracker: frozenCaps.hasIssueTracker }),
+      ...(frozenCaps.isChiefWorkspace === undefined
+        ? {}
+        : { isChiefWorkspace: frozenCaps.isChiefWorkspace }),
+      chiefEnabled: frozenCaps.chiefEnabled,
+      emailMcpEnabled: frozenCaps.emailMcpEnabled,
       ...(toolExposureMode === undefined ? {} : { toolExposureMode }),
     };
   });
@@ -1399,6 +1450,8 @@ export const layerChiefChannelToolkit = toolkitRegistration(
   ChiefChannelHandlers.layer,
 );
 
+export const layerEmailToolkit = toolkitRegistration(EmailToolkit, EmailHandlers.layer);
+
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
@@ -1628,10 +1681,20 @@ const layerDeferredListing = McpServer.visibility(
       }
       if (CHIEF_CHANNEL_TOOL_NAMES.has(target)) {
         return (
+          scopeVal?.chiefEnabled !== false &&
           scopeVal?.isChiefWorkspace === true &&
           scopeVal.thread !== undefined &&
           scopeVal.thread.subagent !== true
         );
+      }
+      if (EMAIL_TOOL_NAMES.has(target)) {
+        if (
+          scopeVal?.emailMcpEnabled !== true ||
+          scopeVal.thread === undefined ||
+          scopeVal.thread.subagent === true
+        ) {
+          return false;
+        }
       }
       const requestedMode = parseMcpToolExposureMode(headers[MCP_TOOL_EXPOSURE_HEADER]);
       const effectiveMode =
@@ -1655,5 +1718,5 @@ export const layerToolSearch = Layer.mergeAll(
 ).pipe(Layer.provide(layerToolExposure));
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerChiefChannelToolkit, layerToolSearch),
+  Layer.mergeAll(layerTools, layerChiefChannelToolkit, layerEmailToolkit, layerToolSearch),
 );

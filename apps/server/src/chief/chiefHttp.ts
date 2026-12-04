@@ -1,12 +1,19 @@
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  type ChatAttachment,
+  ChatAttachmentId,
   CommandId,
+  isProviderSendTurnSupportedImageMimeType,
   MessageId,
   type ModelSelection,
   ProjectId,
   type ProviderApprovalDecision,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProviderInstanceId,
+  type ProviderUserInputAnswers,
   type RuntimeMode,
   RuntimeRequestId,
   type ServerProvider,
@@ -21,10 +28,13 @@ import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
+import * as AttachmentUpload from "../assets/AttachmentUpload.ts";
+import { attachmentFileExtension, createPendingAttachmentId } from "../attachmentStore.ts";
 import { authenticateRawRouteWithScope } from "../http.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -211,6 +221,235 @@ export function resolveChiefModelSelection(input: {
     ...(options !== undefined ? { options } : {}),
   };
 }
+
+function normalizeImageMime(rawMime: string): string {
+  const lower = rawMime.trim().toLowerCase().split(";")[0]?.trim() || "";
+  if (lower === "image/jpg") return "image/jpeg";
+  return lower;
+}
+
+function sanitizeAttachmentName(rawName: string, fallback: string): string {
+  const cleaned = rawName.replace(/[\r\n\t\u0000-\u001f\\/]+/g, "_").trim();
+  return (cleaned.length > 0 ? cleaned : fallback).slice(0, 200);
+}
+
+const loadInboundMediaBytes = Effect.fn("ChiefHttp.loadInboundMediaBytes")(function* (input: {
+  readonly localPath?: string | undefined;
+  readonly base64?: string | undefined;
+  readonly url?: string | undefined;
+  readonly maxBytes: number;
+}) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  if (input.localPath) {
+    const read = yield* fileSystem.readFile(input.localPath).pipe(Effect.orElseSucceed(() => null));
+    if (read !== null && read.byteLength > 0 && read.byteLength <= input.maxBytes) {
+      return read;
+    }
+  }
+  if (input.base64) {
+    const stripped = input.base64.includes(";base64,")
+      ? input.base64.slice(input.base64.indexOf(";base64,") + ";base64,".length)
+      : input.base64;
+    const decoded = yield* Effect.try({
+      try: () => new Uint8Array(Buffer.from(stripped.replace(/\s+/g, ""), "base64")),
+      catch: () => null,
+    }).pipe(Effect.orElseSucceed(() => null));
+    if (decoded !== null && decoded.byteLength > 0 && decoded.byteLength <= input.maxBytes) {
+      return decoded;
+    }
+  }
+  if (input.url && /^https?:\/\//i.test(input.url)) {
+    const fetched = yield* Effect.tryPromise({
+      try: async () => {
+        const res = await fetch(input.url!, { signal: AbortSignal.timeout(10_000) });
+        if (!res.ok) return null;
+        const contentLen = Number(res.headers.get("content-length") ?? "NaN");
+        if (Number.isFinite(contentLen) && contentLen > input.maxBytes) return null;
+        const buf = new Uint8Array(await res.arrayBuffer());
+        return buf.byteLength > 0 && buf.byteLength <= input.maxBytes ? buf : null;
+      },
+      catch: () => null,
+    }).pipe(Effect.orElseSucceed(() => null));
+    if (fetched !== null) {
+      return fetched;
+    }
+  }
+  return null;
+});
+
+const stageInboundMediaAttachments = Effect.fn("ChiefHttp.stageInboundMediaAttachments")(function* (
+  rawAttachments: unknown,
+) {
+  if (!Array.isArray(rawAttachments) || rawAttachments.length === 0) {
+    return { attachments: [] as ChatAttachment[], notes: [] as string[] };
+  }
+  const nowMs = yield* Clock.currentTimeMillis;
+  const staged: ChatAttachment[] = [];
+  const notes: string[] = [];
+
+  const storeBytes = (params: {
+    readonly type: "image" | "file";
+    readonly name: string;
+    readonly mimeType: string;
+    readonly bytes: Uint8Array;
+  }) =>
+    Effect.gen(function* () {
+      if (staged.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+        return false;
+      }
+      const attachmentId = createPendingAttachmentId(
+        params.type === "file" ? attachmentFileExtension(params.name) : undefined,
+      );
+      const res = yield* AttachmentUpload.storeAttachmentUpload(
+        {
+          version: 1,
+          kind: "attachment-upload",
+          type: params.type,
+          attachmentId,
+          name: params.name,
+          mimeType: params.mimeType,
+          sizeBytes: params.bytes.byteLength,
+          expiresAt: nowMs + 10 * 60_000,
+        },
+        params.bytes,
+      );
+      if (!res.ok) {
+        return false;
+      }
+      if (params.type === "image") {
+        staged.push({
+          type: "image",
+          id: ChatAttachmentId.make(attachmentId),
+          name: params.name,
+          mimeType: params.mimeType,
+          sizeBytes: params.bytes.byteLength,
+        });
+      } else {
+        staged.push({
+          type: "file",
+          id: ChatAttachmentId.make(attachmentId),
+          name: params.name,
+          mimeType: params.mimeType,
+          sizeBytes: params.bytes.byteLength,
+        });
+      }
+      return true;
+    });
+
+  for (let i = 0; i < rawAttachments.length; i += 1) {
+    const raw = rawAttachments[i];
+    if (!isRecord(raw)) continue;
+    const kind = readOptionalString(raw, "kind") ?? "file";
+    const name = sanitizeAttachmentName(
+      readOptionalString(raw, "name") ?? `attachment-${i + 1}`,
+      `attachment-${i + 1}`,
+    );
+    const mimeRaw = readOptionalString(raw, "mimeType") ?? "application/octet-stream";
+    const mimeType = normalizeImageMime(mimeRaw) || "application/octet-stream";
+    const localPath = readOptionalString(raw, "localPath");
+    const base64 = readOptionalString(raw, "base64");
+    const url = readOptionalString(raw, "url");
+    const caption = readOptionalString(raw, "caption");
+    const keyframePaths = Array.isArray(raw["keyframePaths"])
+      ? raw["keyframePaths"].filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+      : [];
+
+    if (kind === "video") {
+      let framesStored = 0;
+      for (let k = 0; k < Math.min(3, keyframePaths.length); k += 1) {
+        const frameBytes = yield* loadInboundMediaBytes({
+          localPath: keyframePaths[k],
+          maxBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+        });
+        if (frameBytes !== null) {
+          const ok = yield* storeBytes({
+            type: "image",
+            name: sanitizeAttachmentName(`${name}-keyframe-${k + 1}.jpg`, `video-keyframe-${k + 1}.jpg`),
+            mimeType: "image/jpeg",
+            bytes: frameBytes,
+          });
+          if (ok) framesStored += 1;
+        }
+      }
+      const videoBytes = yield* loadInboundMediaBytes({
+        localPath,
+        base64,
+        url,
+        maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      });
+      let videoStored = false;
+      if (videoBytes !== null) {
+        videoStored = yield* storeBytes({
+          type: "file",
+          name,
+          mimeType: mimeType.startsWith("video/") ? mimeType : "video/mp4",
+          bytes: videoBytes,
+        });
+      }
+      if (framesStored > 0) {
+        notes.push(`[视频附件 ${name}：已抽取 ${framesStored} 张关键帧图片供视觉分析]`);
+      } else if (videoStored) {
+        notes.push(`[视频附件 ${name}：已落盘为文件附件]`);
+      } else {
+        notes.push(`[视频附件 ${name}${caption ? `：${caption}` : "（体积过大或无法读取）"}]`);
+      }
+      continue;
+    }
+
+    const isRasterImage =
+      (kind === "image" || kind === "sticker" || mimeType.startsWith("image/")) &&
+      isProviderSendTurnSupportedImageMimeType(mimeType);
+    if (isRasterImage) {
+      const imgBytes = yield* loadInboundMediaBytes({
+        localPath,
+        base64,
+        url,
+        maxBytes: PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+      });
+      if (imgBytes !== null) {
+        const ok = yield* storeBytes({
+          type: "image",
+          name,
+          mimeType,
+          bytes: imgBytes,
+        });
+        if (ok) {
+          if (kind === "sticker" && caption) {
+            notes.push(`[表情包 ${name}：${caption}]`);
+          }
+          continue;
+        }
+      }
+      notes.push(`[${kind === "sticker" ? "表情包" : "图片"} ${name}${caption ? `：${caption}` : "（暂无法读取图片数据）"}]`);
+      continue;
+    }
+
+    const fileBytes = yield* loadInboundMediaBytes({
+      localPath,
+      base64,
+      url,
+      maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    });
+    if (fileBytes !== null) {
+      const ok = yield* storeBytes({
+        type: "file",
+        name,
+        mimeType,
+        bytes: fileBytes,
+      });
+      if (ok) {
+        continue;
+      }
+    }
+    if (caption) {
+      notes.push(`[${caption}]`);
+    } else {
+      notes.push(`[附件 ${name}（超过体积限制或无法下载）]`);
+    }
+  }
+
+  return { attachments: staged, notes };
+});
 
 function formatChannelTaggedMessage(input: {
   readonly text: string;
@@ -565,10 +804,11 @@ const dispatchTurnRoute = HttpRouter.add(
 
     const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => ({})));
     const body = isRecord(rawBody) ? rawBody : {};
-    const rawText = readOptionalString(body, "text");
-    if (!rawText) {
+    const rawText = readOptionalString(body, "text") ?? "";
+    const rawAttachments = Array.isArray(body["attachments"]) ? body["attachments"] : [];
+    if (!rawText && rawAttachments.length === 0) {
       return HttpServerResponse.jsonUnsafe(
-        { ok: false, error: 'Field "text" is required.' },
+        { ok: false, error: 'Field "text" or non-empty "attachments" is required.' },
         { status: 400, headers: NO_STORE },
       );
     }
@@ -597,19 +837,30 @@ const dispatchTurnRoute = HttpRouter.add(
       preferredThreadId: readOptionalString(body, "preferredThreadId"),
     });
 
+    const stagedMedia = yield* stageInboundMediaAttachments(rawAttachments);
+    const combinedRawText = [
+      rawText,
+      ...stagedMedia.notes,
+      !rawText && stagedMedia.notes.length === 0 && stagedMedia.attachments.length > 0
+        ? "收到多媒体附件，请结合附件内容查看并回复。"
+        : "",
+    ]
+      .filter((part) => part.trim().length > 0)
+      .join("\n");
+
     const taggedText = formatChannelTaggedMessage({
-      text: rawText,
+      text: combinedRawText,
       source,
       senderLabel,
     });
 
-    const sent = yield* threadManagement.sendToThread({
+    const sent = yield* ThreadMessageIntake.sendToThread({
       projectId: ensured.project.id,
       commandId: CommandId.make(`chief:dispatch:${correlationId}`),
       threadId: ensured.threadId,
       messageId: MessageId.make(`chief:msg:${correlationId}`),
       text: taggedText,
-      attachments: [],
+      attachments: stagedMedia.attachments,
       modelSelection: ensured.modelSelection,
       mode: sendMode,
       createdBy: "user",
@@ -1166,6 +1417,147 @@ const approvalRespondRoute = HttpRouter.add(
   ),
 );
 
+const userInputRespondRoute = HttpRouter.add(
+  "POST",
+  "/api/internal/chief/user-input-respond",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const random = yield* SecureRandom.SecureRandom;
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+
+    const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => ({})));
+    const body = isRecord(rawBody) ? rawBody : {};
+    const threadId = readOptionalString(body, "threadId");
+    const requestId = readOptionalString(body, "requestId");
+    const dismiss = body["dismiss"] === true;
+    const rawAnswers = isRecord(body["answers"])
+      ? (body["answers"] as ProviderUserInputAnswers)
+      : undefined;
+
+    if (!threadId || !requestId || (!dismiss && rawAnswers === undefined)) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: false,
+          error: 'Fields "threadId", "requestId", and either "answers" or "dismiss: true" are required.',
+        },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+
+    if (dismiss) {
+      const dismissUuid = yield* random.uuidV4();
+      const cancelUuid = yield* random.uuidV4();
+      const dismissed = yield* threadManagement
+        .dispatch({
+          type: "thread.user-input.dismiss",
+          commandId: CommandId.make(`chief:user-input-dismiss:${dismissUuid}`),
+          threadId: ThreadId.make(threadId),
+          requestId: RuntimeRequestId.make(requestId),
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.catch(() =>
+            threadManagement
+              .dispatch({
+                type: "runtime-request.respond",
+                commandId: CommandId.make(`chief:user-input-cancel:${cancelUuid}`),
+                threadId: ThreadId.make(threadId),
+                requestId: RuntimeRequestId.make(requestId),
+                decision: "cancel",
+              })
+              .pipe(Effect.as(true)),
+          ),
+        );
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: dismissed,
+          threadId,
+          requestId,
+          dismissed: true,
+        },
+        { status: 200, headers: NO_STORE },
+      );
+    }
+
+    yield* threadManagement.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make(`chief:user-input-respond:${yield* random.uuidV4()}`),
+      threadId: ThreadId.make(threadId),
+      requestId: RuntimeRequestId.make(requestId),
+      answers: rawAnswers,
+    });
+
+    return HttpServerResponse.jsonUnsafe(
+      {
+        ok: true,
+        threadId,
+        requestId,
+        dismissed: false,
+      },
+      { status: 200, headers: NO_STORE },
+    );
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.succeed(
+        HttpServerResponse.jsonUnsafe(
+          {
+            ok: false,
+            error: formatChiefError(error),
+          },
+          { status: 500, headers: NO_STORE },
+        ),
+      ),
+    ),
+  ),
+);
+
+const deleteThreadRoute = HttpRouter.add(
+  "POST",
+  "/api/internal/chief/delete-thread",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const random = yield* SecureRandom.SecureRandom;
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+
+    const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => ({})));
+    const body = isRecord(rawBody) ? rawBody : {};
+    const threadId = readOptionalString(body, "threadId");
+    if (!threadId) {
+      return HttpServerResponse.jsonUnsafe(
+        { ok: false, error: 'Field "threadId" is required.' },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+
+    yield* threadManagement
+      .dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make(`chief:delete-thread:${yield* random.uuidV4()}`),
+        threadId: ThreadId.make(threadId),
+      })
+      .pipe(Effect.ignore);
+
+    return HttpServerResponse.jsonUnsafe(
+      { ok: true, threadId },
+      { status: 200, headers: NO_STORE },
+    );
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.succeed(
+        HttpServerResponse.jsonUnsafe(
+          {
+            ok: false,
+            error: formatChiefError(error),
+          },
+          { status: 500, headers: NO_STORE },
+        ),
+      ),
+    ),
+  ),
+);
+
 export const layer = Layer.mergeAll(
   ensureRoute,
   configureRoute,
@@ -1174,4 +1566,6 @@ export const layer = Layer.mergeAll(
   statusRoute,
   launchWorktreeTaskRoute,
   approvalRespondRoute,
+  userInputRespondRoute,
+  deleteThreadRoute,
 );

@@ -1634,6 +1634,7 @@ it.effect("hides tools for links and refuses another environment while the beta 
       );
       const settingsContext = yield* Layer.build(ServerSettings.layerTest());
       const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
+      let activeScope = scope;
       const serverLayer = McpHttpServer.layerMcpTransport(
         McpHttpServer.toolkitRegistration(
           LinksToolkit,
@@ -1647,7 +1648,7 @@ it.effect("hides tools for links and refuses another environment while the beta 
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
-            resolve: (presented) => Effect.succeed(presented === token ? scope : undefined),
+            resolve: (presented) => Effect.succeed(presented === token ? activeScope : undefined),
           }),
         ),
       );
@@ -1713,6 +1714,17 @@ it.effect("hides tools for links and refuses another environment while the beta 
       expect((yield* ranIn(environmentId)).structuredContent).toEqual({ ranIn: "here" });
 
       yield* settings.updateSettings({ linkedEnvironmentsEnabled: true });
+      // Existing providerSessionId keeps its frozen capability snapshot so `tools/list`
+      // never drifts mid-session and invalidates upstream prompt caches.
+      expect(yield* listed()).toEqual(["where"]);
+      // A new providerSessionId picks up the updated linkedEnvironmentsEnabled setting.
+      activeScope = {
+        ...scope,
+        thread: {
+          ...scope.thread!,
+          providerSessionId: "provider-session-links-enabled",
+        },
+      };
       expect(yield* listed()).toEqual(["links", "where"]);
       // On, the call goes on to the forwarding, which this server lacks.
       expect(yield* ranIn(elsewhere)).toMatchObject({

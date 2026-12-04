@@ -1,4 +1,8 @@
-import type { ChiefActiveSubagentSummary, ChiefPublicTaskStatusEntry } from "@prismux/protocol";
+import type {
+  ChiefActiveSubagentSummary,
+  ChiefPublicTaskStatusEntry,
+  InboundMediaAttachment,
+} from "@prismux/protocol";
 
 export interface CoreChiefBridgeClientOptions {
   readonly coreHttpUrl?: string | undefined;
@@ -32,6 +36,7 @@ export interface CoreChiefEnsureResponse {
 
 export interface CoreChiefDispatchTurnRequest {
   readonly text: string;
+  readonly attachments?: ReadonlyArray<InboundMediaAttachment> | undefined;
   readonly source: "qq_private" | "email" | "overnight_factory" | "desktop" | "generic";
   readonly correlationId: string;
   readonly senderLabel?: string | undefined;
@@ -124,6 +129,21 @@ export interface CoreChiefApprovalRespondResponse {
   readonly threadId?: string;
   readonly requestId?: string;
   readonly decision?: string;
+  readonly error?: string;
+}
+
+export interface CoreChiefUserInputRespondRequest {
+  readonly threadId: string;
+  readonly requestId: string;
+  readonly answers?: Record<string, string | readonly string[]>;
+  readonly dismiss?: boolean;
+}
+
+export interface CoreChiefUserInputRespondResponse {
+  readonly ok: boolean;
+  readonly threadId?: string;
+  readonly requestId?: string;
+  readonly dismissed?: boolean;
   readonly error?: string;
 }
 
@@ -306,6 +326,45 @@ export class CoreChiefBridgeClient {
       ...(data.decision !== undefined ? { decision: data.decision } : {}),
       ...(data.error !== undefined ? { error: data.error } : {}),
     };
+  }
+
+  async respondUserInput(
+    request: CoreChiefUserInputRespondRequest,
+  ): Promise<CoreChiefUserInputRespondResponse> {
+    const res = await this.requestJson(
+      "POST",
+      "/api/internal/chief/user-input-respond",
+      request,
+      15_000,
+    );
+    if (!res.ok) {
+      return { ok: false, error: res.error ?? `HTTP ${res.status || "unreachable"}` };
+    }
+    const data = (res.data ?? {}) as Partial<CoreChiefUserInputRespondResponse>;
+    return {
+      ok: data.ok !== false,
+      ...(data.threadId !== undefined ? { threadId: data.threadId } : {}),
+      ...(data.requestId !== undefined ? { requestId: data.requestId } : {}),
+      ...(data.dismissed !== undefined ? { dismissed: data.dismissed } : {}),
+      ...(data.error !== undefined ? { error: data.error } : {}),
+    };
+  }
+
+  async deleteThread(threadId: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    const trimmed = threadId.trim();
+    if (!trimmed) {
+      return { ok: false, error: "threadId is required." };
+    }
+    const res = await this.requestJson(
+      "POST",
+      "/api/internal/chief/delete-thread",
+      { threadId: trimmed },
+      10_000,
+    );
+    if (!res.ok) {
+      return { ok: false, error: res.error ?? `HTTP ${res.status || "unreachable"}` };
+    }
+    return { ok: true };
   }
 
   private async requestJson(
