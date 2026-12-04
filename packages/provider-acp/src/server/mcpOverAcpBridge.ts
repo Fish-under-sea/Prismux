@@ -68,6 +68,7 @@ export interface AcpMcpOverAcpBridgeOptions {
   readonly endpoint: string;
   readonly authorization: string;
   readonly allocateConnectionId: Effect.Effect<string>;
+  readonly toolExposure?: "gateway" | "deferred" | "full" | undefined;
   readonly fetchImplementation?: (url: string, init?: RequestInit) => Promise<Response>;
 }
 
@@ -134,6 +135,7 @@ export const makeAcpMcpOverAcpBridge = Effect.fn("AcpMcpOverAcpBridge.make")(fun
                 "content-type": "application/json",
                 accept: "application/json, text/event-stream",
                 authorization: options.authorization,
+                "prismux-tool-exposure": options.toolExposure ?? "gateway",
                 ...(connection.sessionId === null
                   ? {}
                   : { "mcp-session-id": connection.sessionId }),

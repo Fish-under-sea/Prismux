@@ -4419,7 +4419,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             config: new Mcp.RemoteConfig({
               type: "remote",
               url: mcpSession!.endpoint,
-              headers: { Authorization: wanted.credential },
+              headers: {
+                Authorization: wanted.credential,
+                "prismux-tool-exposure": "gateway",
+              },
               oauth: false,
             }),
           })
@@ -4439,38 +4442,57 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       const isSubagent = turnInput.appThread.lineage.relationshipToParent === "subagent";
-      const instructions = [
-        buildRuntimeInstructions({
-          harness: "OpenCode",
-          model: turnInput.modelSelection.model,
-          runtimePolicy: turnInput.runtimePolicy,
-          prompt: turnInput.message.text,
-          isSubagent,
-        }),
-        prismuxOrchestrationSystemPrompt(
-          mcpAvailable,
-          mcpSession?.capabilities?.has("device") === true,
-          {
+      const persistedInstructions =
+        state.providerThread.nativeMetadata?.openCodeFrozenInstructions ??
+        turnInput.providerThread.nativeMetadata?.openCodeFrozenInstructions;
+      // Freeze Turn-1 instructions per native session so Turn 2+ keyword changes never
+      // rewrite the OpenCode instruction entry and invalidate upstream prompt caches.
+      const instructions =
+        state.instructions ??
+        persistedInstructions ??
+        [
+          buildRuntimeInstructions({
+            harness: "OpenCode",
+            model: turnInput.modelSelection.model,
+            runtimePolicy: turnInput.runtimePolicy,
             prompt: turnInput.message.text,
             isSubagent,
-            hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
-            hasOpenPreview: mcpSession?.hasOpenPreview === true,
-            hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
-          },
-        ),
-        mcpAvailable && !isSubagent
-          ? "To wait for a background shell you started (tests, a build), call `prismux_background_wait` with its shell ID before you end your turn. Do not mark work you leave running, or PRs."
-          : undefined,
-      ]
-        .filter((part) => part !== undefined && part.length > 0)
-        .join("\n\n");
-      if (instructions !== state.instructions) {
+          }),
+          prismuxOrchestrationSystemPrompt(
+            mcpAvailable,
+            mcpSession?.capabilities?.has("device") === true,
+            {
+              prompt: turnInput.message.text,
+              isSubagent,
+              hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
+              hasOpenPreview: mcpSession?.hasOpenPreview === true,
+              hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+            },
+          ),
+          mcpAvailable && !isSubagent
+            ? "To wait for a background shell you started (tests, a build), call `prismux_background_wait` with its shell ID before you end your turn. Do not mark work you leave running, or PRs."
+            : undefined,
+        ]
+          .filter((part) => part !== undefined && part.length > 0)
+          .join("\n\n");
+      if (state.instructions === undefined) {
         yield* client.session.instructions.entry.put({
           sessionID: Session.ID.make(sessionId),
           key: INSTRUCTIONS_KEY,
           value: instructions,
         });
         state.instructions = instructions;
+      }
+      if (persistedInstructions === undefined) {
+        state.providerThread = {
+          ...state.providerThread,
+          nativeMetadata: {
+            ...state.providerThread.nativeMetadata,
+            openCodeFrozenInstructions: instructions,
+          },
+          updatedAt: yield* DateTime.now,
+        };
+        yield* emitProviderThread(state);
       }
     });
 
@@ -5601,6 +5623,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ...(before === null ? {} : { before: SessionMessage.ID.make(before) }),
           });
           const createdAt = yield* DateTime.now;
+          const inheritedInstructions =
+            threads.get(sourceId)?.instructions ??
+            source.nativeMetadata?.openCodeFrozenInstructions;
           const providerThread: OrchestrationV2ProviderThread = {
             id: idAllocator.derive.providerThread({ driver, nativeThreadId: forked.id }),
             driver,
@@ -5610,6 +5635,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ownerNodeId: forkInput.ownerNodeId ?? null,
             nativeThreadRef: ref(forked.id),
             nativeConversationHeadRef: null,
+            ...(inheritedInstructions === undefined
+              ? {}
+              : {
+                  nativeMetadata: {
+                    openCodeFrozenInstructions: inheritedInstructions,
+                  },
+                }),
             status: "idle",
             firstRunOrdinal: null,
             lastRunOrdinal: null,

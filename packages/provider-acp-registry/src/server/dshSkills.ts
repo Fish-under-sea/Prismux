@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -405,6 +405,34 @@ function buildDshSkillRoots(input: {
   return roots;
 }
 
+const DSH_SKILLS_CACHE_TTL_MS = 30_000;
+const DSH_SKILLS_CACHE_MAX_ENTRIES = 64;
+
+interface DshSkillsCacheEntry {
+  readonly cachedAtMs: number;
+  readonly rootFingerprint: string;
+  readonly skills: ReadonlyArray<ServerProviderSkill>;
+}
+
+const dshLocalSkillsCache = new Map<string, DshSkillsCacheEntry>();
+
+export function clearDshLocalSkillsCache(): void {
+  dshLocalSkillsCache.clear();
+}
+
+function computeDshSkillRootsFingerprint(roots: ReadonlyArray<{ readonly directory: string; readonly scope: string }>): string {
+  const parts: Array<string> = [];
+  for (const root of roots) {
+    try {
+      const stat = NodeFS.statSync(root.directory);
+      parts.push(`${root.scope}:${root.directory}:${Math.trunc(stat.mtimeMs)}`);
+    } catch {
+      parts.push(`${root.scope}:${root.directory}:missing`);
+    }
+  }
+  return parts.join("|");
+}
+
 /**
  * Discovers DeepSeek Harness local skills across workspace `.dsh/skills`, `.agents/skills`,
  * `DSH_HOME/skills` (`~/.dsh/skills`), `AGENTS_HOME/skills` (`~/.agents/skills`), and
@@ -425,6 +453,23 @@ export function discoverDshLocalSkills(input: {
     platform,
     fs,
   });
+
+  const useCache = input.fs === undefined;
+  const cacheKey = useCache
+    ? `${platform}\0${input.cwd ?? ""}\0${roots.map((r) => `${r.scope}:${r.directory}`).join("|")}`
+    : "";
+  let rootFingerprint = "";
+  if (useCache) {
+    rootFingerprint = computeDshSkillRootsFingerprint(roots);
+    const cached = dshLocalSkillsCache.get(cacheKey);
+    if (
+      cached !== undefined &&
+      cached.rootFingerprint === rootFingerprint &&
+      Date.now() - cached.cachedAtMs < DSH_SKILLS_CACHE_TTL_MS
+    ) {
+      return cached.skills;
+    }
+  }
 
   const seenNames = new Set<string>();
   const skills: Array<ServerProviderSkill> = [];
@@ -471,6 +516,20 @@ export function discoverDshLocalSkills(input: {
         ...(parsed.userInvocable === false ? { userInvocable: false } : {}),
         ...(parsed.userInvocationOnly === true ? { userInvocationOnly: true } : {}),
       });
+    }
+  }
+
+  if (useCache) {
+    dshLocalSkillsCache.set(cacheKey, {
+      cachedAtMs: Date.now(),
+      rootFingerprint,
+      skills,
+    });
+    if (dshLocalSkillsCache.size > DSH_SKILLS_CACHE_MAX_ENTRIES) {
+      const oldestKey = dshLocalSkillsCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        dshLocalSkillsCache.delete(oldestKey);
+      }
     }
   }
 

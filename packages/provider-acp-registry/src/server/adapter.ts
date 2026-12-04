@@ -355,14 +355,41 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
         const watcher = makeDshTurnUsageWatcher({ dshHome, sessionId, cwd });
         return {
           sampleLive: () => Effect.sync(() => watcher.readTurnDelta()),
+          pollLiveStatus: () =>
+            Effect.promise(async () => {
+              const live = await watcher.pollLiveStatusAsync();
+              if (live === undefined) return undefined;
+              return {
+                changed: live.changed,
+                ...(live.latestRetry === undefined
+                  ? {}
+                  : {
+                      retry: {
+                        seq: live.latestRetry.seq,
+                        ...(live.latestRetry.attempt === undefined
+                          ? {}
+                          : { attempt: live.latestRetry.attempt }),
+                        ...(live.latestRetry.maxAttempts === undefined
+                          ? {}
+                          : { maxAttempts: live.latestRetry.maxAttempts }),
+                        ...(live.latestRetry.delayMs === undefined
+                          ? {}
+                          : { delayMs: live.latestRetry.delayMs }),
+                        message: live.latestRetry.message,
+                      },
+                    }),
+                ...(live.terminalError === undefined
+                  ? {}
+                  : { terminalError: live.terminalError }),
+              };
+            }),
           readContextInjections: () => Effect.sync(() => watcher.readContextInjections()),
           collectFinal: () => Effect.promise(() => watcher.collectFinal()),
         };
       });
     },
-    ...(watchKimiPromptOutcome === undefined
-      ? {}
-      : {
+    ...(watchKimiPromptOutcome !== undefined
+      ? {
           watchPromptOutcome: (sessionId: string) =>
             Effect.map(
               watchKimiPromptOutcome(sessionId),
@@ -373,7 +400,34 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
                     : { failure, threadDisposition: "reusable" as const },
                 ),
             ),
+        }
+      : {
+          watchPromptOutcome: (sessionId: string) => {
+            if (!isDshRuntime) {
+              return Effect.succeed(() => Effect.undefined);
+            }
+            const dshHome = resolveDshHomeDir(options.environment, hostHomeDirectory, hostPlatform);
+            const watcher = makeDshTurnUsageWatcher({
+              dshHome,
+              sessionId,
+              ...(activeWorkspaceCwd === undefined ? {} : { cwd: activeWorkspaceCwd }),
+            });
+            return Effect.succeed((_result: EffectAcpSchema.PromptResponse) =>
+              Effect.promise(async () => {
+                const live = await watcher.pollLiveStatusAsync();
+                if (live?.terminalError === undefined) return undefined;
+                return {
+                  failure: makeProviderFailure({
+                    class: "provider_error",
+                    message: live.terminalError.message,
+                  }),
+                  threadDisposition: "reusable" as const,
+                };
+              }),
+            );
+          },
         }),
+    ...(isDshRuntime ? { promptInactivityTimeout: "6 minutes" as const } : {}),
     ...(isVibe ? { registerExtensions: registerMistralVibeAcpExtensions } : {}),
     ...(isClaude
       ? {
@@ -438,7 +492,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           // session/new reports a built-in default, not the model Copilot runs (github/copilot-cli#5363).
           alwaysSetModel: true,
         }),
-    mcpOverHttp: useHttpMcpServers,
+    ...(useHttpMcpServers ? { mcpOverHttp: true } : {}),
     makeRuntime: trackedMakeRuntime,
     ...(runtimeCoordinator === undefined
       ? {}

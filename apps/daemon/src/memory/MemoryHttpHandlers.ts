@@ -421,6 +421,42 @@ export class MemoryHttpService {
       deletedAt: deleted ? deletedAt : null,
     };
   }
+  /**
+   * Clones the frozen session recall cache from a source session to a forked target session
+   * within the same trusted caller scope so forked threads inherit recalled memory without
+   * triggering a fresh recall block that breaks prompt cache prefixes.
+   */
+  forkRecall(
+    rawBody: unknown,
+    trustedCallerScope: CallerScope,
+  ): { ok: true; forked: boolean; sourceSessionId: string; targetSessionId: string; entryCount: number } {
+    if (!isPlainRecord(rawBody)) {
+      throw new MemoryRouteError(400, "INVALID_PARAMS", "Request body must be a JSON object.");
+    }
+    const sourceSessionId =
+      typeof rawBody["sourceSessionId"] === "string" ? rawBody["sourceSessionId"].trim() : "";
+    const targetSessionId =
+      typeof rawBody["targetSessionId"] === "string" ? rawBody["targetSessionId"].trim() : "";
+    if (sourceSessionId.length === 0 || targetSessionId.length === 0) {
+      throw new MemoryRouteError(
+        400,
+        "INVALID_PARAMS",
+        'Parameters "sourceSessionId" and "targetSessionId" must be non-empty strings.',
+      );
+    }
+    const snapshot = this.recallCache.forkSessionRecall(
+      sourceSessionId,
+      targetSessionId,
+      trustedCallerScope,
+    );
+    return {
+      ok: true,
+      forked: snapshot !== null,
+      sourceSessionId,
+      targetSessionId,
+      entryCount: snapshot?.entries.length ?? 0,
+    };
+  }
 }
 
 export interface HandleMemoryRouteContext {
@@ -439,6 +475,7 @@ export async function handleMemoryExtraRoute(ctx: HandleMemoryRouteContext): Pro
   const { method, pathname } = ctx;
   const isMemoryExtraPath =
     (method === "POST" && pathname === "/v1/memory/recall") ||
+    (method === "POST" && pathname === "/v1/memory/fork") ||
     (method === "GET" && pathname === "/v1/memory/config") ||
     ((method === "PUT" || method === "POST") && pathname === "/v1/memory/config") ||
     (method === "POST" && pathname === "/v1/memory/scope-token") ||
@@ -483,6 +520,13 @@ export async function handleMemoryExtraRoute(ctx: HandleMemoryRouteContext): Pro
     if (method === "POST" && pathname === "/v1/memory/recall") {
       const body = await ctx.readJsonBody();
       const result = await ctx.memoryHttpService.recall(body, trustedCallerScope);
+      ctx.writeJson(200, result);
+      return true;
+    }
+
+    if (method === "POST" && pathname === "/v1/memory/fork") {
+      const body = await ctx.readJsonBody();
+      const result = ctx.memoryHttpService.forkRecall(body, trustedCallerScope);
       ctx.writeJson(200, result);
       return true;
     }

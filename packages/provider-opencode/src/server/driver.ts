@@ -8,7 +8,11 @@ import { OpenCodeSettings } from "../settings.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
+import { deleteOpenCodeLocalSession } from "@prismux/provider-core/server/safeLocalSessionDelete";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
@@ -863,7 +867,21 @@ export const OpenCodeDriver: ProviderDriver<
           ),
           Effect.timeout("10 seconds"),
           Effect.asVoid,
-          Effect.mapError(toDeleteError),
+          Effect.catchCause(() =>
+            Effect.sync(() => {
+              const xdgData = processEnv.XDG_DATA_HOME?.trim();
+              const localAppData = processEnv.LOCALAPPDATA?.trim();
+              const home = NodeOS.homedir();
+              const candidates = [
+                ...(xdgData ? [NodePath.join(xdgData, "opencode")] : []),
+                NodePath.join(home, ".local", "share", "opencode"),
+                ...(localAppData ? [NodePath.join(localAppData, "opencode")] : []),
+              ];
+              for (const dir of new Set(candidates)) {
+                deleteOpenCodeLocalSession(dir, sessionId);
+              }
+            }),
+          ),
         );
       },
       orchestrationAdapter,

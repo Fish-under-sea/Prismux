@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import type { ProviderInstanceId, ThreadId } from "@prismux/core-contracts";
 import {
   readDshSingleSessionUsageRecordsAsync,
@@ -44,23 +47,38 @@ export const layer = Layer.effect(
     const usageLedgerOption = yield* Effect.serviceOption(UsageLedgerStore);
     const serverConfigOption = yield* Effect.serviceOption(ServerConfig.ServerConfig);
 
+    const resolveExistingDirectory = (candidate: string): string => {
+      let current = NodePath.resolve(candidate);
+      for (let depth = 0; depth < 12; depth += 1) {
+        try {
+          if (NodeFS.statSync(current).isDirectory()) return current;
+        } catch {
+          // Directory removed — walk up to nearest surviving ancestor.
+        }
+        const parent = NodePath.dirname(current);
+        if (parent === current) break;
+        current = parent;
+      }
+      return process.cwd();
+    };
+
     const resolveCwd = Effect.fn("NativeSessionCleanupService.resolveCwd")(function* (
       input: DeleteNativeSessionInput,
     ) {
       const explicitCwd = input.cwd?.trim();
-      if (explicitCwd && explicitCwd.length > 0) return explicitCwd;
+      if (explicitCwd && explicitCwd.length > 0) return resolveExistingDirectory(explicitCwd);
       const projection = yield* projectionStore
         .getThreadRecords(input.threadId, [])
         .pipe(Effect.option);
       if (Option.isSome(projection)) {
         const worktree = projection.value.thread.worktreePath?.trim();
-        if (worktree && worktree.length > 0) return worktree;
+        if (worktree && worktree.length > 0) return resolveExistingDirectory(worktree);
         const project = yield* projectService
           .getById(projection.value.thread.projectId, { includeDeleted: true })
           .pipe(Effect.option);
         if (Option.isSome(project) && Option.isSome(project.value)) {
           const root = project.value.value.workspaceRoot.trim();
-          if (root.length > 0) return root;
+          if (root.length > 0) return resolveExistingDirectory(root);
         }
       }
       return process.cwd();
@@ -140,16 +158,46 @@ export const layer = Layer.effect(
             cause,
           });
 
+        const isRetryableFsLockError = (cause: unknown): boolean => {
+          const text = String(cause);
+          return /\b(?:EBUSY|EPERM|EACCES|ENOTEMPTY)\b/i.test(text);
+        };
+
+        const runWithLockBackoff = (
+          operation: Effect.Effect<void, unknown>,
+        ): Effect.Effect<void, unknown> =>
+          Effect.gen(function* () {
+            const backoffMs = [200, 500, 1_200] as const;
+            for (let attempt = 0; attempt <= backoffMs.length; attempt += 1) {
+              const exit = yield* Effect.exit(operation.pipe(Effect.timeout("15 seconds")));
+              if (exit._tag === "Success") {
+                yield* Effect.logDebug("orchestration-v2.native-session-deleted", {
+                  threadId: input.threadId,
+                  providerInstanceId: input.providerInstanceId,
+                  driver: instance.driverKind,
+                  nativeSessionId,
+                  attempt,
+                });
+                return;
+              }
+              if (attempt < backoffMs.length && isRetryableFsLockError(exit.cause)) {
+                yield* Effect.sleep(`${backoffMs[attempt]} millis`);
+                continue;
+              }
+              return yield* Effect.failCause(exit.cause);
+            }
+          });
+
         // Best-effort: never block or fail Prismux thread deletion if an upstream session is
         // already missing, offline, or does not support deletion.
         if (instance.deleteNativeSession !== undefined) {
-          yield* instance
-            .deleteNativeSession({ cwd, sessionId: nativeSessionId })
-            .pipe(Effect.timeout("15 seconds"), Effect.catchCause(onCleanupFailure));
+          yield* runWithLockBackoff(
+            instance.deleteNativeSession({ cwd, sessionId: nativeSessionId }),
+          ).pipe(Effect.catchCause(onCleanupFailure));
         } else if (instance.acpSessionManagement !== undefined) {
-          yield* instance.acpSessionManagement
-            .deleteSession({ cwd, sessionId: nativeSessionId })
-            .pipe(Effect.timeout("15 seconds"), Effect.catchCause(onCleanupFailure));
+          yield* runWithLockBackoff(
+            instance.acpSessionManagement.deleteSession({ cwd, sessionId: nativeSessionId }),
+          ).pipe(Effect.catchCause(onCleanupFailure));
         }
       }),
     };

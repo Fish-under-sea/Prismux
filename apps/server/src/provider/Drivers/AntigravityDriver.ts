@@ -1,4 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import * as McpProviderSessions from "@prismux/provider-core/server/McpProviderSessions";
+import { deleteAntigravityLocalSession } from "@prismux/provider-core/server/safeLocalSessionDelete";
 import {
   AntigravitySettings,
   ProviderDriverKind,
@@ -683,14 +687,13 @@ export const AntigravityDriver: ProviderDriver<
           }),
         ).pipe(
           Effect.timeout("10 seconds"),
-          Effect.mapError(
-            (cause) =>
-              new ProviderDriverError({
-                driver: DRIVER,
-                instanceId,
-                detail: "Could not delete the Antigravity native session.",
-                cause,
-              }),
+          Effect.catchCause(() =>
+            Effect.sync(() => {
+              const envHome =
+                processEnv.ANTIGRAVITY_HOME?.trim() ||
+                NodePath.join(NodeOS.homedir(), ".gemini", "antigravity");
+              deleteAntigravityLocalSession(envHome, sessionId);
+            }),
           ),
         ),
       auth: authFlow.controller,

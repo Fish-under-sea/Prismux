@@ -1420,13 +1420,46 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
-  // Detached children can keep stdout open, delaying protocol termination.
-  if (scopeUnit !== undefined) {
-    yield* child.exitCode.pipe(
-      Effect.matchEffect({ onFailure: () => stopScope, onSuccess: () => stopScope }),
-      Effect.forkIn(runtimeScope),
-    );
-  }
+  // Monitor child process exit on EVERY platform (Windows, macOS, Linux): detached grandchildren
+  // or crashed wrappers can keep stdout open after the ACP child exits, which would otherwise
+  // hang in-flight `session/prompt` calls until the user manually clicks Stop.
+  // Keep the post-exit drain interruptible (never inside `Effect.ensuring`) so normal scope teardown
+  // interrupts this fiber in 0ms without blocking process finalizers.
+  const handleUnexpectedChildExit = (
+    exitError: EffectAcpErrors.AcpProcessExitedError,
+  ): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      yield* stopScope;
+      if (yield* Ref.get(stoppingRef)) return;
+      if (Option.isSome(yield* Ref.get(terminationErrorRef))) return;
+      yield* Effect.sleep("300 millis");
+      if (yield* Ref.get(stoppingRef)) return;
+      if (Option.isSome(yield* Ref.get(terminationErrorRef))) return;
+      yield* recordTermination(exitError);
+      yield* Scope.close(runtimeScope, Exit.fail(exitError)).pipe(
+        Effect.forkDetach,
+        Effect.asVoid,
+      );
+    });
+  yield* child.exitCode.pipe(
+    Effect.matchEffect({
+      onFailure: (cause) =>
+        handleUnexpectedChildExit(
+          new EffectAcpErrors.AcpProcessExitedError({
+            pid: Number(child.pid),
+            cause,
+          }),
+        ),
+      onSuccess: (code) =>
+        handleUnexpectedChildExit(
+          new EffectAcpErrors.AcpProcessExitedError({
+            code: Number(code),
+            pid: Number(child.pid),
+          }),
+        ),
+    }),
+    Effect.forkIn(runtimeScope),
+  );
 
   const posixOwnershipLedger = new Map<string, AcpOwnedPosixProcess>();
   const posixOwnershipFrontier = new Map<number, AcpOwnedPosixProcess>();

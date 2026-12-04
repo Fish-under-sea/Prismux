@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import type { CheckpointStoreError } from "./Errors.ts";
+import { isEligibleNonGitDirectory, makeNonGitCheckpointOps } from "./NonGitCheckpointOps.ts";
 import type { VcsCheckpointOps } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
@@ -67,6 +68,12 @@ export class CheckpointStore extends Context.Service<
   {
     readonly isGitRepository: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
 
+    /**
+     * Returns true for both Git repositories and eligible non-Git local workspaces backed by
+     * `NonGitCheckpointOps`, without altering `isGitRepository` semantics for Git-only UI/VCS flows.
+     */
+    readonly supportsCheckpoints?: (cwd: string) => Effect.Effect<boolean, CheckpointStoreError>;
+
     readonly captureCheckpoint: (
       input: CaptureCheckpointInput,
     ) => Effect.Effect<void, CheckpointStoreError>;
@@ -108,10 +115,20 @@ export class CheckpointStore extends Context.Service<
 /** @public */
 export const make = Effect.gen(function* () {
   const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
+  const nonGitCheckpoints = makeNonGitCheckpointOps();
 
   const resolveCheckpoints = Effect.fn("CheckpointStore.resolveCheckpoints")(function* (
     cwd: string,
   ) {
+    const detectedGit = yield* vcsRegistry.detect({ cwd, requestedKind: "git" });
+    if (detectedGit !== null) {
+      const handle = yield* vcsRegistry.resolve({ cwd });
+      return handle.driver.checkpoints satisfies VcsCheckpointOps;
+    }
+    const eligibleNonGit = yield* Effect.promise(() => isEligibleNonGitDirectory(cwd));
+    if (eligibleNonGit) {
+      return nonGitCheckpoints satisfies VcsCheckpointOps;
+    }
     const handle = yield* vcsRegistry.resolve({ cwd });
     return handle.driver.checkpoints satisfies VcsCheckpointOps;
   });
@@ -124,6 +141,12 @@ export const make = Effect.gen(function* () {
     const git = yield* vcsRegistry.get("git");
     return (yield* git.detectRepository(cwd)) !== null;
   });
+
+  const supportsCheckpoints: NonNullable<CheckpointStore["Service"]["supportsCheckpoints"]> =
+    Effect.fn("CheckpointStore.supportsCheckpoints")(function* (cwd) {
+      if (yield* isGitRepository(cwd)) return true;
+      return yield* Effect.promise(() => isEligibleNonGitDirectory(cwd));
+    });
 
   const captureCheckpoint: CheckpointStore["Service"]["captureCheckpoint"] = Effect.fn(
     "captureCheckpoint",
@@ -183,6 +206,7 @@ export const make = Effect.gen(function* () {
 
   return CheckpointStore.of({
     isGitRepository,
+    supportsCheckpoints,
     captureCheckpoint,
     resolveCleanHead,
     captureHeadCheckpoint,

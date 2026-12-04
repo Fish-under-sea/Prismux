@@ -89,6 +89,9 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   const revertThreadCheckpoint = useOrchestrationCommand(threadEnvironment.revertCheckpoint, {
     reportFailure: false,
   });
+  const interruptActiveTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
   const forkThreadFromRun = useAtomCommand(threadEnvironment.forkFromRun, {
     reportFailure: false,
   });
@@ -131,13 +134,6 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       );
       return;
     }
-    if (phase === "running" || isSendBusy) {
-      setThreadError(
-        activeThread.id,
-        m(msg("Interrupt the current turn before reverting checkpoints.")),
-      );
-      return;
-    }
     if (restoreFiles === undefined) {
       openRevertConfirm(routeThreadKey, { turnCount, messageId });
       return;
@@ -147,6 +143,15 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       rewindingThreadKeys: new Set(store.rewindingThreadKeys).add(routeThreadKey),
     }));
     setThreadError(activeThread.id, null);
+    if (phase === "running" || isSendBusy) {
+      // Auto-interrupt active turn first so users can seamlessly rewind a running thread in one click.
+      const interrupted = await interruptActiveTurn({
+        environmentId,
+        input: { threadId: activeThread.id },
+      }).catch(() => undefined);
+      void interrupted;
+      await new Promise((resolve) => window.setTimeout(resolve, 350));
+    }
     const rewind = await rewindToMessage({
       message,
       environmentId,

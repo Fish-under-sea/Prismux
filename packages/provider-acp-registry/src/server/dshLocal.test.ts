@@ -572,6 +572,12 @@ rl.on("line", (line) => {
       id: msg.id,
       result: { configOptions: [] },
     }) + "\\n");
+  } else if (msg.method === "session/close") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: {},
+    }) + "\\n");
   }
 });
 `,

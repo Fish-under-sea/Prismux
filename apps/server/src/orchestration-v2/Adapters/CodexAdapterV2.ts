@@ -972,7 +972,9 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     const prismuxContext =
       input.hasPrismuxMcp === true
         ? buildCodexAdditionalContext(
-            { model: input.modelSelection.model, reasoningEffort: effort ?? undefined },
+            // Keep reasoningEffort out of prismux_runtime text so changing effort on the
+            // protocol request never invalidates the upstream prompt cache prefix.
+            { model: input.modelSelection.model },
             {
               browser: input.browserToolsAvailable ?? true,
               device: input.deviceToolsAvailable ?? false,
@@ -1102,6 +1104,7 @@ function providerThreadFromCodexThread(input: {
     readonly updatedAt: number;
   };
   readonly forkedFrom?: OrchestrationV2ProviderThread["forkedFrom"];
+  readonly nativeMetadata?: OrchestrationV2ProviderThread["nativeMetadata"];
 }): OrchestrationV2ProviderThread {
   return {
     id: input.idAllocator.derive.providerThread({
@@ -1118,6 +1121,7 @@ function providerThreadFromCodexThread(input: {
       nativeId: input.thread.id,
       strength: "strong" as const,
     },
+    ...(input.nativeMetadata === undefined ? {} : { nativeMetadata: input.nativeMetadata }),
     nativeConversationHeadRef: null,
     status: "idle",
     firstRunOrdinal: null,
@@ -2524,8 +2528,36 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             isDescendantCodexTurn(candidate, ancestor),
           );
 
-        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) =>
-          Queue.offer(events, event).pipe(Effect.asVoid);
+        const withCodexFrozenMetadata = (
+          providerThread: OrchestrationV2ProviderThread,
+        ): OrchestrationV2ProviderThread => {
+          const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+          if (nativeThreadId === undefined) return providerThread;
+          const frozenIntent = frozenContextIntentByThread.get(nativeThreadId);
+          if (
+            frozenIntent === undefined ||
+            providerThread.nativeMetadata?.codexFrozenContextIntent !== undefined
+          ) {
+            return providerThread;
+          }
+          return {
+            ...providerThread,
+            nativeMetadata: {
+              ...providerThread.nativeMetadata,
+              codexFrozenContextIntent: frozenIntent,
+            },
+          };
+        };
+
+        const emitProviderEvent = (event: ProviderAdapter.ProviderAdapterV2Event) => {
+          if (event.type === "provider_thread.updated") {
+            event = {
+              ...event,
+              providerThread: withCodexFrozenMetadata(event.providerThread),
+            };
+          }
+          return Queue.offer(events, event).pipe(Effect.asVoid);
+        };
 
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
         // Best effort: older Codex lacks thread/sample, and a sample fails once the user sends again.
@@ -7931,32 +7963,50 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
                 withAppServerDeadline("config/read"),
               );
-            const existingIntent = frozenContextIntentByThread.get(threadId);
+            const persistedIntent = turnInput.providerThread.nativeMetadata?.codexFrozenContextIntent;
+            const existingIntent =
+              frozenContextIntentByThread.get(threadId) ?? persistedIntent;
             const hasExistingTurns =
               turnInput.nativeThreadHasTurns === true || turnInput.providerTurnOrdinal > 1;
             const stableIntent =
-              existingIntent ??
-              (hasExistingTurns
+              existingIntent !== undefined
                 ? {
-                    // Resumed thread after process restart: omit per-turn keyword toggling so
-                    // developer context stays stable across turns.
-                    prompt: "",
-                    hasOpenPreview: false,
-                    hasOpenDeviceSession: false,
-                    hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+                    prompt: existingIntent.prompt,
+                    hasOpenPreview: existingIntent.hasOpenPreview,
+                    hasOpenDeviceSession: existingIntent.hasOpenDeviceSession,
+                    hasLinkedEnvironments: existingIntent.hasLinkedEnvironments,
                   }
-                : {
-                    prompt: turnInput.message.text,
-                    hasOpenPreview: mcpSession?.hasOpenPreview === true,
-                    hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
-                    hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
-                  });
-            if (existingIntent === undefined) {
+                : hasExistingTurns
+                  ? {
+                      // Resumed thread after process restart without persisted intent: omit
+                      // per-turn keyword toggling so developer context stays stable across turns.
+                      prompt: "",
+                      hasOpenPreview: false,
+                      hasOpenDeviceSession: false,
+                      hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+                    }
+                  : {
+                      prompt: turnInput.message.text,
+                      hasOpenPreview: mcpSession?.hasOpenPreview === true,
+                      hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
+                      hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+                    };
+            if (!frozenContextIntentByThread.has(threadId)) {
               frozenContextIntentByThread.set(threadId, stableIntent);
               if (frozenContextIntentByThread.size > 256) {
                 const oldest = frozenContextIntentByThread.keys().next().value;
                 if (oldest !== undefined) frozenContextIntentByThread.delete(oldest);
               }
+            }
+            if (persistedIntent === undefined) {
+              const updatedProviderThread: OrchestrationV2ProviderThread = {
+                ...turnInput.providerThread,
+                nativeMetadata: {
+                  ...turnInput.providerThread.nativeMetadata,
+                  codexFrozenContextIntent: stableIntent,
+                },
+              };
+              rootProviderThreads.set(threadId, updatedProviderThread);
             }
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
@@ -9545,6 +9595,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ),
                 )).thread;
               }
+              const inheritedIntent =
+                frozenContextIntentByThread.get(threadId) ??
+                threadInput.sourceProviderThread.nativeMetadata?.codexFrozenContextIntent;
+              const clonedIntent =
+                inheritedIntent === undefined
+                  ? undefined
+                  : {
+                      prompt: inheritedIntent.prompt,
+                      hasOpenPreview: inheritedIntent.hasOpenPreview,
+                      hasOpenDeviceSession: inheritedIntent.hasOpenDeviceSession,
+                      hasLinkedEnvironments: inheritedIntent.hasLinkedEnvironments,
+                    };
+              if (clonedIntent !== undefined) {
+                frozenContextIntentByThread.set(forkedThread.id, clonedIntent);
+              }
               return providerThreadFromCodexThread({
                 appThreadId: threadInput.targetThreadId,
                 idAllocator,
@@ -9552,6 +9617,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 providerSessionId: input.providerSessionId,
                 providerInstanceId: adapterOptions.instanceId,
                 thread: forkedThread,
+                ...(clonedIntent === undefined
+                  ? {}
+                  : {
+                      nativeMetadata: {
+                        codexFrozenContextIntent: clonedIntent,
+                      },
+                    }),
                 forkedFrom: {
                   providerThreadId: threadInput.sourceProviderThread.id,
                   ...(threadInput.providerTurnId === undefined

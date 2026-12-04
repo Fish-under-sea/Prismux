@@ -2225,7 +2225,7 @@ export function claudeQueryEnvironment(
   environment: NodeJS.ProcessEnv,
   appThread: Pick<OrchestrationV2AppThread, "lineage">,
   subagentPromptCacheTtl: "5m" | "1h" | undefined,
-  resume = false,
+  _resume = false,
 ): NodeJS.ProcessEnv {
   const promptCacheTtl =
     appThread.lineage.relationshipToParent === "subagent" &&
@@ -2233,7 +2233,8 @@ export function claudeQueryEnvironment(
     environment.CLAUDE_CODE_PROMPT_CACHE_TTL === undefined
       ? subagentPromptCacheTtl
       : undefined;
-  const blockingMcpConnect = resume && environment.MCP_CONNECTION_NONBLOCKING === undefined;
+  // Wait for MCP servers on Turn 1 and Resume alike so the advertised tool set never drifts mid-session.
+  const blockingMcpConnect = environment.MCP_CONNECTION_NONBLOCKING === undefined;
   if (promptCacheTtl === undefined && !blockingMcpConnect) {
     return environment;
   }
@@ -2245,9 +2246,10 @@ export function claudeQueryEnvironment(
 }
 
 // Claude Code's auto tool search sends every MCP schema in full while they fit under a share of the
-// context window, which T3's tools do on 1M models. auto:0 already means on and auto:100 off.
+// context window, which Prismux's tools do on 1M models. Defaulting undefined to "true" enforces
+// deterministic deferred tool search and protects upstream prompt cache hit rates.
 export function claudeToolSearchOverride(value: string | undefined): "true" | undefined {
-  if (value === undefined) return undefined;
+  if (value === undefined) return "true";
   if (value === "auto") return "true";
   if (!value.startsWith("auto:")) return undefined;
   const percent = parseClaudeInteger(value.slice("auto:".length));
@@ -6471,7 +6473,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const budget = pdfBudgets.get(nativeThreadId);
           const hasAppliedTitle = appliedSessionTitles.has(nativeThreadId);
           const recordedTitle = providerThread.nativeMetadata?.title;
-          if (budget === undefined && !hasAppliedTitle && recordedTitle === undefined) {
+          const frozenSeed = frozenSystemPromptSeedByNativeThread.get(nativeThreadId);
+          if (
+            budget === undefined &&
+            !hasAppliedTitle &&
+            recordedTitle === undefined &&
+            frozenSeed === undefined
+          ) {
             return providerThread;
           }
           return {
@@ -6484,6 +6492,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     claudeAttachmentBudget: {
                       bytesUsed: budget.committed.bytes,
                       pagesUsed: budget.committed.pages,
+                    },
+                  }),
+              ...(frozenSeed === undefined
+                ? {}
+                : {
+                    claudeFrozenPromptSeed: {
+                      ...(frozenSeed.prompt === undefined ? {} : { prompt: frozenSeed.prompt }),
+                      hasOpenPreview: frozenSeed.hasOpenPreview,
+                      hasOpenDeviceSession: frozenSeed.hasOpenDeviceSession,
+                      hasLinkedEnvironments: frozenSeed.hasLinkedEnvironments,
                     },
                   }),
               // A cleared title makes the next turn after a restart retry a rename that failed.
@@ -13414,25 +13432,33 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const existingSeed = frozenSystemPromptSeedByNativeThread.get(nativeThreadId);
+          const existingSeed =
+            frozenSystemPromptSeedByNativeThread.get(nativeThreadId) ??
+            turnInput.providerThread.nativeMetadata?.claudeFrozenPromptSeed;
           const stablePromptSeed =
-            existingSeed ??
-            (shouldResume
+            existingSeed !== undefined
               ? {
-                  // On cold process restart resume, avoid mutating `systemPrompt.append` from
-                  // ephemeral per-turn user keywords.
-                  prompt: undefined,
-                  hasOpenPreview: false,
-                  hasOpenDeviceSession: false,
-                  hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+                  prompt: existingSeed.prompt,
+                  hasOpenPreview: existingSeed.hasOpenPreview,
+                  hasOpenDeviceSession: existingSeed.hasOpenDeviceSession,
+                  hasLinkedEnvironments: existingSeed.hasLinkedEnvironments,
                 }
-              : {
-                  prompt: turnInput.message.text,
-                  hasOpenPreview: mcpSession?.hasOpenPreview === true,
-                  hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
-                  hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
-                });
-          if (existingSeed === undefined) {
+              : shouldResume
+                ? {
+                    // On cold process restart resume without persisted metadata, avoid mutating
+                    // `systemPrompt.append` from ephemeral per-turn user keywords.
+                    prompt: undefined,
+                    hasOpenPreview: false,
+                    hasOpenDeviceSession: false,
+                    hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+                  }
+                : {
+                    prompt: turnInput.message.text,
+                    hasOpenPreview: mcpSession?.hasOpenPreview === true,
+                    hasOpenDeviceSession: mcpSession?.hasOpenDeviceSession === true,
+                    hasLinkedEnvironments: mcpSession?.hasLinkedEnvironments === true,
+                  };
+          if (!frozenSystemPromptSeedByNativeThread.has(nativeThreadId)) {
             frozenSystemPromptSeedByNativeThread.set(nativeThreadId, stablePromptSeed);
             if (frozenSystemPromptSeedByNativeThread.size > 256) {
               const oldest = frozenSystemPromptSeedByNativeThread.keys().next().value;
@@ -15268,6 +15294,28 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // usage even at an earlier fork point; this is conservative.
               const claudeAttachmentBudget =
                 forkInput.sourceProviderThread.nativeMetadata?.claudeAttachmentBudget;
+              const inheritedFrozenSeed =
+                frozenSystemPromptSeedByNativeThread.get(sourceNativeThreadId) ??
+                forkInput.sourceProviderThread.nativeMetadata?.claudeFrozenPromptSeed;
+              const clonedFrozenSeed =
+                inheritedFrozenSeed === undefined
+                  ? undefined
+                  : {
+                      ...(inheritedFrozenSeed.prompt === undefined
+                        ? {}
+                        : { prompt: inheritedFrozenSeed.prompt }),
+                      hasOpenPreview: inheritedFrozenSeed.hasOpenPreview,
+                      hasOpenDeviceSession: inheritedFrozenSeed.hasOpenDeviceSession,
+                      hasLinkedEnvironments: inheritedFrozenSeed.hasLinkedEnvironments,
+                    };
+              if (clonedFrozenSeed !== undefined) {
+                frozenSystemPromptSeedByNativeThread.set(forked.sessionId, {
+                  prompt: clonedFrozenSeed.prompt,
+                  hasOpenPreview: clonedFrozenSeed.hasOpenPreview,
+                  hasOpenDeviceSession: clonedFrozenSeed.hasOpenDeviceSession,
+                  hasLinkedEnvironments: clonedFrozenSeed.hasLinkedEnvironments,
+                });
+              }
               return makeProviderThread({
                 idAllocator,
                 providerInstanceId: adapterOptions.instanceId,
@@ -15281,7 +15329,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     ? {}
                     : { providerTurnId: forkInput.providerTurnId }),
                 },
-                ...(forked.headMessageId === undefined && claudeAttachmentBudget === undefined
+                ...(forked.headMessageId === undefined &&
+                claudeAttachmentBudget === undefined &&
+                clonedFrozenSeed === undefined
                   ? {}
                   : {
                       nativeMetadata: {
@@ -15289,6 +15339,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                           ? {}
                           : { forkHeadMessageId: forked.headMessageId }),
                         ...(claudeAttachmentBudget === undefined ? {} : { claudeAttachmentBudget }),
+                        ...(clonedFrozenSeed === undefined
+                          ? {}
+                          : { claudeFrozenPromptSeed: clonedFrozenSeed }),
                       },
                     }),
                 now,

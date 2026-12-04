@@ -711,8 +711,24 @@ export function deleteDshLocalSession(
         continue;
       }
 
-      // Guard: only delete directories that contain an actual DSH session log file.
-      if (findBestSessionFileInDir(sessionDir) === undefined) continue;
+      // Guard: recognize standard session*.jsonl(.zstd) logs as well as alternate DSH jsonl/meta
+      // session files, while refusing to delete unrelated non-session directories.
+      const hasDshMarker = (() => {
+        if (findBestSessionFileInDir(sessionDir) !== undefined) return true;
+        try {
+          const names = NodeFS.readdirSync(sessionDir);
+          return names.some(
+            (name) =>
+              /\.jsonl(?:\.zstd?)?$/i.test(name) ||
+              name === "session.json" ||
+              name === "meta.json" ||
+              name === "metadata.json",
+          );
+        } catch {
+          return false;
+        }
+      })();
+      if (!hasDshMarker) continue;
 
       try {
         NodeFS.rmSync(sessionDir, { recursive: true, force: true });
@@ -1069,6 +1085,24 @@ export interface DshContextInjectionEvent extends TrackedContextInjectionPayload
   readonly nativeId: string;
 }
 
+export interface DshRetryDiagnosticEvent {
+  readonly seq: number;
+  readonly attempt?: number;
+  readonly maxAttempts?: number;
+  readonly delayMs?: number;
+  readonly code?: string;
+  readonly reason?: string;
+  readonly message: string;
+}
+
+export interface DshTurnEndRecord {
+  readonly seq: number;
+  readonly status?: string;
+  readonly reason?: string;
+  readonly errorMessage?: string;
+  readonly timestampMs?: number;
+}
+
 interface ParsedDshSessionLog {
   readonly sessionId: string | undefined;
   readonly parentSessionId: string | undefined;
@@ -1078,6 +1112,8 @@ interface ParsedDshSessionLog {
   readonly steps: ReadonlyArray<ParsedDshAssistantStep>;
   readonly contextInjections: ReadonlyArray<DshContextInjectionEvent>;
   readonly turnEndSeqs: ReadonlyArray<number>;
+  readonly turnEnds: ReadonlyArray<DshTurnEndRecord>;
+  readonly retryEvents: ReadonlyArray<DshRetryDiagnosticEvent>;
   readonly subagentCallSeqs: ReadonlyArray<number>;
   readonly referencedChildSessions: ReadonlyArray<{
     readonly seq: number;
@@ -1374,8 +1410,56 @@ function parseDshSessionRecords(
   const steps: Array<ParsedDshAssistantStep> = [];
   const contextInjections: Array<DshContextInjectionEvent> = [];
   const turnEndSeqs: Array<number> = [];
+  const turnEnds: Array<DshTurnEndRecord> = [];
+  const retryEvents: Array<DshRetryDiagnosticEvent> = [];
   const subagentCallSeqs: Array<number> = [];
   const referencedChildSessions: Array<{ readonly seq: number; readonly sessionId: string }> = [];
+
+  const extractDshErrorText = (
+    container: Record<string, unknown> | undefined,
+  ): { readonly code?: string; readonly message?: string } => {
+    if (container === undefined) return {};
+    const errObj = asRecord(container.error) ?? asRecord(container.cause);
+    const code =
+      asTrimmedString(errObj?.code) ??
+      asTrimmedString(container.errorCode) ??
+      asTrimmedString(container.code) ??
+      asTrimmedString(container.reason);
+    const rawMsg =
+      asTrimmedString(errObj?.message) ??
+      (typeof container.error === "string" ? container.error.trim() || undefined : undefined) ??
+      asTrimmedString(container.message) ??
+      asTrimmedString(container.detail) ??
+      asTrimmedString(container.reason);
+    return {
+      ...(code === undefined ? {} : { code }),
+      ...(rawMsg === undefined ? {} : { message: rawMsg }),
+    };
+  };
+
+  const formatDshRetryMessage = (input: {
+    readonly attempt?: number;
+    readonly maxAttempts?: number;
+    readonly code?: string;
+    readonly reason?: string;
+    readonly delayMs?: number;
+  }): string => {
+    const attemptPart =
+      input.attempt !== undefined && input.maxAttempts !== undefined
+        ? `第 ${input.attempt}/${input.maxAttempts} 次重试`
+        : input.attempt !== undefined
+          ? `第 ${input.attempt} 次重试`
+          : "重试";
+    const rawReason = input.code ?? input.reason;
+    const isTimeout = rawReason !== undefined && /timeout|timed?\s*out/iu.test(rawReason);
+    const prefix = isTimeout ? "DSH 模型请求超时" : "DSH 模型请求异常";
+    const reasonSuffix = rawReason ? `（${rawReason.slice(0, 80)}）` : "";
+    const delaySuffix =
+      input.delayMs !== undefined && input.delayMs > 0
+        ? `，等待 ${Math.max(1, Math.round(input.delayMs / 1000))}s`
+        : "";
+    return `${prefix}，正在${attemptPart}${reasonSuffix}${delaySuffix}…`;
+  };
 
   for (let index = 0; index < records.length; index += 1) {
     const rec = records[index]!;
@@ -1436,15 +1520,77 @@ function parseDshSessionRecords(
       continue;
     }
 
-    if (type === "assistant/attempt" && openStep !== null && data !== undefined) {
-      const attemptTurn = asFiniteNumber(data.turn);
-      const attemptStep = asFiniteNumber(data.step);
+    if ((type === "llm/retry" || type === "llm/retry-started") && data !== undefined) {
+      const attempt = asFiniteNumber(data.attempt) ?? asFiniteNumber(data.retryAttempt);
+      const maxAttempts =
+        asFiniteNumber(data.maxAttempts) ??
+        asFiniteNumber(data.maxRetries) ??
+        asFiniteNumber(data.totalAttempts);
+      const delayMs =
+        asFiniteNumber(data.delayMs) ??
+        asFiniteNumber(data.backoffMs) ??
+        asFiniteNumber(data.retryAfterMs);
+      const err = extractDshErrorText(data);
+      retryEvents.push({
+        seq: effectiveSeq,
+        ...(attempt === undefined ? {} : { attempt: Math.max(1, Math.trunc(attempt)) }),
+        ...(maxAttempts === undefined ? {} : { maxAttempts: Math.max(1, Math.trunc(maxAttempts)) }),
+        ...(delayMs === undefined ? {} : { delayMs: Math.max(0, Math.trunc(delayMs)) }),
+        ...(err.code === undefined ? {} : { code: err.code }),
+        ...(err.message === undefined ? {} : { reason: err.message }),
+        message: formatDshRetryMessage({
+          ...(attempt === undefined ? {} : { attempt: Math.max(1, Math.trunc(attempt)) }),
+          ...(maxAttempts === undefined
+            ? {}
+            : { maxAttempts: Math.max(1, Math.trunc(maxAttempts)) }),
+          ...(delayMs === undefined ? {} : { delayMs: Math.max(0, Math.trunc(delayMs)) }),
+          ...(err.code === undefined ? {} : { code: err.code }),
+          ...(err.message === undefined ? {} : { reason: err.message }),
+        }),
+      });
+      continue;
+    }
+
+    if (type === "assistant/attempt" && data !== undefined) {
+      if (openStep !== null) {
+        const attemptTurn = asFiniteNumber(data.turn);
+        const attemptStep = asFiniteNumber(data.step);
+        if (
+          (openStep.turn === undefined || openStep.turn === attemptTurn) &&
+          (openStep.step === undefined || openStep.step === attemptStep) &&
+          openStep.firstTokenTime === undefined
+        ) {
+          openStep.firstTokenTime = extractDshStreamFirstTokenTime(data.stream);
+        }
+      }
+      const attemptStatus = asTrimmedString(data.status)?.toLowerCase();
+      const err = extractDshErrorText(data);
       if (
-        (openStep.turn === undefined || openStep.turn === attemptTurn) &&
-        (openStep.step === undefined || openStep.step === attemptStep) &&
-        openStep.firstTokenTime === undefined
+        attemptStatus === "error" ||
+        attemptStatus === "failed" ||
+        attemptStatus === "timeout" ||
+        err.code !== undefined ||
+        err.message !== undefined
       ) {
-        openStep.firstTokenTime = extractDshStreamFirstTokenTime(data.stream);
+        const attempt = asFiniteNumber(data.attempt);
+        const maxAttempts = asFiniteNumber(data.maxAttempts) ?? asFiniteNumber(data.maxRetries);
+        retryEvents.push({
+          seq: effectiveSeq,
+          ...(attempt === undefined ? {} : { attempt: Math.max(1, Math.trunc(attempt)) }),
+          ...(maxAttempts === undefined
+            ? {}
+            : { maxAttempts: Math.max(1, Math.trunc(maxAttempts)) }),
+          ...(err.code === undefined ? {} : { code: err.code }),
+          ...(err.message === undefined ? {} : { reason: err.message }),
+          message: formatDshRetryMessage({
+            ...(attempt === undefined ? {} : { attempt: Math.max(1, Math.trunc(attempt)) }),
+            ...(maxAttempts === undefined
+              ? {}
+              : { maxAttempts: Math.max(1, Math.trunc(maxAttempts)) }),
+            ...(err.code === undefined ? {} : { code: err.code }),
+            ...(err.message === undefined ? {} : { reason: err.message }),
+          }),
+        });
       }
       continue;
     }
@@ -1458,6 +1604,18 @@ function parseDshSessionRecords(
       if (seq !== undefined) {
         turnEndSeqs.push(seq);
       }
+      const status =
+        asTrimmedString(data?.status)?.toLowerCase() ??
+        asTrimmedString(data?.outcome)?.toLowerCase() ??
+        asTrimmedString(data?.stopReason)?.toLowerCase();
+      const err = extractDshErrorText(data);
+      turnEnds.push({
+        seq: effectiveSeq,
+        ...(status === undefined ? {} : { status }),
+        ...(err.code === undefined ? {} : { reason: err.code }),
+        ...(err.message === undefined ? {} : { errorMessage: err.message }),
+        ...(time === undefined ? {} : { timestampMs: time }),
+      });
       openStep = null;
       continue;
     }
@@ -1608,6 +1766,8 @@ function parseDshSessionRecords(
     steps,
     contextInjections,
     turnEndSeqs,
+    turnEnds,
+    retryEvents,
     subagentCallSeqs,
     referencedChildSessions,
   };
@@ -1634,10 +1794,21 @@ export interface DshTurnUsageDelta {
   readonly contextInjections?: ReadonlyArray<DshContextInjectionEvent>;
 }
 
+export interface DshTurnLiveStatus {
+  readonly changed: boolean;
+  readonly latestRetry?: DshRetryDiagnosticEvent;
+  readonly terminalError?: {
+    readonly seq: number;
+    readonly status: string;
+    readonly message: string;
+  };
+}
+
 export interface DshTurnUsageWatcher {
   readonly baselineSeq: number;
   readonly readTurnDelta: () => DshTurnUsageDelta | undefined;
   readonly readTurnDeltaAsync: () => Promise<DshTurnUsageDelta | undefined>;
+  readonly pollLiveStatusAsync: () => Promise<DshTurnLiveStatus | undefined>;
   readonly readContextInjections: () => ReadonlyArray<DshContextInjectionEvent>;
   readonly collectFinal: () => Promise<DshTurnUsageDelta | undefined>;
 }
@@ -2314,10 +2485,43 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     return latest;
   };
 
+  const pollLiveStatusAsync = async (): Promise<DshTurnLiveStatus | undefined> => {
+    const state = await ensureParsedAsync();
+    if (state === undefined) return undefined;
+    const { parsed, changed } = state;
+    const turnRetries = parsed.retryEvents.filter((event) => event.seq > baselineSeq);
+    const latestRetry = turnRetries.at(-1);
+    const turnEnds = parsed.turnEnds.filter((entry) => entry.seq > baselineSeq);
+    const latestEnd = turnEnds.at(-1);
+    const terminalStatus = latestEnd?.status;
+    const isTerminalFailure =
+      terminalStatus === "error" ||
+      terminalStatus === "failed" ||
+      terminalStatus === "aborted" ||
+      terminalStatus === "blocked";
+    const terminalError =
+      latestEnd !== undefined && isTerminalFailure
+        ? {
+            seq: latestEnd.seq,
+            status: terminalStatus,
+            message:
+              latestEnd.errorMessage ??
+              latestEnd.reason ??
+              `DSH 会话以终态 ${terminalStatus} 结束。`,
+          }
+        : undefined;
+    return {
+      changed,
+      ...(latestRetry === undefined ? {} : { latestRetry }),
+      ...(terminalError === undefined ? {} : { terminalError }),
+    };
+  };
+
   return {
     baselineSeq,
     readTurnDelta,
     readTurnDeltaAsync,
+    pollLiveStatusAsync,
     readContextInjections,
     collectFinal,
   };

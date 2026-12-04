@@ -15,7 +15,15 @@ const COMMAND_CODE_ENTRY_POINTS = [
  * executable path splits at the space; DeepSeek Harness (`dsh`) advertises native HTTP MCP
  * (`mcpCapabilities: { http: true }`), avoiding Windows `.cmd` stdio bridge failures.
  */
-export function prefersHttpMcpTransport(settings: AcpRegistrySettings): boolean {
+export function prefersHttpMcpTransport(
+  settings: AcpRegistrySettings,
+  mcpCapabilities?: { readonly http?: boolean | undefined } | null,
+): boolean {
+  // Whenever an ACP agent explicitly advertises native HTTP MCP support (`mcpCapabilities.http`),
+  // connect directly over HTTP instead of spawning an extra `AcpMcpStdioBridge` child process.
+  if (mcpCapabilities?.http === true) {
+    return true;
+  }
   if (settings.source !== "local") {
     return false;
   }

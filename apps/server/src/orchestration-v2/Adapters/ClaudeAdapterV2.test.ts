@@ -445,13 +445,18 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.isUndefined(ttl(env, null));
     assert.isUndefined(ttl(env, "fork"));
     assert.equal(ttl({ ...env, CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }, "subagent"), "1h");
-    assert.strictEqual(
+    assert.deepEqual(
       ClaudeAdapterV2.claudeQueryEnvironment(env, lineage("subagent"), undefined),
-      env,
+      { ...env, MCP_CONNECTION_NONBLOCKING: "0" },
+    );
+    const explicitNonblockingEnv = { ...env, MCP_CONNECTION_NONBLOCKING: "1" };
+    assert.strictEqual(
+      ClaudeAdapterV2.claudeQueryEnvironment(explicitNonblockingEnv, lineage("subagent"), undefined),
+      explicitNonblockingEnv,
     );
   });
 
-  it("makes a resumed Claude session wait for its MCP servers before the first request", () => {
+  it("makes both Turn 1 and resumed Claude sessions wait for MCP servers before the first request", () => {
     const appThread = {
       lineage: {
         parentThreadId: null,
@@ -463,17 +468,17 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
       ClaudeAdapterV2.claudeQueryEnvironment(environment, appThread, undefined, resume)
         .MCP_CONNECTION_NONBLOCKING;
     assert.equal(nonblocking({}, true), "0");
-    assert.isUndefined(nonblocking({}, false));
+    assert.equal(nonblocking({}, false), "0");
     assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }, true), "1");
+    assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }, false), "1");
   });
 
   it("pins Claude's auto tool search on through flag settings", () => {
     const override = ClaudeAdapterV2.claudeToolSearchOverride;
-    for (const value of ["auto", "auto:10", "auto:99.5", "auto:x", "auto:Infinity"]) {
-      assert.equal(override(value), "true", value);
+    for (const value of [undefined, "auto", "auto:10", "auto:99.5", "auto:x", "auto:Infinity"]) {
+      assert.equal(override(value), "true", String(value));
     }
     for (const value of [
-      undefined,
       "true",
       "false",
       "auto:0",
@@ -5675,7 +5680,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           );
         assert.equal(yield* openedToolSearch('{"env":{"ENABLE_TOOL_SEARCH":"auto"}}'), "true");
         assert.isUndefined(yield* openedToolSearch('{"env":{"ENABLE_TOOL_SEARCH":"false"}}'));
-        assert.isUndefined(yield* openedToolSearch("{}"));
+        assert.equal(yield* openedToolSearch("{}"), "true");
         // --settings beats local, project, and user settings.
         assert.equal(
           yield* openedToolSearch(

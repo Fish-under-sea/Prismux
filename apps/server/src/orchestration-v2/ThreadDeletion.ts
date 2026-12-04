@@ -214,22 +214,29 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
   const seenNativeSessions = new Set<string>();
   const threadCwd = projection.thread.worktreePath?.trim() || undefined;
   for (const providerThread of projection.providerThreads ?? []) {
-    const nativeSessionId = providerThread.nativeThreadRef?.nativeId?.trim();
-    if (!nativeSessionId) continue;
-    const dedupeKey = `${providerThread.providerInstanceId}\0${nativeSessionId}`;
-    if (seenNativeSessions.has(dedupeKey)) continue;
-    seenNativeSessions.add(dedupeKey);
-    effects.push({
-      id: `effect:${command.commandId}:provider-session.delete-native:${providerThread.providerInstanceId}:${nativeSessionId}`,
-      commandId: command.commandId,
-      threadId: command.threadId,
-      request: {
-        type: "provider-session.delete-native",
-        providerInstanceId: providerThread.providerInstanceId,
-        nativeSessionId,
-        ...(threadCwd === undefined ? {} : { cwd: threadCwd }),
-      },
-    });
+    const candidateIds: Array<string> = [];
+    const currentNativeId = providerThread.nativeThreadRef?.nativeId?.trim();
+    if (currentNativeId) candidateIds.push(currentNativeId);
+    for (const historicalId of providerThread.nativeMetadata?.historicalNativeIds ?? []) {
+      const trimmed = historicalId.trim();
+      if (trimmed.length > 0) candidateIds.push(trimmed);
+    }
+    for (const nativeSessionId of candidateIds) {
+      const dedupeKey = `${providerThread.providerInstanceId}\0${nativeSessionId}`;
+      if (seenNativeSessions.has(dedupeKey)) continue;
+      seenNativeSessions.add(dedupeKey);
+      effects.push({
+        id: `effect:${command.commandId}:provider-session.delete-native:${providerThread.providerInstanceId}:${nativeSessionId}`,
+        commandId: command.commandId,
+        threadId: command.threadId,
+        request: {
+          type: "provider-session.delete-native",
+          providerInstanceId: providerThread.providerInstanceId,
+          nativeSessionId,
+          ...(threadCwd === undefined ? {} : { cwd: threadCwd }),
+        },
+      });
+    }
   }
   effects.push({
     id: `effect:${command.commandId}:scheduled-tasks.cleanup`,

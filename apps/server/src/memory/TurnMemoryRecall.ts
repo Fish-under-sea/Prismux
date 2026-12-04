@@ -55,7 +55,7 @@ function formatDeltaDescription(delta: MemoryRecallDeltaSummary): string {
     : `[${verb} · ${delta.namespace}]`;
 }
 
-function buildRecallSessionId(threadId: string, contextBoundary: number): string {
+export function buildRecallSessionId(threadId: string, contextBoundary: number): string {
   return contextBoundary > 0 ? `${threadId}:b${contextBoundary}` : threadId;
 }
 

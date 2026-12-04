@@ -138,11 +138,23 @@ export interface OwnerDaemonJsonResponse {
   readonly data: unknown;
 }
 
+export interface MemoryForkRequest {
+  readonly sourceSessionId: string;
+  readonly targetSessionId: string;
+  readonly callerScope: MemoryCallerScope;
+}
+
+export interface MemoryForkOutcome {
+  readonly ok: boolean;
+  readonly forked: boolean;
+}
+
 export interface MemoryDaemonClientService {
   readonly isConfigured: () => boolean;
   readonly getConfig: () => Effect.Effect<MemoryRuntimeConfig>;
   readonly isMcpToolsEnabled: () => Effect.Effect<boolean>;
   readonly recall: (request: MemoryRecallRequest) => Effect.Effect<MemoryRecallOutcome>;
+  readonly forkRecall?: (request: MemoryForkRequest) => Effect.Effect<MemoryForkOutcome>;
   readonly search: (request: MemorySearchRequest) => Effect.Effect<MemorySearchOutcome>;
   readonly save: (request: MemorySaveRequest) => Effect.Effect<MemorySaveOutcome>;
   readonly forget: (request: MemoryForgetRequest) => Effect.Effect<MemoryForgetOutcome>;
@@ -637,6 +649,26 @@ export function make(options: MemoryDaemonClientOptions): MemoryDaemonClientServ
           timeoutMs: readTimeoutMs,
         });
         return res.ok ? parseSearchOutcome(res.data) : EMPTY_SEARCH_OUTCOME;
+      });
+    }),
+    forkRecall: Effect.fn("MemoryDaemonClient.forkRecall")(function* (request) {
+      return yield* Effect.promise(async () => {
+        if (!configured) return { ok: false, forked: false };
+        const token = await resolveTokenForScope(request.callerScope, recallTimeoutMs);
+        if (token === null) return { ok: false, forked: false };
+        const res = await requestJson("/v1/memory/fork", {
+          method: "POST",
+          token,
+          body: {
+            sourceSessionId: request.sourceSessionId,
+            targetSessionId: request.targetSessionId,
+          },
+          timeoutMs: recallTimeoutMs,
+        });
+        return {
+          ok: res.ok,
+          forked: res.ok && isRecord(res.data) && res.data.forked === true,
+        };
       });
     }),
     getOwnerDaemonJson: Effect.fn("MemoryDaemonClient.getOwnerDaemonJson")(function* (

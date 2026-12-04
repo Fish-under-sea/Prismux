@@ -572,8 +572,25 @@ export interface AcpTurnUsageSample {
   readonly contextInjections?: ReadonlyArray<AcpTurnContextInjection>;
 }
 
+export interface AcpTurnLiveStatus {
+  readonly changed?: boolean;
+  readonly retry?: {
+    readonly seq: number;
+    readonly attempt?: number;
+    readonly maxAttempts?: number;
+    readonly delayMs?: number;
+    readonly message: string;
+  };
+  readonly terminalError?: {
+    readonly seq: number;
+    readonly status: string;
+    readonly message: string;
+  };
+}
+
 export interface AcpTurnUsageWatcher {
   readonly sampleLive: () => Effect.Effect<AcpTurnUsageSample | undefined>;
+  readonly pollLiveStatus?: () => Effect.Effect<AcpTurnLiveStatus | undefined>;
   readonly readContextInjections?: () => Effect.Effect<ReadonlyArray<AcpTurnContextInjection>>;
   readonly collectFinal: () => Effect.Effect<AcpTurnUsageSample | undefined>;
 }
@@ -1390,7 +1407,7 @@ function acpMcpContext(
     ],
     acpServers: [{ type: "acp", name: "prismux", serverId: "prismux" }],
     httpServers:
-      mcpOverHttp === true
+      mcpOverHttp !== false
         ? [
             {
               type: "http",
@@ -2072,6 +2089,7 @@ interface ActiveAcpTurn {
   /** Clock millis of the prompt's last progress, for `promptInactivityTimeout`. */
   lastProgressAt: number;
   inactivityWatchdog: Fiber.Fiber<void> | undefined;
+  liveStatusWatcher: Fiber.Fiber<void> | undefined;
 }
 
 type AcpRuntimeTeardownState =
@@ -8770,11 +8788,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   (choice) => choice.value === requestedModel,
                 )
               ) {
-                yield* runtime
-                  .setConfigOption(modelOption.id, requestedModel, {
-                    resendCurrentValue: flavor.alwaysSetModel === true,
-                  })
-                  .pipe(Effect.mapError(rejectedModel));
+                if (flavor.alwaysSetModel === true || modelOption.currentValue !== requestedModel) {
+                  yield* runtime
+                    .setConfigOption(modelOption.id, requestedModel, {
+                      resendCurrentValue: flavor.alwaysSetModel === true,
+                    })
+                    .pipe(Effect.mapError(rejectedModel));
+                }
                 appliedModel = requestedModel;
               }
             } else if (
@@ -8916,6 +8936,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   continue;
                 }
               }
+            }
+            if (
+              option !== undefined &&
+              option.type === "select" &&
+              option.currentValue === valueToApply
+            ) {
+              continue;
             }
             yield* runtime.setConfigOption(selection.id, valueToApply).pipe(
               Effect.catchTags({
@@ -9458,6 +9485,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (watchdog !== undefined) {
             yield* Fiber.interrupt(watchdog).pipe(Effect.forkDetach, Effect.asVoid);
           }
+          const liveWatcher = context.liveStatusWatcher;
+          context.liveStatusWatcher = undefined;
+          if (liveWatcher !== undefined) {
+            yield* Fiber.interrupt(liveWatcher).pipe(Effect.forkDetach, Effect.asVoid);
+          }
           const directStopQuarantine = yield* Ref.get(stoppedRunQuarantine);
           if (flavor.subagentsIdleOnTurnCompletion === true) {
             for (const subagent of context.subagents.values()) {
@@ -9890,7 +9922,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const mcpCapabilities = sessionSetup?.initializeResult.agentCapabilities?.mcpCapabilities;
           const hasNativeMcp =
             mcpCapabilities?.acp === true ||
-            (flavor.mcpOverHttp === true && mcpCapabilities?.http === true);
+            (flavor.mcpOverHttp !== false && mcpCapabilities?.http === true);
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasPrismuxMcp: mcpSession !== undefined,
@@ -9926,7 +9958,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           );
           // Read delivery state after the awaits above, so a compaction that lands
           // while the prompt is prepared still resends the notes in this prompt.
-          const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
+          const persistedNotesDelivered =
+            turnInput.providerThread.nativeMetadata?.acpNotesDelivered === true;
+          const persistedRuntimeInstructions =
+            turnInput.providerThread.nativeMetadata?.acpFrozenRuntimeInstructions;
+          const previousInstructionState =
+            (yield* Ref.get(promptInstructionStates)).get(sessionId) ??
+            (persistedNotesDelivered ? instructionState : undefined);
           const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
           const promptPlan = resolvePrismuxAcpPromptPlan({
             prompt: messageText,
@@ -9939,24 +9977,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const prevRuntimeText =
             compactionMarker !== undefined
               ? undefined
-              : (yield* Ref.get(promptRuntimeInstructions)).get(sessionId);
+              : ((yield* Ref.get(promptRuntimeInstructions)).get(sessionId) ??
+                persistedRuntimeInstructions);
           const sessionCarriesPrLinking =
             sessionSetup !== null &&
             flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) === true;
           const prLinkingAlreadySent =
             prevRuntimeText !== undefined && prevRuntimeText.includes("<pull_request_linking>");
-          const runtimeInstructions = buildRuntimeInstructions({
-            harness: flavor.runtimeHarness ?? driver,
-            model: turnInput.modelSelection.model,
-            runtimePolicy: turnInput.runtimePolicy,
-            prompt: messageText,
-            isSubagent,
-            pullRequestLinking: sessionCarriesPrLinking
-              ? false
-              : prLinkingAlreadySent
-                ? true
-                : undefined,
-          });
+          const runtimeInstructions =
+            compactionMarker === undefined && persistedRuntimeInstructions !== undefined
+              ? persistedRuntimeInstructions
+              : buildRuntimeInstructions({
+                  harness: flavor.runtimeHarness ?? driver,
+                  model: turnInput.modelSelection.model,
+                  runtimePolicy: turnInput.runtimePolicy,
+                  prompt: messageText,
+                  isSubagent,
+                  pullRequestLinking: sessionCarriesPrLinking
+                    ? false
+                    : prLinkingAlreadySent
+                      ? true
+                      : undefined,
+                });
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
             !isNativeSlashCommand &&
@@ -10067,6 +10109,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       updated.set(context.nativeThreadId, promptParts.runtimeInstructions);
                       return updated;
                     });
+                    if (
+                      promptParts?.instructionState !== undefined ||
+                      promptParts?.runtimeInstructions !== undefined
+                    ) {
+                      const nextNativeMetadata: OrchestrationV2ProviderThreadNativeMetadata = {
+                        ...context.nativeMetadata,
+                        ...(promptParts?.instructionState !== undefined
+                          ? { acpNotesDelivered: true }
+                          : {}),
+                        ...(promptParts?.runtimeInstructions !== undefined
+                          ? { acpFrozenRuntimeInstructions: promptParts.runtimeInstructions }
+                          : {}),
+                      };
+                      context.nativeMetadata = nextNativeMetadata;
+                      yield* Ref.update(nativeMetadataBySessionId, (current) =>
+                        new Map(current).set(context.nativeThreadId, nextNativeMetadata),
+                      );
+                    }
                     yield* Ref.update(compactionMarkers, (current) => {
                       if (promptParts?.instructionState === undefined) return current;
                       const observedMarker = promptParts.compactionMarker;
@@ -10456,6 +10516,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               nativePromptId: undefined,
               lastProgressAt: 0,
               inactivityWatchdog: undefined,
+              liveStatusWatcher: undefined,
             };
             const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
             let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
@@ -10640,6 +10701,85 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 promptGeneration,
                 promptInactivityTimeoutMillis,
               ).pipe(Effect.forkIn(sessionScope));
+            }
+            if (context.turnUsageWatcher?.pollLiveStatus !== undefined) {
+              const pollLiveStatus = context.turnUsageWatcher.pollLiveStatus;
+              context.liveStatusWatcher = yield* Effect.gen(function* () {
+                yield* Deferred.await(context.promptDispatched);
+                let lastReportedRetrySeq = -1;
+                let terminalObservedAtMs: number | null = null;
+                while (!context.finalized && !context.interrupted) {
+                  yield* Effect.sleep("1500 millis");
+                  if (context.finalized || context.interrupted) return;
+                  const status = yield* pollLiveStatus().pipe(
+                    Effect.catchCause(() => Effect.undefined),
+                  );
+                  if (status === undefined) continue;
+                  if (status.changed === true) {
+                    context.lastProgressAt = yield* Clock.currentTimeMillis;
+                  }
+                  if (
+                    status.retry !== undefined &&
+                    status.retry.seq > lastReportedRetrySeq &&
+                    !context.finalized &&
+                    !context.interrupted
+                  ) {
+                    lastReportedRetrySeq = status.retry.seq;
+                    context.lastProgressAt = yield* Clock.currentTimeMillis;
+                    const previous = context.providerRetry;
+                    context.providerRetry = {
+                      failure: makeProviderFailure({
+                        class: "provider_error",
+                        message: status.retry.message,
+                        retryable: true,
+                      }),
+                      retry: {
+                        attempt: status.retry.attempt ?? (previous?.retry.attempt ?? 0) + 1,
+                        maxAttempts: status.retry.maxAttempts ?? previous?.retry.maxAttempts ?? null,
+                        retryDelayMs: status.retry.delayMs ?? null,
+                      },
+                      startedAt: previous?.startedAt ?? (yield* DateTime.now),
+                      itemOrdinal:
+                        previous?.itemOrdinal ??
+                        (yield* resolveItemOrdinal(
+                          context,
+                          `terminal-failure:${context.providerTurnId}`,
+                        )),
+                    };
+                    yield* runRuntimeCallbackAtGeneration(
+                      promptGeneration,
+                      emitProviderRetry(context, "running"),
+                    );
+                  }
+                  if (status.terminalError !== undefined) {
+                    const nowMs = yield* Clock.currentTimeMillis;
+                    terminalObservedAtMs ??= nowMs;
+                    // If the disk log already committed a terminal error/abort/blocked `turn/end`
+                    // for >4s while `dsh-acp` leaves `session/prompt` hung, cancel and settle cleanly.
+                    if (nowMs - terminalObservedAtMs >= 4_000) {
+                      const terminalError = status.terminalError;
+                      yield* runRuntimeCallbackAtGeneration(
+                        promptGeneration,
+                        Effect.gen(function* () {
+                          if (context.finalized || context.interrupted) return;
+                          yield* runtime.cancel.pipe(Effect.ignore);
+                          yield* Ref.set(runtimeRestartRequired, true);
+                          yield* terminalizeOpenForegroundTools(context, "failed");
+                          yield* finalizeTurn(
+                            context,
+                            "failed",
+                            makeProviderFailure({
+                              class: "provider_error",
+                              message: terminalError.message,
+                            }),
+                          );
+                        }),
+                      );
+                      return;
+                    }
+                  }
+                }
+              }).pipe(Effect.ignore, Effect.forkIn(sessionScope));
             }
             const compactSession = isCompactionMessage(turnInput.message)
               ? flavor.compactSession
@@ -11638,6 +11778,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     (candidate) =>
                       commitReplacementSession(rollbackInput.providerThread.appThreadId, candidate),
                   ).pipe(Effect.retry({ times: 1 }));
+                  const retiredNativeId =
+                    rollbackInput.providerThread.nativeThreadRef?.nativeId?.trim();
+                  const existingHistorical =
+                    rollbackInput.providerThread.nativeMetadata?.historicalNativeIds ?? [];
+                  const nextHistoricalNativeIds =
+                    retiredNativeId &&
+                    retiredNativeId !== replacement.sessionId &&
+                    !existingHistorical.includes(retiredNativeId)
+                      ? [...existingHistorical, retiredNativeId]
+                      : existingHistorical;
                   const now = yield* DateTime.now;
                   return {
                     providerThread: {
@@ -11651,6 +11801,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       nativeMetadata: {
                         ...rollbackInput.providerThread.nativeMetadata,
                         itemIdentityVersion: 2 as const,
+                        ...(nextHistoricalNativeIds.length > 0
+                          ? { historicalNativeIds: nextHistoricalNativeIds }
+                          : {}),
                       },
                       status: "idle" as const,
                       updatedAt: now,

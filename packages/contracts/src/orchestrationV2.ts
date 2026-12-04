@@ -1201,6 +1201,26 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   claudeAttachmentBudget: Schema.optional(
     Schema.Struct({ bytesUsed: NonNegativeInt, pagesUsed: NonNegativeInt }),
   ),
+  claudeFrozenPromptSeed: Schema.optional(
+    Schema.Struct({
+      prompt: Schema.optional(Schema.String),
+      hasOpenPreview: Schema.Boolean,
+      hasOpenDeviceSession: Schema.Boolean,
+      hasLinkedEnvironments: Schema.Boolean,
+    }),
+  ),
+  codexFrozenContextIntent: Schema.optional(
+    Schema.Struct({
+      prompt: Schema.String,
+      hasOpenPreview: Schema.Boolean,
+      hasOpenDeviceSession: Schema.Boolean,
+      hasLinkedEnvironments: Schema.Boolean,
+    }),
+  ),
+  openCodeFrozenInstructions: Schema.optional(Schema.String),
+  acpNotesDelivered: Schema.optional(Schema.Boolean),
+  acpFrozenRuntimeInstructions: Schema.optional(Schema.String),
+  historicalNativeIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
 });
 export type OrchestrationV2ProviderThreadNativeMetadata =
   typeof OrchestrationV2ProviderThreadNativeMetadata.Type;

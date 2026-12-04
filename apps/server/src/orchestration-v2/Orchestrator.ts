@@ -220,6 +220,9 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
+import { MemoryDaemonClient } from "../memory/MemoryDaemonClient.ts";
+import { buildRecallSessionId } from "../memory/TurnMemoryRecall.ts";
+import { resolveMemoryCallerScope } from "../memory/memoryScope.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@prismux/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1666,6 +1669,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
+  const memoryDaemonClient = yield* Effect.serviceOption(MemoryDaemonClient);
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
@@ -6093,6 +6097,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: transfer,
     });
+    // Best-effort: clone source session's frozen recall cache to the forked thread so Turn 1
+    // reuses the same prompt-cache prefix instead of injecting a brand-new recall block.
+    if (
+      Option.isSome(memoryDaemonClient) &&
+      memoryDaemonClient.value.isConfigured() &&
+      memoryDaemonClient.value.forkRecall !== undefined
+    ) {
+      const forkRecall = memoryDaemonClient.value.forkRecall;
+      const sourceBoundary = contextBoundaryOrdinal({
+        runs: sourceProjection.runs,
+        turnItems: sourceProjection.turnItems ?? [],
+      });
+      const sourceSessionId = buildRecallSessionId(sourceProjection.thread.id, sourceBoundary);
+      const identity = resolveMemoryCallerScope({
+        threadId: sourceProjection.thread.id,
+        threadTags: sourceProjection.thread.tags,
+        creationSource: sourceProjection.thread.creationSource,
+      });
+      yield* forkRecall({
+        sourceSessionId,
+        targetSessionId: command.targetThreadId,
+        callerScope: identity.callerScope,
+      }).pipe(Effect.ignore, Effect.forkDaemon);
+    }
   });
 
   const dispatchThreadMergeBack = Effect.fn("orchestrationV2.dispatch.threadMergeBack")(function* (
@@ -15916,6 +15944,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return { events: [], effects: [] };
           }
         }
+        // Collect all non-deleted delegated child threads so deleting a parent cascades cleanly
+        // to every subagent thread and triggers unified native session cleanup across all drivers.
+        const plannedThreadIds = new Set<ThreadId>([command.threadId, ...sideChatIds]);
+        const delegatedChildIds: Array<ThreadId> = [];
+        const collectDelegatedChildren = Effect.fn("Orchestrator.collectDelegatedChildren")(
+          function* (rootIds: ReadonlyArray<ThreadId>) {
+            const queue: Array<ThreadId> = [...rootIds];
+            while (queue.length > 0) {
+              const currentId = queue.shift()!;
+              const records = yield* projectionStore
+                .getThreadRecords(currentId, ["subagents"])
+                .pipe(Effect.option);
+              if (Option.isNone(records)) continue;
+              for (const task of records.value.subagents) {
+                const childId = task.childThreadId;
+                if (childId === null || plannedThreadIds.has(childId)) continue;
+                const childShell = yield* findThread(childId);
+                if (childShell === null || childShell.deletedAt !== null) continue;
+                plannedThreadIds.add(childId);
+                delegatedChildIds.push(childId);
+                queue.push(childId);
+              }
+            }
+          },
+        );
+        yield* collectDelegatedChildren([command.threadId, ...sideChatIds]);
+
         // The dispatch wrapper holds each side chat's lock, so none can commit after this plan.
         const plans = [
           yield* planDeletion(command),
@@ -15923,6 +15978,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             planDeletion({
               ...command,
               commandId: CommandId.make(`${command.commandId}:side-chat:${threadId}`),
+              threadId,
+            }),
+          )),
+          ...(yield* Effect.forEach(delegatedChildIds, (threadId) =>
+            planDeletion({
+              ...command,
+              commandId: CommandId.make(`${command.commandId}:subagent:${threadId}`),
               threadId,
             }),
           )),

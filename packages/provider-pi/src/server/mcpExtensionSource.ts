@@ -183,6 +183,7 @@ function createMcpClient(endpoint: string, token: string) {
       // (400). The worktree client in McpHttpServer tests sends the same
       // header; initialize itself does not require it.
       "mcp-protocol-version": PROTOCOL,
+      "prismux-tool-exposure": "gateway",
     };
     if (sessionId !== undefined) next["mcp-session-id"] = sessionId;
     return next;

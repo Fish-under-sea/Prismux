@@ -21,6 +21,7 @@ import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
+  withCodexAppServerClient,
 } from "../CodexProvider.ts";
 import { makeManagedServerProvider } from "@prismux/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@prismux/provider-core/server/instanceEnvironment";
@@ -28,6 +29,7 @@ import {
   type ProviderDriverCreateInput,
   type ProviderInstance,
 } from "@prismux/provider-core/server/driver";
+import { deleteCodexLocalSession } from "@prismux/provider-core/server/safeLocalSessionDelete";
 import { codexContinuationIdentity } from "./CodexHomeLayout.ts";
 import { withInstanceIdentity } from "@prismux/provider-core/server/instanceIdentity";
 import { HttpClient } from "effect/http";
@@ -307,6 +309,31 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     orchestrationAdapter,
     textGeneration,
     auth: runtime.auth.controller,
+    deleteNativeSession: Effect.fn("deleteManagedCodexNativeSession")(function* ({
+      cwd,
+      sessionId,
+    }) {
+      yield* resolveRuntime.pipe(
+        Effect.flatMap((effective) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const { client } = yield* withCodexAppServerClient({
+                binaryPath: effective.config.binaryPath,
+                homePath: effective.config.homePath,
+                launchArgs: effective.config.launchArgs,
+                cwd,
+                environment: effective.environment,
+              });
+              yield* client.request("thread/delete", { threadId: sessionId });
+            }),
+          ),
+        ),
+        Effect.timeout("10 seconds"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.orElseSucceed(() => undefined),
+      );
+      deleteCodexLocalSession(runtime.homeLayout.sharedHomePath, sessionId);
+    }),
     snapshotForCwd: (cwd: string) =>
       enabled
         ? resolveRuntime.pipe(
