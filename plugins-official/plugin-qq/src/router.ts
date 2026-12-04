@@ -4,6 +4,7 @@ import type {
   DispatchTaskArtifact,
   DispatchTaskCategory,
   DispatchThreadRequest,
+  InboundMediaAttachment,
   MemoryNamespace,
   MemoryQueryRequest,
   MemoryQueryResponse,
@@ -218,6 +219,7 @@ export interface QqInboundMessage {
   groupId?: string;
   rawMessage: string;
   segments?: OneBotMessageSegment[];
+  attachments?: InboundMediaAttachment[];
   botQqId?: string;
   senderNickname?: string;
   senderRole?: "owner" | "admin" | "member";
@@ -648,6 +650,8 @@ export class QqMessageRouter {
     const segments =
       message.segments ?? parseOneBotMessageSegments(message.rawMessage);
     const plainText = extractPlainTextFromSegments(segments);
+    const normalizedMessage: QqInboundMessage =
+      message.segments !== undefined ? message : { ...message, segments };
 
     if (message.messageType === "private") {
       const configuredOwner = this.config.ownerQqId.trim();
@@ -735,7 +739,7 @@ export class QqMessageRouter {
         intent,
         userId: message.userId,
         text: plainText,
-        message,
+        message: normalizedMessage,
         memoryPolicy,
         queryMemory: (query, opts) =>
           this.queryScopedMemory(callerScope, query, opts),
@@ -842,7 +846,7 @@ export class QqMessageRouter {
       text: plainText,
       mentionsBot,
       pacingDecision,
-      message,
+      message: normalizedMessage,
       memoryPolicy,
       queryMemory: (query, opts) =>
         this.queryScopedMemory(callerScope, query, opts),

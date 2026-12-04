@@ -11,6 +11,7 @@ import type {
   WslDistroInfo
 } from "./types.js";
 import { execWslBashScript } from "./wslExec.js";
+import { parseNeroNetStatusProbePayload } from "./winLaunch.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -264,37 +265,8 @@ export async function probeNeroNetStatusEndpoint(
         res.on("data", (c: Buffer) => chunks.push(c));
         res.on("end", () => {
           const statusCode = res.statusCode ?? 0;
-          try {
-            const raw = Buffer.concat(chunks).toString("utf8");
-            const parsed = JSON.parse(raw) as Record<string, unknown>;
-            const state = typeof parsed["state"] === "string" ? parsed["state"] : statusCode === 200 ? "ready" : "not_ready";
-            const reason = typeof parsed["reason"] === "string" ? parsed["reason"] : null;
-            const waitingForLogin = parsed["waitingForLogin"] === true;
-            const selfIdRaw = parsed["selfId"] ?? parsed["uin"] ?? parsed["botUin"];
-            const selfId =
-              typeof selfIdRaw === "string" || typeof selfIdRaw === "number"
-                ? String(selfIdRaw)
-                : null;
-            resolveProbe({
-              reachable: true,
-              ready: statusCode === 200 && !waitingForLogin,
-              waitingForLogin,
-              state,
-              reason,
-              selfId,
-              rawStatusCode: statusCode
-            });
-          } catch {
-            resolveProbe({
-              reachable: true,
-              ready: statusCode === 200,
-              waitingForLogin: false,
-              state: statusCode === 200 ? "ready" : `http_${statusCode}`,
-              reason: null,
-              selfId: null,
-              rawStatusCode: statusCode
-            });
-          }
+          const raw = Buffer.concat(chunks).toString("utf8");
+          resolveProbe(parseNeroNetStatusProbePayload(statusCode, raw));
         });
       }
     );

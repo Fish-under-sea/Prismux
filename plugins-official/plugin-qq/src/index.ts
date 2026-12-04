@@ -36,6 +36,15 @@ import {
   type GroupAtmosphereGuardConfig
 } from "./humanize.js";
 import {
+  extractQqInboundMedia,
+  extractVideoKeyframesWithFfmpeg,
+  QQ_MAX_FILE_BYTES,
+  QQ_MAX_IMAGE_BYTES,
+  sniffMimeFromBytes,
+  type ExtractQqInboundMediaOptions,
+  type ExtractQqInboundMediaResult
+} from "./mediaIngest.js";
+import {
   parseReportMarkdown,
   renderCustomHtmlCardPng,
   renderMarkdownReportCardPng,
@@ -574,16 +583,42 @@ export class QqPluginRuntime {
 
     this.chiefBridgeConnected = Boolean(options?.chiefHandler || chiefRequester);
 
-    // Unified Chief Secretary v5: ALL owner private messages route directly into the
-    // persistent Chief Main Thread (no legacy regex Draft-Only hijack bypass).
+    // Unified Chief Secretary v5: ALL owner private messages (including multimodal stickers,
+    // images, videos, and files) route directly into the persistent Chief Main Thread.
     const resolvedChiefHandler: QqChiefHandler | undefined =
       options?.chiefHandler ??
       (chiefRequester
         ? async (dispatchCtx) => {
+            const mediaStagingDir = this.pluginDataDir
+              ? join(this.pluginDataDir, "inbound-media")
+              : undefined;
+            const hasNonTextSegment = (dispatchCtx.message.segments ?? []).some(
+              (seg) => seg.type !== "text"
+            );
+            const extractedMedia =
+              hasNonTextSegment && dispatchCtx.message.isLoopback !== true
+                ? await extractQqInboundMedia({
+                    segments: dispatchCtx.message.segments ?? [],
+                    channel: "qq_private",
+                    bridge: this.wsBridge,
+                    capabilityAdapter: this.capabilityAdapter,
+                    stagingDir: mediaStagingDir
+                  }).catch(() => ({ attachments: [], mediaNotes: [] }))
+                : { attachments: [], mediaNotes: [] };
+            const combinedAttachments = [
+              ...(dispatchCtx.message.attachments ?? []),
+              ...extractedMedia.attachments
+            ];
+            const combinedMessage = [dispatchCtx.text, ...extractedMedia.mediaNotes]
+              .map((part) => part.trim())
+              .filter((part) => part.length > 0)
+              .join("\n");
+
             const chiefRes = await chiefRequester({
               callerScope: "owner_chief",
               channel: "qq_private",
-              message: dispatchCtx.text,
+              message: combinedMessage,
+              ...(combinedAttachments.length > 0 ? { attachments: combinedAttachments } : {}),
               senderId: dispatchCtx.userId,
               senderName: dispatchCtx.message.senderNickname,
               senderRole: "owner",
@@ -599,6 +634,9 @@ export class QqPluginRuntime {
               const probe = humanizeReplyText(chiefRes.reply, { stripMarkdown: false });
               if (probe.silent) return "";
               return chiefRes.reply.replace(/<(?:thinking|thought)>[\s\S]*?<\/(?:thinking|thought)>/gi, "").trim();
+            }
+            if (chiefRes.error?.includes("CHIEF_DISABLED")) {
+              return "";
             }
             this.ctx.logger.warn("Chief Secretary reply failed for QQ private message", {
               error: chiefRes.error ?? "empty_reply"
@@ -645,20 +683,45 @@ export class QqPluginRuntime {
               }
             }
 
+            const mediaStagingDir = this.pluginDataDir
+              ? join(this.pluginDataDir, "inbound-media")
+              : undefined;
+            const hasNonTextSegment = (groupCtx.message.segments ?? []).some(
+              (seg) => seg.type !== "text"
+            );
+            const extractedMedia =
+              !isLoopback && hasNonTextSegment
+                ? await extractQqInboundMedia({
+                    segments: groupCtx.message.segments ?? [],
+                    channel: "qq_group",
+                    groupId: groupCtx.groupId,
+                    bridge: this.wsBridge,
+                    capabilityAdapter: this.capabilityAdapter,
+                    stagingDir: mediaStagingDir
+                  }).catch(() => ({ attachments: [], mediaNotes: [] }))
+                : { attachments: [], mediaNotes: [] };
+            const groupBaseText = [groupCtx.text, ...extractedMedia.mediaNotes]
+              .map((part) => part.trim())
+              .filter((part) => part.length > 0)
+              .join("\n");
+
             const stickerHint =
               this.governance.features.enableStickerReply && this.stickerStore
                 ? this.stickerStore.buildPromptCatalog(groupCtx.callerScope, 12)
                 : "";
             const messageWithStickerHint =
               stickerHint.length > 0
-                ? `${groupCtx.text}\n\n[可选表情包标签列表，需要时可在回复末尾附 1 个 [STICKER:<id>]：\n${stickerHint}\n]`
-                : groupCtx.text;
+                ? `${groupBaseText}\n\n[可选表情包标签列表，需要时可在回复末尾附 1 个 [STICKER:<id>]：\n${stickerHint}\n]`
+                : groupBaseText;
 
             const chiefRes = await chiefRequester({
               callerScope: groupCtx.callerScope,
               channel: "qq_group",
               groupId: groupCtx.groupId,
               message: messageWithStickerHint,
+              ...(extractedMedia.attachments.length > 0
+                ? { attachments: extractedMedia.attachments }
+                : {}),
               senderId: groupCtx.userId,
               senderName: groupCtx.message.senderNickname,
               senderRole: groupCtx.message.senderRole ?? "member",
@@ -1396,6 +1459,27 @@ export class QqPluginRuntime {
     return this.controller.stopMode();
   }
 
+  async rebindBotAccount(options: { readonly confirm: boolean }) {
+    this.assertActive();
+    if (options?.confirm !== true) {
+      throw new Error("REBIND_CONFIRM_REQUIRED: 更换机器人账号需要二次确认 (confirm=true)。");
+    }
+    if (this.wsBridge !== null) {
+      const bridge = this.wsBridge;
+      this.wsBridge = null;
+      await bridge.close();
+    }
+    const result = await this.controller.rebindBotAccount({ confirm: true });
+    // 仅清除旧机器人 QQ 号，绝对保留 ownerQqId 主人白名单、授权群列表与 OneBot 令牌
+    if (this.config.botQqId) {
+      const { botQqId: _removed, ...restConfig } = this.config;
+      this.config = restConfig;
+      this.router.updateConfig(this.config);
+      savePersistedOneBotConfig(this.pluginDataDir, this.config);
+    }
+    return result;
+  }
+
   updateModeSettings(patch: Partial<QqModeRuntimeSettings>): QqModeRuntimeSettings {
     this.assertActive();
     return this.controller.updateSettings(patch);
@@ -1894,6 +1978,23 @@ export function applyWithOptions(
     }));
     ctx.registerRoute?.(
       "POST",
+      "/plugins/qq/rebind-bot",
+      async (body?: { confirm?: boolean }) => {
+        if (body?.confirm !== true) {
+          return {
+            statusCode: 400,
+            body: {
+              ok: false,
+              code: "REBIND_CONFIRM_REQUIRED",
+              error: "更换机器人账号需要二次确认，请传入 { confirm: true }。"
+            }
+          };
+        }
+        return runtime.rebindBotAccount({ confirm: true });
+      }
+    );
+    ctx.registerRoute?.(
+      "POST",
       "/plugins/qq/mode/restart",
       async (body?: { mode?: QqRuntimeMode }) => {
         await runtime.stopMode();
@@ -2247,3 +2348,13 @@ export function createQqPluginModule(options?: QqPluginRuntimeOptions): {
 export function apply(ctx: PluginContext): void {
   applyWithOptions(ctx);
 }
+
+export {
+  extractQqInboundMedia,
+  extractVideoKeyframesWithFfmpeg,
+  QQ_MAX_FILE_BYTES,
+  QQ_MAX_IMAGE_BYTES,
+  sniffMimeFromBytes,
+  type ExtractQqInboundMediaOptions,
+  type ExtractQqInboundMediaResult
+};

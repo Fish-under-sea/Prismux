@@ -275,19 +275,49 @@ export function analyzeAndTrimXvfbPng(pngBuffer: Buffer, marginPx = 24): XvfbPng
   };
 }
 
+export const VALID_WSL_DISPLAY_RE = /^(?:127\.0\.0\.1)?:\d{1,3}$/;
+
+export function sanitizeWslDisplay(display?: string): string {
+  const trimmed = display?.trim() ?? "";
+  return VALID_WSL_DISPLAY_RE.test(trimmed) ? trimmed : ":99";
+}
+
+function buildWslEffectiveDisplayLines(fallbackDisplay?: string): string[] {
+  const safeDisplay = sanitizeWslDisplay(fallbackDisplay);
+  return [
+    `export DISPLAY=${safeDisplay}`,
+    'WORKDIR="${HOME:-}/.prismux-qq-wsl"',
+    'if [ -n "${HOME:-}" ] && [ -f "${WORKDIR}/runtime/effective-display" ]; then',
+    '  PMX_EFF_DISP=$(tr -d \' \\r\\n\' < "${WORKDIR}/runtime/effective-display" 2>/dev/null || true)',
+    '  case "$PMX_EFF_DISP" in',
+    '    :[0-9]*|127.0.0.1:[0-9]*) export DISPLAY="$PMX_EFF_DISP" ;;',
+    "  esac",
+    "fi"
+  ];
+}
+
 export function buildWslXvfbBlankScreenDiagScript(): string {
   return [
+    'WORKDIR="${HOME:-}/.prismux-qq-wsl"',
+    "EFF_DISP=''",
+    'if [ -n "${HOME:-}" ] && [ -f "${WORKDIR}/runtime/effective-display" ]; then',
+    '  EFF_DISP=$(tr -d \' \\r\\n\' < "${WORKDIR}/runtime/effective-display" 2>/dev/null || true)',
+    "fi",
+    "XVFB_RUNNING=$(pgrep -x Xvfb >/dev/null 2>&1 && echo 1 || echo 0)",
     "QQ_BIN=$([ -x /opt/QQ/qq ] && echo /opt/QQ/qq || (command -v qq 2>/dev/null || true))",
     "MISSING_LIBS=''",
-    "if [ -n \"$QQ_BIN\" ] && command -v ldd >/dev/null 2>&1; then",
-    "  MISSING_LIBS=$(ldd \"$QQ_BIN\" 2>/dev/null | awk '/not found/{print $1}' | sort -u | paste -sd, - || true)",
+    'if [ -n "$QQ_BIN" ] && command -v ldd >/dev/null 2>&1; then',
+    '  MISSING_LIBS=$(ldd "$QQ_BIN" 2>/dev/null | awk \'/not found/{print $1}\' | sort -u | paste -sd, - || true)',
     "fi",
     "QQ_RUNNING=$(pgrep -f '/opt/QQ/qq' >/dev/null 2>&1 && echo 1 || echo 0)",
     "LAST_ERR=''",
-    "if [ -n \"${HOME:-}\" ] && [ -f \"$HOME/.prismux-qq-wsl/neronet/data/qq-output.log\" ]; then",
-    "  LAST_ERR=$(grep -iE 'error|cannot open shared object|failed|ENOENT|EACCES' \"$HOME/.prismux-qq-wsl/neronet/data/qq-output.log\" 2>/dev/null | tail -n 1 | tr '|' ' ' | cut -c1-180 || true)",
+    'if [ -n "${HOME:-}" ] && [ -f "${WORKDIR}/neronet/data/qq-output.log" ]; then',
+    '  LAST_ERR=$(grep -iE \'error|cannot open shared object|failed|ENOENT|EACCES|Missing X server\' "${WORKDIR}/neronet/data/qq-output.log" 2>/dev/null | tail -n 1 | tr \'|\' \' \' | cut -c1-180 || true)',
     "fi",
-    "printf '%s|%s|%s\\n' \"$QQ_RUNNING\" \"$MISSING_LIBS\" \"$LAST_ERR\""
+    'if [ -z "$LAST_ERR" ] && [ -n "${HOME:-}" ] && [ -f "${WORKDIR}/logs/xvfb.log" ]; then',
+    '  LAST_ERR=$(grep -iE \'error|failed|read-only|Cannot establish\' "${WORKDIR}/logs/xvfb.log" 2>/dev/null | tail -n 1 | tr \'|\' \' \' | cut -c1-180 || true)',
+    "fi",
+    'printf \'%s|%s|%s|%s|%s\\n\' "$QQ_RUNNING" "$MISSING_LIBS" "$LAST_ERR" "$EFF_DISP" "$XVFB_RUNNING"'
   ].join("\n");
 }
 
@@ -430,14 +460,13 @@ if ($proc -and $proc.MainWindowHandle -ne 0) {
 }
 
 export function buildWslXvfbQrCaptureScript(display = ":99"): string {
-  const safeDisplay = /^:\d{1,3}$/.test(display.trim()) ? display.trim() : ":99";
   return [
-    `export DISPLAY=${safeDisplay}`,
+    ...buildWslEffectiveDisplayLines(display),
     "if command -v import >/dev/null 2>&1; then",
     "  import -window root png:- | base64 -w 0",
     "elif command -v scrot >/dev/null 2>&1; then",
     "  TMP=$(mktemp /tmp/pmx-qq-qr-XXXXXX.png)",
-    "  scrot -o \"$TMP\" && base64 -w 0 \"$TMP\" && rm -f \"$TMP\"",
+    '  scrot -o "$TMP" && base64 -w 0 "$TMP" && rm -f "$TMP"',
     "else",
     "  echo 'NO_CAPTURE_TOOL'",
     "fi"
@@ -482,15 +511,21 @@ export async function captureWslXvfbQr(
           timeoutMs: 6_000
         });
         const line = diagRes.stdout.trim().split(/\r?\n/).pop() ?? "";
-        const [qqRunningRaw, missingLibsRaw, lastErrRaw] = line.split("|");
+        const [qqRunningRaw, missingLibsRaw, lastErrRaw, effDispRaw, xvfbRunningRaw] = line.split("|");
         const missingLibs = (missingLibsRaw ?? "").trim();
         const lastErr = (lastErrRaw ?? "").trim();
-        if (missingLibs.length > 0) {
+        const effDisp = (effDispRaw ?? "").trim();
+        if (xvfbRunningRaw === "0") {
+          diagMessage = lastErr
+            ? `WSL 虚拟屏 Xvfb 未在运行（${lastErr}），请查看日志或重新启动实例以自动启用 TCP 虚拟屏模式。`
+            : "WSL 虚拟屏 Xvfb 未在运行，请重新点击「启动实例」。";
+        } else if (missingLibs.length > 0) {
           diagMessage = `WSL 虚拟屏暂无画面：Linux QQ 缺少系统共享库（${missingLibs}），请点击顶部「补齐当前模式依赖」卡片重新一键补齐并重启实例。`;
         } else if (qqRunningRaw !== "1") {
+          const dispHint = effDisp ? `（DISPLAY=${effDisp}）` : "";
           diagMessage = lastErr
-            ? `WSL 虚拟屏暂无画面：Linux QQ 尚未正常运行（${lastErr}），请查看下方日志或重新启动实例。`
-            : "WSL 虚拟屏暂无画面：Linux QQ 进程尚未就绪，请先点击「启动实例」或等待几秒后再刷新。";
+            ? `WSL 虚拟屏暂无画面${dispHint}：Linux QQ 尚未正常运行（${lastErr}），请查看下方日志或重新启动实例。`
+            : `WSL 虚拟屏暂无画面${dispHint}：Linux QQ 进程尚未就绪，请先点击「启动实例」或等待几秒后再刷新。`;
         }
       } catch {
         // Keep friendly default waiting message
@@ -538,10 +573,8 @@ export function buildWslXvfbInteractScript(options: {
   y?: number;
   key?: string;
 }): string {
-  const safeDisplay =
-    options.display && /^:\d{1,3}$/.test(options.display.trim()) ? options.display.trim() : ":99";
   const lines = [
-    `export DISPLAY=${safeDisplay}`,
+    ...buildWslEffectiveDisplayLines(options.display),
     "unset WAYLAND_DISPLAY",
     "if ! command -v xdotool >/dev/null 2>&1; then",
     "  echo 'NO_XDOTOOL' >&2",

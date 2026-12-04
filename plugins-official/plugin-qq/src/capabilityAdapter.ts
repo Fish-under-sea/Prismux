@@ -493,4 +493,135 @@ export class OneBotCapabilityAdapter {
       .filter((u) => /^https?:\/\//i.test(u));
     return { ok: true, urls: Array.from(new Set(urls)) };
   }
+
+  async getImage(
+    bridge: OneBotActionCaller | null,
+    file: string
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    url?: string;
+    file?: string;
+    base64?: string;
+    fileName?: string;
+    fileSize?: number;
+    error?: string;
+  }> {
+    const res = await this.safeCall<Record<string, unknown>>(bridge, "get_image", { file }, 10_000);
+    if (!res.ok) {
+      return { ok: false, unsupported: res.unsupported, error: res.error };
+    }
+    const data = res.response?.data ?? {};
+    return {
+      ok: true,
+      url: typeof data["url"] === "string" ? data["url"] : undefined,
+      file: typeof data["file"] === "string" ? data["file"] : undefined,
+      base64: typeof data["base64"] === "string" ? data["base64"] : undefined,
+      fileName: typeof data["file_name"] === "string" ? data["file_name"] : undefined,
+      fileSize: typeof data["file_size"] === "number" ? data["file_size"] : undefined
+    };
+  }
+
+  async getFile(
+    bridge: OneBotActionCaller | null,
+    fileOrId: string
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    url?: string;
+    file?: string;
+    base64?: string;
+    fileName?: string;
+    fileSize?: number;
+    error?: string;
+  }> {
+    const res = await this.safeCall<Record<string, unknown>>(
+      bridge,
+      "get_file",
+      { file_id: fileOrId, file: fileOrId },
+      12_000
+    );
+    if (!res.ok) {
+      return { ok: false, unsupported: res.unsupported, error: res.error };
+    }
+    const data = res.response?.data ?? {};
+    return {
+      ok: true,
+      url: typeof data["url"] === "string" ? data["url"] : undefined,
+      file: typeof data["file"] === "string" ? data["file"] : undefined,
+      base64: typeof data["base64"] === "string" ? data["base64"] : undefined,
+      fileName: typeof data["file_name"] === "string" ? data["file_name"] : undefined,
+      fileSize: typeof data["file_size"] === "number" ? data["file_size"] : undefined
+    };
+  }
+
+  async getPrivateFileUrl(
+    bridge: OneBotActionCaller | null,
+    fileId: string
+  ): Promise<{ ok: boolean; unsupported?: boolean; url?: string; error?: string }> {
+    const res = await this.safeCall<Record<string, unknown>>(
+      bridge,
+      "get_private_file_url",
+      { file_id: fileId },
+      10_000
+    );
+    if (!res.ok) {
+      return { ok: false, unsupported: res.unsupported, error: res.error };
+    }
+    const data = res.response?.data ?? {};
+    return { ok: true, url: typeof data["url"] === "string" ? data["url"] : undefined };
+  }
+
+  async getGroupFileUrl(
+    bridge: OneBotActionCaller | null,
+    groupId: string,
+    fileId: string,
+    busid?: string
+  ): Promise<{ ok: boolean; unsupported?: boolean; url?: string; error?: string }> {
+    const res = await this.safeCall<Record<string, unknown>>(
+      bridge,
+      "get_group_file_url",
+      {
+        group_id: groupId,
+        file_id: fileId,
+        ...(busid ? { busid: Number.isFinite(Number(busid)) ? Number(busid) : busid } : {})
+      },
+      10_000
+    );
+    if (!res.ok) {
+      return { ok: false, unsupported: res.unsupported, error: res.error };
+    }
+    const data = res.response?.data ?? {};
+    return { ok: true, url: typeof data["url"] === "string" ? data["url"] : undefined };
+  }
+
+  async getRecord(
+    bridge: OneBotActionCaller | null,
+    file: string,
+    outFormat = "mp3"
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    url?: string;
+    file?: string;
+    base64?: string;
+    error?: string;
+  }> {
+    const res = await this.safeCall<Record<string, unknown>>(
+      bridge,
+      "get_record",
+      { file, out_format: outFormat },
+      10_000
+    );
+    if (!res.ok) {
+      return { ok: false, unsupported: res.unsupported, error: res.error };
+    }
+    const data = res.response?.data ?? {};
+    return {
+      ok: true,
+      url: typeof data["url"] === "string" ? data["url"] : undefined,
+      file: typeof data["file"] === "string" ? data["file"] : undefined,
+      base64: typeof data["base64"] === "string" ? data["base64"] : undefined
+    };
+  }
 }

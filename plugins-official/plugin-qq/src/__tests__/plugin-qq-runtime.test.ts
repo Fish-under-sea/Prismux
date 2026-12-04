@@ -333,7 +333,9 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     assert.ok(probeScript.includes('[ -n "${HOME:-}" ]'));
 
     const qrScript = buildWslXvfbQrCaptureScript(":99");
-    assert.ok(qrScript.startsWith("export DISPLAY=:99\nif command -v import"));
+    assert.ok(qrScript.startsWith("export DISPLAY=:99\n"));
+    assert.ok(qrScript.includes("${WORKDIR}/runtime/effective-display"));
+    assert.ok(qrScript.includes("if command -v import"));
   });
 
   test("executes WSL bash syntax checks and HOME/WORKDIR refusal guards when WSL is available", async (t) => {

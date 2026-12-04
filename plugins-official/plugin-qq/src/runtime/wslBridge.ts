@@ -5,6 +5,7 @@ import * as net from "node:net";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
 import type { NeroNetStatusProbe, QqRuntimeMode } from "./types.js";
+import { parseNeroNetStatusProbePayload } from "./winLaunch.js";
 import { buildWslWorkdirGuardLines, execWslBashScript, spawnWslStdioPipe } from "./wslExec.js";
 
 export const NERONET_WEBUI_DEFAULT_PORT = 5099;
@@ -18,6 +19,7 @@ export interface NeroNetMetadataReadResult {
   readonly initialPassword: string | null;
   readonly passwordChanged: boolean;
   readonly passwordFilePath: string | null;
+  readonly effectiveDisplay?: string | null;
 }
 
 export function buildWslTcpBridgeBashScript(targetPort: number): string {
@@ -251,6 +253,10 @@ export class WslWebUiProxy {
 
   getWslDistro(): string | null {
     return this.wslDistro;
+  }
+
+  isPreferWslTunnel(): boolean {
+    return this.preferWslTunnel;
   }
 
   private trackSocket(sock: net.Socket | Duplex): void {
@@ -647,39 +653,7 @@ export async function probeNeroNetStatusInsideWsl(
     const wrapper = JSON.parse(stdout.trim()) as { statusCode?: number; body?: string };
     const statusCode = typeof wrapper.statusCode === "number" ? wrapper.statusCode : 0;
     const raw = typeof wrapper.body === "string" ? wrapper.body : "";
-    try {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      const state =
-        typeof parsed["state"] === "string"
-          ? parsed["state"]
-          : statusCode === 200
-            ? "ready"
-            : "not_ready";
-      const reason = typeof parsed["reason"] === "string" ? parsed["reason"] : null;
-      const waitingForLogin = parsed["waitingForLogin"] === true;
-      const selfIdRaw = parsed["selfId"] ?? parsed["uin"] ?? parsed["botUin"];
-      const selfId =
-        typeof selfIdRaw === "string" || typeof selfIdRaw === "number" ? String(selfIdRaw) : null;
-      return {
-        reachable: statusCode > 0,
-        ready: statusCode === 200 && !waitingForLogin,
-        waitingForLogin,
-        state,
-        reason,
-        selfId,
-        rawStatusCode: statusCode > 0 ? statusCode : null
-      };
-    } catch {
-      return {
-        reachable: statusCode > 0,
-        ready: statusCode === 200,
-        waitingForLogin: false,
-        state: statusCode === 200 ? "ready" : `http_${statusCode}`,
-        reason: null,
-        selfId: null,
-        rawStatusCode: statusCode > 0 ? statusCode : null
-      };
-    }
+    return parseNeroNetStatusProbePayload(statusCode, raw);
   } catch {
     return {
       reachable: false,
@@ -716,7 +690,8 @@ export function buildWslNeroNetMetadataScript(): string {
     `const pwPath = path.join(dataDir, "webui-initial-password.txt");`,
     `const initialPassword = readTrim(pwPath);`,
     `const webuiJsonExists = fs.existsSync(path.join(cfgDir, "webui.json"));`,
-    `process.stdout.write(JSON.stringify({ webuiPort, botUin, localToken, initialPassword, passwordChanged: !initialPassword && webuiJsonExists, passwordFilePath: pwPath }));`
+    `const effectiveDisplay = readTrim(path.join(process.env.WORKDIR, "runtime", "effective-display"));`,
+    `process.stdout.write(JSON.stringify({ webuiPort, botUin, localToken, initialPassword, passwordChanged: !initialPassword && webuiJsonExists, passwordFilePath: pwPath, effectiveDisplay }));`
   ].join(" ");
   return [
     ...buildWslWorkdirGuardLines(),
@@ -852,6 +827,10 @@ export async function readNeroNetMetadataAndSecrets(options: {
         passwordFilePath:
           typeof parsed.passwordFilePath === "string" && parsed.passwordFilePath.trim()
             ? parsed.passwordFilePath.trim()
+            : null,
+        effectiveDisplay:
+          typeof parsed.effectiveDisplay === "string" && parsed.effectiveDisplay.trim()
+            ? parsed.effectiveDisplay.trim()
             : null
       };
     } catch {

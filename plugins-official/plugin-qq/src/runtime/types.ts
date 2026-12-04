@@ -162,6 +162,38 @@ export interface NeroNetStatusProbe {
   readonly reason: string | null;
   readonly selfId: string | null;
   readonly rawStatusCode: number | null;
+  readonly startupRejected?: boolean;
+  readonly errorCode?: string | null;
+  readonly detectedUin?: string | null;
+  readonly boundUin?: string | null;
+  readonly rawMessage?: string | null;
+}
+
+export interface QqAccountMismatchInfo {
+  readonly detected: boolean;
+  readonly boundUin?: string | null;
+  readonly detectedUin?: string | null;
+  readonly dataDir?: string | null;
+  readonly mode?: string | null;
+  readonly message: string;
+  readonly detectedAt: string;
+}
+
+export interface QqPortReassignmentInfo {
+  readonly name: string;
+  readonly originalPort: number;
+  readonly assignedPort: number;
+  readonly foreignProcess?: string | null;
+}
+
+export interface QqEffectiveRuntimeDiagnostics {
+  readonly activeMode: string;
+  readonly runningMode?: string | null;
+  readonly effectiveDataDir?: string | null;
+  readonly boundUin?: string | null;
+  readonly wslDistro?: string | null;
+  readonly effectiveDisplay?: string | null;
+  readonly portReassignments?: readonly QqPortReassignmentInfo[];
 }
 
 export interface NeroNetInstallProgress {
@@ -266,4 +298,6 @@ export interface QqControllerSnapshot {
   };
   readonly lastProvisionManualHint?: string | null;
   readonly webUiConsole?: QqWebUiConsoleInfo | null;
+  readonly accountMismatch?: QqAccountMismatchInfo | null;
+  readonly effectiveRuntimeDiagnostics?: QqEffectiveRuntimeDiagnostics | null;
 }
