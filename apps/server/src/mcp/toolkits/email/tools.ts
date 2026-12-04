@@ -6,6 +6,7 @@ import {
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as MemoryDaemonClient from "../../../memory/MemoryDaemonClient.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 export const EMAIL_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -16,6 +17,7 @@ export const EMAIL_TOOL_NAMES: ReadonlySet<string> = new Set([
 const sharedDependencies = [
   McpInvocationContext.McpInvocationContext,
   MemoryDaemonClient.MemoryDaemonClient,
+  ThreadManagementService.ThreadManagementService,
 ] as const;
 
 const shared = {

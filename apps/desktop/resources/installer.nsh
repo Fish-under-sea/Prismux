@@ -138,9 +138,7 @@
     FileWriteUTF16LE $R9 `  $$parentProc = if ($$parentPid -gt 4) { $$all | Where-Object { $$_.ProcessId -eq $$parentPid } | Select-Object -First 1 } else { $$null }$\r$\n`
     FileWriteUTF16LE $R9 `  $$parentInside = $$false$\r$\n`
     FileWriteUTF16LE $R9 `  if ($$parentProc) {$\r$\n`
-    FileWriteUTF16LE $R9 `    $$pExe = $$parentProc.ExecutablePath -and $$parentProc.ExecutablePath.StartsWith($$rootSlash, [System.StringComparison]::OrdinalIgnoreCase)$\r$\n`
-    FileWriteUTF16LE $R9 `    $$pCmd = Test-RefInstDir $$parentProc.CommandLine$\r$\n`
-    FileWriteUTF16LE $R9 `    $$parentInside = ($$pExe -or $$pCmd)$\r$\n`
+    FileWriteUTF16LE $R9 `    $$parentInside = [bool]($$parentProc.ExecutablePath -and $$parentProc.ExecutablePath.StartsWith($$rootSlash, [System.StringComparison]::OrdinalIgnoreCase))$\r$\n`
     FileWriteUTF16LE $R9 `  }$\r$\n`
     FileWriteUTF16LE $R9 `  $$exclude = New-Object 'System.Collections.Generic.HashSet[int]'$\r$\n`
     FileWriteUTF16LE $R9 `  [void]$$exclude.Add($$selfPid)$\r$\n`
@@ -152,7 +150,7 @@
     FileWriteUTF16LE $R9 `    if ($$id -le 4 -or $$exclude.Contains($$id)) { continue }$\r$\n`
     FileWriteUTF16LE $R9 `    $$stem = if ($$p.Name) { [IO.Path]::GetFileNameWithoutExtension($$p.Name).ToLowerInvariant() } else { '' }$\r$\n`
     FileWriteUTF16LE $R9 `    if ($$sysSkip -contains $$stem) { continue }$\r$\n`
-    FileWriteUTF16LE $R9 `    if ($$stem -eq 'au_' -or $$stem.StartsWith('uninstall')) { continue }$\r$\n`
+    FileWriteUTF16LE $R9 `    if ($$stem -eq 'au_' -or $$stem.StartsWith('uninstall') -or $$stem.StartsWith('old-uninstaller') -or $$stem.StartsWith('prismux-setup')) { continue }$\r$\n`
     FileWriteUTF16LE $R9 `    $$exeMatch = $$p.ExecutablePath -and $$p.ExecutablePath.StartsWith($$rootSlash, [System.StringComparison]::OrdinalIgnoreCase)$\r$\n`
     FileWriteUTF16LE $R9 `    $$cmdMatch = Test-RefInstDir $$p.CommandLine$\r$\n`
     FileWriteUTF16LE $R9 `    if ($$exeMatch -or $$cmdMatch) { $$targets += $$p }$\r$\n`
@@ -931,6 +929,97 @@
       ${EndIf}
       Pop $0
     FunctionEnd
+
+    ; Force the INSTFILES details ListView open before MUI_PAGE_INSTFILES is instantiated.
+    ShowInstDetails show
+    !define MUI_PAGE_CUSTOMFUNCTION_SHOW PmxInstFilesShow
+    Function PmxInstFilesShow
+      SetDetailsView show
+      SetDetailsPrint both
+      Push $0
+      Push $1
+      FindWindow $0 "#32770" "" $HWNDPARENT
+      ${If} $0 != 0
+        GetDlgItem $1 $0 1016
+        ${If} $1 != 0
+          ShowWindow $1 ${SW_SHOW}
+        ${EndIf}
+        GetDlgItem $1 $0 1027
+        ${If} $1 != 0
+          ShowWindow $1 ${SW_HIDE}
+        ${EndIf}
+      ${EndIf}
+      Pop $1
+      Pop $0
+    FunctionEnd
+  !macroend
+!else
+  ; Resilient uninstaller file removal: avoids un.atomicRMDir cross-drive Rename failures and
+  ; transient Defender/shell handle aborts that otherwise make uninstallOldVersion pop up
+  ; "Prismux cannot be closed" 5 times in a row. Always preserves portable $INSTDIR\data and
+  ; NEVER touches $PROFILE\.prismux.
+  !macro customRemoveFiles
+    ${If} "$INSTDIR" != ""
+    ${AndIf} "$INSTDIR" != "$PROFILE"
+    ${AndIf} "$INSTDIR" != "$PROFILE\.prismux"
+    ${AndIf} "$INSTDIR" != "$LOCALAPPDATA"
+      ${If} ${FileExists} "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+        Push $R1
+        Push $R2
+        !insertmacro PmxWriteCloseHelperScript
+        System::Call 'kernel32::GetCurrentProcessId() i .R2'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", t "$INSTDIR")'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", t "$R2")'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LOG_FILE", t "$PLUGINSDIR\pmx-uninst.log")'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_APP_EXE", t "${APP_EXECUTABLE_FILENAME}")'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LANG_ID", t "$LANGUAGE")'
+        nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action close`
+        Pop $R1
+        nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action drain`
+        Pop $R1
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", p 0)'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", p 0)'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LOG_FILE", p 0)'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_APP_EXE", p 0)'
+        System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LANG_ID", p 0)'
+        Pop $R2
+        Pop $R1
+      ${EndIf}
+
+      SetOutPath $TEMP
+      ; Retry deletion of known Prismux app payloads while preserving portable $INSTDIR\data.
+      Push $R3
+      StrCpy $R3 0
+      pmx_uninst_rm_loop:
+        IntOp $R3 $R3 + 1
+        Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+        Delete "$INSTDIR\Prismux.exe"
+        RMDir /r "$INSTDIR\resources"
+        RMDir /r "$INSTDIR\locales"
+        RMDir /r "$INSTDIR\swiftshader"
+        Delete "$INSTDIR\*.dll"
+        Delete "$INSTDIR\*.pak"
+        Delete "$INSTDIR\*.bin"
+        Delete "$INSTDIR\*.dat"
+        Delete "$INSTDIR\*.json"
+        Delete "$INSTDIR\LICENSE*"
+        Delete "$INSTDIR\LICENSES*"
+        ${IfNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+        ${AndIfNot} ${FileExists} "$INSTDIR\resources\app.asar"
+        ${AndIfNot} ${FileExists} "$INSTDIR\resources\server.asar"
+          Goto pmx_uninst_rm_done
+        ${EndIf}
+        ${If} $R3 < 6
+          Sleep 300
+          Goto pmx_uninst_rm_loop
+        ${EndIf}
+      pmx_uninst_rm_done:
+      Pop $R3
+      ${IfNot} ${FileExists} "$INSTDIR\data\*.*"
+        RMDir /r "$INSTDIR"
+      ${EndIf}
+      ClearErrors
+    ${EndIf}
   !macroend
 !endif
 

@@ -313,9 +313,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       cwd,
       sessionId,
     }) {
-      yield* resolveRuntime.pipe(
-        Effect.flatMap((effective) =>
-          Effect.scoped(
+      yield* Effect.scoped(
+        resolveRuntime.pipe(
+          Effect.flatMap((effective) =>
             Effect.gen(function* () {
               const { client } = yield* withCodexAppServerClient({
                 binaryPath: effective.config.binaryPath,
@@ -328,6 +328,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             }),
           ),
         ),
+      ).pipe(
         Effect.timeout("10 seconds"),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.orElseSucceed(() => undefined),

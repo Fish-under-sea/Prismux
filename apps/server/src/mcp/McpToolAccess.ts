@@ -424,6 +424,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenWithoutForgeAndSubagents,
   McpInvocationContext.hiddenWhileLinksOffAndSubagents,
   McpInvocationContext.chiefWorkspaceOnly,
+  McpInvocationContext.emailMcpOnly,
 ]);
 
 /**

@@ -6107,7 +6107,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const forkRecall = memoryDaemonClient.value.forkRecall;
       const sourceBoundary = contextBoundaryOrdinal({
         runs: sourceProjection.runs,
-        turnItems: sourceProjection.turnItems ?? [],
+        turnItems: [],
       });
       const sourceSessionId = buildRecallSessionId(sourceProjection.thread.id, sourceBoundary);
       const identity = resolveMemoryCallerScope({
@@ -6119,7 +6119,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         sourceSessionId,
         targetSessionId: command.targetThreadId,
         callerScope: identity.callerScope,
-      }).pipe(Effect.ignore, Effect.forkDaemon);
+      }).pipe(Effect.ignore, Effect.forkDetach);
     }
   });
 

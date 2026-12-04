@@ -55,6 +55,8 @@ import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ChiefCompletionBridge from "../chief/ChiefCompletionBridge.ts";
+import * as MemoryDaemonClient from "../memory/MemoryDaemonClient.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -2119,4 +2121,28 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ).toMatchObject({ tool: "preview_open", result: {} });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("registers EmailToolkit and ChiefChannelToolkit through McpToolAccess.routed without dying", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      expect(server).toBeDefined();
+    }),
+  ).pipe(
+    Effect.provide(
+      Layer.mergeAll(McpHttpServer.layerEmailToolkit, McpHttpServer.layerChiefChannelToolkit).pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mergeAll(
+            McpToolAccessTestkit.liveThreadsLayer,
+            Layer.mock(MemoryDaemonClient.MemoryDaemonClient)({ isConfigured: () => false }),
+            Layer.mock(ChiefCompletionBridge.ChiefCompletionBridge)({}),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          ),
+        ),
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
 );

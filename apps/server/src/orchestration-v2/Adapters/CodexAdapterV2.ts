@@ -2532,7 +2532,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           providerThread: OrchestrationV2ProviderThread,
         ): OrchestrationV2ProviderThread => {
           const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
-          if (nativeThreadId === undefined) return providerThread;
+          if (nativeThreadId === undefined || nativeThreadId === null) return providerThread;
           const frozenIntent = frozenContextIntentByThread.get(nativeThreadId);
           if (
             frozenIntent === undefined ||

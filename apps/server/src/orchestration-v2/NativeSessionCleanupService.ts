@@ -163,9 +163,9 @@ export const layer = Layer.effect(
           return /\b(?:EBUSY|EPERM|EACCES|ENOTEMPTY)\b/i.test(text);
         };
 
-        const runWithLockBackoff = (
-          operation: Effect.Effect<void, unknown>,
-        ): Effect.Effect<void, unknown> =>
+        const runWithLockBackoff = <E>(
+          operation: Effect.Effect<void, E>,
+        ): Effect.Effect<void, E | Cause.TimeoutError> =>
           Effect.gen(function* () {
             const backoffMs = [200, 500, 1_200] as const;
             for (let attempt = 0; attempt <= backoffMs.length; attempt += 1) {
@@ -180,8 +180,9 @@ export const layer = Layer.effect(
                 });
                 return;
               }
-              if (attempt < backoffMs.length && isRetryableFsLockError(exit.cause)) {
-                yield* Effect.sleep(`${backoffMs[attempt]} millis`);
+              const delayMs = backoffMs[attempt];
+              if (delayMs !== undefined && isRetryableFsLockError(exit.cause)) {
+                yield* Effect.sleep(`${delayMs} millis`);
                 continue;
               }
               return yield* Effect.failCause(exit.cause);
