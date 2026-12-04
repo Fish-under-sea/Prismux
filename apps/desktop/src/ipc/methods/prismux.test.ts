@@ -308,7 +308,7 @@ describe("Prismux installDownloadedUpdate security & lifecycle", () => {
     });
   });
 
-  it("stops managed processes, spawns verified NSIS installer, and schedules 150ms quit", async () => {
+  it("stops managed processes, destroys windows/tray, spawns verified NSIS installer with --updated, and schedules 150ms exit", async () => {
     await withTempUpdatesEnv(async ({ updatesDir }) => {
       const installerExe = NodePath.join(updatesDir, "Prismux-Setup-0.1.1-alpha.1-win-x64.exe");
       await NodeFSP.writeFile(installerExe, "MZ-verified-nsis-installer");
@@ -338,6 +338,10 @@ describe("Prismux installDownloadedUpdate security & lifecycle", () => {
               Effect.sync(() => {
                 events.push("stopManagedProcesses");
               }),
+            destroyWindowsAndTray: () =>
+              Effect.sync(() => {
+                events.push("destroyWindowsAndTray");
+              }),
             spawnInstaller: (filePath, args) => {
               events.push("spawnInstaller");
               spawnedCalls.push({ filePath, args });
@@ -357,12 +361,37 @@ describe("Prismux installDownloadedUpdate security & lifecycle", () => {
       assert.deepEqual(events, [
         "markQuitting:true",
         "stopManagedProcesses",
+        "destroyWindowsAndTray",
         "spawnInstaller",
         "scheduleQuit:150",
       ]);
       assert.equal(spawnedCalls.length, 1);
-      assert.deepEqual(spawnedCalls[0]?.args, ["/S"]);
+      assert.deepEqual(spawnedCalls[0]?.args, ["--updated", "/S"]);
       assert.deepEqual(quitDelays, [150]);
+
+      // Interactive upgrade (silent omitted) still passes --updated to NSIS
+      const interactiveArgs: Array<readonly string[]> = [];
+      await Effect.runPromise(
+        executePrismuxInstallDownloadedUpdate(
+          { filePath: installerExe, expectedSha256 },
+          {
+            platform: process.platform,
+            portableMode: false,
+            allowedUpdatesDirs: [updatesDir],
+            resolveAuthoritativeDownload: () =>
+              Effect.succeed({ downloadedFilePath: installerExe, downloadedSha256: expectedSha256 }),
+            showItemInFolder: () => {},
+            markQuitting: () => Effect.void,
+            stopManagedProcesses: () => Effect.void,
+            destroyWindowsAndTray: () => Effect.void,
+            spawnInstaller: (_filePath, args) => {
+              interactiveArgs.push(args);
+            },
+            scheduleQuit: () => Effect.void,
+          },
+        ),
+      );
+      assert.deepEqual(interactiveArgs, [["--updated"]]);
     });
   });
 

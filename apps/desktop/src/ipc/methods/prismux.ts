@@ -60,6 +60,36 @@ const WALLPAPER_FILE_FILTERS: readonly Electron.FileFilter[] = [
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 const INSTALLER_QUIT_DELAY_MS = 150;
+const INSTALLER_HARD_EXIT_FALLBACK_MS = 1_200;
+const RESOURCE_MONITOR_STOP_TIMEOUT_MS = 1_500;
+
+function stopScopedResourceMonitorProcesses(
+  installRoot: string,
+  platform: NodeJS.Platform,
+): Promise<void> {
+  if (platform !== "win32" || installRoot.trim().length === 0) {
+    return Promise.resolve();
+  }
+  const normalizedRoot = `${NodePath.resolve(installRoot).replace(/[\\/]+$/, "")}\\`;
+  const psScript =
+    "if(-not $env:PRISMUX_APP_ROOT){exit 0};" +
+    "$r=$env:PRISMUX_APP_ROOT;" +
+    "Get-CimInstance Win32_Process -Filter \"Name='prismux-resource-monitor.exe'\" -EA 0 | " +
+    "Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($r,'OrdinalIgnoreCase') } | " +
+    "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -EA 0 }";
+  return new Promise((resolveStop) => {
+    NodeChildProcess.execFile(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", psScript],
+      {
+        env: { ...process.env, PRISMUX_APP_ROOT: normalizedRoot },
+        timeout: RESOURCE_MONITOR_STOP_TIMEOUT_MS,
+        windowsHide: true,
+      },
+      () => resolveStop(),
+    );
+  });
+}
 
 export class PrismuxInvalidUpdateFeedUrlError extends Schema.TaggedError<PrismuxInvalidUpdateFeedUrlError>()(
   "PrismuxInvalidUpdateFeedUrlError",
@@ -219,6 +249,7 @@ export interface PrismuxInstallDownloadedUpdateDeps {
   readonly resolveAuthoritativeDownload: () => Effect.Effect<PrismuxAuthoritativeDownloadedUpdate | null>;
   readonly showItemInFolder: (filePath: string) => void;
   readonly stopManagedProcesses: () => Effect.Effect<void>;
+  readonly destroyWindowsAndTray?: () => Effect.Effect<void>;
   readonly spawnInstaller: (filePath: string, args: readonly string[]) => void;
   readonly scheduleQuit: (delayMs: number) => Effect.Effect<void>;
   readonly markQuitting: (quitting: boolean) => Effect.Effect<void>;
@@ -471,8 +502,12 @@ export const executePrismuxInstallDownloadedUpdate = Effect.fn(
 
   yield* deps.markQuitting(true);
   yield* deps.stopManagedProcesses();
+  if (deps.destroyWindowsAndTray !== undefined) {
+    yield* deps.destroyWindowsAndTray();
+  }
 
-  const installerArgs = request.silent === true ? ["/S"] : [];
+  // 始终传递 --updated（静默安装同时附加 /S），确保 NSIS 升级阶段走无阻塞退出与覆盖路径
+  const installerArgs = request.silent === true ? ["--updated", "/S"] : ["--updated"];
   const launched = yield* Effect.try({
     try: () => {
       deps.spawnInstaller(realFilePath, installerArgs);
@@ -586,6 +621,7 @@ export const installPrismuxDownloadedUpdate = DesktopIpc.makeIpcMethod({
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
     const daemonService = yield* PrismuxDaemonService.PrismuxDaemonService;
     const electronApp = yield* ElectronApp.ElectronApp;
+    const electronWindow = yield* ElectronWindow.ElectronWindow;
     const executablePath = yield* HostProcess.ExecutablePath;
     const hostEnv = yield* HostProcess.Environment;
 
@@ -595,6 +631,7 @@ export const installPrismuxDownloadedUpdate = DesktopIpc.makeIpcMethod({
       executablePath,
       env: hostEnv,
     });
+    const appInstallRoot = NodePath.dirname(NodePath.resolve(executablePath));
 
     return yield* executePrismuxInstallDownloadedUpdate(request, {
       platform: environment.platform,
@@ -622,6 +659,17 @@ export const installPrismuxDownloadedUpdate = DesktopIpc.makeIpcMethod({
           ],
           { concurrency: "unbounded", discard: true },
         );
+        // 清理仍附着在安装目录内的 resource-monitor 残余进程，释放二进制文件锁
+        yield* Effect.promise(() =>
+          stopScopedResourceMonitorProcesses(appInstallRoot, environment.platform),
+        ).pipe(Effect.ignore);
+      }),
+      destroyWindowsAndTray: Effect.fn("desktop.ipc.prismux.destroyWindowsAndTray")(function* () {
+        // 显式销毁系统托盘与全部 BrowserWindow，彻底避开 minimizeOnClose 关闭拦截
+        yield* Effect.sync(() => {
+          destroySharedPrismuxTrayController();
+        });
+        yield* electronWindow.destroyAll.pipe(Effect.ignore);
       }),
       spawnInstaller: (filePath, args) => {
         const child = NodeChildProcess.spawn(filePath, [...args], {
@@ -631,10 +679,23 @@ export const installPrismuxDownloadedUpdate = DesktopIpc.makeIpcMethod({
         child.unref();
       },
       scheduleQuit: (delayMs) =>
-        Effect.sleep(`${delayMs} millis`).pipe(
-          Effect.andThen(electronApp.quit),
-          Effect.forkDetach,
-          Effect.asVoid,
+        Effect.all(
+          [
+            Effect.sleep(`${delayMs} millis`).pipe(
+              Effect.andThen(electronApp.exit(0)),
+              Effect.forkDetach,
+            ),
+            // 1200ms 硬兜底：若 Electron 退出事件链被原生句柄阻塞，直接退出进程释放全部 EXE/ASAR/DLL 句柄
+            Effect.sleep(`${INSTALLER_HARD_EXIT_FALLBACK_MS} millis`).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  process.exit(0);
+                }),
+              ),
+              Effect.forkDetach,
+            ),
+          ],
+          { concurrency: "unbounded", discard: true },
         ),
     });
   }),

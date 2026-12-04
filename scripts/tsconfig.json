@@ -13,6 +13,7 @@
     "build-release-packages.ts",
     "pack-plugin.ts",
     "publish-gitee-release.ts",
+    "publish-gitee-release.test.ts",
     "release-all.ts",
     "rename-brand.ts"
   ]

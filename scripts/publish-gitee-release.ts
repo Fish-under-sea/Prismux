@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -11,7 +12,7 @@ import {
 } from 'node:fs';
 import * as https from 'node:https';
 import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import {
@@ -657,6 +658,362 @@ export function ensureSplitVolumesSha256Sums(
   };
 }
 
+export interface CreateGiteeSplitVolumesOptions {
+  readonly splitDir?: string;
+  readonly volumeSize?: string;
+  readonly installerFilename?: string;
+  readonly sevenZipPath?: string;
+  readonly cleanExisting?: boolean;
+}
+
+export interface CreateGiteeSplitVolumesResult {
+  readonly splitDir: string;
+  readonly installerFilename: string;
+  readonly firstVolumePath: string;
+  readonly volumes: readonly string[];
+  readonly entryPath: string;
+  readonly sumsPath: string | null;
+}
+
+const WINDOWS_RESERVED_FILENAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+const FORBIDDEN_FILENAME_CHARS_RE = /[:*?"<>|]/;
+const TRAILING_DOT_OR_SPACE_RE = /[. ]$/;
+const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+
+function decodeSevenZipOutput(raw: Buffer | Uint8Array | string | null | undefined): string {
+  if (raw === null || raw === undefined) {
+    return '';
+  }
+  let text: string;
+  if (typeof raw === 'string') {
+    text = raw;
+  } else {
+    let bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+      bytes = bytes.subarray(3);
+    }
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      try {
+        text = new TextDecoder('gb18030', { fatal: false }).decode(bytes);
+      } catch {
+        text = Buffer.from(bytes).toString('utf8');
+      }
+    }
+  }
+  return text
+    .replace(ANSI_ESCAPE_RE, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+}
+
+/**
+ * 解析本机可用的 7-Zip 可执行文件路径（优先显式参数 / 环境变量 / 内置 7za.exe / 系统安装路径 / PATH）。
+ */
+export function resolveSevenZipExecutable(
+  explicitPath?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const candidates: string[] = [];
+  if (explicitPath && explicitPath.trim().length > 0) {
+    candidates.push(resolve(explicitPath.trim()));
+  }
+  const envPrismux7za = env['PRISMUX_7ZA_PATH']?.trim();
+  if (envPrismux7za) {
+    candidates.push(resolve(envPrismux7za));
+  }
+  const envSevenZip = env['SEVEN_ZIP_PATH']?.trim();
+  if (envSevenZip) {
+    candidates.push(resolve(envSevenZip));
+  }
+
+  const here = dirname(fileURLToPath(import.meta.url));
+  const repoRoot = resolve(here, '..');
+  if (process.platform === 'win32') {
+    candidates.push(
+      join(repoRoot, 'apps', 'desktop', 'prod-resources', 'tools', '7za.exe'),
+      join(repoRoot, 'resources', 'tools', '7za.exe'),
+      'C:\\Program Files\\7-Zip\\7z.exe',
+      'C:\\Program Files (x86)\\7-Zip\\7z.exe',
+    );
+  } else {
+    candidates.push(
+      join(repoRoot, 'resources', 'tools', '7za'),
+      '/usr/bin/7z',
+      '/usr/bin/7za',
+      '/usr/local/bin/7z',
+      '/opt/homebrew/bin/7z',
+    );
+  }
+
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(candidate) && statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // 忽略无权访问路径
+    }
+  }
+
+  for (const cmd of process.platform === 'win32' ? ['7z.exe', '7za.exe', '7z', '7za'] : ['7z', '7za']) {
+    try {
+      execFileSync(cmd, ['i'], { stdio: 'ignore', windowsHide: true, timeout: 5_000 });
+      return cmd;
+    } catch {
+      // 尝试下一个命令
+    }
+  }
+
+  throw new Error(
+    'Missing 7-Zip executable (7z / 7za): install 7-Zip or set PRISMUX_7ZA_PATH / SEVEN_ZIP_PATH.',
+  );
+}
+
+/**
+ * 强校验 `7z l -slt` 输出文本：断言归档内仅包含 1 个扁平 `.exe` 文件条目
+ * （严禁任何目录前缀 `/` / `\`、`..`、多条目、目录、软硬链接或加密条目）。
+ */
+export function parseAndAssertFlat7zSltOutput(sltStdout: string): { readonly entryPath: string } {
+  const normalized = sltStdout.replace(/\r\n?/g, '\n');
+  const lines = normalized.split('\n');
+  const sepIdx = lines.findIndex((line) => line.trim() === '----------');
+  if (sepIdx === -1) {
+    throw new Error('7z l -slt output is missing the entry separator (----------).');
+  }
+
+  const entries: Array<Map<string, string>> = [];
+  let current = new Map<string, string>();
+  const flushCurrent = (): void => {
+    if (current.size > 0) {
+      entries.push(current);
+      current = new Map<string, string>();
+    }
+  };
+
+  for (let i = sepIdx + 1; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    if (line.trim().length === 0) {
+      flushCurrent();
+      continue;
+    }
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) {
+      continue;
+    }
+    const key = line.slice(0, eqIdx).trim().toLowerCase();
+    const value = line.slice(eqIdx + 1).trim();
+    if (key === 'path' && current.has('path')) {
+      flushCurrent();
+    }
+    current.set(key, value);
+  }
+  flushCurrent();
+
+  const pathEntries = entries.filter((entry) => entry.has('path'));
+  if (pathEntries.length !== 1) {
+    throw new Error(
+      `Gitee split 7z archive must contain exactly 1 flat .exe entry, found ${pathEntries.length}.`,
+    );
+  }
+
+  const entry = pathEntries[0]!;
+  const entryPath = entry.get('path') ?? '';
+  if (entryPath.length === 0) {
+    throw new Error('Gitee split 7z archive entry has an empty Path.');
+  }
+  if (entry.get('folder') === '+') {
+    throw new Error(`Gitee split 7z archive entry "${entryPath}" must not be a directory.`);
+  }
+  if (entry.get('encrypted') === '+') {
+    throw new Error(`Gitee split 7z archive entry "${entryPath}" must not be encrypted.`);
+  }
+  if (
+    (entry.get('symbolic link') ?? '').length > 0 ||
+    (entry.get('hard link') ?? '').length > 0 ||
+    (entry.get('alternate streams') ?? '').length > 0
+  ) {
+    throw new Error(
+      `Gitee split 7z archive entry "${entryPath}" contains forbidden symlink, hardlink, or alternate stream.`,
+    );
+  }
+
+  const attrs = entry.get('attributes') ?? '';
+  const mode = entry.get('mode') ?? '';
+  for (const token of attrs.split(/\s+/).filter(Boolean)) {
+    if (/^[-dlbcp]/i.test(token)) {
+      if (/^[dlbcp]/i.test(token)) {
+        throw new Error(
+          `Gitee split 7z archive entry "${entryPath}" has forbidden POSIX attributes "${attrs}".`,
+        );
+      }
+    } else if (/[DL]/i.test(token)) {
+      throw new Error(
+        `Gitee split 7z archive entry "${entryPath}" has forbidden Windows attributes "${attrs}".`,
+      );
+    }
+  }
+  if (mode.length > 0 && /^[dlbcp]/i.test(mode)) {
+    throw new Error(`Gitee split 7z archive entry "${entryPath}" has forbidden mode "${mode}".`);
+  }
+
+  if (entryPath.includes('/') || entryPath.includes('\\') || entryPath.includes('..')) {
+    throw new Error(
+      `Gitee split 7z archive entry "${entryPath}" is NOT flat (contains path prefix or traversal). Repack with cwd set to releaseDir and a bare installer filename.`,
+    );
+  }
+  if (
+    entryPath.includes('\0') ||
+    isAbsolute(entryPath) ||
+    FORBIDDEN_FILENAME_CHARS_RE.test(entryPath) ||
+    TRAILING_DOT_OR_SPACE_RE.test(entryPath) ||
+    WINDOWS_RESERVED_FILENAME_RE.test(entryPath)
+  ) {
+    throw new Error(`Gitee split 7z archive entry "${entryPath}" is not a safe flat filename.`);
+  }
+  if (!entryPath.toLowerCase().endsWith('.exe')) {
+    throw new Error(`Gitee split 7z archive entry "${entryPath}" must be a .exe installer.`);
+  }
+
+  return { entryPath };
+}
+
+/**
+ * 强门禁：对 `.7z.001` 首卷执行 `7z l -slt`，断言归档内仅包含 1 个无 `/`、无 `\`、无 `..` 的扁平 `.exe` 条目。
+ */
+export function assertFlat7zSplitArchive(
+  firstVolumePath: string,
+  sevenZipPath?: string,
+): { readonly entryPath: string } {
+  const resolvedFirst = resolve(firstVolumePath);
+  if (!existsSync(resolvedFirst) || !statSync(resolvedFirst).isFile()) {
+    throw new Error(`Split 7z first volume not found: ${resolvedFirst}`);
+  }
+  const sevenZip = resolveSevenZipExecutable(sevenZipPath);
+  const rawOutput = execFileSync(sevenZip, ['l', '-slt', resolvedFirst], {
+    windowsHide: true,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const sltStdout = decodeSevenZipOutput(rawOutput);
+  return parseAndAssertFlat7zSltOutput(sltStdout);
+}
+
+/**
+ * 在 `cwd: releaseDir` 下以纯裸文件名执行 `7z a -t7z -mx=0 -v80m <outDir>/<installer>.7z <installerFilename>`，
+ * 严禁把 `.work\release-*\` 等父目录路径带入归档，并在打包后立即通过 `assertFlat7zSplitArchive` 强校验。
+ */
+export function createGiteeSplitVolumes(
+  releaseDir: string,
+  version: string,
+  options: CreateGiteeSplitVolumesOptions = {},
+): CreateGiteeSplitVolumesResult {
+  const resolvedReleaseDir = resolve(releaseDir);
+  if (!existsSync(resolvedReleaseDir) || !statSync(resolvedReleaseDir).isDirectory()) {
+    throw new Error(`Release directory does not exist: ${resolvedReleaseDir}`);
+  }
+
+  const normalizedVersion = version.trim().replace(/^v/i, '');
+  const splitDir = resolve(options.splitDir ?? join(resolvedReleaseDir, '.gitee-split'));
+  const volumeSize = (options.volumeSize ?? '80m').trim();
+  if (!/^\d+[bkmg]$/i.test(volumeSize)) {
+    throw new Error(`Invalid 7z split volumeSize "${volumeSize}" (expected e.g. "80m").`);
+  }
+
+  let installerFilename: string;
+  if (options.installerFilename !== undefined) {
+    const candidate = options.installerFilename.trim();
+    if (
+      candidate.length === 0 ||
+      candidate.includes('/') ||
+      candidate.includes('\\') ||
+      candidate.includes('..') ||
+      !candidate.toLowerCase().endsWith('.exe')
+    ) {
+      throw new Error(
+        `installerFilename must be a bare .exe filename inside releaseDir, got "${options.installerFilename}".`,
+      );
+    }
+    const fullExePath = join(resolvedReleaseDir, candidate);
+    if (!existsSync(fullExePath) || !statSync(fullExePath).isFile()) {
+      throw new Error(`Installer file not found in releaseDir: ${fullExePath}`);
+    }
+    installerFilename = candidate;
+  } else {
+    const exeFiles = readdirSync(resolvedReleaseDir)
+      .filter(
+        (name) =>
+          name.toLowerCase().endsWith('.exe') &&
+          statSync(join(resolvedReleaseDir, name)).isFile(),
+      )
+      .sort((a, b) => a.localeCompare(b));
+    if (exeFiles.length === 0) {
+      throw new Error(`No .exe installer found in release directory: ${resolvedReleaseDir}`);
+    }
+    const versionMatched =
+      normalizedVersion.length > 0
+        ? exeFiles.find((name) =>
+            name.toLowerCase().includes(normalizedVersion.toLowerCase()),
+          )
+        : undefined;
+    installerFilename = versionMatched ?? exeFiles[0]!;
+  }
+
+  const sevenZip = resolveSevenZipExecutable(options.sevenZipPath);
+  mkdirSync(splitDir, { recursive: true });
+  if (options.cleanExisting !== false) {
+    for (const existing of readdirSync(splitDir)) {
+      if (/\.7z\.\d{3}$/i.test(existing) || existing.toLowerCase().endsWith('.7z')) {
+        rmSync(join(splitDir, existing), { force: true });
+      }
+    }
+  }
+
+  const archiveBasePath = join(splitDir, `${installerFilename}.7z`);
+  execFileSync(
+    sevenZip,
+    ['a', '-t7z', '-mx=0', `-v${volumeSize}`, archiveBasePath, installerFilename],
+    {
+      cwd: resolvedReleaseDir,
+      stdio: 'pipe',
+      windowsHide: true,
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
+
+  const prefixLower = `${installerFilename}.7z.`.toLowerCase();
+  const volumeNames = readdirSync(splitDir)
+    .filter(
+      (name) =>
+        name.toLowerCase().startsWith(prefixLower) &&
+        /\.7z\.\d{3}$/i.test(name) &&
+        statSync(join(splitDir, name)).isFile(),
+    )
+    .sort((a, b) => a.localeCompare(b));
+
+  const firstName = volumeNames.find((name) => /\.7z\.001$/i.test(name));
+  if (!firstName || volumeNames.length === 0) {
+    throw new Error(
+      `7-Zip finished without producing ${installerFilename}.7z.001 in ${splitDir}.`,
+    );
+  }
+
+  const firstVolumePath = join(splitDir, firstName);
+  const { entryPath } = assertFlat7zSplitArchive(firstVolumePath, sevenZip);
+  const sumsResult = ensureSplitVolumesSha256Sums(resolvedReleaseDir, normalizedVersion || version, {
+    splitDir,
+  });
+
+  return {
+    splitDir,
+    installerFilename,
+    firstVolumePath,
+    volumes: volumeNames.map((name) => join(splitDir, name)),
+    entryPath,
+    sumsPath: sumsResult?.sumsPath ?? null,
+  };
+}
+
 /**
  * Validates that a consolidated software `SHA256SUMS` file covers the installer
  * `.exe` hash as well as every `.exe.7z.001..N` split volume present in `splitVolumeNames`.
@@ -799,12 +1156,43 @@ export async function publishGiteeRelease(options: {
     }
   }
 
-  const splitSumsResult = ensureSplitVolumesSha256Sums(releaseDir, version);
+  const splitDir = join(releaseDir, '.gitee-split');
+  const existingSplitParts =
+    existsSync(splitDir) && statSync(splitDir).isDirectory()
+      ? readdirSync(splitDir)
+          .filter(
+            (name) => /\.7z\.\d{3}$/i.test(name) && statSync(join(splitDir, name)).isFile(),
+          )
+          .sort((a, b) => a.localeCompare(b))
+      : [];
+  const hasOversizedExe = readdirSync(releaseDir).some((name) => {
+    if (!name.toLowerCase().endsWith('.exe')) return false;
+    const full = join(releaseDir, name);
+    return statSync(full).isFile() && statSync(full).size > GITEE_MAX_ASSET_BYTES;
+  });
+  if (existingSplitParts.length === 0 && hasOversizedExe) {
+    console.log(
+      `Installer exceeds 100 MB Gitee limit; creating flat 80m 7z split volumes in ${splitDir}...`,
+    );
+    createGiteeSplitVolumes(releaseDir, version, { splitDir });
+  }
+
+  const splitSumsResult = ensureSplitVolumesSha256Sums(releaseDir, version, { splitDir });
   if (splitSumsResult) {
     assertSplitSha256SumsCoversAllVolumes(
       readFileSync(splitSumsResult.sumsPath, 'utf8'),
       splitSumsResult.splitVolumes.map((vol) => vol.filename),
     );
+    const firstVolume = splitSumsResult.splitVolumes.find((vol) =>
+      /\.7z\.001$/i.test(vol.filename),
+    );
+    if (!firstVolume) {
+      throw new Error(
+        `Missing .7z.001 first volume in ${splitDir}; aborting Gitee release upload.`,
+      );
+    }
+    const verifiedArchive = assertFlat7zSplitArchive(join(splitDir, firstVolume.filename));
+    console.log(`Verified flat Gitee 7z split archive entry: ${verifiedArchive.entryPath}`);
   }
 
   const artifacts = collectReleaseArtifactFiles(releaseDir, {
@@ -813,6 +1201,13 @@ export async function publishGiteeRelease(options: {
   });
   if (artifacts.length === 0) {
     throw new Error(`No release artifacts found in ${releaseDir}`);
+  }
+
+  // Defense-in-depth gate: verify every .7z.001 volume scheduled for upload is strictly flat.
+  for (const filePath of artifacts) {
+    if (/\.7z\.001$/i.test(basename(filePath))) {
+      assertFlat7zSplitArchive(filePath);
+    }
   }
 
   for (const filePath of artifacts) {

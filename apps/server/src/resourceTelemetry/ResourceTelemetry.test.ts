@@ -442,13 +442,80 @@ describe("ResourceTelemetry", () => {
         lowPowerMode: false,
         batteryPercent: null,
         isCharging: null,
+        idleSeconds: 75,
+        locked: false,
       },
       updatedAt,
+      {
+        osName: "Windows",
+        osVersion: "11",
+        arch: "x86_64",
+        cpuBrand: "CPU",
+        physicalCores: 8,
+        logicalCores: 16,
+        totalMemoryBytes: 32 * 1024 ** 3,
+        usedMemoryBytes: 12 * 1024 ** 3,
+        uptimeSeconds: 1000,
+        temperatureCelsius: 64.0,
+        temperatureSource: "gpu",
+        gpuTemperatureCelsius: 64.0,
+      },
     );
     expect(nativeOnly.onBattery).toBe("false");
     expect(nativeOnly.lowPowerMode).toBe("false");
     expect(nativeOnly.batteryPercent).toBeNull();
     expect(nativeOnly.isCharging).toBe("unknown");
+    expect(nativeOnly.idleSeconds).toBe(75);
+    expect(nativeOnly.idle).toBe("true");
+    expect(nativeOnly.locked).toBe("false");
+    expect(nativeOnly.thermalState).toBe("nominal");
+  });
+
+  it("derives thermalState thresholds from temperatureCelsius when OS thermal state is unknown", () => {
+    expect(ResourceTelemetry.deriveThermalStateFromTemperature(null)).toBe("unknown");
+    expect(ResourceTelemetry.deriveThermalStateFromTemperature(undefined)).toBe("unknown");
+    expect(ResourceTelemetry.deriveThermalStateFromTemperature(69.9)).toBe("nominal");
+    expect(ResourceTelemetry.deriveThermalStateFromTemperature(70.0)).toBe("fair");
+    expect(ResourceTelemetry.deriveThermalStateFromTemperature(81.9)).toBe("fair");
+    expect(ResourceTelemetry.deriveThermalStateFromTemperature(82.0)).toBe("serious");
+    expect(ResourceTelemetry.deriveThermalStateFromTemperature(91.9)).toBe("serious");
+    expect(ResourceTelemetry.deriveThermalStateFromTemperature(92.0)).toBe("critical");
+
+    // Stale desktop snapshot yields to native idle/locked while preserving explicit desktop thermalState when known
+    const updatedAt = DateTime.makeUnsafe(8_000);
+    const staleDesktop = {
+      ...desktopSnapshot(1_000).power,
+      idle: "false" as const,
+      idleSeconds: 2,
+      locked: "false" as const,
+      thermalState: "unknown" as const,
+      stale: true,
+    };
+    const merged = ResourceTelemetry.mergeHostPowerSnapshot(
+      Option.some(staleDesktop),
+      {
+        idleSeconds: 15,
+        locked: true,
+      },
+      updatedAt,
+      {
+        osName: "Windows",
+        osVersion: "11",
+        arch: "x86_64",
+        cpuBrand: "CPU",
+        physicalCores: 8,
+        logicalCores: 16,
+        totalMemoryBytes: 32 * 1024 ** 3,
+        usedMemoryBytes: 12 * 1024 ** 3,
+        uptimeSeconds: 1000,
+        temperatureCelsius: 84.5,
+        temperatureSource: "acpi",
+      },
+    );
+    expect(merged.idleSeconds).toBe(15);
+    expect(merged.idle).toBe("false");
+    expect(merged.locked).toBe("true");
+    expect(merged.thermalState).toBe("serious");
   });
 
   it.effect("surfaces native host info and preserves native power fields across desktop updates", () =>

@@ -5,6 +5,7 @@ import {
   AlertTriangleIcon,
   ArrowRightIcon,
   CheckCircle2Icon,
+  ChevronDownIcon,
   DownloadIcon,
   ExternalLinkIcon,
   FolderOpenIcon,
@@ -13,6 +14,7 @@ import {
   RefreshCwIcon,
   RotateCwIcon,
   ShieldCheckIcon,
+  TerminalIcon,
   XIcon,
 } from "lucide-react";
 
@@ -96,6 +98,98 @@ function prefersReducedMotionNow(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+interface UpdaterConsoleLogEntry {
+  readonly seq: number;
+  readonly ts: number;
+  readonly level: "info" | "warn" | "error" | "success";
+  readonly stage: string;
+  readonly message: string;
+}
+
+function parseSingleConsoleLog(raw: unknown): UpdaterConsoleLogEntry | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  const seq = typeof rec.seq === "number" && Number.isFinite(rec.seq) ? rec.seq : null;
+  const message = typeof rec.message === "string" ? rec.message.trim() : "";
+  if (seq === null || message.length === 0) {
+    return null;
+  }
+  const levelRaw = rec.level;
+  const level: UpdaterConsoleLogEntry["level"] =
+    levelRaw === "warn" || levelRaw === "error" || levelRaw === "success" ? levelRaw : "info";
+  const stage = typeof rec.stage === "string" && rec.stage.trim().length > 0 ? rec.stage.trim() : "info";
+  const ts = typeof rec.ts === "number" && Number.isFinite(rec.ts) ? rec.ts : 0;
+  return { seq, ts, level, stage, message };
+}
+
+function extractConsoleLogsFromPayload(raw: unknown): UpdaterConsoleLogEntry[] {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return [];
+  }
+  const rec = raw as Record<string, unknown>;
+  const collected: UpdaterConsoleLogEntry[] = [];
+  const pushList = (list: unknown) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      const parsed = parseSingleConsoleLog(item);
+      if (parsed) collected.push(parsed);
+    }
+  };
+  pushList(rec.logs);
+  if (typeof rec.status === "object" && rec.status !== null && !Array.isArray(rec.status)) {
+    pushList((rec.status as Record<string, unknown>).logs);
+  }
+  const single = parseSingleConsoleLog(rec.log);
+  if (single) {
+    collected.push(single);
+  }
+  return collected;
+}
+
+function mergeConsoleLogs(
+  prev: readonly UpdaterConsoleLogEntry[],
+  incoming: readonly UpdaterConsoleLogEntry[],
+): UpdaterConsoleLogEntry[] {
+  if (incoming.length === 0) return [...prev];
+  const bySeq = new Map<number, UpdaterConsoleLogEntry>();
+  for (const item of prev) bySeq.set(item.seq, item);
+  for (const item of incoming) bySeq.set(item.seq, item);
+  return [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(-200);
+}
+
+function formatConsoleTimestamp(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return "--:--:--";
+  const dt = new Date(ts);
+  if (Number.isNaN(dt.getTime())) return "--:--:--";
+  const hh = String(dt.getHours()).padStart(2, "0");
+  const mm = String(dt.getMinutes()).padStart(2, "0");
+  const ss = String(dt.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+function formatConsoleStageLabel(stage: string): string {
+  switch (stage) {
+    case "probe":
+      return "测速";
+    case "check":
+      return "检测";
+    case "downloading":
+      return "下载";
+    case "extracting":
+      return "解压";
+    case "verifying":
+      return "校验";
+    case "ready":
+      return "就绪";
+    case "error":
+      return "错误";
+    default:
+      return stage;
+  }
+}
+
 /**
  * Centered Liquid Glass Release Notes & One-Click In-App Update Modal.
  * Portaled directly onto `document.body`, visually centered on both axes,
@@ -109,8 +203,11 @@ export function PrismuxUpdateReleaseModal() {
   const titleId = useId();
   const descId = useId();
   const modalRef = useRef<HTMLDivElement>(null);
+  const consoleScrollRef = useRef<HTMLDivElement>(null);
   const backdropGuardRef = useRef(createBackdropDismissGuardState());
   const [entered, setEntered] = useState(false);
+  const [consoleLogs, setConsoleLogs] = useState<UpdaterConsoleLogEntry[]>([]);
+  const [consoleExpanded, setConsoleExpanded] = useState(true);
 
   const isOpen = state.presentation === "modal";
   const update = state.availableUpdate;
@@ -172,6 +269,87 @@ export function PrismuxUpdateReleaseModal() {
       setEntered(false);
     };
   }, [isOpen]);
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- hydrates and subscribes to daemon UTF-8 updater progress console logs while modal is open
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    if (typeof daemon.fetchUpdaterStatus === "function") {
+      void daemon
+        .fetchUpdaterStatus()
+        .then((raw) => {
+          if (cancelled) return;
+          const extracted = extractConsoleLogsFromPayload(raw);
+          if (extracted.length > 0) {
+            setConsoleLogs((prev) => mergeConsoleLogs(prev, extracted));
+          }
+        })
+        .catch(() => {
+          // Ignore daemon offline errors in detached/test environments.
+        });
+    }
+    if (typeof daemon.subscribeUpdaterEvents !== "function") {
+      return () => {
+        cancelled = true;
+      };
+    }
+    const unsubscribe = daemon.subscribeUpdaterEvents(
+      (event) => {
+        if (cancelled) return;
+        const extracted = extractConsoleLogsFromPayload(event.data);
+        if (extracted.length > 0) {
+          setConsoleLogs((prev) => mergeConsoleLogs(prev, extracted));
+        }
+      },
+      { reconnectDelayMs: 1_500, maxReconnectDelayMs: 15_000 },
+    );
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [daemon, isOpen]);
+
+  const fallbackConsoleLogs: UpdaterConsoleLogEntry[] =
+    consoleLogs.length > 0
+      ? consoleLogs
+      : [
+          ...(progress?.message
+            ? [
+                {
+                  seq: 1,
+                  ts: progress.updatedAt,
+                  level: (progress.stage === "error"
+                    ? "error"
+                    : progress.stage === "ready"
+                      ? "success"
+                      : "info") as UpdaterConsoleLogEntry["level"],
+                  stage: progress.stage,
+                  message: progress.message,
+                },
+              ]
+            : []),
+          ...(state.errorMessage
+            ? [
+                {
+                  seq: 2,
+                  ts: progress?.updatedAt ?? 0,
+                  level: "error" as const,
+                  stage: "error",
+                  message: state.errorMessage,
+                },
+              ]
+            : []),
+        ];
+  const consoleLogCount = fallbackConsoleLogs.length;
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- auto-scrolls the live update progress console container to newest UTF-8 log line
+  useEffect(() => {
+    if (!consoleExpanded || consoleLogCount === 0) return;
+    const el = consoleScrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [consoleExpanded, consoleLogCount]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- window Escape keydown listener collapses release modal to sidebar capsule
   useEffect(() => {
@@ -549,6 +727,79 @@ export function PrismuxUpdateReleaseModal() {
                       文件：{status?.downloadedFilePath}
                     </div>
                     <div className="truncate">SHA-256：{status?.downloadedSha256}</div>
+                  </div>
+                ) : null}
+
+                {/* Compact Real-Time UTF-8 Update Progress Console */}
+                {consoleLogCount > 0 || isTransferActive ? (
+                  <div
+                    data-testid="prismux-update-modal-console"
+                    className="overflow-hidden rounded-lg border border-border/70 bg-black/80 text-white/90 shadow-inner dark:border-white/15 dark:bg-black/70 [[data-pmx-glass='1']_&]:border-white/20 [[data-pmx-glass='1']_&]:bg-black/65 [[data-pmx-glass='1']_&]:backdrop-blur-md"
+                  >
+                    <button
+                      type="button"
+                      data-testid="prismux-update-modal-console-toggle"
+                      aria-expanded={consoleExpanded}
+                      onClick={() => setConsoleExpanded((prev) => !prev)}
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 border-b border-white/10 px-2.5 py-1.5 text-left font-mono text-3xs text-white/80 transition-colors hover:bg-white/5"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <TerminalIcon className="size-3 shrink-0 text-primary" aria-hidden="true" />
+                        <span className="font-medium text-white/90">实时进度命令行</span>
+                        <span className="rounded bg-white/10 px-1 py-0.5 text-3xs tabular-nums text-white/70">
+                          {consoleLogCount} 条
+                        </span>
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-white/60">
+                        <span>{consoleExpanded ? "收起" : "展开"}</span>
+                        <ChevronDownIcon
+                          className={cn(
+                            "size-3 transition-transform duration-150 motion-reduce:transition-none",
+                            consoleExpanded && "rotate-180",
+                          )}
+                          aria-hidden="true"
+                        />
+                      </span>
+                    </button>
+                    {consoleExpanded ? (
+                      <div
+                        ref={consoleScrollRef}
+                        data-testid="prismux-update-modal-console-body"
+                        className="max-h-[132px] min-h-[52px] space-y-1 overflow-y-auto overscroll-contain px-2.5 py-2 font-mono text-3xs leading-relaxed tabular-nums select-text"
+                      >
+                        {fallbackConsoleLogs.length > 0 ? (
+                          fallbackConsoleLogs.map((entry) => (
+                            <div
+                              key={entry.seq}
+                              className="flex items-start gap-1.5 break-all"
+                            >
+                              <span className="shrink-0 text-white/45">
+                                {formatConsoleTimestamp(entry.ts)}
+                              </span>
+                              <span className="shrink-0 text-primary">
+                                [{formatConsoleStageLabel(entry.stage)}]
+                              </span>
+                              <span
+                                className={cn(
+                                  "min-w-0 flex-1",
+                                  entry.level === "error"
+                                    ? "text-destructive"
+                                    : entry.level === "warn"
+                                      ? "text-warning-foreground"
+                                      : entry.level === "success"
+                                        ? "text-success-foreground"
+                                        : "text-white/90",
+                                )}
+                              >
+                                {entry.message}
+                              </span>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="text-white/50">正在等待守护进程输出更新日志…</div>
+                        )}
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </section>

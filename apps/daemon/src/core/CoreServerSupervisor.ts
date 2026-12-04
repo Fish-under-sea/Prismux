@@ -5,6 +5,11 @@ import process from "node:process";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import type { CoreSupervisorState } from "@prismux/protocol";
+import {
+  PortConflictResolver,
+  type PortConflictResolutionResult
+} from "../system/PortConflictResolver.js";
+import type { PortScannerService } from "../system/PortScannerService.js";
 
 const BLOCKED_CHILD_ENV_KEYS = new Set<string>([
   "ELECTRON_RUN_AS_NODE",
@@ -68,6 +73,8 @@ export interface CoreServerSupervisorOptions {
   healthTimeoutMs?: number;
   startTimeoutMs?: number;
   readyDelayMs?: number;
+  portScannerService?: PortScannerService;
+  portConflictResolver?: PortConflictResolver;
 }
 
 export interface CoreSupervisorStatus {
@@ -82,7 +89,87 @@ export interface CoreSupervisorStatus {
   args: string[];
   host?: string;
   port?: number;
+  resolvedPort?: number;
   healthUrl?: string;
+  portResolution?: PortConflictResolutionResult;
+  portConflictNotice?: string;
+}
+
+function extractConfiguredPort(
+  explicitPort: number | undefined,
+  args: readonly string[]
+): number | undefined {
+  if (
+    typeof explicitPort === "number" &&
+    Number.isInteger(explicitPort) &&
+    explicitPort > 0
+  ) {
+    return explicitPort;
+  }
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i]!;
+    if (token === "--port" && i + 1 < args.length) {
+      const parsed = Number.parseInt(args[i + 1]!, 10);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+        return parsed;
+      }
+    } else if (token.startsWith("--port=")) {
+      const parsed = Number.parseInt(token.slice("--port=".length), 10);
+      if (Number.isInteger(parsed) && parsed > 0 && parsed <= 65535) {
+        return parsed;
+      }
+    }
+  }
+  return undefined;
+}
+
+function rewritePortInArgs(
+  args: readonly string[],
+  oldPort: number,
+  newPort: number
+): string[] {
+  const next = [...args];
+  let replaced = false;
+  for (let i = 0; i < next.length; i += 1) {
+    const token = next[i]!;
+    if (token === "--port" && i + 1 < next.length) {
+      const parsed = Number.parseInt(next[i + 1]!, 10);
+      if (parsed === oldPort) {
+        next[i + 1] = String(newPort);
+        replaced = true;
+      }
+    } else if (token.startsWith("--port=")) {
+      const parsed = Number.parseInt(token.slice("--port=".length), 10);
+      if (parsed === oldPort) {
+        next[i] = `--port=${newPort}`;
+        replaced = true;
+      }
+    }
+  }
+  if (!replaced && next.some((token) => token.includes("bin.mjs"))) {
+    next.push("--port", String(newPort));
+  }
+  return next;
+}
+
+function rewritePortInHealthUrl(
+  healthUrl: string | undefined,
+  oldPort: number,
+  newPort: number
+): string | undefined {
+  if (healthUrl === undefined) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(healthUrl);
+    if (parsed.port === String(oldPort)) {
+      parsed.port = String(newPort);
+      return parsed.toString();
+    }
+  } catch {
+    // 保留原值
+  }
+  return healthUrl;
 }
 
 export interface CoreSupervisorLogLine {
@@ -108,6 +195,8 @@ export class CoreServerSupervisor extends EventEmitter {
   private readonly healthTimeoutMs: number;
   private readonly startTimeoutMs: number;
   private readonly readyDelayMs: number;
+  private readonly portScannerService: PortScannerService | undefined;
+  private readonly portConflictResolver: PortConflictResolver | undefined;
 
   private state: CoreSupervisorState = "stopped";
   private child: ChildProcess | undefined;
@@ -118,6 +207,10 @@ export class CoreServerSupervisor extends EventEmitter {
   private startedAt: number | undefined;
   private manualStop = false;
   private generation = 0;
+  private activeArgs: string[];
+  private activePort: number | undefined;
+  private activeHealthUrl: string | undefined;
+  private portResolution: PortConflictResolutionResult | undefined;
 
   private readonly logs: string[] = [];
   private activeStartPromise: Promise<void> | undefined;
@@ -195,9 +288,20 @@ export class CoreServerSupervisor extends EventEmitter {
       options.startTimeoutMs ?? DEFAULT_SUPERVISOR_START_TIMEOUT_MS
     );
     this.readyDelayMs = Math.max(0, options.readyDelayMs ?? 0);
+    this.portScannerService = options.portScannerService;
+    this.portConflictResolver = options.portConflictResolver;
+    this.activeArgs = [...this.args];
+    this.activePort = this.port;
+    this.activeHealthUrl = this.healthUrl;
+  }
+
+  getPortResolution(): PortConflictResolutionResult | null {
+    return this.portResolution ?? null;
   }
 
   getStatus(): CoreSupervisorStatus {
+    const effectivePort = this.activePort ?? this.port;
+    const effectiveHealthUrl = this.activeHealthUrl ?? this.healthUrl;
     return {
       state: this.state,
       ...(this.child?.pid !== undefined ? { pid: this.child.pid } : {}),
@@ -211,10 +315,17 @@ export class CoreServerSupervisor extends EventEmitter {
         : {}),
       ...(this.startedAt !== undefined ? { startedAt: this.startedAt } : {}),
       command: this.command,
-      args: [...this.args],
+      args: [...this.activeArgs],
       ...(this.host !== undefined ? { host: this.host } : {}),
-      ...(this.port !== undefined ? { port: this.port } : {}),
-      ...(this.healthUrl !== undefined ? { healthUrl: this.healthUrl } : {})
+      ...(effectivePort !== undefined ? { port: effectivePort } : {}),
+      ...(this.activePort !== undefined ? { resolvedPort: this.activePort } : {}),
+      ...(effectiveHealthUrl !== undefined ? { healthUrl: effectiveHealthUrl } : {}),
+      ...(this.portResolution !== undefined
+        ? { portResolution: this.portResolution }
+        : {}),
+      ...(this.portResolution?.message
+        ? { portConflictNotice: this.portResolution.message }
+        : {})
     };
   }
 
@@ -340,12 +451,59 @@ export class CoreServerSupervisor extends EventEmitter {
     }
 
     const currentGeneration = ++this.generation;
+    const configuredPort = extractConfiguredPort(this.port, this.args);
+    this.activeArgs = [...this.args];
+    this.activePort = configuredPort;
+    this.activeHealthUrl = this.healthUrl;
+
+    if (configuredPort !== undefined && configuredPort > 0) {
+      const resolver =
+        this.portConflictResolver ??
+        new PortConflictResolver({
+          ...(this.portScannerService !== undefined
+            ? { portScannerService: this.portScannerService }
+            : {})
+        });
+      const resolution = await resolver.resolvePort({
+        role: "core-server",
+        host: this.host ?? "127.0.0.1",
+        requestedPort: configuredPort
+      });
+      if (this.manualStop || currentGeneration !== this.generation) {
+        throw new Error("CoreServerSupervisor is stopped.");
+      }
+      this.portResolution = resolution;
+      this.activePort = resolution.resolvedPort;
+      if (resolution.reassigned) {
+        this.activeArgs = rewritePortInArgs(
+          this.args,
+          configuredPort,
+          resolution.resolvedPort
+        );
+        this.activeHealthUrl = rewritePortInHealthUrl(
+          this.healthUrl,
+          configuredPort,
+          resolution.resolvedPort
+        );
+        if (resolution.message) {
+          this.pushLogLine("stderr", `[port-governance] ${resolution.message}`);
+        }
+        this.emit("portReassigned", resolution);
+      } else if (resolution.action === "reclaimed-stale" && resolution.message) {
+        this.pushLogLine("stdout", `[port-governance] ${resolution.message}`);
+      }
+    }
+
     const childEnv = sanitizeChildEnv({
       ...process.env,
-      ...this.envOverrides
+      ...this.envOverrides,
+      ...(this.activePort !== undefined &&
+      this.portResolution?.reassigned === true
+        ? { PORT: String(this.activePort), PRISMUX_PORT: String(this.activePort) }
+        : {})
     });
 
-    const child = spawn(this.command, this.args, {
+    const child = spawn(this.command, this.activeArgs, {
       cwd: this.cwd,
       env: childEnv,
       stdio: ["pipe", "pipe", "pipe"],
@@ -389,7 +547,7 @@ export class CoreServerSupervisor extends EventEmitter {
           return;
         }
 
-        if (this.healthUrl !== undefined) {
+        if (this.activeHealthUrl !== undefined) {
           this.awaitHealthReady(currentGeneration, resolveOnce, rejectOnce);
           return;
         }
@@ -473,7 +631,7 @@ export class CoreServerSupervisor extends EventEmitter {
     resolveOnce: () => void,
     rejectOnce: (error: Error) => void
   ): void {
-    const healthUrl = this.healthUrl;
+    const healthUrl = this.activeHealthUrl;
     if (healthUrl === undefined) {
       this.setState("running");
       resolveOnce();

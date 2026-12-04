@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
+import type * as NodeStreamTypes from "node:stream";
 import * as NodeTls from "node:tls";
 
 import * as NodeStream from "@effect/platform-node/NodeStream";
@@ -326,6 +327,27 @@ const recordDesktopTelemetrySampleHealth = Effect.fn(
   yield* PubSub.publish(healthChanges, next);
 });
 
+function openDesktopTelemetryReadable(fd: number): NodeStreamTypes.Readable {
+  try {
+    // Prefer a cancellable net.Socket (libuv named pipe on Windows, socket/pipe on POSIX)
+    // so destroying the stream on shutdown never leaves blocking fs.read calls keeping Node alive.
+    const socket = new NodeNet.Socket({ fd, readable: true, writable: false });
+    socket.pause();
+    return socket;
+  } catch (cause) {
+    const code =
+      typeof cause === "object" && cause !== null && "code" in cause
+        ? String((cause as { readonly code?: unknown }).code)
+        : "";
+    if (code === "ENOTSOCK" || code === "EINVAL") {
+      const fsStream = NodeFS.createReadStream("", { fd, autoClose: true });
+      fsStream.pause();
+      return fsStream;
+    }
+    throw cause;
+  }
+}
+
 function normalizeReceiverError(error: unknown): DesktopTelemetryReceiverError {
   if (
     isDescriptorUnavailable(error) ||
@@ -536,90 +558,98 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
 
   if (config.desktopTelemetryFd !== undefined) {
     const fd = config.desktopTelemetryFd;
-    // The parent waits before closing; use cancellable socket reads so filesystem reads cannot block exit.
-    const readable = yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => new NodeNet.Socket({ fd, readable: true, writable: false }),
-        catch: (cause) => new DesktopTelemetryStreamFailed({ fd, cause }),
-      }),
-      (stream) =>
-        Effect.sync(() => {
-          stream.destroy();
-        }),
-    );
+    const readLoop = Effect.scoped(
+      Effect.gen(function* () {
+        const readable = yield* Effect.acquireRelease(
+          Effect.try({
+            try: () => openDesktopTelemetryReadable(fd),
+            catch: (cause) => new DesktopTelemetryStreamFailed({ fd, cause }),
+          }),
+          (stream) =>
+            Effect.sync(() => {
+              stream.destroy();
+            }),
+        );
 
-    const messages: Stream.Stream<DesktopHostTelemetryMessageValue, DesktopTelemetryReceiverError> =
-      NodeStream.fromReadable<Uint8Array, DesktopTelemetryStreamFailed>({
-        evaluate: () => readable,
-        closeOnDone: true,
-        onError: (cause) => new DesktopTelemetryStreamFailed({ fd, cause }),
-      }).pipe(
-        Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
-        Stream.mapEffect(
-          (
-            value,
-          ): Effect.Effect<
-            DesktopHostTelemetryMessageValue,
-            DesktopTelemetryProtocolMismatch | DesktopTelemetryDecodeFailed
-          > => {
-            const version = messageVersion(value);
-            if (version !== undefined && version !== 1) {
-              return Effect.fail(
-                new DesktopTelemetryProtocolMismatch({
-                  expectedVersion: 1,
-                  receivedVersion: version,
-                }),
+        const messages: Stream.Stream<
+          DesktopHostTelemetryMessageValue,
+          DesktopTelemetryReceiverError
+        > = NodeStream.fromReadable<Uint8Array, DesktopTelemetryStreamFailed>({
+          evaluate: () => readable,
+          closeOnDone: true,
+          onError: (cause) => new DesktopTelemetryStreamFailed({ fd, cause }),
+        }).pipe(
+          Stream.pipeThroughChannel(Ndjson.decode({ ignoreEmptyLines: true })),
+          Stream.mapEffect(
+            (
+              value,
+            ): Effect.Effect<
+              DesktopHostTelemetryMessageValue,
+              DesktopTelemetryProtocolMismatch | DesktopTelemetryDecodeFailed
+            > => {
+              const version = messageVersion(value);
+              if (version !== undefined && version !== 1) {
+                return Effect.fail(
+                  new DesktopTelemetryProtocolMismatch({
+                    expectedVersion: 1,
+                    receivedVersion: version,
+                  }),
+                );
+              }
+              return decodeMessage(value).pipe(
+                Effect.mapError((cause) => new DesktopTelemetryDecodeFailed({ cause })),
+              );
+            },
+          ),
+          Stream.mapError(normalizeReceiverError),
+        );
+
+        yield* messages.pipe(
+          Stream.runForEach((message) => {
+            const recordContact = DateTime.now.pipe(
+              Effect.flatMap((now) =>
+                Ref.set(lastContactAtMs, Option.some(DateTime.toEpochMillis(now))),
+              ),
+            );
+            if (message.type === "desktopTelemetryHello") {
+              return recordContact.pipe(
+                Effect.andThen(
+                  updateHealth((current): DesktopTelemetryReceiverHealth => ({
+                    ...current,
+                    status: "healthy",
+                    lastError: Option.none(),
+                  })),
+                ),
               );
             }
-            return decodeMessage(value).pipe(
-              Effect.mapError((cause) => new DesktopTelemetryDecodeFailed({ cause })),
+
+            if (message.type === "shellEnvironment") {
+              return recordContact.pipe(Effect.andThen(applyShellSnapshot(message)));
+            }
+
+            if (message.type === "desktopUpdateStatus") {
+              return recordContact.pipe(
+                Effect.andThen(Ref.set(latestUpdateReport, Option.some(message))),
+                Effect.andThen(PubSub.publish(updateReportChanges, message)),
+                Effect.asVoid,
+              );
+            }
+
+            const sampledAt = DateTime.makeUnsafe(message.sampledAtUnixMs);
+            return snapshotMutex.withPermits(1)(
+              recordContact.pipe(
+                Effect.andThen(Ref.set(latest, Option.some(message))),
+                Effect.andThen(updateSampleHealth(sampledAt)),
+                Effect.andThen(PubSub.publish(changes, message)),
+                Effect.asVoid,
+              ),
             );
-          },
-        ),
-        Stream.mapError(normalizeReceiverError),
-      );
-
-    yield* messages.pipe(
-      Stream.runForEach((message) => {
-        const recordContact = DateTime.now.pipe(
-          Effect.flatMap((now) =>
-            Ref.set(lastContactAtMs, Option.some(DateTime.toEpochMillis(now))),
-          ),
-        );
-        if (message.type === "desktopTelemetryHello") {
-          return recordContact.pipe(
-            Effect.andThen(
-              updateHealth((current): DesktopTelemetryReceiverHealth => ({
-                ...current,
-                status: "healthy",
-                lastError: Option.none(),
-              })),
-            ),
-          );
-        }
-
-        if (message.type === "shellEnvironment") {
-          return recordContact.pipe(Effect.andThen(applyShellSnapshot(message)));
-        }
-
-        if (message.type === "desktopUpdateStatus") {
-          return recordContact.pipe(
-            Effect.andThen(Ref.set(latestUpdateReport, Option.some(message))),
-            Effect.andThen(PubSub.publish(updateReportChanges, message)),
-            Effect.asVoid,
-          );
-        }
-
-        const sampledAt = DateTime.makeUnsafe(message.sampledAtUnixMs);
-        return snapshotMutex.withPermits(1)(
-          recordContact.pipe(
-            Effect.andThen(Ref.set(latest, Option.some(message))),
-            Effect.andThen(updateSampleHealth(sampledAt)),
-            Effect.andThen(PubSub.publish(changes, message)),
-            Effect.asVoid,
-          ),
+          }),
         );
       }),
+    );
+
+    yield* readLoop.pipe(
       Effect.andThen(
         updateHealth((current): DesktopTelemetryReceiverHealth => ({
           ...current,

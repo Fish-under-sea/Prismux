@@ -4,11 +4,14 @@ import type {
   ResourceTelemetryProcess,
   ResourceTelemetrySnapshot,
   ResourceTelemetrySourceStatus,
+  ResourceTelemetryTemperatureSource,
 } from "@prismux/core-contracts";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { DaemonSystemResourcesResponse } from "../../prismux/daemonClient";
+
+export type HostTemperatureSource = ResourceTelemetryTemperatureSource;
 
 export interface HostHardwareInfo {
   readonly osName: string | null;
@@ -21,6 +24,8 @@ export interface HostHardwareInfo {
   readonly usedMemoryBytes: number | null;
   readonly uptimeSeconds: number | null;
   readonly temperatureCelsius: number | null;
+  readonly temperatureSource: HostTemperatureSource | null;
+  readonly gpuTemperatureCelsius: number | null;
 }
 
 export interface HostPowerExtendedInfo {
@@ -43,6 +48,17 @@ function readOptionalFiniteNumber(
   if (!record) return null;
   const raw = record[key];
   return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+}
+
+function readOptionalTemperatureSource(
+  record: Record<string, unknown> | null,
+  key: string,
+): HostTemperatureSource | null {
+  const raw = readOptionalString(record, key)?.toLowerCase();
+  if (raw === "cpu" || raw === "gpu" || raw === "acpi") {
+    return raw;
+  }
+  return null;
 }
 
 function readOptionalBooleanState(
@@ -124,6 +140,8 @@ export function extractHostHardwareInfo(
     readOptionalFiniteNumber(daemonHost as Record<string, unknown> | null, "uptimeSeconds") ??
     readOptionalFiniteNumber(daemonRecord, "uptimeSec");
   const temperatureCelsius = readOptionalFiniteNumber(hostRecord, "temperatureCelsius");
+  const temperatureSource = readOptionalTemperatureSource(hostRecord, "temperatureSource");
+  const gpuTemperatureCelsius = readOptionalFiniteNumber(hostRecord, "gpuTemperatureCelsius");
 
   return {
     osName,
@@ -136,6 +154,8 @@ export function extractHostHardwareInfo(
     usedMemoryBytes,
     uptimeSeconds,
     temperatureCelsius,
+    temperatureSource,
+    gpuTemperatureCelsius,
   };
 }
 
@@ -226,28 +246,84 @@ export function formatHostPowerSourceLabel(
   return resolve(msg("Unknown"));
 }
 
+export function formatIdleDuration(idleSeconds: number | null): string | null {
+  if (idleSeconds === null || !Number.isFinite(idleSeconds) || idleSeconds < 0) return null;
+  const totalSeconds = Math.max(0, Math.round(idleSeconds));
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  if (totalMinutes < 60) {
+    return seconds > 0 ? `${totalMinutes}m ${seconds}s` : `${totalMinutes}m`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+}
+
+function formatTemperatureSourceTag(source: HostTemperatureSource): string {
+  switch (source) {
+    case "cpu":
+      return "CPU";
+    case "gpu":
+      return "GPU";
+    case "acpi":
+      return "ACPI";
+  }
+}
+
 export function formatThermalSensorDisplay(
   thermalState: HostPowerSnapshot["thermalState"],
   temperatureCelsius: number | null,
   resolve: MessageResolver = m,
+  sensorDetails?: {
+    readonly temperatureSource?: HostTemperatureSource | null;
+    readonly gpuTemperatureCelsius?: number | null;
+  },
 ): {
   readonly label: string;
   readonly tone: "default" | "warning" | "danger";
 } {
+  const primaryTemp =
+    temperatureCelsius !== null && Number.isFinite(temperatureCelsius) ? temperatureCelsius : null;
+  const gpuTemp =
+    sensorDetails?.gpuTemperatureCelsius !== undefined &&
+    sensorDetails.gpuTemperatureCelsius !== null &&
+    Number.isFinite(sensorDetails.gpuTemperatureCelsius)
+      ? sensorDetails.gpuTemperatureCelsius
+      : null;
+  const primarySource = sensorDetails?.temperatureSource ?? null;
+
+  const peakTemp =
+    primaryTemp !== null && gpuTemp !== null
+      ? Math.max(primaryTemp, gpuTemp)
+      : (primaryTemp ?? gpuTemp);
+
   const tone: "default" | "warning" | "danger" =
-    thermalState === "critical" || (temperatureCelsius !== null && temperatureCelsius >= 90)
+    thermalState === "critical" || (peakTemp !== null && peakTemp >= 90)
       ? "danger"
-      : thermalState === "serious" || (temperatureCelsius !== null && temperatureCelsius >= 80)
+      : thermalState === "serious" || (peakTemp !== null && peakTemp >= 80)
         ? "warning"
         : "default";
 
-  if (temperatureCelsius !== null && Number.isFinite(temperatureCelsius)) {
-    const tempText = `${temperatureCelsius.toFixed(1)} °C`;
-    if (thermalState === "unknown") {
-      return { label: tempText, tone };
+  const segments: string[] = [];
+  if (primaryTemp !== null) {
+    const sourceSuffix = primarySource ? ` (${formatTemperatureSourceTag(primarySource)})` : "";
+    segments.push(`${primaryTemp.toFixed(1)} °C${sourceSuffix}`);
+    if (gpuTemp !== null && primarySource !== "gpu") {
+      segments.push(`GPU ${gpuTemp.toFixed(1)} °C`);
+    }
+  } else if (gpuTemp !== null) {
+    segments.push(`${gpuTemp.toFixed(1)} °C (GPU)`);
+  }
+
+  if (segments.length > 0) {
+    if (thermalState !== "unknown") {
+      segments.push(localizeThermalState(thermalState, resolve));
     }
     return {
-      label: `${tempText} · ${localizeThermalState(thermalState, resolve)}`,
+      label: segments.join(" · "),
       tone,
     };
   }

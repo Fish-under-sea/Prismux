@@ -30,7 +30,10 @@ import { isRunningDatabaseMigrations } from "@prismux/core-shared/databaseMigrat
 import { waitForHttpReady as waitForHttpReadyShared } from "@prismux/core-shared/httpReadiness";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as DesktopBrowserHost from "../preview/DesktopBrowserHost.ts";
+import * as DesktopHostTelemetryBridge from "../telemetry/DesktopHostTelemetryBridge.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 
 const INITIAL_RESTART_DELAY = Duration.millis(500);
@@ -840,6 +843,8 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const wslEnvironment = yield* DesktopWslEnvironment.DesktopWslEnvironment;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
+  const electronAppOption = yield* Effect.serviceOption(ElectronApp.ElectronApp);
+  const powerMonitorOption = yield* Effect.serviceOption(ElectronPowerMonitor.ElectronPowerMonitor);
   const state = yield* SubscriptionRef.make(initialState);
   const mutex = yield* Semaphore.make(1);
   const outputTail = yield* Ref.make("");
@@ -1137,83 +1142,96 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
           );
         });
 
-        const program = runBackendProcess({
-          ...launchConfig,
-          desktopTelemetryStream: Stream.empty,
-          desktopBrowserStream: desktopBrowserHost.events,
-          onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
-          onStarted: Effect.fn("desktop.backendInstance.onStarted")(function* (pid) {
-            yield* updateActiveRun(runId, (run) => ({
-              ...run,
-              pid: Option.some(pid),
-            }));
-            yield* Ref.set(outputTail, "");
-            outputDecoders = makeOutputDecoders();
-            yield* backendOutputLog.beginSession({
-              details: `pid=${pid} port=${launchConfig.bootstrap.port} cwd=${launchConfig.cwd}`,
-            });
-          }),
-          onExitObserved: () =>
-            updateActiveRun(runId, (run) => ({
-              ...run,
-              exitObserved: true,
-            })),
-          onReady: Effect.fn("desktop.backendInstance.onReady")(function* (pid) {
-            const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
-              const activeRun = Option.getOrUndefined(latest.active);
-              if (activeRun?.id !== runId) {
-                return [false, latest] as const;
-              }
+        const program = Effect.gen(function* () {
+          const telemetryBridge =
+            launchConfig.bootstrapDelivery === "fd3" &&
+            launchConfig.bootstrap.desktopTelemetryFd !== undefined
+              ? yield* DesktopHostTelemetryBridge.make({
+                  electronApp: electronAppOption,
+                  powerMonitor: powerMonitorOption,
+                })
+              : undefined;
+          return yield* runBackendProcess({
+            ...launchConfig,
+            desktopTelemetryStream: telemetryBridge?.stream ?? Stream.empty,
+            ...(telemetryBridge
+              ? { onDesktopTelemetryControl: telemetryBridge.handleControlMessage }
+              : {}),
+            desktopBrowserStream: desktopBrowserHost.events,
+            onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
+            onStarted: Effect.fn("desktop.backendInstance.onStarted")(function* (pid) {
+              yield* updateActiveRun(runId, (run) => ({
+                ...run,
+                pid: Option.some(pid),
+              }));
+              yield* Ref.set(outputTail, "");
+              outputDecoders = makeOutputDecoders();
+              yield* backendOutputLog.beginSession({
+                details: `pid=${pid} port=${launchConfig.bootstrap.port} cwd=${launchConfig.cwd}`,
+              });
+            }),
+            onExitObserved: () =>
+              updateActiveRun(runId, (run) => ({
+                ...run,
+                exitObserved: true,
+              })),
+            onReady: Effect.fn("desktop.backendInstance.onReady")(function* (pid) {
+              const isCurrentRun = yield* SubscriptionRef.modify(state, (latest) => {
+                const activeRun = Option.getOrUndefined(latest.active);
+                if (activeRun?.id !== runId) {
+                  return [false, latest] as const;
+                }
 
-              return [
-                true,
-                {
-                  ...latest,
-                  restartAttempt: 0,
-                  ready: true,
-                },
-              ] as const;
-            });
-            if (!isCurrentRun) {
-              return;
-            }
-
-            yield* spec.onReady?.(config.value.httpBaseUrl, pid) ?? Effect.void;
-            if (
-              config.value.runningDistro !== undefined &&
-              config.value.wslRuntimeId !== undefined
-            ) {
-              yield* wslEnvironment.pruneRuntimes(
-                config.value.runningDistro,
-                config.value.wslRuntimeId,
-                config.value.wslPrismuxHome ?? null,
-              );
-            }
-          }),
-          onReadinessFailure: Effect.fn("desktop.backendInstance.onReadinessFailure")(
-            function* (error) {
-              if (isRunningDatabaseMigrations(yield* Ref.get(outputTail))) {
-                yield* logInstanceWarning("backend is still migrating its database; waiting", {
-                  error: error.message,
-                });
+                return [
+                  true,
+                  {
+                    ...latest,
+                    restartAttempt: 0,
+                    ready: true,
+                  },
+                ] as const;
+              });
+              if (!isCurrentRun) {
                 return;
               }
-              yield* logInstanceWarning("backend readiness check failed during bootstrap", {
-                error: error.message,
-              });
-              yield* backendOutputLog.persistFailureSnapshot({
-                details: error.message,
-              });
-              yield* reportStartupFailure("The server started but did not become ready in time.");
-            },
-          ),
-          onOutput: (streamName, chunk) =>
-            Ref.update(outputTail, (tail) =>
-              // A cut through a surrogate pair would make encodeURIComponent throw when rendering.
-              (tail + outputDecoders[streamName].decode(chunk, { stream: true }))
-                .slice(-STARTUP_FAILURE_OUTPUT_CHARS)
-                .toWellFormed(),
-            ).pipe(Effect.andThen(backendOutputLog.writeOutputChunk(streamName, chunk))),
+
+              yield* spec.onReady?.(config.value.httpBaseUrl, pid) ?? Effect.void;
+              if (
+                config.value.runningDistro !== undefined &&
+                config.value.wslRuntimeId !== undefined
+              ) {
+                yield* wslEnvironment.pruneRuntimes(
+                  config.value.runningDistro,
+                  config.value.wslRuntimeId,
+                  config.value.wslPrismuxHome ?? null,
+                );
+              }
+            }),
+            onReadinessFailure: Effect.fn("desktop.backendInstance.onReadinessFailure")(
+              function* (error) {
+                if (isRunningDatabaseMigrations(yield* Ref.get(outputTail))) {
+                  yield* logInstanceWarning("backend is still migrating its database; waiting", {
+                    error: error.message,
+                  });
+                  return;
+                }
+                yield* logInstanceWarning("backend readiness check failed during bootstrap", {
+                  error: error.message,
+                });
+                yield* backendOutputLog.persistFailureSnapshot({
+                  details: error.message,
+                });
+                yield* reportStartupFailure("The server started but did not become ready in time.");
+              },
+            ),
+            onOutput: (streamName, chunk) =>
+              Ref.update(outputTail, (tail) =>
+                // A cut through a surrogate pair would make encodeURIComponent throw when rendering.
+                (tail + outputDecoders[streamName].decode(chunk, { stream: true }))
+                  .slice(-STARTUP_FAILURE_OUTPUT_CHARS)
+                  .toWellFormed(),
+              ).pipe(Effect.andThen(backendOutputLog.writeOutputChunk(streamName, chunk))),
+          });
         }).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(HttpClient.HttpClient, httpClient),

@@ -3,6 +3,7 @@ import {
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
+  DesktopHostTelemetryMessage,
   DesktopTelemetryControlMessage,
 } from "@prismux/core-contracts";
 import {
@@ -37,6 +38,9 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 
 const decodeDesktopBackendBootstrap = Schema.decodeEffect(
   Schema.fromJsonString(DesktopBackendBootstrap),
+);
+const decodeDesktopHostTelemetry = Schema.decodeEffect(
+  Schema.fromJsonString(DesktopHostTelemetryMessage),
 );
 const encodeDesktopTelemetryControl = Schema.encodeSync(
   Schema.fromJsonString(DesktopTelemetryControlMessage),
@@ -264,7 +268,7 @@ describe("DesktopBackendManager", () => {
     Effect.gen(function* () {
       let spawnedCommand: ChildProcess.Command | undefined;
       let bootstrapJson = "";
-      let telemetryJson = "";
+      let telemetryLines: ReadonlyArray<string> = [];
       let readyCount = 0;
       const ready = yield* Deferred.make<void>();
       const exited = yield* Queue.unbounded<void>();
@@ -281,7 +285,13 @@ describe("DesktopBackendManager", () => {
               }
               const fd4 = command.options.additionalFds?.fd4;
               if (fd4?.type === "input" && fd4.stream) {
-                telemetryJson = yield* fd4.stream.pipe(Stream.decodeText(), Stream.mkString);
+                telemetryLines = yield* fd4.stream.pipe(
+                  Stream.decodeText(),
+                  Stream.splitLines,
+                  Stream.filter((line) => line.trim().length > 0),
+                  Stream.take(2),
+                  Stream.runCollect,
+                );
               }
             }
 
@@ -331,7 +341,20 @@ describe("DesktopBackendManager", () => {
       );
 
       assert.deepEqual(yield* decodeBootstrap(bootstrapJson), configWithObservability);
-      assert.equal(telemetryJson, "");
+      assert.equal(telemetryLines.length, 2);
+      const helloMessage = yield* decodeDesktopHostTelemetry(telemetryLines[0]!);
+      assert.deepEqual(helloMessage, {
+        version: 1,
+        type: "desktopTelemetryHello",
+        electronPid: process.pid,
+      });
+      const initialSnapshot = yield* decodeDesktopHostTelemetry(telemetryLines[1]!);
+      assert.equal(initialSnapshot.type, "desktopTelemetry");
+      if (initialSnapshot.type === "desktopTelemetry") {
+        assert.equal(initialSnapshot.electronPid, process.pid);
+        assert.equal(initialSnapshot.sequence, 1);
+        assert.equal(initialSnapshot.power.source, "electron-main");
+      }
     }),
   );
 

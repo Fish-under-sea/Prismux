@@ -245,6 +245,84 @@ export const MAX_RELEASE_NOTES_CHARS = 24 * 1024;
 export const DEFAULT_UPDATE_TEMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_UPDATE_CACHE_MAX_BYTES = 512 * 1024 * 1024;
 export const DEFAULT_MAX_RETAINED_NEWER_INSTALLERS = 1;
+export const MAX_UPDATER_PROGRESS_LOGS = 200;
+
+export type UpdaterProgressLogLevel = "info" | "warn" | "error" | "success";
+
+export interface UpdaterProgressLogEntry {
+  seq: number;
+  ts: number;
+  level: UpdaterProgressLogLevel;
+  stage: string;
+  message: string;
+}
+
+export type AppUpdaterStatusSnapshot = UpdaterStatusSnapshot & {
+  logs: UpdaterProgressLogEntry[];
+};
+
+export type AppUpdaterSseEventPayload = UpdaterSseEventPayload & {
+  status: AppUpdaterStatusSnapshot;
+  log?: UpdaterProgressLogEntry;
+};
+
+const PROCESS_ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
+const PROCESS_CONTROL_CHAR_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g;
+
+/**
+ * 安全解码外部子进程（如 `7za.exe`）输出的原始字节流：
+ * 1. 先尝试严格 UTF-8 (`TextDecoder("utf-8", { fatal: true })`)；
+ * 2. 若包含 Windows 中文代码页（CP936 / GBK）字节导致 UTF-8 解码失败，自动回退 `TextDecoder("gb18030")`；
+ * 3. 清洗 ANSI 转义序列与不可见控制字符，保留换行与制表符，彻底杜绝中文路径/状态乱码。
+ */
+export function decodeProcessOutputSafely(
+  raw: Buffer | Uint8Array | string | null | undefined
+): string {
+  if (raw === null || raw === undefined) {
+    return "";
+  }
+  let text: string;
+  if (typeof raw === "string") {
+    text = raw;
+  } else {
+    let bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
+    if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+      bytes = bytes.subarray(3);
+    }
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      try {
+        text = new TextDecoder("gb18030", { fatal: false }).decode(bytes);
+      } catch {
+        text = Buffer.from(bytes).toString("utf8");
+      }
+    }
+  }
+  return text
+    .replace(PROCESS_ANSI_ESCAPE_RE, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(PROCESS_CONTROL_CHAR_RE, "");
+}
+
+function formatLogBytes(bytes: number | null | undefined): string {
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) {
+    return "未知大小";
+  }
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function formatLogSpeed(bytesPerSec: number | null | undefined): string | null {
+  if (typeof bytesPerSec !== "number" || !Number.isFinite(bytesPerSec) || bytesPerSec <= 0) {
+    return null;
+  }
+  if (bytesPerSec < 1024) return `${Math.round(bytesPerSec)} B/s`;
+  if (bytesPerSec < 1024 * 1024) return `${(bytesPerSec / 1024).toFixed(1)} KB/s`;
+  return `${(bytesPerSec / (1024 * 1024)).toFixed(2)} MB/s`;
+}
 
 export interface UpdateCacheCleanupOptions {
   nowMs?: number;
@@ -1224,6 +1302,537 @@ export function parseGiteeWebReleasesHtml(
   return records;
 }
 
+export interface GitHubWebParsedAsset {
+  name: string;
+  browser_download_url: string;
+  size: number | null;
+}
+
+export interface GitHubWebParsedRelease {
+  tag_name: string;
+  name: string;
+  body: string | null;
+  published_at: string | null;
+  prerelease: boolean;
+  draft: false;
+  html_url: string;
+  assets: GitHubWebParsedAsset[];
+}
+
+export interface GitHubWebReleasesFallbackInput {
+  releasesHtml?: string | null;
+  atomXml?: string | null;
+  expandedAssetsByTag?: ReadonlyMap<string, string> | Readonly<Record<string, string>>;
+  webBase: string;
+  owner: string;
+  repo: string;
+}
+
+/**
+ * 解析 GitHub 页面中的人类可读文件体积（如 `218 MB`、`72.4 KB`、`540 Bytes`、`1.2 GB`）。
+ */
+export function parseHumanReadableByteSize(raw: string | null | undefined): number | null {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const match = /\b(\d+(?:\.\d+)?)\s*(Bytes?|B|Ki?B|Mi?B|Gi?B)\b/i.exec(raw);
+  if (match === null) {
+    return null;
+  }
+  const value = Number.parseFloat(match[1]!);
+  if (!Number.isFinite(value) || value < 0) {
+    return null;
+  }
+  const unit = match[2]!.toLowerCase();
+  if (unit === "b" || unit === "byte" || unit === "bytes") {
+    return Math.round(value);
+  }
+  if (unit === "kb" || unit === "kib") {
+    return Math.round(value * 1024);
+  }
+  if (unit === "mb" || unit === "mib") {
+    return Math.round(value * 1024 * 1024);
+  }
+  if (unit === "gb" || unit === "gib") {
+    return Math.round(value * 1024 * 1024 * 1024);
+  }
+  return null;
+}
+
+function htmlFragmentToPlainReleaseNotes(rawHtml: string): string | null {
+  const withBreaks = rawHtml
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote|pre)>/gi, "\n")
+    .replace(/<li\b[^>]*>/gi, "- ")
+    .replace(/<[^>]+>/g, "");
+  const decoded = decodeHtmlEntities(withBreaks)
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n");
+  return normalizeReleaseNotesBody(decoded);
+}
+
+function extractBalancedDivInnerHtmlByClass(html: string, classToken: string): string | null {
+  const openRe = new RegExp(
+    `<div\\b[^>]*class=["'][^"']*\\b${escapeRegExp(classToken)}\\b[^"']*["'][^>]*>`,
+    "i"
+  );
+  const openMatch = openRe.exec(html);
+  if (openMatch === null) {
+    return null;
+  }
+  const startInner = openMatch.index + openMatch[0].length;
+  const tagRe = /<\/?div\b[^>]*>/gi;
+  tagRe.lastIndex = startInner;
+  let depth = 1;
+  let match: RegExpExecArray | null;
+  while ((match = tagRe.exec(html)) !== null) {
+    if (match[0].startsWith("</")) {
+      depth -= 1;
+      if (depth === 0) {
+        return html.slice(startInner, match.index);
+      }
+    } else if (!match[0].endsWith("/>")) {
+      depth += 1;
+    }
+  }
+  return html.slice(startInner);
+}
+
+/**
+ * 解析 `https://github.com/<owner>/<repo>/releases/expanded_assets/<tag>` HTML 片段，
+ * 精准提取全部资产下载直链与文件体积。
+ */
+export function parseGitHubExpandedAssetsHtml(
+  html: string,
+  webBase: string,
+  owner: string,
+  repo: string,
+  fallbackTag?: string
+): GitHubWebParsedAsset[] {
+  const normalizedBase = normalizeBaseUrl(webBase);
+  const ownerEsc = escapeRegExp(owner);
+  const repoEsc = escapeRegExp(repo);
+  const downloadRe = new RegExp(
+    `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/download\\/([^"'/?#]+)\\/([^"'?#]+)["']`,
+    "i"
+  );
+  const globalDownloadRe = new RegExp(downloadRe.source, "gi");
+
+  const assetsByKey = new Map<string, GitHubWebParsedAsset>();
+  const registerAsset = (rawTag: string, rawFileName: string, sizeBytes: number | null): void => {
+    const tag = safeDecodeUriComponent(rawTag || fallbackTag || "").trim();
+    const fileName = safeDecodeUriComponent(rawFileName).trim();
+    if (
+      tag.length === 0 ||
+      fileName.length === 0 ||
+      fileName.includes("/") ||
+      fileName.includes("\\") ||
+      fileName.includes("..") ||
+      fileName.includes("\0")
+    ) {
+      return;
+    }
+    const key = fileName.toLowerCase();
+    const existing = assetsByKey.get(key);
+    if (existing !== undefined) {
+      if (existing.size === null && sizeBytes !== null) {
+        existing.size = sizeBytes;
+      }
+      return;
+    }
+    assetsByKey.set(key, {
+      name: fileName,
+      browser_download_url: `${normalizedBase}/${owner}/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(fileName)}`,
+      size: sizeBytes
+    });
+  };
+
+  for (const liMatch of html.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)) {
+    const liBody = liMatch[1] ?? "";
+    const dlMatch = downloadRe.exec(liBody);
+    if (dlMatch === null) {
+      continue;
+    }
+    const withoutAnchors = liBody
+      .replace(/<a\b[^>]*>[\s\S]*?<\/a>/gi, " ")
+      .replace(/<[^>]+>/g, " ");
+    const sizeBytes = parseHumanReadableByteSize(decodeHtmlEntities(withoutAnchors));
+    registerAsset(dlMatch[1]!, dlMatch[2]!, sizeBytes);
+  }
+
+  for (const dlMatch of html.matchAll(globalDownloadRe)) {
+    registerAsset(dlMatch[1]!, dlMatch[2]!, null);
+  }
+
+  return [...assetsByKey.values()];
+}
+
+/**
+ * 解析 `https://github.com/<owner>/<repo>/releases` 公开 Web HTML 页面，
+ * 提取 tag、标题、发布时间、prerelease 标志、发行说明与内联资产链接。
+ */
+export function parseGitHubWebReleasesHtml(
+  html: string,
+  webBase: string,
+  owner: string,
+  repo: string
+): GitHubWebParsedRelease[] {
+  const normalizedBase = normalizeBaseUrl(webBase);
+  const ownerEsc = escapeRegExp(owner);
+  const repoEsc = escapeRegExp(repo);
+  const tagLinkRe = new RegExp(
+    `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/tag\\/([^"'/?#]+)["']`,
+    "gi"
+  );
+  const expandedSrcRe = new RegExp(
+    `(?:src|href)=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/expanded_assets\\/([^"'/?#]+)["']`,
+    "gi"
+  );
+
+  const tags = new Map<string, string>();
+  const metaByTag = new Map<
+    string,
+    {
+      name: string | null;
+      body: string | null;
+      publishedAt: string | null;
+      prerelease: boolean;
+    }
+  >();
+  const assetsByTag = new Map<string, Map<string, GitHubWebParsedAsset>>();
+
+  const registerTag = (rawTag: string): string | null => {
+    const decoded = safeDecodeUriComponent(rawTag).trim();
+    if (decoded.length === 0 || /[\s`<>]/.test(decoded)) {
+      return null;
+    }
+    if (parseSemver(normalizeTagToVersion(decoded)) === null) {
+      return null;
+    }
+    const key = decoded.toLowerCase();
+    if (!tags.has(key)) {
+      tags.set(key, decoded);
+    }
+    return tags.get(key)!;
+  };
+
+  const sectionBlocks: string[] = [];
+  for (const m of html.matchAll(/<section\b[^>]*>[\s\S]*?<\/section>/gi)) {
+    sectionBlocks.push(m[0]);
+  }
+  if (sectionBlocks.length === 0) {
+    const cardStarts = [
+      ...html.matchAll(/<div\b[^>]*data-testid=["']release-card["'][^>]*>/gi)
+    ];
+    for (let i = 0; i < cardStarts.length; i += 1) {
+      const startIdx = cardStarts[i]!.index ?? 0;
+      const endIdx =
+        i + 1 < cardStarts.length ? (cardStarts[i + 1]!.index ?? html.length) : html.length;
+      sectionBlocks.push(html.slice(startIdx, endIdx));
+    }
+  }
+
+  for (const block of sectionBlocks) {
+    const tagMatch =
+      new RegExp(
+        `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/tag\\/([^"'/?#]+)["']`,
+        "i"
+      ).exec(block) ??
+      new RegExp(
+        `(?:src|href)=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/expanded_assets\\/([^"'/?#]+)["']`,
+        "i"
+      ).exec(block);
+    if (tagMatch === null) {
+      continue;
+    }
+    const canonicalTag = registerTag(tagMatch[1]!);
+    if (canonicalTag === null) {
+      continue;
+    }
+    const tagKey = canonicalTag.toLowerCase();
+    const parsedSemver = parseSemver(normalizeTagToVersion(canonicalTag))!;
+
+    const titleAnchorRe = new RegExp(
+      `<a\\b[^>]*href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/tag\\/${escapeRegExp(tagMatch[1]!)}["'][^>]*>([\\s\\S]*?)<\\/a>`,
+      "i"
+    );
+    const titleAnchorMatch = titleAnchorRe.exec(block);
+    const headingMatch = /<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/i.exec(block);
+    const rawTitleHtml = titleAnchorMatch?.[1] ?? headingMatch?.[1] ?? "";
+    const cleanedTitle = decodeHtmlEntities(rawTitleHtml.replace(/<[^>]+>/g, ""))
+      .replace(/\s+/g, " ")
+      .trim();
+
+    const timeAttr =
+      /<(?:relative-time|time)\b[^>]*\bdatetime=["']([^"']+)["']/i.exec(block)?.[1] ?? null;
+    let publishedAt: string | null = null;
+    if (timeAttr !== null) {
+      const dt = new Date(timeAttr.trim());
+      if (!Number.isNaN(dt.getTime())) {
+        publishedAt = dt.toISOString();
+      }
+    }
+
+    const prereleaseBadge =
+      />\s*Pre-release\s*</i.test(block) || /\bPre-release\b/.test(block);
+    const bodyInner = extractBalancedDivInnerHtmlByClass(block, "markdown-body");
+    const body = bodyInner !== null ? htmlFragmentToPlainReleaseNotes(bodyInner) : null;
+
+    const existingMeta = metaByTag.get(tagKey);
+    metaByTag.set(tagKey, {
+      name: existingMeta?.name ?? (cleanedTitle.length > 0 ? cleanedTitle : null),
+      body: existingMeta?.body ?? body,
+      publishedAt: existingMeta?.publishedAt ?? publishedAt,
+      prerelease:
+        existingMeta?.prerelease === true ||
+        prereleaseBadge ||
+        parsedSemver.prerelease.length > 0
+    });
+
+    const inlineAssets = parseGitHubExpandedAssetsHtml(block, webBase, owner, repo, canonicalTag);
+    if (inlineAssets.length > 0) {
+      let assetMap = assetsByTag.get(tagKey);
+      if (assetMap === undefined) {
+        assetMap = new Map<string, GitHubWebParsedAsset>();
+        assetsByTag.set(tagKey, assetMap);
+      }
+      for (const asset of inlineAssets) {
+        const assetKey = asset.name.toLowerCase();
+        if (!assetMap.has(assetKey)) {
+          assetMap.set(assetKey, asset);
+        }
+      }
+    }
+  }
+
+  for (const m of html.matchAll(tagLinkRe)) {
+    registerTag(m[1]!);
+  }
+  for (const m of html.matchAll(expandedSrcRe)) {
+    registerTag(m[1]!);
+  }
+
+  const allInlineAssets = new RegExp(
+    `href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/download\\/([^"'/?#]+)\\/([^"'?#]+)["']`,
+    "gi"
+  );
+  for (const m of html.matchAll(allInlineAssets)) {
+    const canonicalTag = registerTag(m[1]!);
+    if (canonicalTag === null) continue;
+    const fileName = safeDecodeUriComponent(m[2]!).trim();
+    if (
+      fileName.length === 0 ||
+      fileName.includes("/") ||
+      fileName.includes("\\") ||
+      fileName.includes("..")
+    ) {
+      continue;
+    }
+    const tagKey = canonicalTag.toLowerCase();
+    let assetMap = assetsByTag.get(tagKey);
+    if (assetMap === undefined) {
+      assetMap = new Map<string, GitHubWebParsedAsset>();
+      assetsByTag.set(tagKey, assetMap);
+    }
+    const fileKey = fileName.toLowerCase();
+    if (!assetMap.has(fileKey)) {
+      assetMap.set(fileKey, {
+        name: fileName,
+        browser_download_url: `${normalizedBase}/${owner}/${repo}/releases/download/${encodeURIComponent(canonicalTag)}/${encodeURIComponent(fileName)}`,
+        size: null
+      });
+    }
+  }
+
+  const records: GitHubWebParsedRelease[] = [];
+  for (const [tagKey, tagName] of tags.entries()) {
+    const parsed = parseSemver(normalizeTagToVersion(tagName));
+    if (parsed === null) {
+      continue;
+    }
+    const meta = metaByTag.get(tagKey);
+    const assetMap = assetsByTag.get(tagKey);
+    records.push({
+      tag_name: tagName,
+      name: meta?.name ?? tagName,
+      body: meta?.body ?? null,
+      published_at: meta?.publishedAt ?? null,
+      prerelease: meta?.prerelease ?? parsed.prerelease.length > 0,
+      draft: false,
+      html_url: `${normalizedBase}/${owner}/${repo}/releases/tag/${encodeURIComponent(tagName)}`,
+      assets: assetMap ? [...assetMap.values()] : []
+    });
+  }
+
+  return records;
+}
+
+function unwrapXmlText(raw: string): string {
+  const cdata = /^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/i.exec(raw);
+  return cdata !== null ? cdata[1]! : decodeHtmlEntities(raw);
+}
+
+/**
+ * 解析 `https://github.com/<owner>/<repo>/releases.atom` Atom Feed，
+ * 当 HTML 列表页受限时作为二级无令牌回退提取版本标签、标题、时间与发行说明。
+ */
+export function parseGitHubReleasesAtomXml(
+  xml: string,
+  webBase: string,
+  owner: string,
+  repo: string
+): GitHubWebParsedRelease[] {
+  const normalizedBase = normalizeBaseUrl(webBase);
+  const ownerEsc = escapeRegExp(owner);
+  const repoEsc = escapeRegExp(repo);
+  const linkTagRe = new RegExp(
+    `<link\\b[^>]*href=["'](?:https?:\\/\\/[^"']+)?\\/${ownerEsc}\\/${repoEsc}\\/releases\\/tag\\/([^"'/?#]+)["']`,
+    "i"
+  );
+  const seenTags = new Set<string>();
+  const records: GitHubWebParsedRelease[] = [];
+
+  for (const entryMatch of xml.matchAll(/<entry\b[^>]*>([\s\S]*?)<\/entry>/gi)) {
+    const entryXml = entryMatch[1] ?? "";
+    const rawTag =
+      linkTagRe.exec(entryXml)?.[1] ??
+      /<id\b[^>]*>[^<]*\/([^/<]+)<\/id>/i.exec(entryXml)?.[1] ??
+      null;
+    if (!rawTag) {
+      continue;
+    }
+    const tagName = safeDecodeUriComponent(rawTag).trim();
+    const parsedSemver = parseSemver(normalizeTagToVersion(tagName));
+    if (parsedSemver === null) {
+      continue;
+    }
+    const tagKey = tagName.toLowerCase();
+    if (seenTags.has(tagKey)) {
+      continue;
+    }
+    seenTags.add(tagKey);
+
+    const rawTitle = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(entryXml)?.[1];
+    const name = rawTitle ? unwrapXmlText(rawTitle).replace(/\s+/g, " ").trim() : tagName;
+
+    const rawTime =
+      /<updated\b[^>]*>([\s\S]*?)<\/updated>/i.exec(entryXml)?.[1] ??
+      /<published\b[^>]*>([\s\S]*?)<\/published>/i.exec(entryXml)?.[1] ??
+      null;
+    let publishedAt: string | null = null;
+    if (rawTime !== null) {
+      const dt = new Date(unwrapXmlText(rawTime).trim());
+      if (!Number.isNaN(dt.getTime())) {
+        publishedAt = dt.toISOString();
+      }
+    }
+
+    const rawContent = /<content\b[^>]*>([\s\S]*?)<\/content>/i.exec(entryXml)?.[1];
+    const body = rawContent
+      ? htmlFragmentToPlainReleaseNotes(unwrapXmlText(rawContent))
+      : null;
+
+    records.push({
+      tag_name: tagName,
+      name: name.length > 0 ? name : tagName,
+      body,
+      published_at: publishedAt,
+      prerelease: parsedSemver.prerelease.length > 0,
+      draft: false,
+      html_url: `${normalizedBase}/${owner}/${repo}/releases/tag/${encodeURIComponent(tagName)}`,
+      assets: []
+    });
+  }
+
+  return records;
+}
+
+/**
+ * 组合 GitHub Web HTML / Atom Feed 与 `expanded_assets/<tag>` HTML 的纯解析函数，
+ * 用于在 GitHub API 触发 HTTP 403/429 匿名限流时无令牌精准还原 Releases 及资产列表。
+ */
+export function parseGitHubWebReleasesFallback(
+  input: GitHubWebReleasesFallbackInput
+): GitHubWebParsedRelease[] {
+  const fromHtml =
+    typeof input.releasesHtml === "string" && input.releasesHtml.trim().length > 0
+      ? parseGitHubWebReleasesHtml(input.releasesHtml, input.webBase, input.owner, input.repo)
+      : [];
+  const baseReleases =
+    fromHtml.length > 0
+      ? fromHtml
+      : typeof input.atomXml === "string" && input.atomXml.trim().length > 0
+        ? parseGitHubReleasesAtomXml(input.atomXml, input.webBase, input.owner, input.repo)
+        : [];
+
+  if (baseReleases.length === 0) {
+    return [];
+  }
+
+  const lookupExpandedHtml = (tagName: string): string | undefined => {
+    const source = input.expandedAssetsByTag;
+    if (source === undefined) {
+      return undefined;
+    }
+    if (source instanceof Map) {
+      const direct = source.get(tagName);
+      if (direct !== undefined) return direct;
+      const lower = tagName.toLowerCase();
+      for (const [k, v] of source.entries()) {
+        if (k.toLowerCase() === lower) return v;
+      }
+      return undefined;
+    }
+    const record = source as Readonly<Record<string, string>>;
+    if (Object.hasOwn(record, tagName)) {
+      return record[tagName];
+    }
+    const lower = tagName.toLowerCase();
+    for (const [k, v] of Object.entries(record)) {
+      if (k.toLowerCase() === lower) return v;
+    }
+    return undefined;
+  };
+
+  return baseReleases.map((release) => {
+    const expandedHtml = lookupExpandedHtml(release.tag_name);
+    if (!expandedHtml) {
+      return release;
+    }
+    const parsedExpanded = parseGitHubExpandedAssetsHtml(
+      expandedHtml,
+      input.webBase,
+      input.owner,
+      input.repo,
+      release.tag_name
+    );
+    if (parsedExpanded.length === 0) {
+      return release;
+    }
+    const merged = new Map<string, GitHubWebParsedAsset>();
+    for (const asset of release.assets) {
+      merged.set(asset.name.toLowerCase(), { ...asset });
+    }
+    for (const asset of parsedExpanded) {
+      const key = asset.name.toLowerCase();
+      const existing = merged.get(key);
+      if (existing === undefined) {
+        merged.set(key, asset);
+      } else {
+        merged.set(key, {
+          name: asset.name,
+          browser_download_url: asset.browser_download_url,
+          size: asset.size ?? existing.size
+        });
+      }
+    }
+    return {
+      ...release,
+      assets: [...merged.values()]
+    };
+  });
+}
+
 export function openHttpWithRedirects(
   rawUrl: string,
   headers: Record<string, string>,
@@ -1595,8 +2204,10 @@ export class AppUpdater {
   private lastDownload: UpdateDownloadResult | null = null;
   private lastProbe: SourceProbeReport | null = null;
   private lastError: string | null = null;
+  private readonly progressLogs: UpdaterProgressLogEntry[] = [];
+  private nextProgressLogSeq = 1;
 
-  private readonly eventListeners = new Set<(event: UpdaterSseEventPayload) => void>();
+  private readonly eventListeners = new Set<(event: AppUpdaterSseEventPayload) => void>();
   private autoCheckLifecycleEnabled = false;
   private autoCheckStarted = false;
   private autoCheckInitialTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1854,7 +2465,48 @@ export class AppUpdater {
     return resolve7zaBinary(this.sevenZipPathOverride);
   }
 
-  getStatus(): UpdaterStatusSnapshot {
+  getProgressLogs(): UpdaterProgressLogEntry[] {
+    return this.progressLogs.map((entry) => ({ ...entry }));
+  }
+
+  private appendProgressLog(
+    level: UpdaterProgressLogLevel,
+    stage: string,
+    rawMessage: string,
+    options: { emit?: boolean } = {}
+  ): UpdaterProgressLogEntry | null {
+    const cleaned = decodeProcessOutputSafely(rawMessage).replace(/\s+/g, " ").trim();
+    if (cleaned.length === 0) {
+      return null;
+    }
+    const now = Date.now();
+    const prev = this.progressLogs[this.progressLogs.length - 1];
+    if (
+      prev !== undefined &&
+      prev.stage === stage &&
+      prev.message === cleaned &&
+      now - prev.ts < 250
+    ) {
+      return prev;
+    }
+    const entry: UpdaterProgressLogEntry = {
+      seq: this.nextProgressLogSeq++,
+      ts: now,
+      level,
+      stage,
+      message: cleaned
+    };
+    this.progressLogs.push(entry);
+    while (this.progressLogs.length > MAX_UPDATER_PROGRESS_LOGS) {
+      this.progressLogs.shift();
+    }
+    if (options.emit === true) {
+      this.emitEvent("status", undefined, entry);
+    }
+    return entry;
+  }
+
+  getStatus(): AppUpdaterStatusSnapshot {
     return {
       ok: true,
       currentVersion: this.currentVersion,
@@ -1871,12 +2523,13 @@ export class AppUpdater {
       lastProbe: this.lastProbe,
       lastError: this.lastError,
       autoCheckEnabled: this.policy.autoCheckEnabled === true,
-      nextAutoCheckAt: this.nextAutoCheckAt
+      nextAutoCheckAt: this.nextAutoCheckAt,
+      logs: this.getProgressLogs()
     };
   }
 
   subscribeEvents(
-    listener: (event: UpdaterSseEventPayload) => void
+    listener: (event: AppUpdaterSseEventPayload) => void
   ): () => void {
     this.eventListeners.add(listener);
     return () => {
@@ -1884,12 +2537,16 @@ export class AppUpdater {
     };
   }
 
-  private emitEvent(type: UpdaterSseEventType, error?: string | null): void {
+  private emitEvent(
+    type: UpdaterSseEventType,
+    error?: string | null,
+    log?: UpdaterProgressLogEntry
+  ): void {
     if (this.eventListeners.size === 0) {
       return;
     }
     const status = this.getStatus();
-    const payload: UpdaterSseEventPayload = {
+    const payload: AppUpdaterSseEventPayload = {
       type,
       timestamp: Date.now(),
       installState: status.installState,
@@ -1898,6 +2555,7 @@ export class AppUpdater {
       downloadedSha256: status.downloadedSha256,
       portableMode: status.portableMode,
       ...(error !== undefined ? { error } : {}),
+      ...(log !== undefined ? { log } : {}),
       status
     };
     for (const listener of Array.from(this.eventListeners)) {
@@ -2014,6 +2672,9 @@ export class AppUpdater {
   }
 
   async probeSources(): Promise<SourceProbeReport> {
+    this.appendProgressLog("info", "probe", "开始并发测速 GitHub / Gitee 双源线路…", {
+      emit: true
+    });
     const timeoutMs = Math.min(this.policy.timeoutMs, 8_000);
     const githubApiUrl = `${this.endpoints.githubApiBase}/repos/${this.endpoints.githubOwner}/${this.endpoints.githubRepo}/releases?per_page=1`;
     const githubWebLatestUrl = `${this.endpoints.githubWebBase}/${this.endpoints.githubOwner}/${this.endpoints.githubRepo}/releases/latest`;
@@ -2127,6 +2788,18 @@ export class AppUpdater {
       sources: [githubProbe, giteeProbe]
     };
     this.lastProbe = report;
+    const ghDesc = githubProbe.reachable
+      ? `${githubProbe.latencyMs ?? 0}ms${githubProbe.throughputBps ? ` · ${formatLogSpeed(githubProbe.throughputBps)}` : ""}`
+      : `不可达 (${githubProbe.error ?? "network"})`;
+    const giteeDesc = giteeProbe.reachable
+      ? `${giteeProbe.latencyMs ?? 0}ms${giteeProbe.throughputBps ? ` · ${formatLogSpeed(giteeProbe.throughputBps)}` : ""}`
+      : `不可达 (${giteeProbe.error ?? "network"})`;
+    this.appendProgressLog(
+      "success",
+      "probe",
+      `源站测速完成：GitHub [${ghDesc}] | Gitee [${giteeDesc}] -> 优先路线 ${recommendedSource === "gitee" ? "Gitee（国内）" : "GitHub（国际）"}`,
+      { emit: true }
+    );
     return report;
   }
 
@@ -2391,6 +3064,21 @@ export class AppUpdater {
             (lastSseStage !== "extracting" || lastSsePercent !== prog.percent));
         const stageChanged = prog.stage !== lastSseStage;
         const partChanged = prog.currentPart !== lastSsePart;
+
+        if (stageChanged || partChanged || prog.stage === "error") {
+          const level: UpdaterProgressLogLevel =
+            prog.stage === "error"
+              ? "error"
+              : prog.stage === "ready"
+                ? "success"
+                : "info";
+          const detail =
+            prog.message ??
+            (prog.stage === "downloading"
+              ? `正在从 ${prog.source === "gitee" ? "Gitee" : "GitHub"} 下载…`
+              : prog.stage);
+          this.appendProgressLog(level, prog.stage, detail);
+        }
         const hitPercentMilestone =
           prog.percent !== null &&
           prog.percent !== lastSsePercent &&
@@ -2487,6 +3175,11 @@ export class AppUpdater {
         this.lastDownload = result;
         this.lastError = null;
         this.installState = "ready";
+        this.appendProgressLog(
+          "success",
+          "ready",
+          `SHA-256 完整性强校验通过（${result.sha256.slice(0, 16)}…），已就绪：${result.filePath}`
+        );
         const readyProgress: UpdateDownloadProgress = {
           stage: "ready",
           phase: "ready",
@@ -2625,6 +3318,11 @@ export class AppUpdater {
         this.lastDownload = fallbackResult;
         this.lastError = null;
         this.installState = "ready";
+        this.appendProgressLog(
+          "success",
+          "ready",
+          `备用源下载与 SHA-256 校验通过（${fallbackResult.sha256.slice(0, 16)}…），已就绪：${fallbackResult.filePath}`
+        );
         const readyProgress: UpdateDownloadProgress = {
           stage: "ready",
           phase: "ready",
@@ -2644,6 +3342,7 @@ export class AppUpdater {
       this.downloading = false;
       this.installState = "error";
       this.lastError = err instanceof Error ? err.message : String(err);
+      this.appendProgressLog("error", "error", this.lastError);
       this.emitEvent("error", this.lastError);
       throw err;
     } finally {
@@ -2986,6 +3685,12 @@ export class AppUpdater {
 
     let parsedJson: unknown;
     let usedGiteeWebFallback = false;
+    this.appendProgressLog(
+      "info",
+      "check",
+      `正在从 ${source === "gitee" ? "Gitee" : "GitHub"} 检查新版本（通道：${includePrerelease ? "Preview/RC" : "Stable"}）…`,
+      { emit: true }
+    );
     try {
       const rawText = await fetchText(
         releasesUrl,
@@ -3003,6 +3708,12 @@ export class AppUpdater {
         (error.statusCode === 403 || error.statusCode === 429)
       ) {
         usedGiteeWebFallback = true;
+        this.appendProgressLog(
+          "warn",
+          "check",
+          `Gitee API 返回 HTTP ${error.statusCode}，切换至无令牌 Web Releases HTML 回退解析…`,
+          { emit: true }
+        );
         const giteeWebUrl = `${this.endpoints.giteeWebBase}/${this.endpoints.giteeOwner}/${this.endpoints.giteeRepo}/releases`;
         const html = await fetchText(
           giteeWebUrl,
@@ -3018,6 +3729,18 @@ export class AppUpdater {
           this.endpoints.giteeOwner,
           this.endpoints.giteeRepo
         );
+      } else if (
+        source === "github" &&
+        error instanceof UpdateHttpError &&
+        (error.statusCode === 403 || error.statusCode === 429)
+      ) {
+        this.appendProgressLog(
+          "warn",
+          "check",
+          `GitHub API 触发匿名限流 (HTTP ${error.statusCode})，自动切换至无令牌 Web/Atom 回退通道…`,
+          { emit: true }
+        );
+        parsedJson = await this.fetchGitHubWebReleasesFallback(includePrerelease);
       } else {
         throw error;
       }
@@ -3171,6 +3894,105 @@ export class AppUpdater {
       ...(probeReport !== undefined ? { probeReport } : {}),
       ...(priorErrors.length > 0 ? { errors: [...priorErrors] } : {})
     };
+  }
+
+  private async fetchGitHubWebReleasesFallback(
+    includePrerelease: boolean
+  ): Promise<GitHubWebParsedRelease[]> {
+    const webBase = this.endpoints.githubWebBase;
+    const owner = this.endpoints.githubOwner;
+    const repo = this.endpoints.githubRepo;
+    const security = this.getHttpSecurityOptions();
+    const htmlHeaders = { accept: "text/html,application/xhtml+xml,*/*;q=0.8" };
+    const atomHeaders = { accept: "application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.8" };
+
+    let releasesHtml: string | null = null;
+    let atomXml: string | null = null;
+    let baseParsed: GitHubWebParsedRelease[] = [];
+
+    const releasesPageUrl = `${webBase}/${owner}/${repo}/releases`;
+    try {
+      releasesHtml = await fetchText(
+        releasesPageUrl,
+        htmlHeaders,
+        this.policy.timeoutMs,
+        this.maxRedirects,
+        8 * 1024 * 1024,
+        security
+      );
+      baseParsed = parseGitHubWebReleasesHtml(releasesHtml, webBase, owner, repo);
+    } catch (htmlError) {
+      const msg = htmlError instanceof Error ? htmlError.message : String(htmlError);
+      this.appendProgressLog(
+        "warn",
+        "check",
+        `GitHub Web Releases 页面获取受限 (${msg})，尝试 Atom Feed 回退…`,
+        { emit: true }
+      );
+    }
+
+    if (baseParsed.length === 0) {
+      const atomUrl = `${webBase}/${owner}/${repo}/releases.atom`;
+      atomXml = await fetchText(
+        atomUrl,
+        atomHeaders,
+        this.policy.timeoutMs,
+        this.maxRedirects,
+        4 * 1024 * 1024,
+        security
+      );
+      baseParsed = parseGitHubReleasesAtomXml(atomXml, webBase, owner, repo);
+    }
+
+    if (baseParsed.length === 0) {
+      return [];
+    }
+
+    // 筛选符合通道策略且 SemVer 最新的最多 4 个候选 tag 并发补拉 expanded_assets/<tag>
+    const matchingTags = baseParsed
+      .filter((rel) => includePrerelease || !rel.prerelease)
+      .sort((a, b) =>
+        compareSemver(normalizeTagToVersion(b.tag_name), normalizeTagToVersion(a.tag_name))
+      )
+      .slice(0, 4)
+      .map((rel) => rel.tag_name);
+
+    const expandedAssetsByTag = new Map<string, string>();
+    await Promise.all(
+      matchingTags.map(async (tagName) => {
+        const expandedUrl = `${webBase}/${owner}/${repo}/releases/expanded_assets/${encodeURIComponent(tagName)}`;
+        try {
+          const fragmentHtml = await fetchText(
+            expandedUrl,
+            htmlHeaders,
+            Math.min(this.policy.timeoutMs, 10_000),
+            this.maxRedirects,
+            4 * 1024 * 1024,
+            security
+          );
+          expandedAssetsByTag.set(tagName, fragmentHtml);
+        } catch {
+          // 单个 tag 的 expanded_assets 失败时不阻塞其余候选
+        }
+      })
+    );
+
+    const combined = parseGitHubWebReleasesFallback({
+      releasesHtml,
+      atomXml,
+      expandedAssetsByTag,
+      webBase,
+      owner,
+      repo
+    });
+    const totalAssets = combined.reduce((sum, rel) => sum + rel.assets.length, 0);
+    this.appendProgressLog(
+      "success",
+      "check",
+      `GitHub 无令牌回退解析完成：发现 ${combined.length} 个发行版，提取 ${totalAssets} 个直链资产`,
+      { emit: true }
+    );
+    return combined;
   }
 
   private async resolveSha256ForAssetName(
@@ -4023,6 +4845,15 @@ export class AppUpdater {
     );
 
     let lastDownloadPercent = 0;
+    let lastLoggedPercentBucket = -1;
+    let lastLogSampleAt = Date.now();
+    let lastLogSampleBytes = 0;
+    this.appendProgressLog(
+      "info",
+      "downloading",
+      `开始下载 ${params.asset.name}（来源：${params.asset.source === "gitee" ? "Gitee" : "GitHub"}${params.asset.sizeBytes ? `，大小 ${formatLogBytes(params.asset.sizeBytes)}` : ""}）`,
+      { emit: true }
+    );
     const handleChunkProgress = (bytesDownloaded: number, totalBytes: number | null) => {
       const rawPercent = computeWeightedDownloadPercent(
         bytesDownloaded,
@@ -4036,6 +4867,23 @@ export class AppUpdater {
       if (percent !== null) {
         lastDownloadPercent = percent;
       }
+      const now = Date.now();
+      const bucket = percent !== null ? Math.floor(percent / 15) : -1;
+      if (
+        (bucket > lastLoggedPercentBucket && bucket > 0) ||
+        (now - lastLogSampleAt >= 2_500 && bytesDownloaded > lastLogSampleBytes)
+      ) {
+        const dtSec = Math.max(0.05, (now - lastLogSampleAt) / 1000);
+        const speedText = formatLogSpeed((bytesDownloaded - lastLogSampleBytes) / dtSec);
+        lastLoggedPercentBucket = Math.max(lastLoggedPercentBucket, bucket);
+        lastLogSampleAt = now;
+        lastLogSampleBytes = bytesDownloaded;
+        this.appendProgressLog(
+          "info",
+          "downloading",
+          `下载进度 ${percent !== null ? `${Math.round(percent)}%` : "传输中"} · ${formatLogBytes(bytesDownloaded)}${totalBytes ? ` / ${formatLogBytes(totalBytes)}` : ""}${speedText ? ` (${speedText})` : ""}`
+        );
+      }
       params.onProgress({
         stage: "downloading",
         phase: "downloading",
@@ -4045,7 +4893,7 @@ export class AppUpdater {
         source: params.asset.source,
         partName: params.asset.name,
         message: `正在下载 ${params.asset.name}...`,
-        updatedAt: Date.now()
+        updatedAt: now
       });
     };
 
@@ -4077,6 +4925,11 @@ export class AppUpdater {
     }
 
     const verifyTotalBytes = params.asset.sizeBytes ?? transfer.bytes;
+    this.appendProgressLog(
+      "info",
+      "verifying",
+      `下载完成（${formatLogBytes(transfer.bytes)}），正在执行 SHA-256 完整性校验…`
+    );
     let lastVerifyPercent = DOWNLOAD_PROGRESS_MAX_PERCENT;
     const computed = await computeFileSha256(
       params.partPath,
@@ -4341,6 +5194,12 @@ export class AppUpdater {
         part.effectiveUrl ??
         this.resolveSourceUrl(part.url, params.asset.source);
       const expectedPartSize = knownPartSizes[i] ?? null;
+      this.appendProgressLog(
+        "info",
+        "downloading",
+        `开始下载分卷 [${i + 1}/${parts.length}] ${safePartName}${expectedPartSize ? ` (${formatLogBytes(expectedPartSize)})` : ""}`,
+        { emit: true }
+      );
 
       const transfer = await this.streamDownloadFileWithResume({
         url: effectivePartUrl,
@@ -4368,6 +5227,12 @@ export class AppUpdater {
       totalResumedBytes += transfer.resumedFromBytes;
       downloadedPartPaths[i] = finalPartPath;
       const doneCount = partCompleted.filter(Boolean).length;
+      this.appendProgressLog(
+        "success",
+        "downloading",
+        `分卷 [${i + 1}/${parts.length}] ${safePartName} 下载完成 (${formatLogBytes(transfer.bytes)})`,
+        { emit: true }
+      );
       emitSplitAggregateProgress(
         i,
         safePartName,
@@ -4442,6 +5307,12 @@ export class AppUpdater {
         rmSync(params.targetPath, { force: true });
         throw new UpdateIntegrityError(safeVolName, expectedVolSha, computedVol.sha256);
       }
+      this.appendProgressLog(
+        "success",
+        "verifying",
+        `分卷 [${i + 1}/${downloadedPartPaths.length}] ${safeVolName} SHA-256 校验通过 (${computedVol.sha256.slice(0, 12)}…)`,
+        { emit: true }
+      );
     }
 
     const firstVolumePath = downloadedPartPaths[0]!;
@@ -4464,22 +5335,45 @@ export class AppUpdater {
 
     // Pre-extract gate 2: run `7za l -slt` to verify archive contains ONLY a single flat `.exe`
     // (no `..`, no absolute paths, no subdirectories/multiple files, no symlinks).
+    this.appendProgressLog(
+      "info",
+      "extracting",
+      `执行 7za l -slt 扁平路径安全预检：${basename(firstVolumePath)}`,
+      { emit: true }
+    );
     let listedExeName: string;
     try {
-      const { stdout: sltStdout } = await execFileAsync(
+      const { stdout: sltRawStdout } = await execFileAsync(
         sevenZipExe,
         ["l", "-slt", firstVolumePath],
         {
+          encoding: "buffer",
           timeout: DEFAULT_EXTRACT_TIMEOUT_MS,
           windowsHide: true,
           maxBuffer: 4 * 1024 * 1024
         }
       );
-      const listing = parseAndValidate7zSltListing(String(sltStdout ?? ""));
+      const sltStdout = decodeProcessOutputSafely(sltRawStdout);
+      const listing = parseAndValidate7zSltListing(sltStdout);
       listedExeName = listing.entryPath;
+      this.appendProgressLog(
+        "success",
+        "extracting",
+        `7za l -slt 扁平路径安全预检通过：${listedExeName}`,
+        { emit: true }
+      );
     } catch (error) {
       rmSync(workDir, { recursive: true, force: true });
-      const detail = error instanceof Error ? error.message : String(error);
+      const errObj = error as { stdout?: Buffer | string; stderr?: Buffer | string };
+      const extraStderr = decodeProcessOutputSafely(errObj?.stderr).trim();
+      const baseDetail = error instanceof Error ? error.message : String(error);
+      const detail =
+        extraStderr.length > 0 && !baseDetail.includes(extraStderr)
+          ? `${baseDetail} (${extraStderr})`
+          : baseDetail;
+      this.appendProgressLog("error", "extracting", `7za l -slt 安全预检失败：${detail}`, {
+        emit: true
+      });
       throw new Error(
         `分卷 7z 归档安全预检失败（已自动清理残片）：${detail}`
       );
@@ -4488,6 +5382,12 @@ export class AppUpdater {
     reportExtractProgress(
       DOWNLOAD_PROGRESS_MAX_PERCENT,
       `正在使用 7-Zip 无损合并解压 ${expectedExeName}...`
+    );
+    this.appendProgressLog(
+      "info",
+      "extracting",
+      `启动 7za x 无损合并解压 ${basename(firstVolumePath)} -> ${expectedExeName}`,
+      { emit: true }
     );
 
     rmSync(extractDir, { recursive: true, force: true });
@@ -4509,19 +5409,53 @@ export class AppUpdater {
     unrefTimerHandle(extractHeartbeat);
 
     try {
-      await execFileAsync(
+      const { stdout: extractRawStdout, stderr: extractRawStderr } = await execFileAsync(
         sevenZipExe,
         ["x", "-y", `-o${extractDir}`, firstVolumePath],
         {
+          encoding: "buffer",
           timeout: DEFAULT_EXTRACT_TIMEOUT_MS,
           windowsHide: true,
           maxBuffer: 4 * 1024 * 1024
         }
       );
+      const decodedExtract = decodeProcessOutputSafely(extractRawStdout);
+      const decodedErr = decodeProcessOutputSafely(extractRawStderr).trim();
+      const summaryLines = decodedExtract
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(
+          (line) =>
+            line.length > 0 &&
+            (/^(Extracting|Everything is Ok|Files:|Size:|Volumes:)/i.test(line) ||
+              line.toLowerCase().includes(".exe"))
+        )
+        .slice(-4);
+      for (const line of summaryLines) {
+        this.appendProgressLog("info", "extracting", `7za: ${line}`);
+      }
+      if (decodedErr.length > 0) {
+        this.appendProgressLog("warn", "extracting", `7za stderr: ${decodedErr}`);
+      }
+      this.appendProgressLog(
+        "success",
+        "extracting",
+        `7za x 无损合并完成：${expectedExeName}`,
+        { emit: true }
+      );
     } catch (error) {
       rmSync(workDir, { recursive: true, force: true });
-      const detail =
+      const errObj = error as { stdout?: Buffer | string; stderr?: Buffer | string };
+      const extraStderr = decodeProcessOutputSafely(errObj?.stderr).trim();
+      const baseDetail =
         error instanceof Error ? error.message : String(error);
+      const detail =
+        extraStderr.length > 0 && !baseDetail.includes(extraStderr)
+          ? `${baseDetail} (${extraStderr})`
+          : baseDetail;
+      this.appendProgressLog("error", "extracting", `7za x 解压失败：${detail}`, {
+        emit: true
+      });
       throw new Error(
         `分卷 7z 解压失败（已自动清理残片）：${detail}`
       );

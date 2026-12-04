@@ -10,6 +10,7 @@ import {
   formatCpuTime,
   formatHostPowerSourceLabel,
   formatHostUptime,
+  formatIdleDuration,
   formatSamplingStatus,
   formatThermalSensorDisplay,
   localizeNativeStatusBadge,
@@ -151,6 +152,8 @@ describe("host hardware, power, and thermal sensor helpers", () => {
           usedMemoryBytes: 24 * 1024 ** 3,
           uptimeSeconds: 90_000,
           temperatureCelsius: 58.4,
+          temperatureSource: "acpi",
+          gpuTemperatureCelsius: 46.0,
         },
       } as never,
       null,
@@ -160,6 +163,8 @@ describe("host hardware, power, and thermal sensor helpers", () => {
     expect(withNativeHost.physicalCores).toBe(16);
     expect(withNativeHost.logicalCores).toBe(32);
     expect(withNativeHost.temperatureCelsius).toBe(58.4);
+    expect(withNativeHost.temperatureSource).toBe("acpi");
+    expect(withNativeHost.gpuTemperatureCelsius).toBe(46.0);
 
     const withDaemonFallback = extractHostHardwareInfo(null, {
       platform: "win32",
@@ -229,5 +234,51 @@ describe("host hardware, power, and thermal sensor helpers", () => {
       label: "94.1 °C · Critical",
       tone: "danger",
     });
+
+    // Source labels and dual ACPI/CPU + GPU readings
+    expect(
+      formatThermalSensorDisplay("nominal", 46.0, undefined, {
+        temperatureSource: "gpu",
+        gpuTemperatureCelsius: 46.0,
+      }),
+    ).toEqual({
+      label: "46.0 °C (GPU) · Nominal",
+      tone: "default",
+    });
+    expect(
+      formatThermalSensorDisplay("nominal", 58.2, undefined, {
+        temperatureSource: "acpi",
+        gpuTemperatureCelsius: 46.0,
+      }),
+    ).toEqual({
+      label: "58.2 °C (ACPI) · GPU 46.0 °C · Nominal",
+      tone: "default",
+    });
+    expect(
+      formatThermalSensorDisplay("serious", 55.0, undefined, {
+        temperatureSource: "cpu",
+        gpuTemperatureCelsius: 84.5,
+      }),
+    ).toEqual({
+      label: "55.0 °C (CPU) · GPU 84.5 °C · Serious",
+      tone: "warning",
+    });
+    expect(
+      formatThermalSensorDisplay("nominal", null, undefined, {
+        temperatureSource: null,
+        gpuTemperatureCelsius: 49.0,
+      }),
+    ).toEqual({
+      label: "49.0 °C (GPU) · Nominal",
+      tone: "default",
+    });
+
+    // Idle duration formatting
+    expect(formatIdleDuration(null)).toBeNull();
+    expect(formatIdleDuration(0)).toBe("0s");
+    expect(formatIdleDuration(42)).toBe("42s");
+    expect(formatIdleDuration(120)).toBe("2m");
+    expect(formatIdleDuration(135)).toBe("2m 15s");
+    expect(formatIdleDuration(3_720)).toBe("1h 2m");
   });
 });

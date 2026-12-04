@@ -170,11 +170,16 @@ export const ResourceMonitorHelloEvent = Schema.Struct({
 });
 export type ResourceMonitorHelloEvent = typeof ResourceMonitorHelloEvent.Type;
 
+export const ResourceTelemetryTemperatureSource = Schema.Literals(["cpu", "gpu", "acpi"]);
+export type ResourceTelemetryTemperatureSource = typeof ResourceTelemetryTemperatureSource.Type;
+
 export const ResourceMonitorPowerStatus = Schema.Struct({
   onBattery: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   lowPowerMode: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   batteryPercent: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   isCharging: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  idleSeconds: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  locked: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
 });
 export type ResourceMonitorPowerStatus = typeof ResourceMonitorPowerStatus.Type;
 
@@ -189,6 +194,8 @@ export const ResourceTelemetryHostInfo = Schema.Struct({
   usedMemoryBytes: NonNegativeInt,
   uptimeSeconds: NonNegativeInt,
   temperatureCelsius: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  temperatureSource: Schema.optionalKey(Schema.NullOr(ResourceTelemetryTemperatureSource)),
+  gpuTemperatureCelsius: Schema.optionalKey(Schema.NullOr(Schema.Number)),
 });
 export type ResourceTelemetryHostInfo = typeof ResourceTelemetryHostInfo.Type;
 

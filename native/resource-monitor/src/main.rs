@@ -421,6 +421,714 @@ mod win_proc {
 }
 
 #[cfg(target_os = "windows")]
+mod win_thermal {
+    use std::ffi::c_void;
+    use std::mem::{size_of, transmute};
+    use std::ptr;
+    use std::sync::OnceLock;
+
+    const ERROR_SUCCESS: u32 = 0;
+    const PDH_MORE_DATA: u32 = 0x8000_07D2;
+    const PDH_CSTATUS_VALID_DATA: u32 = 0x0000_0000;
+    const PDH_CSTATUS_NEW_DATA: u32 = 0x0000_0001;
+    const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
+    const MAX_PDH_BUFFER_BYTES: usize = 1_048_576;
+
+    const NVML_SUCCESS: u32 = 0;
+    const NVML_TEMPERATURE_GPU: u32 = 0;
+    const MAX_NVML_DEVICES: u32 = 16;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct PdhFmtCounterValue {
+        c_status: u32,
+        double_value: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct PdhFmtCounterValueItemW {
+        sz_name: *const u16,
+        fmt_value: PdhFmtCounterValue,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *const c_void;
+        fn FreeLibrary(h_lib_module: *mut c_void) -> i32;
+    }
+
+    type PdhOpenQueryWFn = unsafe extern "system" fn(*const u16, usize, *mut *mut c_void) -> u32;
+    type PdhAddEnglishCounterWFn =
+        unsafe extern "system" fn(*mut c_void, *const u16, usize, *mut *mut c_void) -> u32;
+    type PdhCollectQueryDataFn = unsafe extern "system" fn(*mut c_void) -> u32;
+    type PdhGetFormattedCounterArrayWFn =
+        unsafe extern "system" fn(*mut c_void, u32, *mut u32, *mut u32, *mut c_void) -> u32;
+    type PdhCloseQueryFn = unsafe extern "system" fn(*mut c_void) -> u32;
+
+    struct PdhApi {
+        open_query_w: PdhOpenQueryWFn,
+        add_english_counter_w: PdhAddEnglishCounterWFn,
+        collect_query_data: PdhCollectQueryDataFn,
+        get_formatted_counter_array_w: PdhGetFormattedCounterArrayWFn,
+        close_query: PdhCloseQueryFn,
+    }
+
+    // Loaded pdh.dll function pointers remain valid for the lifetime of the process.
+    unsafe impl Send for PdhApi {}
+    unsafe impl Sync for PdhApi {}
+
+    static PDH_API: OnceLock<Option<PdhApi>> = OnceLock::new();
+
+    /// Dynamically loads `pdh.dll` once so static DLL imports never fail process startup
+    /// (`STATUS_DLL_INIT_FAILED`) in headless or restricted Windows sessions.
+    fn pdh_api() -> Option<&'static PdhApi> {
+        PDH_API
+            .get_or_init(|| {
+                let name = to_wide_null("pdh.dll");
+                let module = unsafe { LoadLibraryW(name.as_ptr()) };
+                if module.is_null() {
+                    return None;
+                }
+                let p_open = unsafe { GetProcAddress(module, b"PdhOpenQueryW\0".as_ptr()) };
+                let p_add = unsafe { GetProcAddress(module, b"PdhAddEnglishCounterW\0".as_ptr()) };
+                let p_collect =
+                    unsafe { GetProcAddress(module, b"PdhCollectQueryData\0".as_ptr()) };
+                let p_array = unsafe {
+                    GetProcAddress(module, b"PdhGetFormattedCounterArrayW\0".as_ptr())
+                };
+                let p_close = unsafe { GetProcAddress(module, b"PdhCloseQuery\0".as_ptr()) };
+                if p_open.is_null()
+                    || p_add.is_null()
+                    || p_collect.is_null()
+                    || p_array.is_null()
+                    || p_close.is_null()
+                {
+                    return None;
+                }
+                Some(PdhApi {
+                    open_query_w: unsafe { transmute(p_open) },
+                    add_english_counter_w: unsafe { transmute(p_add) },
+                    collect_query_data: unsafe { transmute(p_collect) },
+                    get_formatted_counter_array_w: unsafe { transmute(p_array) },
+                    close_query: unsafe { transmute(p_close) },
+                })
+            })
+            .as_ref()
+    }
+
+    fn to_wide_null(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    struct PdhThermalQuery {
+        api: &'static PdhApi,
+        query: *mut c_void,
+        high_precision_counter: Option<*mut c_void>,
+        coarse_counter: Option<*mut c_void>,
+        // 8-byte aligned backing storage for PDH_FMT_COUNTERVALUE_ITEM_W arrays.
+        buffer: Vec<u64>,
+    }
+
+    impl Drop for PdhThermalQuery {
+        fn drop(&mut self) {
+            if !self.query.is_null() {
+                unsafe {
+                    (self.api.close_query)(self.query);
+                }
+            }
+        }
+    }
+
+    impl PdhThermalQuery {
+        fn try_new() -> Option<Self> {
+            let api = pdh_api()?;
+            let mut query: *mut c_void = ptr::null_mut();
+            let open_status = unsafe { (api.open_query_w)(ptr::null(), 0, &mut query) };
+            if open_status != ERROR_SUCCESS || query.is_null() {
+                return None;
+            }
+
+            let hp_path = to_wide_null(r"\Thermal Zone Information(*)\High Precision Temperature");
+            let mut hp_counter: *mut c_void = ptr::null_mut();
+            let hp_status =
+                unsafe { (api.add_english_counter_w)(query, hp_path.as_ptr(), 0, &mut hp_counter) };
+            let high_precision_counter =
+                (hp_status == ERROR_SUCCESS && !hp_counter.is_null()).then_some(hp_counter);
+
+            let coarse_path = to_wide_null(r"\Thermal Zone Information(*)\Temperature");
+            let mut coarse_counter: *mut c_void = ptr::null_mut();
+            let coarse_status = unsafe {
+                (api.add_english_counter_w)(query, coarse_path.as_ptr(), 0, &mut coarse_counter)
+            };
+            let coarse_counter =
+                (coarse_status == ERROR_SUCCESS && !coarse_counter.is_null())
+                    .then_some(coarse_counter);
+
+            if high_precision_counter.is_none() && coarse_counter.is_none() {
+                unsafe {
+                    (api.close_query)(query);
+                }
+                return None;
+            }
+
+            Some(Self {
+                api,
+                query,
+                high_precision_counter,
+                coarse_counter,
+                buffer: Vec::new(),
+            })
+        }
+
+        fn read_counter_max(
+            api: &PdhApi,
+            counter: *mut c_void,
+            buffer: &mut Vec<u64>,
+            convert: fn(f64) -> Option<f32>,
+        ) -> Option<f32> {
+            let mut buffer_size: u32 = 0;
+            let mut item_count: u32 = 0;
+            let probe_status = unsafe {
+                (api.get_formatted_counter_array_w)(
+                    counter,
+                    PDH_FMT_DOUBLE,
+                    &mut buffer_size,
+                    &mut item_count,
+                    ptr::null_mut(),
+                )
+            };
+            if probe_status != PDH_MORE_DATA
+                || buffer_size == 0
+                || (buffer_size as usize) > MAX_PDH_BUFFER_BYTES
+            {
+                return None;
+            }
+
+            let required_words = (buffer_size as usize).div_ceil(size_of::<u64>());
+            if buffer.len() < required_words {
+                buffer.resize(required_words, 0);
+            }
+            let mut actual_size = (buffer.len() * size_of::<u64>()) as u32;
+            item_count = 0;
+            let read_status = unsafe {
+                (api.get_formatted_counter_array_w)(
+                    counter,
+                    PDH_FMT_DOUBLE,
+                    &mut actual_size,
+                    &mut item_count,
+                    buffer.as_mut_ptr().cast::<c_void>(),
+                )
+            };
+            if read_status != ERROR_SUCCESS || item_count == 0 {
+                return None;
+            }
+
+            let count = item_count as usize;
+            let needed_bytes = count.checked_mul(size_of::<PdhFmtCounterValueItemW>())?;
+            if needed_bytes > buffer.len() * size_of::<u64>() {
+                return None;
+            }
+
+            let items_ptr = buffer.as_ptr().cast::<PdhFmtCounterValueItemW>();
+            let mut best: Option<f32> = None;
+            for index in 0..count {
+                let item = unsafe { items_ptr.add(index).read() };
+                if item.fmt_value.c_status != PDH_CSTATUS_VALID_DATA
+                    && item.fmt_value.c_status != PDH_CSTATUS_NEW_DATA
+                {
+                    continue;
+                }
+                if let Some(celsius) = convert(item.fmt_value.double_value) {
+                    best = Some(best.map_or(celsius, |current| current.max(celsius)));
+                }
+            }
+            best
+        }
+
+        fn sample_acpi_celsius(&mut self) -> Option<f32> {
+            let status = unsafe { (self.api.collect_query_data)(self.query) };
+            if status != ERROR_SUCCESS {
+                return None;
+            }
+            if let Some(counter) = self.high_precision_counter
+                && let Some(temp) = Self::read_counter_max(
+                    self.api,
+                    counter,
+                    &mut self.buffer,
+                    super::convert_pdh_high_precision_temperature,
+                )
+            {
+                return Some(temp);
+            }
+            if let Some(counter) = self.coarse_counter {
+                return Self::read_counter_max(
+                    self.api,
+                    counter,
+                    &mut self.buffer,
+                    super::convert_pdh_temperature,
+                );
+            }
+            None
+        }
+    }
+
+    type NvmlInitV2Fn = unsafe extern "C" fn() -> u32;
+    type NvmlShutdownFn = unsafe extern "C" fn() -> u32;
+    type NvmlDeviceGetCountV2Fn = unsafe extern "C" fn(*mut u32) -> u32;
+    type NvmlDeviceGetHandleByIndexV2Fn = unsafe extern "C" fn(u32, *mut *mut c_void) -> u32;
+    type NvmlDeviceGetTemperatureFn = unsafe extern "C" fn(*mut c_void, u32, *mut u32) -> u32;
+
+    struct NvmlProbe {
+        module: *mut c_void,
+        shutdown: NvmlShutdownFn,
+        device_get_count: NvmlDeviceGetCountV2Fn,
+        device_get_handle_by_index: NvmlDeviceGetHandleByIndexV2Fn,
+        device_get_temperature: NvmlDeviceGetTemperatureFn,
+    }
+
+    impl Drop for NvmlProbe {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = (self.shutdown)();
+                if !self.module.is_null() {
+                    FreeLibrary(self.module);
+                }
+            }
+        }
+    }
+
+    impl NvmlProbe {
+        fn load_nvml_library() -> *mut c_void {
+            let default_name = to_wide_null("nvml.dll");
+            let module = unsafe { LoadLibraryW(default_name.as_ptr()) };
+            if !module.is_null() {
+                return module;
+            }
+            if let Some(program_files) = std::env::var_os("ProgramFiles") {
+                let mut fallback = std::path::PathBuf::from(program_files);
+                fallback.push("NVIDIA Corporation");
+                fallback.push("NVSMI");
+                fallback.push("nvml.dll");
+                if let Some(path_str) = fallback.to_str() {
+                    let wide = to_wide_null(path_str);
+                    return unsafe { LoadLibraryW(wide.as_ptr()) };
+                }
+            }
+            ptr::null_mut()
+        }
+
+        fn try_new() -> Option<Self> {
+            let module = Self::load_nvml_library();
+            if module.is_null() {
+                return None;
+            }
+            let init_ptr = unsafe { GetProcAddress(module, b"nvmlInit_v2\0".as_ptr()) };
+            let shutdown_ptr = unsafe { GetProcAddress(module, b"nvmlShutdown\0".as_ptr()) };
+            let count_ptr = unsafe { GetProcAddress(module, b"nvmlDeviceGetCount_v2\0".as_ptr()) };
+            let handle_ptr =
+                unsafe { GetProcAddress(module, b"nvmlDeviceGetHandleByIndex_v2\0".as_ptr()) };
+            let temp_ptr =
+                unsafe { GetProcAddress(module, b"nvmlDeviceGetTemperature\0".as_ptr()) };
+
+            if init_ptr.is_null()
+                || shutdown_ptr.is_null()
+                || count_ptr.is_null()
+                || handle_ptr.is_null()
+                || temp_ptr.is_null()
+            {
+                unsafe {
+                    FreeLibrary(module);
+                }
+                return None;
+            }
+
+            let init: NvmlInitV2Fn = unsafe { transmute(init_ptr) };
+            let shutdown: NvmlShutdownFn = unsafe { transmute(shutdown_ptr) };
+            let device_get_count: NvmlDeviceGetCountV2Fn = unsafe { transmute(count_ptr) };
+            let device_get_handle_by_index: NvmlDeviceGetHandleByIndexV2Fn =
+                unsafe { transmute(handle_ptr) };
+            let device_get_temperature: NvmlDeviceGetTemperatureFn =
+                unsafe { transmute(temp_ptr) };
+
+            if unsafe { init() } != NVML_SUCCESS {
+                unsafe {
+                    FreeLibrary(module);
+                }
+                return None;
+            }
+
+            Some(Self {
+                module,
+                shutdown,
+                device_get_count,
+                device_get_handle_by_index,
+                device_get_temperature,
+            })
+        }
+
+        fn sample_gpu_celsius(&self) -> Option<f32> {
+            let mut count: u32 = 0;
+            if unsafe { (self.device_get_count)(&mut count) } != NVML_SUCCESS || count == 0 {
+                return None;
+            }
+            let mut best: Option<f32> = None;
+            for index in 0..count.min(MAX_NVML_DEVICES) {
+                let mut device: *mut c_void = ptr::null_mut();
+                if unsafe { (self.device_get_handle_by_index)(index, &mut device) } != NVML_SUCCESS
+                    || device.is_null()
+                {
+                    continue;
+                }
+                let mut temp: u32 = 0;
+                if unsafe { (self.device_get_temperature)(device, NVML_TEMPERATURE_GPU, &mut temp) }
+                    != NVML_SUCCESS
+                {
+                    continue;
+                }
+                if let Some(valid) = super::sanitize_temperature_celsius(temp as f32) {
+                    best = Some(best.map_or(valid, |current| current.max(valid)));
+                }
+            }
+            best
+        }
+    }
+
+    pub struct WinThermalProbe {
+        pdh: Option<PdhThermalQuery>,
+        nvml: Option<NvmlProbe>,
+    }
+
+    impl WinThermalProbe {
+        pub fn new() -> Self {
+            Self {
+                pdh: PdhThermalQuery::try_new(),
+                nvml: NvmlProbe::try_new(),
+            }
+        }
+
+        pub fn has_sensors(&self) -> bool {
+            self.pdh.is_some() || self.nvml.is_some()
+        }
+
+        pub fn sample(&mut self) -> (Option<f32>, Option<f32>) {
+            let acpi = self.pdh.as_mut().and_then(PdhThermalQuery::sample_acpi_celsius);
+            let gpu = self.nvml.as_ref().and_then(NvmlProbe::sample_gpu_celsius);
+            (acpi, gpu)
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_session {
+    use std::ffi::c_void;
+    use std::mem::{size_of, transmute};
+    use std::ptr;
+    use std::sync::OnceLock;
+
+    const WTS_CURRENT_SERVER_HANDLE: *mut c_void = ptr::null_mut();
+    const WTS_CURRENT_SESSION: u32 = u32::MAX;
+    const WTS_SESSION_INFO_EX: u32 = 25;
+    const DESKTOP_READOBJECTS: u32 = 0x0001;
+    const UOI_NAME: i32 = 2;
+    const ERROR_ACCESS_DENIED: u32 = 5;
+
+    #[repr(C)]
+    struct LastInputInfo {
+        cb_size: u32,
+        dw_time: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct WtsInfoExLevel1W {
+        session_id: u32,
+        session_state: i32,
+        session_flags: i32,
+        win_station_name: [u16; 33],
+        user_name: [u16; 21],
+        domain_name: [u16; 18],
+        logon_time: i64,
+        connect_time: i64,
+        disconnect_time: i64,
+        last_input_time: i64,
+        current_time: i64,
+        incoming_bytes: u32,
+        outgoing_bytes: u32,
+        incoming_frames: u32,
+        outgoing_frames: u32,
+        incoming_compressed_bytes: u32,
+        outgoing_compressed_bytes: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct WtsInfoExW {
+        level: u32,
+        data: WtsInfoExLevel1W,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetTickCount64() -> u64;
+        fn GetLastError() -> u32;
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *const c_void;
+    }
+
+    type WtsQuerySessionInformationWFn = unsafe extern "system" fn(
+        *mut c_void,
+        u32,
+        u32,
+        *mut *mut c_void,
+        *mut u32,
+    ) -> i32;
+    type WtsFreeMemoryFn = unsafe extern "system" fn(*mut c_void);
+
+    struct WtsApi {
+        query_session_information_w: WtsQuerySessionInformationWFn,
+        free_memory: WtsFreeMemoryFn,
+    }
+
+    // Loaded wtsapi32.dll function pointers remain valid for the lifetime of the process.
+    unsafe impl Send for WtsApi {}
+    unsafe impl Sync for WtsApi {}
+
+    static WTS_API: OnceLock<Option<WtsApi>> = OnceLock::new();
+
+    /// Dynamically loads `wtsapi32.dll` once so static DLL imports never fail process startup
+    /// (`STATUS_DLL_INIT_FAILED`) in headless or restricted Windows sessions.
+    fn wts_api() -> Option<&'static WtsApi> {
+        WTS_API
+            .get_or_init(|| {
+                let name: Vec<u16> = "wtsapi32.dll\0".encode_utf16().collect();
+                let module = unsafe { LoadLibraryW(name.as_ptr()) };
+                if module.is_null() {
+                    return None;
+                }
+                let p_query = unsafe {
+                    GetProcAddress(module, b"WTSQuerySessionInformationW\0".as_ptr())
+                };
+                let p_free = unsafe { GetProcAddress(module, b"WTSFreeMemory\0".as_ptr()) };
+                if p_query.is_null() || p_free.is_null() {
+                    return None;
+                }
+                Some(WtsApi {
+                    query_session_information_w: unsafe { transmute(p_query) },
+                    free_memory: unsafe { transmute(p_free) },
+                })
+            })
+            .as_ref()
+    }
+
+    type GetLastInputInfoFn = unsafe extern "system" fn(*mut LastInputInfo) -> i32;
+    type OpenInputDesktopFn = unsafe extern "system" fn(u32, i32, u32) -> *mut c_void;
+    type CloseDesktopFn = unsafe extern "system" fn(*mut c_void) -> i32;
+    type GetUserObjectInformationWFn =
+        unsafe extern "system" fn(*mut c_void, i32, *mut c_void, u32, *mut u32) -> i32;
+
+    struct User32Api {
+        get_last_input_info: Option<GetLastInputInfoFn>,
+        open_input_desktop: Option<OpenInputDesktopFn>,
+        close_desktop: Option<CloseDesktopFn>,
+        get_user_object_information_w: Option<GetUserObjectInformationWFn>,
+    }
+
+    // Loaded user32.dll function pointers remain valid for the lifetime of the process.
+    unsafe impl Send for User32Api {}
+    unsafe impl Sync for User32Api {}
+
+    static USER32_API: OnceLock<Option<User32Api>> = OnceLock::new();
+
+    /// Dynamically loads `user32.dll` once so headless/service/non-interactive Windows sessions
+    /// never fail process startup with `STATUS_DLL_INIT_FAILED` (`0xC0000142`).
+    fn user32() -> Option<&'static User32Api> {
+        USER32_API
+            .get_or_init(|| {
+                let name: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+                let module = unsafe { LoadLibraryW(name.as_ptr()) };
+                if module.is_null() {
+                    return None;
+                }
+                let p_last_input = unsafe { GetProcAddress(module, b"GetLastInputInfo\0".as_ptr()) };
+                let p_open_desktop =
+                    unsafe { GetProcAddress(module, b"OpenInputDesktop\0".as_ptr()) };
+                let p_close_desktop =
+                    unsafe { GetProcAddress(module, b"CloseDesktop\0".as_ptr()) };
+                let p_get_uoi =
+                    unsafe { GetProcAddress(module, b"GetUserObjectInformationW\0".as_ptr()) };
+                Some(User32Api {
+                    get_last_input_info: (!p_last_input.is_null())
+                        .then(|| unsafe { transmute(p_last_input) }),
+                    open_input_desktop: (!p_open_desktop.is_null())
+                        .then(|| unsafe { transmute(p_open_desktop) }),
+                    close_desktop: (!p_close_desktop.is_null())
+                        .then(|| unsafe { transmute(p_close_desktop) }),
+                    get_user_object_information_w: (!p_get_uoi.is_null())
+                        .then(|| unsafe { transmute(p_get_uoi) }),
+                })
+            })
+            .as_ref()
+    }
+
+    struct WtsMemoryGuard {
+        ptr: *mut c_void,
+        free_memory: WtsFreeMemoryFn,
+    }
+
+    impl Drop for WtsMemoryGuard {
+        fn drop(&mut self) {
+            if !self.ptr.is_null() {
+                unsafe {
+                    (self.free_memory)(self.ptr);
+                }
+            }
+        }
+    }
+
+    struct DesktopGuard {
+        handle: *mut c_void,
+        close_desktop: CloseDesktopFn,
+    }
+
+    impl Drop for DesktopGuard {
+        fn drop(&mut self) {
+            if !self.handle.is_null() {
+                unsafe {
+                    (self.close_desktop)(self.handle);
+                }
+            }
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct SessionStatus {
+        pub idle_seconds: Option<u64>,
+        pub locked: Option<bool>,
+    }
+
+    fn query_idle_seconds_via_user32() -> Option<u64> {
+        let get_last_input_info = user32()?.get_last_input_info?;
+        let mut info = LastInputInfo {
+            cb_size: size_of::<LastInputInfo>() as u32,
+            dw_time: 0,
+        };
+        let ok = unsafe { get_last_input_info(&mut info) };
+        if ok == 0 {
+            return None;
+        }
+        let now_tick = unsafe { GetTickCount64() };
+        Some(super::compute_windows_idle_seconds(now_tick, info.dw_time))
+    }
+
+    fn query_wts_session_ex() -> Option<(Option<bool>, Option<u64>)> {
+        let api = wts_api()?;
+        let mut buffer: *mut c_void = ptr::null_mut();
+        let mut bytes_returned: u32 = 0;
+        let ok = unsafe {
+            (api.query_session_information_w)(
+                WTS_CURRENT_SERVER_HANDLE,
+                WTS_CURRENT_SESSION,
+                WTS_SESSION_INFO_EX,
+                &mut buffer,
+                &mut bytes_returned,
+            )
+        };
+        if ok == 0 || buffer.is_null() {
+            return None;
+        }
+        let _guard = WtsMemoryGuard {
+            ptr: buffer,
+            free_memory: api.free_memory,
+        };
+        if (bytes_returned as usize) < size_of::<WtsInfoExW>() {
+            return None;
+        }
+        let info = unsafe { buffer.cast::<WtsInfoExW>().read_unaligned() };
+        if info.level != 1 {
+            return None;
+        }
+        let locked = super::decode_wts_session_lock_flags(info.data.session_flags);
+        let idle_seconds = (info.data.last_input_time > 0
+            && info.data.current_time >= info.data.last_input_time)
+            .then(|| ((info.data.current_time - info.data.last_input_time) / 10_000_000) as u64);
+        Some((locked, idle_seconds))
+    }
+
+    fn query_locked_via_input_desktop() -> Option<bool> {
+        let api = user32()?;
+        let open_input_desktop = api.open_input_desktop?;
+        let close_desktop = api.close_desktop?;
+        let get_user_object_information_w = api.get_user_object_information_w?;
+
+        let desktop = unsafe { open_input_desktop(0, 0, DESKTOP_READOBJECTS) };
+        if desktop.is_null() {
+            let err = unsafe { GetLastError() };
+            return (err == ERROR_ACCESS_DENIED).then_some(true);
+        }
+        let _guard = DesktopGuard {
+            handle: desktop,
+            close_desktop,
+        };
+        let mut name_buf = [0u16; 128];
+        let mut needed: u32 = 0;
+        let ok = unsafe {
+            get_user_object_information_w(
+                desktop,
+                UOI_NAME,
+                name_buf.as_mut_ptr().cast::<c_void>(),
+                (name_buf.len() * size_of::<u16>()) as u32,
+                &mut needed,
+            )
+        };
+        if ok == 0 {
+            return None;
+        }
+        let end = name_buf
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(name_buf.len());
+        let name = String::from_utf16_lossy(&name_buf[..end]);
+        if name.eq_ignore_ascii_case("Winlogon") || name.eq_ignore_ascii_case("Screen-saver") {
+            return Some(true);
+        }
+        if name.eq_ignore_ascii_case("Default") {
+            return Some(false);
+        }
+        None
+    }
+
+    pub fn query_session_status() -> SessionStatus {
+        let (wts_locked, wts_idle_seconds) = query_wts_session_ex().unwrap_or((None, None));
+        let idle_seconds = query_idle_seconds_via_user32().or(wts_idle_seconds);
+        let locked = wts_locked.or_else(query_locked_via_input_desktop);
+        SessionStatus {
+            idle_seconds,
+            locked,
+        }
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn compute_windows_idle_seconds(now_tick_ms: u64, last_input_tick32: u32) -> u64 {
+    let elapsed_ms = (now_tick_ms as u32).wrapping_sub(last_input_tick32);
+    u64::from(elapsed_ms) / 1_000
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn decode_wts_session_lock_flags(session_flags: i32) -> Option<bool> {
+    // Win32 WtsApi32.h (Windows 8/10/11):
+    // WTS_SESSIONSTATE_LOCK = 0x00000000, WTS_SESSIONSTATE_UNLOCK = 0x00000001,
+    // WTS_SESSIONSTATE_UNKNOWN = 0xFFFFFFFF (-1).
+    match session_flags {
+        0 => Some(true),
+        1 => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
 mod win_power {
     use super::PowerStatus;
     use std::mem::zeroed;
@@ -440,20 +1148,34 @@ mod win_power {
         fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> i32;
     }
 
-    /// Queries Windows AC/battery status and Energy Saver (`SystemStatusFlag` bit 0)
-    /// directly via Win32 FFI with zero child processes (< 0.05ms).
+    /// Queries Windows AC/battery status, Energy Saver (`SystemStatusFlag` bit 0),
+    /// and interactive session idle/lock state via Win32 FFI with zero child processes (< 0.2ms).
     pub fn query_power_status() -> Option<PowerStatus> {
         let mut status: SystemPowerStatus = unsafe { zeroed() };
         let ok = unsafe { GetSystemPowerStatus(&mut status) };
+        let session = super::win_session::query_session_status();
         if ok == 0 {
-            return None;
+            if session.idle_seconds.is_none() && session.locked.is_none() {
+                return None;
+            }
+            return Some(PowerStatus {
+                on_battery: None,
+                low_power_mode: None,
+                battery_percent: None,
+                is_charging: None,
+                idle_seconds: session.idle_seconds,
+                locked: session.locked,
+            });
         }
-        Some(super::decode_windows_power_status(
+        let mut power = super::decode_windows_power_status(
             status.ac_line_status,
             status.battery_flag,
             status.battery_life_percent,
             status.system_status_flag,
-        ))
+        );
+        power.idle_seconds = session.idle_seconds;
+        power.locked = session.locked;
+        Some(power)
     }
 }
 
@@ -487,6 +1209,8 @@ fn decode_windows_power_status(
         low_power_mode,
         battery_percent,
         is_charging,
+        idle_seconds: None,
+        locked: None,
     }
 }
 
@@ -693,6 +1417,21 @@ impl ProcessSample {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum TemperatureSource {
+    Cpu,
+    Gpu,
+    Acpi,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct ThermalReading {
+    temperature_celsius: Option<f32>,
+    temperature_source: Option<TemperatureSource>,
+    gpu_temperature_celsius: Option<f32>,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct PowerStatus {
@@ -700,6 +1439,10 @@ struct PowerStatus {
     low_power_mode: Option<bool>,
     battery_percent: Option<u8>,
     is_charging: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    idle_seconds: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    locked: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -715,6 +1458,10 @@ struct HostInfo {
     used_memory_bytes: u64,
     uptime_seconds: u64,
     temperature_celsius: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature_source: Option<TemperatureSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gpu_temperature_celsius: Option<f32>,
 }
 
 impl HostInfo {
@@ -915,19 +1662,99 @@ struct StaticHostInfo {
     logical_cores: usize,
 }
 
-fn select_cpu_temperature_celsius<'a>(
+fn round_tenths(value: f32) -> f32 {
+    (value * 10.0).round() / 10.0
+}
+
+fn sanitize_temperature_celsius(value: f32) -> Option<f32> {
+    if !value.is_finite() || !(5.0..=130.0).contains(&value) {
+        return None;
+    }
+    Some(value)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn convert_pdh_high_precision_temperature(raw_tenths_kelvin: f64) -> Option<f32> {
+    if !raw_tenths_kelvin.is_finite() {
+        return None;
+    }
+    sanitize_temperature_celsius((raw_tenths_kelvin / 10.0 - 273.15) as f32)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn convert_pdh_temperature(raw_kelvin: f64) -> Option<f32> {
+    if !raw_kelvin.is_finite() {
+        return None;
+    }
+    sanitize_temperature_celsius((raw_kelvin - 273.15) as f32)
+}
+
+fn is_likely_static_acpi_stub(acpi_celsius: f32, gpu_celsius: f32) -> bool {
+    (acpi_celsius - 27.85).abs() <= 0.15
+        || (acpi_celsius - 26.85).abs() <= 0.15
+        || (acpi_celsius - 16.85).abs() <= 0.15
+        || (acpi_celsius <= 30.0 && gpu_celsius >= acpi_celsius + 5.0)
+}
+
+fn merge_thermal_readings(
+    sysinfo_cpu: Option<f32>,
+    sysinfo_fallback: Option<(f32, TemperatureSource)>,
+    acpi_temp: Option<f32>,
+    gpu_temp: Option<f32>,
+) -> ThermalReading {
+    let cpu = sysinfo_cpu
+        .and_then(sanitize_temperature_celsius)
+        .map(round_tenths);
+    let acpi = acpi_temp
+        .and_then(sanitize_temperature_celsius)
+        .map(round_tenths);
+    let gpu = gpu_temp
+        .and_then(sanitize_temperature_celsius)
+        .map(round_tenths);
+    let fallback = sysinfo_fallback.and_then(|(value, source)| {
+        sanitize_temperature_celsius(value).map(|valid| (round_tenths(valid), source))
+    });
+
+    let effective_gpu = gpu.or_else(|| {
+        fallback.and_then(|(value, source)| (source == TemperatureSource::Gpu).then_some(value))
+    });
+
+    let (temperature_celsius, temperature_source) = if let Some(cpu_value) = cpu {
+        (Some(cpu_value), Some(TemperatureSource::Cpu))
+    } else if let (Some(acpi_value), Some(gpu_value)) = (acpi, effective_gpu) {
+        if is_likely_static_acpi_stub(acpi_value, gpu_value) {
+            (Some(gpu_value), Some(TemperatureSource::Gpu))
+        } else {
+            (Some(acpi_value), Some(TemperatureSource::Acpi))
+        }
+    } else if let Some(acpi_value) = acpi {
+        (Some(acpi_value), Some(TemperatureSource::Acpi))
+    } else if let Some(gpu_value) = effective_gpu {
+        (Some(gpu_value), Some(TemperatureSource::Gpu))
+    } else if let Some((fallback_value, fallback_source)) = fallback {
+        (Some(fallback_value), Some(fallback_source))
+    } else {
+        (None, None)
+    };
+
+    ThermalReading {
+        temperature_celsius,
+        temperature_source,
+        gpu_temperature_celsius: effective_gpu,
+    }
+}
+
+fn classify_component_temperatures<'a>(
     readings: impl IntoIterator<Item = (&'a str, Option<f32>)>,
-) -> Option<f32> {
-    let mut preferred: Option<f32> = None;
-    let mut fallback: Option<f32> = None;
+) -> (Option<f32>, Option<(f32, TemperatureSource)>) {
+    let mut cpu: Option<f32> = None;
+    let mut gpu: Option<f32> = None;
+    let mut other: Option<f32> = None;
 
     for (label, temp) in readings {
-        let Some(value) = temp else {
+        let Some(value) = temp.and_then(sanitize_temperature_celsius) else {
             continue;
         };
-        if !value.is_finite() || value <= 0.0 || value > 130.0 {
-            continue;
-        }
         let lower = label.to_ascii_lowercase();
         let is_cpu_sensor = lower.contains("cpu")
             || lower.contains("package")
@@ -935,20 +1762,35 @@ fn select_cpu_temperature_celsius<'a>(
             || lower.contains("tdie")
             || lower.contains("core")
             || lower.contains("soc");
+        let is_gpu_sensor = lower.contains("gpu")
+            || lower.contains("nvidia")
+            || lower.contains("radeon")
+            || lower.contains("amdgpu");
         if is_cpu_sensor {
-            preferred = Some(preferred.map_or(value, |current| current.max(value)));
+            cpu = Some(cpu.map_or(value, |current| current.max(value)));
+        } else if is_gpu_sensor {
+            gpu = Some(gpu.map_or(value, |current| current.max(value)));
         } else {
-            fallback = Some(fallback.map_or(value, |current| current.max(value)));
+            other = Some(other.map_or(value, |current| current.max(value)));
         }
     }
 
-    preferred
-        .or(fallback)
-        .map(|value| (value * 10.0).round() / 10.0)
+    let fallback = gpu
+        .map(|value| (value, TemperatureSource::Gpu))
+        .or_else(|| other.map(|value| (value, TemperatureSource::Acpi)));
+    (cpu, fallback)
 }
 
-fn extract_components_temperature(components: &Components) -> Option<f32> {
-    select_cpu_temperature_celsius(
+#[cfg(test)]
+fn select_cpu_temperature_celsius<'a>(
+    readings: impl IntoIterator<Item = (&'a str, Option<f32>)>,
+) -> Option<f32> {
+    let (cpu, fallback) = classify_component_temperatures(readings);
+    merge_thermal_readings(cpu, fallback, None, None).temperature_celsius
+}
+
+fn extract_components_thermal(components: &Components) -> (Option<f32>, Option<(f32, TemperatureSource)>) {
+    classify_component_temperatures(
         components
             .list()
             .iter()
@@ -965,11 +1807,13 @@ struct Collector {
     win_proc_buf: Vec<u8>,
     #[cfg(target_os = "windows")]
     win_cpu_baseline: HashMap<(u32, u64), (u64, Instant)>,
+    #[cfg(target_os = "windows")]
+    win_thermal: win_thermal::WinThermalProbe,
     cmd_cache: HashMap<(u32, u64), String>,
     static_host: StaticHostInfo,
     components: Components,
     last_temp_refresh: Option<Instant>,
-    cached_temperature_celsius: Option<f32>,
+    cached_thermal: ThermalReading,
     sequence: u64,
     cpu_baseline_refreshed_at: Option<Instant>,
 }
@@ -1004,11 +1848,21 @@ impl Collector {
             physical_cores,
             logical_cores,
         };
-        // Probe thermal sensors once at startup so platforms without exposed sensors
-        // (e.g. Windows without WMI thermal zones) pay zero per-tick overhead.
         let components = Components::new_with_refreshed_list();
-        let cached_temperature_celsius = extract_components_temperature(&components);
-        let last_temp_refresh = (!components.list().is_empty()).then(Instant::now);
+        let (sysinfo_cpu, sysinfo_fallback) = extract_components_thermal(&components);
+        #[cfg(target_os = "windows")]
+        let mut win_thermal = win_thermal::WinThermalProbe::new();
+        #[cfg(target_os = "windows")]
+        let (acpi_temp, gpu_temp) = win_thermal.sample();
+        #[cfg(not(target_os = "windows"))]
+        let (acpi_temp, gpu_temp): (Option<f32>, Option<f32>) = (None, None);
+        let cached_thermal =
+            merge_thermal_readings(sysinfo_cpu, sysinfo_fallback, acpi_temp, gpu_temp);
+        #[cfg(target_os = "windows")]
+        let has_thermal_sensors = win_thermal.has_sensors() || !components.list().is_empty();
+        #[cfg(not(target_os = "windows"))]
+        let has_thermal_sensors = !components.list().is_empty();
+        let last_temp_refresh = has_thermal_sensors.then(Instant::now);
         Self {
             system,
             details_system: System::new(),
@@ -1018,11 +1872,13 @@ impl Collector {
             win_proc_buf: Vec::new(),
             #[cfg(target_os = "windows")]
             win_cpu_baseline: HashMap::new(),
+            #[cfg(target_os = "windows")]
+            win_thermal,
             cmd_cache: HashMap::new(),
             static_host,
             components,
             last_temp_refresh,
-            cached_temperature_celsius,
+            cached_thermal,
             sequence: 0,
             cpu_baseline_refreshed_at: None,
         }
@@ -1032,16 +1888,32 @@ impl Collector {
         self.static_host.logical_cores
     }
 
+    fn has_thermal_sensors(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        if self.win_thermal.has_sensors() {
+            return true;
+        }
+        !self.components.list().is_empty()
+    }
+
     fn collect_host_info(&mut self) -> HostInfo {
         self.system
             .refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
-        if !self.components.list().is_empty()
+        if self.has_thermal_sensors()
             && self
                 .last_temp_refresh
                 .is_none_or(|last| last.elapsed() >= TEMPERATURE_REFRESH_INTERVAL)
         {
-            self.components.refresh(false);
-            self.cached_temperature_celsius = extract_components_temperature(&self.components);
+            if !self.components.list().is_empty() {
+                self.components.refresh(false);
+            }
+            let (sysinfo_cpu, sysinfo_fallback) = extract_components_thermal(&self.components);
+            #[cfg(target_os = "windows")]
+            let (acpi_temp, gpu_temp) = self.win_thermal.sample();
+            #[cfg(not(target_os = "windows"))]
+            let (acpi_temp, gpu_temp): (Option<f32>, Option<f32>) = (None, None);
+            self.cached_thermal =
+                merge_thermal_readings(sysinfo_cpu, sysinfo_fallback, acpi_temp, gpu_temp);
             self.last_temp_refresh = Some(Instant::now());
         }
         HostInfo {
@@ -1054,7 +1926,9 @@ impl Collector {
             total_memory_bytes: self.system.total_memory(),
             used_memory_bytes: self.system.used_memory(),
             uptime_seconds: System::uptime(),
-            temperature_celsius: self.cached_temperature_celsius,
+            temperature_celsius: self.cached_thermal.temperature_celsius,
+            temperature_source: self.cached_thermal.temperature_source,
+            gpu_temperature_celsius: self.cached_thermal.gpu_temperature_celsius,
         }
     }
 
@@ -2425,6 +3299,8 @@ mod tests {
                 low_power_mode: Some(false),
                 battery_percent: None,
                 is_charging: None,
+                idle_seconds: None,
+                locked: None,
             }
         );
         // Laptop plugged in & charging at 84%, Energy Saver off
@@ -2435,6 +3311,8 @@ mod tests {
                 low_power_mode: Some(false),
                 battery_percent: Some(84),
                 is_charging: Some(true),
+                idle_seconds: None,
+                locked: None,
             }
         );
         // Laptop on battery at 19%, Energy Saver ON
@@ -2445,6 +3323,8 @@ mod tests {
                 low_power_mode: Some(true),
                 battery_percent: Some(19),
                 is_charging: Some(false),
+                idle_seconds: None,
+                locked: None,
             }
         );
         // Unknown AC/battery status
@@ -2455,8 +3335,75 @@ mod tests {
                 low_power_mode: Some(false),
                 battery_percent: None,
                 is_charging: None,
+                idle_seconds: None,
+                locked: None,
             }
         );
+    }
+
+    #[test]
+    fn converts_pdh_and_merges_thermal_sources_intelligently() {
+        // PDH high-precision tenths of Kelvin & coarse Kelvin
+        let hp = convert_pdh_high_precision_temperature(3255.0).expect("52.35 C");
+        assert!((hp - 52.35).abs() < 0.05);
+        assert_eq!(convert_pdh_high_precision_temperature(2731.5), None); // 0 C filtered (< 5 C)
+        assert_eq!(convert_pdh_high_precision_temperature(5000.0), None); // > 130 C filtered
+        let coarse = convert_pdh_temperature(325.0).expect("51.85 C");
+        assert!((coarse - 51.85).abs() < 0.05);
+
+        // Static ACPI TZ00 stub (27.85 C = 301 K) defers to active GPU reading
+        assert_eq!(
+            merge_thermal_readings(None, None, Some(27.85), Some(46.0)),
+            ThermalReading {
+                temperature_celsius: Some(46.0),
+                temperature_source: Some(TemperatureSource::Gpu),
+                gpu_temperature_celsius: Some(46.0),
+            }
+        );
+
+        // Active ACPI reading is kept as primary while GPU temperature is also preserved
+        assert_eq!(
+            merge_thermal_readings(None, None, Some(58.24), Some(46.0)),
+            ThermalReading {
+                temperature_celsius: Some(58.2),
+                temperature_source: Some(TemperatureSource::Acpi),
+                gpu_temperature_celsius: Some(46.0),
+            }
+        );
+
+        // Static ACPI without GPU still reports ACPI rather than empty
+        assert_eq!(
+            merge_thermal_readings(None, None, Some(27.85), None),
+            ThermalReading {
+                temperature_celsius: Some(27.9),
+                temperature_source: Some(TemperatureSource::Acpi),
+                gpu_temperature_celsius: None,
+            }
+        );
+
+        // Real CPU sensor takes highest precedence while still exposing GPU temperature
+        assert_eq!(
+            merge_thermal_readings(Some(64.46), None, Some(50.0), Some(48.0)),
+            ThermalReading {
+                temperature_celsius: Some(64.5),
+                temperature_source: Some(TemperatureSource::Cpu),
+                gpu_temperature_celsius: Some(48.0),
+            }
+        );
+    }
+
+    #[test]
+    fn decodes_windows_idle_wraparound_and_wts_lock_flags() {
+        assert_eq!(compute_windows_idle_seconds(10_500, 5_500), 5);
+        // 32-bit tick counter wraparound across u32::MAX -> 0
+        let now_after_wrap: u64 = (u64::from(u32::MAX) + 1) + 2_500;
+        let last_before_wrap: u32 = u32::MAX - 1_499;
+        assert_eq!(compute_windows_idle_seconds(now_after_wrap, last_before_wrap), 4);
+
+        assert_eq!(decode_wts_session_lock_flags(0), Some(true));
+        assert_eq!(decode_wts_session_lock_flags(1), Some(false));
+        assert_eq!(decode_wts_session_lock_flags(-1), None);
+        assert_eq!(decode_wts_session_lock_flags(99), None);
     }
 
     #[test]
@@ -2543,6 +3490,8 @@ mod tests {
 
         let power = first.power_status.as_ref().expect("windows power status");
         assert!(power.low_power_mode.is_some());
+        assert!(power.idle_seconds.is_some());
+        assert!(power.locked.is_some());
 
         // Fast Windows NtQuerySystemInformation path never populates sysinfo's process table.
         assert!(collector.system.processes().is_empty());

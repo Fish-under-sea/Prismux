@@ -6,6 +6,7 @@ import type {
   ResourceMonitorSnapshotEvent,
   ResourceTelemetryHealth,
   ResourceTelemetryHistoryInput,
+  ResourceTelemetryHostInfo,
   ResourceTelemetryRetryResult,
   ResourceTelemetrySnapshot,
 } from "@prismux/core-contracts";
@@ -115,24 +116,46 @@ function preferKnownBooleanState(
   return "unknown";
 }
 
+const NATIVE_IDLE_THRESHOLD_SECONDS = 60;
+
+export function deriveThermalStateFromTemperature(
+  temperatureCelsius: number | null | undefined,
+): HostPowerSnapshot["thermalState"] {
+  if (typeof temperatureCelsius !== "number" || !Number.isFinite(temperatureCelsius)) {
+    return "unknown";
+  }
+  if (temperatureCelsius >= 92) return "critical";
+  if (temperatureCelsius >= 82) return "serious";
+  if (temperatureCelsius >= 70) return "fair";
+  return "nominal";
+}
+
 /**
- * Merges Electron main-process power telemetry with real OS power telemetry reported
- * by the native resource-monitor (e.g. Windows Energy Saver `lowPowerMode`,
- * `batteryPercent`, and `isCharging`). Known `"true"`/`"false"` values always take
- * precedence over `"unknown"` so desktop snapshots never clobber native readings.
+ * Merges Electron main-process power telemetry with real OS power, session, and thermal
+ * telemetry reported by the native resource-monitor (e.g. Windows Energy Saver `lowPowerMode`,
+ * `batteryPercent`, `isCharging`, Win32 `idleSeconds` / `locked`, and temperature-derived
+ * `thermalState`). Fresh known desktop values take precedence over native fallbacks while
+ * unknown or stale desktop fields never clobber native readings.
  */
 export function mergeHostPowerSnapshot(
   desktopPower: Option.Option<HostPowerSnapshot>,
   nativePower: ResourceMonitorPowerStatus | undefined,
   fallbackUpdatedAt: DateTime.Utc,
+  nativeHost?: ResourceTelemetryHostInfo | undefined,
 ): HostPowerSnapshot {
   const base = Option.match(desktopPower, {
     onNone: () => unknownPower(fallbackUpdatedAt),
     onSome: (power) => power,
   });
+  const nativeTemp = nativeHost?.temperatureCelsius ?? nativeHost?.gpuTemperatureCelsius;
+  const derivedThermalState = deriveThermalStateFromTemperature(nativeTemp);
+  const thermalState: HostPowerSnapshot["thermalState"] =
+    base.thermalState !== "unknown" ? base.thermalState : derivedThermalState;
+
   if (nativePower === undefined) {
-    return base;
+    return thermalState === base.thermalState ? base : { ...base, thermalState };
   }
+
   const onBattery = preferKnownBooleanState(base.onBattery, nativePower.onBattery);
   const lowPowerMode = preferKnownBooleanState(base.lowPowerMode, nativePower.lowPowerMode);
   const batteryPercent =
@@ -143,10 +166,39 @@ export function mergeHostPowerSnapshot(
     base.isCharging !== undefined || nativePower.isCharging !== undefined
       ? preferKnownBooleanState(base.isCharging ?? "unknown", nativePower.isCharging)
       : undefined;
+
+  const nativeIdleSeconds =
+    typeof nativePower.idleSeconds === "number" &&
+    Number.isFinite(nativePower.idleSeconds) &&
+    nativePower.idleSeconds >= 0
+      ? Math.floor(nativePower.idleSeconds)
+      : null;
+  const idleSeconds =
+    base.idleSeconds !== null && !base.stale
+      ? base.idleSeconds
+      : (nativeIdleSeconds ?? base.idleSeconds);
+  const idle: BackgroundBooleanState =
+    base.idle !== "unknown" && !base.stale
+      ? base.idle
+      : nativeIdleSeconds !== null
+        ? nativeIdleSeconds >= NATIVE_IDLE_THRESHOLD_SECONDS
+          ? "true"
+          : "false"
+        : base.idle;
+
+  const locked: BackgroundBooleanState =
+    base.locked !== "unknown" && !base.stale
+      ? base.locked
+      : preferKnownBooleanState(base.stale ? "unknown" : base.locked, nativePower.locked);
+
   return {
     ...base,
+    idle,
+    idleSeconds,
+    locked,
     onBattery,
     lowPowerMode,
+    thermalState,
     ...(batteryPercent !== undefined ? { batteryPercent } : {}),
     ...(isCharging !== undefined ? { isCharging } : {}),
   };
@@ -375,6 +427,7 @@ export const make = Effect.fn("resourceTelemetry.resourceTelemetry.make")(functi
             Option.map(desktopSnapshot, (desktop) => desktop.power),
             nativePowerStatus,
             readAt,
+            host,
           ),
           ...(host === undefined ? {} : { host }),
           speedLimitPercent: Option.match(desktopSnapshot, {
@@ -412,7 +465,9 @@ export const make = Effect.fn("resourceTelemetry.resourceTelemetry.make")(functi
       const rebuilt = yield* rebuild({ nativeSnapshot: snapshot, updatePrevious: true });
       if (
         rebuilt.power.lowPowerMode !== previousPower.lowPowerMode ||
-        rebuilt.power.onBattery !== previousPower.onBattery
+        rebuilt.power.onBattery !== previousPower.onBattery ||
+        rebuilt.power.locked !== previousPower.locked ||
+        rebuilt.power.thermalState !== previousPower.thermalState
       ) {
         yield* nativeClient.setHostPowerState(rebuilt.power).pipe(Effect.ignore);
       }

@@ -70,6 +70,7 @@ import {
   formatCpuTime,
   formatHostPowerSourceLabel,
   formatHostUptime,
+  formatIdleDuration,
   formatSamplingStatus,
   formatThermalSensorDisplay,
   localizeNativeStatusBadge,
@@ -351,7 +352,15 @@ function MetricPair({ label, value }: { label: string; value: string }) {
   );
 }
 
-function HealthSource({ label, health }: { label: string; health: ResourceTelemetrySourceHealth }) {
+function HealthSource({
+  label,
+  health,
+  healthyDetail,
+}: {
+  label: string;
+  health: ResourceTelemetrySourceHealth;
+  healthyDetail?: string | undefined;
+}) {
   const gt = useGT();
   const expectedInBrowser =
     health.status === "unavailable" &&
@@ -364,7 +373,10 @@ function HealthSource({ label, health }: { label: string; health: ResourceTeleme
           {expectedInBrowser
             ? gt("Available when this page runs inside the desktop app.")
             : Option.match(health.lastError, {
-                onNone: () => gt("No reported errors"),
+                onNone: () =>
+                  health.status === "healthy" && healthyDetail
+                    ? healthyDetail
+                    : gt("No reported errors"),
                 onSome: (error) => error,
               })}
         </div>
@@ -1099,7 +1111,18 @@ function ResourceTelemetryDiagnosticsBody({
     snapshot?.power.thermalState ?? "unknown",
     hostHardware.temperatureCelsius,
     messages,
+    {
+      temperatureSource: hostHardware.temperatureSource,
+      gpuTemperatureCelsius: hostHardware.gpuTemperatureCelsius,
+    },
   );
+  const idleDurationLabel = formatIdleDuration(snapshot?.power.idleSeconds ?? null);
+  const electronHealthyDetail =
+    snapshot && snapshot.groups.electron.processCount > 0
+      ? `${gt("{count, plural, one {{count} process} other {{count} processes}}", {
+          count: snapshot.groups.electron.processCount,
+        })} · ${formatBytes(snapshot.groups.electron.currentRssBytes)}`
+      : undefined;
   const coreTopology = formatCoreTopology(
     hostHardware.physicalCores,
     hostHardware.logicalCores,
@@ -1464,11 +1487,7 @@ function ResourceTelemetryDiagnosticsBody({
                         false: gt("Active", { $context: "host power state" }),
                       },
                       messages,
-                    )}${
-                      snapshot.power.idleSeconds === null
-                        ? ""
-                        : ` · ${Math.round(snapshot.power.idleSeconds)}s`
-                    }`
+                    )}${idleDurationLabel === null ? "" : ` · ${idleDurationLabel}`}`
                   : gt("Unknown")
               }
             />
@@ -1516,6 +1535,7 @@ function ResourceTelemetryDiagnosticsBody({
                 <HealthSource
                   label={gt("Electron main process")}
                   health={snapshot.health.desktop}
+                  healthyDetail={electronHealthyDetail}
                 />
                 <DetailRow
                   label={gt("Collection time")}

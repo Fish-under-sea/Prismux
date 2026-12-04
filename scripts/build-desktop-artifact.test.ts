@@ -2253,6 +2253,11 @@ it.effect(
         "resources",
         "installer.nsh",
       );
+      const rawBytes = yield* fs.readFile(installerNshPath);
+      assert.isAtLeast(rawBytes.length, 3);
+      assert.equal(rawBytes[0], 0xef, "installer.nsh must start with UTF-8 BOM byte 0 (0xEF)");
+      assert.equal(rawBytes[1], 0xbb, "installer.nsh must start with UTF-8 BOM byte 1 (0xBB)");
+      assert.equal(rawBytes[2], 0xbf, "installer.nsh must start with UTF-8 BOM byte 2 (0xBF)");
       const script = yield* fs.readFileString(installerNshPath);
 
       // Installer-only UI and variables stay guarded from BUILD_UNINSTALLER pass (-WX safe).
@@ -2285,14 +2290,37 @@ it.effect(
       assert.include(script, 'Delete "$newDesktopLink"');
       assert.include(script, 'WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"');
 
-      // Custom close-check eliminates false "Prismux cannot be closed" prompts by:
-      // scoping to $INSTDIR\, excluding self/parent PIDs, draining headless children
-      // and kernel/Defender locks before old-uninstaller atomicRMDir runs.
+      // M13 garble-free Unicode NSIS details console & UTF-16LE PowerShell log bridge.
+      assert.include(script, "ShowInstDetails show");
+      assert.include(script, "SetDetailsView show");
+      assert.include(script, "SetDetailsPrint both");
+      assert.include(script, "!macro PmxPrintUtf16Log");
+      assert.include(script, "FileReadUTF16LE");
+      assert.include(script, "[System.Text.Encoding]::Unicode");
+      assert.notInclude(script, "nsExec::ExecToLog");
+
+      // M13 close-check & Win32 Restart Manager (rstrtmgr.dll) lock governance:
+      // - Never blindly skips $pp when Prismux.exe inside $INSTDIR spawned the updater.
+      // - Discovers both ExecutablePath inside $INSTDIR\ and CommandLine referencing $INSTDIR\.
+      // - Uses rstrtmgr.dll to pinpoint and clear lingering Prismux file locks across core files + ffmpeg.dll.
+      // - Runs dual-stage lock drain inside customUnInstallCheck right before file extraction.
       assert.include(script, "!macro customCheckAppRunning");
       assert.include(script, "PRISMUX_SELF_PID");
       assert.include(script, "taskkill.exe");
       assert.include(script, "prismux-resource-monitor.exe");
+      assert.include(script, "ffmpeg.dll");
       assert.include(script, "[IO.File]::Open(");
+      assert.include(script, "rstrtmgr.dll");
+      assert.include(script, "RmStartSession");
+      assert.include(script, "RmRegisterResources");
+      assert.include(script, "RmGetList");
+      assert.include(script, "RmEndSession");
+      assert.notInclude(script, "ProcessId -ne $pp");
+      assert.notInclude(script, "ProcessId -ne $$pp");
+      assert.include(script, "-not $$parentInside");
+      const uninstallCheckIdx = script.indexOf("!macro customUnInstallCheck");
+      assert.isAbove(uninstallCheckIdx, -1);
+      assert.include(script.slice(uninstallCheckIdx), "-Action drain");
       // Ensure PRISMUX_INSTALL_DIR is restored after customAppRunningMessages clears it.
       const restoreIdx = script.indexOf(
         "; Restore PRISMUX_INSTALL_DIR since customAppRunningMessages clears it on exit.",
