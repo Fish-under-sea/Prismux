@@ -821,6 +821,23 @@ export function buildOneBotSendGroupMsgAction(
   };
 }
 
+export function buildOneBotUploadPrivateFileAction(
+  userId: string,
+  file: string,
+  name: string,
+  echo?: string
+): OneBotActionPayload<"upload_private_file", { user_id: string; file: string; name: string }> {
+  return {
+    action: "upload_private_file",
+    params: {
+      user_id: userId,
+      file,
+      name
+    },
+    echo
+  };
+}
+
 export function buildOneBotGetSupportedActionsAction(echo?: string): OneBotActionPayload<"get_supported_actions", Record<string, never>> {
   return { action: "get_supported_actions", params: {}, echo };
 }

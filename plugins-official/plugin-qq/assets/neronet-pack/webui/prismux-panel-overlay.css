@@ -1,0 +1,412 @@
+/*
+ * Prismux Whole-Site NeroNet WebUI Visual Redesign & Pack Sync Overlay
+ * Bundled offline with @prismux/plugin-qq (zero external CDN or font dependencies).
+ * Preserves all native NeroNet functionality, routes, and required notices
+ * (Required Notice: Copyright 2026 NeroNet 项目组).
+ */
+
+:root,
+html.light,
+html[data-theme="light"],
+html[data-console-mode="light"] {
+  --pmx-bg: #f6f5f0;
+  --pmx-surface: #ffffff;
+  --pmx-surface-subtle: #efede6;
+  --pmx-surface-elevated: rgba(255, 255, 255, 0.92);
+  --pmx-ink: #18181b;
+  --pmx-ink-muted: #5f636e;
+  --pmx-border: rgba(24, 24, 27, 0.1);
+  --pmx-border-strong: rgba(24, 24, 27, 0.18);
+  --pmx-accent: #2563eb;
+  --pmx-accent-soft: rgba(37, 99, 235, 0.1);
+  --pmx-accent-fg: #ffffff;
+  --pmx-success: #15803d;
+  --pmx-success-soft: rgba(21, 128, 61, 0.12);
+  --pmx-warn: #b45309;
+  --pmx-warn-soft: rgba(180, 83, 9, 0.12);
+  --pmx-danger: #b91c1c;
+  --pmx-shadow: 0 10px 30px -12px rgba(24, 24, 27, 0.14), 0 1px 2px rgba(24, 24, 27, 0.06);
+
+  /* Whole-site NeroNet 2.1.1 token overrides (Warm Editorial Alabaster) */
+  --console-base: #f6f5f0 !important;
+  --console-panel: #ffffff !important;
+  --console-nav: rgba(255, 255, 255, 0.88) !important;
+  --console-hover: #f1efe9 !important;
+  --console-ink: #18181b !important;
+  --console-muted: #5f636e !important;
+  --console-border: rgba(24, 24, 27, 0.1) !important;
+  --console-accent: #2563eb !important;
+  --background: #f6f5f0 !important;
+  --foreground: #18181b !important;
+  --card: #ffffff !important;
+  --card-foreground: #18181b !important;
+  --popover: #ffffff !important;
+  --popover-foreground: #18181b !important;
+  --primary: #2563eb !important;
+  --primary-foreground: #ffffff !important;
+  --secondary: #efede6 !important;
+  --secondary-foreground: #18181b !important;
+  --muted: #efede6 !important;
+  --muted-foreground: #5f636e !important;
+  --accent: #e9ecf5 !important;
+  --accent-foreground: #18181b !important;
+  --border: rgba(24, 24, 27, 0.1) !important;
+  --input: rgba(24, 24, 27, 0.16) !important;
+  --ring: #2563eb !important;
+  --sidebar: #fcfbf8 !important;
+  --sidebar-foreground: #18181b !important;
+  --radius: 0.75rem !important;
+}
+
+html.dark,
+html[data-theme="dark"],
+html[data-console-mode="dark"] {
+  --pmx-bg: #0d0e12;
+  --pmx-surface: #14161d;
+  --pmx-surface-subtle: #1b1e27;
+  --pmx-surface-elevated: rgba(20, 22, 29, 0.92);
+  --pmx-ink: #f4f4f6;
+  --pmx-ink-muted: #9aa0ad;
+  --pmx-border: rgba(255, 255, 255, 0.09);
+  --pmx-border-strong: rgba(255, 255, 255, 0.16);
+  --pmx-accent: #60a5fa;
+  --pmx-accent-soft: rgba(96, 165, 250, 0.14);
+  --pmx-accent-fg: #0b1220;
+  --pmx-success: #4ade80;
+  --pmx-success-soft: rgba(74, 222, 128, 0.14);
+  --pmx-warn: #fbbf24;
+  --pmx-warn-soft: rgba(251, 191, 36, 0.14);
+  --pmx-danger: #f87171;
+  --pmx-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.62), 0 1px 2px rgba(0, 0, 0, 0.35);
+
+  /* Whole-site NeroNet 2.1.1 token overrides (Obsidian Minimalist Dark) */
+  --console-base: #0d0e12 !important;
+  --console-panel: #14161d !important;
+  --console-nav: rgba(17, 19, 25, 0.88) !important;
+  --console-hover: #1d212b !important;
+  --console-ink: #f4f4f6 !important;
+  --console-muted: #9aa0ad !important;
+  --console-border: rgba(255, 255, 255, 0.09) !important;
+  --console-accent: #60a5fa !important;
+  --background: #0d0e12 !important;
+  --foreground: #f4f4f6 !important;
+  --card: #14161d !important;
+  --card-foreground: #f4f4f6 !important;
+  --popover: #171a22 !important;
+  --popover-foreground: #f4f4f6 !important;
+  --primary: #60a5fa !important;
+  --primary-foreground: #0b1220 !important;
+  --secondary: #1b1e27 !important;
+  --secondary-foreground: #f4f4f6 !important;
+  --muted: #1b1e27 !important;
+  --muted-foreground: #9aa0ad !important;
+  --accent: #1e2433 !important;
+  --accent-foreground: #f4f4f6 !important;
+  --border: rgba(255, 255, 255, 0.09) !important;
+  --input: rgba(255, 255, 255, 0.14) !important;
+  --ring: #60a5fa !important;
+  --sidebar: #111319 !important;
+  --sidebar-foreground: #f4f4f6 !important;
+  --radius: 0.75rem !important;
+}
+
+/* Whole-site surface & typography polish */
+html,
+body {
+  background-color: var(--pmx-bg) !important;
+  color: var(--pmx-ink) !important;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+#root header,
+#root nav,
+#root aside {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+#root [class*="rounded-"],
+#root [class*="border"] {
+  border-color: var(--pmx-border);
+}
+
+#root button,
+#root input,
+#root select,
+#root textarea {
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+#root input:focus-visible,
+#root select:focus-visible,
+#root textarea:focus-visible,
+#root button:focus-visible {
+  outline: 2px solid var(--pmx-accent);
+  outline-offset: 1px;
+}
+
+#root pre,
+#root code {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--pmx-border-strong);
+  border-radius: 999px;
+}
+
+/* Body padding offsets when Prismux top/bottom dock is active */
+body.pmx-nn-pos-top {
+  padding-top: 48px !important;
+}
+body.pmx-nn-pos-bottom {
+  padding-bottom: 52px !important;
+}
+
+/* Prismux Pack & Sync Overlay Container */
+#pmx-nn-dock {
+  position: fixed;
+  z-index: 9990;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--pmx-ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+  box-sizing: border-box;
+}
+
+#pmx-nn-dock *,
+#pmx-nn-dock *::before,
+#pmx-nn-dock *::after {
+  box-sizing: border-box;
+}
+
+#pmx-nn-dock[data-position="top"] {
+  top: 0;
+  left: 0;
+  right: 0;
+  border-bottom: 1px solid var(--pmx-border);
+  background: var(--pmx-surface-elevated);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--pmx-shadow);
+}
+
+#pmx-nn-dock[data-position="bottom"] {
+  bottom: 0;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--pmx-border);
+  background: var(--pmx-surface-elevated);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--pmx-shadow);
+}
+
+#pmx-nn-dock[data-position="sidebar"] {
+  top: 16px;
+  right: 16px;
+  width: 344px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 32px);
+  border: 1px solid var(--pmx-border-strong);
+  border-radius: 14px;
+  background: var(--pmx-surface-elevated);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: var(--pmx-shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+#pmx-nn-dock[data-position="sidebar"][data-collapsed="true"] {
+  width: auto;
+}
+
+.pmx-nn-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  min-height: 44px;
+  flex-wrap: wrap;
+}
+
+.pmx-nn-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.pmx-nn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--pmx-accent);
+  flex-shrink: 0;
+}
+
+.pmx-nn-dot[data-tone="ok"] {
+  background: var(--pmx-success);
+}
+
+.pmx-nn-dot[data-tone="warn"] {
+  background: var(--pmx-warn);
+}
+
+.pmx-nn-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--pmx-border);
+  background: var(--pmx-surface-subtle);
+  color: var(--pmx-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pmx-nn-pill[data-tone="ok"] {
+  color: var(--pmx-success);
+  background: var(--pmx-success-soft);
+  border-color: transparent;
+}
+
+.pmx-nn-pill[data-tone="warn"] {
+  color: var(--pmx-warn);
+  background: var(--pmx-warn-soft);
+  border-color: transparent;
+}
+
+.pmx-nn-pill[data-tone="accent"] {
+  color: var(--pmx-accent);
+  background: var(--pmx-accent-soft);
+  border-color: transparent;
+}
+
+.pmx-nn-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pmx-nn-btn {
+  appearance: none;
+  border: 1px solid var(--pmx-border-strong);
+  background: var(--pmx-surface);
+  color: var(--pmx-ink);
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pmx-nn-btn:hover {
+  background: var(--pmx-surface-subtle);
+}
+
+.pmx-nn-body {
+  border-top: 1px solid var(--pmx-border);
+  padding: 12px 14px;
+  max-height: min(62vh, 520px);
+  overflow-y: auto;
+}
+
+.pmx-nn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+#pmx-nn-dock[data-position="sidebar"] .pmx-nn-grid {
+  grid-template-columns: 1fr;
+}
+
+.pmx-nn-card {
+  border: 1px solid var(--pmx-border);
+  background: var(--pmx-surface);
+  border-radius: 10px;
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pmx-nn-card[data-enabled="false"] {
+  opacity: 0.62;
+}
+
+.pmx-nn-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pmx-nn-card-title {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--pmx-ink);
+}
+
+.pmx-nn-card-desc {
+  font-size: 11px;
+  color: var(--pmx-ink-muted);
+  line-height: 1.45;
+}
+
+.pmx-nn-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.pmx-nn-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--pmx-surface-subtle);
+  color: var(--pmx-ink-muted);
+}
+
+.pmx-nn-policy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--pmx-surface-subtle);
+  font-size: 11.5px;
+}
+
+.pmx-nn-footer {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pmx-border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--pmx-ink-muted);
+}

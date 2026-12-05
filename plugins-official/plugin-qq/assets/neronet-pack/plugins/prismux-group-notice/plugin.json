@@ -1,0 +1,15 @@
+{
+  "id": "prismux-group-notice",
+  "version": "1.0.0",
+  "name": "群公告与精华消息增强",
+  "ecosystemOrigin": "NapCat / SnowLuma 改造",
+  "targetRuntime": "NeroNet >= 2.1.1",
+  "capabilities": ["group-notice-publish", "group-notice-list", "group-notice-delete", "essence-bridge"],
+  "requiredProfiles": ["group-notice"],
+  "requiredActions": ["_get_group_notice", "_send_group_notice", "_del_group_notice"],
+  "forbiddenActions": ["get_cookies", "get_csrf_token", "get_credentials"],
+  "defaultConfig": {
+    "fallbackToGroupMessageWhenUnsupported": true,
+    "maxNoticeLength": 1500
+  }
+}

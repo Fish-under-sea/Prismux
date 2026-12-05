@@ -760,9 +760,14 @@ export class QqMessageRouter {
         replyText = defaultChiefReply(dispatchCtx);
       }
 
-      const plannedSegments = this.pacingEngine.planSegments(replyText);
+      const trimmedReply = replyText.trim();
+      const isSilentOrEmpty =
+        trimmedReply.length === 0 || /^\[SILENT\]$/i.test(trimmedReply);
+      const plannedSegments = isSilentOrEmpty
+        ? []
+        : this.pacingEngine.planSegments(replyText);
       const outboundActions: OneBotActionPayload[] =
-        replyText.trim().length > 0
+        !isSilentOrEmpty
           ? [buildOneBotSendPrivateMsgAction(message.userId, replyText)]
           : [];
 
@@ -772,7 +777,7 @@ export class QqMessageRouter {
         callerScope,
         intent,
         plainText,
-        replyText,
+        replyText: isSilentOrEmpty ? "" : replyText,
         segments: plannedSegments,
         memoryPolicy,
         ...(dispatchResult?.envelope !== undefined
@@ -861,10 +866,17 @@ export class QqMessageRouter {
       ? await this.groupResponder(groupCtx)
       : defaultGroupReply(groupCtx);
 
-    const plannedSegments = this.pacingEngine.planSegments(replyText);
-    const outboundActions: OneBotActionPayload[] = plannedSegments.map((seg) =>
-      buildOneBotSendGroupMsgAction(groupId, seg.text)
-    );
+    const trimmedGroupReply = replyText.trim();
+    const isSilentOrEmpty =
+      trimmedGroupReply.length === 0 || /^\[SILENT\]$/i.test(trimmedGroupReply);
+    const plannedSegments = isSilentOrEmpty
+      ? []
+      : this.pacingEngine.planSegments(replyText);
+    const outboundActions: OneBotActionPayload[] = isSilentOrEmpty
+      ? []
+      : plannedSegments.map((seg) =>
+          buildOneBotSendGroupMsgAction(groupId, seg.text)
+        );
 
     return {
       handled: true,
@@ -872,7 +884,7 @@ export class QqMessageRouter {
       callerScope,
       namespace: lockedNamespace,
       plainText,
-      replyText,
+      replyText: isSilentOrEmpty ? "" : replyText,
       segments: plannedSegments,
       pacingDecision,
       memoryPolicy,

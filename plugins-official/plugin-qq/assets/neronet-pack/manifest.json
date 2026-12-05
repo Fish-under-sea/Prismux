@@ -1,0 +1,121 @@
+{
+  "schema": 1,
+  "packId": "prismux-neronet-pack",
+  "packVersion": "1.0.0",
+  "targetNeroNetVersion": "2.1.1",
+  "distribution": "offline-bundled",
+  "requiredNotice": "Required Notice: Copyright 2026 NeroNet 项目组",
+  "licensePreservationNote": "完整保留 NeroNet 原始 LICENSE、EULA.md、THIRD_PARTY_NOTICES.md 与全部版权声明；修改 webui/index.html 前自动生成 .prismux-orig.bak 支持一键还原。",
+  "defaultPanelPosition": "top",
+  "plugins": [
+    {
+      "id": "prismux-panel-sync",
+      "name": "NeroNet WebUI 整站重构与双向同步面板",
+      "shortName": "重构面板同步",
+      "description": "将 NeroNet 原版网页重构为 Prismux 深曜石 / 暖白高雅控制台，并原生展示装配插件清单、开关顺序、动作策略实机同步态与版权声明。",
+      "ecosystemOrigin": "Prismux 原生重构",
+      "category": "panel",
+      "defaultEnabled": true,
+      "defaultOrder": 1,
+      "linkedCategories": [],
+      "linkedProfiles": [],
+      "linkedExtraActions": [],
+      "entryDir": "plugins/prismux-panel-sync"
+    },
+    {
+      "id": "prismux-group-notice",
+      "name": "群公告与精华消息增强",
+      "shortName": "群公告增强",
+      "description": "整合 NapCat / SnowLuma 群公告发布、历史拉取、删除与精华消息桥接能力，自动同步 NeroNet 原生 group-notice 策略。",
+      "ecosystemOrigin": "NapCat / SnowLuma 改造",
+      "category": "group",
+      "defaultEnabled": true,
+      "defaultOrder": 2,
+      "linkedCategories": ["group-notice"],
+      "linkedProfiles": ["group-notice"],
+      "linkedExtraActions": [],
+      "entryDir": "plugins/prismux-group-notice"
+    },
+    {
+      "id": "prismux-file-ops",
+      "name": "私聊与群文件直传增强",
+      "shortName": "文件收发增强",
+      "description": "整合 NapCat / SnowLuma 私聊文件直传与群文件目录管理能力，自动同步 group-files 与 upload_private_file / upload_group_file 动作。",
+      "ecosystemOrigin": "NapCat / SnowLuma 改造",
+      "category": "file",
+      "defaultEnabled": true,
+      "defaultOrder": 3,
+      "linkedCategories": ["file-ops"],
+      "linkedProfiles": ["group-files"],
+      "linkedExtraActions": [
+        "upload_private_file",
+        "upload_group_file",
+        "get_file",
+        "download_file"
+      ],
+      "entryDir": "plugins/prismux-file-ops"
+    },
+    {
+      "id": "prismux-message-ext",
+      "name": "消息扩展、戳一戳与转发解析",
+      "shortName": "消息扩展增强",
+      "description": "整合 NapCat / SnowLuma / 社区消息互动增强：贴表情回应、戳一戳、已读上报、撤回感知与合并转发读取。",
+      "ecosystemOrigin": "NapCat / SnowLuma / 社区改造",
+      "category": "message",
+      "defaultEnabled": true,
+      "defaultOrder": 4,
+      "linkedCategories": ["message-extended"],
+      "linkedProfiles": [],
+      "linkedExtraActions": [
+        "set_msg_emoji_like",
+        "send_poke",
+        "get_forward_msg",
+        "mark_msg_as_read",
+        "set_group_reaction"
+      ],
+      "entryDir": "plugins/prismux-message-ext"
+    },
+    {
+      "id": "prismux-sticker-media",
+      "name": "表情包与多模态媒体桥接",
+      "shortName": "表情与媒体桥接",
+      "description": "统一图片、动图、语音与本地表情包库的入站规范化与出站投递，严格受私聊/群聊作用域物理隔离保护。",
+      "ecosystemOrigin": "社区媒体精华改造",
+      "category": "media",
+      "defaultEnabled": true,
+      "defaultOrder": 5,
+      "linkedCategories": [],
+      "linkedProfiles": [],
+      "linkedExtraActions": [],
+      "entryDir": "plugins/prismux-sticker-media"
+    },
+    {
+      "id": "prismux-community-persona-guard",
+      "name": "社区人设预设与安全审计护栏",
+      "shortName": "人设与安全审计",
+      "description": "沉淀经清洗审计的社区拟人化口吻预设、群聊防提示词注入清洗与反风控节流护栏，物理禁止 Cookie / CSRF 凭据访问。",
+      "ecosystemOrigin": "社区人设精华清洗",
+      "category": "governance",
+      "defaultEnabled": true,
+      "defaultOrder": 6,
+      "linkedCategories": [],
+      "linkedProfiles": [],
+      "linkedExtraActions": [],
+      "entryDir": "plugins/prismux-community-persona-guard"
+    },
+    {
+      "id": "prismux-group-admin",
+      "name": "群管、名片与入群审核增强",
+      "shortName": "群管与审批",
+      "description": "整合 NapCat / Lagrange 群管（禁言、名片、头衔）与好友/入群请求审批能力，默认关闭、按需开启且仅限主人授权。",
+      "ecosystemOrigin": "NapCat / Lagrange 改造",
+      "category": "admin",
+      "defaultEnabled": false,
+      "defaultOrder": 7,
+      "linkedCategories": ["group-admin", "friend-ops"],
+      "linkedProfiles": ["group-admin", "requests"],
+      "linkedExtraActions": [],
+      "entryDir": "plugins/prismux-group-admin"
+    }
+  ]
+}

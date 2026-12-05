@@ -15,6 +15,10 @@ import {
 import { QqLogRingBuffer } from "./logRingBuffer.js";
 import { NeroNetRuntimeManager } from "./neronetManager.js";
 import {
+  cleanupLegacyNeroNetResources,
+  deployNeroNetPackToRuntime
+} from "./neronetPluginPack.js";
+import {
   portOwnershipGuard,
   type PortPreflightRequestItem
 } from "./portOwnershipGuard.js";
@@ -276,6 +280,7 @@ export interface QqRebindBotAccountResult {
 }
 
 export class QqRuntimeController {
+  private readonly pluginDataDir: string;
   private readonly runtimeDataDir: string;
   private readonly settingsFilePath: string;
   private readonly logs: QqLogRingBuffer;
@@ -332,11 +337,12 @@ export class QqRuntimeController {
   private autoQrCaptureInFlight = false;
 
   constructor(options?: QqRuntimeControllerOptions) {
-    const baseDir =
+    const pluginRootDir =
       options?.pluginDataDir && options.pluginDataDir.trim().length > 0
-        ? resolve(options.pluginDataDir, "runtime-data")
-        : resolve(homedir(), ".prismux", "plugin-data", "qq", "runtime-data");
-    this.runtimeDataDir = baseDir;
+        ? resolve(options.pluginDataDir)
+        : resolve(homedir(), ".prismux", "plugin-data", "qq");
+    this.pluginDataDir = pluginRootDir;
+    this.runtimeDataDir = resolve(pluginRootDir, "runtime-data");
     this.settingsFilePath = resolve(this.runtimeDataDir, "mode-settings.json");
     this.logs = new QqLogRingBuffer(400);
     this.neronet = new NeroNetRuntimeManager(this.runtimeDataDir, this.logs);
@@ -962,6 +968,10 @@ export class QqRuntimeController {
       const result = await this.neronet.installPlatformRuntime(platform, {
         skipExtract: platform !== "win-x64"
       });
+      if (platform === "win-x64") {
+        await this.syncBundledPackBestEffort("win-local");
+        await this.cleanupLegacyArtifactsBestEffort("win-local");
+      }
       this.phase = "stopped";
       this.statusMessage = `NeroNet ${NERONET_VERSION} (${platform}) 已安装就绪`;
       return { ok: true, ...result };
@@ -1159,6 +1169,10 @@ export class QqRuntimeController {
         }
       });
       const freshEnvReport = await this.detectEnvironment();
+      if (res.ok && isCurrentRun()) {
+        await this.syncBundledPackBestEffort("wsl-linux", distro);
+        await this.cleanupLegacyArtifactsBestEffort("wsl-linux", distro);
+      }
       if (isCurrentRun()) {
         this.phase = res.ok ? "stopped" : "error";
         this.lastError = res.ok ? null : res.message;
@@ -1665,6 +1679,7 @@ export class QqRuntimeController {
     }
     const ports = await this.runPreflightForMode("win-local");
     const neronetWinDir = this.neronet.getPlatformDir("win-x64");
+    await this.syncBundledPackBestEffort("win-local");
     const launch = buildWinLocalLaunchSpec({
       neronetWinDir,
       nodeExecutable: resolveWinNodePathForNeroNet(neronetWinDir),
@@ -1720,6 +1735,7 @@ export class QqRuntimeController {
     });
 
     ensureWinIsolatedSandboxDirs(sandbox);
+    await this.syncBundledPackBestEffort("win-isolated");
 
     const neronetWinDir = this.neronet.getPlatformDir("win-x64");
     const deploymentProfilePath = join(sandbox.instanceRoot, "deployment.json");
@@ -1811,6 +1827,7 @@ export class QqRuntimeController {
       throw new Error("请先在设置中选择要使用的 WSL2 Linux 发行版。");
     }
     const ports = await this.runPreflightForMode("wsl-linux");
+    await this.syncBundledPackBestEffort("wsl-linux", distro);
     const spec = buildWslLaunchSpec({
       distro,
       display: this.settings.wslDisplay,
@@ -2258,6 +2275,63 @@ export class QqRuntimeController {
         "settings",
         `写入模式配置失败：${err instanceof Error ? err.message : String(err)}`
       );
+    }
+  }
+
+  private async syncBundledPackBestEffort(
+    mode: QqRuntimeMode,
+    wslDistroOverride?: string
+  ): Promise<void> {
+    try {
+      const result = await deployNeroNetPackToRuntime({
+        mode,
+        pluginDataDir: this.pluginDataDir,
+        runtimeDataDir: this.runtimeDataDir,
+        neronetWinDir: this.neronet.getPlatformDir("win-x64"),
+        isolatedDataDir:
+          mode === "win-isolated"
+            ? (this.resolveEffectiveDataDir("win-isolated") ?? undefined)
+            : undefined,
+        wslDistro:
+          mode === "wsl-linux"
+            ? (wslDistroOverride?.trim() || this.runningWslDistro || this.settings.wslDistro.trim())
+            : undefined
+      });
+      this.logs.push("info", "neronet-pack", result.message);
+    } catch (err) {
+      this.logs.push(
+        "warn",
+        "neronet-pack",
+        `离线装配内置 NeroNet 插件包跳过：${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  private async cleanupLegacyArtifactsBestEffort(
+    mode: QqRuntimeMode,
+    wslDistroOverride?: string
+  ): Promise<void> {
+    try {
+      const cleanup = await cleanupLegacyNeroNetResources({
+        mode,
+        pluginDataDir: this.pluginDataDir,
+        runtimeDataDir: this.runtimeDataDir,
+        neronetWinDir: this.neronet.getPlatformDir("win-x64"),
+        isolatedDataDir:
+          mode === "win-isolated"
+            ? (this.resolveEffectiveDataDir("win-isolated") ?? undefined)
+            : undefined,
+        wslDistro:
+          mode === "wsl-linux"
+            ? (wslDistroOverride?.trim() || this.runningWslDistro || this.settings.wslDistro.trim())
+            : undefined,
+        neronetManager: this.neronet
+      });
+      if (cleanup.removedCount > 0) {
+        this.logs.push("info", "cleanup", cleanup.message);
+      }
+    } catch {
+      // Best-effort cleanup never blocks startup or installation
     }
   }
 

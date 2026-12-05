@@ -4,13 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 
+export type ReportCardTheme = "editorial" | "obsidian";
+
 export interface ReportCardRenderOptions {
   /** Card header title (e.g. "主秘书「区区」· 全局状态汇报"). */
   readonly title?: string;
   /** Subtitle / badge text on top right (defaults to local HH:mm). */
   readonly badge?: string;
-  /** Footer label (defaults to "Prismux · 富文本状态汇报"). */
+  /** Footer label (defaults to "Prismux · 状态简报"). */
   readonly footer?: string;
+  /** Visual theme preset: `"editorial"` (default warm paper) or `"obsidian"` (pure neutral dark). */
+  readonly theme?: ReportCardTheme;
   /** Logical card width in DIP (rendered at 2x / 192 DPI). Defaults to 720. */
   readonly widthDip?: number;
   /** Timeout in ms for renderer subprocess. Defaults to 15000. */
@@ -68,6 +72,7 @@ export interface ParsedReportDocument {
   readonly title: string;
   readonly badge: string;
   readonly footer: string;
+  readonly theme?: ReportCardTheme;
   readonly blocks: ReadonlyArray<ReportBlock>;
 }
 
@@ -310,137 +315,113 @@ export function parseReportMarkdown(
   const hh = String(now.getHours()).padStart(2, "0");
   const mm = String(now.getMinutes()).padStart(2, "0");
 
+  const resolvedTheme: ReportCardTheme =
+    options?.theme === "obsidian" ? "obsidian" : "editorial";
+
   return {
     title: inferredTitle || "主秘书 · 工作台状态汇报",
     badge: options?.badge?.trim() || `${hh}:${mm}`,
-    footer: options?.footer?.trim() || "Prismux · 本地富文本状态卡",
+    footer: options?.footer?.trim() || "Prismux · 状态简报",
+    theme: resolvedTheme,
     blocks
   };
 }
 
 /**
- * Windows PowerShell 5.1 + WPF 2x Retina (192 DPI) dark liquid-glass report card script.
+ * Windows PowerShell 5.1 + WPF 2x Retina (192 DPI) warm editorial report card fallback script.
  * Reads UTF-8 JSON AST from `$args[0]` and writes crisp PNG bytes to `$args[1]`.
  */
 const WPF_CARD_RENDER_SCRIPT = String.raw`
-param([string]$InputJsonPath, [string]$OutputPngPath, [int]$WidthDip = 680)
+param([string]$InputJsonPath, [string]$OutputPngPath, [int]$WidthDip = 720)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationCore, PresentationFramework, WindowsBase
 
 $jsonText = [System.IO.File]::ReadAllText($InputJsonPath, [System.Text.Encoding]::UTF8)
 $doc = ConvertFrom-Json -InputObject $jsonText
+$isDark = ([string]$doc.theme -eq 'obsidian')
 
 $bc = New-Object System.Windows.Media.BrushConverter
 function Brush([string]$hex) { return $bc.ConvertFromString($hex) }
 
+$cCanvas  = if ($isDark) { '#0E0F12' } else { '#F5F4F0' }
+$cCard    = if ($isDark) { '#16181D' } else { '#FFFFFF' }
+$cBorder  = if ($isDark) { '#2A2D35' } else { '#E7E5DF' }
+$cSubBg   = if ($isDark) { '#1C1F26' } else { '#FAFAF8' }
+$cInk     = if ($isDark) { '#F4F4F5' } else { '#18181B' }
+$cSubInk  = if ($isDark) { '#A1A1AA' } else { '#52525B' }
+$cMuted   = if ($isDark) { '#71717A' } else { '#71717A' }
+$cAccent  = if ($isDark) { '#38BDF8' } else { '#0F766E' }
+$cWarn    = if ($isDark) { '#F87171' } else { '#DC2626' }
+
 $fontSans = New-Object System.Windows.Media.FontFamily('Microsoft YaHei UI, Segoe UI, Segoe UI Emoji')
 $fontMono = New-Object System.Windows.Media.FontFamily('Cascadia Mono, Consolas, Microsoft YaHei UI')
 
-# Outer canvas with subtle breathing margin & rounded dark liquid-glass shell
 $outer = New-Object System.Windows.Controls.Border
 $outer.Width = $WidthDip
-$outer.Padding = New-Object System.Windows.Thickness(14)
-$outer.Background = Brush('#090D10')
+$outer.Padding = New-Object System.Windows.Thickness(24)
+$outer.Background = Brush($cCanvas)
 
 $card = New-Object System.Windows.Controls.Border
-$card.CornerRadius = New-Object System.Windows.CornerRadius(16)
-$card.BorderThickness = New-Object System.Windows.Thickness(1.2)
-$card.BorderBrush = Brush('#233834')
-$cardBg = New-Object System.Windows.Media.LinearGradientBrush
-$cardBg.StartPoint = New-Object System.Windows.Point(0, 0)
-$cardBg.EndPoint = New-Object System.Windows.Point(1, 1)
-$cardBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString('#131C20'), 0.0)))
-$cardBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString('#0E1418'), 0.55)))
-$cardBg.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString('#10191C'), 1.0)))
-$card.Background = $cardBg
+$card.CornerRadius = New-Object System.Windows.CornerRadius(14)
+$card.BorderThickness = New-Object System.Windows.Thickness(1)
+$card.BorderBrush = Brush($cBorder)
+$card.Background = Brush($cCard)
 
 $rootStack = New-Object System.Windows.Controls.StackPanel
 $rootStack.Orientation = 'Vertical'
 
-# Top Prism Accent Shimmer Strip
-$accentStrip = New-Object System.Windows.Controls.Border
-$accentStrip.Height = 3.5
-$accentStrip.CornerRadius = New-Object System.Windows.CornerRadius(16, 16, 0, 0)
-$accentGrad = New-Object System.Windows.Media.LinearGradientBrush
-$accentGrad.StartPoint = New-Object System.Windows.Point(0, 0)
-$accentGrad.EndPoint = New-Object System.Windows.Point(1, 0)
-$accentGrad.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString('#22C55E'), 0.0)))
-$accentGrad.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString('#10B981'), 0.45)))
-$accentGrad.GradientStops.Add((New-Object System.Windows.Media.GradientStop([System.Windows.Media.ColorConverter]::ConvertFromString('#38BDF8'), 1.0)))
-$accentStrip.Background = $accentGrad
-[void]$rootStack.Children.Add($accentStrip)
-
-# Header Bar
+# Minimal Editorial Header
 $headerBorder = New-Object System.Windows.Controls.Border
-$headerBorder.Padding = New-Object System.Windows.Thickness(22, 16, 22, 14)
+$headerBorder.Padding = New-Object System.Windows.Thickness(32, 26, 32, 20)
 $headerBorder.BorderThickness = New-Object System.Windows.Thickness(0, 0, 0, 1)
-$headerBorder.BorderBrush = Brush('#1E2C31')
+$headerBorder.BorderBrush = Brush($cBorder)
 $headerGrid = New-Object System.Windows.Controls.Grid
 $c0 = New-Object System.Windows.Controls.ColumnDefinition; $c0.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
 $c1 = New-Object System.Windows.Controls.ColumnDefinition; $c1.Width = [System.Windows.GridLength]::Auto
 [void]$headerGrid.ColumnDefinitions.Add($c0)
 [void]$headerGrid.ColumnDefinitions.Add($c1)
 
-$titleRow = New-Object System.Windows.Controls.StackPanel
-$titleRow.Orientation = 'Horizontal'
-$titleRow.VerticalAlignment = 'Center'
-
-$statusDot = New-Object System.Windows.Shapes.Ellipse
-$statusDot.Width = 9; $statusDot.Height = 9
-$statusDot.Fill = Brush('#22C55E')
-$statusDot.Margin = New-Object System.Windows.Thickness(0, 0, 10, 0)
-$statusDot.VerticalAlignment = 'Center'
-[void]$titleRow.Children.Add($statusDot)
-
 $titleTb = New-Object System.Windows.Controls.TextBlock
 $titleTb.Text = [string]$doc.title
 $titleTb.FontFamily = $fontSans
-$titleTb.FontSize = 16.5
+$titleTb.FontSize = 18
 $titleTb.FontWeight = 'SemiBold'
-$titleTb.Foreground = Brush('#F4F8FA')
+$titleTb.Foreground = Brush($cInk)
 $titleTb.VerticalAlignment = 'Center'
-[void]$titleRow.Children.Add($titleTb)
-[System.Windows.Controls.Grid]::SetColumn($titleRow, 0)
-[void]$headerGrid.Children.Add($titleRow)
+$titleTb.TextWrapping = 'Wrap'
+[System.Windows.Controls.Grid]::SetColumn($titleTb, 0)
+[void]$headerGrid.Children.Add($titleTb)
 
-$badgeBox = New-Object System.Windows.Controls.Border
-$badgeBox.CornerRadius = New-Object System.Windows.CornerRadius(999)
-$badgeBox.Background = Brush('#162B24')
-$badgeBox.BorderBrush = Brush('#265543')
-$badgeBox.BorderThickness = New-Object System.Windows.Thickness(1)
-$badgeBox.Padding = New-Object System.Windows.Thickness(10, 3, 10, 3)
-$badgeBox.VerticalAlignment = 'Center'
 $badgeTb = New-Object System.Windows.Controls.TextBlock
 $badgeTb.Text = [string]$doc.badge
 $badgeTb.FontFamily = $fontMono
-$badgeTb.FontSize = 11.5
-$badgeTb.FontWeight = 'SemiBold'
-$badgeTb.Foreground = Brush('#6EE7B7')
-$badgeBox.Child = $badgeTb
-[System.Windows.Controls.Grid]::SetColumn($badgeBox, 1)
-[void]$headerGrid.Children.Add($badgeBox)
+$badgeTb.FontSize = 12
+$badgeTb.Foreground = Brush($cMuted)
+$badgeTb.VerticalAlignment = 'Center'
+$badgeTb.Margin = New-Object System.Windows.Thickness(12, 0, 0, 0)
+[System.Windows.Controls.Grid]::SetColumn($badgeTb, 1)
+[void]$headerGrid.Children.Add($badgeTb)
 
 $headerBorder.Child = $headerGrid
 [void]$rootStack.Children.Add($headerBorder)
 
-# Helper: populate inline spans into a TextBlock
-function Add-Spans([System.Windows.Controls.TextBlock]$tb, $spans, [string]$defaultColor = '#D1DCE2') {
+function Add-Spans([System.Windows.Controls.TextBlock]$tb, $spans, [string]$defaultColor) {
   foreach ($sp in $spans) {
     $k = [string]$sp.kind
     $t = [string]$sp.text
     if ($k -eq 'code') {
       $codeBorder = New-Object System.Windows.Controls.Border
-      $codeBorder.CornerRadius = New-Object System.Windows.CornerRadius(5)
-      $codeBorder.Background = Brush('#192830')
-      $codeBorder.BorderBrush = Brush('#263B46')
-      $codeBorder.BorderThickness = New-Object System.Windows.Thickness(0.8)
+      $codeBorder.CornerRadius = New-Object System.Windows.CornerRadius(4)
+      $codeBorder.Background = Brush($cSubBg)
+      $codeBorder.BorderBrush = Brush($cBorder)
+      $codeBorder.BorderThickness = New-Object System.Windows.Thickness(1)
       $codeBorder.Padding = New-Object System.Windows.Thickness(5, 1, 5, 1)
       $codeBorder.Margin = New-Object System.Windows.Thickness(2, 0, 2, -2)
       $codeTb = New-Object System.Windows.Controls.TextBlock
       $codeTb.Text = $t
       $codeTb.FontFamily = $fontMono
       $codeTb.FontSize = 12
-      $codeTb.Foreground = Brush('#6EE7B7')
+      $codeTb.Foreground = Brush($cAccent)
       $codeBorder.Child = $codeTb
       $uic = New-Object System.Windows.Documents.InlineUIContainer($codeBorder)
       $uic.BaselineAlignment = 'Center'
@@ -450,10 +431,10 @@ function Add-Spans([System.Windows.Controls.TextBlock]$tb, $spans, [string]$defa
       $run.FontFamily = $fontSans
       if ($k -eq 'bold') {
         $run.FontWeight = 'SemiBold'
-        $run.Foreground = Brush('#F3F8FA')
+        $run.Foreground = Brush($cInk)
       } elseif ($k -eq 'italic') {
         $run.FontStyle = 'Italic'
-        $run.Foreground = Brush('#9FB3BE')
+        $run.Foreground = Brush($cSubInk)
       } else {
         $run.Foreground = Brush($defaultColor)
       }
@@ -462,10 +443,9 @@ function Add-Spans([System.Windows.Controls.TextBlock]$tb, $spans, [string]$defa
   }
 }
 
-# Body Content Area
 $bodyStack = New-Object System.Windows.Controls.StackPanel
 $bodyStack.Orientation = 'Vertical'
-$bodyStack.Margin = New-Object System.Windows.Thickness(22, 16, 22, 14)
+$bodyStack.Margin = New-Object System.Windows.Thickness(32, 26, 32, 26)
 
 $blockIndex = 0
 foreach ($blk in $doc.blocks) {
@@ -473,53 +453,41 @@ foreach ($blk in $doc.blocks) {
   if ($kind -eq 'section') {
     $secRow = New-Object System.Windows.Controls.StackPanel
     $secRow.Orientation = 'Horizontal'
-    $secRow.Margin = New-Object System.Windows.Thickness(0, $(if ($blockIndex -eq 0) { 0 } else { 14 }), 0, 7)
-
+    $secRow.Margin = New-Object System.Windows.Thickness(0, $(if ($blockIndex -eq 0) { 0 } else { 20 }), 0, 10)
     if ($blk.numberLabel) {
-      $numPill = New-Object System.Windows.Controls.Border
-      $numPill.CornerRadius = New-Object System.Windows.CornerRadius(6)
-      $numPill.Background = Brush('#152E25')
-      $numPill.BorderBrush = Brush('#255945')
-      $numPill.BorderThickness = New-Object System.Windows.Thickness(1)
-      $numPill.Padding = New-Object System.Windows.Thickness(6, 1.5, 6, 1.5)
-      $numPill.Margin = New-Object System.Windows.Thickness(0, 0, 9, 0)
-      $numPill.VerticalAlignment = 'Center'
       $numTb = New-Object System.Windows.Controls.TextBlock
       $numTb.Text = [string]$blk.numberLabel
       $numTb.FontFamily = $fontMono
-      $numTb.FontSize = 11.5
-      $numTb.FontWeight = 'Bold'
-      $numTb.Foreground = Brush('#4ADE80')
-      $numPill.Child = $numTb
-      [void]$secRow.Children.Add($numPill)
+      $numTb.FontSize = 12
+      $numTb.FontWeight = 'SemiBold'
+      $numTb.Foreground = Brush($cAccent)
+      $numTb.Margin = New-Object System.Windows.Thickness(0, 0, 10, 0)
+      $numTb.VerticalAlignment = 'Center'
+      [void]$secRow.Children.Add($numTb)
     }
-
     $secTb = New-Object System.Windows.Controls.TextBlock
     $secTb.Text = [string]$blk.text
     $secTb.FontFamily = $fontSans
     $secTb.FontSize = 15
-    $secTb.FontWeight = 'Bold'
-    $secTb.Foreground = Brush('#F1F6F9')
+    $secTb.FontWeight = 'SemiBold'
+    $secTb.Foreground = Brush($cInk)
     $secTb.VerticalAlignment = 'Center'
     $secTb.TextWrapping = 'Wrap'
     [void]$secRow.Children.Add($secTb)
     [void]$bodyStack.Children.Add($secRow)
   } elseif ($kind -eq 'bullet') {
     $bGrid = New-Object System.Windows.Controls.Grid
-    $bGrid.Margin = New-Object System.Windows.Thickness(4, 3.5, 0, 3.5)
-    $bc0 = New-Object System.Windows.Controls.ColumnDefinition; $bc0.Width = [System.Windows.GridLength]::new(16)
+    $bGrid.Margin = New-Object System.Windows.Thickness(2, 4, 0, 4)
+    $bc0 = New-Object System.Windows.Controls.ColumnDefinition; $bc0.Width = [System.Windows.GridLength]::new(14)
     $bc1 = New-Object System.Windows.Controls.ColumnDefinition; $bc1.Width = [System.Windows.GridLength]::new(1, [System.Windows.GridUnitType]::Star)
     [void]$bGrid.ColumnDefinitions.Add($bc0)
     [void]$bGrid.ColumnDefinitions.Add($bc1)
 
-    $dotColor = '#34D399'
-    if ([string]$blk.accent -eq 'amber') { $dotColor = '#FBBF24' }
-    elseif ([string]$blk.accent -eq 'cyan') { $dotColor = '#38BDF8' }
-
+    $dotColor = if ([string]$blk.accent -eq 'amber') { $cWarn } else { $cAccent }
     $dot = New-Object System.Windows.Shapes.Ellipse
-    $dot.Width = 5.5; $dot.Height = 5.5
+    $dot.Width = 4.5; $dot.Height = 4.5
     $dot.Fill = Brush($dotColor)
-    $dot.Margin = New-Object System.Windows.Thickness(0, 7, 0, 0)
+    $dot.Margin = New-Object System.Windows.Thickness(0, 9, 0, 0)
     $dot.VerticalAlignment = 'Top'
     $dot.HorizontalAlignment = 'Left'
     [System.Windows.Controls.Grid]::SetColumn($dot, 0)
@@ -527,45 +495,39 @@ foreach ($blk in $doc.blocks) {
 
     $btb = New-Object System.Windows.Controls.TextBlock
     $btb.FontFamily = $fontSans
-    $btb.FontSize = 13.5
-    $btb.LineHeight = 22
+    $btb.FontSize = 14
+    $btb.LineHeight = 24
     $btb.LineStackingStrategy = 'BlockLineHeight'
     $btb.TextWrapping = 'Wrap'
-    Add-Spans $btb $blk.spans '#D0DBE2'
+    Add-Spans $btb $blk.spans $cSubInk
     [System.Windows.Controls.Grid]::SetColumn($btb, 1)
     [void]$bGrid.Children.Add($btb)
     [void]$bodyStack.Children.Add($bGrid)
   } elseif ($kind -eq 'code') {
     $cb = New-Object System.Windows.Controls.Border
-    $cb.CornerRadius = New-Object System.Windows.CornerRadius(10)
-    $cb.Background = Brush('#0B1115')
-    $cb.BorderBrush = Brush('#1F2E36')
+    $cb.CornerRadius = New-Object System.Windows.CornerRadius(8)
+    $cb.Background = Brush($cSubBg)
+    $cb.BorderBrush = Brush($cBorder)
     $cb.BorderThickness = New-Object System.Windows.Thickness(1)
-    $cb.Padding = New-Object System.Windows.Thickness(12, 9, 12, 9)
-    $cb.Margin = New-Object System.Windows.Thickness(0, 7, 0, 7)
+    $cb.Padding = New-Object System.Windows.Thickness(14, 11, 14, 11)
+    $cb.Margin = New-Object System.Windows.Thickness(0, 10, 0, 10)
     $ctb = New-Object System.Windows.Controls.TextBlock
     $ctb.Text = [string]$blk.code
     $ctb.FontFamily = $fontMono
     $ctb.FontSize = 12
-    $ctb.Foreground = Brush('#A7F3D0')
+    $ctb.Foreground = Brush($cInk)
     $ctb.TextWrapping = 'Wrap'
     $cb.Child = $ctb
     [void]$bodyStack.Children.Add($cb)
   } elseif ($kind -eq 'table') {
-    $tBorder = New-Object System.Windows.Controls.Border
-    $tBorder.CornerRadius = New-Object System.Windows.CornerRadius(10)
-    $tBorder.BorderBrush = Brush('#22333B')
-    $tBorder.BorderThickness = New-Object System.Windows.Thickness(1)
-    $tBorder.Background = Brush('#0C1317')
-    $tBorder.Margin = New-Object System.Windows.Thickness(0, 8, 0, 8)
     $tStack = New-Object System.Windows.Controls.StackPanel
     $tStack.Orientation = 'Vertical'
-
+    $tStack.Margin = New-Object System.Windows.Thickness(0, 10, 0, 10)
     $colCount = [Math]::Max(1, $blk.headers.Count)
-    # Header row
     $hRow = New-Object System.Windows.Controls.Border
-    $hRow.Background = Brush('#132128')
-    $hRow.Padding = New-Object System.Windows.Thickness(10, 7, 10, 7)
+    $hRow.BorderBrush = Brush($cBorder)
+    $hRow.BorderThickness = New-Object System.Windows.Thickness(0, 0, 0, 1)
+    $hRow.Padding = New-Object System.Windows.Thickness(4, 8, 4, 8)
     $hGrid = New-Object System.Windows.Controls.Grid
     for ($ci = 0; $ci -lt $colCount; $ci++) {
       $cd = New-Object System.Windows.Controls.ColumnDefinition
@@ -574,21 +536,18 @@ foreach ($blk in $doc.blocks) {
       $htb = New-Object System.Windows.Controls.TextBlock
       $htb.Text = [string]$blk.headers[$ci]
       $htb.FontFamily = $fontSans; $htb.FontSize = 12; $htb.FontWeight = 'SemiBold'
-      $htb.Foreground = Brush('#9AE6B4'); $htb.TextWrapping = 'Wrap'
-      $htb.Margin = New-Object System.Windows.Thickness(0, 0, 8, 0)
+      $htb.Foreground = Brush($cMuted); $htb.TextWrapping = 'Wrap'
+      $htb.Margin = New-Object System.Windows.Thickness(0, 0, 10, 0)
       [System.Windows.Controls.Grid]::SetColumn($htb, $ci)
       [void]$hGrid.Children.Add($htb)
     }
     $hRow.Child = $hGrid
     [void]$tStack.Children.Add($hRow)
-
-    $ri = 0
     foreach ($r in $blk.rows) {
       $rBorder = New-Object System.Windows.Controls.Border
-      $rBorder.BorderBrush = Brush('#1A272E')
-      $rBorder.BorderThickness = New-Object System.Windows.Thickness(0, 1, 0, 0)
-      $rBorder.Background = $(if ($ri % 2 -eq 1) { Brush('#10191E') } else { Brush('#0C1317') })
-      $rBorder.Padding = New-Object System.Windows.Thickness(10, 6, 10, 6)
+      $rBorder.BorderBrush = Brush($cBorder)
+      $rBorder.BorderThickness = New-Object System.Windows.Thickness(0, 0, 0, 1)
+      $rBorder.Padding = New-Object System.Windows.Thickness(4, 8, 4, 8)
       $rGrid = New-Object System.Windows.Controls.Grid
       for ($ci = 0; $ci -lt $colCount; $ci++) {
         $cd = New-Object System.Windows.Controls.ColumnDefinition
@@ -596,45 +555,43 @@ foreach ($blk in $doc.blocks) {
         [void]$rGrid.ColumnDefinitions.Add($cd)
         $rtb = New-Object System.Windows.Controls.TextBlock
         $rtb.Text = $(if ($ci -lt $r.Count) { [string]$r[$ci] } else { '' })
-        $rtb.FontFamily = $fontSans; $rtb.FontSize = 12
-        $rtb.Foreground = Brush('#D2DEE4'); $rtb.TextWrapping = 'Wrap'
-        $rtb.Margin = New-Object System.Windows.Thickness(0, 0, 8, 0)
+        $rtb.FontFamily = $fontSans; $rtb.FontSize = 13
+        $rtb.Foreground = Brush($cInk); $rtb.TextWrapping = 'Wrap'
+        $rtb.Margin = New-Object System.Windows.Thickness(0, 0, 10, 0)
         [System.Windows.Controls.Grid]::SetColumn($rtb, $ci)
         [void]$rGrid.Children.Add($rtb)
       }
       $rBorder.Child = $rGrid
       [void]$tStack.Children.Add($rBorder)
-      $ri++
     }
-    $tBorder.Child = $tStack
-    [void]$bodyStack.Children.Add($tBorder)
+    [void]$bodyStack.Children.Add($tStack)
   } elseif ($kind -eq 'divider') {
     $div = New-Object System.Windows.Controls.Border
     $div.Height = 1
-    $div.Background = Brush('#1E2D33')
-    $div.Margin = New-Object System.Windows.Thickness(0, 10, 0, 10)
+    $div.Background = Brush($cBorder)
+    $div.Margin = New-Object System.Windows.Thickness(0, 14, 0, 14)
     [void]$bodyStack.Children.Add($div)
   } else {
     if ([string]$blk.tone -eq 'closing') {
       $noteBox = New-Object System.Windows.Controls.Border
-      $noteBox.CornerRadius = New-Object System.Windows.CornerRadius(10)
-      $noteBox.Background = Brush('#13221E')
-      $noteBox.BorderBrush = Brush('#22463A')
+      $noteBox.CornerRadius = New-Object System.Windows.CornerRadius(8)
+      $noteBox.Background = Brush($cSubBg)
+      $noteBox.BorderBrush = Brush($cBorder)
       $noteBox.BorderThickness = New-Object System.Windows.Thickness(1)
-      $noteBox.Padding = New-Object System.Windows.Thickness(13, 9, 13, 9)
-      $noteBox.Margin = New-Object System.Windows.Thickness(0, 12, 0, 2)
+      $noteBox.Padding = New-Object System.Windows.Thickness(16, 12, 16, 12)
+      $noteBox.Margin = New-Object System.Windows.Thickness(0, 16, 0, 2)
       $ntb = New-Object System.Windows.Controls.TextBlock
-      $ntb.FontFamily = $fontSans; $ntb.FontSize = 13; $ntb.LineHeight = 20
+      $ntb.FontFamily = $fontSans; $ntb.FontSize = 13.5; $ntb.LineHeight = 23
       $ntb.TextWrapping = 'Wrap'
-      Add-Spans $ntb $blk.spans '#B8E8D3'
+      Add-Spans $ntb $blk.spans $cSubInk
       $noteBox.Child = $ntb
       [void]$bodyStack.Children.Add($noteBox)
     } else {
       $ptb = New-Object System.Windows.Controls.TextBlock
-      $ptb.FontFamily = $fontSans; $ptb.FontSize = 13.5; $ptb.LineHeight = 22
+      $ptb.FontFamily = $fontSans; $ptb.FontSize = 14; $ptb.LineHeight = 24
       $ptb.TextWrapping = 'Wrap'
-      $ptb.Margin = New-Object System.Windows.Thickness(0, 4, 0, 4)
-      Add-Spans $ptb $blk.spans '#D0DBE2'
+      $ptb.Margin = New-Object System.Windows.Thickness(0, 5, 0, 5)
+      Add-Spans $ptb $blk.spans $cSubInk
       [void]$bodyStack.Children.Add($ptb)
     }
   }
@@ -642,16 +599,15 @@ foreach ($blk in $doc.blocks) {
 }
 [void]$rootStack.Children.Add($bodyStack)
 
-# Subtle Footer
 $footerBorder = New-Object System.Windows.Controls.Border
-$footerBorder.Padding = New-Object System.Windows.Thickness(22, 9, 22, 12)
+$footerBorder.Padding = New-Object System.Windows.Thickness(32, 14, 32, 18)
 $footerBorder.BorderThickness = New-Object System.Windows.Thickness(0, 1, 0, 0)
-$footerBorder.BorderBrush = Brush('#1A262B')
+$footerBorder.BorderBrush = Brush($cBorder)
 $footerTb = New-Object System.Windows.Controls.TextBlock
 $footerTb.Text = [string]$doc.footer
 $footerTb.FontFamily = $fontSans
-$footerTb.FontSize = 11
-$footerTb.Foreground = Brush('#6E8490')
+$footerTb.FontSize = 11.5
+$footerTb.Foreground = Brush($cMuted)
 $footerBorder.Child = $footerTb
 [void]$rootStack.Children.Add($footerBorder)
 
@@ -751,24 +707,6 @@ function inferSpecIconKind(label: string): SpecIconKind {
   return "spark";
 }
 
-function accentToneForIcon(kind: SpecIconKind): "emerald" | "cyan" | "violet" | "amber" | "sky" {
-  switch (kind) {
-    case "cpu":
-      return "cyan";
-    case "ram":
-      return "violet";
-    case "gpu":
-      return "emerald";
-    case "disk":
-      return "sky";
-    case "mail":
-    case "clock":
-      return "amber";
-    default:
-      return "emerald";
-  }
-}
-
 interface ParsedDriveCapacity {
   readonly driveLabel: string;
   readonly usedGb: number;
@@ -855,10 +793,9 @@ function tryExtractSpecTile(
 }
 
 function renderSpecTileHtml(tile: ParsedSpecTile, isFullWidth: boolean): string {
-  const tone = accentToneForIcon(tile.icon);
-  const iconSvg = renderInlineSvgIcon(tile.icon, 18);
+  const iconSvg = renderInlineSvgIcon(tile.icon, 16);
 
-  // Storage card with visual SVG/CSS capacity bars when drives are detected
+  // Storage card with restrained 4px single-accent capacity tracks (alert color ONLY >= 85%)
   const parsedDrives = tile.subItems
     .map((item) => parseDriveCapacity(item))
     .filter((d): d is ParsedDriveCapacity => d !== null);
@@ -867,23 +804,22 @@ function renderSpecTileHtml(tile: ParsedSpecTile, isFullWidth: boolean): string 
     const drivesHtml = parsedDrives
       .map((d) => {
         const pctStr = d.usedPercent.toFixed(1);
-        const barClass =
-          d.usedPercent >= 88 ? "bar-rose" : d.usedPercent >= 72 ? "bar-amber" : "bar-emerald";
+        const isAlert = d.usedPercent >= 85;
         const freeStr = Number.isInteger(d.freeGb) ? String(d.freeGb) : d.freeGb.toFixed(1);
         const totalStr = Number.isInteger(d.totalGb) ? String(d.totalGb) : d.totalGb.toFixed(1);
         return `<div class="drive-row">
           <div class="drive-top">
             <span class="drive-pill">${escapeHtml(d.driveLabel)}</span>
             <span class="drive-stats">剩余 <strong>${escapeHtml(freeStr)} ${escapeHtml(d.unit)}</strong> <span class="muted">/ 总计 ${escapeHtml(totalStr)} ${escapeHtml(d.unit)}</span></span>
-            <span class="drive-pct ${barClass}-text">已用 ${pctStr}%</span>
+            <span class="drive-pct${isAlert ? " is-alert" : ""}">已用 ${pctStr}%</span>
           </div>
-          <div class="bar-track"><div class="bar-fill ${barClass}" style="width:${Math.max(4, Math.round(d.usedPercent))}%"></div></div>
+          <div class="bar-track"><div class="bar-fill${isAlert ? " is-alert" : ""}" style="width:${Math.max(3, Math.round(d.usedPercent))}%"></div></div>
         </div>`;
       })
       .join("");
-    return `<div class="spec-tile spec-full tone-${tone}">
+    return `<div class="spec-tile spec-full">
       <div class="spec-head">
-        <span class="spec-ico tone-ico-${tone}">${iconSvg}</span>
+        <span class="spec-ico">${iconSvg}</span>
         <span class="spec-lbl">${escapeHtml(tile.label)}</span>
         <span class="spec-tag">${parsedDrives.length} 个分区</span>
       </div>
@@ -892,7 +828,7 @@ function renderSpecTileHtml(tile: ParsedSpecTile, isFullWidth: boolean): string 
     </div>`;
   }
 
-  // Highlight parenthesized secondary spec (e.g. `(24 核 32 线程)` or `(系统识别可用 63.6 GB)`) as subtle pill/subtext
+  // Highlight parenthesized secondary spec (e.g. `(24 核 32 线程)` or `(系统识别可用 63.6 GB)`) cleanly
   const parenMatch = /^([^（(]+?)\s*[（(]([^）)]+)[）)]\s*$/.exec(tile.value);
   let valueHtml: string;
   if (parenMatch && tile.subItems.length === 0) {
@@ -912,9 +848,9 @@ function renderSpecTileHtml(tile: ParsedSpecTile, isFullWidth: boolean): string 
           .join("")}</div>`
       : "";
 
-  return `<div class="spec-tile ${isFullWidth ? "spec-full" : ""} tone-${tone}">
+  return `<div class="spec-tile${isFullWidth ? " spec-full" : ""}">
     <div class="spec-head">
-      <span class="spec-ico tone-ico-${tone}">${iconSvg}</span>
+      <span class="spec-ico">${iconSvg}</span>
       <span class="spec-lbl">${escapeHtml(tile.label)}</span>
     </div>
     ${tile.value ? valueHtml : ""}
@@ -1030,7 +966,7 @@ function renderReportBlocksHtml(blocks: ReadonlyArray<ReportBlock>): string {
       case "paragraph":
         out.push(
           blk.tone === "closing"
-            ? `<div class="note"><span class="note-ico">${renderInlineSvgIcon("spark", 15)}</span><div>${renderSpansHtml(blk.spans)}</div></div>`
+            ? `<div class="note"><div>${renderSpansHtml(blk.spans)}</div></div>`
             : `<p class="p">${renderSpansHtml(blk.spans)}</p>`
         );
         break;
@@ -1041,87 +977,124 @@ function renderReportBlocksHtml(blocks: ReadonlyArray<ReportBlock>): string {
   return out.join("\n");
 }
 
-const REPORT_CARD_BASE_CSS = `
+function buildReportCardThemeCss(theme: ReportCardTheme): string {
+  const vars =
+    theme === "obsidian"
+      ? `:root{
+  --canvas:#0E0F12;
+  --surface:#16181D;
+  --surface-sub:#1C1F26;
+  --border:rgba(255,255,255,0.08);
+  --border-sub:rgba(255,255,255,0.06);
+  --shadow:0 12px 32px rgba(0,0,0,0.44);
+  --ink:#F4F4F5;
+  --ink-secondary:#A1A1AA;
+  --ink-muted:#71717A;
+  --accent:#38BDF8;
+  --accent-soft:rgba(56,189,248,0.12);
+  --alert:#F87171;
+  --track:rgba(255,255,255,0.09);
+  --code-bg:#111318;
+}`
+      : `:root{
+  --canvas:#F5F4F0;
+  --surface:#FFFFFF;
+  --surface-sub:#FAFAF8;
+  --border:#E7E5DF;
+  --border-sub:#ECEAE4;
+  --shadow:0 1px 2px rgba(24,24,27,0.04),0 10px 28px rgba(24,24,27,0.04);
+  --ink:#18181B;
+  --ink-secondary:#52525B;
+  --ink-muted:#71717A;
+  --accent:#0F766E;
+  --accent-soft:rgba(15,118,110,0.08);
+  --alert:#DC2626;
+  --track:#E7E5DF;
+  --code-bg:#F5F4F0;
+}`;
+
+  return `${vars}
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{background:#070b0f;color:#d6e2ea;font-family:"Microsoft YaHei UI","PingFang SC","Noto Sans CJK SC","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-#pmx-card-root{padding:18px;background:radial-gradient(circle at 12% 0%,rgba(16,185,129,0.16),transparent 42%),radial-gradient(circle at 88% 100%,rgba(56,189,248,0.14),transparent 46%),#070b0f}
-.card{position:relative;border-radius:20px;border:1px solid rgba(148,196,188,0.22);background:linear-gradient(155deg,rgba(19,30,36,0.96),rgba(11,18,23,0.98) 54%,rgba(14,24,29,0.96));box-shadow:inset 0 1px 0 rgba(255,255,255,0.12),0 20px 44px rgba(0,0,0,0.52);overflow:hidden}
-.card::before{content:"";position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(rgba(148,196,188,0.08) 1px,transparent 1px);background-size:18px 18px;opacity:0.45}
-.accent{height:4px;background:linear-gradient(90deg,#22c55e 0%,#10b981 36%,#38bdf8 72%,#818cf8 100%)}
-.hd{position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px 24px 16px;border-bottom:1px solid rgba(148,196,188,0.14);background:linear-gradient(180deg,rgba(255,255,255,0.035),transparent)}
-.ht{display:flex;align-items:center;gap:11px;font-size:17px;font-weight:700;letter-spacing:0.2px;color:#f5fafc}
-.emblem{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:10px;background:linear-gradient(135deg,rgba(34,197,94,0.26),rgba(56,189,248,0.22));border:1px solid rgba(110,231,183,0.34);color:#6ee7b7;flex-shrink:0}
-.badge{border-radius:999px;background:rgba(16,185,129,0.14);border:1px solid rgba(52,211,153,0.32);padding:4px 11px;font:600 11.5px ui-monospace,"Cascadia Code",monospace;color:#6ee7b7;white-space:nowrap}
-.bd{position:relative;padding:18px 24px 18px}
-.spec-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:4px 0 8px}
-.spec-tile{position:relative;border-radius:14px;padding:13px 15px;border:1px solid rgba(148,196,188,0.16);background:linear-gradient(160deg,rgba(24,38,45,0.78),rgba(13,22,28,0.88));box-shadow:inset 0 1px 0 rgba(255,255,255,0.08)}
+html,body{background:var(--canvas);color:var(--ink);font-family:"PingFang SC","Microsoft YaHei UI","Noto Sans CJK SC","Segoe UI",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;font-feature-settings:"cv02","cv03","cv04","cv11"}
+#pmx-card-root{padding:24px;background:var(--canvas)}
+.card{border-radius:14px;border:1px solid var(--border);background:var(--surface);box-shadow:var(--shadow);overflow:hidden}
+.hd{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:28px 32px 20px;border-bottom:1px solid var(--border)}
+.ht{display:flex;align-items:center;gap:10px;font-size:18px;font-weight:600;letter-spacing:-0.01em;color:var(--ink);line-height:1.4}
+.ht-ico{display:inline-flex;align-items:center;justify-content:center;color:var(--accent);flex-shrink:0}
+.badge{font:500 12px/1 ui-monospace,"Cascadia Code","JetBrains Mono",monospace;font-variant-numeric:tabular-nums;color:var(--ink-muted);white-space:nowrap;flex-shrink:0}
+.bd{padding:28px 32px;line-height:1.7}
+.spec-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:2px 0 8px}
+.spec-tile{border-radius:10px;padding:16px 18px;border:1px solid var(--border-sub);background:var(--surface-sub)}
 .spec-full{grid-column:1 / -1}
-.spec-head{display:flex;align-items:center;gap:8px;margin-bottom:7px}
-.spec-ico{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:9px;flex-shrink:0}
-.tone-ico-emerald{background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.32);color:#6ee7b7}
-.tone-ico-cyan{background:rgba(6,182,212,0.16);border:1px solid rgba(34,211,238,0.32);color:#67e8f9}
-.tone-ico-violet{background:rgba(139,92,246,0.16);border:1px solid rgba(167,139,250,0.32);color:#c4b5fd}
-.tone-ico-sky{background:rgba(56,189,248,0.16);border:1px solid rgba(125,211,252,0.32);color:#7dd3fc}
-.tone-ico-amber{background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.32);color:#fcd34d}
-.spec-lbl{font-size:12px;font-weight:600;color:#92abb8;letter-spacing:0.3px}
-.spec-tag{margin-left:auto;border-radius:999px;background:rgba(56,189,248,0.12);border:1px solid rgba(125,211,252,0.24);padding:2px 8px;font-size:11px;font-weight:600;color:#7dd3fc}
-.spec-val{font-size:14px;font-weight:600;line-height:1.5;color:#f2f8fb;word-break:break-word}
-.spec-hero{font-size:21px;font-weight:700;letter-spacing:-0.3px;color:#ffffff;line-height:1.25}
-.spec-meta{margin-top:4px;font-size:12px;color:#8fa8b6;line-height:1.45}
-.spec-sub{margin-bottom:8px;font-size:12.5px;color:#b2c7d3}
-.spec-sublist{display:flex;flex-direction:column;gap:5px;margin-top:6px}
-.spec-subitem{display:flex;align-items:flex-start;gap:7px;font-size:12.5px;line-height:1.5;color:#c7d8e2}
-.subdot{width:5px;height:5px;border-radius:999px;background:#38bdf8;margin-top:7px;flex-shrink:0}
-.drive-list{display:flex;flex-direction:column;gap:10px;margin-top:4px}
-.drive-row{display:flex;flex-direction:column;gap:5px}
-.drive-top{display:flex;align-items:center;gap:8px;font-size:12.5px}
-.drive-pill{border-radius:6px;background:rgba(56,189,248,0.16);border:1px solid rgba(125,211,252,0.3);padding:1.5px 7px;font:700 12px ui-monospace,monospace;color:#bae6fd}
-.drive-stats{color:#d8e6ee;font-size:12.5px}
-.drive-stats strong{color:#f8fcfe;font-weight:600}
-.drive-stats .muted{color:#86a0ae}
-.drive-pct{margin-left:auto;font:700 12px ui-monospace,monospace}
-.bar-emerald-text{color:#6ee7b7}.bar-amber-text{color:#fcd34d}.bar-rose-text{color:#fda4af}
-.bar-track{height:8px;border-radius:999px;background:rgba(15,23,30,0.92);border:1px solid rgba(148,196,188,0.14);overflow:hidden}
-.bar-fill{height:100%;border-radius:999px}
-.bar-emerald{background:linear-gradient(90deg,#10b981,#38bdf8)}
-.bar-amber{background:linear-gradient(90deg,#f59e0b,#fbbf24)}
-.bar-rose{background:linear-gradient(90deg,#f43f5e,#fb7185)}
-.sec{display:flex;align-items:center;gap:9px;font-size:15px;font-weight:700;color:#f3f9fc;margin:16px 0 8px}
+.spec-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.spec-ico{display:inline-flex;align-items:center;justify-content:center;color:var(--ink-muted);flex-shrink:0}
+.spec-lbl{font-size:12px;font-weight:500;color:var(--ink-muted);letter-spacing:0.02em}
+.spec-tag{margin-left:auto;font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--ink-muted)}
+.spec-val{font-size:14.5px;font-weight:600;line-height:1.55;color:var(--ink);word-break:break-word;font-variant-numeric:tabular-nums}
+.spec-hero{font-size:22px;font-weight:700;letter-spacing:-0.02em;color:var(--ink);line-height:1.25;font-variant-numeric:tabular-nums}
+.spec-meta{margin-top:4px;font-size:12.5px;color:var(--ink-secondary);line-height:1.5;font-variant-numeric:tabular-nums}
+.spec-sub{margin-bottom:10px;font-size:13px;color:var(--ink-secondary);line-height:1.6}
+.spec-sublist{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.spec-subitem{display:flex;align-items:flex-start;gap:8px;font-size:13px;line-height:1.6;color:var(--ink-secondary)}
+.subdot{width:4px;height:4px;border-radius:999px;background:var(--ink-muted);margin-top:9px;flex-shrink:0}
+.drive-list{display:flex;flex-direction:column;gap:14px;margin-top:6px}
+.drive-row{display:flex;flex-direction:column;gap:7px}
+.drive-top{display:flex;align-items:baseline;gap:10px;font-size:13px;font-variant-numeric:tabular-nums}
+.drive-pill{font:600 12px/1 ui-monospace,"Cascadia Code",monospace;color:var(--ink);letter-spacing:0.01em}
+.drive-stats{color:var(--ink-secondary);font-size:12.5px}
+.drive-stats strong{color:var(--ink);font-weight:600}
+.drive-stats .muted{color:var(--ink-muted)}
+.drive-pct{margin-left:auto;font:600 12px/1 ui-monospace,"Cascadia Code",monospace;font-variant-numeric:tabular-nums;color:var(--accent)}
+.drive-pct.is-alert{color:var(--alert)}
+.bar-track{height:4px;border-radius:999px;background:var(--track);overflow:hidden}
+.bar-fill{height:100%;border-radius:999px;background:var(--accent)}
+.bar-fill.is-alert{background:var(--alert)}
+.sec{display:flex;align-items:baseline;gap:10px;font-size:15px;font-weight:600;color:var(--ink);margin:24px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--border-sub);line-height:1.45}
 .sec:first-child{margin-top:0}
-.sec-ico{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:7px;background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.3);color:#6ee7b7}
-.num{border-radius:7px;background:rgba(16,185,129,0.16);border:1px solid rgba(52,211,153,0.32);padding:2px 7px;font:700 11.5px ui-monospace,monospace;color:#4ade80}
-.bul{display:flex;align-items:flex-start;gap:10px;margin:6px 0 6px 4px;font-size:13.5px;line-height:1.65}
-.bul-sub{margin-left:20px;font-size:13px;color:#b8cbd6}
-.dot{width:6px;height:6px;border-radius:999px;margin-top:8px;flex-shrink:0}
-.dot-emerald{background:#34d399}.dot-amber{background:#fbbf24}.dot-cyan{background:#38bdf8}.dot-muted{background:#64748b}
-.b{color:#f6fbfe;font-weight:600}.i{color:#9fb6c2;font-style:italic}
-.ic{border-radius:6px;background:rgba(25,43,53,0.92);border:1px solid rgba(94,154,173,0.28);padding:1.5px 6px;font:12px ui-monospace,"Cascadia Code",monospace;color:#6ee7b7}
-.code{border-radius:12px;background:#0a1116;border:1px solid rgba(148,196,188,0.18);padding:11px 14px;margin:10px 0;font:12px/1.55 ui-monospace,"Cascadia Code",monospace;color:#a7f3d0;white-space:pre-wrap;word-break:break-word}
-.tbl-wrap{border-radius:12px;border:1px solid rgba(148,196,188,0.18);overflow:hidden;margin:10px 0}
-.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
-.tbl th{background:rgba(19,37,46,0.94);color:#86efac;text-align:left;padding:8px 12px;font-weight:600}
-.tbl td{border-top:1px solid rgba(148,196,188,0.12);padding:7px 12px;color:#d6e3ea}
-.tbl tbody tr:nth-child(even){background:rgba(255,255,255,0.02)}
-.p{font-size:13.5px;line-height:1.65;margin:6px 0}
-.note{display:flex;align-items:flex-start;gap:9px;border-radius:12px;background:linear-gradient(135deg,rgba(16,185,129,0.14),rgba(56,189,248,0.08));border:1px solid rgba(52,211,153,0.28);padding:11px 14px;margin-top:14px;font-size:13px;line-height:1.6;color:#c9f2e1}
-.note-ico{color:#4ade80;margin-top:2px;flex-shrink:0}
-.div{border:0;border-top:1px solid rgba(148,196,188,0.14);margin:12px 0}
-.ft{position:relative;display:flex;align-items:center;justify-content:space-between;padding:10px 24px 13px;border-top:1px solid rgba(148,196,188,0.12);font-size:11px;color:#738c99}
-.ft-brand{display:inline-flex;align-items:center;gap:6px;color:#8ba7b5}
-.ft-dot{width:6px;height:6px;border-radius:999px;background:#22c55e}
+.sec-ico{display:inline-flex;align-items:center;color:var(--ink-muted);flex-shrink:0;transform:translateY(2px)}
+.num{font:600 12px/1 ui-monospace,"Cascadia Code",monospace;font-variant-numeric:tabular-nums;color:var(--accent);flex-shrink:0}
+.bul{display:flex;align-items:flex-start;gap:10px;margin:7px 0 7px 2px;font-size:14px;line-height:1.7;color:var(--ink-secondary)}
+.bul-sub{margin-left:20px;font-size:13.5px;color:var(--ink-secondary)}
+.dot{width:5px;height:5px;border-radius:999px;margin-top:10px;flex-shrink:0}
+.dot-emerald,.dot-cyan{background:var(--accent)}
+.dot-amber{background:var(--alert)}
+.dot-muted{background:var(--ink-muted)}
+.b{color:var(--ink);font-weight:600}
+.i{color:var(--ink-secondary);font-style:italic}
+.ic{border-radius:5px;background:var(--code-bg);border:1px solid var(--border-sub);padding:1px 6px;font:12.5px ui-monospace,"Cascadia Code",monospace;font-variant-numeric:tabular-nums;color:var(--ink)}
+.code{border-radius:8px;background:var(--code-bg);border:1px solid var(--border-sub);padding:14px 16px;margin:12px 0;font:12.5px/1.65 ui-monospace,"Cascadia Code",monospace;font-variant-numeric:tabular-nums;color:var(--ink);white-space:pre-wrap;word-break:break-word}
+.tbl-wrap{margin:14px 0;overflow:hidden}
+.tbl{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.tbl th{color:var(--ink-muted);text-align:left;padding:8px 10px 10px;font-size:12px;font-weight:600;border-bottom:1px solid var(--border);letter-spacing:0.01em}
+.tbl td{border-bottom:1px solid var(--border-sub);padding:10px;color:var(--ink);line-height:1.55}
+.tbl tbody tr:last-child td{border-bottom:none}
+.p{font-size:14px;line-height:1.7;color:var(--ink-secondary);margin:8px 0}
+.note{border-radius:8px;background:var(--surface-sub);border:1px solid var(--border-sub);border-left:3px solid var(--accent);padding:14px 18px;margin-top:18px;font-size:13.5px;line-height:1.7;color:var(--ink-secondary)}
+.div{border:0;border-top:1px solid var(--border-sub);margin:18px 0}
+.ft{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 32px 18px;border-top:1px solid var(--border-sub);font-size:11.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums}
+.ft-brand{color:var(--ink-muted)}
 `;
+}
 
 /**
- * Generates a self-contained dark liquid-glass HTML+SVG infographic card for Chromium rendering.
+ * Generates a self-contained, restrained modern editorial HTML+SVG card for Chromium rendering.
+ * Supports `"editorial"` (default warm paper) and `"obsidian"` (pure neutral dark obsidian).
  */
-export function buildReportCardHtml(doc: ParsedReportDocument, widthDip = 720): string {
+export function buildReportCardHtml(
+  doc: ParsedReportDocument,
+  widthDip = 720,
+  theme?: ReportCardTheme
+): string {
+  const resolvedTheme: ReportCardTheme =
+    theme ?? (doc.theme === "obsidian" ? "obsidian" : "editorial");
   const blocksHtml = renderReportBlocksHtml(doc.blocks);
   const headerIcon: SpecIconKind = /系统配置|硬件|主机/.test(doc.title) ? "cpu" : "spark";
+  const themeCss = buildReportCardThemeCss(resolvedTheme);
 
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self' data:;"><style>
+  return `<!doctype html><html data-theme="${resolvedTheme}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self' data:;"><style>
 body{width:${widthDip}px}
-${REPORT_CARD_BASE_CSS}
-</style></head><body><div id="pmx-card-root"><div class="card"><div class="accent"></div><div class="hd"><div class="ht"><span class="emblem">${renderInlineSvgIcon(headerIcon, 17)}</span><span>${escapeHtml(doc.title)}</span></div><span class="badge">${escapeHtml(doc.badge)}</span></div><div class="bd">${blocksHtml}</div><div class="ft"><span class="ft-brand"><span class="ft-dot"></span><span>${escapeHtml(doc.footer)}</span></span><span>Prismux Liquid Glass</span></div></div></div></body></html>`;
+${themeCss}
+</style></head><body><div id="pmx-card-root"><div class="card"><div class="hd"><div class="ht"><span class="ht-ico">${renderInlineSvgIcon(headerIcon, 17)}</span><span>${escapeHtml(doc.title)}</span></div><span class="badge">${escapeHtml(doc.badge)}</span></div><div class="bd">${blocksHtml}</div><div class="ft"><span class="ft-brand">${escapeHtml(doc.footer)}</span><span>${escapeHtml(doc.badge)}</span></div></div></div></body></html>`;
 }
 
 /**
@@ -1141,20 +1114,21 @@ export function sanitizeCustomCardHtml(rawHtml: string): string {
 }
 
 /**
- * Wraps sanitized custom HTML+SVG markup in Prismux's dark liquid-glass stage shell.
+ * Wraps sanitized custom HTML+SVG markup in Prismux's restrained editorial or obsidian card stage.
  */
 export function buildCustomHtmlCardDocument(
   rawHtml: string,
   options?: ReportCardRenderOptions
 ): string {
   const widthDip = Math.max(480, Math.min(960, Math.floor(options?.widthDip ?? 720)));
+  const resolvedTheme: ReportCardTheme = options?.theme === "obsidian" ? "obsidian" : "editorial";
   const sanitized = sanitizeCustomCardHtml(rawHtml);
   const now = new Date();
   const badge =
     options?.badge?.trim() ||
     `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-  const title = options?.title?.trim() || "主秘书 · 可视化信息卡片";
-  const footer = options?.footer?.trim() || "Prismux · HTML/SVG 视觉卡";
+  const title = options?.title?.trim() || "主秘书 · 信息简报";
+  const footer = options?.footer?.trim() || "Prismux · 信息简报";
 
   // If the Agent supplied a full HTML document, extract its styles & body cleanly.
   const styleBlocks: string[] = [];
@@ -1175,11 +1149,11 @@ export function buildCustomHtmlCardDocument(
 
   const stageBody = wrapsOwnHeader
     ? `<div class="custom-stage">${innerContent}</div>`
-    : `<div class="card"><div class="accent"></div><div class="hd"><div class="ht"><span class="emblem">${renderInlineSvgIcon("spark", 17)}</span><span>${escapeHtml(title)}</span></div><span class="badge">${escapeHtml(badge)}</span></div><div class="bd custom-stage">${innerContent}</div><div class="ft"><span class="ft-brand"><span class="ft-dot"></span><span>${escapeHtml(footer)}</span></span><span>Prismux HTML · SVG</span></div></div>`;
+    : `<div class="card"><div class="hd"><div class="ht"><span class="ht-ico">${renderInlineSvgIcon("spark", 17)}</span><span>${escapeHtml(title)}</span></div><span class="badge">${escapeHtml(badge)}</span></div><div class="bd custom-stage">${innerContent}</div><div class="ft"><span class="ft-brand">${escapeHtml(footer)}</span><span>${escapeHtml(badge)}</span></div></div>`;
 
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self' data:;"><style>
+  return `<!doctype html><html data-theme="${resolvedTheme}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'self' data:;"><style>
 body{width:${widthDip}px}
-${REPORT_CARD_BASE_CSS}
+${buildReportCardThemeCss(resolvedTheme)}
 .custom-stage{position:relative;width:100%}
 .custom-stage svg{max-width:100%;height:auto}
 ${customCss}
@@ -1618,7 +1592,7 @@ export async function renderMarkdownReportCardPng(
   try {
     const estHeight = Math.min(2400, Math.max(440, 200 + doc.blocks.length * 54));
     const htmlRes = await renderHtmlDocumentToPng(
-      buildReportCardHtml(doc, widthDip),
+      buildReportCardHtml(doc, widthDip, options?.theme),
       workDir,
       widthDip,
       estHeight,

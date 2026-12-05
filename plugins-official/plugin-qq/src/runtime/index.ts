@@ -10,5 +10,6 @@ export * from "./qrCapture.js";
 export * from "./provisioner.js";
 export * from "./controller.js";
 export * from "./neronetActions.js";
+export * from "./neronetPluginPack.js";
 export * from "./hardwareProbe.js";
 export * from "./deployPrompts.js";

@@ -34,6 +34,7 @@ import {
   sanitizeCustomCardHtml,
   sanitizeGpuAdapterName,
   sanitizeStickerText,
+  splitHumanSegments,
   StickerLibraryStore,
   testLocalTtsEndpoint,
   updateNeroNetActionsConfig
@@ -778,6 +779,26 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     assert.ok(specHtml.includes("<svg"), "HTML card should include inline vector SVG icons");
     assert.ok(specHtml.includes("已用 44.1%"), "HTML card should compute C: drive capacity bar");
     assert.ok(specHtml.includes("已用 33.0%"), "HTML card should compute D: drive capacity bar");
+    // Verify de-AI-ified Editorial (default) and Obsidian themes: zero rainbow strip, zero dot grid, zero neon glow, zero Liquid Glass watermark
+    assert.ok(specHtml.includes('data-theme="editorial"'), "Default report card theme must be warm paper editorial");
+    assert.ok(specHtml.includes("#F5F4F0") && specHtml.includes("#FFFFFF") && specHtml.includes("#E7E5DF") && specHtml.includes("#18181B"));
+    assert.ok(specHtml.includes("tabular-nums"), "Numbers must use tabular-nums");
+    assert.ok(specHtml.includes("height:4px"), "Capacity bar track must be refined 4px height");
+    assert.equal(specHtml.includes("Prismux Liquid Glass"), false, "Must remove Prismux Liquid Glass watermark");
+    assert.equal(specHtml.includes('class="accent"'), false, "Must remove 4px rainbow top accent bar");
+    assert.equal(specHtml.includes("radial-gradient"), false, "Must remove dot grid and neon radial glow orbs");
+    assert.equal(specHtml.includes("tone-ico-"), false, "Must remove colorful glowing icon boxes");
+
+    const obsidianHtml = buildReportCardHtml(
+      parseReportMarkdown(
+        "- 磁盘空间：\n  - C: 剩余 80 GB / 总计 1000 GB\n  - D: 剩余 600 GB / 总计 1000 GB\n- 处理器：Intel Core i9\n- 内存：64 GB",
+        { title: "暗色主题巡检", theme: "obsidian" }
+      ),
+      720
+    );
+    assert.ok(obsidianHtml.includes('data-theme="obsidian"'));
+    assert.ok(obsidianHtml.includes("#0E0F12") && obsidianHtml.includes("#16181D") && obsidianHtml.includes("rgba(255,255,255,0.08)"));
+    assert.ok(obsidianHtml.includes("is-alert"), "Drives >= 85% used must show alert accent");
     assert.ok(
       specPlan.every((item) => item.kind !== "text" || !item.text.includes("(64 位，")),
       "Never chop mid-parenthesis into broken text bubbles"
@@ -832,5 +853,79 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
       assert.equal(renderedCustom.engine, "chromium-cdp");
       assert.ok(renderedCustom.pngBase64 && renderedCustom.pngBase64.length > 500);
     }
+  });
+
+  test("natural Chinese segmentation honors <<<MSG>>>, protects code/tables/kaomoji/URLs, extracts private-only <<<ATTACH>>>, and stays silent on empty ok Fast-Ack", async () => {
+    // 1. splitHumanSegments honors explicit <<<MSG>>> 1:1
+    const explicitSegs = splitHumanSegments("好哒～\n<<<MSG>>>\n这就去帮你查一下 (*^▽^*)");
+    assert.equal(explicitSegs.length, 2);
+    assert.equal(explicitSegs[0]?.text, "好哒～");
+    assert.equal(explicitSegs[1]?.text, "这就去帮你查一下 (*^▽^*)");
+
+    // 2. Long >70-char unsegmented prose splits naturally while keeping fenced code blocks, tables, URLs & kaomoji intact
+    const codeAndProse = [
+      "主人的脚本我刚刚跑完了一轮验证，顺便把关键的日志和接口地址 https://example.com/v1/report?id=42 都核对清楚了，目前各项指标都很稳健哦 (*^▽^*)",
+      "",
+      "```ts\nconst ok = true;\nconsole.log('keep intact');\n```"
+    ].join("\n");
+    const planNoCards = buildQqDeliveryPlan(codeAndProse, {
+      enableMultiSegment: true,
+      enableReportCards: false,
+      stripMarkdown: false
+    });
+    assert.ok(planNoCards.length >= 2);
+    assert.ok(
+      planNoCards.some((item) => item.kind === "text" && item.text.includes("const ok = true;\nconsole.log('keep intact');")),
+      "Code block must stay intact in one bubble"
+    );
+    assert.ok(
+      planNoCards.some((item) => item.kind === "text" && item.text.includes("https://example.com/v1/report?id=42")),
+      "URL must stay intact"
+    );
+
+    // 3. <<<ATTACH:...>>> extracted ONLY in private DM, stripped & ignored in group chat
+    const attachReply = "报告整理好啦，文件附在下面～\n<<<ATTACH:C:\\temp\\report.pdf>>>";
+    const dmPlan = buildQqDeliveryPlan(attachReply, { enableAttachments: true, enableReportCards: false });
+    assert.equal(dmPlan.some((i) => i.kind === "attachment" && i.path === "C:\\temp\\report.pdf"), true);
+    const grpPlan = buildQqDeliveryPlan(attachReply, { enableAttachments: false, enableReportCards: false });
+    assert.equal(grpPlan.some((i) => i.kind === "attachment"), false);
+
+    // 4. Silent Fast-Ack (`ok: true, fastAck: true, reply: ""`) MUST return "" without error fallback
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-silent-ack-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: { get: async () => null, set: async () => undefined, delete: async () => undefined },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+      host: {
+        askChief: async () => ({
+          ok: true,
+          accepted: true,
+          fastAck: true,
+          reply: "",
+          secretaryName: "区区"
+        })
+      }
+    };
+    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
+    cleanups.push(() => runtime.dispose());
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "778899",
+      authorizedGroups: []
+    });
+    const res = await runtime.handleInboundMessage({
+      messageType: "private",
+      userId: "778899",
+      rawMessage: "帮我慢慢查一个复杂问题"
+    });
+    assert.equal(res.handled, true);
+    assert.equal(res.replyText, "");
+    assert.equal(res.outboundActions.length, 0);
   });
 });

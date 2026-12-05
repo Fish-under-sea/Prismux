@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import {
+  copyFileSync,
   createReadStream,
   createWriteStream,
   existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmdirSync,
   rmSync,
@@ -15,7 +17,8 @@ import {
 import { open as openFileHandle } from "node:fs/promises";
 import * as http from "node:http";
 import * as https from "node:https";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   NERONET_RELEASE_ASSETS,
@@ -969,11 +972,13 @@ export class NeroNetRuntimeManager {
     platform: NeroNetAssetPlatform,
     options?: {
       assetOverride?: Partial<NeroNetReleaseAssetSpec>;
+      localBundleDirs?: readonly string[];
+      customReleaseBaseUrl?: string;
       skipExtract?: boolean;
       keepActiveOnFinish?: boolean;
       progressScale?: { readonly minPercent: number; readonly maxPercent: number };
     }
-  ): Promise<{ installedDir: string; archivePath: string; sha256: string }> {
+  ): Promise<{ installedDir: string; archivePath: string; sha256: string; source?: "local-bundle" | "custom-release" | "cached" | "upstream" }> {
     if (this.progress.active && !options?.progressScale) {
       throw new Error("已有 NeroNet 运行时安装任务正在进行，请稍候。");
     }
@@ -992,6 +997,92 @@ export class NeroNetRuntimeManager {
     const archivePath = resolve(downloadsDir, spec.fileName);
     const tmpArchivePath = `${archivePath}.part`;
 
+    // Tier 1: Local offline pre-assembled bundle lookup (PRISMUX_NERONET_BUNDLE_DIR / plugin assets/neronet-runtimes)
+    const localMatch = this.findLocalBundledArchive(spec.fileName, options?.localBundleDirs);
+    if (localMatch) {
+      this.progress = {
+        active: true,
+        platform,
+        phase: "verifying",
+        percent: mapPct(40),
+        downloadedBytes: 0,
+        totalBytes: 0,
+        message: `命中本地离线 NeroNet 预装包 (${spec.fileName})，正在校验完整性…`
+      };
+      this.logs.push("info", "neronet", `命中本地离线预装包：${localMatch.archivePath}`);
+      try {
+        const actualSha256 = await sha256File(localMatch.archivePath);
+        if (localMatch.expectedSha256 && actualSha256 !== localMatch.expectedSha256) {
+          throw new Error(
+            `本地离线包 SHA-256 校验失败：期望 ${localMatch.expectedSha256.slice(0, 16)}…，实际 ${actualSha256.slice(0, 16)}…`
+          );
+        }
+        if (resolve(localMatch.archivePath) !== archivePath) {
+          copyFileSync(localMatch.archivePath, archivePath);
+        }
+        const targetDir = this.getPlatformDir(platform);
+        const archiveBytes = statSync(archivePath).size;
+        if (!options?.skipExtract && platform === "win-x64") {
+          this.progress = {
+            ...this.progress,
+            phase: "extracting",
+            percent: mapPct(85),
+            message: "正在从本地离线包解压至插件隔离目录…"
+          };
+          await this.extractZipArchive(archivePath, targetDir);
+          this.cleanupConsumedArchive(archivePath);
+          this.pruneStaleRuntimeArtifacts(platform);
+        }
+        this.progress = {
+          active: options?.keepActiveOnFinish === true,
+          platform,
+          phase: options?.keepActiveOnFinish === true ? "extracting" : "done",
+          percent: mapPct(100),
+          downloadedBytes: archiveBytes,
+          totalBytes: archiveBytes,
+          message: `NeroNet ${spec.version} (${platform}) 已通过本地离线包就绪`
+        };
+        this.logs.push("info", "neronet", `NeroNet ${spec.version} (${platform}) 本地离线安装完成`);
+        return { installedDir: targetDir, archivePath, sha256: actualSha256, source: "local-bundle" };
+      } catch (localErr) {
+        const msg = localErr instanceof Error ? localErr.message : String(localErr);
+        this.progress = {
+          active: false,
+          platform,
+          phase: "error",
+          percent: 0,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          message: `本地离线包校验/解压失败：${msg}`,
+          error: msg
+        };
+        throw localErr;
+      }
+    }
+
+    // Tier 2: Optional Prismux customized pre-assembled release source (falls back cleanly to Tier 3 upstream)
+    const customBase =
+      options?.customReleaseBaseUrl?.trim() ||
+      process.env["PRISMUX_NERONET_CUSTOM_RELEASE_BASE_URL"]?.trim() ||
+      "";
+    let effectiveSpec: NeroNetReleaseAssetSpec = spec;
+    let resolvedSource: "custom-release" | "cached" | "upstream" = "upstream";
+    if (customBase && !options?.assetOverride?.downloadUrl) {
+      const normalizedBase = customBase.replace(/\/+$/, "");
+      try {
+        await fetchChecksumsPreferringOfficial(`${normalizedBase}/SHA256SUMS.txt`);
+        effectiveSpec = {
+          ...spec,
+          downloadUrl: `${normalizedBase}/${spec.fileName}`,
+          checksumsUrl: `${normalizedBase}/SHA256SUMS.txt`
+        };
+        resolvedSource = "custom-release";
+        this.logs.push("info", "neronet", `优先使用 Prismux 定制预装归档源：${normalizedBase}`);
+      } catch {
+        this.logs.push("info", "neronet", "定制预装源暂不可达，自动回退至上游官方校验通道并叠加本地离线插件包。");
+      }
+    }
+
     this.progress = {
       active: true,
       platform,
@@ -999,16 +1090,16 @@ export class NeroNetRuntimeManager {
       percent: mapPct(5),
       downloadedBytes: 0,
       totalBytes: 0,
-      message: `正在获取 ${spec.fileName} 官方校验清单…`
+      message: `正在获取 ${effectiveSpec.fileName} 官方校验清单…`
     };
-    this.logs.push("info", "neronet", `开始按需安装 ${spec.fileName}`);
+    this.logs.push("info", "neronet", `开始按需安装 ${effectiveSpec.fileName}`);
 
     try {
-      const checksumText = await fetchChecksumsPreferringOfficial(spec.checksumsUrl);
+      const checksumText = await fetchChecksumsPreferringOfficial(effectiveSpec.checksumsUrl);
       const sums = parseSha256Sums(checksumText);
-      const expectedSha256 = sums.get(spec.fileName);
+      const expectedSha256 = sums.get(effectiveSpec.fileName);
       if (!expectedSha256) {
-        throw new Error(`SHA256SUMS.txt 中未找到 ${spec.fileName} 的校验摘要，已终止安装。`);
+        throw new Error(`SHA256SUMS.txt 中未找到 ${effectiveSpec.fileName} 的校验摘要，已终止安装。`);
       }
 
       let actualSha256 = "";
@@ -1019,16 +1110,17 @@ export class NeroNetRuntimeManager {
           if (cachedSha === expectedSha256) {
             actualSha256 = cachedSha;
             reusedCachedArchive = true;
+            resolvedSource = "cached";
             this.logs.push(
               "info",
               "neronet",
-              `命中本地已校验缓存 ${spec.fileName} (${cachedSha.slice(0, 12)}…)，跳过重复下载。`
+              `命中本地已校验缓存 ${effectiveSpec.fileName} (${cachedSha.slice(0, 12)}…)，跳过重复下载。`
             );
             this.progress = {
               ...this.progress,
               phase: "verifying",
               percent: mapPct(86),
-              message: `已命中本地缓存并完成 SHA-256 校验 (${spec.fileName})`
+              message: `已命中本地缓存并完成 SHA-256 校验 (${effectiveSpec.fileName})`
             };
           }
         } catch {
@@ -1038,19 +1130,19 @@ export class NeroNetRuntimeManager {
 
       let lastCandidateError: unknown = null;
       if (!reusedCachedArchive) {
-        const rawCandidates = buildGitHubDownloadCandidates(spec.downloadUrl);
+        const rawCandidates = buildGitHubDownloadCandidates(effectiveSpec.downloadUrl);
 
         // 1. Prefer multi-source parallel Range swarm (direct + verified mirrors concurrently)
         if (rawCandidates.length > 1) {
           this.logs.push(
             "info",
             "neronet",
-            `启动多源并发分片加速下载（直连 + ${rawCandidates.length - 1} 个镜像节点联合拉取）: ${spec.fileName}`
+            `启动多源并发分片加速下载（直连 + ${rawCandidates.length - 1} 个镜像节点联合拉取）: ${effectiveSpec.fileName}`
           );
           try {
             rmSync(tmpArchivePath, { force: true });
             const swarmRes = await downloadFileSwarm(rawCandidates, tmpArchivePath, {
-              officialUrl: spec.downloadUrl,
+              officialUrl: effectiveSpec.downloadUrl,
               onProgress: ({ downloadedBytes, totalBytes, speedBytesPerSec, activeSources }) => {
                 const rawPct =
                   totalBytes > 0
@@ -1068,7 +1160,7 @@ export class NeroNetRuntimeManager {
                   percent: mapPct(rawPct),
                   downloadedBytes,
                   totalBytes,
-                  message: `正在下载 ${spec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${activeSources} 源并发）`
+                  message: `正在下载 ${effectiveSpec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${activeSources} 源并发）`
                 };
               }
             });
@@ -1110,7 +1202,7 @@ export class NeroNetRuntimeManager {
           const orderedCandidates = await orderFastestDownloadCandidates(rawCandidates);
           for (let i = 0; i < orderedCandidates.length; i += 1) {
             const candidateUrl = orderedCandidates[i]!;
-            const isMirror = candidateUrl !== spec.downloadUrl;
+            const isMirror = candidateUrl !== effectiveSpec.downloadUrl;
             const sourceTag = isMirror ? "加速节点" : "官方直连";
             this.logs.push(
               "info",
@@ -1137,7 +1229,7 @@ export class NeroNetRuntimeManager {
                     percent: mapPct(rawPct),
                     downloadedBytes,
                     totalBytes,
-                    message: `正在下载 ${spec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${sourceTag}）`
+                    message: `正在下载 ${effectiveSpec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${sourceTag}）`
                   };
                 }
               });
@@ -1182,7 +1274,7 @@ export class NeroNetRuntimeManager {
         this.logs.push(
           "info",
           "neronet",
-          `${spec.fileName} SHA-256 校验通过 (${actualSha256.slice(0, 12)}…)`
+          `${effectiveSpec.fileName} SHA-256 校验通过 (${actualSha256.slice(0, 12)}…)`
         );
       }
 
@@ -1208,10 +1300,10 @@ export class NeroNetRuntimeManager {
         percent: mapPct(100),
         downloadedBytes: archiveBytes,
         totalBytes: archiveBytes,
-        message: `NeroNet ${spec.version} (${platform}) 已就绪`
+        message: `NeroNet ${effectiveSpec.version} (${platform}) 已就绪`
       };
-      this.logs.push("info", "neronet", `NeroNet ${spec.version} (${platform}) 安装完成`);
-      return { installedDir: targetDir, archivePath, sha256: actualSha256 };
+      this.logs.push("info", "neronet", `NeroNet ${effectiveSpec.version} (${platform}) 安装完成`);
+      return { installedDir: targetDir, archivePath, sha256: actualSha256, source: resolvedSource };
     } catch (err) {
       rmSync(tmpArchivePath, { force: true });
       const msg = err instanceof Error ? err.message : String(err);
@@ -1228,6 +1320,46 @@ export class NeroNetRuntimeManager {
       this.logs.push("error", "neronet", `安装失败：${msg}`);
       throw err;
     }
+  }
+
+  /**
+   * Searches local offline bundle directories (`PRISMUX_NERONET_BUNDLE_DIR`,
+   * plugin-bundled `assets/neronet-runtimes/`, or caller-supplied dirs) for a
+   * pre-assembled NeroNet archive and optional `SHA256SUMS.txt`.
+   */
+  findLocalBundledArchive(
+    fileName: string,
+    extraDirs?: readonly string[]
+  ): { archivePath: string; expectedSha256: string | null } | null {
+    const moduleDir = dirname(fileURLToPath(import.meta.url));
+    const candidateDirs = [
+      ...(extraDirs ?? []),
+      ...(process.env["PRISMUX_NERONET_BUNDLE_DIR"]?.trim()
+        ? [process.env["PRISMUX_NERONET_BUNDLE_DIR"].trim()]
+        : []),
+      resolve(moduleDir, "..", "..", "assets", "neronet-runtimes"),
+      resolve(moduleDir, "..", "..", "..", "assets", "neronet-runtimes")
+    ];
+
+    for (const dir of candidateDirs) {
+      if (!dir || !isNonSymlinkDirectory(dir)) continue;
+      const candidate = resolve(dir, fileName);
+      if (!isPathStrictlyInside(candidate, dir) || !isRegularNonSymlinkFile(candidate)) {
+        continue;
+      }
+      let expectedSha256: string | null = null;
+      const sumsFile = resolve(dir, "SHA256SUMS.txt");
+      if (isPathStrictlyInside(sumsFile, dir) && isRegularNonSymlinkFile(sumsFile)) {
+        try {
+          const sums = parseSha256Sums(readFileSync(sumsFile, "utf8"));
+          expectedSha256 = sums.get(fileName) ?? null;
+        } catch {
+          // Ignore malformed local SHA256SUMS.txt
+        }
+      }
+      return { archivePath: candidate, expectedSha256 };
+    }
+    return null;
   }
 
   /**
@@ -1296,9 +1428,86 @@ export class NeroNetRuntimeManager {
           rmSync(full, { recursive: true, force: true });
         }
       }
+      this.pruneObsoleteDownloadedArchives();
     } catch {
       // Best-effort cleanup
     }
+  }
+
+  /**
+   * Prunes superseded NeroNet version directories, `.staging-*` directories, and obsolete
+   * or `.part` installer archives across all platforms, returning a detailed cleanup report.
+   */
+  pruneAllStaleArtifacts(): { removedItems: string[]; freedBytes: number } {
+    const removedItems: string[] = [];
+    let freedBytes = 0;
+    try {
+      if (!isNonSymlinkDirectory(this.runtimeRoot)) {
+        return { removedItems, freedBytes };
+      }
+      const keepNames = new Set<string>([
+        `win-x64-${NERONET_VERSION}`,
+        `linux-x64-${NERONET_VERSION}`,
+        `linux-x64-with-node-${NERONET_VERSION}`
+      ]);
+      for (const name of readdirSync(this.runtimeRoot)) {
+        const full = resolve(this.runtimeRoot, name);
+        if (!isPathStrictlyInside(full, this.runtimeRoot) || !isNonSymlinkDirectory(full)) {
+          continue;
+        }
+        if (NERONET_STAGING_NAME_RE.test(name)) {
+          rmSync(full, { recursive: true, force: true });
+          removedItems.push(`runtimes/neronet/${name}/`);
+          continue;
+        }
+        const match = NERONET_VERSION_DIR_RE.exec(name);
+        if (match && !keepNames.has(name)) {
+          rmSync(full, { recursive: true, force: true });
+          removedItems.push(`runtimes/neronet/${name}/`);
+        }
+      }
+      const archiveCleanup = this.pruneObsoleteDownloadedArchives();
+      removedItems.push(...archiveCleanup.removedItems);
+      freedBytes += archiveCleanup.freedBytes;
+    } catch {
+      // Best-effort cleanup
+    }
+    return { removedItems, freedBytes };
+  }
+
+  private pruneObsoleteDownloadedArchives(): { removedItems: string[]; freedBytes: number } {
+    const removedItems: string[] = [];
+    let freedBytes = 0;
+    const downloadsDir = resolve(this.runtimeRoot, "downloads");
+    if (!isNonSymlinkDirectory(downloadsDir)) {
+      return { removedItems, freedBytes };
+    }
+    const currentArchiveNames = new Set(
+      Object.values(NERONET_RELEASE_ASSETS).map((a) => a.fileName)
+    );
+    for (const entry of readdirSync(downloadsDir)) {
+      if (!NERONET_ARCHIVE_NAME_RE.test(entry)) continue;
+      // Keep active version Linux tarballs unless `.part`; remove older versions and already-installed win zip
+      const isPart = entry.endsWith(".part");
+      const isObsoleteVersion = !currentArchiveNames.has(entry);
+      const isConsumedWinZip =
+        entry === NERONET_RELEASE_ASSETS["win-x64"].fileName && this.isWinInstalled();
+      if (!isPart && !isObsoleteVersion && !isConsumedWinZip) {
+        continue;
+      }
+      const full = resolve(downloadsDir, entry);
+      if (isPathStrictlyInside(full, downloadsDir) && isRegularNonSymlinkFile(full)) {
+        try {
+          freedBytes += statSync(full).size;
+          rmSync(full, { force: true });
+          removedItems.push(`downloads/${entry}`);
+        } catch {
+          // Ignore locked archive
+        }
+      }
+    }
+    removeEmptyDirSafely(downloadsDir, this.runtimeRoot);
+    return { removedItems, freedBytes };
   }
 
   private async extractZipArchive(zipPath: string, targetDir: string): Promise<void> {

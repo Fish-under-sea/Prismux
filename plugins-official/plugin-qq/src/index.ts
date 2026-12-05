@@ -1,11 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, extname, join, resolve } from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 import type {
   DispatchTaskArtifact,
   HookInvocationContext,
   MemoryQueryRequest,
   MemoryQueryResponse,
+  OutboundFileAttachment,
   PluginChiefReplyRequest,
   PluginChiefReplyResult,
   PluginContext,
@@ -57,6 +59,7 @@ import {
 import {
   buildOneBotSendGroupMsgAction,
   buildOneBotSendPrivateMsgAction,
+  buildOneBotUploadPrivateFileAction,
   deleteOneBotAccessToken,
   loadOneBotAccessToken,
   OneBotWsBridge,
@@ -100,14 +103,23 @@ import {
 
 import {
   buildAgentDeployPrompt,
+  buildNeroNetPackSnapshot,
+  cleanupLegacyNeroNetResources,
+  deployNeroNetPackToRuntime,
   probeHardwareForQqTts,
   QqRuntimeController,
   readNeroNetActionsState,
+  restoreOriginalNeroNetPanel,
   testLocalTtsEndpoint,
   updateNeroNetActionsConfig,
+  updateNeroNetPackConfig,
   type BuildDeployPromptOptions,
   type NeroNetActionCategoryKey,
   type NeroNetActionsConfigState,
+  type NeroNetLegacyCleanupResult,
+  type NeroNetPackConfigPatch,
+  type NeroNetPackDeployResult,
+  type NeroNetPackSnapshot,
   type QqControllerSnapshot,
   type QqEnvironmentReport,
   type QqHardwareRecommendationReport,
@@ -350,6 +362,13 @@ function createHttpChiefRequester(input: {
       return {
         ok: true,
         reply: data["reply"],
+        ...(typeof data["accepted"] === "boolean" ? { accepted: data["accepted"] } : {}),
+        ...(typeof data["fastAck"] === "boolean" ? { fastAck: data["fastAck"] } : {}),
+        ...(typeof data["correlationId"] === "string"
+          ? { correlationId: data["correlationId"] }
+          : {}),
+        ...(typeof data["threadId"] === "string" ? { threadId: data["threadId"] } : {}),
+        ...(typeof data["runId"] === "string" ? { runId: data["runId"] } : {}),
         ...(typeof data["secretaryName"] === "string"
           ? { secretaryName: data["secretaryName"] }
           : {}),
@@ -625,9 +644,14 @@ export class QqPluginRuntime {
               messageId: dispatchCtx.message.messageId,
               intent: dispatchCtx.intent
             });
-            if (chiefRes.ok && chiefRes.reply.trim().length > 0) {
+            if (chiefRes.ok) {
               if (typeof chiefRes.secretaryName === "string" && chiefRes.secretaryName.trim().length > 0) {
                 this.lastKnownSecretaryName = chiefRes.secretaryName.trim();
+              }
+              // Silent Fast-Ack / debounced merged bubble / intentional `[SILENT]` -> stay silent
+              // and wait for async turn-settled delivery instead of emitting an error fallback!
+              if (chiefRes.reply.trim().length === 0) {
+                return "";
               }
               // Check `[SILENT]` / `<thinking>` without prematurely stripping rich Markdown or
               // `<<<MSG>>>` / `<<<CARD>>>` directives needed by `deliverPlannedReply`.
@@ -714,6 +738,16 @@ export class QqPluginRuntime {
                 ? `${groupBaseText}\n\n[可选表情包标签列表，需要时可在回复末尾附 1 个 [STICKER:<id>]：\n${stickerHint}\n]`
                 : groupBaseText;
 
+            const availableStickers =
+              this.governance.features.enableStickerReply && this.stickerStore
+                ? this.stickerStore.selectForCallerScope(groupCtx.callerScope, 12).map((s) => ({
+                    id: s.id,
+                    emotion: s.emotion,
+                    scenes: s.scenes,
+                    caption: s.caption
+                  }))
+                : undefined;
+
             const chiefRes = await chiefRequester({
               callerScope: groupCtx.callerScope,
               channel: "qq_group",
@@ -726,9 +760,15 @@ export class QqPluginRuntime {
               senderName: groupCtx.message.senderNickname,
               senderRole: groupCtx.message.senderRole ?? "member",
               messageId: groupCtx.message.messageId,
+              intent: groupCtx.pacingDecision.reason,
               groupContext: {
                 announcements,
-                essenceHighlights
+                essenceHighlights,
+                mentionsBot: groupCtx.mentionsBot,
+                anthropomorphismPreset: this.governance.preset,
+                ...(availableStickers && availableStickers.length > 0
+                  ? { availableStickers }
+                  : {})
               }
             });
             if (!chiefRes.ok || chiefRes.reply.trim().length === 0) {
@@ -1014,7 +1054,8 @@ export class QqPluginRuntime {
       await this.capabilityAdapter.probe(this.wsBridge);
     }
     const live = this.capabilityAdapter.getSnapshot();
-    const modeSettings = this.controller.getSnapshot().settings;
+    const snap = this.controller.getSnapshot();
+    const modeSettings = snap.settings;
     const wslDistro =
       modeSettings.activeMode === "wsl-linux"
         ? await this.resolveEffectiveWslDistro(modeSettings.wslDistro)
@@ -1022,7 +1063,14 @@ export class QqPluginRuntime {
     const neronetActions = await readNeroNetActionsState({
       mode: modeSettings.activeMode,
       pluginDataDir: this.pluginDataDir ?? process.cwd(),
+      runtimeDataDir: this.controller.getRuntimeDataDir(),
+      neronetWinDir: this.controller.getNeroNetManager().getPlatformDir("win-x64"),
+      isolatedDataDir:
+        modeSettings.activeMode === "win-isolated"
+          ? (this.controller.resolveEffectiveDataDir("win-isolated") ?? undefined)
+          : undefined,
       wslDistro,
+      webUiBaseUrl: snap.webUiConsole?.available ? snap.webUiConsole.localUrl : null,
       liveSupportedActions: live.supportedActions
     });
     return { ok: true, live, neronetActions };
@@ -1032,7 +1080,8 @@ export class QqPluginRuntime {
     patch: Partial<Record<NeroNetActionCategoryKey, boolean>>
   ): Promise<{ ok: true; neronetActions: NeroNetActionsConfigState }> {
     this.assertActive();
-    const modeSettings = this.controller.getSnapshot().settings;
+    const snap = this.controller.getSnapshot();
+    const modeSettings = snap.settings;
     const live = this.capabilityAdapter.getSnapshot();
     const wslDistro =
       modeSettings.activeMode === "wsl-linux"
@@ -1041,14 +1090,134 @@ export class QqPluginRuntime {
     const neronetActions = await updateNeroNetActionsConfig({
       mode: modeSettings.activeMode,
       pluginDataDir: this.pluginDataDir ?? process.cwd(),
+      runtimeDataDir: this.controller.getRuntimeDataDir(),
+      neronetWinDir: this.controller.getNeroNetManager().getPlatformDir("win-x64"),
+      isolatedDataDir:
+        modeSettings.activeMode === "win-isolated"
+          ? (this.controller.resolveEffectiveDataDir("win-isolated") ?? undefined)
+          : undefined,
       wslDistro,
+      webUiBaseUrl: snap.webUiConsole?.available ? snap.webUiConsole.localUrl : null,
       patch,
       liveSupportedActions: live.supportedActions
     });
     this.controller
       .getLogBuffer()
-      .push("info", "neronet", `已更新 NeroNet 动作开关配置（需重启 NeroNet 实例生效）。`);
+      .push(
+        "info",
+        "neronet",
+        `已按 NeroNet 2.1.1 原生 Schema 更新动作策略（profiles: [${neronetActions.profiles.join(", ") || "默认"}]，extraActions: ${neronetActions.extraActions.length} 项${neronetActions.needsRestart ? "，重启 NeroNet 实例后生效" : "，已同步"}）。`
+      );
     return { ok: true, neronetActions };
+  }
+
+  async getNeroNetPackState(): Promise<{
+    ok: true;
+    pack: NeroNetPackSnapshot;
+    neronetActions: NeroNetActionsConfigState;
+  }> {
+    this.assertActive();
+    const pack = buildNeroNetPackSnapshot(this.pluginDataDir ?? process.cwd());
+    const caps = await this.getNeroNetCapabilities();
+    return { ok: true, pack, neronetActions: caps.neronetActions };
+  }
+
+  async updateNeroNetPack(
+    patch: NeroNetPackConfigPatch,
+    options?: { autoDeploy?: boolean }
+  ): Promise<{
+    ok: true;
+    pack: NeroNetPackSnapshot;
+    deploy?: NeroNetPackDeployResult;
+    neronetActions?: NeroNetActionsConfigState;
+  }> {
+    this.assertActive();
+    const pack = updateNeroNetPackConfig({
+      pluginDataDir: this.pluginDataDir ?? process.cwd(),
+      patch
+    });
+    if (options?.autoDeploy) {
+      const deploy = await this.deployNeroNetPack();
+      const caps = await this.getNeroNetCapabilities();
+      return { ok: true, pack: deploy.snapshot, deploy, neronetActions: caps.neronetActions };
+    }
+    return { ok: true, pack };
+  }
+
+  async deployNeroNetPack(): Promise<NeroNetPackDeployResult> {
+    this.assertActive();
+    const snap = this.controller.getSnapshot();
+    const modeSettings = snap.settings;
+    const live = this.capabilityAdapter.getSnapshot();
+    const wslDistro =
+      modeSettings.activeMode === "wsl-linux"
+        ? await this.resolveEffectiveWslDistro(modeSettings.wslDistro)
+        : modeSettings.wslDistro;
+    const result = await deployNeroNetPackToRuntime({
+      mode: modeSettings.activeMode,
+      pluginDataDir: this.pluginDataDir ?? process.cwd(),
+      runtimeDataDir: this.controller.getRuntimeDataDir(),
+      neronetWinDir: this.controller.getNeroNetManager().getPlatformDir("win-x64"),
+      isolatedDataDir:
+        modeSettings.activeMode === "win-isolated"
+          ? (this.controller.resolveEffectiveDataDir("win-isolated") ?? undefined)
+          : undefined,
+      wslDistro,
+      webUiBaseUrl: snap.webUiConsole?.available ? snap.webUiConsole.localUrl : null,
+      liveSupportedActions: live.supportedActions
+    });
+    this.controller.getLogBuffer().push("info", "neronet-pack", result.message);
+    return result;
+  }
+
+  async restoreNeroNetPanel(): Promise<{
+    ok: boolean;
+    restored: boolean;
+    message: string;
+    snapshot: NeroNetPackSnapshot;
+  }> {
+    this.assertActive();
+    const modeSettings = this.controller.getSnapshot().settings;
+    const wslDistro =
+      modeSettings.activeMode === "wsl-linux"
+        ? await this.resolveEffectiveWslDistro(modeSettings.wslDistro)
+        : modeSettings.wslDistro;
+    const result = await restoreOriginalNeroNetPanel({
+      mode: modeSettings.activeMode,
+      pluginDataDir: this.pluginDataDir ?? process.cwd(),
+      runtimeDataDir: this.controller.getRuntimeDataDir(),
+      neronetWinDir: this.controller.getNeroNetManager().getPlatformDir("win-x64"),
+      isolatedDataDir:
+        modeSettings.activeMode === "win-isolated"
+          ? (this.controller.resolveEffectiveDataDir("win-isolated") ?? undefined)
+          : undefined,
+      wslDistro
+    });
+    this.controller.getLogBuffer().push("info", "neronet-pack", result.message);
+    return result;
+  }
+
+  async cleanupLegacyNeroNet(): Promise<NeroNetLegacyCleanupResult> {
+    this.assertActive();
+    const modeSettings = this.controller.getSnapshot().settings;
+    const wslDistro =
+      modeSettings.activeMode === "wsl-linux"
+        ? await this.resolveEffectiveWslDistro(modeSettings.wslDistro)
+        : modeSettings.wslDistro;
+    const result = await cleanupLegacyNeroNetResources({
+      mode: modeSettings.activeMode,
+      pluginDataDir: this.pluginDataDir ?? process.cwd(),
+      runtimeDataDir: this.controller.getRuntimeDataDir(),
+      neronetWinDir: this.controller.getNeroNetManager().getPlatformDir("win-x64"),
+      isolatedDataDir:
+        modeSettings.activeMode === "win-isolated"
+          ? (this.controller.resolveEffectiveDataDir("win-isolated") ?? undefined)
+          : undefined,
+      wslDistro,
+      neronetManager: this.controller.getNeroNetManager()
+    });
+    this.controller.getLogBuffer().push("info", "cleanup", result.message);
+    return result;
   }
 
   async listLiveGroups(): Promise<{ ok: boolean; groups: OneBotGroupListEntry[]; error?: string }> {
@@ -1090,6 +1259,253 @@ export class QqPluginRuntime {
     return !this.disposed;
   }
 
+  private static readonly MAX_OUTBOUND_QQ_ATTACHMENTS = 8;
+  private static readonly MAX_OUTBOUND_QQ_TOTAL_BYTES = 50 * 1024 * 1024;
+  private static readonly MAX_OUTBOUND_QQ_INLINE_BASE64_BYTES = 10 * 1024 * 1024;
+
+  private isSensitiveQqOutboundPath(rawPath: string): boolean {
+    const lower = rawPath.replaceAll("\\", "/").replace(/\/+/g, "/").toLowerCase();
+    const parts = lower.split("/").filter(Boolean);
+    const base = parts[parts.length - 1] ?? "";
+    const blockedDirs = new Set([
+      ".ssh",
+      ".gnupg",
+      ".aws",
+      ".azure",
+      ".kube",
+      "keyring",
+      "keyrings",
+      "vault",
+      "secrets",
+      "prismux-secrets"
+    ]);
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      if (blockedDirs.has(parts[i]!) || parts[i]!.startsWith("prismux-secrets")) {
+        return true;
+      }
+    }
+    if (
+      base === ".env" ||
+      base.startsWith(".env.") ||
+      base.includes("id_rsa") ||
+      base.includes("id_ed25519") ||
+      base.endsWith(".vscdb") ||
+      base.endsWith(".vscdb.backup") ||
+      base === ".git-credentials" ||
+      base === ".npmrc" ||
+      base === ".netrc" ||
+      base === "cookies" ||
+      base === "login data" ||
+      base === "local state" ||
+      base === "credentials.enc" ||
+      base === "credentials.json" ||
+      base.startsWith("prismux-secrets") ||
+      /\.(?:pem|p12|pfx|key|jks|kdbx)$/i.test(base)
+    ) {
+      return true;
+    }
+    return /\.prismux\/vault/i.test(lower);
+  }
+
+  private inferQqAttachmentKind(
+    attachment: OutboundFileAttachment,
+    absPath: string
+  ): "image" | "video" | "audio" | "file" {
+    if (
+      attachment.kind === "image" ||
+      attachment.kind === "video" ||
+      attachment.kind === "audio" ||
+      attachment.kind === "file"
+    ) {
+      return attachment.kind;
+    }
+    const mime = (attachment.mimeType ?? "").toLowerCase().split(";")[0]?.trim() ?? "";
+    if (mime.startsWith("image/") && mime !== "image/svg+xml") return "image";
+    if (mime.startsWith("video/")) return "video";
+    if (mime.startsWith("audio/")) return "audio";
+    const ext = extname(absPath).toLowerCase();
+    if ([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"].includes(ext)) return "image";
+    if ([".mp4", ".mov", ".webm", ".mkv", ".avi"].includes(ext)) return "video";
+    if ([".mp3", ".wav", ".ogg", ".amr", ".silk", ".m4a", ".flac"].includes(ext)) return "audio";
+    return "file";
+  }
+
+  async deliverPrivateAttachments(
+    bridge: OneBotWsBridge,
+    userId: string,
+    attachments: ReadonlyArray<OutboundFileAttachment>
+  ): Promise<{ ok: boolean; sentCount: number; errors: string[] }> {
+    if (attachments.length === 0) {
+      return { ok: true, sentCount: 0, errors: [] };
+    }
+    if (attachments.length > QqPluginRuntime.MAX_OUTBOUND_QQ_ATTACHMENTS) {
+      return {
+        ok: false,
+        sentCount: 0,
+        errors: [`单次最多发送 ${QqPluginRuntime.MAX_OUTBOUND_QQ_ATTACHMENTS} 个 QQ 附件（当前 ${attachments.length} 个）。`]
+      };
+    }
+
+    let totalBytes = 0;
+    const validated: Array<{
+      realPath: string;
+      name: string;
+      kind: "image" | "video" | "audio" | "file";
+      sizeBytes: number;
+    }> = [];
+
+    for (const att of attachments) {
+      const rawPath = att.path?.trim() ?? "";
+      if (!rawPath) {
+        return { ok: false, sentCount: 0, errors: ["附件路径不能为空。"] };
+      }
+      const absPath = resolve(rawPath);
+      if (this.isSensitiveQqOutboundPath(absPath)) {
+        return {
+          ok: false,
+          sentCount: 0,
+          errors: [`安全护栏拦截：拒绝通过 QQ 发送敏感路径文件「${basename(absPath)}」。`]
+        };
+      }
+      if (!existsSync(absPath)) {
+        return { ok: false, sentCount: 0, errors: [`附件文件不存在：${absPath}`] };
+      }
+      let realPath: string;
+      let stat: ReturnType<typeof statSync>;
+      try {
+        realPath = realpathSync(absPath);
+        stat = statSync(realPath);
+      } catch (err) {
+        return {
+          ok: false,
+          sentCount: 0,
+          errors: [`无法读取附件「${absPath}」：${err instanceof Error ? err.message : String(err)}`]
+        };
+      }
+      if (this.isSensitiveQqOutboundPath(realPath)) {
+        return {
+          ok: false,
+          sentCount: 0,
+          errors: [`安全护栏拦截：附件软链接指向敏感文件「${basename(absPath)}」。`]
+        };
+      }
+      if (!stat.isFile()) {
+        return { ok: false, sentCount: 0, errors: [`附件路径必须为常规文件：${absPath}`] };
+      }
+      totalBytes += stat.size;
+      if (totalBytes > QqPluginRuntime.MAX_OUTBOUND_QQ_TOTAL_BYTES) {
+        return {
+          ok: false,
+          sentCount: 0,
+          errors: ["QQ 私聊附件总大小超过 50 MB 上限。"]
+        };
+      }
+      const name = (att.name?.trim() || basename(absPath)).replace(/[\r\n\t/\\]+/g, "_");
+      validated.push({
+        realPath,
+        name,
+        kind: this.inferQqAttachmentKind(att, realPath),
+        sizeBytes: stat.size
+      });
+    }
+
+    let sentCount = 0;
+    const errors: string[] = [];
+
+    const uploadAsPrivateFile = async (
+      item: { realPath: string; name: string }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const actionPayload = buildOneBotUploadPrivateFileAction(userId, item.realPath, item.name);
+      try {
+        const res = await bridge.callAction(
+          actionPayload.action,
+          actionPayload.params,
+          30_000
+        );
+        if (res.status === "ok" || res.retcode === 0) {
+          return { ok: true };
+        }
+        return {
+          ok: false,
+          error: `upload_private_file 失败（retcode=${res.retcode}）：${res.wording || res.message || "当前 OneBot 协议端可能未开启私聊文件上传"}`
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: `upload_private_file 调用异常：${err instanceof Error ? err.message : String(err)}`
+        };
+      }
+    };
+
+    for (const item of validated) {
+      if (!bridge.isConnected() || this.disposed) {
+        errors.push("OneBot WebSocket 已断开，剩余附件未发出。");
+        break;
+      }
+
+      if (item.kind === "image") {
+        const fileUri =
+          item.sizeBytes <= QqPluginRuntime.MAX_OUTBOUND_QQ_INLINE_BASE64_BYTES
+            ? `base64://${readFileSync(item.realPath).toString("base64")}`
+            : pathToFileURL(item.realPath).href;
+        const segs: OneBotMessageSegment[] = [{ type: "image", data: { file: fileUri } }];
+        try {
+          bridge.sendAction(buildOneBotSendPrivateMsgAction(userId, segs));
+          this.rateLimiter.recordSendSuccess();
+          sentCount += 1;
+        } catch (err) {
+          errors.push(`发送图片「${item.name}」失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+        continue;
+      }
+
+      if (item.kind === "audio" || item.kind === "video") {
+        const segType = item.kind === "audio" ? "record" : "video";
+        const fileUri =
+          item.sizeBytes <= QqPluginRuntime.MAX_OUTBOUND_QQ_INLINE_BASE64_BYTES
+            ? `base64://${readFileSync(item.realPath).toString("base64")}`
+            : pathToFileURL(item.realPath).href;
+        const segs: OneBotMessageSegment[] = [{ type: segType, data: { file: fileUri } }];
+        let deliveredMedia = false;
+        try {
+          const mediaRes = await bridge.callAction(
+            "send_private_msg",
+            { user_id: userId, message: segs },
+            20_000
+          );
+          if (mediaRes.status === "ok" || mediaRes.retcode === 0) {
+            this.rateLimiter.recordSendSuccess();
+            sentCount += 1;
+            deliveredMedia = true;
+          }
+        } catch {
+          deliveredMedia = false;
+        }
+        if (!deliveredMedia) {
+          // Graceful fallback to direct private file upload when OneBot backend rejects record/video segment
+          const fallbackRes = await uploadAsPrivateFile(item);
+          if (fallbackRes.ok) {
+            this.rateLimiter.recordSendSuccess();
+            sentCount += 1;
+          } else {
+            errors.push(`发送${item.kind === "audio" ? "语音" : "视频"}「${item.name}」及降级文件直传均失败：${fallbackRes.error}`);
+          }
+        }
+        continue;
+      }
+
+      const fileRes = await uploadAsPrivateFile(item);
+      if (fileRes.ok) {
+        this.rateLimiter.recordSendSuccess();
+        sentCount += 1;
+      } else {
+        errors.push(`发送文件「${item.name}」失败：${fileRes.error}`);
+      }
+    }
+
+    return { ok: errors.length === 0, sentCount, errors };
+  }
+
   private async deliverPlannedReply(input: {
     readonly bridge: OneBotWsBridge;
     readonly target: { readonly kind: "private"; readonly userId: string } | { readonly kind: "group"; readonly groupId: string };
@@ -1097,29 +1513,39 @@ export class QqPluginRuntime {
     readonly allowSegment: boolean;
     readonly allowReportCards: boolean;
     readonly immediate?: boolean;
+    readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
   }): Promise<{ ok: boolean; sentCount: number; cardCount: number; deduplicated?: boolean; error?: string }> {
     const trimmed = input.rawText.trim();
-    if (!trimmed) return { ok: true, sentCount: 0, cardCount: 0 };
+    const explicitAttachments =
+      input.target.kind === "private" && Array.isArray(input.attachments) ? input.attachments : [];
+    if (!trimmed && explicitAttachments.length === 0) {
+      return { ok: true, sentCount: 0, cardCount: 0 };
+    }
     const targetKey =
       input.target.kind === "private" ? `dm:${input.target.userId}` : `grp:${input.target.groupId}`;
-    if (this.isDuplicateOutboundDelivery(targetKey, trimmed)) {
+    if (trimmed && explicitAttachments.length === 0 && this.isDuplicateOutboundDelivery(targetKey, trimmed)) {
       this.controller
         .getLogBuffer()
         .push("info", "onebot", `已自动拦截 20s 内重复发信（${targetKey}），防止双发刷屏。`);
       return { ok: true, sentCount: 0, cardCount: 0, deduplicated: true };
     }
 
-    const plan = buildQqDeliveryPlan(trimmed, {
-      enableMultiSegment: input.allowSegment,
-      stripMarkdown: input.allowSegment ? this.governance.features.enableMarkdownClean : false,
-      enableReportCards: input.allowReportCards,
-      reportCardTitle: `主秘书「${this.lastKnownSecretaryName}」· 工作台状态汇报`,
-      baseTypingDelayMs: this.governance.pacing.baseTypingDelayMs,
-      perCharDelayMs: this.governance.pacing.perCharDelayMs,
-      maxBubbleDelayMs: this.governance.pacing.maxSegmentDelayMs
-    });
+    const plan = trimmed
+      ? buildQqDeliveryPlan(trimmed, {
+          enableMultiSegment: input.allowSegment,
+          stripMarkdown: input.allowSegment ? this.governance.features.enableMarkdownClean : false,
+          enableReportCards: input.allowReportCards,
+          enableAttachments: input.target.kind === "private",
+          reportCardTitle: `主秘书「${this.lastKnownSecretaryName}」· 工作台状态汇报`,
+          baseTypingDelayMs: this.governance.pacing.baseTypingDelayMs,
+          perCharDelayMs: this.governance.pacing.perCharDelayMs,
+          maxBubbleDelayMs: this.governance.pacing.maxSegmentDelayMs
+        })
+      : [];
 
-    if (plan.length === 0) return { ok: true, sentCount: 0, cardCount: 0 };
+    if (plan.length === 0 && explicitAttachments.length === 0) {
+      return { ok: true, sentCount: 0, cardCount: 0 };
+    }
 
     if (
       input.target.kind === "private" &&
@@ -1133,6 +1559,8 @@ export class QqPluginRuntime {
 
     let sentCount = 0;
     let cardCount = 0;
+    const inlineAttachmentErrors: string[] = [];
+
     for (let idx = 0; idx < plan.length; idx += 1) {
       const item = plan[idx]!;
       if (!input.bridge.isConnected() || this.disposed) break;
@@ -1141,16 +1569,29 @@ export class QqPluginRuntime {
         if (!alive || !input.bridge.isConnected()) break;
       }
 
+      if (item.kind === "attachment") {
+        if (input.target.kind === "private") {
+          const attRes = await this.deliverPrivateAttachments(input.bridge, input.target.userId, [
+            { path: item.path }
+          ]);
+          sentCount += attRes.sentCount;
+          if (!attRes.ok) {
+            inlineAttachmentErrors.push(...attRes.errors);
+          }
+        }
+        continue;
+      }
+
       if (item.kind === "report_card" || item.kind === "html_card") {
         const rendered =
           item.kind === "html_card"
             ? await renderCustomHtmlCardPng(item.html, {
                 title: item.title ?? `主秘书「${this.lastKnownSecretaryName}」· 可视化卡片`,
-                footer: "Prismux · HTML/SVG 视觉卡"
+                footer: `主秘书「${this.lastKnownSecretaryName}」· Prismux`
               })
             : await renderMarkdownReportCardPng(item.markdown, {
                 title: item.title ?? `主秘书「${this.lastKnownSecretaryName}」· 工作台状态汇报`,
-                footer: "Prismux · 富文本状态汇报"
+                footer: `主秘书「${this.lastKnownSecretaryName}」· Prismux`
               });
         if (rendered.ok && rendered.pngBase64) {
           const segs: OneBotMessageSegment[] = [
@@ -1188,12 +1629,37 @@ export class QqPluginRuntime {
       sentCount += 1;
     }
 
+    if (input.target.kind === "private" && explicitAttachments.length > 0) {
+      const attRes = await this.deliverPrivateAttachments(
+        input.bridge,
+        input.target.userId,
+        explicitAttachments
+      );
+      sentCount += attRes.sentCount;
+      if (!attRes.ok) {
+        inlineAttachmentErrors.push(...attRes.errors);
+      }
+    }
+
+    if (inlineAttachmentErrors.length > 0) {
+      return {
+        ok: false,
+        sentCount,
+        cardCount,
+        error: inlineAttachmentErrors.join("；")
+      };
+    }
+
     return { ok: true, sentCount, cardCount };
   }
 
   async sendPrivateToOwner(
     text: string,
-    options?: { readonly segmented?: boolean; readonly immediate?: boolean }
+    options?: {
+      readonly segmented?: boolean;
+      readonly immediate?: boolean;
+      readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
+    }
   ): Promise<{ ok: boolean; error?: string }> {
     if (this.disposed) return { ok: false, error: "QQ 插件已卸载" };
     const ownerId = this.config.ownerQqId.trim();
@@ -1211,7 +1677,8 @@ export class QqPluginRuntime {
         rawText: text,
         allowSegment,
         allowReportCards,
-        immediate: options?.immediate
+        immediate: options?.immediate,
+        attachments: options?.attachments
       });
       return res.ok ? { ok: true } : { ok: false, error: res.error };
     } catch (err) {
@@ -2085,6 +2552,26 @@ export function applyWithOptions(
       async (body?: { categories?: Partial<Record<NeroNetActionCategoryKey, boolean>> }) =>
         runtime.updateNeroNetActions(body?.categories ?? {})
     );
+    ctx.registerRoute?.("GET", "/plugins/qq/neronet/pack", async () =>
+      runtime.getNeroNetPackState()
+    );
+    ctx.registerRoute?.(
+      "POST",
+      "/plugins/qq/neronet/pack/config",
+      async (body?: NeroNetPackConfigPatch & { autoDeploy?: boolean }) => {
+        const { autoDeploy, ...patch } = body ?? {};
+        return runtime.updateNeroNetPack(patch, { autoDeploy });
+      }
+    );
+    ctx.registerRoute?.("POST", "/plugins/qq/neronet/pack/deploy", async () =>
+      runtime.deployNeroNetPack()
+    );
+    ctx.registerRoute?.("POST", "/plugins/qq/neronet/pack/restore", async () =>
+      runtime.restoreNeroNetPanel()
+    );
+    ctx.registerRoute?.("POST", "/plugins/qq/neronet/cleanup", async () =>
+      runtime.cleanupLegacyNeroNet()
+    );
     ctx.registerRoute?.("GET", "/plugins/qq/groups/live", async () => runtime.listLiveGroups());
     ctx.registerRoute?.("GET", "/plugins/qq/governance", () => ({
       ok: true,
@@ -2261,7 +2748,10 @@ export function applyWithOptions(
           return { ok: false, error: `Refused private push to non-owner QQ "${target}".` };
         }
         return runtime.sendPrivateToOwner(text, {
-          ...(meta?.segmented !== undefined ? { segmented: meta.segmented } : {})
+          ...(meta?.segmented !== undefined ? { segmented: meta.segmented } : {}),
+          ...(meta?.attachments && meta.attachments.length > 0
+            ? { attachments: meta.attachments }
+            : {})
         });
       },
       sendGroupAnnouncement: async (groupId, text, options) => {

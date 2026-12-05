@@ -1,12 +1,16 @@
 /* oxlint-disable prismux/no-untranslated-copy -- Prismux v5 QQBOT Anthropomorphism, Sticker Studio & Optional Hardware-Tiered Extensions UI */
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   CheckCircle2Icon,
   ClipboardCopyIcon,
   CpuIcon,
   FolderSearchIcon,
   ImagePlusIcon,
+  LayersIcon,
   LockIcon,
   MegaphoneIcon,
+  PackageCheckIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   SaveIcon,
@@ -15,6 +19,7 @@ import {
   SparklesIcon,
   TagIcon,
   Trash2Icon,
+  Undo2Icon,
   UploadIcon,
   Volume2Icon,
   WandSparklesIcon,
@@ -55,9 +60,9 @@ type AnthropomorphismPresetId = "restrained_secretary" | "group_buddy" | "immers
 type GroupTriggerMode = "at_only" | "at_and_keywords" | "at_keywords_and_chime";
 type DeployPromptScenario =
   | "tts_deploy"
-  | "external_onebot"
   | "community_plugins"
   | "sticker_tagging";
+type NeroNetPanelPosition = "top" | "sidebar" | "bottom";
 
 const STICKER_EMOTION_LABELS: Readonly<Record<string, string>> = {
   happy: "开心",
@@ -134,11 +139,59 @@ interface CapabilitiesResponse {
     found: boolean;
     configPath: string | null;
     categories: Record<string, boolean>;
+    profiles?: string[];
+    extraActions?: string[];
+    legacyFormatDetected?: boolean;
     webCredentialsRiskDetected: boolean;
     strictSegments: boolean | null;
+    livePolicySynced?: boolean | null;
+    liveProfiles?: string[];
     needsRestart: boolean;
     warning?: string;
   };
+}
+
+interface NeroNetPackPluginView {
+  id: string;
+  name: string;
+  shortName: string;
+  description: string;
+  ecosystemOrigin: string;
+  category: string;
+  enabled: boolean;
+  order: number;
+  linkedCategories: string[];
+  linkedProfiles: string[];
+  linkedExtraActions: string[];
+}
+
+interface NeroNetPackSnapshotView {
+  packId: string;
+  packVersion: string;
+  targetNeroNetVersion: string;
+  distribution: string;
+  requiredNotice: string;
+  licensePreservationNote: string;
+  bundledAssetsAvailable: boolean;
+  panelPosition: NeroNetPanelPosition;
+  autoSyncActions: boolean;
+  plugins: NeroNetPackPluginView[];
+  lastDeployedAt: string | null;
+  lastDeployedMode: string | null;
+  lastDeployedTarget: string | null;
+  overlayInjected: boolean;
+  computedActionPolicy: {
+    profiles: string[];
+    extraActions: string[];
+  };
+}
+
+interface NeroNetLegacyCleanupView {
+  ok: boolean;
+  removedCount: number;
+  freedBytes: number;
+  removedItems: string[];
+  message: string;
 }
 
 interface StickerItem {
@@ -223,6 +276,8 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
   const [governance, setGovernance] = useState<GovernancePayload | null>(null);
   const [breaker, setBreaker] = useState<CircuitBreakerView | null>(null);
   const [caps, setCaps] = useState<CapabilitiesResponse | null>(null);
+  const [neronetPack, setNeroNetPack] = useState<NeroNetPackSnapshotView | null>(null);
+  const [lastCleanupReport, setLastCleanupReport] = useState<NeroNetLegacyCleanupView | null>(null);
   const [keywordsText, setKeywordsText] = useState("棱镜, Prismux, 早报");
   const [botBlacklistText, setBotBlacklistText] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -260,7 +315,7 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
 
   const loadGovernanceAndCaps = useCallback(async () => {
     try {
-      const [govRes, capRes] = await Promise.all([
+      const [govRes, capRes, packRes] = await Promise.all([
         daemonRequestJson<{
           ok?: boolean;
           governance?: GovernancePayload;
@@ -269,6 +324,11 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         daemonRequestJson<CapabilitiesResponse>(`${API_BASE}/neronet/capabilities`).catch(
           () => null,
         ),
+        daemonRequestJson<{
+          ok?: boolean;
+          pack?: NeroNetPackSnapshotView;
+          neronetActions?: CapabilitiesResponse["neronetActions"];
+        }>(`${API_BASE}/neronet/pack`).catch(() => null),
       ]);
       if (govRes?.governance) {
         setGovernance(govRes.governance);
@@ -280,6 +340,9 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
       }
       if (capRes?.ok) {
         setCaps(capRes);
+      }
+      if (packRes?.ok && packRes.pack) {
+        setNeroNetPack(packRes.pack);
       }
     } catch {
       // Plugin may not be mounted yet.
@@ -470,14 +533,143 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
         setCaps((prev) => (prev ? { ...prev, neronetActions: res.neronetActions } : prev));
         toastManager.add({
           type: "info",
-          title: `已更新 NeroNet ${category} 开关`,
-          description: "需重启 NeroNet 实例后生效。",
+          title: `已按 NeroNet 原生 Schema 更新 ${category}`,
+          description: res.neronetActions.needsRestart
+            ? "已写入标准 profiles / extraActions，重启 NeroNet 实例后生效。"
+            : "已与运行中 NeroNet 策略同步。",
         });
       }
     } catch (err) {
       toastManager.add({
         type: "error",
         title: "修改 NeroNet 动作开关被拦截",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleUpdateNeroNetPackConfig = async (
+    body: Record<string, unknown>,
+    successTitle: string,
+  ) => {
+    setBusyKey("nn-pack-config");
+    try {
+      const res = await daemonRequestJson<{
+        ok?: boolean;
+        pack?: NeroNetPackSnapshotView;
+        neronetActions?: CapabilitiesResponse["neronetActions"];
+        deploy?: { message?: string };
+      }>(`${API_BASE}/neronet/pack/config`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      if (res?.pack) {
+        setNeroNetPack(res.pack);
+      }
+      if (res?.neronetActions) {
+        setCaps((prev) => (prev ? { ...prev, neronetActions: res.neronetActions! } : prev));
+      }
+      toastManager.add({
+        type: "success",
+        title: successTitle,
+        description: res?.deploy?.message,
+      });
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "更新 NeroNet 装配插件配置失败",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDeployNeroNetPack = async () => {
+    setBusyKey("nn-pack-deploy");
+    try {
+      const res = await daemonRequestJson<{
+        ok?: boolean;
+        message?: string;
+        snapshot?: NeroNetPackSnapshotView;
+      }>(`${API_BASE}/neronet/pack/deploy`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      if (res?.snapshot) {
+        setNeroNetPack(res.snapshot);
+      }
+      await loadCapabilitiesOnly();
+      toastManager.add({
+        type: "success",
+        title: "已完成离线装配与面板同步",
+        description: res?.message,
+      });
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "同步装配到 NeroNet 失败",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleRestoreNeroNetPanel = async () => {
+    setBusyKey("nn-pack-restore");
+    try {
+      const res = await daemonRequestJson<{
+        ok?: boolean;
+        message?: string;
+        snapshot?: NeroNetPackSnapshotView;
+      }>(`${API_BASE}/neronet/pack/restore`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      if (res?.snapshot) {
+        setNeroNetPack(res.snapshot);
+      }
+      toastManager.add({
+        type: "info",
+        title: "已执行 NeroNet 原版面板还原",
+        description: res?.message,
+      });
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "还原原版面板失败",
+        description: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCleanupLegacyNeroNet = async () => {
+    setBusyKey("nn-cleanup");
+    try {
+      const res = await daemonRequestJson<NeroNetLegacyCleanupView>(`${API_BASE}/neronet/cleanup`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      if (res?.ok) {
+        setLastCleanupReport(res);
+        toastManager.add({
+          type: "success",
+          title:
+            res.removedCount > 0
+              ? `已清理 ${res.removedCount} 项旧版残留资源`
+              : "运行目录已整洁，无需清理",
+          description: res.message,
+        });
+      }
+    } catch (err) {
+      toastManager.add({
+        type: "error",
+        title: "清理旧版缓存与残留失败",
         description: err instanceof Error ? err.message : String(err),
       });
     } finally {
@@ -1010,7 +1202,7 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                       ["enableMultiSegment", "自然短句分段发送", "带打字节奏避免整墙刷屏"],
                       ["enableTypingIndicator", "私聊「对方正在输入」", "建连支持时自动显示"],
                       ["enableMarkRead", "自动上报消息已读", "降低机器感"],
-                      ["enableEmojiReaction", "群消息贴表情回应", "NeroNet / NapCat 自动适配"],
+                      ["enableEmojiReaction", "群消息贴表情回应", "内置 NeroNet 自动适配"],
                       ["enableStickerReply", "按语境发表情包", "仅使用当前群可见标签库"],
                       ["enablePokeReply", "戳一戳轻互动回戳", "受每 2 分钟 1 次频控保护"],
                     ] as const
@@ -1080,31 +1272,55 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                   </div>
                   {caps?.neronetActions ? (
                     <div className="space-y-1.5 border-t border-border/50 pt-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] text-muted-foreground">
-                          NeroNet <code className="font-mono">group-notice</code>（原生发群公告）
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
+                        <span>
+                          原生策略：<code className="font-mono text-foreground">{(caps.neronetActions.profiles ?? []).join(", ") || "默认基础动作"}</code>
+                          {(caps.neronetActions.extraActions?.length ?? 0) > 0
+                            ? ` + ${caps.neronetActions.extraActions!.length} 项扩展动作`
+                            : ""}
                         </span>
-                        <Switch
+                        <Badge
                           size="sm"
-                          aria-label="NeroNet group-notice"
-                          checked={caps.neronetActions.categories["group-notice"] === true}
-                          disabled={busyKey !== null}
-                          onCheckedChange={(v) => void handleToggleNeroNetCategory("group-notice", v)}
-                        />
+                          variant={
+                            caps.neronetActions.legacyFormatDetected
+                              ? "warning"
+                              : caps.neronetActions.livePolicySynced === true
+                                ? "success"
+                                : "outline"
+                          }
+                        >
+                          {caps.neronetActions.legacyFormatDetected
+                            ? "待迁移旧格式"
+                            : caps.neronetActions.livePolicySynced === true
+                              ? "面板已实机同步"
+                              : caps.neronetActions.needsRestart
+                                ? "已落盘 · 待重启生效"
+                                : "原生 Schema 就绪"}
+                        </Badge>
                       </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] text-muted-foreground">
-                          NeroNet <code className="font-mono">group-admin</code>（仅主人授权群管）
-                        </span>
-                        <Switch
-                          size="sm"
-                          aria-label="NeroNet group-admin"
-                          checked={caps.neronetActions.categories["group-admin"] === true}
-                          disabled={busyKey !== null}
-                          onCheckedChange={(v) => void handleToggleNeroNetCategory("group-admin", v)}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between gap-2 text-[10.5px] text-destructive/90">
+                      {(
+                        [
+                          ["group-notice", "group-notice", "原生群公告发布/管理"],
+                          ["file-ops", "file-ops", "私聊/群文件收发 (group-files)"],
+                          ["message-extended", "message-extended", "戳一戳/表情回应/转发解析"],
+                          ["friend-ops", "friend-ops", "入群与好友请求审批 (requests)"],
+                          ["group-admin", "group-admin", "仅主人授权群管 (group-admin)"],
+                        ] as const
+                      ).map(([key, codeLabel, desc]) => (
+                        <div key={key} className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-2xs text-muted-foreground">
+                            NeroNet <code className="font-mono">{codeLabel}</code>（{desc}）
+                          </span>
+                          <Switch
+                            size="sm"
+                            aria-label={`NeroNet ${key}`}
+                            checked={caps.neronetActions.categories[key] === true}
+                            disabled={busyKey !== null}
+                            onCheckedChange={(v) => void handleToggleNeroNetCategory(key, v)}
+                          />
+                        </div>
+                      ))}
+                      <div className="flex items-center justify-between gap-2 pt-1 text-2xs text-destructive/90">
                         <span className="inline-flex items-center gap-1">
                           <LockIcon className="size-3" />
                           <code>web-credentials</code> 已永久硬锁禁止开启（防泄露 QQ Cookie）
@@ -1238,6 +1454,259 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
                 </Button>
               </div>
             </div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      id: "neronet-pack",
+      label: "NeroNet 装配插件",
+      badge: neronetPack
+        ? `${neronetPack.plugins.filter((p) => p.enabled).length}/${neronetPack.plugins.length}`
+        : "离线",
+      content: (
+        <div className="space-y-4">
+          {/* Top Overview & Sync Action Bar */}
+          <div className="pmx-continuity-card flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/50 p-3.5">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-foreground">
+                <PackageCheckIcon className="size-4 text-primary" />
+                <span>Prismux 二改内置版 NeroNet 插件装配与重构面板</span>
+                <Badge variant="outline" size="sm">
+                  随 @prismux/plugin-qq 本地离线分发
+                </Badge>
+                {neronetPack ? (
+                  <Badge variant={neronetPack.overlayInjected ? "success" : "outline"} size="sm">
+                    {neronetPack.overlayInjected ? "重构面板已同步" : "等待装配同步"}
+                  </Badge>
+                ) : null}
+              </div>
+              <p className="text-2xs text-muted-foreground">
+                统一内置整合 NapCat / SnowLuma / Lagrange 与社区精华能力插件，以及整站重构版 NeroNet WebUI 面板，零外网拉取外部插件依赖。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="xs"
+                disabled={busyKey !== null}
+                onClick={() => void handleDeployNeroNetPack()}
+              >
+                <RefreshCwIcon
+                  className={busyKey === "nn-pack-deploy" ? "size-3 animate-spin" : "size-3"}
+                />
+                立即同步装配到 NeroNet
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={busyKey !== null}
+                onClick={() => void handleCleanupLegacyNeroNet()}
+              >
+                <Trash2Icon className="size-3" />
+                清理旧版缓存与残留资源
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost-muted"
+                disabled={busyKey !== null}
+                onClick={() => void handleRestoreNeroNetPanel()}
+              >
+                <Undo2Icon className="size-3" />
+                还原原版面板
+              </Button>
+            </div>
+          </div>
+
+          {/* Panel Position & Action Policy Binding Strip */}
+          {neronetPack ? (
+            <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-background/45 p-3 lg:col-span-7">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                    <LayersIcon className="size-3.5 text-primary" />
+                    <span>NeroNet 面板中 Prismux 扩展条显示位置</span>
+                  </div>
+                  <p className="text-2xs text-muted-foreground">
+                    切换后立即写入 <code className="font-mono">prismux-pack-state.json</code>，刷新 NeroNet 控制台即刻生效。
+                  </p>
+                </div>
+                <ContinuityPillGroup
+                  ariaLabel="NeroNet 面板显示位置"
+                  size="sm"
+                  value={neronetPack.panelPosition}
+                  onChange={(pos) =>
+                    void handleUpdateNeroNetPackConfig(
+                      { panelPosition: pos, autoDeploy: true },
+                      `已将 NeroNet 扩展条切换至「${pos === "top" ? "顶部栏" : pos === "sidebar" ? "侧边栏" : "底部抽屉"}」`,
+                    )
+                  }
+                  options={[
+                    { id: "top", label: "顶部栏" },
+                    { id: "sidebar", label: "右侧边栏" },
+                    { id: "bottom", label: "底部抽屉" },
+                  ]}
+                />
+              </div>
+
+              <div className="flex flex-col justify-between gap-2 rounded-xl border border-border/60 bg-background/45 p-3 lg:col-span-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground">
+                    启停插件自动联动同步 <code className="font-mono">neronet-actions.json</code>
+                  </span>
+                  <Switch
+                    size="sm"
+                    aria-label="自动联动同步 neronet-actions.json"
+                    checked={neronetPack.autoSyncActions}
+                    disabled={busyKey !== null}
+                    onCheckedChange={(checked) =>
+                      void handleUpdateNeroNetPackConfig(
+                        { autoSyncActions: checked, autoDeploy: false },
+                        checked ? "已开启插件策略联动同步" : "已暂停自动联动同步",
+                      )
+                    }
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-2xs text-muted-foreground">
+                  <span>
+                    当前目标 profiles：
+                    <code className="font-mono text-foreground">
+                      {neronetPack.computedActionPolicy.profiles.join(", ") || "默认"}
+                    </code>
+                    {neronetPack.computedActionPolicy.extraActions.length > 0
+                      ? ` · extraActions ${neronetPack.computedActionPolicy.extraActions.length} 项`
+                      : ""}
+                  </span>
+                  {caps?.neronetActions.needsRestart && onRestartRuntime ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="warning-outline"
+                      onClick={() => void onRestartRuntime()}
+                    >
+                      重启 NeroNet 生效
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {lastCleanupReport ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/35 bg-primary/6 px-3.5 py-2 text-xs text-foreground">
+              <span>{lastCleanupReport.message}</span>
+              <span className="font-mono text-2xs text-muted-foreground">
+                已物理保护账号绑定与核心配置
+              </span>
+            </div>
+          ) : null}
+
+          {/* Ordered Built-In Adapted Plugins List */}
+          {neronetPack ? (
+            <div className="space-y-2">
+              {neronetPack.plugins.map((plugin, idx) => (
+                <div
+                  key={plugin.id}
+                  className={cn(
+                    "pmx-continuity-card flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5",
+                    plugin.enabled
+                      ? "border-border/65 bg-background/60"
+                      : "border-border/45 bg-background/30 opacity-75",
+                  )}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-2xs font-semibold text-primary">
+                        #{idx + 1}
+                      </span>
+                      <span className="text-xs font-semibold text-foreground">{plugin.name}</span>
+                      <Badge variant="outline" size="sm">
+                        {plugin.ecosystemOrigin}
+                      </Badge>
+                      {plugin.linkedProfiles.map((prof) => (
+                        <Badge key={prof} variant="info" size="sm">
+                          {prof}
+                        </Badge>
+                      ))}
+                      {plugin.linkedExtraActions.length > 0 ? (
+                        <Badge variant="outline" size="sm">
+                          +{plugin.linkedExtraActions.length} actions
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <p className="text-2xs leading-relaxed text-muted-foreground">
+                      {plugin.description}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={`上移 ${plugin.name}`}
+                      disabled={busyKey !== null || idx === 0}
+                      onClick={() =>
+                        void handleUpdateNeroNetPackConfig(
+                          { move: { id: plugin.id, direction: "up" }, autoDeploy: true },
+                          `已上移「${plugin.shortName}」并同步装配`,
+                        )
+                      }
+                    >
+                      <ArrowUpIcon className="size-3.5" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={`下移 ${plugin.name}`}
+                      disabled={busyKey !== null || idx === neronetPack.plugins.length - 1}
+                      onClick={() =>
+                        void handleUpdateNeroNetPackConfig(
+                          { move: { id: plugin.id, direction: "down" }, autoDeploy: true },
+                          `已下移「${plugin.shortName}」并同步装配`,
+                        )
+                      }
+                    >
+                      <ArrowDownIcon className="size-3.5" />
+                    </Button>
+                    <Switch
+                      size="sm"
+                      aria-label={`开关 ${plugin.name}`}
+                      checked={plugin.enabled}
+                      disabled={busyKey !== null}
+                      onCheckedChange={(checked) =>
+                        void handleUpdateNeroNetPackConfig(
+                          { pluginToggle: { id: plugin.id, enabled: checked }, autoDeploy: true },
+                          `${checked ? "已启用" : "已停用"}「${plugin.shortName}」并同步到 NeroNet`,
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-border/60 bg-background/30 text-xs text-muted-foreground">
+              正在加载随 @prismux/plugin-qq 本地分发的 NeroNet 装配插件清单…
+            </div>
+          )}
+
+          {/* Compliance & License Retention Footer */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/40 px-3 py-2 text-2xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <LockIcon className="size-3 text-destructive/85" />
+              <span>
+                {neronetPack?.licensePreservationNote ??
+                  "完整保留 NeroNet 原始 LICENSE、EULA.md 与 Required Notice: Copyright 2026 NeroNet 项目组，严禁开启高危 web-credentials。"}
+              </span>
+            </span>
+            {neronetPack?.lastDeployedAt ? (
+              <span className="font-mono text-2xs">
+                最近装配：{new Date(neronetPack.lastDeployedAt).toLocaleString("zh-CN", { hour12: false })}
+              </span>
+            ) : null}
           </div>
         </div>
       ),
@@ -1848,27 +2317,26 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
             ) : null}
           </div>
 
-          {/* 4 One-Click Personalized Agent Deploy Prompts */}
+          {/* 3 One-Click Personalized Agent Deploy Prompts */}
           <div className="space-y-3 rounded-xl border border-border/60 bg-background/45 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
                   <WandSparklesIcon className="size-3.5 text-primary" />
-                  <span>一键复制 Agent 部署提示词（固定落盘至 ~/.prismux/plugin-data/qq/）</span>
+                  <span>一键复制 Agent 辅助部署提示词（固定落盘至 ~/.prismux/plugin-data/qq/）</span>
                 </div>
-                <p className="text-[11px] text-muted-foreground">
-                  生成后直接粘贴给主秘书或任意 Coding Agent，即可按本机硬件与安全红线完成部署与审计。
+                <p className="text-2xs text-muted-foreground">
+                  已全面统一使用「Prismux 二改内置版 NeroNet（含改造插件集与重构面板）」，此处提供可选 TTS、社区人设审计与表情包批量打标提示词。
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {(
                 [
                   ["tts_deploy", "1. 部署本机可选 TTS"],
-                  ["external_onebot", "2. 接入外部 NapCat / SL"],
-                  ["community_plugins", "3. 社区插件与人设审计"],
-                  ["sticker_tagging", "4. 表情包视觉批量打标"],
+                  ["community_plugins", "2. 社区插件与人设安全审计"],
+                  ["sticker_tagging", "3. 表情包视觉批量打标"],
                 ] as const
               ).map(([scenario, label]) => (
                 <Button
@@ -1950,7 +2418,7 @@ export const QqAnthropomorphismStudio = memo(function QqAnthropomorphismStudio({
             <span>QQBOT 拟人化治理、表情包工坊与可选扩展中心</span>
           </div>
           <p className="text-xs text-muted-foreground">
-            统一管理群聊防注入沙箱与拟人节奏、多后端能力同步、4 通道表情包打标以及按本机显存定制的可选扩展。
+            统一管理群聊防注入沙箱与拟人节奏、二改内置版 NeroNet 装配插件与重构面板同步、4 通道表情包打标以及按本机显存定制的可选语音扩展。
           </p>
         </div>
       </div>

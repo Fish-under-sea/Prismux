@@ -1,0 +1,16 @@
+{
+  "id": "prismux-file-ops",
+  "version": "1.0.0",
+  "name": "私聊与群文件直传增强",
+  "ecosystemOrigin": "NapCat / SnowLuma 改造",
+  "targetRuntime": "NeroNet >= 2.1.1",
+  "capabilities": ["private-file-upload", "group-file-upload", "group-file-folder-manage", "media-download"],
+  "requiredProfiles": ["group-files"],
+  "requiredActions": ["upload_private_file", "upload_group_file", "get_file", "download_file"],
+  "forbiddenActions": ["get_cookies", "get_csrf_token", "get_credentials"],
+  "defaultConfig": {
+    "maxPrivateFileMb": 50,
+    "groupFileUploadOwnerOnly": true,
+    "blockSensitivePaths": true
+  }
+}

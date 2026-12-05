@@ -1,0 +1,16 @@
+{
+  "id": "prismux-sticker-media",
+  "version": "1.0.0",
+  "name": "表情包与多模态媒体桥接",
+  "ecosystemOrigin": "社区媒体精华改造",
+  "targetRuntime": "NeroNet >= 2.1.1",
+  "capabilities": ["sticker-scope-isolation", "image-ingest-normalize", "video-keyframe-bridge", "local-tts-bridge"],
+  "requiredProfiles": [],
+  "requiredActions": [],
+  "forbiddenActions": ["get_cookies", "get_csrf_token", "get_credentials"],
+  "defaultConfig": {
+    "enforceScopeIsolation": true,
+    "maxStickerSizeMb": 2,
+    "preferBase64Inline": true
+  }
+}

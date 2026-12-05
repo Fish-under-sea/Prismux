@@ -6,6 +6,7 @@ export const QQ_CARD_OPEN_TOKEN = "<<<CARD>>>";
 export const QQ_CARD_CLOSE_TOKEN = "<<<END_CARD>>>";
 export const QQ_HTML_CARD_OPEN_TOKEN = "<<<HTML_CARD>>>";
 export const QQ_HTML_CARD_CLOSE_TOKEN = "<<<END_HTML_CARD>>>";
+export const QQ_ATTACH_TOKEN_RE = /<<<ATTACH:([^>\r\n]+)>>>/gi;
 
 export type QqDeliveryItem =
   | {
@@ -26,6 +27,11 @@ export type QqDeliveryItem =
       readonly plainFallback: string;
       readonly title?: string;
       readonly delayMs: number;
+    }
+  | {
+      readonly kind: "attachment";
+      readonly path: string;
+      readonly delayMs: number;
     };
 
 export interface BuildQqDeliveryPlanOptions {
@@ -35,6 +41,8 @@ export interface BuildQqDeliveryPlanOptions {
   readonly stripMarkdown?: boolean;
   /** Render explicit `<<<CARD>>>` / `<<<HTML_CARD>>>` or auto-detected structured reports/specs as PNG cards. */
   readonly enableReportCards?: boolean;
+  /** Extract `<<<ATTACH:path>>>` inline file attachments (owner private DM ONLY; NEVER enable for groups). */
+  readonly enableAttachments?: boolean;
   /** Default report card header title. */
   readonly reportCardTitle?: string;
   /** Base typing delay per bubble (ms). Defaults to 360. */
@@ -61,14 +69,19 @@ const KV_GROUP_HEADER_RE =
 const TABLE_SEP_LINE_RE = /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/;
 const ROLEPLAY_ACTION_LINE_RE = /^\*[^*\n]{2,}\*$/;
 const KAOMOJI_ONLY_RE =
-  /^(?:[\s~～!！?？。…]*)(?:\(\/\/[^)\n]{1,12}\/\/\)|[^\s]{0,3}[oO]\(=[^)\n]{1,12}=\)[^\s]{0,4}|[>＞][﹏_ωw][<＜]|[（(][´'`][^）)\n]{1,10}[）)])[\s~～!！?？。…]*$/;
+  /^(?:[\s~～!！?？。…]*)(?:\(\/\/[^)\n]{1,14}\/\/\)|[^\s]{0,3}[oO]\(=[^)\n]{1,14}=\)[^\s]{0,4}|[>＞][﹏_ωw][<＜]|[（(][*^≧≦´'`・•ฅ=><T;；][^）)\n]{1,14}[）)]|ฅ\^[^ฅ\n]{1,10}\^ฅ|QAQ|T_T)[\s~～!！?？。…]*$/;
+const FENCED_CODE_OR_TABLE_RE =
+  /```[\s\S]*?```|(?:^|\n)(?:[^\n]*\|[^\n]*\n\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?(?:\n[^\n]*\|[^\n]*)*)/gm;
+const PROTECTED_PROSE_UNIT_RE =
+  /https?:\/\/[^\s，。！？；：、（）()【】[\]"'<>]+|[a-zA-Z0-9_/-]+(?:\.[a-zA-Z0-9_-]+)+|[^\s]{0,3}[oO]\(=[^)\n]{1,14}=\)[^\s]{0,4}|\(\/\/[^)\n]{1,14}\/\/\)|[（(][*^≧≦´'`・•ฅ=><T;；][^）)\n]{1,14}[）)]|ฅ\^[^ฅ\n]{1,10}\^ฅ/g;
 
 const MAX_AUTO_BUBBLES = 6;
-const AUTO_SPLIT_PARAGRAPH_THRESHOLD = 68;
+const AUTO_SPLIT_PARAGRAPH_THRESHOLD = 70;
 const TARGET_BUBBLE_CHARS = 58;
 const MAX_BUBBLE_CHARS = 86;
 
 function computeBubbleDelay(
+  textSample: string,
   charCount: number,
   index: number,
   options?: BuildQqDeliveryPlanOptions
@@ -77,9 +90,18 @@ function computeBubbleDelay(
   const perChar = Math.max(4, Math.floor(options?.perCharDelayMs ?? 24));
   const maxDelay = Math.max(base, Math.floor(options?.maxBubbleDelayMs ?? 1800));
   if (index === 0) {
-    return Math.min(maxDelay, Math.round(base * 0.6));
+    return Math.min(maxDelay, Math.round(base * 0.55));
   }
-  return Math.min(maxDelay, base + Math.min(charCount, 80) * perChar);
+  // Subtle organic cadence variance (deterministic by content+index) so bubbles feel human, not metronomic.
+  let hash = (index + 3) * 2654435761;
+  for (let i = 0; i < textSample.length; i += 1) {
+    hash = Math.imul(hash ^ textSample.charCodeAt(i), 16777619);
+  }
+  const rhythmMultiplier = 0.84 + ((hash >>> 0) % 35) / 100; // 0.84..1.18
+  const punctuationPause =
+    /[…？?]$/.test(textSample) ? 140 : ROLEPLAY_ACTION_LINE_RE.test(textSample) ? 100 : 0;
+  const raw = Math.round((base + Math.min(charCount, 84) * perChar + punctuationPause) * rhythmMultiplier);
+  return Math.max(Math.round(base * 0.65), Math.min(maxDelay, raw));
 }
 
 function cleanTextBubble(raw: string, stripMarkdown: boolean): string {
@@ -144,7 +166,7 @@ export function inferReportCardTitle(
 function splitSentencesOutsideEnclosures(paragraph: string): string[] {
   const protectedTokens: string[] = [];
   const masked = paragraph.replace(
-    /https?:\/\/[^\s，。！？；：、（）()【】[\]"'<>]+|[a-zA-Z0-9_/-]+(?:\.[a-zA-Z0-9_-]+)+|[^\s]{0,3}[oO]\(=[^)\n]{1,14}=\)[^\s]{0,4}|\(\/\/[^)\n]{1,14}\/\/\)/g,
+    PROTECTED_PROSE_UNIT_RE,
     (match) => {
       const tokenId = `__PMX_UNIT_${protectedTokens.length}__`;
       protectedTokens.push(match);
@@ -154,78 +176,103 @@ function splitSentencesOutsideEnclosures(paragraph: string): string[] {
   const restore = (s: string): string =>
     s.replace(/__PMX_UNIT_(\d+)__/g, (_m, idxStr: string) => protectedTokens[Number(idxStr)] ?? "");
 
-  const sentences: string[] = [];
-  let buf = "";
-  let parenDepth = 0;
-  let bracketDepth = 0;
-  let inDoubleQuote = false;
-  let inBacktick = false;
+  const splitPass = (
+    input: string,
+    allowSoftMoodOrCommaBreaks: boolean
+  ): string[] => {
+    const out: string[] = [];
+    let buf = "";
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let inDoubleQuote = false;
+    let inBacktick = false;
 
-  for (let i = 0; i < masked.length; i += 1) {
-    const ch = masked[i]!;
-    const nextCh = masked[i + 1];
-    buf += ch;
+    for (let i = 0; i < input.length; i += 1) {
+      const ch = input[i]!;
+      const nextCh = input[i + 1];
+      buf += ch;
 
-    if (ch === "`") {
-      inBacktick = !inBacktick;
-      continue;
-    }
-    if (inBacktick) continue;
+      if (ch === "`") {
+        inBacktick = !inBacktick;
+        continue;
+      }
+      if (inBacktick) continue;
 
-    if (ch === '"' || ch === "“") {
-      inDoubleQuote = ch === '"' ? !inDoubleQuote : true;
-      continue;
-    }
-    if (ch === "”") {
-      inDoubleQuote = false;
-      continue;
-    }
-    if (ch === "(" || ch === "（") {
-      parenDepth += 1;
-      continue;
-    }
-    if (ch === ")" || ch === "）") {
-      parenDepth = Math.max(0, parenDepth - 1);
-      continue;
-    }
-    if (ch === "[" || ch === "【" || ch === "「" || ch === "『") {
-      bracketDepth += 1;
-      continue;
-    }
-    if (ch === "]" || ch === "】" || ch === "」" || ch === "』") {
-      bracketDepth = Math.max(0, bracketDepth - 1);
-      continue;
-    }
+      if (ch === '"' || ch === "“") {
+        inDoubleQuote = ch === '"' ? !inDoubleQuote : true;
+        continue;
+      }
+      if (ch === "”") {
+        inDoubleQuote = false;
+        continue;
+      }
+      if (ch === "(" || ch === "（") {
+        parenDepth += 1;
+        continue;
+      }
+      if (ch === ")" || ch === "）") {
+        parenDepth = Math.max(0, parenDepth - 1);
+        continue;
+      }
+      if (ch === "[" || ch === "【" || ch === "「" || ch === "『") {
+        bracketDepth += 1;
+        continue;
+      }
+      if (ch === "]" || ch === "】" || ch === "」" || ch === "』") {
+        bracketDepth = Math.max(0, bracketDepth - 1);
+        continue;
+      }
 
-    if (parenDepth === 0 && bracketDepth === 0 && !inDoubleQuote) {
-      const isCjkTerminator =
-        ch === "。" || ch === "！" || ch === "？" || ch === "～" || ch === "~" || ch === "…";
-      const isAsciiTerminator =
-        (ch === "!" || ch === "?" || ch === ".") &&
-        (nextCh === undefined || /\s/.test(nextCh));
+      if (parenDepth === 0 && bracketDepth === 0 && !inDoubleQuote) {
+        const isCjkTerminator =
+          ch === "。" || ch === "！" || ch === "？" || ch === "～" || ch === "~" || ch === "…";
+        const isAsciiTerminator =
+          (ch === "!" || ch === "?" || ch === ".") &&
+          (nextCh === undefined || /\s/.test(nextCh));
+        const isSoftClausePause =
+          allowSoftMoodOrCommaBreaks &&
+          buf.length >= 22 &&
+          (ch === "；" ||
+            ch === ";" ||
+            ch === "，" ||
+            (/[吧呢呀啦嘛哦哈啊]/.test(ch) &&
+              nextCh !== undefined &&
+              /[\s、，,]/.test(nextCh)));
 
-      if (isCjkTerminator || isAsciiTerminator) {
-        while (
-          i + 1 < masked.length &&
-          /[。！？!?～~…）)」』”"\]】]/.test(masked[i + 1]!)
-        ) {
-          i += 1;
-          buf += masked[i]!;
+        if (isCjkTerminator || isAsciiTerminator || isSoftClausePause) {
+          while (
+            i + 1 < input.length &&
+            /[。！？!?～~…，,；;）)」』”"\]】]/.test(input[i + 1]!)
+          ) {
+            i += 1;
+            buf += input[i]!;
+          }
+          const candidate = restore(buf).trim();
+          if (candidate.length > 0) {
+            out.push(candidate);
+          }
+          buf = "";
         }
-        const candidate = restore(buf).trim();
-        if (candidate.length > 0) {
-          sentences.push(candidate);
-        }
-        buf = "";
       }
     }
-  }
 
-  const tail = restore(buf).trim();
-  if (tail.length > 0) {
-    sentences.push(tail);
+    const tail = restore(buf).trim();
+    if (tail.length > 0) {
+      out.push(tail);
+    }
+    return out;
+  };
+
+  const primary = splitPass(masked, false);
+  // If a single long run-on sentence (> AUTO_SPLIT_PARAGRAPH_THRESHOLD) has no sentence-ending
+  // punctuation, gently break at Chinese mood-particle / top-level comma pauses.
+  if (primary.length === 1 && paragraph.length > AUTO_SPLIT_PARAGRAPH_THRESHOLD) {
+    const soft = splitPass(masked, true);
+    if (soft.length > 1) {
+      return soft;
+    }
   }
-  return sentences;
+  return primary;
 }
 
 /**
@@ -447,15 +494,32 @@ function splitConversationalBlock(
     return single ? [single] : [];
   }
 
-  // 2. No explicit `<<<MSG>>>`: separate paragraphs & standalone `*action*` lines first,
-  //    then naturally split any long multi-sentence prose paragraph at complete sentences.
-  const rawParagraphs = trimmed
+  // 2. No explicit `<<<MSG>>>`: protect fenced code blocks & Markdown pipe tables atomically,
+  //    then separate paragraphs & standalone `*action*` lines and naturally split long prose paragraphs.
+  const atomicBlocks: string[] = [];
+  FENCED_CODE_OR_TABLE_RE.lastIndex = 0;
+  const shielded = trimmed.replace(FENCED_CODE_OR_TABLE_RE, (match) => {
+    const token = `__PMX_ATOMIC_${atomicBlocks.length}__`;
+    atomicBlocks.push(match.trim());
+    return `\n\n${token}\n\n`;
+  });
+
+  const rawParagraphs = shielded
     .split(/\n{2,}/)
     .map((p) => p.trim())
     .filter(Boolean);
 
   const expanded: string[] = [];
   for (const para of rawParagraphs) {
+    const atomicMatch = /^__PMX_ATOMIC_(\d+)__$/.exec(para);
+    if (atomicMatch) {
+      const restoredAtomic = atomicBlocks[Number(atomicMatch[1])] ?? "";
+      const cleanedAtomic = cleanTextBubble(restoredAtomic, stripMd);
+      if (cleanedAtomic) {
+        expanded.push(cleanedAtomic);
+      }
+      continue;
+    }
     // Check if the paragraph starts with a standalone `*action*` line followed by dialogue on next line
     const lines = para.split("\n").map((l) => l.trim()).filter(Boolean);
     const subBlocks: string[] = [];
@@ -555,13 +619,25 @@ export function buildQqDeliveryPlan(
   rawReply: string,
   options?: BuildQqDeliveryPlanOptions
 ): QqDeliveryItem[] {
-  const strippedThinking = rawReply
+  let strippedThinking = rawReply
     .replace(THINKING_BLOCK_RE, "")
     .replace(CONTROL_TOKEN_RE, "")
     .replace(/\r\n/g, "\n")
     .trim();
 
-  if (!strippedThinking) {
+  const inlineAttachmentPaths: string[] = [];
+  QQ_ATTACH_TOKEN_RE.lastIndex = 0;
+  strippedThinking = strippedThinking
+    .replace(QQ_ATTACH_TOKEN_RE, (_match, rawPath: string) => {
+      const cleaned = rawPath.trim();
+      if (options?.enableAttachments === true && cleaned.length > 0 && inlineAttachmentPaths.length < 8) {
+        inlineAttachmentPaths.push(cleaned);
+      }
+      return "";
+    })
+    .trim();
+
+  if (!strippedThinking && inlineAttachmentPaths.length === 0) {
     return [];
   }
 
@@ -571,6 +647,7 @@ export function buildQqDeliveryPlan(
     | { kind: "text"; text: string }
     | { kind: "report_card"; markdown: string; plainFallback: string; title?: string }
     | { kind: "html_card"; html: string; plainFallback: string; title?: string }
+    | { kind: "attachment"; path: string }
   > = [];
 
   // Path 1: Agent explicitly wrapped one or more `<<<CARD>>>` or `<<<HTML_CARD>>>` blocks.
@@ -654,11 +731,19 @@ export function buildQqDeliveryPlan(
     }
   }
 
+  for (const attPath of inlineAttachmentPaths) {
+    items.push({ kind: "attachment", path: attPath });
+  }
+
   return items.map((item, idx) => {
+    const textSample = item.kind === "text" ? item.text : "";
     const charLen = item.kind === "text" ? item.text.length : 48;
-    const delayMs = computeBubbleDelay(charLen, idx, options);
+    const delayMs = computeBubbleDelay(textSample, charLen, idx, options);
     if (item.kind === "text") {
       return { kind: "text", text: item.text, delayMs };
+    }
+    if (item.kind === "attachment") {
+      return { kind: "attachment", path: item.path, delayMs };
     }
     if (item.kind === "html_card") {
       return {

@@ -1,0 +1,22 @@
+{
+  "id": "prismux-message-ext",
+  "version": "1.0.0",
+  "name": "消息扩展、戳一戳与转发解析",
+  "ecosystemOrigin": "NapCat / SnowLuma / 社区改造",
+  "targetRuntime": "NeroNet >= 2.1.1",
+  "capabilities": ["emoji-reaction", "poke-interaction", "forward-msg-read", "mark-msg-read", "recall-aware"],
+  "requiredProfiles": [],
+  "requiredActions": [
+    "set_msg_emoji_like",
+    "send_poke",
+    "get_forward_msg",
+    "mark_msg_as_read",
+    "set_group_reaction"
+  ],
+  "forbiddenActions": ["get_cookies", "get_csrf_token", "get_credentials"],
+  "defaultConfig": {
+    "pokeCooldownSeconds": 120,
+    "reactionPerMinuteLimit": 2,
+    "enableForwardSummary": true
+  }
+}

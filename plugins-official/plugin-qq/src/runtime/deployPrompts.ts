@@ -202,42 +202,29 @@ export function buildAgentDeployPrompt(options: BuildDeployPromptOptions): Deplo
   }
 
   if (options.scenario === "external_onebot") {
-    const backend = options.preferredOneBotBackend ?? "napcat";
-    const backendName =
-      backend === "snowluma"
-        ? "SnowLuma"
-        : backend === "lagrange"
-          ? "Lagrange.Core"
-          : "NapCatQQ";
-    const targetDir = join(baseDataDir, "external", backend);
+    const targetDir = join(baseDataDir, "neronet-pack");
     const prompt = [
-      `请帮我在隔离目录部署并配置外部 OneBot v11 后端「${backendName}」，接入 Prismux QQBOT：`,
+      `Prismux QQBOT 已全面收敛为唯一官方「Prismux 二改内置版 NeroNet」（内置整合 NapCat / SnowLuma / Lagrange / 社区精华能力插件集与重构美化面板），不再需要接入其他外部 QQ 协议平台。请帮我检查并同步当前内置 NeroNet 装配态：`,
       ``,
-      `1. 当前 QQBOT 运行隔离拓扑与落盘位置（独立隔离，严禁覆盖内置 NeroNet）：`,
-      `   - 当前内置实例模式：${iso.modeLabel}`,
-      `   - 内置 NeroNet 位置：${iso.neronetLocation}（当前已占用 ${iso.wsUrl}，切勿直接覆盖或抢占同一端口）`,
-      `   - 外部后端目标目录：${targetDir}${
-        iso.isWsl
-          ? `（若选择在 WSL2「${iso.wslDistro}」内运行 ${backendName}，请放在 ~/.prismux-qq-wsl/external/${backend} 并通过 127.0.0.1 转发至宿主机）`
-          : ""
-      }`,
-      `2. OneBot v11 协议配置要求：`,
-      `   - 启用 Forward WebSocket 服务端：ws://127.0.0.1:3001（若与现有 ${iso.wsUrl} 冲突请改用 3003）；`,
-      `   - 生成高强度随机 access_token 并单独告知我填入 Prismux（严禁提交到任何 Git 仓库）；`,
-      `   - 仅监听 127.0.0.1，严禁暴露 WebUI 或 OneBot 端口到 0.0.0.0；`,
-      `   - 保持标准 OneBot v11 消息段（数组格式），并开启 get_supported_actions / set_msg_emoji_like / _send_group_notice（按需）。`,
-      `3. 验收步骤：`,
-      `   - 启动后验证 127.0.0.1 端口监听正常，并给出 Prismux「QQBOT -> 连接配置」需填入的 wsUrl、implementation="${backend}" 与 Token。`
+      `1. 当前二改内置版 NeroNet 运行拓扑：`,
+      `   - 当前运行模式：${iso.modeLabel}`,
+      `   - 实际 NeroNet 目录：${iso.neronetLocation}`,
+      `   - 实际运行数据目录：${iso.dataLocation}`,
+      `   - 内置 OneBot WS 端口：${iso.wsUrl}`,
+      `2. 一致性自检步骤：`,
+      `   - 确认 neronet-actions.json 严格符合 NeroNet 2.1.1 原生 Schema（仅含 profiles 与 extraActions，零非法顶层字段，且绝不开启 web-credentials）；`,
+      `   - 确认内置离线插件包（${targetDir}）与重构版 WebUI 面板已同步至 NeroNet 目录并保留原始 LICENSE / EULA.md / Required Notice；`,
+      `   - 如需增删能力模块，请在 Prismux → 设置 → QQBOT →「NeroNet 装配插件」中直接开关或调整顺序。`
     ].join("\n");
 
     return {
       scenario: "external_onebot",
-      title: `一键部署外部 ${backendName} OneBot v11 后端`,
+      title: "检查与同步 Prismux 二改内置版 NeroNet 装配态",
       targetDir,
       prompt,
       safetyNotes: [
-        "请使用专用小号测试，严禁将 OneBot / WebUI 端口暴露至公网。",
-        "接入后 Prismux 会自动通过 get_supported_actions 探测全部可用拟人化能力。"
+        "已全面收敛至 Prismux 二改内置版 NeroNet，无需维护多套外部 OneBot 平台。",
+        "严禁开启 web-credentials，严禁将 OneBot / WebUI 端口暴露至公网。"
       ]
     };
   }
@@ -245,30 +232,31 @@ export function buildAgentDeployPrompt(options: BuildDeployPromptOptions): Deplo
   if (options.scenario === "community_plugins") {
     const targetDir = join(baseDataDir, "community-extensions");
     const prompt = [
-      `我想参考 NapCat / SnowLuma / NeroNet 社区的拟人化人设卡或轻插件，请帮我按 Prismux 安全红线做【安全审计与清洗转换】：`,
+      `我想把社区的拟人化人设卡或轻能力思路经过安全审计后，迁移整合到「Prismux 二改内置版 NeroNet」插件包与主秘书人设中，请严格按 Prismux 安全红线执行：`,
       ``,
-      `1. 当前 QQBOT 隔离安装位置与审查目录（请勿触碰 Prismux 源码仓）：`,
+      `1. 当前二改内置版 NeroNet 隔离位置与审查目录（请勿触碰 Prismux 源码仓）：`,
       `   - 当前运行模式：${iso.modeLabel}`,
       `   - 实际 NeroNet 安装目录：${iso.neronetLocation}`,
       `   - 实际运行数据目录：${iso.dataLocation}`,
-      `   - 社区插件源码审计暂存目录（宿主机）：${targetDir}`,
+      `   - 社区素材审计暂存目录（宿主机）：${targetDir}`,
       `2. 强制安全审计清单（发现任意一项立即拦截并报告）：`,
       `   - 严禁读取 QQ Cookie / CSRF / web-credentials / 客户端密码数据库；`,
       `   - 严禁引入绕过 Prismux 群沙箱的任务派发命令（QQ 群绝对禁止执行代码、读写工作区或派发 Agent）；`,
       `   - 严禁包含混淆/加密载荷或向未知第三方域名回传聊天记录；`,
       `   - 如为社区人设卡，请将其中的规则提炼为干净的中文口吻指南，写入宿主机 ~/.prismux/chief/AGENTS.md 的「口吻与习惯」段落，不触碰 Prismux 的安全防注入指令。`,
-      `3. 如需在 NeroNet 安装外部 .mjs 脚本，请先在 ${targetDir} 逐行审查源码并列出它调用的所有 OneBot Action，确认无越权后再部署到上述实际 NeroNet 目录${
+      `3. 能力对齐方式：`,
+      `   - 常用群公告、文件收发、消息扩展、群管、表情包与人设护栏已由 Prismux 二改内置版 NeroNet 离线装配包直接提供，请优先复用 Prismux「NeroNet 装配插件」调控面板，仅在确有新增能力需求时于 ${targetDir} 逐行审计后再按标准动作清单接入${
         iso.isWsl ? `（注意本机位于 WSL2「${iso.wslDistro}」内，需通过 wsl -d ${iso.wslDistro} 同步并保持 Linux 权限）` : ""
       }。`
     ].join("\n");
 
     return {
       scenario: "community_plugins",
-      title: "社区插件 / 人设卡安全审计与清洗接入",
+      title: "社区插件与人设安全审计（迁移至内置 NeroNet 装配包）",
       targetDir,
       prompt,
       safetyNotes: [
-        "社区插件良莠不齐，切勿盲目复制粘贴未审计代码。",
+        "常用能力已由随 @prismux/plugin-qq 本地分发的内置插件包离线提供，零外网依赖。",
         "严禁在群聊场景开放任何代码执行、文件读写或 Cookie 读取能力。"
       ]
     };

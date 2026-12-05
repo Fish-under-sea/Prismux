@@ -234,17 +234,65 @@ function splitOutsideEnclosures(
   return parts;
 }
 
+const EXPLICIT_MSG_TOKEN_RE = /(?:^|\r?\n)\s*<<<MSG>>>\s*(?:\r?\n|$)|\s*<<<MSG>>>\s*/gi;
+const PROTECTED_BLOCK_RE =
+  /```[\s\S]*?```|(?:^|\r?\n)(?:[^\r\n]*\|[^\r\n]*\r?\n\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?(?:\r?\n[^\r\n]*\|[^\r\n]*)*)/gm;
+const PROTECTED_INLINE_RE =
+  /https?:\/\/[^\s，。！？；：、（）()【】[\]"'<>]+|[a-zA-Z0-9_/-]+(?:\.[a-zA-Z0-9_-]+)+|[^\s]{0,3}[oO]\(=[^)\n]{1,14}=\)[^\s]{0,4}|\(\/\/[^)\n]{1,14}\/\/\)|[（(][*^≧≦´'`・•ฅ=><T;；][^）)\n]{1,14}[）)]|ฅ\^[^ฅ\n]{1,10}\^ฅ/g;
+const KAOMOJI_OR_TINY_FRAGMENT_RE =
+  /^(?:[~～!！?？。…、，,.]+|(?:\(\/\/[^)]+\/\/\)|[^\s]{0,3}[oO]\(=[^)]+=\)[^\s]{0,4}|[（(][*^≧≦´'`・•ฅ=><T;；][^）)\n]{1,14}[）)]|ฅ\^[^ฅ\n]{1,10}\^ฅ|QAQ|T_T|>_<|＞_＜))$/;
+const SHORT_INTERJECTION_RE =
+  /^(?:呜+|唔+|嗯+|哎+|呀+|啦+|喵+|哈+|嘿+|好哒|好的|在呢|来啦|晚安|早安|呼噜[~～…!！]*)[~～…!！。?？]*$/;
+
+function computeOrganicDelayMs(
+  text: string,
+  index: number,
+  baseTypingDelayMs: number,
+  perCharDelayMs: number,
+  maxSegmentDelayMs: number
+): number {
+  let hash = (index + 1) * 2654435761;
+  for (let i = 0; i < text.length; i += 1) {
+    hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+  }
+  // Natural ±16% rhythmic variation so consecutive bubbles never feel like a fixed metronome.
+  const jitterFactor = 0.86 + ((hash >>> 0) % 33) / 100;
+  // Brief thoughtful pause after ellipsis/questions or roleplay action lines.
+  const toneBonus =
+    /[…？?]$/.test(text) ? 140 : /^\*[^*]+\*$/.test(text) ? 90 : text.length <= 10 ? -60 : 0;
+  const raw = Math.round((baseTypingDelayMs + text.length * perCharDelayMs + toneBonus) * jitterFactor);
+  const floorMs = Math.max(40, Math.round(baseTypingDelayMs * 0.65));
+  return Math.max(floorMs, Math.min(maxSegmentDelayMs, raw));
+}
+
 function splitLongClause(clause: string, maxChars: number): string[] {
   const trimmed = clause.trim();
-  // Never mechanically chop structured bullet/spec lines or short clauses on commas.
-  if (trimmed.length <= maxChars || /^[-*•·]\s+/.test(trimmed)) {
+  // Never mechanically chop structured bullet/spec lines, protected blocks, or short clauses.
+  if (
+    trimmed.length <= maxChars ||
+    /^[-*•·]\s+/.test(trimmed) ||
+    /__PMX_BLK_\d+__/.test(trimmed)
+  ) {
     return trimmed.length > 0 ? [trimmed] : [];
   }
 
-  // Only split on top-level commas/semicolons strictly OUTSIDE parentheses, quotes, and code.
+  // Split on top-level commas/semicolons or Chinese mood-particle pauses strictly OUTSIDE enclosures.
   const clausePieces = splitOutsideEnclosures(
     trimmed,
-    (ch) => ch === "，" || ch === "," || ch === "；" || ch === ";"
+    (ch, nextCh, text, idx) => {
+      if (ch === "，" || ch === "," || ch === "；" || ch === ";") {
+        return true;
+      }
+      if (
+        /[吧呢呀啦嘛哦哈啊]/.test(ch) &&
+        idx >= 6 &&
+        nextCh !== undefined &&
+        /[\s、，,]/.test(nextCh)
+      ) {
+        return true;
+      }
+      return false;
+    }
   );
 
   const subParts: string[] = [];
@@ -270,7 +318,11 @@ function splitLongClause(clause: string, maxChars: number): string[] {
 
 /**
  * Splits a conversational reply into short, human-like segments and plans
- * natural typing delays while protecting URLs, file paths, parentheses, kaomoji, and versions.
+ * organic typing delays:
+ * 1) Honors model-authored `<<<MSG>>>` boundaries 1:1 when present;
+ * 2) Protects code blocks, Markdown tables, URLs, file paths, versions, parentheses,
+ *    kaomoji, and short interjections from mid-token chopping;
+ * 3) Splits long unsegmented replies (>70 chars) at Chinese sentence/mood-particle boundaries.
  */
 export function splitHumanSegments(
   replyText: string,
@@ -290,22 +342,56 @@ export function splitHumanSegments(
     Math.floor(options?.maxSegmentDelayMs ?? 2400)
   );
 
-  // Protect URLs, file names, kaomoji, and decimal/version numbers from mid-token splitting.
-  const protectedTokens: string[] = [];
-  const masked = trimmed.replace(
-    /https?:\/\/[^\s，。！？；：、（）()【】[\]"'<>]+|[a-zA-Z0-9_/-]+(?:\.[a-zA-Z0-9_-]+)+|[^\s]{0,3}[oO]\(=[^)\n]{1,12}=\)[^\s]{0,4}|\(\/\/[^)\n]{1,12}\/\/\)/g,
-    (match) => {
-      const tokenId = `__PMX_TOK_${protectedTokens.length}__`;
-      protectedTokens.push(match);
-      return tokenId;
+  // 1. Honor explicit `<<<MSG>>>` delimiters chosen by the model 1:1!
+  if (trimmed.includes("<<<MSG>>>")) {
+    EXPLICIT_MSG_TOKEN_RE.lastIndex = 0;
+    const explicitParts = trimmed
+      .split(EXPLICIT_MSG_TOKEN_RE)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (explicitParts.length > 0) {
+      let cumulativeDelayMs = 0;
+      return explicitParts.map((text, index) => {
+        const delayMs = computeOrganicDelayMs(
+          text,
+          index,
+          baseTypingDelayMs,
+          perCharDelayMs,
+          maxSegmentDelayMs
+        );
+        cumulativeDelayMs += delayMs;
+        return { index, text, delayMs, cumulativeDelayMs };
+      });
     }
-  );
+  }
+
+  // 2. Protect fenced code blocks & Markdown pipe tables atomically so they are NEVER split.
+  const protectedBlocks: string[] = [];
+  const blockMasked = trimmed.replace(PROTECTED_BLOCK_RE, (match) => {
+    const leadingNl = match.startsWith("\n") || match.startsWith("\r\n") ? "\n" : "";
+    const tokenId = `__PMX_BLK_${protectedBlocks.length}__`;
+    protectedBlocks.push(match.trim());
+    return `${leadingNl}${tokenId}\n`;
+  });
+
+  // 3. Protect URLs, file names, kaomoji, and decimal/version numbers from mid-token splitting.
+  const protectedTokens: string[] = [];
+  const masked = blockMasked.replace(PROTECTED_INLINE_RE, (match) => {
+    const tokenId = `__PMX_TOK_${protectedTokens.length}__`;
+    protectedTokens.push(match);
+    return tokenId;
+  });
 
   const restoreTokens = (text: string): string =>
-    text.replace(/__PMX_TOK_(\d+)__/g, (_full, idxStr: string) => {
-      const idx = Number(idxStr);
-      return protectedTokens[idx] ?? "";
-    });
+    text
+      .replace(/__PMX_TOK_(\d+)__/g, (_full, idxStr: string) => {
+        const idx = Number(idxStr);
+        return protectedTokens[idx] ?? "";
+      })
+      .replace(/__PMX_BLK_(\d+)__/g, (_full, idxStr: string) => {
+        const idx = Number(idxStr);
+        return protectedBlocks[idx] ?? "";
+      });
 
   const lines = masked
     .split(/\r?\n+/)
@@ -314,8 +400,8 @@ export function splitHumanSegments(
 
   const rawSentences: string[] = [];
   for (const line of lines) {
-    // Keep roleplay action lines (`*...*`) and bullet items intact without internal chopping.
-    if (/^\*[^*]+\*$/.test(line) || /^[-*•·]\s+/.test(line)) {
+    // Keep atomic code/table blocks, roleplay action lines (`*...*`), and bullet items intact.
+    if (/^__PMX_BLK_\d+__$/.test(line) || /^\*[^*]+\*$/.test(line) || /^[-*•·]\s+/.test(line)) {
       const restored = restoreTokens(line).trim();
       if (restored.length > 0) rawSentences.push(restored);
       continue;
@@ -345,16 +431,17 @@ export function splitHumanSegments(
     rawSentences.push(trimmed);
   }
 
-  // Merge tiny trailing punctuation/kaomoji-only fragments into the previous segment.
+  // Merge tiny trailing punctuation/kaomoji/short-interjection fragments into neighbor so they aren't isolated.
   const merged: string[] = [];
   for (const sentence of rawSentences) {
     const lastIdx = merged.length - 1;
-    if (
-      lastIdx >= 0 &&
-      (/^[~～!！?？。…、，,.]+$/.test(sentence) ||
-        /^(?:\(\/\/[^)]+\/\/\)|[^\s]{0,3}[oO]\(=[^)]+=\)[^\s]{0,4})$/.test(sentence))
-    ) {
-      merged[lastIdx] = `${merged[lastIdx] ?? ""}${sentence.startsWith("(") ? " " : ""}${sentence}`;
+    const isTinyAttachment =
+      KAOMOJI_OR_TINY_FRAGMENT_RE.test(sentence) ||
+      (sentence.length <= 6 && SHORT_INTERJECTION_RE.test(sentence));
+    if (lastIdx >= 0 && isTinyAttachment) {
+      const prev = merged[lastIdx] ?? "";
+      const needsSpace = /^[（(a-zA-Z0-9>＞]/.test(sentence);
+      merged[lastIdx] = `${prev}${needsSpace ? " " : ""}${sentence}`;
     } else {
       merged.push(sentence);
     }
@@ -368,8 +455,11 @@ export function splitHumanSegments(
     for (let i = 0; i < merged.length - 1; i += 1) {
       const a = merged[i]!;
       const b = merged[i + 1]!;
-      // Prefer not merging a pure `*action*` line with dialogue unless unavoidable.
-      const actionPenalty = /^\*[^*]+\*$/.test(a) || /^\*[^*]+\*$/.test(b) ? 40 : 0;
+      // Prefer not merging a pure `*action*` line or code block with dialogue unless unavoidable.
+      const actionPenalty =
+        /^\*[^*]+\*$/.test(a) || /^\*[^*]+\*$/.test(b) || a.includes("```") || b.includes("```")
+          ? 60
+          : 0;
       const score = a.length + b.length + actionPenalty;
       if (score < bestCombined) {
         bestCombined = score;
@@ -378,14 +468,22 @@ export function splitHumanSegments(
     }
     const left = merged[bestIdx]!;
     const right = merged[bestIdx + 1]!;
-    const joiner = /^[-*•·]/.test(right) || /^\*[^*]+\*$/.test(left) ? "\n" : " ";
+    const joiner =
+      /^[-*•·]/.test(right) || /^\*[^*]+\*$/.test(left) || left.includes("```") || right.includes("```")
+        ? "\n"
+        : " ";
     merged.splice(bestIdx, 2, `${left}${joiner}${right}`);
   }
 
   let cumulativeDelayMs = 0;
   return merged.map((text, index) => {
-    const rawDelay = baseTypingDelayMs + text.length * perCharDelayMs;
-    const delayMs = Math.min(maxSegmentDelayMs, rawDelay);
+    const delayMs = computeOrganicDelayMs(
+      text,
+      index,
+      baseTypingDelayMs,
+      perCharDelayMs,
+      maxSegmentDelayMs
+    );
     cumulativeDelayMs += delayMs;
     return {
       index,

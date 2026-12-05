@@ -9,6 +9,12 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "assets",
+    "scripts",
+    "plugin.manifest.json"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

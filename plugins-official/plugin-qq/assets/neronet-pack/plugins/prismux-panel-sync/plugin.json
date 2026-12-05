@@ -1,0 +1,17 @@
+{
+  "id": "prismux-panel-sync",
+  "version": "1.0.0",
+  "name": "NeroNet WebUI 整站重构与双向同步面板",
+  "ecosystemOrigin": "Prismux 原生重构",
+  "targetRuntime": "NeroNet >= 2.1.1",
+  "capabilities": ["webui-theme-redesign", "pack-state-overlay", "live-action-policy-sync"],
+  "requiredActions": [],
+  "forbiddenActions": ["get_cookies", "get_csrf_token", "get_credentials"],
+  "copyrightPreservation": "Required Notice: Copyright 2026 NeroNet 项目组",
+  "defaultConfig": {
+    "panelPosition": "top",
+    "redesignTheme": "prismux-adaptive",
+    "pollIntervalMs": 15000,
+    "preserveOriginalBackup": true
+  }
+}
