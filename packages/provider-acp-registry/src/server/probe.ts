@@ -536,12 +536,14 @@ export function acpRegistryProbeResult(
       parseSessionModeState(started.sessionSetupResult),
       started.sessionSetupResult.models,
     );
+  const rawAgentName = started.initializeResult.agentInfo?.name?.trim() || "";
   const rawAgentVersion =
     agentVersionOverride?.trim() || started.initializeResult.agentInfo?.version?.trim() || "";
   return AcpRegistryProbeResult.make({
     instanceId,
     ready: true,
     icon,
+    ...(rawAgentName ? { agentName: boundedText(rawAgentName, MAX_ID_LENGTH) } : {}),
     ...(rawAgentVersion ? { agentVersion: boundedText(rawAgentVersion, MAX_ID_LENGTH) } : {}),
     authMethods: normalizeAcpRegistryAuthMethods(started.initializeResult.authMethods, spawn),
     sessionManagement: {

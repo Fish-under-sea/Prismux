@@ -296,6 +296,7 @@ import { readEnvironmentScope, readPreparedConnection } from "../../state/sessio
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { useComposerRestingTransition } from "./useComposerRestingTransition";
 import { ComposerCommandMenuLayer } from "./ComposerCommandMenuLayer";
+import { ComposerMascotRoofStage } from "./ComposerMascotRoofStage";
 import { useRestingComposerControlsLayout } from "./useRestingComposerControlsLayout";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { useComposerProviderModel } from "./useComposerProviderModel";
@@ -3915,6 +3916,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     },
   });
   const isTurnRunningForComposer = isThreadRunning && !draftRunsLocally;
+  const latestMascotThreadRun = activeThreadRuns.reduce<
+    (typeof activeThreadRuns)[number] | null
+  >((latest, run) => (latest === null || run.ordinal >= latest.ordinal ? run : latest), null);
   const canSteerEmptyQueue = canSteerEmptyQueuedRuns({
     routeKind,
     isTurnRunning: isTurnRunningForComposer,
@@ -4077,6 +4081,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       </ComposerBanner.Dock>
       <div className="relative">
+        <ComposerMascotRoofStage
+          providerStatus={selectedProviderStatus}
+          driverKind={selectedProvider ?? null}
+          instanceId={selectedInstanceId ?? null}
+          isWorking={isTurnRunningForComposer || isSendBusy}
+          isWaiting={
+            showComposerApprovalCard ||
+            pendingUserInputs.length > 0 ||
+            latestMascotThreadRun?.status === "waiting"
+          }
+          hasTopDrawerOverlap={showComposerTopDrawer || shelfItems.length > 0}
+          latestRunId={latestMascotThreadRun?.id ?? null}
+          latestRunStatus={latestMascotThreadRun?.status ?? null}
+          promptLength={prompt.length}
+          promptActive={prompt.trim().length > 0}
+          hidden={backgroundThread || hiddenThread || isComposerCollapsedMobile}
+        />
         <ComposerSurface.Main
           ref={composerMainSurfaceRef}
           data-inline-resting-controls="true"

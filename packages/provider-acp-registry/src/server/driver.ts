@@ -92,6 +92,7 @@ import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.
 import * as AcpRegistryAuth from "./auth.ts";
 import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
 import { isDeepSeekHarnessSettings } from "./dshAcp.ts";
+import { resolveAcpRegistryCanonicalHarnessId } from "./harnessIdentity.ts";
 import {
   isPlaceholderDshVersion,
   resolveDshInstalledVersion,
@@ -719,9 +720,14 @@ function baseSnapshot(
       ? null
       : (resolveOfficialAcpRegistryIconUrl(input.probe?.probe.icon) ??
         officialAcpRegistryIconUrlForAgentId(input.settings.agentId));
+  const canonicalHarnessId = resolveAcpRegistryCanonicalHarnessId({
+    settings: input.settings,
+    probeAgentName: input.probe?.probe.agentName,
+  });
   return {
     instanceId: input.instanceId,
     driver: DRIVER_KIND,
+    ...(canonicalHarnessId ? { canonicalHarnessId } : {}),
     ...(input.displayName ? { displayName: input.displayName } : {}),
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
     ...(iconUrl ? { iconUrl } : {}),
