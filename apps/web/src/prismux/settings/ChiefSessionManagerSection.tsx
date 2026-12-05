@@ -64,29 +64,52 @@ const SOURCE_META: Readonly<
     }
   >
 > = {
-  chief_direct: { label: "主秘书（离线降级）", variant: "info" },
-  qq_private: { label: "QQ 私聊（离线降级）", variant: "success" },
-  qq_group: { label: "QQ 群聊隔离", variant: "warning" },
-  email: { label: "邮件队列", variant: "info" },
-  obsidian_import: { label: "Obsidian 迁移", variant: "secondary" },
-  overnight_factory: { label: "夜间工场（独立工单）", variant: "outline" },
+  chief_direct: { label: "离线降级", variant: "info" },
+  qq_private: { label: "QQ 私聊", variant: "success" },
+  qq_group: { label: "QQ 群聊", variant: "warning" },
+  email: { label: "邮件", variant: "info" },
+  obsidian_import: { label: "Obsidian", variant: "secondary" },
+  overnight_factory: { label: "夜间工场", variant: "outline" },
   dispatch_task: { label: "任务派发", variant: "outline" },
-  chief_dream: { label: "做梦整理", variant: "secondary" },
+  chief_dream: { label: "做梦", variant: "secondary" },
 };
 
-const SOURCE_FILTERS: ReadonlyArray<{
+const ISOLATED_SOURCE_FILTERS: ReadonlyArray<{
   readonly value: "all" | DaemonChiefSessionSource;
   readonly label: string;
 }> = [
-  { value: "all", label: "全部来源" },
-  { value: "qq_group", label: "QQ 群聊隔离" },
-  { value: "obsidian_import", label: "Obsidian 迁移" },
+  { value: "all", label: "全部" },
+  { value: "qq_group", label: "QQ 群聊" },
+  { value: "obsidian_import", label: "Obsidian" },
   { value: "overnight_factory", label: "夜间工场" },
   { value: "dispatch_task", label: "任务派发" },
-  { value: "chief_dream", label: "做梦整理" },
-  { value: "email", label: "邮件队列" },
-  { value: "qq_private", label: "QQ 私聊（降级）" },
-  { value: "chief_direct", label: "主秘书（降级）" },
+  { value: "chief_dream", label: "做梦" },
+  { value: "qq_private", label: "私聊降级" },
+  { value: "chief_direct", label: "主线降级" },
+];
+
+const ROUTED_SOURCE_FILTERS: ReadonlyArray<{
+  readonly value: "all" | DaemonChiefSessionSource;
+  readonly label: string;
+}> = [
+  { value: "all", label: "全部" },
+  { value: "email", label: "邮件" },
+  { value: "qq_private", label: "QQ 私聊" },
+];
+
+const ALL_SOURCE_FILTERS: ReadonlyArray<{
+  readonly value: "all" | DaemonChiefSessionSource;
+  readonly label: string;
+}> = [
+  { value: "all", label: "全部" },
+  { value: "qq_group", label: "QQ 群聊" },
+  { value: "email", label: "邮件" },
+  { value: "obsidian_import", label: "Obsidian" },
+  { value: "overnight_factory", label: "夜间工场" },
+  { value: "dispatch_task", label: "任务派发" },
+  { value: "chief_dream", label: "做梦" },
+  { value: "qq_private", label: "QQ 私聊" },
+  { value: "chief_direct", label: "离线降级" },
 ];
 
 const ARCHIVE_REASON_LABELS: Readonly<Record<DaemonChiefSessionArchiveReason, string>> = {
@@ -531,24 +554,20 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
               <div className="flex flex-wrap items-center gap-2">
                 <HistoryIcon className="size-4 text-primary" />
                 <span className="text-xs font-semibold text-foreground">
-                  独立后台 / 隔离会话持久复用 &amp; 归档池治理
+                  后台会话与归档池
                 </span>
                 <Badge variant="info" className="font-mono text-[10.5px]">
                   <ZapIcon className="mr-0.5 size-3" />
-                  KV 缓存复用 {storage?.totalCacheReuseHits ?? 0} 次
+                  缓存复用 {storage?.totalCacheReuseHits ?? 0} 次
                 </Badge>
                 {policy?.autoRememberExplicitIntent !== false ? (
                   <Badge variant="success" className="text-[10.5px]">
-                    强调记忆自动直记
+                    自动直记
                   </Badge>
                 ) : null}
               </div>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                <strong className="font-medium text-foreground/90">口径说明：</strong>
-                主秘书工作区主对话，以及已汇入主秘书队列的 QQ 私聊与授权邮件由桌面主线程独立承载，
-                <strong className="font-medium text-foreground/90">不纳入本池统计与归档计算</strong>
-                ；此处仅计量未落入主秘书的独立/隔离会话（QQ 群聊沙箱、Obsidian 迁移、夜间工场{" "}
-                <code className="font-mono">#factory</code> 独立工单、任务派发、做梦整理及离线降级会话）。
+                仅统计未落入主秘书的后台与隔离会话；主秘书主对话及已汇入队列的 QQ 私聊、授权邮件由主线程承载，不计入本池配额。
               </p>
             </div>
 
@@ -1137,73 +1156,113 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
           ) : null}
         </div>
 
-        {/* 4. Filter & Batch Toolbar */}
-        <div className="space-y-2.5">
-          {/* Routing Scope Split: Isolated Pool (counted) vs Chief Main Thread Queue Traces (excluded) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/40 px-2.5 py-1.5">
-            <div className="flex flex-wrap items-center gap-1.5" data-pmx-chief-routing-tabs="">
-              {(
-                [
-                  {
-                    value: "isolated_session",
-                    label: `独立/隔离会话 · 纳入统计 (${storage?.totalSessions ?? 0})`,
-                  },
-                  {
-                    value: "chief_main_thread",
-                    label: `已汇入主秘书留痕 · 不计入本池 (${storage?.chiefMainRoutedCount ?? 0})`,
-                  },
-                  {
-                    value: "all",
-                    label: `全部记录 (${(storage?.totalSessions ?? 0) + (storage?.chiefMainRoutedCount ?? 0)})`,
-                  },
-                ] as const
-              ).map((scopeTab) => (
-                <Button
-                  key={scopeTab.value}
-                  type="button"
-                  size="xs"
-                  data-pmx-chief-routing-tab={scopeTab.value}
-                  variant={routingFilter === scopeTab.value ? "default" : "ghost"}
-                  onClick={() => setRoutingFilter(scopeTab.value)}
-                >
-                  {scopeTab.label}
-                </Button>
-              ))}
-            </div>
-            <span className="text-[10.5px] text-muted-foreground">
-              主秘书主对话本身由侧栏工作区承载，不计入此处配额
-            </span>
-          </div>
-
+        {/* 4. Clean 2-Row Filter & Batch Toolbar */}
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { value: "all", label: `全部状态 (${storage?.totalSessions ?? 0})` },
-                  { value: "active", label: `活跃复用中 (${storage?.activeCount ?? 0})` },
-                  { value: "archived", label: `已归档 (${storage?.archivedCount ?? 0})` },
-                ] as const
-              ).map((tab) => (
-                <Button
-                  key={tab.value}
-                  type="button"
-                  size="xs"
-                  variant={statusFilter === tab.value ? "default" : "outline"}
-                  onClick={() => setStatusFilter(tab.value)}
-                >
-                  {tab.label}
-                </Button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Calm segmented scope switch (no competing bright pills) */}
+              <div
+                data-pmx-chief-routing-tabs=""
+                className="inline-flex items-center rounded-lg border border-border/60 bg-foreground/[0.035] p-0.5 dark:bg-white/[0.04]"
+              >
+                {(
+                  [
+                    {
+                      value: "isolated_session",
+                      label: "独立会话",
+                      count: storage?.totalSessions ?? 0,
+                      hint: "未落入主秘书的独立/隔离后台会话，纳入本池配额统计",
+                    },
+                    {
+                      value: "chief_main_thread",
+                      label: "主线留痕",
+                      count: storage?.chiefMainRoutedCount ?? 0,
+                      hint: "已汇入主秘书主对话的 QQ/邮件队列投递留痕，不计入本池配额",
+                    },
+                    {
+                      value: "all",
+                      label: "全部",
+                      count: (storage?.totalSessions ?? 0) + (storage?.chiefMainRoutedCount ?? 0),
+                      hint: "查看独立会话与主线队列留痕的全部记录",
+                    },
+                  ] as const
+                ).map((scopeTab) => {
+                  const active = routingFilter === scopeTab.value;
+                  return (
+                    <button
+                      key={scopeTab.value}
+                      type="button"
+                      title={scopeTab.hint}
+                      data-pmx-chief-routing-tab={scopeTab.value}
+                      onClick={() => {
+                        setRoutingFilter(scopeTab.value);
+                        setSourceFilter("all");
+                        if (scopeTab.value === "chief_main_thread") {
+                          setStatusFilter("all");
+                        }
+                      }}
+                      className={
+                        active
+                          ? "inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-background/95 px-2.5 py-1 text-[11px] font-medium text-foreground shadow-xs ring-1 ring-border/60 transition-colors"
+                          : "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                      }
+                    >
+                      <span>{scopeTab.label}</span>
+                      <span
+                        className={
+                          active
+                            ? "font-mono text-[10px] text-primary tabular-nums"
+                            : "font-mono text-[10px] text-muted-foreground/75 tabular-nums"
+                        }
+                      >
+                        {scopeTab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Subtle status filter (only relevant for isolated pool / all) */}
+              {routingFilter !== "chief_main_thread" ? (
+                <div className="inline-flex items-center gap-1 text-[11px]">
+                  {(
+                    [
+                      { value: "all", label: "全部", count: storage?.totalSessions ?? 0 },
+                      { value: "active", label: "活跃", count: storage?.activeCount ?? 0 },
+                      { value: "archived", label: "已归档", count: storage?.archivedCount ?? 0 },
+                    ] as const
+                  ).map((tab) => {
+                    const active = statusFilter === tab.value;
+                    return (
+                      <button
+                        key={tab.value}
+                        type="button"
+                        onClick={() => setStatusFilter(tab.value)}
+                        className={
+                          active
+                            ? "cursor-pointer rounded-md bg-primary/12 px-2 py-1 font-medium text-primary transition-colors"
+                            : "cursor-pointer rounded-md px-2 py-1 text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground"
+                        }
+                      >
+                        {tab.label}
+                        <span className="ml-1 font-mono text-[10px] opacity-75 tabular-nums">
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              <div className="relative min-w-52">
+              <div className="relative min-w-44">
                 <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   nativeInput
                   size="compact"
                   className="pl-8"
-                  placeholder="检索标题、群号、作用域、模型…"
+                  placeholder="检索标题、群号、模型…"
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
                 />
@@ -1220,10 +1279,10 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                   }}
                 >
                   <Trash2Icon className="size-3.5" />
-                  删除所选 ({selectedIds.size})
+                  删除 ({selectedIds.size})
                 </Button>
               ) : null}
-              {(storage?.archivedCount ?? 0) > 0 ? (
+              {(storage?.archivedCount ?? 0) > 0 && routingFilter !== "chief_main_thread" ? (
                 <Button
                   type="button"
                   size="xs"
@@ -1241,17 +1300,23 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
             </div>
           </div>
 
+          {/* Context-aware slim source row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1">
-              {SOURCE_FILTERS.map((item) => (
+              {(routingFilter === "chief_main_thread"
+                ? ROUTED_SOURCE_FILTERS
+                : routingFilter === "isolated_session"
+                  ? ISOLATED_SOURCE_FILTERS
+                  : ALL_SOURCE_FILTERS
+              ).map((item) => (
                 <button
                   key={item.value}
                   type="button"
                   onClick={() => setSourceFilter(item.value)}
                   className={
                     sourceFilter === item.value
-                      ? "rounded-md border border-primary/45 bg-primary/12 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors"
-                      : "rounded-md border border-border/50 bg-transparent px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground"
+                      ? "cursor-pointer rounded-md border border-primary/35 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors"
+                      : "cursor-pointer rounded-md border border-transparent px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-border/50 hover:bg-foreground/[0.035] hover:text-foreground"
                   }
                 >
                   {item.label}
@@ -1261,7 +1326,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
 
             {sessions.length > 0 ? (
               <Button type="button" size="xs" variant="ghost" onClick={handleSelectAllVisible}>
-                {selectedIds.size === sessions.length ? "取消全选" : `全选当前 (${sessions.length})`}
+                {selectedIds.size === sessions.length ? "取消全选" : `全选 (${sessions.length})`}
               </Button>
             ) : null}
           </div>
@@ -1341,8 +1406,12 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                           {sourceMeta.label}
                         </Badge>
                         {isRoutedToChiefMain ? (
-                          <Badge variant="info" className="text-[10px]">
-                            已汇入主秘书 · 不计入本池
+                          <Badge
+                            variant="info"
+                            className="text-[10px]"
+                            title="已汇入主秘书主对话，不计入后台归档池配额"
+                          >
+                            已入主线
                           </Badge>
                         ) : (
                           <Badge
@@ -1383,7 +1452,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground">
                         {isRoutedToChiefMain ? (
                           <span>
-                            {session.status === "active" ? "主秘书处理中" : "已由主秘书完成"}（不计入后台池配额）
+                            {session.status === "active" ? "主秘书处理中" : "主秘书已完成"}
                           </span>
                         ) : (
                           <>
