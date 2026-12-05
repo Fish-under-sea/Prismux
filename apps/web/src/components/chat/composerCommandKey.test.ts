@@ -119,17 +119,25 @@ describe("composerCommandKeyHandler (DSH queue-by-default & force-interrupt shor
     expect(submitComposer).toHaveBeenCalledExactlyOnceWith(undefined, "queue", "foreground");
   });
 
-  it("steers / force-interrupts on Ctrl+Enter (non-Mac) when running with queue default", () => {
+  it("steers / force-interrupts on Ctrl+Enter and Alt+Enter (non-Mac) while keeping Shift+Enter as newline", () => {
     const { handler, submitComposer } = createHandler({
       phase: "running",
       followUpBehavior: "queue",
       canSteer: true,
     });
 
-    const handled = handler("Enter", makeKeyEvent("Enter", { ctrlKey: true }));
+    const handledCtrl = handler("Enter", makeKeyEvent("Enter", { ctrlKey: true }));
+    expect(handledCtrl).toBe(true);
+    expect(submitComposer).toHaveBeenLastCalledWith(undefined, "steer", "alternate");
 
-    expect(handled).toBe(true);
-    expect(submitComposer).toHaveBeenCalledExactlyOnceWith(undefined, "steer", "alternate");
+    const handledAlt = handler("Enter", makeKeyEvent("Enter", { altKey: true }));
+    expect(handledAlt).toBe(true);
+    expect(submitComposer).toHaveBeenLastCalledWith(undefined, "steer", "alternate");
+    expect(submitComposer).toHaveBeenCalledTimes(2);
+
+    const handledShift = handler("Enter", makeKeyEvent("Enter", { shiftKey: true }));
+    expect(handledShift).toBe(false);
+    expect(submitComposer).toHaveBeenCalledTimes(2);
   });
 
   it("queues on Ctrl+Enter when user explicitly switches followUpBehavior to steer", () => {

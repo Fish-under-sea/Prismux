@@ -1397,8 +1397,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       : props.resumeCompactionTokens !== null && !props.keepFullHistory
         ? gt("Open composer to compact and send")
         : gt("Send message");
-  const showMobilePendingAnswerActions =
-    isMobileViewport && !isComposerCollapsedMobile && pendingPrimaryAction !== null;
+  const showMobilePendingAnswerActions = false;
 
   const setPrompt = (nextPrompt: string) => {
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
@@ -4052,7 +4051,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     pendingUserInputs={pendingUserInputs}
                     cwd={gitCwd ?? undefined}
                     threadRef={routeThreadRef}
-                    disabled={!canOperateThread}
+                    disabled={
+                      !canOperateThread ||
+                      primaryActionEnvironmentUnavailable ||
+                      primaryActionSendDisabledReason !== null
+                    }
                     respondingRequestIds={
                       activePendingIsResponding && activePendingUserInput
                         ? [...respondingRequestIds, activePendingUserInput.requestId]
@@ -4060,8 +4063,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     }
                     answers={activePendingDraftAnswers}
                     questionIndex={activePendingQuestionIndex}
+                    canAdvance={pendingPrimaryAction?.canAdvance ?? false}
+                    canSubmit={
+                      voiceInputActive || (pendingPrimaryAction?.isComplete ?? false)
+                    }
                     onToggleOption={onSelectActivePendingUserInputOption}
                     onAdvance={onAdvanceActivePendingUserInput}
+                    onPreviousQuestion={onPreviousActivePendingUserInputQuestion}
+                    onSubmitAnswer={() => {
+                      submitComposer(undefined, "auto", "foreground");
+                    }}
                     onDismiss={onDismissActivePendingUserInput}
                   />
                 ) : null}
@@ -4494,6 +4505,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         compact={isComposerPrimaryActionsCompact}
                         canOperateThread={canOperateThread}
                         pendingAction={pendingPrimaryAction}
+                        hidePendingActionButtons={pendingUserInputs.length > 0}
                         isRunning={isTurnRunningForComposer}
                         canInterrupt={canInterrupt}
                         runId={activeThread?.runtime?.activeRunId ?? null}

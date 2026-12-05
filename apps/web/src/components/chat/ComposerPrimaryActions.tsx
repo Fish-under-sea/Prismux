@@ -195,6 +195,8 @@ interface ComposerPrimaryActionsProps {
   compact: boolean;
   canOperateThread: boolean;
   pendingAction: PendingActionState | null;
+  /** When true, Previous / Next / Submit answer buttons are rendered inside ComposerPendingUserInputPanel above instead of the bottom composer footer. */
+  hidePendingActionButtons?: boolean;
   isRunning: boolean;
   canInterrupt: boolean;
   runId?: string | null;
@@ -411,6 +413,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   compact,
   canOperateThread,
   pendingAction,
+  hidePendingActionButtons = false,
   isRunning,
   canInterrupt,
   runId = null,
@@ -512,6 +515,16 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   if (pendingAction) {
+    if (hidePendingActionButtons) {
+      return (
+        <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
+          {children}
+          {canInterrupt || stopPhase === "pending" || stopPhase === "timedOut"
+            ? renderStopGenerationButton(true)
+            : null}
+        </div>
+      );
+    }
     return (
       <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
         {pendingAction.questionIndex > 0 ? (

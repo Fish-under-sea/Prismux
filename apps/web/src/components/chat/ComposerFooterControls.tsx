@@ -415,6 +415,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
     isResponding: boolean;
     isComplete: boolean;
   } | null;
+  hidePendingActionButtons?: boolean;
   isRunning: boolean;
   canInterrupt: boolean;
   runId: string | null;
@@ -451,6 +452,7 @@ export const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryA
         compact={props.compact}
         canOperateThread={props.canOperateThread}
         pendingAction={props.pendingAction}
+        hidePendingActionButtons={props.hidePendingActionButtons ?? false}
         isRunning={props.isRunning}
         canInterrupt={props.canInterrupt}
         runId={props.runId}

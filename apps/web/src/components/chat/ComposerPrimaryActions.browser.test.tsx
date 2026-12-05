@@ -587,12 +587,12 @@ it("syncs dual composer.sendAlternate and custom thread.stop keybindings across 
   };
 
   // Helper unit checks for multi-shortcut Enter compression
-  expect(compactShortcutKeyLabel("Ctrl+Enter / Shift+Enter")).toBe("Ctrl+↵ / Shift+↵");
-  expect(compactShortcutKeyLabel("⌘Enter / ⇧Enter")).toBe("⌘↵ / ⇧↵");
+  expect(compactShortcutKeyLabel("Ctrl+Enter / Alt+Enter")).toBe("Ctrl+↵ / Alt+↵");
+  expect(compactShortcutKeyLabel("⌘Enter / ⌥Enter")).toBe("⌘↵ / ⌥↵");
   expect(compactShortcutKeyLabel("Alt+S")).toBe("Alt+S");
   expect(compactShortcutKeyLabel(null)).toBeNull();
 
-  // 1. Default resolved keybindings -> dual alternate shortcut ("Ctrl+Enter / Shift+Enter" or "⌘Enter / ⇧Enter")
+  // 1. Default resolved keybindings -> dual alternate shortcut ("Ctrl+Enter / Alt+Enter" or "⌘Enter / ⌥Enter")
   const defaultAlternate = formatShortcutLabelsForCommand(
     DEFAULT_RESOLVED_KEYBINDINGS,
     "composer.sendAlternate",
@@ -603,7 +603,7 @@ it("syncs dual composer.sendAlternate and custom thread.stop keybindings across 
     "thread.stop",
     stopContext,
   );
-  expect(defaultAlternate).toBe(mac ? "⌘Enter / ⇧Enter" : "Ctrl+Enter / Shift+Enter");
+  expect(defaultAlternate).toBe(mac ? "⌘Enter / ⌥Enter" : "Ctrl+Enter / Alt+Enter");
   expect(defaultStop).toBeNull();
 
   await using screen = await render(
@@ -628,27 +628,27 @@ it("syncs dual composer.sendAlternate and custom thread.stop keybindings across 
   )!;
   expect(steerPill).not.toBeNull();
   expect(steerPill.querySelector('[data-slot="kbd"]')?.textContent).toBe(
-    mac ? "⌘↵ / ⇧↵" : "Ctrl+↵ / Shift+↵",
+    mac ? "⌘↵ / ⌥↵" : "Ctrl+↵ / Alt+↵",
   );
 
   await page.getByRole("button", { name: "Queue message" }).hover();
   await expect
     .element(
-      page.getByText(mac ? "立即发送 (⌘Enter / ⇧Enter)" : "立即发送 (Ctrl+Enter / Shift+Enter)", {
+      page.getByText(mac ? "立即发送 (⌘Enter / ⌥Enter)" : "立即发送 (Ctrl+Enter / Alt+Enter)", {
         exact: true,
       }),
     )
     .toBeVisible();
 
-  // 2. Rebind composer.sendAlternate to single Alt+Enter and bind thread.stop to mod+.
+  // 2. Rebind composer.sendAlternate to single Shift+Enter and bind thread.stop to mod+.
   const reboundKeybindings = mergeWithDefaultKeybindings(
     compileResolvedKeybindingsConfig([
       {
-        key: "alt+enter",
+        key: "shift+enter",
         command: "composer.sendAlternate",
         when: "composerFocus && turnRunning",
       },
-      { key: "shift+enter", command: "composer.sendAlternate", when: "false" },
+      { key: "alt+enter", command: "composer.sendAlternate", when: "false" },
       { key: "mod+.", command: "thread.stop" },
     ]),
   );
@@ -662,7 +662,7 @@ it("syncs dual composer.sendAlternate and custom thread.stop keybindings across 
     "thread.stop",
     stopContext,
   );
-  expect(reboundAlternate).toBe(mac ? "⌥Enter" : "Alt+Enter");
+  expect(reboundAlternate).toBe(mac ? "⇧Enter" : "Shift+Enter");
   expect(reboundStop).toBe(mac ? "⌘." : "Ctrl+.");
 
   await screen.rerender(
@@ -684,7 +684,7 @@ it("syncs dual composer.sendAlternate and custom thread.stop keybindings across 
   expect(
     screen.container.querySelector('[data-composer-alternate-action="steer"] [data-slot="kbd"]')
       ?.textContent,
-  ).toBe(mac ? "⌥↵" : "Alt+↵");
+  ).toBe(mac ? "⇧↵" : "Shift+↵");
 
   // Empty running composer shows live custom thread.stop label on Stop tooltip + empty steer-queue pill
   await screen.rerender(
@@ -707,7 +707,7 @@ it("syncs dual composer.sendAlternate and custom thread.stop keybindings across 
   expect(
     screen.container.querySelector('[data-composer-steer-queue-action="true"] [data-slot="kbd"]')
       ?.textContent,
-  ).toBe(mac ? "⌥↵" : "Alt+↵");
+  ).toBe(mac ? "⇧↵" : "Shift+↵");
   await page.getByRole("button", { name: "Stop generation" }).hover();
   await expect.element(page.getByText(mac ? "⌘." : "Ctrl+.", { exact: true })).toBeVisible();
 
@@ -715,7 +715,7 @@ it("syncs dual composer.sendAlternate and custom thread.stop keybindings across 
   const unboundKeybindings = mergeWithDefaultKeybindings(
     compileResolvedKeybindingsConfig([
       { key: "mod+enter", command: "composer.sendAlternate", when: "false" },
-      { key: "shift+enter", command: "composer.sendAlternate", when: "false" },
+      { key: "alt+enter", command: "composer.sendAlternate", when: "false" },
     ]),
   );
   const unboundAlternate = formatShortcutLabelsForCommand(

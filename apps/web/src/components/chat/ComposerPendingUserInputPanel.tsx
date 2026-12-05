@@ -1,7 +1,7 @@
 import { type RuntimeRequestId, type ScopedThreadRef } from "@prismux/core-contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT, useLocale } from "gt-react";
-import { CheckIcon, Clock3Icon, SparklesIcon } from "lucide-react";
+import { ArrowRightIcon, CheckIcon, ChevronLeftIcon, Clock3Icon, SparklesIcon } from "lucide-react";
 import { memo, use, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -9,6 +9,7 @@ import { usePrimarySettings } from "~/hooks/useSettings";
 import { type PendingUserInput } from "../../session-logic";
 import type { PendingUserInputDraftAnswer } from "@prismux/client-runtime/state/pending-user-input";
 import { derivePendingUserInputProgress } from "../../pendingUserInput";
+import { Button } from "../ui/button";
 import { CheckboxMark } from "../ui/checkbox";
 import { Collapsible, CollapsibleTrigger } from "../ui/collapsible";
 import { cn } from "~/lib/utils";
@@ -24,8 +25,12 @@ interface PendingUserInputPanelProps {
   respondingRequestIds: RuntimeRequestId[];
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
+  canAdvance?: boolean;
+  canSubmit?: boolean;
   onToggleOption: (questionId: string, optionValue: string) => void;
   onAdvance: () => void;
+  onPreviousQuestion?: () => void;
+  onSubmitAnswer?: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }
 
@@ -37,8 +42,12 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
   respondingRequestIds,
   answers,
   questionIndex,
+  canAdvance,
+  canSubmit,
   onToggleOption,
   onAdvance,
+  onPreviousQuestion,
+  onSubmitAnswer,
   onDismiss,
 }: PendingUserInputPanelProps) {
   if (pendingUserInputs.length === 0) return null;
@@ -55,8 +64,12 @@ export const ComposerPendingUserInputPanel = memo(function ComposerPendingUserIn
       isResponding={respondingRequestIds.includes(activePrompt.requestId)}
       answers={answers}
       questionIndex={questionIndex}
+      {...(canAdvance !== undefined ? { canAdvance } : {})}
+      {...(canSubmit !== undefined ? { canSubmit } : {})}
       onToggleOption={onToggleOption}
       onAdvance={onAdvance}
+      {...(onPreviousQuestion !== undefined ? { onPreviousQuestion } : {})}
+      {...(onSubmitAnswer !== undefined ? { onSubmitAnswer } : {})}
       onDismiss={onDismiss}
     />
   );
@@ -79,8 +92,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   isResponding,
   answers,
   questionIndex,
+  canAdvance,
+  canSubmit,
   onToggleOption,
   onAdvance,
+  onPreviousQuestion,
+  onSubmitAnswer,
   onDismiss,
 }: {
   prompt: PendingUserInput;
@@ -90,8 +107,12 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   isResponding: boolean;
   answers: Record<string, PendingUserInputDraftAnswer>;
   questionIndex: number;
+  canAdvance?: boolean;
+  canSubmit?: boolean;
   onToggleOption: (questionId: string, optionValue: string) => void;
   onAdvance: () => void;
+  onPreviousQuestion?: () => void;
+  onSubmitAnswer?: () => void;
   onDismiss: (requestId: RuntimeRequestId) => void;
 }) {
   const gt = useGT();
@@ -469,17 +490,86 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 </div>
               ) : null}
 
-              {activeQuestion.options.length > 0 && isZhLocale ? (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                  <span>
-                    {activeQuestion.multiSelect
-                      ? "支持多选（按数字键 1–9 快速切换），选完后在下方点击「提交答案」或补充说明。"
-                      : "点击选项或按数字键 1–9 立即提交，也可直接在下方输入框写自定义回答。"}
-                  </span>
-                </div>
-              ) : null}
             </div>
           </ComposerBanner.Scroll>
+
+          {/* Integrated panel footer: helper hint on the left, Previous + Next/Submit actions on the right */}
+          <div
+            data-pending-user-input-footer="true"
+            className="flex flex-wrap items-center justify-between gap-2 border-t border-border/45 px-4 py-2"
+          >
+            <span className="min-w-0 flex-1 text-[11px] leading-snug text-muted-foreground">
+              {activeQuestion.options.length > 0
+                ? isZhLocale
+                  ? activeQuestion.multiSelect
+                    ? "支持多选（按数字键 1–9 快速切换），选完后点击右侧提交或在下方输入框补充说明。"
+                    : "点击选项或按数字键 1–9 立即提交，也可在下方输入框写自定义回答。"
+                  : activeQuestion.multiSelect
+                    ? "Select one or more options (keys 1–9), then submit on the right or add a note below."
+                    : "Click an option or press 1–9 to submit, or type a custom reply below."
+                : isZhLocale
+                  ? "可在下方输入框填写回答后点击右侧按钮提交。"
+                  : "Type your answer below, then submit on the right."}
+            </span>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              {questionIndex > 0 && onPreviousQuestion ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-pending-user-input-prev="true"
+                  onClick={onPreviousQuestion}
+                  disabled={isResponding}
+                  className="h-7 rounded-full px-3 text-xs"
+                >
+                  <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
+                  <span>
+                    {gt("Previous", { $context: "button that goes to the previous question" })}
+                  </span>
+                </Button>
+              ) : null}
+
+              <button
+                type="button"
+                data-pending-user-input-submit="true"
+                onClick={() => {
+                  if (onSubmitAnswer) {
+                    onSubmitAnswer();
+                  } else {
+                    onAdvance();
+                  }
+                }}
+                disabled={
+                  responseDisabled ||
+                  (progress.isLastQuestion
+                    ? !(canSubmit ?? progress.canAdvance)
+                    : !(canAdvance ?? progress.canAdvance))
+                }
+                style={{
+                  backgroundColor: "var(--pmx-accent, var(--message-action))",
+                  color: "var(--pmx-accent-ink, var(--message-action-foreground))",
+                }}
+                className="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-xs font-medium whitespace-nowrap shadow-xs outline-none transition-[opacity,filter,transform] duration-150 hover:brightness-105 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-45 disabled:shadow-none"
+              >
+                {isResponding ? (
+                  <span>{gt("Submitting...")}</span>
+                ) : !progress.isLastQuestion ? (
+                  <>
+                    <span>{gt("Next question")}</span>
+                    <ArrowRightIcon className="size-3.5" aria-hidden="true" />
+                  </>
+                ) : (
+                  <>
+                    <CheckIcon className="size-3.5" aria-hidden="true" />
+                    <span>
+                      {questionIndex > 0 ? gt("Submit answers") : gt("Submit answer")}
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
       ) : null}

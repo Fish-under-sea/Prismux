@@ -113,14 +113,14 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     },
   },
   {
-    id: "composer.sendAlternate:shift+enter",
+    id: "composer.sendAlternate:alt+enter",
     alongside: {
       key: "mod+enter",
       command: "composer.sendAlternate",
       when: "composerFocus && turnRunning",
     },
     rule: {
-      key: "shift+enter",
+      key: "alt+enter",
       command: "composer.sendAlternate",
       when: "composerFocus && turnRunning",
     },
@@ -131,7 +131,7 @@ const LEGACY_DEFAULT_REBIND_MIGRATIONS: ReadonlyArray<{
   readonly id: string;
   readonly from: KeybindingRule;
   readonly to: KeybindingRule;
-  readonly unlessCommandPresent: KeybindingRule["command"];
+  readonly unlessCommandPresent?: KeybindingRule["command"];
 }> = [
   {
     id: "composer.host:mod+shift+h->mod+alt+h",
@@ -146,6 +146,19 @@ const LEGACY_DEFAULT_REBIND_MIGRATIONS: ReadonlyArray<{
       when: "!terminalFocus",
     },
     unlessCommandPresent: "sidebar.collapseAllProjects",
+  },
+  {
+    id: "composer.sendAlternate:shift+enter->alt+enter",
+    from: {
+      key: "shift+enter",
+      command: "composer.sendAlternate",
+      when: "composerFocus && turnRunning",
+    },
+    to: {
+      key: "alt+enter",
+      command: "composer.sendAlternate",
+      when: "composerFocus && turnRunning",
+    },
   },
 ];
 
@@ -543,7 +556,10 @@ const make = Effect.gen(function* () {
       const existingCommands = new Set(customConfig.map((entry) => entry.command));
       let didLegacyRebind = false;
       for (const migration of pendingLegacyRebinds) {
-        if (existingCommands.has(migration.unlessCommandPresent)) {
+        if (
+          migration.unlessCommandPresent !== undefined &&
+          existingCommands.has(migration.unlessCommandPresent)
+        ) {
           continue;
         }
         if (

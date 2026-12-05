@@ -3,11 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { DEFAULT_KEYBINDINGS, DEFAULT_RESOLVED_KEYBINDINGS } from "./keybindings.ts";
 
 describe("DEFAULT_KEYBINDINGS", () => {
-  it("registers dual composer.sendAlternate defaults with mod+enter taking primary precedence over shift+enter", () => {
+  it("registers dual composer.sendAlternate defaults with mod+enter taking primary precedence over alt+enter", () => {
     const rules = DEFAULT_KEYBINDINGS.filter((rule) => rule.command === "composer.sendAlternate");
     expect(rules).toEqual([
       {
-        key: "shift+enter",
+        key: "alt+enter",
         command: "composer.sendAlternate",
         when: "composerFocus && turnRunning",
       },

@@ -355,21 +355,21 @@ describe("shortcutLabelsForCommand & formatShortcutLabelsForCommand", () => {
         platform: "Win32",
         context: { composerFocus: true, turnRunning: true },
       }),
-      ["Ctrl+Enter", "Shift+Enter"],
+      ["Ctrl+Enter", "Alt+Enter"],
     );
     assert.strictEqual(
       formatShortcutLabelsForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "composer.sendAlternate", {
         platform: "Win32",
         context: { composerFocus: true, turnRunning: true },
       }),
-      "Ctrl+Enter / Shift+Enter",
+      "Ctrl+Enter / Alt+Enter",
     );
     assert.deepEqual(
       shortcutLabelsForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "composer.sendAlternate", {
         platform: "MacIntel",
         context: { composerFocus: true, turnRunning: true },
       }),
-      ["⌘Enter", "⇧Enter"],
+      ["⌘Enter", "⌥Enter"],
     );
     assert.strictEqual(
       formatShortcutLabelsForCommand(DEFAULT_RESOLVED_KEYBINDINGS, "composer.sendAlternate", {
@@ -377,7 +377,7 @@ describe("shortcutLabelsForCommand & formatShortcutLabelsForCommand", () => {
         context: { composerFocus: true, turnRunning: true, composerRequiresModifier: true },
         separator: " · ",
       }),
-      "⇧⌘Enter · ⇧Enter",
+      "⇧⌘Enter · ⌥Enter",
     );
   });
 
@@ -385,7 +385,7 @@ describe("shortcutLabelsForCommand & formatShortcutLabelsForCommand", () => {
     const rebound = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
         {
-          key: "shift+enter",
+          key: "alt+enter",
           command: "composer.sendAlternate",
           when: "composerFocus && turnRunning",
         },
@@ -397,7 +397,7 @@ describe("shortcutLabelsForCommand & formatShortcutLabelsForCommand", () => {
         platform: "Win32",
         context: { composerFocus: true, turnRunning: true },
       }),
-      ["Alt+S", "Shift+Enter"],
+      ["Alt+S", "Alt+Enter"],
     );
 
     const partiallyUnassigned = mergeWithDefaultKeybindings(
@@ -407,7 +407,7 @@ describe("shortcutLabelsForCommand & formatShortcutLabelsForCommand", () => {
           command: "composer.sendAlternate",
           when: "composerFocus && turnRunning",
         },
-        { key: "shift+enter", command: "composer.sendAlternate", when: "false" },
+        { key: "alt+enter", command: "composer.sendAlternate", when: "false" },
       ]),
     );
     assert.deepEqual(
@@ -421,7 +421,7 @@ describe("shortcutLabelsForCommand & formatShortcutLabelsForCommand", () => {
     const fullyUnassigned = mergeWithDefaultKeybindings(
       compileResolvedKeybindingsConfig([
         { key: "mod+enter", command: "composer.sendAlternate", when: "false" },
-        { key: "shift+enter", command: "composer.sendAlternate", when: "false" },
+        { key: "alt+enter", command: "composer.sendAlternate", when: "false" },
       ]),
     );
     assert.deepEqual(
