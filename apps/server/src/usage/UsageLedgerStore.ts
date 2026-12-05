@@ -111,6 +111,7 @@ const VALID_USAGE_PROVIDERS: ReadonlySet<UsageProviderKind> = new Set<UsageProvi
   "cursor",
   "opencode",
   "antigravity",
+  "gemini",
   "pi",
   "muse",
   "dsh",
@@ -301,6 +302,7 @@ export function mapDriverToUsageProvider(
   if (normalizedDriver === "claudeagent" || normalizedDriver === "claude") return "claude";
   if (normalizedDriver === "codex") return "codex";
   if (normalizedDriver === "antigravity" || normalizedDriver === "agy") return "antigravity";
+  if (normalizedDriver === "gemini" || normalizedDriver === "gemini-cli") return "gemini";
   if (normalizedDriver === "opencode") return "opencode";
   if (normalizedDriver === "pi") return "pi";
   if (normalizedDriver === "cursor") return "cursor";
@@ -312,6 +314,7 @@ export function mapDriverToUsageProvider(
   if (instanceLower.startsWith("claude")) return "claude";
   if (instanceLower.startsWith("codex")) return "codex";
   if (instanceLower.startsWith("antigravity") || instanceLower === "agy") return "antigravity";
+  if (instanceLower === "gemini" || instanceLower.startsWith("gemini:") || instanceLower.startsWith("gemini-")) return "gemini";
   if (instanceLower.startsWith("opencode")) return "opencode";
   if (instanceLower.startsWith("pi:") || instanceLower === "pi") return "pi";
   if (instanceLower.startsWith("cursor")) return "cursor";

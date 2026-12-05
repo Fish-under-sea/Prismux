@@ -32,12 +32,27 @@ import {
 import type { ChiefSessionManager } from "./ChiefSessionManager.js";
 import type { ChiefThreadManager } from "./ChiefThreadManager.js";
 
+export type HeadlessCliPurpose = "obsidian_curation" | "qq_group_chat" | "headless_task";
+
+export interface HeadlessCliUsageSummary {
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly cachedInputTokens?: number;
+  readonly totalTokens?: number;
+  readonly model?: string;
+}
+
 export interface ObsidianCuratorInvocation {
   readonly mode: "cli-stdin" | "acp-single-turn";
   readonly provider?: ChiefProviderKind;
+  readonly purpose?: HeadlessCliPurpose;
   readonly policyApproved?: boolean;
   readonly executablePath: string;
   readonly args: readonly string[];
+  /** Optional fallback CLI arguments when a newer flag (e.g. `--output-format json`) is unsupported. */
+  readonly fallbackArgs?: readonly string[];
+  /** Optional structured stdout parser (defaults to raw text). */
+  readonly outputParser?: "gemini-json" | "text";
   readonly stdinPrompt?: string;
   readonly acpPrompt?: string;
   /** Optional concise prompt sent when ACP `session/resume` or `session/load` succeeds (maximizes KV cache hit). */
@@ -57,6 +72,9 @@ export interface CuratorRunOutcome {
   readonly exitCode?: number | null;
   readonly providerSessionId?: string | null;
   readonly resumed?: boolean;
+  readonly usage?: HeadlessCliUsageSummary;
+  readonly rateLimited?: boolean;
+  readonly retryAfterMs?: number;
 }
 
 export interface CreateChiefObsidianAgentCuratorOptions {
@@ -70,6 +88,7 @@ export interface CreateChiefObsidianAgentCuratorOptions {
     prompt: string;
     model?: string;
     cwd: string;
+    purpose?: HeadlessCliPurpose;
   }) => Promise<ObsidianCuratorInvocation | { readonly unsupportedReason: string }>;
   readonly runCli?: (
     invocation: ObsidianCuratorInvocation,
@@ -250,6 +269,223 @@ function buildCuratorChildEnv(
   return applyExplicitEnvOverrides(sanitizeChildEnv(process.env), envOverrides);
 }
 
+function normalizeHeadlessModelArg(rawModel: string | undefined): string | undefined {
+  const trimmed = rawModel?.trim();
+  if (!trimmed) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (lower === "auto" || lower === "default") {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function resolveHeadlessPromptDirective(purpose: HeadlessCliPurpose): string {
+  switch (purpose) {
+    case "qq_group_chat":
+      return "请严格遵循标准输入中的指令与边界约束完成本次回复，不要调用任何文件或终端工具。";
+    case "headless_task":
+      return "请严格遵循标准输入中的指令与边界约束完成本次任务，不要调用未经授权的工具。";
+    case "obsidian_curation":
+    default:
+      return "请严格按标准输入中的 Obsidian 笔记摘要完成整理，并仅输出符合要求的 JSON 数组。";
+  }
+}
+
+function readFiniteNonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * Parses official Google Gemini CLI `--output-format json` stdout into clean text,
+ * optional session ID, and token usage statistics. Returns `null` when stdout is not
+ * a valid Gemini JSON envelope so callers can gracefully fall back to plain text.
+ */
+export function parseGeminiHeadlessJsonOutput(raw: string): {
+  readonly response: string;
+  readonly sessionId?: string;
+  readonly usage?: HeadlessCliUsageSummary;
+} | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const tryParseObject = (candidate: string): Record<string, unknown> | null => {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Ignore parse failures and try fallback slicing below.
+    }
+    return null;
+  };
+
+  let record = tryParseObject(trimmed);
+  if (!record) {
+    const firstBrace = trimmed.indexOf("{");
+    const lastBrace = trimmed.lastIndexOf("}");
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      record = tryParseObject(trimmed.slice(firstBrace, lastBrace + 1));
+    }
+  }
+  if (!record) return null;
+
+  const responseCandidate =
+    typeof record["response"] === "string"
+      ? record["response"]
+      : typeof record["text"] === "string"
+        ? record["text"]
+        : typeof record["output"] === "string"
+          ? record["output"]
+          : null;
+  if (responseCandidate === null) {
+    return null;
+  }
+
+  const sessionIdRaw =
+    typeof record["session_id"] === "string"
+      ? record["session_id"].trim()
+      : typeof record["sessionId"] === "string"
+        ? record["sessionId"].trim()
+        : "";
+  const sessionId = sessionIdRaw.length > 0 ? sessionIdRaw : undefined;
+
+  let usage: HeadlessCliUsageSummary | undefined;
+  const stats = record["stats"];
+  if (stats && typeof stats === "object" && !Array.isArray(stats)) {
+    const statsRec = stats as Record<string, unknown>;
+    const modelsRec =
+      statsRec["models"] && typeof statsRec["models"] === "object" && !Array.isArray(statsRec["models"])
+        ? (statsRec["models"] as Record<string, unknown>)
+        : null;
+    if (modelsRec) {
+      let inputTokens = 0;
+      let outputTokens = 0;
+      let cachedInputTokens = 0;
+      let totalTokens = 0;
+      let hasTokenField = false;
+      let primaryModel: string | undefined;
+      for (const [modelName, entry] of Object.entries(modelsRec)) {
+        if (!primaryModel && modelName.trim().length > 0) {
+          primaryModel = modelName.trim();
+        }
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+        const entryRec = entry as Record<string, unknown>;
+        const tokensRec =
+          entryRec["tokens"] && typeof entryRec["tokens"] === "object" && !Array.isArray(entryRec["tokens"])
+            ? (entryRec["tokens"] as Record<string, unknown>)
+            : entryRec;
+        const promptTok =
+          readFiniteNonNegativeNumber(tokensRec["prompt"]) ??
+          readFiniteNonNegativeNumber(tokensRec["input"]) ??
+          readFiniteNonNegativeNumber(tokensRec["inputTokens"]);
+        const outTok =
+          readFiniteNonNegativeNumber(tokensRec["candidates"]) ??
+          readFiniteNonNegativeNumber(tokensRec["output"]) ??
+          readFiniteNonNegativeNumber(tokensRec["outputTokens"]);
+        const cachedTok =
+          readFiniteNonNegativeNumber(tokensRec["cached"]) ??
+          readFiniteNonNegativeNumber(tokensRec["cachedInputTokens"]);
+        const totalTok =
+          readFiniteNonNegativeNumber(tokensRec["total"]) ??
+          readFiniteNonNegativeNumber(tokensRec["totalTokens"]);
+        if (
+          promptTok !== undefined ||
+          outTok !== undefined ||
+          cachedTok !== undefined ||
+          totalTok !== undefined
+        ) {
+          hasTokenField = true;
+          inputTokens += promptTok ?? 0;
+          outputTokens += outTok ?? 0;
+          cachedInputTokens += cachedTok ?? 0;
+          totalTokens += totalTok ?? (promptTok ?? 0) + (outTok ?? 0);
+        }
+      }
+      if (hasTokenField || primaryModel) {
+        usage = {
+          ...(hasTokenField ? { inputTokens, outputTokens, cachedInputTokens, totalTokens } : {}),
+          ...(primaryModel ? { model: primaryModel } : {}),
+        };
+      }
+    } else {
+      const inputTokens =
+        readFiniteNonNegativeNumber(statsRec["input_tokens"]) ??
+        readFiniteNonNegativeNumber(statsRec["inputTokens"]) ??
+        readFiniteNonNegativeNumber(statsRec["prompt_tokens"]);
+      const outputTokens =
+        readFiniteNonNegativeNumber(statsRec["output_tokens"]) ??
+        readFiniteNonNegativeNumber(statsRec["outputTokens"]) ??
+        readFiniteNonNegativeNumber(statsRec["candidates_tokens"]);
+      const cachedInputTokens =
+        readFiniteNonNegativeNumber(statsRec["cached_tokens"]) ??
+        readFiniteNonNegativeNumber(statsRec["cachedInputTokens"]);
+      const totalTokens =
+        readFiniteNonNegativeNumber(statsRec["total_tokens"]) ??
+        readFiniteNonNegativeNumber(statsRec["totalTokens"]);
+      if (
+        inputTokens !== undefined ||
+        outputTokens !== undefined ||
+        cachedInputTokens !== undefined ||
+        totalTokens !== undefined
+      ) {
+        usage = {
+          ...(inputTokens !== undefined ? { inputTokens } : {}),
+          ...(outputTokens !== undefined ? { outputTokens } : {}),
+          ...(cachedInputTokens !== undefined ? { cachedInputTokens } : {}),
+          ...(totalTokens !== undefined ? { totalTokens } : {}),
+        };
+      }
+    }
+  }
+
+  return {
+    response: responseCandidate,
+    ...(sessionId !== undefined ? { sessionId } : {}),
+    ...(usage !== undefined ? { usage } : {}),
+  };
+}
+
+const GEMINI_RATE_LIMIT_RE =
+  /(?:\b429\b|RESOURCE_EXHAUSTED|RATELIMIT_EXCEEDED|too many requests|quota exceeded|rate[_\s-]?limit)/i;
+
+/**
+ * Detects Google Gemini CLI free-tier / API HTTP 429 & `RESOURCE_EXHAUSTED` throttling errors
+ * and extracts an optional bounded `retryAfterMs` hint when reported by the upstream CLI.
+ */
+export function detectGeminiRateLimitError(raw: string | null | undefined): {
+  readonly rateLimited: boolean;
+  readonly retryAfterMs?: number;
+} {
+  if (typeof raw !== "string" || raw.trim().length === 0) {
+    return { rateLimited: false };
+  }
+  if (!GEMINI_RATE_LIMIT_RE.test(raw)) {
+    return { rateLimited: false };
+  }
+  const secMatch =
+    /(?:retry[-_\s]?after|retryDelay|retry in)\s*[:=]?\s*"?(\d+(?:\.\d+)?)\s*(ms|s|sec|seconds?)?"?/i.exec(
+      raw
+    );
+  if (secMatch) {
+    const amount = Number.parseFloat(secMatch[1]!);
+    const unit = (secMatch[2] ?? "s").toLowerCase();
+    if (Number.isFinite(amount) && amount > 0) {
+      const ms = unit === "ms" ? Math.round(amount) : Math.round(amount * 1_000);
+      return { rateLimited: true, retryAfterMs: Math.min(30_000, Math.max(250, ms)) };
+    }
+  }
+  return { rateLimited: true };
+}
+
+function isUnsupportedOutputFormatError(raw: string | null | undefined): boolean {
+  if (typeof raw !== "string" || raw.trim().length === 0) return false;
+  return (
+    /output-format/i.test(raw) &&
+    /(?:unknown|unrecognized|unexpected|invalid|unsupported)/i.test(raw)
+  );
+}
+
 /**
  * Resolves the concrete CLI or headless ACP invocation for any compatible Chief provider,
  * using `CliBinaryDiscovery` and `findExecutableOnPath` instead of hardcoded `.cmd` assumptions.
@@ -259,21 +495,30 @@ export async function resolveObsidianCuratorInvocation(input: {
   readonly prompt: string;
   readonly model?: string;
   readonly cwd: string;
+  readonly purpose?: HeadlessCliPurpose;
 }): Promise<ObsidianCuratorInvocation | { readonly unsupportedReason: string }> {
   const extraDirs = getDefaultCliExtraDirs();
   const display = formatProviderDisplay(input.provider);
-  const model = input.model?.trim() || undefined;
+  const model = normalizeHeadlessModelArg(input.model);
+  const purpose: HeadlessCliPurpose = input.purpose ?? "obsidian_curation";
+  const promptDirective = resolveHeadlessPromptDirective(purpose);
+  const missingCliSuffix =
+    purpose === "obsidian_curation"
+      ? "，已自动降级为本地结构化语义提炼。"
+      : "，请先安装并完成官方 CLI 登录。";
 
   switch (input.provider) {
     case "claude-code": {
       const exe = findExecutableOnPath(["claude"], { extraDirs });
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到 ${display} CLI（claude），已自动降级为本地结构化语义提炼。`
+          unsupportedReason: `未在本机检测到 ${display} CLI（claude）${missingCliSuffix}`
         };
       }
       return {
         mode: "cli-stdin",
+        provider: "claude-code",
+        purpose,
         executablePath: exe,
         args: [
           "-p",
@@ -292,11 +537,13 @@ export async function resolveObsidianCuratorInvocation(input: {
       const exe = findExecutableOnPath(["codex"], { extraDirs });
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到 ${display} CLI（codex），已自动降级为本地结构化语义提炼。`
+          unsupportedReason: `未在本机检测到 ${display} CLI（codex）${missingCliSuffix}`
         };
       }
       return {
         mode: "cli-stdin",
+        provider: "codex",
+        purpose,
         executablePath: exe,
         args: [
           "exec",
@@ -314,18 +561,24 @@ export async function resolveObsidianCuratorInvocation(input: {
       const exe = findExecutableOnPath(["gemini"], { extraDirs });
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到 ${display} CLI（gemini），已自动降级为本地结构化语义提炼。`
+          unsupportedReason:
+            purpose === "obsidian_curation"
+              ? `未在本机检测到 ${display}（gemini）${missingCliSuffix}`
+              : `未在本机检测到官方 ${display}（gemini），请先执行 npm install -g @google/gemini-cli 并在终端运行 gemini 完成 Google 账号登录。`
         };
       }
-      // Pass large vault prompt via stdin to avoid Windows 8191-character CLI argv limits.
+      // Pass large context via stdin to avoid Windows 8191-character CLI argv limits.
+      // For qq_group_chat / headless_task, request `--output-format json` with automatic
+      // plain-text fallback for older Gemini CLI builds that lack the flag.
+      const baseArgs = [...(model ? ["-m", model] : []), "-p", promptDirective];
+      const preferJson = purpose === "qq_group_chat" || purpose === "headless_task";
       return {
         mode: "cli-stdin",
+        provider: "gemini",
+        purpose,
         executablePath: exe,
-        args: [
-          ...(model ? ["-m", model] : []),
-          "-p",
-          "请严格按标准输入中的 Obsidian 笔记摘要完成整理，并仅输出符合要求的 JSON 数组。"
-        ],
+        args: preferJson ? [...baseArgs, "--output-format", "json"] : baseArgs,
+        ...(preferJson ? { fallbackArgs: baseArgs, outputParser: "gemini-json" as const } : {}),
         stdinPrompt: input.prompt,
         cwd: input.cwd,
         label: display
@@ -336,17 +589,15 @@ export async function resolveObsidianCuratorInvocation(input: {
       const exe = findExecutableOnPath(["opencode"], { extraDirs });
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到 ${display} CLI（opencode），已自动降级为本地结构化语义提炼。`
+          unsupportedReason: `未在本机检测到 ${display} CLI（opencode）${missingCliSuffix}`
         };
       }
       return {
         mode: "cli-stdin",
+        provider: "opencode",
+        purpose,
         executablePath: exe,
-        args: [
-          "run",
-          ...(model ? ["--model", model] : []),
-          "请严格按标准输入中的 Obsidian 笔记摘要完成整理，并仅输出符合要求的 JSON 数组。"
-        ],
+        args: ["run", ...(model ? ["--model", model] : []), promptDirective],
         stdinPrompt: input.prompt,
         cwd: input.cwd,
         label: display
@@ -357,11 +608,13 @@ export async function resolveObsidianCuratorInvocation(input: {
       const exe = findExecutableOnPath(["pi"], { extraDirs });
       if (!exe) {
         return {
-          unsupportedReason: `未在本机检测到 ${display} CLI（pi），已自动降级为本地结构化语义提炼。`
+          unsupportedReason: `未在本机检测到 ${display} CLI（pi）${missingCliSuffix}`
         };
       }
       return {
         mode: "cli-stdin",
+        provider: "pi",
+        purpose,
         executablePath: exe,
         args: ["-p", ...(model ? ["--model", model] : [])],
         stdinPrompt: input.prompt,
@@ -459,11 +712,7 @@ export async function resolveObsidianCuratorInvocation(input: {
   }
 }
 
-/**
- * Spawns a headless CLI safely with EPIPE-proof stdio guards and stdin prompt delivery.
- * Never throws unhandled stream errors even if the child exits immediately.
- */
-export function runSafeCliCapture(
+function runSingleSafeCliCapture(
   invocation: ObsidianCuratorInvocation,
   signal: AbortSignal
 ): Promise<CuratorRunOutcome> {
@@ -511,7 +760,7 @@ export function runSafeCliCapture(
 
     const onAbort = () => {
       killChildTreeSafe(child);
-      finish({ ok: false, error: "策展执行超时" });
+      finish({ ok: false, error: "执行超时或已取消" });
     };
     signal.addEventListener("abort", onAbort, { once: true });
 
@@ -533,12 +782,16 @@ export function runSafeCliCapture(
     });
 
     child.on("close", (code) => {
+      const combinedDiagnostics = `${stderr}\n${stdout}`;
+      const rateLimit = detectGeminiRateLimitError(combinedDiagnostics);
       if (code !== 0) {
         const detail = summarizeErrorDetail(stderr) || summarizeErrorDetail(stdout);
         finish({
           ok: false,
           exitCode: code,
-          error: detail ? `退出码 ${code ?? "null"}：${detail}` : `退出码 ${code ?? "null"}`
+          error: detail ? `退出码 ${code ?? "null"}：${detail}` : `退出码 ${code ?? "null"}`,
+          ...(rateLimit.rateLimited ? { rateLimited: true } : {}),
+          ...(rateLimit.retryAfterMs !== undefined ? { retryAfterMs: rateLimit.retryAfterMs } : {})
         });
         return;
       }
@@ -547,9 +800,24 @@ export function runSafeCliCapture(
         finish({
           ok: false,
           exitCode: 0,
-          error: detail ? `返回空输出：${detail}` : "返回空输出"
+          error: detail ? `返回空输出：${detail}` : "返回空输出",
+          ...(rateLimit.rateLimited ? { rateLimited: true } : {}),
+          ...(rateLimit.retryAfterMs !== undefined ? { retryAfterMs: rateLimit.retryAfterMs } : {})
         });
         return;
+      }
+      if (invocation.outputParser === "gemini-json") {
+        const parsed = parseGeminiHeadlessJsonOutput(stdout);
+        if (parsed !== null && parsed.response.trim().length > 0) {
+          finish({
+            ok: true,
+            exitCode: 0,
+            output: parsed.response,
+            ...(parsed.sessionId !== undefined ? { providerSessionId: parsed.sessionId } : {}),
+            ...(parsed.usage !== undefined ? { usage: parsed.usage } : {})
+          });
+          return;
+        }
       }
       finish({ ok: true, exitCode: 0, output: stdout });
     });
@@ -566,6 +834,36 @@ export function runSafeCliCapture(
       // Synchronous write error ignored; close/error handlers settle cleanly.
     }
   });
+}
+
+/**
+ * Spawns a headless CLI safely with EPIPE-proof stdio guards and stdin prompt delivery.
+ * Never throws unhandled stream errors even if the child exits immediately.
+ * Automatically falls back to plain-text args when `--output-format json` is unsupported.
+ */
+export async function runSafeCliCapture(
+  invocation: ObsidianCuratorInvocation,
+  signal: AbortSignal
+): Promise<CuratorRunOutcome> {
+  const first = await runSingleSafeCliCapture(invocation, signal);
+  if (
+    !first.ok &&
+    !signal.aborted &&
+    invocation.fallbackArgs &&
+    invocation.fallbackArgs.length > 0 &&
+    isUnsupportedOutputFormatError(first.error)
+  ) {
+    return runSingleSafeCliCapture(
+      {
+        ...invocation,
+        args: invocation.fallbackArgs,
+        fallbackArgs: undefined,
+        outputParser: "text"
+      },
+      signal
+    );
+  }
+  return first;
 }
 
 function extractAcpUpdateText(params: unknown): string {

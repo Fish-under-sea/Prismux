@@ -5,6 +5,7 @@ import {
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
+import { GeminiDriver, type GeminiDriverEnv } from "./Drivers/GeminiDriver.ts";
 import { OpenCodeDriver, type OpenCodeDriverEnv } from "@prismux/provider-opencode/server/driver";
 import { PiDriver, type PiDriverEnv } from "@prismux/provider-pi/server/driver";
 import type {
@@ -17,6 +18,7 @@ export type BuiltInDriversEnv =
   | AntigravityDriverEnv
   | ClaudeDriverEnv
   | CodexDriverEnv
+  | GeminiDriverEnv
   | OpenCodeDriverEnv
   | PiDriverEnv;
 
@@ -25,6 +27,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   ClaudeDriver,
   OpenCodeDriver,
   AntigravityDriver,
+  GeminiDriver,
   PiDriver,
   AcpRegistryDriver,
 ];

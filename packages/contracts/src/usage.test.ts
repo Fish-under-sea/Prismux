@@ -12,6 +12,7 @@ describe("usage provider kinds", () => {
       "codex",
       "opencode",
       "antigravity",
+      "gemini",
       "pi",
       "dsh",
     ]);

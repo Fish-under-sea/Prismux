@@ -39,14 +39,18 @@ import {
   BanIcon,
   BotIcon,
   CheckCircle2Icon,
+  CheckIcon,
+  CopyIcon,
   DatabaseIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   SaveIcon,
+  TerminalIcon,
 } from "lucide-react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
 import { Switch } from "../../components/ui/switch";
 import {
   Select,
@@ -125,12 +129,23 @@ export type PrismuxMemorySyncSectionKey =
 
 export const CHIEF_DEFAULT_MODEL_SENTINEL = "__chief_provider_default__";
 export const CHIEF_DEFAULT_EFFORT_SENTINEL = "__chief_effort_default__";
+export const QQ_FALLBACK_CUSTOM_MODEL_SENTINEL = "__qq_fallback_custom_model__";
+export const GEMINI_CLI_INSTALL_COMMAND = "npm install -g @google/gemini-cli";
+export const GEMINI_QQ_FALLBACK_RECOMMENDED_LABEL = "Google Gemini CLI（官方免费额度 · 推荐）";
 export const BUILTIN_CHIEF_FALLBACK_PROVIDERS = [
   "codex",
   "claude-code",
   "antigravity",
+  "gemini",
   "dsh",
 ] as const;
+
+export interface GeminiCliProbeSummary {
+  readonly installed: boolean;
+  readonly version: string | null;
+  readonly authLabel: string;
+  readonly status: string;
+}
 
 export interface ChiefModelDropdownOption {
   readonly slug: string;
@@ -714,6 +729,45 @@ export function buildChiefModelDropdownItems(input: {
 }
 
 /**
+ * Builds the compliant QQ Group fallback engine dropdown options:
+ * - Always excludes personal Antigravity (`AGY_MULTI_USER_FORBIDDEN`);
+ * - Pins official Google Gemini CLI (`gemini`) at the top with recommended free-tier label;
+ * - Dynamically attaches discovered Gemini CLI models (Gemini 4 / 3 / 2.5 / future models + Auto)
+ *   without ever hardcoding stale model lists.
+ */
+export function buildQqGroupFallbackProviderOptions(
+  providerOptions: readonly ChiefProviderDropdownOption[],
+): ChiefProviderDropdownOption[] {
+  const nonAgy = providerOptions.filter((opt) => !isAntigravityProviderLike(opt.value));
+  const existingGemini = nonAgy.find((opt) => opt.value === "gemini");
+  const rest = nonAgy.filter((opt) => opt.value !== "gemini");
+
+  const rawGeminiModels = existingGemini?.models ?? [];
+  const hasAuto = rawGeminiModels.some((m) => m.slug.trim().toLowerCase() === "auto");
+  const normalizedGeminiModels: ChiefModelDropdownOption[] = hasAuto
+    ? [...rawGeminiModels]
+    : [
+        {
+          slug: "auto",
+          label: "Auto（跟随 CLI 自动路由）",
+          subtitle: "自动路由至官方最新可用模型（含 Gemini 4 / 3 / 2.5）",
+          isDefault: true,
+        },
+        ...rawGeminiModels,
+      ];
+
+  const recommendedGeminiOption: ChiefProviderDropdownOption = {
+    value: "gemini",
+    label: GEMINI_QQ_FALLBACK_RECOMMENDED_LABEL,
+    configured: existingGemini?.configured ?? false,
+    available: existingGemini?.available ?? true,
+    models: normalizedGeminiModels,
+  };
+
+  return [recommendedGeminiOption, ...rest];
+}
+
+/**
  * Resolves supported reasoning effort stops for the selected Chief Provider + Model,
  * preferring live Prismux model capabilities and falling back to `@prismux/appearance`'s
  * model-aware family presets (Codex minimal..max, Claude low..ultracode, Gemini off..max, etc.).
@@ -875,6 +929,9 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
   const [selectedQqFallbackModel, setSelectedQqFallbackModel] = useState(
     () => chief.qqGroupFallbackModel,
   );
+  const [qqFallbackCustomModelMode, setQqFallbackCustomModelMode] = useState(false);
+  const [geminiProbe, setGeminiProbe] = useState<GeminiCliProbeSummary | null>(null);
+  const [copiedGeminiInstall, setCopiedGeminiInstall] = useState(false);
   const [savingChief, setSavingChief] = useState(false);
   const [togglingChiefEnabled, setTogglingChiefEnabled] = useState(false);
 
@@ -929,13 +986,76 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
     isSelectedAgy && !agyAllowed && isAntigravityThirdPartyModelSlug(selectedModel);
 
   const qqFallbackProviderOptions = useMemo(
-    () => providerOptions.filter((opt) => !isAntigravityProviderLike(opt.value)),
+    () => buildQqGroupFallbackProviderOptions(providerOptions),
     [providerOptions],
   );
   const activeQqFallbackProviderOption = useMemo(
     () => qqFallbackProviderOptions.find((opt) => opt.value === selectedQqFallbackProvider),
     [qqFallbackProviderOptions, selectedQqFallbackProvider],
   );
+  const showQqFallbackRow = isSelectedAgy || selectedQqFallbackProvider.trim().length > 0;
+  const isQqFallbackGemini = selectedQqFallbackProvider.trim().toLowerCase() === "gemini";
+  const qqFallbackCatalogModels = activeQqFallbackProviderOption?.models ?? [];
+  const trimmedQqFallbackModel = selectedQqFallbackModel.trim();
+  const isQqFallbackModelInCatalog =
+    trimmedQqFallbackModel.length === 0 ||
+    qqFallbackCatalogModels.some((item) => item.slug === trimmedQqFallbackModel);
+  const showQqFallbackCustomInput =
+    selectedQqFallbackProvider.trim().length > 0 &&
+    (qqFallbackCustomModelMode || !isQqFallbackModelInCatalog);
+
+  useEffect(() => {
+    if (!showQqFallbackRow) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await daemon.requestJson<{
+          readonly providers?: ReadonlyArray<{
+            readonly providerId?: string;
+            readonly installed?: boolean;
+            readonly version?: string | null;
+            readonly authLabel?: string;
+            readonly status?: string;
+          }>;
+        }>("/v1/providers/probe?provider=gemini");
+        if (cancelled) return;
+        const entry = Array.isArray(res?.providers)
+          ? res.providers.find((p) => p?.providerId === "gemini")
+          : undefined;
+        if (!entry || typeof entry.installed !== "boolean") return;
+        const next: GeminiCliProbeSummary = {
+          installed: entry.installed,
+          version: typeof entry.version === "string" ? entry.version : null,
+          authLabel: typeof entry.authLabel === "string" ? entry.authLabel : "",
+          status: typeof entry.status === "string" ? entry.status : "",
+        };
+        setGeminiProbe((prev) =>
+          prev &&
+          prev.installed === next.installed &&
+          prev.version === next.version &&
+          prev.authLabel === next.authLabel &&
+          prev.status === next.status
+            ? prev
+            : next,
+        );
+      } catch {
+        // Non-fatal: isolated test mocks or older daemons may not serve /v1/providers/probe.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [daemon, refreshTick, showQqFallbackRow]);
+
+  const handleCopyGeminiInstallCmd = useCallback(() => {
+    try {
+      void navigator.clipboard?.writeText(GEMINI_CLI_INSTALL_COMMAND);
+      setCopiedGeminiInstall(true);
+      setTimeout(() => setCopiedGeminiInstall(false), 1_800);
+    } catch {
+      // Ignore clipboard permission denial.
+    }
+  }, []);
 
   const activeProviderLabel =
     activeProviderOption?.label ?? formatChiefProviderLabel(effectiveSelectedProvider);
@@ -1639,10 +1759,10 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
         }
       />
 
-      {isSelectedAgy || selectedQqFallbackProvider.trim().length > 0 ? (
+      {showQqFallbackRow ? (
         <SettingsRow
           title="QQ 群聊独立合规引擎"
-          description="QQ 群聊属于多人场景，永久禁止调用个人版 Antigravity；当主秘书为 AGY 时，可在此为已授权 QQ 群指定独立合规 API / 本地引擎（留空则群聊自动硬锁拦截）。"
+          description="QQ 群聊属于多人场景，永久禁止调用个人版 Antigravity；推荐优先使用官方 Google Gemini CLI（免费官方额度，支持动态发现 Gemini 4 / 3 / 2.5 全系列与任意自定义模型 ID），留空则群聊自动硬锁拦截。"
           control={
             <div className="flex flex-wrap items-center justify-end gap-2">
               <div className={`${SETTINGS_CONTROL_MD} max-w-full`}>
@@ -1654,15 +1774,27 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
                     const nextProv = nextRaw === "__disabled__" ? "" : nextRaw;
                     setSelectedQqFallbackProvider(nextProv);
                     setSelectedQqFallbackModel("");
+                    setQqFallbackCustomModelMode(false);
                   }}
                 >
                   <SelectTrigger size="sm" data-pmx-chief-qq-fallback-provider="">
                     <SelectValue>
-                      <span className="truncate font-medium">
-                        {selectedQqFallbackProvider
-                          ? (activeQqFallbackProviderOption?.label ??
-                            formatChiefProviderLabel(selectedQqFallbackProvider))
-                          : "不启用（QQ 群聊拦截个人 AGY）"}
+                      <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium">
+                        {selectedQqFallbackProvider ? (
+                          <>
+                            <AgentBrandLogo
+                              provider={selectedQqFallbackProvider}
+                              size={13}
+                              iconClassName="size-3.5 shrink-0 opacity-100 text-current"
+                            />
+                            <span className="truncate">
+                              {activeQqFallbackProviderOption?.label ??
+                                formatChiefProviderLabel(selectedQqFallbackProvider)}
+                            </span>
+                          </>
+                        ) : (
+                          "不启用（QQ 群聊拦截个人 AGY）"
+                        )}
                       </span>
                     </SelectValue>
                   </SelectTrigger>
@@ -1670,19 +1802,35 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
                     <SelectItem value="__disabled__">不启用（QQ 群聊拦截个人 AGY）</SelectItem>
                     {qqFallbackProviderOptions.map((opt) => (
                       <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
+                        <span className="inline-flex items-center gap-1.5">
+                          <AgentBrandLogo
+                            provider={opt.value}
+                            size={13}
+                            iconClassName="size-3.5 shrink-0 opacity-100 text-current"
+                          />
+                          <span>{opt.label}</span>
+                        </span>
                       </SelectItem>
                     ))}
                   </SelectPopup>
                 </Select>
               </div>
-              {selectedQqFallbackProvider && activeQqFallbackProviderOption?.models.length ? (
+              {selectedQqFallbackProvider ? (
                 <div className={`${SETTINGS_CONTROL_MD} max-w-full`}>
                   <Select
                     modal={false}
-                    value={selectedQqFallbackModel || CHIEF_DEFAULT_MODEL_SENTINEL}
+                    value={
+                      showQqFallbackCustomInput
+                        ? QQ_FALLBACK_CUSTOM_MODEL_SENTINEL
+                        : trimmedQqFallbackModel || CHIEF_DEFAULT_MODEL_SENTINEL
+                    }
                     onValueChange={(nextRaw) => {
                       if (!nextRaw) return;
+                      if (nextRaw === QQ_FALLBACK_CUSTOM_MODEL_SENTINEL) {
+                        setQqFallbackCustomModelMode(true);
+                        return;
+                      }
+                      setQqFallbackCustomModelMode(false);
                       setSelectedQqFallbackModel(
                         nextRaw === CHIEF_DEFAULT_MODEL_SENTINEL ? "" : nextRaw,
                       );
@@ -1691,30 +1839,126 @@ const ChiefSlotControlsSection = memo(function ChiefSlotControlsSection({
                     <SelectTrigger size="sm" data-pmx-chief-qq-fallback-model="">
                       <SelectValue>
                         <span className="truncate">
-                          {selectedQqFallbackModel
-                            ? (activeQqFallbackProviderOption.models.find(
-                                (m) => m.slug === selectedQqFallbackModel,
-                              )?.label ?? selectedQqFallbackModel)
-                            : "跟随回退引擎默认模型"}
+                          {showQqFallbackCustomInput
+                            ? trimmedQqFallbackModel
+                              ? `自定义：${trimmedQqFallbackModel}`
+                              : "手动输入自定义模型 ID…"
+                            : trimmedQqFallbackModel
+                              ? (qqFallbackCatalogModels.find(
+                                  (m) => m.slug === trimmedQqFallbackModel,
+                                )?.label ?? trimmedQqFallbackModel)
+                              : isQqFallbackGemini
+                                ? "Auto（跟随 CLI 自动路由）"
+                                : "跟随回退引擎默认模型"}
                         </span>
                       </SelectValue>
                     </SelectTrigger>
                     <SelectPopup alignItemWithTrigger={false} className="max-h-72">
                       <SelectItem value={CHIEF_DEFAULT_MODEL_SENTINEL}>
-                        跟随回退引擎默认模型
+                        {isQqFallbackGemini
+                          ? "Auto（跟随 CLI 自动路由）"
+                          : "跟随回退引擎默认模型"}
                       </SelectItem>
-                      {activeQqFallbackProviderOption.models.map((item) => (
-                        <SelectItem key={item.slug} value={item.slug}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
+                      {qqFallbackCatalogModels
+                        .filter((item) => !(isQqFallbackGemini && item.slug.toLowerCase() === "auto"))
+                        .map((item) => (
+                          <SelectItem key={item.slug} value={item.slug}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      <SelectItem value={QQ_FALLBACK_CUSTOM_MODEL_SENTINEL}>
+                        手动输入自定义模型 ID…
+                      </SelectItem>
                     </SelectPopup>
                   </Select>
                 </div>
               ) : null}
             </div>
           }
-        />
+        >
+          {showQqFallbackCustomInput ? (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 pb-1">
+              <Input
+                size="sm"
+                data-pmx-chief-qq-fallback-custom-model=""
+                className="max-w-sm font-mono text-xs"
+                value={selectedQqFallbackModel}
+                onChange={(event) => setSelectedQqFallbackModel(event.target.value)}
+                placeholder={
+                  isQqFallbackGemini
+                    ? "输入任意 Gemini 模型 ID（如 gemini-4-pro、gemini-3.5-pro，留空走 Auto）"
+                    : "输入任意自定义模型 ID（留空跟随引擎默认）"
+                }
+              />
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  setQqFallbackCustomModelMode(false);
+                  setSelectedQqFallbackModel("");
+                }}
+              >
+                恢复自动路由
+              </Button>
+            </div>
+          ) : null}
+
+          {isQqFallbackGemini && geminiProbe ? (
+            geminiProbe.installed ? (
+              <div
+                data-pmx-chief-gemini-ready="true"
+                className="mt-2 mb-1 flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/8 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"
+              >
+                <CheckCircle2Icon className="size-3.5 shrink-0" aria-hidden />
+                <span>
+                  已检测到官方 Gemini CLI
+                  {geminiProbe.version ? ` v${geminiProbe.version}` : ""}
+                  {geminiProbe.authLabel ? ` · ${geminiProbe.authLabel}` : ""}
+                </span>
+              </div>
+            ) : (
+              <div
+                role="status"
+                data-pmx-chief-gemini-install-guide="true"
+                className="mt-2 mb-1 space-y-2 rounded-lg border border-amber-500/35 bg-amber-500/8 px-3 py-2.5 text-xs text-foreground"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-amber-700 dark:text-amber-300">
+                    <TerminalIcon className="size-3.5 shrink-0" aria-hidden />
+                    尚未在本机检测到官方 Google Gemini CLI（gemini）
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    data-pmx-chief-copy-gemini-install=""
+                    onClick={handleCopyGeminiInstallCmd}
+                  >
+                    {copiedGeminiInstall ? (
+                      <>
+                        <CheckIcon className="size-3" />
+                        已复制命令
+                      </>
+                    ) : (
+                      <>
+                        <CopyIcon className="size-3" />
+                        复制安装命令
+                      </>
+                    )}
+                  </Button>
+                </div>
+                <pre className="overflow-x-auto rounded border border-border/60 bg-background/70 px-2.5 py-1.5 font-mono text-[11px] text-foreground select-all">
+                  {GEMINI_CLI_INSTALL_COMMAND}
+                </pre>
+                <p className="text-[11px] leading-relaxed text-muted-foreground">
+                  安装完成后，请在终端直接运行 <code className="font-mono text-foreground">gemini</code>{" "}
+                  完成官方 Google 账号 OAuth 免费登录（Prismux 零触碰凭据，仅走本机官方 CLI），随后点击右上角「刷新状态」即可使用。
+                </p>
+              </div>
+            )
+          ) : null}
+        </SettingsRow>
       ) : null}
 
       <SettingsRow
