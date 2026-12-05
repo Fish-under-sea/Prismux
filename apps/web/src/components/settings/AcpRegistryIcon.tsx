@@ -18,7 +18,7 @@ import {
   resolveAcpAgentBrandKey,
   stripUuidNoise,
 } from "../../prismux/agentBrand";
-import { AntigravityIcon, ClaudeAI, OpenAI } from "../Icons";
+import { AntigravityIcon, ClaudeAI, GeminiIcon, OpenAI } from "../Icons";
 import { ProviderPackageIcon } from "../chat/ProviderPackageIcon";
 import { providerClients } from "./providerDriverMeta";
 
@@ -152,6 +152,15 @@ export function BundledAcpBrandIcon({
       <AntigravityIcon
         className={cn("size-full", className)}
         data-acp-brand-icon="antigravity"
+        aria-hidden
+      />
+    );
+  }
+  if (brandKey === "gemini") {
+    return (
+      <GeminiIcon
+        className={cn("size-full", className)}
+        data-acp-brand-icon="gemini"
         aria-hidden
       />
     );

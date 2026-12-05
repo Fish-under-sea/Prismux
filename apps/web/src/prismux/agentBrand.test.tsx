@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ProviderInstanceIcon, providerLogoColor } from "../components/chat/ProviderInstanceIcon";
-import { AntigravityIcon, DshIcon, PiIcon } from "../components/Icons";
+import { AntigravityIcon, DshIcon, GeminiIcon, PiIcon } from "../components/Icons";
 import { TooltipProvider } from "../components/ui/tooltip";
 import {
   AGENT_BRAND_BREATHE_CSS,
@@ -257,6 +257,58 @@ describe("agentBrand canonical naming & official logos", () => {
     );
     expect(monoHtml).toContain('fill="currentColor"');
     expect(monoHtml).not.toContain("linearGradient");
+  });
+
+  it("renders official Google 4-color Gemini sparkle SVG with unique useId gradient IDs across all icon surfaces", () => {
+    const meta = getAgentBrandMeta("gemini");
+    expect(meta.accentColor).toBe("#4285F4");
+    expect(providerLogoColor(ProviderDriverKind.make("gemini"))).toBe("#4285F4");
+
+    const multiHtml = renderToStaticMarkup(
+      <div>
+        <AgentBrandLogo provider="gemini" size={20} />
+        <AgentBrandLogo provider="gemini-cli" size={32} />
+        <GeminiIcon className="size-4" />
+        <GeminiIcon className="size-6" />
+        <ProviderInstanceIcon
+          driverKind={ProviderDriverKind.make("gemini")}
+          displayName="Gemini CLI"
+        />
+        <ProviderInstanceIcon
+          driverKind={ProviderDriverKind.make("acpRegistry")}
+          displayName="Gemini CLI"
+          acpRegistryAgentId="gemini-cli"
+        />
+      </div>,
+    );
+
+    // Must contain authentic Google 4-color gradient stops (blue, red, yellow, green) & vector mesh primitives
+    expect(multiHtml).toContain("#4285F4");
+    expect(multiHtml).toContain("#EA4335");
+    expect(multiHtml).toContain("#FBBC04");
+    expect(multiHtml).toContain("#34A853");
+    expect(multiHtml).toContain("linearGradient");
+    expect(multiHtml).toContain("radialGradient");
+    expect(multiHtml).toContain("clipPath");
+
+    // Must NOT contain legacy 2024 purple/pink gradient stops
+    expect(multiHtml.toLowerCase()).not.toContain("#9b72cb");
+    expect(multiHtml.toLowerCase()).not.toContain("#d96570");
+
+    // Every rendered instance must produce distinct gradient/clipPath IDs via React useId()
+    const idMatches = [
+      ...multiHtml.matchAll(/id="([^"]*gem-(?:clip|base|red|yellow|green|blue))"/g),
+    ].map((m) => m[1]);
+    expect(idMatches.length).toBe(6 * 6);
+    expect(new Set(idMatches).size).toBe(idMatches.length);
+
+    // Monochrome variant renders a single currentColor silhouette without gradient defs
+    const monoHtml = renderToStaticMarkup(
+      <AgentBrandLogo provider="gemini" monochrome size={16} />,
+    );
+    expect(monoHtml).toContain('fill="currentColor"');
+    expect(monoHtml).not.toContain("linearGradient");
+    expect(monoHtml).not.toContain("radialGradient");
   });
 
   it("registers dsh (DeepSeek Harness, #4176E6) with exact FishLogo SVG across AgentBrandLogo and ProviderInstanceIcon", () => {
