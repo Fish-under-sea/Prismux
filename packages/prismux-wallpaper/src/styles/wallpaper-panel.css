@@ -15,6 +15,9 @@
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
+  contain: strict;
+  transform: translateZ(0);
+  backface-visibility: hidden;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -44,7 +47,7 @@
   border: 0;
   filter: none;
   mix-blend-mode: normal;
-  will-change: transform, opacity;
+  backface-visibility: hidden;
 }
 
 .pmx-wp-stage__ambient {

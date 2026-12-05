@@ -1,26 +1,16 @@
 /*
  * Prismux TodoList (`AgyTodoChecklist`) RGB Luminous Motion & Continuous Disclosure Stylesheet.
- * - In-progress step: smooth 360° rotating RGB conic-gradient liquid ring + subtle ambient halo.
- * - Completed step: rounded-square RGB gradient badge with animated checkmark draw-in.
- * - Smooth cubic-bezier(0.32, 0.72, 0, 1) expand/collapse & auto-collapse countdown hairline.
+ * - In-progress step: pure GPU-composited 360° rotating vector RGB ring (zero animated filter/mask).
+ * - Completed step: rounded-square RGB gradient badge with one-shot pop & checkmark draw-in
+ *   (zero continuous main-thread background-position repainting).
+ * - Smooth cubic-bezier(0.32, 0.72, 0, 1) expand/collapse & auto-collapse countdown hairline,
+ *   fully pausing hidden animations when collapsed to avoid GPU/compositor flicker over wallpapers.
  * - Full Light / Dark / Liquid Glass & `prefers-reduced-motion` + `[data-pmx-reduced-motion="1"]` support.
  */
 
 @keyframes pmx-todo-rgb-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-
-@keyframes pmx-todo-rgb-sheen {
-  0% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-  100% {
-    background-position: 0% 50%;
   }
 }
 
@@ -57,7 +47,7 @@
   }
 }
 
-/* ── In-progress: RGB Flowing Rotating Circle Ring ── */
+/* ── In-progress: Pure Compositor RGB Flowing Rotating Circle Ring ── */
 .pmx-todo-rgb-ring {
   position: relative;
   display: inline-flex;
@@ -68,48 +58,19 @@
   margin-top: 1px;
   flex: none;
   border-radius: 9999px;
+  contain: layout style paint;
+  box-shadow: 0 0 6px -1px rgba(56, 189, 248, 0.36);
 }
 
-.pmx-todo-rgb-ring::before {
-  content: "";
-  position: absolute;
-  inset: -1.5px;
-  border-radius: 9999px;
-  background: conic-gradient(
-    from 0deg,
-    #ff4d8d 0deg,
-    #ffb830 72deg,
-    #34e89e 144deg,
-    #38bdf8 216deg,
-    #a855f7 288deg,
-    #ff4d8d 360deg
-  );
-  filter: blur(2.6px);
-  opacity: 0.42;
-  animation: pmx-todo-rgb-spin 1.45s linear infinite;
-  pointer-events: none;
+.pmx-todo-rgb-ring-svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+  transform-origin: center;
+  animation: pmx-todo-rgb-spin 1.35s linear infinite;
 }
 
-.pmx-todo-rgb-ring::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 9999px;
-  background: conic-gradient(
-    from 0deg,
-    #ff4d8d 0deg,
-    #ffb830 72deg,
-    #34e89e 144deg,
-    #38bdf8 216deg,
-    #a855f7 288deg,
-    #ff4d8d 360deg
-  );
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.3px), #000 calc(100% - 1.8px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 2.3px), #000 calc(100% - 1.8px));
-  animation: pmx-todo-rgb-spin 1.45s linear infinite;
-}
-
-/* ── Completed: RGB Rounded-Square Badge + Crisp Checkmark ── */
+/* ── Completed: RGB Rounded-Square Badge + Crisp Checkmark (One-Shot Motion) ── */
 .pmx-todo-rgb-check {
   position: relative;
   display: inline-flex;
@@ -120,21 +81,18 @@
   margin-top: 1px;
   flex: none;
   border-radius: 4.5px;
+  contain: layout style paint;
   background: linear-gradient(135deg, #22d3ee 0%, #34e89e 35%, #a855f7 72%, #ff4d8d 100%);
-  background-size: 200% 200%;
   box-shadow:
     0 1px 6px -1px rgba(56, 189, 248, 0.35),
     inset 0 0 0 0.75px rgba(255, 255, 255, 0.35);
-  animation:
-    pmx-todo-check-pop 280ms cubic-bezier(0.32, 0.72, 0, 1) both,
-    pmx-todo-rgb-sheen 4.5s ease-in-out infinite;
+  animation: pmx-todo-check-pop 280ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 .pmx-todo-rgb-check-svg {
   width: 11px;
   height: 11px;
   color: #ffffff;
-  filter: drop-shadow(0 0.5px 1px rgba(0, 0, 0, 0.3));
 }
 
 .pmx-todo-rgb-check-path {
@@ -148,18 +106,31 @@
   display: grid;
   transition:
     grid-template-rows 260ms cubic-bezier(0.32, 0.72, 0, 1),
-    opacity 220ms cubic-bezier(0.32, 0.72, 0, 1);
+    opacity 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    visibility 0s linear 0s;
 }
 
 .pmx-todo-disclosure[data-disclosure-panel="open"] {
   grid-template-rows: 1fr;
   opacity: 1;
+  visibility: visible;
 }
 
 .pmx-todo-disclosure[data-disclosure-panel="closed"] {
   grid-template-rows: 0fr;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
+  transition:
+    grid-template-rows 260ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    visibility 0s linear 260ms;
+}
+
+/* Pause descendant infinite spin animations completely while collapsed */
+.pmx-todo-disclosure[data-disclosure-panel="closed"] .pmx-todo-rgb-ring-svg,
+.pmx-todo-disclosure[data-disclosure-panel="closed"] .pmx-todo-autocollapse-fill {
+  animation-play-state: paused;
 }
 
 .pmx-todo-disclosure-inner {
@@ -170,11 +141,11 @@
 }
 
 .pmx-todo-disclosure[data-disclosure-panel="open"] .pmx-todo-disclosure-inner {
-  transform: translate3d(0, 0, 0) scale(1);
+  transform: none;
 }
 
 .pmx-todo-disclosure[data-disclosure-panel="closed"] .pmx-todo-disclosure-inner {
-  transform: translate3d(0, -6px, 0) scale(0.985);
+  transform: translate3d(0, -6px, 0);
 }
 
 /* Subtle active row accent glow */
@@ -206,8 +177,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pmx-todo-rgb-ring::before,
-  .pmx-todo-rgb-ring::after,
+  .pmx-todo-rgb-ring-svg,
   .pmx-todo-rgb-check,
   .pmx-todo-rgb-check-path,
   .pmx-todo-autocollapse-fill {
@@ -224,8 +194,7 @@
   }
 }
 
-:root[data-pmx-reduced-motion="1"] .pmx-todo-rgb-ring::before,
-:root[data-pmx-reduced-motion="1"] .pmx-todo-rgb-ring::after,
+:root[data-pmx-reduced-motion="1"] .pmx-todo-rgb-ring-svg,
 :root[data-pmx-reduced-motion="1"] .pmx-todo-rgb-check,
 :root[data-pmx-reduced-motion="1"] .pmx-todo-rgb-check-path,
 :root[data-pmx-reduced-motion="1"] .pmx-todo-autocollapse-fill {

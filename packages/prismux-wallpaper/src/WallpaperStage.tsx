@@ -1566,14 +1566,20 @@ export function VideoStage({
       autoplayMutedFallbackRef.current = true;
     };
 
+    const MAX_FREEZE_CANVAS_EDGE = 1920;
+
     const showFreezeFrame = (sourceVideo: HTMLVideoElement): boolean => {
       const canvas = freezeCanvasRef.current;
       if (!canvas || sourceVideo.videoWidth <= 0 || sourceVideo.videoHeight <= 0) {
         return false;
       }
       try {
-        canvas.width = sourceVideo.videoWidth;
-        canvas.height = sourceVideo.videoHeight;
+        const scale = Math.min(
+          1,
+          MAX_FREEZE_CANVAS_EDGE / Math.max(sourceVideo.videoWidth, sourceVideo.videoHeight),
+        );
+        canvas.width = Math.max(1, Math.round(sourceVideo.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(sourceVideo.videoHeight * scale));
         const ctx = canvas.getContext("2d");
         if (!ctx) return false;
         ctx.drawImage(sourceVideo, 0, 0, canvas.width, canvas.height);
@@ -1778,14 +1784,20 @@ export function VideoStage({
 
       let settled = false;
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      let seekFallbackTimer: ReturnType<typeof setTimeout> | null = null;
 
       const teardownStandby = (disposeStandbyNode: boolean) => {
         if (timeoutId !== null) {
           clearTimeout(timeoutId);
           timeoutId = null;
         }
+        if (seekFallbackTimer !== null) {
+          clearTimeout(seekFallbackTimer);
+          seekFallbackTimer = null;
+        }
         standby.removeEventListener("loadeddata", onStandbyReady);
         standby.removeEventListener("canplay", onStandbyReady);
+        standby.removeEventListener("seeked", commitStandbySwap);
         standby.removeEventListener("error", onStandbyFail);
         if (disposeStandbyNode) {
           if (standby.parentNode === container) {
@@ -1805,19 +1817,13 @@ export function VideoStage({
         }
       };
 
-      const onStandbyReady = () => {
-        if (settled || disposed) return;
+      let swapCommitted = false;
+      const commitStandbySwap = () => {
+        if (swapCommitted || disposed) return;
+        swapCommitted = true;
         settled = true;
         standbyCleanup = null;
         teardownStandby(false);
-
-        if (desiredTime !== null && Number.isFinite(standby.duration) && standby.duration > 0.2) {
-          try {
-            standby.currentTime = Math.min(desiredTime, Math.max(0, standby.duration - 0.1));
-          } catch {
-            // Ignore seek errors
-          }
-        }
 
         const outgoing = video;
         unbindVideoListeners(outgoing);
@@ -1842,6 +1848,33 @@ export function VideoStage({
         stateRef.current.onError(null);
         if (!stateRef.current.paused) {
           tryPlayVideoElement(standby, isDisposed, onAutoplayMutedFallback, onPlayRejected);
+        }
+      };
+
+      let readyTriggered = false;
+      const onStandbyReady = () => {
+        if (readyTriggered || settled || disposed) return;
+        readyTriggered = true;
+        standby.removeEventListener("loadeddata", onStandbyReady);
+        standby.removeEventListener("canplay", onStandbyReady);
+
+        let waitingForSeek = false;
+        if (desiredTime !== null && Number.isFinite(standby.duration) && standby.duration > 0.2) {
+          const targetTime = Math.min(desiredTime, Math.max(0, standby.duration - 0.1));
+          if (Math.abs(standby.currentTime - targetTime) > 0.08) {
+            try {
+              standby.addEventListener("seeked", commitStandbySwap);
+              standby.currentTime = targetTime;
+              waitingForSeek = true;
+              seekFallbackTimer = setTimeout(commitStandbySwap, 800);
+            } catch {
+              standby.removeEventListener("seeked", commitStandbySwap);
+              waitingForSeek = false;
+            }
+          }
+        }
+        if (!waitingForSeek) {
+          commitStandbySwap();
         }
       };
 
@@ -1902,10 +1935,22 @@ export function VideoStage({
       ) {
         return;
       }
+      const scheduledAtTime = video.currentTime;
       const delayMs = WATCHDOG_BACKOFF_MS[watchdogAttempt]!;
       watchdogTimer = setTimeout(() => {
         watchdogTimer = null;
         if (disposed || video.readyState >= 3 || video.error !== null || stateRef.current.paused) {
+          return;
+        }
+        // Do not tear down or hot-swap a healthy actively advancing 4K/high-FPS video during transient readyState=2 loop buffering.
+        if (
+          hasValidFrame &&
+          video.readyState >= 2 &&
+          !video.paused &&
+          !video.ended &&
+          Math.abs(video.currentTime - scheduledAtTime) >= 0.05
+        ) {
+          watchdogAttempt = 0;
           return;
         }
         watchdogAttempt += 1;

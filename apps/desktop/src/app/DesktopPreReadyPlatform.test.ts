@@ -302,20 +302,21 @@ describe("DesktopPreReadyPlatform", () => {
   );
 
   it.effect(
-    "enables PlatformHEVCDecoderSupport on Windows, caps disk-cache-size, and raises V8 heap ceiling without clobbering existing switches",
+    "enables PlatformHEVCDecoderSupport and disables DirectComposition video overlays on Windows, caps disk-cache-size, and raises V8 heap ceiling without clobbering existing switches",
     () =>
       Effect.gen(function* () {
-        // Case 1: no existing enable-features, disk-cache-size, or js-flags switch
+        // Case 1: no existing enable-features, dcomp overlay switch, disk-cache-size, or js-flags switch
         hasSwitchMock.mockReturnValue(false);
         getSwitchValueMock.mockReturnValue("");
         yield* DesktopPreReadyPlatform.make;
         assert.deepEqual(appendSwitchMock.mock.calls, [
           ["enable-features", "PlatformHEVCDecoderSupport"],
+          ["disable-direct-composition-video-overlays"],
           ["disk-cache-size", "268435456"],
           ["js-flags", "--max-old-space-size=4096"],
         ]);
 
-        // Case 2: existing enable-features gets merged cleanly; disk-cache-size & js-flags appended
+        // Case 2: existing enable-features gets merged cleanly; remaining switches appended
         appendSwitchMock.mockClear();
         hasSwitchMock.mockImplementation((name: string) => name === "enable-features");
         getSwitchValueMock.mockImplementation((name: string) =>
@@ -324,6 +325,7 @@ describe("DesktopPreReadyPlatform", () => {
         yield* DesktopPreReadyPlatform.make;
         assert.deepEqual(appendSwitchMock.mock.calls, [
           ["enable-features", "HardwareMediaKeyHandling,WebGPU,PlatformHEVCDecoderSupport"],
+          ["disable-direct-composition-video-overlays"],
           ["disk-cache-size", "268435456"],
           ["js-flags", "--max-old-space-size=4096"],
         ]);
@@ -332,7 +334,10 @@ describe("DesktopPreReadyPlatform", () => {
         appendSwitchMock.mockClear();
         hasSwitchMock.mockImplementation(
           (name: string) =>
-            name === "enable-features" || name === "disk-cache-size" || name === "js-flags",
+            name === "enable-features" ||
+            name === "disable-direct-composition-video-overlays" ||
+            name === "disk-cache-size" ||
+            name === "js-flags",
         );
         getSwitchValueMock.mockImplementation((name: string) =>
           name === "enable-features"
@@ -345,6 +350,15 @@ describe("DesktopPreReadyPlatform", () => {
         );
         yield* DesktopPreReadyPlatform.make;
         assert.equal(appendSwitchMock.mock.calls.length, 0);
+
+        // Case 4: explicit opt-out env allows DirectComposition video overlays
+        assert.equal(
+          DesktopPreReadyPlatform.shouldAppendWindowsDisableDCompVideoOverlaysSwitch(
+            { hasSwitch: () => false },
+            { PRISMUX_ALLOW_DCOMP_VIDEO_OVERLAYS: "1" },
+          ),
+          false,
+        );
       }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 

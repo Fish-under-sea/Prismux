@@ -108,16 +108,48 @@ export function AgyProgressRing({
 }
 
 /**
- * RGB flowing rotating circular ring indicator for in-progress steps.
+ * Pure GPU-composited RGB flowing rotating circular ring indicator for in-progress steps.
+ * Uses a single vector SVG ring rotating strictly on the compositor thread (`transform: rotate`)
+ * with zero `filter: blur(...)` or animated CSS `mask` RenderPasses to prevent Chromium/DWM flicker.
  */
 export function AgyRgbSpinRing() {
+  const gradId = useId();
   return (
     <span
       aria-hidden="true"
       data-agy-step-indicator="in_progress"
       data-agy-rgb-ring="1"
       className="pmx-todo-rgb-ring"
-    />
+    >
+      <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" className="pmx-todo-rgb-ring-svg">
+        <defs>
+          <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#ff4d8d" />
+            <stop offset="28%" stopColor="#ffb830" />
+            <stop offset="56%" stopColor="#34e89e" />
+            <stop offset="80%" stopColor="#38bdf8" />
+            <stop offset="100%" stopColor="#a855f7" />
+          </linearGradient>
+        </defs>
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          stroke={`url(#${gradId})`}
+          strokeWidth="1.9"
+          strokeOpacity="0.28"
+        />
+        <circle
+          cx="8"
+          cy="8"
+          r="6"
+          stroke={`url(#${gradId})`}
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeDasharray="24 14"
+        />
+      </svg>
+    </span>
   );
 }
 

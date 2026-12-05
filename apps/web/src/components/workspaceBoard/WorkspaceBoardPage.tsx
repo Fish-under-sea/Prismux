@@ -197,7 +197,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
         hasPendingBackgroundTasks: thread.pendingBackgroundTasks.length > 0,
         pullRequestsCount: thread.pullRequests.length,
         latestRunStatus: thread.latestRun?.status ?? null,
-        latestRunId: thread.latestRun?.id ?? null,
+        latestRunId: thread.latestRun?.runId ?? null,
         isProtectedChief: isChiefWorkspaceProject(project),
       });
     }

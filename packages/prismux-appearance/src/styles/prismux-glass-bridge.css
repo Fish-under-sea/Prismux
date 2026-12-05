@@ -2220,6 +2220,9 @@ html[data-pmx-glass="1"][data-theme-id][data-pmx-zone-overview-panel-mode="solid
   z-index: 0;
   pointer-events: none;
   display: none;
+  contain: strict;
+  transform: translateZ(0);
+  backface-visibility: hidden;
   background-color: var(--pmx-native-frame-bg, var(--sidebar, #fafafa));
   background-image: none;
   -webkit-backdrop-filter: none;

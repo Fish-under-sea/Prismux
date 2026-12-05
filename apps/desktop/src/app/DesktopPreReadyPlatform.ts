@@ -21,6 +21,8 @@ import {
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 
 const WINDOWS_HEVC_DECODER_FEATURE = "PlatformHEVCDecoderSupport";
+export const WINDOWS_DISABLE_DCOMP_VIDEO_OVERLAYS_SWITCH =
+  "disable-direct-composition-video-overlays";
 export const DEFAULT_DISK_CACHE_SIZE_BYTES = 268_435_456;
 
 function parseFeatureListNames(value: string | null): ReadonlyArray<string> {
@@ -37,6 +39,16 @@ export function resolveWindowsEnableFeaturesSwitch(
   return trimmed.length === 0
     ? WINDOWS_HEVC_DECODER_FEATURE
     : `${trimmed},${WINDOWS_HEVC_DECODER_FEATURE}`;
+}
+
+export function shouldAppendWindowsDisableDCompVideoOverlaysSwitch(
+  commandLine: Pick<DesktopPreReadyCommandLineReader, "hasSwitch">,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (env["PRISMUX_ALLOW_DCOMP_VIDEO_OVERLAYS"] === "1") {
+    return false;
+  }
+  return !commandLine.hasSwitch(WINDOWS_DISABLE_DCOMP_VIDEO_OVERLAYS_SWITCH);
 }
 
 export function resolveDiskCacheSizeSwitch(existingDiskCacheSize: string | null): string | null {
@@ -233,6 +245,13 @@ export const make = Effect.gen(function* () {
       );
       if (nextEnableFeatures !== null) {
         Electron.app.commandLine.appendSwitch("enable-features", nextEnableFeatures);
+      }
+      // Prevent Windows DWM DirectComposition MPO video underlay promotion/demotion thrashing
+      // against full-window Liquid Glass backdrop-filter & SVG shell cutouts, which causes
+      // whole-window and video wallpaper flickering on 4K/high-FPS wallpapers while keeping
+      // full GPU hardware video decoding & ANGLE D3D11 compositing active.
+      if (shouldAppendWindowsDisableDCompVideoOverlaysSwitch(Electron.app.commandLine)) {
+        Electron.app.commandLine.appendSwitch(WINDOWS_DISABLE_DCOMP_VIDEO_OVERLAYS_SWITCH);
       }
     }
 
