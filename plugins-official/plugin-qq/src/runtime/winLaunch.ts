@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from "node:path";
 import type {
   NeroNetStatusProbe,
   QqAccountMismatchInfo,
@@ -87,11 +87,19 @@ export function resolveWinNodePathForNeroNet(
   if (existsSync(join(neronetWinDir, "node.exe"))) {
     return undefined;
   }
-  const base = basename(execPath).toLowerCase();
+  const base = win32.basename(execPath).toLowerCase();
   if (base === "node.exe" || base === "node") {
     return execPath;
   }
   return undefined;
+}
+
+function resolveMaybeWinPath(targetPath: string): string {
+  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(targetPath) ? win32.resolve(targetPath) : resolve(targetPath);
+}
+
+function dirnameMaybeWinPath(targetPath: string): string {
+  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(targetPath) ? win32.dirname(targetPath) : dirname(targetPath);
 }
 
 export function buildWinIsolatedDeploymentProfile(options: {
@@ -103,9 +111,9 @@ export function buildWinIsolatedDeploymentProfile(options: {
     schema: 1,
     mode: "portable",
     allowedComputerName: null,
-    qqExecutable: resolve(options.qqExecutable),
-    installRoot: dirname(resolve(options.neronetWinDir)),
-    homeRoot: dirname(resolve(options.neronetHomeDir)),
+    qqExecutable: resolveMaybeWinPath(options.qqExecutable),
+    installRoot: dirnameMaybeWinPath(resolveMaybeWinPath(options.neronetWinDir)),
+    homeRoot: dirnameMaybeWinPath(resolveMaybeWinPath(options.neronetHomeDir)),
     managementHosts: ["127.0.0.1", "::1", "localhost"]
   };
 }
