@@ -120,7 +120,44 @@
     FileWriteUTF16LE $R9 `$$rootTrim = $$instDir.TrimEnd('\')$\r$\n`
     FileWriteUTF16LE $R9 `$$rootSlash = $$rootTrim + '\'$\r$\n`
     FileWriteUTF16LE $R9 `$$tk = Join-Path $$env:SystemRoot 'System32\taskkill.exe'$\r$\n`
-    FileWriteUTF16LE $R9 `$$sysSkip = @('system','idle','explorer','csrss','wininit','winlogon','services','lsass','svchost','dwm','smss','lsm','fontdrvhost','ntoskrnl')$\r$\n`
+    FileWriteUTF16LE $R9 `$$sysSkip = @('system','idle','explorer','csrss','wininit','winlogon','services','lsass','svchost','dwm','smss','lsm','fontdrvhost','ntoskrnl','msmpeng','nissrv','securityhealthservice','searchindexer','searchprotocolhost','tiworker','trustedinstaller','audiodg','sihost','shellexperiencehost','startmenuexperiencehost','runtimebroker')$\r$\n`
+    FileWriteUTF16LE $R9 `$$pmxHelperStems = @('node','openconsole','conhost','wsl','wslhost','7z','7za','elevate')$\r$\n`
+    FileWriteUTF16LE $R9 `$$dataSlash = $$rootSlash + 'data\'$\r$\n`
+    FileWriteUTF16LE $R9 `function Test-IsInstallerStem([string]$$stem) {$\r$\n`
+    FileWriteUTF16LE $R9 `  if (-not $$stem) { return $$false }$\r$\n`
+    FileWriteUTF16LE $R9 `  return ($$stem -eq 'au_' -or $$stem.StartsWith('uninstall') -or $$stem.StartsWith('old-uninstaller') -or $$stem.StartsWith('prismux-setup'))$\r$\n`
+    FileWriteUTF16LE $R9 `}$\r$\n`
+    FileWriteUTF16LE $R9 `function Test-InsidePortableData([string]$$path) {$\r$\n`
+    FileWriteUTF16LE $R9 `  if (-not $$path) { return $$false }$\r$\n`
+    FileWriteUTF16LE $R9 `  return $$path.StartsWith($$dataSlash, [System.StringComparison]::OrdinalIgnoreCase) -or $$path.Equals(($$rootSlash + 'data'), [System.StringComparison]::OrdinalIgnoreCase)$\r$\n`
+    FileWriteUTF16LE $R9 `}$\r$\n`
+    FileWriteUTF16LE $R9 `function Clear-ReadOnlyAttr([string]$$path) {$\r$\n`
+    FileWriteUTF16LE $R9 `  try {$\r$\n`
+    FileWriteUTF16LE $R9 `    $$attr = [IO.File]::GetAttributes($$path)$\r$\n`
+    FileWriteUTF16LE $R9 `    if ($$attr -band [IO.FileAttributes]::ReadOnly) {$\r$\n`
+    FileWriteUTF16LE $R9 `      [IO.File]::SetAttributes($$path, ($$attr -band (-bnot [IO.FileAttributes]::ReadOnly)))$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `  } catch {}$\r$\n`
+    FileWriteUTF16LE $R9 `}$\r$\n`
+    FileWriteUTF16LE $R9 `function Get-PmxLockCandidates {$\r$\n`
+    FileWriteUTF16LE $R9 `  $$seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)$\r$\n`
+    FileWriteUTF16LE $R9 `  $$list = New-Object 'System.Collections.Generic.List[string]'$\r$\n`
+    FileWriteUTF16LE $R9 `  $$priority = @($$appExeName,'Prismux.exe','Uninstall Prismux.exe','resources\app.asar','resources\server.asar','resources\resource-monitor\prismux-resource-monitor.exe','resources\native\sqlite-vec\vec0.dll','resources\tools\7za.exe','resources\tools\7z.dll','resources\elevate.exe','ffmpeg.dll')$\r$\n`
+    FileWriteUTF16LE $R9 `  foreach ($$rel in $$priority) {$\r$\n`
+    FileWriteUTF16LE $R9 `    $$p = Join-Path $$rootSlash $$rel$\r$\n`
+    FileWriteUTF16LE $R9 `    if ((Test-Path -LiteralPath $$p -PathType Leaf) -and $$seen.Add($$p)) { $$list.Add($$p) }$\r$\n`
+    FileWriteUTF16LE $R9 `  }$\r$\n`
+    FileWriteUTF16LE $R9 `  if (Test-Path -LiteralPath $$rootTrim -PathType Container) {$\r$\n`
+    FileWriteUTF16LE $R9 `    $$exts = @('.exe','.dll','.node','.asar','.pak','.bin','.dat','.wasm')$\r$\n`
+    FileWriteUTF16LE $R9 `    foreach ($$fi in (Get-ChildItem -LiteralPath $$rootTrim -Recurse -File -Force -ErrorAction SilentlyContinue)) {$\r$\n`
+    FileWriteUTF16LE $R9 `      if (Test-InsidePortableData $$fi.FullName) { continue }$\r$\n`
+    FileWriteUTF16LE $R9 `      if ($$exts -contains $$fi.Extension.ToLowerInvariant()) {$\r$\n`
+    FileWriteUTF16LE $R9 `        if ($$seen.Add($$fi.FullName)) { $$list.Add($$fi.FullName) }$\r$\n`
+    FileWriteUTF16LE $R9 `      }$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `  }$\r$\n`
+    FileWriteUTF16LE $R9 `  return $$list.ToArray()$\r$\n`
+    FileWriteUTF16LE $R9 `}$\r$\n`
     FileWriteUTF16LE $R9 `function Test-RefInstDir([string]$$txt) {$\r$\n`
     FileWriteUTF16LE $R9 `  if (-not $$txt) { return $$false }$\r$\n`
     FileWriteUTF16LE $R9 `  if ($$txt.IndexOf($$rootSlash, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $$true }$\r$\n`
@@ -150,10 +187,37 @@
     FileWriteUTF16LE $R9 `    if ($$id -le 4 -or $$exclude.Contains($$id)) { continue }$\r$\n`
     FileWriteUTF16LE $R9 `    $$stem = if ($$p.Name) { [IO.Path]::GetFileNameWithoutExtension($$p.Name).ToLowerInvariant() } else { '' }$\r$\n`
     FileWriteUTF16LE $R9 `    if ($$sysSkip -contains $$stem) { continue }$\r$\n`
-    FileWriteUTF16LE $R9 `    if ($$stem -eq 'au_' -or $$stem.StartsWith('uninstall') -or $$stem.StartsWith('old-uninstaller') -or $$stem.StartsWith('prismux-setup')) { continue }$\r$\n`
+    FileWriteUTF16LE $R9 `    if (Test-IsInstallerStem $$stem) { continue }$\r$\n`
     FileWriteUTF16LE $R9 `    $$exeMatch = $$p.ExecutablePath -and $$p.ExecutablePath.StartsWith($$rootSlash, [System.StringComparison]::OrdinalIgnoreCase)$\r$\n`
     FileWriteUTF16LE $R9 `    $$cmdMatch = Test-RefInstDir $$p.CommandLine$\r$\n`
     FileWriteUTF16LE $R9 `    if ($$exeMatch -or $$cmdMatch) { $$targets += $$p }$\r$\n`
+    FileWriteUTF16LE $R9 `  }$\r$\n`
+    FileWriteUTF16LE $R9 `  if ($$targets.Count -gt 0) {$\r$\n`
+    FileWriteUTF16LE $R9 `    $$byParent = @{}$\r$\n`
+    FileWriteUTF16LE $R9 `    foreach ($$p in $$all) {$\r$\n`
+    FileWriteUTF16LE $R9 `      $$ppid = [int]$$p.ParentProcessId$\r$\n`
+    FileWriteUTF16LE $R9 `      if (-not $$byParent.ContainsKey($$ppid)) { $$byParent[$$ppid] = New-Object 'System.Collections.Generic.List[object]' }$\r$\n`
+    FileWriteUTF16LE $R9 `      $$byParent[$$ppid].Add($$p)$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `    $$seenIds = New-Object 'System.Collections.Generic.HashSet[int]'$\r$\n`
+    FileWriteUTF16LE $R9 `    $$queue = New-Object 'System.Collections.Generic.Queue[int]'$\r$\n`
+    FileWriteUTF16LE $R9 `    foreach ($$t in $$targets) {$\r$\n`
+    FileWriteUTF16LE $R9 `      $$tid = [int]$$t.ProcessId$\r$\n`
+    FileWriteUTF16LE $R9 `      if ($$seenIds.Add($$tid)) { $$queue.Enqueue($$tid) }$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `    while ($$queue.Count -gt 0) {$\r$\n`
+    FileWriteUTF16LE $R9 `      $$cur = $$queue.Dequeue()$\r$\n`
+    FileWriteUTF16LE $R9 `      if (-not $$byParent.ContainsKey($$cur)) { continue }$\r$\n`
+    FileWriteUTF16LE $R9 `      foreach ($$ch in $$byParent[$$cur]) {$\r$\n`
+    FileWriteUTF16LE $R9 `        $$cid = [int]$$ch.ProcessId$\r$\n`
+    FileWriteUTF16LE $R9 `        if ($$cid -le 4 -or $$exclude.Contains($$cid) -or $$seenIds.Contains($$cid)) { continue }$\r$\n`
+    FileWriteUTF16LE $R9 `        $$cstem = if ($$ch.Name) { [IO.Path]::GetFileNameWithoutExtension($$ch.Name).ToLowerInvariant() } else { '' }$\r$\n`
+    FileWriteUTF16LE $R9 `        if (($$sysSkip -contains $$cstem) -or (Test-IsInstallerStem $$cstem)) { continue }$\r$\n`
+    FileWriteUTF16LE $R9 `        [void]$$seenIds.Add($$cid)$\r$\n`
+    FileWriteUTF16LE $R9 `        $$targets += $$ch$\r$\n`
+    FileWriteUTF16LE $R9 `        $$queue.Enqueue($$cid)$\r$\n`
+    FileWriteUTF16LE $R9 `      }$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
     FileWriteUTF16LE $R9 `  }$\r$\n`
     FileWriteUTF16LE $R9 `  return @{ All = $$all; ParentPid = $$parentPid; ParentInside = $$parentInside; Exclude = $$exclude; Targets = $$targets }$\r$\n`
     FileWriteUTF16LE $R9 `}$\r$\n`
@@ -248,48 +312,95 @@
     FileWriteUTF16LE $R9 `  Add-PmxLog '  [进程关闭] 仍有受保护或顽固进程未能退出。' '  [處理程序關閉] 仍有頑固處理程序未能結束。' '  [close] Timed out waiting for Prismux processes to exit.'$\r$\n`
     FileWriteUTF16LE $R9 `  Flush-PmxLog; exit 1$\r$\n`
     FileWriteUTF16LE $R9 `}$\r$\n`
+    FileWriteUTF16LE $R9 `function Stop-PmxLockers([string[]]$$lockedPaths, [System.Collections.Generic.HashSet[int]]$$loggedPids) {$\r$\n`
+    FileWriteUTF16LE $R9 `  if (-not $$lockedPaths -or $$lockedPaths.Count -eq 0) { return }$\r$\n`
+    FileWriteUTF16LE $R9 `  if (-not (Ensure-PmxRmLockType)) { return }$\r$\n`
+    FileWriteUTF16LE $R9 `  $$batch = if ($$lockedPaths.Count -gt 64) { $$lockedPaths[0..63] } else { $$lockedPaths }$\r$\n`
+    FileWriteUTF16LE $R9 `  $$lockers = [PmxRmLock]::GetLockers([string[]]$$batch)$\r$\n`
+    FileWriteUTF16LE $R9 `  if ($$lockers.Count -eq 0) { return }$\r$\n`
+    FileWriteUTF16LE $R9 `  $$curSnap = Get-PmxSnapshot$\r$\n`
+    FileWriteUTF16LE $R9 `  $$byPid = @{}; foreach ($$pr in $$curSnap.All) { $$byPid[[int]$$pr.ProcessId] = $$pr }$\r$\n`
+    FileWriteUTF16LE $R9 `  foreach ($$entry in ($$lockers | Select-Object -Unique)) {$\r$\n`
+    FileWriteUTF16LE $R9 `    $$parts = $$entry.Split('|', 2)$\r$\n`
+    FileWriteUTF16LE $R9 `    $$lpid = 0; [void][int]::TryParse($$parts[0], [ref]$$lpid)$\r$\n`
+    FileWriteUTF16LE $R9 `    $$lname = if ($$parts.Length -gt 1 -and $$parts[1]) { $$parts[1] } else { 'unknown' }$\r$\n`
+    FileWriteUTF16LE $R9 `    if ($$loggedPids.Add($$lpid)) {$\r$\n`
+    FileWriteUTF16LE $R9 `      Add-PmxLog ("  [文件锁] Restart Manager 检测到占用进程: " + $$lname + " (PID " + $$lpid + ")") ("  [檔案鎖] Restart Manager 偵測到佔用處理程序: " + $$lname + " (PID " + $$lpid + ")") ("  [lock] Restart Manager found locker: " + $$lname + " (PID " + $$lpid + ")")$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `    if ($$lpid -le 4 -or $$curSnap.Exclude.Contains($$lpid)) { continue }$\r$\n`
+    FileWriteUTF16LE $R9 `    $$lproc = $$byPid[$$lpid]$\r$\n`
+    FileWriteUTF16LE $R9 `    $$lstem = if ($$lproc -and $$lproc.Name) { [IO.Path]::GetFileNameWithoutExtension($$lproc.Name).ToLowerInvariant() } else { '' }$\r$\n`
+    FileWriteUTF16LE $R9 `    if (($$sysSkip -contains $$lstem) -or (Test-IsInstallerStem $$lstem)) { continue }$\r$\n`
+    FileWriteUTF16LE $R9 `    $$loadsInstModule = $$false$\r$\n`
+    FileWriteUTF16LE $R9 `    try {$\r$\n`
+    FileWriteUTF16LE $R9 `      $$gp = Get-Process -Id $$lpid -ErrorAction Stop$\r$\n`
+    FileWriteUTF16LE $R9 `      foreach ($$m in $$gp.Modules) {$\r$\n`
+    FileWriteUTF16LE $R9 `        if ($$m.FileName -and $$m.FileName.StartsWith($$rootSlash, [System.StringComparison]::OrdinalIgnoreCase)) { $$loadsInstModule = $$true; break }$\r$\n`
+    FileWriteUTF16LE $R9 `      }$\r$\n`
+    FileWriteUTF16LE $R9 `    } catch {}$\r$\n`
+    FileWriteUTF16LE $R9 `    $$isPmxOwned = ($$lstem -eq 'prismux' -or $$lstem.StartsWith('prismux-') -or ($$pmxHelperStems -contains $$lstem) -or $$loadsInstModule -or ($$lproc -and (($$lproc.ExecutablePath -and $$lproc.ExecutablePath.StartsWith($$rootSlash, [System.StringComparison]::OrdinalIgnoreCase)) -or (Test-RefInstDir $$lproc.CommandLine))))$\r$\n`
+    FileWriteUTF16LE $R9 `    if ($$isPmxOwned) { Stop-PmxTree $$lpid $$lname }$\r$\n`
+    FileWriteUTF16LE $R9 `  }$\r$\n`
+    FileWriteUTF16LE $R9 `}$\r$\n`
     FileWriteUTF16LE $R9 `if ($$Action -eq 'drain') {$\r$\n`
     FileWriteUTF16LE $R9 `  $$snap = Get-PmxSnapshot$\r$\n`
     FileWriteUTF16LE $R9 `  foreach ($$x in $$snap.Targets) { Stop-PmxTree ([int]$$x.ProcessId) ($$x.Name) }$\r$\n`
-    FileWriteUTF16LE $R9 `  $$chk = @($$appExeName,'Prismux.exe','resources\app.asar','resources\server.asar','resources\resource-monitor\prismux-resource-monitor.exe','ffmpeg.dll') | Select-Object -Unique$\r$\n`
-    FileWriteUTF16LE $R9 `  $$rmLogged = $$false$\r$\n`
-    FileWriteUTF16LE $R9 `  for ($$i = 0; $$i -lt 16; $$i++) {$\r$\n`
+    FileWriteUTF16LE $R9 `  $$loggedPids = New-Object 'System.Collections.Generic.HashSet[int]'$\r$\n`
+    FileWriteUTF16LE $R9 `  for ($$i = 0; $$i -lt 40; $$i++) {$\r$\n`
+    FileWriteUTF16LE $R9 `    $$chk = Get-PmxLockCandidates$\r$\n`
     FileWriteUTF16LE $R9 `    $$locked = @()$\r$\n`
-    FileWriteUTF16LE $R9 `    foreach ($$f in $$chk) {$\r$\n`
-    FileWriteUTF16LE $R9 `      $$p = Join-Path $$rootSlash $$f$\r$\n`
-    FileWriteUTF16LE $R9 `      if (Test-Path -LiteralPath $$p) {$\r$\n`
-    FileWriteUTF16LE $R9 `        try { $$fs = [IO.File]::Open($$p,'Open','Read','None'); $$fs.Close() } catch { $$locked += $$p }$\r$\n`
+    FileWriteUTF16LE $R9 `    foreach ($$p in $$chk) {$\r$\n`
+    FileWriteUTF16LE $R9 `      if (Test-Path -LiteralPath $$p -PathType Leaf) {$\r$\n`
+    FileWriteUTF16LE $R9 `        Clear-ReadOnlyAttr $$p$\r$\n`
+    FileWriteUTF16LE $R9 `        try { $$fs = [IO.File]::Open($$p,'Open','ReadWrite','None'); $$fs.Close() } catch { $$locked += $$p }$\r$\n`
     FileWriteUTF16LE $R9 `      }$\r$\n`
     FileWriteUTF16LE $R9 `    }$\r$\n`
     FileWriteUTF16LE $R9 `    if ($$locked.Count -eq 0) {$\r$\n`
-    FileWriteUTF16LE $R9 `      Add-PmxLog '  [句柄排空] 核心可执行文件与 ASAR 句柄已全部释放。' '  [控制碼排空] 核心執行檔與 ASAR 控制碼已全部釋放。' '  [drain] All core executable and ASAR file handles are free.'$\r$\n`
+    FileWriteUTF16LE $R9 `      Add-PmxLog '  [句柄排空] 安装目录内所有可执行文件、动态库与 ASAR 句柄已全部释放。' '  [控制碼排空] 安裝目錄內所有執行檔、動態庫與 ASAR 控制碼已全部釋放。' '  [drain] All executable, DLL, native addon, and ASAR file handles are free.'$\r$\n`
     FileWriteUTF16LE $R9 `      Flush-PmxLog; exit 0$\r$\n`
     FileWriteUTF16LE $R9 `    }$\r$\n`
-    FileWriteUTF16LE $R9 `    if (Ensure-PmxRmLockType) {$\r$\n`
-    FileWriteUTF16LE $R9 `      $$lockers = [PmxRmLock]::GetLockers([string[]]$$locked)$\r$\n`
-    FileWriteUTF16LE $R9 `      if ($$lockers.Count -gt 0) {$\r$\n`
-    FileWriteUTF16LE $R9 `        $$curSnap = Get-PmxSnapshot$\r$\n`
-    FileWriteUTF16LE $R9 `        $$byPid = @{}; foreach ($$pr in $$curSnap.All) { $$byPid[[int]$$pr.ProcessId] = $$pr }$\r$\n`
-    FileWriteUTF16LE $R9 `        foreach ($$entry in ($$lockers | Select-Object -Unique)) {$\r$\n`
-    FileWriteUTF16LE $R9 `          $$parts = $$entry.Split('|', 2)$\r$\n`
-    FileWriteUTF16LE $R9 `          $$lpid = 0; [void][int]::TryParse($$parts[0], [ref]$$lpid)$\r$\n`
-    FileWriteUTF16LE $R9 `          $$lname = if ($$parts.Length -gt 1 -and $$parts[1]) { $$parts[1] } else { 'unknown' }$\r$\n`
-    FileWriteUTF16LE $R9 `          if (-not $$rmLogged) {$\r$\n`
-    FileWriteUTF16LE $R9 `            Add-PmxLog ("  [文件锁] Restart Manager 检测到占用进程: " + $$lname + " (PID " + $$lpid + ")") ("  [檔案鎖] Restart Manager 偵測到佔用處理程序: " + $$lname + " (PID " + $$lpid + ")") ("  [lock] Restart Manager found locker: " + $$lname + " (PID " + $$lpid + ")")$\r$\n`
-    FileWriteUTF16LE $R9 `          }$\r$\n`
-    FileWriteUTF16LE $R9 `          if ($$lpid -le 4 -or $$curSnap.Exclude.Contains($$lpid)) { continue }$\r$\n`
-    FileWriteUTF16LE $R9 `          $$lproc = $$byPid[$$lpid]$\r$\n`
-    FileWriteUTF16LE $R9 `          $$lstem = if ($$lproc -and $$lproc.Name) { [IO.Path]::GetFileNameWithoutExtension($$lproc.Name).ToLowerInvariant() } else { '' }$\r$\n`
-    FileWriteUTF16LE $R9 `          if ($$sysSkip -contains $$lstem) { continue }$\r$\n`
-    FileWriteUTF16LE $R9 `          $$isPmxOwned = ($$lstem -eq 'prismux' -or $$lstem.StartsWith('prismux-') -or ($$lproc -and (($$lproc.ExecutablePath -and $$lproc.ExecutablePath.StartsWith($$rootSlash, [System.StringComparison]::OrdinalIgnoreCase)) -or (Test-RefInstDir $$lproc.CommandLine))))$\r$\n`
-    FileWriteUTF16LE $R9 `          if ($$isPmxOwned) { Stop-PmxTree $$lpid $$lname }$\r$\n`
-    FileWriteUTF16LE $R9 `        }$\r$\n`
-    FileWriteUTF16LE $R9 `        $$rmLogged = $$true$\r$\n`
-    FileWriteUTF16LE $R9 `      }$\r$\n`
-    FileWriteUTF16LE $R9 `    }$\r$\n`
-    FileWriteUTF16LE $R9 `    Start-Sleep -Milliseconds 200$\r$\n`
+    FileWriteUTF16LE $R9 `    $$curSnap = Get-PmxSnapshot$\r$\n`
+    FileWriteUTF16LE $R9 `    foreach ($$x in $$curSnap.Targets) { Stop-PmxTree ([int]$$x.ProcessId) ($$x.Name) }$\r$\n`
+    FileWriteUTF16LE $R9 `    Stop-PmxLockers ([string[]]$$locked) $$loggedPids$\r$\n`
+    FileWriteUTF16LE $R9 `    Start-Sleep -Milliseconds 250$\r$\n`
     FileWriteUTF16LE $R9 `  }$\r$\n`
     FileWriteUTF16LE $R9 `  Add-PmxLog '  [句柄排空] 排空检测完成，继续执行安装步骤。' '  [控制碼排空] 排空偵測完成，繼續執行安裝步驟。' '  [drain] Lock drain finished; proceeding.'$\r$\n`
+    FileWriteUTF16LE $R9 `  Flush-PmxLog; exit 0$\r$\n`
+    FileWriteUTF16LE $R9 `}$\r$\n`
+    FileWriteUTF16LE $R9 `if ($$Action -eq 'post-sweep') {$\r$\n`
+    FileWriteUTF16LE $R9 `  $$loggedPids = New-Object 'System.Collections.Generic.HashSet[int]'$\r$\n`
+    FileWriteUTF16LE $R9 `  for ($$i = 0; $$i -lt 24; $$i++) {$\r$\n`
+    FileWriteUTF16LE $R9 `    $$stubborn = @()$\r$\n`
+    FileWriteUTF16LE $R9 `    if (Test-Path -LiteralPath $$rootTrim -PathType Container) {$\r$\n`
+    FileWriteUTF16LE $R9 `      foreach ($$fi in (Get-ChildItem -LiteralPath $$rootTrim -Recurse -File -Force -ErrorAction SilentlyContinue)) {$\r$\n`
+    FileWriteUTF16LE $R9 `        if (Test-InsidePortableData $$fi.FullName) { continue }$\r$\n`
+    FileWriteUTF16LE $R9 `        Clear-ReadOnlyAttr $$fi.FullName$\r$\n`
+    FileWriteUTF16LE $R9 `        try { [IO.File]::Delete($$fi.FullName) } catch { $$stubborn += $$fi.FullName }$\r$\n`
+    FileWriteUTF16LE $R9 `      }$\r$\n`
+    FileWriteUTF16LE $R9 `      $$dirs = @(Get-ChildItem -LiteralPath $$rootTrim -Recurse -Directory -Force -ErrorAction SilentlyContinue | Sort-Object { $$_.FullName.Length } -Descending)$\r$\n`
+    FileWriteUTF16LE $R9 `      foreach ($$di in $$dirs) {$\r$\n`
+    FileWriteUTF16LE $R9 `        if (Test-InsidePortableData $$di.FullName) { continue }$\r$\n`
+    FileWriteUTF16LE $R9 `        try { [IO.Directory]::Delete($$di.FullName, $$false) } catch {}$\r$\n`
+    FileWriteUTF16LE $R9 `      }$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `    $$writable = $$false$\r$\n`
+    FileWriteUTF16LE $R9 `    if ($$stubborn.Count -eq 0) {$\r$\n`
+    FileWriteUTF16LE $R9 `      try {$\r$\n`
+    FileWriteUTF16LE $R9 `        if (-not (Test-Path -LiteralPath $$rootTrim -PathType Container)) { [void][IO.Directory]::CreateDirectory($$rootTrim) }$\r$\n`
+    FileWriteUTF16LE $R9 `        $$probe = Join-Path $$rootTrim '.pmx-write-probe'$\r$\n`
+    FileWriteUTF16LE $R9 `        [IO.File]::WriteAllText($$probe, 'ok')$\r$\n`
+    FileWriteUTF16LE $R9 `        [IO.File]::Delete($$probe)$\r$\n`
+    FileWriteUTF16LE $R9 `        $$writable = $$true$\r$\n`
+    FileWriteUTF16LE $R9 `      } catch { $$writable = $$false }$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `    if ($$stubborn.Count -eq 0 -and $$writable) {$\r$\n`
+    FileWriteUTF16LE $R9 `      Add-PmxLog '  [覆盖前校验] 安装目录已完全清空并确认可写，准备写入新版文件。' '  [覆寫前校驗] 安裝目錄已完全清空並確認可寫，準備寫入新版檔案。' '  [post-sweep] Install directory verified clean and writable for extraction.'$\r$\n`
+    FileWriteUTF16LE $R9 `      Flush-PmxLog; exit 0$\r$\n`
+    FileWriteUTF16LE $R9 `    }$\r$\n`
+    FileWriteUTF16LE $R9 `    if ($$stubborn.Count -gt 0) { Stop-PmxLockers ([string[]]$$stubborn) $$loggedPids }$\r$\n`
+    FileWriteUTF16LE $R9 `    Start-Sleep -Milliseconds 250$\r$\n`
+    FileWriteUTF16LE $R9 `  }$\r$\n`
+    FileWriteUTF16LE $R9 `  Add-PmxLog '  [覆盖前校验] 残留清理等待结束，继续执行文件解压。' '  [覆寫前校驗] 殘留清理等待結束，繼續執行檔案解壓。' '  [post-sweep] Post-sweep wait completed; proceeding to extraction.'$\r$\n`
     FileWriteUTF16LE $R9 `  Flush-PmxLog; exit 0$\r$\n`
     FileWriteUTF16LE $R9 `}$\r$\n`
     FileWriteUTF16LE $R9 `Flush-PmxLog; exit 0$\r$\n`
@@ -549,6 +660,9 @@
     Delete "$INSTDIR\resources\app-update.yml"
     Delete "$INSTDIR\resources\elevate.exe"
     RMDir /r "$INSTDIR\resources\prismux-daemon"
+    RMDir /r "$INSTDIR\resources\prismux-daemon-deps"
+    RMDir /r "$INSTDIR\resources\resource-monitor"
+    RMDir /r "$INSTDIR\resources\tools"
     RMDir /r "$INSTDIR\resources\native"
     RMDir /r "$INSTDIR\resources\windows-tools"
     RMDir /r "$INSTDIR\resources\wsl-runtime"
@@ -564,6 +678,11 @@
     ; 3. Obsolete / version-specific Electron runtime DLLs, paks, snapshots & renamed executables.
     RMDir /r "$INSTDIR\swiftshader"
     RMDir /r "$INSTDIR\locales"
+    Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    Delete "$INSTDIR\Prismux.exe"
+    Delete "$INSTDIR\Uninstall Prismux.exe"
+    Delete "$INSTDIR\chrome_elf.dll"
+    Delete "$INSTDIR\chrome_crashpad_handler.exe"
     Delete "$INSTDIR\d3dcompiler_47.dll"
     Delete "$INSTDIR\dxcompiler.dll"
     Delete "$INSTDIR\dxil.dll"
@@ -754,6 +873,11 @@
       nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action drain`
       Pop $R1
       !insertmacro PmxPrintUtf16Log "$PLUGINSDIR\pmx-step.log"
+      Call PrismuxSweepObsoleteInstDirFiles
+      Delete "$PLUGINSDIR\pmx-step.log"
+      nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\pmx-lock-helper.ps1" -Action post-sweep`
+      Pop $R1
+      !insertmacro PmxPrintUtf16Log "$PLUGINSDIR\pmx-step.log"
       System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_INSTALL_DIR", p 0)'
       System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_SELF_PID", p 0)'
       System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LOG_FILE", p 0)'
@@ -761,9 +885,10 @@
       System::Call 'kernel32::SetEnvironmentVariable(t "PRISMUX_LANG_ID", p 0)'
       Pop $R2
       Pop $R1
+    ${Else}
+      Call PrismuxSweepObsoleteInstDirFiles
     ${EndIf}
 
-    Call PrismuxSweepObsoleteInstDirFiles
     Call PrismuxCleanupLegacyRegistryAndShortcuts
   !macroend
 
