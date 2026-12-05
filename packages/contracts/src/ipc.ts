@@ -1338,6 +1338,7 @@ export interface DesktopShellBridge {
 
 export interface PrismuxDesktopBridge {
   getDaemonInfo: () => Promise<PrismuxDaemonInfo>;
+  onDaemonReady?: (listener: (info: PrismuxDaemonInfo) => void) => () => void;
   getWindowOcclusion: () => Promise<PrismuxWindowOcclusion>;
   onWindowOcclusionChange: (listener: (payload: PrismuxWindowOcclusion) => void) => () => void;
   pickWallpaperFiles: () => Promise<string[]>;
@@ -1390,6 +1391,7 @@ export interface DesktopBridge {
   /** False when the OS turned off middle-click PRIMARY paste (`gtk-enable-primary-paste`). */
   getPrimaryPasteEnabled?: () => boolean;
   getLocalEnvironmentBootstraps: () => readonly DesktopEnvironmentBootstrap[];
+  onLocalEnvironmentBootstrapsChange?: (listener: () => void) => () => void;
   getLocalEnvironmentEnabled: () => boolean;
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
   /** The environment ID recorded in this app's T3 home, such as its own machine's background service. */

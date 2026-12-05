@@ -321,8 +321,16 @@ const startLocalBackend = Effect.gen(function* () {
   const daemonCoreHttpUrl = PrismuxDaemonService.normalizeCoreHttpUrl(
     backendConfig.httpBaseUrl.href,
   );
-  // Exchange the unsigned desktop bootstrap credential for a signed session access_token before
-  // starting the daemon (this also pre-warms the cached bearer token for the renderer).
+  // Start Prismux Daemon immediately in parallel with the primary backend so wallpaper &
+  // appearance endpoints become ready without blocking ~4s on primary server OAuth bootstrap.
+  yield* Effect.forkScoped(
+    prismuxDaemon.start({
+      coreUrl: daemonCoreUrl,
+      coreHttpUrl: daemonCoreHttpUrl,
+    }),
+  );
+  // In parallel, exchange the unsigned desktop bootstrap credential for a signed session
+  // access_token (also pre-warming the renderer bearer token cache) and push it to the daemon.
   yield* Effect.forkScoped(
     Effect.gen(function* () {
       const signedBearerToken = yield* localEnvironmentAuth.getBearerToken.pipe(
@@ -330,7 +338,7 @@ const startLocalBackend = Effect.gen(function* () {
         Effect.matchEffect({
           onFailure: (error) =>
             logBootstrapWarning(
-              "bootstrap failed to obtain signed bearer token for prismux daemon; starting daemon without coreToken",
+              "bootstrap failed to obtain signed bearer token for prismux daemon; continuing without coreToken",
               {
                 error: error instanceof Error ? error.message : String(error),
               },
@@ -341,11 +349,9 @@ const startLocalBackend = Effect.gen(function* () {
           },
         }),
       );
-      yield* prismuxDaemon.start({
-        coreUrl: daemonCoreUrl,
-        coreHttpUrl: daemonCoreHttpUrl,
-        ...(signedBearerToken ? { coreToken: signedBearerToken } : {}),
-      });
+      if (signedBearerToken !== undefined && prismuxDaemon.setCoreToken !== undefined) {
+        yield* prismuxDaemon.setCoreToken(signedBearerToken);
+      }
     }),
   );
   yield* Effect.forkScoped(restartOnFeatureFlagChange(primaryBackend));
@@ -366,6 +372,11 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   );
   if (settings.localEnvironmentEnabled && (!backendStarted || (yield* Ref.get(state.quitting)))) {
     return;
+  }
+
+  // Kick off WSL reconcile as early as possible in parallel with window creation & snapshots.
+  if (settings.localEnvironmentEnabled) {
+    yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
   }
 
   yield* snapShot.initialize;
@@ -403,7 +414,6 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     yield* desktopWindow.ensureMain;
   }
   yield* startAppActivation;
-  yield* Effect.forkScoped((yield* DesktopWslBackend.DesktopWslBackend).reconcile);
 });
 
 const configurePrismuxSystemTray = Effect.gen(function* () {

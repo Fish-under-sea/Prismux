@@ -40,6 +40,8 @@ export const GET_SYSTEM_LOCALE_CHANNEL = "desktop:get-system-locale";
 export const GET_PREFERRED_SYSTEM_LANGUAGES_CHANNEL = "desktop:get-preferred-system-languages";
 export const GET_PRIMARY_PASTE_ENABLED_CHANNEL = "desktop:get-primary-paste-enabled";
 export const GET_LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANNEL = "desktop:get-local-environment-bootstraps";
+export const LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL =
+  "desktop:local-environment-bootstraps-changed";
 export const GET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL = "desktop:get-local-environment-enabled";
 export const SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL = "desktop:set-local-environment-enabled";
 export const GET_HOST_ENVIRONMENT_ID_CHANNEL = "desktop:get-host-environment-id";
@@ -162,6 +164,7 @@ export const SHELL_SAVE_FILE_AS_CHANNEL = "desktop:shell-save-file-as";
 export const SHELL_SHOW_ITEM_IN_FOLDER_CHANNEL = "desktop:shell-show-item-in-folder";
 
 export const PRISMUX_GET_DAEMON_INFO_CHANNEL = "desktop:prismux:get-daemon-info";
+export const PRISMUX_DAEMON_READY_CHANNEL = "desktop:prismux:daemon-ready";
 export const PRISMUX_GET_WINDOW_OCCLUSION_CHANNEL = "desktop:prismux:get-window-occlusion";
 export const PRISMUX_WINDOW_OCCLUSION_CHANNEL = "desktop:prismux:window-occlusion";
 export const PRISMUX_PICK_WALLPAPER_FILES_CHANNEL = "desktop:prismux:pick-wallpaper-files";

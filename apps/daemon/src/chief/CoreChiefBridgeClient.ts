@@ -213,13 +213,17 @@ export function deriveLoopbackCoreHttpUrl(
  */
 export class CoreChiefBridgeClient {
   private readonly baseUrl: string | null;
-  private readonly token: string;
+  private token: string;
   private readonly fetchFn: typeof fetch;
 
   constructor(options: CoreChiefBridgeClientOptions) {
     this.baseUrl = deriveLoopbackCoreHttpUrl(options.coreHttpUrl, options.coreUrl);
     this.token = typeof options.coreToken === "string" ? options.coreToken.trim() : "";
     this.fetchFn = options.fetchImpl ?? globalThis.fetch;
+  }
+
+  setToken(token: string): void {
+    this.token = token.trim();
   }
 
   isConfigured(): boolean {

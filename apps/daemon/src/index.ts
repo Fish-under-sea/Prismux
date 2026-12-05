@@ -811,6 +811,7 @@ export class PrismuxDaemon {
       dispatchHub: this.dispatchHub,
       startedAt: daemonStartedAt,
       onRequestShutdown: options.onShutdownRequested,
+      onUpdateCoreToken: (coreToken) => this.updateCoreToken(coreToken),
     });
   }
 
@@ -1117,6 +1118,26 @@ export class PrismuxDaemon {
 
     this.inflightChiefSyncPromise = run;
     return run;
+  }
+
+  updateCoreToken(coreToken: string): void {
+    const trimmed = coreToken.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    this.coreChiefBridge.setToken(trimmed);
+    this.diagnosticsService.setCoreToken(trimmed);
+    if (this.coreRpcClient !== undefined) {
+      this.coreRpcClient.setAuthToken(trimmed);
+      if (!this.coreRpcClient.isConnected()) {
+        if (this.coreConnectRetryTimer !== undefined) {
+          clearTimeout(this.coreConnectRetryTimer);
+          this.coreConnectRetryTimer = undefined;
+        }
+        this.coreHandshakeWarningLogged = false;
+        this.startCoreConnectLoop();
+      }
+    }
   }
 
   private handleNonRetryableCoreHandshakeError(error: CoreRpcHandshakeError): void {

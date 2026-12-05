@@ -1632,6 +1632,16 @@ export class PrismuxDaemonClient {
     return { ...this.cachedInfo };
   }
 
+  seedConnectionInfo(info: DaemonConnectionInfo): DaemonConnectionInfo {
+    const normalized: DaemonConnectionInfo = {
+      baseUrl: typeof info.baseUrl === "string" ? normalizeBaseUrl(info.baseUrl) : "",
+      token: typeof info.token === "string" ? info.token : "",
+      ready: Boolean(info.ready && info.baseUrl),
+    };
+    this.cachedInfo = normalized;
+    return { ...normalized };
+  }
+
   async getConnectionInfo(forceRefresh = false): Promise<DaemonConnectionInfo> {
     if (!forceRefresh && this.cachedInfo.ready && this.cachedInfo.baseUrl.length > 0) {
       return { ...this.cachedInfo };

@@ -867,6 +867,15 @@ export class ServiceDiagnosticsService {
     return canonical;
   }
 
+  setCoreToken(token: string): void {
+    const trimmed = token.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    this.opts.coreToken = trimmed;
+    this.clearCache();
+  }
+
   clearCache(): void {
     this.generation += 1;
     this.cachedReports.clear();

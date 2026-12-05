@@ -34,6 +34,8 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as IpcChannels from "../ipc/channels.ts";
 import { m } from "../i18n/messages.ts";
 
 const { logWarning: logBackendPoolWarning } =
@@ -123,8 +125,16 @@ export const layer = Layer.effect(
     const desktopWindow = yield* DesktopWindow.DesktopWindow;
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
+    const electronWindowOption = yield* Effect.serviceOption(ElectronWindow.ElectronWindow);
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
     const { primaryBackendStartup } = yield* DesktopState.DesktopState;
+    const notifyLocalBootstrapsChanged = Option.match(electronWindowOption, {
+      onNone: () => Effect.void,
+      onSome: (window) =>
+        window
+          .sendAll(IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL)
+          .pipe(Effect.ignoreCause),
+    });
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
     const factoryContext = yield* Effect.context<BackendInstanceFactoryRequirements>();
@@ -231,6 +241,7 @@ export const layer = Layer.effect(
           Effect.andThen(desktopWindow.handleBackendReady(httpBaseUrl)),
           // Only once the main window exists, so the recovery window never closes into nothing.
           Effect.andThen(SubscriptionRef.set(primaryBackendStartup, { _tag: "Ready" })),
+          Effect.andThen(notifyLocalBootstrapsChanged),
           Effect.catch((error) =>
             logBackendPoolWarning("failed to open main window after backend readiness", {
               error: error.message,
@@ -242,6 +253,7 @@ export const layer = Layer.effect(
       onShutdown: () =>
         FiberHandle.clear(updateMarkerWait).pipe(
           Effect.andThen(desktopWindow.handleBackendNotReady),
+          Effect.andThen(notifyLocalBootstrapsChanged),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
       onStateDirOwned: () =>
@@ -293,16 +305,27 @@ export const layer = Layer.effect(
             return Effect.gen(function* () {
               // Provide the child Scope last so the captured pool Scope cannot shadow it and orphan stop/restart finalizers.
               const instanceScope = yield* Scope.fork(layerScope, "sequential");
-              const instance = yield* DesktopBackendManager.makeBackendInstance(spec).pipe(
-                Scope.provide(instanceScope),
-                Effect.provide(factoryContext),
-              );
+              const instrumentedSpec: BackendInstanceSpec = {
+                ...spec,
+                onReady: (httpBaseUrl, pid) =>
+                  (spec.onReady?.(httpBaseUrl, pid) ?? Effect.void).pipe(
+                    Effect.andThen(notifyLocalBootstrapsChanged),
+                  ),
+                onShutdown: () =>
+                  (spec.onShutdown?.() ?? Effect.void).pipe(
+                    Effect.andThen(notifyLocalBootstrapsChanged),
+                  ),
+              };
+              const instance = yield* DesktopBackendManager.makeBackendInstance(
+                instrumentedSpec,
+              ).pipe(Scope.provide(instanceScope), Effect.provide(factoryContext));
               const next = new Map(current);
               next.set(spec.id, {
                 _tag: "Active",
                 instance,
                 scope: Option.some(instanceScope),
               });
+              yield* notifyLocalBootstrapsChanged;
               return [
                 { _tag: "Registered", instance } as const,
                 next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
@@ -365,7 +388,11 @@ export const layer = Layer.effect(
           undefined,
           next as ReadonlyMap<BackendInstanceId, RegisteredInstance>,
         ] as const);
-      }).pipe(Effect.andThen(Deferred.succeed(done, undefined)), Effect.asVoid);
+      }).pipe(
+        Effect.andThen(notifyLocalBootstrapsChanged),
+        Effect.andThen(Deferred.succeed(done, undefined)),
+        Effect.asVoid,
+      );
       yield* Option.match(action.entry.scope, {
         onNone: () => Effect.void,
         onSome: (scope) => Scope.close(scope, Exit.void).pipe(Effect.ignore),

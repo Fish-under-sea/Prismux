@@ -158,6 +158,32 @@ describe("getLocalEnvironmentBootstraps", () => {
     }).pipe(Effect.provide(bootstrapsLayer([retryingInstance])));
   });
 
+  it.effect("keeps a booting secondary WSL backend pending (null URLs) until probeReadiness marks it ready", () => {
+    const bootingWslInstance: DesktopBackendManager.DesktopBackendInstance = {
+      ...defaultWslInstance,
+      snapshot: Effect.succeed({
+        desiredRunning: true,
+        ready: false,
+        activePid: Option.some(456),
+        restartAttempt: 0,
+        restartScheduled: false,
+      }),
+    };
+
+    return Effect.gen(function* () {
+      const result = yield* getLocalEnvironmentBootstraps.handler();
+      assert.deepEqual(result, [
+        {
+          id: "wsl:default",
+          label: "WSL (Ubuntu)",
+          runningDistro: "Ubuntu",
+          httpBaseUrl: null,
+          wsBaseUrl: null,
+        },
+      ]);
+    }).pipe(Effect.provide(bootstrapsLayer([bootingWslInstance])));
+  });
+
   it.effect("omits a bounded transient bootstrap after retries stop", () => {
     const stoppedInstance: DesktopBackendManager.DesktopBackendInstance = {
       ...defaultWslInstance,

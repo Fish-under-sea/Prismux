@@ -189,7 +189,7 @@ export const PrismuxWallpaperBackdrop = memo(function PrismuxWallpaperBackdrop()
     };
 
     if (daemonInfo.ready) {
-      scheduleNext();
+      triggerRefresh();
     }
 
     const onWake = () => {

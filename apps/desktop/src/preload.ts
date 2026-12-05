@@ -7,6 +7,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   DesktopPreviewTabState,
   DesktopSnapShotEvent,
+  PrismuxDaemonInfo,
   PrismuxTrayActionPayload,
   PrismuxWindowOcclusion,
 } from "@prismux/core-contracts";
@@ -159,6 +160,10 @@ function invalidateLocalEnvironmentBootstrapsCache(): void {
   cachedLocalEnvironmentBootstrapsAt = 0;
 }
 
+ipcRenderer.on(IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL, () => {
+  invalidateLocalEnvironmentBootstrapsCache();
+});
+
 let cachedWindowFullscreenState =
   readBootstrapSyncChannel(IpcChannels.GET_WINDOW_FULLSCREEN_STATE_CHANNEL) === true;
 
@@ -243,6 +248,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     >;
     cachedLocalEnvironmentBootstrapsAt = monotonicNowMs();
     return cachedLocalEnvironmentBootstraps;
+  },
+  onLocalEnvironmentBootstrapsChange: (listener) => {
+    const wrappedListener = () => {
+      invalidateLocalEnvironmentBootstrapsCache();
+      listener();
+    };
+    ipcRenderer.on(IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(
+        IpcChannels.LOCAL_ENVIRONMENT_BOOTSTRAPS_CHANGED_CHANNEL,
+        wrappedListener,
+      );
+    };
   },
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
@@ -706,6 +724,23 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   prismux: {
     getDaemonInfo: () => ipcRenderer.invoke(IpcChannels.PRISMUX_GET_DAEMON_INFO_CHANNEL),
+    onDaemonReady: (listener) => {
+      const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {
+        if (
+          typeof payload !== "object" ||
+          payload === null ||
+          typeof (payload as { baseUrl?: unknown }).baseUrl !== "string" ||
+          typeof (payload as { token?: unknown }).token !== "string" ||
+          typeof (payload as { ready?: unknown }).ready !== "boolean"
+        ) {
+          return;
+        }
+        listener(payload as PrismuxDaemonInfo);
+      };
+      ipcRenderer.on(IpcChannels.PRISMUX_DAEMON_READY_CHANNEL, wrappedListener);
+      return () =>
+        ipcRenderer.removeListener(IpcChannels.PRISMUX_DAEMON_READY_CHANNEL, wrappedListener);
+    },
     getWindowOcclusion: () => ipcRenderer.invoke(IpcChannels.PRISMUX_GET_WINDOW_OCCLUSION_CHANNEL),
     onWindowOcclusionChange: (listener) => {
       const wrappedListener = (_event: Electron.IpcRendererEvent, payload: unknown) => {

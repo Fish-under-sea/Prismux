@@ -206,6 +206,7 @@ const PrismuxChiefSlotContext = createContext<PrismuxChiefSlotSlice | null>(null
 
 const APPEARANCE_STORAGE_KEY = "prismux.appearance.v1";
 const WALLPAPER_STORAGE_KEY = "prismux.wallpaper.settings.v1";
+const ACTIVE_WALLPAPER_ITEM_STORAGE_KEY = "prismux.wallpaper.activeItem.v1";
 const DAEMON_SAVE_DEBOUNCE_MS = 320;
 
 const VALID_USER_PROP_TYPES = new Set<UserPropType>([
@@ -318,6 +319,67 @@ function mapDaemonWallpaperItem(
     ...(dto.webLiveSupported !== undefined ? { webLiveSupported: dto.webLiveSupported } : {}),
     ...(dto.fileSize !== undefined ? { fileSize: dto.fileSize } : {}),
     ...(dto.mtimeMs !== undefined ? { mtimeMs: dto.mtimeMs } : {}),
+  };
+}
+
+function isCacheableActiveWallpaperItem(item: WallpaperItem): boolean {
+  if (!item.id || item.source === "builtin") return false;
+  if (item.mediaUrl?.startsWith("blob:") || item.mediaUrl?.startsWith("data:")) return false;
+  return true;
+}
+
+function rehydrateCachedWallpaperItem(
+  raw: unknown,
+  daemon: PrismuxDaemonClient,
+): WallpaperItem | null {
+  if (!isPlainRecord(raw)) return null;
+  const id = typeof raw.id === "string" ? raw.id.trim() : "";
+  const type = raw.type;
+  const source = raw.source;
+  if (
+    id.length === 0 ||
+    (type !== "video" && type !== "image" && type !== "web" && type !== "scene") ||
+    (source !== "steam" && source !== "custom")
+  ) {
+    return null;
+  }
+  const sceneLiveSupported = raw.sceneLiveSupported === true;
+  const mediaUrl =
+    type === "web"
+      ? daemon.buildMediaUrl("web", id, "index.html")
+      : type === "scene" && source === "steam" && sceneLiveSupported
+        ? daemon.buildMediaUrl("scene", id, "index.html")
+        : daemon.buildMediaUrl("media", id);
+  const previewUrl =
+    typeof raw.previewUrl === "string" && raw.previewUrl.length > 0
+      ? daemon.buildMediaUrl("preview", id)
+      : null;
+  return {
+    id,
+    title: typeof raw.title === "string" ? raw.title : id,
+    type,
+    source,
+    previewUrl,
+    mediaUrl,
+    filePath: typeof raw.filePath === "string" ? raw.filePath : null,
+    ...(typeof raw.dirPath === "string" ? { dirPath: raw.dirPath } : {}),
+    width: typeof raw.width === "number" ? raw.width : null,
+    height: typeof raw.height === "number" ? raw.height : null,
+    orientation:
+      raw.orientation === "landscape" ||
+      raw.orientation === "portrait" ||
+      raw.orientation === "square"
+        ? raw.orientation
+        : "unknown",
+    contentRating:
+      raw.contentRating === "everyone" ||
+      raw.contentRating === "pg13" ||
+      raw.contentRating === "mature"
+        ? raw.contentRating
+        : "unrated",
+    ...(sceneLiveSupported ? { sceneLiveSupported: true } : {}),
+    ...(raw.webLiveSupported === true ? { webLiveSupported: true } : {}),
+    ...(typeof raw.schemeColor === "string" ? { schemeColor: raw.schemeColor } : {}),
   };
 }
 
@@ -1146,6 +1208,17 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         prevId === nextWs.selectedId ? prevId : nextWs.selectedId,
       );
 
+      // Persist active wallpaper metadata so reloads and cold boots can render immediately
+      // once Daemon passes /health without waiting for a full Steam/custom directory scan.
+      if (nextWs.selectedId) {
+        const activeItem =
+          snap.wallpapers.find((item) => item.id === nextWs.selectedId) ??
+          (snap.retainedWallpaper?.id === nextWs.selectedId ? snap.retainedWallpaper : null);
+        if (activeItem && isCacheableActiveWallpaperItem(activeItem)) {
+          writeLocalJson(ACTIVE_WALLPAPER_ITEM_STORAGE_KEY, activeItem);
+        }
+      }
+
       if (syncingRef.current) {
         lastSyncedWallpaperRef.current = nextWs;
         return;
@@ -1783,21 +1856,43 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
     let cancelled = false;
 
     const hydrate = async () => {
-      const hasDesktopBridge =
-        typeof window !== "undefined" &&
-        typeof window.desktopBridge?.prismux?.getDaemonInfo === "function";
+      const prismuxBridge = typeof window !== "undefined" ? window.desktopBridge?.prismux : undefined;
+      const hasDesktopBridge = typeof prismuxBridge?.getDaemonInfo === "function";
 
       let info = await prismuxDaemonClient.getConnectionInfo(true);
-      // On Windows cold boot, PrismuxDaemonService takes ~1.0–1.6s (longer under AV scan)
-      // to spawn and pass /health. Wait in a bounded loop instead of permanently staying offline.
+      // Wait for Daemon /health via instant IPC push (onDaemonReady) raced with a fast adaptive
+      // fallback poll so wallpaper & appearance hydration start within milliseconds of readiness.
       if (!info.ready && hasDesktopBridge) {
-        const maxRetries = 40;
-        for (let attempt = 0; attempt < maxRetries && !cancelled && !info.ready; attempt += 1) {
-          await new Promise<void>((resolve) => {
-            setTimeout(resolve, 300);
-          });
-          if (cancelled) return;
-          info = await prismuxDaemonClient.getConnectionInfo(true);
+        let wakePush: ((pushed: DaemonConnectionInfo) => void) | null = null;
+        const unsubscribeReady =
+          typeof prismuxBridge?.onDaemonReady === "function"
+            ? prismuxBridge.onDaemonReady((pushed) => {
+                if (!pushed?.ready || !pushed.baseUrl) return;
+                const seeded = prismuxDaemonClient.seedConnectionInfo(pushed);
+                wakePush?.(seeded);
+              })
+            : undefined;
+        try {
+          const maxRetries = 60;
+          for (let attempt = 0; attempt < maxRetries && !cancelled && !info.ready; attempt += 1) {
+            const delayMs = attempt < 20 ? 60 : attempt < 40 ? 120 : 250;
+            const pushedInfo = await new Promise<DaemonConnectionInfo | null>((resolve) => {
+              const timer = setTimeout(() => {
+                wakePush = null;
+                resolve(null);
+              }, delayMs);
+              wakePush = (seeded) => {
+                clearTimeout(timer);
+                wakePush = null;
+                resolve(seeded);
+              };
+            });
+            if (cancelled) return;
+            info = pushedInfo ?? (await prismuxDaemonClient.getConnectionInfo(true));
+          }
+        } finally {
+          wakePush = null;
+          unsubscribeReady?.();
         }
       }
 
@@ -1808,6 +1903,23 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
       if (!info.ready) {
         hydratedFromDaemonRef.current = true;
         return;
+      }
+
+      // Fast-path seed: if localStorage already has the active wallpaper metadata for the
+      // currently selectedId, hydrate it immediately with the fresh Daemon baseUrl/token so
+      // WallpaperStage starts rendering at t = daemonReady + ~5ms before inventory scan finishes.
+      const preSnap = wallpaperStore.getSnapshot();
+      const preSelectedId = preSnap.settings.selectedId;
+      let startedParallelInventoryRefresh = false;
+      if (preSelectedId && preSnap.wallpapers.length === 0) {
+        const cachedActiveRaw = readLocalJson<unknown>(ACTIVE_WALLPAPER_ITEM_STORAGE_KEY);
+        const seededActive = rehydrateCachedWallpaperItem(cachedActiveRaw, prismuxDaemonClient);
+        if (seededActive && seededActive.id === preSelectedId) {
+          wallpaperStore.setWallpapers([seededActive]);
+        }
+        // Start full inventory fetch in parallel with /v1/appearance instead of waiting serially.
+        startedParallelInventoryRefresh = true;
+        void wallpaperStore.refreshLibrary(wallpaperHost, false);
       }
 
       // 1. Hydrate appearance + wallpaper settings from Daemon.
@@ -1866,17 +1978,18 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
         scheduleDaemonSave(appearanceRef.current, wallpaperStore.getSnapshot().settings);
       }
 
-      // 2. Hydrate chief thread status immediately; defer full wallpaper library scan when the
-      // active wallpaper does not need an immediate inventory lookup, and load system fonts
-      // lazily when the appearance font picker opens (avoids reg.exe / Steam I/O during boot).
+      // 2. Hydrate chief thread status immediately; ensure wallpaper inventory is hydrated when
+      // selectedId changed or was not already started in parallel above.
       const snap = wallpaperStore.getSnapshot();
       const activeSelectedId = snap.settings.selectedId;
       const needsImmediateWallpaperInventory =
         Boolean(activeSelectedId) &&
         !snap.wallpapers.some((item) => item.id === activeSelectedId);
       if (needsImmediateWallpaperInventory) {
-        void wallpaperStore.refreshLibrary(wallpaperHost, false);
-      } else {
+        if (!startedParallelInventoryRefresh || !snap.loading) {
+          void wallpaperStore.refreshLibrary(wallpaperHost, false);
+        }
+      } else if (!startedParallelInventoryRefresh) {
         const scheduleDeferredLibraryRefresh = () => {
           if (cancelled) return;
           void wallpaperStore.refreshLibrary(wallpaperHost, false);

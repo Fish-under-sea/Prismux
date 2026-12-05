@@ -15,7 +15,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type * as Electron from "electron";
 import type { PrismuxDaemonInfo } from "@prismux/core-contracts";
@@ -29,6 +29,7 @@ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as IpcChannels from "../ipc/channels.ts";
 import {
   buildHostMetricsPayload,
   HOST_METRICS_WARMUP_DELAY,
@@ -51,8 +52,8 @@ class PrismuxDaemonSpawnError extends Schema.TaggedError<PrismuxDaemonSpawnError
 }
 
 const DAEMON_HOST = "127.0.0.1";
-const DAEMON_HEALTH_ATTEMPTS = 67;
-const DAEMON_HEALTH_POLL_INTERVAL = Duration.millis(150);
+const DAEMON_HEALTH_ATTEMPTS = 200;
+const DAEMON_HEALTH_POLL_INTERVAL = Duration.millis(50);
 const DAEMON_HEALTH_REQUEST_TIMEOUT = Duration.seconds(1);
 const DAEMON_STOP_GRACE_MS = 2_500;
 const STDERR_TAIL_MAX_CHARS = 2_048;
@@ -169,6 +170,7 @@ export class PrismuxDaemonService extends Context.Service<
     readonly start: (input?: PrismuxDaemonStartInput) => Effect.Effect<void>;
     readonly stop: Effect.Effect<void>;
     readonly getInfo: Effect.Effect<PrismuxDaemonInfo>;
+    readonly setCoreToken?: (coreToken: string) => Effect.Effect<void>;
   }
 >()("@prismux/desktop/prismux/PrismuxDaemonService") {}
 
@@ -265,6 +267,7 @@ const make = Effect.gen(function* () {
   const backendPoolOption = yield* Effect.serviceOption(DesktopBackendPool.DesktopBackendPool);
 
   const stateRef = yield* Ref.make<PrismuxDaemonState>(INITIAL_DAEMON_STATE);
+  const pendingCoreTokenRef = yield* Ref.make<string | null>(null);
   const lifecycleMutex = yield* Semaphore.make(1);
   const metricsReporterHandle = yield* FiberHandle.make<void>();
   let activityState: HostMetricsActivityState = {
@@ -599,6 +602,30 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  const pushCoreTokenToDaemon = Effect.fn("PrismuxDaemonService.pushCoreTokenToDaemon")(function* (
+    baseUrl: string,
+    daemonToken: string,
+    coreToken: string,
+  ) {
+    const trimmed = coreToken.trim();
+    if (trimmed.length === 0 || baseUrl.length === 0 || daemonToken.length === 0) {
+      return;
+    }
+    yield* HttpClientRequest.post(`${baseUrl}/v1/internal/core-token`).pipe(
+      HttpClientRequest.setHeader("authorization", `Bearer ${daemonToken}`),
+      HttpClientRequest.bodyJson({ coreToken: trimmed }),
+      Effect.flatMap((req) => httpClient.execute(req)),
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.timeout(Duration.seconds(3)),
+      Effect.asVoid,
+      Effect.catchCause((cause) =>
+        logDaemonWarning("failed to push signed core token to prismux daemon", {
+          cause: String(cause),
+        }),
+      ),
+    );
+  });
+
   const start = Effect.fn("desktop.prismux.daemon.start")(function* (
     input?: PrismuxDaemonStartInput,
   ) {
@@ -793,6 +820,19 @@ const make = Effect.gen(function* () {
           yield* Ref.update(stateRef, (state) =>
             state.child === child ? { ...state, ready: true } : state,
           );
+          if (Option.isSome(electronWindowOption)) {
+            yield* electronWindowOption.value
+              .sendAll(IpcChannels.PRISMUX_DAEMON_READY_CHANNEL, {
+                baseUrl,
+                token,
+                ready: true,
+              } satisfies PrismuxDaemonInfo)
+              .pipe(Effect.ignoreCause);
+          }
+          const queuedCoreToken = yield* Ref.getAndSet(pendingCoreTokenRef, null);
+          if (queuedCoreToken !== null && queuedCoreToken.length > 0) {
+            yield* pushCoreTokenToDaemon(baseUrl, token, queuedCoreToken);
+          }
           yield* startHostMetricsReporter(child, baseUrl, token, normalizedCoreHttpUrl);
           yield* logDaemonInfo("prismux daemon ready", { baseUrl });
         } else {
@@ -809,11 +849,35 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const setCoreToken = Effect.fn("desktop.prismux.daemon.setCoreToken")(function* (
+    coreToken: string,
+  ) {
+    const trimmed = coreToken.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    const current = yield* Ref.get(stateRef);
+    if (current.ready && current.baseUrl.length > 0 && current.token.length > 0) {
+      yield* pushCoreTokenToDaemon(current.baseUrl, current.token, trimmed);
+      return;
+    }
+    yield* Ref.set(pendingCoreTokenRef, trimmed);
+    // Re-check in case daemon transitioned to ready right before Ref.set ran.
+    const latest = yield* Ref.get(stateRef);
+    if (latest.ready && latest.baseUrl.length > 0 && latest.token.length > 0) {
+      const queued = yield* Ref.getAndSet(pendingCoreTokenRef, null);
+      if (queued !== null && queued.length > 0) {
+        yield* pushCoreTokenToDaemon(latest.baseUrl, latest.token, queued);
+      }
+    }
+  });
+
   yield* Effect.addFinalizer(() => stop.pipe(Effect.ignore));
 
   return PrismuxDaemonService.of({
     start,
     stop,
+    setCoreToken,
     getInfo: Ref.get(stateRef).pipe(
       Effect.map(({ baseUrl, token, ready }) => ({
         baseUrl,

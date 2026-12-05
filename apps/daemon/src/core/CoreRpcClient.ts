@@ -188,7 +188,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export class CoreRpcClient {
   readonly wsUrl: string;
   readonly protocolVersion: string;
-  private readonly token: string | undefined;
+  private token: string | undefined;
   private readonly requestTimeoutMs: number;
   private readonly baseReconnectMs: number;
   private readonly maxReconnectMs: number;
@@ -231,6 +231,11 @@ export class CoreRpcClient {
       options.maxReconnectMs ?? DEFAULT_CORE_MAX_RECONNECT_MS,
     );
     this.autoReconnect = options.autoReconnect ?? true;
+  }
+
+  setAuthToken(token: string): void {
+    const trimmed = token.trim();
+    this.token = trimmed.length > 0 ? trimmed : undefined;
   }
 
   isConnected(): boolean {

@@ -201,6 +201,7 @@ export interface DaemonRpcServerOptions {
   pairingRateLimitMaxRequests?: number;
   pairingRateLimitWindowMs?: number;
   onRequestShutdown?: (reason?: string) => void | Promise<void>;
+  onUpdateCoreToken?: (coreToken: string) => void | Promise<void>;
 }
 
 interface RpcPayloadEnvelope {
@@ -616,6 +617,7 @@ export class DaemonRpcServer {
   private readonly pairingRateLimitMaxRequests: number;
   private readonly pairingRateLimitWindowMs: number;
   private readonly onRequestShutdown: ((reason?: string) => void | Promise<void>) | undefined;
+  private readonly onUpdateCoreToken: ((coreToken: string) => void | Promise<void>) | undefined;
 
   private httpServer: Server | undefined;
   private wss: WebSocketServer | undefined;
@@ -695,6 +697,7 @@ export class DaemonRpcServer {
       Math.floor(options.pairingRateLimitWindowMs ?? DEFAULT_PAIRING_RATE_LIMIT_WINDOW_MS),
     );
     this.onRequestShutdown = options.onRequestShutdown;
+    this.onUpdateCoreToken = options.onUpdateCoreToken;
   }
 
   getPort(): number {
@@ -1001,6 +1004,32 @@ export class DaemonRpcServer {
     try {
       if (method === "GET" && requestUrl.pathname === "/health") {
         writeJsonResponse(res, 200, this.getHealthResponse());
+        return;
+      }
+
+      if (method === "POST" && requestUrl.pathname === "/v1/internal/core-token") {
+        if (this.authenticateHttpRequest(req, res) === null) {
+          return;
+        }
+        const rawBody = await readJsonBody(req);
+        const token =
+          isRecord(rawBody) && typeof rawBody["coreToken"] === "string"
+            ? rawBody["coreToken"].trim()
+            : "";
+        if (token.length === 0) {
+          writeJsonResponse(res, 400, {
+            ok: false,
+            error: {
+              code: "invalid_params",
+              message: "coreToken must be a non-empty string.",
+            },
+          });
+          return;
+        }
+        if (this.onUpdateCoreToken) {
+          await this.onUpdateCoreToken(token);
+        }
+        writeJsonResponse(res, 200, { ok: true });
         return;
       }
 

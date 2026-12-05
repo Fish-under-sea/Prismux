@@ -456,11 +456,16 @@ const layerCapabilities = Layer.effectContext(
   }),
 );
 
+const LOCAL_DESKTOP_DESCRIPTOR_TIMEOUT_MS = 2_000;
+
 const loadPrimaryConnectionRegistration = Effect.fn(
   "web.connectionPlatform.loadPrimaryConnectionRegistration",
 )(function* (resolved: PrimaryEnvironmentTarget) {
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: resolved.target.httpBaseUrl,
+    ...(resolved.source === "desktop-managed"
+      ? { timeoutMs: LOCAL_DESKTOP_DESCRIPTOR_TIMEOUT_MS }
+      : {}),
   }).pipe(
     Effect.provide(PrimaryEnvironmentHttpLayer.layer),
     Effect.mapError(mapRemoteEnvironmentError),
@@ -490,9 +495,10 @@ const loadSecondaryConnectionRegistration = Effect.fn(
   }
   const httpBaseUrl = entry.httpBaseUrl;
   const wsBaseUrl = entry.wsBaseUrl;
-  const descriptor = yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl }).pipe(
-    Effect.mapError(mapRemoteEnvironmentError),
-  );
+  const descriptor = yield* fetchRemoteEnvironmentDescriptor({
+    httpBaseUrl,
+    timeoutMs: LOCAL_DESKTOP_DESCRIPTOR_TIMEOUT_MS,
+  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
   const issuedAtEpochMs = yield* Clock.currentTimeMillis;
   const access = yield* bootstrapRemoteBearerSession({
     httpBaseUrl,
@@ -675,20 +681,31 @@ const layerPlatformConnectionSource = Layer.effect(
       const registrations: Array<PlatformConnectionRegistration> = [];
 
       const primaryTopologyRead = readPrimaryEnvironmentTargetResult();
-      const retainedPrimary = primaryRegistrationToRetainAfterTopologyRead(
-        previous,
-        primaryTopologyRead,
-      );
-      if (retainedPrimary !== undefined) {
-        next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, retainedPrimary);
-        registrations.push(retainedPrimary.registration);
-      }
+      const topologyRead = readDesktopSecondaryBootstrapsResult();
 
-      if (primaryTopologyRead._tag === "Failure") {
-        yield* Effect.logWarning("Could not read the primary environment topology.", {
-          cause: primaryTopologyRead.cause,
-        });
-      } else if (primaryTopologyRead.target !== null) {
+      // Resolve primary and all ready secondary (WSL) bootstraps concurrently so a slow
+      // or restarting secondary never delays connecting the primary local environment.
+      const resolvePrimary = Effect.gen(function* () {
+        const retainedPrimary = primaryRegistrationToRetainAfterTopologyRead(
+          previous,
+          primaryTopologyRead,
+        );
+        if (retainedPrimary !== undefined) {
+          return {
+            cacheEntry: retainedPrimary,
+            registration: retainedPrimary.registration,
+          };
+        }
+
+        if (primaryTopologyRead._tag === "Failure") {
+          yield* Effect.logWarning("Could not read the primary environment topology.", {
+            cause: primaryTopologyRead.cause,
+          });
+          return null;
+        }
+        if (primaryTopologyRead.target === null) {
+          return null;
+        }
         const primaryTarget = primaryTopologyRead.target;
         const signature = `primary|${primaryTarget.target.httpBaseUrl}|${primaryTarget.target.wsBaseUrl}`;
         const cached = previous.get(PRIMARY_LOCAL_ENVIRONMENT_ID);
@@ -696,130 +713,194 @@ const layerPlatformConnectionSource = Layer.effect(
           cached !== undefined &&
           canReuseCachedPlatformRegistration(cached, signature, nowEpochMs)
         ) {
-          next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cached);
-          registrations.push(cached.registration);
-        } else {
-          const built = yield* loadPrimaryConnectionRegistration(primaryTarget).pipe(
-            Effect.tapError((error) =>
-              Effect.logWarning("Could not discover the primary environment.", { error }),
-            ),
-            Effect.option,
-          );
-          if (Option.isSome(built)) {
-            const cacheEntry = { signature, registration: built.value };
-            next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
-            registrations.push(built.value);
+          return {
+            cacheEntry: cached,
+            registration: cached.registration,
+          };
+        }
+        const built = yield* loadPrimaryConnectionRegistration(primaryTarget).pipe(
+          Effect.tapError((error) =>
+            Effect.logWarning("Could not discover the primary environment.", { error }),
+          ),
+          Effect.option,
+        );
+        if (Option.isSome(built)) {
+          const cacheEntry = { signature, registration: built.value };
+          return {
+            cacheEntry,
+            registration: built.value,
+          };
+        }
+        return null;
+      });
+
+      const resolveSecondaries = Effect.gen(function* () {
+        const retainedEntries = secondaryRegistrationsToRetainAfterTopologyRead(
+          previous,
+          topologyRead,
+          nowEpochMs,
+        );
+        if (topologyRead._tag === "Failure") {
+          yield* Effect.logWarning("Could not read the desktop-local backend topology.", {
+            cause: topologyRead.cause,
+          });
+          return {
+            entries: retainedEntries,
+            nextRejected: null as Map<string, RejectedSecondaryBootstrap> | null,
+          };
+        }
+
+        const rejected = yield* Ref.get(rejectedRef);
+        const nextRejected = new Map<string, RejectedSecondaryBootstrap>();
+        const entries = new Map<string, CachedPlatformRegistration>(retainedEntries);
+
+        const resolvedList = yield* Effect.forEach(
+          topologyRead.bootstraps,
+          (bootstrap) =>
+            Effect.gen(function* () {
+              // Pending secondary bootstraps (e.g. WSL still starting) have null URLs; skip cleanly.
+              if (
+                bootstrap.httpBaseUrl === null ||
+                bootstrap.wsBaseUrl === null ||
+                bootstrap.bootstrapToken === undefined
+              ) {
+                return null;
+              }
+              // Token rotation only controls exchange retries; dropping endpoint bearers also clears drafts.
+              const endpointSignature = `${bootstrap.httpBaseUrl}|${bootstrap.wsBaseUrl}`;
+              const signature = `${endpointSignature}|${bootstrap.bootstrapToken}`;
+              const cached = previous.get(bootstrap.id);
+              // Rotation may mean a restart; retain the old bearer if the new exchange fails.
+              if (
+                cached !== undefined &&
+                cached.bootstrapToken === bootstrap.bootstrapToken &&
+                canReuseCachedPlatformRegistration(cached, endpointSignature, nowEpochMs)
+              ) {
+                return { id: bootstrap.id, cacheEntry: cached };
+              }
+              const previouslyRejected = rejected.get(bootstrap.id);
+              if (isRejectedSecondaryBootstrap(previouslyRejected, signature, nowEpochMs)) {
+                nextRejected.set(bootstrap.id, previouslyRejected);
+                if (
+                  cached !== undefined &&
+                  canRetainCachedPlatformRegistrationAfterRefreshFailure(
+                    cached,
+                    endpointSignature,
+                    nowEpochMs,
+                  )
+                ) {
+                  return { id: bootstrap.id, cacheEntry: cached };
+                }
+                return null;
+              }
+              const built = yield* loadSecondaryConnectionRegistration(bootstrap).pipe(
+                Effect.tapError((error) =>
+                  Effect.logWarning("Could not connect a desktop-local backend.", {
+                    id: bootstrap.id,
+                    error,
+                  }),
+                ),
+                Effect.tapError((error) =>
+                  isRejectedBootstrapCredentialError(error)
+                    ? // Start backoff at rejection; this poll can outlast the first delay.
+                      Clock.currentTimeMillis.pipe(
+                        Effect.map((rejectedAtEpochMs) =>
+                          nextRejected.set(
+                            bootstrap.id,
+                            nextRejectedSecondaryBootstrap(
+                              previouslyRejected,
+                              signature,
+                              rejectedAtEpochMs,
+                            ),
+                          ),
+                        ),
+                      )
+                    : Effect.void,
+                ),
+                Effect.option,
+              );
+              if (Option.isSome(built)) {
+                return {
+                  id: bootstrap.id,
+                  cacheEntry: {
+                    signature: endpointSignature,
+                    bootstrapToken: bootstrap.bootstrapToken,
+                    ...built.value,
+                  },
+                };
+              }
+              if (
+                cached !== undefined &&
+                canRetainCachedPlatformRegistrationAfterRefreshFailure(
+                  cached,
+                  endpointSignature,
+                  nowEpochMs,
+                )
+              ) {
+                return { id: bootstrap.id, cacheEntry: cached };
+              }
+              return null;
+            }),
+          { concurrency: "unbounded" },
+        );
+
+        for (const item of resolvedList) {
+          if (item !== null) {
+            entries.set(item.id, item.cacheEntry);
           }
         }
+
+        return { entries, nextRejected };
+      });
+
+      const [primaryResult, secondaryResult] = yield* Effect.all(
+        [resolvePrimary, resolveSecondaries],
+        { concurrency: "unbounded" },
+      );
+
+      if (primaryResult !== null) {
+        next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, primaryResult.cacheEntry);
+        registrations.push(primaryResult.registration);
       }
 
-      const topologyRead = readDesktopSecondaryBootstrapsResult();
-      for (const [id, cached] of secondaryRegistrationsToRetainAfterTopologyRead(
-        previous,
-        topologyRead,
-        nowEpochMs,
-      )) {
+      for (const [id, cached] of secondaryResult.entries) {
         next.set(id, cached);
         registrations.push(cached.registration);
       }
-
-      if (topologyRead._tag === "Failure") {
-        yield* Effect.logWarning("Could not read the desktop-local backend topology.", {
-          cause: topologyRead.cause,
-        });
-      } else {
-        const rejected = yield* Ref.get(rejectedRef);
-        const nextRejected = new Map<string, RejectedSecondaryBootstrap>();
-        for (const bootstrap of topologyRead.bootstraps) {
-          // Token rotation only controls exchange retries; dropping endpoint bearers also clears drafts.
-          const endpointSignature = `${bootstrap.httpBaseUrl}|${bootstrap.wsBaseUrl}`;
-          const signature = `${endpointSignature}|${bootstrap.bootstrapToken ?? ""}`;
-          const cached = previous.get(bootstrap.id);
-          // Rotation may mean a restart; retain the old bearer if the new exchange fails.
-          if (
-            cached !== undefined &&
-            cached.bootstrapToken === bootstrap.bootstrapToken &&
-            canReuseCachedPlatformRegistration(cached, endpointSignature, nowEpochMs)
-          ) {
-            next.set(bootstrap.id, cached);
-            registrations.push(cached.registration);
-            continue;
-          }
-          const previouslyRejected = rejected.get(bootstrap.id);
-          if (isRejectedSecondaryBootstrap(previouslyRejected, signature, nowEpochMs)) {
-            nextRejected.set(bootstrap.id, previouslyRejected);
-            if (
-              cached !== undefined &&
-              canRetainCachedPlatformRegistrationAfterRefreshFailure(
-                cached,
-                endpointSignature,
-                nowEpochMs,
-              )
-            ) {
-              next.set(bootstrap.id, cached);
-              registrations.push(cached.registration);
-            }
-            continue;
-          }
-          const built = yield* loadSecondaryConnectionRegistration(bootstrap).pipe(
-            Effect.tapError((error) =>
-              Effect.logWarning("Could not connect a desktop-local backend.", {
-                id: bootstrap.id,
-                error,
-              }),
-            ),
-            Effect.tapError((error) =>
-              isRejectedBootstrapCredentialError(error)
-                ? // Start backoff at rejection; this poll can outlast the first delay.
-                  Clock.currentTimeMillis.pipe(
-                    Effect.map((rejectedAtEpochMs) =>
-                      nextRejected.set(
-                        bootstrap.id,
-                        nextRejectedSecondaryBootstrap(
-                          previouslyRejected,
-                          signature,
-                          rejectedAtEpochMs,
-                        ),
-                      ),
-                    ),
-                  )
-                : Effect.void,
-            ),
-            Effect.option,
-          );
-          if (Option.isSome(built)) {
-            const cacheEntry = {
-              signature: endpointSignature,
-              ...(bootstrap.bootstrapToken === undefined
-                ? {}
-                : { bootstrapToken: bootstrap.bootstrapToken }),
-              ...built.value,
-            };
-            next.set(bootstrap.id, cacheEntry);
-            registrations.push(built.value.registration);
-          } else if (
-            cached !== undefined &&
-            canRetainCachedPlatformRegistrationAfterRefreshFailure(
-              cached,
-              endpointSignature,
-              nowEpochMs,
-            )
-          ) {
-            next.set(bootstrap.id, cached);
-            registrations.push(cached.registration);
-          }
-        }
-        yield* Ref.set(rejectedRef, nextRejected);
+      if (secondaryResult.nextRejected !== null) {
+        yield* Ref.set(rejectedRef, secondaryResult.nextRejected);
       }
 
       yield* Ref.set(cacheRef, next);
       return registrations as ReadonlyArray<PlatformConnectionRegistration>;
     }).pipe(Effect.provide(FetchHttpClient.layer));
 
+    const desktopBootstrapChangeTriggers = Stream.callback<void>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const subscribe =
+            typeof window === "undefined"
+              ? undefined
+              : window.desktopBridge?.onLocalEnvironmentBootstrapsChange;
+          if (typeof subscribe !== "function") {
+            return undefined;
+          }
+          return subscribe(() => {
+            Queue.offerUnsafe(queue, undefined);
+          });
+        }),
+        (unsubscribe) =>
+          Effect.sync(() => {
+            unsubscribe?.();
+          }),
+      ).pipe(Effect.asVoid),
+    );
+
     return PlatformConnectionSource.PlatformConnectionSource.of({
-      registrations: Stream.tick(PLATFORM_POLL_INTERVAL).pipe(
-        Stream.mapEffect(() => buildPlatformRegistrations),
-      ),
+      registrations: Stream.merge(
+        Stream.tick(PLATFORM_POLL_INTERVAL),
+        desktopBootstrapChangeTriggers,
+      ).pipe(Stream.mapEffect(() => buildPlatformRegistrations)),
     });
   }),
 );

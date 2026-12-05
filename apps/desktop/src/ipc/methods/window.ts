@@ -163,9 +163,23 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
       }
       const { bootstrap, httpBaseUrl } = config.value;
       const runningDistro = config.value.runningDistro ?? null;
+      const label = runningDistro === null ? yield* instance.label : `WSL (${runningDistro})`;
+      // Keep secondary (WSL) backends in pending state until probeReadiness confirms the
+      // listener is up, so the renderer never stalls on refused non-loopback TCP connects.
+      if (!isPrimary && !snapshot.ready) {
+        if (!snapshot.desiredRunning) continue;
+        bootstraps.push({
+          id: instance.id,
+          label,
+          runningDistro,
+          httpBaseUrl: null,
+          wsBaseUrl: null,
+        });
+        continue;
+      }
       bootstraps.push({
         id: instance.id,
-        label: runningDistro === null ? yield* instance.label : `WSL (${runningDistro})`,
+        label,
         runningDistro,
         httpBaseUrl: httpBaseUrl.href,
         wsBaseUrl: toWebSocketBaseUrl(httpBaseUrl),

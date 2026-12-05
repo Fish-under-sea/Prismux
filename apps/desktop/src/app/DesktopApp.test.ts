@@ -90,6 +90,7 @@ interface StubbedDesktop {
   readonly onDaemonStart?: (
     input?: PrismuxDaemonService.PrismuxDaemonStartInput,
   ) => Effect.Effect<void>;
+  readonly onDaemonSetCoreToken?: (coreToken: string) => Effect.Effect<void>;
 }
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
@@ -205,6 +206,8 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           start: (input) => (stub.onDaemonStart ? stub.onDaemonStart(input) : Effect.void),
           stop: Effect.void,
           getInfo: Effect.succeed({ baseUrl: "", token: "", ready: false }),
+          setCoreToken: (token) =>
+            stub.onDaemonSetCoreToken ? stub.onDaemonSetCoreToken(token) : Effect.void,
         }),
       );
     return yield* runApp.pipe(
@@ -399,13 +402,14 @@ it.effect(
 );
 
 it.effect(
-  "passes the exchanged signed bearer token (never raw desktopBootstrapToken) to prismuxDaemon.start",
+  "starts prismuxDaemon immediately in parallel and pushes the exchanged signed bearer token (never raw desktopBootstrapToken)",
   () =>
     Effect.gen(function* () {
       const windowStarted = yield* Deferred.make<void>();
       const daemonStarted = yield* Deferred.make<
         PrismuxDaemonService.PrismuxDaemonStartInput | undefined
       >();
+      const daemonTokenUpdated = yield* Deferred.make<string>();
       const app = yield* runStubbedDesktop({
         localEnvironmentEnabled: true,
         environment: {},
@@ -416,12 +420,16 @@ it.effect(
         desktopBootstrapToken: "raw-unsigned-desktop-bootstrap-token",
         getBearerToken: Effect.succeed("signed-payload.signed-hmac"),
         onDaemonStart: (input) => Deferred.succeed(daemonStarted, input).pipe(Effect.asVoid),
+        onDaemonSetCoreToken: (token) =>
+          Deferred.succeed(daemonTokenUpdated, token).pipe(Effect.asVoid),
       });
 
       const startInput = yield* Deferred.await(daemonStarted);
+      const pushedToken = yield* Deferred.await(daemonTokenUpdated);
       yield* Deferred.await(windowStarted);
-      assert.equal(startInput?.coreToken, "signed-payload.signed-hmac");
-      assert.notEqual(startInput?.coreToken, "raw-unsigned-desktop-bootstrap-token");
+      assert.isUndefined(startInput?.coreToken);
+      assert.equal(pushedToken, "signed-payload.signed-hmac");
+      assert.notEqual(pushedToken, "raw-unsigned-desktop-bootstrap-token");
       assert.equal(startInput?.coreUrl, "ws://127.0.0.1:3773/ws");
       assert.equal(startInput?.coreHttpUrl, "http://127.0.0.1:3773");
 
@@ -431,7 +439,7 @@ it.effect(
 );
 
 it.effect.each(["failure", "timeout"] as const)(
-  "starts prismuxDaemon without coreToken when bearer exchange hits %s and never falls back to raw desktopBootstrapToken",
+  "starts prismuxDaemon immediately without waiting on bearer exchange (%s) and never falls back to raw desktopBootstrapToken",
   (scenario) =>
     Effect.gen(function* () {
       const windowStarted = yield* Deferred.make<void>();
@@ -439,6 +447,7 @@ it.effect.each(["failure", "timeout"] as const)(
         PrismuxDaemonService.PrismuxDaemonStartInput | undefined
       >();
       const tokenRequested = yield* Deferred.make<void>();
+      const pushedTokens: string[] = [];
       const app = yield* runStubbedDesktop({
         localEnvironmentEnabled: true,
         environment: {},
@@ -456,18 +465,28 @@ it.effect.each(["failure", "timeout"] as const)(
               )
             : Deferred.succeed(tokenRequested, undefined).pipe(Effect.andThen(Effect.never)),
         onDaemonStart: (input) => Deferred.succeed(daemonStarted, input).pipe(Effect.asVoid),
+        onDaemonSetCoreToken: (token) =>
+          Effect.sync(() => {
+            pushedTokens.push(token);
+          }),
       });
 
+      // Daemon must start immediately even before a slow/hanging bearer exchange finishes or times out.
+      const startInput = yield* Deferred.await(daemonStarted);
       yield* Deferred.await(windowStarted);
       if (scenario === "timeout") {
         yield* Deferred.await(tokenRequested);
         yield* TestClock.adjust(DesktopApp.DAEMON_BEARER_TOKEN_TIMEOUT);
       }
 
-      const startInput = yield* Deferred.await(daemonStarted);
       assert.isUndefined(
         startInput?.coreToken,
         `expected undefined coreToken on bearer ${scenario}, never raw bootstrap token`,
+      );
+      assert.deepEqual(
+        pushedTokens,
+        [],
+        `expected setCoreToken never called on bearer ${scenario}`,
       );
       assert.equal(startInput?.coreUrl, "ws://127.0.0.1:3773/ws");
       assert.equal(startInput?.coreHttpUrl, "http://127.0.0.1:3773");
