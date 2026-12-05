@@ -1,24 +1,32 @@
 import {
-  CheckCircle2Icon,
   ChevronRightIcon,
   MinusCircleIcon,
   PauseCircleIcon,
   XCircleIcon,
 } from "lucide-react";
-import { memo, useEffect, useId, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import type { OrchestrationV2PlanArtifact } from "@prismux/core-contracts";
 import { cn } from "~/lib/utils";
 import type { WorkLogEntry } from "../../session-logic";
 import {
+  AGY_TODO_AUTO_COLLAPSE_COMPLETED_MS,
+  AGY_TODO_AUTO_COLLAPSE_IDLE_MS,
   AGY_TODO_COPY_ZH,
+  buildTodoDisclosureScopeKey,
+  computeTodoStatusSignature,
   extractActiveTodoChecklist,
   extractTodoChecklistFromTurnItem,
   extractTodoChecklistFromWorkEntry,
+  readTodoDisclosureRecord,
+  resolveTodoExpandedState,
+  writeTodoDisclosureRecord,
   type AgyTodoChecklistSnapshot,
+  type AgyTodoDisclosureRecord,
   type AgyTodoRunLike,
   type AgyTodoStep,
   type AgyTodoTurnItemLike,
 } from "./AgyTodoChecklist.logic";
+import "./agyTodoChecklist.css";
 
 const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
@@ -100,31 +108,50 @@ export function AgyProgressRing({
 }
 
 /**
- * 2×2 pulsing 4-dot `∷` grid indicator for in-progress steps (1:1 AGY screenshot parity).
+ * RGB flowing rotating circular ring indicator for in-progress steps.
  */
-export function AgyFourDotActivityIcon() {
+export function AgyRgbSpinRing() {
   return (
     <span
       aria-hidden="true"
       data-agy-step-indicator="in_progress"
-      className="mt-0.5 inline-grid size-3.5 shrink-0 grid-cols-2 place-items-center gap-0.5 p-0.25"
+      data-agy-rgb-ring="1"
+      className="pmx-todo-rgb-ring"
+    />
+  );
+}
+
+/**
+ * Backwards-compatible alias kept exported for any callers referencing the previous indicator symbol.
+ */
+export const AgyFourDotActivityIcon = AgyRgbSpinRing;
+
+/**
+ * RGB luminous rounded-square badge with crisp animated checkmark for completed steps.
+ */
+export function AgyRgbCheckBadge() {
+  return (
+    <span
+      aria-hidden="true"
+      data-agy-step-indicator="completed"
+      data-agy-rgb-check="1"
+      className="pmx-todo-rgb-check"
     >
-      <span
-        className="size-1 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
-        style={{ animationDelay: "0ms" }}
-      />
-      <span
-        className="size-1 animate-pulse rounded-full bg-primary/65 motion-reduce:animate-none"
-        style={{ animationDelay: "180ms" }}
-      />
-      <span
-        className="size-1 animate-pulse rounded-full bg-primary/65 motion-reduce:animate-none"
-        style={{ animationDelay: "360ms" }}
-      />
-      <span
-        className="size-1 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
-        style={{ animationDelay: "540ms" }}
-      />
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+        className="pmx-todo-rgb-check-svg"
+      >
+        <path
+          d="M4.2 8.2L6.8 10.7L11.8 5.4"
+          stroke="currentColor"
+          strokeWidth="2.1"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className="pmx-todo-rgb-check-path"
+        />
+      </svg>
     </span>
   );
 }
@@ -140,16 +167,13 @@ function AgyStepRow({
     <li
       data-agy-todo-step={step.status}
       className={cn(
-        "flex items-start gap-2.5 rounded-md px-1.5 py-1 text-xs leading-snug transition-colors duration-100 motion-reduce:transition-none",
+        "flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-xs leading-snug transition-colors duration-150 motion-reduce:transition-none",
+        step.status === "in_progress" && !isStale && "pmx-todo-step-active",
         "hover:bg-muted/35 [[data-pmx-glass='1']_&]:hover:bg-foreground/6",
       )}
     >
       {step.status === "completed" ? (
-        <CheckCircle2Icon
-          aria-hidden="true"
-          data-agy-step-indicator="completed"
-          className="mt-0.5 size-3.5 shrink-0 text-success-foreground"
-        />
+        <AgyRgbCheckBadge />
       ) : step.status === "in_progress" ? (
         isStale ? (
           <PauseCircleIcon
@@ -158,7 +182,7 @@ function AgyStepRow({
             className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/70"
           />
         ) : (
-          <AgyFourDotActivityIcon />
+          <AgyRgbSpinRing />
         )
       ) : step.status === "failed" ? (
         <XCircleIcon
@@ -181,10 +205,10 @@ function AgyStepRow({
       )}
       <span
         className={cn(
-          "min-w-0 flex-1 break-words",
+          "min-w-0 flex-1 break-words transition-colors duration-150",
           step.status === "in_progress" &&
             (isStale ? "text-foreground/75" : "font-semibold text-foreground"),
-          step.status === "completed" && "text-muted-foreground",
+          step.status === "completed" && "text-muted-foreground/90",
           step.status === "pending" && "text-foreground/80",
           step.status === "failed" && "font-medium text-destructive",
           step.status === "skipped" && "text-muted-foreground/75 line-through",
@@ -231,6 +255,13 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
 }: AgyTodoChecklistProps) {
   const listId = useId();
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [disclosureRev, setDisclosureRev] = useState(0);
+  const [isPointerHovering, setIsPointerHovering] = useState(false);
+  const [autoCollapseState, setAutoCollapseState] = useState<{
+    readonly scopeKey: string;
+    readonly signature: string;
+    readonly durationMs: number;
+  } | null>(null);
 
   const timing = {
     runs,
@@ -274,36 +305,127 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
     };
   }, [shouldTick, turnStartedAtMs]);
 
-  const scopeBucket =
-    variant === "dock"
-      ? snapshot?.allCompleted
-        ? "done"
-        : snapshot?.isStale
-          ? "stale"
-          : "open"
-      : "open";
-  const toggleScope = `${threadKey ?? ""}:${snapshot?.planId ?? ""}:${scopeBucket}`;
-  const [overrideState, setOverrideState] = useState<{
-    readonly scope: string;
-    readonly open: boolean;
+  const scopeKey = buildTodoDisclosureScopeKey(variant, threadKey, snapshot?.planId);
+  const statusSignature = snapshot ? computeTodoStatusSignature(snapshot) : "";
+  // Read persisted disclosure state (keyed by thread + plan, survives navigation to Tasks/Settings/Board).
+  void disclosureRev;
+  const persistedRecord: AgyTodoDisclosureRecord | null = snapshot
+    ? readTodoDisclosureRecord(scopeKey)
+    : null;
+
+  // Detect live transition from active work -> completed/idle while mounted so we can gently auto-collapse
+  // instead of snapping shut abruptly or staying open forever.
+  const prevSnapshotRef = useRef<{
+    readonly scopeKey: string;
+    readonly statusSignature: string;
+    readonly hasActiveWork: boolean;
+    readonly allCompleted: boolean;
+    readonly isStale: boolean;
+    readonly wasExpanded: boolean;
   } | null>(null);
+
+  const baseExpanded = snapshot
+    ? resolveTodoExpandedState({
+        variant,
+        defaultOpen,
+        snapshot,
+        persisted: persistedRecord,
+      })
+    : false;
+
+  const autoCollapseActive =
+    autoCollapseState !== null &&
+    autoCollapseState.scopeKey === scopeKey &&
+    autoCollapseState.signature === statusSignature;
+
+  // While auto-collapse countdown is active, hold the panel open smoothly until the timer fires.
+  const expanded = autoCollapseActive ? true : baseExpanded;
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- tracks live status transitions to schedule graceful auto-collapse without abrupt snapping
+  useEffect(() => {
+    if (!snapshot || variant !== "dock") {
+      prevSnapshotRef.current = null;
+      return;
+    }
+    const prev = prevSnapshotRef.current;
+    prevSnapshotRef.current = {
+      scopeKey,
+      statusSignature,
+      hasActiveWork: snapshot.hasActiveWork,
+      allCompleted: snapshot.allCompleted,
+      isStale: snapshot.isStale,
+      wasExpanded: expanded,
+    };
+
+    if (!prev || prev.scopeKey !== scopeKey || prev.statusSignature === statusSignature) {
+      return;
+    }
+
+    // Status genuinely refreshed: if active work resumed, cancel any pending auto-collapse.
+    if (snapshot.hasActiveWork && !snapshot.allCompleted && !snapshot.isStale) {
+      setAutoCollapseState(null);
+      return;
+    }
+
+    // Live transition from active work into completed or ended/stale while open -> graceful auto-collapse!
+    const transitionedToCompleted = prev.hasActiveWork && snapshot.allCompleted && prev.wasExpanded;
+    const transitionedToInactive =
+      prev.hasActiveWork && !snapshot.hasActiveWork && !snapshot.allCompleted && prev.wasExpanded;
+
+    if (transitionedToCompleted || transitionedToInactive) {
+      setAutoCollapseState({
+        scopeKey,
+        signature: statusSignature,
+        durationMs: transitionedToCompleted
+          ? AGY_TODO_AUTO_COLLAPSE_COMPLETED_MS
+          : AGY_TODO_AUTO_COLLAPSE_IDLE_MS,
+      });
+    }
+  }, [
+    expanded,
+    scopeKey,
+    snapshot,
+    statusSignature,
+    variant,
+  ]);
+
+  // Execute auto-collapse timer (paused cleanly whenever pointer hovers over the card).
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- schedules auto-collapse timer with hover pause
+  useEffect(() => {
+    if (!autoCollapseActive || !autoCollapseState || isPointerHovering) return;
+    const timer = window.setTimeout(() => {
+      writeTodoDisclosureRecord(autoCollapseState.scopeKey, {
+        open: false,
+        reason: "auto-collapse",
+        statusSignature: autoCollapseState.signature,
+      });
+      setAutoCollapseState(null);
+      setDisclosureRev((n) => n + 1);
+    }, autoCollapseState.durationMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [autoCollapseActive, autoCollapseState, isPointerHovering]);
 
   if (!snapshot || snapshot.steps.length === 0) {
     return null;
   }
 
-  const autoExpanded =
-    defaultOpen ??
-    (variant === "inline"
-      ? true
-      : snapshot.isStale
-        ? false
-        : snapshot.inProgressCount > 0 || snapshot.hasActiveWork);
-  const effectiveOverride = overrideState?.scope === toggleScope ? overrideState.open : null;
-  const expanded = effectiveOverride ?? autoExpanded;
   const activePreviewStep = snapshot.isStale
     ? undefined
     : snapshot.steps.find((step) => step.status === "in_progress");
+
+  const handleToggle = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    const nextOpen = !expanded;
+    setAutoCollapseState(null);
+    writeTodoDisclosureRecord(scopeKey, {
+      open: nextOpen,
+      reason: "user",
+      statusSignature,
+    });
+    setDisclosureRev((n) => n + 1);
+  };
 
   return (
     <section
@@ -318,6 +440,9 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
               ? "active"
               : "idle"
       }
+      data-agy-todo-autocollapsing={autoCollapseActive ? "true" : "false"}
+      onMouseEnter={() => setIsPointerHovering(true)}
+      onMouseLeave={() => setIsPointerHovering(false)}
       className={cn(variant === "dock" ? "space-y-1.5" : "mt-1 mb-1 ml-1 space-y-1.5", className)}
     >
       {/* AGY Header Toggle Pill: 已进行 2m > ◔ 4/7 步 */}
@@ -327,10 +452,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
           aria-expanded={expanded}
           aria-controls={listId}
           data-agy-todo-toggle="true"
-          onClick={(event) => {
-            event.stopPropagation();
-            setOverrideState({ scope: toggleScope, open: !expanded });
-          }}
+          onClick={handleToggle}
           className={cn(
             "group/agy-pill inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left transition-colors duration-150 motion-reduce:transition-none",
             "hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
@@ -353,7 +475,7 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
           <ChevronRightIcon
             aria-hidden="true"
             className={cn(
-              "size-3.5 shrink-0 transition-transform duration-200 ease-out motion-reduce:transition-none",
+              "size-3.5 shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
               snapshot.hasActiveWork ? "text-primary" : "text-muted-foreground/75",
               expanded && "rotate-90",
             )}
@@ -381,19 +503,14 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
         </button>
       </div>
 
-      {/* Collapsible Frosted Glass Checklist Card with smooth 0fr <-> 1fr grid motion */}
+      {/* Collapsible Frosted Glass Checklist Card with continuous cubic-bezier motion */}
       <div
         id={listId}
         data-disclosure-panel={expanded ? "open" : "closed"}
         aria-hidden={!expanded}
-        className={cn(
-          "grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
-          expanded
-            ? "grid-rows-[1fr] opacity-100"
-            : "pointer-events-none grid-rows-[0fr] opacity-0",
-        )}
+        className="pmx-todo-disclosure"
       >
-        <div className="min-h-0 overflow-hidden">
+        <div className="pmx-todo-disclosure-inner">
           <div data-agy-todo-card="true" className={cn(AGY_CARD_SURFACE_CLASS, "overflow-hidden")}>
             {snapshot.isStale ? (
               <div
@@ -417,6 +534,20 @@ export const AgyTodoChecklist = memo(function AgyTodoChecklist({
                 />
               ))}
             </ul>
+            {autoCollapseActive && autoCollapseState ? (
+              <div
+                aria-hidden="true"
+                className="pmx-todo-autocollapse-track"
+                title={AGY_TODO_COPY_ZH.autoCollapseHint}
+              >
+                <div
+                  key={autoCollapseState.signature}
+                  data-paused={isPointerHovering ? "true" : "false"}
+                  className="pmx-todo-autocollapse-fill"
+                  style={{ animationDuration: `${autoCollapseState.durationMs}ms` }}
+                />
+              </div>
+            ) : null}
           </div>
         </div>
       </div>

@@ -80,7 +80,165 @@ export const AGY_TODO_COPY_ZH = {
   regionName: "任务进度清单",
   staleLabel: "计划未同步（运行已结束）",
   staleNotice: "运行已结束，模型未更新最终任务状态，以下为结束前快照",
+  autoCollapseHint: "任务已结束，即将自动收起",
 } as const;
+
+export const AGY_TODO_DISCLOSURE_STORAGE_KEY = "prismux.agyTodo.disclosure.v1" as const;
+export const AGY_TODO_AUTO_COLLAPSE_COMPLETED_MS = 2_200;
+export const AGY_TODO_AUTO_COLLAPSE_IDLE_MS = 1_600;
+const MAX_PERSISTED_TODO_DISCLOSURES = 80;
+
+export interface AgyTodoDisclosureRecord {
+  readonly open: boolean;
+  readonly reason: "user" | "auto-collapse";
+  readonly statusSignature: string;
+}
+
+const memoryDisclosureStore = new Map<string, AgyTodoDisclosureRecord>();
+
+function readSessionDisclosureMap(): Map<string, AgyTodoDisclosureRecord> {
+  if (typeof window === "undefined") return new Map(memoryDisclosureStore);
+  try {
+    const raw = window.sessionStorage.getItem(AGY_TODO_DISCLOSURE_STORAGE_KEY);
+    if (!raw) return new Map(memoryDisclosureStore);
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object") return new Map(memoryDisclosureStore);
+    const merged = new Map<string, AgyTodoDisclosureRecord>();
+    for (const [key, value] of Object.entries(parsed)) {
+      if (
+        value &&
+        typeof value === "object" &&
+        typeof (value as AgyTodoDisclosureRecord).open === "boolean" &&
+        ((value as AgyTodoDisclosureRecord).reason === "user" ||
+          (value as AgyTodoDisclosureRecord).reason === "auto-collapse") &&
+        typeof (value as AgyTodoDisclosureRecord).statusSignature === "string"
+      ) {
+        merged.set(key, value as AgyTodoDisclosureRecord);
+      }
+    }
+    for (const [key, value] of memoryDisclosureStore.entries()) {
+      merged.set(key, value);
+    }
+    return merged;
+  } catch {
+    return new Map(memoryDisclosureStore);
+  }
+}
+
+function writeSessionDisclosureMap(map: ReadonlyMap<string, AgyTodoDisclosureRecord>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const obj: Record<string, AgyTodoDisclosureRecord> = {};
+    for (const [key, value] of map.entries()) {
+      obj[key] = value;
+    }
+    window.sessionStorage.setItem(AGY_TODO_DISCLOSURE_STORAGE_KEY, JSON.stringify(obj));
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
+/**
+ * Deterministic status-only fingerprint of a checklist snapshot.
+ * Deliberately excludes `elapsedLabelZh` / wall-clock ticks so timer updates never
+ * trick the panel into re-expanding after the user collapsed it.
+ */
+export function computeTodoStatusSignature(
+  snapshot: Pick<
+    AgyTodoChecklistSnapshot,
+    "planId" | "allCompleted" | "isStale" | "hasActiveWork" | "steps"
+  >,
+): string {
+  const stepsSig = snapshot.steps
+    .map((step) => `${step.id}:${step.status}:${step.title}`)
+    .join("|");
+  return [
+    snapshot.planId ?? "",
+    snapshot.allCompleted ? "1" : "0",
+    snapshot.isStale ? "1" : "0",
+    snapshot.hasActiveWork ? "1" : "0",
+    stepsSig,
+  ].join("::");
+}
+
+export function buildTodoDisclosureScopeKey(
+  variant: "dock" | "inline",
+  threadKey: string | null | undefined,
+  planId: string | undefined,
+): string {
+  return `${variant}::${threadKey ?? ""}::${planId ?? ""}`;
+}
+
+export function readTodoDisclosureRecord(scopeKey: string): AgyTodoDisclosureRecord | null {
+  const cached = memoryDisclosureStore.get(scopeKey);
+  if (cached) return cached;
+  const fromSession = readSessionDisclosureMap().get(scopeKey) ?? null;
+  if (fromSession) {
+    memoryDisclosureStore.set(scopeKey, fromSession);
+  }
+  return fromSession;
+}
+
+export function writeTodoDisclosureRecord(
+  scopeKey: string,
+  record: AgyTodoDisclosureRecord,
+): void {
+  const merged = readSessionDisclosureMap();
+  merged.delete(scopeKey);
+  merged.set(scopeKey, record);
+  while (merged.size > MAX_PERSISTED_TODO_DISCLOSURES) {
+    const oldest = merged.keys().next().value;
+    if (oldest === undefined) break;
+    merged.delete(oldest);
+  }
+  memoryDisclosureStore.clear();
+  for (const [key, value] of merged.entries()) {
+    memoryDisclosureStore.set(key, value);
+  }
+  writeSessionDisclosureMap(merged);
+}
+
+export function clearTodoDisclosureStoreForTests(): void {
+  memoryDisclosureStore.clear();
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.removeItem(AGY_TODO_DISCLOSURE_STORAGE_KEY);
+    } catch {
+      // Ignore.
+    }
+  }
+}
+
+/**
+ * Pure expansion decision for `AgyTodoChecklist`:
+ * - If the user collapsed (or auto-collapse closed) the panel for the current `statusSignature`,
+ *   it MUST stay collapsed across route switches (e.g. Tasks / Workspace Board -> back to Chat).
+ * - Only when `statusSignature` genuinely refreshes with new active work does it re-open automatically.
+ */
+export function resolveTodoExpandedState(input: {
+  readonly variant: "dock" | "inline";
+  readonly defaultOpen?: boolean | undefined;
+  readonly snapshot: Pick<
+    AgyTodoChecklistSnapshot,
+    "planId" | "allCompleted" | "isStale" | "hasActiveWork" | "inProgressCount" | "steps"
+  >;
+  readonly persisted: AgyTodoDisclosureRecord | null;
+}): boolean {
+  const currentSignature = computeTodoStatusSignature(input.snapshot);
+  if (input.persisted && input.persisted.statusSignature === currentSignature) {
+    return input.persisted.open;
+  }
+  if (input.defaultOpen !== undefined) {
+    return input.defaultOpen;
+  }
+  if (input.variant === "inline") {
+    return true;
+  }
+  if (input.snapshot.isStale || input.snapshot.allCompleted) {
+    return false;
+  }
+  return input.snapshot.inProgressCount > 0 || input.snapshot.hasActiveWork;
+}
 
 export type TodoPlanStaleTarget =
   | Pick<OrchestrationV2PlanArtifact, "status" | "runId">

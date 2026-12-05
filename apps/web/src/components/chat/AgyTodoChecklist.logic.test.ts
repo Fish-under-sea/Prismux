@@ -15,9 +15,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vite-plus/test";
 import type { WorkLogEntry } from "../../session-logic";
 import {
+  buildTodoDisclosureScopeKey,
+  clearTodoDisclosureStoreForTests,
+  computeTodoStatusSignature,
   extractActiveTodoChecklist,
   formatAgyElapsedZh,
   normalizeAgyTodoStepStatus,
+  readTodoDisclosureRecord,
+  resolveTodoExpandedState,
+  writeTodoDisclosureRecord,
 } from "./AgyTodoChecklist.logic";
 import { AgyTodoChecklist } from "./AgyTodoChecklist";
 
@@ -222,8 +228,11 @@ describe("AgyTodoChecklist.logic", () => {
     expect(html).toContain("运行单测验证");
     expect(html).toContain('data-agy-progress-ring="active"');
     expect(html).toContain('data-agy-step-indicator="in_progress"');
+    expect(html).toContain('data-agy-rgb-ring="1"');
     expect(html).toContain('data-agy-step-indicator="completed"');
+    expect(html).toContain('data-agy-rgb-check="1"');
     expect(html).toContain('data-agy-step-indicator="pending"');
+    expect(html).toContain("pmx-todo-disclosure");
     expect(html).toContain("[[data-pmx-glass=&#x27;1&#x27;]_&amp;]");
     expect(html).not.toContain("bg-black");
     expect(html).not.toContain("bg-white");
@@ -384,5 +393,115 @@ describe("AgyTodoChecklist.logic", () => {
     expect(html).not.toContain("animate-pulse");
     expect(html).toContain("检查日志");
     expect(html).toContain("运行测试");
+  });
+
+  it("persists user collapse across remounts and only re-expands when task status genuinely refreshes", () => {
+    clearTodoDisclosureStoreForTests();
+    const activePlan = makePlan(
+      "plan-persist",
+      "active",
+      [
+        { id: "1", text: "步骤一", status: "running" },
+        { id: "2", text: "步骤二", status: "pending" },
+      ],
+      undefined,
+      "run-1",
+    );
+    const snapT0 = extractActiveTodoChecklist({
+      plans: [activePlan],
+      turnStartedAtMs: 1_000_000,
+      nowMs: 1_015_000,
+      isTurnWorking: true,
+    })!;
+    const snapT1 = extractActiveTodoChecklist({
+      plans: [activePlan],
+      turnStartedAtMs: 1_000_000,
+      nowMs: 1_095_000,
+      isTurnWorking: true,
+    })!;
+
+    // Elapsed clock ticking must NOT change status signature.
+    const sigT0 = computeTodoStatusSignature(snapT0);
+    const sigT1 = computeTodoStatusSignature(snapT1);
+    expect(sigT0).toBe(sigT1);
+
+    const scopeKey = buildTodoDisclosureScopeKey("dock", "env-1:thread-1", snapT0.planId);
+    // User collapses the panel.
+    writeTodoDisclosureRecord(scopeKey, {
+      open: false,
+      reason: "user",
+      statusSignature: sigT0,
+    });
+
+    // Returning from Tasks / Workspace Board remounts checklist with same status -> stays collapsed!
+    const persisted = readTodoDisclosureRecord(scopeKey);
+    expect(
+      resolveTodoExpandedState({
+        variant: "dock",
+        snapshot: snapT1,
+        persisted,
+      }),
+    ).toBe(false);
+
+    const remountedHtml = renderToStaticMarkup(
+      createElement(AgyTodoChecklist, {
+        variant: "dock",
+        snapshot: snapT1,
+        threadKey: "env-1:thread-1",
+      }),
+    );
+    expect(remountedHtml).toContain('aria-expanded="false"');
+    expect(remountedHtml).toContain('data-disclosure-panel="closed"');
+
+    // Genuine task progress refresh (step 1 completed, step 2 running) changes signature -> re-expands!
+    const progressedPlan = makePlan(
+      "plan-persist",
+      "active",
+      [
+        { id: "1", text: "步骤一", status: "completed" },
+        { id: "2", text: "步骤二", status: "running" },
+      ],
+      undefined,
+      "run-1",
+    );
+    const snapProgressed = extractActiveTodoChecklist({
+      plans: [progressedPlan],
+      turnStartedAtMs: 1_000_000,
+      nowMs: 1_120_000,
+      isTurnWorking: true,
+    })!;
+    expect(computeTodoStatusSignature(snapProgressed)).not.toBe(sigT0);
+    expect(
+      resolveTodoExpandedState({
+        variant: "dock",
+        snapshot: snapProgressed,
+        persisted,
+      }),
+    ).toBe(true);
+
+    // Completed snapshot defaults to collapsed when mounted fresh or after auto-collapse.
+    const completedPlan = makePlan(
+      "plan-persist",
+      "completed",
+      [
+        { id: "1", text: "步骤一", status: "completed" },
+        { id: "2", text: "步骤二", status: "completed" },
+      ],
+      undefined,
+      "run-1",
+    );
+    const snapDone = extractActiveTodoChecklist({
+      plans: [completedPlan],
+      isTurnWorking: false,
+    })!;
+    expect(
+      resolveTodoExpandedState({
+        variant: "dock",
+        snapshot: snapDone,
+        persisted,
+      }),
+    ).toBe(false);
+
+    clearTodoDisclosureStoreForTests();
   });
 });
