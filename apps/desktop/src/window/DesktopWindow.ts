@@ -1019,6 +1019,19 @@ export const make = Effect.gen(function* () {
         emitWindowOcclusion(false, reason);
       }
     };
+    const emitTransitionOcclusion = (reason: string) => {
+      if (window.isDestroyed()) return;
+      // Avoid emitting spurious occluded:true on transient maximize/unmaximize/focus DWM transitions
+      // when the window is not minimized and not system-occluded, and skip redundant false->false IPC spam.
+      const nextOccluded = computeWindowOccluded();
+      if (nextOccluded && !systemOccluded && !window.isMinimized() && lastEmittedOccluded === false) {
+        return;
+      }
+      if (lastEmittedOccluded === nextOccluded) {
+        return;
+      }
+      emitWindowOcclusion(nextOccluded, reason);
+    };
 
     window.on("resize", () => {
       scheduleBoundsPersist();
@@ -1030,11 +1043,11 @@ export const make = Effect.gen(function* () {
     });
     window.on("maximize", () => {
       scheduleBoundsPersist();
-      emitWindowOcclusion(computeWindowOccluded(), "maximized");
+      emitTransitionOcclusion("maximized");
     });
     window.on("unmaximize", () => {
       scheduleBoundsPersist();
-      emitWindowOcclusion(computeWindowOccluded(), "unmaximized");
+      emitTransitionOcclusion("unmaximized");
     });
     let sessionEnding = false;
     if (environment.platform === "win32") {
@@ -1081,12 +1094,12 @@ export const make = Effect.gen(function* () {
     });
     window.on("blur", () => {
       if (window.isDestroyed()) return;
-      if (window.isMinimized() || !window.isVisible()) {
+      if ((window.isMinimized() || !window.isVisible()) && lastEmittedOccluded !== true) {
         emitWindowOcclusion(true, "blurred");
       }
     });
     window.on("focus", () => {
-      emitWindowOcclusion(computeWindowOccluded(), "focused");
+      emitTransitionOcclusion("focused");
     });
 
     let powerMonitorScope: Scope.Closeable | undefined;

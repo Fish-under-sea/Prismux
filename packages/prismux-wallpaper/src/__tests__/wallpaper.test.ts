@@ -23,16 +23,21 @@ import {
 } from "../WallpaperQuickPanel.js";
 import {
   applyVideoAudio,
+  buildWebWallGLFallbackGradient,
   buildWebWallpaperAudioPayload,
   buildWebWallpaperListenerPayload,
+  canonicalizeWallpaperMediaUrl,
   computeWallpaperStageStyles,
   computeWebWallGLRenderScale,
   dispatchWebWallpaperRuntimeState,
   disposeVideoElement,
   disposeWebWallGLCanvas,
+  OCCLUSION_HYSTERESIS_MS,
   resolveEffectiveLiveFps,
   resolveVideoRecoveryAction,
   silenceAndBlankIframe,
+  VIDEO_FREEZE_PROBE_INTERVAL_MS,
+  VIDEO_FREEZE_PROBE_REQUIRED_STALL_CYCLES,
   WATCHDOG_BACKOFF_MS,
 } from "../WallpaperStage.js";
 import { disposePrewarmedVideo, getPrewarmedVideoUrl, prewarmVideo } from "../videoPrewarm.js";
@@ -1445,7 +1450,7 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     assert.match(stageSrc, /isDisposed\?:\s*\(\)\s*=>\s*boolean/);
     assert.match(stageSrc, /data\.type === "prismuxWeBridgeReady"/);
     assert.match(stageSrc, /data\.type === "prismuxWebReady"/);
-    assert.match(stageSrc, /setRenderReadySrc\(src\);[\s\S]*?2500/);
+    assert.match(stageSrc, /setRenderReadyCanonical\(canonicalSrc\);[\s\S]*?2500/);
     assert.match(stageSrc, /paused=\{liveRuntimePaused \|\| !settings\.sceneLive\}/);
     assert.equal(
       (stageSrc.match(/muted=\{!settings\.videoAudioEnabled\}/g) ?? []).length,
@@ -2069,5 +2074,66 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
       "WebWallGL paint loop must not allocate gl.useProgram.bind(gl) per frame",
     );
     assert.match(stageSrc, /computeWebWallGLRenderScale/);
+  });
+
+  it("canonicalizes transient token/_r query params and path-tokenized routes for zero-flicker media identity", () => {
+    // Strips transient query params (_r, token, t, ts, nonce, cacheBust) while keeping stable query params
+    assert.equal(
+      canonicalizeWallpaperMediaUrl(
+        "http://127.0.0.1:47910/v1/wallpapers/media/vid-1?token=t1&_r=123&ts=999",
+      ),
+      "http://127.0.0.1:47910/v1/wallpapers/media/vid-1",
+    );
+    assert.equal(
+      canonicalizeWallpaperMediaUrl(
+        "http://127.0.0.1:47910/v1/wallpapers/media/vid-1?token=t2&t=456",
+      ),
+      "http://127.0.0.1:47910/v1/wallpapers/media/vid-1",
+    );
+    assert.equal(
+      canonicalizeWallpaperMediaUrl(
+        "http://127.0.0.1:47910/v1/wallpapers/media/img-1?token=tok&quality=high&_r=2",
+      ),
+      "http://127.0.0.1:47910/v1/wallpapers/media/img-1?quality=high",
+    );
+
+    // Normalizes path-tokenized Web & Steam Scene routes so token rotation never remounts iframe
+    assert.equal(
+      canonicalizeWallpaperMediaUrl(
+        "http://127.0.0.1:47910/v1/wallpapers/web-t/tok-v1/3650874083/index.html?t=1",
+      ),
+      "http://127.0.0.1:47910/v1/wallpapers/web/3650874083/index.html",
+    );
+    assert.equal(
+      canonicalizeWallpaperMediaUrl(
+        "http://127.0.0.1:47910/v1/wallpapers/web-t/tok-v2/3650874083/index.html",
+      ),
+      "http://127.0.0.1:47910/v1/wallpapers/web/3650874083/index.html",
+    );
+    assert.equal(
+      canonicalizeWallpaperMediaUrl(
+        "http://127.0.0.1:47910/v1/wallpapers/scene-t/tok-a/2966081148/index.html",
+      ),
+      "http://127.0.0.1:47910/v1/wallpapers/scene/2966081148/index.html",
+    );
+
+    // Preserves relative URLs, data: and blob: URLs verbatim
+    assert.equal(canonicalizeWallpaperMediaUrl("/w1.jpg?_r=5&token=abc"), "/w1.jpg");
+    assert.equal(
+      canonicalizeWallpaperMediaUrl("blob:http://localhost/clip-1"),
+      "blob:http://localhost/clip-1",
+    );
+    assert.equal(
+      canonicalizeWallpaperMediaUrl("data:image/png;base64,AAAA"),
+      "data:image/png;base64,AAAA",
+    );
+    assert.equal(canonicalizeWallpaperMediaUrl(null), "");
+
+    // Fallback gradient & hysteresis / dual-cycle freeze probe guard constants
+    assert.match(buildWebWallGLFallbackGradient(0, "dark"), /^linear-gradient\(/);
+    assert.match(buildWebWallGLFallbackGradient(2, "light"), /^linear-gradient\(/);
+    assert.equal(OCCLUSION_HYSTERESIS_MS, 250);
+    assert.ok(VIDEO_FREEZE_PROBE_INTERVAL_MS >= 1500);
+    assert.ok(VIDEO_FREEZE_PROBE_REQUIRED_STALL_CYCLES >= 2);
   });
 });

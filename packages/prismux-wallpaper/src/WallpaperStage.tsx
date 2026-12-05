@@ -31,8 +31,13 @@ import { consumePrewarmedVideo } from "./videoPrewarm.js";
 
 export interface WallpaperStageProps {
   store: WallpaperStore;
-  /** External occlusion signal (window minimized / occluded / screen locked). Forces 0 FPS and pauses video immediately. */
+  /** External occlusion signal (window minimized / occluded / screen locked). Forces 0 FPS and pauses video. */
   occluded?: boolean;
+  /**
+   * When true alongside `occluded: true`, marks a hard occlusion event (e.g. OS minimize,
+   * screen lock, or system suspend) that bypasses the 250ms transient hysteresis window.
+   */
+  occludedImmediate?: boolean;
   /** Optional real-time audio energy scalar (0..1) or frequency bands array (0..1[]). */
   audioEnergy?: number | number[];
   /** Optional explicit web/scene runtime iframe URL resolver for Steam workshop items. */
@@ -49,6 +54,68 @@ export interface WallpaperStageProps {
   onRequestOcclusionSync?: () => Promise<boolean | void> | boolean | void;
   className?: string;
 }
+
+/** Transient query parameters stripped when deriving canonical media identity. */
+const TRANSIENT_MEDIA_QUERY_PARAMS = new Set([
+  "_r",
+  "token",
+  "t",
+  "ts",
+  "_ts",
+  "nonce",
+  "cachebust",
+  "_cb",
+]);
+
+/**
+ * Derives a stable canonical identity for a wallpaper media/runtime URL by stripping
+ * transient cache-busting & auth-token query params (`_r`, `token`, `t`, `ts`, etc.)
+ * and normalizing path-tokenized Daemon routes (`/v1/wallpapers/(web|scene)-t/<token>/...`).
+ * Preserves `data:` and `blob:` URLs verbatim.
+ */
+export function canonicalizeWallpaperMediaUrl(url: string | null | undefined): string {
+  if (!url) return "";
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("data:") || trimmed.startsWith("blob:")) {
+    return trimmed;
+  }
+  const hasScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed);
+  try {
+    const parsed = new URL(trimmed, "http://prismux.local");
+    const canonicalPath = parsed.pathname.replace(
+      /^(\/v1\/wallpapers\/(?:web|scene))-t\/[^/]+\//i,
+      "$1/",
+    );
+    const keptEntries: Array<[string, string]> = [];
+    for (const [k, v] of parsed.searchParams.entries()) {
+      if (!TRANSIENT_MEDIA_QUERY_PARAMS.has(k.toLowerCase())) {
+        keptEntries.push([k, v]);
+      }
+    }
+    keptEntries.sort(([a], [b]) => a.localeCompare(b));
+    const searchStr =
+      keptEntries.length > 0 ? `?${new URLSearchParams(keptEntries).toString()}` : "";
+    const hashStr = parsed.hash || "";
+    if (!hasScheme) {
+      return `${canonicalPath}${searchStr}${hashStr}`;
+    }
+    if (parsed.origin && parsed.origin !== "null") {
+      return `${parsed.origin}${canonicalPath}${searchStr}${hashStr}`;
+    }
+    return `${parsed.protocol}${canonicalPath}${searchStr}${hashStr}`;
+  } catch {
+    return trimmed
+      .replace(/^((?:https?:\/\/[^/]+)?\/v1\/wallpapers\/(?:web|scene))-t\/[^/]+\//i, "$1/")
+      .replace(/([?&])(?:_r|token|t|ts|_ts|nonce|cachebust|_cb)=[^&#]*(&?)/gi, (_m, sep, trail) =>
+        trail ? String(sep) : "",
+      )
+      .replace(/[?&]$/, "");
+  }
+}
+
+/** Hysteresis delay (ms) before transient non-hard `occluded: false -> true` pauses wallpaper playback. */
+export const OCCLUSION_HYSTERESIS_MS = 250;
 
 // ── 4 Built-in High-Aesthetic WebWallGL Shaders (WebGL2 + Canvas 2D Fallback) ──
 
@@ -204,6 +271,17 @@ const CANVAS2D_PALETTES_LIGHT: ReadonlyArray<readonly [string, string, string]> 
 ];
 
 /**
+ * Builds an opaque theme-matched CSS gradient backdrop matching the active WebWallGL scene palette.
+ * Prevents solid-black flashes during `webglcontextlost` -> `webglcontextrestored` GPU resets.
+ */
+export function buildWebWallGLFallbackGradient(sceneIndex: number, themeMode: ThemeMode): string {
+  const palettes = themeMode === "light" ? CANVAS2D_PALETTES_LIGHT : CANVAS2D_PALETTES_DARK;
+  const normalizedIdx = ((Math.trunc(sceneIndex) % palettes.length) + palettes.length) % palettes.length;
+  const pal = palettes[normalizedIdx]!;
+  return `linear-gradient(135deg, ${pal[0]} 0%, ${pal[1]} 55%, ${pal[0]} 100%)`;
+}
+
+/**
  * Adaptive WebWallGL backing-store scale factor.
  * Liquid-glass backdrops sit behind blur/scrim layers, so rendering at 0.75x CSS
  * resolution (capped below 1.0x DPR) cuts GPU fragment fill-rate by 4x–7x on
@@ -285,7 +363,7 @@ function compileShader(
   return shader;
 }
 
-interface WebWallGLStageProps {
+export interface WebWallGLStageProps {
   sceneIndex: number;
   themeMode: ThemeMode;
   paused: boolean;
@@ -299,7 +377,7 @@ interface WebWallGLStageProps {
   parallaxEnabled: boolean;
 }
 
-const WebWallGLStageCanvas = memo(function WebWallGLStageCanvas({
+export const WebWallGLStageCanvas = memo(function WebWallGLStageCanvas({
   sceneIndex,
   themeMode,
   paused,
@@ -439,7 +517,7 @@ const WebWallGLStageCanvas = memo(function WebWallGLStageCanvas({
 
     initWebGLResources();
 
-    const ctx2d = !program ? canvas.getContext("2d") : null;
+    let ctx2d: CanvasRenderingContext2D | null = !program ? canvas.getContext("2d") : null;
     if (!program) {
       canvas.dataset.pmxWebwallglBackend = "canvas2d";
     }
@@ -582,20 +660,35 @@ const WebWallGLStageCanvas = memo(function WebWallGLStageCanvas({
     const handleContextLost = (e: Event) => {
       e.preventDefault();
       contextLost = true;
+      canvas.dataset.pmxWebwallglContextLost = "1";
+      // Hide cleared alpha:false WebGL buffer so the opaque theme gradient backdrop shows without black flash
+      canvas.style.opacity = "0";
       stop();
     };
     const handleContextRestored = () => {
       if (disposed) return;
       contextLost = false;
-      initWebGLResources();
+      const restoredWebGL = initWebGLResources();
+      if (!restoredWebGL && !ctx2d) {
+        try {
+          ctx2d = canvas.getContext("2d");
+          if (ctx2d) {
+            canvas.dataset.pmxWebwallglBackend = "canvas2d";
+          }
+        } catch {
+          ctx2d = null;
+        }
+      }
       syncSize();
       paintOnce(elapsedSec);
+      canvas.dataset.pmxWebwallglContextLost = "0";
+      canvas.style.opacity = "1";
       if (!liveRef.current.paused) {
         start();
       }
     };
     const handleWakeRepaint = () => {
-      if (disposed || (typeof document !== "undefined" && document.hidden)) return;
+      if (disposed || contextLost || (typeof document !== "undefined" && document.hidden)) return;
       syncSize();
       paintOnce(elapsedSec);
       if (!liveRef.current.paused) {
@@ -687,13 +780,23 @@ const WebWallGLStageCanvas = memo(function WebWallGLStageCanvas({
     parallaxEnabled,
   ]);
 
+  const fallbackGradient = buildWebWallGLFallbackGradient(sceneIndex, themeMode);
+
   return (
-    <canvas
-      ref={canvasRef}
-      data-pmx-webwallgl-backend="webgl2"
-      data-pmx-webwallgl-paused={paused ? "1" : "0"}
-      className="pmx-wp-stage__media"
-    />
+    <div
+      className="pmx-wp-stage__slot"
+      data-pmx-webwallgl-stage="1"
+      style={{ background: fallbackGradient }}
+    >
+      <canvas
+        ref={canvasRef}
+        data-pmx-webwallgl-backend="webgl2"
+        data-pmx-webwallgl-paused={paused ? "1" : "0"}
+        data-pmx-webwallgl-context-lost="0"
+        className="pmx-wp-stage__media"
+        style={{ opacity: 1, transition: "opacity 160ms ease" }}
+      />
+    </div>
   );
 });
 
@@ -749,6 +852,70 @@ export interface ImageCrossfadeStageProps {
   onRequestMediaRefresh?: (reason: string) => Promise<string | null | void> | string | null | void;
 }
 
+function preloadAndDecodeImage(url: string): { promise: Promise<boolean>; cancel: () => void } {
+  if (typeof Image === "undefined") {
+    return { promise: Promise.resolve(true), cancel: () => {} };
+  }
+  let settled = false;
+  let probe: HTMLImageElement | null = new Image();
+  probe.decoding = "async";
+  let resolveFn: ((ok: boolean) => void) | null = null;
+  const finish = (ok: boolean) => {
+    if (settled) return;
+    settled = true;
+    if (probe) {
+      probe.onload = null;
+      probe.onerror = null;
+      probe = null;
+    }
+    resolveFn?.(ok);
+  };
+  const promise = new Promise<boolean>((resolve) => {
+    resolveFn = resolve;
+    if (!probe) {
+      resolve(false);
+      return;
+    }
+    probe.onload = () => {
+      const target = probe;
+      if (!target) {
+        finish(false);
+        return;
+      }
+      if (typeof target.decode === "function") {
+        void target
+          .decode()
+          .then(
+            () => finish(true),
+            () => finish(target.naturalWidth > 0),
+          );
+      } else {
+        finish(true);
+      }
+    };
+    probe.onerror = () => finish(false);
+    probe.src = url;
+  });
+  return {
+    promise,
+    cancel: () => {
+      if (settled) return;
+      settled = true;
+      if (probe) {
+        probe.onload = null;
+        probe.onerror = null;
+        try {
+          probe.src = "";
+        } catch {
+          // Ignore cancel cleanup errors
+        }
+        probe = null;
+      }
+      resolveFn?.(false);
+    },
+  };
+}
+
 export function ImageCrossfadeStage({
   src,
   slides,
@@ -763,8 +930,10 @@ export function ImageCrossfadeStage({
   const [slideIdx, setSlideIdx] = useState(0);
   const effectiveSrc =
     slides && slides.length > 1 ? (slides[slideIdx % slides.length] ?? src) : src;
+  const effectiveCanonical = canonicalizeWallpaperMediaUrl(effectiveSrc);
   const currentImgRef = useRef<HTMLImageElement | null>(null);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const preloadCancelRef = useRef<(() => void) | null>(null);
   const refreshCbRef = useRef(onRequestMediaRefresh);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps media refresh callback current for retry timers
@@ -772,27 +941,41 @@ export function ImageCrossfadeStage({
     refreshCbRef.current = onRequestMediaRefresh;
   }, [onRequestMediaRefresh]);
 
-  const [slots, setSlots] = useState<{ current: string; previous: string | null; ready: boolean }>({
+  const [slots, setSlots] = useState<{
+    current: string;
+    currentCanonical: string;
+    previous: string | null;
+    previousCanonical: string | null;
+    ready: boolean;
+  }>(() => ({
     current: effectiveSrc,
+    currentCanonical: effectiveCanonical,
     previous: null,
+    previousCanonical: null,
     ready: false,
-  });
+  }));
+  const slotsReadyRef = useRef(slots.ready);
   const [retryState, setRetryState] = useState<{
-    baseSrc: string;
+    baseCanonical: string;
     attempt: number;
     overrideSrc: string | null;
     errored: boolean;
-  }>({
-    baseSrc: effectiveSrc,
+  }>(() => ({
+    baseCanonical: effectiveCanonical,
     attempt: 0,
     overrideSrc: null,
     errored: false,
-  });
+  }));
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- tracks whether the current logical image already has a decoded frame on screen
+  useEffect(() => {
+    slotsReadyRef.current = slots.ready;
+  }, [slots.ready]);
 
   const activeRetry =
-    retryState.baseSrc === slots.current
+    retryState.baseCanonical === slots.currentCanonical
       ? retryState
-      : { baseSrc: slots.current, attempt: 0, overrideSrc: null, errored: false };
+      : { baseCanonical: slots.currentCanonical, attempt: 0, overrideSrc: null, errored: false };
   const resolvedCurrentSrc = activeRetry.overrideSrc ?? slots.current;
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- manages slideshow interval timer for multi-slide image wallpapers
@@ -805,16 +988,58 @@ export function ImageCrossfadeStage({
     return () => clearInterval(id);
   }, [slides, slideIntervalMs, paused]);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- advances crossfade image slot transition when effectiveSrc changes
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- advances crossfade on logical image switch or performs offscreen decode atomic swap on transient URL refresh
   useEffect(() => {
     let cancelled = false;
+    if (effectiveCanonical === slots.currentCanonical) {
+      if (effectiveSrc === slots.current) {
+        return;
+      }
+      // Same logical image with refreshed query/token: decode offscreen before swapping src so rendered frame never flashes.
+      if (slotsReadyRef.current) {
+        const preloader = preloadAndDecodeImage(effectiveSrc);
+        preloadCancelRef.current?.();
+        preloadCancelRef.current = preloader.cancel;
+        void preloader.promise.then((ok) => {
+          if (cancelled || !ok) return;
+          setSlots((prev) =>
+            prev.currentCanonical === effectiveCanonical
+              ? { ...prev, current: effectiveSrc, ready: true }
+              : prev,
+          );
+          setRetryState((prev) =>
+            prev.baseCanonical === effectiveCanonical
+              ? { ...prev, overrideSrc: null, errored: false }
+              : prev,
+          );
+        });
+        return () => {
+          cancelled = true;
+          preloader.cancel();
+        };
+      }
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setSlots((prev) =>
+          prev.currentCanonical === effectiveCanonical
+            ? { ...prev, current: effectiveSrc }
+            : prev,
+        );
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     queueMicrotask(() => {
       if (cancelled) return;
       setSlots((prev) => {
-        if (prev.current === effectiveSrc) return prev;
+        if (prev.currentCanonical === effectiveCanonical) return prev;
         return {
           current: effectiveSrc,
+          currentCanonical: effectiveCanonical,
           previous: prev.current,
+          previousCanonical: prev.currentCanonical,
           ready: false,
         };
       });
@@ -822,7 +1047,7 @@ export function ImageCrossfadeStage({
     return () => {
       cancelled = true;
     };
-  }, [effectiveSrc]);
+  }, [effectiveSrc, effectiveCanonical, slots.current, slots.currentCanonical]);
 
   // Immediately reveal cached images whose `complete` flag is already true without waiting for a new `load` event.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- inspects mounted HTMLImageElement.complete to prevent cached images from stalling at opacity 0
@@ -831,26 +1056,65 @@ export function ImageCrossfadeStage({
     if (img && img.complete && img.naturalWidth > 0 && !slots.ready) {
       queueMicrotask(() => {
         setSlots((prev) =>
-          prev.current === slots.current && !prev.ready ? { ...prev, ready: true } : prev,
+          prev.currentCanonical === slots.currentCanonical && !prev.ready
+            ? { ...prev, ready: true }
+            : prev,
         );
       });
     }
-  }, [slots.current, slots.ready]);
+  }, [slots.currentCanonical, slots.ready]);
+
+  const applyCandidateImageUrl = useCallback(
+    (targetCanonical: string, candidateUrl: string | null, bumpAttempt: boolean) => {
+      const nextUrl = candidateUrl && candidateUrl.trim().length > 0 ? candidateUrl.trim() : null;
+      if (slotsReadyRef.current && nextUrl) {
+        const preloader = preloadAndDecodeImage(nextUrl);
+        preloadCancelRef.current?.();
+        preloadCancelRef.current = preloader.cancel;
+        void preloader.promise.then((ok) => {
+          if (!ok) return;
+          setRetryState((prev) => {
+            if (prev.baseCanonical !== targetCanonical) return prev;
+            return {
+              baseCanonical: targetCanonical,
+              attempt: bumpAttempt ? prev.attempt + 1 : prev.attempt,
+              overrideSrc: nextUrl,
+              errored: false,
+            };
+          });
+        });
+        return;
+      }
+      setRetryState((prev) => {
+        if (prev.baseCanonical !== targetCanonical) return prev;
+        return {
+          baseCanonical: targetCanonical,
+          attempt: bumpAttempt ? prev.attempt + 1 : prev.attempt,
+          overrideSrc: nextUrl ?? prev.overrideSrc,
+          errored: false,
+        };
+      });
+    },
+    [],
+  );
 
   // Clean up pending error-retry timer on src switch or unmount.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- cleans up bounded image error-retry timer and allows wake/manual recovery
   useEffect(() => {
     const triggerManualRetry = () => {
       if (typeof document !== "undefined" && document.hidden) return;
-      setRetryState((prev) => {
-        if (prev.baseSrc !== slots.current || !prev.errored) return prev;
-        return {
-          baseSrc: slots.current,
-          attempt: prev.attempt + 1,
-          overrideSrc: prev.overrideSrc,
-          errored: false,
-        };
-      });
+      if (!retryState.errored || retryState.baseCanonical !== slots.currentCanonical) return;
+      void Promise.resolve(refreshCbRef.current?.("image-wake"))
+        .then((freshUrl) => {
+          applyCandidateImageUrl(
+            slots.currentCanonical,
+            typeof freshUrl === "string" ? freshUrl : null,
+            true,
+          );
+        })
+        .catch(() => {
+          applyCandidateImageUrl(slots.currentCanonical, null, true);
+        });
     };
     const onVisibility = () => {
       if (typeof document !== "undefined" && !document.hidden) {
@@ -869,6 +1133,8 @@ export function ImageCrossfadeStage({
         clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;
       }
+      preloadCancelRef.current?.();
+      preloadCancelRef.current = null;
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibility);
       }
@@ -877,39 +1143,46 @@ export function ImageCrossfadeStage({
         window.removeEventListener("online", triggerManualRetry);
       }
     };
-  }, [slots.current]);
+  }, [slots.currentCanonical, retryState.errored, retryState.baseCanonical, applyCandidateImageUrl]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- retries errored image wallpaper when user explicitly re-selects it
   useEffect(() => {
     if (recoveryNonce <= 0) return;
     queueMicrotask(() => {
       setRetryState((prev) =>
-        prev.baseSrc === slots.current && prev.errored
-          ? { baseSrc: slots.current, attempt: prev.attempt + 1, overrideSrc: null, errored: false }
+        prev.baseCanonical === slots.currentCanonical && prev.errored
+          ? {
+              baseCanonical: slots.currentCanonical,
+              attempt: prev.attempt + 1,
+              overrideSrc: null,
+              errored: false,
+            }
           : prev,
       );
     });
-  }, [recoveryNonce, slots.current]);
+  }, [recoveryNonce, slots.currentCanonical]);
 
   // Release the faded-out previous 4K/8K bitmap once crossfade completes (fallback when transitionend does not fire).
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- schedules a timer to drop the faded-out previous wallpaper bitmap if transitionend never fires
   useEffect(() => {
-    const previousSrc = slots.previous;
-    if (!previousSrc || !slots.ready) return;
+    const previousCanonical = slots.previousCanonical;
+    if (!slots.previous || !previousCanonical || !slots.ready) return;
     const delayMs = transitionMs > 0 ? transitionMs + 50 : 0;
     const timer = setTimeout(() => {
       setSlots((prev) =>
-        prev.previous === previousSrc && prev.ready ? { ...prev, previous: null } : prev,
+        prev.previousCanonical === previousCanonical && prev.ready
+          ? { ...prev, previous: null, previousCanonical: null }
+          : prev,
       );
     }, delayMs);
     return () => clearTimeout(timer);
-  }, [slots.previous, slots.ready, transitionMs]);
+  }, [slots.previous, slots.previousCanonical, slots.ready, transitionMs]);
 
   const handleCurrentImageError = () => {
-    const currentBase = slots.current;
+    const currentCanonical = slots.currentCanonical;
     const currentAttempt = activeRetry.attempt;
     setRetryState({
-      baseSrc: currentBase,
+      baseCanonical: currentCanonical,
       attempt: currentAttempt,
       overrideSrc: activeRetry.overrideSrc,
       errored: true,
@@ -922,26 +1195,14 @@ export function ImageCrossfadeStage({
       retryTimerRef.current = null;
       void Promise.resolve(refreshCbRef.current?.("image-error"))
         .then((freshUrl) => {
-          setRetryState((prev) => {
-            if (prev.baseSrc !== currentBase) return prev;
-            const nextOverride =
-              typeof freshUrl === "string" && freshUrl.trim().length > 0
-                ? freshUrl.trim()
-                : prev.overrideSrc;
-            return {
-              baseSrc: currentBase,
-              attempt: prev.attempt + 1,
-              overrideSrc: nextOverride,
-              errored: false,
-            };
-          });
+          applyCandidateImageUrl(
+            currentCanonical,
+            typeof freshUrl === "string" ? freshUrl : null,
+            true,
+          );
         })
         .catch(() => {
-          setRetryState((prev) =>
-            prev.baseSrc === currentBase
-              ? { ...prev, attempt: prev.attempt + 1, errored: false }
-              : prev,
-          );
+          applyCandidateImageUrl(currentCanonical, null, true);
         });
     }, delayMs);
   };
@@ -951,17 +1212,17 @@ export function ImageCrossfadeStage({
       {showAmbient ? <AmbientBackdrop src={resolvedCurrentSrc} /> : null}
       {slots.previous && (
         <img
-          key={`prev:${slots.previous}`}
+          key={`prev:${slots.previousCanonical ?? slots.previous}`}
           src={slots.previous}
           alt=""
           data-pmx-wp-slot="previous"
           className="pmx-wp-stage__media"
           onTransitionEnd={(event) => {
             if (event.propertyName === "opacity" && slots.ready && slots.previous) {
-              const finishedPrevious = slots.previous;
+              const finishedCanonical = slots.previousCanonical;
               setSlots((prev) =>
-                prev.previous === finishedPrevious && prev.ready
-                  ? { ...prev, previous: null }
+                prev.previousCanonical === finishedCanonical && prev.ready
+                  ? { ...prev, previous: null, previousCanonical: null }
                   : prev,
               );
             }
@@ -975,7 +1236,7 @@ export function ImageCrossfadeStage({
       )}
       <img
         ref={currentImgRef}
-        key={`curr:${slots.current}:${activeRetry.attempt}:${resolvedCurrentSrc}`}
+        key={`curr:${slots.currentCanonical}`}
         src={resolvedCurrentSrc}
         alt=""
         data-pmx-wp-slot="current"
@@ -986,7 +1247,9 @@ export function ImageCrossfadeStage({
             retryTimerRef.current = null;
           }
           setRetryState((prev) =>
-            prev.baseSrc === slots.current && prev.errored ? { ...prev, errored: false } : prev,
+            prev.baseCanonical === slots.currentCanonical && prev.errored
+              ? { ...prev, errored: false }
+              : prev,
           );
           setSlots((prev) => (prev.ready ? prev : { ...prev, ready: true }));
         }}
@@ -1182,7 +1445,11 @@ function applyVideoMediaStyle(video: HTMLVideoElement, style: CSSProperties): vo
 
 /** Exponential backoff delays (ms) for VideoStage stall recovery when local daemon or network is momentarily busy. */
 export const WATCHDOG_BACKOFF_MS: readonly number[] = [1800, 3500, 7000];
-const VIDEO_FREEZE_PROBE_DELAY_MS = 1200;
+/** Interval (ms) for each confirmation cycle of the dual-cycle video freeze probe. */
+export const VIDEO_FREEZE_PROBE_INTERVAL_MS = 1500;
+/** Number of consecutive stalled cycles required before treating a playing video as decoder-frozen. */
+export const VIDEO_FREEZE_PROBE_REQUIRED_STALL_CYCLES = 2;
+const VIDEO_HOT_SWAP_TIMEOUT_MS = 6000;
 const VIDEO_EXTERNAL_PAUSE_RECOVERY_DELAY_MS = 250;
 const MAX_VIDEO_FREEZE_RECOVERIES_PER_WAKE = 2;
 const MAX_VIDEO_EXTERNAL_PAUSE_RECOVERIES = 3;
@@ -1202,11 +1469,14 @@ export function VideoStage({
   onEnded,
   onError,
 }: VideoStageProps) {
+  const canonicalSrc = canonicalizeWallpaperMediaUrl(src);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const freezeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const latestSrcRef = useRef(src);
   const autoplayMutedFallbackRef = useRef(false);
   const lastSyncedParamsRef = useRef<{
-    src: string;
+    canonicalSrc: string;
     paused: boolean;
     muted: boolean;
     volume: number;
@@ -1216,12 +1486,13 @@ export function VideoStage({
   const playbackControllerRef = useRef<{
     ensurePlayback: (reason: "mount" | "unpause" | "wake" | "retry") => void;
     syncParams: (pausedChanged: boolean) => void;
+    updateActiveUrl: (nextUrl: string) => void;
   } | null>(null);
-  const [readySrc, setReadySrc] = useState<string | null>(null);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const videoReady = readySrc === src;
-  const videoFailed = failedSrc === src;
-  const failedSrcRef = useRef<string | null>(null);
+  const [readyCanonical, setReadyCanonical] = useState<string | null>(null);
+  const [failedCanonical, setFailedCanonical] = useState<string | null>(null);
+  const videoReady = readyCanonical === canonicalSrc;
+  const videoFailed = failedCanonical === canonicalSrc;
+  const failedCanonicalRef = useRef<string | null>(null);
   const stateRef = useRef({
     paused,
     muted,
@@ -1237,7 +1508,8 @@ export function VideoStage({
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps imperative HTMLVideoElement event handlers in step with latest props
   useEffect(() => {
-    failedSrcRef.current = failedSrc;
+    latestSrcRef.current = src;
+    failedCanonicalRef.current = failedCanonical;
     stateRef.current = {
       paused,
       muted,
@@ -1251,7 +1523,8 @@ export function VideoStage({
       onError,
     };
   }, [
-    failedSrc,
+    src,
+    failedCanonical,
     paused,
     muted,
     volume,
@@ -1264,18 +1537,23 @@ export function VideoStage({
     onError,
   ]);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- mounts imperative HTMLVideoElement and binds media lifecycle + wake recovery events
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- mounts imperative HTMLVideoElement keyed by canonical media identity (survives token/_r refresh without black flash)
   useEffect(() => {
     const container = hostRef.current;
     if (!container) return;
 
+    const initialUrl = latestSrcRef.current;
     let disposed = false;
     let reloadingInternally = false;
-    let activeUrl = src;
+    let activeUrl = initialUrl;
+    let hasValidFrame = false;
     let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
     let errorRetryTimer: ReturnType<typeof setTimeout> | null = null;
     let freezeProbeTimer: ReturnType<typeof setTimeout> | null = null;
+    let freezeFrameCbHandle: number | null = null;
+    let freezeFrameCbVideo: HTMLVideoElement | null = null;
     let externalPauseTimer: ReturnType<typeof setTimeout> | null = null;
+    let standbyCleanup: (() => void) | null = null;
     let watchdogAttempt = 0;
     let errorRetryAttempt = 0;
     let freezeRecoveryCount = 0;
@@ -1286,6 +1564,32 @@ export function VideoStage({
     const isDisposed = () => disposed;
     const onAutoplayMutedFallback = () => {
       autoplayMutedFallbackRef.current = true;
+    };
+
+    const showFreezeFrame = (sourceVideo: HTMLVideoElement): boolean => {
+      const canvas = freezeCanvasRef.current;
+      if (!canvas || sourceVideo.videoWidth <= 0 || sourceVideo.videoHeight <= 0) {
+        return false;
+      }
+      try {
+        canvas.width = sourceVideo.videoWidth;
+        canvas.height = sourceVideo.videoHeight;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return false;
+        ctx.drawImage(sourceVideo, 0, 0, canvas.width, canvas.height);
+        canvas.style.opacity = "1";
+        canvas.dataset.pmxFreezeActive = "1";
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const clearFreezeFrame = () => {
+      const canvas = freezeCanvasRef.current;
+      if (!canvas) return;
+      canvas.style.opacity = "0";
+      canvas.dataset.pmxFreezeActive = "0";
     };
 
     const clearWatchdog = () => {
@@ -1305,6 +1609,19 @@ export function VideoStage({
         clearTimeout(freezeProbeTimer);
         freezeProbeTimer = null;
       }
+      if (
+        freezeFrameCbHandle !== null &&
+        freezeFrameCbVideo &&
+        typeof freezeFrameCbVideo.cancelVideoFrameCallback === "function"
+      ) {
+        try {
+          freezeFrameCbVideo.cancelVideoFrameCallback(freezeFrameCbHandle);
+        } catch {
+          // Ignore cancel errors
+        }
+      }
+      freezeFrameCbHandle = null;
+      freezeFrameCbVideo = null;
     };
     const clearExternalPauseTimer = () => {
       if (externalPauseTimer !== null) {
@@ -1312,16 +1629,24 @@ export function VideoStage({
         externalPauseTimer = null;
       }
     };
+    const clearStandby = () => {
+      if (standbyCleanup) {
+        const cleanup = standbyCleanup;
+        standbyCleanup = null;
+        cleanup();
+      }
+    };
     const clearAllTimers = () => {
       clearWatchdog();
       clearErrorRetry();
       clearFreezeProbe();
       clearExternalPauseTimer();
+      clearStandby();
     };
 
     const latest = stateRef.current;
     // Adopt prewarmed metadata element only if healthy and detached (discard any errored/dead/live element)
-    const rawAdopted = consumePrewarmedVideo(src);
+    const rawAdopted = consumePrewarmedVideo(initialUrl);
     const adopted =
       rawAdopted &&
       !rawAdopted.isConnected &&
@@ -1339,54 +1664,58 @@ export function VideoStage({
       }
     }
 
-    const video = adopted ?? document.createElement("video");
+    let video: HTMLVideoElement = adopted ?? document.createElement("video");
     videoRef.current = video;
 
-    const enforceVideoAudio = () => {
+    const enforceVideoAudio = (target: HTMLVideoElement = video) => {
       const clampedVol = Math.max(
         0,
         Math.min(1, Number.isFinite(stateRef.current.volume) ? stateRef.current.volume : 0),
       );
       const desiredMuted = stateRef.current.muted || clampedVol <= 0;
       if (desiredMuted) {
-        applyVideoAudio(video, true, 0);
+        applyVideoAudio(target, true, 0);
       } else if (!autoplayMutedFallbackRef.current) {
-        applyVideoAudio(video, false, clampedVol);
+        applyVideoAudio(target, false, clampedVol);
       }
     };
 
-    const syncPlaybackRate = () => {
+    const syncPlaybackRate = (target: HTMLVideoElement = video) => {
       try {
-        video.defaultPlaybackRate = stateRef.current.playbackRate;
-        video.playbackRate = stateRef.current.playbackRate;
+        target.defaultPlaybackRate = stateRef.current.playbackRate;
+        target.playbackRate = stateRef.current.playbackRate;
       } catch {
         // Ignore unsupported rate
       }
     };
 
-    video.className = "pmx-wp-stage__media";
-    video.removeAttribute("width");
-    video.removeAttribute("height");
-    video.playsInline = true;
-    video.setAttribute("playsinline", "");
-    video.autoplay = !latest.paused;
-    video.preload = "auto";
-    video.loop = latest.loop;
-    // 1) Apply strict audio policy immediately upon element creation/adoption
-    applyVideoAudio(video, latest.muted, latest.volume);
-    syncPlaybackRate();
-    if (latest.poster) {
-      video.poster = latest.poster;
-    } else {
-      video.removeAttribute("poster");
-    }
-    applyVideoMediaStyle(video, latest.mediaStyle);
+    const configureVideoElement = (target: HTMLVideoElement, url: string, adoptedMatch: boolean) => {
+      const cur = stateRef.current;
+      target.className = "pmx-wp-stage__media";
+      target.removeAttribute("width");
+      target.removeAttribute("height");
+      target.playsInline = true;
+      target.setAttribute("playsinline", "");
+      target.autoplay = !cur.paused;
+      target.preload = "auto";
+      target.loop = cur.loop;
+      applyVideoAudio(target, cur.muted, cur.volume);
+      syncPlaybackRate(target);
+      if (cur.poster) {
+        target.poster = cur.poster;
+      } else {
+        target.removeAttribute("poster");
+      }
+      applyVideoMediaStyle(target, cur.mediaStyle);
+      if (!adoptedMatch) {
+        target.src = url;
+      }
+    };
 
     const adoptedMatchesSrc =
-      adopted !== null && (adopted.getAttribute("src") === src || adopted.src === src);
-    if (!adoptedMatchesSrc) {
-      video.src = src;
-    }
+      adopted !== null &&
+      (adopted.getAttribute("src") === initialUrl || adopted.src === initialUrl);
+    configureVideoElement(video, initialUrl, adoptedMatchesSrc);
 
     const onPlayRejected = () => {
       if (disposed || stateRef.current.paused) return;
@@ -1398,20 +1727,23 @@ export function VideoStage({
       if (preserveTime && Number.isFinite(video.currentTime) && video.currentTime > 0.1) {
         pendingSeekTime = video.currentTime;
       }
+      if (hasValidFrame) {
+        showFreezeFrame(video);
+      }
       reloadingInternally = true;
       try {
         activeUrl = targetUrl;
         video.preload = "auto";
         video.loop = stateRef.current.loop;
-        // 3) Re-assert audio policy across watchdog/error reload
-        enforceVideoAudio();
+        // Re-assert audio policy across watchdog/error reload
+        enforceVideoAudio(video);
         const currentAttr = video.getAttribute("src");
         if (currentAttr !== targetUrl && video.src !== targetUrl) {
           video.src = targetUrl;
         }
         video.load();
-        enforceVideoAudio();
-        syncPlaybackRate();
+        enforceVideoAudio(video);
+        syncPlaybackRate(video);
       } catch {
         // Ignore reload failure
       } finally {
@@ -1421,11 +1753,127 @@ export function VideoStage({
       scheduleWatchdog();
     };
 
-    const requestFreshReload = (reason: string, preserveTime: boolean) => {
+    const hotSwapVideoWithUrl = (targetUrl: string, preserveTime: boolean) => {
       if (disposed || stateRef.current.paused) return;
+      // When no decoded frame is currently on screen (or element already errored), reuse in-place reload.
+      if (!hasValidFrame || video.readyState < 2 || video.error !== null) {
+        reloadVideoWithUrl(targetUrl, preserveTime);
+        return;
+      }
+
+      clearStandby();
+      showFreezeFrame(video);
+      const desiredTime =
+        preserveTime && Number.isFinite(video.currentTime) && video.currentTime > 0.1
+          ? video.currentTime
+          : null;
+      activeUrl = targetUrl;
+
+      const standby = document.createElement("video");
+      configureVideoElement(standby, targetUrl, false);
+      standby.style.position = "absolute";
+      standby.style.inset = "0";
+      standby.style.opacity = "0";
+      standby.style.pointerEvents = "none";
+
+      let settled = false;
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+      const teardownStandby = (disposeStandbyNode: boolean) => {
+        if (timeoutId !== null) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+        standby.removeEventListener("loadeddata", onStandbyReady);
+        standby.removeEventListener("canplay", onStandbyReady);
+        standby.removeEventListener("error", onStandbyFail);
+        if (disposeStandbyNode) {
+          if (standby.parentNode === container) {
+            container.removeChild(standby);
+          }
+          disposeVideoElement(standby);
+        }
+      };
+
+      const onStandbyFail = () => {
+        if (settled) return;
+        settled = true;
+        standbyCleanup = null;
+        teardownStandby(true);
+        if (!disposed && video.readyState >= 2 && video.error === null) {
+          clearFreezeFrame();
+        }
+      };
+
+      const onStandbyReady = () => {
+        if (settled || disposed) return;
+        settled = true;
+        standbyCleanup = null;
+        teardownStandby(false);
+
+        if (desiredTime !== null && Number.isFinite(standby.duration) && standby.duration > 0.2) {
+          try {
+            standby.currentTime = Math.min(desiredTime, Math.max(0, standby.duration - 0.1));
+          } catch {
+            // Ignore seek errors
+          }
+        }
+
+        const outgoing = video;
+        unbindVideoListeners(outgoing);
+        video = standby;
+        videoRef.current = standby;
+        bindVideoListeners(standby);
+
+        standby.style.position = "";
+        standby.style.inset = "";
+        standby.style.opacity = "";
+        standby.style.pointerEvents = "";
+        applyVideoMediaStyle(standby, stateRef.current.mediaStyle);
+        enforceVideoAudio(standby);
+        syncPlaybackRate(standby);
+        container.replaceChildren(standby);
+        disposeVideoElement(outgoing);
+
+        hasValidFrame = true;
+        clearFreezeFrame();
+        setFailedCanonical((prev) => (prev === canonicalSrc ? null : prev));
+        setReadyCanonical(canonicalSrc);
+        stateRef.current.onError(null);
+        if (!stateRef.current.paused) {
+          tryPlayVideoElement(standby, isDisposed, onAutoplayMutedFallback, onPlayRejected);
+        }
+      };
+
+      standby.addEventListener("loadeddata", onStandbyReady);
+      standby.addEventListener("canplay", onStandbyReady);
+      standby.addEventListener("error", onStandbyFail);
+      standbyCleanup = () => {
+        if (settled) return;
+        settled = true;
+        teardownStandby(true);
+      };
+      timeoutId = setTimeout(onStandbyFail, VIDEO_HOT_SWAP_TIMEOUT_MS);
+      container.appendChild(standby);
+      try {
+        standby.load();
+      } catch {
+        onStandbyFail();
+      }
+    };
+
+    const requestFreshReload = (reason: string, preserveTime: boolean, preferHotSwap = false) => {
+      if (disposed || stateRef.current.paused) return;
+      const runReload = (nextUrl: string) => {
+        if (preferHotSwap && hasValidFrame && video.readyState >= 2 && video.error === null) {
+          hotSwapVideoWithUrl(nextUrl, preserveTime);
+        } else {
+          reloadVideoWithUrl(nextUrl, preserveTime);
+        }
+      };
       const refreshCb = stateRef.current.onRequestMediaRefresh;
       if (!refreshCb) {
-        reloadVideoWithUrl(activeUrl, preserveTime);
+        runReload(activeUrl);
         return;
       }
       void Promise.resolve(refreshCb(reason))
@@ -1435,11 +1883,11 @@ export function VideoStage({
             typeof freshUrl === "string" && freshUrl.trim().length > 0
               ? freshUrl.trim()
               : activeUrl;
-          reloadVideoWithUrl(nextUrl, preserveTime);
+          runReload(nextUrl);
         })
         .catch(() => {
           if (disposed || stateRef.current.paused) return;
-          reloadVideoWithUrl(activeUrl, preserveTime);
+          runReload(activeUrl);
         });
     };
 
@@ -1461,7 +1909,7 @@ export function VideoStage({
           return;
         }
         watchdogAttempt += 1;
-        requestFreshReload("video-watchdog", video.readyState >= 2);
+        requestFreshReload("video-watchdog", video.readyState >= 2, hasValidFrame);
       }, delayMs);
     };
 
@@ -1477,43 +1925,81 @@ export function VideoStage({
       ) {
         return;
       }
-      const startTime = video.currentTime;
-      freezeProbeTimer = setTimeout(() => {
+      const probeVideo = video;
+      let presentedFrames = 0;
+      const trackFrame = () => {
+        if (disposed || probeVideo !== video) return;
+        presentedFrames += 1;
+        if (typeof probeVideo.requestVideoFrameCallback === "function") {
+          freezeFrameCbVideo = probeVideo;
+          freezeFrameCbHandle = probeVideo.requestVideoFrameCallback(trackFrame);
+        }
+      };
+      if (typeof probeVideo.requestVideoFrameCallback === "function") {
+        freezeFrameCbVideo = probeVideo;
+        freezeFrameCbHandle = probeVideo.requestVideoFrameCallback(trackFrame);
+      }
+
+      let stalledCycles = 0;
+      let lastTime = video.currentTime;
+      let lastFrames = presentedFrames;
+
+      const runCycle = () => {
         freezeProbeTimer = null;
         if (
           disposed ||
+          probeVideo !== video ||
           stateRef.current.paused ||
           (typeof document !== "undefined" && document.hidden) ||
           video.paused ||
           video.ended ||
           video.error !== null
         ) {
+          clearFreezeProbe();
+          return;
+        }
+        // If buffering dropped readyState below HAVE_CURRENT_DATA, defer to watchdog rather than blind reload
+        if (video.readyState < 2) {
+          clearFreezeProbe();
+          scheduleWatchdog();
           return;
         }
         const duration = video.duration;
-        if (
-          Number.isFinite(duration) &&
-          duration > 0.25 &&
-          Math.abs(video.currentTime - startTime) < 0.001
-        ) {
-          freezeRecoveryCount += 1;
-          reloadVideoWithUrl(activeUrl, true);
+        const timeAdvanced = Math.abs(video.currentTime - lastTime) >= 0.001;
+        const framesAdvanced = presentedFrames > lastFrames;
+        if (!Number.isFinite(duration) || duration <= 0.25 || timeAdvanced || framesAdvanced) {
+          clearFreezeProbe();
+          return;
         }
-      }, VIDEO_FREEZE_PROBE_DELAY_MS);
+        stalledCycles += 1;
+        lastTime = video.currentTime;
+        lastFrames = presentedFrames;
+        if (stalledCycles >= VIDEO_FREEZE_PROBE_REQUIRED_STALL_CYCLES) {
+          clearFreezeProbe();
+          freezeRecoveryCount += 1;
+          hotSwapVideoWithUrl(activeUrl, true);
+          return;
+        }
+        freezeProbeTimer = setTimeout(runCycle, VIDEO_FREEZE_PROBE_INTERVAL_MS);
+      };
+
+      freezeProbeTimer = setTimeout(runCycle, VIDEO_FREEZE_PROBE_INTERVAL_MS);
     };
 
     const ensurePlayback = (reason: "mount" | "unpause" | "wake" | "retry") => {
       if (disposed) return;
       video.loop = stateRef.current.loop;
-      enforceVideoAudio();
-      syncPlaybackRate();
+      enforceVideoAudio(video);
+      syncPlaybackRate(video);
 
       if (stateRef.current.paused) {
         clearAllTimers();
         video.pause();
         if (video.readyState >= 2 && video.error === null) {
-          setFailedSrc((prev) => (prev === src ? null : prev));
-          setReadySrc((prev) => (prev === src ? prev : src));
+          hasValidFrame = true;
+          clearFreezeFrame();
+          setFailedCanonical((prev) => (prev === canonicalSrc ? null : prev));
+          setReadyCanonical((prev) => (prev === canonicalSrc ? prev : canonicalSrc));
         }
         return;
       }
@@ -1529,20 +2015,22 @@ export function VideoStage({
       }
 
       if (video.readyState >= 2 && video.error === null) {
-        setFailedSrc((prev) => (prev === src ? null : prev));
-        setReadySrc((prev) => (prev === src ? prev : src));
+        hasValidFrame = true;
+        clearFreezeFrame();
+        setFailedCanonical((prev) => (prev === canonicalSrc ? null : prev));
+        setReadyCanonical((prev) => (prev === canonicalSrc ? prev : canonicalSrc));
         stateRef.current.onError(null);
       }
 
       const action = resolveVideoRecoveryAction(video, {
         paused: false,
         loop: stateRef.current.loop,
-        failed: failedSrcRef.current === src,
+        failed: failedCanonicalRef.current === canonicalSrc,
       });
 
       if (action === "reload-and-play") {
         clearWatchdog();
-        setFailedSrc((prev) => (prev === src ? null : prev));
+        setFailedCanonical((prev) => (prev === canonicalSrc ? null : prev));
         if (reason === "mount") {
           tryPlayVideoElement(video, isDisposed, onAutoplayMutedFallback, onPlayRejected);
           scheduleWatchdog();
@@ -1599,8 +2087,10 @@ export function VideoStage({
       clearWatchdog();
       clearFreezeProbe();
       clearExternalPauseTimer();
-      setFailedSrc(src);
-      setReadySrc((prev) => (prev === src ? null : prev));
+      clearFreezeFrame();
+      hasValidFrame = false;
+      setFailedCanonical(canonicalSrc);
+      setReadyCanonical((prev) => (prev === canonicalSrc ? null : prev));
       stateRef.current.onError(formatVideoMediaError(video.error));
       if (
         !stateRef.current.paused &&
@@ -1618,8 +2108,8 @@ export function VideoStage({
     };
     const handleLoadedMetadata = () => {
       if (disposed) return;
-      // 2a) Re-assert audio policy after metadata load
-      enforceVideoAudio();
+      // Re-assert audio policy after metadata load
+      enforceVideoAudio(video);
       if (pendingSeekTime !== null && Number.isFinite(video.duration) && video.duration > 0.2) {
         const targetTime = Math.min(pendingSeekTime, Math.max(0, video.duration - 0.1));
         pendingSeekTime = null;
@@ -1634,14 +2124,16 @@ export function VideoStage({
       if (disposed) return;
       watchdogAttempt = 0;
       errorRetryAttempt = 0;
+      hasValidFrame = true;
       clearWatchdog();
       clearErrorRetry();
-      // 2b) Re-assert audio policy on loadeddata / canplay / canplaythrough
-      enforceVideoAudio();
-      setFailedSrc((prev) => (prev === src ? null : prev));
-      setReadySrc(src);
+      clearFreezeFrame();
+      // Re-assert audio policy on loadeddata / canplay / canplaythrough
+      enforceVideoAudio(video);
+      setFailedCanonical((prev) => (prev === canonicalSrc ? null : prev));
+      setReadyCanonical(canonicalSrc);
       stateRef.current.onError(null);
-      syncPlaybackRate();
+      syncPlaybackRate(video);
       if (!stateRef.current.paused && video.paused) {
         tryPlayVideoElement(video, isDisposed, onAutoplayMutedFallback, onPlayRejected);
       }
@@ -1650,20 +2142,24 @@ export function VideoStage({
       if (disposed) return;
       watchdogAttempt = 0;
       errorRetryAttempt = 0;
+      hasValidFrame = true;
       clearWatchdog();
       clearErrorRetry();
       clearExternalPauseTimer();
-      // 2c) Re-assert audio policy once playback actually begins
-      enforceVideoAudio();
-      setFailedSrc((prev) => (prev === src ? null : prev));
-      setReadySrc(src);
+      clearFreezeFrame();
+      // Re-assert audio policy once playback actually begins
+      enforceVideoAudio(video);
+      setFailedCanonical((prev) => (prev === canonicalSrc ? null : prev));
+      setReadyCanonical(canonicalSrc);
       stateRef.current.onError(null);
-      syncPlaybackRate();
+      syncPlaybackRate(video);
     };
     const handleTimeUpdate = () => {
       if (disposed || video.error !== null || video.readyState < 2) return;
-      setFailedSrc((prev) => (prev === src ? null : prev));
-      setReadySrc((prev) => (prev === src ? prev : src));
+      hasValidFrame = true;
+      clearFreezeFrame();
+      setFailedCanonical((prev) => (prev === canonicalSrc ? null : prev));
+      setReadyCanonical((prev) => (prev === canonicalSrc ? prev : canonicalSrc));
     };
     const handleStalled = () => {
       if (disposed || stateRef.current.paused || video.readyState >= 3 || video.error !== null) {
@@ -1673,7 +2169,10 @@ export function VideoStage({
     };
     const handleEmptiedOrAbort = () => {
       if (disposed || reloadingInternally || stateRef.current.paused) return;
-      setReadySrc((prev) => (prev === src ? null : prev));
+      // Preserve last valid frame & keep video layer opaque during transient emptied/abort jitter
+      if (hasValidFrame) {
+        showFreezeFrame(video);
+      }
       scheduleWatchdog();
     };
     const handleUnexpectedPause = () => {
@@ -1708,7 +2207,7 @@ export function VideoStage({
     };
     const handleVolumeChange = () => {
       if (disposed) return;
-      // 5) Guard against Chromium media pipeline resetting muted/volume; correct only on drift
+      // Guard against Chromium media pipeline resetting muted/volume; correct only on drift
       const clampedVol = Math.max(
         0,
         Math.min(1, Number.isFinite(stateRef.current.volume) ? stateRef.current.volume : 0),
@@ -1744,21 +2243,43 @@ export function VideoStage({
       }
     };
 
-    video.addEventListener("contextmenu", handleContextMenu);
-    video.addEventListener("ended", handleEnded);
-    video.addEventListener("error", handleError);
-    video.addEventListener("loadedmetadata", handleLoadedMetadata);
-    video.addEventListener("loadeddata", handleReadyToPlay);
-    video.addEventListener("canplay", handleReadyToPlay);
-    video.addEventListener("canplaythrough", handleReadyToPlay);
-    video.addEventListener("playing", handlePlaying);
-    video.addEventListener("timeupdate", handleTimeUpdate);
-    video.addEventListener("stalled", handleStalled);
-    video.addEventListener("waiting", handleStalled);
-    video.addEventListener("emptied", handleEmptiedOrAbort);
-    video.addEventListener("abort", handleEmptiedOrAbort);
-    video.addEventListener("pause", handleUnexpectedPause);
-    video.addEventListener("volumechange", handleVolumeChange);
+    const bindVideoListeners = (target: HTMLVideoElement) => {
+      target.addEventListener("contextmenu", handleContextMenu);
+      target.addEventListener("ended", handleEnded);
+      target.addEventListener("error", handleError);
+      target.addEventListener("loadedmetadata", handleLoadedMetadata);
+      target.addEventListener("loadeddata", handleReadyToPlay);
+      target.addEventListener("canplay", handleReadyToPlay);
+      target.addEventListener("canplaythrough", handleReadyToPlay);
+      target.addEventListener("playing", handlePlaying);
+      target.addEventListener("timeupdate", handleTimeUpdate);
+      target.addEventListener("stalled", handleStalled);
+      target.addEventListener("waiting", handleStalled);
+      target.addEventListener("emptied", handleEmptiedOrAbort);
+      target.addEventListener("abort", handleEmptiedOrAbort);
+      target.addEventListener("pause", handleUnexpectedPause);
+      target.addEventListener("volumechange", handleVolumeChange);
+    };
+
+    const unbindVideoListeners = (target: HTMLVideoElement) => {
+      target.removeEventListener("contextmenu", handleContextMenu);
+      target.removeEventListener("ended", handleEnded);
+      target.removeEventListener("error", handleError);
+      target.removeEventListener("loadedmetadata", handleLoadedMetadata);
+      target.removeEventListener("loadeddata", handleReadyToPlay);
+      target.removeEventListener("canplay", handleReadyToPlay);
+      target.removeEventListener("canplaythrough", handleReadyToPlay);
+      target.removeEventListener("playing", handlePlaying);
+      target.removeEventListener("timeupdate", handleTimeUpdate);
+      target.removeEventListener("stalled", handleStalled);
+      target.removeEventListener("waiting", handleStalled);
+      target.removeEventListener("emptied", handleEmptiedOrAbort);
+      target.removeEventListener("abort", handleEmptiedOrAbort);
+      target.removeEventListener("pause", handleUnexpectedPause);
+      target.removeEventListener("volumechange", handleVolumeChange);
+    };
+
+    bindVideoListeners(video);
 
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", handleVisibilityWake);
@@ -1775,18 +2296,31 @@ export function VideoStage({
         if (disposed) return;
         autoplayMutedFallbackRef.current = false;
         video.loop = stateRef.current.loop;
-        // 4) Reactive prop sync
+        // Reactive prop sync
         applyVideoAudio(video, stateRef.current.muted, stateRef.current.volume);
-        syncPlaybackRate();
+        syncPlaybackRate(video);
         if (pausedChanged || stateRef.current.paused) {
           ensurePlayback("unpause");
         } else if (video.readyState >= 2 && video.paused && video.error === null) {
           tryPlayVideoElement(video, isDisposed, onAutoplayMutedFallback, onPlayRejected);
         }
       },
+      updateActiveUrl: (nextUrl: string) => {
+        if (disposed || !nextUrl || nextUrl === activeUrl) return;
+        activeUrl = nextUrl;
+        // Keep healthy playing video completely untouched on transient token/_r refresh;
+        // only reload if the current video has errored or failed to buffer any frame.
+        if (video.error !== null || (video.readyState === 0 && !hasValidFrame)) {
+          if (!stateRef.current.paused) {
+            reloadVideoWithUrl(nextUrl, false);
+          } else {
+            video.src = nextUrl;
+          }
+        }
+      },
     };
     lastSyncedParamsRef.current = {
-      src,
+      canonicalSrc,
       paused: latest.paused,
       muted: latest.muted,
       volume: latest.volume,
@@ -1797,9 +2331,10 @@ export function VideoStage({
     container.replaceChildren(video);
 
     if (video.readyState >= 2 && video.error === null) {
+      hasValidFrame = true;
       queueMicrotask(() => {
         if (!disposed) {
-          setReadySrc(src);
+          setReadyCanonical(canonicalSrc);
         }
       });
       stateRef.current.onError(null);
@@ -1820,6 +2355,7 @@ export function VideoStage({
     return () => {
       disposed = true;
       clearAllTimers();
+      clearFreezeFrame();
       if (playbackControllerRef.current) {
         playbackControllerRef.current = null;
       }
@@ -1831,24 +2367,16 @@ export function VideoStage({
         window.removeEventListener("pageshow", handleWindowWake);
         window.removeEventListener("online", handleWindowWake);
       }
-      video.removeEventListener("contextmenu", handleContextMenu);
-      video.removeEventListener("ended", handleEnded);
-      video.removeEventListener("error", handleError);
-      video.removeEventListener("loadedmetadata", handleLoadedMetadata);
-      video.removeEventListener("loadeddata", handleReadyToPlay);
-      video.removeEventListener("canplay", handleReadyToPlay);
-      video.removeEventListener("canplaythrough", handleReadyToPlay);
-      video.removeEventListener("playing", handlePlaying);
-      video.removeEventListener("timeupdate", handleTimeUpdate);
-      video.removeEventListener("stalled", handleStalled);
-      video.removeEventListener("waiting", handleStalled);
-      video.removeEventListener("emptied", handleEmptiedOrAbort);
-      video.removeEventListener("abort", handleEmptiedOrAbort);
-      video.removeEventListener("pause", handleUnexpectedPause);
-      video.removeEventListener("volumechange", handleVolumeChange);
+      unbindVideoListeners(video);
       disposeVideoElement(video, container);
       if (videoRef.current === video) videoRef.current = null;
     };
+  }, [canonicalSrc]);
+
+  // Update active URL on transient token/_r refresh without tearing down the mounted <video>.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- propagates refreshed auth URL to imperative video controller without rebuilding DOM
+  useEffect(() => {
+    playbackControllerRef.current?.updateActiveUrl(src);
   }, [src]);
 
   // Sync live playback parameters & immediate occlusion pause/recovery without rebuilding <video>
@@ -1859,7 +2387,7 @@ export function VideoStage({
     const prev = lastSyncedParamsRef.current;
     if (
       prev &&
-      prev.src === src &&
+      prev.canonicalSrc === canonicalSrc &&
       prev.paused === paused &&
       prev.muted === muted &&
       prev.volume === volume &&
@@ -1868,10 +2396,10 @@ export function VideoStage({
     ) {
       return;
     }
-    const pausedChanged = !prev || prev.src !== src || prev.paused !== paused;
-    lastSyncedParamsRef.current = { src, paused, muted, volume, playbackRate, loop };
+    const pausedChanged = !prev || prev.canonicalSrc !== canonicalSrc || prev.paused !== paused;
+    lastSyncedParamsRef.current = { canonicalSrc, paused, muted, volume, playbackRate, loop };
     controller.syncParams(pausedChanged);
-  }, [src, paused, muted, volume, playbackRate, loop]);
+  }, [canonicalSrc, paused, muted, volume, playbackRate, loop]);
 
   // Allow manual recovery when user re-selects the active wallpaper or hits play after an error
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- triggers imperative video recovery on explicit user retry signal
@@ -1915,6 +2443,17 @@ export function VideoStage({
         style={{
           opacity: videoReady && !videoFailed ? 1 : 0,
           transition: "opacity 240ms ease",
+        }}
+      />
+      <canvas
+        ref={freezeCanvasRef}
+        aria-hidden="true"
+        data-pmx-freeze-active="0"
+        className="pmx-wp-stage__media pmx-wp-stage__freeze"
+        style={{
+          ...mediaStyle,
+          opacity: 0,
+          pointerEvents: "none",
         }}
       />
     </div>
@@ -2036,11 +2575,21 @@ export function WebWallpaperStage({
   objectFit = "cover",
   mediaStyle,
 }: WebWallpaperStageProps) {
+  const canonicalSrc = canonicalizeWallpaperMediaUrl(src);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
-  const [renderReadySrc, setRenderReadySrc] = useState<string | null>(null);
-  const iframeLoaded = loadedSrc === src;
-  const iframeRenderReady = renderReadySrc === src;
+  const [mountedEntry, setMountedEntry] = useState(() => ({
+    canonical: canonicalSrc,
+    src,
+  }));
+  if (mountedEntry.canonical !== canonicalSrc) {
+    setMountedEntry({ canonical: canonicalSrc, src });
+  }
+  const activeIframeSrc = mountedEntry.canonical === canonicalSrc ? mountedEntry.src : src;
+
+  const [loadedCanonical, setLoadedCanonical] = useState<string | null>(null);
+  const [renderReadyCanonical, setRenderReadyCanonical] = useState<string | null>(null);
+  const iframeLoaded = loadedCanonical === canonicalSrc;
+  const iframeRenderReady = renderReadyCanonical === canonicalSrc;
   const iframeVisible = !poster || iframeRenderReady;
 
   const postRuntimeState = useCallback(() => {
@@ -2058,6 +2607,20 @@ export function WebWallpaperStage({
   useEffect(() => {
     postRuntimeState();
   }, [postRuntimeState]);
+
+  // Notify an already-mounted iframe of token/query rotation via postMessage without reloading or blanking it.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- pushes refreshed token URL via postMessage when canonical iframe entry is unchanged
+  useEffect(() => {
+    if (src === activeIframeSrc) return;
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        { type: "prismuxWallpaperTokenRefresh", src, canonicalSrc },
+        "*",
+      );
+    } catch {
+      // Sandboxed iframe origin
+    }
+  }, [src, activeIframeSrc, canonicalSrc]);
 
   // Re-dispatch runtime state when window wakes from sleep/occlusion/background throttling so live Web/Scene iframes resume immediately.
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to visibilitychange, focus, and pageshow to re-sync sandboxed iframe runtime state
@@ -2088,32 +2651,32 @@ export function WebWallpaperStage({
       if (data.type === "prismuxWeBridgeReady") {
         postRuntimeState();
       } else if (data.type === "prismuxWebReady") {
-        setRenderReadySrc(src);
+        setRenderReadyCanonical(canonicalSrc);
       }
     };
     window.addEventListener("message", handleMessage);
     return () => window.removeEventListener("message", handleMessage);
-  }, [src, postRuntimeState]);
+  }, [canonicalSrc, postRuntimeState]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- bounds poster hold to 2500ms after iframe load when prismuxWebReady is absent
   useEffect(() => {
     if (!poster || !iframeLoaded || iframeRenderReady) return;
     const timer = setTimeout(() => {
-      setRenderReadySrc(src);
+      setRenderReadyCanonical(canonicalSrc);
     }, 2500);
     return () => clearTimeout(timer);
-  }, [src, poster, iframeLoaded, iframeRenderReady]);
+  }, [canonicalSrc, poster, iframeLoaded, iframeRenderReady]);
 
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- mutes and blanks the outgoing iframe synchronously before DOM detachment on src switch or unmount
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- mutes and blanks the outgoing iframe synchronously only when logical wallpaper entry changes or unmounts
   useLayoutEffect(() => {
-    if (!src) return;
+    if (!canonicalSrc) return;
     const iframe = iframeRef.current;
     return () => {
       silenceAndBlankIframe(iframe);
     };
-  }, [src]);
+  }, [canonicalSrc]);
 
-  const isLoopbackHttp = /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(src);
+  const isLoopbackHttp = /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(activeIframeSrc);
 
   return (
     <div className="pmx-wp-stage__slot">
@@ -2134,9 +2697,9 @@ export function WebWallpaperStage({
         />
       ) : null}
       <iframe
-        key={src}
+        key={canonicalSrc}
         ref={iframeRef}
-        src={src}
+        src={activeIframeSrc}
         title="Prismux Web Wallpaper"
         sandbox={isLoopbackHttp ? "allow-scripts allow-same-origin" : "allow-scripts"}
         className="pmx-wp-stage__media pmx-wp-stage__iframe"
@@ -2146,7 +2709,7 @@ export function WebWallpaperStage({
           transition: "opacity 260ms ease",
         }}
         onLoad={() => {
-          setLoadedSrc(src);
+          setLoadedCanonical(canonicalSrc);
           postRuntimeState();
         }}
       />
@@ -2220,7 +2783,6 @@ function SteamSceneFallback({
   onRequestMediaRefresh,
 }: SteamSceneFallbackProps) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [loadedDims, setLoadedDims] = useState<{ url: string; w: number; h: number } | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const refreshCbRef = useRef(onRequestMediaRefresh);
@@ -2246,7 +2808,6 @@ function SteamSceneFallback({
       if (typeof document !== "undefined" && document.hidden) return;
       void Promise.resolve(refreshCbRef.current?.("scene-preview-error")).finally(() => {
         setFailedUrl(null);
-        setPreviewAttempt((n) => n + 1);
       });
     };
     document.addEventListener("visibilitychange", retryPreview);
@@ -2264,7 +2825,6 @@ function SteamSceneFallback({
     if (recoveryNonce <= 0 || !previewFailed) return;
     queueMicrotask(() => {
       setFailedUrl(null);
-      setPreviewAttempt((n) => n + 1);
     });
   }, [recoveryNonce, previewFailed]);
   const naturalDims =
@@ -2385,7 +2945,7 @@ function SteamSceneFallback({
       <div className="pmx-wp-stage__slot">
         {needsAmbient ? <AmbientBackdrop src={previewUrl} /> : null}
         <img
-          key={`${previewUrl}:${previewAttempt}`}
+          key={canonicalizeWallpaperMediaUrl(previewUrl)}
           ref={imgRef}
           src={previewUrl}
           alt=""
@@ -2730,6 +3290,7 @@ export function computeWallpaperStageStyles(settings: WallpaperStageStyleInput):
 export function WallpaperStage({
   store,
   occluded: occludedProp,
+  occludedImmediate = false,
   audioEnergy: audioEnergyProp,
   resolveLiveRuntimeUrl,
   onRequestMediaRefresh,
@@ -2776,10 +3337,17 @@ export function WallpaperStage({
     currentWallpaper?.id ?? "",
   );
 
-  // Self-heal stale external `occluded: true` flags when a subsequent live visibility/focus/input wake
-  // proves the window is actively visible, while honoring explicit initial occlusion and real minimization.
+  // Single authoritative occlusion state machine with 250ms hysteresis on transient false->true
+  // transitions (menus, maximize/restore, focus jitter) and 0ms instant recovery on true->false.
   const rawExternalOccluded = occludedProp === true || snap.occluded === true;
   const [healedExternalOcclusion, setHealedExternalOcclusion] = useState(false);
+  const [prevRawExternalOccluded, setPrevRawExternalOccluded] = useState(rawExternalOccluded);
+  if (prevRawExternalOccluded !== rawExternalOccluded) {
+    setPrevRawExternalOccluded(rawExternalOccluded);
+    if (!rawExternalOccluded && healedExternalOcclusion) {
+      setHealedExternalOcclusion(false);
+    }
+  }
   const occlusionSyncRef = useRef(onRequestOcclusionSync);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- keeps occlusion sync callback current for wake recovery listeners
@@ -2790,9 +3358,6 @@ export function WallpaperStage({
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- self-heals stale external occlusion signals on subsequent visible focus/input wake events
   useEffect(() => {
     if (!rawExternalOccluded) {
-      queueMicrotask(() => {
-        setHealedExternalOcclusion((prev) => (prev ? false : prev));
-      });
       return;
     }
     if (typeof window === "undefined" || typeof document === "undefined") {
@@ -2840,10 +3405,38 @@ export function WallpaperStage({
   }, [rawExternalOccluded, store]);
 
   const effectiveExternalOccluded = rawExternalOccluded && !healedExternalOcclusion;
-  const occluded =
+  const rawOccluded =
     effectiveExternalOccluded ||
     (settings.pauseOnHidden && docHidden) ||
     (settings.pauseOnBlur && winBlurred);
+  const immediateOcclusion =
+    (settings.pauseOnHidden && docHidden) ||
+    (effectiveExternalOccluded && occludedImmediate === true);
+
+  // Initialize from `rawOccluded` so initial mounted `occluded=true` takes effect at 0ms;
+  // subsequent non-hard `false -> true` transitions wait `OCCLUSION_HYSTERESIS_MS` (250ms),
+  // while `true -> false` resumes at 0ms.
+  const [debouncedOccluded, setDebouncedOccluded] = useState(rawOccluded);
+  const [prevRawOccluded, setPrevRawOccluded] = useState(rawOccluded);
+  if (prevRawOccluded !== rawOccluded) {
+    setPrevRawOccluded(rawOccluded);
+    if (!rawOccluded && debouncedOccluded) {
+      setDebouncedOccluded(false);
+    } else if (rawOccluded && immediateOcclusion && !debouncedOccluded) {
+      setDebouncedOccluded(true);
+    }
+  }
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- commits transient occlusion after 250ms hysteresis window
+  useEffect(() => {
+    if (!rawOccluded || immediateOcclusion || debouncedOccluded) return;
+    const timer = setTimeout(() => {
+      setDebouncedOccluded(true);
+    }, OCCLUSION_HYSTERESIS_MS);
+    return () => clearTimeout(timer);
+  }, [rawOccluded, immediateOcclusion, debouncedOccluded]);
+
+  const occluded = rawOccluded ? immediateOcclusion || debouncedOccluded : false;
 
   const batteryPaused = settings.pauseOnBattery && batteryDischarging;
   const softRenderPaused = settings.sceneSoftRenderPause && isSoftwareRenderer;

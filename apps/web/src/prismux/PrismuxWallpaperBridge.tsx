@@ -100,116 +100,42 @@ export function buildFreshWallpaperMediaUrl(
   return daemon.resolveMediaUrl(wallpaper.mediaUrl);
 }
 
+const HARD_OCCLUSION_REASONS = new Set(["minimized", "lock-screen", "suspend"]);
+
 /**
  * Z-0 Fullscreen Wallpaper Stage (0 Token visual layer).
- * Mounts behind the Prismux shell, obeys window occlusion / visibility for 0 FPS suspension,
- * self-heals stale occlusion or unhydrated inventory states, and resolves fresh authenticated
- * Daemon URLs for video/image/web/scene runtimes.
+ * Mounts behind the Prismux shell, delegates authoritative occlusion + hysteresis directly to
+ * `WallpaperStage`, retains active wallpaper across transient refreshes, and resolves fresh
+ * authenticated Daemon URLs for video/image/web/scene runtimes.
  */
 export const PrismuxWallpaperBackdrop = memo(function PrismuxWallpaperBackdrop() {
   const { daemon, daemonInfo, wallpaperStore, wallpaperHost, occluded } = usePrismuxRuntime();
   const snapshot = useWallpaperStore(wallpaperStore);
-  const [verifiedUnoccluded, setVerifiedUnoccluded] = useState(false);
+  const [occludedImmediate, setOccludedImmediate] = useState(false);
   const lastMediaRefreshAtRef = useRef(0);
 
   const selectedId = snapshot.settings.selectedId;
   const currentWallpaper = findWallpaperById(snapshot.wallpapers, selectedId);
+  const activeWallpaper = currentWallpaper ?? snapshot.retainedWallpaper ?? null;
   const rawOccluded = occluded || snapshot.occluded;
 
-  // Reset local occlusion verification whenever upstream occlusion clears or a fresh desktop occlusion event arrives.
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to Electron occlusion IPC and wake events to self-heal stale occluded=true state
+  // Pass through whether Electron reported a hard occlusion (minimize / lock-screen / suspend)
+  // so WallpaperStage bypasses the 250ms transient hysteresis only for genuine hard occlusion.
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes passively to Electron occlusion reason metadata
   useEffect(() => {
-    if (!rawOccluded) {
-      queueMicrotask(() => {
-        setVerifiedUnoccluded((prev) => (prev ? false : prev));
-      });
-      return;
-    }
-    if (typeof window === "undefined" || typeof document === "undefined") {
-      return;
-    }
-
-    let disposed = false;
+    if (typeof window === "undefined") return;
     const prismuxBridge = window.desktopBridge?.prismux;
-
-    const verifyWithHost = async (): Promise<boolean> => {
-      if (disposed || document.hidden || document.visibilityState !== "visible") {
-        return true;
-      }
-      if (prismuxBridge && typeof prismuxBridge.getWindowOcclusion === "function") {
-        try {
-          const res = await prismuxBridge.getWindowOcclusion();
-          if (disposed) return true;
-          if (res && res.occluded === false && document.visibilityState === "visible") {
-            setVerifiedUnoccluded(true);
-            if (wallpaperStore.getSnapshot().occluded) {
-              wallpaperStore.setOccluded(false);
-            }
-            return false;
-          }
-          setVerifiedUnoccluded(false);
-          return true;
-        } catch {
-          return true;
-        }
-      }
-      setVerifiedUnoccluded(true);
-      if (wallpaperStore.getSnapshot().occluded) {
-        wallpaperStore.setOccluded(false);
-      }
-      return false;
-    };
-
-    const unsubscribeDesktopOcclusion =
-      prismuxBridge && typeof prismuxBridge.onWindowOcclusionChange === "function"
-        ? prismuxBridge.onWindowOcclusionChange((payload) => {
-            if (disposed) return;
-            if (payload.occluded) {
-              setVerifiedUnoccluded(false);
-            } else if (document.visibilityState === "visible") {
-              setVerifiedUnoccluded(true);
-            }
-          })
-        : undefined;
-
-    // Immediately verify once if a desktop window is already visible (heals cold-boot show:false IPC races).
-    let settleTimer: ReturnType<typeof setTimeout> | null = null;
-    if (
-      document.visibilityState === "visible" &&
-      prismuxBridge &&
-      typeof prismuxBridge.getWindowOcclusion === "function"
-    ) {
-      void verifyWithHost();
-      settleTimer = setTimeout(() => {
-        settleTimer = null;
-        if (!disposed && document.visibilityState === "visible") {
-          void verifyWithHost();
-        }
-      }, 300);
+    if (!prismuxBridge || typeof prismuxBridge.onWindowOcclusionChange !== "function") {
+      return;
     }
-
-    const onLiveWake = () => {
-      if (disposed || document.hidden || document.visibilityState !== "visible") return;
-      void verifyWithHost();
-    };
-
-    document.addEventListener("visibilitychange", onLiveWake);
-    window.addEventListener("focus", onLiveWake);
-    window.addEventListener("pageshow", onLiveWake);
-    window.addEventListener("pointerdown", onLiveWake, { passive: true });
-    window.addEventListener("keydown", onLiveWake, { passive: true });
-
-    return () => {
-      disposed = true;
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      unsubscribeDesktopOcclusion?.();
-      document.removeEventListener("visibilitychange", onLiveWake);
-      window.removeEventListener("focus", onLiveWake);
-      window.removeEventListener("pageshow", onLiveWake);
-      window.removeEventListener("pointerdown", onLiveWake);
-      window.removeEventListener("keydown", onLiveWake);
-    };
-  }, [rawOccluded, wallpaperStore]);
+    return prismuxBridge.onWindowOcclusionChange((payload) => {
+      const isHard =
+        Boolean(payload?.occluded) &&
+        typeof payload?.reason === "string" &&
+        HARD_OCCLUSION_REASONS.has(payload.reason);
+      setOccludedImmediate(isHard);
+    });
+  }, []);
 
   // Self-heal when a persisted `selectedId` exists but the wallpaper inventory has not hydrated yet
   // (e.g. slow Windows daemon startup or transient initial inventory failure).
@@ -301,16 +227,18 @@ export const PrismuxWallpaperBackdrop = memo(function PrismuxWallpaperBackdrop()
       try {
         const res = await prismuxBridge.getWindowOcclusion();
         const stillOccluded = Boolean(res?.occluded);
-        setVerifiedUnoccluded(!stillOccluded);
-        if (!stillOccluded && wallpaperStore.getSnapshot().occluded) {
-          wallpaperStore.setOccluded(false);
+        if (!stillOccluded) {
+          setOccludedImmediate(false);
+          if (wallpaperStore.getSnapshot().occluded) {
+            wallpaperStore.setOccluded(false);
+          }
         }
         return stillOccluded;
       } catch {
         return rawOccluded;
       }
     }
-    setVerifiedUnoccluded(true);
+    setOccludedImmediate(false);
     if (wallpaperStore.getSnapshot().occluded) {
       wallpaperStore.setOccluded(false);
     }
@@ -336,11 +264,11 @@ export const PrismuxWallpaperBackdrop = memo(function PrismuxWallpaperBackdrop()
     settings: WallpaperSettingsState,
   ): string | null => resolveWallpaperLiveRuntimeUrl(daemon, wallpaper, settings);
 
-  if (!selectedId || isWallpaperGatedByEngine(currentWallpaper, snapshot.settings)) {
+  // Retain the live WallpaperStage across transient inventory refresh / daemon reconnects
+  // whenever `selectedId` or `retainedWallpaper` is still active.
+  if ((!selectedId && !activeWallpaper) || isWallpaperGatedByEngine(activeWallpaper, snapshot.settings)) {
     return null;
   }
-
-  const effectiveOccluded = rawOccluded && !verifiedUnoccluded;
 
   return (
     <div
@@ -356,7 +284,8 @@ export const PrismuxWallpaperBackdrop = memo(function PrismuxWallpaperBackdrop()
     >
       <WallpaperStage
         store={wallpaperStore}
-        occluded={effectiveOccluded}
+        occluded={rawOccluded}
+        occludedImmediate={occludedImmediate}
         resolveLiveRuntimeUrl={resolveLiveRuntimeUrl}
         onRequestMediaRefresh={handleRequestMediaRefresh}
         onRequestOcclusionSync={handleRequestOcclusionSync}

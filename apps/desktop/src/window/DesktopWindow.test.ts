@@ -2109,6 +2109,50 @@ describe("DesktopWindow", () => {
       }),
   );
 
+  it.effect(
+    "suppresses redundant focus/maximize IPC spam and spurious occluded=true during visible layout transitions",
+    () =>
+      Effect.gen(function* () {
+        const fakeWindow = makeFakeBrowserWindow();
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: fakeWindow.window,
+          createCount,
+          mainWindow,
+          platform: "win32",
+        });
+
+        const readOcclusionEvents = () =>
+          fakeWindow.send.mock.calls
+            .filter(([channel]) => channel === PRISMUX_WINDOW_OCCLUSION_CHANNEL)
+            .map(([, payload]) => payload);
+
+        yield* Effect.gen(function* () {
+          const desktopWindow = yield* DesktopWindow.DesktopWindow;
+          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          fakeWindow.windowListeners.get("ready-to-show")?.();
+          yield* Effect.yieldNow;
+          const afterRevealCount = readOcclusionEvents().length;
+          assert.deepEqual(readOcclusionEvents().at(-1), {
+            occluded: false,
+            reason: "revealed",
+          });
+
+          // Repeated focus / maximize / unmaximize while visible must not spam duplicate false events
+          fakeWindow.windowListeners.get("focus")?.();
+          fakeWindow.windowListeners.get("maximize")?.();
+          fakeWindow.windowListeners.get("unmaximize")?.();
+          assert.equal(readOcclusionEvents().length, afterRevealCount);
+
+          // Even if isVisible() transiently dips during maximize while not minimized, must not emit occluded:true
+          (fakeWindow.window.isVisible as ReturnType<typeof vi.fn>).mockReturnValue(false);
+          fakeWindow.windowListeners.get("maximize")?.();
+          assert.equal(readOcclusionEvents().length, afterRevealCount);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
   describe("shouldMinimizeMainWindowOnClose", () => {
     it.each([
       {

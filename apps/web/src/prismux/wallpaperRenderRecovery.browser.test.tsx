@@ -1,7 +1,9 @@
 import {
   createWallpaperStore,
   ImageCrossfadeStage,
+  OCCLUSION_HYSTERESIS_MS,
   WallpaperStage,
+  WebWallGLStageCanvas,
   WebWallpaperStage,
   type WallpaperItem,
 } from "@prismux/wallpaper";
@@ -573,6 +575,305 @@ describe("Wallpaper render loss & recovery regression guards (browser)", () => {
       chiefSpy.mockRestore();
       updaterSpy.mockRestore();
       sseSpy.mockRestore();
+    }
+  });
+
+  it("keeps video, image, and web/scene iframe mounted with zero load/blank flash across transient token/_r URL refreshes", async () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      Object.defineProperty(this, "paused", { value: false, configurable: true });
+      return Promise.resolve();
+    });
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      Object.defineProperty(this, "paused", { value: true, configurable: true });
+    });
+    const loadSpy = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+
+    const videoStore = createWallpaperStore({
+      includeBuiltins: false,
+      wallpapers: [
+        makeVideoWallpaper("vid-tok", "http://127.0.0.1:47910/v1/wallpapers/media/vid-tok?token=t1"),
+      ],
+      settings: { selectedId: "vid-tok", playing: true, videoAudioEnabled: false },
+    });
+
+    try {
+      // 1. VideoStage: token + _r query refresh keeps same <video>, zero load(), opacity stays 1
+      await using vidScreen = await render(<WallpaperStage store={videoStore} />, { router: false });
+      const initialVideo = vidScreen.container.querySelector("video")!;
+      const layer = vidScreen.container.querySelector<HTMLElement>(".pmx-wp-stage__video-layer")!;
+      Object.defineProperty(initialVideo, "readyState", { value: 4, configurable: true });
+      await act(() => {
+        initialVideo.dispatchEvent(new Event("canplay"));
+      });
+      expect(layer.style.opacity).toBe("1");
+
+      loadSpy.mockClear();
+      pauseSpy.mockClear();
+
+      await act(() => {
+        videoStore.setWallpapers([
+          makeVideoWallpaper(
+            "vid-tok",
+            "http://127.0.0.1:47910/v1/wallpapers/media/vid-tok?token=t2&_r=42",
+          ),
+        ]);
+      });
+
+      expect(vidScreen.container.querySelector("video")).toBe(initialVideo);
+      expect(loadSpy).not.toHaveBeenCalled();
+      expect(pauseSpy).not.toHaveBeenCalled();
+      expect(layer.style.opacity).toBe("1");
+
+      // 2. ImageCrossfadeStage: token/_r refresh keeps same <img> node without unmounting or crossfade flash
+      const svg1 =
+        "http://127.0.0.1:47910/v1/wallpapers/media/img-tok?token=t1";
+      const svg2 =
+        "http://127.0.0.1:47910/v1/wallpapers/media/img-tok?token=t2&_r=99";
+      await using imgScreen = await render(
+        <ImageCrossfadeStage
+          src={svg1}
+          paused={false}
+          showAmbient={false}
+          mediaStyle={{ objectFit: "cover" }}
+          transitionMs={300}
+        />,
+        { router: false },
+      );
+      const initialImg = imgScreen.container.querySelector<HTMLImageElement>(
+        '[data-pmx-wp-slot="current"]',
+      )!;
+      await act(() => {
+        initialImg.dispatchEvent(new Event("load"));
+      });
+      await imgScreen.rerender(
+        <ImageCrossfadeStage
+          src={svg2}
+          paused={false}
+          showAmbient={false}
+          mediaStyle={{ objectFit: "cover" }}
+          transitionMs={300}
+        />,
+      );
+      expect(
+        imgScreen.container.querySelector<HTMLImageElement>('[data-pmx-wp-slot="current"]'),
+      ).toBe(initialImg);
+      expect(imgScreen.container.querySelector('[data-pmx-wp-slot="previous"]')).toBeNull();
+
+      // 3. WebWallpaperStage: path-token rotation does NOT blank iframe to about:blank or remount it
+      await using webScreen = await render(
+        <WebWallpaperStage
+          src="http://127.0.0.1:47910/v1/wallpapers/web-t/tok-v1/3650874083/index.html"
+          userProps={[]}
+          paused={false}
+          fpsLimit={30}
+          muted={true}
+          volume={0}
+          objectFit="cover"
+          mediaStyle={{ width: "100%", height: "100%" }}
+        />,
+        { router: false },
+      );
+      const initialIframe = webScreen.container.querySelector("iframe")!;
+      const posted: unknown[] = [];
+      Object.defineProperty(initialIframe, "contentWindow", {
+        value: { postMessage: (msg: unknown) => posted.push(msg) },
+        configurable: true,
+      });
+
+      await webScreen.rerender(
+        <WebWallpaperStage
+          src="http://127.0.0.1:47910/v1/wallpapers/web-t/tok-v2/3650874083/index.html?_r=7"
+          userProps={[]}
+          paused={false}
+          fpsLimit={30}
+          muted={true}
+          volume={0}
+          objectFit="cover"
+          mediaStyle={{ width: "100%", height: "100%" }}
+        />,
+      );
+      expect(webScreen.container.querySelector("iframe")).toBe(initialIframe);
+      expect(initialIframe.getAttribute("src")).toBe(
+        "http://127.0.0.1:47910/v1/wallpapers/web-t/tok-v1/3650874083/index.html",
+      );
+      expect(posted).toContainEqual(
+        expect.objectContaining({
+          type: "prismuxWallpaperTokenRefresh",
+          canonicalSrc: "http://127.0.0.1:47910/v1/wallpapers/web/3650874083/index.html",
+        }),
+      );
+    } finally {
+      videoStore.dispose();
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+      loadSpy.mockRestore();
+    }
+  });
+
+  it("filters 150ms transient occluded jitter with 250ms hysteresis while resuming at 0ms without video.load()", async () => {
+    using _timers = fakeTimers();
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      Object.defineProperty(this, "paused", { value: false, configurable: true });
+      return Promise.resolve();
+    });
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (
+      this: HTMLMediaElement,
+    ) {
+      Object.defineProperty(this, "paused", { value: true, configurable: true });
+    });
+    const loadSpy = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+
+    const store = createWallpaperStore({
+      includeBuiltins: false,
+      wallpapers: [
+        makeVideoWallpaper("vid-hyst", "http://127.0.0.1:47910/v1/wallpapers/media/vid-hyst"),
+      ],
+      settings: { selectedId: "vid-hyst", playing: true },
+    });
+
+    try {
+      await using screen = await render(<WallpaperStage store={store} occluded={false} />, {
+        router: false,
+      });
+      const stage = screen.container.querySelector<HTMLElement>('[data-pmx-wallpaper-stage="1"]')!;
+      const video = screen.container.querySelector("video")!;
+      Object.defineProperty(video, "error", { value: null, configurable: true });
+      Object.defineProperty(video, "readyState", { value: 4, configurable: true });
+      Object.defineProperty(video, "networkState", { value: 1, configurable: true });
+      await act(() => {
+        video.dispatchEvent(new Event("canplay"));
+      });
+      pauseSpy.mockClear();
+      loadSpy.mockClear();
+
+      // 1. Transient 150ms false -> true -> false jitter: MUST NOT pause or reload!
+      await screen.rerender(<WallpaperStage store={store} occluded={true} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(150);
+      });
+      expect(stage.dataset.pmxWallpaperOccluded).toBe("0");
+      expect(stage.dataset.pmxWallpaperPaused).toBe("0");
+      expect(pauseSpy).not.toHaveBeenCalled();
+
+      await screen.rerender(<WallpaperStage store={store} occluded={false} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(OCCLUSION_HYSTERESIS_MS + 50);
+      });
+      expect(stage.dataset.pmxWallpaperOccluded).toBe("0");
+      expect(stage.dataset.pmxWallpaperPaused).toBe("0");
+      expect(pauseSpy).not.toHaveBeenCalled();
+      expect(loadSpy).not.toHaveBeenCalled();
+
+      // 2. Sustained occlusion (>250ms) DOES pause; subsequent true -> false resumes at 0ms without load()
+      await screen.rerender(<WallpaperStage store={store} occluded={true} />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(OCCLUSION_HYSTERESIS_MS + 20);
+      });
+      expect(stage.dataset.pmxWallpaperOccluded).toBe("1");
+      expect(stage.dataset.pmxWallpaperPaused).toBe("1");
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+
+      playSpy.mockClear();
+      loadSpy.mockClear();
+      await screen.rerender(<WallpaperStage store={store} occluded={false} />);
+      expect(stage.dataset.pmxWallpaperOccluded).toBe("0");
+      expect(stage.dataset.pmxWallpaperPaused).toBe("0");
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(loadSpy).not.toHaveBeenCalled();
+
+      // 3. Hard immediate occlusion (e.g. minimize / lock-screen) pauses immediately at 0ms
+      pauseSpy.mockClear();
+      await screen.rerender(
+        <WallpaperStage store={store} occluded={true} occludedImmediate={true} />,
+      );
+      expect(stage.dataset.pmxWallpaperOccluded).toBe("1");
+      expect(stage.dataset.pmxWallpaperPaused).toBe("1");
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      store.dispose();
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+      loadSpy.mockRestore();
+    }
+  });
+
+  it("keeps video layer opaque across transient emptied/abort/stalled events and restores WebWallGL across webglcontextlost without black flash", async () => {
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const loadSpy = vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+
+    const store = createWallpaperStore({
+      includeBuiltins: false,
+      wallpapers: [
+        makeVideoWallpaper("vid-emp", "http://127.0.0.1:47910/v1/wallpapers/media/vid-emp"),
+      ],
+      settings: { selectedId: "vid-emp", playing: true },
+    });
+
+    try {
+      // 1. Transient emptied / abort / stalled must NOT drop video layer opacity to 0
+      await using vidScreen = await render(<WallpaperStage store={store} />, { router: false });
+      const video = vidScreen.container.querySelector("video")!;
+      const layer = vidScreen.container.querySelector<HTMLElement>(".pmx-wp-stage__video-layer")!;
+      Object.defineProperty(video, "readyState", { value: 4, configurable: true });
+      await act(() => {
+        video.dispatchEvent(new Event("playing"));
+      });
+      expect(layer.style.opacity).toBe("1");
+
+      await act(() => {
+        video.dispatchEvent(new Event("emptied"));
+        video.dispatchEvent(new Event("abort"));
+        video.dispatchEvent(new Event("stalled"));
+      });
+      expect(layer.style.opacity).toBe("1");
+
+      // 2. WebWallGLStageCanvas handles webglcontextlost (preventDefault + hides black buffer over opaque gradient) & webglcontextrestored
+      await using glScreen = await render(
+        <WebWallGLStageCanvas
+          sceneIndex={0}
+          themeMode="dark"
+          paused={false}
+          fpsLimit={30}
+          audioReactive={false}
+          speed={1}
+          intensity={1}
+          tintHex="#38bdf8"
+          parallaxEnabled={false}
+        />,
+        { router: false },
+      );
+      const glWrapper = glScreen.container.querySelector<HTMLElement>(
+        '[data-pmx-webwallgl-stage="1"]',
+      )!;
+      const canvas = glScreen.container.querySelector("canvas")!;
+      expect(glWrapper.style.background).toContain("linear-gradient");
+      expect(canvas.dataset.pmxWebwallglContextLost).toBe("0");
+
+      const lostEvent = new Event("webglcontextlost", { cancelable: true });
+      await act(() => {
+        canvas.dispatchEvent(lostEvent);
+      });
+      expect(lostEvent.defaultPrevented).toBe(true);
+      expect(canvas.dataset.pmxWebwallglContextLost).toBe("1");
+      expect(canvas.style.opacity).toBe("0");
+
+      await act(() => {
+        canvas.dispatchEvent(new Event("webglcontextrestored"));
+      });
+      expect(canvas.dataset.pmxWebwallglContextLost).toBe("0");
+      expect(canvas.style.opacity).toBe("1");
+    } finally {
+      store.dispose();
+      playSpy.mockRestore();
+      pauseSpy.mockRestore();
+      loadSpy.mockRestore();
     }
   });
 });
