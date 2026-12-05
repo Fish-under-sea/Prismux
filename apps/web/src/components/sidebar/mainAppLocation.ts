@@ -211,14 +211,54 @@ export function getAppModalReturnThreadTarget() {
   return appModalReturnThreadTarget;
 }
 
+/**
+ * Normalizes a remembered return href into a strictly in-app relative path so
+ * TanStack Router under Electron `createHashHistory()` never misinterprets it
+ * as an external URL (`reloadDocument = true`, which would reload the whole window).
+ */
+export function normalizeSafeMainAppHref(
+  candidate: string | null | undefined,
+  fallbackHref = "/",
+): string {
+  const safeFallback =
+    typeof fallbackHref === "string" && fallbackHref.startsWith("/") && !fallbackHref.startsWith("//")
+      ? fallbackHref
+      : "/";
+  if (typeof candidate !== "string") return safeFallback;
+  let trimmed = candidate.trim();
+  if (!trimmed) return safeFallback;
+  if (trimmed.startsWith("#")) {
+    trimmed = trimmed.slice(1).trim();
+  }
+  // Reject scheme URLs (`http:`, `file:`, `prismux:`, etc.) and protocol-relative URLs (`//...`).
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("//")) {
+    return safeFallback;
+  }
+  const normalized = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  const pathname = normalized.split(/[?#]/, 1)[0] ?? "/";
+  if (
+    isAppModalPage(pathname) ||
+    isSidebarUtilityPage(pathname) ||
+    SHELL_LESS_PATHS.has(pathname)
+  ) {
+    return safeFallback;
+  }
+  return normalized;
+}
+
 /** Last recorded non-utility, non-modal main-app href (e.g. active thread or home). */
 export function getMainAppReturnHref(fallbackHref = "/"): string {
-  return mainAppHref ?? fallbackHref;
+  return normalizeSafeMainAppHref(mainAppHref, fallbackHref);
 }
 
 export function useNavigateToMainApp(fallbackHref = "/") {
   const navigate = useNavigate();
-  return () => navigate({ href: mainAppHref ?? fallbackHref });
+  return () => {
+    const targetHref = normalizeSafeMainAppHref(mainAppHref, fallbackHref);
+    return Promise.resolve(navigate({ href: targetHref })).catch(() =>
+      navigate({ to: "/", replace: true }),
+    );
+  };
 }
 
 /** Leaves Settings or Usage for the page that opened it. */

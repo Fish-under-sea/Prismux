@@ -98,10 +98,13 @@ import {
 } from "./mainAppLocation";
 import { usePrismuxSidebarQuickNavCopy } from "./prismuxSidebarQuickNav.copy";
 import {
+  getBrandMenuSectionLabels,
   PRISMUX_SIDEBAR_QUICK_NAV_ROUTES,
   PRISMUX_SIDEBAR_TOGGLE_PANEL_PATHS,
   requestLocateActiveSidebarThread,
+  type BrandMenuSectionLabels,
 } from "./prismuxSidebarQuickNav.logic";
+export { getBrandMenuSectionLabels, type BrandMenuSectionLabels };
 import {
   nextToolbarFocusIndex,
   resolveSidebarUtilityOverflow,
@@ -128,27 +131,6 @@ export const SIDEBAR_APP_MENU_ITEM_IDS = [
   "toggle-devtools",
   "relaunch-app",
 ] as const;
-
-export interface BrandMenuSectionLabels {
-  readonly quickAndUpdates: string;
-  readonly windowAndDebug: string;
-  readonly appLifecycle: string;
-}
-
-export function getBrandMenuSectionLabels(locale: string): BrandMenuSectionLabels {
-  const isZh = locale.toLowerCase().startsWith("zh");
-  return isZh
-    ? {
-        quickAndUpdates: "快捷与更新",
-        windowAndDebug: "窗口与调试",
-        appLifecycle: "应用进程",
-      }
-    : {
-        quickAndUpdates: "Quick & Updates",
-        windowAndDebug: "Window & Debug",
-        appLifecycle: "App Lifecycle",
-      };
-}
 
 export interface BrandMenuDeveloperShortcuts {
   readonly reload: string;

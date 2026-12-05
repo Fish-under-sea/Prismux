@@ -23,6 +23,7 @@ import type {
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownUpIcon,
+  ArrowLeftIcon,
   AtSignIcon,
   CalendarArrowDownIcon,
   CircleCheckIcon,
@@ -510,6 +511,33 @@ export function IssuesPage() {
     return () => document.removeEventListener("keydown", onRightPanelKeyDown);
   }, []);
 
+  // Escape closes an open detail surface first, or returns to the main workspace when on the list.
+  const onEscapeKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || isCommandPaletteOpen()) return;
+    const target = event.target as HTMLElement | null;
+    if (
+      target &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable ||
+        target.closest("[data-slot='dialog-popup'], [data-slot='menu-popup'], [data-slot='popover-popup']"))
+    ) {
+      return;
+    }
+    event.preventDefault();
+    if (rightPanelState.isOpen && panelSurface !== null) {
+      toggleRightPanel();
+      return;
+    }
+    void navigateToMainApp();
+  });
+
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- Escape returns to the main workspace
+  useEffect(() => {
+    window.addEventListener("keydown", onEscapeKeyDown);
+    return () => window.removeEventListener("keydown", onEscapeKeyDown);
+  }, []);
+
   // Every writable scope the workspace has, for the composer.
 
   const showTracker = groups.length > 1;
@@ -809,6 +837,27 @@ export function IssuesPage() {
                 className="flex flex-none flex-wrap items-center justify-between gap-2.5 border-b border-border/65 px-4 py-2.5"
               >
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost-muted"
+                          size="sm"
+                          data-testid="issues-back-to-tasks-button"
+                          data-pmx-work-panel-control="1"
+                          onClick={() => void navigate({ to: "/tasks" })}
+                          className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                        />
+                      }
+                    >
+                      <ArrowLeftIcon className="size-3.5" aria-hidden />
+                      <span>{isZh ? "任务面板" : gt("Tasks")}</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom" sideOffset={6}>
+                      {isZh ? "返回任务面板" : gt("Back to Tasks")}
+                    </TooltipPopup>
+                  </Tooltip>
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/14 text-primary">
                       <IssueGlyph.issue aria-hidden className="size-4" />
@@ -910,8 +959,8 @@ export function IssuesPage() {
               </WorkspacePageHeader>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-              <WorkspacePageContainer width="expanded" className="min-h-full gap-4 px-0! py-0!">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+              <WorkspacePageContainer width="full" className="min-h-full gap-4 px-0! py-0!">
                 {!topbarPortal.managed ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">

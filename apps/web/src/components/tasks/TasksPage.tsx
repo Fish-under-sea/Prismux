@@ -5,13 +5,14 @@ import type {
   IssueInvolvement,
   IssueListInput,
   IssueListState,
+  IssueTrackerKind,
   ProjectId,
   PullRequestInvolvement,
   PullRequestListInput,
   PullRequestListState,
 } from "@prismux/core-contracts";
-import { useNavigate } from "@tanstack/react-router";
 import {
+  ArrowLeftIcon,
   CheckIcon,
   ChevronDownIcon,
   ExternalLinkIcon,
@@ -19,24 +20,31 @@ import {
   FolderPlusIcon,
   GitBranchIcon,
   LoaderCircleIcon,
+  Maximize2Icon,
+  Minimize2Icon,
   PlusIcon,
   RefreshCwIcon,
   SearchIcon,
   SlidersHorizontalIcon,
   XIcon,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
+import { isElectron } from "~/env";
 import { useScratchProject } from "~/hooks/useScratchProject";
+import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
+import { readLocalApi } from "~/localApi";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import { useIssueList } from "~/state/issues";
 import { usePullRequestHostList } from "~/state/pullRequests";
 import { useDebouncedValue } from "~/state/queries";
-import { IssueStateGlyph } from "../issue/issuePresentation";
+import { IssueDetailPanel } from "../issue/IssueDetailPanel";
+import { IssueGlyph, IssueStateGlyph } from "../issue/issuePresentation";
 import { issueFilterProjects, issueListTargets } from "../issue/issuesSearch.logic";
+import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { pullRequestProjectKey } from "../pullRequest/PullRequestListFilters";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
@@ -73,6 +81,58 @@ import {
 } from "./tasksView.logic";
 
 const PAGE_LIMIT = 50;
+
+type TasksInlineDetailTarget =
+  | {
+      readonly kind: "issue";
+      readonly rowKey: string;
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+      readonly tracker: IssueTrackerKind;
+      readonly host?: string | undefined;
+      readonly scope: string;
+      readonly key: string;
+      readonly displayKey: string;
+      readonly title: string;
+      readonly url?: string | undefined;
+      readonly listEntry: EnvironmentIssueEntry | null;
+    }
+  | {
+      readonly kind: "pr";
+      readonly rowKey: string;
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+      readonly host?: string | undefined;
+      readonly repository: string;
+      readonly number: number;
+      readonly title: string;
+      readonly url?: string | undefined;
+      readonly listEntry: EnvironmentPullRequestEntry | null;
+    };
+
+function getTasksDetailShortcutContext() {
+  return {
+    terminalFocus: isTerminalFocused(),
+    terminalOpen: false,
+    previewFocus: false,
+    previewOpen: false,
+    modelPickerOpen: false,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+  };
+}
+
+function openExternalSafely(url: string | null | undefined) {
+  if (!url) return;
+  const api = readLocalApi();
+  if (api?.shell?.openExternal) {
+    void api.shell.openExternal(url).catch(() => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
 
 function GitHubMark({ className }: { readonly className?: string }) {
   return (
@@ -120,7 +180,6 @@ function PresetChip({
  */
 export const TasksPage = memo(function TasksPage() {
   const copy = useTasksViewCopy();
-  const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const topbarPortal = useWorkspaceTopbarPortal();
   const { environments } = useEnvironments();
@@ -135,11 +194,47 @@ export const TasksPage = memo(function TasksPage() {
   const [prQuery, setPrQuery] = useState<string>(DEFAULT_PRS_QUERY);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+  const [selectedDetail, setSelectedDetail] = useState<TasksInlineDetailTarget | null>(null);
+  const [detailHistory, setDetailHistory] = useState<readonly TasksInlineDetailTarget[]>([]);
+  const [detailMaximized, setDetailMaximized] = useState(false);
   const [persistedProjectKeys, setPersistedProjectKeys] = useState<readonly string[] | null>(() =>
     readSelectedTaskProjectKeys(),
   );
 
-  // Close with Escape when no input/dialog holds focus.
+  const openInlineDetail = useCallback(
+    (next: TasksInlineDetailTarget, pushCurrent = false) => {
+      setSelectedDetail((current) => {
+        if (pushCurrent && current && current.rowKey !== next.rowKey) {
+          setDetailHistory((stack) => [...stack.slice(-15), current]);
+        } else if (!pushCurrent) {
+          setDetailHistory([]);
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const closeInlineDetail = useCallback(() => {
+    setSelectedDetail(null);
+    setDetailHistory([]);
+    setDetailMaximized(false);
+  }, []);
+
+  const stepBackInlineDetail = useCallback(() => {
+    setDetailHistory((stack) => {
+      if (stack.length === 0) {
+        setSelectedDetail(null);
+        setDetailMaximized(false);
+        return stack;
+      }
+      const previous = stack[stack.length - 1]!;
+      setSelectedDetail(previous);
+      return stack.slice(0, -1);
+    });
+  }, []);
+
+  // Close detail first, or close Tasks with Escape when no input/dialog holds focus.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -148,17 +243,22 @@ export const TasksPage = memo(function TasksPage() {
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          target.closest("[data-slot='dialog-popup'], [data-slot='menu-popup'], [data-slot='popover-popup']"))
       ) {
         return;
       }
       if (projectPickerOpen || filterPopoverOpen) return;
       event.preventDefault();
+      if (selectedDetail !== null) {
+        closeInlineDetail();
+        return;
+      }
       void navigateToMainApp();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [filterPopoverOpen, navigateToMainApp, projectPickerOpen]);
+  }, [closeInlineDetail, filterPopoverOpen, navigateToMainApp, projectPickerOpen, selectedDetail]);
 
   const activeProjects = useMemo(
     () =>
@@ -452,33 +552,36 @@ export const TasksPage = memo(function TasksPage() {
   });
 
   const handleOpenIssueRow = (entry: EnvironmentIssueEntry) => {
-    void navigate({
-      to: "/issues",
-      search: {
-        who: "all",
-        status: entry.state.category === "closed" ? "closed" : "open",
-        selectedEnvironmentId: entry.environmentId,
-        selectedProjectId: entry.projectId,
-        selectedHost: entry.host,
-        tracker: entry.tracker,
-        scope: entry.scope,
-        key: entry.key,
-      },
+    const rowKey = `issue:${entry.environmentId}:${entry.projectId}:${entry.scope}:${entry.key}`;
+    openInlineDetail({
+      kind: "issue",
+      rowKey,
+      environmentId: entry.environmentId,
+      projectId: entry.projectId,
+      tracker: entry.tracker,
+      host: entry.host,
+      scope: entry.scope,
+      key: entry.key,
+      displayKey: entry.displayKey,
+      title: entry.title,
+      url: entry.url,
+      listEntry: entry,
     });
   };
 
   const handleOpenPrRow = (entry: EnvironmentPullRequestEntry) => {
-    void navigate({
-      to: "/pull-requests",
-      search: {
-        involvement: "all",
-        state: entry.state === "open" ? "open" : entry.state === "merged" ? "merged" : "closed",
-        repository: entry.repository,
-        number: entry.number,
-        selectedEnvironmentId: entry.environmentId,
-        selectedProjectId: entry.projectId,
-        selectedHost: entry.host,
-      },
+    const rowKey = `pr:${entry.environmentId}:${entry.projectId}:${entry.repository}:${entry.number}`;
+    openInlineDetail({
+      kind: "pr",
+      rowKey,
+      environmentId: entry.environmentId,
+      projectId: entry.projectId,
+      host: entry.host,
+      repository: entry.repository,
+      number: entry.number,
+      title: entry.title,
+      url: entry.url,
+      listEntry: entry,
     });
   };
 
@@ -585,7 +688,12 @@ export const TasksPage = memo(function TasksPage() {
                       data-slot="tabs-trigger"
                       data-active={active ? "" : undefined}
                       data-testid={`tasks-tab-${tab.id}`}
-                      onClick={() => setTabMode(tab.id)}
+                      onClick={() => {
+                        setTabMode(tab.id);
+                        if (tab.id === "projects") {
+                          setDetailMaximized(false);
+                        }
+                      }}
                       className={cn(
                         "h-6 cursor-pointer rounded-md border border-transparent px-2.5 text-xs font-medium transition-all outline-none active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring",
                         active
@@ -713,11 +821,7 @@ export const TasksPage = memo(function TasksPage() {
                         size="icon-sm"
                         data-pmx-work-panel-control="1"
                         disabled={!externalGitHubUrl}
-                        onClick={() => {
-                          if (externalGitHubUrl) {
-                            window.open(externalGitHubUrl, "_blank", "noopener,noreferrer");
-                          }
-                        }}
+                        onClick={() => openExternalSafely(externalGitHubUrl)}
                         aria-label={
                           externalGitHubUrl
                             ? copy.openInGitHubTooltip
@@ -759,9 +863,10 @@ export const TasksPage = memo(function TasksPage() {
           </header>
 
           {/* Main Content Area (4px grid padding) */}
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-4">
+          <div className="flex min-h-0 flex-1 gap-3 overflow-hidden p-4">
           {/* Main Content: Projects Grid OR Joined Filter Chrome + Table Shell */}
-          {tabMode === "projects" ? (
+          {!(selectedDetail !== null && detailMaximized) ? (
+          tabMode === "projects" ? (
             <div
               data-pmx-work-panel-card="1"
               className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border/75 bg-card shadow-xs"
@@ -862,7 +967,14 @@ export const TasksPage = memo(function TasksPage() {
               )}
             </div>
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div
+              className={cn(
+                "flex min-h-0 flex-col overflow-hidden transition-[width,flex-basis] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+                selectedDetail !== null
+                  ? "hidden min-w-[340px] flex-[0.9] lg:flex"
+                  : "min-w-0 flex-1",
+              )}
+            >
               {/* Filter Chrome (joined smoothly to table shell below, unified workPanels surface) */}
               <div
                 data-testid="tasks-filter-chrome"
@@ -1237,11 +1349,13 @@ export const TasksPage = memo(function TasksPage() {
                   {tabMode === "issues" && issueRows.length > 0 ? (
                     <div className="divide-y divide-border/40">
                       {issueRows.map((entry) => {
-                        const rowKey = `${entry.environmentId}:${entry.projectId}:${entry.scope}:${entry.key}`;
+                        const rowKey = `issue:${entry.environmentId}:${entry.projectId}:${entry.scope}:${entry.key}`;
                         const isOpen = entry.state.category === "open";
+                        const isSelected = selectedDetail?.rowKey === rowKey;
                         return (
                           <div
                             key={rowKey}
+                            data-selected={isSelected ? "true" : "false"}
                             onClick={() => handleOpenIssueRow(entry)}
                             role="button"
                             tabIndex={0}
@@ -1252,7 +1366,10 @@ export const TasksPage = memo(function TasksPage() {
                               }
                             }}
                             className={cn(
-                              "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3 py-2 text-xs transition-colors hover:bg-accent/55 focus-visible:bg-accent/65 focus-visible:outline-none",
+                              "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3 py-2 text-xs transition-colors focus-visible:bg-accent/65 focus-visible:outline-none",
+                              isSelected
+                                ? "bg-primary/10 ring-1 ring-inset ring-primary/30"
+                                : "hover:bg-accent/55",
                               tableGridClass,
                             )}
                           >
@@ -1326,12 +1443,14 @@ export const TasksPage = memo(function TasksPage() {
                   {tabMode === "prs" && prRows.length > 0 ? (
                     <div className="divide-y divide-border/40">
                       {prRows.map((entry) => {
-                        const rowKey = `${entry.environmentId}:${entry.projectId}:${entry.repository}:${entry.number}`;
+                        const rowKey = `pr:${entry.environmentId}:${entry.projectId}:${entry.repository}:${entry.number}`;
                         const isMerged = entry.state === "merged";
                         const isOpen = entry.state === "open";
+                        const isSelected = selectedDetail?.rowKey === rowKey;
                         return (
                           <div
                             key={rowKey}
+                            data-selected={isSelected ? "true" : "false"}
                             onClick={() => handleOpenPrRow(entry)}
                             role="button"
                             tabIndex={0}
@@ -1342,7 +1461,10 @@ export const TasksPage = memo(function TasksPage() {
                               }
                             }}
                             className={cn(
-                              "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3 py-2 text-xs transition-colors hover:bg-accent/55 focus-visible:bg-accent/65 focus-visible:outline-none",
+                              "grid min-h-12 min-w-[660px] cursor-pointer items-center gap-3 px-3 py-2 text-xs transition-colors focus-visible:bg-accent/65 focus-visible:outline-none",
+                              isSelected
+                                ? "bg-primary/10 ring-1 ring-inset ring-primary/30"
+                                : "hover:bg-accent/55",
                               tableGridClass,
                             )}
                           >
@@ -1429,7 +1551,240 @@ export const TasksPage = memo(function TasksPage() {
                 </div>
               </div>
             </div>
-          )}
+          )
+          ) : null}
+
+          {/* Integrated Inline Issue / Pull Request Detail Pane (never drops into legacy page) */}
+          {selectedDetail !== null ? (
+            <section
+              aria-label={selectedDetail.title}
+              data-testid="tasks-inline-detail-panel"
+              data-pmx-work-panel-card="1"
+              className={cn(
+                "flex min-h-0 flex-col overflow-hidden rounded-xl border border-border/75 bg-card shadow-sm transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+                detailMaximized ? "min-w-0 flex-1" : "min-w-0 flex-[1.15]",
+              )}
+            >
+              <header className="flex flex-none items-center justify-between gap-2 border-b border-border/65 px-3 py-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  {detailHistory.length > 0 ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            data-testid="tasks-detail-back-button"
+                            onClick={stepBackInlineDetail}
+                            aria-label={copy.detailBackAction}
+                            className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+                          />
+                        }
+                      >
+                        <ArrowLeftIcon className="size-3.5" />
+                      </TooltipTrigger>
+                      <TooltipPopup side="bottom" sideOffset={6}>
+                        {copy.detailBackAction}
+                      </TooltipPopup>
+                    </Tooltip>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={closeInlineDetail}
+                      className="h-6 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:text-foreground lg:hidden"
+                    >
+                      <ArrowLeftIcon className="size-3.5" />
+                      <span>{copy.detailBackToListAction}</span>
+                    </Button>
+                  )}
+
+                  <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/14 text-primary">
+                    {selectedDetail.kind === "pr" ? (
+                      <PullRequestGlyph.pullRequest className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <IssueGlyph.issue className="size-3.5" aria-hidden="true" />
+                    )}
+                  </span>
+
+                  <span className="shrink-0 font-mono text-xs font-semibold text-primary">
+                    {selectedDetail.kind === "pr"
+                      ? `#${selectedDetail.number}`
+                      : selectedDetail.displayKey}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                    {selectedDetail.title}
+                  </span>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  {selectedDetail.url ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            data-testid="tasks-detail-external-button"
+                            onClick={() => openExternalSafely(selectedDetail.url)}
+                            aria-label={copy.openInGitHubTooltip}
+                            className="size-6 text-muted-foreground hover:text-foreground"
+                          />
+                        }
+                      >
+                        <ExternalLinkIcon className="size-3.5" />
+                      </TooltipTrigger>
+                      <TooltipPopup side="bottom" sideOffset={6}>
+                        {copy.openInGitHubTooltip}
+                      </TooltipPopup>
+                    </Tooltip>
+                  ) : null}
+
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          data-testid="tasks-detail-maximize-button"
+                          onClick={() => setDetailMaximized((prev) => !prev)}
+                          aria-label={
+                            detailMaximized
+                              ? copy.detailRestoreSplitTooltip
+                              : copy.detailExpandTooltip
+                          }
+                          className="size-6 text-muted-foreground hover:text-foreground"
+                        />
+                      }
+                    >
+                      {detailMaximized ? (
+                        <Minimize2Icon className="size-3.5" />
+                      ) : (
+                        <Maximize2Icon className="size-3.5" />
+                      )}
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom" sideOffset={6}>
+                      {detailMaximized
+                        ? copy.detailRestoreSplitTooltip
+                        : copy.detailExpandTooltip}
+                    </TooltipPopup>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          data-testid="tasks-detail-close-button"
+                          onClick={closeInlineDetail}
+                          aria-label={copy.detailCloseAction}
+                          className="size-6 text-muted-foreground hover:text-foreground"
+                        />
+                      }
+                    >
+                      <XIcon className="size-3.5" />
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom" sideOffset={6}>
+                      {copy.detailCloseTooltip}
+                    </TooltipPopup>
+                  </Tooltip>
+                </div>
+              </header>
+
+              <div className="min-h-0 flex-1 overflow-hidden">
+                {selectedDetail.kind === "issue" ? (
+                  <IssueDetailPanel
+                    key={selectedDetail.rowKey}
+                    environmentId={selectedDetail.environmentId}
+                    listEntry={selectedDetail.listEntry}
+                    reference={{
+                      projectId: selectedDetail.projectId,
+                      tracker: selectedDetail.tracker,
+                      ...(selectedDetail.host ? { host: selectedDetail.host } : {}),
+                      scope: selectedDetail.scope,
+                      key: selectedDetail.key,
+                    }}
+                    onSelectPullRequest={(ref) =>
+                      openInlineDetail(
+                        {
+                          kind: "pr",
+                          rowKey: `pr:${selectedDetail.environmentId}:${ref.projectId}:${ref.repository}:${ref.number}`,
+                          environmentId: selectedDetail.environmentId,
+                          projectId: ref.projectId,
+                          ...(ref.host ? { host: ref.host } : {}),
+                          repository: ref.repository,
+                          number: ref.number,
+                          title: `${ref.repository} #${ref.number}`,
+                          listEntry: null,
+                        },
+                        true,
+                      )
+                    }
+                    onSelectIssue={(ref) =>
+                      openInlineDetail(
+                        {
+                          kind: "issue",
+                          rowKey: `issue:${selectedDetail.environmentId}:${ref.projectId}:${ref.scope}:${ref.key}`,
+                          environmentId: selectedDetail.environmentId,
+                          projectId: ref.projectId,
+                          tracker: ref.tracker as IssueTrackerKind,
+                          ...(ref.host ? { host: ref.host } : {}),
+                          scope: ref.scope,
+                          key: ref.key,
+                          displayKey: `#${ref.key}`,
+                          title: `${ref.scope} #${ref.key}`,
+                          url: ref.url,
+                          listEntry: null,
+                        },
+                        true,
+                      )
+                    }
+                  />
+                ) : (
+                  <PullRequestDetailPanel
+                    key={selectedDetail.rowKey}
+                    getShortcutContext={getTasksDetailShortcutContext}
+                    shortcutsEnabled
+                    environmentId={selectedDetail.environmentId}
+                    listEntry={selectedDetail.listEntry}
+                    reference={{
+                      projectId: selectedDetail.projectId,
+                      repository: selectedDetail.repository,
+                      number: selectedDetail.number,
+                      ...(selectedDetail.host ? { host: selectedDetail.host } : {}),
+                    }}
+                    onSelectPullRequest={(ref) =>
+                      openInlineDetail(
+                        {
+                          kind: "pr",
+                          rowKey: `pr:${selectedDetail.environmentId}:${ref.projectId}:${ref.repository}:${ref.number}`,
+                          environmentId: selectedDetail.environmentId,
+                          projectId: ref.projectId,
+                          ...(ref.host ? { host: ref.host } : {}),
+                          repository: ref.repository,
+                          number: ref.number,
+                          title: `${ref.repository} #${ref.number}`,
+                          listEntry: null,
+                        },
+                        true,
+                      )
+                    }
+                    onActed={(_action, phase) => {
+                      if (phase === "done") {
+                        prList.refresh();
+                      }
+                    }}
+                  />
+                )}
+              </div>
+            </section>
+          ) : null}
           </div>
         </div>
       </PrismuxStageFrame>

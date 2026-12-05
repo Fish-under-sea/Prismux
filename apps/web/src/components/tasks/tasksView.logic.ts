@@ -101,6 +101,12 @@ export interface TasksViewCopy {
   readonly loadingLabel: string;
   readonly errorPrefix: string;
   readonly retryAction: string;
+  readonly detailBackAction: string;
+  readonly detailBackToListAction: string;
+  readonly detailExpandTooltip: string;
+  readonly detailRestoreSplitTooltip: string;
+  readonly detailCloseAction: string;
+  readonly detailCloseTooltip: string;
 }
 
 const ZH_COPY: TasksViewCopy = {
@@ -172,6 +178,12 @@ const ZH_COPY: TasksViewCopy = {
   loadingLabel: "正在加载任务…",
   errorPrefix: "无法加载部分项目数据",
   retryAction: "重试",
+  detailBackAction: "返回上一项",
+  detailBackToListAction: "返回列表",
+  detailExpandTooltip: "全宽查看详情",
+  detailRestoreSplitTooltip: "恢复分栏视图",
+  detailCloseAction: "收起详情",
+  detailCloseTooltip: "收起详情 · Esc",
 };
 
 const EN_COPY: TasksViewCopy = {
@@ -244,6 +256,12 @@ const EN_COPY: TasksViewCopy = {
   loadingLabel: "Loading tasks…",
   errorPrefix: "Failed to load some project sources",
   retryAction: "Retry",
+  detailBackAction: "Back",
+  detailBackToListAction: "List",
+  detailExpandTooltip: "Expand detail",
+  detailRestoreSplitTooltip: "Restore split view",
+  detailCloseAction: "Close detail",
+  detailCloseTooltip: "Close detail · Esc",
 };
 
 export function getTasksViewCopy(locale: string | null | undefined): TasksViewCopy {

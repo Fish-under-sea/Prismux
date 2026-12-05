@@ -75,6 +75,27 @@ function getDefaultStorage(): SidebarStorageLike | null {
   }
 }
 
+export interface BrandMenuSectionLabels {
+  readonly quickAndUpdates: string;
+  readonly windowAndDebug: string;
+  readonly appLifecycle: string;
+}
+
+export function getBrandMenuSectionLabels(locale: string): BrandMenuSectionLabels {
+  const isZh = locale.toLowerCase().startsWith("zh");
+  return isZh
+    ? {
+        quickAndUpdates: "快捷与更新",
+        windowAndDebug: "窗口与调试",
+        appLifecycle: "应用进程",
+      }
+    : {
+        quickAndUpdates: "Quick & Updates",
+        windowAndDebug: "Window & Debug",
+        appLifecycle: "App Lifecycle",
+      };
+}
+
 export function readMobileSidebarOnboardingDismissed(
   storage: SidebarStorageLike | null = getDefaultStorage(),
 ): boolean {

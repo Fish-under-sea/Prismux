@@ -30,6 +30,7 @@ import { getPrismuxSidebarQuickNavCopy } from "./prismuxSidebarQuickNav.copy";
 import {
   isSidebarToggleablePanelPage,
   isSidebarUtilityPage,
+  normalizeSafeMainAppHref,
   resolveSidebarPanelToggleNavigation,
   shouldDismissSidebarPanelOnEmptyClick,
   SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR,
@@ -393,5 +394,18 @@ describe("Orca-aligned Prismux sidebar quick-nav logic", () => {
     expect(SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR).toContain("[data-sidebar-row]");
     expect(SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR).toContain("[data-sidebar-card]");
     expect(SIDEBAR_PANEL_DISMISS_EXCLUSION_SELECTOR).toContain("button");
+  });
+
+  it("normalizes main-app return hrefs safely without allowing external reload URLs or utility loops", () => {
+    expect(normalizeSafeMainAppHref("/env-local/thread-1")).toBe("/env-local/thread-1");
+    expect(normalizeSafeMainAppHref("#/env-local/thread-2")).toBe("/env-local/thread-2");
+    expect(normalizeSafeMainAppHref("file:///C:/app/index.html#/env-1/t1")).toBe("/");
+    expect(normalizeSafeMainAppHref("https://github.com/Fish-under-sea/Prismux")).toBe("/");
+    expect(normalizeSafeMainAppHref("//evil.example/path")).toBe("/");
+    expect(normalizeSafeMainAppHref("/issues")).toBe("/");
+    expect(normalizeSafeMainAppHref("/pull-requests")).toBe("/");
+    expect(normalizeSafeMainAppHref("/tasks")).toBe("/");
+    expect(normalizeSafeMainAppHref("/settings/general")).toBe("/");
+    expect(normalizeSafeMainAppHref(null)).toBe("/");
   });
 });

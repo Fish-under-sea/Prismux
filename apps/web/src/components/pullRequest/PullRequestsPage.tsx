@@ -23,7 +23,7 @@ import type {
 } from "@prismux/core-contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { ArrowDownUpIcon, LayersIcon, Plug2Icon, XIcon } from "lucide-react";
+import { ArrowDownUpIcon, ArrowLeftIcon, LayersIcon, Plug2Icon, XIcon } from "lucide-react";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react";
 
 import { PullRequestGlyph } from "./pullRequestIcons";
@@ -1680,6 +1680,27 @@ export function PullRequestsPage() {
                 className="flex flex-none flex-wrap items-center justify-between gap-2.5 border-b border-border/65 px-4 py-2.5"
               >
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost-muted"
+                          size="sm"
+                          data-testid="pull-requests-back-to-tasks-button"
+                          data-pmx-work-panel-control="1"
+                          onClick={() => void navigate({ to: "/tasks" })}
+                          className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                        />
+                      }
+                    >
+                      <ArrowLeftIcon className="size-3.5" aria-hidden />
+                      <span>{isZh ? "任务面板" : gt("Tasks")}</span>
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom" sideOffset={6}>
+                      {isZh ? "返回任务面板" : gt("Back to Tasks")}
+                    </TooltipPopup>
+                  </Tooltip>
                   <div className="flex shrink-0 items-center gap-2">
                     <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/14 text-primary">
                       <PullRequestGlyph.pullRequest aria-hidden className="size-4" />
@@ -1759,8 +1780,8 @@ export function PullRequestsPage() {
                 </div>
               </header>
 
-              <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-                <WorkspacePageContainer width="expanded" className="min-h-full gap-4 px-0! py-0!">
+              <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+                <WorkspacePageContainer width="full" className="min-h-full gap-4 px-0! py-0!">
                   {listBody}
                 </WorkspacePageContainer>
               </div>
