@@ -203,12 +203,20 @@ function createUpstreamStream(options: {
   });
 }
 
+export interface WslWebUiOverlayBundle {
+  readonly enabled: boolean;
+  readonly css: string;
+  readonly js: string;
+  readonly stateJson: string;
+}
+
 export interface WslWebUiProxyOptions {
   readonly upstreamHost?: string;
   readonly upstreamPort: number;
   readonly preferredLocalPort?: number;
   readonly wslDistro?: string | null;
   readonly preferWslTunnel?: boolean;
+  readonly overlayProvider?: () => WslWebUiOverlayBundle | null;
 }
 
 /**
@@ -226,6 +234,7 @@ export class WslWebUiProxy {
   private readonly preferredLocalPort: number;
   private readonly wslDistro: string | null;
   private readonly preferWslTunnel: boolean;
+  private readonly overlayProvider: (() => WslWebUiOverlayBundle | null) | null;
   private server: http.Server | null = null;
   private localPort: number | null = null;
   private readonly activeSockets = new Set<net.Socket | Duplex>();
@@ -237,6 +246,7 @@ export class WslWebUiProxy {
     this.preferredLocalPort = options.preferredLocalPort ?? NERONET_WEBUI_PROXY_PREFERRED_PORT;
     this.wslDistro = options.wslDistro?.trim() || null;
     this.preferWslTunnel = options.preferWslTunnel === true;
+    this.overlayProvider = options.overlayProvider ?? null;
   }
 
   getLocalPort(): number | null {
@@ -370,10 +380,62 @@ export class WslWebUiProxy {
     return `http://127.0.0.1:${boundPort}`;
   }
 
+  private readOverlayBundle(): WslWebUiOverlayBundle | null {
+    if (!this.overlayProvider) return null;
+    try {
+      return this.overlayProvider();
+    } catch {
+      return null;
+    }
+  }
+
+  private tryServeOverlayAsset(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    pathname: string,
+    overlay: WslWebUiOverlayBundle | null
+  ): boolean {
+    if (!overlay) return false;
+    const method = (req.method ?? "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD") return false;
+    let body: string | null = null;
+    let contentType = "text/plain; charset=utf-8";
+    if (pathname === "/prismux-panel-overlay.css") {
+      body = overlay.css;
+      contentType = "text/css; charset=utf-8";
+    } else if (pathname === "/prismux-panel-overlay.js") {
+      body = overlay.js;
+      contentType = "application/javascript; charset=utf-8";
+    } else if (pathname === "/prismux-pack-state.json") {
+      body = overlay.stateJson;
+      contentType = "application/json; charset=utf-8";
+    }
+    if (body === null) return false;
+    const buf = Buffer.from(body, "utf8");
+    res.writeHead(200, {
+      "content-type": contentType,
+      "content-length": String(buf.byteLength),
+      "cache-control": "no-store"
+    });
+    if (method === "HEAD") {
+      res.end();
+    } else {
+      res.end(buf);
+    }
+    return true;
+  }
+
   private async handleHttpRequest(
     req: http.IncomingMessage,
     res: http.ServerResponse
   ): Promise<void> {
+    const rawUrl = req.url ?? "/";
+    const pathname = rawUrl.split("?", 1)[0] || "/";
+    const overlay = this.readOverlayBundle();
+    if (this.tryServeOverlayAsset(req, res, pathname, overlay)) {
+      return;
+    }
+
     let upstream: Duplex;
     try {
       upstream = await createUpstreamStream({
@@ -398,18 +460,99 @@ export class WslWebUiProxy {
 
     this.trackSocket(upstream);
     const headers = this.rewriteRequestHeaders(req.headers);
+    const method = (req.method ?? "GET").toUpperCase();
+    const acceptHeader = typeof req.headers.accept === "string" ? req.headers.accept : "";
+    const mayRewriteHtml =
+      Boolean(overlay?.enabled) &&
+      method === "GET" &&
+      (pathname === "/" || pathname.endsWith(".html") || acceptHeader.includes("text/html"));
+    if (mayRewriteHtml) {
+      headers["accept-encoding"] = "identity";
+    }
 
     const proxyReq = http.request(
       {
         method: req.method ?? "GET",
-        path: req.url ?? "/",
+        path: rawUrl,
         headers,
         createConnection: () => upstream as unknown as net.Socket
       },
       (proxyRes) => {
         const respHeaders = this.rewriteResponseHeaders(proxyRes.headers);
-        res.writeHead(proxyRes.statusCode ?? 502, proxyRes.statusMessage, respHeaders);
-        proxyRes.pipe(res);
+        const contentType = String(proxyRes.headers["content-type"] ?? "").toLowerCase();
+        const contentEncoding = String(proxyRes.headers["content-encoding"] ?? "")
+          .trim()
+          .toLowerCase();
+        const canInjectHtml =
+          mayRewriteHtml &&
+          (proxyRes.statusCode ?? 0) === 200 &&
+          contentType.includes("text/html") &&
+          (contentEncoding === "" || contentEncoding === "identity");
+
+        if (!canInjectHtml) {
+          res.writeHead(proxyRes.statusCode ?? 502, proxyRes.statusMessage, respHeaders);
+          proxyRes.pipe(res);
+          return;
+        }
+
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        const maxHtmlBytes = 2 * 1024 * 1024;
+        let overflow = false;
+
+        proxyRes.on("data", (chunk: Buffer) => {
+          if (overflow) {
+            res.write(chunk);
+            return;
+          }
+          totalBytes += chunk.byteLength;
+          if (totalBytes > maxHtmlBytes) {
+            overflow = true;
+            res.writeHead(proxyRes.statusCode ?? 200, proxyRes.statusMessage, respHeaders);
+            for (const prev of chunks) res.write(prev);
+            chunks.length = 0;
+            res.write(chunk);
+            return;
+          }
+          chunks.push(chunk);
+        });
+
+        proxyRes.on("end", () => {
+          if (overflow) {
+            res.end();
+            return;
+          }
+          const rawHtml = Buffer.concat(chunks).toString("utf8");
+          const startMarker = "<!-- prismux-panel-overlay:start -->";
+          const endMarker = "<!-- prismux-panel-overlay:end -->";
+          const block = [
+            startMarker,
+            '    <link rel="stylesheet" href="/prismux-panel-overlay.css" />',
+            '    <script defer src="/prismux-panel-overlay.js"></script>',
+            `    ${endMarker}`
+          ].join("\n");
+          let nextHtml = rawHtml;
+          if (!rawHtml.includes(startMarker)) {
+            const bodyClose = rawHtml.lastIndexOf("</body>");
+            nextHtml =
+              bodyClose >= 0
+                ? `${rawHtml.slice(0, bodyClose)}${block}\n  ${rawHtml.slice(bodyClose)}`
+                : `${rawHtml}\n${block}\n`;
+          }
+          const outBuf = Buffer.from(nextHtml, "utf8");
+          const outHeaders: Record<string, string | string[]> = {};
+          for (const [k, v] of Object.entries(respHeaders)) {
+            const lower = k.toLowerCase();
+            if (lower === "content-length" || lower === "etag" || lower === "transfer-encoding") {
+              continue;
+            }
+            outHeaders[k] = v;
+          }
+          outHeaders["content-length"] = String(outBuf.byteLength);
+          outHeaders["cache-control"] = "no-store";
+          res.writeHead(200, proxyRes.statusMessage, outHeaders);
+          res.end(outBuf);
+        });
       }
     );
 

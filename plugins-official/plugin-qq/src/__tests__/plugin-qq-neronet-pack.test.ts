@@ -13,6 +13,8 @@ import * as http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, test } from "node:test";
+import { resolveNeroNetWebUiOverlayBundle } from "../runtime/neronetPluginPack.js";
+import { WslWebUiProxy } from "../runtime/wslBridge.js";
 import {
   buildNativeNeroNetActionPolicy,
   buildNeroNetPackSnapshot,
@@ -251,7 +253,16 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
     assert.equal(snap1.plugins[0]!.id, "prismux-group-notice");
     assert.equal(snap1.plugins.find((p) => p.id === "prismux-group-admin")?.enabled, true);
 
-    // 4. Deploy offline to mock NeroNet runtime
+    // Simulate a legacy v0.3.5-rc.1 tampered webui/index.html + .bak + stray overlay files
+    writeFileSync(join(neronetWinDir, "webui", NERONET_INDEX_BACKUP_NAME), origIndexHtml, "utf8");
+    writeFileSync(
+      join(neronetWinDir, "webui", "index.html"),
+      injectOverlayIntoNeroNetHtml(origIndexHtml),
+      "utf8"
+    );
+    writeFileSync(join(neronetWinDir, "webui", "prismux-panel-overlay.css"), "legacy", "utf8");
+
+    // 4. Deploy offline to mock NeroNet runtime (must self-heal webui/index.html and NEVER tamper with it!)
     const deployed1 = await deployNeroNetPackToRuntime({
       mode: "win-local",
       pluginDataDir: dir,
@@ -266,48 +277,80 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
     assert.ok(deployed1.actionPolicy.profiles.includes("requests"));
     assert.equal(deployed1.actionPolicy.profiles.includes("web-credentials"), false);
 
-    // Original LICENSE & EULA preserved verbatim; backup created; overlay injected once
+    // Original LICENSE, EULA & webui/index.html stay 100% verbatim so NeroNet SHA256SUMS passes;
+    // legacy .bak and stray webui/prismux-* files are cleaned automatically; pack assets live in data/
     assert.equal(readFileSync(join(neronetWinDir, "LICENSE"), "utf8"), origLicense);
     assert.equal(readFileSync(join(neronetWinDir, "EULA.md"), "utf8"), origEula);
-    assert.equal(readFileSync(join(neronetWinDir, "webui", NERONET_INDEX_BACKUP_NAME), "utf8"), origIndexHtml);
-    const injectedHtml1 = readFileSync(join(neronetWinDir, "webui", "index.html"), "utf8");
-    assert.ok(injectedHtml1.includes(NERONET_OVERLAY_START_MARKER));
-    assert.ok(injectedHtml1.includes("/prismux-panel-overlay.css"));
-    assert.ok(injectedHtml1.includes("/prismux-panel-overlay.js"));
-    assert.equal(existsSync(join(neronetWinDir, "webui", "prismux-panel-overlay.css")), true);
-    assert.equal(existsSync(join(neronetWinDir, "webui", "prismux-panel-overlay.js")), true);
+    assert.equal(readFileSync(join(neronetWinDir, "webui", "index.html"), "utf8"), origIndexHtml);
+    assert.equal(existsSync(join(neronetWinDir, "webui", NERONET_INDEX_BACKUP_NAME)), false);
+    assert.equal(existsSync(join(neronetWinDir, "webui", "prismux-panel-overlay.css")), false);
+    assert.equal(existsSync(join(neronetWinDir, "webui", "prismux-panel-overlay.js")), false);
+    assert.equal(existsSync(join(neronetWinDir, "webui", "prismux-pack-state.json")), false);
+    assert.equal(
+      existsSync(join(neronetWinDir, "data", "prismux-plugins", "webui", "prismux-panel-overlay.css")),
+      true
+    );
+    assert.equal(
+      existsSync(join(neronetWinDir, "data", "prismux-plugins", "webui", "prismux-panel-overlay.js")),
+      true
+    );
     const stateJson = JSON.parse(
-      readFileSync(join(neronetWinDir, "webui", "prismux-pack-state.json"), "utf8")
+      readFileSync(join(neronetWinDir, "data", "prismux-plugins", "state.json"), "utf8")
     ) as { panelPosition: string; plugins: Array<{ id: string }>; requiredNotice: string };
     assert.equal(stateJson.panelPosition, "sidebar");
     assert.equal(stateJson.plugins[0]!.id, "prismux-group-notice");
     assert.match(stateJson.requiredNotice, /Copyright 2026 NeroNet/);
 
-    // 5. Re-deploying is strictly idempotent (only 1 overlay marker pair, original backup intact)
-    await deployNeroNetPackToRuntime({
-      mode: "win-local",
-      pluginDataDir: dir,
-      neronetWinDir
+    // 5. Proxy-layer zero-tampering HTML injection & live asset serving
+    const mockUpstream = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(origIndexHtml);
     });
-    const injectedHtml2 = readFileSync(join(neronetWinDir, "webui", "index.html"), "utf8");
-    assert.equal(injectedHtml2.split(NERONET_OVERLAY_START_MARKER).length - 1, 1);
-    assert.equal(injectedHtml2.split(NERONET_OVERLAY_END_MARKER).length - 1, 1);
-    assert.equal(readFileSync(join(neronetWinDir, "webui", NERONET_INDEX_BACKUP_NAME), "utf8"), origIndexHtml);
-
-    // Pure HTML inject/strip roundtrip
-    const reInjected = injectOverlayIntoNeroNetHtml(injectedHtml2);
-    assert.equal(reInjected, injectedHtml2);
-    assert.equal(stripOverlayFromNeroNetHtml(injectedHtml2).includes(NERONET_OVERLAY_START_MARKER), false);
-
-    // 6. Restore original panel restores exact index.html and removes overlay files
-    const restored = await restoreOriginalNeroNetPanel({
-      mode: "win-local",
-      pluginDataDir: dir,
-      neronetWinDir
+    await new Promise<void>((resolveListen) => mockUpstream.listen(0, "127.0.0.1", () => resolveListen()));
+    const upstreamAddr = mockUpstream.address();
+    assert.ok(upstreamAddr && typeof upstreamAddr === "object");
+    const proxy = new WslWebUiProxy({
+      upstreamPort: upstreamAddr.port,
+      preferredLocalPort: 0,
+      wslDistro: null,
+      preferWslTunnel: false,
+      overlayProvider: () => resolveNeroNetWebUiOverlayBundle(dir, packDir)
     });
-    assert.equal(restored.ok, true);
-    assert.equal(restored.restored, true);
-    assert.equal(readFileSync(join(neronetWinDir, "webui", "index.html"), "utf8"), origIndexHtml);
+    try {
+      const localUrl = await proxy.start();
+      const proxiedHtml = await (await fetch(`${localUrl}/`)).text();
+      assert.ok(proxiedHtml.includes(NERONET_OVERLAY_START_MARKER));
+      assert.ok(proxiedHtml.includes("/prismux-panel-overlay.css"));
+      assert.ok(proxiedHtml.includes("/prismux-panel-overlay.js"));
+      const proxiedState = (await (await fetch(`${localUrl}/prismux-pack-state.json`)).json()) as {
+        panelPosition: string;
+        plugins: Array<{ id: string }>;
+      };
+      assert.equal(proxiedState.panelPosition, "sidebar");
+      assert.equal(proxiedState.plugins[0]!.id, "prismux-group-notice");
+      const proxiedCss = await fetch(`${localUrl}/prismux-panel-overlay.css`);
+      assert.equal(proxiedCss.status, 200);
+      assert.match(proxiedCss.headers.get("content-type") ?? "", /text\/css/);
+
+      // Pure HTML inject/strip roundtrip remains idempotent
+      assert.equal(injectOverlayIntoNeroNetHtml(proxiedHtml), proxiedHtml);
+      assert.equal(stripOverlayFromNeroNetHtml(proxiedHtml).includes(NERONET_OVERLAY_START_MARKER), false);
+
+      // 6. Restore original panel disables proxy overlay immediately while keeping index.html pristine
+      const restored = await restoreOriginalNeroNetPanel({
+        mode: "win-local",
+        pluginDataDir: dir,
+        neronetWinDir
+      });
+      assert.equal(restored.ok, true);
+      assert.equal(restored.restored, true);
+      assert.equal(readFileSync(join(neronetWinDir, "webui", "index.html"), "utf8"), origIndexHtml);
+      const restoredHtml = await (await fetch(`${localUrl}/`)).text();
+      assert.equal(restoredHtml, origIndexHtml);
+    } finally {
+      await proxy.close();
+      await new Promise<void>((resolveClose) => mockUpstream.close(() => resolveClose()));
+    }
     assert.equal(existsSync(join(neronetWinDir, "webui", "prismux-panel-overlay.js")), false);
     assert.equal(existsSync(join(neronetWinDir, "webui", "prismux-panel-overlay.css")), false);
     assert.equal(existsSync(join(neronetWinDir, "webui", "prismux-pack-state.json")), false);

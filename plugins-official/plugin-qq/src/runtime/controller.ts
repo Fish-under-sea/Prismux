@@ -16,7 +16,8 @@ import { QqLogRingBuffer } from "./logRingBuffer.js";
 import { NeroNetRuntimeManager } from "./neronetManager.js";
 import {
   cleanupLegacyNeroNetResources,
-  deployNeroNetPackToRuntime
+  deployNeroNetPackToRuntime,
+  resolveNeroNetWebUiOverlayBundle
 } from "./neronetPluginPack.js";
 import {
   portOwnershipGuard,
@@ -617,12 +618,7 @@ export class QqRuntimeController {
       this.phase === "ready" ||
       this.phase === "waiting_login" ||
       this.neronetProbe?.reachable === true;
-    const localUrl =
-      mode === "wsl-linux"
-        ? (proxyUrl ?? (isActive ? upstreamUrl : null))
-        : isActive
-          ? upstreamUrl
-          : null;
+    const localUrl = proxyUrl ?? (isActive ? upstreamUrl : null);
     return {
       available: Boolean(localUrl && isActive),
       localUrl,
@@ -666,31 +662,31 @@ export class QqRuntimeController {
     const meta = await this.syncNeroNetMetadata(mode, false);
     if (this.disposed) return null;
     const upstreamPort = meta.webuiPort;
-    if (mode !== "wsl-linux" || process.platform !== "win32") {
+    const useWslTunnel = mode === "wsl-linux" && process.platform === "win32";
+    const distro = useWslTunnel ? (this.runningWslDistro ?? this.settings.wslDistro.trim()) : "";
+    if (useWslTunnel && !distro) {
       return `http://127.0.0.1:${upstreamPort}`;
     }
-    const distro = this.runningWslDistro ?? this.settings.wslDistro.trim();
-    if (!distro) {
-      return `http://127.0.0.1:${upstreamPort}`;
-    }
+    const targetDistro = useWslTunnel ? distro : null;
     if (
       this.webUiProxy !== null &&
       this.webUiProxy.getLocalUrl() !== null &&
       this.webUiProxy.getUpstreamPort() === upstreamPort &&
-      this.webUiProxy.getWslDistro() === distro &&
-      this.webUiProxy.isPreferWslTunnel()
+      this.webUiProxy.getWslDistro() === targetDistro &&
+      this.webUiProxy.isPreferWslTunnel() === useWslTunnel
     ) {
       return this.webUiProxy.getLocalUrl();
     }
     await this.closeWebUiProxy();
     if (this.disposed) return null;
     try {
-      // WSL 模式强制 preferWslTunnel: true，彻底避免误连 Windows 宿主机同端口进程
+      // WSL 模式强制 preferWslTunnel: true；所有模式均通过本机代理零篡改注入重构版 WebUI 面板
       const proxy = new WslWebUiProxy({
         upstreamPort,
         preferredLocalPort: this.effectiveWebUiProxyPort ?? NERONET_WEBUI_PROXY_PREFERRED_PORT,
-        wslDistro: distro,
-        preferWslTunnel: true
+        wslDistro: targetDistro,
+        preferWslTunnel: useWslTunnel,
+        overlayProvider: () => resolveNeroNetWebUiOverlayBundle(this.pluginDataDir)
       });
       const localUrl = await proxy.start();
       if (this.disposed) {
@@ -701,7 +697,9 @@ export class QqRuntimeController {
       this.logs.push(
         "info",
         "webui-proxy",
-        `已建立 NeroNet 控制台本机穿透入口（强制 WSL 隧道）：${localUrl} -> WSL (${distro}) 127.0.0.1:${upstreamPort}`
+        useWslTunnel
+          ? `已建立 NeroNet 控制台本机穿透入口（强制 WSL 隧道 + 零篡改面板注入）：${localUrl} -> WSL (${distro}) 127.0.0.1:${upstreamPort}`
+          : `已建立 NeroNet 控制台本机代理入口（零篡改面板注入）：${localUrl} -> 127.0.0.1:${upstreamPort}`
       );
       return localUrl;
     } catch (err) {

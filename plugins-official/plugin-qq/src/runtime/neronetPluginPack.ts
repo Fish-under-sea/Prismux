@@ -687,75 +687,67 @@ export async function deployNeroNetPackToRuntime(options: {
       );
     }
 
-    const overlayInjectJs = shouldInjectOverlay
-      ? [
-          `const fs = require("node:fs");`,
-          `const path = require("node:path");`,
-          `const webui = path.join(process.env.WORKDIR, "neronet", "webui");`,
-          `const idx = path.join(webui, "index.html");`,
-          `const bak = path.join(webui, "${NERONET_INDEX_BACKUP_NAME}");`,
-          `if (fs.existsSync(idx)) {`,
-          `  const raw = fs.readFileSync(idx, "utf8");`,
-          `  if (!fs.existsSync(bak)) fs.writeFileSync(bak, raw, "utf8");`,
-          `  const start = ${JSON.stringify(NERONET_OVERLAY_START_MARKER)};`,
-          `  const end = ${JSON.stringify(NERONET_OVERLAY_END_MARKER)};`,
-          `  const block = start + "\\n    <link rel=\\"stylesheet\\" href=\\"/prismux-panel-overlay.css\\" />\\n    <script defer src=\\"/prismux-panel-overlay.js\\"></script>\\n    " + end;`,
-          `  const si = raw.indexOf(start); const ei = raw.indexOf(end);`,
-          `  let next;`,
-          `  if (si >= 0 && ei > si) next = raw.slice(0, si) + block + raw.slice(ei + end.length);`,
-          `  else { const bc = raw.lastIndexOf("</body>"); next = bc >= 0 ? raw.slice(0, bc) + block + "\\n  " + raw.slice(bc) : raw + "\\n" + block + "\\n"; }`,
-          `  fs.writeFileSync(idx, next, "utf8");`,
-          `  process.stdout.write("OVERLAY_INJECTED\\n");`,
-          `}`
-        ].join(" ")
-      : [
-          `const fs = require("node:fs");`,
-          `const path = require("node:path");`,
-          `const webui = path.join(process.env.WORKDIR, "neronet", "webui");`,
-          `const idx = path.join(webui, "index.html");`,
-          `const bak = path.join(webui, "${NERONET_INDEX_BACKUP_NAME}");`,
-          `if (fs.existsSync(bak)) { fs.copyFileSync(bak, idx); }`,
-          `for (const f of ["prismux-panel-overlay.css", "prismux-panel-overlay.js", "prismux-pack-state.json"]) {`,
-          `  const p = path.join(webui, f); if (fs.existsSync(p)) fs.rmSync(p, { force: true });`,
-          `}`,
-          `process.stdout.write("OVERLAY_REMOVED\\n");`
-        ].join(" ");
+    const selfHealWebUiJs = [
+      `const fs = require("node:fs");`,
+      `const path = require("node:path");`,
+      `const webui = path.join(process.env.WORKDIR, "neronet", "webui");`,
+      `const idx = path.join(webui, "index.html");`,
+      `const bak = path.join(webui, "${NERONET_INDEX_BACKUP_NAME}");`,
+      `let healed = false;`,
+      `if (fs.existsSync(bak)) {`,
+      `  fs.copyFileSync(bak, idx);`,
+      `  fs.rmSync(bak, { force: true });`,
+      `  healed = true;`,
+      `} else if (fs.existsSync(idx)) {`,
+      `  const raw = fs.readFileSync(idx, "utf8");`,
+      `  const s = raw.indexOf(${JSON.stringify(NERONET_OVERLAY_START_MARKER)});`,
+      `  const e = raw.indexOf(${JSON.stringify(NERONET_OVERLAY_END_MARKER)});`,
+      `  if (s >= 0 && e > s) {`,
+      `    const next = (raw.slice(0, s) + raw.slice(e + ${NERONET_OVERLAY_END_MARKER.length})).replace(/\\n{3,}/g, "\\n\\n");`,
+      `    fs.writeFileSync(idx, next, "utf8");`,
+      `    healed = true;`,
+      `  }`,
+      `}`,
+      `for (const f of ["prismux-panel-overlay.css", "prismux-panel-overlay.js", "prismux-pack-state.json"]) {`,
+      `  const p = path.join(webui, f);`,
+      `  if (fs.existsSync(p)) { fs.rmSync(p, { force: true }); healed = true; }`,
+      `}`,
+      `if (healed) process.stdout.write("WEBUI_HEALED\\n");`
+    ].join(" ");
 
     const scriptLines = [
       ...buildWslWorkdirGuardLines(),
       'if [ ! -d "${WORKDIR:?}/neronet" ]; then echo "NERONET_DIR_MISSING" >&2; exit 41; fi',
-      'mkdir -p "${WORKDIR:?}/neronet/data/prismux-plugins/plugins"',
+      'mkdir -p "${WORKDIR:?}/neronet/data/prismux-plugins/plugins" "${WORKDIR:?}/neronet/data/prismux-plugins/webui"',
       `printf '%s' '${manifestB64}' | base64 -d > "\${WORKDIR:?}/neronet/data/prismux-plugins/manifest.json"`,
       `printf '%s' '${stateB64}' | base64 -d > "\${WORKDIR:?}/neronet/data/prismux-plugins/state.json"`,
+      `printf '%s' '${cssB64}' | base64 -d > "\${WORKDIR:?}/neronet/data/prismux-plugins/webui/prismux-panel-overlay.css"`,
+      `printf '%s' '${jsB64}' | base64 -d > "\${WORKDIR:?}/neronet/data/prismux-plugins/webui/prismux-panel-overlay.js"`,
       ...pluginFileLines,
       'if [ -d "${WORKDIR:?}/neronet/webui" ]; then',
-      ...(shouldInjectOverlay
-        ? [
-            `  printf '%s' '${cssB64}' | base64 -d > "\${WORKDIR:?}/neronet/webui/prismux-panel-overlay.css"`,
-            `  printf '%s' '${jsB64}' | base64 -d > "\${WORKDIR:?}/neronet/webui/prismux-panel-overlay.js"`,
-            `  printf '%s' '${stateB64}' | base64 -d > "\${WORKDIR:?}/neronet/webui/prismux-pack-state.json"`
-          ]
-        : []),
       "  export WORKDIR",
       '  NODE_BIN="node"',
       '  if [ -x "${WORKDIR:?}/neronet/node" ]; then NODE_BIN="${WORKDIR:?}/neronet/node"; fi',
-      `  "$NODE_BIN" -e '${overlayInjectJs.replace(/'/g, "'\\''")}'`,
+      `  "$NODE_BIN" -e '${selfHealWebUiJs.replace(/'/g, "'\\''")}'`,
       "fi"
     ];
 
-    const out = await execWslBashScript({
+    await execWslBashScript({
       distro,
       script: scriptLines.join("\n"),
       timeoutMs: 15_000
     });
-    overlayInjected = out.stdout.includes("OVERLAY_INJECTED");
+    overlayInjected = shouldInjectOverlay;
   } else {
     const { installDir, dataDir } = resolveWindowsNeroNetDirs(options);
     targetDir = installDir;
     const targetPluginsDir = join(dataDir, "prismux-plugins");
     mkdirSync(join(targetPluginsDir, "plugins"), { recursive: true });
+    mkdirSync(join(targetPluginsDir, "webui"), { recursive: true });
     cpSync(join(packDir, "manifest.json"), join(targetPluginsDir, "manifest.json"));
     writeFileAtomicSync(join(targetPluginsDir, "state.json"), webuiStateJson);
+    writeFileAtomicSync(join(targetPluginsDir, "webui", "prismux-panel-overlay.css"), cssText);
+    writeFileAtomicSync(join(targetPluginsDir, "webui", "prismux-panel-overlay.js"), jsText);
     for (const p of snapshotBefore.plugins) {
       const srcDir = join(packDir, p.entryDir);
       if (existsSync(srcDir)) {
@@ -763,37 +755,29 @@ export async function deployNeroNetPackToRuntime(options: {
       }
     }
 
+    // Never tamper with NeroNet's verified webui/index.html (breaks SHA256SUMS integrity check).
+    // Self-heal any legacy v0.3.5-rc.1 on-disk overlay files automatically.
     const webuiDir = join(installDir, "webui");
     const indexPath = join(webuiDir, "index.html");
     const backupPath = join(webuiDir, NERONET_INDEX_BACKUP_NAME);
-    if (existsSync(indexPath)) {
-      if (shouldInjectOverlay) {
-        const origHtml = readFileSync(indexPath, "utf8");
-        if (!existsSync(backupPath)) {
-          writeFileAtomicSync(backupPath, origHtml);
-        }
-        writeFileAtomicSync(indexPath, injectOverlayIntoNeroNetHtml(origHtml));
-        writeFileAtomicSync(join(webuiDir, "prismux-panel-overlay.css"), cssText);
-        writeFileAtomicSync(join(webuiDir, "prismux-panel-overlay.js"), jsText);
-        writeFileAtomicSync(join(webuiDir, "prismux-pack-state.json"), webuiStateJson);
-        overlayInjected = true;
-      } else {
-        if (existsSync(backupPath)) {
-          writeFileAtomicSync(indexPath, readFileSync(backupPath, "utf8"));
-        } else {
-          writeFileAtomicSync(indexPath, stripOverlayFromNeroNetHtml(readFileSync(indexPath, "utf8")));
-        }
-        for (const f of [
-          "prismux-panel-overlay.css",
-          "prismux-panel-overlay.js",
-          "prismux-pack-state.json"
-        ]) {
-          const full = join(webuiDir, f);
-          if (existsSync(full)) rmSync(full, { force: true });
-        }
-        overlayInjected = false;
+    if (existsSync(backupPath)) {
+      writeFileAtomicSync(indexPath, readFileSync(backupPath, "utf8"));
+      rmSync(backupPath, { force: true });
+    } else if (existsSync(indexPath)) {
+      const currentHtml = readFileSync(indexPath, "utf8");
+      if (currentHtml.includes(NERONET_OVERLAY_START_MARKER)) {
+        writeFileAtomicSync(indexPath, stripOverlayFromNeroNetHtml(currentHtml));
       }
     }
+    for (const f of [
+      "prismux-panel-overlay.css",
+      "prismux-panel-overlay.js",
+      "prismux-pack-state.json"
+    ]) {
+      const full = join(webuiDir, f);
+      if (existsSync(full)) rmSync(full, { force: true });
+    }
+    overlayInjected = shouldInjectOverlay;
   }
 
   const persisted = loadNeroNetPackConfig(options.pluginDataDir, loaded.manifest);
@@ -815,9 +799,44 @@ export async function deployNeroNetPackToRuntime(options: {
     overlayInjected,
     actionsSynced,
     actionPolicy,
-    message: `已离线装配 ${enabledCount}/${snapshot.plugins.length} 款内置插件到 NeroNet${overlayInjected ? "（已同步重构版 WebUI 面板并保留原版备份）" : ""}${actionsSynced ? "，动作策略已按 NeroNet 2.1.1 原生 Schema 落盘" : ""}。`,
+    message: `已离线装配 ${enabledCount}/${snapshot.plugins.length} 款内置插件到 NeroNet data/ 目录${overlayInjected ? "（重构版 WebUI 面板通过本机代理零篡改生效，NeroNet 原始包校验文件保持完好）" : ""}${actionsSynced ? "，动作策略已按 NeroNet 2.1.1 原生 Schema 落盘" : ""}。`,
     snapshot
   };
+}
+
+export interface NeroNetWebUiOverlayBundle {
+  readonly enabled: boolean;
+  readonly css: string;
+  readonly js: string;
+  readonly stateJson: string;
+}
+
+/**
+ * Resolves live Prismux WebUI overlay assets from the bundled offline pack +
+ * persisted plugin config so the local reverse proxy can inject the redesigned
+ * NeroNet console without modifying any SHA256SUMS-verified NeroNet package file.
+ */
+export function resolveNeroNetWebUiOverlayBundle(
+  pluginDataDir: string,
+  packDir: string = resolveBundledNeroNetPackDir()
+): NeroNetWebUiOverlayBundle | null {
+  const loaded = loadBundledNeroNetPackManifest(packDir);
+  if (!loaded.available) return null;
+  const snapshot = buildNeroNetPackSnapshot(pluginDataDir, packDir);
+  const panelSyncPlugin = snapshot.plugins.find((p) => p.id === "prismux-panel-sync");
+  const enabled = panelSyncPlugin ? panelSyncPlugin.enabled : true;
+  const categories = computeCategoriesFromPackPlugins(snapshot.plugins);
+  const actionPolicy = buildNativeNeroNetActionPolicy(categories);
+  const cssSourcePath = join(packDir, "webui", "prismux-panel-overlay.css");
+  const jsSourcePath = join(packDir, "webui", "prismux-panel-overlay.js");
+  const css = existsSync(cssSourcePath) ? readFileSync(cssSourcePath, "utf8") : "";
+  const js = existsSync(jsSourcePath) ? readFileSync(jsSourcePath, "utf8") : "";
+  const stateJson = buildWebUiStatePayload(
+    snapshot,
+    actionPolicy,
+    snapshot.lastDeployedAt ?? new Date().toISOString()
+  );
+  return { enabled, css, js, stateJson };
 }
 
 /**
@@ -849,7 +868,7 @@ export async function restoreOriginalNeroNetPanel(options: {
       `const idx = path.join(webui, "index.html");`,
       `const bak = path.join(webui, "${NERONET_INDEX_BACKUP_NAME}");`,
       `let didRestore = false;`,
-      `if (fs.existsSync(bak)) { fs.copyFileSync(bak, idx); didRestore = true; }`,
+      `if (fs.existsSync(bak)) { fs.copyFileSync(bak, idx); fs.rmSync(bak, { force: true }); didRestore = true; }`,
       `else if (fs.existsSync(idx)) {`,
       `  const raw = fs.readFileSync(idx, "utf8");`,
       `  const s = raw.indexOf(${JSON.stringify(NERONET_OVERLAY_START_MARKER)});`,
@@ -880,6 +899,7 @@ export async function restoreOriginalNeroNetPanel(options: {
     const backupPath = join(webuiDir, NERONET_INDEX_BACKUP_NAME);
     if (existsSync(backupPath)) {
       writeFileAtomicSync(indexPath, readFileSync(backupPath, "utf8"));
+      rmSync(backupPath, { force: true });
       restored = true;
     } else if (existsSync(indexPath)) {
       const raw = readFileSync(indexPath, "utf8");
@@ -903,8 +923,20 @@ export async function restoreOriginalNeroNetPanel(options: {
   }
 
   const current = loadNeroNetPackConfig(options.pluginDataDir, loaded.manifest);
+  const existingPanelSync = current.plugins["prismux-panel-sync"] ?? { enabled: true, order: 1 };
+  const wasOverlayEnabled = existingPanelSync.enabled !== false || current.overlayInjected;
+  if (wasOverlayEnabled) {
+    restored = true;
+  }
   saveNeroNetPackConfig(options.pluginDataDir, {
     ...current,
+    plugins: {
+      ...current.plugins,
+      "prismux-panel-sync": {
+        ...existingPanelSync,
+        enabled: false
+      }
+    },
     overlayInjected: false
   });
   const snapshot = buildNeroNetPackSnapshot(options.pluginDataDir, packDir);
