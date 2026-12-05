@@ -273,7 +273,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
     "content-type": "application/json"
   };
 
-  // 1. Catalog exposes 1 active plugin (qq) + retired pet/ssh/fishdock-hook notices, 0 preinstalled
+  // 1. Catalog exposes 2 active plugins (qq, composer-mascots) + retired pet/ssh/fishdock-hook notices, 0 preinstalled
   const catRes = await fetch(`${ready.httpUrl}/v1/plugins/catalog`, {
     headers: { Authorization: `Bearer ${authToken}` }
   });
@@ -289,7 +289,7 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   };
   assert.deepEqual(
     catalogBody.plugins.map((p) => p.id).sort(),
-    ["qq"]
+    ["composer-mascots", "qq"]
   );
   assert.equal(catalogBody.plugins.every((p) => p.installed === false), true);
   assert.deepEqual(

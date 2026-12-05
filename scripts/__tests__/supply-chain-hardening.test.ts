@@ -65,6 +65,64 @@ describe("P2-3 GitHub Actions workflow supply-chain hardening", () => {
       "Tag SemVer validation must run before actions/checkout",
     );
   });
+
+  it("hardens EVERY .github/workflows/*.yml file (40-char SHA pins, persist-credentials: false, explicit permissions, fork-safe PR CI)", () => {
+    const workflowsDir = NodePath.join(REPO_ROOT, ".github/workflows");
+    const workflowFiles = NodeFS.readdirSync(workflowsDir)
+      .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
+      .sort();
+    assert.ok(
+      workflowFiles.includes("pr-ci.yml"),
+      "Expected lightweight PR CI workflow .github/workflows/pr-ci.yml to exist",
+    );
+    assert.ok(
+      workflowFiles.includes("publish-github-packages.yml"),
+      "Expected .github/workflows/publish-github-packages.yml to exist",
+    );
+
+    for (const fileName of workflowFiles) {
+      const yaml = NodeFS.readFileSync(NodePath.join(workflowsDir, fileName), "utf8");
+      const usesMatches = [...yaml.matchAll(/uses:\s*([^\s#]+)/g)];
+      assert.ok(usesMatches.length >= 1, `${fileName} must declare at least one action`);
+      for (const match of usesMatches) {
+        const actionRef = match[1]!;
+        assert.match(
+          actionRef,
+          /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}$/,
+          `${fileName}: action must be pinned to a 40-char commit SHA: ${actionRef}`,
+        );
+      }
+
+      const checkoutCount = [...yaml.matchAll(/uses:\s*actions\/checkout@[0-9a-f]{40}/g)].length;
+      const persistFalseCount = [...yaml.matchAll(/persist-credentials:\s*false/g)].length;
+      assert.ok(
+        persistFalseCount >= checkoutCount,
+        `${fileName}: every actions/checkout (${checkoutCount}) must explicitly set persist-credentials: false (found ${persistFalseCount})`,
+      );
+
+      assert.match(
+        yaml,
+        /^permissions:/m,
+        `${fileName}: must declare explicit top-level permissions`,
+      );
+
+      // Fork-safety: forbid pull_request_target combined with untrusted PR head checkout
+      if (/\bpull_request_target\b/.test(yaml)) {
+        assert.doesNotMatch(
+          yaml,
+          /github\.event\.pull_request\.head/,
+          `${fileName}: must never check out untrusted PR head under pull_request_target`,
+        );
+      }
+    }
+
+    const prCiYaml = NodeFS.readFileSync(NodePath.join(workflowsDir, "pr-ci.yml"), "utf8");
+    assert.match(prCiYaml, /^permissions:\s*\r?\n\s+contents:\s*read\b/m);
+    assert.match(prCiYaml, /cancel-in-progress:\s*true/);
+    assert.match(prCiYaml, /VP_GIT_HOOKS:\s*"0"/);
+    assert.match(prCiYaml, /pnpm test:scripts/);
+    assert.doesNotMatch(prCiYaml, /\bsecrets\./, "PR CI must remain zero-secret and fork-safe");
+  });
 });
 
 describe("P2-4 install.sh and install.ps1 hardening", () => {

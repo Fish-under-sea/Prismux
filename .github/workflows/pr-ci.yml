@@ -1,0 +1,263 @@
+name: PR CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VP_GIT_HOOKS: "0"
+  CI: "true"
+
+jobs:
+  pr-hygiene-and-guards:
+    name: Guards & PR Hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: PR diff safety gate
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          CHANGED=$(git diff --name-only --diff-filter=ACMRD "${BASE_SHA}...${HEAD_SHA}")
+          if [ -z "$CHANGED" ]; then
+            echo "No changed files detected."
+            exit 0
+          fi
+
+          FAILED=0
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              docs/specs/master-prompt-v1.3.md|docs/specs/ui-ux-design-mandate.md)
+                echo "::error file=${file}::Archived constitution spec is immutable and must not be modified in PRs."
+                FAILED=1
+                ;;
+              .work/*|*.wb-plugin|*.exe|*.dmg|*.AppImage|*.nsis|*.7z|*.7z.*)
+                echo "::error file=${file}::Build artifacts or scratch files must not be committed to git."
+                FAILED=1
+                ;;
+              .env|.env.*|*.pem|*.key|.npmrc|id_rsa|id_ed25519)
+                echo "::error file=${file}::Potential credential or secret file must not be committed."
+                FAILED=1
+                ;;
+            esac
+          done <<< "$CHANGED"
+
+          if [ "$FAILED" -ne 0 ]; then
+            exit 1
+          fi
+          echo "PR diff safety gate passed ($(echo "$CHANGED" | wc -l | tr -d ' ') files checked)."
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 12.3.4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run static architecture, compliance, license, supply-chain & doc guards
+        run: pnpm test:scripts
+
+  build-and-typecheck:
+    name: Build & Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 12.3.4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build core workspace packages, daemon & official plugins
+        run: |
+          pnpm --filter @prismux/protocol build
+          pnpm --filter @prismux/cordis-kernel build
+          pnpm --filter @prismux/memory-core build
+          pnpm --filter @prismux/sync-vault build
+          pnpm --filter @prismux/appearance build
+          pnpm --filter @prismux/wallpaper build
+          pnpm --filter @prismux/daemon build
+          pnpm --filter @prismux/plugin-qq build
+          pnpm --filter @prismux/plugin-composer-mascots build
+
+      - name: Typecheck core contracts, shared, client-runtime, desktop & web
+        run: |
+          pnpm --filter @prismux/core-contracts typecheck
+          pnpm --filter @prismux/core-shared typecheck
+          pnpm --filter @prismux/client-runtime typecheck
+          pnpm --filter @prismux/provider-acp-registry typecheck
+          pnpm --filter @prismux/desktop exec effect-tsgo tsrs --noEmit
+          pnpm --filter @prismux/web exec effect-tsgo tsrs --noEmit
+
+  core-unit-tests:
+    name: Core & Plugin Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 12.3.4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages required by tests
+        run: |
+          pnpm --filter @prismux/protocol build
+          pnpm --filter @prismux/cordis-kernel build
+          pnpm --filter @prismux/memory-core build
+          pnpm --filter @prismux/sync-vault build
+          pnpm --filter @prismux/appearance build
+          pnpm --filter @prismux/wallpaper build
+          pnpm --filter @prismux/daemon build
+          pnpm --filter @prismux/plugin-qq build
+          pnpm --filter @prismux/plugin-composer-mascots build
+
+      - name: Run core, daemon, contracts & official plugin unit tests
+        run: |
+          pnpm --filter @prismux/protocol test
+          pnpm --filter @prismux/cordis-kernel test
+          pnpm --filter @prismux/memory-core test
+          pnpm --filter @prismux/sync-vault test
+          pnpm --filter @prismux/appearance test
+          pnpm --filter @prismux/wallpaper test
+          pnpm --filter @prismux/plugin-qq test
+          pnpm --filter @prismux/plugin-composer-mascots test
+          pnpm --filter @prismux/core-contracts test
+          pnpm --filter @prismux/daemon test
+
+  changed-files-lint:
+    name: Changed-Files Lint
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect added and modified JS/TS files
+        id: changed
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          mapfile -t ADDED < <(git diff --name-only --diff-filter=A "${BASE_SHA}...${HEAD_SHA}" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' || true)
+          mapfile -t MODIFIED < <(git diff --name-only --diff-filter=MR "${BASE_SHA}...${HEAD_SHA}" -- '*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.cjs' || true)
+          if [ "${#ADDED[@]}" -gt 0 ]; then
+            printf '%s\n' "${ADDED[@]}" > /tmp/pr-added-files.txt
+          else
+            : > /tmp/pr-added-files.txt
+          fi
+          if [ "${#MODIFIED[@]}" -gt 0 ]; then
+            printf '%s\n' "${MODIFIED[@]}" > /tmp/pr-modified-files.txt
+          else
+            : > /tmp/pr-modified-files.txt
+          fi
+          echo "added_count=${#ADDED[@]}" >> "$GITHUB_OUTPUT"
+          echo "modified_count=${#MODIFIED[@]}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup pnpm
+        if: steps.changed.outputs.added_count != '0' || steps.changed.outputs.modified_count != '0'
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 12.3.4
+
+      - name: Setup Node.js 24
+        if: steps.changed.outputs.added_count != '0' || steps.changed.outputs.modified_count != '0'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        if: steps.changed.outputs.added_count != '0' || steps.changed.outputs.modified_count != '0'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Strict lint on newly added JS/TS files
+        if: steps.changed.outputs.added_count != '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t FILES < <(grep -v '^$' /tmp/pr-added-files.txt || true)
+          if [ "${#FILES[@]}" -gt 0 ]; then
+            echo "Linting ${#FILES[@]} newly added file(s)..."
+            pnpm exec vp lint --report-unused-disable-directives "${FILES[@]}"
+          fi
+
+      - name: Advisory lint report on modified JS/TS files
+        if: steps.changed.outputs.modified_count != '0'
+        shell: bash
+        run: |
+          set -uo pipefail
+          mapfile -t FILES < <(grep -v '^$' /tmp/pr-modified-files.txt || true)
+          if [ "${#FILES[@]}" -gt 0 ]; then
+            echo "### Advisory Lint on Modified Files (${#FILES[@]})" >> "$GITHUB_STEP_SUMMARY"
+            if OUTPUT=$(pnpm exec vp lint --report-unused-disable-directives "${FILES[@]}" 2>&1); then
+              echo "✅ Zero lint issues on modified files." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "⚠️ Modified files reported lint diagnostics (advisory — please avoid introducing new lint errors in touched lines):" >> "$GITHUB_STEP_SUMMARY"
+              echo '```text' >> "$GITHUB_STEP_SUMMARY"
+              printf '%s\n' "$OUTPUT" | tail -n 80 >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi

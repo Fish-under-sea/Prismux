@@ -136,7 +136,7 @@ function packOfficialPluginArchive(
   return readFileSync(legacyPath);
 }
 
-test("official catalog metadata verifies active qq plugin, documents retired pet/ssh/fishdock-hook, and deterministic .wb-plugin market install mounts/unmounts with zero residual and zero node_modules", async () => {
+test("official catalog metadata verifies active qq & composer-mascots plugins, documents retired pet/ssh/fishdock-hook, and deterministic .wb-plugin market install mounts/unmounts with zero residual and zero node_modules", async () => {
   const { repoRoot, archiveOutDir, pluginsDir, dataDir } = createTempMarketRoot();
   const rootVersion = readRootPackageVersion(repoRoot);
   const installer = new CordisStreamingInstaller({
@@ -156,12 +156,13 @@ test("official catalog metadata verifies active qq plugin, documents retired pet
     assert.ok((item.bytes ?? 0) > 0, `${item.id} must have positive bytes`);
   }
 
-  assert.equal(catalog.plugins.length, 1);
+  assert.equal(catalog.plugins.length, 2);
   assert.equal(entryById.has("purge"), false);
   assert.equal(entryById.has("pet"), false);
   assert.equal(entryById.has("ssh"), false);
   assert.equal(entryById.has("fishdock-hook"), false);
   assert.ok(entryById.has("qq"), "Catalog must include qq");
+  assert.ok(entryById.has("composer-mascots"), "Catalog must include composer-mascots");
 
   const retiredList = catalog.retiredPlugins ?? [];
   for (const retiredId of ["pet", "ssh", "fishdock-hook"]) {
@@ -178,7 +179,7 @@ test("official catalog metadata verifies active qq plugin, documents retired pet
     masterKey: "official-plugins-market-test-master-key"
   });
 
-  for (const targetId of ["qq"] as const) {
+  for (const targetId of ["qq", "composer-mascots"] as const) {
     const entry = entryById.get(targetId);
     assert.ok(entry !== undefined);
 
@@ -229,8 +230,10 @@ test("official catalog metadata verifies active qq plugin, documents retired pet
   assert.ok(mountedCounts.hooks >= 2);
   assert.ok(mountedCounts.effects >= 1);
 
+  await host.unmountPlugin("composer-mascots");
   await host.unmountPlugin("qq");
 
+  assert.equal(host.isMounted("composer-mascots"), false);
   assert.equal(host.isMounted("qq"), false);
   assert.deepEqual(host.getActiveResourceCounts(), {
     routes: 0,
