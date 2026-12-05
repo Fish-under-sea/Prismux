@@ -18,6 +18,7 @@ const LEGACY_PERSISTED_STATE_KEYS = [
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
+  hostOrder?: string[];
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -33,6 +34,7 @@ export interface PersistedUiState {
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
+  hostOrder: string[];
   sidebarProjectScopeKeys: string[];
 }
 
@@ -55,6 +57,7 @@ export interface UiState
 const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
+  hostOrder: [],
   sidebarProjectScopeKeys: [],
   threadLastVisitedAtById: {},
   threadChangedFilesExpandedById: {},
@@ -136,10 +139,12 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     parsed.projectOrder === undefined
       ? sanitizeStringArray(parsed.projectOrderCwds).map(legacyProjectCwdPreferenceKey)
       : sanitizeStringArray(parsed.projectOrder);
+  const hostOrder = sanitizeStringArray(parsed.hostOrder);
 
   return {
     projectExpandedById,
     projectOrder,
+    hostOrder,
     threadLastVisitedAtById: sanitizeTimestampRecord(parsed.threadLastVisitedAtById),
     threadChangedFilesExpandedById:
       parsed.threadChangedFilesExpansionVersion === THREAD_CHANGED_FILES_EXPANSION_VERSION
@@ -215,6 +220,7 @@ export function persistState(state: UiState): void {
       JSON.stringify({
         projectExpandedById: state.projectExpandedById,
         projectOrder: state.projectOrder,
+        hostOrder: state.hostOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
@@ -374,11 +380,14 @@ export function setProjectExpanded(
   };
 }
 
+export type SidebarOrderPlacement = "before" | "after";
+
 export function reorderProjects(
   state: UiState,
   currentProjectOrder: readonly string[],
   draggedProjectIds: readonly string[],
   targetProjectIds: readonly string[],
+  placement?: SidebarOrderPlacement,
 ): UiState {
   if (draggedProjectIds.length === 0) {
     return state;
@@ -410,11 +419,73 @@ export function reorderProjects(
     return state;
   }
 
-  const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
+  let insertIndex: number;
+  if (placement === "before") {
+    const targetStart = projectOrder.findIndex((id) => targetSet.has(id));
+    insertIndex = targetStart >= 0 ? targetStart : 0;
+  } else if (placement === "after") {
+    let targetEnd = -1;
+    for (let i = projectOrder.length - 1; i >= 0; i--) {
+      if (targetSet.has(projectOrder[i]!)) {
+        targetEnd = i;
+        break;
+      }
+    }
+    insertIndex = targetEnd >= 0 ? targetEnd + 1 : projectOrder.length;
+  } else {
+    insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
+  }
   projectOrder.splice(insertIndex, 0, ...removed);
   return {
     ...state,
     projectOrder,
+  };
+}
+
+export function reorderHosts(
+  state: UiState,
+  currentHostOrder: readonly string[],
+  draggedHostId: string,
+  targetHostId: string,
+  placement: SidebarOrderPlacement = "before",
+): UiState {
+  if (!draggedHostId || !targetHostId || draggedHostId === targetHostId) {
+    return state;
+  }
+  const hostOrder = [...new Set(currentHostOrder.filter((id) => id.length > 0))];
+  const draggedIndex = hostOrder.indexOf(draggedHostId);
+  const originalTargetIndex = hostOrder.indexOf(targetHostId);
+  if (draggedIndex < 0 || originalTargetIndex < 0) {
+    return state;
+  }
+
+  const [moved] = hostOrder.splice(draggedIndex, 1);
+  if (!moved) {
+    return state;
+  }
+  const nextTargetIndex = hostOrder.indexOf(targetHostId);
+  const insertIndex =
+    placement === "after"
+      ? nextTargetIndex >= 0
+        ? nextTargetIndex + 1
+        : hostOrder.length
+      : nextTargetIndex >= 0
+        ? nextTargetIndex
+        : 0;
+  hostOrder.splice(insertIndex, 0, moved);
+  return {
+    ...state,
+    hostOrder,
+  };
+}
+
+export function resetHostOrder(state: UiState): UiState {
+  if (state.hostOrder.length === 0) {
+    return state;
+  }
+  return {
+    ...state,
+    hostOrder: [],
   };
 }
 
@@ -430,7 +501,15 @@ interface UiStateStore extends UiState {
     currentProjectOrder: readonly string[],
     draggedProjectIds: readonly string[],
     targetProjectIds: readonly string[],
+    placement?: SidebarOrderPlacement,
   ) => void;
+  reorderHosts: (
+    currentHostOrder: readonly string[],
+    draggedHostId: string,
+    targetHostId: string,
+    placement?: SidebarOrderPlacement,
+  ) => void;
+  resetHostOrder: () => void;
 }
 
 export const useUiStateStore = create<UiStateStore>((set) => ({
@@ -448,10 +527,15 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
-  reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>
+  reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds, placement) =>
     set((state) =>
-      reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),
+      reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds, placement),
     ),
+  reorderHosts: (currentHostOrder, draggedHostId, targetHostId, placement) =>
+    set((state) =>
+      reorderHosts(state, currentHostOrder, draggedHostId, targetHostId, placement),
+    ),
+  resetHostOrder: () => set((state) => resetHostOrder(state)),
 }));
 
 useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));

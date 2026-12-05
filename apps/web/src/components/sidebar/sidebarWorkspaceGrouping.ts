@@ -21,6 +21,49 @@ import { resolveSidebarRowStatus, resolveThreadLastVisitedAt } from "../Sidebar.
  */
 export const PRISMUX_SPLIT_ITEM_MIME = "application/x-prismux-split-item" as const;
 export const PRISMUX_SPLIT_DRAG_EVENT = "prismux:split-drag" as const;
+export const PRISMUX_SIDEBAR_PROJECT_DRAG_MIME = "application/x-prismux-sidebar-project" as const;
+export const PRISMUX_SIDEBAR_HOST_DRAG_MIME = "application/x-prismux-sidebar-host" as const;
+
+export type SidebarDropPlacement = "before" | "after";
+
+export function computeSidebarDropPlacement(
+  clientY: number,
+  rectTop: number,
+  rectHeight: number,
+): SidebarDropPlacement {
+  if (!Number.isFinite(rectHeight) || rectHeight <= 0) return "before";
+  return clientY >= rectTop + rectHeight / 2 ? "after" : "before";
+}
+
+export function canDropSidebarProject(
+  dragged: { readonly projectKey: string; readonly environmentId: string },
+  target: { readonly projectKey: string; readonly environmentId: string },
+  hostGrouped: boolean,
+): boolean {
+  if (!dragged.projectKey || !target.projectKey) return false;
+  if (dragged.projectKey === target.projectKey) return false;
+  if (hostGrouped && dragged.environmentId !== target.environmentId) return false;
+  return true;
+}
+
+export function canDropSidebarHost(draggedHostId: string, targetHostId: string): boolean {
+  return Boolean(draggedHostId && targetHostId && draggedHostId !== targetHostId);
+}
+
+export function computeAdjacentMoveTarget(
+  ids: readonly string[],
+  itemId: string,
+  direction: "up" | "down",
+): { readonly targetId: string; readonly placement: SidebarDropPlacement } | null {
+  const index = ids.indexOf(itemId);
+  if (index < 0) return null;
+  if (direction === "up") {
+    const prevId = ids[index - 1];
+    return prevId !== undefined ? { targetId: prevId, placement: "before" } : null;
+  }
+  const nextId = ids[index + 1];
+  return nextId !== undefined ? { targetId: nextId, placement: "after" } : null;
+}
 
 export interface SidebarThreadSplitDragPayload {
   readonly kind: "sidebar-thread";
@@ -397,6 +440,7 @@ export function groupProjectFoldersByHost<
 >(input: {
   readonly folders: readonly TFolder[];
   readonly hosts: readonly SidebarHostDescriptor[];
+  readonly preferredHostOrder?: readonly string[] | undefined;
   readonly activeThreadKey: string | null;
   readonly localLastVisitedAtById?: Readonly<Record<string, string | undefined>> | undefined;
 }): SidebarHostGroup<TFolder>[] {
@@ -408,6 +452,14 @@ export function groupProjectFoldersByHost<
   const hostOrder = new Map<EnvironmentId, number>(
     input.hosts.map((host, index) => [host.environmentId, index] as const),
   );
+  const preferredHostIndex = new Map<string, number>();
+  if (input.preferredHostOrder) {
+    for (const [index, hostId] of input.preferredHostOrder.entries()) {
+      if (hostId && !preferredHostIndex.has(hostId)) {
+        preferredHostIndex.set(hostId, index);
+      }
+    }
+  }
 
   const byEnv = new Map<
     EnvironmentId,
@@ -468,6 +520,13 @@ export function groupProjectFoldersByHost<
   );
 
   groups.sort((left, right) => {
+    const leftPref = preferredHostIndex.get(String(left.environmentId));
+    const rightPref = preferredHostIndex.get(String(right.environmentId));
+    if (leftPref !== undefined || rightPref !== undefined) {
+      if (leftPref === undefined) return 1;
+      if (rightPref === undefined) return -1;
+      if (leftPref !== rightPref) return leftPref - rightPref;
+    }
     if (left.isPrimary !== right.isPrimary) return left.isPrimary ? -1 : 1;
     const leftIdx = hostOrder.get(left.environmentId) ?? Number.MAX_SAFE_INTEGER;
     const rightIdx = hostOrder.get(right.environmentId) ?? Number.MAX_SAFE_INTEGER;

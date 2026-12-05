@@ -26,6 +26,10 @@ import { SidebarHostGroupCapsule } from "./SidebarHostGroupCapsule";
 import { SidebarThreadRow, type SidebarProviderEntry } from "./SidebarThreadRow";
 import { SidebarWorkspaceCard } from "./SidebarWorkspaceCard";
 import {
+  canDropSidebarHost,
+  canDropSidebarProject,
+  computeAdjacentMoveTarget,
+  computeSidebarDropPlacement,
   dispatchSidebarSplitDragEvent,
   groupProjectFoldersByHost,
   groupProjectThreadsByWorkspace,
@@ -36,6 +40,7 @@ import {
   type SidebarHostDescriptor,
   type SidebarThreadSplitDragPayload,
 } from "./sidebarWorkspaceGrouping";
+import { SidebarChiefWorkspaceCapsule } from "./SidebarChiefWorkspaceCapsule";
 
 initializeGT({
   defaultLocale: "en",
@@ -432,5 +437,147 @@ describe("Orca Compact Sidebar UI components & Split Anything HTML5 drag bridge"
     } finally {
       (globalThis as Record<string, unknown>).window = prevWindow;
     }
+  });
+
+  it("reorders hosts via preferredHostOrder (including future remote machines), appends unseen hosts, and locks Chief capsule pinned at top", () => {
+    const SSH_ENV = EnvironmentId.make("ssh-gpu-box");
+    const hosts: SidebarHostDescriptor[] = [
+      {
+        environmentId: LOCAL_ENV,
+        label: "本地 Windows",
+        hostname: "ROG-FISH",
+        machine: "windows",
+        isPrimary: true,
+        isConnected: true,
+      },
+      {
+        environmentId: REMOTE_ENV,
+        label: "Ubuntu-24.04",
+        hostname: "wsl",
+        machine: "linux",
+        isPrimary: false,
+        isConnected: true,
+      },
+      {
+        environmentId: SSH_ENV,
+        label: "GPU Server",
+        hostname: "gpu.local",
+        machine: "server",
+        isPrimary: false,
+        isConnected: true,
+      },
+    ];
+    const folders = [
+      {
+        group: { environmentId: LOCAL_ENV, projectKey: "p-local", displayName: "Prismux" },
+        threads: [],
+      },
+      {
+        group: { environmentId: REMOTE_ENV, projectKey: "p-wsl", displayName: "wsl-repo" },
+        threads: [],
+      },
+      {
+        group: { environmentId: SSH_ENV, projectKey: "p-ssh", displayName: "gpu-repo" },
+        threads: [],
+      },
+    ];
+
+    // Default order keeps primary host first
+    const defaultGrouped = groupProjectFoldersByHost({
+      folders,
+      hosts,
+      activeThreadKey: null,
+    });
+    expect(defaultGrouped.map((g) => g.environmentId)).toEqual([LOCAL_ENV, REMOTE_ENV, SSH_ENV]);
+
+    // Custom preferredHostOrder can move remote/future machines above Local Windows; unseen future machines append cleanly
+    const customGrouped = groupProjectFoldersByHost({
+      folders,
+      hosts,
+      preferredHostOrder: [REMOTE_ENV, LOCAL_ENV],
+      activeThreadKey: null,
+    });
+    expect(customGrouped.map((g) => g.environmentId)).toEqual([REMOTE_ENV, LOCAL_ENV, SSH_ENV]);
+
+    // Pure drag-and-drop placement & scope guards
+    expect(computeSidebarDropPlacement(10, 0, 40)).toBe("before");
+    expect(computeSidebarDropPlacement(25, 0, 40)).toBe("after");
+    expect(
+      canDropSidebarProject(
+        { projectKey: "a", environmentId: LOCAL_ENV },
+        { projectKey: "b", environmentId: LOCAL_ENV },
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      canDropSidebarProject(
+        { projectKey: "a", environmentId: LOCAL_ENV },
+        { projectKey: "b", environmentId: REMOTE_ENV },
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      canDropSidebarProject(
+        { projectKey: "a", environmentId: LOCAL_ENV },
+        { projectKey: "b", environmentId: REMOTE_ENV },
+        false,
+      ),
+    ).toBe(true);
+    expect(canDropSidebarHost(LOCAL_ENV, REMOTE_ENV)).toBe(true);
+    expect(canDropSidebarHost(LOCAL_ENV, LOCAL_ENV)).toBe(false);
+    expect(computeAdjacentMoveTarget(["a", "b", "c"], "b", "up")).toEqual({
+      targetId: "a",
+      placement: "before",
+    });
+    expect(computeAdjacentMoveTarget(["a", "b", "c"], "b", "down")).toEqual({
+      targetId: "c",
+      placement: "after",
+    });
+    expect(computeAdjacentMoveTarget(["a", "b"], "a", "up")).toBeNull();
+
+    // Host capsule renders drag handle & drop indicator when reorderable
+    const reorderableHostHtml = wrap(
+      <ul>
+        <SidebarHostGroupCapsule
+          environmentId={REMOTE_ENV}
+          label="mac-mini"
+          machine="server"
+          workspaceCount={2}
+          canReorder
+          dropIndicator="before"
+          onToggle={vi.fn()}
+        />
+      </ul>,
+      "zh",
+    );
+    expect(reorderableHostHtml).toContain('data-sidebar-reorderable="true"');
+    expect(reorderableHostHtml).toContain('draggable="true"');
+    expect(reorderableHostHtml).toContain(`data-testid="sidebar-host-drag-handle-${REMOTE_ENV}"`);
+    expect(reorderableHostHtml).toContain('data-testid="sidebar-host-drop-indicator-before"');
+
+    // Chief Secretary workspace capsule stays permanently pinned at top and non-draggable
+    const chiefHtml = wrap(
+      <ul>
+        <SidebarChiefWorkspaceCapsule
+          activeThreadId={null}
+          activeEnvironmentId={null}
+          primaryEnvironmentId={LOCAL_ENV}
+          onNavigateToThread={vi.fn()}
+          initialStatusOverride={{
+            secretaryName: "区区",
+            provider: "antigravity",
+            model: "gemini-4-pro",
+            serverEnvironmentId: LOCAL_ENV,
+            serverProjectId: "p-chief",
+            serverThreadId: "t-chief",
+            activeSubagents: [],
+          }}
+        />
+      </ul>,
+      "zh",
+    );
+    expect(chiefHtml).toContain('data-sidebar-pinned-top="true"');
+    expect(chiefHtml).toContain('draggable="false"');
+    expect(chiefHtml).toContain(">区区的工作区<");
   });
 });

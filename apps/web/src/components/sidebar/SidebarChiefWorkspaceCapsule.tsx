@@ -283,9 +283,15 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
   }
 
   return (
-    <li data-testid="sidebar-chief-workspace-capsule" className="mt-1 mb-1 list-none">
+    <li
+      data-testid="sidebar-chief-workspace-capsule"
+      data-sidebar-pinned-top="true"
+      draggable={false}
+      className="mt-1 mb-1 list-none"
+    >
       <button
         type="button"
+        draggable={false}
         data-testid="sidebar-chief-workspace-trigger"
         aria-expanded={expanded}
         aria-label={`${title} (${totalThreadCount})：点击展开或收起`}

@@ -1,9 +1,9 @@
 import type { EnvironmentThreadShell } from "@prismux/client-runtime/state/models";
 import { scopedThreadKey, scopeThreadRef } from "@prismux/client-runtime/environment";
 import type { ContextMenuSource } from "@prismux/core-contracts";
-import { ChevronDownIcon, NetworkIcon, SquarePenIcon } from "lucide-react";
+import { ChevronDownIcon, GripVerticalIcon, NetworkIcon, SquarePenIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, type MouseEvent as ReactMouseEvent } from "react";
+import { memo, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -21,6 +21,7 @@ import {
   resolvePrimaryPortUrl,
   stopActivationKeyPropagation,
 } from "./sidebarMicroIndicators";
+import type { SidebarDropPlacement } from "./sidebarWorkspaceGrouping";
 
 const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
@@ -57,6 +58,26 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  canReorder?: boolean;
+  isDragging?: boolean;
+  dropIndicator?: SidebarDropPlacement | null;
+  onDragStartProject?: (
+    group: SidebarProjectSnapshot,
+    event: ReactDragEvent<HTMLElement>,
+  ) => void;
+  onDragOverProject?: (
+    group: SidebarProjectSnapshot,
+    event: ReactDragEvent<HTMLElement>,
+  ) => void;
+  onDragLeaveProject?: (
+    group: SidebarProjectSnapshot,
+    event: ReactDragEvent<HTMLElement>,
+  ) => void;
+  onDropProject?: (
+    group: SidebarProjectSnapshot,
+    event: ReactDragEvent<HTMLElement>,
+  ) => void;
+  onDragEndProject?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -98,11 +119,40 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         })),
       )
     : null;
+  const canReorder = props.canReorder === true;
+  const isDragging = props.isDragging === true;
+  const dropIndicator = props.dropIndicator ?? null;
+  const dragHandlers = canReorder
+    ? {
+        draggable: true,
+        onDragStart: (event: ReactDragEvent<HTMLElement>) => props.onDragStartProject?.(group, event),
+        onDragOver: (event: ReactDragEvent<HTMLElement>) => props.onDragOverProject?.(group, event),
+        onDragLeave: (event: ReactDragEvent<HTMLElement>) => props.onDragLeaveProject?.(group, event),
+        onDrop: (event: ReactDragEvent<HTMLElement>) => props.onDropProject?.(group, event),
+        onDragEnd: () => props.onDragEndProject?.(),
+      }
+    : {};
   return (
     <li
       data-testid="sidebar-project-folder"
+      data-sidebar-project-key={group.projectKey}
+      data-sidebar-reorderable={canReorder ? "true" : "false"}
+      data-sidebar-drop-indicator={dropIndicator ?? undefined}
       className="group/project-folder relative mt-1.5 list-none first:mt-0.5"
     >
+      {dropIndicator ? (
+        <span
+          aria-hidden="true"
+          data-testid={`sidebar-project-drop-indicator-${dropIndicator}`}
+          className={cn(
+            "pointer-events-none absolute inset-x-1 z-20 flex items-center",
+            dropIndicator === "before" ? "-top-1" : "-bottom-1",
+          )}
+        >
+          <span className="size-1.5 shrink-0 rounded-full bg-primary shadow-xs" />
+          <span className="h-0.5 flex-1 rounded-full bg-primary shadow-xs" />
+        </span>
+      ) : null}
       <button
         type="button"
         data-sidebar-row={rowId}
@@ -116,8 +166,20 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="flex h-7 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className={cn(
+          "flex h-7 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-2 text-left outline-none transition-[background-color,opacity] duration-150 hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          canReorder && "cursor-grab active:cursor-grabbing",
+          isDragging && "opacity-45",
+        )}
+        {...dragHandlers}
       >
+        {canReorder ? (
+          <GripVerticalIcon
+            aria-hidden
+            data-testid={`sidebar-project-drag-handle-${group.projectKey}`}
+            className="-ml-1 size-3 shrink-0 text-sidebar-muted-foreground/45 opacity-0 transition-opacity duration-150 group-hover/project-folder:opacity-100 group-focus-within/project-folder:opacity-100"
+          />
+        ) : null}
         <ProjectFavicon project={group} className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground/95">
           {group.displayName}

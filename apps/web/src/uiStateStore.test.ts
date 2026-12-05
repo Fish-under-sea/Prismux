@@ -9,7 +9,9 @@ import {
   PERSISTED_STATE_KEY,
   type PersistedUiState,
   persistState,
+  reorderHosts,
   reorderProjects,
+  resetHostOrder,
   resolveProjectExpanded,
   setProjectExpanded,
   type UiState,
@@ -19,6 +21,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
     projectExpandedById: {},
     projectOrder: [],
+    hostOrder: [],
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
     threadChangedFilesExpandedById: {},
@@ -121,6 +124,7 @@ describe("parsePersistedState", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      hostOrder: [],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -232,6 +236,7 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      hostOrder: [],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -293,5 +298,52 @@ describe("uiStateStore persistence", () => {
       parsePersistedState({ sidebarProjectScopeKey: "github.com/Fish-under-sea/Prismux" })
         .sidebarProjectScopeKeys,
     ).toEqual(["github.com/Fish-under-sea/Prismux"]);
+  });
+
+  it("supports explicit before/after placement in reorderProjects and persists hostOrder via reorderHosts/resetHostOrder", () => {
+    const afterDown = reorderProjects(
+      makeUiState(),
+      ["proj-a", "proj-b", "proj-c"],
+      ["proj-a"],
+      ["proj-b"],
+      "after",
+    );
+    expect(afterDown.projectOrder).toEqual(["proj-b", "proj-a", "proj-c"]);
+
+    const beforeUp = reorderProjects(
+      makeUiState(),
+      ["proj-a", "proj-b", "proj-c"],
+      ["proj-c"],
+      ["proj-a"],
+      "before",
+    );
+    expect(beforeUp.projectOrder).toEqual(["proj-c", "proj-a", "proj-b"]);
+
+    const hostMovedUp = reorderHosts(
+      makeUiState(),
+      ["env-local", "env-wsl", "env-ssh"],
+      "env-ssh",
+      "env-local",
+      "before",
+    );
+    expect(hostMovedUp.hostOrder).toEqual(["env-ssh", "env-local", "env-wsl"]);
+
+    const hostMovedDown = reorderHosts(
+      hostMovedUp,
+      hostMovedUp.hostOrder,
+      "env-ssh",
+      "env-wsl",
+      "after",
+    );
+    expect(hostMovedDown.hostOrder).toEqual(["env-local", "env-wsl", "env-ssh"]);
+
+    persistState(hostMovedDown);
+    const reloaded = parsePersistedState(
+      JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}") as PersistedUiState,
+    );
+    expect(reloaded.hostOrder).toEqual(["env-local", "env-wsl", "env-ssh"]);
+
+    const reset = resetHostOrder(hostMovedDown);
+    expect(reset.hostOrder).toEqual([]);
   });
 });
