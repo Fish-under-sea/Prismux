@@ -1412,29 +1412,64 @@ export class QqPluginRuntime {
     let sentCount = 0;
     const errors: string[] = [];
 
-    const uploadAsPrivateFile = async (
-      item: { realPath: string; name: string }
-    ): Promise<{ ok: boolean; error?: string }> => {
-      const actionPayload = buildOneBotUploadPrivateFileAction(userId, item.realPath, item.name);
-      try {
-        const res = await bridge.callAction(
-          actionPayload.action,
-          actionPayload.params,
-          30_000
-        );
-        if (res.status === "ok" || res.retcode === 0) {
-          return { ok: true };
-        }
-        return {
-          ok: false,
-          error: `upload_private_file 失败（retcode=${res.retcode}）：${res.wording || res.message || "当前 OneBot 协议端可能未开启私聊文件上传"}`
-        };
-      } catch (err) {
-        return {
-          ok: false,
-          error: `upload_private_file 调用异常：${err instanceof Error ? err.message : String(err)}`
-        };
+    const isWslBackend =
+      process.platform === "win32" &&
+      this.controller.getSnapshot().settings.activeMode === "wsl-linux";
+
+    const toWslMountPath = (winPath: string): string | null => {
+      const m = /^([A-Za-z]):[\\/](.*)$/.exec(winPath);
+      if (!m) return null;
+      return `/mnt/${m[1]!.toLowerCase()}/${m[2]!.replace(/\\/g, "/")}`;
+    };
+
+    const resolveOutboundMediaSource = (
+      realPath: string,
+      sizeBytes: number,
+      preferFileUrlFallback: boolean
+    ): string => {
+      if (sizeBytes <= QqPluginRuntime.MAX_OUTBOUND_QQ_INLINE_BASE64_BYTES) {
+        return `base64://${readFileSync(realPath).toString("base64")}`;
       }
+      if (isWslBackend) {
+        const wslPath = toWslMountPath(realPath);
+        if (wslPath) return wslPath;
+      }
+      return preferFileUrlFallback ? pathToFileURL(realPath).href : realPath;
+    };
+
+    const uploadAsPrivateFile = async (
+      item: { realPath: string; name: string; sizeBytes: number }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const primaryFileSource = resolveOutboundMediaSource(item.realPath, item.sizeBytes, false);
+      const fallbackCandidates: string[] = [primaryFileSource];
+      if (isWslBackend) {
+        const wslPath = toWslMountPath(item.realPath);
+        if (wslPath && !fallbackCandidates.includes(wslPath)) {
+          fallbackCandidates.push(wslPath);
+        }
+      }
+      if (!fallbackCandidates.includes(item.realPath)) {
+        fallbackCandidates.push(item.realPath);
+      }
+
+      let lastError = "当前 OneBot 协议端可能未开启私聊文件上传";
+      for (const candidate of fallbackCandidates) {
+        const actionPayload = buildOneBotUploadPrivateFileAction(userId, candidate, item.name);
+        try {
+          const res = await bridge.callAction(
+            actionPayload.action,
+            actionPayload.params,
+            30_000
+          );
+          if (res.status === "ok" || res.retcode === 0) {
+            return { ok: true };
+          }
+          lastError = `upload_private_file 失败（retcode=${res.retcode}）：${res.wording || res.message || "当前 OneBot 协议端可能未开启私聊文件上传"}`;
+        } catch (err) {
+          lastError = `upload_private_file 调用异常：${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+      return { ok: false, error: lastError };
     };
 
     for (const item of validated) {
@@ -1444,10 +1479,7 @@ export class QqPluginRuntime {
       }
 
       if (item.kind === "image") {
-        const fileUri =
-          item.sizeBytes <= QqPluginRuntime.MAX_OUTBOUND_QQ_INLINE_BASE64_BYTES
-            ? `base64://${readFileSync(item.realPath).toString("base64")}`
-            : pathToFileURL(item.realPath).href;
+        const fileUri = resolveOutboundMediaSource(item.realPath, item.sizeBytes, true);
         const segs: OneBotMessageSegment[] = [{ type: "image", data: { file: fileUri } }];
         try {
           bridge.sendAction(buildOneBotSendPrivateMsgAction(userId, segs));
@@ -1461,10 +1493,7 @@ export class QqPluginRuntime {
 
       if (item.kind === "audio" || item.kind === "video") {
         const segType = item.kind === "audio" ? "record" : "video";
-        const fileUri =
-          item.sizeBytes <= QqPluginRuntime.MAX_OUTBOUND_QQ_INLINE_BASE64_BYTES
-            ? `base64://${readFileSync(item.realPath).toString("base64")}`
-            : pathToFileURL(item.realPath).href;
+        const fileUri = resolveOutboundMediaSource(item.realPath, item.sizeBytes, true);
         const segs: OneBotMessageSegment[] = [{ type: segType, data: { file: fileUri } }];
         let deliveredMedia = false;
         try {
