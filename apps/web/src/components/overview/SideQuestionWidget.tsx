@@ -589,7 +589,7 @@ function LiveSideThreadReply(props: {
   if (!effectiveText) {
     return (
       <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-foreground/[0.03] px-3 py-2.5 text-xs text-muted-foreground">
-        <Loader2Icon className="size-3.5 animate-spin text-sky-500" aria-hidden />
+        <Loader2Icon className="size-3.5 animate-spin text-primary motion-reduce:animate-none" aria-hidden />
         <span>支线模型正在结合主会话上下文生成只读回复…</span>
       </div>
     );
@@ -599,7 +599,7 @@ function LiveSideThreadReply(props: {
     <div className="rounded-lg border border-border/60 bg-foreground/[0.03] p-3 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
       {effectiveText}
       {isStreaming ? (
-        <span className="ml-1 inline-block size-1.5 animate-pulse rounded-full bg-sky-500 align-middle" />
+        <span className="ml-1 inline-block size-1.5 animate-pulse rounded-full bg-primary align-middle motion-reduce:animate-none" />
       ) : null}
     </div>
   );
@@ -616,7 +616,7 @@ function SideQuestionStatusBadge({ status }: { readonly status: SideQuestionStat
       );
     case "pending":
       return (
-        <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300">
+        <span className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[10.5px] font-medium text-primary">
           <Loader2Icon className="size-3 animate-spin" aria-hidden />
           回答中
         </span>

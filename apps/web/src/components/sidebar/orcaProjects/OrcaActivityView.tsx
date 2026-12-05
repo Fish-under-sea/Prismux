@@ -35,7 +35,7 @@ export interface OrcaActivityViewProps {
 
 const BUCKET_DOT_CLASS: Record<OrcaActivityStatusBucket, string> = {
   attention: "bg-amber-500",
-  working: "bg-sky-500 animate-pulse motion-reduce:animate-none",
+  working: "bg-primary animate-pulse motion-reduce:animate-none",
   unread: "bg-primary",
   failed: "bg-rose-500",
   completed: "bg-emerald-500/80",

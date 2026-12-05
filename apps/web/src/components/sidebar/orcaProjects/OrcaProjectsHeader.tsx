@@ -44,7 +44,7 @@ export interface OrcaProjectsHeaderProps {
 
 const BADGE_DOT_CLASS = {
   attention: "bg-amber-500",
-  working: "bg-sky-500 animate-pulse motion-reduce:animate-none",
+  working: "bg-primary animate-pulse motion-reduce:animate-none",
   unread: "bg-primary",
   idle: "bg-sidebar-muted-foreground/65",
 } as const;

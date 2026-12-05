@@ -1,6 +1,6 @@
 import type { ThreadId } from "@prismux/core-contracts";
 import { ChevronRightIcon, RefreshCwIcon } from "lucide-react";
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { AgentBrandLogo } from "../agentBrand";
 import {
@@ -123,6 +123,13 @@ export function AgentAuxPanel(props: AgentAuxPanelProps) {
   const [selectedTeamMember, setSelectedTeamMember] = useState<string | null>(null);
   const [boardSenderFilter, setBoardSenderFilter] = useState("");
   const [flashSeq, setFlashSeq] = useState<number | null>(null);
+  const tabListRef = useRef<HTMLElement | null>(null);
+  const tabButtonRefs = useRef<Partial<Record<AgentAuxTabId, HTMLButtonElement | null>>>({});
+  const [tabIndicator, setTabIndicator] = useState<{
+    readonly left: number;
+    readonly width: number;
+    readonly ready: boolean;
+  }>({ left: 0, width: 0, ready: false });
 
   const effectiveModel = useMemo<AgentAuxViewModel | null>(() => {
     if (!model) return null;
@@ -137,6 +144,30 @@ export function AgentAuxPanel(props: AgentAuxPanelProps) {
     if (effectiveModel.tabs.some((t) => t.id === selectedTab)) return selectedTab;
     return effectiveModel.defaultTab;
   }, [effectiveModel, selectedTab]);
+
+  // Measure active tab geometry to drive the shared sliding pill indicator (ui-continuity-motion pattern g).
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- DOM layout measurement for shared sliding tab highlight
+  useLayoutEffect(() => {
+    const listEl = tabListRef.current;
+    const activeEl = tabButtonRefs.current[activeTab];
+    if (!listEl || !activeEl) return;
+    const measure = () => {
+      const nextLeft = activeEl.offsetLeft;
+      const nextWidth = activeEl.offsetWidth;
+      if (nextWidth <= 0) return;
+      setTabIndicator((prev) =>
+        prev.ready && prev.left === nextLeft && prev.width === nextWidth
+          ? prev
+          : { left: nextLeft, width: nextWidth, ready: true },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(listEl);
+    observer.observe(activeEl);
+    return () => observer.disconnect();
+  }, [activeTab, effectiveModel?.tabs]);
 
   const handleJumpSeq = useCallback((seq: number) => {
     setSelectedTab("board");
@@ -228,18 +259,43 @@ export function AgentAuxPanel(props: AgentAuxPanelProps) {
           ) : null}
         </div>
 
-        {/* Underline Tabs (`概览`, `看板 N`, `成员 N`, `关系图`, optional `任务 N`) */}
-        <nav className="pmx-aux-tabs" role="tablist" aria-label={s.panelTablistAria}>
+        {/* Soft Pill + Luminous Sliding Indicator Tabs (`概览`, `看板 N`, `成员 N`, `关系图`, optional `任务 N`) */}
+        <nav
+          ref={tabListRef}
+          className="pmx-aux-tabs"
+          role="tablist"
+          aria-label={s.panelTablistAria}
+        >
+          {tabIndicator.ready ? (
+            <span
+              aria-hidden="true"
+              className="pmx-aux-tab-indicator"
+              data-aux-tab-indicator="1"
+              style={{
+                width: `${tabIndicator.width}px`,
+                transform: `translate3d(${tabIndicator.left}px, 0, 0)`,
+              }}
+            />
+          ) : null}
           {effectiveModel.tabs.map((tab) => {
             const isActive = tab.id === activeTab;
             return (
               <button
                 key={tab.id}
+                ref={(node) => {
+                  tabButtonRefs.current[tab.id] = node;
+                }}
                 type="button"
                 role="tab"
                 data-aux-tab={tab.id}
                 aria-selected={isActive}
-                className={isActive ? "pmx-aux-tab pmx-aux-tab--active" : "pmx-aux-tab"}
+                className={
+                  isActive
+                    ? tabIndicator.ready
+                      ? "pmx-aux-tab pmx-aux-tab--active pmx-aux-tab--tracked"
+                      : "pmx-aux-tab pmx-aux-tab--active"
+                    : "pmx-aux-tab"
+                }
                 onClick={() => setSelectedTab(tab.id)}
               >
                 <span>{tab.label}</span>

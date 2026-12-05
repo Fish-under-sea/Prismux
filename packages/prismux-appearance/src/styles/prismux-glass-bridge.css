@@ -4391,8 +4391,8 @@ html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
 /* Unified Topbar Active Tab Gradient + 2px Luminous Bottom Underline (Glass ON & Glass OFF) */
 html[data-pmx-glass-base]:not([data-pmx-glass-base="pure"])
   :is(
-    [role="tab"][aria-selected="true"],
-    [role="tab"][data-state="active"],
+    [role="tab"][aria-selected="true"]:not(.pmx-aux-tab),
+    [role="tab"][data-state="active"]:not(.pmx-aux-tab),
     [data-workspace-tabbar] [role="tab"][aria-selected="true"],
     [data-workspace-tabbar] [data-active="true"],
     [data-workspace-tabbar] [data-state="active"]

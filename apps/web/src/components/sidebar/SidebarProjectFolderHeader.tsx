@@ -27,7 +27,7 @@ const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
   failed: "bg-error",
   unread: "bg-success",
-  working: "bg-info",
+  working: "bg-primary animate-pulse motion-reduce:animate-none",
 } as const;
 
 const FOLDER_DOT_LABEL = {

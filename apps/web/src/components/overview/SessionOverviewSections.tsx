@@ -145,7 +145,7 @@ function StatusDot({ tone, pulse }: { readonly tone: "emerald" | "sky" | "rose" 
     tone === "emerald"
       ? "bg-emerald-500"
       : tone === "sky"
-        ? "bg-sky-500"
+        ? "bg-primary"
         : tone === "rose"
           ? "bg-rose-500"
           : tone === "amber"
@@ -282,7 +282,7 @@ export function SideQuestionsOverviewSection(props: {
                 title={item.question}
               >
                 {item.status === "pending" ? (
-                  <Loader2Icon className="size-3.5 shrink-0 animate-spin text-sky-500" aria-hidden />
+                  <Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden />
                 ) : item.status === "offline" ? (
                   <WifiOffIcon className="size-3.5 shrink-0 text-amber-500" aria-hidden />
                 ) : item.status === "answered" ? (
@@ -399,7 +399,7 @@ export function GoalsOverviewSection(props: {
       return <CheckCircle2Icon className="size-3.5 shrink-0 text-emerald-500" aria-hidden />;
     }
     if (status === "running") {
-      return <Loader2Icon className="size-3.5 shrink-0 animate-spin text-sky-500" aria-hidden />;
+      return <Loader2Icon className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden />;
     }
     return <CircleIcon className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />;
   };
@@ -470,7 +470,7 @@ export function ArtifactsOverviewSection(props: {
               className={OVERVIEW_ROW_CLASS}
               title={artifact.relativePath ?? artifact.title}
             >
-              <FileTextIcon className="size-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" aria-hidden />
+              <FileTextIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{artifact.title}</span>
                 {artifact.subtitle ? (
@@ -593,7 +593,7 @@ export function UploadsOverviewSection(props: {
                     className="size-5 shrink-0 rounded object-cover ring-1 ring-border/60"
                   />
                 ) : upload.kind === "image" ? (
-                  <ImageIcon className="size-3.5 shrink-0 text-sky-500" aria-hidden />
+                  <ImageIcon className="size-3.5 shrink-0 text-primary" aria-hidden />
                 ) : upload.kind === "video" ? (
                   <FilmIcon className="size-3.5 shrink-0 text-violet-500" aria-hidden />
                 ) : (
