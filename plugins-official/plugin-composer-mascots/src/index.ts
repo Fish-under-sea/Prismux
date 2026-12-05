@@ -55,7 +55,7 @@ interface RouteRequestMeta {
 }
 
 const PLUGIN_ID = "composer-mascots";
-const FALLBACK_PLUGIN_VERSION = "0.3.8-rc.1";
+const FALLBACK_PLUGIN_VERSION = "0.3.8-rc.2";
 
 const VALID_SIZES: ReadonlySet<number> = new Set([48, 64, 80]);
 const OVERRIDE_HARNESS_PATTERN = /^[a-z0-9][a-z0-9_-]{0,48}$/;

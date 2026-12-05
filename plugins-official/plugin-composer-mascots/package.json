@@ -1,6 +1,6 @@
 {
   "name": "@prismux/plugin-composer-mascots",
-  "version": "0.3.8-rc.1",
+  "version": "0.3.8-rc.2",
   "private": true,
   "license": "MIT",
   "type": "module",
