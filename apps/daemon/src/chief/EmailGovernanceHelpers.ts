@@ -99,12 +99,22 @@ function stripHtmlQuotedContainers(rawHtml: string): { readonly html: string; re
   // QQ Mail `<includetail>...</includetail>` wrapper (always holds the quoted original mail)
   mark(html.replace(/<includetail[\s\S]*?<\/includetail>/gi, ""));
 
-  // Gmail `.gmail_quote` / `.gmail_attr` and Yahoo `.yahoo_quoted` — usually trailing quote block
+  // Gmail `.gmail_quote` / `.gmail_attr`, Yahoo `.yahoo_quoted`, QQ Mail `.xm_mail_oringinal_describe`,
+  // Agent Mail footer `data-xmail_bot_mail_report` — usually trailing quote/footer block
   const gmailQuoteIdx = html.search(
-    /<div\b[^>]*(?:class\s*=\s*["'][^"']*(?:gmail_quote|yahoo_quoted|fox_quote)[^"']*["']|id\s*=\s*["'](?:divRplyFwdMsg|appendonsend|isForwardContent|isReplyContent)["'])[^>]*>/i,
+    /<div\b[^>]*(?:class\s*=\s*["'][^"']*(?:gmail_quote|yahoo_quoted|fox_quote|xm_mail_oringinal_describe)[^"']*["']|id\s*=\s*["'](?:divRplyFwdMsg|appendonsend|isForwardContent|isReplyContent)["']|data-xmail_bot_mail_report\s*=\s*["']true["'])[^>]*>/i,
   );
   if (gmailQuoteIdx >= 0) {
     html = html.slice(0, gmailQuoteIdx);
+    stripped = true;
+  }
+
+  // Fallback divider in HTML text (`---原始邮件---` / `-----Original Message-----`)
+  const dividerIdx = html.search(
+    /[-_—–]{2,}\s*(?:原始邮件|Original Message|Forwarded message)\s*[-_—–]{2,}/i,
+  );
+  if (dividerIdx >= 0) {
+    html = html.slice(0, dividerIdx);
     stripped = true;
   }
 
@@ -289,6 +299,183 @@ export function stripQuotedEmailReply(
     normalizedBaseSubject,
     truncated,
   };
+}
+
+export interface DetectedRasterImageType {
+  readonly mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  readonly ext: ".png" | ".jpg" | ".gif" | ".webp";
+}
+
+/**
+ * Sniffs raster image format from binary magic bytes (PNG / JPEG / GIF / WebP).
+ * Necessary because QQ Mail inline download endpoints return `application/octet-stream`
+ * with extensionless filenames such as `inline_image_-998390677`.
+ */
+export function detectRasterImageFromMagicBytes(
+  bytes: Uint8Array,
+): DetectedRasterImageType | null {
+  if (bytes.byteLength < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { mimeType: "image/png", ext: ".png" };
+  }
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mimeType: "image/jpeg", ext: ".jpg" };
+  }
+  // GIF: GIF87a / GIF89a
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return { mimeType: "image/gif", ext: ".gif" };
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { mimeType: "image/webp", ext: ".webp" };
+  }
+  return null;
+}
+
+export interface ExtractedHtmlInlineImage {
+  readonly kind: "url" | "data_uri";
+  readonly src: string;
+  readonly suggestedName: string;
+  readonly mimeType?: string | undefined;
+  readonly base64?: string | undefined;
+}
+
+const IGNORED_INLINE_IMAGE_URL_PATTERNS: ReadonlyArray<RegExp> = [
+  /rescdn\.qqmail\.com\/qqmail\/images\//i,
+  /unrealname\.svg/i,
+  /\.svg(?:\?|$)/i,
+  /\/spacer\.(?:gif|png)(?:\?|$)/i,
+];
+
+function extractHtmlAttribute(tag: string, attrName: string): string | undefined {
+  const re = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i");
+  const match = re.exec(tag);
+  if (!match) return undefined;
+  const raw = match[1] ?? match[2] ?? match[3] ?? "";
+  return decodeHtmlEntities(raw).trim();
+}
+
+function deriveInlineImageFilename(url: string, alt: string | undefined, index: number): string {
+  try {
+    const parsed = new URL(url);
+    const fname =
+      parsed.searchParams.get("fname") ??
+      parsed.searchParams.get("filename") ??
+      parsed.searchParams.get("name");
+    if (fname && fname.trim().length > 0) {
+      return fname.trim().slice(0, 120);
+    }
+    const base = parsed.pathname.split("/").filter(Boolean).pop();
+    if (base && /\.(?:png|jpe?g|gif|webp)$/i.test(base)) {
+      return decodeURIComponent(base).slice(0, 120);
+    }
+  } catch {
+    // Ignore malformed URL when deriving filename
+  }
+  if (alt && alt.trim().length > 0 && alt.trim().length <= 80) {
+    return alt.trim();
+  }
+  return `inline-image-${index + 1}`;
+}
+
+/**
+ * Extracts inline images from ONLY the fresh (non-quoted) part of an inbound HTML email body.
+ * Supports both HTTP(S) inline URLs (e.g. QQ Mail `wx.mail.qq.com/download/download?...`)
+ * and `data:image/...;base64,...` URIs while filtering quoted original mail & tracking pixels.
+ */
+export function extractFreshHtmlInlineImages(
+  rawHtml: string | undefined | null,
+  maxCount = 8,
+): ExtractedHtmlInlineImage[] {
+  if (typeof rawHtml !== "string" || rawHtml.trim().length === 0) {
+    return [];
+  }
+  const { html } = stripHtmlQuotedContainers(rawHtml);
+  const out: ExtractedHtmlInlineImage[] = [];
+  const seenSrc = new Set<string>();
+  const imgTagRe = /<img\b[^>]*>/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = imgTagRe.exec(html)) !== null && out.length < maxCount) {
+    const tag = match[0];
+    const src = extractHtmlAttribute(tag, "src");
+    if (!src || seenSrc.has(src)) continue;
+
+    // Skip 1x1 tracking pixels
+    const w = Number.parseInt(extractHtmlAttribute(tag, "width") ?? "", 10);
+    const h = Number.parseInt(extractHtmlAttribute(tag, "height") ?? "", 10);
+    if ((Number.isFinite(w) && w > 0 && w <= 2) || (Number.isFinite(h) && h > 0 && h <= 2)) {
+      continue;
+    }
+
+    const alt = extractHtmlAttribute(tag, "alt");
+
+    // 1. Inline data URI (`data:image/png;base64,...`)
+    const dataMatch = /^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$/i.exec(src);
+    if (dataMatch) {
+      const rawMime = dataMatch[1]!.toLowerCase();
+      const mimeType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+      const ext =
+        mimeType === "image/png"
+          ? ".png"
+          : mimeType === "image/gif"
+            ? ".gif"
+            : mimeType === "image/webp"
+              ? ".webp"
+              : ".jpg";
+      seenSrc.add(src);
+      out.push({
+        kind: "data_uri",
+        src,
+        suggestedName: `inline-image-${out.length + 1}${ext}`,
+        mimeType,
+        base64: dataMatch[2]!.replace(/\s+/g, ""),
+      });
+      continue;
+    }
+
+    // 2. HTTP(S) inline image URL
+    if (/^https?:\/\//i.test(src)) {
+      if (IGNORED_INLINE_IMAGE_URL_PATTERNS.some((re) => re.test(src))) {
+        continue;
+      }
+      seenSrc.add(src);
+      out.push({
+        kind: "url",
+        src,
+        suggestedName: deriveInlineImageFilename(src, alt, out.length),
+      });
+    }
+  }
+
+  return out;
 }
 
 function cleanQqExclusiveTokensForEmail(raw: string): string {

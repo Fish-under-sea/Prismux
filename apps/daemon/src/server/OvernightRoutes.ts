@@ -20,6 +20,8 @@ import {
   type OutboundFileAttachment,
 } from "@prismux/protocol";
 import {
+  detectRasterImageFromMagicBytes,
+  extractFreshHtmlInlineImages,
   normalizeBaseEmailSubject,
   renderOutboundEmailBody,
   resolveOutboundEmailSubject,
@@ -5365,7 +5367,7 @@ export class OvernightRouteService {
             const att = stagedAttachments[idx]!;
             const safeLocalName = `att-${idx + 1}-${att.filename.replace(/[\r\n\t/\\<>:"|?*]+/g, "_")}`;
             NodeFS.writeFileSync(NodePath.join(tempDir, safeLocalName), att.content);
-            attachArgs.push("--attach", `./${safeLocalName}`);
+            attachArgs.push("--attachment", `./${safeLocalName}`);
           }
 
           const toArgs: string[] = [];
@@ -5394,7 +5396,7 @@ export class OvernightRouteService {
               { cwd: tempDir },
             );
 
-            // Surface a clear diagnostic if an older agently-cli does not support `--attach`
+            // Surface a clear diagnostic if an older agently-cli does not support `--attachment`
             if (
               res.exitCode !== 0 &&
               attachArgs.length > 0 &&
@@ -5403,7 +5405,7 @@ export class OvernightRouteService {
               throw new BusinessRouteError(
                 400,
                 "AGENT_MAIL_ATTACHMENT_UNSUPPORTED",
-                `当前本机 ${AGENT_MAIL_CLI_COMMAND} 版本暂不支持 --attach 命令行附件参数，请升级 ${AGENT_MAIL_NPM_PACKAGE} 或切换至 SMTP / Gmail 通道发送附件。`,
+                `当前本机 ${AGENT_MAIL_CLI_COMMAND} 版本暂不支持 --attachment 命令行附件参数，请升级 ${AGENT_MAIL_NPM_PACKAGE} 或切换至 SMTP / Gmail 通道发送附件。`,
               );
             }
 
@@ -5804,13 +5806,70 @@ export class OvernightRouteService {
                         : undefined;
                     const rawAtts = Array.isArray(data["attachments"]) ? data["attachments"] : [];
                     const parsedAtts: InboundMediaAttachment[] = [];
-                    for (const rawAtt of rawAtts.slice(0, 16)) {
+                    const MAX_INBOUND_MAIL_ATTACHMENTS = 16;
+                    const MAX_DOWNLOAD_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+                    const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
+
+                    let stagingDir: string | null = null;
+                    const ensureStagingDir = (): string => {
+                      if (stagingDir) return stagingDir;
+                      const root = NodePath.join(NodeOS.tmpdir(), "prismux-mail-inbound");
+                      try {
+                        NodeFS.mkdirSync(root, { recursive: true });
+                        // Opportunistically prune staging folders older than 24h
+                        const cutoffMs = Date.now() - 24 * 60 * 60_000;
+                        for (const entry of NodeFS.readdirSync(root, { withFileTypes: true })) {
+                          if (!entry.isDirectory()) continue;
+                          const full = NodePath.join(root, entry.name);
+                          try {
+                            const stat = NodeFS.statSync(full);
+                            if (stat.mtimeMs < cutoffMs) {
+                              NodeFS.rmSync(full, { recursive: true, force: true });
+                            }
+                          } catch {
+                            // Ignore transient prune failures
+                          }
+                        }
+                      } catch {
+                        // Best-effort cleanup
+                      }
+                      const safeMsgKey = msg.messageId
+                        .replace(/[^a-zA-Z0-9_-]+/g, "_")
+                        .slice(0, 64);
+                      stagingDir = NodePath.join(
+                        root,
+                        `${safeMsgKey || "msg"}-${NodeCrypto.randomUUID().slice(0, 8)}`,
+                      );
+                      NodeFS.mkdirSync(stagingDir, { recursive: true });
+                      return stagingDir;
+                    };
+
+                    const sniffFileMagicImage = (filePath: string) => {
+                      try {
+                        const fd = NodeFS.openSync(filePath, "r");
+                        try {
+                          const header = Buffer.alloc(16);
+                          const bytesRead = NodeFS.readSync(fd, header, 0, 16, 0);
+                          return bytesRead >= 12
+                            ? detectRasterImageFromMagicBytes(header.subarray(0, bytesRead))
+                            : null;
+                        } finally {
+                          NodeFS.closeSync(fd);
+                        }
+                      } catch {
+                        return null;
+                      }
+                    };
+
+                    // 1. Hydrate normal attachments (download via `agently-cli attachment +download` when only `attachment_id` is returned)
+                    for (let attIdx = 0; attIdx < rawAtts.length && parsedAtts.length < MAX_INBOUND_MAIL_ATTACHMENTS; attIdx += 1) {
+                      const rawAtt = rawAtts[attIdx];
                       if (!isPlainRecord(rawAtt)) continue;
-                      const attName =
+                      let attName =
                         (typeof rawAtt["filename"] === "string" && rawAtt["filename"].trim()) ||
                         (typeof rawAtt["name"] === "string" && rawAtt["name"].trim()) ||
-                        "attachment.bin";
-                      const attMime =
+                        `attachment-${attIdx + 1}.bin`;
+                      let attMime =
                         (typeof rawAtt["content_type"] === "string" && rawAtt["content_type"].trim()) ||
                         (typeof rawAtt["mime_type"] === "string" && rawAtt["mime_type"].trim()) ||
                         (typeof rawAtt["mimeType"] === "string" && rawAtt["mimeType"].trim()) ||
@@ -5823,10 +5882,98 @@ export class OvernightRouteService {
                         (typeof rawAtt["content_base64"] === "string" && rawAtt["content_base64"].trim()) ||
                         (typeof rawAtt["base64"] === "string" && rawAtt["base64"].trim()) ||
                         undefined;
-                      const attLocalPath =
+                      let attLocalPath =
                         (typeof rawAtt["local_path"] === "string" && rawAtt["local_path"].trim()) ||
                         (typeof rawAtt["path"] === "string" && rawAtt["path"].trim()) ||
                         undefined;
+                      const attId =
+                        (typeof rawAtt["attachment_id"] === "string" && rawAtt["attachment_id"].trim()) ||
+                        (typeof rawAtt["attachmentId"] === "string" && rawAtt["attachmentId"].trim()) ||
+                        (typeof rawAtt["id"] === "string" && rawAtt["id"].trim()) ||
+                        undefined;
+                      const rawSize = rawAtt["size"];
+                      let attSizeBytes =
+                        typeof rawSize === "number" && Number.isFinite(rawSize)
+                          ? rawSize
+                          : typeof rawSize === "string" && /^\d+$/.test(rawSize.trim())
+                            ? Number.parseInt(rawSize.trim(), 10)
+                            : undefined;
+
+                      // Download via `agently-cli attachment +download` when only `attachment_id` is available
+                      if (
+                        !attLocalPath &&
+                        !attBase64 &&
+                        attId &&
+                        (attSizeBytes === undefined || attSizeBytes <= MAX_DOWNLOAD_ATTACHMENT_BYTES)
+                      ) {
+                        try {
+                          const baseDir = ensureStagingDir();
+                          const relSubDir = `att-${attIdx + 1}`;
+                          const absSubDir = NodePath.join(baseDir, relSubDir);
+                          NodeFS.mkdirSync(absSubDir, { recursive: true });
+                          const dlRes = await this.runAgentMailCli(
+                            cliPath,
+                            [
+                              "attachment",
+                              "+download",
+                              "--msg",
+                              msg.messageId,
+                              "--att",
+                              attId,
+                              "--output",
+                              `./${relSubDir}`,
+                            ],
+                            AGENT_MAIL_CLI_OP_TIMEOUT_MS,
+                            { cwd: baseDir },
+                          );
+                          if (dlRes.exitCode === 0) {
+                            const dlJson = extractJsonFromCliOutput(dlRes.stdout);
+                            const dlData =
+                              isPlainRecord(dlJson) && isPlainRecord(dlJson["data"])
+                                ? dlJson["data"]
+                                : isPlainRecord(dlJson)
+                                  ? dlJson
+                                  : null;
+                            const savedTo =
+                              dlData && typeof dlData["saved_to"] === "string" && dlData["saved_to"].trim()
+                                ? dlData["saved_to"].trim()
+                                : undefined;
+                            if (savedTo && NodeFS.existsSync(savedTo)) {
+                              attLocalPath = savedTo;
+                            } else {
+                              // Fallback: pick first file materialized inside relSubDir
+                              const entries = NodeFS.readdirSync(absSubDir, { withFileTypes: true });
+                              const firstFile = entries.find((e) => e.isFile());
+                              if (firstFile) {
+                                attLocalPath = NodePath.join(absSubDir, firstFile.name);
+                              }
+                            }
+                            if (attLocalPath && attSizeBytes === undefined) {
+                              try {
+                                attSizeBytes = NodeFS.statSync(attLocalPath).size;
+                              } catch {
+                                // Ignore stat errors
+                              }
+                            }
+                          }
+                        } catch {
+                          // Best-effort download; keep metadata fallback so user sees diagnostic note
+                        }
+                      }
+
+                      if (
+                        attLocalPath &&
+                        (!attMime || attMime.toLowerCase() === "application/octet-stream")
+                      ) {
+                        const detected = sniffFileMagicImage(attLocalPath);
+                        if (detected) {
+                          attMime = detected.mimeType;
+                          if (!/\.(?:png|jpe?g|gif|webp)$/i.test(attName)) {
+                            attName = `${attName}${detected.ext}`;
+                          }
+                        }
+                      }
+
                       const kind: InboundMediaAttachment["kind"] = attMime.startsWith("image/")
                         ? "image"
                         : attMime.startsWith("video/")
@@ -5838,11 +5985,77 @@ export class OvernightRouteService {
                         kind,
                         name: attName,
                         mimeType: attMime,
-                        ...(typeof rawAtt["size"] === "number" ? { sizeBytes: rawAtt["size"] } : {}),
+                        ...(attSizeBytes !== undefined ? { sizeBytes: attSizeBytes } : {}),
                         ...(attLocalPath ? { localPath: attLocalPath } : {}),
                         ...(attBase64 ? { base64: attBase64 } : {}),
                         ...(attUrl ? { url: attUrl } : {}),
                       });
+                    }
+
+                    // 2. Hydrate inline images embedded directly inside fresh HTML body
+                    // (e.g. QQ Mail `<img src="https://wx.mail.qq.com/download/download?..." image-inside-content="1">`)
+                    if (
+                      resolvedHtmlBody &&
+                      parsedAtts.length < MAX_INBOUND_MAIL_ATTACHMENTS
+                    ) {
+                      const inlineImages = extractFreshHtmlInlineImages(
+                        resolvedHtmlBody,
+                        MAX_INBOUND_MAIL_ATTACHMENTS - parsedAtts.length,
+                      );
+                      for (let inlineIdx = 0; inlineIdx < inlineImages.length; inlineIdx += 1) {
+                        const inline = inlineImages[inlineIdx]!;
+                        if (inline.kind === "data_uri" && inline.base64 && inline.mimeType) {
+                          parsedAtts.push({
+                            kind: "image",
+                            name: inline.suggestedName,
+                            mimeType: inline.mimeType,
+                            base64: inline.base64,
+                          });
+                          continue;
+                        }
+                        if (inline.kind === "url") {
+                          try {
+                            const resp = await fetch(inline.src, {
+                              signal: AbortSignal.timeout(10_000),
+                            });
+                            if (!resp.ok) continue;
+                            const contentLen = Number(resp.headers.get("content-length") ?? "NaN");
+                            if (Number.isFinite(contentLen) && contentLen > MAX_INLINE_IMAGE_BYTES) {
+                              continue;
+                            }
+                            const bytes = new Uint8Array(await resp.arrayBuffer());
+                            if (bytes.byteLength === 0 || bytes.byteLength > MAX_INLINE_IMAGE_BYTES) {
+                              continue;
+                            }
+                            const detected = detectRasterImageFromMagicBytes(bytes);
+                            if (!detected) {
+                              // Skip non-image responses (e.g. auth HTML pages or SVG icons)
+                              continue;
+                            }
+                            const baseDir = ensureStagingDir();
+                            const safeBase = inline.suggestedName
+                              .replace(/[\r\n\t/\\<>:"|?*]+/g, "_")
+                              .trim() || `inline-image-${inlineIdx + 1}`;
+                            const finalName = /\.(?:png|jpe?g|gif|webp)$/i.test(safeBase)
+                              ? safeBase
+                              : `${safeBase}${detected.ext}`;
+                            const localPath = NodePath.join(
+                              baseDir,
+                              `inline-${inlineIdx + 1}-${finalName}`,
+                            );
+                            NodeFS.writeFileSync(localPath, bytes);
+                            parsedAtts.push({
+                              kind: "image",
+                              name: finalName,
+                              mimeType: detected.mimeType,
+                              sizeBytes: bytes.byteLength,
+                              localPath,
+                            });
+                          } catch {
+                            // Best-effort inline image fetch; skip unreachable remote images silently
+                          }
+                        }
+                      }
                     }
                     const hydratedMsg = {
                       ...msg,
