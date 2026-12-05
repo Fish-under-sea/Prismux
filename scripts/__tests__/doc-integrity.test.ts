@@ -106,6 +106,7 @@ describe("Documentation integrity & SSOT parity guards", () => {
 
   it("keeps active human & plugin documentation free of stale single-plugin claims and unresolved brand placeholders", () => {
     const activeDocPaths = [
+      "AGENTS.md",
       "README.md",
       "README.en.md",
       "docs/plugins/plugin-development-guide.md",
