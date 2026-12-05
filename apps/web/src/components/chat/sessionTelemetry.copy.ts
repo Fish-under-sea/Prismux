@@ -1,6 +1,7 @@
 import { useLocale } from "gt-react";
 
 import { getActiveLocale } from "../../i18n/messages";
+import type { TurnCacheMissDiagnosis } from "./sessionTelemetry.logic";
 
 export type SessionTelemetryLocale = "zh" | "en";
 
@@ -48,6 +49,7 @@ export interface SessionTelemetryCopy {
   readonly formatContextCategoryLabel: (key: string, rawLabel: string) => string;
   readonly formatDuration: (ms: number | null | undefined) => string;
   readonly formatTtft: (ms: number | null | undefined) => string;
+  readonly formatCacheMissDiagnosis: (diagnosis: TurnCacheMissDiagnosis) => string;
 }
 
 function formatZhDuration(ms: number | null | undefined): string {
@@ -160,6 +162,36 @@ function formatEnContextCategoryLabel(key: string, rawLabel: string): string {
   return EN_CONTEXT_CATEGORY_LABELS[key] ?? (rawLabel || "Other");
 }
 
+function formatZhCacheMissDiagnosis(diagnosis: TurnCacheMissDiagnosis): string {
+  switch (diagnosis.kind) {
+    case "initial_warmup":
+      return "首轮建立缓存";
+    case "model_or_tier_switched":
+      return "本轮切换了模型或档位";
+    case "ttl_expired":
+      return `距上轮 ${diagnosis.gapMinutes ?? 10} 分钟（上游缓存已自然过期）`;
+    case "ttl_possible_expiry":
+      return `距上轮 ${diagnosis.gapMinutes ?? 5} 分钟（隐式缓存可能已过期）`;
+    case "short_gap_miss":
+      return "短间隔未命中（疑似前缀漂移）";
+  }
+}
+
+function formatEnCacheMissDiagnosis(diagnosis: TurnCacheMissDiagnosis): string {
+  switch (diagnosis.kind) {
+    case "initial_warmup":
+      return "Initial cache warm-up";
+    case "model_or_tier_switched":
+      return "Model or tier switched";
+    case "ttl_expired":
+      return `${diagnosis.gapMinutes ?? 10}m since last turn (cache TTL expired)`;
+    case "ttl_possible_expiry":
+      return `${diagnosis.gapMinutes ?? 5}m since last turn (implicit cache may have expired)`;
+    case "short_gap_miss":
+      return "Short-gap miss (possible prefix drift)";
+  }
+}
+
 const ZH_COPY: SessionTelemetryCopy = {
   locale: "zh",
   statsTitle: "会话统计",
@@ -207,6 +239,7 @@ const ZH_COPY: SessionTelemetryCopy = {
   formatContextCategoryLabel: formatZhContextCategoryLabel,
   formatDuration: formatZhDuration,
   formatTtft: formatZhTtft,
+  formatCacheMissDiagnosis: formatZhCacheMissDiagnosis,
 };
 
 const EN_COPY: SessionTelemetryCopy = {
@@ -260,6 +293,7 @@ const EN_COPY: SessionTelemetryCopy = {
   formatContextCategoryLabel: formatEnContextCategoryLabel,
   formatDuration: formatEnDuration,
   formatTtft: formatEnTtft,
+  formatCacheMissDiagnosis: formatEnCacheMissDiagnosis,
 };
 
 export function resolveSessionTelemetryLocale(locale?: string | null): SessionTelemetryLocale {

@@ -48,6 +48,7 @@ import {
   computeDonutSegments,
   deriveSessionContextBreakdown,
   deriveSessionTelemetryDetail,
+  diagnoseTurnCacheMiss,
   extractTurnUsageDetail,
   formatCompactPopoverTokens,
   formatIntegerTokens,
@@ -2391,5 +2392,112 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
       displayWithoutModel.modelDistribution.find((m) => m.modelId === "claude-haiku-4-5")
         ?.totalTokens,
     ).toBe(40_000);
+  });
+
+  it("diagnoses all 5 cache-miss attribution branches accurately across exact time boundaries and preserves persisted lastCacheCreationTokens in contextWindow fallback", () => {
+    const t0 = Date.parse("2026-11-26T10:00:00.000Z");
+
+    // Cache hit or zero uncached input produces no miss diagnosis.
+    expect(
+      diagnoseTurnCacheMiss({
+        cachedInputTokens: 1_000,
+        uncachedInputTokens: 2_000,
+        isFirstTurn: false,
+        modelOrTierChanged: false,
+        turnStartedAtMs: t0 + 60_000,
+        prevTurnCompletedAtMs: t0,
+      }),
+    ).toBeNull();
+    expect(
+      diagnoseTurnCacheMiss({
+        cachedInputTokens: 0,
+        uncachedInputTokens: 0,
+        isFirstTurn: true,
+        modelOrTierChanged: false,
+        turnStartedAtMs: t0,
+        prevTurnCompletedAtMs: null,
+      }),
+    ).toBeNull();
+
+    // 1. First turn warm-up
+    expect(
+      diagnoseTurnCacheMiss({
+        cachedInputTokens: 0,
+        uncachedInputTokens: 27_000,
+        isFirstTurn: true,
+        modelOrTierChanged: false,
+        turnStartedAtMs: t0,
+        prevTurnCompletedAtMs: null,
+      }),
+    ).toEqual({ kind: "initial_warmup", gapMinutes: null, tone: "muted" });
+
+    // 2. Model/tier switched takes precedence over gap duration
+    expect(
+      diagnoseTurnCacheMiss({
+        cachedInputTokens: 0,
+        uncachedInputTokens: 31_000,
+        isFirstTurn: false,
+        modelOrTierChanged: true,
+        turnStartedAtMs: t0 + 30_000,
+        prevTurnCompletedAtMs: t0,
+      }),
+    ).toEqual({ kind: "model_or_tier_switched", gapMinutes: null, tone: "muted" });
+
+    // 3. <= 5m exact boundary -> short_gap_miss (amber warning)
+    expect(
+      diagnoseTurnCacheMiss({
+        cachedInputTokens: 0,
+        uncachedInputTokens: 35_000,
+        isFirstTurn: false,
+        modelOrTierChanged: false,
+        turnStartedAtMs: t0 + 5 * 60_000,
+        prevTurnCompletedAtMs: t0,
+      }),
+    ).toEqual({ kind: "short_gap_miss", gapMinutes: 5, tone: "warning" });
+
+    // 4. 5–10m boundary -> ttl_possible_expiry
+    expect(
+      diagnoseTurnCacheMiss({
+        cachedInputTokens: 0,
+        uncachedInputTokens: 35_000,
+        isFirstTurn: false,
+        modelOrTierChanged: false,
+        turnStartedAtMs: t0 + 9.8 * 60_000,
+        prevTurnCompletedAtMs: t0,
+      }),
+    ).toEqual({ kind: "ttl_possible_expiry", gapMinutes: 9, tone: "muted" });
+
+    // 5. >= 10m exact boundary -> ttl_expired
+    expect(
+      diagnoseTurnCacheMiss({
+        cachedInputTokens: 0,
+        uncachedInputTokens: 36_946,
+        isFirstTurn: false,
+        modelOrTierChanged: false,
+        turnStartedAtMs: t0 + 10 * 60_000,
+        prevTurnCompletedAtMs: t0,
+      }),
+    ).toEqual({ kind: "ttl_expired", gapMinutes: 10, tone: "muted" });
+
+    // Persisted contextWindow fallback preserves lastCachedInputTokens & lastCacheCreationTokens.
+    const fallbackDisplay = resolveComposerTelemetryDisplay(
+      null,
+      {
+        usedTokens: 39_122,
+        maxTokens: 1_048_576,
+        inputTokens: 36_946,
+        cachedInputTokens: 29_000,
+        cacheCreationTokens: 1_200,
+        outputTokens: 500,
+        lastInputTokens: 36_946,
+        lastCachedInputTokens: 29_000,
+        lastCacheCreationTokens: 1_200,
+        lastOutputTokens: 500,
+      } as ContextWindowSnapshot,
+      { threadId: "thread-persisted-ctx" },
+    );
+    expect(fallbackDisplay.cachedInputTokens).toBe(29_000);
+    expect(fallbackDisplay.uncachedInputTokens).toBe(36_946 - 29_000);
+    expect(fallbackDisplay.cacheHitRate).toBeCloseTo(29_000 / 36_946, 5);
   });
 });

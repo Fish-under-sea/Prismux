@@ -108,8 +108,8 @@ function makeProviderTurn(
     nativeTurnRef: null,
     ordinal: overrides.ordinal ?? 1,
     status: "completed",
-    startedAt: NOW,
-    completedAt: NOW,
+    startedAt: overrides.startedAt ?? NOW,
+    completedAt: overrides.completedAt ?? NOW,
     ...(overrides.model !== undefined ? { model: overrides.model } : {}),
     ...(overrides.tokenUsage !== undefined ? { tokenUsage: overrides.tokenUsage } : {}),
     ...(overrides.turnTokenUsage !== undefined
@@ -468,5 +468,265 @@ describe("TurnUsagePopover formatting, multi-agent aggregation & 3-theme markup"
       PopoverPopup({ children: null, variant: "panel", collisionPadding: 24 }),
     );
     expect(panelPositioner?.props.collisionPadding).toBe(0);
+  });
+
+  it("attributes all 5 zero-cache-hit branches in resolveTurnUsageByRunId and renders clear localized diagnosis in TurnUsagePill", () => {
+    const providerThread = makeProviderThread("pt-chief", "acp", "acp_antigravity");
+    const run1 = RunId.make("run-cache-1-first");
+    const run2 = RunId.make("run-cache-2-hit");
+    const run3 = RunId.make("run-cache-3-tier-switch");
+    const run4 = RunId.make("run-cache-4-ttl-expired");
+    const run5 = RunId.make("run-cache-5-short-gap");
+    const run6 = RunId.make("run-cache-6-mid-gap");
+
+    const baseSelection = {
+      instanceId: ProviderInstanceId.make("acp_antigravity"),
+      model: "gemini-3-pro",
+      options: [{ id: "reasoningEffort", value: "medium" }],
+    };
+    const highTierSelection = {
+      instanceId: ProviderInstanceId.make("acp_antigravity"),
+      model: "gemini-3-pro",
+      options: [{ id: "reasoningEffort", value: "high" }],
+    };
+
+    const runs = [
+      {
+        id: run1,
+        ordinal: 1,
+        providerInstanceId: ProviderInstanceId.make("acp_antigravity"),
+        modelSelection: baseSelection,
+      },
+      {
+        id: run2,
+        ordinal: 2,
+        providerInstanceId: ProviderInstanceId.make("acp_antigravity"),
+        modelSelection: baseSelection,
+      },
+      {
+        id: run3,
+        ordinal: 3,
+        providerInstanceId: ProviderInstanceId.make("acp_antigravity"),
+        modelSelection: highTierSelection,
+      },
+      {
+        id: run4,
+        ordinal: 4,
+        providerInstanceId: ProviderInstanceId.make("acp_antigravity"),
+        modelSelection: highTierSelection,
+      },
+      {
+        id: run5,
+        ordinal: 5,
+        providerInstanceId: ProviderInstanceId.make("acp_antigravity"),
+        modelSelection: highTierSelection,
+      },
+      {
+        id: run6,
+        ordinal: 6,
+        providerInstanceId: ProviderInstanceId.make("acp_antigravity"),
+        modelSelection: highTierSelection,
+      },
+    ];
+
+    const attempts: ReadonlyArray<OrchestrationV2RunAttempt> = [
+      makeAttempt("att-c1", run1, "pt-chief", "acp_antigravity"),
+      makeAttempt("att-c2", run2, "pt-chief", "acp_antigravity"),
+      makeAttempt("att-c3", run3, "pt-chief", "acp_antigravity"),
+      makeAttempt("att-c4", run4, "pt-chief", "acp_antigravity"),
+      makeAttempt("att-c5", run5, "pt-chief", "acp_antigravity"),
+      makeAttempt("att-c6", run6, "pt-chief", "acp_antigravity"),
+    ];
+
+    const providerTurns: ReadonlyArray<OrchestrationV2ProviderTurn> = [
+      // 1. First turn: cold warm-up
+      makeProviderTurn({
+        id: "turn-c1",
+        providerThreadId: "pt-chief",
+        runAttemptId: "att-c1",
+        ordinal: 1,
+        startedAt: DateTime.makeUnsafe("2026-11-26T10:00:00.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-11-26T10:00:15.000Z"),
+        turnTokenUsage: {
+          inputTokens: 27_400,
+          cachedInputTokens: 0,
+          outputTokens: 320,
+          usageStatus: "complete",
+        },
+      }),
+      // 2. Warm hit: 1 min later, cache hit > 0 -> no diagnosis
+      makeProviderTurn({
+        id: "turn-c2",
+        providerThreadId: "pt-chief",
+        runAttemptId: "att-c2",
+        ordinal: 2,
+        startedAt: DateTime.makeUnsafe("2026-11-26T10:01:15.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-11-26T10:01:30.000Z"),
+        turnTokenUsage: {
+          inputTokens: 29_000,
+          cachedInputTokens: 27_000,
+          outputTokens: 280,
+          usageStatus: "complete",
+        },
+      }),
+      // 3. Tier switched (medium -> high): 1 min later, cache 0 -> model_or_tier_switched
+      makeProviderTurn({
+        id: "turn-c3",
+        providerThreadId: "pt-chief",
+        runAttemptId: "att-c3",
+        ordinal: 3,
+        startedAt: DateTime.makeUnsafe("2026-11-26T10:02:30.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-11-26T10:02:45.000Z"),
+        turnTokenUsage: {
+          inputTokens: 31_000,
+          cachedInputTokens: 0,
+          outputTokens: 350,
+          usageStatus: "complete",
+        },
+      }),
+      // 4. 22 minutes later, same model/tier, cache 0 -> ttl_expired
+      makeProviderTurn({
+        id: "turn-c4",
+        providerThreadId: "pt-chief",
+        runAttemptId: "att-c4",
+        ordinal: 4,
+        startedAt: DateTime.makeUnsafe("2026-11-26T10:24:45.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-11-26T10:25:00.000Z"),
+        turnTokenUsage: {
+          inputTokens: 36_946,
+          cachedInputTokens: 0,
+          outputTokens: 410,
+          usageStatus: "complete",
+        },
+      }),
+      // 5. 2 minutes later, same model/tier, cache 0 -> short_gap_miss (amber warning)
+      makeProviderTurn({
+        id: "turn-c5",
+        providerThreadId: "pt-chief",
+        runAttemptId: "att-c5",
+        ordinal: 5,
+        startedAt: DateTime.makeUnsafe("2026-11-26T10:27:00.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-11-26T10:27:15.000Z"),
+        turnTokenUsage: {
+          inputTokens: 38_100,
+          cachedInputTokens: 0,
+          outputTokens: 390,
+          usageStatus: "complete",
+        },
+      }),
+      // 6. 7 minutes later (5-10m boundary), same model/tier, cache 0 -> ttl_possible_expiry
+      makeProviderTurn({
+        id: "turn-c6",
+        providerThreadId: "pt-chief",
+        runAttemptId: "att-c6",
+        ordinal: 6,
+        startedAt: DateTime.makeUnsafe("2026-11-26T10:34:15.000Z"),
+        completedAt: DateTime.makeUnsafe("2026-11-26T10:34:30.000Z"),
+        turnTokenUsage: {
+          inputTokens: 39_500,
+          cachedInputTokens: 0,
+          outputTokens: 400,
+          usageStatus: "complete",
+        },
+      }),
+    ];
+
+    const byRun = resolveTurnUsageByRunId({
+      providerTurns,
+      attempts,
+      providerThreads: [providerThread],
+      runs,
+    });
+
+    expect(byRun.get(run1)?.cacheMissDiagnosis).toEqual({
+      kind: "initial_warmup",
+      gapMinutes: null,
+      tone: "muted",
+    });
+    expect(byRun.get(run2)?.cacheMissDiagnosis).toBeUndefined();
+    expect(byRun.get(run3)?.cacheMissDiagnosis).toEqual({
+      kind: "model_or_tier_switched",
+      gapMinutes: null,
+      tone: "muted",
+    });
+    expect(byRun.get(run4)?.cacheMissDiagnosis).toEqual({
+      kind: "ttl_expired",
+      gapMinutes: 22,
+      tone: "muted",
+    });
+    expect(byRun.get(run5)?.cacheMissDiagnosis).toEqual({
+      kind: "short_gap_miss",
+      gapMinutes: 2,
+      tone: "warning",
+    });
+    expect(byRun.get(run6)?.cacheMissDiagnosis).toEqual({
+      kind: "ttl_possible_expiry",
+      gapMinutes: 7,
+      tone: "muted",
+    });
+
+    const renderPopoverBodyHtml = (usage: ResolvedTurnUsageDisplay, locale: string): string => {
+      const renderTurnUsagePill = (
+        TurnUsagePill as unknown as {
+          type: (props: ComponentProps<typeof TurnUsagePill>) => ReactElement | null;
+        }
+      ).type;
+      const root = renderTurnUsagePill({ usage, locale, defaultOpen: true });
+      const findPopup = (node: ReactNode): ReactElement<Record<string, unknown>> | null => {
+        for (const child of Children.toArray(node)) {
+          if (!isValidElement(child)) continue;
+          const element = child as ReactElement<Record<string, unknown>>;
+          if (element.type === PopoverPopup) return element;
+          const nested = findPopup(element.props.children as ReactNode);
+          if (nested) return nested;
+        }
+        return null;
+      };
+      const popup = findPopup(root);
+      return renderToStaticMarkup(popup!.props.children as ReactElement);
+    };
+
+    // 1. First turn
+    const zhFirst = renderPopoverBodyHtml(byRun.get(run1)!, "zh-CN");
+    expect(zhFirst).toContain('data-turn-usage-cache-diagnosis="initial_warmup"');
+    expect(zhFirst).toContain("首轮建立缓存");
+    expect(renderPopoverBodyHtml(byRun.get(run1)!, "en-US")).toContain("Initial cache warm-up");
+
+    // 2. Cache hit -> no diagnosis row, shows percentage
+    const zhHit = renderPopoverBodyHtml(byRun.get(run2)!, "zh-CN");
+    expect(zhHit).not.toContain("data-turn-usage-cache-diagnosis");
+    expect(zhHit).toContain("93.1%");
+
+    // 3. Model / tier switched
+    const zhSwitch = renderPopoverBodyHtml(byRun.get(run3)!, "zh-CN");
+    expect(zhSwitch).toContain('data-turn-usage-cache-diagnosis="model_or_tier_switched"');
+    expect(zhSwitch).toContain("本轮切换了模型或档位");
+    expect(renderPopoverBodyHtml(byRun.get(run3)!, "en-US")).toContain("Model or tier switched");
+
+    // 4. >= 10m TTL expired
+    const zhTtl = renderPopoverBodyHtml(byRun.get(run4)!, "zh-CN");
+    expect(zhTtl).toContain('data-turn-usage-cache-diagnosis="ttl_expired"');
+    expect(zhTtl).toContain("距上轮 22 分钟（上游缓存已自然过期）");
+    expect(renderPopoverBodyHtml(byRun.get(run4)!, "en-US")).toContain(
+      "22m since last turn (cache TTL expired)",
+    );
+
+    // 5. <= 5m short-gap miss (restrained amber)
+    const zhShort = renderPopoverBodyHtml(byRun.get(run5)!, "zh-CN");
+    expect(zhShort).toContain('data-turn-usage-cache-diagnosis="short_gap_miss"');
+    expect(zhShort).toContain('data-turn-usage-cache-tone="warning"');
+    expect(zhShort).toContain("text-amber-600");
+    expect(zhShort).toContain("短间隔未命中（疑似前缀漂移）");
+    expect(renderPopoverBodyHtml(byRun.get(run5)!, "en-US")).toContain(
+      "Short-gap miss (possible prefix drift)",
+    );
+
+    // 6. 5-10m possible expiry
+    const zhMid = renderPopoverBodyHtml(byRun.get(run6)!, "zh-CN");
+    expect(zhMid).toContain('data-turn-usage-cache-diagnosis="ttl_possible_expiry"');
+    expect(zhMid).toContain("距上轮 7 分钟（隐式缓存可能已过期）");
+    expect(renderPopoverBodyHtml(byRun.get(run6)!, "en-US")).toContain(
+      "7m since last turn (implicit cache may have expired)",
+    );
   });
 });

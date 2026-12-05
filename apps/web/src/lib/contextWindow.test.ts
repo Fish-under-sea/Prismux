@@ -307,4 +307,32 @@ describe("latestProviderTurnTokenUsage", () => {
       expect(latestProviderTurnTokenUsage([], { ...projection, contextTransfers })).toBeNull();
     }
   });
+
+  it("propagates persisted lastInputTokens, lastCachedInputTokens, and lastCacheCreationTokens from providerThread.contextUsage", () => {
+    const providerThread = {
+      id: ProviderThreadId.make("provider-thread-cache"),
+      contextUsage: {
+        usedTokens: 39_122,
+        maxTokens: 1_048_576,
+        inputTokens: 36_946,
+        cachedInputTokens: 29_000,
+        cacheCreationTokens: 1_200,
+        lastInputTokens: 36_946,
+        lastCachedInputTokens: 29_000,
+        lastCacheCreationTokens: 1_200,
+      },
+      updatedAt: DateTime.makeUnsafe("2026-11-26T12:00:00.000Z"),
+    };
+    const snapshot = deriveLatestContextWindowSnapshot([], null, providerThread);
+    expect(snapshot).toMatchObject({
+      usedTokens: 39_122,
+      maxTokens: 1_048_576,
+      inputTokens: 36_946,
+      cachedInputTokens: 29_000,
+      cacheCreationTokens: 1_200,
+      lastInputTokens: 36_946,
+      lastCachedInputTokens: 29_000,
+      lastCacheCreationTokens: 1_200,
+    });
+  });
 });

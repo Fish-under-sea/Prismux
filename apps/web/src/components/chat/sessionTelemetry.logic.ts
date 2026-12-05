@@ -316,6 +316,82 @@ export interface SessionTelemetryDisplayInput {
   readonly selectedProvider?: string | null | undefined;
 }
 
+export type TurnCacheMissReasonKind =
+  | "initial_warmup"
+  | "model_or_tier_switched"
+  | "ttl_expired"
+  | "ttl_possible_expiry"
+  | "short_gap_miss";
+
+export interface TurnCacheMissDiagnosis {
+  readonly kind: TurnCacheMissReasonKind;
+  readonly gapMinutes: number | null;
+  readonly tone: "muted" | "warning";
+}
+
+export interface DiagnoseTurnCacheMissInput {
+  readonly cachedInputTokens: number;
+  readonly uncachedInputTokens: number;
+  readonly isFirstTurn: boolean;
+  readonly modelOrTierChanged: boolean;
+  readonly turnStartedAtMs: number | null;
+  readonly prevTurnCompletedAtMs: number | null;
+}
+
+const CACHE_MISS_SHORT_GAP_MAX_MINUTES = 5;
+const CACHE_MISS_TTL_EXPIRED_MIN_MINUTES = 10;
+
+/**
+ * Attributes a zero-cache-hit turn (`cachedInputTokens === 0 && uncachedInputTokens > 0`)
+ * so users can immediately distinguish natural warm-up, model/tier switches, upstream TTL
+ * expiration, and genuine short-gap misses (possible prefix drift).
+ */
+export function diagnoseTurnCacheMiss(
+  input: DiagnoseTurnCacheMissInput,
+): TurnCacheMissDiagnosis | null {
+  if (input.cachedInputTokens > 0 || input.uncachedInputTokens <= 0) {
+    return null;
+  }
+  if (input.isFirstTurn) {
+    return { kind: "initial_warmup", gapMinutes: null, tone: "muted" };
+  }
+  if (input.modelOrTierChanged) {
+    return { kind: "model_or_tier_switched", gapMinutes: null, tone: "muted" };
+  }
+  if (
+    input.turnStartedAtMs === null ||
+    input.prevTurnCompletedAtMs === null ||
+    !Number.isFinite(input.turnStartedAtMs) ||
+    !Number.isFinite(input.prevTurnCompletedAtMs)
+  ) {
+    return null;
+  }
+  const gapMs = Math.max(0, input.turnStartedAtMs - input.prevTurnCompletedAtMs);
+  const gapMinutes = gapMs / 60_000;
+  if (gapMinutes >= CACHE_MISS_TTL_EXPIRED_MIN_MINUTES) {
+    return {
+      kind: "ttl_expired",
+      gapMinutes: Math.max(CACHE_MISS_TTL_EXPIRED_MIN_MINUTES, Math.round(gapMinutes)),
+      tone: "muted",
+    };
+  }
+  if (gapMinutes <= CACHE_MISS_SHORT_GAP_MAX_MINUTES) {
+    return {
+      kind: "short_gap_miss",
+      gapMinutes: Math.max(0, Math.round(gapMinutes)),
+      tone: "warning",
+    };
+  }
+  return {
+    kind: "ttl_possible_expiry",
+    gapMinutes: Math.max(
+      CACHE_MISS_SHORT_GAP_MAX_MINUTES,
+      Math.min(CACHE_MISS_TTL_EXPIRED_MIN_MINUTES - 1, Math.round(gapMinutes)),
+    ),
+    tone: "muted",
+  };
+}
+
 export function nonNegInt(value: number | null | undefined): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }
@@ -2097,10 +2173,13 @@ export function deriveSessionTelemetryDetail(
     const cached = nonNegInt(
       activeContextWindow.lastCachedInputTokens ?? activeContextWindow.cachedInputTokens,
     );
+    const cacheCreate = nonNegInt(
+      activeContextWindow.lastCacheCreationTokens ?? activeContextWindow.cacheCreationTokens,
+    );
     const rawInput = nonNegInt(
       activeContextWindow.lastInputTokens ?? activeContextWindow.inputTokens,
     );
-    const split = splitPromptInputTokens(rawInput, cached, 0);
+    const split = splitPromptInputTokens(rawInput, cached, cacheCreate);
     const output = nonNegInt(
       activeContextWindow.lastOutputTokens ?? activeContextWindow.outputTokens,
     );
@@ -2113,11 +2192,12 @@ export function deriveSessionTelemetryDetail(
     const fallbackTotal = Math.max(
       nonNegInt(activeContextWindow.totalProcessedTokens),
       nonNegInt(activeContextWindow.usedTokens),
-      split.uncached + split.cached + output,
+      split.uncached + split.cached + split.cacheCreate + output,
     );
     if (fallbackTotal > 0) {
       totalUncached = split.uncached;
       totalCached = split.cached;
+      totalCacheCreate = split.cacheCreate;
       totalOutput = output;
       totalReasoning = reasoning;
       sessionTotalTokens = fallbackTotal;
@@ -2592,19 +2672,22 @@ export function resolveSessionTelemetryDisplay(
     const cached = nonNegInt(
       contextWindow.lastCachedInputTokens ?? contextWindow.cachedInputTokens,
     );
+    const cacheCreate = nonNegInt(
+      contextWindow.lastCacheCreationTokens ?? contextWindow.cacheCreationTokens,
+    );
     const rawInput = nonNegInt(contextWindow.lastInputTokens ?? contextWindow.inputTokens);
-    const split = splitPromptInputTokens(rawInput, cached, 0);
+    const split = splitPromptInputTokens(rawInput, cached, cacheCreate);
     const output = nonNegInt(contextWindow.lastOutputTokens ?? contextWindow.outputTokens);
     const reasoning = Math.min(
       output,
       nonNegInt(contextWindow.lastReasoningOutputTokens ?? contextWindow.reasoningOutputTokens),
     );
-    uncachedInputTokens = split.uncached;
+    uncachedInputTokens = split.uncached + split.cacheCreate;
     cachedInputTokens = split.cached;
     outputTokens = output;
     reasoningOutputTokens = reasoning;
     sessionTotalTokens = contextWindowFallbackTotal;
-    cacheHitRate = computeCacheHitRate(split.uncached, split.cached, 0);
+    cacheHitRate = computeCacheHitRate(split.uncached, split.cached, split.cacheCreate);
   }
 
   const textOutputTokens = Math.max(0, outputTokens - reasoningOutputTokens);

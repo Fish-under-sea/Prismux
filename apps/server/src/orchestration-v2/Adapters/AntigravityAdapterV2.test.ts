@@ -2504,4 +2504,184 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         assert.include(sent, "<pull_request_linking>");
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.live(
+    "persists lastInputTokens/lastCachedInputTokens/lastCacheCreationTokens on contextUsage across late window-only usage_update and avoids re-injecting prismux instructions on resumed threads",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const instanceId = ProviderInstanceId.make("antigravity-cache-persist");
+        const threadId = ThreadId.make("thread-antigravity-cache-persist");
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        let updateHandler:
+          | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleSessionUpdate"]>[0]
+          | undefined;
+        let capturedSessionId = "agy-session-cache-1";
+        const sentPrompts: Array<string> = [];
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: {
+                  PRISMUX_ACP_ANTIGRAVITY: "1",
+                },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime) => ({
+                ...runtime,
+                start: () =>
+                  runtime.start().pipe(
+                    Effect.tap((started) =>
+                      Effect.sync(() => {
+                        capturedSessionId = started.sessionId;
+                      }),
+                    ),
+                  ),
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    updateHandler = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                prompt: (payload) =>
+                  Effect.gen(function* () {
+                    sentPrompts.push(JSON.stringify(payload.prompt));
+                    yield* updateHandler!({
+                      sessionId: capturedSessionId,
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "Done." },
+                      },
+                    });
+                    // Antigravity window-only usage_update omits cached token counters.
+                    yield* updateHandler!({
+                      sessionId: capturedSessionId,
+                      update: {
+                        sessionUpdate: "usage_update",
+                        used: 39_122,
+                        size: 1_048_576,
+                      },
+                    });
+                    return {
+                      stopReason: "end_turn",
+                      usage: {
+                        totalTokens: 37_446,
+                        inputTokens: 6_746,
+                        cachedReadTokens: 29_000,
+                        cachedWriteTokens: 1_200,
+                        outputTokens: 500,
+                      },
+                    } satisfies EffectAcpSchema.PromptResponse;
+                  }),
+              })),
+            ),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-cache-persist"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* session.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event).pipe(Effect.asVoid)),
+          Effect.forkScoped,
+        );
+        const baseThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        // Simulate a resumed thread after server restart where notes & runtime instructions were already delivered.
+        const resumedThread = {
+          ...baseThread,
+          nativeMetadata: {
+            acpNotesDelivered: true,
+            acpFrozenRuntimeInstructions:
+              "<runtime_info>In case you're asked: you are running in Prismux through the Antigravity harness, as gemini-test-low.</runtime_info>",
+          },
+        };
+        const now = yield* DateTime.now;
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread: resumedThread,
+            instanceId,
+            modelSelection,
+            runtimePolicy,
+            now,
+            messageText: "status?",
+          }),
+        );
+        const collected: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        while (true) {
+          const event = yield* Queue.take(events);
+          collected.push(event);
+          if (event.type === "turn.terminal") break;
+        }
+        const finalThreadEvent = collected.findLast(
+          (
+            event,
+          ): event is Extract<
+            ProviderAdapter.ProviderAdapterV2Event,
+            { type: "provider_thread.updated" }
+          > => event.type === "provider_thread.updated",
+        );
+        assert.isDefined(finalThreadEvent);
+        assert.deepInclude(finalThreadEvent!.providerThread.contextUsage, {
+          usedTokens: 39_122,
+          maxTokens: 1_048_576,
+          inputTokens: 36_946,
+          cachedInputTokens: 29_000,
+          cacheCreationTokens: 1_200,
+          outputTokens: 500,
+          lastUsedTokens: 39_122,
+          lastInputTokens: 36_946,
+          lastCachedInputTokens: 29_000,
+          lastCacheCreationTokens: 1_200,
+          lastOutputTokens: 500,
+        });
+        // A late post-settle window-only usage_update must preserve persisted cache counters.
+        yield* updateHandler!({
+          sessionId: capturedSessionId,
+          update: {
+            sessionUpdate: "usage_update",
+            used: 39_600,
+            size: 1_048_576,
+          },
+        });
+        let lateUpdate: ProviderAdapter.ProviderAdapterV2Event;
+        do lateUpdate = yield* Queue.take(events);
+        while (lateUpdate.type !== "provider_thread.updated");
+        assert.deepInclude(lateUpdate.providerThread.contextUsage, {
+          usedTokens: 39_600,
+          maxTokens: 1_048_576,
+          lastInputTokens: 36_946,
+          lastCachedInputTokens: 29_000,
+          lastCacheCreationTokens: 1_200,
+          cachedInputTokens: 29_000,
+        });
+        // Resumed thread with acpNotesDelivered=true must not re-inject <prismux_instructions>.
+        assert.lengthOf(sentPrompts, 1);
+        assert.notInclude(sentPrompts[0]!, "<prismux_instructions>");
+      }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
 });

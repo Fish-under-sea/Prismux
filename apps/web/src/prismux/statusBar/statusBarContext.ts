@@ -157,10 +157,14 @@ export function deriveContextGaugeFromSnapshot(
  * - Unknown (no session telemetry yet) → calm dash placeholder.
  */
 export function derivePromptCacheSummary(
-  snapshot: Pick<
-    ContextWindowSnapshot,
-    "usedTokens" | "inputTokens" | "cachedInputTokens" | "lastInputTokens" | "lastCachedInputTokens"
-  > | null | undefined,
+  snapshot:
+    | (Pick<
+        ContextWindowSnapshot,
+        "usedTokens" | "inputTokens" | "cachedInputTokens" | "lastInputTokens" | "lastCachedInputTokens"
+      > &
+        Partial<Pick<ContextWindowSnapshot, "cacheCreationTokens" | "lastCacheCreationTokens">>)
+    | null
+    | undefined,
 ): PromptCacheSummary {
   if (!snapshot) {
     return {
@@ -189,6 +193,15 @@ export function derivePromptCacheSummary(
       : typeof snapshot.inputTokens === "number" && Number.isFinite(snapshot.inputTokens)
         ? Math.max(0, snapshot.inputTokens)
         : null;
+
+  const cacheCreationTokens =
+    typeof snapshot.lastCacheCreationTokens === "number" &&
+    Number.isFinite(snapshot.lastCacheCreationTokens)
+      ? Math.max(0, snapshot.lastCacheCreationTokens)
+      : typeof snapshot.cacheCreationTokens === "number" &&
+          Number.isFinite(snapshot.cacheCreationTokens)
+        ? Math.max(0, snapshot.cacheCreationTokens)
+        : 0;
 
   if (cachedTokens === null) {
     return {
@@ -228,6 +241,9 @@ export function derivePromptCacheSummary(
         { label: "状态", value: "Warm（已命中）" },
         { label: "命中率", value: `${hitRatePercent}%` },
         { label: "缓存读取", value: formatCompactTokenCount(cachedTokens) },
+        ...(cacheCreationTokens > 0
+          ? [{ label: "缓存写入", value: formatCompactTokenCount(cacheCreationTokens) }]
+          : []),
         { label: "未命中增量", value: formatCompactTokenCount(uncachedInputTokens) },
       ],
     };
@@ -251,6 +267,9 @@ export function derivePromptCacheSummary(
       details: [
         { label: "状态", value: "Cold（未命中）", tone: "warning" },
         { label: "缓存读取", value: "0" },
+        ...(cacheCreationTokens > 0
+          ? [{ label: "缓存写入", value: formatCompactTokenCount(cacheCreationTokens) }]
+          : []),
         { label: "未命中发送", value: formatCompactTokenCount(uncached), tone: "warning" },
       ],
     };

@@ -125,6 +125,7 @@ import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
   resolvePrismuxAcpPromptPlan,
   type PrismuxAcpInstructionState,
+  type PrismuxInstructionBlockId,
 } from "@prismux/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@prismux/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@prismux/provider-core/server/IdAllocator";
@@ -652,14 +653,170 @@ function enrichAcpContextUsage(
 ): ThreadTokenUsageSnapshot {
   return {
     ...base,
-    ...(live.inputTokens === undefined ? {} : { inputTokens: live.inputTokens }),
-    ...(live.cachedInputTokens === undefined ? {} : { cachedInputTokens: live.cachedInputTokens }),
-    ...(live.outputTokens === undefined ? {} : { outputTokens: live.outputTokens }),
+    lastUsedTokens: base.usedTokens,
+    ...(live.inputTokens === undefined
+      ? {}
+      : { inputTokens: live.inputTokens, lastInputTokens: live.inputTokens }),
+    ...(live.cachedInputTokens === undefined
+      ? {}
+      : {
+          cachedInputTokens: live.cachedInputTokens,
+          lastCachedInputTokens: live.cachedInputTokens,
+        }),
+    ...(live.cacheCreationTokens === undefined
+      ? {}
+      : {
+          cacheCreationTokens: live.cacheCreationTokens,
+          lastCacheCreationTokens: live.cacheCreationTokens,
+        }),
+    ...(live.outputTokens === undefined
+      ? {}
+      : { outputTokens: live.outputTokens, lastOutputTokens: live.outputTokens }),
     ...(live.reasoningOutputTokens === undefined
       ? {}
-      : { reasoningOutputTokens: live.reasoningOutputTokens }),
+      : {
+          reasoningOutputTokens: live.reasoningOutputTokens,
+          lastReasoningOutputTokens: live.reasoningOutputTokens,
+        }),
     ...(live.durationMs === undefined ? {} : { durationMs: Math.round(live.durationMs) }),
   };
+}
+
+/**
+ * Preserves previously persisted per-turn directional/cache counters when a subsequent ACP
+ * `usage_update` frame only carries window occupancy (`used` / `size`) without token breakdown.
+ */
+function mergeAcpContextUsageCounters(
+  next: ThreadTokenUsageSnapshot,
+  previous: ThreadTokenUsageSnapshot | null | undefined,
+): ThreadTokenUsageSnapshot {
+  if (previous == null) return next;
+  return {
+    ...(previous.inputTokens === undefined ? {} : { inputTokens: previous.inputTokens }),
+    ...(previous.cachedInputTokens === undefined
+      ? {}
+      : { cachedInputTokens: previous.cachedInputTokens }),
+    ...(previous.cacheCreationTokens === undefined
+      ? {}
+      : { cacheCreationTokens: previous.cacheCreationTokens }),
+    ...(previous.outputTokens === undefined ? {} : { outputTokens: previous.outputTokens }),
+    ...(previous.reasoningOutputTokens === undefined
+      ? {}
+      : { reasoningOutputTokens: previous.reasoningOutputTokens }),
+    ...(previous.lastUsedTokens === undefined ? {} : { lastUsedTokens: previous.lastUsedTokens }),
+    ...(previous.lastInputTokens === undefined
+      ? {}
+      : { lastInputTokens: previous.lastInputTokens }),
+    ...(previous.lastCachedInputTokens === undefined
+      ? {}
+      : { lastCachedInputTokens: previous.lastCachedInputTokens }),
+    ...(previous.lastCacheCreationTokens === undefined
+      ? {}
+      : { lastCacheCreationTokens: previous.lastCacheCreationTokens }),
+    ...(previous.lastOutputTokens === undefined
+      ? {}
+      : { lastOutputTokens: previous.lastOutputTokens }),
+    ...(previous.lastReasoningOutputTokens === undefined
+      ? {}
+      : { lastReasoningOutputTokens: previous.lastReasoningOutputTokens }),
+    ...(previous.durationMs === undefined ? {} : { durationMs: previous.durationMs }),
+    ...next,
+  };
+}
+
+/**
+ * Persists measured per-turn prompt/cache counters onto `providerThread.contextUsage` at turn
+ * settlement (including flavors like Antigravity whose `usage_update` omits cache breakdown and
+ * reports directional usage on `PromptResponse.usage`).
+ */
+export function enrichAcpContextUsageFromTurnTokenUsage(
+  base: ThreadTokenUsageSnapshot | null,
+  turnUsage: TurnTokenUsage | undefined,
+  options: { readonly defaultZeroCacheWhenMissing?: boolean } = {},
+): ThreadTokenUsageSnapshot | null {
+  if (turnUsage === undefined || turnUsage.usageStatus === "unavailable") {
+    return base;
+  }
+  const inputTokens =
+    turnUsage.inputTokens === undefined ? undefined : Math.max(0, Math.trunc(turnUsage.inputTokens));
+  const outputTokens =
+    turnUsage.outputTokens === undefined
+      ? undefined
+      : Math.max(0, Math.trunc(turnUsage.outputTokens));
+  const hasMeasuredInputOrOutput = (inputTokens ?? 0) > 0 || (outputTokens ?? 0) > 0;
+  if (!hasMeasuredInputOrOutput) {
+    return base;
+  }
+  const hadCachedCounters =
+    base?.lastCachedInputTokens !== undefined || base?.cachedInputTokens !== undefined;
+  const hadCacheCreateCounters =
+    base?.lastCacheCreationTokens !== undefined || base?.cacheCreationTokens !== undefined;
+  const cachedInputTokens =
+    turnUsage.cachedInputTokens !== undefined
+      ? Math.max(0, Math.trunc(turnUsage.cachedInputTokens))
+      : (inputTokens ?? 0) > 0 && (options.defaultZeroCacheWhenMissing === true || hadCachedCounters)
+        ? 0
+        : undefined;
+  const cacheCreationTokens =
+    turnUsage.cacheCreationTokens !== undefined
+      ? Math.max(0, Math.trunc(turnUsage.cacheCreationTokens))
+      : (inputTokens ?? 0) > 0 &&
+          (options.defaultZeroCacheWhenMissing === true || hadCacheCreateCounters)
+        ? 0
+        : undefined;
+  const reasoningOutputTokens =
+    turnUsage.reasoningTokens === undefined
+      ? undefined
+      : Math.max(0, Math.trunc(turnUsage.reasoningTokens));
+  const durationMs =
+    turnUsage.modelDurationMs !== undefined &&
+    Number.isFinite(turnUsage.modelDurationMs) &&
+    turnUsage.modelDurationMs >= 0
+      ? Math.round(turnUsage.modelDurationMs)
+      : undefined;
+
+  const usedTokens =
+    base !== null
+      ? base.usedTokens
+      : Math.max(0, (inputTokens ?? 0) + (outputTokens ?? 0));
+
+  const nextBase: ThreadTokenUsageSnapshot = {
+    ...(base?.totalProcessedTokens === undefined
+      ? {}
+      : { totalProcessedTokens: base.totalProcessedTokens }),
+    ...(base?.maxTokens === undefined ? {} : { maxTokens: base.maxTokens }),
+    ...(base?.toolUses === undefined ? {} : { toolUses: base.toolUses }),
+    ...(base?.compactsAutomatically === undefined
+      ? {}
+      : { compactsAutomatically: base.compactsAutomatically }),
+    ...(base?.autoCompactThreshold === undefined
+      ? {}
+      : { autoCompactThreshold: base.autoCompactThreshold }),
+    ...(base?.cost === undefined ? {} : { cost: base.cost }),
+    usedTokens,
+    lastUsedTokens: usedTokens,
+    ...(inputTokens === undefined
+      ? {}
+      : { inputTokens, lastInputTokens: inputTokens }),
+    ...(cachedInputTokens === undefined
+      ? {}
+      : { cachedInputTokens, lastCachedInputTokens: cachedInputTokens }),
+    ...(cacheCreationTokens === undefined
+      ? {}
+      : { cacheCreationTokens, lastCacheCreationTokens: cacheCreationTokens }),
+    ...(outputTokens === undefined
+      ? {}
+      : { outputTokens, lastOutputTokens: outputTokens }),
+    ...(reasoningOutputTokens === undefined
+      ? {}
+      : { reasoningOutputTokens, lastReasoningOutputTokens: reasoningOutputTokens }),
+    ...(durationMs !== undefined
+      ? { durationMs }
+      : base?.durationMs === undefined
+        ? {}
+        : { durationMs: base.durationMs }),
+  };
+  return nextBase;
 }
 
 interface AcpPromptOutcomeFailure {
@@ -6271,7 +6428,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
             if (stateEvent === undefined) return;
             if (stateEvent._tag === "UsageUpdated") {
-              let effectiveContextUsage = stateEvent.usage;
+              const previousContextUsage =
+                (yield* Ref.get(contextUsageBySessionId)).get(notification.sessionId) ??
+                (context?.nativeThreadId === notification.sessionId ? context.contextUsage : null);
+              let effectiveContextUsage = mergeAcpContextUsageCounters(
+                stateEvent.usage,
+                previousContextUsage,
+              );
               const usageUpdateCounters = extractAcpUsageUpdateCounters(
                 update,
                 flavor.geminiPromptUsage === true,
@@ -9531,12 +9694,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           const now = yield* DateTime.now;
           yield* terminalizeOpenTodoPlans(context, settledStatus, now);
-          if (
+          const compactedWithoutMarker =
             compactsContext &&
             isCompactionMessage(context.input.message) &&
             settledStatus === "completed" &&
-            !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
-          ) {
+            !context.tools.keys().some((id) => id.startsWith("acp-compaction:"));
+          if (compactedWithoutMarker) {
             context.contextUsage = null;
             yield* Ref.update(contextUsageBySessionId, (current) => {
               const updated = new Map(current);
@@ -9610,6 +9773,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           const turn = providerTurnPayload(context, settledStatus, now);
+          const compactedThisTurn =
+            compactedWithoutMarker ||
+            (compactsContext &&
+              isCompactCommand(context.input.message) &&
+              settledStatus === "completed") ||
+            context.tools.keys().some((id) => id.startsWith("acp-compaction:"));
+          if (!compactedThisTurn) {
+            const enrichedFromTurn = enrichAcpContextUsageFromTurnTokenUsage(
+              context.contextUsage,
+              turn.turnTokenUsage,
+              { defaultZeroCacheWhenMissing: flavor.geminiPromptUsage === true },
+            );
+            if (enrichedFromTurn !== null) {
+              context.contextUsage = enrichedFromTurn;
+              yield* Ref.update(contextUsageBySessionId, (current) =>
+                new Map(current).set(context.nativeThreadId, enrichedFromTurn),
+              );
+            }
+          }
           yield* Ref.update(providerTurns, (current) => {
             const updated = new Map(current);
             updated.set(String(turn.id), turn);
@@ -9962,9 +10144,21 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             turnInput.providerThread.nativeMetadata?.acpNotesDelivered === true;
           const persistedRuntimeInstructions =
             turnInput.providerThread.nativeMetadata?.acpFrozenRuntimeInstructions;
-          const previousInstructionState =
+          const previousInstructionState: PrismuxAcpInstructionState | undefined =
             (yield* Ref.get(promptInstructionStates)).get(sessionId) ??
-            (persistedNotesDelivered ? instructionState : undefined);
+            (persistedNotesDelivered
+              ? {
+                  ...instructionState,
+                  deliveredBlocks: new Set<PrismuxInstructionBlockId>([
+                    ...(!isSubagent && instructionState.hasPrismuxMcp
+                      ? (["orchestration"] as const)
+                      : []),
+                    ...(!isSubagent && instructionState.hasPrismuxMcp && !hasNativeMcp
+                      ? (["acp-fallback"] as const)
+                      : []),
+                  ]),
+                }
+              : undefined);
           const compactionMarker = (yield* Ref.get(compactionMarkers)).get(sessionId);
           const promptPlan = resolvePrismuxAcpPromptPlan({
             prompt: messageText,

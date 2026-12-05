@@ -108,11 +108,13 @@ function compactionSnapshot(
     remainingPercentage: usedPercentage !== null ? Math.max(0, 100 - usedPercentage) : null,
     inputTokens: null,
     cachedInputTokens: null,
+    cacheCreationTokens: null,
     outputTokens: null,
     reasoningOutputTokens: null,
     lastUsedTokens: null,
     lastInputTokens: null,
     lastCachedInputTokens: null,
+    lastCacheCreationTokens: null,
     lastOutputTokens: null,
     lastReasoningOutputTokens: null,
     toolUses: null,
@@ -163,6 +165,19 @@ export function deriveLatestContextWindowSnapshot(
     const remainingTokens =
       maxTokens !== null ? Math.max(0, Math.round(maxTokens - usedTokens)) : null;
     const remainingPercentage = usedPercentage !== null ? Math.max(0, 100 - usedPercentage) : null;
+    const hasLiveDirectional =
+      liveUsage.inputTokens !== undefined ||
+      liveUsage.cachedInputTokens !== undefined ||
+      liveUsage.cacheCreationTokens !== undefined;
+    const fallbackThreadUsage = hasLiveDirectional ? null : (providerThread?.contextUsage ?? null);
+    const inputTokens = liveUsage.inputTokens ?? asFiniteNumber(fallbackThreadUsage?.inputTokens);
+    const cachedInputTokens =
+      liveUsage.cachedInputTokens ?? asFiniteNumber(fallbackThreadUsage?.cachedInputTokens);
+    const cacheCreationTokens =
+      liveUsage.cacheCreationTokens ?? asFiniteNumber(fallbackThreadUsage?.cacheCreationTokens);
+    const outputTokens = liveUsage.outputTokens ?? asFiniteNumber(fallbackThreadUsage?.outputTokens);
+    const reasoningOutputTokens =
+      liveUsage.reasoningOutputTokens ?? asFiniteNumber(fallbackThreadUsage?.reasoningOutputTokens);
     return {
       usedTokens,
       totalProcessedTokens: null,
@@ -170,15 +185,24 @@ export function deriveLatestContextWindowSnapshot(
       remainingTokens,
       usedPercentage,
       remainingPercentage,
-      inputTokens: liveUsage.inputTokens ?? null,
-      cachedInputTokens: liveUsage.cachedInputTokens ?? null,
-      outputTokens: liveUsage.outputTokens ?? null,
-      reasoningOutputTokens: liveUsage.reasoningOutputTokens ?? null,
-      lastUsedTokens: null,
-      lastInputTokens: null,
-      lastCachedInputTokens: null,
-      lastOutputTokens: null,
-      lastReasoningOutputTokens: null,
+      inputTokens,
+      cachedInputTokens,
+      cacheCreationTokens,
+      outputTokens,
+      reasoningOutputTokens,
+      lastUsedTokens: asFiniteNumber(fallbackThreadUsage?.lastUsedTokens),
+      lastInputTokens:
+        liveUsage.inputTokens ?? asFiniteNumber(fallbackThreadUsage?.lastInputTokens),
+      lastCachedInputTokens:
+        liveUsage.cachedInputTokens ?? asFiniteNumber(fallbackThreadUsage?.lastCachedInputTokens),
+      lastCacheCreationTokens:
+        liveUsage.cacheCreationTokens ??
+        asFiniteNumber(fallbackThreadUsage?.lastCacheCreationTokens),
+      lastOutputTokens:
+        liveUsage.outputTokens ?? asFiniteNumber(fallbackThreadUsage?.lastOutputTokens),
+      lastReasoningOutputTokens:
+        liveUsage.reasoningOutputTokens ??
+        asFiniteNumber(fallbackThreadUsage?.lastReasoningOutputTokens),
       toolUses: null,
       durationMs: null,
       compactsAutomatically: true,
@@ -207,11 +231,13 @@ export function deriveLatestContextWindowSnapshot(
       remainingPercentage: usedPercentage === null ? null : Math.max(0, 100 - usedPercentage),
       inputTokens: asFiniteNumber(providerUsage.inputTokens),
       cachedInputTokens: asFiniteNumber(providerUsage.cachedInputTokens),
+      cacheCreationTokens: asFiniteNumber(providerUsage.cacheCreationTokens),
       outputTokens: asFiniteNumber(providerUsage.outputTokens),
       reasoningOutputTokens: asFiniteNumber(providerUsage.reasoningOutputTokens),
       lastUsedTokens: asFiniteNumber(providerUsage.lastUsedTokens),
       lastInputTokens: asFiniteNumber(providerUsage.lastInputTokens),
       lastCachedInputTokens: asFiniteNumber(providerUsage.lastCachedInputTokens),
+      lastCacheCreationTokens: asFiniteNumber(providerUsage.lastCacheCreationTokens),
       lastOutputTokens: asFiniteNumber(providerUsage.lastOutputTokens),
       lastReasoningOutputTokens: asFiniteNumber(providerUsage.lastReasoningOutputTokens),
       toolUses: asFiniteNumber(providerUsage.toolUses),

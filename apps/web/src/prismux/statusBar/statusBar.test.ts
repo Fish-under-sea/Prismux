@@ -311,9 +311,11 @@ describe("statusBarContext 4-tier boundaries and Prompt Cache", () => {
       cachedInputTokens: 8_000,
       lastInputTokens: 10_000,
       lastCachedInputTokens: 8_000,
+      lastCacheCreationTokens: 1_200,
     });
     expect(hit.state).toBe("hit");
     expect(hit.hitRatePercent).toBe(80);
+    expect(hit.details.some((row) => row.label === "缓存写入" && row.value === "1.2k")).toBe(true);
 
     const miss = derivePromptCacheSummary({
       usedTokens: 5_000,

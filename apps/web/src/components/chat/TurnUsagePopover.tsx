@@ -1,9 +1,12 @@
 import type {
+  ModelSelection,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2RunAttempt,
+  ProviderThreadId,
   RunId,
 } from "@prismux/core-contracts";
+import { modelSelectionsEqual } from "@prismux/core-shared/model";
 import { DatabaseIcon } from "lucide-react";
 import { memo } from "react";
 import { cn } from "~/lib/utils";
@@ -13,7 +16,14 @@ import {
   unwrapUsageModelSlug,
   type UsageCallLogRecord,
 } from "../usage/usageCallTelemetryStore";
-import { extractTurnUsageDetail, nonNegInt } from "./sessionTelemetry.logic";
+import { getSessionTelemetryCopy } from "./sessionTelemetry.copy";
+import {
+  diagnoseTurnCacheMiss,
+  extractTurnUsageDetail,
+  nonNegInt,
+  parseTelemetryTimestampMs,
+  type TurnCacheMissDiagnosis,
+} from "./sessionTelemetry.logic";
 import type { HandoffTimelineRun } from "./V2LifecycleRow";
 
 const EXACT_INTEGER_FORMATTER = new Intl.NumberFormat("en-US");
@@ -28,6 +38,7 @@ export interface ResolvedTurnUsageDisplay {
   readonly outputTokens: number;
   readonly reasoningTokens: number;
   readonly cacheHitRate: number | null;
+  readonly cacheMissDiagnosis?: TurnCacheMissDiagnosis | null | undefined;
   readonly isEstimated: false;
 }
 
@@ -113,6 +124,75 @@ interface MutableTurnUsageAccumulator {
   reasoningTokens: number;
   totalTokens: number;
   providerModelLabel: string | null;
+  providerThreadId: ProviderThreadId | null;
+  modelSelection: ModelSelection | null;
+  runOrdinal: number | null;
+  earliestTurnOrdinal: number | null;
+  startedAtMs: number | null;
+  completedAtMs: number | null;
+  insertionIndex: number;
+}
+
+function minNullable(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.min(a, b);
+}
+
+function maxNullable(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Math.max(a, b);
+}
+
+function compareAccumulatorsChronologically(
+  left: MutableTurnUsageAccumulator,
+  right: MutableTurnUsageAccumulator,
+): number {
+  if (left.runOrdinal !== null && right.runOrdinal !== null && left.runOrdinal !== right.runOrdinal) {
+    return left.runOrdinal - right.runOrdinal;
+  }
+  if (
+    left.startedAtMs !== null &&
+    right.startedAtMs !== null &&
+    left.startedAtMs !== right.startedAtMs
+  ) {
+    return left.startedAtMs - right.startedAtMs;
+  }
+  if (
+    left.providerThreadId !== null &&
+    left.providerThreadId === right.providerThreadId &&
+    left.earliestTurnOrdinal !== null &&
+    right.earliestTurnOrdinal !== null &&
+    left.earliestTurnOrdinal !== right.earliestTurnOrdinal
+  ) {
+    return left.earliestTurnOrdinal - right.earliestTurnOrdinal;
+  }
+  return left.insertionIndex - right.insertionIndex;
+}
+
+function hasModelOrTierChanged(
+  prev: MutableTurnUsageAccumulator,
+  curr: MutableTurnUsageAccumulator,
+): boolean {
+  if (prev.modelSelection !== null && curr.modelSelection !== null) {
+    return !modelSelectionsEqual(prev.modelSelection, curr.modelSelection);
+  }
+  if (
+    prev.providerThreadId !== null &&
+    curr.providerThreadId !== null &&
+    prev.providerThreadId !== curr.providerThreadId
+  ) {
+    return true;
+  }
+  if (
+    prev.providerModelLabel !== null &&
+    curr.providerModelLabel !== null &&
+    prev.providerModelLabel !== curr.providerModelLabel
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function resolveTurnUsageByRunId(
@@ -133,6 +213,7 @@ export function resolveTurnUsageByRunId(
   const runById = new Map(runs.map((run) => [run.id, run]));
 
   const accByRunId = new Map<RunId, MutableTurnUsageAccumulator>();
+  let nextInsertionIndex = 0;
 
   for (const turn of providerTurns) {
     if ((turn as { readonly promptDropped?: unknown }).promptDropped === true) continue;
@@ -152,6 +233,10 @@ export function resolveTurnUsageByRunId(
     const rawModel =
       detail.reportedModels[0] ?? turn.model ?? run?.modelSelection.model ?? undefined;
     const providerModelLabel = formatProviderModelLabel(rawModel, driverHint);
+    const turnStartedAtMs = parseTelemetryTimestampMs(turn.startedAt ?? attempt?.startedAt);
+    const turnCompletedAtMs = parseTelemetryTimestampMs(
+      turn.completedAt ?? attempt?.completedAt ?? turn.startedAt ?? attempt?.startedAt,
+    );
 
     const existing = accByRunId.get(runId);
     if (existing) {
@@ -164,6 +249,15 @@ export function resolveTurnUsageByRunId(
       if (providerModelLabel) {
         existing.providerModelLabel = providerModelLabel;
       }
+      if (existing.providerThreadId === null) {
+        existing.providerThreadId = turn.providerThreadId;
+      }
+      if (existing.modelSelection === null && run?.modelSelection !== undefined) {
+        existing.modelSelection = run.modelSelection;
+      }
+      existing.earliestTurnOrdinal = minNullable(existing.earliestTurnOrdinal, turn.ordinal);
+      existing.startedAtMs = minNullable(existing.startedAtMs, turnStartedAtMs);
+      existing.completedAtMs = maxNullable(existing.completedAtMs, turnCompletedAtMs);
     } else {
       accByRunId.set(runId, {
         uncachedInputTokens: detail.uncachedInputTokens,
@@ -173,6 +267,13 @@ export function resolveTurnUsageByRunId(
         reasoningTokens: detail.reasoningTokens,
         totalTokens: detail.totalTokens,
         providerModelLabel,
+        providerThreadId: turn.providerThreadId,
+        modelSelection: run?.modelSelection ?? null,
+        runOrdinal: run?.ordinal ?? null,
+        earliestTurnOrdinal: turn.ordinal,
+        startedAtMs: turnStartedAtMs,
+        completedAtMs: turnCompletedAtMs,
+        insertionIndex: nextInsertionIndex++,
       });
     }
   }
@@ -195,7 +296,12 @@ export function resolveTurnUsageByRunId(
       const total = Math.max(nonNegInt(log.totalTokens), uncached + cached + cacheCreate + output);
       if (total <= 0) continue;
 
+      const run = runById.get(runId);
       const providerModelLabel = formatProviderModelLabel(log.model, log.provider);
+      const logTimestampMs = parseTelemetryTimestampMs(
+        (log as { readonly timestampMs?: unknown; readonly recordedAt?: unknown }).timestampMs ??
+          (log as { readonly recordedAt?: unknown }).recordedAt,
+      );
       const existing = logAccByRunId.get(runId);
       if (existing) {
         existing.uncachedInputTokens += uncached;
@@ -205,6 +311,8 @@ export function resolveTurnUsageByRunId(
         existing.reasoningTokens += reasoning;
         existing.totalTokens += total;
         if (providerModelLabel) existing.providerModelLabel = providerModelLabel;
+        existing.startedAtMs = minNullable(existing.startedAtMs, logTimestampMs);
+        existing.completedAtMs = maxNullable(existing.completedAtMs, logTimestampMs);
       } else {
         logAccByRunId.set(runId, {
           uncachedInputTokens: uncached,
@@ -214,6 +322,13 @@ export function resolveTurnUsageByRunId(
           reasoningTokens: reasoning,
           totalTokens: total,
           providerModelLabel,
+          providerThreadId: null,
+          modelSelection: run?.modelSelection ?? null,
+          runOrdinal: run?.ordinal ?? null,
+          earliestTurnOrdinal: null,
+          startedAtMs: logTimestampMs,
+          completedAtMs: logTimestampMs,
+          insertionIndex: nextInsertionIndex++,
         });
       }
     }
@@ -222,12 +337,31 @@ export function resolveTurnUsageByRunId(
     }
   }
 
+  const orderedEntries = [...accByRunId.entries()]
+    .filter(([, acc]) => acc.totalTokens > 0)
+    .toSorted(([, left], [, right]) => compareAccumulatorsChronologically(left, right));
+
   const resolved = new Map<RunId, ResolvedTurnUsageDisplay>();
-  for (const [runId, acc] of accByRunId) {
-    if (acc.totalTokens <= 0) continue;
+  for (let index = 0; index < orderedEntries.length; index += 1) {
+    const [runId, acc] = orderedEntries[index]!;
+    const prev = index > 0 ? orderedEntries[index - 1]![1] : null;
     const totalInput = acc.uncachedInputTokens + acc.cachedInputTokens + acc.cacheCreationTokens;
     const cacheHitRate =
       totalInput > 0 && acc.cachedInputTokens > 0 ? acc.cachedInputTokens / totalInput : null;
+    const isFirstTurn =
+      prev === null &&
+      (acc.runOrdinal === 1 ||
+        (acc.runOrdinal === null &&
+          (acc.earliestTurnOrdinal === null || acc.earliestTurnOrdinal === 1)));
+    const modelOrTierChanged = prev !== null && hasModelOrTierChanged(prev, acc);
+    const cacheMissDiagnosis = diagnoseTurnCacheMiss({
+      cachedInputTokens: acc.cachedInputTokens,
+      uncachedInputTokens: acc.uncachedInputTokens,
+      isFirstTurn,
+      modelOrTierChanged,
+      turnStartedAtMs: acc.startedAtMs,
+      prevTurnCompletedAtMs: prev?.completedAtMs ?? null,
+    });
     resolved.set(runId, {
       runId,
       providerModelLabel: acc.providerModelLabel,
@@ -238,6 +372,7 @@ export function resolveTurnUsageByRunId(
       outputTokens: acc.outputTokens,
       reasoningTokens: acc.reasoningTokens,
       cacheHitRate,
+      ...(cacheMissDiagnosis !== null ? { cacheMissDiagnosis } : {}),
       isEstimated: false,
     });
   }
@@ -276,9 +411,17 @@ export const TurnUsagePill = memo(function TurnUsagePill({
 }) {
   if (usage.totalTokens <= 0) return null;
   const copy = getTurnUsageCopy(locale);
+  const telemetryCopy = getSessionTelemetryCopy(locale);
   const compactTokens = formatTurnUsageCompact(usage.totalTokens);
   const exactTotal = formatTurnUsageExact(usage.totalTokens);
   const cacheHitLabel = formatHonestCacheHitPercent(usage.cacheHitRate);
+  const cacheMissDiagnosis =
+    usage.cachedInputTokens === 0 && usage.uncachedInputTokens > 0
+      ? (usage.cacheMissDiagnosis ?? null)
+      : null;
+  const cacheMissText = cacheMissDiagnosis
+    ? telemetryCopy.formatCacheMissDiagnosis(cacheMissDiagnosis)
+    : null;
   const triggerAriaLabel = copy.triggerAria(exactTotal);
   const outputValue =
     usage.reasoningTokens > 0
@@ -325,6 +468,13 @@ export const TurnUsagePill = memo(function TurnUsagePill({
             ) : null}
             {usage.cachedInputTokens > 0 && cacheHitLabel ? (
               <TurnUsageMetricRow label={copy.cacheHit} value={cacheHitLabel} />
+            ) : cacheMissDiagnosis && cacheMissText ? (
+              <TurnUsageDiagnosisRow
+                label={copy.cacheHit}
+                value={cacheMissText}
+                kind={cacheMissDiagnosis.kind}
+                tone={cacheMissDiagnosis.tone}
+              />
             ) : null}
             <TurnUsageMetricRow
               label={copy.uncachedInput}
@@ -358,6 +508,34 @@ function TurnUsageMetricRow({ label, value }: { readonly label: string; readonly
         data-turn-usage-value="true"
         className="min-w-0 truncate text-right font-mono tabular-nums"
         style={{ color: "var(--pmx-accent-text)" }}
+      >
+        {value}
+      </dd>
+    </div>
+  );
+}
+
+function TurnUsageDiagnosisRow({
+  label,
+  value,
+  kind,
+  tone,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly kind: TurnCacheMissDiagnosis["kind"];
+  readonly tone: TurnCacheMissDiagnosis["tone"];
+}) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd
+        data-turn-usage-cache-diagnosis={kind}
+        data-turn-usage-cache-tone={tone}
+        className={cn(
+          "min-w-0 text-right leading-4",
+          tone === "warning" ? "font-medium text-amber-600 dark:text-amber-400" : "text-muted-foreground",
+        )}
       >
         {value}
       </dd>
