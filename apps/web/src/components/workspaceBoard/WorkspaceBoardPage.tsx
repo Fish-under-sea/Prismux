@@ -4,12 +4,15 @@ import type { EnvironmentId, ThreadId } from "@prismux/core-contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   CheckCircle2Icon,
+  CheckIcon,
   CircleAlertIcon,
   CircleCheckBigIcon,
   CircleIcon,
   Columns3Icon,
   FolderGit2Icon,
   GitBranchIcon,
+  LockIcon,
+  MoreHorizontalIcon,
   PinIcon,
   PinOffIcon,
   PlusIcon,
@@ -17,10 +20,12 @@ import {
   SearchIcon,
   Settings2Icon,
   SlidersHorizontalIcon,
+  Trash2Icon,
   XIcon,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
 
+import { useThreadActions } from "~/hooks/useThreadActions";
 import { cn } from "~/lib/utils";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
@@ -28,6 +33,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { pullRequestProjectKey } from "../pullRequest/PullRequestListFilters";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { requestOpenCreateWorkspace } from "../sidebar/prismuxSidebarQuickNav.logic";
+import { isChiefWorkspaceProject } from "../sidebar/sidebarWorkspaceGrouping";
 import { formatRelativeTaskTime } from "../tasks/tasksView.logic";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -41,13 +47,15 @@ import {
 } from "../workspace/WorkspaceTopbarPortalContext";
 import {
   buildWorkspaceBoardProjection,
+  clearWorkspaceCardLaneOverride,
   EMPTY_WORKSPACE_BOARD_FILTERS,
+  formatWorkspaceBoardModelLabel,
   moveWorkspaceCardToLane,
   pinWorkspaceCard,
   readWorkspaceBoardState,
+  removeWorkspaceCardState,
   resetWorkspaceLaneOverrides,
   resolveWorkspaceBoardLaneDisplay,
-  togglePinWorkspaceCard,
   unpinWorkspaceCard,
   useWorkspaceBoardCopy,
   WORKSPACE_BOARD_LANES,
@@ -93,6 +101,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
   const projects = useProjects();
   const visibleThreads = useVisibleThreadShells();
   const { environments } = useEnvironments();
+  const { deleteThread, pinThread, unpinThread, settleThread, unsettleThread } = useThreadActions();
 
   const [boardState, setBoardState] = useState<WorkspaceBoardPersistedState>(() =>
     readWorkspaceBoardState(),
@@ -100,6 +109,9 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
   const [filters, setFilters] = useState<WorkspaceBoardFilters>(EMPTY_WORKSPACE_BOARD_FILTERS);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
+  const [openCardControlKey, setOpenCardControlKey] = useState<string | null>(null);
+  const [confirmDeleteCardKey, setConfirmDeleteCardKey] = useState<string | null>(null);
+  const [deletingCardKey, setDeletingCardKey] = useState<string | null>(null);
   const [draggingCardKey, setDraggingCardKey] = useState<string | null>(null);
   const [dragOverLane, setDragOverLane] = useState<WorkspaceBoardLaneId | null>(null);
   const [isDragOverPinTarget, setIsDragOverPinTarget] = useState(false);
@@ -130,13 +142,13 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
       ) {
         return;
       }
-      if (filterMenuOpen || settingsMenuOpen) return;
+      if (filterMenuOpen || settingsMenuOpen || openCardControlKey !== null) return;
       event.preventDefault();
       void navigateToMainApp();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [filterMenuOpen, navigateToMainApp, settingsMenuOpen]);
+  }, [filterMenuOpen, navigateToMainApp, openCardControlKey, settingsMenuOpen]);
 
   const environmentLabels = useMemo(
     () => new Map(environments.map((env) => [env.environmentId, env.label] as const)),
@@ -184,6 +196,9 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
         hasActionableProposedPlan: thread.hasActionableProposedPlan,
         hasPendingBackgroundTasks: thread.pendingBackgroundTasks.length > 0,
         pullRequestsCount: thread.pullRequests.length,
+        latestRunStatus: thread.latestRun?.status ?? null,
+        latestRunId: thread.latestRun?.id ?? null,
+        isProtectedChief: isChiefWorkspaceProject(project),
       });
     }
     return rows;
@@ -243,12 +258,74 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
     if (dragOverLane !== null) setDragOverLane(null);
   };
 
+  const cardByKey = useMemo(() => {
+    const map = new Map<string, WorkspaceBoardCardInput>();
+    for (const item of cardInputs) {
+      map.set(item.key, item);
+    }
+    return map;
+  }, [cardInputs]);
+
+  const handleSetCardLane = useCallback(
+    (card: WorkspaceBoardCardInput, targetLane: WorkspaceBoardLaneId) => {
+      updateBoardState((current) =>
+        moveWorkspaceCardToLane(current, card.key, targetLane, card.latestRunId ?? null),
+      );
+      const ref = scopeThreadRef(card.environmentId as EnvironmentId, card.threadId as ThreadId);
+      if (targetLane === "done" && card.settledOverride !== "settled" && card.settledAt === null) {
+        void settleThread(ref);
+      } else if (
+        targetLane !== "done" &&
+        (card.settledOverride === "settled" || card.settledAt !== null)
+      ) {
+        void unsettleThread(ref);
+      }
+    },
+    [settleThread, unsettleThread, updateBoardState],
+  );
+
+  const handleSetCardPinned = useCallback(
+    (card: WorkspaceBoardCardInput, nextPinned: boolean) => {
+      updateBoardState((current) =>
+        nextPinned ? pinWorkspaceCard(current, card.key) : unpinWorkspaceCard(current, card.key),
+      );
+      const ref = scopeThreadRef(card.environmentId as EnvironmentId, card.threadId as ThreadId);
+      if (nextPinned && card.pinnedAt === null) {
+        void pinThread(ref);
+      } else if (!nextPinned && card.pinnedAt !== null) {
+        void unpinThread(ref);
+      }
+    },
+    [pinThread, unpinThread, updateBoardState],
+  );
+
+  const handleDeleteCard = useCallback(
+    async (card: WorkspaceBoardCard) => {
+      if (card.isProtectedChief || deletingCardKey === card.key) return;
+      setDeletingCardKey(card.key);
+      const ref = scopeThreadRef(card.environmentId as EnvironmentId, card.threadId as ThreadId);
+      const result = await deleteThread(ref);
+      setDeletingCardKey(null);
+      if (result._tag === "Success") {
+        setOpenCardControlKey(null);
+        setConfirmDeleteCardKey(null);
+        updateBoardState((current) => removeWorkspaceCardState(current, card.key));
+      }
+    },
+    [deleteThread, deletingCardKey, updateBoardState],
+  );
+
   const handlePinZoneDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     const key = extractDraggedKey(event);
     setIsDragOverPinTarget(false);
     setDraggingCardKey(null);
     if (!key) return;
+    const card = cardByKey.get(key);
+    if (card) {
+      handleSetCardPinned(card, true);
+      return;
+    }
     updateBoardState((current) => pinWorkspaceCard(current, key));
   };
 
@@ -265,6 +342,11 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
     setDragOverLane(null);
     setDraggingCardKey(null);
     if (!key) return;
+    const card = cardByKey.get(key);
+    if (card) {
+      handleSetCardLane(card, laneId);
+      return;
+    }
     updateBoardState((current) => moveWorkspaceCardToLane(current, key, laneId));
   };
 
@@ -573,9 +655,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                         type="button"
                         aria-label={copy.unpinAction}
                         title={copy.unpinAction}
-                        onClick={() =>
-                          updateBoardState((current) => unpinWorkspaceCard(current, card.key))
-                        }
+                        onClick={() => handleSetCardPinned(card, false)}
                         className="shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground opacity-70 transition-opacity hover:bg-muted hover:text-foreground hover:opacity-100"
                       >
                         <XIcon className="size-3" />
@@ -676,6 +756,10 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                             const isDragging = draggingCardKey === card.key;
                             const needsAttention =
                               card.hasPendingApprovals || card.hasPendingUserInput;
+                            const formattedModel = formatWorkspaceBoardModelLabel(card.modelName);
+                            const isControlOpen = openCardControlKey === card.key;
+                            const isConfirmingDelete = confirmDeleteCardKey === card.key;
+                            const isDeleting = deletingCardKey === card.key;
                             return (
                               <div
                                 key={card.key}
@@ -684,6 +768,12 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                 data-pmx-work-panel-control="1"
                                 onDragStart={(event) => handleCardDragStart(event, card.key)}
                                 onDragEnd={handleCardDragEnd}
+                                onContextMenu={(event) => {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  setConfirmDeleteCardKey(null);
+                                  setOpenCardControlKey(card.key);
+                                }}
                                 onClick={() => handleOpenCard(card)}
                                 role="button"
                                 tabIndex={0}
@@ -696,6 +786,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                 className={cn(
                                   "group/card relative flex cursor-pointer flex-col gap-1.5 rounded-lg border border-border/75 bg-card text-left shadow-xs transition-all hover:border-primary/50 hover:bg-accent/55 active:translate-y-px focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                                   boardState.compactMode ? "px-2.5 py-2" : "px-3 py-2.5",
+                                  isControlOpen && "border-primary/60 ring-1 ring-primary/30",
                                   isDragging && "opacity-45",
                                 )}
                               >
@@ -705,7 +796,7 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                       {card.isRunning ? (
                                         <span
                                           title={copy.statusRunning}
-                                          className="size-1.5 shrink-0 animate-pulse rounded-full bg-amber-500"
+                                          className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary motion-reduce:animate-none"
                                         />
                                       ) : needsAttention ? (
                                         <span
@@ -728,29 +819,228 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                     </div>
                                   </div>
 
-                                  <button
-                                    type="button"
-                                    aria-label={card.isPinned ? copy.unpinAction : copy.pinAction}
-                                    title={card.isPinned ? copy.unpinAction : copy.pinAction}
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      updateBoardState((current) =>
-                                        togglePinWorkspaceCard(current, card.key, card.isPinned),
-                                      );
-                                    }}
-                                    className={cn(
-                                      "shrink-0 cursor-pointer rounded p-1 transition-opacity hover:bg-muted",
-                                      card.isPinned
-                                        ? "text-primary opacity-100"
-                                        : "text-muted-foreground opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100",
-                                    )}
+                                  <div
+                                    className="flex shrink-0 items-center gap-0.5"
+                                    onClick={(event) => event.stopPropagation()}
                                   >
-                                    {card.isPinned ? (
-                                      <PinOffIcon className="size-3" />
-                                    ) : (
-                                      <PinIcon className="size-3" />
-                                    )}
-                                  </button>
+                                    <button
+                                      type="button"
+                                      aria-label={card.isPinned ? copy.unpinAction : copy.pinAction}
+                                      title={card.isPinned ? copy.unpinAction : copy.pinAction}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        handleSetCardPinned(card, !card.isPinned);
+                                      }}
+                                      className={cn(
+                                        "shrink-0 cursor-pointer rounded p-1 transition-opacity hover:bg-muted",
+                                        card.isPinned
+                                          ? "text-primary opacity-100"
+                                          : "text-muted-foreground opacity-0 group-hover/card:opacity-100 focus-visible:opacity-100",
+                                      )}
+                                    >
+                                      {card.isPinned ? (
+                                        <PinOffIcon className="size-3" />
+                                      ) : (
+                                        <PinIcon className="size-3" />
+                                      )}
+                                    </button>
+
+                                    {/* Manual Status & Delete Control Panel Popover */}
+                                    <Popover
+                                      open={isControlOpen}
+                                      onOpenChange={(nextOpen) => {
+                                        setOpenCardControlKey(nextOpen ? card.key : null);
+                                        if (!nextOpen) setConfirmDeleteCardKey(null);
+                                      }}
+                                    >
+                                      <PopoverTrigger
+                                        render={
+                                          <button
+                                            type="button"
+                                            data-testid={`workspace-board-card-manage-${card.threadId}`}
+                                            aria-label={copy.manageCardTooltip}
+                                            title={copy.manageCardTooltip}
+                                            onClick={(event) => event.stopPropagation()}
+                                            className={cn(
+                                              "shrink-0 cursor-pointer rounded p-1 text-muted-foreground transition-all hover:bg-muted hover:text-foreground",
+                                              isControlOpen
+                                                ? "bg-primary/14 text-primary opacity-100"
+                                                : "opacity-65 group-hover/card:opacity-100 focus-visible:opacity-100",
+                                            )}
+                                          />
+                                        }
+                                      >
+                                        <MoreHorizontalIcon className="size-3.5" />
+                                      </PopoverTrigger>
+                                      <PopoverPopup
+                                        side="bottom"
+                                        align="end"
+                                        sideOffset={6}
+                                        className="w-60 p-2.5"
+                                        onClick={(event) => event.stopPropagation()}
+                                      >
+                                        <div
+                                          data-testid={`workspace-board-card-control-panel-${card.threadId}`}
+                                          className="space-y-2.5 text-xs"
+                                        >
+                                          <div className="flex items-center justify-between gap-2 border-b border-border/50 pb-1.5">
+                                            <span className="truncate font-semibold text-foreground">
+                                              {copy.manageCardTitle}
+                                            </span>
+                                            <span
+                                              className={cn(
+                                                "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                                                card.isManualLane
+                                                  ? "bg-primary/14 text-primary"
+                                                  : "bg-muted text-muted-foreground",
+                                              )}
+                                            >
+                                              {card.isManualLane
+                                                ? copy.manualStatusBadge
+                                                : copy.autoStatusBadge}
+                                            </span>
+                                          </div>
+
+                                          <div className="space-y-1">
+                                            <div className="text-[10.5px] font-medium text-muted-foreground">
+                                              {copy.statusSectionLabel}
+                                            </div>
+                                            <div className="grid grid-cols-2 gap-1">
+                                              {WORKSPACE_BOARD_LANES.map((targetLane) => {
+                                                const active = card.lane === targetLane.id;
+                                                const targetDisplay = resolveWorkspaceBoardLaneDisplay(
+                                                  targetLane,
+                                                  copy.isZh,
+                                                );
+                                                return (
+                                                  <button
+                                                    key={targetLane.id}
+                                                    type="button"
+                                                    data-testid={`workspace-board-set-lane-${card.threadId}-${targetLane.id}`}
+                                                    onClick={() => {
+                                                      handleSetCardLane(card, targetLane.id);
+                                                      setOpenCardControlKey(null);
+                                                    }}
+                                                    className={cn(
+                                                      "flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-[11.5px] font-medium transition-colors",
+                                                      active
+                                                        ? "border-primary/60 bg-primary/14 text-primary"
+                                                        : "border-border/60 bg-background/50 text-foreground/85 hover:border-border hover:bg-accent",
+                                                    )}
+                                                  >
+                                                    <LaneStatusIcon
+                                                      laneId={targetLane.id}
+                                                      className={cn(
+                                                        "size-3 shrink-0",
+                                                        active
+                                                          ? "text-primary"
+                                                          : targetLane.iconToneClass,
+                                                      )}
+                                                    />
+                                                    <span className="min-w-0 flex-1 truncate">
+                                                      {targetDisplay.primary}
+                                                    </span>
+                                                    {active ? (
+                                                      <CheckIcon className="size-3 shrink-0 text-primary" />
+                                                    ) : null}
+                                                  </button>
+                                                );
+                                              })}
+                                            </div>
+                                          </div>
+
+                                          {card.isManualLane ? (
+                                            <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="xs"
+                                              data-testid={`workspace-board-reset-lane-${card.threadId}`}
+                                              onClick={() => {
+                                                updateBoardState((current) =>
+                                                  clearWorkspaceCardLaneOverride(current, card.key),
+                                                );
+                                                setOpenCardControlKey(null);
+                                              }}
+                                              className="w-full justify-start gap-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                                            >
+                                              <RotateCcwIcon className="size-3" />
+                                              <span>{copy.restoreAutoSyncAction}</span>
+                                            </Button>
+                                          ) : null}
+
+                                          <div className="space-y-1.5 border-t border-border/50 pt-2">
+                                            <Button
+                                              type="button"
+                                              variant="ghost"
+                                              size="xs"
+                                              onClick={() => {
+                                                handleSetCardPinned(card, !card.isPinned);
+                                                setOpenCardControlKey(null);
+                                              }}
+                                              className="w-full justify-start gap-1.5 text-[11.5px] text-foreground/85 hover:text-foreground"
+                                            >
+                                              {card.isPinned ? (
+                                                <PinOffIcon className="size-3.5" />
+                                              ) : (
+                                                <PinIcon className="size-3.5" />
+                                              )}
+                                              <span>
+                                                {card.isPinned ? copy.unpinAction : copy.pinAction}
+                                              </span>
+                                            </Button>
+
+                                            {card.isProtectedChief ? (
+                                              <div className="flex items-center gap-1.5 rounded-md bg-muted/55 px-2 py-1.5 text-[10.5px] text-muted-foreground">
+                                                <LockIcon className="size-3 shrink-0" />
+                                                <span>{copy.chiefProtectedDeleteHint}</span>
+                                              </div>
+                                            ) : isConfirmingDelete ? (
+                                              <div className="space-y-1.5 rounded-lg border border-destructive/35 bg-destructive/8 p-2">
+                                                <p className="text-[11px] leading-snug font-medium text-destructive">
+                                                  {copy.deleteCardConfirmPrompt}
+                                                </p>
+                                                <div className="flex items-center justify-end gap-1.5">
+                                                  <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="xs"
+                                                    disabled={isDeleting}
+                                                    onClick={() => setConfirmDeleteCardKey(null)}
+                                                  >
+                                                    {copy.cancelAction}
+                                                  </Button>
+                                                  <Button
+                                                    type="button"
+                                                    variant="destructive"
+                                                    size="xs"
+                                                    disabled={isDeleting}
+                                                    data-testid={`workspace-board-confirm-delete-${card.threadId}`}
+                                                    onClick={() => void handleDeleteCard(card)}
+                                                  >
+                                                    {isDeleting
+                                                      ? copy.deletingLabel
+                                                      : copy.deleteCardConfirmAction}
+                                                  </Button>
+                                                </div>
+                                              </div>
+                                            ) : (
+                                              <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="xs"
+                                                data-testid={`workspace-board-delete-${card.threadId}`}
+                                                onClick={() => setConfirmDeleteCardKey(card.key)}
+                                                className="w-full justify-start gap-1.5 text-[11.5px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                              >
+                                                <Trash2Icon className="size-3.5" />
+                                                <span>{copy.deleteCardAction}</span>
+                                              </Button>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </PopoverPopup>
+                                    </Popover>
+                                  </div>
                                 </div>
 
                                 {!boardState.compactMode ? (
@@ -762,7 +1052,9 @@ export const WorkspaceBoardPage = memo(function WorkspaceBoardPage() {
                                           ? copy.statusNeedsAttention
                                           : card.pullRequestsCount > 0
                                             ? copy.statusReviewReady
-                                            : (card.modelName ?? card.environmentLabel ?? "")}
+                                            : card.lane === "done"
+                                              ? formattedModel || copy.statusDone
+                                              : formattedModel || card.environmentLabel || ""}
                                     </span>
                                     <span className="shrink-0 tabular-nums">
                                       {formatRelativeTaskTime(card.updatedAt, copy.isZh)}

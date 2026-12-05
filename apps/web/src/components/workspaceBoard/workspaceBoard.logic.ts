@@ -40,10 +40,10 @@ export const WORKSPACE_BOARD_LANES: readonly WorkspaceBoardLaneMeta[] = [
     id: "todo",
     label: "Todo",
     zhLabel: "待办",
-    borderTopClass: "border-t-muted-foreground/55",
-    laneTintClass: "",
-    iconToneClass: "text-muted-foreground",
-    swatchClass: "bg-muted-foreground",
+    borderTopClass: "border-t-primary/75",
+    laneTintClass: "bg-gradient-to-b from-primary/[0.06] via-transparent to-transparent",
+    iconToneClass: "text-primary",
+    swatchClass: "bg-primary",
   },
   {
     id: "in-progress",
@@ -94,6 +94,7 @@ export function resolveWorkspaceBoardLaneDisplay(
 
 export interface WorkspaceBoardPersistedState {
   readonly laneOverrides: Readonly<Record<string, WorkspaceBoardLaneId>>;
+  readonly laneOverrideRunIds?: Readonly<Record<string, string | null>> | undefined;
   readonly pinnedKeys: readonly string[];
   readonly unpinnedKeys: readonly string[];
   readonly compactMode: boolean;
@@ -129,10 +130,15 @@ export interface WorkspaceBoardCardInput {
   readonly hasActionableProposedPlan: boolean;
   readonly hasPendingBackgroundTasks: boolean;
   readonly pullRequestsCount: number;
+  readonly latestRunStatus?: string | null | undefined;
+  readonly latestRunId?: string | null | undefined;
+  readonly isProtectedChief?: boolean | undefined;
 }
 
 export interface WorkspaceBoardCard extends WorkspaceBoardCardInput {
   readonly lane: WorkspaceBoardLaneId;
+  readonly inferredLane: WorkspaceBoardLaneId;
+  readonly isManualLane: boolean;
   readonly isPinned: boolean;
 }
 
@@ -188,7 +194,20 @@ export interface WorkspaceBoardCopy {
   readonly statusRunning: string;
   readonly statusNeedsAttention: string;
   readonly statusReviewReady: string;
+  readonly statusDone: string;
   readonly moveCardMenuLabel: string;
+  readonly manageCardTooltip: string;
+  readonly manageCardTitle: string;
+  readonly manualStatusBadge: string;
+  readonly autoStatusBadge: string;
+  readonly statusSectionLabel: string;
+  readonly restoreAutoSyncAction: string;
+  readonly deleteCardAction: string;
+  readonly deleteCardConfirmPrompt: string;
+  readonly deleteCardConfirmAction: string;
+  readonly cancelAction: string;
+  readonly deletingLabel: string;
+  readonly chiefProtectedDeleteHint: string;
 }
 
 const ZH_COPY: WorkspaceBoardCopy = {
@@ -220,7 +239,20 @@ const ZH_COPY: WorkspaceBoardCopy = {
   statusRunning: "运行中",
   statusNeedsAttention: "待介入",
   statusReviewReady: "待审查",
+  statusDone: "已完成",
   moveCardMenuLabel: "移动到列",
+  manageCardTooltip: "手动设置状态或删除",
+  manageCardTitle: "工作区状态管理",
+  manualStatusBadge: "手动指定",
+  autoStatusBadge: "自动同步",
+  statusSectionLabel: "主动更改状态",
+  restoreAutoSyncAction: "恢复跟随真实状态自动同步",
+  deleteCardAction: "直接删除该会话",
+  deleteCardConfirmPrompt: "确认永久删除该会话及历史记录？",
+  deleteCardConfirmAction: "确认删除",
+  cancelAction: "取消",
+  deletingLabel: "正在删除…",
+  chiefProtectedDeleteHint: "主秘书核心会话受保护，不可删除",
 };
 
 const EN_COPY: WorkspaceBoardCopy = {
@@ -252,7 +284,20 @@ const EN_COPY: WorkspaceBoardCopy = {
   statusRunning: "Running",
   statusNeedsAttention: "Needs you",
   statusReviewReady: "In review",
+  statusDone: "Completed",
   moveCardMenuLabel: "Move to lane",
+  manageCardTooltip: "Manage status or delete",
+  manageCardTitle: "Workspace controls",
+  manualStatusBadge: "Manual",
+  autoStatusBadge: "Auto-synced",
+  statusSectionLabel: "Change status",
+  restoreAutoSyncAction: "Restore automatic status sync",
+  deleteCardAction: "Delete session",
+  deleteCardConfirmPrompt: "Permanently delete this session and its history?",
+  deleteCardConfirmAction: "Delete",
+  cancelAction: "Cancel",
+  deletingLabel: "Deleting…",
+  chiefProtectedDeleteHint: "Chief secretary core session is protected",
 };
 
 export function getWorkspaceBoardCopy(locale: string | null | undefined): WorkspaceBoardCopy {
@@ -274,6 +319,26 @@ export function isWorkspaceBoardLaneId(value: unknown): value is WorkspaceBoardL
   );
 }
 
+export function formatWorkspaceBoardModelLabel(modelName: string | null | undefined): string {
+  if (!modelName) return "";
+  const trimmed = modelName.trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (Array.isArray(parsed)) {
+        const parts = parsed
+          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+          .map((item) => item.trim().replace(/^group\//i, ""));
+        if (parts.length > 0) return parts.join(" · ");
+      }
+    } catch {
+      // Fall through to raw trimmed label.
+    }
+  }
+  return trimmed;
+}
+
 export function inferWorkspaceBoardLane(
   input: Pick<
     WorkspaceBoardCardInput,
@@ -286,25 +351,27 @@ export function inferWorkspaceBoardLane(
     | "hasActionableProposedPlan"
     | "hasPendingBackgroundTasks"
     | "pullRequestsCount"
+    | "latestRunStatus"
   >,
 ): WorkspaceBoardLaneId {
-  if (
-    input.archivedAt !== null ||
-    input.settledOverride === "settled" ||
-    input.settledAt !== null
-  ) {
-    return "done";
+  if (input.isRunning || input.hasPendingBackgroundTasks) {
+    return "in-progress";
   }
   if (
     input.hasPendingApprovals ||
     input.hasPendingUserInput ||
     input.hasActionableProposedPlan ||
-    (input.pullRequestsCount > 0 && !input.isRunning)
+    input.pullRequestsCount > 0
   ) {
     return "in-review";
   }
-  if (input.isRunning || input.hasPendingBackgroundTasks) {
-    return "in-progress";
+  if (
+    input.archivedAt !== null ||
+    input.settledOverride === "settled" ||
+    input.settledAt !== null ||
+    (input.latestRunStatus === "completed" && input.settledOverride !== "active")
+  ) {
+    return "done";
   }
   return "todo";
 }
@@ -315,6 +382,16 @@ export function resolveCardLane(
 ): WorkspaceBoardLaneId {
   const override = state.laneOverrides[input.key];
   if (override && isWorkspaceBoardLaneId(override)) {
+    const recordedRunId = state.laneOverrideRunIds?.[input.key];
+    // If a brand-new live run starts after a manual override, auto-sync takes over so running work is never hidden.
+    if (
+      input.isRunning &&
+      recordedRunId !== undefined &&
+      input.latestRunId !== undefined &&
+      input.latestRunId !== recordedRunId
+    ) {
+      return inferWorkspaceBoardLane(input);
+    }
     return override;
   }
   return inferWorkspaceBoardLane(input);
@@ -333,14 +410,70 @@ export function moveWorkspaceCardToLane(
   state: WorkspaceBoardPersistedState,
   cardKey: string,
   laneId: WorkspaceBoardLaneId,
+  latestRunId?: string | null,
 ): WorkspaceBoardPersistedState {
-  if (state.laneOverrides[cardKey] === laneId) return state;
+  const prevRunId = state.laneOverrideRunIds?.[cardKey];
+  if (
+    state.laneOverrides[cardKey] === laneId &&
+    (latestRunId === undefined || prevRunId === latestRunId)
+  ) {
+    return state;
+  }
+  const nextRunIds =
+    latestRunId !== undefined
+      ? {
+          ...(state.laneOverrideRunIds ?? {}),
+          [cardKey]: latestRunId,
+        }
+      : state.laneOverrideRunIds;
   return {
     ...state,
     laneOverrides: {
       ...state.laneOverrides,
       [cardKey]: laneId,
     },
+    ...(nextRunIds && Object.keys(nextRunIds).length > 0 ? { laneOverrideRunIds: nextRunIds } : {}),
+  };
+}
+
+export function clearWorkspaceCardLaneOverride(
+  state: WorkspaceBoardPersistedState,
+  cardKey: string,
+): WorkspaceBoardPersistedState {
+  if (!(cardKey in state.laneOverrides)) return state;
+  const nextOverrides = { ...state.laneOverrides };
+  delete nextOverrides[cardKey];
+  const nextRunIds = state.laneOverrideRunIds ? { ...state.laneOverrideRunIds } : undefined;
+  if (nextRunIds) {
+    delete nextRunIds[cardKey];
+  }
+  return {
+    ...state,
+    laneOverrides: nextOverrides,
+    ...(nextRunIds && Object.keys(nextRunIds).length > 0
+      ? { laneOverrideRunIds: nextRunIds }
+      : { laneOverrideRunIds: undefined }),
+  };
+}
+
+export function removeWorkspaceCardState(
+  state: WorkspaceBoardPersistedState,
+  cardKey: string,
+): WorkspaceBoardPersistedState {
+  const cleared = clearWorkspaceCardLaneOverride(state, cardKey);
+  const nextPinned = cleared.pinnedKeys.filter((key) => key !== cardKey);
+  const nextUnpinned = cleared.unpinnedKeys.filter((key) => key !== cardKey);
+  if (
+    cleared === state &&
+    nextPinned.length === state.pinnedKeys.length &&
+    nextUnpinned.length === state.unpinnedKeys.length
+  ) {
+    return state;
+  }
+  return {
+    ...cleared,
+    pinnedKeys: nextPinned,
+    unpinnedKeys: nextUnpinned,
   };
 }
 
@@ -387,9 +520,10 @@ export function togglePinWorkspaceCard(
 export function resetWorkspaceLaneOverrides(
   state: WorkspaceBoardPersistedState,
 ): WorkspaceBoardPersistedState {
-  if (Object.keys(state.laneOverrides).length === 0) return state;
+  if (Object.keys(state.laneOverrides).length === 0 && !state.laneOverrideRunIds) return state;
+  const { laneOverrideRunIds: _dropped, ...rest } = state;
   return {
-    ...state,
+    ...rest,
     laneOverrides: {},
   };
 }
@@ -444,9 +578,11 @@ export function buildWorkspaceBoardProjection(
   let matchCount = 0;
 
   for (const input of inputs) {
+    const inferredLane = inferWorkspaceBoardLane(input);
     const lane = resolveCardLane(input, state);
+    const isManualLane = Boolean(state.laneOverrides[input.key]) && lane === state.laneOverrides[input.key];
     const isPinned = resolveCardPinned(input, state);
-    const card: WorkspaceBoardCard = { ...input, lane, isPinned };
+    const card: WorkspaceBoardCard = { ...input, lane, inferredLane, isManualLane, isPinned };
     laneTotals[lane] += 1;
 
     if (!cardMatchesFilters(card, filters)) continue;
@@ -507,6 +643,14 @@ export function readWorkspaceBoardState(
         }
       }
     }
+    const runIds: Record<string, string | null> = {};
+    if (parsed.laneOverrideRunIds && typeof parsed.laneOverrideRunIds === "object") {
+      for (const [key, value] of Object.entries(parsed.laneOverrideRunIds)) {
+        if (key in overrides && (typeof value === "string" || value === null)) {
+          runIds[key] = value;
+        }
+      }
+    }
     const pinnedKeys = Array.isArray(parsed.pinnedKeys)
       ? parsed.pinnedKeys.filter((item): item is string => typeof item === "string")
       : [];
@@ -515,6 +659,7 @@ export function readWorkspaceBoardState(
       : [];
     return {
       laneOverrides: overrides,
+      ...(Object.keys(runIds).length > 0 ? { laneOverrideRunIds: runIds } : {}),
       pinnedKeys,
       unpinnedKeys,
       compactMode: parsed.compactMode === true,

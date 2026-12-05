@@ -7,13 +7,16 @@ import { describe, expect, it } from "vite-plus/test";
 import type { SidebarStorageLike } from "../sidebar/prismuxSidebarQuickNav.logic";
 import {
   buildWorkspaceBoardProjection,
+  clearWorkspaceCardLaneOverride,
   DEFAULT_WORKSPACE_BOARD_STATE,
   EMPTY_WORKSPACE_BOARD_FILTERS,
+  formatWorkspaceBoardModelLabel,
   getWorkspaceBoardCopy,
   inferWorkspaceBoardLane,
   moveWorkspaceCardToLane,
   pinWorkspaceCard,
   readWorkspaceBoardState,
+  removeWorkspaceCardState,
   resetWorkspaceLaneOverrides,
   resolveWorkspaceBoardLaneDisplay,
   togglePinWorkspaceCard,
@@ -243,5 +246,49 @@ describe("Orca-aligned Workspace Board 4-column logic", () => {
       compactMode: false,
       showBranchBadge: true,
     });
+  });
+
+  it("syncs completed runs to done, auto-resyncs when a new run starts, supports manual reset/delete cleanup, and formats array model labels", () => {
+    const completedCard = makeCard({
+      key: "c-done",
+      latestRunStatus: "completed",
+      latestRunId: "run-1",
+    });
+    expect(inferWorkspaceBoardLane(completedCard)).toBe("done");
+
+    // Manual override to `todo` sticks for the same run, then auto-resyncs to `in-progress` when a new run starts.
+    const manualState = moveWorkspaceCardToLane(
+      DEFAULT_WORKSPACE_BOARD_STATE,
+      "c-done",
+      "todo",
+      "run-1",
+    );
+    const manualProjection = buildWorkspaceBoardProjection(
+      [completedCard],
+      manualState,
+      EMPTY_WORKSPACE_BOARD_FILTERS,
+    );
+    expect(manualProjection.lanes.todo[0]?.isManualLane).toBe(true);
+
+    const newRunProjection = buildWorkspaceBoardProjection(
+      [{ ...completedCard, isRunning: true, latestRunStatus: "running", latestRunId: "run-2" }],
+      manualState,
+      EMPTY_WORKSPACE_BOARD_FILTERS,
+    );
+    expect(newRunProjection.lanes["in-progress"].map((c) => c.key)).toEqual(["c-done"]);
+
+    // Explicit clear & delete state cleanup.
+    const cleared = clearWorkspaceCardLaneOverride(manualState, "c-done");
+    expect(cleared.laneOverrides).toEqual({});
+    const deletedState = removeWorkspaceCardState(
+      pinWorkspaceCard(manualState, "c-done"),
+      "c-done",
+    );
+    expect(deletedState.laneOverrides).toEqual({});
+    expect(deletedState.pinnedKeys).toEqual([]);
+
+    // Cleanly formats JSON array model tags such as `["magpie","group/minimax"]`.
+    expect(formatWorkspaceBoardModelLabel('["magpie","group/minimax"]')).toBe("magpie · minimax");
+    expect(formatWorkspaceBoardModelLabel("gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
   });
 });
