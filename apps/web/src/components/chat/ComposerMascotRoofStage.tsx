@@ -680,6 +680,16 @@ export function ComposerMascotRoofStage({
     }
   };
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- clears pending pet-active timer on unmount
+  useEffect(() => {
+    return () => {
+      if (petTimerRef.current !== null) {
+        window.clearTimeout(petTimerRef.current);
+        petTimerRef.current = null;
+      }
+    };
+  }, []);
+
   if (!stageEnabled || !loadedAtlas) {
     return null;
   }
@@ -696,16 +706,6 @@ export function ComposerMascotRoofStage({
       : renderSpec.posture === "sleep"
         ? "2%"
         : "0%";
-
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- clears pending pet-active timer on unmount
-  useEffect(() => {
-    return () => {
-      if (petTimerRef.current !== null) {
-        window.clearTimeout(petTimerRef.current);
-        petTimerRef.current = null;
-      }
-    };
-  }, []);
 
   const triggerPet = () => {
     setIsSleeping(false);

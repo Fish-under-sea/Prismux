@@ -373,7 +373,7 @@ export function apply(ctx: PluginContext & DeclarativePanelRegistrar): void {
       {
         schemaVersion: 1,
         ui: "components",
-        title: "Composer Pixel Mascots",
+        title: "灵檐像素伴宠",
         atoms: [
           {
             key: "enabled",
@@ -389,8 +389,8 @@ export function apply(ctx: PluginContext & DeclarativePanelRegistrar): void {
           },
         ],
         actions: [
-          { id: "reset_position", label: "Reset roof position" },
-          { id: "follow_harness", label: "Follow active Harness (Auto)" },
+          { id: "reset_position", label: "重置屋檐位置" },
+          { id: "follow_harness", label: "自动跟随当前智能体" },
         ],
         root: {
           type: "Stack",
@@ -401,7 +401,7 @@ export function apply(ctx: PluginContext & DeclarativePanelRegistrar): void {
             {
               type: "Card",
               id: "summary-card",
-              title: "Harness Mascot Pack",
+              title: "智能体像素伴宠图鉴",
               children: [
                 {
                   type: "Stack",
@@ -412,18 +412,18 @@ export function apply(ctx: PluginContext & DeclarativePanelRegistrar): void {
                     {
                       type: "Text",
                       id: "ready-text",
-                      content: `Ready Harnesses: ${readyList || "None"}`,
+                      content: `已就绪智能体：${readyList || "无"}`,
                     },
                     {
                       type: "Text",
                       id: "pending-text",
-                      content: `Pending Harnesses (auto-fallback): ${pendingList || "None"}`,
+                      content: `待补充智能体（自动回退）：${pendingList || "无"}`,
                       tone: "muted",
                     },
                     {
                       type: "Badge",
                       id: "token-badge",
-                      label: "0 Token · Harness-Only Switching",
+                      label: "0 Token · 仅随智能体切换",
                       variant: "success",
                     },
                   ],
@@ -439,26 +439,26 @@ export function apply(ctx: PluginContext & DeclarativePanelRegistrar): void {
                 {
                   type: "Switch",
                   id: "enabled-switch",
-                  label: "Show mascot on composer roof",
+                  label: "在输入框屋檐显示伴宠",
                   atomKey: "enabled",
                 },
                 {
                   type: "Switch",
                   id: "peek-switch",
-                  label: "Peek-first idle posture",
+                  label: "空闲时默认探头姿态",
                   atomKey: "peekFirst",
                 },
                 {
                   type: "Button",
                   id: "reset-btn",
-                  label: "Reset horizontal position",
+                  label: "重置横向位置",
                   actionId: "reset_position",
                   variant: "secondary",
                 },
                 {
                   type: "Button",
                   id: "follow-harness-btn",
-                  label: "Follow active Harness (Auto)",
+                  label: "自动跟随当前智能体",
                   actionId: "follow_harness",
                   variant: "secondary",
                 },

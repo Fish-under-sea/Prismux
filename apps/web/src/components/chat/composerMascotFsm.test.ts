@@ -1,3 +1,7 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- unit test reads local component source to guard Rules-of-Hooks ordering
+import { readFileSync } from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- unit test resolves sibling component source path
+import { resolve } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -123,5 +127,14 @@ describe("composerMascotFsm", () => {
     expect(clampMascotPositionRatio(-0.5)).toBe(MASCOT_MIN_POSITION_RATIO);
     expect(clampMascotPositionRatio(0.99)).toBe(MASCOT_MAX_POSITION_RATIO);
     expect(clampMascotPositionRatio(0.42)).toBe(0.42);
+  });
+
+  it("never calls React hooks after the early null return in ComposerMascotRoofStage (prevents React #310 on plugin install)", () => {
+    const src = readFileSync(resolve(import.meta.dirname, "ComposerMascotRoofStage.tsx"), "utf8");
+    const earlyReturnMarker = "if (!stageEnabled || !loadedAtlas) {\n    return null;\n  }";
+    const earlyReturnIdx = src.replace(/\r\n/g, "\n").indexOf(earlyReturnMarker);
+    expect(earlyReturnIdx).toBeGreaterThan(0);
+    const afterEarlyReturn = src.replace(/\r\n/g, "\n").slice(earlyReturnIdx);
+    expect(afterEarlyReturn).not.toMatch(/\buse(?:Effect|State|Ref|Memo|Callback|SyncExternalStore|LayoutEffect)\s*\(/);
   });
 });

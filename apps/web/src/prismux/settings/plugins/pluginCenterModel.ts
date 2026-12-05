@@ -237,10 +237,18 @@ export interface GroupVisibilityResult<T> {
 
 export const OFFICIAL_TITLE_MAP: Readonly<Record<string, string>> = {
   qq: "QQ 主秘书与群聊隔离插件",
+  "composer-mascots": "灵檐像素伴宠",
+};
+
+export const OFFICIAL_DESCRIPTION_MAP: Readonly<Record<string, string>> = {
+  qq: "官方 OneBot v11 桥接插件：支持私聊直连主秘书、群聊物理隔离陪聊与本机/远端多模式接入。",
+  "composer-mascots":
+    "官方输入框屋檐像素伴宠包：内置 9 大智能体专属像素立绘与状态机，支持随当前智能体自动切换、右键选宠与交互抚摸，对模型 0 Token 开销。",
 };
 
 const OFFICIAL_CATEGORY_MAP: Readonly<Record<string, PluginAssignedCategory>> = {
   qq: "communication",
+  "composer-mascots": "pet",
 };
 
 const OFFICIAL_CONTRIBUTIONS_MAP: Readonly<Record<string, PluginCapabilityContributions>> = {
@@ -249,6 +257,16 @@ const OFFICIAL_CONTRIBUTIONS_MAP: Readonly<Record<string, PluginCapabilityContri
     commands: ["qq.send-test", "qq.reconnect-onebot"],
     hooks: ["Notification", "Stop"],
     routes: ["POST /plugins/qq/onebot/webhook", "GET /plugins/qq/status"],
+  },
+  "composer-mascots": {
+    panels: ["composer-mascots-panel（灵檐像素伴宠控制台）"],
+    commands: [],
+    hooks: [],
+    routes: [
+      "GET /plugins/composer-mascots/manifest",
+      "GET /plugins/composer-mascots/atlas",
+      "POST /plugins/composer-mascots/config",
+    ],
   },
 };
 
@@ -964,7 +982,7 @@ export function mergePluginCenterItems(
       ...(previousVersion !== undefined && previousVersion !== installedVersion
         ? { previousVersion }
         : {}),
-      description: cat.description || inst?.description || "",
+      description: OFFICIAL_DESCRIPTION_MAP[cat.id] ?? (cat.description || inst?.description || ""),
       enginesPrismux: cat.enginesPrismux,
       realms,
       permissions,
@@ -998,7 +1016,7 @@ export function mergePluginCenterItems(
     const category = resolvePluginCategory({
       id: inst.id,
       packageName: inst.packageName,
-      description: inst.description,
+      description: OFFICIAL_DESCRIPTION_MAP[inst.id] ?? inst.description,
       category: inst.category,
       permissions: inst.permissions,
     });
@@ -1016,7 +1034,7 @@ export function mergePluginCenterItems(
       ...(previousVersion !== undefined && previousVersion !== inst.version
         ? { previousVersion }
         : {}),
-      description: inst.description,
+      description: OFFICIAL_DESCRIPTION_MAP[inst.id] ?? inst.description,
       enginesPrismux: inst.enginesPrismux,
       realms: inst.realms,
       permissions: inst.permissions,
