@@ -51,11 +51,11 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build official plugin dependencies and plugins
-        run: pnpm --filter @prismux/protocol --filter @prismux/plugin-qq build
+        run: pnpm --filter @prismux/protocol --filter @prismux/plugin-qq --filter @prismux/plugin-composer-mascots build
 
       - name: Pack deterministic .wb-plugin archives
         run: |
-          for id in qq; do
+          for id in qq composer-mascots; do
             node scripts/pack-plugin.ts --plugin "plugins-official/plugin-${id}" --out ".work/release-out"
           done
 
@@ -81,7 +81,7 @@ jobs:
             }
           ")
           echo "Resolved npm dist-tag: ${DIST_TAG}"
-          for id in qq; do
+          for id in qq composer-mascots; do
             PKG_DIR=".work/npm-packages/${id}"
             PKG_NAME=$(node -e "console.log(JSON.parse(require('fs').readFileSync('${PKG_DIR}/package.json', 'utf8')).name)")
             PKG_VERSION=$(node -e "console.log(JSON.parse(require('fs').readFileSync('${PKG_DIR}/package.json', 'utf8')).version)")

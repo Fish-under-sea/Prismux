@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 export const OFFICIAL_PLUGIN_IDS = [
   'qq',
+  'composer-mascots',
 ] as const;
 
 export const RELEASE_CATALOG_FILENAME = 'prismux-plugins-official.json' as const;
@@ -28,6 +29,7 @@ export function formatPluginsSumsFilename(version: string): string {
 const FORBIDDEN_STAGE_SEGMENTS = [
   'plugins-official',
   'plugin-qq',
+  'plugin-composer-mascots',
   'plugin-pet',
   'plugin-ssh',
 ];

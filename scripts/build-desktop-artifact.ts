@@ -1199,7 +1199,7 @@ export const WINDOWS_SEVEN_ZIP_MIN_BYTES = 100_000;
 export const WINDOWS_SEVEN_ZIP_MAX_BYTES = 20 * 1024 * 1024;
 export const WINDOWS_SQLITE_VEC_MIN_BYTES = 50_000;
 export const WINDOWS_SQLITE_VEC_MAX_BYTES = 20 * 1024 * 1024;
-export const PRISMUX_OFFICIAL_PLUGIN_DIRS = ["plugin-qq"] as const;
+export const PRISMUX_OFFICIAL_PLUGIN_DIRS = ["plugin-qq", "plugin-composer-mascots"] as const;
 export const WINDOWS_TOOLS_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/tools",
