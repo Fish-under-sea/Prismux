@@ -15,7 +15,7 @@ Prismux 插件生态运行在 `@prismux/cordis-kernel`（Cordis 时空可逆双�
    - 宿主通过 `CordisPluginHost.mountPlugin()` 为每个插件创建独立的 `ReversibleEffectScope`。
    - 插件注册的路由、钩子、声明式面板、样式、定时器及自定义 `ctx.effect()` 清理函数均挂入该作用域；当插件停用、卸载或 `apply(ctx)` 抛错回滚时，内核按 **LIFO（后进先出）** 顺序原子释放全部资源，确保零残留监听与状态泄漏。
 3. **官方插件零预装与托管单写锁（`distribution: "managed"`）**：
-   - Prismux 主程序与安装包**默认不预装任何官方插件**（当前活跃官方插件仅 `qq`；原 `pet`、`ssh`、`fishdock-hook` 插件已停用并移除）。
+   - Prismux 主程序与安装包**默认不预装任何官方插件**（当前活跃官方插件为 `qq` 与 `composer-mascots`；原 `pet`、`ssh`、`fishdock-hook` 插件已停用并移除）。
    - 所有通过官方目录、社区 npm 或本地 `.wb-plugin` 安装的插件均自动写入 `.prismux-install.json` 并锁定 `"distribution": "managed"`。受管插件严禁在运行时应用内热自更（内核会抛出 `ManagedPluginSelfUpdateError`），升级与回滚（默认最多保留 3 份 `.snapshots` 快照）统一由宿主插件中心原子替换目录。
 4. **视觉层对模型 0 Token 红线**：
    - 纯宿主视觉、通知或配置插件必须声明 `"modelVisible": false`，不得向任何大模型或 Coding Agent 注入 Tool Schema 或 System Prompt。
@@ -42,7 +42,7 @@ prismux-plugin-example/
 | 字段 | 要求 | 说明 |
 | :--- | :--- | :--- |
 | `name` | 社区插件使用 `prismux-plugin-<name>` | 官方插件保留 `@prismux/plugin-<id>` 作用域；第三方社区插件统一使用 `prismux-plugin-` 前缀 |
-| `version` | 严格 SemVer 2.0 | 须与 `plugin.manifest.json` 中的 `version` 保持一致（如 `0.1.0`、`0.2.8-rc.3`） |
+| `version` | 严格 SemVer 2.0 | 须与 `plugin.manifest.json` 中的 `version` 保持一致（如 `0.1.0`、`0.3.8-rc.2`） |
 | `type` | 必须为 `"module"` | 守护进程通过原生 ESM `import()` 动态加载插件入口 |
 | `engines.prismux` | **必填顶层字段** | 宿主内核直接解析顶层 `engines.prismux` SemVer 范围，**绝不回退读取 `peerDependencies`** |
 | `exports` / `main` | 指向包内编译后 JS 文件 | 守护进程加载顺序：`exports["./daemon"]` → `exports["."]`（字符串或 `{ import }`）→ `main`，禁止越界跳出插件目录 |
@@ -50,7 +50,7 @@ prismux-plugin-example/
 | `keywords` | 推荐包含 `"prismux-plugin"` | 便于社区检索与 GitHub Topic `prismux-plugin` 对齐 |
 
 > [!IMPORTANT]
-> **关于 `engines.prismux` 与预发布版本兼容**：Prismux 当前处于 `0.2.x-rc.*` 预发布阶段。依据 `@prismux/cordis-kernel` 的 SemVer 引擎规则，当范围下界包含预发布标记（如 `>=0.1.0-0 <2.0.0`）时，可同时匹配 `0.2.8-rc.3` 等预发布宿主与后续 `0.2.x` / `1.x` 正式版；若只写 `^0.1.0`，则不会匹配 `0.2.x-rc.*` 预发布宿主。建议统一声明：
+> **关于 `engines.prismux` 与预发布版本兼容**：Prismux 当前处于 `0.3.x-rc.*` 预发布阶段。依据 `@prismux/cordis-kernel` 的 SemVer 引擎规则，当范围下界包含预发布标记（如 `>=0.1.0-0 <2.0.0`）时，可同时匹配 `0.3.8-rc.2` 等预发布宿主与后续 `0.3.x` / `1.x` 正式版；若只写 `^0.1.0`，则不会匹配 `0.3.x-rc.*` 预发布宿主。建议统一声明：
 >
 > ```json
 > "engines": {
@@ -449,5 +449,6 @@ export function apply(ctx: PluginContext): void {
 ## 7. 官方参考范例与扩展阅读
 
 - **双域 + 凭据隔离 + 宿主桥接 + `settingsEntry` + 路由 + Hook 完整范例**：[`plugins-official/plugin-qq`](../../plugins-official/plugin-qq/src/index.ts)（三模式 OneBot v11 私聊主秘书与群聊硬隔离桥接插件）
+- **0 Token 视觉挂件 + 声明式面板范例**：[`plugins-official/plugin-composer-mascots`](../../plugins-official/plugin-composer-mascots/src/index.ts)（灵檐像素伴宠：9/9 Harness 透明精灵图集与屋顶槽扩展）
 - **官方 Hook 钩子与浅色 / 深色 / 液态玻璃主题样式参考**：[`docs/plugins/official-hooks-and-theme-tokens.md`](./official-hooks-and-theme-tokens.md)
 - **官方插件索引清单**：[`plugins-official/catalog/official.json`](../../plugins-official/catalog/official.json)

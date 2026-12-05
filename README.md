@@ -295,7 +295,7 @@ prismux/
 2. **严禁混入已砍掉的 4 项冗余模块（保留原生轻量线程归档与 Orca 轻量工作区 / 任务视图）**：禁止实现脱离会话体系的重型项目看板（Task Board）、AgentTeam DAG、Skill Lens、Visual Companion 及自建重型会话归档系统，统一由五大内化原语替代；原生轻量 `/settings/archived` 与 Orca 轻量工作区板 / 任务面板按项目决策予以保留。
 3. **内生单文件记忆中枢与物理防泄密**：记忆引擎固定为 `~/.prismux/data/memory.db`（SQLite WAL + FTS5 + `sqlite-vec`），零 PostgreSQL / Qdrant / MinIO / Obsidian 客户端依赖；查询层强制绑定 `_callerScope` 物理隔离。
 4. **全代理原生 CLI 身份、Antigravity 纯官方合规与统一订阅编排护栏**：严禁覆写上游 CLI 原生身份请求头或环境变量；Antigravity 严格且唯一通过官方 `agy` CLI / `agy acp` 接入，零凭据窃读与私密端点；`PrismuxProviderProbeService` + `SubscriptionOrchestrationGuard` 统一识别鉴权模式并对 `subscription_oauth` 跨代理编排执行免责门禁拦截（个人 AGY 无人值守路径永久硬拦截）。
-5. **官方独立插件默认绝不预装**：活跃官方插件 `qq` 作为独立包存放于 `plugins-official/`，主程序与安装包均不含插件包，按需从市场安装（原 `pet`、`ssh`、`fishdock-hook` 已停用并移除）。
+5. **官方独立插件默认绝不预装**：活跃官方插件（`qq`、`composer-mascots`）作为独立包存放于 `plugins-official/`，主程序与安装包均不含插件包，按需从市场安装（原 `pet`、`ssh`、`fishdock-hook` 已停用并移除）。
 6. **视觉层对模型 0 Token 开销与强制设计规范**：壁纸、8 分区 360° Fresnel 液态玻璃、6 款诗意基底、24 小时动态天穹、模型识别动态思考条、字体调色、系统音频律动与安装引导均不向任何大模型注入工具定义或提示词。
 
 </details>
