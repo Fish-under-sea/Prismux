@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.1.0",
+  "defaultHarnessId": "claude-code",
+  "atlasSpec": {
+    "frameWidth": 80,
+    "frameHeight": 80,
+    "cols": 4,
+    "rows": 9,
+    "defaultMode": "peek-first",
+    "rowsByState": {
+      "idle_stand": 0,
+      "typing_stand": 1,
+      "working": 2,
+      "waiting": 3,
+      "celebrate": 4,
+      "error": 5,
+      "sleep": 6,
+      "peek": 7,
+      "pet": 8
+    }
+  },
+  "mascots": [
+    {
+      "harnessId": "claude-code",
+      "displayName": "Claude Code",
+      "accentColor": "#D97757",
+      "atlasFile": "claude-code.png"
+    },
+    {
+      "harnessId": "antigravity",
+      "displayName": "Antigravity",
+      "accentColor": "#5B8CFF",
+      "atlasFile": "antigravity.png"
+    },
+    {
+      "harnessId": "codex",
+      "displayName": "Codex",
+      "accentColor": "#10A37F",
+      "atlasFile": "codex.png"
+    },
+    {
+      "harnessId": "dsh",
+      "displayName": "DSH",
+      "accentColor": "#3B82F6",
+      "atlasFile": "dsh.png"
+    },
+    {
+      "harnessId": "pi",
+      "displayName": "Pi",
+      "accentColor": "#A855F7",
+      "atlasFile": "pi.png"
+    },
+    {
+      "harnessId": "zcode",
+      "displayName": "ZCode",
+      "accentColor": "#06B6D4",
+      "atlasFile": "zcode.png"
+    },
+    {
+      "harnessId": "qoder",
+      "displayName": "Qoder",
+      "accentColor": "#22C55E",
+      "atlasFile": "qoder.png"
+    },
+    {
+      "harnessId": "grokbuild",
+      "displayName": "Grok Build",
+      "accentColor": "#F97316",
+      "atlasFile": "grokbuild.png"
+    },
+    {
+      "harnessId": "minimax",
+      "displayName": "MiniMax",
+      "accentColor": "#F43F5E",
+      "atlasFile": "minimax.png"
+    }
+  ]
+}

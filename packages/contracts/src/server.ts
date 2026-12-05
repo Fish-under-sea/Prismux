@@ -235,6 +235,12 @@ export const ServerProvider = Schema.Struct({
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,
+  /**
+   * Authoritative Harness identity (e.g. `claude-code`, `codex`, `antigravity`, `dsh`,
+   * `pi`, `zcode`, `qoder`, `grokbuild`). Resolved purely from driver/ACP identity,
+   * never from selected model names or user display aliases.
+   */
+  canonicalHarnessId: Schema.optionalKey(TrimmedNonEmptyString),
   displayName: Schema.optional(TrimmedNonEmptyString),
   accentColor: Schema.optional(TrimmedNonEmptyString),
   // Validate driver-supplied remote icons against the driver's trusted origin.

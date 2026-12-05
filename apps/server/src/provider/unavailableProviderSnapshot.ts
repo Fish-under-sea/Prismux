@@ -1,5 +1,6 @@
 import {
   ProviderDriverKind,
+  resolveCanonicalHarnessIdFromDriver,
   type ProviderInstanceId,
   type ServerProvider,
 } from "@prismux/core-contracts";
@@ -41,14 +42,18 @@ export const buildUnavailableProviderSnapshot = Effect.fn(
     },
   });
 
+  const driver =
+    typeof input.driverKind === "string"
+      ? ProviderDriverKind.make(input.driverKind)
+      : input.driverKind;
+  const canonicalHarnessId = resolveCanonicalHarnessIdFromDriver(driver);
+
   return {
     ...base,
     instanceId: input.instanceId,
     ...(input.accentColor ? { accentColor: input.accentColor } : {}),
-    driver:
-      typeof input.driverKind === "string"
-        ? ProviderDriverKind.make(input.driverKind)
-        : input.driverKind,
+    driver,
+    ...(canonicalHarnessId ? { canonicalHarnessId } : {}),
     availability: "unavailable",
     unavailableReason: input.reason,
   };

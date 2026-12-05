@@ -577,10 +577,10 @@ describe('release-and-npm-packages', () => {
       outDir: unscopedOut,
       version,
     });
-    assert.equal(unscopedBuilt.length, 1);
+    assert.equal(unscopedBuilt.length, OFFICIAL_PLUGIN_IDS.length);
     assert.deepEqual(
       unscopedBuilt.map((b) => b.packageName),
-      ['prismux-plugin-qq'],
+      OFFICIAL_PLUGIN_IDS.map((id) => formatNpmPluginPackageName(id)),
     );
 
     const scopedBuilt = buildNpmPluginPackages({
@@ -1148,11 +1148,13 @@ describe('build-prismux-desktop and release-all (v0.1.0-alpha.1)', () => {
     });
 
     assert.equal(releaseRes.version, version);
-    assert.equal(releaseRes.plugins.length, 1);
-    assert.equal(releaseRes.unscopedNpmPackages.length, 1);
-    assert.equal(releaseRes.scopedNpmPackages.length, 1);
-    assert.ok(existsSync(join(outDir, 'plugins', `prismux-plugin-qq-${version}.wb-plugin`)));
-    assert.equal(existsSync(join(outDir, 'plugins', `prismux-plugin-qq-${version}.sha256`)), false);
+    assert.equal(releaseRes.plugins.length, OFFICIAL_PLUGIN_IDS.length);
+    assert.equal(releaseRes.unscopedNpmPackages.length, OFFICIAL_PLUGIN_IDS.length);
+    assert.equal(releaseRes.scopedNpmPackages.length, OFFICIAL_PLUGIN_IDS.length);
+    for (const id of OFFICIAL_PLUGIN_IDS) {
+      assert.ok(existsSync(join(outDir, 'plugins', `prismux-plugin-${id}-${version}.wb-plugin`)));
+      assert.equal(existsSync(join(outDir, 'plugins', `prismux-plugin-${id}-${version}.sha256`)), false);
+    }
     assert.ok(existsSync(join(outDir, RELEASE_CATALOG_FILENAME)));
     assert.ok(existsSync(releaseRes.sumsPath));
     assert.ok(existsSync(releaseRes.pluginsSumsPath));
