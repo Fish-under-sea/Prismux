@@ -470,7 +470,6 @@ function FloatingWindowCard({ win, isTopmost, hostProps }: FloatingWindowCardPro
       data-floating-window-active={isTopmost ? "true" : "false"}
       data-floating-window-maximized={win.maximized ? "true" : "false"}
       data-pmx-glass-zone="overlays"
-      data-pmx-overlay-shell="true"
       onPointerDown={() => focusWindow(win.id)}
       style={{
         position: "fixed",
@@ -479,18 +478,12 @@ function FloatingWindowCard({ win, isTopmost, hostProps }: FloatingWindowCardPro
         width: `${win.rect.width}px`,
         height: `${win.rect.height}px`,
         zIndex: win.zIndex,
-        background: "var(--pmx-glass-zone-overlays-bg, var(--popover, rgba(22, 23, 28, 0.94)))",
-        backdropFilter:
-          "blur(var(--pmx-glass-zone-overlays-blur, 28px)) saturate(var(--pmx-glass-zone-overlays-saturation, 1.45))",
-        WebkitBackdropFilter:
-          "blur(var(--pmx-glass-zone-overlays-blur, 28px)) saturate(var(--pmx-glass-zone-overlays-saturation, 1.45))",
-        boxShadow: isTopmost
-          ? "0 24px 64px -16px rgba(0, 0, 0, 0.58), 0 0 0 1px color-mix(in srgb, var(--pmx-accent, var(--primary)) 24%, transparent)"
-          : "0 16px 42px -16px rgba(0, 0, 0, 0.42)",
       }}
       className={cn(
-        "pointer-events-auto flex flex-col overflow-hidden rounded-2xl border text-foreground transition-shadow duration-150",
-        isTopmost ? "border-primary/40" : "border-border/70",
+        "pointer-events-auto flex flex-col overflow-hidden rounded-2xl border bg-popover bg-clip-padding text-popover-foreground transition-shadow duration-150 [-webkit-app-region:no-drag]",
+        isTopmost
+          ? "border-primary/40 shadow-[0_20px_54px_-16px_rgba(15,23,42,0.28)] dark:shadow-[0_24px_64px_-16px_rgba(0,0,0,0.62)]"
+          : "border-border/80 shadow-[0_14px_38px_-14px_rgba(15,23,42,0.20)] dark:shadow-[0_16px_42px_-16px_rgba(0,0,0,0.46)]",
       )}
     >
       {/* Titlebar (draggable with Pointer Capture, double-click to maximize/restore) */}
@@ -669,14 +662,7 @@ export function FloatingResourceWindowHost(props: FloatingResourceWindowHostProp
               key={win.id}
               data-floating-minimized-pill={win.id}
               data-pmx-glass-zone="overlays"
-              data-pmx-overlay-shell="true"
-              style={{
-                background:
-                  "var(--pmx-glass-zone-overlays-bg, var(--popover, rgba(22, 23, 28, 0.92)))",
-                backdropFilter: "blur(20px) saturate(1.4)",
-                WebkitBackdropFilter: "blur(20px) saturate(1.4)",
-              }}
-              className="flex items-center gap-1.5 rounded-full border border-border/70 py-1 pr-1.5 pl-2.5 text-xs text-foreground shadow-lg"
+              className="flex items-center gap-1.5 rounded-full border border-border/80 bg-popover bg-clip-padding py-1 pr-1.5 pl-2.5 text-xs text-popover-foreground shadow-lg [-webkit-app-region:no-drag]"
             >
               <button
                 type="button"

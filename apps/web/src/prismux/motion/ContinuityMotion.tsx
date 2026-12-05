@@ -209,7 +209,7 @@ export function ContinuityPillGroup<T extends string>({
       aria-label={ariaLabel}
       data-slot="continuity-pill-group"
       className={cn(
-        "relative inline-flex max-w-full items-center gap-0.5 rounded-full border border-border/65 bg-muted/45 p-1 backdrop-blur-xs",
+        "relative inline-flex max-w-full items-center gap-0.5 rounded-full border border-border/65 bg-muted/55 p-1",
         fullWidth && "flex w-full",
         className,
       )}

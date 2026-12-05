@@ -29,10 +29,9 @@ import {
 } from "./DshSearchBlocks.logic";
 
 const DSH_CARD_CHROME_CLASS = cn(
-  "mt-1 mb-1 ml-1 overflow-hidden rounded-lg border border-border/50 bg-background/80 text-foreground shadow-xs backdrop-blur-md",
-  "[[data-pmx-glass='1']_&]:border-foreground/15 [[data-pmx-glass='1']_&]:bg-card/72",
+  "mt-1 mb-1 ml-1 overflow-hidden rounded-lg border border-border/55 bg-card/88 text-foreground shadow-xs",
+  "[[data-pmx-glass='1']_&]:border-foreground/15 [[data-pmx-glass='1']_&]:bg-card/76",
   "[[data-pmx-glass='1']_&]:shadow-sm [[data-pmx-glass='1']_&]:ring-1 [[data-pmx-glass='1']_&]:ring-inset [[data-pmx-glass='1']_&]:ring-foreground/10",
-  "[[data-pmx-glass='1']_&]:backdrop-blur-xl",
 );
 
 const DSH_CARD_HEADER_CLASS = cn(

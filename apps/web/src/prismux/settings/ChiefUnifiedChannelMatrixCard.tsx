@@ -288,7 +288,7 @@ export const ChiefUnifiedChannelMatrixCard = memo(function ChiefUnifiedChannelMa
   return (
     <div
       data-testid="chief-unified-channel-matrix"
-      className="space-y-4 rounded-2xl border border-border/65 bg-card/55 p-4 backdrop-blur-sm"
+      className="space-y-4 rounded-2xl border border-border/65 bg-card/72 p-4"
     >
       {/* Header Row with Primary Workspace Entry CTA */}
       <div className="flex flex-wrap items-center justify-between gap-3">

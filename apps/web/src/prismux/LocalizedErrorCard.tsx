@@ -203,7 +203,7 @@ export const LocalizedErrorCard = memo(function LocalizedErrorCard(
           <div className="min-h-0 overflow-hidden">
             <pre
               data-localized-error-raw="1"
-              className="mt-1 max-h-56 overflow-auto rounded-lg border border-border/80 bg-background/85 px-2.5 py-2 font-mono text-2xs leading-relaxed text-foreground select-text whitespace-pre-wrap break-words [[data-pmx-glass='1']_&]:border-foreground/15 [[data-pmx-glass='1']_&]:bg-card/80 [[data-pmx-glass='1']_&]:backdrop-blur-md"
+              className="mt-1 max-h-56 overflow-auto rounded-lg border border-border/80 bg-background/88 px-2.5 py-2 font-mono text-2xs leading-relaxed text-foreground select-text whitespace-pre-wrap break-words [[data-pmx-glass='1']_&]:border-foreground/15 [[data-pmx-glass='1']_&]:bg-card/86"
             >
               {diagnosed.formattedRawError}
             </pre>

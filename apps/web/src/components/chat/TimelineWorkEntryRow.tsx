@@ -1913,10 +1913,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       >
         <div
           className={cn(
-            "ms-7 mt-1 mb-1 rounded-lg border px-3 py-2 shadow-xs backdrop-blur-md",
+            "ms-7 mt-1 mb-1 rounded-lg border px-3 py-2 shadow-xs",
             warning
-              ? "border-warning/35 bg-warning/10 [[data-pmx-glass='1']_&]:border-warning/40 [[data-pmx-glass='1']_&]:bg-card/78 [[data-pmx-glass='1']_&]:backdrop-blur-xl"
-              : "border-error/35 bg-error/8 [[data-pmx-glass='1']_&]:border-error/40 [[data-pmx-glass='1']_&]:bg-card/78 [[data-pmx-glass='1']_&]:backdrop-blur-xl",
+              ? "border-warning/35 bg-warning/10 [[data-pmx-glass='1']_&]:border-warning/40 [[data-pmx-glass='1']_&]:bg-card/84"
+              : "border-error/35 bg-error/8 [[data-pmx-glass='1']_&]:border-error/40 [[data-pmx-glass='1']_&]:bg-card/84",
           )}
         >
           <LocalizedErrorCard

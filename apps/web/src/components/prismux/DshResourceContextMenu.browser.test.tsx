@@ -103,6 +103,10 @@ describe("DshResourceContextMenu", () => {
 
     const menu = document.querySelector('[data-dsh-context-menu="true"]')!;
     expect(menu).not.toBeNull();
+    // Must use unified overlays glass zone WITHOUT data-pmx-overlay-shell (which strips bg/blur to transparent!)
+    expect(menu.getAttribute("data-pmx-glass-zone")).toBe("overlays");
+    expect(menu.getAttribute("data-slot")).toBe("menu-popup");
+    expect(menu.hasAttribute("data-pmx-overlay-shell")).toBe(false);
     const items = [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')];
     expect(items.map((el) => el.dataset.dshMenuItem)).toEqual([
       "open-sidebar",
@@ -127,6 +131,9 @@ describe("DshResourceContextMenu", () => {
     await userEvent.hover(openWithButton);
     const submenu = document.querySelector('[data-dsh-context-submenu="open-with"]')!;
     expect(submenu).not.toBeNull();
+    expect(submenu.getAttribute("data-pmx-glass-zone")).toBe("overlays");
+    expect(submenu.getAttribute("data-slot")).toBe("menu-popup");
+    expect(submenu.hasAttribute("data-pmx-overlay-shell")).toBe(false);
     const notepadItem = submenu.querySelector<HTMLButtonElement>(
       '[data-dsh-submenu-item="app:C:\\\\Windows\\\\notepad.exe"]',
     )!;

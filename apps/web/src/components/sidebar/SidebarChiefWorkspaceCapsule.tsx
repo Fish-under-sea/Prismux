@@ -152,7 +152,11 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
       try {
         const res = await daemon.requestJson<unknown>("/v1/chief/status");
         const parsed = normalizeStatusPayload(res);
-        if (parsed) setStatus(parsed);
+        if (parsed) {
+          setStatus((prev) =>
+            prev && JSON.stringify(prev) === JSON.stringify(parsed) ? prev : parsed,
+          );
+        }
       } catch {
         // Daemon may still be starting; keep last known snapshot gracefully.
       } finally {
@@ -188,8 +192,9 @@ export const SidebarChiefWorkspaceCapsule = memo(function SidebarChiefWorkspaceC
     window.addEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
     window.addEventListener("prismux:qq-config-updated", handleQqUpdated);
     const timer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       void fetchStatus();
-    }, 15_000);
+    }, 25_000);
     return () => {
       window.removeEventListener(CHIEF_SLOT_UPDATED_EVENT, handleChiefUpdated);
       window.removeEventListener("prismux:qq-config-updated", handleQqUpdated);

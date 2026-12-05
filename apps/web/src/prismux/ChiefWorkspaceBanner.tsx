@@ -149,7 +149,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
           res?.qqPrivateConnected === true || res?.channels?.qqPrivateConnected === true;
         const qqOwnerBound =
           qqConnected || res?.qqOwnerBound === true || res?.channels?.qqDmBound === true;
-        setState({
+        const nextSnapshot: ChiefBannerState = {
           enabled: res?.enabled !== false,
           secretaryName: (res?.secretaryName ?? slot?.secretaryName)?.trim() || "主秘书",
           provider: res?.activeProvider || slot?.activeProvider || slot?.provider || "codex",
@@ -180,6 +180,16 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
           pendingApprovalCount:
             typeof res?.pendingApprovalCount === "number" ? res.pendingApprovalCount : 0,
           updatedAt: typeof res?.updatedAt === "number" ? res.updatedAt : Date.now(),
+        };
+        setState((prev) => {
+          if (prev) {
+            const { updatedAt: _prevTs, ...prevCore } = prev;
+            const { updatedAt: _nextTs, ...nextCore } = nextSnapshot;
+            if (JSON.stringify(prevCore) === JSON.stringify(nextCore)) {
+              return prev;
+            }
+          }
+          return nextSnapshot;
         });
       } catch {
         // Non-fatal while daemon warms up.
@@ -229,7 +239,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
       if (document.visibilityState === "visible") {
         void loadStatus();
       }
-    }, 8_000);
+    }, 20_000);
     return () => {
       window.removeEventListener(CHIEF_SLOT_UPDATED_EVENT, onChiefUpdated);
       window.removeEventListener(PRISMUX_QQ_CONFIG_UPDATED_EVENT, onQqUpdated);
@@ -332,7 +342,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
       <div
         data-testid="chief-workspace-banner"
         className={cn(
-          "pmx-continuity-panel-enter-fade w-full max-w-5xl overflow-hidden rounded-2xl border border-border/65 bg-card/78 text-xs shadow-[0_6px_22px_rgba(0,0,0,0.14),inset_0_1px_0_rgba(255,255,255,0.09)] backdrop-blur-xl transition-[border-color,background-color] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]",
+          "pmx-continuity-panel-enter-fade w-full max-w-5xl overflow-hidden rounded-2xl border border-border/65 bg-card/88 text-xs shadow-[0_6px_22px_rgba(0,0,0,0.14),inset_0_1px_0_rgba(255,255,255,0.09)] transition-[border-color,background-color] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] [[data-pmx-glass='1']_&]:bg-card/76",
         )}
       >
         {/* Top Centered Compact Command Strip */}

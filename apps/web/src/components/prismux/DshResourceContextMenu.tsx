@@ -755,8 +755,8 @@ export function DshResourceContextMenu(props: DshResourceContextMenuProps) {
         aria-label={props.kind === "file" ? "文件操作菜单" : "网页链接菜单"}
         data-dsh-context-menu="true"
         data-dsh-context-menu-kind={props.kind}
+        data-slot="menu-popup"
         data-pmx-glass-zone="overlays"
-        data-pmx-overlay-shell="true"
         onKeyDown={(event) => handleMenuKeyDown(event, false)}
         onContextMenu={(event) => event.preventDefault()}
         style={{
@@ -764,16 +764,8 @@ export function DshResourceContextMenu(props: DshResourceContextMenuProps) {
           left: `${coords.x}px`,
           top: `${coords.y}px`,
           zIndex: 10020,
-          background:
-            "var(--pmx-glass-zone-overlays-bg, color-mix(in srgb, var(--popover, #18191e) 94%, transparent))",
-          backdropFilter:
-            "blur(var(--pmx-glass-zone-overlays-blur, 26px)) saturate(var(--pmx-glass-zone-overlays-saturation, 1.45))",
-          WebkitBackdropFilter:
-            "blur(var(--pmx-glass-zone-overlays-blur, 26px)) saturate(var(--pmx-glass-zone-overlays-saturation, 1.45))",
-          boxShadow:
-            "0 18px 48px -12px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.08) inset",
         }}
-        className="min-w-[216px] max-w-[304px] rounded-xl border border-border/75 p-1 text-popover-foreground outline-none"
+        className="min-w-[216px] max-w-[304px] overflow-hidden rounded-xl border border-border/85 bg-popover bg-clip-padding p-1 text-popover-foreground shadow-[0_14px_36px_-14px_rgba(15,23,42,0.22),0_2px_6px_-2px_rgba(15,23,42,0.08)] outline-none [-webkit-app-region:no-drag] dark:border-border/80 dark:shadow-[0_18px_46px_-14px_rgba(0,0,0,0.68),0_0_0_0.5px_rgba(255,255,255,0.08)_inset]"
       >
         {rows.map((row) => {
           const hasChildren = Boolean(row.children && row.children.length > 0);
@@ -843,8 +835,8 @@ export function DshResourceContextMenu(props: DshResourceContextMenuProps) {
           tabIndex={-1}
           aria-label="选择打开方式"
           data-dsh-context-submenu="open-with"
+          data-slot="menu-popup"
           data-pmx-glass-zone="overlays"
-          data-pmx-overlay-shell="true"
           onKeyDown={(event) => handleMenuKeyDown(event, true)}
           onContextMenu={(event) => event.preventDefault()}
           style={{
@@ -852,16 +844,8 @@ export function DshResourceContextMenu(props: DshResourceContextMenuProps) {
             left: `${submenuCoords?.x ?? coords.x + 220}px`,
             top: `${submenuCoords?.y ?? coords.y}px`,
             zIndex: 10021,
-            background:
-              "var(--pmx-glass-zone-overlays-bg, color-mix(in srgb, var(--popover, #18191e) 94%, transparent))",
-            backdropFilter:
-              "blur(var(--pmx-glass-zone-overlays-blur, 26px)) saturate(var(--pmx-glass-zone-overlays-saturation, 1.45))",
-            WebkitBackdropFilter:
-              "blur(var(--pmx-glass-zone-overlays-blur, 26px)) saturate(var(--pmx-glass-zone-overlays-saturation, 1.45))",
-            boxShadow:
-              "0 18px 48px -12px rgba(0, 0, 0, 0.52), 0 0 0 0.5px rgba(255, 255, 255, 0.08) inset",
           }}
-          className="min-w-[200px] max-w-[280px] rounded-xl border border-border/75 p-1 text-popover-foreground outline-none"
+          className="min-w-[200px] max-w-[280px] overflow-hidden rounded-xl border border-border/85 bg-popover bg-clip-padding p-1 text-popover-foreground shadow-[0_14px_36px_-14px_rgba(15,23,42,0.22),0_2px_6px_-2px_rgba(15,23,42,0.08)] outline-none [-webkit-app-region:no-drag] dark:border-border/80 dark:shadow-[0_18px_46px_-14px_rgba(0,0,0,0.68),0_0_0_0.5px_rgba(255,255,255,0.08)_inset]"
         >
           {openWithChildren.map((child) => (
             <button

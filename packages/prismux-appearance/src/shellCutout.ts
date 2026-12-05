@@ -770,6 +770,8 @@ export function installPrismuxShellCutout(
     }
   };
 
+  const trackedTransitionSelector = `[data-slot="sidebar-gap"], [data-slot="sidebar-container"], [data-slot="sidebar"], [data-preview-panel-mode="inline"], ${rightSelector}, ${stageSelector}, [data-pmx-stage-shell="1"]`;
+
   const isTrackedTransitionEvent = (event: unknown): boolean => {
     if (!event || typeof event !== 'object') return false;
     const evt = event as { propertyName?: unknown; target?: unknown };
@@ -778,14 +780,20 @@ export function installPrismuxShellCutout(
       return false;
     }
     const target = evt.target as Partial<ShellCutoutElementLike> | null | undefined;
-    if (!target || typeof target.closest !== 'function') return true;
-    // Track sidebar, right panel (normal or maximized), and stage frame layout transitions;
-    // skip unrelated inner micro-animations.
-    return Boolean(
-      target.closest(
-        `[data-slot="sidebar-gap"], [data-slot="sidebar-container"], [data-slot="sidebar"], [data-preview-panel-mode="inline"], ${rightSelector}, ${stageSelector}, [data-pmx-stage-shell="1"]`,
-      ),
-    );
+    if (!target) return false;
+    // Match ONLY the structural layout container itself (never descendant buttons/chevrons/pills
+    // inside sidebar or stage-frame that run transform/scale/rotate micro-animations on hover!).
+    if (typeof target.matches === 'function') {
+      try {
+        return target.matches(trackedTransitionSelector);
+      } catch {
+        return false;
+      }
+    }
+    if (typeof target.closest === 'function') {
+      return Boolean(target.closest(trackedTransitionSelector));
+    }
+    return true;
   };
 
   const handleTransitionStart = (event: unknown) => {
@@ -872,8 +880,15 @@ export function installPrismuxShellCutout(
         if (mutation.type !== 'childList') {
           continue;
         }
-        // Ignore streaming text/markdown/subtree mutations strictly inside inner stage / chat message streams.
+        // Fast-path skip streaming text/markdown/timeline mutations BEFORE any DOM traversal!
         const targetEl = target as Partial<ShellCutoutElementLike> | null;
+        if (
+          typeof targetEl?.closest === 'function' &&
+          Boolean(targetEl.closest(CHAT_STREAM_IGNORE_SELECTOR))
+        ) {
+          continue;
+        }
+        // Ignore non-structural subtree mutations strictly inside inner stage.
         let insideCachedStage = false;
         for (let i = 0; i < cachedStageEls.length; i += 1) {
           const stageEl = cachedStageEls[i]!;
@@ -902,12 +917,6 @@ export function installPrismuxShellCutout(
           if (!nestedStructural) {
             continue;
           }
-        }
-        if (
-          typeof targetEl?.closest === 'function' &&
-          Boolean(targetEl.closest(CHAT_STREAM_IGNORE_SELECTOR))
-        ) {
-          continue;
         }
 
         // Outside inner stage, only rescan when an added or removed Element matches/contains a structural cutout/sidebar boundary.

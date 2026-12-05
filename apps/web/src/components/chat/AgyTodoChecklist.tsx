@@ -24,10 +24,9 @@ const RING_RADIUS = 5.5;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 const AGY_CARD_SURFACE_CLASS = cn(
-  "rounded-xl border border-border/55 bg-card/68 text-foreground shadow-xs backdrop-blur-md",
-  "[[data-pmx-glass='1']_&]:border-foreground/15 [[data-pmx-glass='1']_&]:bg-card/60",
+  "rounded-xl border border-border/55 bg-card/88 text-foreground shadow-xs",
+  "[[data-pmx-glass='1']_&]:border-foreground/15 [[data-pmx-glass='1']_&]:bg-card/74",
   "[[data-pmx-glass='1']_&]:shadow-sm [[data-pmx-glass='1']_&]:ring-1 [[data-pmx-glass='1']_&]:ring-inset [[data-pmx-glass='1']_&]:ring-foreground/10",
-  "[[data-pmx-glass='1']_&]:backdrop-blur-xl",
 );
 
 /**
