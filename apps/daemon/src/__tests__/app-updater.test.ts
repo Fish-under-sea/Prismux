@@ -957,6 +957,9 @@ function writeChunkedBuffer(
   chunkSize: number,
   delayMs = 2
 ): void {
+  // Disable Nagle so each `write()` leaves as its own segment instead of being
+  // coalesced into large chunks that would make raw chunk-callback counts flaky.
+  res.socket?.setNoDelay(true);
   let offset = 0;
   const pushNext = () => {
     if (res.writableEnded || res.destroyed) return;
@@ -1307,7 +1310,10 @@ test("AppUpdater throttles high-frequency chunk SSE broadcasts while preserving 
         "content-type": "application/octet-stream",
         "content-range": `bytes 0-${fullPayload.length - 1}/${fullPayload.length}`
       });
-      writeChunkedBuffer(res, fullPayload, 1024, 0);
+      // delayMs=1 keeps every 1 KB chunk in its own event-loop turn: with
+      // setImmediate the socket coalesces them and the raw chunk count becomes
+      // host-speed dependent (e.g. ~140 instead of ~512 on loaded CI runners).
+      writeChunkedBuffer(res, fullPayload, 1024, 1);
       return;
     }
     res.statusCode = 404;
