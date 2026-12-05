@@ -1,20 +1,33 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { SqliteMemoryStore } from "@prismux/memory-core";
+import type { OutboundFileAttachment } from "@prismux/protocol";
 import { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import {
   ChiefIngressDispatcher,
   parseQqApprovalCommand,
 } from "../chief/ChiefIngressDispatcher.js";
 import { CoreChiefBridgeClient } from "../chief/CoreChiefBridgeClient.js";
+import {
+  renderOutboundEmailBody,
+  resolveOutboundEmailSubject,
+  stripQuotedEmailReply,
+} from "../chief/EmailGovernanceHelpers.js";
 import { GroupChatWorkerPool, sanitizeGroupOutput } from "../chief/GroupChatWorkerPool.js";
+import {
+  OutboundAttachmentSecurityError,
+  validateOutboundAttachments,
+} from "../chief/OutboundAttachmentGuard.js";
 import { QqGroupPolicyStore } from "../chief/QqGroupPolicyStore.js";
+import { PersistentPtyPool } from "../pty/PersistentPtyPool.js";
 import { AntigravityPolicyGuard } from "../security/AntigravityPolicyGuard.js";
 import { AntigravityPolicyStore } from "../security/AntigravityPolicyStore.js";
+import { DaemonRpcServer } from "../server/DaemonRpcServer.js";
 import { OvernightRouteService } from "../server/OvernightRoutes.js";
+import { PairingManager } from "../server/PairingManager.js";
 import { OvernightFactory } from "../workflows/OvernightFactory.js";
 
 function makeTempDir(prefix: string): string {
@@ -151,9 +164,10 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
       });
       const ownerElapsed = Date.now() - ownerStart;
 
-      // Owner lane MUST NOT wait for 120ms group pool!
+      // Owner lane MUST NOT wait for 120ms group pool, and Fast-Ack MUST stay silent (`reply: ""`)!
       assert.equal(slowRes.ok, true);
       assert.equal(slowRes.fastAck, true);
+      assert.equal(slowRes.reply, "");
       assert.equal(slowRes.threadId, "chief-main-1");
       assert.ok(ownerElapsed < 110, `Owner lane took too long (${ownerElapsed}ms), blocked by group pool!`);
 
@@ -526,6 +540,294 @@ describe("Chief v5 concurrency, Fast-Ack pushback, and QQ group anti-injection s
       assert.match(denyRes.reply, /已拒绝高危操作（#A102）/);
       assert.equal(approvalResponses[1]?.decision, "decline");
       assert.equal(dispatcher.listPendingApprovals().length, 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps steer interjections silent, exposes /queue & /stop controls, verifies GroupChatWorkerPool Stale-Cancel v2, EmailGovernance, OutboundAttachmentGuard & DaemonRpcServer wiring", async () => {
+    const dir = makeTempDir("pmx-chief-v5-m1567-");
+    try {
+      // 1. EmailGovernanceHelpers: quote stripping, clean subject, and Editorial HTML rendering
+      const stripped = stripQuotedEmailReply({
+        subject: "Re: 项目进度同步",
+        inReplyTo: "<orig-1@qq.com>",
+        textBody: "收到，下午 3 点前发我最新构建包。\n\n--- 原始邮件 ---\n发件人: boss@qq.com\n之前的长文内容...",
+      });
+      assert.equal(stripped.isReply, true);
+      assert.equal(stripped.strippedQuoted, true);
+      assert.equal(stripped.cleanBody, "收到，下午 3 点前发我最新构建包。");
+      assert.equal(resolveOutboundEmailSubject({ subject: "周报", inReplyTo: undefined }), "周报");
+      assert.equal(
+        resolveOutboundEmailSubject({ subject: "周报", inReplyTo: "<m1@qq.com>" }),
+        "Re: 周报",
+      );
+      const renderedEmail = renderOutboundEmailBody("你好主人！\n<<<MSG>>>\n已核对完成。", {
+        secretaryName: "区区",
+        subject: "周报",
+      });
+      assert.ok(!renderedEmail.text.includes("<<<MSG>>>"));
+      assert.ok(renderedEmail.html.includes("#F5F4F0"));
+
+      // 2. OutboundAttachmentGuard blocks sensitive files & QQ group attachments
+      const safeFile = join(dir, "report.txt");
+      const envFile = join(dir, ".env");
+      writeFileSync(safeFile, "hello prismux", "utf8");
+      writeFileSync(envFile, "SECRET=123", "utf8");
+
+      const okAtts = validateOutboundAttachments([{ path: safeFile }], { channel: "qq_private" });
+      assert.equal(okAtts.length, 1);
+      assert.equal(okAtts[0]?.name, "report.txt");
+      assert.throws(
+        () => validateOutboundAttachments([{ path: envFile }], { channel: "qq_private" }),
+        (err: unknown) =>
+          err instanceof OutboundAttachmentSecurityError &&
+          err.code === "ATTACHMENT_SENSITIVE_BLOCKED" &&
+          err.statusCode === 403,
+      );
+      assert.throws(
+        () => validateOutboundAttachments([{ path: safeFile }], { channel: "qq_group" }),
+        (err: unknown) =>
+          err instanceof OutboundAttachmentSecurityError &&
+          err.code === "ATTACHMENT_CHANNEL_FORBIDDEN",
+      );
+
+      // 3. GroupChatWorkerPool Stale-Cancel v2 rebatch + autonomous energy prompt
+      const chiefManager = new ChiefThreadManager({
+        dataDir: dir,
+        defaultProvider: "claude-code",
+        defaultSecretaryName: "区区",
+      });
+      await chiefManager.init();
+      const policyStore = new QqGroupPolicyStore(dir);
+      const promptsSeen: string[] = [];
+      let cliCallCount = 0;
+
+      const groupPool = new GroupChatWorkerPool({
+        chiefManager,
+        policyStore,
+        debounceMs: 0,
+        resolveInvocation: async ({ prompt }) => {
+          promptsSeen.push(prompt);
+          return {
+            provider: "claude-code",
+            executablePath: "mock",
+            label: "Mock Claude",
+            args: [],
+            prompt,
+            cwd: dir,
+            mode: "cli-stdin",
+          };
+        },
+        runCli: async (_inv, signal) => {
+          cliCallCount += 1;
+          if (cliCallCount === 1) {
+            await new Promise<void>((resolve) => {
+              const t = setTimeout(resolve, 200);
+              signal.addEventListener("abort", () => {
+                clearTimeout(t);
+                resolve();
+              });
+            });
+            if (signal.aborted) {
+              return { ok: false, output: "", error: "aborted" };
+            }
+          }
+          return { ok: true, output: "合并后一次回复到位啦～" };
+        },
+      });
+
+      const firstGroupPromise = groupPool.enqueue({
+        callerScope: "qq_group:555666",
+        channel: "qq_group",
+        groupId: "555666",
+        senderId: "u-same",
+        senderName: "小鱼",
+        message: "第一句先问下",
+      });
+      await new Promise((r) => setTimeout(r, 25));
+      const secondGroupPromise = groupPool.enqueue({
+        callerScope: "qq_group:555666",
+        channel: "qq_group",
+        groupId: "555666",
+        senderId: "u-same",
+        senderName: "小鱼",
+        message: "顺便补充第二句",
+      });
+      const [g1, g2] = await Promise.all([firstGroupPromise, secondGroupPromise]);
+      assert.equal(g1.reply, "[SILENT]");
+      assert.equal(g2.ok, true);
+      assert.equal(g2.reply, "合并后一次回复到位啦～");
+      assert.equal(cliCallCount, 2);
+      assert.match(promptsSeen[1] ?? "", /第一句先问下[\s\S]*顺便补充第二句/);
+      assert.match(promptsSeen[1] ?? "", /自主拿捏本轮回复积极度/);
+
+      // 4. Steer interjection stays silent (`reply: ""`), while `/queue` & `/stop` return explicit notices
+      const fakeBridgeFetch: typeof fetch = async (url) => {
+        const u = String(url);
+        if (u.endsWith("/api/internal/chief/dispatch-turn")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              settled: false,
+              fastAck: true,
+              projectId: "proj-1",
+              threadId: "th-1",
+              runId: "run-1",
+              status: "running",
+            }),
+            { status: 202, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (u.endsWith("/api/internal/chief/interrupt")) {
+          return new Response(
+            JSON.stringify({ ok: true, interrupted: true, cancelledQueuedCount: 0 }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      };
+      const coreBridge = new CoreChiefBridgeClient({
+        coreHttpUrl: "http://127.0.0.1:49998",
+        coreToken: "tok",
+        fetchImpl: fakeBridgeFetch,
+      });
+      const dispatcher = new ChiefIngressDispatcher({
+        chiefManager,
+        coreBridge,
+        groupPool,
+        ownerDebounceMs: 0,
+      });
+
+      const slowTurn = await dispatcher.dispatchPluginReply({
+        callerScope: "owner_chief",
+        channel: "qq_private",
+        senderId: "1661715118",
+        message: "帮我查一下最近提交",
+      });
+      assert.equal(slowTurn.fastAck, true);
+      assert.equal(slowTurn.reply, "");
+
+      const steerTurn = await dispatcher.dispatchPluginReply({
+        callerScope: "owner_chief",
+        channel: "qq_private",
+        senderId: "1661715118",
+        message: "顺便也看下分支状态",
+      });
+      assert.equal(steerTurn.ok, true);
+      assert.equal(steerTurn.fastAck, true);
+      assert.equal(steerTurn.reply, "");
+
+      const queueReply = await dispatcher.dispatchPluginReply({
+        callerScope: "owner_chief",
+        channel: "qq_private",
+        senderId: "1661715118",
+        message: "/queue",
+      });
+      assert.match(queueReply.reply, /消息队列状态/);
+      assert.match(queueReply.reply, /执行中/);
+
+      const stopReply = await dispatcher.dispatchPluginReply({
+        callerScope: "owner_chief",
+        channel: "qq_private",
+        senderId: "1661715118",
+        message: "/stop",
+      });
+      assert.match(stopReply.reply, /中止当前进行中的任务/);
+      assert.equal(dispatcher.getQueueSnapshot().state, "idle");
+
+      // 5. DaemonRpcServer wiring: GET /v1/chief/queue, POST /v1/chief/outbound with attachments + guard, POST /v1/overnight/email-send with attachments
+      const receivedQqCalls: Array<{
+        userId: string;
+        text: string;
+        attachments?: ReadonlyArray<OutboundFileAttachment>;
+      }> = [];
+      const token = "test-owner-token";
+      const pairingManager = new PairingManager({ initialAuthToken: token });
+      const overnightService = new OvernightRouteService({
+        dataDir: dir,
+        chiefManager,
+        chiefIngress: dispatcher,
+      });
+      const ptyPool = new PersistentPtyPool();
+      const rpcServer = new DaemonRpcServer({
+        host: "127.0.0.1",
+        port: 0,
+        headless: true,
+        ptyPool,
+        chiefManager,
+        chiefIngress: dispatcher,
+        overnightService,
+        pairingManager,
+        getQqChannelStatus: () => ({
+          connected: true,
+          ownerQqId: "1661715118",
+          authorizedGroupCount: 0,
+        }),
+        onSendQqPrivateMessage: async (userId, text, meta) => {
+          receivedQqCalls.push({ userId, text, attachments: meta?.attachments });
+          return { ok: true };
+        },
+      });
+      await rpcServer.start();
+      try {
+        const base = rpcServer.getHttpUrl();
+        const headers = {
+          Authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        };
+
+        const qRes = await fetch(`${base}/v1/chief/queue`, { headers });
+        assert.equal(qRes.status, 200);
+        const qJson = (await qRes.json()) as { ok: boolean; queue: { state: string } };
+        assert.equal(qJson.ok, true);
+        assert.equal(qJson.queue.state, "idle");
+
+        const qqOkRes = await fetch(`${base}/v1/chief/outbound`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            channel: "qq_private",
+            message: "报告文件发给你啦",
+            attachments: [{ path: safeFile }],
+          }),
+        });
+        assert.equal(qqOkRes.status, 200);
+        assert.equal(receivedQqCalls.length, 1);
+        assert.equal(receivedQqCalls[0]?.attachments?.length, 1);
+        assert.equal(receivedQqCalls[0]?.attachments?.[0]?.name, "report.txt");
+
+        const qqBlockedRes = await fetch(`${base}/v1/chief/outbound`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            channel: "qq_private",
+            message: "泄露测试",
+            attachments: [{ path: envFile }],
+          }),
+        });
+        assert.equal(qqBlockedRes.status, 403);
+        const qqBlockedJson = (await qqBlockedRes.json()) as { error?: { code?: string } };
+        assert.equal(qqBlockedJson.error?.code, "ATTACHMENT_SENSITIVE_BLOCKED");
+
+        const emailBlockedRes = await fetch(`${base}/v1/overnight/email-send`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            recipient: "owner@example.com",
+            subject: "测试附件拦截",
+            text: "附带敏感文件",
+            attachments: [{ path: envFile }],
+          }),
+        });
+        assert.equal(emailBlockedRes.status, 403);
+        const emailBlockedJson = (await emailBlockedRes.json()) as { error?: { code?: string } };
+        assert.equal(emailBlockedJson.error?.code, "ATTACHMENT_SENSITIVE_BLOCKED");
+      } finally {
+        await rpcServer.stop();
+        overnightService.stop();
+        ptyPool.dispose();
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

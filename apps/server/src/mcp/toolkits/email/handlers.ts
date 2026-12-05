@@ -95,6 +95,7 @@ export const layer = McpToolAccess.toLayer(EmailToolkit, {
   prismux_email_send: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       yield* assertEmailMcpScope();
+      const attachments = input.attachments ?? [];
       const daemon = yield* requireDaemonClient();
       const res = yield* daemon.postOwnerDaemonJson(
         "/v1/overnight/email-send",
@@ -102,18 +103,22 @@ export const layer = McpToolAccess.toLayer(EmailToolkit, {
           ...(input.recipient !== undefined ? { recipient: input.recipient } : {}),
           subject: input.subject,
           text: input.text,
+          ...(attachments.length > 0 ? { attachments } : {}),
           ...(input.inReplyTo !== undefined ? { inReplyTo: input.inReplyTo } : {}),
         },
-        { timeoutMs: 15_000 },
+        { timeoutMs: attachments.length > 0 ? 30_000 : 15_000 },
       );
       const data = isRecord(res.data) ? res.data : {};
       if (!res.ok) {
+        const errDetail =
+          typeof data["error"] === "string"
+            ? data["error"]
+            : isRecord(data["error"]) && typeof data["error"]["message"] === "string"
+              ? data["error"]["message"]
+              : `邮件发送失败（HTTP ${res.status || "unreachable"}）。`;
         return {
           delivered: false,
-          detail:
-            typeof data["error"] === "string"
-              ? data["error"]
-              : `邮件发送失败（HTTP ${res.status || "unreachable"}）。`,
+          detail: errDetail,
         };
       }
       return {

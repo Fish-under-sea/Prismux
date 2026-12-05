@@ -14,6 +14,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProviderInstanceId,
   type ProviderUserInputAnswers,
+  RunId,
   type RuntimeMode,
   RuntimeRequestId,
   type ServerProvider,
@@ -93,6 +94,8 @@ const CHIEF_PROVIDER_TO_INSTANCE_CANDIDATES: Readonly<Record<string, ReadonlyArr
   claudeagent: ["claudeAgent", "claude-code"],
   codex: ["codex"],
   gemini: ["gemini", "acpRegistry:gemini"],
+  "gemini-cli": ["gemini", "acpRegistry:gemini"],
+  gemini_cli: ["gemini", "acpRegistry:gemini"],
   opencode: ["opencode"],
   cursor: ["cursor"],
   dsh: ["acpRegistry:dsh", "dsh"],
@@ -148,6 +151,8 @@ export function resolveChiefModelSelection(input: {
 
   const requestedModel = input.requestedModel?.trim();
   const providerModels = matchedProvider?.models ?? [];
+  const isGeminiProvider =
+    matchedProvider?.driver === "gemini" || String(instanceId).toLowerCase() === "gemini";
   const resolvedModel =
     requestedModel && requestedModel.length > 0 && requestedModel !== "default"
       ? requestedModel
@@ -155,7 +160,7 @@ export function resolveChiefModelSelection(input: {
         ? input.fallbackSelection.model
         : providerModels.find((m) => m.isDefault)?.slug ??
           providerModels[0]?.slug ??
-          (instanceId === "antigravity" ? "gemini-3-flash" : "default");
+          (instanceId === "antigravity" ? "gemini-3-flash" : isGeminiProvider ? "auto" : "default");
 
   const REASONING_OPTION_IDS = new Set([
     "reasoningEffort",
@@ -261,6 +266,7 @@ const loadInboundMediaBytes = Effect.fn("ChiefHttp.loadInboundMediaBytes")(funct
   if (input.url && /^https?:\/\//i.test(input.url)) {
     const fetched = yield* Effect.tryPromise({
       try: async () => {
+        // @effect-diagnostics-next-line globalFetchInEffect:off
         const res = await fetch(input.url!, { signal: AbortSignal.timeout(10_000) });
         if (!res.ok) return null;
         const contentLen = Number(res.headers.get("content-length") ?? "NaN");
@@ -287,54 +293,53 @@ const stageInboundMediaAttachments = Effect.fn("ChiefHttp.stageInboundMediaAttac
   const staged: ChatAttachment[] = [];
   const notes: string[] = [];
 
-  const storeBytes = (params: {
+  const storeBytes = Effect.fn("storeBytes")(function* (params: {
     readonly type: "image" | "file";
     readonly name: string;
     readonly mimeType: string;
     readonly bytes: Uint8Array;
-  }) =>
-    Effect.gen(function* () {
-      if (staged.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-        return false;
-      }
-      const attachmentId = createPendingAttachmentId(
-        params.type === "file" ? attachmentFileExtension(params.name) : undefined,
-      );
-      const res = yield* AttachmentUpload.storeAttachmentUpload(
-        {
-          version: 1,
-          kind: "attachment-upload",
-          type: params.type,
-          attachmentId,
-          name: params.name,
-          mimeType: params.mimeType,
-          sizeBytes: params.bytes.byteLength,
-          expiresAt: nowMs + 10 * 60_000,
-        },
-        params.bytes,
-      );
-      if (!res.ok) {
-        return false;
-      }
-      if (params.type === "image") {
-        staged.push({
-          type: "image",
-          id: ChatAttachmentId.make(attachmentId),
-          name: params.name,
-          mimeType: params.mimeType,
-          sizeBytes: params.bytes.byteLength,
-        });
-      } else {
-        staged.push({
-          type: "file",
-          id: ChatAttachmentId.make(attachmentId),
-          name: params.name,
-          mimeType: params.mimeType,
-          sizeBytes: params.bytes.byteLength,
-        });
-      }
-      return true;
-    });
+  }) {
+    if (staged.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+      return false;
+    }
+    const attachmentId = createPendingAttachmentId(
+      params.type === "file" ? attachmentFileExtension(params.name) : undefined,
+    );
+    const res = yield* AttachmentUpload.storeAttachmentUpload(
+      {
+        version: 1,
+        kind: "attachment-upload",
+        type: params.type,
+        attachmentId,
+        name: params.name,
+        mimeType: params.mimeType,
+        sizeBytes: params.bytes.byteLength,
+        expiresAt: nowMs + 10 * 60_000,
+      },
+      params.bytes,
+    );
+    if (!res.ok) {
+      return false;
+    }
+    if (params.type === "image") {
+      staged.push({
+        type: "image",
+        id: ChatAttachmentId.make(attachmentId),
+        name: params.name,
+        mimeType: params.mimeType,
+        sizeBytes: params.bytes.byteLength,
+      });
+    } else {
+      staged.push({
+        type: "file",
+        id: ChatAttachmentId.make(attachmentId),
+        name: params.name,
+        mimeType: params.mimeType,
+        sizeBytes: params.bytes.byteLength,
+      });
+    }
+    return true;
+  });
 
   for (let i = 0; i < rawAttachments.length; i += 1) {
     const raw = rawAttachments[i];
@@ -1124,6 +1129,9 @@ const statusRoute = HttpRouter.add(
           workspaceRoot,
           projectId: null,
           threadId: null,
+          activeRunId: null,
+          status: "idle",
+          queuedCount: 0,
           mainThreadRunning: false,
           activeSubagents: [],
           publicStatuses,
@@ -1176,10 +1184,18 @@ const statusRoute = HttpRouter.add(
             .getThreadShell(mainEntry.id)
             .pipe(Effect.orElseSucceed(() => null))
         : null;
+    const mainRecords =
+      mainEntry !== undefined
+        ? yield* threadManagement
+            .getThreadRecords(mainEntry.id, ["runs"])
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
     const mainRunStatus = mainShell?.activityRunStatus ?? null;
+    const activeRunId = mainShell?.activeRunId ?? null;
+    const queuedCount =
+      mainRecords?.runs.filter((run) => run.status === "queued").length ?? 0;
     const mainThreadRunning =
-      mainShell?.activeRunId !== null &&
-      mainShell?.activeRunId !== undefined ||
+      (activeRunId !== null && activeRunId !== undefined) ||
       mainRunStatus === "preparing" ||
       mainRunStatus === "starting" ||
       mainRunStatus === "running" ||
@@ -1193,6 +1209,9 @@ const statusRoute = HttpRouter.add(
         projectId: project.id,
         projectTitle: project.title,
         threadId: mainEntry?.id ?? null,
+        activeRunId,
+        status: mainRunStatus ?? (mainThreadRunning ? "running" : "idle"),
+        queuedCount,
         mainThreadRunning,
         activeSubagents,
         publicStatuses,
@@ -1558,12 +1577,141 @@ const deleteThreadRoute = HttpRouter.add(
   ),
 );
 
+const interruptRoute = HttpRouter.add(
+  "POST",
+  "/api/internal/chief/interrupt",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthOrchestrationOperateScope);
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const random = yield* SecureRandom.SecureRandom;
+    const projectService = yield* ProjectService.ProjectService;
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+
+    const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => ({})));
+    const body = isRecord(rawBody) ? rawBody : {};
+    const requestedThreadId = readOptionalString(body, "threadId");
+    const requestedRunId = readOptionalString(body, "runId");
+    const reason = readOptionalString(body, "reason") ?? "主人发送打断指令，中止当前主秘书执行。";
+    const clearQueued = body["clearQueued"] !== false;
+
+    const workspaceRoot = readOptionalString(body, "workspaceRoot") ?? resolveChiefWorkspaceRoot();
+    const projectOpt = yield* projectService
+      .getByWorkspaceRoot(workspaceRoot)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+
+    let targetProjectId: ProjectId | null = Option.isSome(projectOpt) ? projectOpt.value.id : null;
+    let targetThreadId: ThreadId | null = requestedThreadId
+      ? ThreadId.make(requestedThreadId)
+      : null;
+
+    if (targetThreadId !== null) {
+      const shell = yield* threadManagement
+        .getThreadShell(targetThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (shell !== null) {
+        targetProjectId = shell.projectId;
+      }
+    } else if (targetProjectId !== null) {
+      const threads = yield* threadManagement
+        .listProjectThreads({ projectId: targetProjectId, includeSubagents: false })
+        .pipe(Effect.orElseSucceed(() => []));
+      const mainEntry = threads.find((entry) => entry.lineage.parentThreadId === null);
+      if (mainEntry !== undefined) {
+        targetThreadId = mainEntry.id;
+      }
+    }
+
+    if (targetProjectId === null || targetThreadId === null) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: true,
+          interrupted: false,
+          status: "no_active_thread",
+          threadId: null,
+          runId: null,
+          cancelledQueuedCount: 0,
+        },
+        { status: 200, headers: NO_STORE },
+      );
+    }
+
+    const interruptResult = yield* threadManagement
+      .interruptThread({
+        projectId: targetProjectId,
+        commandId: CommandId.make(`chief:interrupt:${yield* random.uuidV4()}`),
+        threadId: targetThreadId,
+        ...(requestedRunId ? { runId: RunId.make(requestedRunId) } : {}),
+        reason,
+      })
+      .pipe(
+        Effect.orElseSucceed(() => ({ type: "no_active_run" as const })),
+      );
+
+    let cancelledQueuedCount = 0;
+    if (clearQueued) {
+      const records = yield* threadManagement
+        .getThreadRecords(targetThreadId, ["runs"])
+        .pipe(Effect.orElseSucceed(() => null));
+      const queuedRuns = records?.runs.filter((run) => run.status === "queued") ?? [];
+      for (const queued of queuedRuns) {
+        const cancelled = yield* threadManagement
+          .dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make(`chief:cancel-queued:${yield* random.uuidV4()}`),
+            threadId: targetThreadId,
+            runId: queued.id,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+        if (cancelled) {
+          cancelledQueuedCount += 1;
+        }
+      }
+    }
+
+    const interrupted = interruptResult.type === "interrupt_requested";
+    const interruptedRunId =
+      interruptResult.type === "interrupt_requested" ||
+      interruptResult.type === "already_terminal"
+        ? interruptResult.run.id
+        : null;
+
+    return HttpServerResponse.jsonUnsafe(
+      {
+        ok: true,
+        interrupted,
+        status: interruptResult.type,
+        threadId: targetThreadId,
+        runId: interruptedRunId,
+        cancelledQueuedCount,
+      },
+      { status: 200, headers: NO_STORE },
+    );
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.succeed(
+        HttpServerResponse.jsonUnsafe(
+          {
+            ok: false,
+            interrupted: false,
+            error: formatChiefError(error),
+          },
+          { status: 500, headers: NO_STORE },
+        ),
+      ),
+    ),
+  ),
+);
+
 export const layer = Layer.mergeAll(
   ensureRoute,
   configureRoute,
   dispatchTurnRoute,
   rotateRoute,
   statusRoute,
+  interruptRoute,
   launchWorktreeTaskRoute,
   approvalRespondRoute,
   userInputRespondRoute,

@@ -41,6 +41,7 @@ import {
   type MemoryUpsertInput,
   type NetworkRoutePreference,
   type ObsidianImportRequest,
+  type OutboundFileAttachment,
   type PluginRegistryOverride,
   type CoreBridgeStatus,
   type UpdateChannel,
@@ -67,6 +68,11 @@ import type {
   ChiefUserInputResolvedPayload,
 } from "../chief/ChiefIngressDispatcher.js";
 import type { CoreChiefBridgeClient } from "../chief/CoreChiefBridgeClient.js";
+import {
+  OutboundAttachmentSecurityError,
+  parseRawOutboundAttachments,
+  validateOutboundAttachments,
+} from "../chief/OutboundAttachmentGuard.js";
 import type { QqGroupPolicyStore } from "../chief/QqGroupPolicyStore.js";
 import type { HandoffEngine, HandoffTranscriptMessage } from "../handoff/HandoffEngine.js";
 import type { LifecycleHookBus } from "../hooks/LifecycleHookBus.js";
@@ -131,7 +137,12 @@ export interface DaemonRpcServerOptions {
   onSendQqPrivateMessage?: (
     userId: string,
     text: string,
-    meta?: { readonly correlationId?: string; readonly source?: string },
+    meta?: {
+      readonly correlationId?: string;
+      readonly source?: string;
+      readonly segmented?: boolean;
+      readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
+    },
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
   onSendQqGroupAnnouncement?: (
     groupId: string,
@@ -1974,9 +1985,27 @@ export class DaemonRpcServer {
           mainThreadBusy: serverStatus?.mainThreadRunning === true,
         },
         pendingQueueDepth: this.chiefIngress?.getPendingQueueDepth() ?? 0,
+        queue: this.chiefIngress?.getQueueSnapshot() ?? null,
         delegationPolicy: policy.delegation,
         channelPolicy: policy.channels,
         updatedAt: Date.now(),
+      });
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/chief/queue") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (trustedCallerScope !== "owner_chief") {
+        throw new BusinessRouteError(
+          403,
+          "FORBIDDEN_SCOPE",
+          `Scope "${trustedCallerScope}" is not permitted to access /v1/chief/queue.`,
+        );
+      }
+      writeJsonResponse(res, 200, {
+        ok: true,
+        queue: this.chiefIngress?.getQueueSnapshot() ?? null,
       });
       return true;
     }
@@ -2128,8 +2157,13 @@ export class DaemonRpcServer {
       const body = isRecord(rawBody) ? rawBody : {};
       const channel = body["channel"];
       const message = typeof body["message"] === "string" ? body["message"].trim() : "";
-      if (message.length === 0) {
-        throw new BusinessRouteError(400, "INVALID_PARAMS", 'Field "message" is required.');
+      const rawAttachments = parseRawOutboundAttachments(body["attachments"]);
+      if (message.length === 0 && rawAttachments.length === 0) {
+        throw new BusinessRouteError(
+          400,
+          "INVALID_PARAMS",
+          'Either "message" or non-empty "attachments" is required.',
+        );
       }
       if (channel === "qq_private") {
         const qqStatus = this.getQqChannelStatus?.();
@@ -2145,16 +2179,41 @@ export class DaemonRpcServer {
           });
           return true;
         }
+        let validatedAttachments: OutboundFileAttachment[] = [];
+        if (rawAttachments.length > 0) {
+          try {
+            const resolved = validateOutboundAttachments(rawAttachments, {
+              channel: "qq_private",
+            });
+            validatedAttachments = resolved.map((item) => ({
+              path: item.realPath,
+              name: item.name,
+              mimeType: item.mimeType,
+              kind: item.kind,
+            }));
+          } catch (err: unknown) {
+            if (err instanceof OutboundAttachmentSecurityError) {
+              throw new BusinessRouteError(err.statusCode, err.code, err.message);
+            }
+            throw err;
+          }
+        }
         const pushed = await this.onSendQqPrivateMessage(targetId, message, {
           ...(typeof body["correlationId"] === "string"
             ? { correlationId: body["correlationId"] }
             : {}),
+          ...(typeof body["segmented"] === "boolean" ? { segmented: body["segmented"] } : {}),
+          ...(validatedAttachments.length > 0 ? { attachments: validatedAttachments } : {}),
           source: "chief_outbound",
         });
         writeJsonResponse(res, pushed.ok ? 200 : 502, {
           ok: pushed.ok,
           delivered: pushed.ok,
-          detail: pushed.ok ? "已推送至主人 QQ 私聊。" : (pushed.error ?? "QQ 私聊推送失败。"),
+          detail: pushed.ok
+            ? validatedAttachments.length > 0
+              ? `已推送消息及 ${validatedAttachments.length} 个附件至主人 QQ 私聊。`
+              : "已推送至主人 QQ 私聊。"
+            : (pushed.error ?? "QQ 私聊推送失败。"),
           ...(pushed.error ? { error: pushed.error } : {}),
         });
         return true;
@@ -2173,11 +2232,17 @@ export class DaemonRpcServer {
           subject: typeof body["subject"] === "string" ? body["subject"] : undefined,
           text: message,
           inReplyTo: typeof body["inReplyTo"] === "string" ? body["inReplyTo"] : undefined,
+          ...(rawAttachments.length > 0 ? { attachments: rawAttachments } : {}),
+          isToolInitiated: true,
         });
         writeJsonResponse(res, sent.ok ? 200 : 502, {
           ok: sent.ok,
           delivered: sent.ok,
-          detail: sent.ok ? "已发送回复邮件给主人。" : (sent.error ?? "邮件发送失败。"),
+          detail: sent.ok
+            ? rawAttachments.length > 0
+              ? `已发送回复邮件（含 ${rawAttachments.length} 个附件）给主人。`
+              : "已发送回复邮件给主人。"
+            : (sent.error ?? "邮件发送失败。"),
           ...(sent.error ? { error: sent.error } : {}),
         });
         return true;
@@ -3817,14 +3882,20 @@ export class DaemonRpcServer {
         const body = isRecord(rawBody) ? rawBody : {};
         const subject = typeof body["subject"] === "string" ? body["subject"].trim() : "";
         const text = typeof body["text"] === "string" ? body["text"].trim() : "";
-        if (!subject || !text) {
-          throw new BusinessRouteError(400, "INVALID_PARAMS", 'Fields "subject" and "text" are required.');
+        const rawAttachments = parseRawOutboundAttachments(body["attachments"]);
+        if (!subject || (!text && rawAttachments.length === 0)) {
+          throw new BusinessRouteError(
+            400,
+            "INVALID_PARAMS",
+            'Fields "subject" and "text" (or non-empty "attachments") are required.',
+          );
         }
         const sent = await this.overnightService.sendStandaloneEmail({
           recipient: typeof body["recipient"] === "string" ? body["recipient"] : undefined,
           subject,
-          text,
+          text: text || `已附上 ${rawAttachments.length} 个文件，请查收。`,
           inReplyTo: typeof body["inReplyTo"] === "string" ? body["inReplyTo"] : undefined,
+          ...(rawAttachments.length > 0 ? { attachments: rawAttachments } : {}),
         });
         writeJsonResponse(res, sent.ok ? 200 : 502, {
           ok: sent.ok,

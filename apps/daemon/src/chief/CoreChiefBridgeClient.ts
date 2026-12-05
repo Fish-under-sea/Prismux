@@ -65,9 +65,28 @@ export interface CoreChiefDispatchTurnResponse {
   readonly projectId?: string;
   readonly threadId?: string;
   readonly runId?: string;
+  readonly delivery?: string;
   readonly correlationId?: string;
   readonly status?: string;
   readonly replyText?: string;
+  readonly error?: string;
+}
+
+export interface CoreChiefInterruptRequest {
+  readonly threadId?: string | undefined;
+  readonly runId?: string | undefined;
+  readonly workspaceRoot?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly clearQueued?: boolean | undefined;
+}
+
+export interface CoreChiefInterruptResponse {
+  readonly ok: boolean;
+  readonly interrupted: boolean;
+  readonly status?: string;
+  readonly threadId?: string | null;
+  readonly runId?: string | null;
+  readonly cancelledQueuedCount?: number;
   readonly error?: string;
 }
 
@@ -87,6 +106,9 @@ export interface CoreChiefStatusResponse {
   readonly projectId?: string | null;
   readonly projectTitle?: string;
   readonly threadId?: string | null;
+  readonly activeRunId?: string | null;
+  readonly status?: string;
+  readonly queuedCount?: number;
   readonly mainThreadRunning: boolean;
   readonly activeSubagents: ChiefActiveSubagentSummary[];
   readonly publicStatuses: ChiefPublicTaskStatusEntry[];
@@ -251,6 +273,7 @@ export class CoreChiefBridgeClient {
       ...(data.projectId !== undefined ? { projectId: data.projectId } : {}),
       ...(data.threadId !== undefined ? { threadId: data.threadId } : {}),
       ...(data.runId !== undefined ? { runId: data.runId } : {}),
+      ...(data.delivery !== undefined ? { delivery: data.delivery } : {}),
       ...(data.correlationId !== undefined ? { correlationId: data.correlationId } : {}),
       ...(data.status !== undefined ? { status: data.status } : {}),
       ...(data.replyText !== undefined ? { replyText: data.replyText } : {}),
@@ -285,9 +308,46 @@ export class CoreChiefBridgeClient {
       ...(data.projectId !== undefined ? { projectId: data.projectId } : {}),
       ...(data.projectTitle !== undefined ? { projectTitle: data.projectTitle } : {}),
       ...(data.threadId !== undefined ? { threadId: data.threadId } : {}),
+      ...(data.activeRunId !== undefined ? { activeRunId: data.activeRunId } : {}),
+      ...(data.status !== undefined ? { status: data.status } : {}),
+      ...(typeof data.queuedCount === "number" ? { queuedCount: data.queuedCount } : {}),
       mainThreadRunning: data.mainThreadRunning === true,
       activeSubagents: Array.isArray(data.activeSubagents) ? data.activeSubagents : [],
       publicStatuses: Array.isArray(data.publicStatuses) ? data.publicStatuses : [],
+    };
+  }
+
+  async getChiefStatus(): Promise<CoreChiefStatusResponse> {
+    return this.getStatus();
+  }
+
+  async interruptChief(
+    request: CoreChiefInterruptRequest = {},
+  ): Promise<CoreChiefInterruptResponse> {
+    const res = await this.requestJson(
+      "POST",
+      "/api/internal/chief/interrupt",
+      request,
+      10_000,
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        interrupted: false,
+        error: res.error ?? `HTTP ${res.status || "unreachable"}`,
+      };
+    }
+    const data = (res.data ?? {}) as Partial<CoreChiefInterruptResponse>;
+    return {
+      ok: data.ok !== false,
+      interrupted: data.interrupted === true,
+      ...(data.status !== undefined ? { status: data.status } : {}),
+      ...(data.threadId !== undefined ? { threadId: data.threadId } : {}),
+      ...(data.runId !== undefined ? { runId: data.runId } : {}),
+      ...(typeof data.cancelledQueuedCount === "number"
+        ? { cancelledQueuedCount: data.cancelledQueuedCount }
+        : {}),
+      ...(data.error !== undefined ? { error: data.error } : {}),
     };
   }
 

@@ -30,13 +30,23 @@ const shared = {
   dependencies: [...sharedDependencies],
 };
 
+const OutboundFileAttachmentSchema = Schema.Struct({
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(1_024)),
+  name: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  mimeType: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+  kind: Schema.optional(Schema.Literals(["auto", "image", "file", "video", "audio"])),
+});
+
 export const ChiefReplyChannelTool = Tool.make("prismux_chief_reply_channel", {
   ...shared,
   description:
-    "Send an owner-scoped progress update or completion report back to the owner's QQ DM or whitelisted email.",
+    "Send an owner-scoped progress update, completion report, or local file/image attachments (up to 8 files) back to the owner's QQ DM or whitelisted email.",
   parameters: Schema.Struct({
     channel: Schema.Literals(["qq_private", "email"]),
-    message: TrimmedNonEmptyString.check(Schema.isMaxLength(4_000)),
+    message: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4_000))),
+    attachments: Schema.optional(
+      Schema.Array(OutboundFileAttachmentSchema).check(Schema.isMaxLength(8)),
+    ),
     recipient: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
     subject: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
     inReplyTo: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),

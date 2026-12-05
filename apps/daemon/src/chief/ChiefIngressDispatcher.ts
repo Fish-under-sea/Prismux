@@ -310,6 +310,60 @@ const QQ_APPROVE_CMD_RE =
 const QQ_DECLINE_CMD_RE =
   /^(?:\/)?(?:拒绝|不同意|取消|拦截|驳回|禁止|deny|reject|cancel)(?:\s+#?([A-Za-z]\d{2,4}))?[！!。.？?]*$/i;
 
+const QQ_HARD_INTERRUPT_CMD_RE =
+  /^(?:\/(?:stop|cancel)|停|停一下|先别做|先别做了|算了停下|先停下|停下来|别做了)[！!。.？?\s]*$/i;
+const QQ_QUEUE_QUERY_CMD_RE =
+  /^(?:\/queue|排队情况|队列情况|队列状态|查队列|看队列)[！!。.？?\s]*$/i;
+
+export function isOwnerInterruptCommand(text: string): boolean {
+  const normalized = text.trim();
+  if (normalized.length === 0 || normalized.length > 24) {
+    return false;
+  }
+  return QQ_HARD_INTERRUPT_CMD_RE.test(normalized);
+}
+
+export function isOwnerQueueQueryCommand(text: string): boolean {
+  const normalized = text.trim();
+  if (normalized.length === 0 || normalized.length > 24) {
+    return false;
+  }
+  return QQ_QUEUE_QUERY_CMD_RE.test(normalized);
+}
+
+export type ChiefInterjectMode = "steer" | "queue";
+
+export interface ChiefActiveRunState {
+  readonly runId?: string | undefined;
+  readonly threadId?: string | undefined;
+  readonly correlationId: string;
+  readonly source: ChiefOwnerIngressItem["source"];
+  readonly startedAt: number;
+  fastAckSent: boolean;
+  interjectionCount: number;
+  inDispatchWindow: boolean;
+}
+
+export interface ChiefQueueSnapshot {
+  readonly state: "idle" | "running";
+  readonly interjectMode: ChiefInterjectMode;
+  readonly activeRun: {
+    readonly runId?: string | undefined;
+    readonly threadId?: string | undefined;
+    readonly correlationId: string;
+    readonly source: ChiefOwnerIngressItem["source"];
+    readonly startedAt: number;
+    readonly elapsedMs: number;
+    readonly fastAckSent: boolean;
+    readonly interjectionCount: number;
+  } | null;
+  readonly pendingP0BatchCount: number;
+  readonly ownerQueueCount: number;
+  readonly ownerPendingTailCount: number;
+  readonly totalPendingDepth: number;
+  readonly groupPool: ReturnType<GroupChatWorkerPool["getStats"]>;
+}
+
 /**
  * Parses an explicit QQ DM remote approval command (e.g. `批准`, `批准 A101`, `拒绝`, `拒绝 #A101`).
  * Only matches standalone commands so ordinary conversation sentences are never hijacked.
@@ -345,6 +399,12 @@ export interface ChiefIngressDispatcherOptions {
   readonly policyGuard?: AntigravityPolicyGuard;
   readonly ownerDebounceMs?: number;
   readonly dedupTtlMs?: number;
+  readonly interjectMode?: ChiefInterjectMode;
+  readonly shouldSkipAutoEmailReply?: (input: {
+    readonly inReplyTo?: string | undefined;
+    readonly recipient?: string | undefined;
+    readonly correlationId?: string | undefined;
+  }) => boolean;
   readonly fallbackOwnerReply?: (request: PluginChiefReplyRequest) => Promise<PluginChiefReplyResult>;
   readonly onPushOwnerOutbound?: (payload: {
     readonly channel: "qq_private" | "email";
@@ -369,6 +429,8 @@ const DEFAULT_OWNER_DEBOUNCE_MS = 1_500;
 const DEFAULT_DEDUP_TTL_MS = 10 * 60 * 1_000;
 const MAX_DEDUP_CACHE_ENTRIES = 512;
 const PENDING_APPROVAL_TTL_MS = 15 * 60 * 1_000;
+const ACTIVE_RUN_STALE_TTL_MS = 30 * 60 * 1_000;
+const REPLIED_EMAIL_DEDUP_TTL_MS = 60 * 60 * 1_000;
 
 /**
  * Dual-lane, non-blocking Chief Ingress Dispatcher.
@@ -387,18 +449,23 @@ export class ChiefIngressDispatcher {
   private readonly policyGuard?: AntigravityPolicyGuard;
   private readonly ownerDebounceMs: number;
   private readonly dedupTtlMs: number;
+  private readonly explicitInterjectMode?: ChiefInterjectMode;
+  private readonly shouldSkipAutoEmailReply?: ChiefIngressDispatcherOptions["shouldSkipAutoEmailReply"];
   private readonly fallbackOwnerReply?: (
     request: PluginChiefReplyRequest,
   ) => Promise<PluginChiefReplyResult>;
   private readonly onPushOwnerOutbound?: ChiefIngressDispatcherOptions["onPushOwnerOutbound"];
 
   private readonly ownerQueue: QueuedOwnerTask[] = [];
+  private readonly ownerPendingTail: QueuedOwnerTask[] = [];
   private readonly dedupCache = new Map<string, { readonly seenAt: number; readonly result?: PluginChiefReplyResult }>();
+  private readonly repliedEmailIds = new Map<string, number>();
   private readonly pendingApprovals = new Map<string, ChiefPendingApprovalItem>();
   private readonly pendingUserInputs = new Map<string, ChiefPendingUserInputItem>();
   private nextApprovalCodeSeq = 101;
   private nextUserInputCodeSeq = 101;
   private ownerProcessing = false;
+  private activeRun: ChiefActiveRunState | null = null;
   private p0DebounceTimer: NodeJS.Timeout | undefined;
   private pendingP0Batch: QueuedOwnerTask[] = [];
 
@@ -409,12 +476,94 @@ export class ChiefIngressDispatcher {
     this.policyGuard = options.policyGuard;
     this.ownerDebounceMs = Math.max(0, options.ownerDebounceMs ?? DEFAULT_OWNER_DEBOUNCE_MS);
     this.dedupTtlMs = Math.max(1_000, options.dedupTtlMs ?? DEFAULT_DEDUP_TTL_MS);
+    this.explicitInterjectMode = options.interjectMode;
+    this.shouldSkipAutoEmailReply = options.shouldSkipAutoEmailReply;
     this.fallbackOwnerReply = options.fallbackOwnerReply;
     this.onPushOwnerOutbound = options.onPushOwnerOutbound;
   }
 
+  private resolveInterjectMode(): ChiefInterjectMode {
+    if (this.explicitInterjectMode) {
+      return this.explicitInterjectMode;
+    }
+    const policyMode = this.chiefManager.getUnifiedPolicy().channels.qqInterjectMode;
+    return policyMode === "queue" ? "queue" : "steer";
+  }
+
+  private pruneStaleActiveRun(now = Date.now()): void {
+    if (
+      this.activeRun !== null &&
+      !this.activeRun.inDispatchWindow &&
+      now - this.activeRun.startedAt > ACTIVE_RUN_STALE_TTL_MS
+    ) {
+      this.activeRun = null;
+    }
+  }
+
+  private hasActiveOwnerExecution(): boolean {
+    this.pruneStaleActiveRun();
+    return this.activeRun !== null;
+  }
+
+  markInboundEmailReplied(inReplyTo?: string | null): void {
+    const key = typeof inReplyTo === "string" ? inReplyTo.trim() : "";
+    if (!key) return;
+    const now = Date.now();
+    for (const [k, ts] of this.repliedEmailIds.entries()) {
+      if (now - ts > REPLIED_EMAIL_DEDUP_TTL_MS) {
+        this.repliedEmailIds.delete(k);
+      }
+    }
+    this.repliedEmailIds.set(key, now);
+  }
+
+  hasInboundEmailReplied(inReplyTo?: string | null): boolean {
+    const key = typeof inReplyTo === "string" ? inReplyTo.trim() : "";
+    if (!key) return false;
+    const seen = this.repliedEmailIds.get(key);
+    if (seen === undefined) return false;
+    if (Date.now() - seen > REPLIED_EMAIL_DEDUP_TTL_MS) {
+      this.repliedEmailIds.delete(key);
+      return false;
+    }
+    return true;
+  }
+
   getPendingQueueDepth(): number {
-    return this.ownerQueue.length + this.pendingP0Batch.length + (this.ownerProcessing ? 1 : 0);
+    this.pruneStaleActiveRun();
+    return (
+      this.ownerQueue.length +
+      this.ownerPendingTail.length +
+      this.pendingP0Batch.length +
+      (this.ownerProcessing || this.activeRun !== null ? 1 : 0)
+    );
+  }
+
+  getQueueSnapshot(): ChiefQueueSnapshot {
+    this.pruneStaleActiveRun();
+    const now = Date.now();
+    const active = this.activeRun;
+    return {
+      state: active !== null ? "running" : "idle",
+      interjectMode: this.resolveInterjectMode(),
+      activeRun: active
+        ? {
+            ...(active.runId ? { runId: active.runId } : {}),
+            ...(active.threadId ? { threadId: active.threadId } : {}),
+            correlationId: active.correlationId,
+            source: active.source,
+            startedAt: active.startedAt,
+            elapsedMs: Math.max(0, now - active.startedAt),
+            fastAckSent: active.fastAckSent,
+            interjectionCount: active.interjectionCount,
+          }
+        : null,
+      pendingP0BatchCount: this.pendingP0Batch.length,
+      ownerQueueCount: this.ownerQueue.length,
+      ownerPendingTailCount: this.ownerPendingTail.length,
+      totalPendingDepth: this.getPendingQueueDepth(),
+      groupPool: this.groupPool.getStats(),
+    };
   }
 
   /**
@@ -466,6 +615,20 @@ export class ChiefIngressDispatcher {
       const userInputResult = await this.tryHandleOwnerUserInputReply(message, source, correlationId);
       if (userInputResult !== null) {
         return userInputResult;
+      }
+
+      // Queue visibility command (`/queue`, `排队情况`) works immediately in any state.
+      if (source === "qq_private" && isOwnerQueueQueryCommand(message)) {
+        return this.buildQueueStatusReply(correlationId);
+      }
+
+      // Hard interrupt command (`/stop`, `停一下`, `先别做了`, `算了停下`) only intercepts
+      // when Chief actually has an active run or queued items; when idle it flows as normal chat.
+      if (source === "qq_private" && isOwnerInterruptCommand(message)) {
+        const interruptResult = await this.tryHandleOwnerInterruptCommand(correlationId);
+        if (interruptResult !== null) {
+          return interruptResult;
+        }
       }
     }
 
@@ -530,6 +693,31 @@ export class ChiefIngressDispatcher {
         },
       };
 
+      // When Chief already has an active run in flight (even during the initial 12s Fast-Ack wait),
+      // P0 owner QQ private follow-ups NEVER get stuck behind the Fast-Ack serial lock!
+      if (item.priority === 0 && item.source === "qq_private" && this.hasActiveOwnerExecution()) {
+        const mode = this.resolveInterjectMode();
+        if (mode === "steer" && this.coreBridge?.isConfigured()) {
+          void this.executeOwnerSteerInterjection(item)
+            .then((result) => task.resolve(result))
+            .catch((error: unknown) => {
+              task.resolve({
+                ok: false,
+                reply: "",
+                correlationId: item.correlationId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+            });
+          return;
+        }
+        // `queue` mode (or standalone fallback): fold into `ownerPendingTail` and dispatch atomically after active run finishes.
+        this.ownerPendingTail.push(task);
+        if (!this.ownerProcessing && !this.activeRun?.inDispatchWindow && this.activeRun === null) {
+          void this.drainOwnerQueue();
+        }
+        return;
+      }
+
       // Debounce rapid burst P0 QQ private messages from the owner (e.g. 2-3 bubbles in 1.5s)
       // so the Chief Secretary sees the complete intent in one clean turn.
       if (item.priority === 0 && item.source === "qq_private" && this.ownerDebounceMs > 0) {
@@ -549,11 +737,247 @@ export class ChiefIngressDispatcher {
     });
   }
 
+  private buildQueueStatusReply(correlationId: string): PluginChiefReplyResult {
+    const slot = this.chiefManager.getSlot();
+    const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
+    const snap = this.getQueueSnapshot();
+    const modeLabel = snap.interjectMode === "steer" ? "即时插话（steer）" : "尾队列折叠（queue）";
+    const lines: string[] = [`【${secretaryName} · 消息队列状态】`];
+    if (snap.activeRun) {
+      const sec = Math.max(1, Math.round(snap.activeRun.elapsedMs / 1000));
+      lines.push(
+        `当前状态：执行中（已运行 ${sec}s${snap.activeRun.interjectionCount > 0 ? ` · 本轮已插话 ${snap.activeRun.interjectionCount} 次` : ""}）`,
+      );
+    } else {
+      lines.push("当前状态：空闲待命");
+    }
+    lines.push(
+      `插话模式：${modeLabel}`,
+      `私聊待发队列：${snap.ownerQueueCount + snap.ownerPendingTailCount + snap.pendingP0BatchCount} 条`,
+      `群聊工作池：活跃 ${snap.groupPool.activeWorkers} / 排队 ${snap.groupPool.pendingMessages} 条`,
+    );
+    if (snap.activeRun) {
+      lines.push("提示：直接发消息即可插话补充；发送「/stop」或「先别做了」可立即中止当前任务。");
+    }
+    return {
+      ok: true,
+      accepted: true,
+      fastAck: false,
+      reply: lines.join("\n"),
+      correlationId,
+      secretaryName,
+      provider: slot.activeProvider,
+      model: slot.model,
+    };
+  }
+
+  private async tryHandleOwnerInterruptCommand(
+    correlationId: string,
+  ): Promise<PluginChiefReplyResult | null> {
+    const hasPendingLocal =
+      this.pendingP0Batch.length > 0 ||
+      this.ownerQueue.length > 0 ||
+      this.ownerPendingTail.length > 0;
+    const isActive = this.hasActiveOwnerExecution();
+
+    // Check server live status if local tracker says idle and bridge is configured
+    let serverRunning = false;
+    let serverThreadId: string | undefined;
+    let serverRunId: string | undefined;
+    if (!isActive && !hasPendingLocal && this.coreBridge?.isConfigured()) {
+      try {
+        const st = await this.coreBridge.getChiefStatus();
+        if (st.ok && st.mainThreadRunning) {
+          serverRunning = true;
+          serverThreadId = st.threadId ?? undefined;
+          serverRunId = st.activeRunId ?? undefined;
+        }
+      } catch {
+        // Non-fatal probe failure; treat as idle.
+      }
+    }
+
+    if (!isActive && !hasPendingLocal && !serverRunning) {
+      return null;
+    }
+
+    const slot = this.chiefManager.getSlot();
+    const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
+    const targetThreadId = this.activeRun?.threadId ?? serverThreadId ?? slot.serverThreadId;
+    const targetRunId = this.activeRun?.runId ?? serverRunId;
+
+    // Clear debounce timer & pending local queues without leaving callers hanging.
+    if (this.p0DebounceTimer !== undefined) {
+      clearTimeout(this.p0DebounceTimer);
+      this.p0DebounceTimer = undefined;
+    }
+    const clearedCount =
+      this.pendingP0Batch.length + this.ownerQueue.length + this.ownerPendingTail.length;
+    const clearTasks = (bucket: QueuedOwnerTask[]) => {
+      while (bucket.length > 0) {
+        const task = bucket.shift()!;
+        task.resolve({
+          ok: true,
+          accepted: true,
+          reply: "",
+          correlationId: task.item.correlationId,
+        });
+      }
+    };
+    clearTasks(this.pendingP0Batch);
+    clearTasks(this.ownerQueue);
+    clearTasks(this.ownerPendingTail);
+
+    let interruptedServer = false;
+    let serverCancelledQueued = 0;
+    if (this.coreBridge?.isConfigured()) {
+      const interruptRes = await this.coreBridge.interruptChief({
+        ...(targetThreadId ? { threadId: targetThreadId } : {}),
+        ...(targetRunId ? { runId: targetRunId } : {}),
+        workspaceRoot: this.chiefManager.workspacePath,
+        reason: "主人通过 QQ 私聊发送打断指令",
+        clearQueued: true,
+      });
+      interruptedServer = interruptRes.interrupted === true;
+      serverCancelledQueued = interruptRes.cancelledQueuedCount ?? 0;
+    }
+
+    this.activeRun = null;
+
+    const totalCleared = clearedCount + serverCancelledQueued;
+    const queueNote = totalCleared > 0 ? `，并清空了 ${totalCleared} 条后续排队消息` : "";
+    const reply = interruptedServer
+      ? `🛑 已通知${secretaryName}中止当前进行中的任务${queueNote}。随时可以发新指令。`
+      : totalCleared > 0
+        ? `🛑 已清空 ${totalCleared} 条排队中的消息并重置当前状态，随时可以发新指令。`
+        : `🛑 已向${secretaryName}发送中止信号，当前任务已停止。`;
+
+    return {
+      ok: true,
+      accepted: true,
+      fastAck: false,
+      reply,
+      correlationId,
+      ...(targetThreadId ? { threadId: targetThreadId } : {}),
+      secretaryName,
+      provider: slot.activeProvider,
+      model: slot.model,
+    };
+  }
+
+  private async executeOwnerSteerInterjection(
+    item: ChiefOwnerIngressItem,
+  ): Promise<PluginChiefReplyResult> {
+    const slot = this.chiefManager.getSlot();
+    const secretaryName = slot.secretaryName?.trim() || DEFAULT_CHIEF_SECRETARY_NAME;
+    const provider = slot.activeProvider;
+    const model = slot.model;
+    const currentActive = this.activeRun;
+
+    const policy = this.chiefManager.getUnifiedPolicy();
+    const waitTimeoutMs = Math.max(
+      1_000,
+      policy.delegation.fastAckTimeoutMs ?? DEFAULT_CHIEF_DELEGATION_POLICY.fastAckTimeoutMs,
+    );
+
+    if (currentActive) {
+      currentActive.interjectionCount += 1;
+    }
+
+    const response = await this.coreBridge!.dispatchTurn({
+      text: item.text,
+      ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {}),
+      source: item.source,
+      correlationId: item.correlationId,
+      senderLabel: item.senderLabel,
+      waitTimeoutMs,
+      mode: "steer",
+      preferredThreadId: currentActive?.threadId ?? slot.serverThreadId,
+      secretaryName,
+      provider,
+      model,
+      reasoningEffort: slot.reasoningEffort,
+      workspaceRoot: this.chiefManager.workspacePath,
+      replyTarget: item.replyTarget,
+    });
+
+    if (response.projectId && response.threadId) {
+      this.chiefManager.updateServerBinding({
+        serverEnvironmentId: response.environmentId,
+        serverProjectId: response.projectId,
+        serverThreadId: response.threadId,
+      });
+    }
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        reply: "",
+        secretaryName,
+        provider,
+        model,
+        correlationId: item.correlationId,
+        error: response.error ?? "插话注入主秘书失败。",
+      };
+    }
+
+    if (response.settled) {
+      // If this steered turn completed and shares/replaces the active run, release active state.
+      if (this.activeRun && (!this.activeRun.runId || this.activeRun.runId === response.runId)) {
+        this.activeRun = null;
+        void this.drainOwnerQueue();
+      }
+      return {
+        ok: true,
+        accepted: true,
+        fastAck: false,
+        reply: response.replyText?.trim() || "",
+        correlationId: item.correlationId,
+        threadId: response.threadId,
+        runId: response.runId,
+        secretaryName,
+        provider,
+        model,
+      };
+    }
+
+    // Steered into active run without immediate settlement:
+    // Remain silent so the model replies naturally with full combined context instead of emitting
+    // mechanical canned receipts (`收到补充，已插话告知...`) in the middle of casual chat.
+    if (this.activeRun) {
+      this.activeRun.fastAckSent = true;
+    }
+
+    return {
+      ok: true,
+      accepted: true,
+      fastAck: true,
+      reply: "",
+      correlationId: item.correlationId,
+      threadId: response.threadId,
+      runId: response.runId,
+      secretaryName,
+      provider,
+      model,
+    };
+  }
+
   /**
    * Called by Daemon HTTP `POST /v1/chief/turn-settled` when `apps/server` finishes a Chief turn
    * that previously returned a 12s Fast-Ack receipt.
    */
   async handleTurnSettled(payload: ChiefTurnSettledPayload): Promise<{ readonly pushed: boolean; readonly detail: string }> {
+    // Clear matching active run tracker and resume any tail-folded queued tasks!
+    if (
+      this.activeRun !== null &&
+      (this.activeRun.runId === payload.runId ||
+        this.activeRun.correlationId === payload.correlationId ||
+        !this.activeRun.inDispatchWindow)
+    ) {
+      this.activeRun = null;
+      void this.drainOwnerQueue();
+    }
+
     const target = payload.replyTarget;
     if (!target || target.kind === "desktop" || !this.onPushOwnerOutbound) {
       return { pushed: false, detail: "No external outbound target registered." };
@@ -581,6 +1005,22 @@ export class ChiefIngressDispatcher {
     }
 
     if (target.kind === "email" || target.kind === "overnight_factory") {
+      if (
+        this.hasInboundEmailReplied(target.inReplyTo) ||
+        this.shouldSkipAutoEmailReply?.({
+          inReplyTo: target.inReplyTo,
+          recipient: target.recipient,
+          correlationId: payload.correlationId,
+        })
+      ) {
+        return {
+          pushed: false,
+          detail: "Skipped duplicate async email reply (already sent via tool).",
+        };
+      }
+      if (target.inReplyTo) {
+        this.markInboundEmailReplied(target.inReplyTo);
+      }
       const res = await this.onPushOwnerOutbound({
         channel: "email",
         message: text,
@@ -1126,12 +1566,56 @@ export class ChiefIngressDispatcher {
     }
   }
 
+  private foldPendingTailIntoOwnerQueue(): void {
+    if (this.ownerPendingTail.length === 0) return;
+    const tail = this.ownerPendingTail.splice(0, this.ownerPendingTail.length);
+    if (tail.length === 1) {
+      this.insertByPriority(tail[0]!);
+      return;
+    }
+    const last = tail[tail.length - 1]!;
+    const mergedText = tail
+      .map((t) => t.item.text.trim())
+      .filter((t) => t.length > 0)
+      .join("\n");
+    const mergedAttachments = tail.flatMap((t) => t.item.attachments ?? []);
+    const mergedTask: QueuedOwnerTask = {
+      enqueuedAt: tail[0]!.enqueuedAt,
+      item: {
+        ...last.item,
+        text: mergedText,
+        ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
+      },
+      resolve: (result) => {
+        for (let i = 0; i < tail.length; i += 1) {
+          if (i === tail.length - 1) {
+            tail[i]!.resolve(result);
+          } else {
+            tail[i]!.resolve({
+              ok: true,
+              accepted: true,
+              reply: "",
+              correlationId: last.item.correlationId,
+            });
+          }
+        }
+      },
+    };
+    this.insertByPriority(mergedTask);
+  }
+
   private async drainOwnerQueue(): Promise<void> {
     if (this.ownerProcessing) return;
     this.ownerProcessing = true;
     try {
-      while (this.ownerQueue.length > 0) {
-        const next = this.ownerQueue.shift()!;
+      while (true) {
+        if (this.ownerQueue.length === 0 && this.activeRun === null && this.ownerPendingTail.length > 0) {
+          this.foldPendingTailIntoOwnerQueue();
+        }
+        const next = this.ownerQueue.shift();
+        if (!next) {
+          break;
+        }
         try {
           const result = await this.executeOwnerItem(next.item);
           next.resolve(result);
@@ -1146,6 +1630,9 @@ export class ChiefIngressDispatcher {
       }
     } finally {
       this.ownerProcessing = false;
+      if (this.activeRun === null && (this.ownerQueue.length > 0 || this.ownerPendingTail.length > 0)) {
+        void this.drainOwnerQueue();
+      }
     }
   }
 
@@ -1194,22 +1681,43 @@ export class ChiefIngressDispatcher {
         policy.delegation.fastAckTimeoutMs ?? DEFAULT_CHIEF_DELEGATION_POLICY.fastAckTimeoutMs,
       );
 
-      const response = await this.coreBridge.dispatchTurn({
-        text: item.text,
-        ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {}),
-        source: item.source,
+      // Register active run BEFORE awaiting dispatchTurn so subsequent P0 QQ private messages
+      // arriving during the 12s Fast-Ack wait immediately see the running state and can steer/interrupt!
+      const runState: ChiefActiveRunState = {
+        threadId: slot.serverThreadId,
         correlationId: item.correlationId,
-        senderLabel: item.senderLabel,
-        waitTimeoutMs,
-        mode: item.priority === 0 ? "auto" : "queue",
-        preferredThreadId: slot.serverThreadId,
-        secretaryName,
-        provider,
-        model,
-        reasoningEffort: slot.reasoningEffort,
-        workspaceRoot: this.chiefManager.workspacePath,
-        replyTarget: item.replyTarget,
-      });
+        source: item.source,
+        startedAt: Date.now(),
+        fastAckSent: false,
+        interjectionCount: 0,
+        inDispatchWindow: true,
+      };
+      this.activeRun = runState;
+
+      let response: Awaited<ReturnType<CoreChiefBridgeClient["dispatchTurn"]>>;
+      try {
+        response = await this.coreBridge.dispatchTurn({
+          text: item.text,
+          ...(item.attachments && item.attachments.length > 0 ? { attachments: item.attachments } : {}),
+          source: item.source,
+          correlationId: item.correlationId,
+          senderLabel: item.senderLabel,
+          waitTimeoutMs,
+          mode: item.priority === 0 ? "auto" : "queue",
+          preferredThreadId: slot.serverThreadId,
+          secretaryName,
+          provider,
+          model,
+          reasoningEffort: slot.reasoningEffort,
+          workspaceRoot: this.chiefManager.workspacePath,
+          replyTarget: item.replyTarget,
+        });
+      } catch (err) {
+        if (this.activeRun === runState) {
+          this.activeRun = null;
+        }
+        throw err;
+      }
 
       if (response.projectId && response.threadId) {
         this.chiefManager.updateServerBinding({
@@ -1221,11 +1729,14 @@ export class ChiefIngressDispatcher {
 
       if (response.ok) {
         if (response.settled) {
+          if (this.activeRun === runState) {
+            this.activeRun = null;
+          }
           return {
             ok: true,
             accepted: true,
             fastAck: false,
-            reply: response.replyText?.trim() || "已处理完成。",
+            reply: response.replyText?.trim() || (item.source === "qq_private" ? "" : "已处理完成。"),
             correlationId: item.correlationId,
             threadId: response.threadId,
             runId: response.runId,
@@ -1234,12 +1745,24 @@ export class ChiefIngressDispatcher {
             model,
           };
         }
-        // Fast-Ack triggered: keep QQ/Email responsive and let ChiefCompletionBridge push back async!
+        // Fast-Ack triggered: keep `activeRun` live (with concrete runId/threadId) and stay
+        // silent (`reply: ""`) while waiting for the real async `turn-settled` pushback.
+        // Never emit mechanical canned receipts during conversation; only explicit control
+        // commands (`/queue`, `/stop`, approval, Ask-User) return system notices.
+        if (this.activeRun === runState) {
+          this.activeRun = {
+            ...runState,
+            runId: response.runId,
+            threadId: response.threadId ?? runState.threadId,
+            fastAckSent: true,
+            inDispatchWindow: false,
+          };
+        }
         return {
           ok: true,
           accepted: true,
           fastAck: true,
-          reply: `收到，${secretaryName}已接手并正在调度处理中，稍后完成后会自动把结果推给你。`,
+          reply: "",
           correlationId: item.correlationId,
           threadId: response.threadId,
           runId: response.runId,
@@ -1247,6 +1770,10 @@ export class ChiefIngressDispatcher {
           provider,
           model,
         };
+      }
+
+      if (this.activeRun === runState) {
+        this.activeRun = null;
       }
 
       // If apps/server is temporarily unreachable, fall through only when fallback runner exists;

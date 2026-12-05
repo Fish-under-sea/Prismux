@@ -51,28 +51,42 @@ export const layer = McpToolAccess.toLayer(ChiefChannelToolkit, {
   prismux_chief_reply_channel: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       yield* assertChiefSupervisorScope();
+      const attachments = input.attachments ?? [];
+      const message =
+        input.message?.trim() ||
+        (attachments.length > 0 ? `已附上 ${attachments.length} 个文件，请查收。` : "");
+      if (message.length === 0 && attachments.length === 0) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: 'Either "message" or non-empty "attachments" is required.',
+        });
+      }
       const daemon = yield* requireDaemonClient();
       const res = yield* daemon.postOwnerDaemonJson(
         "/v1/chief/outbound",
         {
           channel: input.channel,
-          message: input.message,
+          message,
+          ...(attachments.length > 0 ? { attachments } : {}),
           ...(input.recipient !== undefined ? { recipient: input.recipient } : {}),
           ...(input.subject !== undefined ? { subject: input.subject } : {}),
           ...(input.inReplyTo !== undefined ? { inReplyTo: input.inReplyTo } : {}),
           ...(input.correlationId !== undefined ? { correlationId: input.correlationId } : {}),
         },
-        { timeoutMs: 8_000 },
+        { timeoutMs: attachments.length > 0 ? 25_000 : 8_000 },
       );
       const data = isRecord(res.data) ? res.data : {};
       if (!res.ok) {
+        const errDetail =
+          typeof data["error"] === "string"
+            ? data["error"]
+            : isRecord(data["error"]) && typeof data["error"]["message"] === "string"
+              ? data["error"]["message"]
+              : `Daemon outbound delivery failed (HTTP ${res.status || "unreachable"}).`;
         return {
           delivered: false,
           channel: input.channel,
-          detail:
-            typeof data["error"] === "string"
-              ? data["error"]
-              : `Daemon outbound delivery failed (HTTP ${res.status || "unreachable"}).`,
+          detail: errDetail,
         };
       }
       return {

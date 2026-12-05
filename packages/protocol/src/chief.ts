@@ -263,6 +263,8 @@ export interface ChiefChannelPolicy {
   emailIntakeMode: ChiefEmailIntakeMode;
   /** Global default for whether authorized QQ groups may read sanitized public task progress (default false). */
   qqGroupReadOnlyStatusEnabled: boolean;
+  /** How owner QQ DM follow-up messages behave while Chief is actively running: immediate `steer` (default) or `queue` tail-fold. */
+  qqInterjectMode?: "steer" | "queue";
 }
 
 export interface ChiefUnifiedPolicy {

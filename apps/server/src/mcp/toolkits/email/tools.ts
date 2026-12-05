@@ -56,14 +56,24 @@ export const EmailCheckTool = Tool.make("prismux_email_check", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.emailMcpOnly);
 
+const OutboundEmailAttachmentSchema = Schema.Struct({
+  path: TrimmedNonEmptyString.check(Schema.isMaxLength(1_024)),
+  name: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  mimeType: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(120))),
+  kind: Schema.optional(Schema.Literals(["auto", "image", "file", "video", "audio"])),
+});
+
 export const EmailSendTool = Tool.make("prismux_email_send", {
   ...shared,
   description:
-    "Send an email via the configured Prismux mailbox (pure send; works in regular conversations even when the Chief Secretary subsystem is disabled).",
+    "Send an email (optionally with up to 8 local file attachments) via the configured Prismux mailbox (works in regular conversations even when the Chief Secretary subsystem is disabled).",
   parameters: Schema.Struct({
     recipient: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(320))),
     subject: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
     text: TrimmedNonEmptyString.check(Schema.isMaxLength(20_000)),
+    attachments: Schema.optional(
+      Schema.Array(OutboundEmailAttachmentSchema).check(Schema.isMaxLength(8)),
+    ),
     inReplyTo: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
   }),
   success: Schema.Struct({

@@ -17,7 +17,22 @@ import {
   type CallerScope,
   type DispatchCallerKind,
   type InboundMediaAttachment,
+  type OutboundFileAttachment,
 } from "@prismux/protocol";
+import {
+  normalizeBaseEmailSubject,
+  renderOutboundEmailBody,
+  resolveOutboundEmailSubject,
+  stripQuotedEmailReply,
+  type RenderedOutboundEmailBody,
+  type StripQuotedEmailReplyInput,
+  type StripQuotedEmailReplyResult,
+} from "../chief/EmailGovernanceHelpers.js";
+import {
+  OutboundAttachmentSecurityError,
+  validateOutboundAttachments,
+  type ResolvedOutboundAttachment,
+} from "../chief/OutboundAttachmentGuard.js";
 import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";
 import type { ChiefIngressDispatcher } from "../chief/ChiefIngressDispatcher.js";
@@ -1252,11 +1267,92 @@ function escapeImapQuoted(value: string): string {
   return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
 
+export {
+  normalizeBaseEmailSubject,
+  renderOutboundEmailBody,
+  resolveOutboundEmailSubject,
+  stripQuotedEmailReply,
+  type RenderedOutboundEmailBody,
+  type StripQuotedEmailReplyInput,
+  type StripQuotedEmailReplyResult,
+};
+
+export interface OutboundEmailMimeAttachment {
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly content: Buffer;
+}
+
+export interface OutboundMailPayloadWithAttachments extends OutboundMailPayload {
+  readonly attachments?: ReadonlyArray<OutboundEmailMimeAttachment>;
+}
+
+interface SentMailRegistryEntry {
+  readonly shortCode: string;
+  readonly messageId: string;
+  readonly subject: string;
+  readonly baseSubject: string;
+  readonly recipient: string;
+  readonly sentAt: number;
+}
+
+interface ActiveInboundEmailWindow {
+  readonly messageId: string;
+  readonly recipient: string;
+  readonly startedAt: number;
+  repliedViaTool: boolean;
+}
+
+const BOOSTED_EMAIL_POLL_WINDOW_MS = 15 * 60_000;
+const BOOSTED_EMAIL_POLL_INTERVAL_MS = 20_000;
+const REPLIED_EMAIL_GUARD_TTL_MS = 60 * 60_000;
+const ACTIVE_EMAIL_WINDOW_TTL_MS = 15 * 60_000;
+const MAX_SENT_MAIL_REGISTRY_ENTRIES = 200;
+
 function encodeMimeHeaderUtf8(value: string): string {
   if (/^[\x20-\x7e]*$/.test(value)) {
     return value.replace(/[\r\n]+/g, " ");
   }
   return `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`;
+}
+
+function encodeRfc2231Utf8Value(value: string): string {
+  const utf8 = Buffer.from(value, "utf8");
+  let encoded = "";
+  for (const byte of utf8) {
+    // RFC 5987 / 2231 attr-char
+    const isAttrChar =
+      (byte >= 0x30 && byte <= 0x39) ||
+      (byte >= 0x41 && byte <= 0x5a) ||
+      (byte >= 0x61 && byte <= 0x7a) ||
+      byte === 0x2d ||
+      byte === 0x2e ||
+      byte === 0x5f;
+    encoded += isAttrChar
+      ? String.fromCharCode(byte)
+      : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return `UTF-8''${encoded}`;
+}
+
+function formatMimeFilenameParams(filename: string): {
+  readonly nameParam: string;
+  readonly dispositionParams: string;
+} {
+  const safeName = filename.replace(/[\r\n\0]+/g, "_").trim() || "attachment.bin";
+  if (/^[\x20-\x7e]*$/.test(safeName)) {
+    const escaped = safeName.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+    return {
+      nameParam: `name="${escaped}"`,
+      dispositionParams: `filename="${escaped}"`,
+    };
+  }
+  const encoded2047 = encodeMimeHeaderUtf8(safeName);
+  const encoded2231 = encodeRfc2231Utf8Value(safeName);
+  return {
+    nameParam: `name="${encoded2047}"`,
+    dispositionParams: `filename="${encoded2047}"; filename*=${encoded2231}`,
+  };
 }
 
 export function buildRfc2822MimeMessage(input: {
@@ -1269,8 +1365,13 @@ export function buildRfc2822MimeMessage(input: {
   messageId: string;
   inReplyTo?: string;
   references?: readonly string[];
+  attachments?: ReadonlyArray<OutboundEmailMimeAttachment>;
 }): string {
-  const boundary = `pmx-factory-${NodeCrypto.randomUUID().replaceAll("-", "")}`;
+  const altBoundary = `pmx-alt-${NodeCrypto.randomUUID().replaceAll("-", "")}`;
+  const hasAttachments = Array.isArray(input.attachments) && input.attachments.length > 0;
+  const mixedBoundary = hasAttachments
+    ? `pmx-mixed-${NodeCrypto.randomUUID().replaceAll("-", "")}`
+    : "";
   const fromHeader =
     input.fromName && input.fromName.trim().length > 0
       ? `${encodeMimeHeaderUtf8(input.fromName.trim())} <${input.fromAddress}>`
@@ -1290,7 +1391,9 @@ export function buildRfc2822MimeMessage(input: {
     `Date: ${new Date().toUTCString()}`,
     `Message-ID: <${input.messageId}>`,
     "MIME-Version: 1.0",
-    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    hasAttachments
+      ? `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`
+      : `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
   ];
   if (input.inReplyTo) {
     headers.push(`In-Reply-To: ${input.inReplyTo}`);
@@ -1303,24 +1406,53 @@ export function buildRfc2822MimeMessage(input: {
   const htmlB64 = Buffer.from(input.html, "utf8").toString("base64");
   const wrap76 = (b64: string): string => b64.replace(/.{1,76}/g, "$&\r\n").trimEnd();
 
-  return [
-    ...headers,
-    "",
-    `--${boundary}`,
+  const altPartLines: string[] = [
+    `--${altBoundary}`,
     'Content-Type: text/plain; charset="utf-8"',
     "Content-Transfer-Encoding: base64",
     "",
     wrap76(textB64),
     "",
-    `--${boundary}`,
+    `--${altBoundary}`,
     'Content-Type: text/html; charset="utf-8"',
     "Content-Transfer-Encoding: base64",
     "",
     wrap76(htmlB64),
     "",
-    `--${boundary}--`,
+    `--${altBoundary}--`,
+  ];
+
+  if (!hasAttachments) {
+    return [...headers, "", ...altPartLines, ""].join("\r\n");
+  }
+
+  const lines: string[] = [
+    ...headers,
     "",
-  ].join("\r\n");
+    `--${mixedBoundary}`,
+    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    "",
+    ...altPartLines,
+    "",
+  ];
+
+  for (const att of input.attachments!) {
+    const cleanMime = (att.mimeType || "application/octet-stream").replace(/[\r\n]+/g, "").trim();
+    const { nameParam, dispositionParams } = formatMimeFilenameParams(att.filename);
+    const attB64 = att.content.toString("base64");
+    lines.push(
+      `--${mixedBoundary}`,
+      `Content-Type: ${cleanMime}; ${nameParam}`,
+      `Content-Disposition: attachment; ${dispositionParams}`,
+      "Content-Transfer-Encoding: base64",
+      "",
+      wrap76(attB64),
+      "",
+    );
+  }
+
+  lines.push(`--${mixedBoundary}--`, "");
+  return lines.join("\r\n");
 }
 
 function dotStuffSmtpBody(rawMessage: string): string {
@@ -1650,7 +1782,7 @@ export async function defaultProbeImapConnection(
 
 async function runSmtpTransactionOnce(
   params: SmtpConfigParams,
-  payload?: OutboundMailPayload,
+  payload?: OutboundMailPayloadWithAttachments,
 ): Promise<{ messageId: string; latencyMs: number; usedTls: boolean; authMethod: string }> {
   const startedAt = Date.now();
   const timeoutMs = params.timeoutMs ?? 12_000;
@@ -1910,6 +2042,9 @@ async function runSmtpTransactionOnce(
         messageId,
         inReplyTo: payload.inReplyTo,
         references: payload.references,
+        ...(payload.attachments && payload.attachments.length > 0
+          ? { attachments: payload.attachments }
+          : {}),
       });
       socket.write(`${dotStuffSmtpBody(mime)}\r\n.\r\n`);
       const dataResp = await readResponse("发送邮件正文");
@@ -1945,7 +2080,7 @@ async function runSmtpTransactionOnce(
 
 async function runSmtpTransaction(
   params: SmtpConfigParams,
-  payload?: OutboundMailPayload,
+  payload?: OutboundMailPayloadWithAttachments,
 ): Promise<{ messageId: string; latencyMs: number; usedTls: boolean; authMethod: string }> {
   try {
     return await runSmtpTransactionOnce(params, payload);
@@ -2000,7 +2135,7 @@ export async function defaultProbeSmtpConnection(
 
 export async function defaultSendSmtpMail(
   params: SmtpConfigParams,
-  payload: OutboundMailPayload,
+  payload: OutboundMailPayloadWithAttachments,
 ): Promise<OutboundMailReceipt> {
   try {
     const res = await runSmtpTransaction(params, payload);
@@ -2292,9 +2427,15 @@ export class OvernightRouteService {
   private lastTestResult: OvernightMailTestResult | null = null;
   private pendingOAuth = new Map<string, PendingGmailOAuthSession>();
   private pollTimer: NodeJS.Timeout | undefined;
+  private boostPollTimer: NodeJS.Timeout | undefined;
+  private boostedPollUntilMs = 0;
   private pollingInFlight = false;
   private activeRunControllers = new Map<string, AbortController>();
   private activeRunPromises = new Map<string, Promise<OvernightRunRecord>>();
+  private sentMailRegistry: SentMailRegistryEntry[] = [];
+  private nextSentMailSeq = 1;
+  private activeInboundEmailWindows = new Map<string, ActiveInboundEmailWindow>();
+  private repliedInReplyToGuard = new Map<string, number>();
 
   // Agent Mail CLI live probe cache & interactive login background handle
   private agentMailProbeCache: {
@@ -2486,6 +2627,221 @@ export class OvernightRouteService {
   }
 
   /**
+   * Records a tool-initiated outbound email (e.g. `prismux_chief_reply_channel(email)` or
+   * `prismux_email_send`) so any in-flight Chief email intake turn skips auto-replying a second time.
+   */
+  recordToolEmailReply(input: {
+    readonly recipient?: string | undefined;
+    readonly inReplyTo?: string | undefined;
+  }): void {
+    const now = this.now();
+    this.pruneEmailReplyGuards(now);
+    const cleanReplyTo = input.inReplyTo?.trim();
+    if (cleanReplyTo) {
+      this.repliedInReplyToGuard.set(cleanReplyTo, now);
+      const win = this.activeInboundEmailWindows.get(cleanReplyTo);
+      if (win) {
+        win.repliedViaTool = true;
+      }
+      this.chiefIngress?.markInboundEmailReplied(cleanReplyTo);
+    }
+
+    const cleanRecipient = extractEmailAddress(input.recipient ?? "").toLowerCase();
+    if (cleanRecipient) {
+      for (const win of this.activeInboundEmailWindows.values()) {
+        if (win.recipient.toLowerCase() === cleanRecipient) {
+          win.repliedViaTool = true;
+          this.repliedInReplyToGuard.set(win.messageId, now);
+          this.chiefIngress?.markInboundEmailReplied(win.messageId);
+        }
+      }
+    }
+  }
+
+  hasInboundEmailBeenReplied(inReplyTo?: string | null, recipient?: string | null): boolean {
+    const now = this.now();
+    this.pruneEmailReplyGuards(now);
+    const key = typeof inReplyTo === "string" ? inReplyTo.trim() : "";
+    if (key) {
+      if (this.repliedInReplyToGuard.has(key)) {
+        return true;
+      }
+      const win = this.activeInboundEmailWindows.get(key);
+      if (win?.repliedViaTool) {
+        return true;
+      }
+    }
+    const cleanRecipient = extractEmailAddress(recipient ?? "").toLowerCase();
+    if (!key && cleanRecipient) {
+      for (const win of this.activeInboundEmailWindows.values()) {
+        if (win.recipient.toLowerCase() === cleanRecipient && win.repliedViaTool) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  getSentMailRegistry(): ReadonlyArray<SentMailRegistryEntry> {
+    return [...this.sentMailRegistry];
+  }
+
+  private pruneEmailReplyGuards(now: number): void {
+    for (const [key, ts] of this.repliedInReplyToGuard.entries()) {
+      if (now - ts > REPLIED_EMAIL_GUARD_TTL_MS) {
+        this.repliedInReplyToGuard.delete(key);
+      }
+    }
+    for (const [key, win] of this.activeInboundEmailWindows.entries()) {
+      if (now - win.startedAt > ACTIVE_EMAIL_WINDOW_TTL_MS) {
+        this.activeInboundEmailWindows.delete(key);
+      }
+    }
+  }
+
+  private registerSentMailEntry(input: {
+    readonly messageId: string;
+    readonly subject: string;
+    readonly recipient: string;
+  }): SentMailRegistryEntry {
+    const shortCode = `M${String(this.nextSentMailSeq).padStart(3, "0")}`;
+    this.nextSentMailSeq += 1;
+    const entry: SentMailRegistryEntry = {
+      shortCode,
+      messageId: input.messageId.trim(),
+      subject: input.subject.trim() || "(无主题)",
+      baseSubject: normalizeBaseEmailSubject(input.subject),
+      recipient: extractEmailAddress(input.recipient) || input.recipient,
+      sentAt: this.now(),
+    };
+    this.sentMailRegistry.unshift(entry);
+    if (this.sentMailRegistry.length > MAX_SENT_MAIL_REGISTRY_ENTRIES) {
+      this.sentMailRegistry.length = MAX_SENT_MAIL_REGISTRY_ENTRIES;
+    }
+    this.armBoostedEmailPollWindow();
+    return entry;
+  }
+
+  private findReferencedOriginalMail(input: {
+    readonly inReplyTo?: string | undefined;
+    readonly references?: ReadonlyArray<string> | undefined;
+    readonly normalizedBaseSubject: string;
+    readonly senderAddr: string;
+  }): { readonly refCode: string; readonly title: string } | null {
+    const candidateIds = new Set<string>();
+    const pushId = (raw?: string) => {
+      if (!raw) return;
+      const trimmed = raw.trim();
+      if (!trimmed) return;
+      candidateIds.add(trimmed);
+      candidateIds.add(trimmed.replace(/^<|>$/g, ""));
+    };
+    pushId(input.inReplyTo);
+    for (const ref of input.references ?? []) {
+      pushId(ref);
+    }
+
+    // 1. Exact ID match against sent mail registry
+    if (candidateIds.size > 0) {
+      for (const sent of this.sentMailRegistry) {
+        const bare = sent.messageId.replace(/^<|>$/g, "");
+        if (candidateIds.has(sent.messageId) || candidateIds.has(bare)) {
+          return { refCode: sent.shortCode, title: sent.subject };
+        }
+      }
+      for (const run of this.runs) {
+        const bare = run.messageId.replace(/^<|>$/g, "");
+        if (candidateIds.has(run.messageId) || candidateIds.has(bare)) {
+          return { refCode: run.id.slice(-6).toUpperCase(), title: run.subject };
+        }
+      }
+    }
+
+    // 2. Normalized subject match against recent sent mails or prior runs
+    const targetBase = input.normalizedBaseSubject.trim().toLowerCase();
+    if (targetBase.length > 0) {
+      const sentMatch = this.sentMailRegistry.find(
+        (s) => s.baseSubject.toLowerCase() === targetBase || s.subject.toLowerCase() === targetBase,
+      );
+      if (sentMatch) {
+        return { refCode: sentMatch.shortCode, title: sentMatch.subject };
+      }
+      const runMatch = this.runs.find(
+        (r) =>
+          r.source === "email" &&
+          (normalizeBaseEmailSubject(r.subject).toLowerCase() === targetBase ||
+            r.subject.trim().toLowerCase() === targetBase),
+      );
+      if (runMatch) {
+        return { refCode: runMatch.id.slice(-6).toUpperCase(), title: runMatch.subject };
+      }
+    }
+
+    return null;
+  }
+
+  private armBoostedEmailPollWindow(): void {
+    const intakeMode =
+      this.config.strategy.emailIntakeMode ??
+      this.chiefManager?.getUnifiedPolicy().channels.emailIntakeMode ??
+      "unified_chief";
+    if (!this.config.emailEnabled || intakeMode !== "unified_chief") {
+      return;
+    }
+    this.boostedPollUntilMs = this.now() + BOOSTED_EMAIL_POLL_WINDOW_MS;
+    if (this.boostPollTimer !== undefined) {
+      return;
+    }
+    this.boostPollTimer = setInterval(() => {
+      const now = this.now();
+      if (!this.config.emailEnabled || now >= this.boostedPollUntilMs) {
+        if (this.boostPollTimer !== undefined) {
+          clearInterval(this.boostPollTimer);
+          this.boostPollTimer = undefined;
+        }
+        return;
+      }
+      if (this.chiefManager && !this.chiefManager.isEnabled()) {
+        return;
+      }
+      if (this.pollingInFlight) {
+        return;
+      }
+      const inFactoryWindow = isWithinExecutionWindow(this.config.strategy, now);
+      const factoryRunnableNow = this.config.enabled && inFactoryWindow;
+      void this.pollNow(
+        { scheduledEmailOnly: !factoryRunnableNow },
+        "owner_chief",
+      ).catch(() => {
+        // Error recorded in lastPollError.
+      });
+    }, BOOSTED_EMAIL_POLL_INTERVAL_MS);
+    this.boostPollTimer.unref?.();
+  }
+
+  private loadValidatedEmailAttachments(
+    rawAttachments?: ReadonlyArray<OutboundFileAttachment>,
+  ): OutboundEmailMimeAttachment[] {
+    if (!rawAttachments || rawAttachments.length === 0) {
+      return [];
+    }
+    let resolved: ResolvedOutboundAttachment[];
+    try {
+      resolved = validateOutboundAttachments(rawAttachments, { channel: "email" });
+    } catch (err: unknown) {
+      if (err instanceof OutboundAttachmentSecurityError) {
+        throw new BusinessRouteError(err.statusCode, err.code, err.message);
+      }
+      throw err;
+    }
+    return resolved.map((item) => ({
+      filename: item.name,
+      mimeType: item.mimeType,
+      content: NodeFS.readFileSync(item.realPath),
+    }));
+  }
+
+  /**
    * Pure outbound email send callable by standalone Email MCP (`prismux_email_send`)
    * even when the Chief Secretary subsystem is disabled.
    */
@@ -2494,7 +2850,9 @@ export class OvernightRouteService {
     readonly subject: string;
     readonly text: string;
     readonly inReplyTo?: string | undefined;
-  }): Promise<{ readonly ok: boolean; readonly recipient?: string; readonly error?: string }> {
+    readonly attachments?: ReadonlyArray<OutboundFileAttachment> | undefined;
+    readonly isToolInitiated?: boolean | undefined;
+  }): Promise<{ readonly ok: boolean; readonly recipient?: string; readonly messageId?: string; readonly shortCode?: string; readonly error?: string }> {
     const recipient =
       input.recipient?.trim() ||
       this.config.testRecipient.trim() ||
@@ -2507,6 +2865,8 @@ export class OvernightRouteService {
       subject: input.subject,
       text: input.text,
       inReplyTo: input.inReplyTo,
+      attachments: input.attachments,
+      isToolInitiated: input.isToolInitiated !== false,
     });
     return {
       ...res,
@@ -2519,7 +2879,16 @@ export class OvernightRouteService {
     readonly subject?: string | undefined;
     readonly text: string;
     readonly inReplyTo?: string | undefined;
-  }): Promise<{ readonly ok: boolean; readonly error?: string }> {
+    readonly attachments?: ReadonlyArray<OutboundFileAttachment> | undefined;
+    readonly isToolInitiated?: boolean | undefined;
+    readonly skipIfAlreadyReplied?: boolean | undefined;
+  }): Promise<{
+    readonly ok: boolean;
+    readonly messageId?: string;
+    readonly shortCode?: string;
+    readonly skippedDuplicate?: boolean;
+    readonly error?: string;
+  }> {
     try {
       const secrets = await this.readSecrets();
       const recipient =
@@ -2529,24 +2898,63 @@ export class OvernightRouteService {
       if (!recipient) {
         return { ok: false, error: "未配置收件人邮箱地址。" };
       }
+
+      if (
+        input.skipIfAlreadyReplied === true &&
+        this.hasInboundEmailBeenReplied(input.inReplyTo, recipient)
+      ) {
+        return { ok: true, skippedDuplicate: true };
+      }
+
+      const mimeAttachments = this.loadValidatedEmailAttachments(input.attachments);
       const mailer = await this.createMailerForConfig(this.config, secrets);
-      const subject = input.subject?.trim()
-        ? input.subject.trim().startsWith("Re:")
-          ? input.subject.trim()
-          : `Re: ${input.subject.trim()}`
-        : `[${BRAND.appName} 主秘书回复]`;
-      await mailer.send({
+      const subject = resolveOutboundEmailSubject({
+        subject: input.subject,
+        inReplyTo: input.inReplyTo,
+        fallbackSubject: `[${BRAND.appName} 主秘书回复]`,
+      });
+      const secretaryName = this.chiefManager?.getSlot().secretaryName?.trim() || "主秘书";
+      const rendered = renderOutboundEmailBody(input.text, {
+        secretaryName,
+        subject,
+      });
+
+      const sendPayload: OutboundMailPayloadWithAttachments = {
         to: [recipient],
         subject,
-        text: input.text,
-        html: `<div style="font-family:system-ui,-apple-system,sans-serif;line-height:1.65;white-space:pre-wrap;">${input.text
-          .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;")}</div>`,
+        text: rendered.text,
+        html: rendered.html,
         ...(input.inReplyTo ? { inReplyTo: input.inReplyTo, references: [input.inReplyTo] } : {}),
+        ...(mimeAttachments.length > 0 ? { attachments: mimeAttachments } : {}),
+      };
+      const receipt = await mailer.send(sendPayload);
+
+      const registered = this.registerSentMailEntry({
+        messageId: receipt.messageId,
+        subject,
+        recipient,
       });
-      return { ok: true };
+
+      if (input.isToolInitiated) {
+        this.recordToolEmailReply({
+          recipient,
+          inReplyTo: input.inReplyTo,
+        });
+      } else if (input.inReplyTo?.trim()) {
+        const key = input.inReplyTo.trim();
+        this.repliedInReplyToGuard.set(key, this.now());
+        this.chiefIngress?.markInboundEmailReplied(key);
+      }
+
+      return {
+        ok: true,
+        messageId: receipt.messageId,
+        shortCode: registered.shortCode,
+      };
     } catch (error: unknown) {
+      if (error instanceof BusinessRouteError) {
+        throw error;
+      }
       return {
         ok: false,
         error: error instanceof Error ? error.message : String(error),
@@ -2663,6 +3071,11 @@ export class OvernightRouteService {
       clearInterval(this.pollTimer);
       this.pollTimer = undefined;
     }
+    if (this.boostPollTimer !== undefined) {
+      clearInterval(this.boostPollTimer);
+      this.boostPollTimer = undefined;
+    }
+    this.boostedPollUntilMs = 0;
     for (const controller of this.activeRunControllers.values()) {
       try {
         controller.abort();
@@ -4107,7 +4520,7 @@ export class OvernightRouteService {
     accessToken: string,
     fromAddress: string,
     fromName: string,
-    payload: OutboundMailPayload,
+    payload: OutboundMailPayloadWithAttachments,
   ): Promise<OutboundMailReceipt> {
     const fetchImpl = this.hooks.fetchFn ?? fetch;
     const messageId = `prismux-${Date.now()}-${NodeCrypto.randomUUID().slice(0, 8)}@prismux.local`;
@@ -4121,6 +4534,9 @@ export class OvernightRouteService {
       messageId,
       inReplyTo: payload.inReplyTo,
       references: payload.references,
+      ...(payload.attachments && payload.attachments.length > 0
+        ? { attachments: payload.attachments }
+        : {}),
     });
     const rawB64Url = Buffer.from(mime, "utf8")
       .toString("base64")
@@ -4926,7 +5342,7 @@ export class OvernightRouteService {
         );
       }
       return {
-        send: async (payload: OutboundMailPayload) => {
+        send: async (payload: OutboundMailPayloadWithAttachments) => {
           const recipients = payload.to
             .map((addr) => extractEmailAddress(addr))
             .filter((addr) => addr.length > 0);
@@ -4934,13 +5350,23 @@ export class OvernightRouteService {
             throw new BusinessRouteError(400, "RECIPIENT_MISSING", "发信收件人邮箱不能为空。");
           }
 
-          // Write HTML body to a relative temp file (`--body-file ./body.html --body-format html`)
+          // Write HTML body (and any outbound attachments) to a relative temp dir
+          // (`--body-file ./body.html --body-format html --attach ./...`)
           // to completely avoid Windows cmd.exe `< > &` redirection corruption & 8191-char limits!
           const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "pmx-agm-send-"));
           const bodyFileName = "body.html";
           const bodyContent = payload.html || payload.text || payload.subject;
           const bodyFormat = payload.html ? "html" : "plain";
           NodeFS.writeFileSync(NodePath.join(tempDir, bodyFileName), bodyContent, "utf8");
+
+          const attachArgs: string[] = [];
+          const stagedAttachments = payload.attachments ?? [];
+          for (let idx = 0; idx < stagedAttachments.length; idx += 1) {
+            const att = stagedAttachments[idx]!;
+            const safeLocalName = `att-${idx + 1}-${att.filename.replace(/[\r\n\t/\\<>:"|?*]+/g, "_")}`;
+            NodeFS.writeFileSync(NodePath.join(tempDir, safeLocalName), att.content);
+            attachArgs.push("--attach", `./${safeLocalName}`);
+          }
 
           const toArgs: string[] = [];
           for (const rcpt of recipients) {
@@ -4958,6 +5384,7 @@ export class OvernightRouteService {
               `./${bodyFileName}`,
               "--body-format",
               bodyFormat,
+              ...attachArgs,
               "--confirmed",
             ];
             let res = await this.runAgentMailCli(
@@ -4967,9 +5394,23 @@ export class OvernightRouteService {
               { cwd: tempDir },
             );
 
-            // Handle legacy/older CLI fallback if `--body-file` flag is unrecognized.
+            // Surface a clear diagnostic if an older agently-cli does not support `--attach`
             if (
               res.exitCode !== 0 &&
+              attachArgs.length > 0 &&
+              /attach|unknown flag|unknown option|unrecognized/i.test(`${res.stderr} ${res.stdout}`)
+            ) {
+              throw new BusinessRouteError(
+                400,
+                "AGENT_MAIL_ATTACHMENT_UNSUPPORTED",
+                `当前本机 ${AGENT_MAIL_CLI_COMMAND} 版本暂不支持 --attach 命令行附件参数，请升级 ${AGENT_MAIL_NPM_PACKAGE} 或切换至 SMTP / Gmail 通道发送附件。`,
+              );
+            }
+
+            // Handle legacy/older CLI fallback if `--body-file` flag is unrecognized (text-only emails).
+            if (
+              res.exitCode !== 0 &&
+              attachArgs.length === 0 &&
               /unknown flag|unknown option|unrecognized/i.test(`${res.stderr} ${res.stdout}`)
             ) {
               res = await this.runAgentMailCli(
@@ -5013,6 +5454,7 @@ export class OvernightRouteService {
                       `./${bodyFileName}`,
                       "--body-format",
                       bodyFormat,
+                      ...attachArgs,
                       "--confirmation-token",
                       data["confirmation_token"].trim(),
                     ],
@@ -5298,13 +5740,17 @@ export class OvernightRouteService {
             config.strategy.emailIntakeMode ??
             this.chiefManager?.getUnifiedPolicy().channels.emailIntakeMode ??
             "unified_chief";
-          // Hydrate full message body + attachments via `message +read --id <id>` for BOTH
-          // `#factory` trigger emails AND `unified_chief` inbox emails (fixing the previous bug
-          // where unified_chief emails only saw a short snippet without attachments).
+          // Hydrate full message body + attachments via `message +read --id <id>` for ALL valid
+          // unprocessed messageIds (removing the fragile `msg_` prefix restriction that caused
+          // ~200-char list-snippet truncation on non-`msg_` qmail IDs!).
           const hydrated: InboundEmailMessage[] = [];
           for (const msg of listed) {
+            const hasRealMessageId =
+              typeof msg.messageId === "string" &&
+              msg.messageId.trim().length > 0 &&
+              !msg.messageId.startsWith("agent-mail-");
             const shouldHydrate =
-              msg.messageId.startsWith("msg_") &&
+              hasRealMessageId &&
               !this.overnightFactory.hasProcessedMessage(msg.messageId) &&
               (matchesFactoryTrigger(msg, triggerTag) || effectiveIntakeMode === "unified_chief");
             if (shouldHydrate) {
@@ -5320,13 +5766,42 @@ export class OvernightRouteService {
                     const data = isPlainRecord(parsedRead["data"])
                       ? parsedRead["data"]
                       : parsedRead;
-                    const fullBody = typeof data["body"] === "string" ? data["body"] : undefined;
                     const bodyFmt =
                       typeof data["body_format"] === "string"
                         ? data["body_format"].toUpperCase()
                         : "PLAIN";
+                    const explicitText =
+                      typeof data["text"] === "string"
+                        ? data["text"]
+                        : typeof data["textBody"] === "string"
+                          ? data["textBody"]
+                          : typeof data["plain"] === "string"
+                            ? data["plain"]
+                            : undefined;
+                    const explicitHtml =
+                      typeof data["html"] === "string"
+                        ? data["html"]
+                        : typeof data["htmlBody"] === "string"
+                          ? data["htmlBody"]
+                          : undefined;
+                    const rawBody = typeof data["body"] === "string" ? data["body"] : undefined;
+                    const resolvedTextBody =
+                      explicitText ?? (rawBody !== undefined && bodyFmt !== "HTML" ? rawBody : undefined);
+                    const resolvedHtmlBody =
+                      explicitHtml ?? (rawBody !== undefined && bodyFmt === "HTML" ? rawBody : undefined);
                     const fullTo = extractAgentMailAddressList(data["to"]);
                     const fullFrom = extractAgentMailAddressFromField(data["from"]);
+                    const rawInReplyTo =
+                      typeof data["in_reply_to"] === "string"
+                        ? data["in_reply_to"].trim()
+                        : typeof data["inReplyTo"] === "string"
+                          ? data["inReplyTo"].trim()
+                          : undefined;
+                    const rawRefs = Array.isArray(data["references"])
+                      ? data["references"].filter((r): r is string => typeof r === "string" && r.trim().length > 0)
+                      : typeof data["references"] === "string"
+                        ? data["references"].split(/\s+/).filter(Boolean)
+                        : undefined;
                     const rawAtts = Array.isArray(data["attachments"]) ? data["attachments"] : [];
                     const parsedAtts: InboundMediaAttachment[] = [];
                     for (const rawAtt of rawAtts.slice(0, 16)) {
@@ -5369,17 +5844,17 @@ export class OvernightRouteService {
                         ...(attUrl ? { url: attUrl } : {}),
                       });
                     }
-                    hydrated.push({
+                    const hydratedMsg = {
                       ...msg,
                       ...(fullFrom ? { from: fullFrom } : {}),
                       ...(fullTo.length > 0 ? { to: fullTo } : {}),
-                      ...(fullBody !== undefined
-                        ? bodyFmt === "HTML"
-                          ? { htmlBody: fullBody }
-                          : { textBody: fullBody }
-                        : {}),
+                      ...(resolvedTextBody !== undefined ? { textBody: resolvedTextBody } : {}),
+                      ...(resolvedHtmlBody !== undefined ? { htmlBody: resolvedHtmlBody } : {}),
                       ...(parsedAtts.length > 0 ? { attachments: parsedAtts } : {}),
-                    });
+                      ...(rawInReplyTo ? { inReplyTo: rawInReplyTo } : {}),
+                      ...(rawRefs && rawRefs.length > 0 ? { references: rawRefs } : {}),
+                    } as InboundEmailMessage;
+                    hydrated.push(hydratedMsg);
                     continue;
                   }
                 }
@@ -5529,6 +6004,27 @@ export class OvernightRouteService {
           this.overnightFactory.markMessageProcessed(email.messageId);
           const senderAddr = extractEmailAddress(email.from) || email.from;
           const runId = `run-${polledAt}-${NodeCrypto.randomUUID().slice(0, 6)}`;
+          const emailWithThread = email as InboundEmailMessage & {
+            readonly inReplyTo?: string;
+            readonly references?: readonly string[];
+          };
+          const stripped = stripQuotedEmailReply({
+            textBody: email.textBody,
+            htmlBody: email.htmlBody,
+            subject: email.subject,
+            inReplyTo: emailWithThread.inReplyTo,
+            references: emailWithThread.references,
+          });
+          const matchedOriginal = stripped.isReply
+            ? this.findReferencedOriginalMail({
+                inReplyTo: emailWithThread.inReplyTo,
+                references: emailWithThread.references,
+                normalizedBaseSubject: stripped.normalizedBaseSubject,
+                senderAddr,
+              })
+            : null;
+          const cleanBody = stripped.cleanBody || "(邮件正文为空)";
+
           const chiefMailRecord: OvernightRunRecord = {
             id: runId,
             jobId: `chief-mail-${NodeCrypto.randomUUID().slice(0, 8)}`,
@@ -5543,7 +6039,7 @@ export class OvernightRouteService {
             source: "email",
             provider: this.chiefManager?.getSlot().activeProvider ?? effectiveProvider,
             model: this.chiefManager?.getSlot().model ?? null,
-            prompt: email.textBody ?? email.htmlBody ?? email.subject ?? "",
+            prompt: cleanBody,
             branchName: null,
             changedFilesCount: 0,
             testPassed: null,
@@ -5564,12 +6060,26 @@ export class OvernightRouteService {
           newRuns.push(chiefMailRecord);
 
           if (this.chiefIngress) {
+            const replyRefLine = stripped.isReply
+              ? matchedOriginal
+                ? `回复原件：#${matchedOriginal.refCode}《${matchedOriginal.title}》`
+                : `回复原件：《${stripped.normalizedBaseSubject || email.subject || "(无主题)"}》`
+              : null;
             const mailPrompt = [
               `主题：${email.subject || "(无主题)"}`,
               `发件人：${senderAddr}`,
+              ...(replyRefLine ? [replyRefLine] : []),
               "",
-              (email.textBody ?? email.htmlBody ?? "").trim() || "(邮件正文为空)",
+              cleanBody,
             ].join("\n");
+
+            this.activeInboundEmailWindows.set(email.messageId, {
+              messageId: email.messageId,
+              recipient: senderAddr,
+              startedAt: polledAt,
+              repliedViaTool: false,
+            });
+
             void this.chiefIngress
               .enqueueOwner({
                 priority: 2,
@@ -5594,26 +6104,45 @@ export class OvernightRouteService {
                   chiefMailRecord.serverThreadId = res.threadId;
                   chiefMailRecord.deepLink = `prismux://thread/${res.threadId}`;
                 }
-                if (res.ok && !res.fastAck && res.reply.trim().length > 0) {
-                  const sent = await this.sendChiefOutboundEmail({
-                    recipient: senderAddr,
-                    subject: email.subject || "(无主题)",
-                    text: res.reply,
-                    inReplyTo: email.messageId,
-                  });
-                  chiefMailRecord.reportSent = sent.ok;
-                  chiefMailRecord.status = "completed";
-                  chiefMailRecord.stage = "completed";
-                  chiefMailRecord.oracleSummary = res.reply.slice(0, 320);
-                  chiefMailRecord.completedAt = this.now();
-                  await adapter.acknowledgeProcessed?.(email.messageId);
+                const alreadyRepliedViaTool = this.hasInboundEmailBeenReplied(
+                  email.messageId,
+                  senderAddr,
+                );
+                if (res.ok && !res.fastAck) {
+                  if (alreadyRepliedViaTool) {
+                    chiefMailRecord.reportSent = true;
+                    chiefMailRecord.status = "completed";
+                    chiefMailRecord.stage = "completed";
+                    chiefMailRecord.oracleSummary =
+                      res.reply.trim().slice(0, 320) || "主秘书已通过邮件工具直接回复。";
+                    chiefMailRecord.completedAt = this.now();
+                    await adapter.acknowledgeProcessed?.(email.messageId);
+                  } else if (res.reply.trim().length > 0) {
+                    const sent = await this.sendChiefOutboundEmail({
+                      recipient: senderAddr,
+                      subject: email.subject || "(无主题)",
+                      text: res.reply,
+                      inReplyTo: email.messageId,
+                      skipIfAlreadyReplied: true,
+                    });
+                    chiefMailRecord.reportSent = sent.ok;
+                    chiefMailRecord.status = "completed";
+                    chiefMailRecord.stage = "completed";
+                    chiefMailRecord.oracleSummary = res.reply.slice(0, 320);
+                    chiefMailRecord.completedAt = this.now();
+                    await adapter.acknowledgeProcessed?.(email.messageId);
+                  }
+                  this.activeInboundEmailWindows.delete(email.messageId);
                 } else if (res.ok && res.fastAck) {
-                  chiefMailRecord.oracleSummary = "主秘书已受理并委派处理，完成后将自动回邮。";
+                  chiefMailRecord.oracleSummary = alreadyRepliedViaTool
+                    ? "主秘书已通过工具回邮，异步收尾中。"
+                    : "主秘书已受理并委派处理，完成后将自动回邮。";
                 } else {
                   chiefMailRecord.status = "failed";
                   chiefMailRecord.stage = "failed";
                   chiefMailRecord.errorMessage = res.error ?? "主秘书受理邮件失败。";
                   chiefMailRecord.completedAt = this.now();
+                  this.activeInboundEmailWindows.delete(email.messageId);
                 }
                 this.persistRuns();
                 this.syncRunTraceSessionSafe(chiefMailRecord);
@@ -5623,6 +6152,7 @@ export class OvernightRouteService {
                 chiefMailRecord.stage = "failed";
                 chiefMailRecord.errorMessage = err instanceof Error ? err.message : String(err);
                 chiefMailRecord.completedAt = this.now();
+                this.activeInboundEmailWindows.delete(email.messageId);
                 this.persistRuns();
               });
           }

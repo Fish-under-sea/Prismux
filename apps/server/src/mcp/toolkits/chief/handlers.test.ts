@@ -71,15 +71,20 @@ describe("ChiefChannelToolkit visibility & execution", () => {
     }),
   );
 
-  it.effect("executes prismux_chief_publish_public_status and blocks non-chief callers", () => {
+  it.effect("executes prismux_chief_publish_public_status, forwards attachments in prismux_chief_reply_channel, and blocks non-chief callers", () => {
     const published: Array<ChiefCompletionBridge.ChiefPublicTaskStatus> = [];
+    const postedDaemonCalls: Array<{ path: string; body: unknown }> = [];
     const testLayer = McpHttpServer.layerChiefChannelToolkit.pipe(
       Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(MemoryDaemonClient.MemoryDaemonClient)({
             isConfigured: () => true,
-            postOwnerDaemonJson: () => Effect.succeed({ ok: true, status: 200, data: { delivered: true } }),
+            postOwnerDaemonJson: (path, body) =>
+              Effect.sync(() => {
+                postedDaemonCalls.push({ path, body });
+                return { ok: true, status: 200, data: { delivered: true } };
+              }),
             getOwnerDaemonJson: () => Effect.succeed({ ok: true, status: 200, data: {} }),
           }),
           Layer.mock(ChiefCompletionBridge.ChiefCompletionBridge)({
@@ -178,6 +183,30 @@ describe("ChiefChannelToolkit visibility & execution", () => {
       );
       expect(deniedExit._tag).toBe("Failure");
       expect(published).toHaveLength(1);
+
+      const outboundRes = yield* mcp
+        .callTool({
+          name: "prismux_chief_reply_channel",
+          arguments: {
+            channel: "qq_private",
+            message: "附上测试报告",
+            attachments: [{ path: "C:/tmp/report.pdf", name: "report.pdf" }],
+          },
+        })
+        .pipe(
+          Effect.provideService(McpSchema.McpServerClient, testClient),
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            makeScope({ isChiefWorkspace: true }),
+          ),
+        );
+      expect(outboundRes.isError).not.toBe(true);
+      expect(postedDaemonCalls).toHaveLength(1);
+      expect(postedDaemonCalls[0]?.path).toBe("/v1/chief/outbound");
+      expect(
+        (postedDaemonCalls[0]?.body as { attachments?: Array<{ path: string }> })?.attachments?.[0]
+          ?.path,
+      ).toBe("C:/tmp/report.pdf");
     }).pipe(Effect.provide(testLayer));
   });
 });

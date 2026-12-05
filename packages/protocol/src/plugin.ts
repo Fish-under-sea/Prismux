@@ -161,6 +161,7 @@ export interface PluginChiefReplyGroupContext {
   readonly announcements?: readonly string[];
   readonly essenceHighlights?: readonly string[];
   readonly allowReadOnlyProgressQuery?: boolean;
+  readonly mentionsBot?: boolean;
   readonly anthropomorphismPreset?: "restrained_secretary" | "group_buddy" | "immersive_companion";
   readonly availableStickers?: ReadonlyArray<{
     readonly id: string;
@@ -195,6 +196,15 @@ export interface InboundMediaAttachment {
   readonly caption?: string;
   /** Optional QQ face/sticker ID. */
   readonly emojiId?: string;
+}
+
+export type OutboundFileAttachmentKind = "auto" | "image" | "file" | "video" | "audio";
+
+export interface OutboundFileAttachment {
+  readonly path: string;
+  readonly name?: string;
+  readonly mimeType?: string;
+  readonly kind?: OutboundFileAttachmentKind;
 }
 
 export interface PluginChiefReplyRequest {
@@ -238,6 +248,7 @@ export interface PluginQqOutboundHandlers {
       readonly correlationId?: string;
       readonly source?: string;
       readonly segmented?: boolean;
+      readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
     }
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
   readonly sendGroupAnnouncement: (
@@ -275,6 +286,7 @@ export interface PluginHostBridge {
       readonly correlationId?: string;
       readonly source?: string;
       readonly segmented?: boolean;
+      readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
     }
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
   /** Publishes an owner-authorized announcement to a whitelisted QQ group (never callable by group chat). */

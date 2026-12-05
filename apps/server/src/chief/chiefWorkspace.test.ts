@@ -41,6 +41,11 @@ describe("chiefWorkspace helpers", () => {
     expect(block).toContain("并发上限 6");
     expect(block).toContain("永远用温柔简洁的中文回复主人。");
     expect(block).toContain("prismux_chief_group_announce");
+    expect(block).toContain("自主决定回复积极度");
+    expect(block).toContain("<<<MSG>>>");
+    expect(block).toContain("<<<ATTACH:绝对路径>>>");
+    expect(block).toContain("<<<HTML_CARD>>>");
+    expect(block).toContain("tabular-nums");
   });
 });
 
