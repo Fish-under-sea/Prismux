@@ -75,7 +75,7 @@ export const PROVIDER_PRESENTATION: Readonly<Record<UsageProviderKind, UsageProv
     },
     gemini: {
       label: CANONICAL_PROVIDER_DISPLAY_NAMES.gemini,
-      color: "#4f8df9",
+      color: "#4285F4",
       driverKind: ProviderDriverKind.make("gemini"),
     },
     pi: {

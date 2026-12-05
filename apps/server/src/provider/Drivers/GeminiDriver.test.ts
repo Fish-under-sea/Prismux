@@ -5,6 +5,8 @@ import {
   type ServerProvider,
 } from "@prismux/core-contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
+import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -22,6 +24,7 @@ import {
   extractGeminiLiveModels,
   GeminiDriver,
   inspectGeminiLocalAuth,
+  resolveGeminiBinarySpawn,
   selectGeminiAcpFlagFromHelp,
 } from "./GeminiDriver.ts";
 
@@ -169,8 +172,14 @@ describe("GeminiDriver & first-class Gemini CLI integration", () => {
       setup: { canAuthenticate: false, canInstall: false },
       checkedAt: "2026-12-05T00:00:00.000Z",
       models: [
-        { slug: "auto", name: "Auto（跟随 CLI 自动路由）", isCustom: false, isDefault: true },
-        { slug: "gemini-4-pro", name: "Gemini 4 Pro", isCustom: false },
+        {
+          slug: "auto",
+          name: "Auto（跟随 CLI 自动路由）",
+          isCustom: false,
+          isDefault: true,
+          capabilities: null,
+        },
+        { slug: "gemini-4-pro", name: "Gemini 4 Pro", isCustom: false, capabilities: null },
       ],
       slashCommands: [],
       skills: [],
@@ -193,4 +202,64 @@ describe("GeminiDriver & first-class Gemini CLI integration", () => {
     expect(explicitSel.instanceId).toBe(ProviderInstanceId.make("gemini"));
     expect(explicitSel.model).toBe("gemini-4-pro");
   });
+
+  effectIt.effect(
+    "resolves Windows npm .cmd shims directly to node.exe (shell: false) or preserves shell flag for custom wrappers",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const platform = yield* HostProcess.Platform;
+        const tmpBin = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-gemini-shim-" });
+        const bundleDir = path.join(tmpBin, "node_modules", "@google", "gemini-cli", "bundle");
+        yield* fs.makeDirectory(bundleDir, { recursive: true });
+        const bundleEntry = path.join(bundleDir, "gemini.js");
+        yield* fs.writeFileString(bundleEntry, "console.log('0.72.0');\n");
+        yield* fs.writeFileString(path.join(tmpBin, "node.exe"), "");
+        yield* fs.writeFileString(
+          path.join(tmpBin, "gemini.cmd"),
+          [
+            "@ECHO off",
+            "GOTO start",
+            ":find_dp0",
+            "SET dp0=%~dp0",
+            "EXIT /b",
+            ":start",
+            "SETLOCAL",
+            "CALL :find_dp0",
+            'IF EXIST "%dp0%\\node.exe" (',
+            '  SET "_prog=%dp0%\\node.exe"',
+            ") ELSE (",
+            '  SET "_prog=node"',
+            "  SET PATHEXT=%PATHEXT:;.JS;=;%",
+            ")",
+            'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@google\\gemini-cli\\bundle\\gemini.js" %*',
+          ].join("\r\n"),
+        );
+        yield* fs.writeFileString(
+          path.join(tmpBin, "custom-gemini.cmd"),
+          "@echo off\r\necho 0.72.0\r\n",
+        );
+        const env: NodeJS.ProcessEnv = {
+          PATH: tmpBin,
+          PATHEXT: ".COM;.EXE;.BAT;.CMD",
+        };
+        const npmShim = yield* resolveGeminiBinarySpawn(undefined, ["--version"], env);
+        const customCmd = yield* resolveGeminiBinarySpawn("custom-gemini", ["--version"], env);
+
+        if (platform === "win32") {
+          expect(npmShim.shell).toBe(false);
+          expect(npmShim.command.toLowerCase()).toBe(`${tmpBin}\\node.exe`.toLowerCase());
+          expect(npmShim.args).toEqual([bundleEntry, "--version"]);
+
+          expect(customCmd.shell).toBe(true);
+          expect(customCmd.args).toEqual([]);
+          expect(customCmd.command.toLowerCase()).toContain("custom-gemini.cmd");
+        } else {
+          expect(npmShim.shell).toBe(false);
+          expect(npmShim.command).toBe("gemini");
+          expect(npmShim.args).toEqual(["--version"]);
+        }
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

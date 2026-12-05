@@ -2321,6 +2321,15 @@ it.effect(
       const uninstallCheckIdx = script.indexOf("!macro customUnInstallCheck");
       assert.isAbove(uninstallCheckIdx, -1);
       assert.include(script.slice(uninstallCheckIdx), "-Action drain");
+      assert.include(script.slice(uninstallCheckIdx), "-Action post-sweep");
+      assert.include(script, "Get-PmxLockCandidates");
+      assert.include(script, "vec0.dll");
+      assert.include(script, "7za.exe");
+      assert.include(script, "ReadWrite");
+      assert.include(script, ".pmx-write-probe");
+      assert.include(script, "Test-InsidePortableData");
+      assert.include(script, 'RMDir /r "$INSTDIR\\resources\\resource-monitor"');
+      assert.include(script, 'RMDir /r "$INSTDIR\\resources\\tools"');
       // Ensure PRISMUX_INSTALL_DIR is restored after customAppRunningMessages clears it.
       const restoreIdx = script.indexOf(
         "; Restore PRISMUX_INSTALL_DIR since customAppRunningMessages clears it on exit.",

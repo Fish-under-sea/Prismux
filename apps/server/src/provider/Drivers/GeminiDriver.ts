@@ -367,6 +367,25 @@ export function buildGeminiServerModels(
   return providerModelsFromSettings(builtIn, customModels, capabilities);
 }
 
+export const resolveGeminiBinarySpawn = Effect.fn("GeminiDriver.resolveBinarySpawn")(function* (
+  configuredBinaryPath: string | undefined,
+  args: ReadonlyArray<string>,
+  env: NodeJS.ProcessEnv,
+) {
+  const configured = nonEmptyTrimmed(configuredBinaryPath) ?? "gemini";
+  const resolved = yield* resolveSpawnCommand(configured, args, {
+    env,
+    extendEnv: false,
+    bypassNpmShim: true,
+  });
+  return {
+    configured,
+    command: resolved.command,
+    args: resolved.args,
+    shell: resolved.shell,
+  };
+});
+
 export type GeminiDriverEnv =
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
@@ -422,18 +441,8 @@ export const GeminiDriver: ProviderDriver<GeminiSettings, GeminiDriverEnv> = {
     const liveCatalogRef = yield* Ref.make<GeminiLiveCatalogState>(EMPTY_LIVE_CATALOG);
     const detectedAcpFlagRef = yield* Ref.make<"--acp" | "--experimental-acp" | null>(null);
 
-    const resolveBinarySpawn = Effect.fn("GeminiDriver.resolveBinarySpawn")(function* (
-      args: ReadonlyArray<string>,
-      env: NodeJS.ProcessEnv,
-    ) {
-      const configured = nonEmptyTrimmed(settings.binaryPath) ?? "gemini";
-      const resolved = yield* resolveSpawnCommand(configured, args, { env, extendEnv: false });
-      return {
-        configured,
-        command: resolved.command,
-        args: resolved.args,
-      };
-    });
+    const resolveBinarySpawn = (args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) =>
+      resolveGeminiBinarySpawn(settings.binaryPath, args, env);
 
     const detectAcpFlag = Effect.fn("GeminiDriver.detectAcpFlag")(function* (
       env: NodeJS.ProcessEnv,
@@ -456,6 +465,7 @@ export const GeminiDriver: ProviderDriver<GeminiSettings, GeminiDriverEnv> = {
       const helpCmd = ChildProcess.make(bin.command, bin.args, {
         env: probeEnv,
         extendEnv: false,
+        shell: bin.shell,
       });
       const helpOut = yield* spawnAndCollect(bin.configured, helpCmd).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -527,13 +537,22 @@ export const GeminiDriver: ProviderDriver<GeminiSettings, GeminiDriverEnv> = {
       const acpFlag = yield* detectAcpFlag(mergedEnv);
       const acpArgs = buildGeminiAcpLaunchArgs(settings.launchArgs, acpFlag);
       const bin = yield* resolveBinarySpawn(acpArgs, mergedEnv);
-      const spawnInput: AcpSessionRuntime.AcpSpawnInput = {
-        command: bin.command,
-        args: bin.args,
-        cwd: runtimeInput.cwd,
-        env: mergedEnv,
-        extendEnv: false,
-      };
+      const spawnInput: AcpSessionRuntime.AcpSpawnInput = bin.shell
+        ? {
+            command: bin.configured,
+            args: acpArgs,
+            cwd: runtimeInput.cwd,
+            env: mergedEnv,
+            extendEnv: false,
+          }
+        : {
+            command: bin.command,
+            args: bin.args,
+            cwd: runtimeInput.cwd,
+            env: mergedEnv,
+            extendEnv: false,
+            shell: false,
+          };
       const runtimeContext = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
@@ -595,6 +614,7 @@ export const GeminiDriver: ProviderDriver<GeminiSettings, GeminiDriverEnv> = {
         ChildProcess.make(bin.command, bin.args, {
           env: probeEnv,
           extendEnv: false,
+          shell: bin.shell,
         }),
       ).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

@@ -120,8 +120,8 @@ const CANONICAL_BRAND_META: Readonly<Record<Exclude<AgentBrandId, "custom">, Age
     id: "gemini",
     displayName: "Gemini CLI",
     canonicalProviderId: "gemini",
-    accentColor: "#4f8df9",
-    glowColor: "rgba(79, 141, 249, 0.60)",
+    accentColor: "#4285F4",
+    glowColor: "rgba(66, 133, 244, 0.58)",
   },
   opencode: {
     id: "opencode",
@@ -1161,8 +1161,8 @@ const CLAUDE_STARBURST_PATH =
 const CURSOR_PRISM_PATH =
   "M457.43,125.94L244.42,2.96c-6.84-3.95-15.28-3.95-22.12,0L9.3,125.94c-5.75,3.32-9.3,9.46-9.3,16.11v247.99c0,6.65,3.55,12.79,9.3,16.11l213.01,122.98c6.84,3.95,15.28,3.95,22.12,0l213.01-122.98c5.75-3.32,9.3-9.46,9.3-16.11v-247.99c0-6.65-3.55-12.79-9.3-16.11h-.01ZM444.05,151.99l-205.63,356.16c-1.39,2.4-5.06,1.42-5.06-1.36v-233.21c0-4.66-2.49-8.97-6.53-11.31L24.87,145.67c-2.4-1.39-1.42-5.06,1.36-5.06h411.26c5.84,0,9.49,6.33,6.57,11.39h-.01Z";
 
-const GEMINI_SPARK_PATH =
-  "M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81";
+export const GEMINI_LOGO_PATH =
+  "M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81Z";
 
 const GLM_ZAI_PATH =
   "M8.07 1.333L6.618 3.302H.435L1.887 1.333h6.184zM15.503 12.699L14.052 14.667h-6.161l1.449-1.968h6.163zM16 1.333L6.176 14.667H0L9.824 1.333H16z";
@@ -1377,6 +1377,121 @@ export function renderAntigravitySvgContent(
   ];
 }
 
+/**
+ * Renders the interior SVG elements (`<defs>` + clipped official Google 4-color fluid mesh:
+ * top `#EA4335` red, left `#FBBC04` yellow, bottom `#34A853` green, center & right `#4285F4` / `#3186FF` blue)
+ * for the official Google Gemini 4-point sparkle icon using caller-supplied `useId()` prefix to
+ * prevent multi-instance gradient/clipPath ID collisions.
+ */
+export function renderGeminiSvgContent(
+  idPrefix: string,
+  monochrome = false,
+): readonly ReactElement[] {
+  if (monochrome) {
+    return [
+      createElement("path", {
+        key: "mono",
+        d: GEMINI_LOGO_PATH,
+        fill: "currentColor",
+      }),
+    ];
+  }
+
+  const clipId = `${idPrefix}-gem-clip`;
+  const baseGradId = `${idPrefix}-gem-base`;
+  const redGradId = `${idPrefix}-gem-red`;
+  const yellowGradId = `${idPrefix}-gem-yellow`;
+  const greenGradId = `${idPrefix}-gem-green`;
+  const blueGradId = `${idPrefix}-gem-blue`;
+
+  return [
+    createElement(
+      "defs",
+      { key: "defs" },
+      createElement(
+        "clipPath",
+        { id: clipId },
+        createElement("path", { d: GEMINI_LOGO_PATH }),
+      ),
+      createElement(
+        "linearGradient",
+        {
+          id: baseGradId,
+          x1: "4",
+          y1: "4",
+          x2: "22",
+          y2: "20",
+          gradientUnits: "userSpaceOnUse",
+        },
+        createElement("stop", { offset: "0%", stopColor: "#4285F4" }),
+        createElement("stop", { offset: "50%", stopColor: "#3186FF" }),
+        createElement("stop", { offset: "100%", stopColor: "#2678F6" }),
+      ),
+      createElement(
+        "radialGradient",
+        {
+          id: redGradId,
+          cx: "12",
+          cy: "1.2",
+          r: "10.2",
+          gradientUnits: "userSpaceOnUse",
+        },
+        createElement("stop", { offset: "0%", stopColor: "#EA4335", stopOpacity: 1 }),
+        createElement("stop", { offset: "46%", stopColor: "#EF5344", stopOpacity: 0.78 }),
+        createElement("stop", { offset: "100%", stopColor: "#EA4335", stopOpacity: 0 }),
+      ),
+      createElement(
+        "radialGradient",
+        {
+          id: yellowGradId,
+          cx: "1.2",
+          cy: "12",
+          r: "9.8",
+          gradientUnits: "userSpaceOnUse",
+        },
+        createElement("stop", { offset: "0%", stopColor: "#FBBC04", stopOpacity: 1 }),
+        createElement("stop", { offset: "48%", stopColor: "#FCC934", stopOpacity: 0.8 }),
+        createElement("stop", { offset: "100%", stopColor: "#FBBC04", stopOpacity: 0 }),
+      ),
+      createElement(
+        "radialGradient",
+        {
+          id: greenGradId,
+          cx: "12",
+          cy: "22.8",
+          r: "10.2",
+          gradientUnits: "userSpaceOnUse",
+        },
+        createElement("stop", { offset: "0%", stopColor: "#34A853", stopOpacity: 1 }),
+        createElement("stop", { offset: "46%", stopColor: "#46BA63", stopOpacity: 0.78 }),
+        createElement("stop", { offset: "100%", stopColor: "#34A853", stopOpacity: 0 }),
+      ),
+      createElement(
+        "radialGradient",
+        {
+          id: blueGradId,
+          cx: "16.4",
+          cy: "12",
+          r: "10.6",
+          gradientUnits: "userSpaceOnUse",
+        },
+        createElement("stop", { offset: "0%", stopColor: "#3186FF", stopOpacity: 0.94 }),
+        createElement("stop", { offset: "52%", stopColor: "#4285F4", stopOpacity: 0.5 }),
+        createElement("stop", { offset: "100%", stopColor: "#4285F4", stopOpacity: 0 }),
+      ),
+    ),
+    createElement(
+      "g",
+      { key: "mesh", clipPath: `url(#${clipId})` },
+      createElement("rect", { x: 0, y: 0, width: 24, height: 24, fill: `url(#${baseGradId})` }),
+      createElement("rect", { x: 0, y: 0, width: 24, height: 24, fill: `url(#${redGradId})` }),
+      createElement("rect", { x: 0, y: 0, width: 24, height: 24, fill: `url(#${greenGradId})` }),
+      createElement("rect", { x: 0, y: 0, width: 24, height: 24, fill: `url(#${yellowGradId})` }),
+      createElement("rect", { x: 0, y: 0, width: 24, height: 24, fill: `url(#${blueGradId})` }),
+    ),
+  ];
+}
+
 export interface AgentBrandLogoProps {
   /** Provider ID, driver kind, or display name (e.g. "codex", "claudeAgent", "antigravity", "dsh", "glm-acp-agent"). */
   readonly provider: string | null | undefined;
@@ -1473,37 +1588,12 @@ export function renderBundledBrandSvg(options: {
         ...renderAntigravitySvgContent(gradientPrefix, monochrome),
       );
 
-    case "gemini": {
-      const gradId = `${gradientPrefix}-gemini`;
+    case "gemini":
       return createElement(
         "svg",
         { ...baseProps, viewBox: "0 0 24 24", fill: "none" },
-        monochrome
-          ? null
-          : createElement(
-              "defs",
-              null,
-              createElement(
-                "linearGradient",
-                {
-                  id: gradId,
-                  x1: "2",
-                  y1: "2",
-                  x2: "22",
-                  y2: "22",
-                  gradientUnits: "userSpaceOnUse",
-                },
-                createElement("stop", { offset: "0%", stopColor: "#4285F4" }),
-                createElement("stop", { offset: "55%", stopColor: "#9B72CB" }),
-                createElement("stop", { offset: "100%", stopColor: "#D96570" }),
-              ),
-            ),
-        createElement("path", {
-          d: GEMINI_SPARK_PATH,
-          fill: monochrome ? "currentColor" : `url(#${gradId})`,
-        }),
+        ...renderGeminiSvgContent(gradientPrefix, monochrome),
       );
-    }
 
     case "opencode":
       return createElement(

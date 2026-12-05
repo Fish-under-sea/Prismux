@@ -11,6 +11,7 @@ import {
   AnthropicIcon,
   AntigravityIcon,
   ClaudeAI,
+  GeminiIcon,
   Icon,
   OllamaIcon,
   OpenAI,
@@ -40,6 +41,7 @@ const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("codex")]: OpenAI,
   [ProviderDriverKind.make("claudeAgent")]: ClaudeAI,
   [ProviderDriverKind.make("antigravity")]: AntigravityIcon,
+  [ProviderDriverKind.make("gemini")]: GeminiIcon,
   // Text generators, by the service they reach (see textGeneratorBrand).
   [ProviderDriverKind.make("openai")]: OpenAI,
   [ProviderDriverKind.make("anthropic")]: AnthropicIcon,
@@ -51,6 +53,7 @@ const PROVIDER_TEXT_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string
   [ProviderDriverKind.make("codex")]: "text-black dark:text-white",
   [ProviderDriverKind.make("claudeAgent")]: "text-[#d97757]",
   [ProviderDriverKind.make("antigravity")]: "text-[#4285F4]",
+  [ProviderDriverKind.make("gemini")]: "text-[#4285F4]",
   [ProviderDriverKind.make("dsh")]: "text-[#4176E6]",
   [ProviderDriverKind.make("openai")]: "text-black dark:text-white",
   [ProviderDriverKind.make("anthropic")]: "text-black dark:text-white",
@@ -61,6 +64,7 @@ const PROVIDER_TEXT_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string
 const BUNDLED_LOGO_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
   [ProviderDriverKind.make("claudeAgent")]: "#d97757",
   [ProviderDriverKind.make("antigravity")]: "#4285F4",
+  [ProviderDriverKind.make("gemini")]: "#4285F4",
   [ProviderDriverKind.make("dsh")]: DSH_BRAND_COLOR,
 };
 
@@ -208,6 +212,10 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     (isAcpRegistry && acpBrandKey === "antigravity") ||
     fallbackBundledBrandKey === "antigravity" ||
     inferredModelBrandKey === "antigravity";
+  const renderGeminiIcon =
+    (isAcpRegistry && acpBrandKey === "gemini") ||
+    fallbackBundledBrandKey === "gemini" ||
+    inferredModelBrandKey === "gemini";
 
   return (
     <span
@@ -222,6 +230,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
         <DshFishIcon className={cn("size-5 shrink-0", iconClassName)} />
       ) : renderAntigravityIcon ? (
         <AntigravityIcon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
+      ) : renderGeminiIcon ? (
+        <GeminiIcon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : inferredModelBrandKey !== null ? (
         <BundledAcpBrandIcon
           brandKey={inferredModelBrandKey}

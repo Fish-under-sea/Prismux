@@ -8,6 +8,7 @@ import {
   PI_LOGO_FRAME_PATH,
   PI_LOGO_VIEWBOX,
   renderAntigravitySvgContent,
+  renderGeminiSvgContent,
 } from "~/prismux/agentBrand";
 export type Icon = React.FC<SVGProps<SVGSVGElement>>;
 
@@ -480,6 +481,16 @@ export const AntigravityIcon: Icon = (props) => {
   return (
     <svg {...props} viewBox="0 0 24 24" fill="none">
       {renderAntigravitySvgContent(idPrefix, false)}
+    </svg>
+  );
+};
+
+export const GeminiIcon: Icon = (props) => {
+  const rawId = useId();
+  const idPrefix = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
+  return (
+    <svg {...props} viewBox="0 0 24 24" fill="none">
+      {renderGeminiSvgContent(idPrefix, false)}
     </svg>
   );
 };
