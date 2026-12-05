@@ -438,6 +438,17 @@ export const CHIEF_SESSION_STATUSES = ["active", "archived"] as const;
 
 export type ChiefSessionStatus = (typeof CHIEF_SESSION_STATUSES)[number];
 
+/**
+ * Distinguishes sessions routed directly into the desktop Chief Main Thread (e.g. unified owner
+ * QQ DM / Email queue entries — excluded from isolated session-pool quota & archive metrics)
+ * from standalone background / isolated sessions managed by ChiefSessionManager (e.g. QQ group
+ * sandboxes, Obsidian imports, `#factory` Overnight Factory runs, dispatch traces, dream runs,
+ * and offline headless fallback sessions).
+ */
+export const CHIEF_SESSION_ROUTING_MODES = ["chief_main_thread", "isolated_session"] as const;
+
+export type ChiefSessionRoutingMode = (typeof CHIEF_SESSION_ROUTING_MODES)[number];
+
 export type ChiefSessionArchiveReason =
   | "token_limit"
   | "turn_limit"
@@ -531,6 +542,8 @@ export interface ChiefSessionSummary {
   scopeKey: string;
   callerScope: string;
   source: ChiefSessionSource;
+  /** Whether this record was routed into the Chief Main Thread (excluded from pool metrics) or ran as an isolated background session. */
+  routingMode?: ChiefSessionRoutingMode;
   status: ChiefSessionStatus;
   title: string;
   summary: string;
@@ -603,6 +616,10 @@ export interface ChiefSessionStorageSummary {
   activeCount: number;
   archivedCount: number;
   totalSessions: number;
+  /** Number of trace entries already routed into the Chief Main Thread (excluded from totalSessions / token / archive metrics). */
+  chiefMainRoutedCount?: number;
+  /** Disk bytes occupied by trace entries already routed into the Chief Main Thread. */
+  chiefMainRoutedBytes?: number;
   totalTurns: number;
   totalCacheReuseHits: number;
   lastSweepAt: number | null;

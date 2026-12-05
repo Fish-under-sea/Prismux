@@ -14,6 +14,7 @@ import {
   DEFAULT_SINGLE_SESSION_TOKENS,
   MAX_SINGLE_SESSION_TOKENS,
   MIN_SINGLE_SESSION_TOKENS,
+  normalizeChiefSessionClassification,
 } from "../chief/ChiefSessionManager.js";
 import { PrismuxDaemon } from "../index.js";
 
@@ -442,6 +443,76 @@ describe("ChiefSessionManager, Explicit Memory Intent, Dream Engine & Background
       assert.ok(sessionsBody.sessions.some((s) => s.source === "chief_dream"));
     } finally {
       await daemon.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("separates Chief Main Thread routed queue traces from isolated pool stats and migrates legacy chief-mail entries", () => {
+    const dir = makeTempDir("prismux-chief-routing-split-");
+    try {
+      const manager = new ChiefSessionManager({
+        dataDir: dir,
+        machineId: "test-host",
+      });
+
+      // 1. Isolated background session (counted in pool stats)
+      manager.upsertTraceSession({
+        scopeKey: "obsidian:job:vault-1",
+        callerScope: "owner_chief",
+        source: "obsidian_import",
+        routingMode: "isolated_session",
+        title: "Obsidian 迁移 · vault-1",
+        summary: "扫描 125 篇笔记",
+        provider: "antigravity",
+        status: "archived",
+        turns: [
+          { role: "user", content: "import vault", estimatedTokens: 120 },
+          { role: "assistant", content: "done", estimatedTokens: 280 },
+        ],
+      });
+
+      // 2. Email queue trace routed into Chief Main Thread (must be EXCLUDED from isolated pool stats)
+      manager.upsertTraceSession({
+        scopeKey: "chief-mail:run-1",
+        callerScope: "owner_chief",
+        source: "email",
+        routingMode: "chief_main_thread",
+        title: "邮件队列 · 回复：测试邮件",
+        summary: "主秘书已通过邮件工具直接回复。",
+        provider: "antigravity",
+        status: "archived",
+        turns: [
+          { role: "user", content: "测试邮件", estimatedTokens: 500 },
+          { role: "assistant", content: "已回复", estimatedTokens: 500 },
+        ],
+      });
+
+      const storage = manager.getStorageSummary();
+      assert.equal(storage.totalSessions, 1);
+      assert.equal(storage.archivedCount, 1);
+      assert.equal(storage.activeCount, 0);
+      assert.equal(storage.totalTokens, 400);
+      assert.equal(storage.chiefMainRoutedCount, 1);
+
+      const isolatedList = manager.listSessions({ routingMode: "isolated_session" });
+      assert.equal(isolatedList.sessions.length, 1);
+      assert.equal(isolatedList.sessions[0]?.source, "obsidian_import");
+
+      const routedList = manager.listSessions({ routingMode: "chief_main_thread" });
+      assert.equal(routedList.sessions.length, 1);
+      assert.equal(routedList.sessions[0]?.source, "email");
+
+      // 3. Legacy persisted overnight_factory chief-mail classification migrates cleanly
+      const legacy = normalizeChiefSessionClassification({
+        source: "overnight_factory",
+        scopeKey: "overnight:run-legacy-1",
+        title: "夜间工场 · 回复：【区区】测试邮件",
+        summary: "主秘书已通过工具回邮，异步收尾中。",
+      });
+      assert.equal(legacy.source, "email");
+      assert.equal(legacy.routingMode, "chief_main_thread");
+      assert.equal(legacy.title, "邮件队列 · 回复：【区区】测试邮件");
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

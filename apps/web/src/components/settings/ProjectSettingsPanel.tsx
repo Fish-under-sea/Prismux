@@ -10,7 +10,7 @@ import {
 } from "../../hooks/useProjectGroupUpdate";
 import { useProjectRemoval } from "../../hooks/useProjectRemoval";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
-import { InfoIcon, Trash2Icon } from "lucide-react";
+import { InfoIcon, LockIcon, PinIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -25,7 +25,9 @@ import {
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { isChiefWorkspaceGroup } from "../sidebar/sidebarWorkspaceGrouping";
 import { Alert, AlertDescription } from "../ui/alert";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -266,9 +268,10 @@ function ProjectDetail({
     environments.map((environment) => [environment.environmentId, environment]),
   );
   const editableIds = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
-  const canEditGroup = group.memberProjects.every((member) =>
-    editableIds.has(member.environmentId),
-  );
+  const isChiefWorkspace = isChiefWorkspaceGroup(group);
+  const canEditGroup =
+    !isChiefWorkspace &&
+    group.memberProjects.every((member) => editableIds.has(member.environmentId));
   const filePickerProject =
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
@@ -461,17 +464,26 @@ function ProjectDetail({
   return (
     <>
       <SettingsPageContainer className="gap-6">
-        <Alert variant="info">
-          <InfoIcon aria-hidden />
-          <AlertDescription>
-            <T>
-              Can't find a setting? Keep this project picked above and hop to any other settings
-              page.
-            </T>
-          </AlertDescription>
-        </Alert>
+        {isChiefWorkspace ? (
+          <Alert variant="info" data-pmx-chief-workspace-lock-notice="">
+            <LockIcon aria-hidden />
+            <AlertDescription>
+              主秘书工作区已在项目归档管理中系统上锁并默认置顶，图标固定为 Prismux 软件图标，不可归档或移除；如需修改主秘书名称或开关状态，请前往「设置 → 秘书与记忆」。
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <Alert variant="info">
+            <InfoIcon aria-hidden />
+            <AlertDescription>
+              <T>
+                Can't find a setting? Keep this project picked above and hop to any other settings
+                page.
+              </T>
+            </AlertDescription>
+          </Alert>
+        )}
         <SettingsSection id="project-overview" title={gt("Project")} hideTitle>
-          {!canEditGroup ? (
+          {!isChiefWorkspace && !canEditGroup ? (
             <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
               {group.memberProjects.length > 1
                 ? gt("Shared settings require permission to change every checkout in this group.")
@@ -480,11 +492,13 @@ function ProjectDetail({
           ) : null}
           <SettingsRow
             title={gt("Name")}
-            description={gt(
-              "The shared name for this project group in the sidebar and thread lists.",
-            )}
+            description={
+              isChiefWorkspace
+                ? "主秘书工作区名称随「设置 → 秘书与记忆」同步，此处已锁定。"
+                : gt("The shared name for this project group in the sidebar and thread lists.")
+            }
             resetAction={
-              canResetScratchTitle ? (
+              !isChiefWorkspace && canResetScratchTitle ? (
                 <SettingResetButton
                   ariaLabel={gt("Reset project name to default")}
                   disabled={!canEditGroup}
@@ -523,15 +537,18 @@ function ProjectDetail({
           <SettingsRow
             title={gt("Project icon")}
             description={
-              projectIcon?.kind === "lucide"
-                ? `${projectIcon.name} · ${projectIcon.color}`
-                : projectIcon?.kind === "monogram"
-                  ? `${projectIcon.text} · ${projectIcon.color}`
-                  : projectIcon?.kind === "emoji"
-                    ? projectIcon.emoji
-                    : (faviconPath ?? gt("Automatic"))
+              isChiefWorkspace
+                ? "Prismux 软件图标（已锁定）"
+                : projectIcon?.kind === "lucide"
+                  ? `${projectIcon.name} · ${projectIcon.color}`
+                  : projectIcon?.kind === "monogram"
+                    ? `${projectIcon.text} · ${projectIcon.color}`
+                    : projectIcon?.kind === "emoji"
+                      ? projectIcon.emoji
+                      : (faviconPath ?? gt("Automatic"))
             }
             resetAction={
+              !isChiefWorkspace &&
               group.memberProjects.some((member) => !hasDefaultProjectIcon(member)) ? (
                 <SettingResetButton
                   ariaLabel={gt("Reset project icon to default")}
@@ -541,75 +558,118 @@ function ProjectDetail({
               ) : null
             }
             control={
-              <div className="flex items-center gap-2">
-                <ProjectFavicon project={group} className="size-6" />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  type="button"
-                  aria-label={gt("Choose a project icon")}
-                  disabled={isSavingFavicon || !canEditGroup}
-                  onClick={() => setIconPickerOpen(true)}
-                >
-                  <T>Choose icon</T>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  type="button"
-                  aria-label={gt("Choose a project icon file")}
-                  disabled={isSavingFavicon || !canEditGroup}
-                  onClick={() => setFaviconPickerOpen(true)}
-                >
-                  <T>Choose file</T>
-                </Button>
-              </div>
+              isChiefWorkspace ? (
+                <div className="flex items-center gap-2" data-pmx-chief-icon-locked="">
+                  <ProjectFavicon project={group} className="size-6" />
+                  <Badge variant="outline" size="sm">
+                    <LockIcon className="size-3" />
+                    软件图标已锁定
+                  </Badge>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <ProjectFavicon project={group} className="size-6" />
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    type="button"
+                    aria-label={gt("Choose a project icon")}
+                    disabled={isSavingFavicon || !canEditGroup}
+                    onClick={() => setIconPickerOpen(true)}
+                  >
+                    <T>Choose icon</T>
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    type="button"
+                    aria-label={gt("Choose a project icon file")}
+                    disabled={isSavingFavicon || !canEditGroup}
+                    onClick={() => setFaviconPickerOpen(true)}
+                  >
+                    <T>Choose file</T>
+                  </Button>
+                </div>
+              )
             }
           />
-          {canOrganize ? (
+          {canOrganize || isChiefWorkspace ? (
             <>
               <SettingsRow
                 title={gt("Pin")}
-                description={gt("Pinned projects come first in project pickers.")}
+                description={
+                  isChiefWorkspace
+                    ? "主秘书工作区默认置顶并已锁定，始终保持在项目列表首位。"
+                    : gt("Pinned projects come first in project pickers.")
+                }
                 control={
-                  <Switch
-                    checked={group.pinned}
-                    disabled={isOrganizing}
-                    onCheckedChange={(checked) =>
-                      void organize(
-                        { pinned: Boolean(checked) },
-                        checked ? gt("Failed to pin project") : gt("Failed to unpin project"),
-                      )
-                    }
-                    aria-label={gt("Pin project")}
-                  />
+                  isChiefWorkspace ? (
+                    <div className="flex items-center gap-2" data-pmx-chief-pin-locked="">
+                      <Badge variant="info" size="sm">
+                        <PinIcon className="size-3" />
+                        <LockIcon className="size-3" />
+                        默认置顶 · 已锁定
+                      </Badge>
+                      <Switch
+                        checked
+                        disabled
+                        aria-label={gt("Pin project")}
+                      />
+                    </div>
+                  ) : (
+                    <Switch
+                      checked={group.pinned}
+                      disabled={isOrganizing}
+                      onCheckedChange={(checked) =>
+                        void organize(
+                          { pinned: Boolean(checked) },
+                          checked ? gt("Failed to pin project") : gt("Failed to unpin project"),
+                        )
+                      }
+                      aria-label={gt("Pin project")}
+                    />
+                  )
                 }
               />
               <SettingsRow
                 title={gt("Archive")}
                 description={
-                  group.archived
-                    ? gt("Hidden from project pickers. Threads and files are kept.")
-                    : gt("Hides the project from project pickers. Threads and files are kept.")
+                  isChiefWorkspace
+                    ? "主秘书工作区已系统上锁，不可归档或从项目列表中隐藏。"
+                    : group.archived
+                      ? gt("Hidden from project pickers. Threads and files are kept.")
+                      : gt("Hides the project from project pickers. Threads and files are kept.")
                 }
                 control={
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={isOrganizing}
-                    onClick={() =>
-                      void organize(
-                        { archived: !group.archived },
-                        group.archived
-                          ? gt("Failed to unarchive project")
-                          : gt("Failed to archive project"),
-                      )
-                    }
-                  >
-                    {group.archived
-                      ? gt("Unarchive")
-                      : gt("Archive", { $context: "verb, archives a project" })}
-                  </Button>
+                  isChiefWorkspace ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled
+                      data-pmx-chief-archive-locked=""
+                    >
+                      <LockIcon className="size-3.5" />
+                      已锁定（不可归档）
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isOrganizing}
+                      onClick={() =>
+                        void organize(
+                          { archived: !group.archived },
+                          group.archived
+                            ? gt("Failed to unarchive project")
+                            : gt("Failed to archive project"),
+                        )
+                      }
+                    >
+                      {group.archived
+                        ? gt("Unarchive")
+                        : gt("Archive", { $context: "verb, archives a project" })}
+                    </Button>
+                  )
                 }
               />
             </>
@@ -622,38 +682,54 @@ function ProjectDetail({
         <SettingsSection title={gt("Danger")}>
           <SettingsRow
             title={
-              hasOtherMembers
-                ? gt("Remove checkout")
-                : group.memberProjects.length > 1
-                  ? gt("Remove this project everywhere")
-                  : gt("Remove project")
-            }
-            description={
-              hasOtherMembers
-                ? gt(
-                    "Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.",
-                  )
-                : group.memberProjects.length > 1
-                  ? gt(
-                      "{count, plural, other {Deletes all {count} checkout entries and their threads on every machine. Files on disk are not touched.}}",
-                      { count: group.memberProjects.length },
-                    )
-                  : gt("Deletes the project entry and its threads. Files on disk are not touched.")
-            }
-            control={
-              <Button
-                size="sm"
-                variant="destructive-outline"
-                disabled={!canEditGroup}
-                onClick={() => void removeMembers(group.memberProjects)}
-              >
-                <Trash2Icon />
-                {hasOtherMembers
+              isChiefWorkspace
+                ? "移除主秘书工作区"
+                : hasOtherMembers
                   ? gt("Remove checkout")
                   : group.memberProjects.length > 1
-                    ? gt("Remove all entries")
-                    : gt("Remove project")}
-              </Button>
+                    ? gt("Remove this project everywhere")
+                    : gt("Remove project")
+            }
+            description={
+              isChiefWorkspace
+                ? "主秘书工作区受系统上锁保护，不可在此移除；如需关闭主秘书功能，请前往「设置 → 秘书与记忆」。"
+                : hasOtherMembers
+                  ? gt(
+                      "Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.",
+                    )
+                  : group.memberProjects.length > 1
+                    ? gt(
+                        "{count, plural, other {Deletes all {count} checkout entries and their threads on every machine. Files on disk are not touched.}}",
+                        { count: group.memberProjects.length },
+                      )
+                    : gt("Deletes the project entry and its threads. Files on disk are not touched.")
+            }
+            control={
+              isChiefWorkspace ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled
+                  data-pmx-chief-remove-locked=""
+                >
+                  <LockIcon className="size-3.5" />
+                  已锁定（不可移除）
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="destructive-outline"
+                  disabled={!canEditGroup}
+                  onClick={() => void removeMembers(group.memberProjects)}
+                >
+                  <Trash2Icon />
+                  {hasOtherMembers
+                    ? gt("Remove checkout")
+                    : group.memberProjects.length > 1
+                      ? gt("Remove all entries")
+                      : gt("Remove project")}
+                </Button>
+              )
             }
           />
         </SettingsSection>

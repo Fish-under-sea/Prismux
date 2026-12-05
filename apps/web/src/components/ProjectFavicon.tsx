@@ -10,7 +10,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { deriveProjectIdentity } from "../projectIdentity";
 import { projectIconColorClassName } from "../projectIconColors";
+import { PrismuxAppIcon } from "./PrismuxAppIcon";
 import { ProjectMonogram } from "./ProjectMonogram";
+import { isChiefWorkspacePath } from "./sidebar/sidebarWorkspaceGrouping";
 import { cn } from "~/lib/utils";
 
 // All lucide icons load as one chunk, only once a project uses a lucide override.
@@ -38,6 +40,13 @@ export function ProjectFavicon(input: {
   fallbackIcon?: ComponentType<{ className?: string }>;
 }) {
   const { project } = input;
+  if (isChiefWorkspacePath(project.workspaceRoot)) {
+    return (
+      <PrismuxAppIcon
+        className={cn("size-3.5 shrink-0 rounded-[25%] object-contain", input.className)}
+      />
+    );
+  }
   if (project.projectIcon?.kind === "monogram") {
     return (
       <ProjectMonogram

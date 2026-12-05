@@ -185,7 +185,13 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
   const record = () => {
     const { pathname } = router.state.location;
-    if (isAppModalPage(pathname) || SHELL_LESS_PATHS.has(pathname)) return;
+    if (
+      isAppModalPage(pathname) ||
+      pathname.startsWith("/projects/") ||
+      SHELL_LESS_PATHS.has(pathname)
+    ) {
+      return;
+    }
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnHref = href;
     // Only an entry that is exactly the return location can be stepped back to.
@@ -220,18 +226,35 @@ export function useCloseAppModal() {
   const navigate = useNavigate();
   const router = useRouter();
   return () => {
-    const href = appModalReturnHref ?? mainAppHref ?? "/";
+    const candidateHref = appModalReturnHref ?? mainAppHref ?? "/";
+    const isBounceHref =
+      isAppModalPage(candidateHref.split(/[?#]/)[0] ?? "") ||
+      candidateHref.startsWith("/projects/");
+    const href = isBounceHref ? (mainAppHref && !mainAppHref.startsWith("/projects/") ? mainAppHref : "/") : candidateHref;
     const returnIndex = appModalReturnHistoryIndex ?? 0;
     const steps = router.state.location.state.__TSR_index - returnIndex;
     // Stepping back past this document's first entry reloads the page. Written as a negated
     // comparison so a missing (NaN) history index also falls back to client navigation.
-    if (!(returnIndex > initialHistoryIndex && steps > 0)) return navigate({ href, replace: true });
+    if (isBounceHref || !(returnIndex > initialHistoryIndex && steps > 0)) {
+      return navigate({ href, replace: true });
+    }
     // Go back to the entry before the return page and push it again: only a push drops the
     // modal's entries from forward history, and reusing the old entry avoids a duplicate stop.
-    const unsubscribe = router.history.subscribe(() => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(fallbackTimer);
       unsubscribe();
       void navigate({ href });
-    });
+    };
+    const unsubscribe = router.history.subscribe(finish);
+    const fallbackTimer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      unsubscribe();
+      void navigate({ href, replace: true });
+    }, 120);
     router.history.go(-(steps + 1));
   };
 }

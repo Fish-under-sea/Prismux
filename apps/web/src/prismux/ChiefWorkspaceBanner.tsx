@@ -332,8 +332,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
       <div
         data-testid="chief-workspace-banner"
         className={cn(
-          "pmx-continuity-panel-enter-fade overflow-hidden rounded-2xl border border-border/65 bg-card/78 text-xs shadow-[0_6px_22px_rgba(0,0,0,0.14),inset_0_1px_0_rgba(255,255,255,0.09)] backdrop-blur-xl transition-[width,max-width,border-color,background-color] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]",
-          dashboardOpen ? "w-full max-w-3xl" : "w-fit max-w-4xl",
+          "pmx-continuity-panel-enter-fade w-full max-w-5xl overflow-hidden rounded-2xl border border-border/65 bg-card/78 text-xs shadow-[0_6px_22px_rgba(0,0,0,0.14),inset_0_1px_0_rgba(255,255,255,0.09)] backdrop-blur-xl transition-[border-color,background-color] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]",
         )}
       >
         {/* Top Centered Compact Command Strip */}
@@ -518,15 +517,15 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
 
               {/* Bento Card 2: Unified Multi-Channel Live Matrix */}
               <div className="flex flex-col justify-between gap-2 rounded-xl border border-border/60 bg-card/65 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+                  <span className="whitespace-nowrap text-[11px] font-semibold text-muted-foreground">
                     全渠道实时联动
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                     <button
                       type="button"
                       onClick={openQqOwnerDmSettings}
-                      className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
+                      className="cursor-pointer whitespace-nowrap text-[10.5px] font-medium text-primary hover:underline"
                     >
                       QQ私聊
                     </button>
@@ -534,7 +533,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                     <button
                       type="button"
                       onClick={openQqGroupSandboxSettings}
-                      className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
+                      className="cursor-pointer whitespace-nowrap text-[10.5px] font-medium text-primary hover:underline"
                     >
                       群沙箱
                     </button>
@@ -542,7 +541,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                     <button
                       type="button"
                       onClick={openEmailSettings}
-                      className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
+                      className="cursor-pointer whitespace-nowrap text-[10.5px] font-medium text-primary hover:underline"
                     >
                       邮箱管理
                     </button>
@@ -550,7 +549,7 @@ export const ChiefWorkspaceBanner = memo(function ChiefWorkspaceBanner({
                     <button
                       type="button"
                       onClick={openFactorySettings}
-                      className="cursor-pointer text-[10.5px] font-medium text-primary hover:underline"
+                      className="cursor-pointer whitespace-nowrap text-[10.5px] font-medium text-primary hover:underline"
                     >
                       夜间工场
                     </button>

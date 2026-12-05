@@ -1,7 +1,7 @@
 import { resolveEnvironmentMachineKind, type EnvironmentId } from "@prismux/core-contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ChevronRightIcon, LayersIcon } from "lucide-react";
+import { ChevronRightIcon, LayersIcon, LockIcon, PinIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
@@ -9,6 +9,8 @@ import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { isChiefWorkspaceGroup } from "../sidebar/sidebarWorkspaceGrouping";
+import { Badge } from "../ui/badge";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
 import { SettingsGroup } from "./SettingsGroup";
@@ -26,6 +28,7 @@ import {
 interface ScopeChoice {
   label: string;
   secondary?: string;
+  badge?: ReactNode;
   icon: ReactNode;
   search: SettingsScopeSearch;
 }
@@ -86,21 +89,41 @@ export function SettingsScopeNotice({
           };
         })
       : target === "project"
-        ? projectGroups.map((group) => ({
-            label: group.displayName,
-            secondary: [
-              ...(group.archived ? [gt("Archived", { $context: "project state" })] : []),
-              ...(projectGroups.some(
-                (other) =>
-                  other.projectKey !== group.projectKey && other.displayName === group.displayName,
-              )
-                ? settingsScopeProjectMachines(group, environments)
-                : []),
-              group.workspaceRoot,
-            ].join(" · "),
-            icon: <ProjectFavicon project={group} className="size-4 shrink-0" />,
-            search: selectProjectAxis(search, group.projectKey),
-          }))
+        ? projectGroups.map((group) => {
+            const isChief = isChiefWorkspaceGroup(group);
+            return {
+              label: group.displayName,
+              secondary: [
+                ...(isChief ? [] : group.archived ? [gt("Archived", { $context: "project state" })] : []),
+                ...(projectGroups.some(
+                  (other) =>
+                    other.projectKey !== group.projectKey && other.displayName === group.displayName,
+                )
+                  ? settingsScopeProjectMachines(group, environments)
+                  : []),
+                group.workspaceRoot,
+              ].join(" · "),
+              badge: isChief ? (
+                <Badge
+                  variant="info"
+                  size="sm"
+                  data-pmx-chief-project-locked-badge=""
+                  className="shrink-0"
+                >
+                  <PinIcon className="size-2.5" />
+                  <LockIcon className="size-2.5" />
+                  默认置顶 · 已锁定
+                </Badge>
+              ) : group.pinned ? (
+                <Badge variant="outline" size="sm" className="shrink-0">
+                  <PinIcon className="size-2.5" />
+                  已置顶
+                </Badge>
+              ) : undefined,
+              icon: <ProjectFavicon project={group} className="size-4 shrink-0" />,
+              search: selectProjectAxis(search, group.projectKey),
+            };
+          })
         : target === "environment"
           ? environments
               .filter(
@@ -149,7 +172,10 @@ export function SettingsScopeNotice({
       >
         {choice.icon}
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{choice.label}</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-medium">{choice.label}</span>
+            {choice.badge}
+          </span>
           {choice.secondary ? (
             <Tooltip>
               <TooltipTrigger

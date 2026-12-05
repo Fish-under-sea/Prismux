@@ -156,6 +156,26 @@ export function isChiefWorkspaceProject(
   return isChiefWorkspacePath(project.workspaceRoot ?? project.cwd);
 }
 
+export function isChiefWorkspaceGroup(
+  group:
+    | {
+        readonly workspaceRoot?: string | null | undefined;
+        readonly memberProjects?: ReadonlyArray<{
+          readonly id?: string | null | undefined;
+          readonly workspaceRoot?: string | null | undefined;
+          readonly cwd?: string | null | undefined;
+        }>;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!group) return false;
+  if (isChiefWorkspacePath(group.workspaceRoot)) {
+    return true;
+  }
+  return Boolean(group.memberProjects?.some((member) => isChiefWorkspaceProject(member)));
+}
+
 export function formatChiefWorkspaceCapsuleTitle(secretaryName: string | null | undefined): string {
   const clean = secretaryName?.trim() ?? "";
   if (!clean || clean === "主秘书" || clean === "Prismux 主秘书" || clean === "Prismux 首席秘书") {

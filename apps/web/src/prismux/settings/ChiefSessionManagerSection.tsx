@@ -38,6 +38,7 @@ import type {
   DaemonChiefSessionListResponse,
   DaemonChiefSessionMutateResponse,
   DaemonChiefSessionPolicyDto,
+  DaemonChiefSessionRoutingMode,
   DaemonChiefSessionSource,
   DaemonChiefSessionStatus,
   DaemonChiefSessionStorageSummaryDto,
@@ -63,11 +64,12 @@ const SOURCE_META: Readonly<
     }
   >
 > = {
-  chief_direct: { label: "主秘书", variant: "info" },
-  qq_private: { label: "QQ 私聊", variant: "success" },
+  chief_direct: { label: "主秘书（离线降级）", variant: "info" },
+  qq_private: { label: "QQ 私聊（离线降级）", variant: "success" },
   qq_group: { label: "QQ 群聊隔离", variant: "warning" },
+  email: { label: "邮件队列", variant: "info" },
   obsidian_import: { label: "Obsidian 迁移", variant: "secondary" },
-  overnight_factory: { label: "夜间工场", variant: "outline" },
+  overnight_factory: { label: "夜间工场（独立工单）", variant: "outline" },
   dispatch_task: { label: "任务派发", variant: "outline" },
   chief_dream: { label: "做梦整理", variant: "secondary" },
 };
@@ -77,13 +79,14 @@ const SOURCE_FILTERS: ReadonlyArray<{
   readonly label: string;
 }> = [
   { value: "all", label: "全部来源" },
-  { value: "chief_direct", label: "主秘书" },
-  { value: "qq_private", label: "QQ 私聊" },
-  { value: "qq_group", label: "QQ 群聊" },
+  { value: "qq_group", label: "QQ 群聊隔离" },
   { value: "obsidian_import", label: "Obsidian 迁移" },
   { value: "overnight_factory", label: "夜间工场" },
   { value: "dispatch_task", label: "任务派发" },
   { value: "chief_dream", label: "做梦整理" },
+  { value: "email", label: "邮件队列" },
+  { value: "qq_private", label: "QQ 私聊（降级）" },
+  { value: "chief_direct", label: "主秘书（降级）" },
 ];
 
 const ARCHIVE_REASON_LABELS: Readonly<Record<DaemonChiefSessionArchiveReason, string>> = {
@@ -167,6 +170,9 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
   const [dreamStatus, setDreamStatus] = useState<DaemonChiefDreamStatusResponse | null>(null);
   const [dreamDraft, setDreamDraft] = useState<DaemonChiefDreamPolicyDto>(DEFAULT_DREAM_POLICY);
 
+  const [routingFilter, setRoutingFilter] = useState<"all" | DaemonChiefSessionRoutingMode>(
+    "isolated_session",
+  );
   const [statusFilter, setStatusFilter] = useState<"all" | DaemonChiefSessionStatus>("all");
   const [sourceFilter, setSourceFilter] = useState<"all" | DaemonChiefSessionSource>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -181,6 +187,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
     setLocalError(null);
     try {
       const qs = new URLSearchParams();
+      if (routingFilter !== "all") qs.set("routingMode", routingFilter);
       if (statusFilter !== "all") qs.set("status", statusFilter);
       if (sourceFilter !== "all") qs.set("source", sourceFilter);
       if (searchQuery.trim().length > 0) qs.set("q", searchQuery.trim());
@@ -222,7 +229,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
     } finally {
       setLoading(false);
     }
-  }, [daemon, onError, searchQuery, sourceFilter, statusFilter]);
+  }, [daemon, onError, routingFilter, searchQuery, sourceFilter, statusFilter]);
 
   useEffect(() => {
     void loadSessionsAndDream();
@@ -524,7 +531,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
               <div className="flex flex-wrap items-center gap-2">
                 <HistoryIcon className="size-4 text-primary" />
                 <span className="text-xs font-semibold text-foreground">
-                  主秘书会话持久复用 &amp; 归档池治理
+                  独立后台 / 隔离会话持久复用 &amp; 归档池治理
                 </span>
                 <Badge variant="info" className="font-mono text-[10.5px]">
                   <ZapIcon className="mr-0.5 size-3" />
@@ -536,8 +543,12 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                   </Badge>
                 ) : null}
               </div>
-              <p className="text-[11px] text-muted-foreground">
-                统一溯源主秘书直连、QQ 私聊/群聊隔离、Obsidian 迁移、夜间工场、任务派发与做梦记录。单会话按 Token 阈值（100M–1000M）持久复用缓存；归档池按保留天数、归档条数与本地磁盘上限自动清理。
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                <strong className="font-medium text-foreground/90">口径说明：</strong>
+                主秘书工作区主对话，以及已汇入主秘书队列的 QQ 私聊与授权邮件由桌面主线程独立承载，
+                <strong className="font-medium text-foreground/90">不纳入本池统计与归档计算</strong>
+                ；此处仅计量未落入主秘书的独立/隔离会话（QQ 群聊沙箱、Obsidian 迁移、夜间工场{" "}
+                <code className="font-mono">#factory</code> 独立工单、任务派发、做梦整理及离线降级会话）。
               </p>
             </div>
 
@@ -1128,11 +1139,47 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
 
         {/* 4. Filter & Batch Toolbar */}
         <div className="space-y-2.5">
+          {/* Routing Scope Split: Isolated Pool (counted) vs Chief Main Thread Queue Traces (excluded) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/40 px-2.5 py-1.5">
+            <div className="flex flex-wrap items-center gap-1.5" data-pmx-chief-routing-tabs="">
+              {(
+                [
+                  {
+                    value: "isolated_session",
+                    label: `独立/隔离会话 · 纳入统计 (${storage?.totalSessions ?? 0})`,
+                  },
+                  {
+                    value: "chief_main_thread",
+                    label: `已汇入主秘书留痕 · 不计入本池 (${storage?.chiefMainRoutedCount ?? 0})`,
+                  },
+                  {
+                    value: "all",
+                    label: `全部记录 (${(storage?.totalSessions ?? 0) + (storage?.chiefMainRoutedCount ?? 0)})`,
+                  },
+                ] as const
+              ).map((scopeTab) => (
+                <Button
+                  key={scopeTab.value}
+                  type="button"
+                  size="xs"
+                  data-pmx-chief-routing-tab={scopeTab.value}
+                  variant={routingFilter === scopeTab.value ? "default" : "ghost"}
+                  onClick={() => setRoutingFilter(scopeTab.value)}
+                >
+                  {scopeTab.label}
+                </Button>
+              ))}
+            </div>
+            <span className="text-[10.5px] text-muted-foreground">
+              主秘书主对话本身由侧栏工作区承载，不计入此处配额
+            </span>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  { value: "all", label: `全部 (${storage?.totalSessions ?? sessions.length})` },
+                  { value: "all", label: `全部状态 (${storage?.totalSessions ?? 0})` },
                   { value: "active", label: `活跃复用中 (${storage?.activeCount ?? 0})` },
                   { value: "archived", label: `已归档 (${storage?.archivedCount ?? 0})` },
                 ] as const
@@ -1239,15 +1286,22 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
         ) : sessions.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border/60 bg-foreground/[0.015] px-4 py-10 text-center">
             <MessageSquareIcon className="mx-auto size-6 text-muted-foreground/60" />
-            <p className="mt-2 text-xs font-medium text-foreground">暂无匹配的秘书会话记录</p>
+            <p className="mt-2 text-xs font-medium text-foreground">
+              {routingFilter === "chief_main_thread"
+                ? "暂无已汇入主秘书的外部队列留痕"
+                : "暂无匹配的独立/隔离会话记录"}
+            </p>
             <p className="mt-1 text-[11px] text-muted-foreground">
-              主秘书直连对话、QQ 私聊/群聊接管、Obsidian 迁移、夜间工场、任务派发与做梦整理都会在此统一留痕并支持复用与清理。
+              {routingFilter === "chief_main_thread"
+                ? "主人 QQ 私聊与授权邮件在统一受理模式下会直接汇入主秘书主对话，留痕记录不计入后台归档池配额。"
+                : "主秘书主对话不在此处计算；QQ 群聊防注入沙箱、Obsidian 迁移、夜间工场 #factory 工单、任务派发、做梦整理及主线离线降级会话会在此统一复用与归档。"}
             </p>
           </div>
         ) : (
           <div className="space-y-2">
             {sessions.map((session) => {
               const sourceMeta = SOURCE_META[session.source] ?? SOURCE_META.chief_direct;
+              const isRoutedToChiefMain = session.routingMode === "chief_main_thread";
               const isSelected = selectedIds.has(session.id);
               const isExpanded = expandedId === session.id;
               const detail = detailsById[session.id];
@@ -1260,6 +1314,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                 <div
                   key={session.id}
                   data-pmx-chief-session-row={session.id}
+                  data-pmx-chief-session-routing={isRoutedToChiefMain ? "chief_main_thread" : "isolated_session"}
                   className={`rounded-xl border transition-colors ${
                     isSelected
                       ? "border-primary/45 bg-primary/[0.04]"
@@ -1285,13 +1340,19 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                         <Badge variant={sourceMeta.variant} className="text-[10px]">
                           {sourceMeta.label}
                         </Badge>
-                        <Badge
-                          variant={session.status === "active" ? "success" : "secondary"}
-                          className="text-[10px]"
-                        >
-                          {session.status === "active" ? "活跃复用中" : "已归档"}
-                        </Badge>
-                        {session.cacheReuseCount > 0 ? (
+                        {isRoutedToChiefMain ? (
+                          <Badge variant="info" className="text-[10px]">
+                            已汇入主秘书 · 不计入本池
+                          </Badge>
+                        ) : (
+                          <Badge
+                            variant={session.status === "active" ? "success" : "secondary"}
+                            className="text-[10px]"
+                          >
+                            {session.status === "active" ? "活跃复用中" : "已归档"}
+                          </Badge>
+                        )}
+                        {!isRoutedToChiefMain && session.cacheReuseCount > 0 ? (
                           <Badge variant="outline" className="font-mono text-[10px]">
                             <ZapIcon className="mr-0.5 size-2.5 text-amber-500" />
                             缓存复用 {session.cacheReuseCount} 次
@@ -1320,11 +1381,19 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                       ) : null}
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground">
-                        <span className="font-mono tabular-nums">
-                          {formatTokenCount(session.estimatedTokens)} /{" "}
-                          {formatTokenCount(effectiveSingleSessionLimit)} tokens ({ratioPct}%)
-                        </span>
-                        <span className="font-mono tabular-nums">{session.turnCount} 轮</span>
+                        {isRoutedToChiefMain ? (
+                          <span>
+                            {session.status === "active" ? "主秘书处理中" : "已由主秘书完成"}（不计入后台池配额）
+                          </span>
+                        ) : (
+                          <>
+                            <span className="font-mono tabular-nums">
+                              {formatTokenCount(session.estimatedTokens)} /{" "}
+                              {formatTokenCount(effectiveSingleSessionLimit)} tokens ({ratioPct}%)
+                            </span>
+                            <span className="font-mono tabular-nums">{session.turnCount} 轮</span>
+                          </>
+                        )}
                         <span className="font-mono">{formatByteCount(session.sizeBytes)}</span>
                         <span className="font-mono">
                           {session.provider}
@@ -1338,7 +1407,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                           <ClockIcon className="size-3" />
                           活跃于 {formatTimestamp(session.lastActiveAt)}
                         </span>
-                        {session.archiveReason ? (
+                        {!isRoutedToChiefMain && session.archiveReason ? (
                           <span>
                             归档原因：
                             {ARCHIVE_REASON_LABELS[session.archiveReason] ?? session.archiveReason}
@@ -1369,7 +1438,7 @@ export const ChiefSessionManagerSection = memo(function ChiefSessionManagerSecti
                           </>
                         )}
                       </Button>
-                      {session.source !== "chief_dream" ? (
+                      {!isRoutedToChiefMain && session.source !== "chief_dream" ? (
                         <Button
                           type="button"
                           size="xs"

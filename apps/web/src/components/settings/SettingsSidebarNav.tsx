@@ -351,6 +351,17 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const handleSectionClick = (to: SettingsPath) => {
     void navigate({
       to,
+      // Clicking "Projects & archive" always clears any selected project scope so users can
+      // cleanly return to the top-level project list instead of getting trapped inside one project.
+      ...(to === "/settings/projects"
+        ? {
+            search: () => ({
+              project: undefined,
+              machine: undefined,
+              checkout: undefined,
+            }),
+          }
+        : {}),
       hash: "",
       replace: true,
       hashScrollIntoView: false,

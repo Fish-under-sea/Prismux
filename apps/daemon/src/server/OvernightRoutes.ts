@@ -3486,6 +3486,7 @@ export class OvernightRouteService {
   private syncRunTraceSessionSafe(record: OvernightRunRecord): void {
     if (!this.chiefSessionManager) return;
     try {
+      const routedToChiefMain = record.jobId.startsWith("chief-mail-");
       const isActive = record.status === "queued" || record.status === "running";
       const logLines = (record.logs ?? [])
         .slice(-12)
@@ -3504,8 +3505,10 @@ export class OvernightRouteService {
         {
           role: "assistant",
           content: [
-            `夜间工场运行状态：${record.status}${record.branchName ? `（分支：${record.branchName}）` : ""}`,
-            record.oracleSummary ? `评审摘要：${record.oracleSummary}` : "",
+            routedToChiefMain
+              ? `邮件队列投递状态（已汇入主秘书主对话）：${record.status}`
+              : `夜间工场运行状态：${record.status}${record.branchName ? `（分支：${record.branchName}）` : ""}`,
+            record.oracleSummary ? `${routedToChiefMain ? "受理摘要" : "评审摘要"}：${record.oracleSummary}` : "",
             record.errorMessage ? `错误详情：${record.errorMessage}` : "",
             record.reviewComments.length > 0 ? `评审意见：\n- ${record.reviewComments.join("\n- ")}` : "",
             logLines ? `近期阶段日志：\n${logLines}` : "",
@@ -3516,10 +3519,13 @@ export class OvernightRouteService {
         },
       ];
       this.chiefSessionManager.upsertTraceSession({
-        scopeKey: `overnight:${record.id}`,
+        scopeKey: routedToChiefMain ? `chief-mail:${record.id}` : `overnight:${record.id}`,
         callerScope: "owner_chief",
-        source: "overnight_factory",
-        title: `夜间工场 · ${record.subject || record.id}`,
+        source: routedToChiefMain ? "email" : "overnight_factory",
+        routingMode: routedToChiefMain ? "chief_main_thread" : "isolated_session",
+        title: routedToChiefMain
+          ? `邮件队列 · ${record.subject || record.id}`
+          : `夜间工场 · ${record.subject || record.id}`,
         summary: summaryText,
         provider: record.provider || this.config.strategy.agentProvider || "codex",
         ...(record.model ? { model: record.model } : {}),
@@ -6347,9 +6353,18 @@ export class OvernightRouteService {
                   }
                   this.activeInboundEmailWindows.delete(email.messageId);
                 } else if (res.ok && res.fastAck) {
-                  chiefMailRecord.oracleSummary = alreadyRepliedViaTool
-                    ? "主秘书已通过工具回邮，异步收尾中。"
-                    : "主秘书已受理并委派处理，完成后将自动回邮。";
+                  if (alreadyRepliedViaTool) {
+                    chiefMailRecord.reportSent = true;
+                    chiefMailRecord.status = "completed";
+                    chiefMailRecord.stage = "completed";
+                    chiefMailRecord.oracleSummary = "主秘书已通过邮件工具直接回复。";
+                    chiefMailRecord.completedAt = this.now();
+                    await adapter.acknowledgeProcessed?.(email.messageId);
+                    this.activeInboundEmailWindows.delete(email.messageId);
+                  } else {
+                    chiefMailRecord.oracleSummary =
+                      "主秘书已受理并委派处理，完成后将自动回邮。";
+                  }
                 } else {
                   chiefMailRecord.status = "failed";
                   chiefMailRecord.stage = "failed";

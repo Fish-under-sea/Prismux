@@ -2836,12 +2836,18 @@ export class DaemonRpcServer {
         sourceParam && (CHIEF_SESSION_SOURCES as readonly string[]).includes(sourceParam)
           ? (sourceParam as ChiefSessionSource)
           : "all";
+      const routingModeParam = requestUrl.searchParams.get("routingMode")?.trim();
+      const routingMode =
+        routingModeParam === "chief_main_thread" || routingModeParam === "isolated_session"
+          ? routingModeParam
+          : "all";
       const query = requestUrl.searchParams.get("q") ?? requestUrl.searchParams.get("query") ?? "";
       const limitRaw = requestUrl.searchParams.get("limit");
       const limit = limitRaw ? Number.parseInt(limitRaw, 10) : 200;
       const list = this.chiefSessionManager.listSessions({
         status,
         source,
+        routingMode,
         query,
         limit: Number.isFinite(limit) ? limit : 200,
       });

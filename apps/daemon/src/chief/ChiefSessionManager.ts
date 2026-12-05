@@ -12,6 +12,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import process from "node:process";
 import type { SqliteMemoryStore } from "@prismux/memory-core";
 import {
+  CHIEF_SESSION_ROUTING_MODES,
   CHIEF_SESSION_SOURCES,
   DEFAULT_CHIEF_SECRETARY_NAME,
   formatQqGroupNamespace,
@@ -22,6 +23,7 @@ import {
   type ChiefSessionDetail,
   type ChiefSessionListResponse,
   type ChiefSessionPolicy,
+  type ChiefSessionRoutingMode,
   type ChiefSessionSource,
   type ChiefSessionStatus,
   type ChiefSessionStorageSummary,
@@ -82,6 +84,7 @@ export interface ResolveChiefSessionInput {
   readonly scopeKey: string;
   readonly callerScope: CallerScope;
   readonly source: ChiefSessionSource;
+  readonly routingMode?: ChiefSessionRoutingMode;
   readonly secretaryName?: string;
   readonly provider: string;
   readonly model?: string;
@@ -117,6 +120,7 @@ export interface UpsertTraceSessionInput {
   readonly scopeKey: string;
   readonly callerScope?: CallerScope;
   readonly source: ChiefSessionSource;
+  readonly routingMode?: ChiefSessionRoutingMode;
   readonly title: string;
   readonly summary?: string;
   readonly secretaryName?: string;
@@ -241,6 +245,61 @@ function isValidSessionSource(value: unknown): value is ChiefSessionSource {
     typeof value === "string" &&
     (CHIEF_SESSION_SOURCES as readonly string[]).includes(value)
   );
+}
+
+function isValidRoutingMode(value: unknown): value is ChiefSessionRoutingMode {
+  return (
+    typeof value === "string" &&
+    (CHIEF_SESSION_ROUTING_MODES as readonly string[]).includes(value)
+  );
+}
+
+const LEGACY_CHIEF_MAIL_SUMMARY_RE =
+  /主秘书已通过(?:邮件)?工具(?:直接)?回(?:复|邮)|已交由主秘书工作区统一受理|主秘书已受理并委派处理|已通过邮件回复主人/;
+
+/**
+ * Normalizes legacy persisted trace entries that were routed into the Chief Main Thread
+ * (e.g. unified owner inbox emails logged under `overnight_factory` before v0.3.6-rc.2) so
+ * their source, title, and `routingMode` match the unified Chief Main Thread vs Isolated Pool contract.
+ */
+export function normalizeChiefSessionClassification(input: {
+  readonly source: ChiefSessionSource;
+  readonly routingMode?: ChiefSessionRoutingMode | undefined;
+  readonly scopeKey: string;
+  readonly title: string;
+  readonly summary: string;
+}): {
+  readonly source: ChiefSessionSource;
+  readonly routingMode: ChiefSessionRoutingMode;
+  readonly title: string;
+} {
+  if (input.routingMode) {
+    return {
+      source: input.source,
+      routingMode: input.routingMode,
+      title: input.title,
+    };
+  }
+  const looksLikeUnifiedChiefMail =
+    input.scopeKey.startsWith("chief-mail:") ||
+    (input.source === "overnight_factory" &&
+      (LEGACY_CHIEF_MAIL_SUMMARY_RE.test(input.summary) ||
+        (input.title.startsWith("夜间工场 · 回复：") &&
+          /主秘书|回邮|邮件|邮箱|私聊/.test(input.summary))));
+  if (looksLikeUnifiedChiefMail) {
+    return {
+      source: "email",
+      routingMode: "chief_main_thread",
+      title: input.title.startsWith("夜间工场 · ")
+        ? `邮件队列 · ${input.title.slice("夜间工场 · ".length)}`
+        : input.title,
+    };
+  }
+  return {
+    source: input.source,
+    routingMode: "isolated_session",
+    title: input.title,
+  };
 }
 
 function isPathInsideDir(targetPath: string, parentDir: string): boolean {
@@ -724,6 +783,8 @@ export class ChiefSessionManager {
       scopeKey: input.scopeKey.trim(),
       callerScope,
       source: input.source,
+      routingMode:
+        input.routingMode ?? existingDetail?.routingMode ?? "isolated_session",
       status: nextStatus,
       title: truncateSafe(input.title || existingDetail?.title || "主秘书任务会话", 80),
       summary:
@@ -935,11 +996,13 @@ export class ChiefSessionManager {
   listSessions(filter?: {
     readonly status?: "all" | ChiefSessionStatus;
     readonly source?: "all" | ChiefSessionSource;
+    readonly routingMode?: "all" | ChiefSessionRoutingMode;
     readonly query?: string;
     readonly limit?: number;
   }): ChiefSessionListResponse {
     const statusFilter = filter?.status ?? "all";
     const sourceFilter = filter?.source ?? "all";
+    const routingModeFilter = filter?.routingMode ?? "all";
     const q = filter?.query?.trim().toLowerCase() ?? "";
     const limit = clampInt(filter?.limit, 1, 500, 200);
 
@@ -951,6 +1014,9 @@ export class ChiefSessionManager {
     });
 
     const filtered = all.filter((item) => {
+      const effectiveRouting: ChiefSessionRoutingMode =
+        item.routingMode ?? "isolated_session";
+      if (routingModeFilter !== "all" && effectiveRouting !== routingModeFilter) return false;
       if (statusFilter !== "all" && item.status !== statusFilter) return false;
       if (sourceFilter !== "all" && item.source !== sourceFilter) return false;
       if (q.length > 0) {
@@ -1042,10 +1108,19 @@ export class ChiefSessionManager {
     let archivedBytes = 0;
     let activeCount = 0;
     let archivedCount = 0;
+    let chiefMainRoutedCount = 0;
+    let chiefMainRoutedBytes = 0;
     let totalTurns = 0;
     let totalCacheReuseHits = 0;
 
     for (const s of this.summaries.values()) {
+      // Main Chief Thread conversations and unified queue entries routed into the Chief Main Thread
+      // are managed by the desktop Chief workspace and are strictly excluded from isolated pool metrics.
+      if (s.routingMode === "chief_main_thread") {
+        chiefMainRoutedCount += 1;
+        chiefMainRoutedBytes += s.sizeBytes;
+        continue;
+      }
       totalTurns += s.turnCount;
       totalCacheReuseHits += s.cacheReuseCount;
       if (s.status === "active") {
@@ -1085,7 +1160,9 @@ export class ChiefSessionManager {
       archiveRetentionDays: this.policy.archiveRetentionDays,
       activeCount,
       archivedCount,
-      totalSessions: this.summaries.size,
+      totalSessions: activeCount + archivedCount,
+      chiefMainRoutedCount,
+      chiefMainRoutedBytes,
       totalTurns,
       totalCacheReuseHits,
       lastSweepAt: this.lastSweepAt,
@@ -1109,9 +1186,10 @@ export class ChiefSessionManager {
     let freedBytes = 0;
     let memoryNotesDistilled = 0;
 
-    // 1. Rotate idle / over-token / oversized active sessions to archived
+    // 1. Rotate idle / over-token / oversized active isolated sessions to archived
     for (const summary of [...this.summaries.values()]) {
       if (summary.status !== "active") continue;
+      if (summary.routingMode === "chief_main_thread") continue;
       const reason = this.checkRotationReason(summary, nowMs, false);
       if (reason !== null) {
         const beforeDistilled = summary.memoryDistilledEntryId ?? null;
@@ -1140,10 +1218,10 @@ export class ChiefSessionManager {
       }
     }
 
-    // 3. Enforce maxArchivedSessions and maxTotalStorageMb (oldest archived first)
+    // 3. Enforce maxArchivedSessions and maxTotalStorageMb (oldest archived isolated sessions first)
     const quotaBytes = this.policy.maxTotalStorageMb * 1024 * 1024;
     const archivedSorted = [...this.summaries.values()]
-      .filter((s) => s.status === "archived")
+      .filter((s) => s.status === "archived" && s.routingMode !== "chief_main_thread")
       .sort((a, b) => (a.archivedAt ?? a.lastActiveAt) - (b.archivedAt ?? b.lastActiveAt));
 
     let currentArchivedCount = archivedSorted.length;
@@ -1250,6 +1328,7 @@ export class ChiefSessionManager {
       scopeKey: input.scopeKey.trim(),
       callerScope: input.callerScope,
       source: input.source,
+      routingMode: input.routingMode ?? "isolated_session",
       status: "active",
       title: truncateSafe(defaultTitle, 80),
       summary: input.summary ?? "",
@@ -1386,6 +1465,7 @@ export class ChiefSessionManager {
   private computeTotalTokens(): number {
     let total = 0;
     for (const s of this.summaries.values()) {
+      if (s.routingMode === "chief_main_thread") continue;
       total += s.estimatedTokens;
     }
     return total;
@@ -1394,6 +1474,7 @@ export class ChiefSessionManager {
   private computeTotalBytes(): number {
     let total = 0;
     for (const s of this.summaries.values()) {
+      if (s.routingMode === "chief_main_thread") continue;
       total += s.sizeBytes;
     }
     return total;
@@ -1463,14 +1544,25 @@ export class ChiefSessionManager {
         if (!SAFE_SESSION_ID_RE.test(item["id"])) continue;
         if (!isValidSessionSource(item["source"])) continue;
         const status: ChiefSessionStatus = item["status"] === "archived" ? "archived" : "active";
+        const rawScopeKey = typeof item["scopeKey"] === "string" ? item["scopeKey"] : item["id"];
+        const rawTitle = typeof item["title"] === "string" ? item["title"] : "主秘书会话";
+        const rawSummary = typeof item["summary"] === "string" ? item["summary"] : "";
+        const classified = normalizeChiefSessionClassification({
+          source: item["source"],
+          routingMode: isValidRoutingMode(item["routingMode"]) ? item["routingMode"] : undefined,
+          scopeKey: rawScopeKey,
+          title: rawTitle,
+          summary: rawSummary,
+        });
         const summary: ChiefSessionSummary = {
           id: item["id"],
-          scopeKey: typeof item["scopeKey"] === "string" ? item["scopeKey"] : item["id"],
+          scopeKey: rawScopeKey,
           callerScope: typeof item["callerScope"] === "string" ? item["callerScope"] : "owner_chief",
-          source: item["source"],
+          source: classified.source,
+          routingMode: classified.routingMode,
           status,
-          title: typeof item["title"] === "string" ? item["title"] : "主秘书会话",
-          summary: typeof item["summary"] === "string" ? item["summary"] : "",
+          title: classified.title,
+          summary: rawSummary,
           secretaryName:
             typeof item["secretaryName"] === "string"
               ? item["secretaryName"]

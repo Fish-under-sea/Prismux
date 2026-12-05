@@ -372,10 +372,13 @@ export type DaemonChiefSessionSource =
   | "chief_direct"
   | "qq_private"
   | "qq_group"
+  | "email"
   | "obsidian_import"
   | "overnight_factory"
   | "dispatch_task"
   | "chief_dream";
+
+export type DaemonChiefSessionRoutingMode = "chief_main_thread" | "isolated_session";
 
 export type DaemonChiefSessionStatus = "active" | "archived";
 
@@ -471,6 +474,7 @@ export interface DaemonChiefSessionSummaryDto {
   scopeKey: string;
   callerScope: string;
   source: DaemonChiefSessionSource;
+  routingMode?: DaemonChiefSessionRoutingMode;
   status: DaemonChiefSessionStatus;
   title: string;
   summary: string;
@@ -539,6 +543,8 @@ export interface DaemonChiefSessionStorageSummaryDto {
   activeCount: number;
   archivedCount: number;
   totalSessions: number;
+  chiefMainRoutedCount?: number;
+  chiefMainRoutedBytes?: number;
   totalTurns: number;
   totalCacheReuseHits: number;
   lastSweepAt: number | null;
