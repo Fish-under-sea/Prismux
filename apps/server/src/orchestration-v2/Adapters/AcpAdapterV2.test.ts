@@ -12519,6 +12519,118 @@ describe("AcpAdapterV2", () => {
         assert.isNotNull(turn3TodoItems.at(-1)?.completedAt);
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.live(
+    "degrades image attachments to embedded local paths when ACP driver does not negotiate image prompt support",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-no-image-fallback");
+        const threadId = ThreadId.make("thread-acp-no-image-fallback");
+        const capturedPrompts: Array<ReadonlyArray<EffectAcpSchema.ContentBlock>> = [];
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                start: () =>
+                  runtime.start().pipe(
+                    Effect.map((started) => ({
+                      ...started,
+                      initializeResult: {
+                        ...started.initializeResult,
+                        agentCapabilities: {
+                          ...started.initializeResult.agentCapabilities,
+                          promptCapabilities: {
+                            image: false,
+                            audio: false,
+                            embeddedContext: false,
+                          },
+                        },
+                      },
+                    })),
+                  ),
+                prompt: (input) =>
+                  Effect.sync(() => {
+                    capturedPrompts.push(input.prompt);
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          providerSessionId: ProviderSessionId.make("session-no-image-fallback"),
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const eventQueue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(eventQueue, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        const baseTurn = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now,
+          ordinal: 1,
+        });
+        yield* runtime.startTurn({
+          ...baseTurn,
+          message: {
+            ...baseTurn.message,
+            text: "Inspect this screenshot.",
+            attachments: [
+              {
+                type: "image",
+                id: `${threadId}-img-1`,
+                name: "screenshot.png",
+                mimeType: "image/png",
+                sizeBytes: 1024,
+              },
+            ],
+          },
+        });
+
+        for (;;) {
+          const event = yield* Queue.take(eventQueue);
+          if (event.type === "turn.terminal") {
+            assert.equal(event.status, "completed");
+            break;
+          }
+        }
+
+        assert.lengthOf(capturedPrompts, 1);
+        const blocks = capturedPrompts[0]!;
+        assert.isFalse(blocks.some((block) => block.type === "image"));
+        const combinedText = blocks
+          .filter((block): block is Extract<EffectAcpSchema.ContentBlock, { type: "text" }> => block.type === "text")
+          .map((block) => block.text)
+          .join("\n");
+        assert.include(combinedText, "Inspect this screenshot.");
+        assert.include(combinedText, "screenshot.png");
+      }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("acpPostSettleContinuationOfferEvidence", () => {

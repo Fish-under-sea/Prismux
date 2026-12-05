@@ -10067,13 +10067,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           messageText: string,
           attachments: ReadonlyArray<ChatAttachment>,
         ) {
-          if (!supportsImagePrompts && attachments.some(isProviderNativeImageAttachment)) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver,
-              detail: "ACP driver did not negotiate image prompt support",
-            });
+          if (!flavor.buildAttachmentPrompt) {
+            // When the ACP agent does not negotiate inline image prompt support (e.g. DSH),
+            // `providerMessageTextWithAttachmentPaths` has already embedded each attachment's
+            // saved disk path into `messageText`. Degrade gracefully to path-only text instead
+            // of rejecting the turn and poisoning subsequent turns on the thread.
+            if (!supportsImagePrompts) {
+              return [] as ReadonlyArray<EffectAcpSchema.ContentBlock>;
+            }
+            return yield* imageAttachmentBlocks(attachments);
           }
-          if (!flavor.buildAttachmentPrompt) return yield* imageAttachmentBlocks(attachments);
           const setup = yield* Ref.get(activeSessionSetup);
           return yield* flavor
             .buildAttachmentPrompt({
@@ -11435,7 +11438,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 runtime,
                 context.nativeThreadId,
                 text,
-                yield* imageAttachmentBlocks(turnInput.message.attachments),
+                supportsImagePrompts ? yield* imageAttachmentBlocks(turnInput.message.attachments) : [],
               );
               if (
                 steerOutcome !== undefined &&

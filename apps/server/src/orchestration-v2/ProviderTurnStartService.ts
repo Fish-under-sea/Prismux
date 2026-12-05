@@ -162,6 +162,9 @@ const isProviderAdapterOpenSessionError = Schema.is(
  * rejected resume point) never received the prompt either.
  */
 const PROMPT_REFUSAL_TAGS = [
+  "AcpModelSelectionError",
+  "ProviderCompactionUnsupportedError",
+  "ProviderAdapterThreadInUseError",
   "ClaudeBackgroundWorkBlocksQueryReplacementError",
   "ClaudeAppendSystemPromptFileError",
   "ClaudeAppendSystemPromptMissingValueError",
@@ -172,8 +175,10 @@ const PROMPT_REFUSAL_TAGS = [
 const refusedBeforePrompt = (error: unknown): boolean =>
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (isProviderAdapterProtocolError(error) &&
-    error.driver === CLAUDE_PROVIDER &&
-    error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||
+    ((error.driver === CLAUDE_PROVIDER &&
+      error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||
+      error.reason === "attachment_unreadable" ||
+      error.reason === "previous_turn_active")) ||
   (Predicate.hasProperty(error, "cause") && refusedBeforePrompt(error.cause));
 
 // The provider may have acted on a request it never answered, so a retry could duplicate it.
