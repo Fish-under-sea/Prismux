@@ -25,6 +25,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   type ReactNode,
   type RefObject,
@@ -307,11 +308,20 @@ function ModelPickerList({
 }) {
   const [showTopScrollFade, setShowTopScrollFade] = useState(false);
   const [showBottomScrollFade, setShowBottomScrollFade] = useState(false);
+  const fadeStateRef = useRef({ top: false, bottom: false });
   const updateScrollFades = () => {
     const metrics = listRef.current?.getState();
     if (!metrics) return;
-    setShowTopScrollFade(!metrics.isAtStart);
-    setShowBottomScrollFade(!metrics.isAtEnd);
+    const nextTop = !metrics.isAtStart;
+    const nextBottom = !metrics.isAtEnd;
+    if (fadeStateRef.current.top !== nextTop) {
+      fadeStateRef.current.top = nextTop;
+      setShowTopScrollFade(nextTop);
+    }
+    if (fadeStateRef.current.bottom !== nextBottom) {
+      fadeStateRef.current.bottom = nextBottom;
+      setShowBottomScrollFade(nextBottom);
+    }
   };
   const scrollRef = useLegendListRef(listRef, updateScrollFades);
 
@@ -420,9 +430,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       ? serverEnvironment.settingsValueAtom(props.environmentId)
       : noModelPickerServerSettingsAtom,
   );
-  const instanceEntries = orderProviderInstanceEntries(
-    rawInstanceEntries,
-    environmentServerSettings?.providerOrder,
+  const instanceEntries = useMemo(
+    () =>
+      orderProviderInstanceEntries(rawInstanceEntries, environmentServerSettings?.providerOrder),
+    [rawInstanceEntries, environmentServerSettings?.providerOrder],
   );
   const [searchQuery, setSearchQuery] = useState("");
   const modelListRef = useRef<LegendListRef | null>(null);
@@ -513,7 +524,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     instanceId:
       effectiveSelectedInstanceId === "favorites" ? undefined : effectiveSelectedInstanceId,
   });
-  const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
+  const favoritesSet = useMemo(
+    () => new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model))),
+    [favorites],
+  );
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
       new Set<ProviderInstanceId>(
@@ -648,7 +662,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return instanceIds.size > 0 ? instanceIds : undefined;
   })();
 
-  const flatModels = (() => {
+  const flatModels = useMemo(() => {
     const out: ModelPickerItem[] = [];
     const seenKeys = new Set<string>();
     for (const entry of instanceEntries) {
@@ -696,7 +710,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }
     }
     return out;
-  })();
+  }, [
+    activeModelSlug,
+    instanceEntries,
+    modelOptionsByInstance,
+    props.activeInstanceId,
+    providerModelPreferences,
+  ]);
 
   const subProvidersByInstance = new Map(
     instanceEntries.flatMap((entry) =>
@@ -994,24 +1014,37 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       ),
     ))();
 
-  const modelJumpLabelByKey = modelJumpLabelsByKey(
-    modelJumpModelKeys,
-    keybindings,
-    props.terminalOpen,
+  const modelJumpLabelByKey = useMemo(
+    () => modelJumpLabelsByKey(modelJumpModelKeys, keybindings, props.terminalOpen),
+    [keybindings, modelJumpModelKeys, props.terminalOpen],
   );
-  const badgedInstanceIds = new Set(
-    instanceEntries
-      .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
-      .map((entry) => entry.instanceId),
+  const badgedInstanceIds = useMemo(
+    () =>
+      new Set(
+        instanceEntries
+          .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
+          .map((entry) => entry.instanceId),
+      ),
+    [instanceEntries],
   );
-  const modelListExtraData = {
-    badgedInstanceIds,
-    favoritesSet,
-    modelJumpLabelByKey,
-    activeModelKey,
-    selectedModelKeySet,
-    complianceBlockByInstance,
-  };
+  const modelListExtraData = useMemo(
+    () => ({
+      badgedInstanceIds,
+      favoritesSet,
+      modelJumpLabelByKey,
+      activeModelKey,
+      selectedModelKeySet,
+      complianceBlockByInstance,
+    }),
+    [
+      activeModelKey,
+      badgedInstanceIds,
+      complianceBlockByInstance,
+      favoritesSet,
+      modelJumpLabelByKey,
+      selectedModelKeySet,
+    ],
+  );
 
   const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
     if (
@@ -1311,7 +1344,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                                 handleSelectInstance(entry.instanceId);
                               }}
                               className={cn(
-                                "relative inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border outline-none transition-all focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
+                                "relative inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border outline-none transition-colors duration-100 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
                                 chipComplianceBlock
                                   ? "border-destructive/80 bg-destructive/8 opacity-55 ring-1 ring-inset ring-destructive/40 hover:bg-destructive/15 hover:opacity-85"
                                   : active

@@ -334,6 +334,7 @@ export function ComposerMascotRoofStage({
   const previousWorkingRef = useRef(isWorking);
   const previousHarnessIdRef = useRef<string | null>(null);
   const lastHandledRunRef = useRef<string | null>(null);
+  const petTimerRef = useRef<number | null>(null);
   const dragStateRef = useRef<{
     readonly pointerId: number;
     readonly startClientX: number;
@@ -696,10 +697,26 @@ export function ComposerMascotRoofStage({
         ? "2%"
         : "0%";
 
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- clears pending pet-active timer on unmount
+  useEffect(() => {
+    return () => {
+      if (petTimerRef.current !== null) {
+        window.clearTimeout(petTimerRef.current);
+        petTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const triggerPet = () => {
     setIsSleeping(false);
     setPetActive(true);
-    window.setTimeout(() => setPetActive(false), MASCOT_PET_DURATION_MS);
+    if (petTimerRef.current !== null) {
+      window.clearTimeout(petTimerRef.current);
+    }
+    petTimerRef.current = window.setTimeout(() => {
+      petTimerRef.current = null;
+      setPetActive(false);
+    }, MASCOT_PET_DURATION_MS);
   };
 
   const handlePointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -846,6 +863,8 @@ export function ComposerMascotRoofStage({
         {menuOpen && !hasTopDrawerOverlap ? (
           <div
             role="menu"
+            data-slot="menu-popup"
+            data-pmx-glass-zone="overlays"
             aria-label={gt("Mascot settings")}
             className={cn(
               "pointer-events-auto absolute bottom-full z-30 mb-2 w-64 rounded-xl border border-border/80 bg-popover/95 p-2.5 text-xs text-popover-foreground shadow-lg backdrop-blur-md",

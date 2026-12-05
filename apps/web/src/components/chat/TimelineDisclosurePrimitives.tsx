@@ -47,7 +47,7 @@ export function SmoothDisclosure({
     if (!rendered) return;
     const timer = window.setTimeout(() => {
       setRendered(false);
-    }, 210);
+    }, 175);
     return () => window.clearTimeout(timer);
   }, [open, rendered, visible]);
 
@@ -60,7 +60,7 @@ export function SmoothDisclosure({
       onClick={onClick}
       onPointerDown={onPointerDown}
       className={cn(
-        "grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none",
+        "grid [contain:layout_style] [overflow-anchor:none] transition-[grid-template-rows,opacity] duration-[160ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
         visible ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0",
         className,
       )}

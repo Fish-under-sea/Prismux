@@ -40,9 +40,11 @@ import {
   memo,
   Suspense,
   use,
+  useDeferredValue,
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -198,6 +200,10 @@ const STEP_MONO_CLASS =
 
 const DEFAULT_OUTPUT_PREVIEW_LINES = 20;
 const DEFAULT_DIFF_PREVIEW_LINES = 24;
+const COMMAND_OUTPUT_PREVIEW_LINES = 80;
+const COMMAND_OUTPUT_TRUNCATE_THRESHOLD_LINES = 120;
+const SYNTAX_HIGHLIGHT_MAX_CHARS = 12_000;
+const SYNTAX_HIGHLIGHT_MAX_LINES = 250;
 
 export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: EnvironmentId) {
   const rawThreadId = threadReadTargetId(entry);
@@ -362,7 +368,7 @@ function StepCopyButton({
   );
 }
 
-function SyntaxTokens({
+const SyntaxTokens = memo(function SyntaxTokens({
   text,
   language,
 }: {
@@ -371,21 +377,25 @@ function SyntaxTokens({
 }) {
   const resolvedTheme = useRenderedAppearance();
   const highlighter = use(getSyntaxHighlighterPromise(language));
-  const { tokens } = highlighter.codeToTokens(text, {
-    lang: language,
-    theme: resolveDiffThemeName(resolvedTheme),
-  });
-  return tokens.flatMap((line, lineIndex) => [
-    lineIndex > 0 ? "\n" : "",
-    ...line.map((token) => (
-      <span key={token.offset} style={{ color: token.color }}>
-        {token.content}
-      </span>
-    )),
-  ]);
-}
+  const themeName = resolveDiffThemeName(resolvedTheme);
+  const rendered = useMemo(() => {
+    const { tokens } = highlighter.codeToTokens(text, {
+      lang: language,
+      theme: themeName,
+    });
+    return tokens.flatMap((line, lineIndex) => [
+      lineIndex > 0 ? "\n" : "",
+      ...line.map((token) => (
+        <span key={token.offset} style={{ color: token.color }}>
+          {token.content}
+        </span>
+      )),
+    ]);
+  }, [highlighter, language, text, themeName]);
+  return rendered;
+});
 
-function ExpandableCodeBlock({
+const ExpandableCodeBlock = memo(function ExpandableCodeBlock({
   text,
   highlightJson = false,
   language,
@@ -400,11 +410,27 @@ function ExpandableCodeBlock({
 }) {
   const [showAll, setShowAll] = useState(false);
   const copy = getWorkStepCardCopy(locale);
-  const allLines = text.split(/\r?\n/u);
-  const isLong = allLines.length > maxPreviewLines;
-  const visibleText = isLong && !showAll ? allLines.slice(0, maxPreviewLines).join("\n") : text;
-  const isJson = !isLong && highlightJson && isJsonToolText(visibleText);
-  const activeLanguage = language ?? (isJson ? "json" : undefined);
+  const { allLineCount, isLong, visibleText, visibleLineCount } = useMemo(() => {
+    const lines = text.split(/\r?\n/u);
+    const long = lines.length > maxPreviewLines;
+    const shown = long && !showAll ? lines.slice(0, maxPreviewLines).join("\n") : text;
+    return {
+      allLineCount: lines.length,
+      isLong: long,
+      visibleText: shown,
+      visibleLineCount: long && !showAll ? maxPreviewLines : lines.length,
+    };
+  }, [maxPreviewLines, showAll, text]);
+  const deferredVisibleText = useDeferredValue(visibleText);
+  const canHighlight =
+    deferredVisibleText.length <= SYNTAX_HIGHLIGHT_MAX_CHARS &&
+    visibleLineCount <= SYNTAX_HIGHLIGHT_MAX_LINES;
+  const activeLanguage = useMemo(() => {
+    if (!canHighlight) return undefined;
+    if (language) return language;
+    if (!isLong && highlightJson && isJsonToolText(deferredVisibleText)) return "json" as const;
+    return undefined;
+  }, [canHighlight, deferredVisibleText, highlightJson, isLong, language]);
 
   return (
     <div className="space-y-1.5">
@@ -412,7 +438,7 @@ function ExpandableCodeBlock({
         {activeLanguage ? (
           <RenderErrorBoundary fallback={visibleText}>
             <Suspense fallback={visibleText}>
-              <SyntaxTokens text={visibleText} language={activeLanguage} />
+              <SyntaxTokens text={deferredVisibleText} language={activeLanguage} />
             </Suspense>
           </RenderErrorBoundary>
         ) : (
@@ -430,12 +456,12 @@ function ExpandableCodeBlock({
         >
           {showAll
             ? copy.showLessOutput
-            : `${copy.showAllPrefix}${allLines.length}${copy.linesSuffix}`}
+            : `${copy.showAllPrefix}${allLineCount}${copy.linesSuffix}`}
         </button>
       ) : null}
     </div>
   );
-}
+});
 
 function fileChangeActionPillClass(kind: FileChangeActionKind): string {
   switch (kind) {
@@ -880,7 +906,7 @@ function resolveWorkspaceBasename(
   return parts.at(-1) ?? "~";
 }
 
-function CommandExecutionDetailCard({
+const CommandExecutionDetailCard = memo(function CommandExecutionDetailCard({
   rawCommand,
   cwd,
   workspaceRoot,
@@ -917,12 +943,24 @@ function CommandExecutionDetailCard({
   readonly locale?: string | undefined;
 }) {
   const [showRawCommand, setShowRawCommand] = useState(false);
+  const [showAllOutput, setShowAllOutput] = useState(false);
   const { copied, copy: copyText } = useCopyTextButton();
   const copy = getWorkStepCardCopy(locale);
   const inlineCopy = getInlineStepCopy(locale);
-  const stripped = stripShellCommandWrapper(rawCommand);
+  const stripped = useMemo(() => stripShellCommandWrapper(rawCommand), [rawCommand]);
   const commandForDisplay = stripped.displayCommand || rawCommand.trim();
-  const commandLines = commandForDisplay.split(/\r?\n/u);
+  const commandLines = useMemo(() => commandForDisplay.split(/\r?\n/u), [commandForDisplay]);
+  const outputPreview = useMemo(() => {
+    if (!outputText) return null;
+    const lines = outputText.split(/\r?\n/u);
+    const isLong = lines.length > COMMAND_OUTPUT_TRUNCATE_THRESHOLD_LINES;
+    return {
+      totalLines: lines.length,
+      isLong,
+      visibleText:
+        isLong && !showAllOutput ? lines.slice(0, COMMAND_OUTPUT_PREVIEW_LINES).join("\n") : outputText,
+    };
+  }, [outputText, showAllOutput]);
   const workspaceBasename = resolveWorkspaceBasename(cwd, workspaceRoot);
   const stateDotKind: "ongoing" | "error" | "done" = isRunning
     ? "ongoing"
@@ -1048,10 +1086,26 @@ function CommandExecutionDetailCard({
               itemId={projectedItem.sourceItemId}
               source={source?.commandOutput}
             />
-          ) : outputText ? (
-            <pre className="m-0 font-mono text-2xs leading-4.5 whitespace-pre-wrap break-words text-foreground">
-              {outputText}
-            </pre>
+          ) : outputPreview ? (
+            <div className="space-y-1.5">
+              <pre className="m-0 font-mono text-2xs leading-4.5 whitespace-pre-wrap break-words text-foreground">
+                {outputPreview.visibleText}
+              </pre>
+              {outputPreview.isLong ? (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setShowAllOutput((prev) => !prev);
+                  }}
+                  className="cursor-pointer text-2xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60"
+                >
+                  {showAllOutput
+                    ? copy.showLessOutput
+                    : `${copy.showAllPrefix}${outputPreview.totalLines}${copy.linesSuffix}`}
+                </button>
+              ) : null}
+            </div>
           ) : pending ? (
             <div className="italic text-muted-foreground">{copy.loadingOutput}</div>
           ) : error ? (
@@ -1063,9 +1117,9 @@ function CommandExecutionDetailCard({
       ) : null}
     </div>
   );
-}
+});
 
-function FileChangeDetailCard({
+const FileChangeDetailCard = memo(function FileChangeDetailCard({
   item,
   projectedItem,
   workspaceRoot,
@@ -1083,11 +1137,15 @@ function FileChangeDetailCard({
   const relativePath = formatWorkspaceRelativePath(item.fileName, workspaceRoot);
   const primaryOperation = item.changes?.[0]?.operation;
   const action = formatFileChangeAction(primaryOperation, locale);
-  const parsedDiff = parseCompactDiffPreview({
-    diffStr: item.diffStr,
-    oldStr: item.oldStr,
-    newStr: item.newStr,
-  });
+  const parsedDiff = useMemo(
+    () =>
+      parseCompactDiffPreview({
+        diffStr: item.diffStr,
+        oldStr: item.oldStr,
+        newStr: item.newStr,
+      }),
+    [item.diffStr, item.newStr, item.oldStr],
+  );
   const additions = item.additions ?? parsedDiff?.additions;
   const deletions = item.deletions ?? parsedDiff?.deletions;
   const visibleDiffLines =
@@ -1255,9 +1313,9 @@ function FileChangeDetailCard({
       )}
     </div>
   );
-}
+});
 
-function FrostedV2StepInspector({
+const FrostedV2StepInspector = memo(function FrostedV2StepInspector({
   projectedItem,
   environmentId,
   cwd,
@@ -1611,9 +1669,9 @@ function FrostedV2StepInspector({
       {fallbackBody}
     </div>
   );
-}
+});
 
-function FrostedReadOutputCard({
+const FrostedReadOutputCard = memo(function FrostedReadOutputCard({
   plainOutput,
   plainOutputFetches,
   projectedItem,
@@ -1685,7 +1743,7 @@ function FrostedReadOutputCard({
       ) : null}
     </div>
   );
-}
+});
 
 type WorkEntryRowProps = {
   workEntry: TimelineWorkEntry;

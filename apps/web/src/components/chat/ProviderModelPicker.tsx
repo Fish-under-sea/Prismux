@@ -48,6 +48,10 @@ import { shortcutLabelForCommand } from "../../keybindings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+const MODEL_CATALOG_REFRESH_COOLDOWN_MS = 30_000;
+const MODEL_CATALOG_REFRESH_OPEN_DELAY_MS = 180;
+const lastModelCatalogRefreshByEnv = new Map<string, number>();
+
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
 function lockBackgroundScroll(popup: HTMLElement | null) {
   if (!popup) return;
@@ -56,11 +60,19 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
   const previousBodyOverflow = body.style.overflow;
   const previousBodyPaddingRight = body.style.paddingRight;
   const scrollbarWidth = window.innerWidth - documentElement.clientWidth;
+  // In Electron / full-viewport shells body is already overflow:hidden with 0px scrollbar;
+  // mutating body.style.overflow unconditionally forces a full-document reflow right on popup open/close.
+  const computedBodyOverflow = window.getComputedStyle(body).overflow;
+  const shouldMutateBodyStyle = computedBodyOverflow !== "hidden" || scrollbarWidth > 0;
 
-  documentElement.style.overscrollBehavior = "contain";
-  body.style.overflow = "hidden";
-  if (scrollbarWidth > 0) {
-    body.style.paddingRight = `${scrollbarWidth}px`;
+  if (previousDocumentOverscrollBehavior !== "contain") {
+    documentElement.style.overscrollBehavior = "contain";
+  }
+  if (shouldMutateBodyStyle) {
+    body.style.overflow = "hidden";
+    if (scrollbarWidth > 0) {
+      body.style.paddingRight = `${scrollbarWidth}px`;
+    }
   }
 
   const shouldAllowOverlayScroll = (target: EventTarget | null) => {
@@ -93,9 +105,13 @@ function lockBackgroundScroll(popup: HTMLElement | null) {
   return () => {
     document.removeEventListener("wheel", preventBackgroundWheel, { capture: true });
     document.removeEventListener("touchmove", preventBackgroundTouchMove, { capture: true });
-    documentElement.style.overscrollBehavior = previousDocumentOverscrollBehavior;
-    body.style.overflow = previousBodyOverflow;
-    body.style.paddingRight = previousBodyPaddingRight;
+    if (documentElement.style.overscrollBehavior !== previousDocumentOverscrollBehavior) {
+      documentElement.style.overscrollBehavior = previousDocumentOverscrollBehavior;
+    }
+    if (shouldMutateBodyStyle) {
+      body.style.overflow = previousBodyOverflow;
+      body.style.paddingRight = previousBodyPaddingRight;
+    }
   };
 }
 
@@ -253,11 +269,21 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     // An older server drops the field and probes every provider.
     const config = registry.get(serverEnvironment.configValueAtom(environmentId));
     if (config?.environment.capabilities.modelCatalogRefresh !== true) return;
+    const now = Date.now();
+    const lastRefreshedAt = lastModelCatalogRefreshByEnv.get(environmentId) ?? 0;
+    if (now - lastRefreshedAt < MODEL_CATALOG_REFRESH_COOLDOWN_MS) return;
+    lastModelCatalogRefreshByEnv.set(environmentId, now);
     void refreshProviders({ environmentId, input: { modelCatalogOnly: true } });
   });
-  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- asks the server for newly released models on every open; a parent, a keybinding or the palette can open the picker, so no one handler sees them all
+  // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- asks the server for newly released models after the open transition settles so incoming snapshots never stutter frame 1
   useEffect(() => {
-    if (isMenuOpen) refreshModelCatalog();
+    if (!isMenuOpen) return;
+    const timer = window.setTimeout(() => {
+      refreshModelCatalog();
+    }, MODEL_CATALOG_REFRESH_OPEN_DELAY_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [isMenuOpen]);
   const gt = useGT();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -687,7 +713,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               collisionAvoidance: { side: "shift", align: "shift" } as const,
             }
           : {})}
-        className="overflow-hidden rounded-xl bg-clip-padding before:hidden"
+        className="overflow-hidden rounded-xl bg-clip-padding transition-[scale,opacity] duration-[150ms] before:hidden"
         padding="none"
         touchBackdrop
       >

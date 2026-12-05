@@ -2654,6 +2654,7 @@ html[data-pmx-glass="1"] .pmx-hairline-divider {
 }
 
 .pmx-step-card {
+  contain: layout style;
   background: color-mix(in srgb, var(--muted) 55%, var(--card));
   border: 0.5px solid var(--contrast-border);
   color: var(--contrast-foreground);
@@ -2666,8 +2667,20 @@ html[data-pmx-theme="dark"] .pmx-step-card,
   border-color: color-mix(in srgb, var(--contrast-border) 80%, transparent);
 }
 
-html[data-pmx-glass="1"] .pmx-step-card,
-html [data-pmx-glass="1"] .pmx-step-card {
+/* Tool/command/file-change step cards sit inside SmoothDisclosure over the already-frosted
+ * mainCanvas surface: keep a crisp translucent glass surface without per-card backdrop-filter
+ * so expanding/collapsing rows stays 60-120 FPS without reallocating 4K blur render passes. */
+html[data-pmx-glass="1"] .pmx-step-card:not(.pmx-reasoning-card),
+html [data-pmx-glass="1"] .pmx-step-card:not(.pmx-reasoning-card) {
+  background: color-mix(in srgb, var(--pmx-card-bg, var(--card)) 92%, transparent);
+  border-color: var(--pmx-glass-border, var(--contrast-border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--foreground) 7%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-pmx-glass="1"] .pmx-step-card.pmx-reasoning-card,
+html [data-pmx-glass="1"] .pmx-step-card.pmx-reasoning-card {
   background: var(--pmx-card-bg, var(--card));
   border-color: var(--pmx-glass-border, var(--contrast-border));
   -webkit-backdrop-filter: blur(var(--pmx-glass-card-blur, 16px)) saturate(1.25);
