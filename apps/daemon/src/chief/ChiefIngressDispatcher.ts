@@ -1466,14 +1466,15 @@ export class ChiefIngressDispatcher {
     }
 
     const decision = parsed.decision;
+    // Orchestrator strictly rejects `feedback` unless decision === "decline" AND the live approval supports feedback.
+    // Never attach `feedback` for accept/acceptAlways approvals!
     const res = await this.coreBridge.respondChiefApproval({
       threadId: target.threadId,
       requestId: target.requestId,
       decision,
-      feedback:
-        decision === "accept"
-          ? `经主人 QQ 私聊远程批准（#${target.shortCode}）`
-          : `经主人 QQ 私聊远程拒绝（#${target.shortCode}）`,
+      ...(decision === "decline"
+        ? { feedback: `经主人 QQ 私聊远程拒绝（#${target.shortCode}）` }
+        : {}),
     });
 
     if (!res.ok) {

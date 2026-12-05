@@ -1403,14 +1403,38 @@ const approvalRespondRoute = HttpRouter.add(
       );
     }
 
-    yield* threadManagement.dispatch({
-      type: "runtime-request.respond",
-      commandId: CommandId.make(`chief:approval-respond:${yield* random.uuidV4()}`),
-      threadId: ThreadId.make(threadId),
-      requestId: RuntimeRequestId.make(requestId),
-      decision: decisionRaw,
-      ...(feedback !== undefined ? { feedback } : {}),
-    });
+    const trimmedFeedback = feedback?.trim();
+    const effectiveFeedback =
+      decisionRaw === "decline" && trimmedFeedback ? trimmedFeedback : undefined;
+
+    const dispatchApproval = (includeFeedback: boolean) =>
+      Effect.gen(function* () {
+        const commandId = CommandId.make(`chief:approval-respond:${yield* random.uuidV4()}`);
+        return yield* threadManagement.dispatch({
+          type: "runtime-request.respond",
+          commandId,
+          threadId: ThreadId.make(threadId),
+          requestId: RuntimeRequestId.make(requestId),
+          decision: decisionRaw,
+          ...(includeFeedback && effectiveFeedback !== undefined
+            ? { feedback: effectiveFeedback }
+            : {}),
+        });
+      });
+
+    if (effectiveFeedback !== undefined) {
+      yield* dispatchApproval(true).pipe(
+        Effect.catch((error) => {
+          const msg = formatChiefError(error);
+          if (msg.includes("Feedback requires a live approval")) {
+            return dispatchApproval(false);
+          }
+          return Effect.fail(error);
+        }),
+      );
+    } else {
+      yield* dispatchApproval(false);
+    }
 
     return HttpServerResponse.jsonUnsafe(
       {
