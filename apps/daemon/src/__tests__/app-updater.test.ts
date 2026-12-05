@@ -75,17 +75,29 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
+/**
+ * Resolves a real 7-Zip binary on the test host.
+ *
+ * Windows hosts resolve the bundled / installed `7za.exe`; POSIX hosts may
+ * provide `7za` / `7z` from p7zip. Tests that need a real binary use
+ * `SKIP_WITHOUT_SEVEN_ZIP` so they skip cleanly when the host has none instead
+ * of failing cross-platform CI runs.
+ */
 function findTestHostSevenZip(): string | null {
   const bundled = resolve7zaBinary();
   if (bundled !== null) {
     return bundled;
   }
-  for (const candidate of [
-    "C:\\Program Files\\7-Zip\\7za.exe",
-    "C:\\Program Files\\7-Zip\\7z.exe",
-    "C:\\Program Files (x86)\\7-Zip\\7za.exe",
-    "C:\\Program Files (x86)\\7-Zip\\7z.exe"
-  ]) {
+  const candidates =
+    process.platform === "win32"
+      ? [
+          "C:\\Program Files\\7-Zip\\7za.exe",
+          "C:\\Program Files\\7-Zip\\7z.exe",
+          "C:\\Program Files (x86)\\7-Zip\\7za.exe",
+          "C:\\Program Files (x86)\\7-Zip\\7z.exe"
+        ]
+      : ["/usr/bin/7za", "/usr/bin/7z", "/usr/local/bin/7za", "/usr/local/bin/7z"];
+  for (const candidate of candidates) {
     const resolved = resolve7zaBinary(candidate);
     if (resolved !== null) {
       return resolved;
@@ -93,6 +105,12 @@ function findTestHostSevenZip(): string | null {
   }
   return null;
 }
+
+const TEST_HOST_SEVEN_ZIP = findTestHostSevenZip();
+const SKIP_WITHOUT_SEVEN_ZIP =
+  TEST_HOST_SEVEN_ZIP === null
+    ? "No real 7-Zip binary available on this test host"
+    : false;
 
 test("compareSemver and channel filtering recognize 0.0.1-alpha.1 < 0.0.1-alpha.2 < 0.1.0", async () => {
   assert.equal(compareSemver("0.0.1-alpha.1", "0.0.1-alpha.2"), -1);
@@ -958,9 +976,8 @@ function writeChunkedBuffer(
   pushNext();
 }
 
-test("AppUpdater probes Gitee 3-part split-7z sizes via HEAD when JSON omits size and emits monotonic 0->30->60->90->95->99.9->100% progress", async () => {
-  const sevenZip = findTestHostSevenZip();
-  assert.ok(sevenZip !== null, "Expected 7za/7z binary on Windows test host");
+test("AppUpdater probes Gitee 3-part split-7z sizes via HEAD when JSON omits size and emits monotonic 0->30->60->90->95->99.9->100% progress", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
+  const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
   const exeName = "Prismux-Setup-0.1.2-preview.5.exe";
   const exePayload = randomBytes(72 * 1024);
@@ -1117,9 +1134,8 @@ test("AppUpdater probes Gitee 3-part split-7z sizes via HEAD when JSON omits siz
   }
 });
 
-test("AppUpdater keeps smooth monotonic 0->30->60->90->95->99.9->100% progress even when HEAD returns 405 and part 3 uses Content-Range", async () => {
-  const sevenZip = findTestHostSevenZip();
-  assert.ok(sevenZip !== null, "Expected 7za/7z binary on Windows test host");
+test("AppUpdater keeps smooth monotonic 0->30->60->90->95->99.9->100% progress even when HEAD returns 405 and part 3 uses Content-Range", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
+  const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
   const exeName = "Prismux-Setup-0.1.2-preview.5.exe";
   const exePayload = randomBytes(72 * 1024);

@@ -69,17 +69,29 @@ function sha256Hex(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
 }
 
+/**
+ * Resolves a real 7-Zip binary on the test host.
+ *
+ * Windows hosts resolve the bundled / installed `7za.exe`; POSIX hosts may
+ * provide `7za` / `7z` from p7zip. Tests that need a real binary use
+ * `SKIP_WITHOUT_SEVEN_ZIP` so they skip cleanly when the host has none instead
+ * of failing cross-platform CI runs.
+ */
 function findTestHostSevenZip(): string | null {
   const bundled = resolve7zaBinary();
   if (bundled !== null) {
     return bundled;
   }
-  for (const candidate of [
-    "C:\\Program Files\\7-Zip\\7za.exe",
-    "C:\\Program Files\\7-Zip\\7z.exe",
-    "C:\\Program Files (x86)\\7-Zip\\7za.exe",
-    "C:\\Program Files (x86)\\7-Zip\\7z.exe"
-  ]) {
+  const candidates =
+    process.platform === "win32"
+      ? [
+          "C:\\Program Files\\7-Zip\\7za.exe",
+          "C:\\Program Files\\7-Zip\\7z.exe",
+          "C:\\Program Files (x86)\\7-Zip\\7za.exe",
+          "C:\\Program Files (x86)\\7-Zip\\7z.exe"
+        ]
+      : ["/usr/bin/7za", "/usr/bin/7z", "/usr/local/bin/7za", "/usr/local/bin/7z"];
+  for (const candidate of candidates) {
     const resolved = resolve7zaBinary(candidate);
     if (resolved !== null) {
       return resolved;
@@ -87,6 +99,12 @@ function findTestHostSevenZip(): string | null {
   }
   return null;
 }
+
+const TEST_HOST_SEVEN_ZIP = findTestHostSevenZip();
+const SKIP_WITHOUT_SEVEN_ZIP =
+  TEST_HOST_SEVEN_ZIP === null
+    ? "No real 7-Zip binary available on this test host"
+    : false;
 
 async function startMockHttpServer(
   handler: http.RequestListener
@@ -608,7 +626,7 @@ test("P2-2 resolve7zaBinary rejects .cmd/.bat shims, relative paths, and PATH fa
   }
 });
 
-test("P1-6 parseAndValidate7zSltListing and split-7z pre-extract gates reject missing/mismatched volume hashes and unsafe archives before extraction", async () => {
+test("P1-6 parseAndValidate7zSltListing rejects unsafe split-7z listings before extraction", () => {
   // 1. Unit tests for parseAndValidate7zSltListing
   const validSlt = [
     "7-Zip 24.08 (x64)",
@@ -650,13 +668,14 @@ test("P1-6 parseAndValidate7zSltListing and split-7z pre-extract gates reject mi
       `Expected listing "${label}" to be rejected`
     );
   }
+});
 
+test("P1-6 split-7z pre-extract gates reject missing/mismatched volume hashes and unsafe archives before extraction", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
   // 2. Real 7-Zip integration tests:
   //    (a) Missing volume SHA-256 in SHA256SUMS fails closed before downloading/extracting
   //    (b) Tampered .7z.002 volume fails with UpdateIntegrityError before invoking 7za
   //    (c) Multi-file / subdirectory 7z archive is blocked by `7za l -slt` precheck BEFORE extraction
-  const sevenZip = findTestHostSevenZip();
-  assert.ok(sevenZip !== null, "Expected 7z binary on Windows test host");
+  const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
   const exeName = "Prismux-Setup-0.2.4-rc.1.exe";
   const exePayload = randomBytes(60 * 1024);

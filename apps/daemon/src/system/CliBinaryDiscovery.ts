@@ -14,7 +14,7 @@ import {
   stat as statAsync
 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, win32 } from "node:path";
 import process from "node:process";
 import { promisify } from "node:util";
 import {
@@ -863,7 +863,7 @@ async function runWindowsUninstallRegQueryAsync(
   }
 }
 
-function normalizeWinInstallDir(raw: string | undefined): string | null {
+export function normalizeWinInstallDir(raw: string | undefined): string | null {
   if (!raw) return null;
   const cleaned = raw.trim().replace(/^"+|"+$/g, "").replace(/\//g, "\\");
   if (!/^[A-Za-z]:\\/.test(cleaned)) return null;
@@ -874,7 +874,7 @@ function normalizeWinInstallDir(raw: string | undefined): string | null {
   return trimmed;
 }
 
-function extractDirFromWinCommandOrIcon(raw: string | undefined): string | null {
+export function extractDirFromWinCommandOrIcon(raw: string | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (trimmed.length === 0) return null;
@@ -900,7 +900,9 @@ function extractDirFromWinCommandOrIcon(raw: string | undefined): string | null 
   if (!candidatePath || /\bmsiexec(?:\.exe)?$/i.test(candidatePath)) return null;
   const normalized = candidatePath.replace(/,-?\d+$/, "").replace(/\//g, "\\");
   if (/\.(?:exe|cmd|bat|ico|dll|lnk)$/i.test(normalized)) {
-    return normalizeWinInstallDir(dirname(normalized));
+    // Registry values are always Windows paths, so parse them with win32 semantics
+    // instead of the host `dirname` (which collapses `C:\a\b.exe` to `.` on POSIX).
+    return normalizeWinInstallDir(win32.dirname(normalized));
   }
   return normalizeWinInstallDir(normalized);
 }

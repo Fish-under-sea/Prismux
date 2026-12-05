@@ -100,6 +100,9 @@ export const SKIPPED_FILE_SUFFIXES: readonly string[] = [
 ];
 
 const TAR_BLOCK_SIZE = 512;
+/** gzip header byte holding the originating OS code (RFC 1952 §2.3.1). */
+const GZIP_OS_BYTE_OFFSET = 9;
+const GZIP_OS_UNIX = 0x03;
 const MAX_USTAR_NAME_BYTES = 100;
 const MAX_USTAR_PREFIX_BYTES = 155;
 const MAX_USTAR_SIZE = 0o77777777777;
@@ -580,6 +583,21 @@ export function updateCatalogFile(
 }
 
 /**
+ * Gzips `tarBuffer` with a byte-for-byte platform-independent header.
+ *
+ * `zlib.gzipSync` embeds the host OS code at byte 9 (`0x03` on Unix, `0x0a` on
+ * Windows), which made the emitted `.wb-plugin` SHA-256 differ between Windows
+ * and Linux even for identical tar payloads. Pinning byte 9 to `0x03` (Unix)
+ * keeps release artifacts reproducible on every host, and the modified header
+ * is covered by the gzip trailer CRC so the stream stays valid.
+ */
+function gzipDeterministic(tarBuffer: Buffer): Buffer {
+  const gzipped = gzipSync(tarBuffer, { level: 9 });
+  gzipped[GZIP_OS_BYTE_OFFSET] = GZIP_OS_UNIX;
+  return gzipped;
+}
+
+/**
  * Validates plugin contracts, builds a deterministic POSIX ustar `.tar` -> `.wb-plugin`
  * gzip archive with mandatory byte-for-byte gunzip roundtrip verification, and emits
  * `<id>-<version>.wb-plugin` + `<id>-<version>.sha256`.
@@ -605,7 +623,7 @@ export function packPlugin(options: PackPluginOptions): PackPluginResult {
   }
 
   const tarBuffer = createDeterministicTar(files);
-  const gzippedBuffer = gzipSync(tarBuffer, { level: 9 });
+  const gzippedBuffer = gzipDeterministic(tarBuffer);
 
   // Mandatory roundtrip check to guard against corrupted zlib streams before emitting artifacts.
   const roundtripTar = gunzipSync(gzippedBuffer);

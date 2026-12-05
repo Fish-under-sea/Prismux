@@ -73,17 +73,29 @@ function sha256Hex(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
 }
 
+/**
+ * Resolves a real 7-Zip binary on the test host.
+ *
+ * Windows hosts resolve the bundled / installed `7za.exe`; POSIX hosts may
+ * provide `7za` / `7z` from p7zip. Tests that need a real binary use
+ * `SKIP_WITHOUT_SEVEN_ZIP` so they skip cleanly when the host has none instead
+ * of failing cross-platform CI runs.
+ */
 function findTestHostSevenZip(): string | null {
   const bundled = resolve7zaBinary();
   if (bundled !== null) {
     return bundled;
   }
-  for (const candidate of [
-    "C:\\Program Files\\7-Zip\\7za.exe",
-    "C:\\Program Files\\7-Zip\\7z.exe",
-    "C:\\Program Files (x86)\\7-Zip\\7za.exe",
-    "C:\\Program Files (x86)\\7-Zip\\7z.exe",
-  ]) {
+  const candidates =
+    process.platform === "win32"
+      ? [
+          "C:\\Program Files\\7-Zip\\7za.exe",
+          "C:\\Program Files\\7-Zip\\7z.exe",
+          "C:\\Program Files (x86)\\7-Zip\\7za.exe",
+          "C:\\Program Files (x86)\\7-Zip\\7z.exe",
+        ]
+      : ["/usr/bin/7za", "/usr/bin/7z", "/usr/local/bin/7za", "/usr/local/bin/7z"];
+  for (const candidate of candidates) {
     const resolved = resolve7zaBinary(candidate);
     if (resolved !== null) {
       return resolved;
@@ -91,6 +103,12 @@ function findTestHostSevenZip(): string | null {
   }
   return null;
 }
+
+const TEST_HOST_SEVEN_ZIP = findTestHostSevenZip();
+const SKIP_WITHOUT_SEVEN_ZIP =
+  TEST_HOST_SEVEN_ZIP === null
+    ? "No real 7-Zip binary available on this test host"
+    : false;
 
 async function startMockServer(
   handler: http.RequestListener,
@@ -151,9 +169,8 @@ async function createRealSplit7zFixture(
 // 1. Gitee split-7z-exe detection, Range resume, 7z extract, SHA-256 & 1-byte tamper
 // ---------------------------------------------------------------------------
 
-test("AppUpdater recognizes Gitee split-7z-exe, resumes mid-part, extracts via 7z, verifies SHA-256, and streams SSE events", async () => {
-  const sevenZip = findTestHostSevenZip();
-  assert.ok(sevenZip !== null, "Expected 7za/7z binary on Windows test host");
+test("AppUpdater recognizes Gitee split-7z-exe, resumes mid-part, extracts via 7z, verifies SHA-256, and streams SSE events", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
+  const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
   const exeName = "Prismux-Setup-0.2.0-win-x64.exe";
   // Incompressible random bytes ensure predictable multi-volume splitting.
@@ -313,9 +330,8 @@ test("AppUpdater recognizes Gitee split-7z-exe, resumes mid-part, extracts via 7
   }
 });
 
-test("AppUpdater rejects 1-byte tampered split-7z extracted exe and wipes all temporary fragments immediately", async () => {
-  const sevenZip = findTestHostSevenZip();
-  assert.ok(sevenZip !== null, "Expected 7za/7z binary on Windows test host");
+test("AppUpdater rejects 1-byte tampered split-7z extracted exe and wipes all temporary fragments immediately", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
+  const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
   const exeName = "Prismux-Setup-0.2.1-win-x64.exe";
   const legitPayload = randomBytes(60 * 1024);
@@ -1200,9 +1216,8 @@ test("ResourceMonitorService aligns with Orca: computes Windows CPU% deltas, tra
   }
 });
 
-test("AppUpdater prefers Prismux-<ver>-SHA256SUMS.txt over prismux-plugins-*-SHA256SUMS.txt for both single-exe and Gitee split-7z-exe without per-asset .sha256", async () => {
-  const sevenZip = findTestHostSevenZip();
-  assert.ok(sevenZip !== null, "Expected 7za/7z binary on Windows test host");
+test("AppUpdater prefers Prismux-<ver>-SHA256SUMS.txt over prismux-plugins-*-SHA256SUMS.txt for both single-exe and Gitee split-7z-exe without per-asset .sha256", { skip: SKIP_WITHOUT_SEVEN_ZIP }, async () => {
+  const sevenZip = TEST_HOST_SEVEN_ZIP!;
 
   // Direct selector priority & negative-match verification
   assert.equal(

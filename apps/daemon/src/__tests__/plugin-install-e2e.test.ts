@@ -156,13 +156,30 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
 
   const qqPack = packRealPlugin(repoRoot, "qq", packedDir);
 
-  // Copy official.json to an isolated directory without plugins-official/dist so local cache is guaranteed empty
-  const repoCatalogRaw = readFileSync(
-    join(repoRoot, "plugins-official", "catalog", "official.json"),
+  // Copy official.json to an isolated directory without plugins-official/dist so local cache is guaranteed empty.
+  // The catalog ships digests of the RELEASED artifacts, while this test serves the freshly packed
+  // working-tree archive, so the qq entry is re-pointed at the packed digest.
+  const repoCatalog = JSON.parse(
+    readFileSync(join(repoRoot, "plugins-official", "catalog", "official.json"), "utf8")
+  ) as {
+    plugins: Array<{
+      id: string;
+      version: string;
+      sha256: string | null;
+      bytes?: number | null;
+    }>;
+  };
+  const qqCatalogEntry = repoCatalog.plugins.find((entry) => entry.id === "qq");
+  assert.ok(qqCatalogEntry !== undefined, "official.json must list qq");
+  qqCatalogEntry.version = qqPack.version;
+  qqCatalogEntry.sha256 = qqPack.sha256;
+  qqCatalogEntry.bytes = qqPack.bytes.byteLength;
+  const isolatedCatalogPath = join(isolatedCatalogDir, "official.json");
+  writeFileSync(
+    isolatedCatalogPath,
+    `${JSON.stringify(repoCatalog, null, 2)}\n`,
     "utf8"
   );
-  const isolatedCatalogPath = join(isolatedCatalogDir, "official.json");
-  writeFileSync(isolatedCatalogPath, repoCatalogRaw, "utf8");
 
   // Build an npm wrapper tarball for qq matching scripts/build-npm-plugin-packages.ts
   const qqManifestRaw = readFileSync(

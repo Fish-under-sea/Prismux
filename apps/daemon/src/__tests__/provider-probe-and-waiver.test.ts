@@ -25,9 +25,11 @@ import {
   SubscriptionWaiverError,
   SubscriptionWaiverStore,
   classifyProviderAuth,
+  extractDirFromWinCommandOrIcon,
   findPackagedAntigravityCli,
   findPackagedDshDesktopCli,
   getDefaultCliExtraDirs,
+  normalizeWinInstallDir,
   parseCodexRoutingConfigToml,
   resolveDshInstalledVersionFastSync
 } from "../index.js";
@@ -963,7 +965,39 @@ describe("Prismux v3 Unified Provider Probe + Merged Subscription Risk Waiver", 
     assert.equal(snap.authLabel, AUTH_LABEL_API_CUSTOM);
   });
 
-  test("Daemon mirrors Windows Uninstall Registry + modern CLI bin dir discovery for DSH NEXT and Antigravity", () => {
+  test("Windows Uninstall Registry paths normalize to drive-letter install dirs on any host", () => {
+    // `normalizeWinInstallDir` / `extractDirFromWinCommandOrIcon` parse raw Windows
+    // registry strings, so they must use win32 path semantics regardless of host OS.
+    assert.equal(
+      normalizeWinInstallDir("  \"C:\\Users\\Test\\CustomApps\\DSH NEXT\"  "),
+      "C:\\Users\\Test\\CustomApps\\DSH NEXT"
+    );
+    assert.equal(normalizeWinInstallDir("C:\\Program Files\\App\\"), "C:\\Program Files\\App");
+    assert.equal(normalizeWinInstallDir("C:\\Windows\\System32"), null);
+    assert.equal(normalizeWinInstallDir("/tmp/pmx-daemon-reg-discover"), null);
+    assert.equal(normalizeWinInstallDir(undefined), null);
+
+    assert.equal(
+      extractDirFromWinCommandOrIcon(
+        "\"C:\\Users\\Test\\CustomApps\\DSH NEXT\\Uninstall DSH NEXT.exe\" /currentuser"
+      ),
+      "C:\\Users\\Test\\CustomApps\\DSH NEXT"
+    );
+    assert.equal(
+      extractDirFromWinCommandOrIcon("C:\\Apps\\Antigravity\\agy.exe,0"),
+      "C:\\Apps\\Antigravity"
+    );
+    assert.equal(
+      extractDirFromWinCommandOrIcon("C:/Apps/Antigravity/unins000.exe"),
+      "C:\\Apps\\Antigravity"
+    );
+    assert.equal(
+      extractDirFromWinCommandOrIcon("C:\\Windows\\System32\\msiexec.exe /i"),
+      null
+    );
+  });
+
+  test("Daemon mirrors Windows Uninstall Registry + modern CLI bin dir discovery for DSH NEXT and Antigravity", { skip: process.platform !== "win32" ? "Requires a real Windows filesystem for drive-letter registry paths" : false }, () => {
     const root = makeTempDir("pmx-daemon-reg-discover-");
     const customDshDir = join(root, "CustomApps", "DSH NEXT");
     const customDshRes = join(customDshDir, "resources");
