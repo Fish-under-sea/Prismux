@@ -11,14 +11,12 @@ import {
 } from "@prismux/protocol";
 import type { SqliteMemoryStore } from "@prismux/memory-core";
 import {
-  detectGeminiRateLimitError,
   formatProviderDisplay,
   isSupportedObsidianCurationProvider,
   resolveObsidianCuratorInvocation,
   runHeadlessAcpSingleTurn,
   runSafeCliCapture,
   type CuratorRunOutcome,
-  type HeadlessCliPurpose,
   type ObsidianCuratorInvocation,
 } from "./ChiefObsidianCurator.js";
 import type { ChiefSessionManager } from "./ChiefSessionManager.js";
@@ -29,7 +27,6 @@ const DEFAULT_GROUP_DEBOUNCE_MS = 1_500;
 const DEFAULT_MAX_QUEUE_DEPTH_PER_GROUP = 3;
 const DEFAULT_MAX_GLOBAL_CONCURRENCY = 3;
 const DEFAULT_GROUP_REPLY_TIMEOUT_MS = 45_000;
-const DEFAULT_GEMINI_RATE_LIMIT_RETRY_DELAYS_MS: readonly number[] = [1_500, 3_500];
 const MAX_GROUP_REPLY_CHARS = 1_200;
 const MAX_MEMORY_SNIPPET_CHARS = 240;
 
@@ -56,22 +53,6 @@ export function sanitizeGroupOutput(raw: string): string {
     out = `${out.slice(0, MAX_GROUP_REPLY_CHARS - 1)}…`;
   }
   return out.trim();
-}
-
-function waitWithAbortSignal(ms: number, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return Promise.resolve(false);
-  if (ms <= 0) return Promise.resolve(true);
-  return new Promise<boolean>((resolve) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve(false);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve(true);
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 function escapeXmlAttr(value: string): string {
@@ -106,14 +87,11 @@ export interface GroupChatWorkerPoolOptions {
   readonly maxGlobalConcurrency?: number;
   readonly maxRebatchPerTurn?: number;
   readonly timeoutMs?: number;
-  /** Optional exponential backoff delays (ms) for Gemini CLI 429 / RESOURCE_EXHAUSTED retries. */
-  readonly geminiRateLimitRetryDelaysMs?: readonly number[];
   readonly resolveInvocation?: (input: {
     provider: ReturnType<ChiefThreadManager["getSlot"]>["activeProvider"];
     prompt: string;
     model?: string;
     cwd: string;
-    purpose?: HeadlessCliPurpose;
   }) => Promise<ObsidianCuratorInvocation | { readonly unsupportedReason: string }>;
   readonly runCli?: (
     invocation: ObsidianCuratorInvocation,
@@ -149,7 +127,6 @@ export class GroupChatWorkerPool {
   private readonly maxGlobalConcurrency: number;
   private readonly maxRebatchPerTurn: number;
   private readonly timeoutMs: number;
-  private readonly geminiRateLimitRetryDelaysMs: readonly number[];
   private readonly resolveInvocation: NonNullable<GroupChatWorkerPoolOptions["resolveInvocation"]>;
   private readonly runCli: NonNullable<GroupChatWorkerPoolOptions["runCli"]>;
   private readonly runAcp: NonNullable<GroupChatWorkerPoolOptions["runAcp"]>;
@@ -175,8 +152,6 @@ export class GroupChatWorkerPool {
     );
     this.maxRebatchPerTurn = Math.max(0, options.maxRebatchPerTurn ?? 1);
     this.timeoutMs = Math.max(3_000, options.timeoutMs ?? DEFAULT_GROUP_REPLY_TIMEOUT_MS);
-    this.geminiRateLimitRetryDelaysMs =
-      options.geminiRateLimitRetryDelaysMs ?? DEFAULT_GEMINI_RATE_LIMIT_RETRY_DELAYS_MS;
     this.resolveInvocation =
       options.resolveInvocation ?? ((input) => resolveObsidianCuratorInvocation(input));
     this.runCli = options.runCli ?? runSafeCliCapture;
@@ -551,7 +526,6 @@ export class GroupChatWorkerPool {
       prompt,
       model: effectiveModel,
       cwd: this.chiefManager.workspacePath,
-      purpose: "qq_group_chat",
     });
     if ("unsupportedReason" in resolved) {
       return {
@@ -567,44 +541,12 @@ export class GroupChatWorkerPool {
     const controller = externalController ?? new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let outcome: CuratorRunOutcome;
-    let exhaustedRateLimit = false;
     try {
       // Tool-less headless execution: MCP is empty and permission requests are always refused.
-      const runOnce = () =>
+      outcome =
         resolved.mode === "acp-single-turn"
-          ? this.runAcp(resolved, controller.signal)
-          : this.runCli(resolved, controller.signal);
-
-      outcome = await runOnce();
-      if (!outcome.ok && !controller.signal.aborted && effectiveProvider === "gemini") {
-        let rateLimitInfo = outcome.rateLimited
-          ? { rateLimited: true, retryAfterMs: outcome.retryAfterMs }
-          : detectGeminiRateLimitError(outcome.error);
-        for (const baseDelayMs of this.geminiRateLimitRetryDelaysMs) {
-          if (!rateLimitInfo.rateLimited || controller.signal.aborted) {
-            break;
-          }
-          const delayMs =
-            rateLimitInfo.retryAfterMs !== undefined
-              ? Math.min(10_000, Math.max(baseDelayMs, rateLimitInfo.retryAfterMs))
-              : baseDelayMs;
-          const waited = await waitWithAbortSignal(delayMs, controller.signal);
-          if (!waited) {
-            break;
-          }
-          outcome = await runOnce();
-          if (outcome.ok) {
-            rateLimitInfo = { rateLimited: false };
-            break;
-          }
-          rateLimitInfo = outcome.rateLimited
-            ? { rateLimited: true, retryAfterMs: outcome.retryAfterMs }
-            : detectGeminiRateLimitError(outcome.error);
-        }
-        if (!outcome.ok && rateLimitInfo.rateLimited) {
-          exhaustedRateLimit = true;
-        }
-      }
+          ? await this.runAcp(resolved, controller.signal)
+          : await this.runCli(resolved, controller.signal);
     } finally {
       clearTimeout(timer);
     }
@@ -617,9 +559,7 @@ export class GroupChatWorkerPool {
         secretaryName,
         provider: effectiveProvider,
         model: effectiveModel,
-        error: exhaustedRateLimit
-          ? "Google Gemini CLI 免费额度当前触发速率或配额限流（429 RESOURCE_EXHAUSTED），已自动指数退避重试仍受限；请稍后再试，或在 Prismux 设置中切换模型 / 配置 GEMINI_API_KEY。"
-          : (outcome.error ?? `${providerLabel} 未返回有效群聊回复。`),
+        error: outcome.error ?? `${providerLabel} 未返回有效群聊回复。`,
       };
     }
 

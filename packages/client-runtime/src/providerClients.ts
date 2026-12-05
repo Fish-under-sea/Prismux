@@ -2,7 +2,6 @@ import {
   AntigravitySettings,
   ClaudeSettings,
   CodexSettings,
-  GeminiSettings,
   isProviderDriverKind,
   ProviderDriverKind,
 } from "@prismux/core-contracts";
@@ -45,13 +44,6 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["Gemini "],
     acpRegistryAgentIds: ["antigravity-acp"],
     settingsSchema: AntigravitySettings,
-  },
-  {
-    driverKind: ProviderDriverKind.make("gemini"),
-    label: "Gemini CLI",
-    modelFamilies: ["Gemini "],
-    acpRegistryAgentIds: ["gemini"],
-    settingsSchema: GeminiSettings,
   },
   openCodeClient,
   piClient,

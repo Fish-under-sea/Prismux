@@ -1032,42 +1032,6 @@ export const AntigravitySettings = makeProviderSettingsSchema(
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 
-export const GeminiSettings = makeProviderSettingsSchema(
-  {
-    enabled: Schema.Boolean.pipe(
-      Schema.withDecodingDefault(Effect.succeed(false)),
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
-    ),
-    binaryPath: TrimmedString.pipe(
-      Schema.withDecodingDefault(Effect.succeed("")),
-      Schema.annotateKey({
-        title: "Binary path",
-        description:
-          "Custom official gemini CLI executable. Leave empty to detect automatically from PATH.",
-        providerSettingsForm: { placeholder: "Automatic", clearWhenEmpty: "persist" },
-      }),
-    ),
-    launchArgs: TrimmedString.pipe(
-      Schema.withDecodingDefault(Effect.succeed("")),
-      Schema.annotateKey({
-        title: "Additional CLI arguments",
-        description:
-          "Optional extra flags passed to official gemini CLI (ACP mode flag --acp / --experimental-acp is auto-detected).",
-        providerSettingsForm: {
-          placeholder: "Automatic (--acp / --experimental-acp)",
-          clearWhenEmpty: "persist",
-        },
-      }),
-    ),
-    customModels: Schema.Array(CustomModelSetting).pipe(
-      Schema.withDecodingDefault(Effect.succeed([])),
-      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
-    ),
-  },
-  { order: ["binaryPath", "launchArgs"] },
-);
-export type GeminiSettings = typeof GeminiSettings.Type;
-
 export const UsageLimitSourceConfig = Schema.Struct({
   kind: UsageLimitSourceKind,
   label: Schema.optional(TrimmedNonEmptyString),
@@ -1810,7 +1774,7 @@ export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | un
 
 // Must match each driver's enabled decoding default.
 const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set(
-  ["cursor", "grok", "kiro", "muse", "pi", "opencode", "antigravity", "gemini"].map((driver) =>
+  ["cursor", "grok", "kiro", "muse", "pi", "opencode", "antigravity"].map((driver) =>
     ProviderDriverKind.make(driver),
   ),
 );

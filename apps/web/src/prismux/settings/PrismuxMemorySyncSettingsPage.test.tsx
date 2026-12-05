@@ -48,12 +48,10 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 import {
-  GEMINI_QQ_FALLBACK_RECOMMENDED_LABEL,
   PrismuxMemorySettingsPage,
   PrismuxMemorySyncSettingsPage,
   buildChiefModelDropdownItems,
   buildChiefProviderOptions,
-  buildQqGroupFallbackProviderOptions,
   formatChiefProviderLabel,
   reconcileChiefSelectionOnProviderChange,
   resolveChiefEffortSpec,
@@ -910,42 +908,5 @@ describe("PrismuxMemorySyncSettingsPage Chief Thread Slot logic & rendering", ()
         ).toBe(i);
       }
     }
-  });
-
-  it("pins official Google Gemini CLI at the top of QQ Group fallback options with dynamic Gemini 4 models and Auto", () => {
-    const baseWithoutGemini = buildChiefProviderOptions({
-      serverProviders: mockProviders,
-      settings: null,
-    });
-    const pinnedWithoutGemini = buildQqGroupFallbackProviderOptions(baseWithoutGemini);
-    expect(pinnedWithoutGemini[0]?.value).toBe("gemini");
-    expect(pinnedWithoutGemini[0]?.label).toBe(GEMINI_QQ_FALLBACK_RECOMMENDED_LABEL);
-    expect(pinnedWithoutGemini[0]?.models.map((m) => m.slug)).toEqual(["auto"]);
-    expect(pinnedWithoutGemini.some((opt) => opt.value === "antigravity")).toBe(false);
-
-    const withLiveGemini = buildChiefProviderOptions({
-      serverProviders: [
-        ...mockProviders,
-        makeMockProvider({
-          instanceId: "gemini",
-          driver: "gemini",
-          displayName: "Gemini CLI",
-          models: [
-            { slug: "auto", name: "Auto（跟随 CLI 自动路由）", isCustom: false, isDefault: true },
-            { slug: "gemini-4-pro", name: "Gemini 4 Pro", isCustom: false },
-            { slug: "gemini-4-flash", name: "Gemini 4 Flash", isCustom: false },
-          ],
-        }),
-      ],
-      settings: null,
-    });
-    const pinnedWithLiveGemini = buildQqGroupFallbackProviderOptions(withLiveGemini);
-    expect(pinnedWithLiveGemini[0]?.value).toBe("gemini");
-    expect(pinnedWithLiveGemini[0]?.label).toBe(GEMINI_QQ_FALLBACK_RECOMMENDED_LABEL);
-    expect(pinnedWithLiveGemini[0]?.models.map((m) => m.slug)).toEqual([
-      "auto",
-      "gemini-4-pro",
-      "gemini-4-flash",
-    ]);
   });
 });

@@ -73,11 +73,6 @@ export const PROVIDER_PRESENTATION: Readonly<Record<UsageProviderKind, UsageProv
       color: "#8c7bd1",
       driverKind: ProviderDriverKind.make("antigravity"),
     },
-    gemini: {
-      label: CANONICAL_PROVIDER_DISPLAY_NAMES.gemini,
-      color: "#4285F4",
-      driverKind: ProviderDriverKind.make("gemini"),
-    },
     pi: {
       label: CANONICAL_PROVIDER_DISPLAY_NAMES.pi,
       color: "#4d9f8a",
@@ -103,7 +98,6 @@ export const ACTIVE_USAGE_PROVIDER_ORDER: readonly UsageProviderKind[] = [
   "codex",
   "claude",
   "antigravity",
-  "gemini",
   "opencode",
   "pi",
   "dsh",
@@ -127,8 +121,6 @@ function mapConfiguredEntryToUsageProviderKind(
       return "claude";
     case "antigravity":
       return "antigravity";
-    case "gemini":
-      return "gemini";
     case "opencode":
       return "opencode";
     case "pi":

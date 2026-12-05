@@ -45,8 +45,6 @@ export const AUTH_LABEL_API_KEY = "API Key（已放行）" as const;
 export const AUTH_LABEL_CLOUD_IAM = "云厂商 API / IAM（已放行）" as const;
 export const AUTH_LABEL_LOCAL_RUNTIME = "本地运行时（已放行）" as const;
 export const AUTH_LABEL_AGY_OFFICIAL_CLI = "官方 agy CLI（Gemini 单人免签已放行）" as const;
-export const AUTH_LABEL_GEMINI_OFFICIAL_OAUTH =
-  "官方 Google 账号登录（Gemini CLI 免费额度 · 合规直通）" as const;
 export const AUTH_LABEL_SUBSCRIPTION_OAUTH = "官方个人订阅 OAuth（默认锁定）" as const;
 export const AUTH_LABEL_UNAUTHENTICATED = "未登录 / 未配置鉴权" as const;
 export const AUTH_LABEL_NOT_INSTALLED = "未安装 CLI" as const;
@@ -666,24 +664,6 @@ export function parseCodexRoutingConfigToml(content: string): CodexConfigTomlSig
   };
 }
 
-/**
- * Pure existence-only presence check for official Google Gemini CLI local sign-in artifacts.
- * Security floor: NEVER reads file contents, NEVER touches OAuth tokens or OS keyrings.
- */
-function hasGeminiOfficialOauthFiles(options: {
-  homeDir: string;
-  env: Record<string, string | undefined>;
-  platform: NodeJS.Platform;
-}): boolean {
-  const geminiHome =
-    getEnvValue(options.env, "GEMINI_CLI_HOME", options.platform) ?? join(options.homeDir, ".gemini");
-  return (
-    existsSync(join(geminiHome, "oauth_creds.json")) ||
-    existsSync(join(geminiHome, "google_accounts.json")) ||
-    existsSync(join(geminiHome, "settings.json"))
-  );
-}
-
 function readCodexConfigSignals(options: {
   homeDir: string;
   env: Record<string, string | undefined>;
@@ -1257,28 +1237,18 @@ export function classifyProviderAuth(
       };
     }
     const typeNorm = normalizeToken(serverAuth?.type);
-    const hasOfficialGoogleOauthSignal =
+    if (
       typeNorm === "oauth" ||
       typeNorm === "googleoauth" ||
       typeNorm === "officialoauth" ||
-      typeNorm === "googlepersonal" ||
-      typeNorm === "free" ||
       typeNorm === "subscription" ||
-      typeNorm === "subscriptionoauth" ||
-      (input.installed &&
-        !explicitlyUnauthenticated &&
-        hasGeminiOfficialOauthFiles({ homeDir, env, platform }));
-
-    if (hasOfficialGoogleOauthSignal) {
-      // Official `@google/gemini-cli` Google account free-tier OAuth is independent from personal
-      // Antigravity (`agy`) and Anthropic/OpenAI external paid subscriptions: classify as compliant
-      // pass-through (`api_or_custom` + `official_oauth`) so it is neither mislabeled unauthenticated
-      // nor blocked by Switch B (`EXTERNAL_SUBSCRIPTION_SWARM_LOCKED`).
+      typeNorm === "subscriptionoauth"
+    ) {
       return {
-        authMode: "api_or_custom",
+        authMode: "subscription_oauth",
         authSource: "official_oauth",
         endpoint: null,
-        authLabel: AUTH_LABEL_GEMINI_OFFICIAL_OAUTH,
+        authLabel: AUTH_LABEL_SUBSCRIPTION_OAUTH,
         explicitlyUnauthenticated: false,
       };
     }

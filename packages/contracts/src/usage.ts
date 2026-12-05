@@ -14,7 +14,6 @@ export const UsageProviderKind = Schema.Literals([
   "cursor",
   "opencode",
   "antigravity",
-  "gemini",
   "pi",
   "muse",
   "dsh",
@@ -31,7 +30,6 @@ export const ACTIVE_USAGE_PROVIDER_KINDS = [
   "codex",
   "opencode",
   "antigravity",
-  "gemini",
   "pi",
   "dsh",
 ] as const satisfies ReadonlyArray<UsageProviderKind>;
