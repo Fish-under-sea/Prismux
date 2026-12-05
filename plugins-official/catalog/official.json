@@ -5,7 +5,7 @@
     {
       "id": "qq",
       "packageName": "@prismux/plugin-qq",
-      "version": "0.3.7-rc.1",
+      "version": "0.3.7-rc.2",
       "description": "OneBot v11 QQ private Chief Supervisor bridge and isolated group companion plugin.",
       "engines": {
         "prismux": ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0"
@@ -25,7 +25,7 @@
         "pty:spawn"
       ],
       "modelVisible": false,
-      "sha256": "9d95e642c006b165ef78c2b8142fad220dbeb3e00eec3323337f0e54447bb35d",
+      "sha256": "f8cd740e9b9cd1ac383e921636d2f9ea1cab1d506775331012a1a8d86d9d330a",
       "bytes": 704251,
       "status": "verified"
     }
