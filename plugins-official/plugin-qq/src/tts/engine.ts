@@ -86,8 +86,19 @@ export interface FishAudioVoiceSearchResult {
   readonly error?: string;
 }
 
-function mimeTypeForFormat(format: QqTtsAudioFormat, headerContentType?: string | null): string {
+function mimeTypeForFormat(
+  format: QqTtsAudioFormat,
+  headerContentType?: string | null,
+  audioBuf?: Buffer,
+): string {
   const ct = headerContentType?.split(";")[0]?.trim().toLowerCase() ?? "";
+  // Chromium `<audio>` requires `audio/ogg` for Ogg/Opus streams instead of bare `audio/opus`.
+  if (
+    ct === "audio/opus" ||
+    (audioBuf && audioBuf.length >= 4 && audioBuf.subarray(0, 4).toString("ascii") === "OggS")
+  ) {
+    return "audio/ogg";
+  }
   if (ct.startsWith("audio/") || ct === "application/octet-stream") {
     return ct === "application/octet-stream" ? mimeTypeForFormat(format, null) : ct;
   }
@@ -318,7 +329,7 @@ export async function synthesizeQqSpeech(input: {
     }
 
     const buf = Buffer.from(arrayBuf);
-    const mimeType = mimeTypeForFormat(expectedFormat, contentType);
+    const mimeType = mimeTypeForFormat(expectedFormat, contentType, buf);
     return {
       ok: true,
       audioBase64: buf.toString("base64"),

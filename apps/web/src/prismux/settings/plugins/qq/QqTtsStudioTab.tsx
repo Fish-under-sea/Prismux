@@ -22,7 +22,7 @@ import {
   VolumeXIcon,
   WandSparklesIcon,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import { Badge } from "../../../../components/ui/badge";
 import { Button } from "../../../../components/ui/button";
@@ -224,6 +224,16 @@ function formatTaskCount(count: number): string {
   return `${count} 次使用`;
 }
 
+function base64ToAudioBlobUrl(audioBase64: string, mimeType: string): string {
+  const binary = atob(audioBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const normalizedMime = mimeType === "audio/opus" ? "audio/ogg" : mimeType;
+  return URL.createObjectURL(new Blob([bytes], { type: normalizedMime }));
+}
+
 export const QqTtsStudioTab = memo(function QqTtsStudioTab({
   daemonRequestJson,
   hardware,
@@ -262,6 +272,7 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
   const [previewText, setPreviewText] = useState(DEFAULT_PREVIEW_SAMPLE);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
+  const previewBlobUrlRef = useRef<string | null>(null);
   const [previewMeta, setPreviewMeta] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [sendTestBusy, setSendTestBusy] = useState(false);
@@ -270,6 +281,15 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
     message: string;
     usedWavFallback?: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (previewBlobUrlRef.current) {
+        URL.revokeObjectURL(previewBlobUrlRef.current);
+        previewBlobUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const loadTtsConfig = useCallback(async () => {
     setLoading(true);
@@ -548,8 +568,13 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
         }),
       });
       if (res?.ok && res.audioBase64) {
-        const mime = res.mimeType || "audio/mpeg";
-        setPreviewAudioUrl(`data:${mime};base64,${res.audioBase64}`);
+        const mime = res.mimeType || "audio/wav";
+        const nextBlobUrl = base64ToAudioBlobUrl(res.audioBase64, mime);
+        if (previewBlobUrlRef.current) {
+          URL.revokeObjectURL(previewBlobUrlRef.current);
+        }
+        previewBlobUrlRef.current = nextBlobUrl;
+        setPreviewAudioUrl(nextBlobUrl);
         const kb = typeof res.bytes === "number" ? `${(res.bytes / 1024).toFixed(1)} KB` : "";
         setPreviewMeta(
           [res.modelUsed, typeof res.latencyMs === "number" ? `${res.latencyMs} ms` : "", kb]
@@ -1705,7 +1730,16 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
 
               {previewAudioUrl ? (
                 <div className="rounded-lg border border-primary/35 bg-background/75 p-2">
-                  <audio controls src={previewAudioUrl} className="h-9 w-full" />
+                  <audio
+                    controls
+                    src={previewAudioUrl}
+                    className="h-9 w-full"
+                    onError={() =>
+                      setPreviewError(
+                        "试听音频解码失败，请尝试切换输出格式为 WAV（推荐）后重新合成试听。",
+                      )
+                    }
+                  />
                 </div>
               ) : null}
 

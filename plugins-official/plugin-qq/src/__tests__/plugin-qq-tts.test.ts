@@ -169,6 +169,24 @@ test("Fish Audio s3-pro-free synthesis enforces free model header, reference_id,
   assert.equal(res.modelUsed, "s3-pro-free");
   assert.equal(res.audioBase64, fakeMp3.toString("base64"));
   assert.equal(res.mimeType, "audio/mpeg");
+
+  // Issue #30: upstream `audio/opus` with OggS container normalizes to `audio/ogg` for Chromium `<audio>`.
+  const fakeOggOpus = Buffer.from("OggS\x00\x02\x00\x00OpusHead", "binary");
+  const opusRes = await synthesizeQqSpeech({
+    text: "测试 Opus 浏览器试听 MIME 归一化",
+    config: normalizeQqTtsConfig({
+      mode: "fish_audio_free",
+      fishAudio: { format: "opus" },
+    }),
+    apiKey: "fish_secret_key_xyz",
+    fetchFn: (async () =>
+      new Response(fakeOggOpus, {
+        status: 200,
+        headers: { "content-type": "audio/opus" },
+      })) as typeof fetch,
+  });
+  assert.equal(opusRes.ok, true);
+  assert.equal(opusRes.mimeType, "audio/ogg");
 });
 
 test("Generic OpenAI-compatible TTS auto-appends /v1/audio/speech and gracefully fails on JSON errors", async () => {
