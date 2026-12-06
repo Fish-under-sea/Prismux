@@ -383,7 +383,9 @@ export const updateReleasePackageVersionsCommand = Command.make(
       Flag.withDefault("workspace"),
     ),
     check: Flag.Boolean("check").pipe(
-      Flag.withDescription("Verify all manifests in scope match the target version without writing."),
+      Flag.withDescription(
+        "Verify all manifests in scope match the target version without writing.",
+      ),
       Flag.withDefault(false),
     ),
     githubOutput: Flag.Boolean("github-output").pipe(

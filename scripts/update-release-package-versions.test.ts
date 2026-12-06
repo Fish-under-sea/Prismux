@@ -214,10 +214,7 @@ it.layer(ScriptTestLayer)("update-release-package-versions", (it) => {
         const cargoLock = yield* fs.readFileString(
           path.join(baseDir, workspaceAuxiliaryVersionFiles.cargoLock),
         );
-        assert.include(
-          cargoLock,
-          'name = "prismux-resource-monitor"\nversion = "0.2.9-rc.1"',
-        );
+        assert.include(cargoLock, 'name = "prismux-resource-monitor"\nversion = "0.2.9-rc.1"');
         assert.include(cargoLock, 'name = "other-crate"\nversion = "0.1.0"');
 
         // Idempotent second run and --check pass cleanly.

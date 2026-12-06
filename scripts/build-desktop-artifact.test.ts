@@ -601,40 +601,48 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  it.effect("omits unused Calendar and Camera TCC usage descriptions while preserving core permissions in macOS builds", () =>
-    Effect.gen(function* () {
-      for (const version of ["0.1.0", "0.1.1-nightly.20261019.1"]) {
-        for (const signed of [false, true]) {
-          const config = yield* createBuildConfig(
-            "mac",
-            "dmg",
-            version,
-            signed,
-            false,
-            undefined,
-            undefined,
-          );
-          const mac = config.mac as { extendInfo: Record<string, unknown> };
-          for (const removedKey of [
-            "NSCalendarsUsageDescription",
-            "NSCalendarsFullAccessUsageDescription",
-            "NSCalendarsWriteOnlyAccessUsageDescription",
-            "NSCameraUsageDescription",
-          ]) {
-            assert.isUndefined(mac.extendInfo[removedKey], `${version}, signed=${signed}: ${removedKey}`);
-          }
-          for (const preservedKey of [
-            "NSLocalNetworkUsageDescription",
-            "NSScreenCaptureUsageDescription",
-            "NSMicrophoneUsageDescription",
-            "NSSpeechRecognitionUsageDescription",
-          ]) {
-            assert.isString(mac.extendInfo[preservedKey], `${version}, signed=${signed}: ${preservedKey}`);
-            assert.isNotEmpty(mac.extendInfo[preservedKey]);
+  it.effect(
+    "omits unused Calendar and Camera TCC usage descriptions while preserving core permissions in macOS builds",
+    () =>
+      Effect.gen(function* () {
+        for (const version of ["0.1.0", "0.1.1-nightly.20261019.1"]) {
+          for (const signed of [false, true]) {
+            const config = yield* createBuildConfig(
+              "mac",
+              "dmg",
+              version,
+              signed,
+              false,
+              undefined,
+              undefined,
+            );
+            const mac = config.mac as { extendInfo: Record<string, unknown> };
+            for (const removedKey of [
+              "NSCalendarsUsageDescription",
+              "NSCalendarsFullAccessUsageDescription",
+              "NSCalendarsWriteOnlyAccessUsageDescription",
+              "NSCameraUsageDescription",
+            ]) {
+              assert.isUndefined(
+                mac.extendInfo[removedKey],
+                `${version}, signed=${signed}: ${removedKey}`,
+              );
+            }
+            for (const preservedKey of [
+              "NSLocalNetworkUsageDescription",
+              "NSScreenCaptureUsageDescription",
+              "NSMicrophoneUsageDescription",
+              "NSSpeechRecognitionUsageDescription",
+            ]) {
+              assert.isString(
+                mac.extendInfo[preservedKey],
+                `${version}, signed=${signed}: ${preservedKey}`,
+              );
+              assert.isNotEmpty(mac.extendInfo[preservedKey]);
+            }
           }
         }
-      }
-    }),
+      }),
   );
 
   // pnpm writes "set this to true or false" placeholders into allowBuilds when a
@@ -1574,18 +1582,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     const configuration = resolveMacPasskeySigningConfiguration({
       PRISMUX_APPLE_TEAM_ID: "ABC1234567",
       PRISMUX_MACOS_PROVISIONING_PROFILE: "/tmp/prismux.provisionprofile",
-      PRISMUX_MACOS_PASSKEY_RP_DOMAINS:
-        " Example.Local,passkey.example.test,example.local ",
+      PRISMUX_MACOS_PASSKEY_RP_DOMAINS: " Example.Local,passkey.example.test,example.local ",
     });
     const entitlements = renderMacPasskeyEntitlements(configuration, {
       touchIdKeychainAccessGroup: undefined,
       browserPasskeys: false,
     });
 
-    assert.deepStrictEqual(configuration.rpDomains, [
-      "example.local",
-      "passkey.example.test",
-    ]);
+    assert.deepStrictEqual(configuration.rpDomains, ["example.local", "passkey.example.test"]);
     assert.include(entitlements, "<string>ABC1234567.io.prismux.desktop</string>");
     assert.include(entitlements, "<string>webcredentials:example.local</string>");
     assert.include(entitlements, "<string>webcredentials:passkey.example.test</string>");
@@ -1975,64 +1979,66 @@ it.effect.skipIf(!symlinksSupported)("preserves relative links when replacing di
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("stages verified 7za.exe with sibling 7z.dll + LGPL-2.1 license and fails closed on SHA-256 tamper", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const root = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-7za-stage-" });
-    const sevenZipDir = path.join(root, "7-Zip");
-    const targetDir = path.join(root, "tools");
-    const licensesDir = path.join(root, "scripts", "licenses");
-    yield* fs.makeDirectory(sevenZipDir, { recursive: true });
-    yield* fs.makeDirectory(licensesDir, { recursive: true });
-    const fakeExeBytes = new Uint8Array(WINDOWS_SEVEN_ZIP_MIN_BYTES + 1024).fill(0x5a);
-    const fakeDllBytes = new Uint8Array(4096).fill(0x37);
-    const fakeExe = path.join(sevenZipDir, "7z.exe");
-    const fakeDll = path.join(sevenZipDir, "7z.dll");
-    const fakeLicense = path.join(licensesDir, "7zip-LGPL-2.1.LICENSE");
-    yield* fs.writeFile(fakeExe, fakeExeBytes);
-    yield* fs.writeFile(fakeDll, fakeDllBytes);
-    yield* fs.writeFileString(fakeLicense, "7-Zip GNU LGPL-2.1+ with unRAR restriction\n");
+it.effect(
+  "stages verified 7za.exe with sibling 7z.dll + LGPL-2.1 license and fails closed on SHA-256 tamper",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-7za-stage-" });
+      const sevenZipDir = path.join(root, "7-Zip");
+      const targetDir = path.join(root, "tools");
+      const licensesDir = path.join(root, "scripts", "licenses");
+      yield* fs.makeDirectory(sevenZipDir, { recursive: true });
+      yield* fs.makeDirectory(licensesDir, { recursive: true });
+      const fakeExeBytes = new Uint8Array(WINDOWS_SEVEN_ZIP_MIN_BYTES + 1024).fill(0x5a);
+      const fakeDllBytes = new Uint8Array(4096).fill(0x37);
+      const fakeExe = path.join(sevenZipDir, "7z.exe");
+      const fakeDll = path.join(sevenZipDir, "7z.dll");
+      const fakeLicense = path.join(licensesDir, "7zip-LGPL-2.1.LICENSE");
+      yield* fs.writeFile(fakeExe, fakeExeBytes);
+      yield* fs.writeFile(fakeDll, fakeDllBytes);
+      yield* fs.writeFileString(fakeLicense, "7-Zip GNU LGPL-2.1+ with unRAR restriction\n");
 
-    const exeSha256 = NodeCrypto.createHash("sha256").update(fakeExeBytes).digest("hex");
-    const dllSha256 = NodeCrypto.createHash("sha256").update(fakeDllBytes).digest("hex");
+      const exeSha256 = NodeCrypto.createHash("sha256").update(fakeExeBytes).digest("hex");
+      const dllSha256 = NodeCrypto.createHash("sha256").update(fakeDllBytes).digest("hex");
 
-    // Unverified host binary without matching pinned SHA-256 must fail closed
-    const unverifiedError = yield* stageWindowsSevenZipTool({
-      repoRoot: root,
-      arch: "x64",
-      targetDir: path.join(root, "tools-unverified"),
-      candidates: [fakeExe],
-    }).pipe(Effect.flip);
-    assert.equal(unverifiedError._tag, "WindowsSevenZipToolError");
-    assert.equal(unverifiedError.reason, "sha256-mismatch");
+      // Unverified host binary without matching pinned SHA-256 must fail closed
+      const unverifiedError = yield* stageWindowsSevenZipTool({
+        repoRoot: root,
+        arch: "x64",
+        targetDir: path.join(root, "tools-unverified"),
+        candidates: [fakeExe],
+      }).pipe(Effect.flip);
+      assert.equal(unverifiedError._tag, "WindowsSevenZipToolError");
+      assert.equal(unverifiedError.reason, "sha256-mismatch");
 
-    const staged = yield* stageWindowsSevenZipTool({
-      repoRoot: root,
-      arch: "x64",
-      targetDir,
-      candidates: [path.join(root, "missing-7za.exe"), fakeExe],
-      expectedSha256: [exeSha256],
-      expectedDllSha256: [dllSha256],
-    });
-    assert.equal(staged.sourcePath, fakeExe);
-    assert.equal(staged.sha256, exeSha256);
-    assert.isTrue(staged.bundledSiblingDll);
-    assert.isTrue(yield* fs.exists(path.join(targetDir, "7za.exe")));
-    assert.isTrue(yield* fs.exists(path.join(targetDir, "7z.dll")));
-    assert.isTrue(yield* fs.exists(path.join(targetDir, "LICENSE-7zip-LGPL-2.1.txt")));
+      const staged = yield* stageWindowsSevenZipTool({
+        repoRoot: root,
+        arch: "x64",
+        targetDir,
+        candidates: [path.join(root, "missing-7za.exe"), fakeExe],
+        expectedSha256: [exeSha256],
+        expectedDllSha256: [dllSha256],
+      });
+      assert.equal(staged.sourcePath, fakeExe);
+      assert.equal(staged.sha256, exeSha256);
+      assert.isTrue(staged.bundledSiblingDll);
+      assert.isTrue(yield* fs.exists(path.join(targetDir, "7za.exe")));
+      assert.isTrue(yield* fs.exists(path.join(targetDir, "7z.dll")));
+      assert.isTrue(yield* fs.exists(path.join(targetDir, "LICENSE-7zip-LGPL-2.1.txt")));
 
-    const tinyExe = path.join(sevenZipDir, "tiny-7za.exe");
-    yield* fs.writeFile(tinyExe, new Uint8Array(128));
-    const tinyError = yield* stageWindowsSevenZipTool({
-      repoRoot: root,
-      arch: "x64",
-      targetDir: path.join(root, "tools-tiny"),
-      candidates: [tinyExe],
-    }).pipe(Effect.flip);
-    assert.equal(tinyError._tag, "WindowsSevenZipToolError");
-    assert.equal(tinyError.reason, "invalid-size");
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+      const tinyExe = path.join(sevenZipDir, "tiny-7za.exe");
+      yield* fs.writeFile(tinyExe, new Uint8Array(128));
+      const tinyError = yield* stageWindowsSevenZipTool({
+        repoRoot: root,
+        arch: "x64",
+        targetDir: path.join(root, "tools-tiny"),
+        candidates: [tinyExe],
+      }).pipe(Effect.flip);
+      assert.equal(tinyError._tag, "WindowsSevenZipToolError");
+      assert.equal(tinyError.reason, "invalid-size");
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("enforces zero preinstalled official plugins while allowing catalog metadata", () =>

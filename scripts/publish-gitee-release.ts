@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -9,12 +9,12 @@ import {
   rmSync,
   statSync,
   writeFileSync,
-} from 'node:fs';
-import * as https from 'node:https';
-import { homedir, tmpdir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+} from "node:fs";
+import * as https from "node:https";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import {
   OFFICIAL_PLUGIN_IDS,
   RELEASE_CATALOG_FILENAME,
@@ -22,12 +22,12 @@ import {
   formatSoftwareSumsFilename,
   readRepoVersion,
   sha256File,
-} from './build-release-packages.ts';
-import { formatPluginArchiveFilename } from './pack-plugin.ts';
+} from "./build-release-packages.ts";
+import { formatPluginArchiveFilename } from "./pack-plugin.ts";
 
-const OWNER = 'Fish-under-sea';
-const REPO = 'Prismux';
-const USER_AGENT = 'prismux-gitee-release';
+const OWNER = "Fish-under-sea";
+const REPO = "Prismux";
+const USER_AGENT = "prismux-gitee-release";
 const GITEE_MAX_ASSET_BYTES = 100 * 1024 * 1024;
 
 export interface HttpResponse {
@@ -41,27 +41,27 @@ export function normalizeReleaseTag(rawVersionOrTag: string): {
   tag: string;
   isPrerelease: boolean;
 } {
-  const version = rawVersionOrTag.trim().replace(/^v/i, '');
+  const version = rawVersionOrTag.trim().replace(/^v/i, "");
   if (!version) {
-    throw new Error('Version/tag cannot be empty.');
+    throw new Error("Version/tag cannot be empty.");
   }
   return {
     version,
     tag: `v${version}`,
-    isPrerelease: version.includes('-'),
+    isPrerelease: version.includes("-"),
   };
 }
 
 export function extractGiteeTokenFromCredentialsText(content: string): string | undefined {
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line || line.startsWith('#')) {
+    if (!line || line.startsWith("#")) {
       continue;
     }
     try {
       const parsed = new URL(line);
       if (
-        (parsed.hostname === 'gitee.com' || parsed.hostname.endsWith('.gitee.com')) &&
+        (parsed.hostname === "gitee.com" || parsed.hostname.endsWith(".gitee.com")) &&
         parsed.password
       ) {
         return decodeURIComponent(parsed.password);
@@ -75,22 +75,20 @@ export function extractGiteeTokenFromCredentialsText(content: string): string | 
 
 export function resolveGiteeToken(
   env: NodeJS.ProcessEnv = process.env,
-  credentialsPath = join(homedir(), '.git-credentials'),
+  credentialsPath = join(homedir(), ".git-credentials"),
 ): string {
-  const fromEnv = env['GITEE_TOKEN']?.trim();
+  const fromEnv = env["GITEE_TOKEN"]?.trim();
   if (fromEnv) {
     return fromEnv;
   }
   if (existsSync(credentialsPath)) {
-    const extracted = extractGiteeTokenFromCredentialsText(
-      readFileSync(credentialsPath, 'utf8'),
-    );
+    const extracted = extractGiteeTokenFromCredentialsText(readFileSync(credentialsPath, "utf8"));
     if (extracted) {
       return extracted;
     }
   }
   throw new Error(
-    'Missing Gitee token: set GITEE_TOKEN or configure a gitee.com entry in ~/.git-credentials.',
+    "Missing Gitee token: set GITEE_TOKEN or configure a gitee.com entry in ~/.git-credentials.",
   );
 }
 
@@ -110,14 +108,14 @@ function requestHttps(
         hostname: target.hostname,
         port: target.port || undefined,
         path: `${target.pathname}${target.search}`,
-        method: options.method ?? 'GET',
+        method: options.method ?? "GET",
         headers: options.headers ?? {},
         timeout: options.timeoutMs ?? 900_000,
       },
       (res) => {
         const chunks: Buffer[] = [];
-        res.on('data', (chunk: Buffer) => chunks.push(chunk));
-        res.on('end', () =>
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () =>
           resolvePromise({
             status: res.statusCode ?? 0,
             headers: res.headers as Record<string, string | string[] | undefined>,
@@ -126,8 +124,8 @@ function requestHttps(
         );
       },
     );
-    req.on('timeout', () => req.destroy(new Error(`HTTPS request timed out: ${url}`)));
-    req.on('error', reject);
+    req.on("timeout", () => req.destroy(new Error(`HTTPS request timed out: ${url}`)));
+    req.on("error", reject);
     if (options.body) {
       req.write(options.body);
     }
@@ -143,7 +141,7 @@ async function downloadFollowingRedirects(
   let current = url;
   for (let hop = 0; hop < maxHops; hop += 1) {
     const res = await requestHttps(current, { headers });
-    const locationHeader = res.headers['location'];
+    const locationHeader = res.headers["location"];
     const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader;
     if (res.status >= 300 && res.status < 400 && location) {
       current = new URL(location, current).toString();
@@ -156,8 +154,8 @@ async function downloadFollowingRedirects(
 
 function parseJsonSafe(buffer: Buffer): Record<string, unknown> | null {
   try {
-    const parsed = JSON.parse(buffer.toString('utf8')) as unknown;
-    if (typeof parsed === 'object' && parsed !== null) {
+    const parsed = JSON.parse(buffer.toString("utf8")) as unknown;
+    if (typeof parsed === "object" && parsed !== null) {
       return parsed as Record<string, unknown>;
     }
     return null;
@@ -168,10 +166,10 @@ function parseJsonSafe(buffer: Buffer): Record<string, unknown> | null {
 
 function parseJsonArraySafe(buffer: Buffer): Record<string, unknown>[] {
   try {
-    const parsed = JSON.parse(buffer.toString('utf8')) as unknown;
+    const parsed = JSON.parse(buffer.toString("utf8")) as unknown;
     if (Array.isArray(parsed)) {
       return parsed.filter(
-        (item): item is Record<string, unknown> => typeof item === 'object' && item !== null,
+        (item): item is Record<string, unknown> => typeof item === "object" && item !== null,
       );
     }
     return [];
@@ -184,15 +182,15 @@ function buildMultipartFormData(
   fieldName: string,
   filePath: string,
 ): { boundary: string; body: Buffer } {
-  const boundary = `----prismux${randomBytes(12).toString('hex')}`;
+  const boundary = `----prismux${randomBytes(12).toString("hex")}`;
   const filename = basename(filePath);
   const head = Buffer.from(
     `--${boundary}\r\n` +
       `Content-Disposition: form-data; name="${fieldName}"; filename="${filename}"\r\n` +
       `Content-Type: application/octet-stream\r\n\r\n`,
-    'utf8',
+    "utf8",
   );
-  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, "utf8");
   return {
     boundary,
     body: Buffer.concat([head, readFileSync(filePath), tail]),
@@ -202,66 +200,66 @@ function buildMultipartFormData(
 function encodeFormBody(fields: Record<string, string>): Buffer {
   const encoded = Object.entries(fields)
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
-    .join('&');
-  return Buffer.from(encoded, 'utf8');
+    .join("&");
+  return Buffer.from(encoded, "utf8");
 }
 
 function pushMainAndTagToGitee(repoRoot: string, tag: string, token: string): void {
-  const tempAskPassDir = mkdtempSync(join(tmpdir(), 'prismux-gitee-auth-'));
+  const tempAskPassDir = mkdtempSync(join(tmpdir(), "prismux-gitee-auth-"));
   try {
-    const isWin = process.platform === 'win32';
-    const askpassScript = join(tempAskPassDir, isWin ? 'askpass.cmd' : 'askpass.sh');
+    const isWin = process.platform === "win32";
+    const askpassScript = join(tempAskPassDir, isWin ? "askpass.cmd" : "askpass.sh");
     if (isWin) {
       writeFileSync(
         askpassScript,
         [
-          '@echo off',
+          "@echo off",
           'set "PROMPT=%~1"',
           'echo %PROMPT% | findstr /i "Username" >nul && (echo oauth2 & exit /b 0)',
-          'echo %PRISMUX_GITEE_TOKEN%',
-        ].join('\r\n'),
-        'utf8',
+          "echo %PRISMUX_GITEE_TOKEN%",
+        ].join("\r\n"),
+        "utf8",
       );
     } else {
       writeFileSync(
         askpassScript,
         [
-          '#!/bin/sh',
+          "#!/bin/sh",
           'case "$1" in',
           '  *Username*) printf "%s\\n" "oauth2" ;;',
           '  *) printf "%s\\n" "$PRISMUX_GITEE_TOKEN" ;;',
-          'esac',
-        ].join('\n'),
-        { encoding: 'utf8', mode: 0o700 },
+          "esac",
+        ].join("\n"),
+        { encoding: "utf8", mode: 0o700 },
       );
     }
 
     const gitEnv: NodeJS.ProcessEnv = {
       ...process.env,
-      GIT_TERMINAL_PROMPT: '0',
+      GIT_TERMINAL_PROMPT: "0",
       GIT_ASKPASS: askpassScript,
       PRISMUX_GITEE_TOKEN: token,
     };
     const remoteUrl = `https://gitee.com/${OWNER}/${REPO}.git`;
     const gitFlags = [
-      '-c',
-      'core.longpaths=true',
-      '-c',
-      'http.sslBackend=openssl',
-      '-c',
-      'http.version=HTTP/1.1',
+      "-c",
+      "core.longpaths=true",
+      "-c",
+      "http.sslBackend=openssl",
+      "-c",
+      "http.version=HTTP/1.1",
     ];
 
-    execFileSync('git', [...gitFlags, 'push', remoteUrl, 'HEAD:refs/heads/main'], {
+    execFileSync("git", [...gitFlags, "push", remoteUrl, "HEAD:refs/heads/main"], {
       cwd: repoRoot,
       env: gitEnv,
-      stdio: 'inherit',
+      stdio: "inherit",
     });
 
-    execFileSync('git', [...gitFlags, 'push', remoteUrl, `refs/tags/${tag}:refs/tags/${tag}`], {
+    execFileSync("git", [...gitFlags, "push", remoteUrl, `refs/tags/${tag}:refs/tags/${tag}`], {
       cwd: repoRoot,
       env: gitEnv,
-      stdio: 'inherit',
+      stdio: "inherit",
     });
   } finally {
     rmSync(tempAskPassDir, { recursive: true, force: true });
@@ -290,7 +288,7 @@ export interface ReleaseNotesSplitPart {
 }
 
 export interface ReleaseNotesTemplateInput {
-  platform: 'github' | 'gitee';
+  platform: "github" | "gitee";
   version: string;
   installerFilename: string;
   installerBytes: number;
@@ -303,7 +301,7 @@ export interface ReleaseNotesTemplateInput {
 }
 
 const OFFICIAL_PLUGIN_SUMMARY_ZH: Record<string, string> = {
-  qq: 'OneBot v11 私聊主秘书调度 + 群聊物理隔离陪聊',
+  qq: "OneBot v11 私聊主秘书调度 + 群聊物理隔离陪聊",
 };
 
 export function collectReleaseArtifactFiles(
@@ -322,16 +320,16 @@ export function collectReleaseArtifactFiles(
     addFile(join(releaseDir, name));
   }
 
-  const pluginsDir = options.pluginsDir ?? join(releaseDir, 'plugins');
+  const pluginsDir = options.pluginsDir ?? join(releaseDir, "plugins");
   if (existsSync(pluginsDir) && statSync(pluginsDir).isDirectory()) {
     for (const name of readdirSync(pluginsDir)) {
-      if (name.endsWith('.wb-plugin')) {
+      if (name.endsWith(".wb-plugin")) {
         addFile(join(pluginsDir, name));
       }
     }
   }
 
-  const splitDir = options.splitDir ?? join(releaseDir, '.gitee-split');
+  const splitDir = options.splitDir ?? join(releaseDir, ".gitee-split");
   const splitFiles: string[] = [];
   const splitSumsFiles: string[] = [];
   if (existsSync(splitDir) && statSync(splitDir).isDirectory()) {
@@ -353,7 +351,7 @@ export function collectReleaseArtifactFiles(
     splitFiles.length > 0 &&
     (options.preferSplitVolumes === true ||
       [...filesByName.values()].some(
-        (f) => f.toLowerCase().endsWith('.exe') && statSync(f).size > maxBytes,
+        (f) => f.toLowerCase().endsWith(".exe") && statSync(f).size > maxBytes,
       ));
 
   if (useSplitVolumes) {
@@ -368,11 +366,11 @@ export function collectReleaseArtifactFiles(
 
   const collected: string[] = [];
   for (const [name, full] of filesByName.entries()) {
-    if (name.endsWith('.sha256')) {
+    if (name.endsWith(".sha256")) {
       // Never upload fragmented per-file *.sha256 checksums.
       continue;
     }
-    if (name === 'SHA256SUMS.txt' && hasConsolidatedSums) {
+    if (name === "SHA256SUMS.txt" && hasConsolidatedSums) {
       continue;
     }
     if (/\.7z\.\d{3}$/i.test(name)) {
@@ -381,18 +379,18 @@ export function collectReleaseArtifactFiles(
       }
       continue;
     }
-    if (name.endsWith('.exe')) {
+    if (name.endsWith(".exe")) {
       if (!useSplitVolumes && statSync(full).size <= maxBytes) {
         collected.push(full);
       }
       continue;
     }
     if (
-      name.endsWith('.zip') ||
-      name.endsWith('.wb-plugin') ||
+      name.endsWith(".zip") ||
+      name.endsWith(".wb-plugin") ||
       name === RELEASE_CATALOG_FILENAME ||
       /-SHA256SUMS\.txt$/i.test(name) ||
-      name === 'SHA256SUMS.txt'
+      name === "SHA256SUMS.txt"
     ) {
       collected.push(full);
     }
@@ -408,12 +406,12 @@ export function collectReleaseArtifactFiles(
 
   const priority = (filePath: string): number => {
     const name = basename(filePath);
-    if (name.endsWith('.exe')) return 0;
+    if (name.endsWith(".exe")) return 0;
     if (/\.7z\.\d{3}$/i.test(name)) return 1;
-    if (name.endsWith('.zip')) return 2;
+    if (name.endsWith(".zip")) return 2;
     if (/^prismux-plugins?-.*-SHA256SUMS\.txt$/i.test(name)) return 6;
     if (/^Prismux-.*-SHA256SUMS\.txt$/i.test(name)) return 3;
-    if (name.endsWith('.wb-plugin')) return 4;
+    if (name.endsWith(".wb-plugin")) return 4;
     if (name === RELEASE_CATALOG_FILENAME) return 5;
     return 7;
   };
@@ -424,7 +422,7 @@ export function collectReleaseArtifactFiles(
 }
 
 export function formatReleaseTitle(rawVersion: string): string {
-  const version = rawVersion.trim().replace(/^v/i, '');
+  const version = rawVersion.trim().replace(/^v/i, "");
   const match = /^(\d+\.\d+\.\d+)(?:-([a-zA-Z]+)\.(\d+))?(?:\+.*)?$/.exec(version);
   if (!match) {
     return `Prismux v${version}`;
@@ -432,13 +430,13 @@ export function formatReleaseTitle(rawVersion: string): string {
   const base = match[1];
   const channel = match[2]?.toLowerCase();
   const num = match[3];
-  if ((channel === 'preview' || channel === 'alpha') && num) {
+  if ((channel === "preview" || channel === "alpha") && num) {
     return `Prismux v${base}-Preview.${num}`;
   }
-  if (channel === 'beta' && num) {
+  if (channel === "beta" && num) {
     return `Prismux v${base}-Beta.${num}`;
   }
-  if (channel === 'rc' && num) {
+  if (channel === "rc" && num) {
     return `Prismux v${base}-RC.${num}`;
   }
   return `Prismux v${version}`;
@@ -455,93 +453,89 @@ export function buildReleaseNotesTemplate(input: ReleaseNotesTemplateInput): str
   const repo = input.repo ?? REPO;
   const tag = `v${input.version}`;
   const releaseTitle = formatReleaseTitle(input.version);
-  const host = input.platform === 'github' ? 'github.com' : 'gitee.com';
+  const host = input.platform === "github" ? "github.com" : "gitee.com";
   const dlBase = `https://${host}/${owner}/${repo}/releases/download/${tag}`;
   const softwareSums = formatSoftwareSumsFilename(input.version);
   const pluginsSums = formatPluginsSumsFilename(input.version);
   const installerSizeMb = (input.installerBytes / (1024 * 1024)).toFixed(2);
 
   const windowsRowLink =
-    input.platform === 'gitee' && input.splitParts && input.splitParts.length > 0
+    input.platform === "gitee" && input.splitParts && input.splitParts.length > 0
       ? input.splitParts
           .map((part, idx) => `[分卷 ${idx + 1} (\`${part.name}\`)](${dlBase}/${part.name})`)
-          .join(' · ') + ` · [软件校验 (\`${softwareSums}\`)](${dlBase}/${softwareSums})`
+          .join(" · ") + ` · [软件校验 (\`${softwareSums}\`)](${dlBase}/${softwareSums})`
       : `[${input.installerFilename}](${dlBase}/${input.installerFilename}) · [软件校验 (\`${softwareSums}\`)](${dlBase}/${softwareSums})`;
 
   const windowsNotes =
-    input.platform === 'gitee' && input.splitParts && input.splitParts.length > 0
+    input.platform === "gitee" && input.splitParts && input.splitParts.length > 0
       ? `因 Gitee 单文件 100 MB 上限拆分为 ${input.splitParts.length} 卷（共 ${installerSizeMb} MB），下载后在同一目录执行 \`7z x ${input.splitParts[0]!.name}\` 无损还原；原包 SHA-256：\`${input.installerSha256}\``
       : `${installerSizeMb} MB（${input.installerBytes} bytes）· SHA-256：\`${input.installerSha256}\`（支持 \`/D=<路径>\` 与便携 \`data/\` 模式）`;
 
   const pluginRows = OFFICIAL_PLUGIN_IDS.map((id) => {
     const info = input.plugins.find((p) => p.id === id);
-    const archiveName =
-      info?.archiveFilename ?? formatPluginArchiveFilename(id, input.version);
-    const sha = info?.sha256 ?? '见插件校验文件';
-    const bytesText = info ? `${info.bytes} bytes` : '按需下载';
-    const desc =
-      info?.description ?? OFFICIAL_PLUGIN_SUMMARY_ZH[id] ?? '官方可选扩展插件';
+    const archiveName = info?.archiveFilename ?? formatPluginArchiveFilename(id, input.version);
+    const sha = info?.sha256 ?? "见插件校验文件";
+    const bytesText = info ? `${info.bytes} bytes` : "按需下载";
+    const desc = info?.description ?? OFFICIAL_PLUGIN_SUMMARY_ZH[id] ?? "官方可选扩展插件";
     return `| \`${id}\` | [${archiveName}](${dlBase}/${archiveName}) (${bytesText}) | \`npx prismux-plugin-${id}@${input.version}\` | ${desc}<br>SHA-256：\`${sha}\` |`;
   });
 
   const lines: string[] = [
     `# ${releaseTitle}`,
-    '',
+    "",
     `> 标准 SemVer / Tag：\`${tag}\`（\`${input.version}\`）。**官方独立插件（\`qq\`）严格保持默认零预装**（原 \`pet\` / \`ssh\` / \`fishdock-hook\` 插件已停用并移除）：桌面安装包内不包含任何官方插件，需要时可从下方单独下载 \`.wb-plugin\` 或通过内置插件中心 / npm 单包按需安装。`,
-    '',
-    '## 📦 下载指南：我应该下载哪个文件？',
-    '',
-    '### 1. 桌面主程序（Desktop App）',
-    '',
-    '| 平台 / 架构 | 获取方式（直接下载） | 说明 & SHA-256 |',
-    '| :--- | :--- | :--- |',
+    "",
+    "## 📦 下载指南：我应该下载哪个文件？",
+    "",
+    "### 1. 桌面主程序（Desktop App）",
+    "",
+    "| 平台 / 架构 | 获取方式（直接下载） | 说明 & SHA-256 |",
+    "| :--- | :--- | :--- |",
     `| **Windows (x64)** | ${windowsRowLink} | ${windowsNotes} |`,
-    '| **macOS (Apple Silicon / Intel)** | 规划中（`.dmg`） | 暂未发布，后续版本提供签名版 `.dmg` 安装包 |',
-    '| **Linux (x64 / ARM64)** | 规划中（`.AppImage` / `.deb`） | 暂未发布，后续版本提供桌面打包与系统依赖说明 |',
-    '',
-    '### 2. 官方认证按需插件（Optional Official Plugins · 默认零预装）',
-    '',
+    "| **macOS (Apple Silicon / Intel)** | 规划中（`.dmg`） | 暂未发布，后续版本提供签名版 `.dmg` 安装包 |",
+    "| **Linux (x64 / ARM64)** | 规划中（`.AppImage` / `.deb`） | 暂未发布，后续版本提供桌面打包与系统依赖说明 |",
+    "",
+    "### 2. 官方认证按需插件（Optional Official Plugins · 默认零预装）",
+    "",
     `> 统一插件校验清单：[${pluginsSums}](${dlBase}/${pluginsSums}) · 官方索引目录：[${RELEASE_CATALOG_FILENAME}](${dlBase}/${RELEASE_CATALOG_FILENAME})`,
-    '',
-    '| 插件 ID | 独立归档包（直接下载） | npm / npmmirror 安装命令 | 说明 & SHA-256 |',
-    '| :--- | :--- | :--- | :--- |',
+    "",
+    "| 插件 ID | 独立归档包（直接下载） | npm / npmmirror 安装命令 | 说明 & SHA-256 |",
+    "| :--- | :--- | :--- | :--- |",
     ...pluginRows,
-    '',
-    '### 3. 完整性校验与还原命令',
-    '',
-    '```powershell',
+    "",
+    "### 3. 完整性校验与还原命令",
+    "",
+    "```powershell",
   ];
 
-  if (input.platform === 'gitee' && input.splitParts && input.splitParts.length > 0) {
+  if (input.platform === "gitee" && input.splitParts && input.splitParts.length > 0) {
     lines.push(
       `# 1. 解压前先逐卷校验全部 .7z.001..N 分卷 SHA-256（对照 ${softwareSums}）：`,
       ...input.splitParts.map(
         (part) =>
           `(Get-FileHash .\\${part.name} -Algorithm SHA256).Hash.ToLower()  # 期望值: ${part.sha256}`,
       ),
-      '',
-      '# 2. 分卷校验全部通过后，在同一目录无损合并还原安装包（只需指定 .001）：',
+      "",
+      "# 2. 分卷校验全部通过后，在同一目录无损合并还原安装包（只需指定 .001）：",
       `7z x ${input.splitParts[0]!.name}`,
-      '',
+      "",
       `# 3. 再次校验还原后的完整安装包（对照 ${softwareSums}）：`,
     );
   } else {
-    lines.push(
-      `# 下载后校验安装包 SHA-256（对照 ${softwareSums}）：`,
-    );
+    lines.push(`# 下载后校验安装包 SHA-256（对照 ${softwareSums}）：`);
   }
 
   lines.push(
     `(Get-FileHash .\\${input.installerFilename} -Algorithm SHA256).Hash.ToLower()`,
     `# 期望值: ${input.installerSha256}`,
-    '```',
+    "```",
   );
 
   if (input.highlightsMarkdown && input.highlightsMarkdown.trim().length > 0) {
-    lines.push('', input.highlightsMarkdown.trim());
+    lines.push("", input.highlightsMarkdown.trim());
   }
 
-  return `${lines.join('\n')}\n`;
+  return `${lines.join("\n")}\n`;
 }
 
 export interface SplitSha256SumsResult {
@@ -555,7 +549,7 @@ function parseSha256SumsEntries(content: string): Map<string, string> {
   const entries = new Map<string, string>();
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
-    if (!line || line.startsWith('#')) {
+    if (!line || line.startsWith("#")) {
       continue;
     }
     const match = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line);
@@ -578,7 +572,7 @@ export function ensureSplitVolumesSha256Sums(
   version: string,
   options: { readonly splitDir?: string } = {},
 ): SplitSha256SumsResult | null {
-  const splitDir = options.splitDir ?? join(releaseDir, '.gitee-split');
+  const splitDir = options.splitDir ?? join(releaseDir, ".gitee-split");
   if (!existsSync(splitDir) || !statSync(splitDir).isDirectory()) {
     return null;
   }
@@ -592,7 +586,7 @@ export function ensureSplitVolumesSha256Sums(
   const invalidSplitNames = splitFiles.filter((name) => !/\.exe\.7z\.\d{3}$/i.test(name));
   if (invalidSplitNames.length > 0) {
     throw new Error(
-      `Invalid Gitee split volume filename(s) (must end with '.exe.7z.001..N' so AppUpdater matches them): ${invalidSplitNames.join(', ')}`,
+      `Invalid Gitee split volume filename(s) (must end with '.exe.7z.001..N' so AppUpdater matches them): ${invalidSplitNames.join(", ")}`,
     );
   }
 
@@ -601,7 +595,9 @@ export function ensureSplitVolumesSha256Sums(
   const splitSumsPath = join(splitDir, sumsFilename);
 
   const installerFiles = readdirSync(releaseDir)
-    .filter((name) => name.toLowerCase().endsWith('.exe') && statSync(join(releaseDir, name)).isFile())
+    .filter(
+      (name) => name.toLowerCase().endsWith(".exe") && statSync(join(releaseDir, name)).isFile(),
+    )
     .sort((a, b) => a.localeCompare(b));
 
   let installerFilename: string | undefined;
@@ -612,9 +608,9 @@ export function ensureSplitVolumesSha256Sums(
   } else {
     for (const candidateSums of [rootSumsPath, splitSumsPath]) {
       if (!existsSync(candidateSums)) continue;
-      const parsed = parseSha256SumsEntries(readFileSync(candidateSums, 'utf8'));
+      const parsed = parseSha256SumsEntries(readFileSync(candidateSums, "utf8"));
       for (const [name, digest] of parsed.entries()) {
-        if (name.toLowerCase().endsWith('.exe')) {
+        if (name.toLowerCase().endsWith(".exe")) {
           installerFilename = name;
           installerSha256 = digest;
           break;
@@ -635,7 +631,7 @@ export function ensureSplitVolumesSha256Sums(
   );
   if (mismatchedPrefix.length > 0) {
     throw new Error(
-      `Gitee split volume filename(s) do not match installer '${installerFilename}.7z.001..N': ${mismatchedPrefix.join(', ')}`,
+      `Gitee split volume filename(s) do not match installer '${installerFilename}.7z.001..N': ${mismatchedPrefix.join(", ")}`,
     );
   }
 
@@ -648,7 +644,7 @@ export function ensureSplitVolumesSha256Sums(
     `${installerSha256}  ${installerFilename}`,
     ...splitVolumes.map((vol) => `${vol.sha256}  ${vol.filename}`),
   ];
-  writeFileSync(splitSumsPath, `${lines.join('\n')}\n`, 'utf8');
+  writeFileSync(splitSumsPath, `${lines.join("\n")}\n`, "utf8");
 
   return {
     sumsPath: splitSumsPath,
@@ -682,10 +678,10 @@ const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
 function decodeSevenZipOutput(raw: Buffer | Uint8Array | string | null | undefined): string {
   if (raw === null || raw === undefined) {
-    return '';
+    return "";
   }
   let text: string;
-  if (typeof raw === 'string') {
+  if (typeof raw === "string") {
     text = raw;
   } else {
     let bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
@@ -693,19 +689,19 @@ function decodeSevenZipOutput(raw: Buffer | Uint8Array | string | null | undefin
       bytes = bytes.subarray(3);
     }
     try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
       try {
-        text = new TextDecoder('gb18030', { fatal: false }).decode(bytes);
+        text = new TextDecoder("gb18030", { fatal: false }).decode(bytes);
       } catch {
-        text = Buffer.from(bytes).toString('utf8');
+        text = Buffer.from(bytes).toString("utf8");
       }
     }
   }
   return text
-    .replace(ANSI_ESCAPE_RE, '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+    .replace(ANSI_ESCAPE_RE, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
 }
 
 /**
@@ -719,31 +715,31 @@ export function resolveSevenZipExecutable(
   if (explicitPath && explicitPath.trim().length > 0) {
     candidates.push(resolve(explicitPath.trim()));
   }
-  const envPrismux7za = env['PRISMUX_7ZA_PATH']?.trim();
+  const envPrismux7za = env["PRISMUX_7ZA_PATH"]?.trim();
   if (envPrismux7za) {
     candidates.push(resolve(envPrismux7za));
   }
-  const envSevenZip = env['SEVEN_ZIP_PATH']?.trim();
+  const envSevenZip = env["SEVEN_ZIP_PATH"]?.trim();
   if (envSevenZip) {
     candidates.push(resolve(envSevenZip));
   }
 
   const here = dirname(fileURLToPath(import.meta.url));
-  const repoRoot = resolve(here, '..');
-  if (process.platform === 'win32') {
+  const repoRoot = resolve(here, "..");
+  if (process.platform === "win32") {
     candidates.push(
-      join(repoRoot, 'apps', 'desktop', 'prod-resources', 'tools', '7za.exe'),
-      join(repoRoot, 'resources', 'tools', '7za.exe'),
-      'C:\\Program Files\\7-Zip\\7z.exe',
-      'C:\\Program Files (x86)\\7-Zip\\7z.exe',
+      join(repoRoot, "apps", "desktop", "prod-resources", "tools", "7za.exe"),
+      join(repoRoot, "resources", "tools", "7za.exe"),
+      "C:\\Program Files\\7-Zip\\7z.exe",
+      "C:\\Program Files (x86)\\7-Zip\\7z.exe",
     );
   } else {
     candidates.push(
-      join(repoRoot, 'resources', 'tools', '7za'),
-      '/usr/bin/7z',
-      '/usr/bin/7za',
-      '/usr/local/bin/7z',
-      '/opt/homebrew/bin/7z',
+      join(repoRoot, "resources", "tools", "7za"),
+      "/usr/bin/7z",
+      "/usr/bin/7za",
+      "/usr/local/bin/7z",
+      "/opt/homebrew/bin/7z",
     );
   }
 
@@ -757,9 +753,11 @@ export function resolveSevenZipExecutable(
     }
   }
 
-  for (const cmd of process.platform === 'win32' ? ['7z.exe', '7za.exe', '7z', '7za'] : ['7z', '7za']) {
+  for (const cmd of process.platform === "win32"
+    ? ["7z.exe", "7za.exe", "7z", "7za"]
+    : ["7z", "7za"]) {
     try {
-      execFileSync(cmd, ['i'], { stdio: 'ignore', windowsHide: true, timeout: 5_000 });
+      execFileSync(cmd, ["i"], { stdio: "ignore", windowsHide: true, timeout: 5_000 });
       return cmd;
     } catch {
       // 尝试下一个命令
@@ -767,7 +765,7 @@ export function resolveSevenZipExecutable(
   }
 
   throw new Error(
-    'Missing 7-Zip executable (7z / 7za): install 7-Zip or set PRISMUX_7ZA_PATH / SEVEN_ZIP_PATH.',
+    "Missing 7-Zip executable (7z / 7za): install 7-Zip or set PRISMUX_7ZA_PATH / SEVEN_ZIP_PATH.",
   );
 }
 
@@ -776,11 +774,11 @@ export function resolveSevenZipExecutable(
  * （严禁任何目录前缀 `/` / `\`、`..`、多条目、目录、软硬链接或加密条目）。
  */
 export function parseAndAssertFlat7zSltOutput(sltStdout: string): { readonly entryPath: string } {
-  const normalized = sltStdout.replace(/\r\n?/g, '\n');
-  const lines = normalized.split('\n');
-  const sepIdx = lines.findIndex((line) => line.trim() === '----------');
+  const normalized = sltStdout.replace(/\r\n?/g, "\n");
+  const lines = normalized.split("\n");
+  const sepIdx = lines.findIndex((line) => line.trim() === "----------");
   if (sepIdx === -1) {
-    throw new Error('7z l -slt output is missing the entry separator (----------).');
+    throw new Error("7z l -slt output is missing the entry separator (----------).");
   }
 
   const entries: Array<Map<string, string>> = [];
@@ -798,20 +796,20 @@ export function parseAndAssertFlat7zSltOutput(sltStdout: string): { readonly ent
       flushCurrent();
       continue;
     }
-    const eqIdx = line.indexOf('=');
+    const eqIdx = line.indexOf("=");
     if (eqIdx <= 0) {
       continue;
     }
     const key = line.slice(0, eqIdx).trim().toLowerCase();
     const value = line.slice(eqIdx + 1).trim();
-    if (key === 'path' && current.has('path')) {
+    if (key === "path" && current.has("path")) {
       flushCurrent();
     }
     current.set(key, value);
   }
   flushCurrent();
 
-  const pathEntries = entries.filter((entry) => entry.has('path'));
+  const pathEntries = entries.filter((entry) => entry.has("path"));
   if (pathEntries.length !== 1) {
     throw new Error(
       `Gitee split 7z archive must contain exactly 1 flat .exe entry, found ${pathEntries.length}.`,
@@ -819,28 +817,28 @@ export function parseAndAssertFlat7zSltOutput(sltStdout: string): { readonly ent
   }
 
   const entry = pathEntries[0]!;
-  const entryPath = entry.get('path') ?? '';
+  const entryPath = entry.get("path") ?? "";
   if (entryPath.length === 0) {
-    throw new Error('Gitee split 7z archive entry has an empty Path.');
+    throw new Error("Gitee split 7z archive entry has an empty Path.");
   }
-  if (entry.get('folder') === '+') {
+  if (entry.get("folder") === "+") {
     throw new Error(`Gitee split 7z archive entry "${entryPath}" must not be a directory.`);
   }
-  if (entry.get('encrypted') === '+') {
+  if (entry.get("encrypted") === "+") {
     throw new Error(`Gitee split 7z archive entry "${entryPath}" must not be encrypted.`);
   }
   if (
-    (entry.get('symbolic link') ?? '').length > 0 ||
-    (entry.get('hard link') ?? '').length > 0 ||
-    (entry.get('alternate streams') ?? '').length > 0
+    (entry.get("symbolic link") ?? "").length > 0 ||
+    (entry.get("hard link") ?? "").length > 0 ||
+    (entry.get("alternate streams") ?? "").length > 0
   ) {
     throw new Error(
       `Gitee split 7z archive entry "${entryPath}" contains forbidden symlink, hardlink, or alternate stream.`,
     );
   }
 
-  const attrs = entry.get('attributes') ?? '';
-  const mode = entry.get('mode') ?? '';
+  const attrs = entry.get("attributes") ?? "";
+  const mode = entry.get("mode") ?? "";
   for (const token of attrs.split(/\s+/).filter(Boolean)) {
     if (/^[-dlbcp]/i.test(token)) {
       if (/^[dlbcp]/i.test(token)) {
@@ -858,13 +856,13 @@ export function parseAndAssertFlat7zSltOutput(sltStdout: string): { readonly ent
     throw new Error(`Gitee split 7z archive entry "${entryPath}" has forbidden mode "${mode}".`);
   }
 
-  if (entryPath.includes('/') || entryPath.includes('\\') || entryPath.includes('..')) {
+  if (entryPath.includes("/") || entryPath.includes("\\") || entryPath.includes("..")) {
     throw new Error(
       `Gitee split 7z archive entry "${entryPath}" is NOT flat (contains path prefix or traversal). Repack with cwd set to releaseDir and a bare installer filename.`,
     );
   }
   if (
-    entryPath.includes('\0') ||
+    entryPath.includes("\0") ||
     isAbsolute(entryPath) ||
     FORBIDDEN_FILENAME_CHARS_RE.test(entryPath) ||
     TRAILING_DOT_OR_SPACE_RE.test(entryPath) ||
@@ -872,7 +870,7 @@ export function parseAndAssertFlat7zSltOutput(sltStdout: string): { readonly ent
   ) {
     throw new Error(`Gitee split 7z archive entry "${entryPath}" is not a safe flat filename.`);
   }
-  if (!entryPath.toLowerCase().endsWith('.exe')) {
+  if (!entryPath.toLowerCase().endsWith(".exe")) {
     throw new Error(`Gitee split 7z archive entry "${entryPath}" must be a .exe installer.`);
   }
 
@@ -891,7 +889,7 @@ export function assertFlat7zSplitArchive(
     throw new Error(`Split 7z first volume not found: ${resolvedFirst}`);
   }
   const sevenZip = resolveSevenZipExecutable(sevenZipPath);
-  const rawOutput = execFileSync(sevenZip, ['l', '-slt', resolvedFirst], {
+  const rawOutput = execFileSync(sevenZip, ["l", "-slt", resolvedFirst], {
     windowsHide: true,
     maxBuffer: 4 * 1024 * 1024,
   });
@@ -913,9 +911,9 @@ export function createGiteeSplitVolumes(
     throw new Error(`Release directory does not exist: ${resolvedReleaseDir}`);
   }
 
-  const normalizedVersion = version.trim().replace(/^v/i, '');
-  const splitDir = resolve(options.splitDir ?? join(resolvedReleaseDir, '.gitee-split'));
-  const volumeSize = (options.volumeSize ?? '80m').trim();
+  const normalizedVersion = version.trim().replace(/^v/i, "");
+  const splitDir = resolve(options.splitDir ?? join(resolvedReleaseDir, ".gitee-split"));
+  const volumeSize = (options.volumeSize ?? "80m").trim();
   if (!/^\d+[bkmg]$/i.test(volumeSize)) {
     throw new Error(`Invalid 7z split volumeSize "${volumeSize}" (expected e.g. "80m").`);
   }
@@ -925,10 +923,10 @@ export function createGiteeSplitVolumes(
     const candidate = options.installerFilename.trim();
     if (
       candidate.length === 0 ||
-      candidate.includes('/') ||
-      candidate.includes('\\') ||
-      candidate.includes('..') ||
-      !candidate.toLowerCase().endsWith('.exe')
+      candidate.includes("/") ||
+      candidate.includes("\\") ||
+      candidate.includes("..") ||
+      !candidate.toLowerCase().endsWith(".exe")
     ) {
       throw new Error(
         `installerFilename must be a bare .exe filename inside releaseDir, got "${options.installerFilename}".`,
@@ -943,8 +941,7 @@ export function createGiteeSplitVolumes(
     const exeFiles = readdirSync(resolvedReleaseDir)
       .filter(
         (name) =>
-          name.toLowerCase().endsWith('.exe') &&
-          statSync(join(resolvedReleaseDir, name)).isFile(),
+          name.toLowerCase().endsWith(".exe") && statSync(join(resolvedReleaseDir, name)).isFile(),
       )
       .sort((a, b) => a.localeCompare(b));
     if (exeFiles.length === 0) {
@@ -952,9 +949,7 @@ export function createGiteeSplitVolumes(
     }
     const versionMatched =
       normalizedVersion.length > 0
-        ? exeFiles.find((name) =>
-            name.toLowerCase().includes(normalizedVersion.toLowerCase()),
-          )
+        ? exeFiles.find((name) => name.toLowerCase().includes(normalizedVersion.toLowerCase()))
         : undefined;
     installerFilename = versionMatched ?? exeFiles[0]!;
   }
@@ -963,7 +958,7 @@ export function createGiteeSplitVolumes(
   mkdirSync(splitDir, { recursive: true });
   if (options.cleanExisting !== false) {
     for (const existing of readdirSync(splitDir)) {
-      if (/\.7z\.\d{3}$/i.test(existing) || existing.toLowerCase().endsWith('.7z')) {
+      if (/\.7z\.\d{3}$/i.test(existing) || existing.toLowerCase().endsWith(".7z")) {
         rmSync(join(splitDir, existing), { force: true });
       }
     }
@@ -972,10 +967,10 @@ export function createGiteeSplitVolumes(
   const archiveBasePath = join(splitDir, `${installerFilename}.7z`);
   execFileSync(
     sevenZip,
-    ['a', '-t7z', '-mx=0', `-v${volumeSize}`, archiveBasePath, installerFilename],
+    ["a", "-t7z", "-mx=0", `-v${volumeSize}`, archiveBasePath, installerFilename],
     {
       cwd: resolvedReleaseDir,
-      stdio: 'pipe',
+      stdio: "pipe",
       windowsHide: true,
       maxBuffer: 16 * 1024 * 1024,
     },
@@ -993,16 +988,18 @@ export function createGiteeSplitVolumes(
 
   const firstName = volumeNames.find((name) => /\.7z\.001$/i.test(name));
   if (!firstName || volumeNames.length === 0) {
-    throw new Error(
-      `7-Zip finished without producing ${installerFilename}.7z.001 in ${splitDir}.`,
-    );
+    throw new Error(`7-Zip finished without producing ${installerFilename}.7z.001 in ${splitDir}.`);
   }
 
   const firstVolumePath = join(splitDir, firstName);
   const { entryPath } = assertFlat7zSplitArchive(firstVolumePath, sevenZip);
-  const sumsResult = ensureSplitVolumesSha256Sums(resolvedReleaseDir, normalizedVersion || version, {
-    splitDir,
-  });
+  const sumsResult = ensureSplitVolumesSha256Sums(
+    resolvedReleaseDir,
+    normalizedVersion || version,
+    {
+      splitDir,
+    },
+  );
 
   return {
     splitDir,
@@ -1027,18 +1024,18 @@ export function assertSplitSha256SumsCoversAllVolumes(
     .filter((name) => !/\.exe\.7z\.\d{3}$/i.test(name));
   if (invalidNames.length > 0) {
     throw new Error(
-      `Invalid Gitee split volume filename(s) (must end with '.exe.7z.001..N'): ${invalidNames.join(', ')}`,
+      `Invalid Gitee split volume filename(s) (must end with '.exe.7z.001..N'): ${invalidNames.join(", ")}`,
     );
   }
   const entries = parseSha256SumsEntries(sumsContent);
-  const hasExe = [...entries.keys()].some((name) => name.toLowerCase().endsWith('.exe'));
+  const hasExe = [...entries.keys()].some((name) => name.toLowerCase().endsWith(".exe"));
   if (!hasExe) {
-    throw new Error('SHA256SUMS is missing the full installer .exe SHA-256 entry.');
+    throw new Error("SHA256SUMS is missing the full installer .exe SHA-256 entry.");
   }
   const missingVolumes = expectedSplitVolumeNames.filter((name) => !entries.has(basename(name)));
   if (missingVolumes.length > 0) {
     throw new Error(
-      `SHA256SUMS is missing per-volume SHA-256 entries for split volumes: ${missingVolumes.join(', ')}`,
+      `SHA256SUMS is missing per-volume SHA-256 entries for split volumes: ${missingVolumes.join(", ")}`,
     );
   }
 }
@@ -1052,7 +1049,7 @@ export async function publishGiteeRelease(options: {
   latest?: boolean;
 }): Promise<void> {
   const here = dirname(fileURLToPath(import.meta.url));
-  const repoRoot = resolve(options.repoRoot ?? resolve(here, '..'));
+  const repoRoot = resolve(options.repoRoot ?? resolve(here, ".."));
   const releaseDir = resolve(options.releaseDir);
   const { version, tag, isPrerelease } = normalizeReleaseTag(
     options.versionOrTag ?? readRepoVersion(repoRoot),
@@ -1062,7 +1059,7 @@ export async function publishGiteeRelease(options: {
 
   const authHeaders = {
     Authorization: `token ${token}`,
-    'User-Agent': USER_AGENT,
+    "User-Agent": USER_AGENT,
   };
   const apiBase = `https://gitee.com/api/v5/repos/${OWNER}/${REPO}`;
 
@@ -1072,15 +1069,15 @@ export async function publishGiteeRelease(options: {
     console.log(`Creating public Gitee repo ${OWNER}/${REPO}...`);
     const createPayload = encodeFormBody({
       name: REPO,
-      description: 'Prismux — 极简液态玻璃 AI 超级工作台与 24h 秘书系统',
-      private: 'false',
+      description: "Prismux — 极简液态玻璃 AI 超级工作台与 24h 秘书系统",
+      private: "false",
     });
-    const created = await requestHttps('https://gitee.com/api/v5/user/repos', {
-      method: 'POST',
+    const created = await requestHttps("https://gitee.com/api/v5/user/repos", {
+      method: "POST",
       headers: {
         ...authHeaders,
-        'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8',
-        'Content-Length': createPayload.length,
+        "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
+        "Content-Length": createPayload.length,
       },
       body: createPayload,
     });
@@ -1092,58 +1089,58 @@ export async function publishGiteeRelease(options: {
   }
 
   // 2. Ensure tag exists locally & push main + tag to Gitee
-  const headCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+  const headCommit = execFileSync("git", ["rev-parse", "HEAD"], {
     cwd: repoRoot,
-    encoding: 'utf8',
+    encoding: "utf8",
   }).trim();
 
-  const existingTagCheck = execFileSync('git', ['tag', '-l', tag], {
+  const existingTagCheck = execFileSync("git", ["tag", "-l", tag], {
     cwd: repoRoot,
-    encoding: 'utf8',
+    encoding: "utf8",
   }).trim();
   if (!existingTagCheck) {
-    execFileSync('git', ['tag', tag, headCommit], { cwd: repoRoot, stdio: 'inherit' });
+    execFileSync("git", ["tag", tag, headCommit], { cwd: repoRoot, stdio: "inherit" });
   }
   pushMainAndTagToGitee(repoRoot, tag, token);
 
   // 3. Create or reuse Gitee release
-  const defaultNotesPath = join(repoRoot, 'docs', 'releases', `${tag}.md`);
+  const defaultNotesPath = join(repoRoot, "docs", "releases", `${tag}.md`);
   const notesFile = options.notesPath ? resolve(options.notesPath) : defaultNotesPath;
   const releaseBody = existsSync(notesFile)
-    ? readFileSync(notesFile, 'utf8')
+    ? readFileSync(notesFile, "utf8")
     : `Prismux ${tag} release`;
 
   const relRes = await requestHttps(`${apiBase}/releases/tags/${encodeURIComponent(tag)}`, {
     headers: authHeaders,
   });
   let release = relRes.status === 200 ? parseJsonSafe(relRes.body) : null;
-  if (!release || !release['id']) {
+  if (!release || !release["id"]) {
     const formPayload = encodeFormBody({
       tag_name: tag,
       name: formatReleaseTitle(version),
       body: releaseBody,
-      prerelease: markPrerelease ? 'true' : 'false',
+      prerelease: markPrerelease ? "true" : "false",
       target_commitish: headCommit,
     });
     const createRel = await requestHttps(`${apiBase}/releases`, {
-      method: 'POST',
+      method: "POST",
       headers: {
         ...authHeaders,
-        'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8',
-        'Content-Length': formPayload.length,
+        "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
+        "Content-Length": formPayload.length,
       },
       body: formPayload,
     });
     release = parseJsonSafe(createRel.body);
-    if (createRel.status < 200 || createRel.status >= 300 || !release?.['id']) {
+    if (createRel.status < 200 || createRel.status >= 300 || !release?.["id"]) {
       throw new Error(`Failed to create Gitee release ${tag}: HTTP ${createRel.status}`);
     }
-    console.log(`Created Gitee release ${tag} (id=${String(release['id'])})`);
+    console.log(`Created Gitee release ${tag} (id=${String(release["id"])})`);
   } else {
-    console.log(`Using existing Gitee release ${tag} (id=${String(release['id'])})`);
+    console.log(`Using existing Gitee release ${tag} (id=${String(release["id"])})`);
   }
 
-  const releaseId = String(release['id']);
+  const releaseId = String(release["id"]);
 
   // 4. Upload assets (automatically using split volumes if .exe exceeds 100 MB limit)
   const attachListRes = await requestHttps(`${apiBase}/releases/${releaseId}/attach_files`, {
@@ -1151,22 +1148,20 @@ export async function publishGiteeRelease(options: {
   });
   const existingFiles = new Map<string, string>();
   for (const item of parseJsonArraySafe(attachListRes.body)) {
-    if (typeof item['name'] === 'string' && item['id'] !== undefined) {
-      existingFiles.set(item['name'], String(item['id']));
+    if (typeof item["name"] === "string" && item["id"] !== undefined) {
+      existingFiles.set(item["name"], String(item["id"]));
     }
   }
 
-  const splitDir = join(releaseDir, '.gitee-split');
+  const splitDir = join(releaseDir, ".gitee-split");
   const existingSplitParts =
     existsSync(splitDir) && statSync(splitDir).isDirectory()
       ? readdirSync(splitDir)
-          .filter(
-            (name) => /\.7z\.\d{3}$/i.test(name) && statSync(join(splitDir, name)).isFile(),
-          )
+          .filter((name) => /\.7z\.\d{3}$/i.test(name) && statSync(join(splitDir, name)).isFile())
           .sort((a, b) => a.localeCompare(b))
       : [];
   const hasOversizedExe = readdirSync(releaseDir).some((name) => {
-    if (!name.toLowerCase().endsWith('.exe')) return false;
+    if (!name.toLowerCase().endsWith(".exe")) return false;
     const full = join(releaseDir, name);
     return statSync(full).isFile() && statSync(full).size > GITEE_MAX_ASSET_BYTES;
   });
@@ -1180,7 +1175,7 @@ export async function publishGiteeRelease(options: {
   const splitSumsResult = ensureSplitVolumesSha256Sums(releaseDir, version, { splitDir });
   if (splitSumsResult) {
     assertSplitSha256SumsCoversAllVolumes(
-      readFileSync(splitSumsResult.sumsPath, 'utf8'),
+      readFileSync(splitSumsResult.sumsPath, "utf8"),
       splitSumsResult.splitVolumes.map((vol) => vol.filename),
     );
     const firstVolume = splitSumsResult.splitVolumes.find((vol) =>
@@ -1219,20 +1214,20 @@ export async function publishGiteeRelease(options: {
         continue;
       }
       await requestHttps(`${apiBase}/releases/${releaseId}/attach_files/${existingId}`, {
-        method: 'DELETE',
+        method: "DELETE",
         headers: authHeaders,
       });
     }
 
-    const { boundary, body } = buildMultipartFormData('file', filePath);
+    const { boundary, body } = buildMultipartFormData("file", filePath);
     const sizeMb = (statSync(filePath).size / 1_048_576).toFixed(2);
     console.log(`Uploading ${leaf} (${sizeMb} MB) to Gitee...`);
     const up = await requestHttps(`${apiBase}/releases/${releaseId}/attach_files`, {
-      method: 'POST',
+      method: "POST",
       headers: {
         ...authHeaders,
-        'Content-Type': `multipart/form-data; boundary=${boundary}`,
-        'Content-Length': body.length,
+        "Content-Type": `multipart/form-data; boundary=${boundary}`,
+        "Content-Length": body.length,
       },
       body,
     });
@@ -1246,16 +1241,14 @@ export async function publishGiteeRelease(options: {
   const verifyFiles = artifacts.filter((p) => {
     const n = basename(p);
     return (
-      /-SHA256SUMS\.txt$/i.test(n) ||
-      n === RELEASE_CATALOG_FILENAME ||
-      n.endsWith('.wb-plugin')
+      /-SHA256SUMS\.txt$/i.test(n) || n === RELEASE_CATALOG_FILENAME || n.endsWith(".wb-plugin")
     );
   });
   for (const filePath of verifyFiles) {
     const leaf = basename(filePath);
     const expectedSha = sha256File(filePath);
     const dlUrl = `https://gitee.com/${OWNER}/${REPO}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(leaf)}`;
-    const anonHeaders = { 'User-Agent': USER_AGENT };
+    const anonHeaders = { "User-Agent": USER_AGENT };
 
     let back: HttpResponse | undefined;
     for (let attempt = 1; attempt <= 6; attempt += 1) {
@@ -1269,7 +1262,7 @@ export async function publishGiteeRelease(options: {
     if (!back || back.status !== 200) {
       throw new Error(`Gitee did not serve ${leaf} for anonymous verification`);
     }
-    const downloadedSha = createHash('sha256').update(back.body).digest('hex');
+    const downloadedSha = createHash("sha256").update(back.body).digest("hex");
     if (downloadedSha !== expectedSha) {
       throw new Error(
         `Gitee downloaded ${leaf} SHA-256 mismatch: expected ${expectedSha}, got ${downloadedSha}`,
@@ -1284,19 +1277,19 @@ export async function publishGiteeRelease(options: {
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
-      dir: { type: 'string' },
-      tag: { type: 'string' },
-      notes: { type: 'string' },
-      force: { type: 'boolean', default: false },
-      latest: { type: 'boolean', default: false },
-      help: { type: 'boolean', short: 'h', default: false },
+      dir: { type: "string" },
+      tag: { type: "string" },
+      notes: { type: "string" },
+      force: { type: "boolean", default: false },
+      latest: { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
   });
 
   if (values.help || !values.dir) {
     console.log(
-      'Usage: node scripts/publish-gitee-release.ts --dir <release-dir> [--tag v0.2.8-rc.3] [--notes <md-path>] [--force] [--latest]',
+      "Usage: node scripts/publish-gitee-release.ts --dir <release-dir> [--tag v0.2.8-rc.3] [--notes <md-path>] [--force] [--latest]",
     );
     if (!values.help) {
       process.exitCode = 1;
@@ -1314,8 +1307,7 @@ async function main(): Promise<void> {
 }
 
 const isMainModule =
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMainModule) {
   main().catch((err: unknown) => {

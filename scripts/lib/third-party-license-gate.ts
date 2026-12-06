@@ -33,16 +33,12 @@ export interface RuntimeLicenseScanResult {
   readonly violations: ReadonlyArray<RuntimeLicenseViolation>;
 }
 
-const FORBIDDEN_RUNTIME_PACKAGES = new Set([
-  "heic-to",
-  "sharp",
-]);
+const FORBIDDEN_RUNTIME_PACKAGES = new Set(["heic-to", "sharp"]);
 
-const FORBIDDEN_RUNTIME_PACKAGE_PREFIXES = [
-  "@img/sharp-libvips-",
-];
+const FORBIDDEN_RUNTIME_PACKAGE_PREFIXES = ["@img/sharp-libvips-"];
 
-const COPYLEFT_TOKEN_PATTERN = /\b(?:A?L?GPL(?:-\d+(?:\.\d+)*)?(?:-only|-or-later|\+)?|SSPL(?:-\d+(?:\.\d+)*)?)\b/i;
+const COPYLEFT_TOKEN_PATTERN =
+  /\b(?:A?L?GPL(?:-\d+(?:\.\d+)*)?(?:-only|-or-later|\+)?|SSPL(?:-\d+(?:\.\d+)*)?)\b/i;
 const PROPRIETARY_LICENSE_PATTERN = /^(?:SEE\s+LICENSE\b.*|UNLICENSED|PROPRIETARY)$/i;
 
 interface RawPackageJson {
@@ -59,7 +55,11 @@ function normalizeRepositoryUrl(value: unknown): string | null {
   const raw =
     typeof value === "string"
       ? value
-      : value && typeof value === "object" && !Array.isArray(value) && "url" in value && typeof value.url === "string"
+      : value &&
+          typeof value === "object" &&
+          !Array.isArray(value) &&
+          "url" in value &&
+          typeof value.url === "string"
         ? value.url
         : null;
   if (!raw) return null;
@@ -89,7 +89,11 @@ function normalizeDeclaredLicense(pkg: RawPackageJson): string {
       return typed.type.trim();
     }
   }
-  const list = Array.isArray(pkg.license) ? pkg.license : Array.isArray(pkg.licenses) ? pkg.licenses : null;
+  const list = Array.isArray(pkg.license)
+    ? pkg.license
+    : Array.isArray(pkg.licenses)
+      ? pkg.licenses
+      : null;
   if (list) {
     const items = list
       .map((item) => {
@@ -136,10 +140,7 @@ function splitTopLevelBoolean(expr: string, operator: "OR" | "AND"): string[] {
     const ch = clean[i];
     if (ch === "(") depth += 1;
     else if (ch === ")") depth = Math.max(0, depth - 1);
-    else if (
-      depth === 0 &&
-      clean.slice(i, i + token.length).toUpperCase() === token
-    ) {
+    else if (depth === 0 && clean.slice(i, i + token.length).toUpperCase() === token) {
       parts.push(clean.slice(lastStart, i).trim());
       lastStart = i + token.length;
       i += token.length - 1;

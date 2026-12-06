@@ -1610,7 +1610,13 @@ const stageKeyringNativeBinaries = Effect.fn("stageKeyringNativeBinaries")(funct
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const keyringEntryCandidate = path.join(stageAppDir, "node_modules", "@napi-rs", "keyring", "index.js");
+  const keyringEntryCandidate = path.join(
+    stageAppDir,
+    "node_modules",
+    "@napi-rs",
+    "keyring",
+    "index.js",
+  );
   if (!(yield* fs.exists(keyringEntryCandidate).pipe(Effect.orElseSucceed(() => false)))) {
     return;
   }
@@ -3034,7 +3040,9 @@ export const stageWindowsSevenZipTool = Effect.fn("desktopArtifact.stageWindowsS
       try: () =>
         verifySevenZipBinaryIntegrity(matchedPath, {
           ...(siblingDllPath !== undefined ? { dllPath: siblingDllPath } : {}),
-          ...(input.expectedSha256 !== undefined ? { expectedExeSha256: input.expectedSha256 } : {}),
+          ...(input.expectedSha256 !== undefined
+            ? { expectedExeSha256: input.expectedSha256 }
+            : {}),
           ...(input.expectedDllSha256 !== undefined
             ? { expectedDllSha256: input.expectedDllSha256 }
             : {}),
@@ -4214,8 +4222,18 @@ export const verifyWindowsServerCompileCacheBoot = Effect.fn(
     );
 
   // 1-2: Real packaged CLI boot with `--require compileCache.cjs` (cold write + warm read).
-  yield* runProbePhase("cold-cli", ["--require", compileCachePreload, serverEntryPath, "--version"]);
-  yield* runProbePhase("warm-cli", ["--require", compileCachePreload, serverEntryPath, "--version"]);
+  yield* runProbePhase("cold-cli", [
+    "--require",
+    compileCachePreload,
+    serverEntryPath,
+    "--version",
+  ]);
+  yield* runProbePhase("warm-cli", [
+    "--require",
+    compileCachePreload,
+    serverEntryPath,
+    "--version",
+  ]);
   // 3-4: Full server module graph (`binCli-*.mjs` + `server-*.mjs`, cold write + warm read).
   yield* runProbePhase("cold-server-graph", [
     probeScriptPath,

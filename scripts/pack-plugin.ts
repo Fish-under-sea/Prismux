@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -9,11 +9,11 @@ import {
   rmSync,
   statSync,
   writeFileSync,
-} from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
-import { gunzipSync, gzipSync } from 'node:zlib';
+} from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { gunzipSync, gzipSync } from "node:zlib";
 
 export interface PluginPackageJson {
   name?: string;
@@ -60,14 +60,9 @@ export interface PackPluginResult {
  * Formats canonical plugin archive filenames aligned with npm naming
  * (`prismux-plugin-<id>-<version>.wb-plugin`) without duplicating prefixes.
  */
-export function formatPluginArchiveFilename(
-  pluginId: string,
-  version: string,
-): string {
+export function formatPluginArchiveFilename(pluginId: string, version: string): string {
   const cleanId = pluginId.trim();
-  const baseName = cleanId.startsWith('prismux-plugin-')
-    ? cleanId
-    : `prismux-plugin-${cleanId}`;
+  const baseName = cleanId.startsWith("prismux-plugin-") ? cleanId : `prismux-plugin-${cleanId}`;
   return `${baseName}-${version}.wb-plugin`;
 }
 
@@ -86,18 +81,11 @@ export interface CliOutput {
   error: (message: string) => void;
 }
 
-export const SKIPPED_DIR_NAMES: ReadonlySet<string> = new Set([
-  'node_modules',
-  '.git',
-  '.work',
-]);
+export const SKIPPED_DIR_NAMES: ReadonlySet<string> = new Set(["node_modules", ".git", ".work"]);
 
-export const SKIPPED_FILE_NAMES: ReadonlySet<string> = new Set(['.DS_Store']);
+export const SKIPPED_FILE_NAMES: ReadonlySet<string> = new Set([".DS_Store"]);
 
-export const SKIPPED_FILE_SUFFIXES: readonly string[] = [
-  '.wb-plugin',
-  '.sha256',
-];
+export const SKIPPED_FILE_SUFFIXES: readonly string[] = [".wb-plugin", ".sha256"];
 
 const TAR_BLOCK_SIZE = 512;
 /** gzip header byte holding the originating OS code (RFC 1952 §2.3.1). */
@@ -107,11 +95,10 @@ const MAX_USTAR_NAME_BYTES = 100;
 const MAX_USTAR_PREFIX_BYTES = 155;
 const MAX_USTAR_SIZE = 0o77777777777;
 const SAFE_PLUGIN_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
-const SAFE_SEMVER_PATTERN =
-  /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const SAFE_SEMVER_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function readJsonRecord(filePath: string, label: string): Record<string, unknown> {
@@ -120,7 +107,7 @@ function readJsonRecord(filePath: string, label: string): Record<string, unknown
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+    parsed = JSON.parse(readFileSync(filePath, "utf8"));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`Invalid JSON in ${label} (${filePath}): ${message}`);
@@ -131,19 +118,15 @@ function readJsonRecord(filePath: string, label: string): Record<string, unknown
   return parsed;
 }
 
-function validateSafeSegment(
-  value: unknown,
-  field: string,
-  pattern: RegExp,
-): string {
-  if (typeof value !== 'string' || value.trim().length === 0) {
+function validateSafeSegment(value: unknown, field: string, pattern: RegExp): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
     throw new Error(`plugin.manifest.json field "${field}" must be a non-empty string`);
   }
   if (
-    value.includes('..') ||
-    value.includes('/') ||
-    value.includes('\\') ||
-    value.includes('\0') ||
+    value.includes("..") ||
+    value.includes("/") ||
+    value.includes("\\") ||
+    value.includes("\0") ||
     !pattern.test(value)
   ) {
     throw new Error(
@@ -162,55 +145,48 @@ export function validatePluginMetadata(pluginDir: string): {
   manifest: PluginManifest;
   prismuxEngineRange: string;
 } {
-  const pkgPath = join(pluginDir, 'package.json');
-  const pkgRaw = readJsonRecord(pkgPath, 'package.json');
+  const pkgPath = join(pluginDir, "package.json");
+  const pkgRaw = readJsonRecord(pkgPath, "package.json");
 
-  const engines = pkgRaw['engines'];
+  const engines = pkgRaw["engines"];
   if (!isPlainRecord(engines)) {
     throw new Error(
       `Missing required top-level "engines.prismux" field in ${pkgPath} (peerDependencies fallback is forbidden)`,
     );
   }
-  const prismuxRange = engines['prismux'];
-  if (typeof prismuxRange !== 'string' || prismuxRange.trim().length === 0) {
+  const prismuxRange = engines["prismux"];
+  if (typeof prismuxRange !== "string" || prismuxRange.trim().length === 0) {
     throw new Error(
       `Missing or empty top-level "engines.prismux" string in ${pkgPath} (peerDependencies fallback is forbidden)`,
     );
   }
 
-  const manifestPath = join(pluginDir, 'plugin.manifest.json');
-  const manifestRaw = readJsonRecord(manifestPath, 'plugin.manifest.json');
+  const manifestPath = join(pluginDir, "plugin.manifest.json");
+  const manifestRaw = readJsonRecord(manifestPath, "plugin.manifest.json");
 
-  const id = validateSafeSegment(manifestRaw['id'], 'id', SAFE_PLUGIN_ID_PATTERN);
-  const version = validateSafeSegment(
-    manifestRaw['version'],
-    'version',
-    SAFE_SEMVER_PATTERN,
-  );
+  const id = validateSafeSegment(manifestRaw["id"], "id", SAFE_PLUGIN_ID_PATTERN);
+  const version = validateSafeSegment(manifestRaw["version"], "version", SAFE_SEMVER_PATTERN);
 
-  const realms = manifestRaw['realms'];
+  const realms = manifestRaw["realms"];
   if (
     !Array.isArray(realms) ||
     realms.length === 0 ||
-    !realms.every((item) => typeof item === 'string' && item.trim().length > 0)
+    !realms.every((item) => typeof item === "string" && item.trim().length > 0)
   ) {
     throw new Error(
       `plugin.manifest.json field "realms" must be a non-empty string array in ${manifestPath}`,
     );
   }
 
-  const permissions = manifestRaw['permissions'];
-  if (
-    !Array.isArray(permissions) ||
-    !permissions.every((item) => typeof item === 'string')
-  ) {
+  const permissions = manifestRaw["permissions"];
+  if (!Array.isArray(permissions) || !permissions.every((item) => typeof item === "string")) {
     throw new Error(
       `plugin.manifest.json field "permissions" must be a string array in ${manifestPath}`,
     );
   }
 
-  const modelVisible = manifestRaw['modelVisible'];
-  if (typeof modelVisible !== 'boolean') {
+  const modelVisible = manifestRaw["modelVisible"];
+  if (typeof modelVisible !== "boolean") {
     throw new Error(
       `plugin.manifest.json field "modelVisible" must be a boolean in ${manifestPath}`,
     );
@@ -240,30 +216,26 @@ export function splitUstarPath(posixPath: string): {
   name: string;
   prefix: string;
 } {
-  if (
-    posixPath.length === 0 ||
-    posixPath.startsWith('/') ||
-    posixPath.includes('\\')
-  ) {
+  if (posixPath.length === 0 || posixPath.startsWith("/") || posixPath.includes("\\")) {
     throw new Error(`Tar entry path must be non-empty relative POSIX path: "${posixPath}"`);
   }
 
-  const totalBytes = Buffer.byteLength(posixPath, 'utf8');
+  const totalBytes = Buffer.byteLength(posixPath, "utf8");
   if (totalBytes <= MAX_USTAR_NAME_BYTES) {
-    return { name: posixPath, prefix: '' };
+    return { name: posixPath, prefix: "" };
   }
 
   let searchFrom = posixPath.length - 1;
   while (searchFrom > 0) {
-    const slashIdx = posixPath.lastIndexOf('/', searchFrom);
+    const slashIdx = posixPath.lastIndexOf("/", searchFrom);
     if (slashIdx <= 0) {
       break;
     }
 
     const prefix = posixPath.slice(0, slashIdx);
     const name = posixPath.slice(slashIdx + 1);
-    const prefixBytes = Buffer.byteLength(prefix, 'utf8');
-    const nameBytes = Buffer.byteLength(name, 'utf8');
+    const prefixBytes = Buffer.byteLength(prefix, "utf8");
+    const nameBytes = Buffer.byteLength(name, "utf8");
 
     if (
       prefixBytes > 0 &&
@@ -281,13 +253,8 @@ export function splitUstarPath(posixPath: string): {
   );
 }
 
-function writeAsciiField(
-  target: Buffer,
-  offset: number,
-  maxBytes: number,
-  value: string,
-): void {
-  const encoded = Buffer.from(value, 'utf8');
+function writeAsciiField(target: Buffer, offset: number, maxBytes: number, value: string): void {
+  const encoded = Buffer.from(value, "utf8");
   if (encoded.length > maxBytes) {
     throw new Error(`Field exceeds ${maxBytes} bytes: ${value}`);
   }
@@ -307,19 +274,19 @@ export function createUstarHeader(posixPath: string, size: number): Buffer {
   const header = Buffer.alloc(TAR_BLOCK_SIZE, 0);
 
   writeAsciiField(header, 0, MAX_USTAR_NAME_BYTES, name);
-  writeAsciiField(header, 100, 8, '0000644\0');
-  writeAsciiField(header, 108, 8, '0000000\0');
-  writeAsciiField(header, 116, 8, '0000000\0');
-  writeAsciiField(header, 124, 12, `${size.toString(8).padStart(11, '0')}\0`);
-  writeAsciiField(header, 136, 12, '00000000000\0');
+  writeAsciiField(header, 100, 8, "0000644\0");
+  writeAsciiField(header, 108, 8, "0000000\0");
+  writeAsciiField(header, 116, 8, "0000000\0");
+  writeAsciiField(header, 124, 12, `${size.toString(8).padStart(11, "0")}\0`);
+  writeAsciiField(header, 136, 12, "00000000000\0");
 
   // Checksum field is treated as 8 ASCII spaces during checksum calculation.
   header.fill(0x20, 148, 156);
   header[156] = 0x30; // '0' regular file
-  writeAsciiField(header, 257, 6, 'ustar\0');
-  writeAsciiField(header, 263, 2, '00');
-  writeAsciiField(header, 329, 8, '0000000\0');
-  writeAsciiField(header, 337, 8, '0000000\0');
+  writeAsciiField(header, 257, 6, "ustar\0");
+  writeAsciiField(header, 263, 2, "00");
+  writeAsciiField(header, 329, 8, "0000000\0");
+  writeAsciiField(header, 337, 8, "0000000\0");
   if (prefix.length > 0) {
     writeAsciiField(header, 345, MAX_USTAR_PREFIX_BYTES, prefix);
   }
@@ -328,18 +295,13 @@ export function createUstarHeader(posixPath: string, size: number): Buffer {
   for (let i = 0; i < TAR_BLOCK_SIZE; i += 1) {
     checksum += header[i] ?? 0;
   }
-  writeAsciiField(
-    header,
-    148,
-    8,
-    `${checksum.toString(8).padStart(6, '0')}\0 `,
-  );
+  writeAsciiField(header, 148, 8, `${checksum.toString(8).padStart(6, "0")}\0 `);
 
   return header;
 }
 
 function comparePosixPaths(a: string, b: string): number {
-  return Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+  return Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
 }
 
 /**
@@ -347,9 +309,7 @@ function comparePosixPaths(a: string, b: string): number {
  * sorted in POSIX byte order and terminated by two 512-byte zero blocks.
  */
 export function createDeterministicTar(files: readonly TarFileInput[]): Buffer {
-  const sorted = [...files].sort((a, b) =>
-    comparePosixPaths(a.posixPath, b.posixPath),
-  );
+  const sorted = [...files].sort((a, b) => comparePosixPaths(a.posixPath, b.posixPath));
 
   const seenPaths = new Set<string>();
   const chunks: Buffer[] = [];
@@ -378,7 +338,7 @@ function readNullTerminatedAscii(buf: Buffer, start: number, len: number): strin
   const slice = buf.subarray(start, start + len);
   const nulIdx = slice.indexOf(0);
   const end = nulIdx === -1 ? slice.length : nulIdx;
-  return slice.subarray(0, end).toString('utf8');
+  return slice.subarray(0, end).toString("utf8");
 }
 
 function verifyTarHeaderChecksum(header: Buffer): void {
@@ -393,9 +353,7 @@ function verifyTarHeaderChecksum(header: Buffer): void {
     actual += i >= 148 && i < 156 ? 0x20 : (header[i] ?? 0);
   }
   if (actual !== expected) {
-    throw new Error(
-      `Tar header checksum mismatch: expected ${expected}, computed ${actual}`,
-    );
+    throw new Error(`Tar header checksum mismatch: expected ${expected}, computed ${actual}`);
   }
 }
 
@@ -430,7 +388,7 @@ export function extractTarEntries(tarBuffer: Buffer): ParsedTarEntry[] {
     const gid = Number.parseInt(readNullTerminatedAscii(header, 116, 8).trim(), 8);
     const size = Number.parseInt(readNullTerminatedAscii(header, 124, 12).trim(), 8);
     const mtime = Number.parseInt(readNullTerminatedAscii(header, 136, 12).trim(), 8);
-    const magic = header.subarray(257, 263).toString('utf8');
+    const magic = header.subarray(257, 263).toString("utf8");
     const prefix = readNullTerminatedAscii(header, 345, MAX_USTAR_PREFIX_BYTES);
 
     if (Number.isNaN(size) || size < 0 || offset + size > tarBuffer.length) {
@@ -472,8 +430,8 @@ export function collectPluginFiles(pluginDir: string): TarFileInput[] {
   const collected: TarFileInput[] = [];
 
   function walk(currentDir: string): void {
-    const entries = readdirSync(currentDir, { withFileTypes: true }).sort(
-      (a, b) => comparePosixPaths(a.name, b.name),
+    const entries = readdirSync(currentDir, { withFileTypes: true }).sort((a, b) =>
+      comparePosixPaths(a.name, b.name),
     );
 
     for (const entry of entries) {
@@ -494,7 +452,7 @@ export function collectPluginFiles(pluginDir: string): TarFileInput[] {
         continue;
       }
 
-      const posixPath = relative(root, fullPath).split(sep).join('/');
+      const posixPath = relative(root, fullPath).split(sep).join("/");
       collected.push({
         posixPath,
         content: readFileSync(fullPath),
@@ -512,8 +470,8 @@ function writeBufferAtomic(targetPath: string, payload: Buffer | string): void {
   mkdirSync(dir, { recursive: true });
   const tempPath = `${targetPath}.tmp-${process.pid}-${Date.now()}`;
   try {
-    if (typeof payload === 'string') {
-      writeFileSync(tempPath, payload, 'utf8');
+    if (typeof payload === "string") {
+      writeFileSync(tempPath, payload, "utf8");
     } else {
       writeFileSync(tempPath, payload);
     }
@@ -544,7 +502,7 @@ export function updateCatalogFile(
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(resolvedPath, 'utf8'));
+    parsed = JSON.parse(readFileSync(resolvedPath, "utf8"));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(`Invalid JSON in catalog ${resolvedPath}: ${message}`);
@@ -553,8 +511,8 @@ export function updateCatalogFile(
   let list: unknown[];
   if (Array.isArray(parsed)) {
     list = parsed;
-  } else if (isPlainRecord(parsed) && Array.isArray(parsed['plugins'])) {
-    list = parsed['plugins'];
+  } else if (isPlainRecord(parsed) && Array.isArray(parsed["plugins"])) {
+    list = parsed["plugins"];
   } else {
     throw new Error(
       `Catalog JSON must be an array or an object with a "plugins" array: ${resolvedPath}`,
@@ -562,21 +520,18 @@ export function updateCatalogFile(
   }
 
   const target = list.find(
-    (item): item is Record<string, unknown> =>
-      isPlainRecord(item) && item['id'] === pluginId,
+    (item): item is Record<string, unknown> => isPlainRecord(item) && item["id"] === pluginId,
   );
   if (!target) {
-    throw new Error(
-      `Plugin "${pluginId}" not found in catalog file: ${resolvedPath}`,
-    );
+    throw new Error(`Plugin "${pluginId}" not found in catalog file: ${resolvedPath}`);
   }
 
-  target['version'] = metadata.version;
-  target['sha256'] = metadata.sha256;
-  target['bytes'] = metadata.bytes;
-  target['status'] = 'verified';
-  if (metadata.engines && typeof metadata.engines['prismux'] === 'string') {
-    target['engines'] = { prismux: metadata.engines['prismux'] };
+  target["version"] = metadata.version;
+  target["sha256"] = metadata.sha256;
+  target["bytes"] = metadata.bytes;
+  target["status"] = "verified";
+  if (metadata.engines && typeof metadata.engines["prismux"] === "string") {
+    target["engines"] = { prismux: metadata.engines["prismux"] };
   }
 
   writeBufferAtomic(resolvedPath, `${JSON.stringify(parsed, null, 2)}\n`);
@@ -615,7 +570,7 @@ export function packPlugin(options: PackPluginOptions): PackPluginResult {
   }
 
   const { packageJson, manifest } = validatePluginMetadata(pluginDir);
-  const outDir = resolve(options.outDir ?? join(process.cwd(), '.work', 'plugin-dist'));
+  const outDir = resolve(options.outDir ?? join(process.cwd(), ".work", "plugin-dist"));
 
   const files = collectPluginFiles(pluginDir);
   if (files.length === 0) {
@@ -629,22 +584,21 @@ export function packPlugin(options: PackPluginOptions): PackPluginResult {
   const roundtripTar = gunzipSync(gzippedBuffer);
   if (Buffer.compare(roundtripTar, tarBuffer) !== 0) {
     throw new Error(
-      'Gzip roundtrip verification failed: gunzip output does not match original tar bytes',
+      "Gzip roundtrip verification failed: gunzip output does not match original tar bytes",
     );
   }
 
   const archiveFilename = formatPluginArchiveFilename(manifest.id, manifest.version);
-  const checksumFilename = archiveFilename.replace(/\.wb-plugin$/, '.sha256');
+  const checksumFilename = archiveFilename.replace(/\.wb-plugin$/, ".sha256");
   const archivePath = resolve(outDir, archiveFilename);
-  const checksumPath =
-    options.emitChecksum === false ? null : resolve(outDir, checksumFilename);
+  const checksumPath = options.emitChecksum === false ? null : resolve(outDir, checksumFilename);
 
   const relArchive = relative(outDir, archivePath);
-  if (relArchive.startsWith('..') || isAbsolute(relArchive)) {
+  if (relArchive.startsWith("..") || isAbsolute(relArchive)) {
     throw new Error(`Output archive path escapes output directory: ${archivePath}`);
   }
 
-  const sha256 = createHash('sha256').update(gzippedBuffer).digest('hex');
+  const sha256 = createHash("sha256").update(gzippedBuffer).digest("hex");
 
   writeBufferAtomic(archivePath, gzippedBuffer);
   if (checksumPath !== null) {
@@ -677,15 +631,15 @@ export function packPlugin(options: PackPluginOptions): PackPluginResult {
 
 export function getPackPluginUsage(): string {
   return [
-    'Usage: node scripts/pack-plugin.ts --plugin <dir> [options]',
-    '',
-    'Options:',
-    '  --plugin <dir>           Plugin source directory containing package.json & plugin.manifest.json',
-    '  --out <dir>              Output directory (default: .work/plugin-dist)',
-    '  --update-catalog <path>  Atomically update matching entry in catalog JSON',
-    '  --json                   Emit result as JSON',
-    '  -h, --help               Show this help message',
-  ].join('\n');
+    "Usage: node scripts/pack-plugin.ts --plugin <dir> [options]",
+    "",
+    "Options:",
+    "  --plugin <dir>           Plugin source directory containing package.json & plugin.manifest.json",
+    "  --out <dir>              Output directory (default: .work/plugin-dist)",
+    "  --update-catalog <path>  Atomically update matching entry in catalog JSON",
+    "  --json                   Emit result as JSON",
+    "  -h, --help               Show this help message",
+  ].join("\n");
 }
 
 export function parsePackPluginArgs(argv: readonly string[]): {
@@ -696,11 +650,11 @@ export function parsePackPluginArgs(argv: readonly string[]): {
   const { values } = parseArgs({
     args: [...argv],
     options: {
-      plugin: { type: 'string' },
-      out: { type: 'string' },
-      'update-catalog': { type: 'string' },
-      json: { type: 'boolean', default: false },
-      help: { type: 'boolean', short: 'h', default: false },
+      plugin: { type: "string" },
+      out: { type: "string" },
+      "update-catalog": { type: "string" },
+      json: { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
     },
     strict: true,
     allowPositionals: false,
@@ -710,7 +664,7 @@ export function parsePackPluginArgs(argv: readonly string[]): {
     return {
       help: true,
       json: values.json,
-      options: { pluginDir: values.plugin ?? '' },
+      options: { pluginDir: values.plugin ?? "" },
     };
   }
 
@@ -724,7 +678,7 @@ export function parsePackPluginArgs(argv: readonly string[]): {
     options: {
       pluginDir: values.plugin,
       outDir: values.out,
-      updateCatalogPath: values['update-catalog'],
+      updateCatalogPath: values["update-catalog"],
     },
   };
 }
@@ -772,7 +726,7 @@ function isDirectExecution(metaUrl: string): boolean {
   try {
     const scriptPath = realpathSync(fileURLToPath(metaUrl));
     const entryPath = realpathSync(resolve(entryArg));
-    return process.platform === 'win32'
+    return process.platform === "win32"
       ? scriptPath.toLowerCase() === entryPath.toLowerCase()
       : scriptPath === entryPath;
   } catch {

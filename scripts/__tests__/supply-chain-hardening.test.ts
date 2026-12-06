@@ -18,7 +18,10 @@ import {
 const { after, describe, it } = NodeTest;
 const assert = NodeAssert;
 
-const REPO_ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "../..");
+const REPO_ROOT = NodePath.resolve(
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+  "../..",
+);
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
@@ -142,9 +145,17 @@ describe("P2-4 install.sh and install.ps1 hardening", () => {
   it("install.ps1 enforces prismux/~/.prismux, HTTPS-only, TLS 1.2 + TLS 1.3, mandatory SHA256SUMS, and ZipFile Zip-Slip validation (no Expand-Archive)", () => {
     const ps1 = NodeFS.readFileSync(NodePath.join(REPO_ROOT, "scripts/install.ps1"), "utf8");
 
-    assert.doesNotMatch(ps1, /https?:\/\/prismux\.app\b/i, "Legacy prismux.app URL must be removed");
+    assert.doesNotMatch(
+      ps1,
+      /https?:\/\/prismux\.app\b/i,
+      "Legacy prismux.app URL must be removed",
+    );
     assert.doesNotMatch(ps1, /~\\\.t3\b/, "Legacy ~\\.t3 directory must be removed");
-    assert.doesNotMatch(ps1, /\bExpand-Archive\b/, "Unsafe Expand-Archive must be replaced by ZipFile");
+    assert.doesNotMatch(
+      ps1,
+      /\bExpand-Archive\b/,
+      "Unsafe Expand-Archive must be replaced by ZipFile",
+    );
     assert.match(ps1, /\[Net\.SecurityProtocolType\]::Tls12/);
     assert.match(ps1, /Tls13/);
     assert.match(ps1, /PRISMUX_RELEASE_BASE_URL must use https:\/\//);
@@ -157,7 +168,13 @@ describe("P2-4 install.sh and install.ps1 hardening", () => {
       const tempRoot = makeTempDir("prismux-ps1-https-");
       const res = NodeChildProcess.spawnSync(
         "powershell.exe",
-        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", NodePath.join(REPO_ROOT, "scripts/install.ps1")],
+        [
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          NodePath.join(REPO_ROOT, "scripts/install.ps1"),
+        ],
         {
           encoding: "utf8",
           env: {
@@ -169,7 +186,11 @@ describe("P2-4 install.sh and install.ps1 hardening", () => {
           },
         },
       );
-      assert.notEqual(res.status, 0, "install.ps1 must fail on plain http:// PRISMUX_RELEASE_BASE_URL");
+      assert.notEqual(
+        res.status,
+        0,
+        "install.ps1 must fail on plain http:// PRISMUX_RELEASE_BASE_URL",
+      );
       assert.match(`${res.stdout}\n${res.stderr}`, /must use https:\/\//i);
 
       // Verify the ZipFile Zip-Slip guard logic rejects an archive containing "../evil.txt"

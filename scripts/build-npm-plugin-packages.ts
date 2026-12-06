@@ -1,17 +1,10 @@
-import { createHash } from 'node:crypto';
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
-import { OFFICIAL_PLUGIN_IDS, readRepoVersion } from './build-release-packages.ts';
-import { formatPluginArchiveFilename } from './pack-plugin.ts';
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { OFFICIAL_PLUGIN_IDS, readRepoVersion } from "./build-release-packages.ts";
+import { formatPluginArchiveFilename } from "./pack-plugin.ts";
 
 export interface BuildNpmPackagesOptions {
   repoRoot?: string;
@@ -31,7 +24,7 @@ export interface BuiltNpmPluginPackage {
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function normalizeNpmScope(rawScope?: string): string | undefined {
@@ -42,7 +35,7 @@ export function normalizeNpmScope(rawScope?: string): string | undefined {
   if (trimmed.length === 0) {
     return undefined;
   }
-  return trimmed.startsWith('@') ? trimmed : `@${trimmed}`;
+  return trimmed.startsWith("@") ? trimmed : `@${trimmed}`;
 }
 
 export function formatNpmPluginPackageName(pluginId: string, scope?: string): string {
@@ -247,16 +240,14 @@ main();
 `;
 }
 
-export function buildNpmPluginPackages(
-  options: BuildNpmPackagesOptions,
-): BuiltNpmPluginPackage[] {
+export function buildNpmPluginPackages(options: BuildNpmPackagesOptions): BuiltNpmPluginPackage[] {
   const here = dirname(fileURLToPath(import.meta.url));
-  const repoRoot = resolve(options.repoRoot ?? resolve(here, '..'));
+  const repoRoot = resolve(options.repoRoot ?? resolve(here, ".."));
   const releaseDir = resolve(options.releaseDir);
   const outDir = resolve(options.outDir);
   const version = options.version ?? readRepoVersion(repoRoot);
   const normalizedScope = normalizeNpmScope(options.scope);
-  const rootLicensePath = join(repoRoot, 'LICENSE');
+  const rootLicensePath = join(repoRoot, "LICENSE");
 
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
@@ -264,15 +255,13 @@ export function buildNpmPluginPackages(
   const results: BuiltNpmPluginPackage[] = [];
 
   for (const id of OFFICIAL_PLUGIN_IDS) {
-    const srcPluginDir = join(repoRoot, 'plugins-official', `plugin-${id}`);
-    const srcPkg = JSON.parse(
-      readFileSync(join(srcPluginDir, 'package.json'), 'utf8'),
-    ) as unknown;
+    const srcPluginDir = join(repoRoot, "plugins-official", `plugin-${id}`);
+    const srcPkg = JSON.parse(readFileSync(join(srcPluginDir, "package.json"), "utf8")) as unknown;
     if (!isPlainRecord(srcPkg)) {
       throw new Error(`Invalid package.json in ${srcPluginDir}`);
     }
 
-    const manifestPath = join(srcPluginDir, 'plugin.manifest.json');
+    const manifestPath = join(srcPluginDir, "plugin.manifest.json");
     const canonicalArchive = formatPluginArchiveFilename(id, version);
     const legacyArchive = `${id}-${version}.wb-plugin`;
     const canonicalPath = join(releaseDir, canonicalArchive);
@@ -288,70 +277,64 @@ export function buildNpmPluginPackages(
     }
 
     const archiveBytes = readFileSync(archivePath);
-    const sha256 = createHash('sha256').update(archiveBytes).digest('hex');
+    const sha256 = createHash("sha256").update(archiveBytes).digest("hex");
 
     const packageName = formatNpmPluginPackageName(id, normalizedScope);
     const pkgOutDir = join(outDir, id);
-    const binDir = join(pkgOutDir, 'bin');
+    const binDir = join(pkgOutDir, "bin");
     mkdirSync(binDir, { recursive: true });
 
     cpSync(archivePath, join(pkgOutDir, archiveFilename));
-    cpSync(manifestPath, join(pkgOutDir, 'plugin.manifest.json'));
+    cpSync(manifestPath, join(pkgOutDir, "plugin.manifest.json"));
     if (existsSync(rootLicensePath)) {
-      cpSync(rootLicensePath, join(pkgOutDir, 'LICENSE'));
+      cpSync(rootLicensePath, join(pkgOutDir, "LICENSE"));
     } else {
       writeFileSync(
-        join(pkgOutDir, 'LICENSE'),
-        'MIT License\n\nCopyright (c) 2026 Fish-under-sea / Prismux Contributors\n',
-        'utf8',
+        join(pkgOutDir, "LICENSE"),
+        "MIT License\n\nCopyright (c) 2026 Fish-under-sea / Prismux Contributors\n",
+        "utf8",
       );
     }
 
-    const enginesRaw = isPlainRecord(srcPkg['engines']) ? srcPkg['engines'] : {};
+    const enginesRaw = isPlainRecord(srcPkg["engines"]) ? srcPkg["engines"] : {};
     const prismuxEngine =
-      typeof enginesRaw['prismux'] === 'string' && enginesRaw['prismux'].trim().length > 0
-        ? enginesRaw['prismux'].trim()
-        : '>=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0';
+      typeof enginesRaw["prismux"] === "string" && enginesRaw["prismux"].trim().length > 0
+        ? enginesRaw["prismux"].trim()
+        : ">=0.1.2-0 <2.0.0 || >=0.1.1-0 <2.0.0 || >=0.1.0-0 <2.0.0 || >=0.0.1-0 <0.1.0";
 
     const generatedPackageJson = {
       name: packageName,
       version,
-      type: 'module',
+      type: "module",
       description:
-        typeof srcPkg['description'] === 'string'
-          ? srcPkg['description']
+        typeof srcPkg["description"] === "string"
+          ? srcPkg["description"]
           : `Official optional ${id} plugin package for Prismux.`,
-      license: 'MIT',
-      keywords: ['prismux', 'prismux-plugin', id],
+      license: "MIT",
+      keywords: ["prismux", "prismux-plugin", id],
       repository: {
-        type: 'git',
-        url: 'git+https://github.com/Fish-under-sea/Prismux.git',
+        type: "git",
+        url: "git+https://github.com/Fish-under-sea/Prismux.git",
       },
-      homepage: 'https://github.com/Fish-under-sea/Prismux#readme',
+      homepage: "https://github.com/Fish-under-sea/Prismux#readme",
       bugs: {
-        url: 'https://github.com/Fish-under-sea/Prismux/issues',
+        url: "https://github.com/Fish-under-sea/Prismux/issues",
       },
       engines: {
         prismux: prismuxEngine,
-        node: '>=20.0.0',
+        node: ">=20.0.0",
       },
       bin: {
-        [`prismux-plugin-${id}`]: 'bin/install.mjs',
-        [`prismux-install-${id}`]: 'bin/install.mjs',
+        [`prismux-plugin-${id}`]: "bin/install.mjs",
+        [`prismux-install-${id}`]: "bin/install.mjs",
       },
-      files: [
-        'bin/',
-        'plugin.manifest.json',
-        archiveFilename,
-        'LICENSE',
-        'README.md',
-      ],
+      files: ["bin/", "plugin.manifest.json", archiveFilename, "LICENSE", "README.md"],
     };
 
     writeFileSync(
-      join(pkgOutDir, 'package.json'),
+      join(pkgOutDir, "package.json"),
       `${JSON.stringify(generatedPackageJson, null, 2)}\n`,
-      'utf8',
+      "utf8",
     );
 
     const binScript = generateInstallerBinScript({
@@ -361,32 +344,32 @@ export function buildNpmPluginPackages(
       archiveFilename,
       expectedSha256: sha256,
     });
-    writeFileSync(join(binDir, 'install.mjs'), binScript, {
-      encoding: 'utf8',
+    writeFileSync(join(binDir, "install.mjs"), binScript, {
+      encoding: "utf8",
       mode: 0o755,
     });
 
     const readmeLines = [
       `# ${packageName}`,
-      '',
+      "",
       `${generatedPackageJson.description}`,
-      '',
+      "",
       `- Version: \`${version}\``,
       `- Engine: \`prismux: ${prismuxEngine}\``,
       `- Archive: \`${archiveFilename}\``,
       `- SHA-256: \`${sha256}\``,
-      '- Zero install scripts (`preinstall` / `install` / `postinstall` are omitted).',
-      '',
-      '## Install',
-      '',
-      '```bash',
+      "- Zero install scripts (`preinstall` / `install` / `postinstall` are omitted).",
+      "",
+      "## Install",
+      "",
+      "```bash",
       `npx ${packageName}@${version}`,
-      '# or in portable mode (writes into ./data/plugins)',
+      "# or in portable mode (writes into ./data/plugins)",
       `npx ${packageName}@${version} --portable`,
-      '```',
-      '',
+      "```",
+      "",
     ];
-    writeFileSync(join(pkgOutDir, 'README.md'), readmeLines.join('\n'), 'utf8');
+    writeFileSync(join(pkgOutDir, "README.md"), readmeLines.join("\n"), "utf8");
 
     results.push({
       id,
@@ -404,18 +387,18 @@ export function buildNpmPluginPackages(
 function main(): void {
   const { values } = parseArgs({
     options: {
-      dir: { type: 'string' },
-      out: { type: 'string' },
-      scope: { type: 'string' },
-      version: { type: 'string' },
-      help: { type: 'boolean', short: 'h', default: false },
+      dir: { type: "string" },
+      out: { type: "string" },
+      scope: { type: "string" },
+      version: { type: "string" },
+      help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
   });
 
   if (values.help || !values.dir || !values.out) {
     console.log(
-      'Usage: node scripts/build-npm-plugin-packages.ts --dir <release-dir> --out <out-dir> [--scope @fish-under-sea] [--version <ver>]',
+      "Usage: node scripts/build-npm-plugin-packages.ts --dir <release-dir> --out <out-dir> [--scope @fish-under-sea] [--version <ver>]",
     );
     if (!values.help) {
       process.exitCode = 1;
@@ -438,8 +421,7 @@ function main(): void {
 }
 
 const isMainModule =
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMainModule) {
   main();

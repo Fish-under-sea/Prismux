@@ -305,9 +305,7 @@ function decodePackageOverrides(value: unknown): ReadonlyArray<PackageNoticeOver
   });
 }
 
-function decodeProprietaryCarveOuts(
-  value: unknown,
-): ReadonlyArray<ProprietaryCarveOutConfigEntry> {
+function decodeProprietaryCarveOuts(value: unknown): ReadonlyArray<ProprietaryCarveOutConfigEntry> {
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
     throw new Error('Third-party license config field "proprietaryCarveOuts" must be an array.');

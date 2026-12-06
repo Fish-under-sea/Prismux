@@ -7,7 +7,10 @@ import * as NodeURL from "node:url";
 const { describe, it } = NodeTest;
 const assert = NodeAssert;
 
-const REPO_ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "../..");
+const REPO_ROOT = NodePath.resolve(
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+  "../..",
+);
 
 const RUNTIME_SOURCE_ROOTS = ["apps", "packages", "plugins-official", "native"] as const;
 
@@ -81,7 +84,10 @@ describe("Wave 2 Compliance & Security Static Regression Suite (All 24 P0/P1/P2 
   it("P0-1..P0-6 + P1-5 + P1-9: runtime sources contain ZERO forbidden endpoints, harvesters, cloud tumors, or banned packages", () => {
     // P0-1: No Bing / Google unofficial reasoning translation endpoints
     assert.deepEqual(
-      findRuntimeMatches(runtimeFiles, /edge\.microsoft\.com\/translate|translate\.googleapis\.com/i),
+      findRuntimeMatches(
+        runtimeFiles,
+        /edge\.microsoft\.com\/translate|translate\.googleapis\.com/i,
+      ),
       [],
       "Forbidden unofficial Bing/Google translation endpoints must not exist in runtime source",
     );
@@ -192,7 +198,10 @@ describe("Wave 2 Compliance & Security Static Regression Suite (All 24 P0/P1/P2 
 
     // P1-9: No www.apple.com .usdz hotlinks or github.githubassets.com favicon hotlinks
     assert.deepEqual(
-      findRuntimeMatches(runtimeFiles, /www\.apple\.com\/.*\.usdz|github\.githubassets\.com\/favicons/i),
+      findRuntimeMatches(
+        runtimeFiles,
+        /www\.apple\.com\/.*\.usdz|github\.githubassets\.com\/favicons/i,
+      ),
       [],
       "Forbidden Apple .usdz and GitHub favicon remote hotlinks must be removed",
     );
@@ -289,7 +298,10 @@ describe("Wave 2 Compliance & Security Static Regression Suite (All 24 P0/P1/P2 
   it("P1-6, P1-7, P1-8, P2-2, P2-5, P2-6, P2-8: updater, installer, IPC, token broker, and Info.plist hardening", () => {
     // P2-2: No 7za.cmd / 7z.cmd PATH fallback in AppUpdater
     const appUpdaterTs = stripComments(
-      NodeFS.readFileSync(NodePath.join(REPO_ROOT, "apps/daemon/src/updater/AppUpdater.ts"), "utf8"),
+      NodeFS.readFileSync(
+        NodePath.join(REPO_ROOT, "apps/daemon/src/updater/AppUpdater.ts"),
+        "utf8",
+      ),
     );
     assert.doesNotMatch(appUpdaterTs, /7za\.cmd|7z\.cmd/);
 

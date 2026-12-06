@@ -1,22 +1,12 @@
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
-import { basename, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-export const OFFICIAL_PLUGIN_IDS = [
-  'qq',
-  'composer-mascots',
-] as const;
+export const OFFICIAL_PLUGIN_IDS = ["qq", "composer-mascots"] as const;
 
-export const RELEASE_CATALOG_FILENAME = 'prismux-plugins-official.json' as const;
+export const RELEASE_CATALOG_FILENAME = "prismux-plugins-official.json" as const;
 
 export function formatSoftwareSumsFilename(version: string): string {
   return `Prismux-${version}-SHA256SUMS.txt`;
@@ -27,24 +17,24 @@ export function formatPluginsSumsFilename(version: string): string {
 }
 
 const FORBIDDEN_STAGE_SEGMENTS = [
-  'plugins-official',
-  'plugin-qq',
-  'plugin-composer-mascots',
-  'plugin-pet',
-  'plugin-ssh',
+  "plugins-official",
+  "plugin-qq",
+  "plugin-composer-mascots",
+  "plugin-pet",
+  "plugin-ssh",
 ];
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function readRepoVersion(repoRoot: string): string {
-  const pkgPath = join(repoRoot, 'package.json');
-  const raw = JSON.parse(readFileSync(pkgPath, 'utf8')) as unknown;
-  if (!isPlainRecord(raw) || typeof raw['version'] !== 'string' || !raw['version'].trim()) {
+  const pkgPath = join(repoRoot, "package.json");
+  const raw = JSON.parse(readFileSync(pkgPath, "utf8")) as unknown;
+  if (!isPlainRecord(raw) || typeof raw["version"] !== "string" || !raw["version"].trim()) {
     throw new Error(`Missing valid "version" in ${pkgPath}`);
   }
-  return raw['version'].trim();
+  return raw["version"].trim();
 }
 
 /**
@@ -56,9 +46,9 @@ export function toWindowsProductVersion(semver: string): string {
   if (!match) {
     throw new Error(`Invalid SemVer for VIProductVersion conversion: "${semver}"`);
   }
-  const major = Number.parseInt(match[1] ?? '0', 10);
-  const minor = Number.parseInt(match[2] ?? '0', 10);
-  const patch = Number.parseInt(match[3] ?? '0', 10);
+  const major = Number.parseInt(match[1] ?? "0", 10);
+  const minor = Number.parseInt(match[2] ?? "0", 10);
+  const patch = Number.parseInt(match[3] ?? "0", 10);
   let build = 0;
   if (match[4]) {
     const numMatch = /(\d+)/.exec(match[4]);
@@ -73,71 +63,68 @@ export function toWindowsProductVersion(semver: string): string {
 
 export function resolveRustEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...baseEnv };
-  delete env['ELECTRON_RUN_AS_NODE'];
-  delete env['ELECTRON_NO_ATTACH_CONSOLE'];
+  delete env["ELECTRON_RUN_AS_NODE"];
+  delete env["ELECTRON_NO_ATTACH_CONSOLE"];
 
-  const fallbackRoot = 'D:\\Fish-code\\工具\\可复用工具集\\Rust\\1.99.1';
-  const fallbackRustup = join(fallbackRoot, 'rustup');
-  const fallbackCargo = join(fallbackRoot, 'cargo');
+  const fallbackRoot = "D:\\Fish-code\\工具\\可复用工具集\\Rust\\1.99.1";
+  const fallbackRustup = join(fallbackRoot, "rustup");
+  const fallbackCargo = join(fallbackRoot, "cargo");
 
-  if (!env['RUSTUP_HOME'] && existsSync(fallbackRustup)) {
-    env['RUSTUP_HOME'] = fallbackRustup;
+  if (!env["RUSTUP_HOME"] && existsSync(fallbackRustup)) {
+    env["RUSTUP_HOME"] = fallbackRustup;
   }
-  if (!env['CARGO_HOME'] && existsSync(fallbackCargo)) {
-    env['CARGO_HOME'] = fallbackCargo;
+  if (!env["CARGO_HOME"] && existsSync(fallbackCargo)) {
+    env["CARGO_HOME"] = fallbackCargo;
   }
-  if (env['CARGO_HOME']) {
-    const cargoBin = join(env['CARGO_HOME'], 'bin');
-    const currentPath = env['PATH'] ?? '';
+  if (env["CARGO_HOME"]) {
+    const cargoBin = join(env["CARGO_HOME"], "bin");
+    const currentPath = env["PATH"] ?? "";
     if (existsSync(cargoBin) && !currentPath.toLowerCase().includes(cargoBin.toLowerCase())) {
-      env['PATH'] = `${cargoBin};${currentPath}`;
+      env["PATH"] = `${cargoBin};${currentPath}`;
     }
   }
   return env;
 }
 
 export function resolveMakensisPath(env: NodeJS.ProcessEnv = process.env): string {
-  const configured = env['PRISMUX_MAKENSIS_PATH']?.trim();
+  const configured = env["PRISMUX_MAKENSIS_PATH"]?.trim();
   if (configured && existsSync(configured)) {
     return configured;
   }
-  const programFilesX86 = env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)';
-  const programFiles = env['ProgramFiles'] ?? 'C:\\Program Files';
+  const programFilesX86 = env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
+  const programFiles = env["ProgramFiles"] ?? "C:\\Program Files";
   const candidates = [
-    join(programFilesX86, 'NSIS', 'makensis.exe'),
-    join(programFiles, 'NSIS', 'makensis.exe'),
+    join(programFilesX86, "NSIS", "makensis.exe"),
+    join(programFiles, "NSIS", "makensis.exe"),
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
       return candidate;
     }
   }
-  return 'makensis';
+  return "makensis";
 }
 
 export function resolveSevenZipPath(): string {
-  const defaultPath = 'C:\\Program Files\\7-Zip\\7z.exe';
+  const defaultPath = "C:\\Program Files\\7-Zip\\7z.exe";
   if (existsSync(defaultPath)) {
     return defaultPath;
   }
-  return '7z';
+  return "7z";
 }
 
 export function sha256File(filePath: string): string {
-  return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+  return createHash("sha256").update(readFileSync(filePath)).digest("hex");
 }
 
 export function writeSha256File(artifactPath: string): string {
   const digest = sha256File(artifactPath);
   const name = basename(artifactPath);
-  writeFileSync(`${artifactPath}.sha256`, `${digest}  ${name}\n`, 'utf8');
+  writeFileSync(`${artifactPath}.sha256`, `${digest}  ${name}\n`, "utf8");
   return digest;
 }
 
-export function writeConsolidatedSha256File(
-  outPath: string,
-  filePaths: readonly string[],
-): string {
+export function writeConsolidatedSha256File(outPath: string, filePaths: readonly string[]): string {
   const lines: string[] = [];
   for (const filePath of filePaths) {
     if (!existsSync(filePath)) {
@@ -145,7 +132,7 @@ export function writeConsolidatedSha256File(
     }
     lines.push(`${sha256File(filePath)}  ${basename(filePath)}`);
   }
-  writeFileSync(outPath, `${lines.join('\n')}\n`, 'utf8');
+  writeFileSync(outPath, `${lines.join("\n")}\n`, "utf8");
   return outPath;
 }
 
@@ -156,14 +143,14 @@ export function cleanPreviousReleaseArtifacts(outDir: string): void {
   }
   for (const name of readdirSync(outDir)) {
     if (
-      name.endsWith('.exe') ||
-      name.endsWith('.zip') ||
-      name.endsWith('.wb-plugin') ||
-      name.endsWith('.sha256') ||
-      name === 'SHA256SUMS.txt' ||
-      name.endsWith('-SHA256SUMS.txt') ||
+      name.endsWith(".exe") ||
+      name.endsWith(".zip") ||
+      name.endsWith(".wb-plugin") ||
+      name.endsWith(".sha256") ||
+      name === "SHA256SUMS.txt" ||
+      name.endsWith("-SHA256SUMS.txt") ||
       name === RELEASE_CATALOG_FILENAME ||
-      name === 'official.json'
+      name === "official.json"
     ) {
       rmSync(join(outDir, name), { force: true });
     }
@@ -177,7 +164,7 @@ export function assertStageContainsNoOfficialPlugins(stageDir: string): void {
       const lower = entry.name.toLowerCase();
       if (
         FORBIDDEN_STAGE_SEGMENTS.some((seg) => lower.includes(seg)) ||
-        lower.endsWith('.wb-plugin')
+        lower.endsWith(".wb-plugin")
       ) {
         throw new Error(
           `Release minimal core stage must NOT include official plugins: found "${fullPath}"`,
@@ -192,10 +179,10 @@ export function assertStageContainsNoOfficialPlugins(stageDir: string): void {
 }
 
 export function verifyArchiveWithSevenZip(sevenZipPath: string, archivePath: string): void {
-  const output = execFileSync(sevenZipPath, ['t', archivePath], {
-    encoding: 'utf8',
+  const output = execFileSync(sevenZipPath, ["t", archivePath], {
+    encoding: "utf8",
   });
-  if (!output.includes('Everything is Ok')) {
+  if (!output.includes("Everything is Ok")) {
     throw new Error(`7z verification failed (missing "Everything is Ok") for ${archivePath}`);
   }
   const filesMatch = /Files:\s*(\d+)/.exec(output);
@@ -205,11 +192,10 @@ export function verifyArchiveWithSevenZip(sevenZipPath: string, archivePath: str
 }
 
 const isMainModule =
-  process.argv[1] !== undefined &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isMainModule) {
   console.log(
-    'scripts/build-release-packages.ts provides shared release utilities for the Electron 44 pipeline. Run `node scripts/release-all.ts` (or `pnpm release:build`) to build release packages.',
+    "scripts/build-release-packages.ts provides shared release utilities for the Electron 44 pipeline. Run `node scripts/release-all.ts` (or `pnpm release:build`) to build release packages.",
   );
 }

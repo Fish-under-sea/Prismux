@@ -75,8 +75,7 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
     // Keep different installations and builds separate without reading or copying their source files.
     const prepared = NodePath.join(resources, "server-compile-cache");
     const manifestPath = NodePath.join(prepared, "manifest.json");
-    if (process.env.APPIMAGE && !NodeFS.existsSync(manifestPath))
-      return false;
+    if (process.env.APPIMAGE && !NodeFS.existsSync(manifestPath)) return false;
     // Include archive file stats, Electron version, and (on non-Windows) manifest.json bytes in
     // the cache directory identity so in-place upgrades to the same install path never collide
     // with stale V8 compile-cache files from a previous release (0xFFFF7003).
@@ -159,9 +158,7 @@ export function enablePreparedServerCache(entry: string, cacheRoot: string): boo
     // CodeDeserializer aborts natively (0xFFFF7003 / 4294930435) on relocated large ESM chunks.
     // Same-path runtime compile cache generated locally on first launch is safe and fast.
     const seeded =
-      process.platform === "win32"
-        ? false
-        : seedPreparedCache(prepared, active, runtimeIdentity());
+      process.platform === "win32" ? false : seedPreparedCache(prepared, active, runtimeIdentity());
     if (seeded) Reflect.set(globalThis, Symbol.for("prismux.preparedServerCache"), true);
     return true;
   } catch {

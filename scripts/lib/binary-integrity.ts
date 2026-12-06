@@ -103,7 +103,10 @@ export function constantTimeSha256Equals(actualHex: string, expectedHex: string)
   return left.length === right.length && NodeCrypto.timingSafeEqual(left, right);
 }
 
-export function computeFileSha256(filePath: string): { readonly sha256: string; readonly bytes: number } {
+export function computeFileSha256(filePath: string): {
+  readonly sha256: string;
+  readonly bytes: number;
+} {
   if (!NodeFS.existsSync(filePath)) {
     throw new BinaryIntegrityError({
       code: "MISSING_FILE",
@@ -155,11 +158,18 @@ export function verifyFileSha256(
 export function verifyPinnedRepoBinaries(
   repoRoot: string,
 ): ReadonlyArray<{ readonly relPath: string; readonly sha256: string; readonly bytes: number }> {
-  const results: Array<{ readonly relPath: string; readonly sha256: string; readonly bytes: number }> =
-    [];
+  const results: Array<{
+    readonly relPath: string;
+    readonly sha256: string;
+    readonly bytes: number;
+  }> = [];
   for (const [relPath, entry] of Object.entries(BINARY_SHA256_MANIFEST.repoAssets)) {
     const fullPath = NodePath.resolve(repoRoot, relPath);
-    const verified = verifyFileSha256(fullPath, [entry.sha256], `${entry.description} [${relPath}]`);
+    const verified = verifyFileSha256(
+      fullPath,
+      [entry.sha256],
+      `${entry.description} [${relPath}]`,
+    );
     results.push({ relPath, sha256: verified.sha256, bytes: verified.bytes });
   }
   return results;

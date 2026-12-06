@@ -13,13 +13,23 @@ import {
 const { describe, it } = NodeTest;
 const assert = NodeAssert;
 
-const REPO_ROOT = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "../..");
+const REPO_ROOT = NodePath.resolve(
+  NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+  "../..",
+);
 
 describe("third-party-license-gate", () => {
   it("verifies every local noticeFile path in third-party-licenses.config.json exists with zero dead apps/mobile/* paths", () => {
     const audit = auditLicenseConfigFile(REPO_ROOT);
-    assert.ok(audit.checkedPaths.length >= 5, "Expected at least 5 configured local noticeFile paths");
-    assert.deepEqual(audit.mobilePathRefs, [], `Found dead apps/mobile/* notice paths: ${audit.mobilePathRefs.join(", ")}`);
+    assert.ok(
+      audit.checkedPaths.length >= 5,
+      "Expected at least 5 configured local noticeFile paths",
+    );
+    assert.deepEqual(
+      audit.mobilePathRefs,
+      [],
+      `Found dead apps/mobile/* notice paths: ${audit.mobilePathRefs.join(", ")}`,
+    );
     assert.deepEqual(
       audit.missingPaths,
       [],
@@ -28,8 +38,14 @@ describe("third-party-license-gate", () => {
     const anthropicCarveOut = audit.proprietaryCarveOuts.find(
       (entry) => entry.name === "@anthropic-ai/claude-agent-sdk",
     );
-    assert.ok(anthropicCarveOut, "third-party-licenses.config.json must declare @anthropic-ai/claude-agent-sdk proprietaryCarveOut");
-    assert.match(anthropicCarveOut.legalTermsUrl, /code\.claude\.com\/docs\/en\/legal-and-compliance/);
+    assert.ok(
+      anthropicCarveOut,
+      "third-party-licenses.config.json must declare @anthropic-ai/claude-agent-sdk proprietaryCarveOut",
+    );
+    assert.match(
+      anthropicCarveOut.legalTermsUrl,
+      /code\.claude\.com\/docs\/en\/legal-and-compliance/,
+    );
     assert.match(anthropicCarveOut.copyright, /Anthropic PBC/);
   });
 
@@ -238,13 +254,18 @@ describe("third-party-license-gate", () => {
 
   it("scans live workspace apps/*/package.json and packages/*/package.json production dependencies for blacklisted licenses", () => {
     const report = scanWorkspaceRuntimeLicenses(REPO_ROOT);
-    assert.ok(report.scannedManifests.length >= 4, "Expected to scan apps/* and packages/* manifests");
+    assert.ok(
+      report.scannedManifests.length >= 4,
+      "Expected to scan apps/* and packages/* manifests",
+    );
     assert.ok(report.scannedPackages > 0, "Expected to scan resolved production packages");
     assert.deepEqual(
       report.violations,
       [],
       `Detected forbidden runtime license/package violations:\n${report.violations
-        .map((v) => `- ${v.packageName}@${v.version} [${v.license}] in ${v.declaredIn}: ${v.reason}`)
+        .map(
+          (v) => `- ${v.packageName}@${v.version} [${v.license}] in ${v.declaredIn}: ${v.reason}`,
+        )
         .join("\n")}`,
     );
   });
