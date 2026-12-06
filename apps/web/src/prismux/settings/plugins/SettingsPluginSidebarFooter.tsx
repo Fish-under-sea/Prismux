@@ -5,6 +5,7 @@ import { ChevronRightIcon, PuzzleIcon } from "lucide-react";
 import { cn } from "../../../lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../../components/ui/tooltip";
 import { useOptionalPrismuxRuntime } from "../../PrismuxRuntimeProvider";
+import { useChiefAvatarSrc } from "../../ChiefSecretaryAvatar";
 import { resolvePrismuxLogoSrc } from "../../PrismuxBootSplash";
 
 export const PRISMUX_PLUGINS_CHANGED_EVENT = "prismux:plugins-changed";
@@ -140,6 +141,8 @@ export function SettingsPluginSidebarFooter({
     entriesOverride ?? [],
   );
   const [summaries, setSummaries] = useState<Readonly<Record<string, PluginLiveSummary>>>({});
+  const chiefAvatar = useChiefAvatarSrc();
+  const [failedAvatarSrc, setFailedAvatarSrc] = useState<string | null>(null);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- subscribes to daemon installed-plugin registry & live plugin-change events
   useEffect(() => {
@@ -195,7 +198,8 @@ export function SettingsPluginSidebarFooter({
     return null;
   }
 
-  const logoSrc = resolvePrismuxLogoSrc();
+  const fallbackLogoSrc = resolvePrismuxLogoSrc();
+  const logoSrc = failedAvatarSrc === chiefAvatar.src ? fallbackLogoSrc : chiefAvatar.src;
 
   return (
     <div
@@ -271,6 +275,15 @@ export function SettingsPluginSidebarFooter({
                   <img
                     src={logoSrc}
                     alt={entry.title}
+                    data-pmx-qqbot-synced-avatar="true"
+                    data-pmx-chief-avatar-custom={
+                      chiefAvatar.isCustom && failedAvatarSrc !== chiefAvatar.src ? "1" : "0"
+                    }
+                    onError={() => {
+                      if (logoSrc !== fallbackLogoSrc) {
+                        setFailedAvatarSrc(chiefAvatar.src);
+                      }
+                    }}
                     className="size-7 rounded-full object-cover select-none"
                     draggable={false}
                   />

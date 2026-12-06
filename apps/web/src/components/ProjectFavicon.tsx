@@ -10,8 +10,8 @@ import { useAtomValue } from "@effect/atom-react";
 import { projectFaviconUrlAtom } from "../state/assets";
 import { deriveProjectIdentity } from "../projectIdentity";
 import { projectIconColorClassName } from "../projectIconColors";
-import { PrismuxAppIcon } from "./PrismuxAppIcon";
 import { ProjectMonogram } from "./ProjectMonogram";
+import { ChiefSecretaryAvatar } from "../prismux/ChiefSecretaryAvatar";
 import { isChiefWorkspacePath } from "./sidebar/sidebarWorkspaceGrouping";
 import { cn } from "~/lib/utils";
 
@@ -42,8 +42,10 @@ export function ProjectFavicon(input: {
   const { project } = input;
   if (isChiefWorkspacePath(project.workspaceRoot)) {
     return (
-      <PrismuxAppIcon
-        className={cn("size-3.5 shrink-0 rounded-[25%] object-contain", input.className)}
+      <ChiefSecretaryAvatar
+        size={14}
+        alt={project.title || "主秘书工作区"}
+        className={cn("size-3.5 shrink-0", input.className)}
       />
     );
   }

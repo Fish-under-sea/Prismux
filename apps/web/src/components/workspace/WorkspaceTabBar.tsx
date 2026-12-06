@@ -44,6 +44,8 @@ import { isElectron } from "../../env";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { AgentBrandLogo } from "../../prismux/agentBrand";
+import { ChiefSecretaryAvatar, isChiefSessionTab } from "../../prismux/ChiefSecretaryAvatar";
+import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
 import { OverviewPanelIcon } from "../../prismux/PrismuxWallpaperBridge";
 import { prefetchThreadSnapshot } from "../../state/threads";
 import {
@@ -326,6 +328,7 @@ export interface WorkspaceTabBarProps {
   readonly pane: WorkspacePane;
   readonly tabs: ReadonlyArray<WorkspaceTab>;
   readonly tabGroups?: Readonly<Record<string, WorkspaceTabGroup>> | undefined;
+  readonly chiefThreadIds?: ReadonlySet<string> | undefined;
   readonly isFocused: boolean;
   readonly paneCount: number;
   readonly otherPaneIds: ReadonlyArray<string>;
@@ -392,7 +395,13 @@ export interface WorkspaceTabBarProps {
   readonly onOpenTabInGroup?: ((groupId: string, paneId: string) => void) | undefined;
 }
 
-function renderTabLeadingIcon(tab: WorkspaceTab): ReactNode {
+function renderTabLeadingIcon(
+  tab: WorkspaceTab,
+  chiefContext?: {
+    readonly chiefServerThreadId?: string | null | undefined;
+    readonly chiefThreadIds?: ReadonlySet<string> | undefined;
+  },
+): ReactNode {
   switch (tab.kind) {
     case "terminal":
       return <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
@@ -419,6 +428,15 @@ function renderTabLeadingIcon(tab: WorkspaceTab): ReactNode {
     case "thread":
     case "draft":
     case "agent":
+      if (
+        isChiefSessionTab(
+          tab,
+          chiefContext?.chiefServerThreadId,
+          chiefContext?.chiefThreadIds,
+        )
+      ) {
+        return <ChiefSecretaryAvatar size={15} alt={tab.title || "主秘书会话"} />;
+      }
       return tab.providerId ? (
         <AgentBrandLogo provider={tab.providerId} size={13} className="shrink-0" />
       ) : (
@@ -430,6 +448,10 @@ function renderTabLeadingIcon(tab: WorkspaceTab): ReactNode {
 interface TabGroupManagePopoverContentProps {
   readonly group: WorkspaceTabGroup;
   readonly groupTabs: ReadonlyArray<WorkspaceTab>;
+  readonly chiefContext?: {
+    readonly chiefServerThreadId?: string | null | undefined;
+    readonly chiefThreadIds?: ReadonlySet<string> | undefined;
+  };
   readonly activeTabId: string | null;
   readonly surfaceMode: TabGroupSurfaceMode;
   readonly onUpdateGroup: (
@@ -449,6 +471,7 @@ function TabGroupManagePopoverContent(props: TabGroupManagePopoverContentProps) 
   const {
     group,
     groupTabs,
+    chiefContext,
     activeTabId,
     surfaceMode,
     onUpdateGroup,
@@ -570,7 +593,7 @@ function TabGroupManagePopoverContent(props: TabGroupManagePopoverContentProps) 
                   }}
                   className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                 >
-                  {renderTabLeadingIcon(memberTab)}
+                  {renderTabLeadingIcon(memberTab, chiefContext)}
                   <span className="min-w-0 flex-1 truncate">{memberTab.title}</span>
                 </button>
                 <button
@@ -668,10 +691,12 @@ function TabGroupManagePopoverContent(props: TabGroupManagePopoverContentProps) 
 }
 
 export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTabBarProps) {
+  const runtime = useOptionalPrismuxRuntime();
   const {
     pane,
     tabs,
     tabGroups = EMPTY_TAB_GROUPS,
+    chiefThreadIds,
     isFocused,
     paneCount,
     otherPaneIds,
@@ -1816,7 +1841,10 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
           />
         ) : null}
 
-        {renderTabLeadingIcon(tab)}
+        {renderTabLeadingIcon(tab, {
+          chiefServerThreadId: runtime?.chiefSlot.serverThreadId,
+          chiefThreadIds,
+        })}
         <Tooltip>
           <TooltipTrigger
             render={<span className="min-w-0 flex-1 truncate text-xs font-medium leading-none" />}
@@ -2250,7 +2278,10 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                             key={previewTab.id}
                             className="flex size-4 items-center justify-center rounded-full bg-background/85 ring-1 ring-border/60 dark:bg-card/90"
                           >
-                            {renderTabLeadingIcon(previewTab)}
+                            {renderTabLeadingIcon(previewTab, {
+                              chiefServerThreadId: runtime?.chiefSlot.serverThreadId,
+                              chiefThreadIds,
+                            })}
                           </span>
                         ))}
                       </span>
@@ -2375,6 +2406,10 @@ export const WorkspaceTabBar = memo(function WorkspaceTabBar(props: WorkspaceTab
                 <TabGroupManagePopoverContent
                   group={activeGroupPopoverGroup}
                   groupTabs={activeGroupPopoverTabs}
+                  chiefContext={{
+                    chiefServerThreadId: runtime?.chiefSlot.serverThreadId,
+                    chiefThreadIds,
+                  }}
                   activeTabId={pane.activeTabId}
                   surfaceMode={surfaceMode}
                   onUpdateGroup={(patch) => handleUpdateTabGroup(activeGroupPopoverGroup.id, patch)}

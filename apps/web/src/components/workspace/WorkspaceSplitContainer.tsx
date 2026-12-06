@@ -132,6 +132,7 @@ import {
   type SplitPaneEdges,
 } from "./splitAnything.logic";
 import { mountThreadStateAtom } from "../../state/threads";
+import { isChiefWorkspaceProject } from "../sidebar/sidebarWorkspaceGrouping";
 import { WorkspaceTabBar } from "./WorkspaceTabBar";
 import {
   PrismuxStageFrame,
@@ -1136,6 +1137,25 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
     }
     return map;
   }, [projects]);
+
+  const chiefThreadIds = useMemo(() => {
+    const chiefProjectKeys = new Set<string>();
+    for (const project of projects) {
+      if (isChiefWorkspaceProject(project)) {
+        chiefProjectKeys.add(`${project.environmentId}:${project.id}`);
+      }
+    }
+    const ids = new Set<string>();
+    for (const thread of visibleThreads) {
+      if (
+        thread.id.startsWith("chief-main-") ||
+        chiefProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)
+      ) {
+        ids.add(thread.id);
+      }
+    }
+    return ids;
+  }, [projects, visibleThreads]);
 
   const historyThreads = useMemo<ReadonlyArray<QuickLaunchHistoryThread>>(() => {
     return [...visibleThreads]
@@ -2635,6 +2655,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       openTabs: openTabsList,
       historyThreads,
       agents: quickLaunchAgents,
+      chiefThreadIds,
       onActivateOpenTab: handleActivateTab,
       onOpenHistoryThread: handleOpenHistoryThread,
       onLaunchAgent: (agent: QuickLaunchAgentOption, targetPaneId: string) => {
@@ -2648,6 +2669,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
       },
     }),
     [
+      chiefThreadIds,
       handleActivateTab,
       handleLaunchAgentInSplit,
       handleOpenHistoryThread,
@@ -2826,6 +2848,7 @@ export const WorkspaceSplitContainer = memo(function WorkspaceSplitContainer(
             pane={pane}
             tabs={paneTabs}
             tabGroups={tabGroups}
+            chiefThreadIds={chiefThreadIds}
             isFocused={isFocused}
             paneCount={paneCount}
             otherPaneIds={otherPaneIds}

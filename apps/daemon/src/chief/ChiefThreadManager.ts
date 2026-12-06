@@ -277,6 +277,7 @@ function cloneSlotState(state: ChiefThreadSlotState): ChiefThreadSlotState {
     workspacePath: state.workspacePath,
     activeProvider: state.activeProvider,
     secretaryName: state.secretaryName ?? DEFAULT_CHIEF_SECRETARY_NAME,
+    ...(state.avatarRevision !== undefined ? { avatarRevision: state.avatarRevision } : {}),
     agentsMdPath: state.agentsMdPath,
     ...(state.model !== undefined ? { model: state.model } : {}),
     ...(state.reasoningEffort !== undefined ? { reasoningEffort: state.reasoningEffort } : {}),
@@ -690,6 +691,28 @@ export class ChiefThreadManager {
     this.slot = nextSlot;
   }
 
+  setAvatarRevision(revision: string | undefined): ChiefThreadSlotState {
+    if (this.slot === undefined) {
+      throw new Error(
+        "ChiefThreadManager is not initialized. Call init() before updating avatar revision.",
+      );
+    }
+    const normalized =
+      typeof revision === "string" && revision.trim().length > 0 ? revision.trim() : undefined;
+    if (this.slot.avatarRevision === normalized) {
+      return cloneSlotState(this.slot);
+    }
+    const { avatarRevision: _oldAvatarRevision, ...baseSlot } = this.slot;
+    const nextSlot: ChiefThreadSlotState = {
+      ...baseSlot,
+      ...(normalized !== undefined ? { avatarRevision: normalized } : {}),
+      updatedAt: Date.now(),
+    };
+    this.persistSlotToDisk(nextSlot, this.dialMode);
+    this.slot = nextSlot;
+    return cloneSlotState(nextSlot);
+  }
+
   getAgentsMd(): ChiefAgentsMdResponse {
     const secretaryName = this.slot?.secretaryName ?? this.defaultSecretaryName;
     this.ensureChiefAgentsMd(secretaryName);
@@ -800,6 +823,9 @@ export class ChiefThreadManager {
       workspacePath: this.slot.workspacePath,
       activeProvider: nextProvider,
       secretaryName: nextSecretaryName,
+      ...(this.slot.avatarRevision !== undefined
+        ? { avatarRevision: this.slot.avatarRevision }
+        : {}),
       agentsMdPath: this.agentsMdPath,
       ...(normalizedModel !== undefined ? { model: normalizedModel } : {}),
       ...(normalizedEffort !== undefined ? { reasoningEffort: normalizedEffort } : {}),
@@ -990,6 +1016,9 @@ export class ChiefThreadManager {
         workspacePath,
         activeProvider,
         secretaryName,
+        ...(typeof parsed.avatarRevision === "string" && parsed.avatarRevision.trim().length > 0
+          ? { avatarRevision: parsed.avatarRevision.trim() }
+          : {}),
         agentsMdPath: this.agentsMdPath,
         ...(model !== undefined ? { model } : {}),
         ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),

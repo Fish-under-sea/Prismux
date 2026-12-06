@@ -29,6 +29,12 @@ import { createPortal } from "react-dom";
 import { cn } from "~/lib/utils";
 import { useDeviceSupportEnabled } from "~/state/device";
 import { AgentBrandLogo, formatAgentBrandName } from "../../prismux/agentBrand";
+import {
+  ChiefSecretaryAvatar,
+  isChiefSessionTab,
+  isChiefSessionThreadId,
+} from "../../prismux/ChiefSecretaryAvatar";
+import { useOptionalPrismuxRuntime } from "../../prismux/PrismuxRuntimeProvider";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { useSubmenuAimCone } from "../ui/submenuAimCone";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -47,6 +53,7 @@ export interface WorkspaceNewTabPopoverProps {
   readonly openTabs: ReadonlyArray<QuickLaunchOpenTabMatch>;
   readonly historyThreads: ReadonlyArray<QuickLaunchHistoryThread>;
   readonly agents: ReadonlyArray<QuickLaunchAgentOption>;
+  readonly chiefThreadIds?: ReadonlySet<string> | undefined;
   readonly canSplit?: boolean;
   readonly onActivateOpenTab: (paneId: string, tabId: string) => void;
   readonly onOpenHistoryThread: (thread: QuickLaunchHistoryThread, targetPaneId: string) => void;
@@ -73,7 +80,13 @@ function quickToolIcon(id: QuickLaunchToolId): ReactNode {
   }
 }
 
-function tabKindIcon(tab: WorkspaceTab): ReactNode {
+function tabKindIcon(
+  tab: WorkspaceTab,
+  chiefContext?: {
+    readonly chiefServerThreadId?: string | null | undefined;
+    readonly chiefThreadIds?: ReadonlySet<string> | undefined;
+  },
+): ReactNode {
   switch (tab.kind) {
     case "terminal":
       return <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />;
@@ -100,6 +113,15 @@ function tabKindIcon(tab: WorkspaceTab): ReactNode {
     case "thread":
     case "draft":
     case "agent":
+      if (
+        isChiefSessionTab(
+          tab,
+          chiefContext?.chiefServerThreadId,
+          chiefContext?.chiefThreadIds,
+        )
+      ) {
+        return <ChiefSecretaryAvatar size={15} alt={tab.title || "主秘书会话"} />;
+      }
       return tab.providerId ? (
         <AgentBrandLogo provider={tab.providerId} size={14} className="shrink-0" />
       ) : (
@@ -186,11 +208,13 @@ export function shouldPreservePopoverOnSubmenuDismiss(input: {
 export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
   props: WorkspaceNewTabPopoverProps,
 ) {
+  const runtime = useOptionalPrismuxRuntime();
   const {
     paneId,
     openTabs,
     historyThreads,
     agents,
+    chiefThreadIds,
     onActivateOpenTab,
     onOpenHistoryThread,
     onLaunchAgent,
@@ -633,7 +657,10 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
                       }}
                       className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/[0.08]"
                     >
-                      {tabKindIcon(tab)}
+                      {tabKindIcon(tab, {
+                        chiefServerThreadId: runtime?.chiefSlot.serverThreadId,
+                        chiefThreadIds,
+                      })}
                       <span className="min-w-0 flex-1 truncate">{tab.title}</span>
                       <span className="shrink-0 text-[10px] text-muted-foreground">切换</span>
                     </button>
@@ -706,7 +733,13 @@ export const WorkspaceNewTabPopover = memo(function WorkspaceNewTabPopover(
                       }}
                       className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-foreground outline-none transition-colors hover:bg-foreground/[0.07] focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/[0.08]"
                     >
-                      {thread.providerId ? (
+                      {isChiefSessionThreadId(
+                        thread.threadId,
+                        runtime?.chiefSlot.serverThreadId,
+                        chiefThreadIds,
+                      ) ? (
+                        <ChiefSecretaryAvatar size={15} alt={thread.title || "主秘书会话"} />
+                      ) : thread.providerId ? (
                         <AgentBrandLogo provider={thread.providerId} size={13} />
                       ) : (
                         <MessageSquareIcon
