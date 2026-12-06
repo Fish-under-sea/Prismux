@@ -162,6 +162,14 @@ export interface PluginChiefReplyGroupContext {
   readonly essenceHighlights?: readonly string[];
   readonly allowReadOnlyProgressQuery?: boolean;
   readonly mentionsBot?: boolean;
+  /** Host-verified owner QQ UIN (from plugin whitelist) so group sandbox knows the true owner identity. */
+  readonly ownerQqId?: string;
+  /** Strictly host-verified (`senderId === ownerQqId`) flag; NEVER set from untrusted user text. */
+  readonly ownerVerified?: boolean;
+  /** Recent group chat lines provided as read-only background context when owner issues a command in group. */
+  readonly recentGroupMessages?: readonly string[];
+  /** Optional summary of a quoted/replied-to message resolved by the QQ plugin. */
+  readonly quotedMessageSummary?: string;
   readonly anthropomorphismPreset?: "restrained_secretary" | "group_buddy" | "immersive_companion";
   readonly availableStickers?: ReadonlyArray<{
     readonly id: string;
@@ -217,12 +225,24 @@ export interface PluginChiefReplyRequest {
   readonly senderId?: string;
   readonly senderName?: string;
   readonly senderRole?: "owner" | "admin" | "member";
+  /**
+   * Strictly host-verified owner identity flag (`true` ONLY when plugin/daemon verified
+   * `senderId === configuredOwnerQqId` on a trusted channel; stripped to `false` for untrusted callers).
+   */
+  readonly ownerVerified?: boolean;
   readonly groupId?: string;
   readonly messageId?: string;
   readonly correlationId?: string;
   readonly intent?: string;
   readonly groupContext?: PluginChiefReplyGroupContext;
   readonly attachments?: ReadonlyArray<InboundMediaAttachment>;
+  /** Scope-filtered sticker catalog available for this turn (supports both private DM and group). */
+  readonly availableStickers?: ReadonlyArray<{
+    readonly id: string;
+    readonly emotion: string;
+    readonly scenes: readonly string[];
+    readonly caption: string;
+  }>;
 }
 
 export interface PluginChiefReplyResult {
@@ -240,17 +260,95 @@ export interface PluginChiefReplyResult {
   readonly error?: string;
 }
 
+export type QqOutboundDeliveryMode = "auto" | "text" | "forward" | "card";
+
+export interface PluginQqGroupMessageMeta {
+  readonly correlationId?: string;
+  readonly source?: string;
+  readonly segmented?: boolean;
+  readonly replyToMessageId?: string;
+  readonly atUserId?: string;
+  readonly deliveryMode?: QqOutboundDeliveryMode;
+  readonly forwardTitle?: string;
+  readonly ownerAuthorized?: boolean;
+  readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
+}
+
+export interface PluginQqPrivateMessageMeta {
+  readonly correlationId?: string;
+  readonly source?: string;
+  readonly segmented?: boolean;
+  readonly replyToMessageId?: string;
+  readonly deliveryMode?: QqOutboundDeliveryMode;
+  readonly forwardTitle?: string;
+  readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
+}
+
+export interface PluginQqNativeActionRequest {
+  readonly action:
+    | "get_group_list"
+    | "get_group_info"
+    | "get_group_member_list"
+    | "get_group_member_info"
+    | "get_group_msg_history"
+    | "get_msg"
+    | "get_forward_msg"
+    | "send_forward"
+    | "send_forward_msg"
+    | "send_poke"
+    | "react_emoji"
+    | "set_msg_emoji_like"
+    | "delete_msg"
+    | "set_essence_msg"
+    | "delete_essence_msg"
+    | "set_group_card"
+    | "set_group_ban"
+    | "set_group_whole_ban"
+    | "upload_group_file"
+    | "get_friend_list"
+    | "get_stranger_info";
+  readonly groupId?: string;
+  readonly userId?: string;
+  readonly messageId?: string;
+  readonly forwardId?: string;
+  readonly emojiId?: string;
+  readonly card?: string;
+  readonly text?: string;
+  readonly filePath?: string;
+  readonly fileName?: string;
+  readonly durationSec?: number;
+  readonly durationSeconds?: number;
+  readonly enable?: boolean;
+  readonly count?: number;
+  readonly title?: string;
+  readonly nodes?: ReadonlyArray<{
+    readonly senderName?: string;
+    readonly senderId?: string;
+    readonly text?: string;
+    readonly imagePath?: string;
+  }>;
+}
+
+export interface PluginQqNativeActionResult {
+  readonly ok: boolean;
+  readonly action?: string;
+  readonly unsupported?: boolean;
+  readonly data?: unknown;
+  readonly detail?: string;
+  readonly error?: string;
+}
+
 export interface PluginQqOutboundHandlers {
   readonly sendPrivateMessage: (
     userId: string,
     text: string,
-    meta?: {
-      readonly correlationId?: string;
-      readonly source?: string;
-      readonly segmented?: boolean;
-      readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
-    }
+    meta?: PluginQqPrivateMessageMeta
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
+  readonly sendGroupMessage?: (
+    groupId: string,
+    text: string,
+    meta?: PluginQqGroupMessageMeta
+  ) => Promise<{ readonly ok: boolean; readonly mode?: string; readonly error?: string }>;
   readonly sendGroupAnnouncement: (
     groupId: string,
     text: string,
@@ -261,6 +359,9 @@ export interface PluginQqOutboundHandlers {
     readonly noticeId?: string;
     readonly error?: string;
   }>;
+  readonly executeNativeAction?: (
+    request: PluginQqNativeActionRequest
+  ) => Promise<PluginQqNativeActionResult>;
   readonly getStatus?: () => {
     readonly connected: boolean;
     readonly ownerQqId?: string;
@@ -282,13 +383,14 @@ export interface PluginHostBridge {
   readonly sendQqPrivateMessage?: (
     userId: string,
     text: string,
-    meta?: {
-      readonly correlationId?: string;
-      readonly source?: string;
-      readonly segmented?: boolean;
-      readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
-    }
+    meta?: PluginQqPrivateMessageMeta
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
+  /** Pushes an owner-authorized message/forward/attachments to a whitelisted QQ group. */
+  readonly sendQqGroupMessage?: (
+    groupId: string,
+    text: string,
+    meta?: PluginQqGroupMessageMeta
+  ) => Promise<{ readonly ok: boolean; readonly mode?: string; readonly error?: string }>;
   /** Publishes an owner-authorized announcement to a whitelisted QQ group (never callable by group chat). */
   readonly sendQqGroupAnnouncement?: (
     groupId: string,
@@ -300,6 +402,10 @@ export interface PluginHostBridge {
     readonly noticeId?: string;
     readonly error?: string;
   }>;
+  /** Executes a whitelisted native OneBot v11 action on behalf of the owner Chief Secretary. */
+  readonly executeQqNativeAction?: (
+    request: PluginQqNativeActionRequest
+  ) => Promise<PluginQqNativeActionResult>;
   /** Registers active QQ plugin outbound handlers with the Daemon host (returns cleanup disposer). */
   readonly registerQqOutboundHandlers?: (handlers: PluginQqOutboundHandlers) => () => void;
   /** Dispatches a coding/factory thread through Daemon's dual-track Parameter Backdoor. */
