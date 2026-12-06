@@ -5,7 +5,7 @@ import {
   type OneBotForwardNodeSegment,
   type OneBotImplementation,
   type OneBotMessageSegment,
-  type OneBotWsBridge
+  type OneBotWsBridge,
 } from "./onebot.js";
 
 export interface OneBotResolvedMessageRecord {
@@ -93,7 +93,7 @@ export interface OneBotActionCaller {
   callAction<TData = unknown>(
     action: string,
     params?: Record<string, unknown>,
-    timeoutMs?: number
+    timeoutMs?: number,
   ): Promise<OneBotActionResponse<TData>>;
 }
 
@@ -102,7 +102,7 @@ const CORE_ONEBOT_ACTIONS = new Set([
   "send_group_msg",
   "get_msg",
   "get_group_list",
-  "get_login_info"
+  "get_login_info",
 ]);
 
 function normalizeSupportedActionList(raw: unknown): string[] {
@@ -111,8 +111,8 @@ function normalizeSupportedActionList(raw: unknown): string[] {
       new Set(
         raw
           .map((item) => (typeof item === "string" ? item.trim() : ""))
-          .filter((item) => item.length > 0)
-      )
+          .filter((item) => item.length > 0),
+      ),
     ).sort();
   }
   if (typeof raw === "object" && raw !== null) {
@@ -168,7 +168,9 @@ export class OneBotCapabilityAdapter {
     return this.supportedSet.has(action);
   }
 
-  async probe(bridge: OneBotActionCaller | OneBotWsBridge | null): Promise<OneBotCapabilitySnapshot> {
+  async probe(
+    bridge: OneBotActionCaller | OneBotWsBridge | null,
+  ): Promise<OneBotCapabilitySnapshot> {
     if (!bridge || !bridge.isConnected()) {
       return this.getSnapshot();
     }
@@ -190,7 +192,9 @@ export class OneBotCapabilityAdapter {
 
   getSnapshot(): OneBotCapabilitySnapshot {
     const can = (actions: readonly string[]): boolean =>
-      actions.some((a) => !this.blacklistedSet.has(a) && (!this.probed || this.supportedSet.has(a)));
+      actions.some(
+        (a) => !this.blacklistedSet.has(a) && (!this.probed || this.supportedSet.has(a)),
+      );
 
     return {
       probed: this.probed,
@@ -209,12 +213,17 @@ export class OneBotCapabilityAdapter {
         customFace: can(["fetch_custom_face", "send_custom_face"]),
         groupList: can(["get_group_list"]),
         getMsg: can(["get_msg"]),
-        forwardMsg: can(["send_group_forward_msg", "send_private_forward_msg", "send_forward_msg", "get_forward_msg"]),
+        forwardMsg: can([
+          "send_group_forward_msg",
+          "send_private_forward_msg",
+          "send_forward_msg",
+          "get_forward_msg",
+        ]),
         groupFile: can(["upload_group_file"]),
         msgHistory: can(["get_group_msg_history"]),
         recall: can(["delete_msg"]),
-        memberList: can(["get_group_member_list", "get_group_member_info"])
-      }
+        memberList: can(["get_group_member_list", "get_group_member_info"]),
+      },
     };
   }
 
@@ -222,16 +231,29 @@ export class OneBotCapabilityAdapter {
     bridge: OneBotActionCaller | null,
     action: string,
     params: Record<string, unknown>,
-    timeoutMs = 8_000
-  ): Promise<{ ok: boolean; unsupported?: boolean; response?: OneBotActionResponse<TData>; error?: string }> {
+    timeoutMs = 8_000,
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    response?: OneBotActionResponse<TData>;
+    error?: string;
+  }> {
     if (!bridge || !bridge.isConnected()) {
       return { ok: false, error: "OneBot WebSocket 未连接" };
     }
     if (this.blacklistedSet.has(action)) {
-      return { ok: false, unsupported: true, error: `Action "${action}" blacklisted for current connection.` };
+      return {
+        ok: false,
+        unsupported: true,
+        error: `Action "${action}" blacklisted for current connection.`,
+      };
     }
     if (this.probed && !CORE_ONEBOT_ACTIONS.has(action) && !this.supportedSet.has(action)) {
-      return { ok: false, unsupported: true, error: `Action "${action}" not advertised by backend.` };
+      return {
+        ok: false,
+        unsupported: true,
+        error: `Action "${action}" not advertised by backend.`,
+      };
     }
     try {
       const res = await bridge.callAction<TData>(action, params, timeoutMs);
@@ -242,14 +264,14 @@ export class OneBotCapabilityAdapter {
           ok: false,
           unsupported: true,
           response: res,
-          error: res.wording ?? res.message ?? `Action "${action}" unsupported (${res.retcode}).`
+          error: res.wording ?? res.message ?? `Action "${action}" unsupported (${res.retcode}).`,
         };
       }
       if (res.retcode !== 0 || res.status === "failed") {
         return {
           ok: false,
           response: res,
-          error: res.wording ?? res.message ?? `OneBot retcode=${res.retcode}`
+          error: res.wording ?? res.message ?? `OneBot retcode=${res.retcode}`,
         };
       }
       return { ok: true, response: res };
@@ -262,7 +284,7 @@ export class OneBotCapabilityAdapter {
     bridge: OneBotActionCaller | null,
     groupId: string,
     messageId: string | number,
-    emojiCode: string
+    emojiCode: string,
   ): Promise<{ ok: boolean; actionUsed?: string; unsupported?: boolean; error?: string }> {
     const cleanCode = emojiCode.trim();
     if (!cleanCode) {
@@ -292,27 +314,32 @@ export class OneBotCapabilityAdapter {
   async setInputStatus(
     bridge: OneBotActionCaller | null,
     userId: string,
-    eventType = 1
+    eventType = 1,
   ): Promise<{ ok: boolean; unsupported?: boolean }> {
     const res = await this.safeCall(
       bridge,
       "set_input_status",
       { user_id: userId, event_type: eventType },
-      3_000
+      3_000,
     );
     return { ok: res.ok, unsupported: res.unsupported };
   }
 
   async markAsRead(
     bridge: OneBotActionCaller | null,
-    input: { messageType: "private" | "group"; userId?: string; groupId?: string; messageId?: string | number }
+    input: {
+      messageType: "private" | "group";
+      userId?: string;
+      groupId?: string;
+      messageId?: string | number;
+    },
   ): Promise<{ ok: boolean; unsupported?: boolean }> {
     if (input.messageType === "private" && input.userId) {
       const res = await this.safeCall(
         bridge,
         "mark_private_msg_as_read",
         { user_id: input.userId },
-        3_000
+        3_000,
       );
       if (res.ok || !res.unsupported) {
         return { ok: res.ok, unsupported: res.unsupported };
@@ -323,7 +350,7 @@ export class OneBotCapabilityAdapter {
         bridge,
         "mark_group_msg_as_read",
         { group_id: input.groupId },
-        3_000
+        3_000,
       );
       if (res.ok || !res.unsupported) {
         return { ok: res.ok, unsupported: res.unsupported };
@@ -334,7 +361,7 @@ export class OneBotCapabilityAdapter {
         bridge,
         "mark_msg_as_read",
         { message_id: input.messageId },
-        3_000
+        3_000,
       );
       return { ok: fallback.ok, unsupported: fallback.unsupported };
     }
@@ -343,14 +370,14 @@ export class OneBotCapabilityAdapter {
 
   async sendPoke(
     bridge: OneBotActionCaller | null,
-    input: { groupId?: string; userId: string }
+    input: { groupId?: string; userId: string },
   ): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
     if (input.groupId) {
       const res = await this.safeCall(
         bridge,
         "group_poke",
         { group_id: input.groupId, user_id: input.userId },
-        5_000
+        5_000,
       );
       return { ok: res.ok, unsupported: res.unsupported, error: res.error };
     }
@@ -373,13 +400,16 @@ export class OneBotCapabilityAdapter {
       if (typeof item !== "object" || item === null) continue;
       const rec = item as Record<string, unknown>;
       const groupId =
-        rec["group_id"] !== undefined && rec["group_id"] !== null ? String(rec["group_id"]).trim() : "";
+        rec["group_id"] !== undefined && rec["group_id"] !== null
+          ? String(rec["group_id"]).trim()
+          : "";
       if (!groupId) continue;
       groups.push({
         groupId,
-        groupName: typeof rec["group_name"] === "string" ? rec["group_name"].trim() : `群 ${groupId}`,
+        groupName:
+          typeof rec["group_name"] === "string" ? rec["group_name"].trim() : `群 ${groupId}`,
         memberCount: typeof rec["member_count"] === "number" ? rec["member_count"] : 0,
-        maxMemberCount: typeof rec["max_member_count"] === "number" ? rec["max_member_count"] : 0
+        maxMemberCount: typeof rec["max_member_count"] === "number" ? rec["max_member_count"] : 0,
       });
     }
     return { ok: true, groups };
@@ -387,9 +417,19 @@ export class OneBotCapabilityAdapter {
 
   async listGroupNotices(
     bridge: OneBotActionCaller | null,
-    groupId: string
-  ): Promise<{ ok: boolean; unsupported?: boolean; notices: OneBotGroupNoticeEntry[]; error?: string }> {
-    const res = await this.safeCall<unknown[]>(bridge, "_get_group_notice", { group_id: groupId }, 8_000);
+    groupId: string,
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    notices: OneBotGroupNoticeEntry[];
+    error?: string;
+  }> {
+    const res = await this.safeCall<unknown[]>(
+      bridge,
+      "_get_group_notice",
+      { group_id: groupId },
+      8_000,
+    );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, notices: [], error: res.error };
     }
@@ -403,9 +443,7 @@ export class OneBotCapabilityAdapter {
         typeof rec["message"] === "object" && rec["message"] !== null
           ? (rec["message"] as Record<string, unknown>)
           : null;
-      const content = String(
-        rec["content"] ?? msgObj?.["text"] ?? rec["text"] ?? ""
-      ).trim();
+      const content = String(rec["content"] ?? msgObj?.["text"] ?? rec["text"] ?? "").trim();
       if (!content) continue;
       notices.push({
         noticeId: noticeId || `notice-${notices.length + 1}`,
@@ -419,7 +457,7 @@ export class OneBotCapabilityAdapter {
             : typeof rec["pubt"] === "number"
               ? rec["pubt"]
               : undefined,
-        content
+        content,
       });
     }
     return { ok: true, notices };
@@ -428,7 +466,7 @@ export class OneBotCapabilityAdapter {
   async sendGroupNotice(
     bridge: OneBotActionCaller | null,
     groupId: string,
-    content: string
+    content: string,
   ): Promise<{ ok: boolean; unsupported?: boolean; noticeId?: string; error?: string }> {
     const clean = content.trim();
     if (!clean) {
@@ -438,7 +476,7 @@ export class OneBotCapabilityAdapter {
       bridge,
       "_send_group_notice",
       { group_id: groupId, content: clean },
-      8_000
+      8_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, error: res.error };
@@ -454,26 +492,26 @@ export class OneBotCapabilityAdapter {
   async deleteGroupNotice(
     bridge: OneBotActionCaller | null,
     groupId: string,
-    noticeId: string
+    noticeId: string,
   ): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
     const res = await this.safeCall(
       bridge,
       "_del_group_notice",
       { group_id: groupId, notice_id: noticeId },
-      8_000
+      8_000,
     );
     return { ok: res.ok, unsupported: res.unsupported, error: res.error };
   }
 
   async listEssenceMessages(
     bridge: OneBotActionCaller | null,
-    groupId: string
+    groupId: string,
   ): Promise<{ ok: boolean; unsupported?: boolean; items: OneBotEssenceEntry[]; error?: string }> {
     const res = await this.safeCall<unknown[]>(
       bridge,
       "get_essence_msg_list",
       { group_id: groupId },
-      8_000
+      8_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, items: [], error: res.error };
@@ -507,7 +545,7 @@ export class OneBotCapabilityAdapter {
       items.push({
         messageId: String(rec["message_id"] ?? rec["msg_seq"] ?? items.length + 1),
         senderNick: typeof rec["sender_nick"] === "string" ? rec["sender_nick"] : undefined,
-        content
+        content,
       });
     }
     return { ok: true, items };
@@ -515,13 +553,13 @@ export class OneBotCapabilityAdapter {
 
   async fetchCustomFaces(
     bridge: OneBotActionCaller | null,
-    count = 48
+    count = 48,
   ): Promise<{ ok: boolean; unsupported?: boolean; urls: string[]; error?: string }> {
     const res = await this.safeCall<unknown>(
       bridge,
       "fetch_custom_face",
       { count: Math.max(1, Math.min(200, Math.floor(count))) },
-      8_000
+      8_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, urls: [], error: res.error };
@@ -529,7 +567,9 @@ export class OneBotCapabilityAdapter {
     const data = res.response?.data;
     const rawList = Array.isArray(data)
       ? data
-      : typeof data === "object" && data !== null && Array.isArray((data as Record<string, unknown>)["urls"])
+      : typeof data === "object" &&
+          data !== null &&
+          Array.isArray((data as Record<string, unknown>)["urls"])
         ? ((data as Record<string, unknown>)["urls"] as unknown[])
         : [];
     const urls = rawList
@@ -547,7 +587,7 @@ export class OneBotCapabilityAdapter {
 
   async getImage(
     bridge: OneBotActionCaller | null,
-    file: string
+    file: string,
   ): Promise<{
     ok: boolean;
     unsupported?: boolean;
@@ -569,13 +609,13 @@ export class OneBotCapabilityAdapter {
       file: typeof data["file"] === "string" ? data["file"] : undefined,
       base64: typeof data["base64"] === "string" ? data["base64"] : undefined,
       fileName: typeof data["file_name"] === "string" ? data["file_name"] : undefined,
-      fileSize: typeof data["file_size"] === "number" ? data["file_size"] : undefined
+      fileSize: typeof data["file_size"] === "number" ? data["file_size"] : undefined,
     };
   }
 
   async getFile(
     bridge: OneBotActionCaller | null,
-    fileOrId: string
+    fileOrId: string,
   ): Promise<{
     ok: boolean;
     unsupported?: boolean;
@@ -590,7 +630,7 @@ export class OneBotCapabilityAdapter {
       bridge,
       "get_file",
       { file_id: fileOrId, file: fileOrId },
-      12_000
+      12_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, error: res.error };
@@ -602,19 +642,19 @@ export class OneBotCapabilityAdapter {
       file: typeof data["file"] === "string" ? data["file"] : undefined,
       base64: typeof data["base64"] === "string" ? data["base64"] : undefined,
       fileName: typeof data["file_name"] === "string" ? data["file_name"] : undefined,
-      fileSize: typeof data["file_size"] === "number" ? data["file_size"] : undefined
+      fileSize: typeof data["file_size"] === "number" ? data["file_size"] : undefined,
     };
   }
 
   async getPrivateFileUrl(
     bridge: OneBotActionCaller | null,
-    fileId: string
+    fileId: string,
   ): Promise<{ ok: boolean; unsupported?: boolean; url?: string; error?: string }> {
     const res = await this.safeCall<Record<string, unknown>>(
       bridge,
       "get_private_file_url",
       { file_id: fileId },
-      10_000
+      10_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, error: res.error };
@@ -627,7 +667,7 @@ export class OneBotCapabilityAdapter {
     bridge: OneBotActionCaller | null,
     groupId: string,
     fileId: string,
-    busid?: string
+    busid?: string,
   ): Promise<{ ok: boolean; unsupported?: boolean; url?: string; error?: string }> {
     const res = await this.safeCall<Record<string, unknown>>(
       bridge,
@@ -635,9 +675,9 @@ export class OneBotCapabilityAdapter {
       {
         group_id: groupId,
         file_id: fileId,
-        ...(busid ? { busid: Number.isFinite(Number(busid)) ? Number(busid) : busid } : {})
+        ...(busid ? { busid: Number.isFinite(Number(busid)) ? Number(busid) : busid } : {}),
       },
-      10_000
+      10_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, error: res.error };
@@ -649,7 +689,7 @@ export class OneBotCapabilityAdapter {
   async getRecord(
     bridge: OneBotActionCaller | null,
     file: string,
-    outFormat = "mp3"
+    outFormat = "mp3",
   ): Promise<{
     ok: boolean;
     unsupported?: boolean;
@@ -662,7 +702,7 @@ export class OneBotCapabilityAdapter {
       bridge,
       "get_record",
       { file, out_format: outFormat },
-      10_000
+      10_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, error: res.error };
@@ -672,11 +712,14 @@ export class OneBotCapabilityAdapter {
       ok: true,
       url: typeof data["url"] === "string" ? data["url"] : undefined,
       file: typeof data["file"] === "string" ? data["file"] : undefined,
-      base64: typeof data["base64"] === "string" ? data["base64"] : undefined
+      base64: typeof data["base64"] === "string" ? data["base64"] : undefined,
     };
   }
 
-  private normalizeMessageSegments(rawMsg: unknown, rawTextFallback?: unknown): OneBotMessageSegment[] {
+  private normalizeMessageSegments(
+    rawMsg: unknown,
+    rawTextFallback?: unknown,
+  ): OneBotMessageSegment[] {
     if (Array.isArray(rawMsg)) {
       return parseOneBotMessageSegments(rawMsg as OneBotMessageSegment[]);
     }
@@ -691,7 +734,7 @@ export class OneBotCapabilityAdapter {
 
   private parseResolvedMessageData(
     rec: Record<string, unknown>,
-    fallbackMessageId = ""
+    fallbackMessageId = "",
   ): OneBotResolvedMessageRecord {
     const senderObj =
       typeof rec["sender"] === "object" && rec["sender"] !== null
@@ -703,7 +746,10 @@ export class OneBotCapabilityAdapter {
     const roleRaw = senderObj?.["role"];
     const senderRole: "owner" | "admin" | "member" | undefined =
       roleRaw === "owner" || roleRaw === "admin" || roleRaw === "member" ? roleRaw : undefined;
-    const segments = this.normalizeMessageSegments(rec["message"] ?? rec["content"], rec["raw_message"]);
+    const segments = this.normalizeMessageSegments(
+      rec["message"] ?? rec["content"],
+      rec["raw_message"],
+    );
     return {
       messageId: String(rec["message_id"] ?? rec["real_id"] ?? fallbackMessageId),
       ...(rec["message_type"] === "private" || rec["message_type"] === "group"
@@ -717,25 +763,31 @@ export class OneBotCapabilityAdapter {
       ...(senderRole ? { senderRole } : {}),
       ...(typeof rec["time"] === "number" ? { time: rec["time"] } : {}),
       ...(typeof rec["raw_message"] === "string" ? { rawMessage: rec["raw_message"] } : {}),
-      segments
+      segments,
     };
   }
 
   /** Fetches a single historical/quoted message via OneBot v11 `get_msg`. */
   async getMsg(
     bridge: OneBotActionCaller | null,
-    messageId: string | number
-  ): Promise<{ ok: boolean; unsupported?: boolean; message?: OneBotResolvedMessageRecord; error?: string }> {
+    messageId: string | number,
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    message?: OneBotResolvedMessageRecord;
+    error?: string;
+  }> {
     const cleanId = String(messageId).trim();
     if (!cleanId) {
       return { ok: false, error: "Empty message_id." };
     }
-    const numericId = /^-?\d+$/.test(cleanId) && Number.isSafeInteger(Number(cleanId)) ? Number(cleanId) : cleanId;
+    const numericId =
+      /^-?\d+$/.test(cleanId) && Number.isSafeInteger(Number(cleanId)) ? Number(cleanId) : cleanId;
     const res = await this.safeCall<Record<string, unknown>>(
       bridge,
       "get_msg",
       { message_id: numericId },
-      8_000
+      8_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, error: res.error };
@@ -746,15 +798,20 @@ export class OneBotCapabilityAdapter {
     }
     return {
       ok: true,
-      message: this.parseResolvedMessageData(data, cleanId)
+      message: this.parseResolvedMessageData(data, cleanId),
     };
   }
 
   /** Fetches nested nodes of a QQ merged-forward chat record via `get_forward_msg`. */
   async getForwardMsg(
     bridge: OneBotActionCaller | null,
-    forwardId: string
-  ): Promise<{ ok: boolean; unsupported?: boolean; nodes: OneBotForwardNodeRecord[]; error?: string }> {
+    forwardId: string,
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    nodes: OneBotForwardNodeRecord[];
+    error?: string;
+  }> {
     const cleanId = forwardId.trim();
     if (!cleanId) {
       return { ok: false, nodes: [], error: "Empty forward id." };
@@ -763,7 +820,7 @@ export class OneBotCapabilityAdapter {
       bridge,
       "get_forward_msg",
       { id: cleanId, message_id: cleanId },
-      10_000
+      10_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, nodes: [], error: res.error };
@@ -792,21 +849,21 @@ export class OneBotCapabilityAdapter {
           : null;
       const userId = inner["user_id"] ?? inner["uin"] ?? senderObj?.["user_id"];
       const nicknameRaw =
-        senderObj?.["card"] ??
-        senderObj?.["nickname"] ??
-        inner["nickname"] ??
-        inner["name"];
-      const nickname = typeof nicknameRaw === "string" && nicknameRaw.trim().length > 0 ? nicknameRaw.trim() : undefined;
+        senderObj?.["card"] ?? senderObj?.["nickname"] ?? inner["nickname"] ?? inner["name"];
+      const nickname =
+        typeof nicknameRaw === "string" && nicknameRaw.trim().length > 0
+          ? nicknameRaw.trim()
+          : undefined;
       const segments = this.normalizeMessageSegments(
         inner["content"] ?? inner["message"],
-        inner["raw_message"]
+        inner["raw_message"],
       );
       nodes.push({
         ...(userId !== undefined && userId !== null ? { userId: String(userId) } : {}),
         ...(nickname ? { nickname } : {}),
         ...(typeof inner["time"] === "number" ? { time: inner["time"] } : {}),
         ...(typeof inner["raw_message"] === "string" ? { rawMessage: inner["raw_message"] } : {}),
-        segments
+        segments,
       });
     }
     return { ok: true, nodes };
@@ -818,24 +875,33 @@ export class OneBotCapabilityAdapter {
    */
   async sendForwardMessage(
     bridge: OneBotActionCaller | null,
-    target: { readonly kind: "group"; readonly groupId: string } | { readonly kind: "private"; readonly userId: string },
+    target:
+      | { readonly kind: "group"; readonly groupId: string }
+      | { readonly kind: "private"; readonly userId: string },
     nodes: readonly OneBotForwardNodeSegment[],
-    options?: { readonly source?: string; readonly prompt?: string; readonly summary?: string }
-  ): Promise<{ ok: boolean; actionUsed?: string; messageId?: string; unsupported?: boolean; error?: string }> {
+    options?: { readonly source?: string; readonly prompt?: string; readonly summary?: string },
+  ): Promise<{
+    ok: boolean;
+    actionUsed?: string;
+    messageId?: string;
+    unsupported?: boolean;
+    error?: string;
+  }> {
     if (nodes.length === 0) {
       return { ok: false, error: "Forward message nodes cannot be empty." };
     }
-    const primaryAction = target.kind === "group" ? "send_group_forward_msg" : "send_private_forward_msg";
+    const primaryAction =
+      target.kind === "group" ? "send_group_forward_msg" : "send_private_forward_msg";
     const targetParams =
       target.kind === "group" ? { group_id: target.groupId } : { user_id: target.userId };
     const metaParams = {
       ...(options?.source ? { source: options.source } : {}),
       ...(options?.prompt ? { prompt: options.prompt } : {}),
-      ...(options?.summary ? { summary: options.summary } : {})
+      ...(options?.summary ? { summary: options.summary } : {}),
     };
     const candidates: Array<{ action: string; params: Record<string, unknown> }> = [
       { action: primaryAction, params: { ...targetParams, messages: nodes, ...metaParams } },
-      { action: "send_forward_msg", params: { ...targetParams, messages: nodes, ...metaParams } }
+      { action: "send_forward_msg", params: { ...targetParams, messages: nodes, ...metaParams } },
     ];
     let lastError = "当前 OneBot 后端不支持合并转发聊天记录。";
     let allUnsupported = true;
@@ -844,7 +910,7 @@ export class OneBotCapabilityAdapter {
         bridge,
         candidate.action,
         candidate.params,
-        20_000
+        20_000,
       );
       if (res.ok) {
         const d = res.response?.data;
@@ -864,11 +930,12 @@ export class OneBotCapabilityAdapter {
 
   async deleteMsg(
     bridge: OneBotActionCaller | null,
-    messageId: string | number
+    messageId: string | number,
   ): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
     const cleanId = String(messageId).trim();
     if (!cleanId) return { ok: false, error: "Empty message_id." };
-    const numericId = /^-?\d+$/.test(cleanId) && Number.isSafeInteger(Number(cleanId)) ? Number(cleanId) : cleanId;
+    const numericId =
+      /^-?\d+$/.test(cleanId) && Number.isSafeInteger(Number(cleanId)) ? Number(cleanId) : cleanId;
     const res = await this.safeCall(bridge, "delete_msg", { message_id: numericId }, 8_000);
     return { ok: res.ok, unsupported: res.unsupported, error: res.error };
   }
@@ -877,17 +944,22 @@ export class OneBotCapabilityAdapter {
     bridge: OneBotActionCaller | null,
     groupId: string,
     count = 20,
-    messageSeq?: string | number
-  ): Promise<{ ok: boolean; unsupported?: boolean; messages: OneBotResolvedMessageRecord[]; error?: string }> {
+    messageSeq?: string | number,
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    messages: OneBotResolvedMessageRecord[];
+    error?: string;
+  }> {
     const res = await this.safeCall<Record<string, unknown>>(
       bridge,
       "get_group_msg_history",
       {
         group_id: groupId,
         count: Math.max(1, Math.min(50, Math.floor(count))),
-        ...(messageSeq !== undefined ? { message_seq: messageSeq } : {})
+        ...(messageSeq !== undefined ? { message_seq: messageSeq } : {}),
       },
-      10_000
+      10_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, messages: [], error: res.error };
@@ -895,7 +967,9 @@ export class OneBotCapabilityAdapter {
     const data = res.response?.data;
     const rawList: unknown[] = Array.isArray(data)
       ? data
-      : typeof data === "object" && data !== null && Array.isArray((data as Record<string, unknown>)["messages"])
+      : typeof data === "object" &&
+          data !== null &&
+          Array.isArray((data as Record<string, unknown>)["messages"])
         ? ((data as Record<string, unknown>)["messages"] as unknown[])
         : [];
     const messages: OneBotResolvedMessageRecord[] = [];
@@ -908,13 +982,13 @@ export class OneBotCapabilityAdapter {
 
   async getGroupInfo(
     bridge: OneBotActionCaller | null,
-    groupId: string
+    groupId: string,
   ): Promise<{ ok: boolean; unsupported?: boolean; info?: OneBotGroupListEntry; error?: string }> {
     const res = await this.safeCall<Record<string, unknown>>(
       bridge,
       "get_group_info",
       { group_id: groupId },
-      8_000
+      8_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, error: res.error };
@@ -924,22 +998,28 @@ export class OneBotCapabilityAdapter {
       ok: true,
       info: {
         groupId: String(rec["group_id"] ?? groupId),
-        groupName: typeof rec["group_name"] === "string" ? rec["group_name"].trim() : `群 ${groupId}`,
+        groupName:
+          typeof rec["group_name"] === "string" ? rec["group_name"].trim() : `群 ${groupId}`,
         memberCount: typeof rec["member_count"] === "number" ? rec["member_count"] : 0,
-        maxMemberCount: typeof rec["max_member_count"] === "number" ? rec["max_member_count"] : 0
-      }
+        maxMemberCount: typeof rec["max_member_count"] === "number" ? rec["max_member_count"] : 0,
+      },
     };
   }
 
   async getGroupMemberList(
     bridge: OneBotActionCaller | null,
-    groupId: string
-  ): Promise<{ ok: boolean; unsupported?: boolean; members: OneBotGroupMemberEntry[]; error?: string }> {
+    groupId: string,
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    members: OneBotGroupMemberEntry[];
+    error?: string;
+  }> {
     const res = await this.safeCall<unknown[]>(
       bridge,
       "get_group_member_list",
       { group_id: groupId },
-      10_000
+      10_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, members: [], error: res.error };
@@ -949,16 +1029,23 @@ export class OneBotCapabilityAdapter {
     for (const item of rawList) {
       if (typeof item !== "object" || item === null) continue;
       const rec = item as Record<string, unknown>;
-      const uid = rec["user_id"] !== undefined && rec["user_id"] !== null ? String(rec["user_id"]) : "";
+      const uid =
+        rec["user_id"] !== undefined && rec["user_id"] !== null ? String(rec["user_id"]) : "";
       if (!uid) continue;
       const roleRaw = rec["role"];
       members.push({
         groupId,
         userId: uid,
         nickname: typeof rec["nickname"] === "string" ? rec["nickname"] : uid,
-        ...(typeof rec["card"] === "string" && rec["card"].trim() ? { card: rec["card"].trim() } : {}),
-        ...(roleRaw === "owner" || roleRaw === "admin" || roleRaw === "member" ? { role: roleRaw } : {}),
-        ...(typeof rec["title"] === "string" && rec["title"].trim() ? { title: rec["title"].trim() } : {})
+        ...(typeof rec["card"] === "string" && rec["card"].trim()
+          ? { card: rec["card"].trim() }
+          : {}),
+        ...(roleRaw === "owner" || roleRaw === "admin" || roleRaw === "member"
+          ? { role: roleRaw }
+          : {}),
+        ...(typeof rec["title"] === "string" && rec["title"].trim()
+          ? { title: rec["title"].trim() }
+          : {}),
       });
     }
     return { ok: true, members };
@@ -968,13 +1055,18 @@ export class OneBotCapabilityAdapter {
     bridge: OneBotActionCaller | null,
     groupId: string,
     userId: string,
-    noCache = false
-  ): Promise<{ ok: boolean; unsupported?: boolean; member?: OneBotGroupMemberEntry; error?: string }> {
+    noCache = false,
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    member?: OneBotGroupMemberEntry;
+    error?: string;
+  }> {
     const res = await this.safeCall<Record<string, unknown>>(
       bridge,
       "get_group_member_info",
       { group_id: groupId, user_id: userId, no_cache: noCache },
-      8_000
+      8_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, error: res.error };
@@ -987,15 +1079,21 @@ export class OneBotCapabilityAdapter {
         groupId,
         userId: String(rec["user_id"] ?? userId),
         nickname: typeof rec["nickname"] === "string" ? rec["nickname"] : userId,
-        ...(typeof rec["card"] === "string" && rec["card"].trim() ? { card: rec["card"].trim() } : {}),
-        ...(roleRaw === "owner" || roleRaw === "admin" || roleRaw === "member" ? { role: roleRaw } : {}),
-        ...(typeof rec["title"] === "string" && rec["title"].trim() ? { title: rec["title"].trim() } : {})
-      }
+        ...(typeof rec["card"] === "string" && rec["card"].trim()
+          ? { card: rec["card"].trim() }
+          : {}),
+        ...(roleRaw === "owner" || roleRaw === "admin" || roleRaw === "member"
+          ? { role: roleRaw }
+          : {}),
+        ...(typeof rec["title"] === "string" && rec["title"].trim()
+          ? { title: rec["title"].trim() }
+          : {}),
+      },
     };
   }
 
   async getFriendList(
-    bridge: OneBotActionCaller | null
+    bridge: OneBotActionCaller | null,
   ): Promise<{ ok: boolean; unsupported?: boolean; friends: OneBotFriendEntry[]; error?: string }> {
     const res = await this.safeCall<unknown[]>(bridge, "get_friend_list", {}, 8_000);
     if (!res.ok) {
@@ -1006,12 +1104,15 @@ export class OneBotCapabilityAdapter {
     for (const item of rawList) {
       if (typeof item !== "object" || item === null) continue;
       const rec = item as Record<string, unknown>;
-      const uid = rec["user_id"] !== undefined && rec["user_id"] !== null ? String(rec["user_id"]) : "";
+      const uid =
+        rec["user_id"] !== undefined && rec["user_id"] !== null ? String(rec["user_id"]) : "";
       if (!uid) continue;
       friends.push({
         userId: uid,
         nickname: typeof rec["nickname"] === "string" ? rec["nickname"] : uid,
-        ...(typeof rec["remark"] === "string" && rec["remark"].trim() ? { remark: rec["remark"].trim() } : {})
+        ...(typeof rec["remark"] === "string" && rec["remark"].trim()
+          ? { remark: rec["remark"].trim() }
+          : {}),
       });
     }
     return { ok: true, friends };
@@ -1019,13 +1120,18 @@ export class OneBotCapabilityAdapter {
 
   async getStrangerInfo(
     bridge: OneBotActionCaller | null,
-    userId: string
-  ): Promise<{ ok: boolean; unsupported?: boolean; info?: Record<string, unknown>; error?: string }> {
+    userId: string,
+  ): Promise<{
+    ok: boolean;
+    unsupported?: boolean;
+    info?: Record<string, unknown>;
+    error?: string;
+  }> {
     const res = await this.safeCall<Record<string, unknown>>(
       bridge,
       "get_stranger_info",
       { user_id: userId },
-      8_000
+      8_000,
     );
     if (!res.ok) {
       return { ok: false, unsupported: res.unsupported, error: res.error };
@@ -1035,7 +1141,7 @@ export class OneBotCapabilityAdapter {
 
   async setEssenceMsg(
     bridge: OneBotActionCaller | null,
-    messageId: string | number
+    messageId: string | number,
   ): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
     const res = await this.safeCall(bridge, "set_essence_msg", { message_id: messageId }, 8_000);
     return { ok: res.ok, unsupported: res.unsupported, error: res.error };
@@ -1043,7 +1149,7 @@ export class OneBotCapabilityAdapter {
 
   async deleteEssenceMsg(
     bridge: OneBotActionCaller | null,
-    messageId: string | number
+    messageId: string | number,
   ): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
     const res = await this.safeCall(bridge, "delete_essence_msg", { message_id: messageId }, 8_000);
     return { ok: res.ok, unsupported: res.unsupported, error: res.error };
@@ -1053,13 +1159,13 @@ export class OneBotCapabilityAdapter {
     bridge: OneBotActionCaller | null,
     groupId: string,
     userId: string,
-    card: string
+    card: string,
   ): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
     const res = await this.safeCall(
       bridge,
       "set_group_card",
       { group_id: groupId, user_id: userId, card },
-      8_000
+      8_000,
     );
     return { ok: res.ok, unsupported: res.unsupported, error: res.error };
   }
@@ -1068,13 +1174,13 @@ export class OneBotCapabilityAdapter {
     bridge: OneBotActionCaller | null,
     groupId: string,
     userId: string,
-    durationSec: number
+    durationSec: number,
   ): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
     const res = await this.safeCall(
       bridge,
       "set_group_ban",
       { group_id: groupId, user_id: userId, duration: Math.max(0, Math.floor(durationSec)) },
-      8_000
+      8_000,
     );
     return { ok: res.ok, unsupported: res.unsupported, error: res.error };
   }
@@ -1082,13 +1188,13 @@ export class OneBotCapabilityAdapter {
   async setGroupWholeBan(
     bridge: OneBotActionCaller | null,
     groupId: string,
-    enable: boolean
+    enable: boolean,
   ): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
     const res = await this.safeCall(
       bridge,
       "set_group_whole_ban",
       { group_id: groupId, enable },
-      8_000
+      8_000,
     );
     return { ok: res.ok, unsupported: res.unsupported, error: res.error };
   }

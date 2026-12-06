@@ -78,7 +78,7 @@ export function analyzeAndTrimXvfbPng(pngBuffer: Buffer, marginPx = 24): XvfbPng
       cropTop: 0,
       width: 0,
       height: 0,
-      pngBuffer
+      pngBuffer,
     };
   }
 
@@ -111,7 +111,14 @@ export function analyzeAndTrimXvfbPng(pngBuffer: Buffer, marginPx = 24): XvfbPng
   }
 
   const bpp = colorType === 2 ? 3 : colorType === 6 ? 4 : 0;
-  if (width <= 0 || height <= 0 || bitDepth !== 8 || bpp === 0 || interlace !== 0 || idatChunks.length === 0) {
+  if (
+    width <= 0 ||
+    height <= 0 ||
+    bitDepth !== 8 ||
+    bpp === 0 ||
+    interlace !== 0 ||
+    idatChunks.length === 0
+  ) {
     return {
       supported: false,
       isBlank: false,
@@ -122,7 +129,7 @@ export function analyzeAndTrimXvfbPng(pngBuffer: Buffer, marginPx = 24): XvfbPng
       cropTop: 0,
       width,
       height,
-      pngBuffer
+      pngBuffer,
     };
   }
 
@@ -140,7 +147,7 @@ export function analyzeAndTrimXvfbPng(pngBuffer: Buffer, marginPx = 24): XvfbPng
       cropTop: 0,
       width,
       height,
-      pngBuffer
+      pngBuffer,
     };
   }
 
@@ -156,7 +163,7 @@ export function analyzeAndTrimXvfbPng(pngBuffer: Buffer, marginPx = 24): XvfbPng
       cropTop: 0,
       width,
       height,
-      pngBuffer
+      pngBuffer,
     };
   }
 
@@ -207,7 +214,7 @@ export function analyzeAndTrimXvfbPng(pngBuffer: Buffer, marginPx = 24): XvfbPng
       cropTop: 0,
       width,
       height,
-      pngBuffer
+      pngBuffer,
     };
   }
 
@@ -231,7 +238,7 @@ export function analyzeAndTrimXvfbPng(pngBuffer: Buffer, marginPx = 24): XvfbPng
       cropTop: 0,
       width,
       height,
-      pngBuffer
+      pngBuffer,
     };
   }
 
@@ -258,7 +265,7 @@ export function analyzeAndTrimXvfbPng(pngBuffer: Buffer, marginPx = 24): XvfbPng
     PNG_SIGNATURE,
     makePngChunk("IHDR", ihdr),
     makePngChunk("IDAT", compressed),
-    makePngChunk("IEND", Buffer.alloc(0))
+    makePngChunk("IEND", Buffer.alloc(0)),
   ]);
 
   return {
@@ -271,7 +278,7 @@ export function analyzeAndTrimXvfbPng(pngBuffer: Buffer, marginPx = 24): XvfbPng
     cropTop,
     width: cropW,
     height: cropH,
-    pngBuffer: trimmedPng
+    pngBuffer: trimmedPng,
   };
 }
 
@@ -288,11 +295,11 @@ function buildWslEffectiveDisplayLines(fallbackDisplay?: string): string[] {
     `export DISPLAY=${safeDisplay}`,
     'WORKDIR="${HOME:-}/.prismux-qq-wsl"',
     'if [ -n "${HOME:-}" ] && [ -f "${WORKDIR}/runtime/effective-display" ]; then',
-    '  PMX_EFF_DISP=$(tr -d \' \\r\\n\' < "${WORKDIR}/runtime/effective-display" 2>/dev/null || true)',
+    "  PMX_EFF_DISP=$(tr -d ' \\r\\n' < \"${WORKDIR}/runtime/effective-display\" 2>/dev/null || true)",
     '  case "$PMX_EFF_DISP" in',
     '    :[0-9]*|127.0.0.1:[0-9]*) export DISPLAY="$PMX_EFF_DISP" ;;',
     "  esac",
-    "fi"
+    "fi",
   ];
 }
 
@@ -301,23 +308,23 @@ export function buildWslXvfbBlankScreenDiagScript(): string {
     'WORKDIR="${HOME:-}/.prismux-qq-wsl"',
     "EFF_DISP=''",
     'if [ -n "${HOME:-}" ] && [ -f "${WORKDIR}/runtime/effective-display" ]; then',
-    '  EFF_DISP=$(tr -d \' \\r\\n\' < "${WORKDIR}/runtime/effective-display" 2>/dev/null || true)',
+    "  EFF_DISP=$(tr -d ' \\r\\n' < \"${WORKDIR}/runtime/effective-display\" 2>/dev/null || true)",
     "fi",
     "XVFB_RUNNING=$(pgrep -x Xvfb >/dev/null 2>&1 && echo 1 || echo 0)",
     "QQ_BIN=$([ -x /opt/QQ/qq ] && echo /opt/QQ/qq || (command -v qq 2>/dev/null || true))",
     "MISSING_LIBS=''",
     'if [ -n "$QQ_BIN" ] && command -v ldd >/dev/null 2>&1; then',
-    '  MISSING_LIBS=$(ldd "$QQ_BIN" 2>/dev/null | awk \'/not found/{print $1}\' | sort -u | paste -sd, - || true)',
+    "  MISSING_LIBS=$(ldd \"$QQ_BIN\" 2>/dev/null | awk '/not found/{print $1}' | sort -u | paste -sd, - || true)",
     "fi",
     "QQ_RUNNING=$(pgrep -f '/opt/QQ/qq' >/dev/null 2>&1 && echo 1 || echo 0)",
     "LAST_ERR=''",
     'if [ -n "${HOME:-}" ] && [ -f "${WORKDIR}/neronet/data/qq-output.log" ]; then',
-    '  LAST_ERR=$(grep -iE \'error|cannot open shared object|failed|ENOENT|EACCES|Missing X server\' "${WORKDIR}/neronet/data/qq-output.log" 2>/dev/null | tail -n 1 | tr \'|\' \' \' | cut -c1-180 || true)',
+    "  LAST_ERR=$(grep -iE 'error|cannot open shared object|failed|ENOENT|EACCES|Missing X server' \"${WORKDIR}/neronet/data/qq-output.log\" 2>/dev/null | tail -n 1 | tr '|' ' ' | cut -c1-180 || true)",
     "fi",
     'if [ -z "$LAST_ERR" ] && [ -n "${HOME:-}" ] && [ -f "${WORKDIR}/logs/xvfb.log" ]; then',
-    '  LAST_ERR=$(grep -iE \'error|failed|read-only|Cannot establish\' "${WORKDIR}/logs/xvfb.log" 2>/dev/null | tail -n 1 | tr \'|\' \' \' | cut -c1-180 || true)',
+    "  LAST_ERR=$(grep -iE 'error|failed|read-only|Cannot establish' \"${WORKDIR}/logs/xvfb.log\" 2>/dev/null | tail -n 1 | tr '|' ' ' | cut -c1-180 || true)",
     "fi",
-    'printf \'%s|%s|%s|%s|%s\\n\' "$QQ_RUNNING" "$MISSING_LIBS" "$LAST_ERR" "$EFF_DISP" "$XVFB_RUNNING"'
+    'printf \'%s|%s|%s|%s|%s\\n\' "$QQ_RUNNING" "$MISSING_LIBS" "$LAST_ERR" "$EFF_DISP" "$XVFB_RUNNING"',
   ].join("\n");
 }
 
@@ -395,7 +402,7 @@ Write-Output ("DATA:" + $b64)
     const { stdout } = await execFileAsync(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", psScript],
-      { windowsHide: true, timeout: 10_000, maxBuffer: 12 * 1024 * 1024 }
+      { windowsHide: true, timeout: 10_000, maxBuffer: 12 * 1024 * 1024 },
     );
     const trimmed = stdout.trim();
     if (trimmed.startsWith("DATA:")) {
@@ -404,7 +411,7 @@ Write-Output ("DATA:" + $b64)
         return {
           ok: true,
           imageDataUrl: `data:image/png;base64,${b64}`,
-          message: "已同步隔离 QQ 登录窗口二维码，请使用手机 QQ 扫描登录。"
+          message: "已同步隔离 QQ 登录窗口二维码，请使用手机 QQ 扫描登录。",
         };
       }
     }
@@ -414,13 +421,13 @@ Write-Output ("DATA:" + $b64)
       message:
         trimmed === "NO_WINDOW"
           ? "目标 QQ 登录窗口尚未就绪或已最小化到托盘。"
-          : `未能捕获窗口画面（${trimmed || "empty"}），请确认 QQ 登录窗口已打开。`
+          : `未能捕获窗口画面（${trimmed || "empty"}），请确认 QQ 登录窗口已打开。`,
     };
   } catch (err) {
     return {
       ok: false,
       imageDataUrl: null,
-      message: `捕获登录窗口失败：${err instanceof Error ? err.message : String(err)}`
+      message: `捕获登录窗口失败：${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }
@@ -451,7 +458,7 @@ if ($proc -and $proc.MainWindowHandle -ne 0) {
     const { stdout } = await execFileAsync(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", psScript],
-      { windowsHide: true, timeout: 5_000 }
+      { windowsHide: true, timeout: 5_000 },
     );
     return stdout.trim() === "OK";
   } catch {
@@ -469,17 +476,14 @@ export function buildWslXvfbQrCaptureScript(display = ":99"): string {
     '  scrot -o "$TMP" && base64 -w 0 "$TMP" && rm -f "$TMP"',
     "else",
     "  echo 'NO_CAPTURE_TOOL'",
-    "fi"
+    "fi",
   ].join("\n");
 }
 
 /**
  * Captures the headless Xvfb virtual screen inside WSL2 so the user can scan the Linux QQ QR code directly in Prismux.
  */
-export async function captureWslXvfbQr(
-  distro: string,
-  display = ":99"
-): Promise<QrCaptureResult> {
+export async function captureWslXvfbQr(distro: string, display = ":99"): Promise<QrCaptureResult> {
   if (process.platform !== "win32" || !distro.trim()) {
     return { ok: false, imageDataUrl: null, message: "未指定有效的 WSL 发行版。" };
   }
@@ -489,14 +493,15 @@ export async function captureWslXvfbQr(
       distro: distro.trim(),
       script: bashScript,
       timeoutMs: 12_000,
-      maxBufferBytes: 12 * 1024 * 1024
+      maxBufferBytes: 12 * 1024 * 1024,
     });
     const trimmed = stdout.trim();
     if (!trimmed || trimmed === "NO_CAPTURE_TOOL") {
       return {
         ok: false,
         imageDataUrl: null,
-        message: "WSL 中未检测到 imagemagick (import) 或 scrot，请安装后刷新二维码（sudo apt install -y imagemagick）。"
+        message:
+          "WSL 中未检测到 imagemagick (import) 或 scrot，请安装后刷新二维码（sudo apt install -y imagemagick）。",
       };
     }
     const rawPng = Buffer.from(trimmed, "base64");
@@ -508,10 +513,11 @@ export async function captureWslXvfbQr(
         const diagRes = await execWslBashScript({
           distro: distro.trim(),
           script: buildWslXvfbBlankScreenDiagScript(),
-          timeoutMs: 6_000
+          timeoutMs: 6_000,
         });
         const line = diagRes.stdout.trim().split(/\r?\n/).pop() ?? "";
-        const [qqRunningRaw, missingLibsRaw, lastErrRaw, effDispRaw, xvfbRunningRaw] = line.split("|");
+        const [qqRunningRaw, missingLibsRaw, lastErrRaw, effDispRaw, xvfbRunningRaw] =
+          line.split("|");
         const missingLibs = (missingLibsRaw ?? "").trim();
         const lastErr = (lastErrRaw ?? "").trim();
         const effDisp = (effDispRaw ?? "").trim();
@@ -533,7 +539,7 @@ export async function captureWslXvfbQr(
       return {
         ok: false,
         imageDataUrl: null,
-        message: diagMessage
+        message: diagMessage,
       };
     }
     const finalB64 = analyzed.trimmed ? analyzed.pngBuffer.toString("base64") : trimmed;
@@ -546,20 +552,20 @@ export async function captureWslXvfbQr(
             cropTop: analyzed.cropTop,
             width: analyzed.width,
             height: analyzed.height,
-            trimmed: analyzed.trimmed
+            trimmed: analyzed.trimmed,
           }
         : null;
     return {
       ok: true,
       imageDataUrl: `data:image/png;base64,${finalB64}`,
       message: "已同步 WSL Xvfb 虚拟屏幕，点击画面可放大并直接点击勾选「自动登录」或刷新二维码。",
-      screenBounds
+      screenBounds,
     };
   } catch (err) {
     return {
       ok: false,
       imageDataUrl: null,
-      message: `捕获 WSL 虚拟屏幕失败：${err instanceof Error ? err.message : String(err)}`
+      message: `捕获 WSL 虚拟屏幕失败：${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }
@@ -579,7 +585,7 @@ export function buildWslXvfbInteractScript(options: {
     "if ! command -v xdotool >/dev/null 2>&1; then",
     "  echo 'NO_XDOTOOL' >&2",
     "  exit 24",
-    "fi"
+    "fi",
   ];
   if (options.action === "key") {
     const key = options.key?.trim() ?? "";
@@ -591,7 +597,9 @@ export function buildWslXvfbInteractScript(options: {
     const x = Math.round(Number(options.x));
     const y = Math.round(Number(options.y));
     if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > 4096 || y > 4096) {
-      throw new Error(`Invalid Xvfb pointer coordinates: (${String(options.x)}, ${String(options.y)})`);
+      throw new Error(
+        `Invalid Xvfb pointer coordinates: (${String(options.x)}, ${String(options.y)})`,
+      );
     }
     if (options.action === "double_click") {
       lines.push(`xdotool mousemove --sync ${x} ${y} click --repeat 2 --delay 80 1`);
@@ -626,7 +634,7 @@ export async function interactWslXvfbScreen(options: {
     execWslBashScript({
       distro,
       script,
-      timeoutMs: 8_000
+      timeoutMs: 8_000,
     });
 
   try {
@@ -647,10 +655,10 @@ export async function interactWslXvfbScreen(options: {
             "APT_OPTS='-o Acquire::ForceIPv4=true -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o DPkg::Lock::Timeout=60'",
             "apt-get update -y $APT_OPTS >/dev/null",
             "DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS xdotool >/dev/null",
-            "if command -v fc-list >/dev/null 2>&1 && [ -z \"$(fc-list :lang=zh 2>/dev/null | head -n 1)\" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS fonts-wqy-microhei >/dev/null || true; fi",
-            "apt-get clean >/dev/null"
+            'if command -v fc-list >/dev/null 2>&1 && [ -z "$(fc-list :lang=zh 2>/dev/null | head -n 1)" ]; then DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $APT_OPTS fonts-wqy-microhei >/dev/null || true; fi',
+            "apt-get clean >/dev/null",
           ].join("\n"),
-          timeoutMs: 45_000
+          timeoutMs: 45_000,
         });
         await runInteract();
       } catch {
@@ -658,14 +666,14 @@ export async function interactWslXvfbScreen(options: {
           ok: false,
           imageDataUrl: null,
           message:
-            "WSL 尚未安装虚拟屏交互工具 xdotool，请点击顶部「补齐当前模式依赖」卡片重新校验补齐（仅 42 KB）后即可直接点击虚拟屏。"
+            "WSL 尚未安装虚拟屏交互工具 xdotool，请点击顶部「补齐当前模式依赖」卡片重新校验补齐（仅 42 KB）后即可直接点击虚拟屏。",
         };
       }
     } else {
       return {
         ok: false,
         imageDataUrl: null,
-        message: `虚拟屏点击交互失败：${err instanceof Error ? err.message : String(err)}`
+        message: `虚拟屏点击交互失败：${err instanceof Error ? err.message : String(err)}`,
       };
     }
   }

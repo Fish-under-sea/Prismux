@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import * as http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -54,7 +62,7 @@ import {
   urlHasFileExtension,
   validateWslDistroName,
   validateWslUserName,
-  WslWebUiProxy
+  WslWebUiProxy,
 } from "../index.js";
 
 describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
@@ -76,7 +84,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       subtitle: "三模式 OneBot v11 秘书与群聊桥接",
       icon: "prismux-app",
       routeSlug: "qq",
-      statusRoute: "/v1/plugins/runtime/qq/status"
+      statusRoute: "/v1/plugins/runtime/qq/status",
     });
   });
 
@@ -85,7 +93,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       neronetWinDir: "C:\\Users\\Test\\.prismux\\plugins\\qq\\runtimes\\neronet\\win-x64-2.1.1",
       nodeExecutable: "C:\\Program Files\\nodejs\\node.exe",
       botPid: 4321,
-      adminPid: 1234
+      adminPid: 1234,
     });
     assert.equal(mode1.executable, "powershell.exe");
     assert.ok(mode1.args.includes("-BotPid"));
@@ -97,7 +105,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       pluginRuntimeDataDir: "C:\\Users\\Test\\.prismux\\plugins\\qq\\runtime-data",
       qqExecutable: "C:\\Program Files\\Tencent\\QQNT\\QQ.exe",
       excludedPersonalPids: [1111, 2222, 1111],
-      baseEnv: { PATH: "C:\\Windows\\System32", USERPROFILE: "C:\\Users\\RealUser" }
+      baseEnv: { PATH: "C:\\Windows\\System32", USERPROFILE: "C:\\Users\\RealUser" },
     });
     assert.deepEqual(sandbox.excludedPersonalPids, [1111, 2222]);
     assert.notEqual(sandbox.env["USERPROFILE"], "C:\\Users\\RealUser");
@@ -112,7 +120,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       display: ":99",
       statusPort: 5120,
       wsPort: 3021,
-      httpPort: 3020
+      httpPort: 3020,
     });
     assert.equal(wslSpec.distro, "Ubuntu-24.04");
     assert.match(wslSpec.script, /Xvfb :99/);
@@ -126,7 +134,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       "* Ubuntu-24.04           Running         2",
       "  docker-desktop         Running         2",
       "  docker-desktop-data    Stopped         2",
-      "  Debian                 Stopped         2"
+      "  Debian                 Stopped         2",
     ].join("\r\n");
     const utf16Buf = Buffer.from(`\uFEFF${rawText}`, "utf16le");
     const decoded = decodeWslOutput(utf16Buf);
@@ -136,13 +144,13 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       name: "Ubuntu-24.04",
       state: "Running",
       version: 2,
-      isDefault: true
+      isDefault: true,
     });
     assert.deepEqual(distros[1], {
       name: "Debian",
       state: "Stopped",
       version: 2,
-      isDefault: false
+      isDefault: false,
     });
   });
 
@@ -154,7 +162,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     const entry = logs.push(
       "info",
       "onebot",
-      'Connecting with Authorization: Bearer super_secret_token_999 and access_token="abc123456"'
+      'Connecting with Authorization: Bearer super_secret_token_999 and access_token="abc123456"',
     );
     assert.ok(!entry.message.includes("super_secret_token_999"));
     assert.ok(!entry.message.includes("abc123456"));
@@ -162,11 +170,14 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
 
     const controller = new QqRuntimeController({ pluginDataDir: dir });
     try {
-      assert.equal(controller.getSnapshot().attribution.projectName, NERONET_ATTRIBUTION.projectName);
+      assert.equal(
+        controller.getSnapshot().attribution.projectName,
+        NERONET_ATTRIBUTION.projectName,
+      );
       assert.equal(controller.getSnapshot().settings.licenseAccepted, false);
       await assert.rejects(
         () => controller.startMode("win-local"),
-        /PolyForm Noncommercial License 1\.0\.0/
+        /PolyForm Noncommercial License 1\.0\.0/,
       );
       controller.acceptLicense(true);
       assert.equal(controller.getSnapshot().settings.licenseAccepted, true);
@@ -193,7 +204,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       if (req.url === "/NeroNet-2.1.1-linux-x64.tar.gz") {
         res.writeHead(200, {
           "content-type": "application/octet-stream",
-          "content-length": String(payload.byteLength)
+          "content-length": String(payload.byteLength),
         });
         res.end(payload);
         return;
@@ -221,10 +232,10 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
             skipExtract: true,
             assetOverride: {
               downloadUrl: `${baseUrl}/NeroNet-2.1.1-linux-x64.tar.gz`,
-              checksumsUrl: `${baseUrl}/SHA256SUMS.txt`
-            }
+              checksumsUrl: `${baseUrl}/SHA256SUMS.txt`,
+            },
           }),
-        /SHA-256 校验失败/
+        /SHA-256 校验失败/,
       );
       assert.equal(manager.isLinuxTarballCached(), false);
 
@@ -234,8 +245,8 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         skipExtract: true,
         assetOverride: {
           downloadUrl: `${baseUrl}/NeroNet-2.1.1-linux-x64.tar.gz`,
-          checksumsUrl: `${baseUrl}/SHA256SUMS.txt`
-        }
+          checksumsUrl: `${baseUrl}/SHA256SUMS.txt`,
+        },
       });
       assert.equal(installed.sha256, validSha);
       assert.equal(manager.isLinuxTarballCached(), true);
@@ -248,12 +259,12 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
 
   test("parses upstream QQ rainbow metadata and generates idempotent WSL provisioning script", () => {
     const parsed = parseRainbowConfigJson(
-      'var params = {"ntVersion":"9.9.17","ntDownloadX64Url":"https://dldir1.qq.com/qqfile/qq/QQNT/Windows/QQ.exe"};'
+      'var params = {"ntVersion":"9.9.17","ntDownloadX64Url":"https://dldir1.qq.com/qqfile/qq/QQNT/Windows/QQ.exe"};',
     );
     assert.equal(parsed?.["ntVersion"], "9.9.17");
     assert.equal(
       parsed?.["ntDownloadX64Url"],
-      "https://dldir1.qq.com/qqfile/qq/QQNT/Windows/QQ.exe"
+      "https://dldir1.qq.com/qqfile/qq/QQNT/Windows/QQ.exe",
     );
 
     const script = buildWslProvisionScript({
@@ -261,7 +272,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       linuxQqDebUrl: "https://dldir1.qq.com/qqfile/qq/QQNT/Linux/QQ.deb",
       installXvfb: true,
       installLinuxQq: true,
-      installNeroNet: true
+      installNeroNet: true,
     });
     assert.match(script, /set -eu/);
     assert.match(script, /Refusing unsafe HOME directory/);
@@ -274,7 +285,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     assert.ok(
       script.indexOf("tar -xzf '/mnt/c/Users/Test/neronet.tar.gz'") <
         script.indexOf("apt-get update"),
-      "user-space NeroNet extraction must run before privileged apt-get"
+      "user-space NeroNet extraction must run before privileged apt-get",
     );
   });
 
@@ -282,8 +293,14 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     // 1. WSL invocation args must use --exec + bash -l -s (never `--` + `bash -lc`)
     const defaultArgs = buildWslBashArgs({ distro: "Ubuntu-24.04" });
     assert.deepEqual(defaultArgs, ["-d", "Ubuntu-24.04", "--exec", "bash", "-l", "-s"]);
-    assert.ok(!defaultArgs.includes("--"), "must never use `--` which triggers outer-shell double expansion");
-    assert.ok(!defaultArgs.includes("-lc"), "must pipe script via stdin (`-s`) instead of argv `-lc`");
+    assert.ok(
+      !defaultArgs.includes("--"),
+      "must never use `--` which triggers outer-shell double expansion",
+    );
+    assert.ok(
+      !defaultArgs.includes("-lc"),
+      "must pipe script via stdin (`-s`) instead of argv `-lc`",
+    );
 
     const rootArgs = buildWslBashArgs({ distro: "Ubuntu-24.04", user: "root" });
     assert.deepEqual(rootArgs, ["-d", "Ubuntu-24.04", "-u", "root", "--exec", "bash", "-l", "-s"]);
@@ -313,14 +330,28 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       linuxQqDebUrl: "https://example.com/QQ's Test/linuxqq.deb",
       installXvfb: true,
       installLinuxQq: true,
-      installNeroNet: true
+      installNeroNet: true,
     });
     assert.ok(script.includes(`tar -xzf ${quoted} -C "\${WORKDIR:?}/neronet.staging"`));
-    assert.ok(script.includes(`curl -fL --retry 2 --connect-timeout 20 'https://example.com/QQ'\\''s Test/linuxqq.deb' -o "$DEB_TARGET"`));
-    assert.ok(script.includes('if [ -z "${WORKDIR:-}" ] || [ "$WORKDIR" = "/" ] || [ "$WORKDIR" = "/.prismux-qq-wsl" ]; then'));
+    assert.ok(
+      script.includes(
+        `curl -fL --retry 2 --connect-timeout 20 'https://example.com/QQ'\\''s Test/linuxqq.deb' -o "$DEB_TARGET"`,
+      ),
+    );
+    assert.ok(
+      script.includes(
+        'if [ -z "${WORKDIR:-}" ] || [ "$WORKDIR" = "/" ] || [ "$WORKDIR" = "/.prismux-qq-wsl" ]; then',
+      ),
+    );
     assert.ok(script.includes("/*/.prismux-qq-wsl) ;;"));
-    assert.ok(!script.includes('rm -rf "$WORKDIR/'), "rm -rf must always use ${WORKDIR:?} defense-in-depth");
-    assert.ok(!script.includes('mkdir -p "$WORKDIR/'), "mkdir -p must always use ${WORKDIR:?} defense-in-depth");
+    assert.ok(
+      !script.includes('rm -rf "$WORKDIR/'),
+      "rm -rf must always use ${WORKDIR:?} defense-in-depth",
+    );
+    assert.ok(
+      !script.includes('mkdir -p "$WORKDIR/'),
+      "mkdir -p must always use ${WORKDIR:?} defense-in-depth",
+    );
 
     // 4. Launch, probe, and QR capture scripts also have valid multi-line syntax & guards
     const launchSpec = buildWslLaunchSpec({ distro: "Ubuntu-24.04", display: ":99" });
@@ -344,7 +375,9 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       return;
     }
     const wslInfo = await listWslDistros();
-    const running = wslInfo.distros.find((d) => d.version >= 2 && d.state.toLowerCase() === "running");
+    const running = wslInfo.distros.find(
+      (d) => d.version >= 2 && d.state.toLowerCase() === "running",
+    );
     if (!running) {
       t.skip("No running WSL2 distro available on this host.");
       return;
@@ -357,32 +390,40 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         linuxQqDebUrl: "https://dldir1.qq.com/qqfile/qq/QQNT/Linux/QQ.deb",
         installXvfb: true,
         installLinuxQq: true,
-        installNeroNet: true
+        installNeroNet: true,
       }),
       buildWslLaunchSpec({ distro: running.name, display: ":99" }).script,
       buildWslDependencyProbeScript(),
       buildWslXvfbQrCaptureScript(":99"),
       buildWslXvfbBlankScreenDiagScript(),
-      buildWslXvfbInteractScript({ display: ":99", action: "click", x: 640, y: 400 })
+      buildWslXvfbInteractScript({ display: ":99", action: "click", x: 640, y: 400 }),
     ];
     for (const generated of scriptsToValidate) {
       const checkScript = `bash -n <<'__PRISMUX_EOF__'\n${generated}\n__PRISMUX_EOF__`;
-      await execWslBashScript({ distro: running.name, login: false, script: checkScript, timeoutMs: 10_000 });
+      await execWslBashScript({
+        distro: running.name,
+        login: false,
+        script: checkScript,
+        timeoutMs: 10_000,
+      });
     }
 
     // 2. Verify $WORKDIR expands to real user directory (never empty or literal-quoted) via stdin execution
     const echoScript = [
       ...buildWslWorkdirGuardLines(),
       'SUB=$(printf "%s" "${WORKDIR:?}/neronet.staging")',
-      'printf "WORKDIR=%s|SUB=%s\\n" "${WORKDIR:?}" "$SUB"'
+      'printf "WORKDIR=%s|SUB=%s\\n" "${WORKDIR:?}" "$SUB"',
     ].join("\n");
     const { stdout } = await execWslBashScript({
       distro: running.name,
       script: echoScript,
-      timeoutMs: 10_000
+      timeoutMs: 10_000,
     });
     const outLine = stdout.trim().split(/\r?\n/).pop() ?? "";
-    assert.match(outLine, /^WORKDIR=\/.+\/\.prismux-qq-wsl\|SUB=\/.+\/\.prismux-qq-wsl\/neronet\.staging$/);
+    assert.match(
+      outLine,
+      /^WORKDIR=\/.+\/\.prismux-qq-wsl\|SUB=\/.+\/\.prismux-qq-wsl\/neronet\.staging$/,
+    );
     assert.ok(!outLine.includes('"'), "must never contain stray literal double quotes");
 
     // 3. Verify unsafe HOME="" and HOME="/" are strictly refused with exit code 31 before any mkdir/rm
@@ -390,16 +431,22 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       const guardProbe = [
         `export HOME=${shellQuotePosix(unsafeHome)}`,
         ...buildWslWorkdirGuardLines(),
-        "echo SHOULD_NOT_REACH"
+        "echo SHOULD_NOT_REACH",
       ].join("\n");
       await assert.rejects(
-        () => execWslBashScript({ distro: running.name, login: false, script: guardProbe, timeoutMs: 10_000 }),
+        () =>
+          execWslBashScript({
+            distro: running.name,
+            login: false,
+            script: guardProbe,
+            timeoutMs: 10_000,
+          }),
         (err: unknown) => {
           const e = err as { code?: unknown; stderr?: string; message?: string };
           assert.equal(e.code, 31);
           assert.match(e.stderr ?? e.message ?? "", /Refusing unsafe HOME directory/);
           return true;
-        }
+        },
       );
     }
   });
@@ -474,7 +521,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     try {
       // Malformed JSON must leave a `.corrupt.*` backup instead of silently erasing user evidence
       const backups = readdirSync(runtimeDir).filter((f) =>
-        f.startsWith("mode-settings.json.corrupt.")
+        f.startsWith("mode-settings.json.corrupt."),
       );
       assert.ok(backups.length >= 1, "corrupt mode-settings.json should be backed up");
       assert.equal(readFileSync(join(runtimeDir, backups[0]!), "utf8"), "{truncated-corrupt-json");
@@ -494,9 +541,9 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
           activeMode: "wsl-linux",
           winLocalWsPort: "invalid-port",
           wslWsPort: 3121,
-          unknownInjectedField: "should-be-dropped"
+          unknownInjectedField: "should-be-dropped",
         }),
-        "utf8"
+        "utf8",
       );
       const controller2 = new QqRuntimeController({ pluginDataDir: dir });
       try {
@@ -506,7 +553,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         assert.equal(snap.settings.wslWsPort, 3121);
         assert.equal(
           (snap.settings as unknown as Record<string, unknown>)["unknownInjectedField"],
-          undefined
+          undefined,
         );
       } finally {
         controller2.dispose();
@@ -527,24 +574,29 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     const dir = mkdtempSync(join(tmpdir(), "pmx-qq-node-"));
     tempDirs.push(dir);
     assert.equal(
-      resolveWinNodePathForNeroNet(dir, "C:\\Users\\Fish\\AppData\\Local\\Programs\\Prismux\\Prismux.exe"),
-      undefined
+      resolveWinNodePathForNeroNet(
+        dir,
+        "C:\\Users\\Fish\\AppData\\Local\\Programs\\Prismux\\Prismux.exe",
+      ),
+      undefined,
     );
     assert.equal(
       resolveWinNodePathForNeroNet(dir, "C:\\Program Files\\nodejs\\node.exe"),
-      "C:\\Program Files\\nodejs\\node.exe"
+      "C:\\Program Files\\nodejs\\node.exe",
     );
     writeFileSync(join(dir, "node.exe"), "stub", "utf8");
     assert.equal(
       resolveWinNodePathForNeroNet(dir, "C:\\Program Files\\nodejs\\node.exe"),
-      undefined
+      undefined,
     );
 
     // 3. Mode 2 generates isolated deployment.json and passes -DeploymentProfile / -HomeDirectory
     const profile = buildWinIsolatedDeploymentProfile({
       qqExecutable: "C:\\Program Files\\Tencent\\QQNT\\QQ.exe",
-      neronetWinDir: "C:\\Users\\Test\\.prismux\\plugins\\qq\\runtime-data\\runtimes\\neronet\\win-x64-2.1.1",
-      neronetHomeDir: "C:\\Users\\Test\\.prismux\\plugins\\qq\\runtime-data\\instances\\win-isolated\\neronet-data"
+      neronetWinDir:
+        "C:\\Users\\Test\\.prismux\\plugins\\qq\\runtime-data\\runtimes\\neronet\\win-x64-2.1.1",
+      neronetHomeDir:
+        "C:\\Users\\Test\\.prismux\\plugins\\qq\\runtime-data\\instances\\win-isolated\\neronet-data",
     });
     assert.equal(profile["schema"], 1);
     assert.equal(profile["mode"], "portable");
@@ -554,7 +606,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       neronetWinDir: dir,
       deploymentProfile: join(dir, "deployment.json"),
       homeDirectory: join(dir, "neronet-data"),
-      botPid: 9001
+      botPid: 9001,
     });
     assert.ok(mode2Launch.args.includes("-DeploymentProfile"));
     assert.ok(mode2Launch.args.includes("-HomeDirectory"));
@@ -562,7 +614,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     // 4. Graceful stop helpers for Windows and WSL
     const stopWinArgs = buildWinStopNeroNetArgs({
       neronetWinDir: dir,
-      homeDirectory: join(dir, "neronet-data")
+      homeDirectory: join(dir, "neronet-data"),
     });
     assert.ok(stopWinArgs.some((a) => a.endsWith("Stop-NeroNet.ps1")));
     assert.ok(stopWinArgs.includes("-HomeDirectory"));
@@ -581,9 +633,12 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       linuxQqDebUrl: "https://example.com/linuxqq.deb",
       installXvfb: false,
       installLinuxQq: true,
-      installNeroNet: false
+      installNeroNet: false,
     });
-    assert.match(provScript, /apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -f -y/);
+    assert.match(
+      provScript,
+      /apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get install -f -y/,
+    );
     assert.match(provScript, /--retry 2/);
   });
 
@@ -595,37 +650,42 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       wslLinuxQqDebPath: "/mnt/c/Users/Test/linuxqq-x64.deb",
       installXvfb: true,
       installLinuxQq: true,
-      installNeroNet: true
+      installNeroNet: true,
     });
     assert.match(localDebScript, /-maxdepth 4 -name 'index\.mjs'/);
     assert.match(localDebScript, /exit 35/);
     assert.match(localDebScript, /DEB_TARGET='\/mnt\/c\/Users\/Test\/linuxqq-x64\.deb'/);
-    assert.ok(!localDebScript.includes("curl -fL"), "local pre-downloaded .deb should bypass slow WSL curl");
+    assert.ok(
+      !localDebScript.includes("curl -fL"),
+      "local pre-downloaded .deb should bypass slow WSL curl",
+    );
 
     // 2. extractExecErrorDetail handles empty stderr without blank/duplicated prefix
     const emptyStderrErr = Object.assign(new Error("WSL bash script timed out after 480000ms"), {
       stderr: "",
-      stdout: ""
+      stdout: "",
     });
-    assert.equal(extractExecErrorDetail(emptyStderrErr), "WSL bash script timed out after 480000ms");
+    assert.equal(
+      extractExecErrorDetail(emptyStderrErr),
+      "WSL bash script timed out after 480000ms",
+    );
     assert.equal(
       extractExecErrorDetail(new Error("WSL 依赖部署失败：WSL 依赖部署失败：dpkg lock busy")),
-      "dpkg lock busy"
+      "dpkg lock busy",
     );
 
     // 3. GitHub candidate builder adds mirrors only for https://github.com and preserves local test URLs
     const ghCandidates = buildGitHubDownloadCandidates(
-      "https://github.com/RinkaSK/NeroNet/releases/download/v2.1.1/NeroNet-2.1.1-linux-x64-with-node.tar.gz"
+      "https://github.com/RinkaSK/NeroNet/releases/download/v2.1.1/NeroNet-2.1.1-linux-x64-with-node.tar.gz",
     );
     assert.ok(ghCandidates.length >= 2);
     assert.equal(
       ghCandidates[ghCandidates.length - 1],
-      "https://github.com/RinkaSK/NeroNet/releases/download/v2.1.1/NeroNet-2.1.1-linux-x64-with-node.tar.gz"
+      "https://github.com/RinkaSK/NeroNet/releases/download/v2.1.1/NeroNet-2.1.1-linux-x64-with-node.tar.gz",
     );
-    assert.deepEqual(
-      buildGitHubDownloadCandidates("http://127.0.0.1:9999/test.bin"),
-      ["http://127.0.0.1:9999/test.bin"]
-    );
+    assert.deepEqual(buildGitHubDownloadCandidates("http://127.0.0.1:9999/test.bin"), [
+      "http://127.0.0.1:9999/test.bin",
+    ]);
 
     // 4. Multi-segment parallel HTTP Range downloader produces exact SHA-256 identical payload
     const payload = Buffer.alloc(128 * 1024);
@@ -639,7 +699,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       if (req.method === "HEAD") {
         res.writeHead(200, {
           "content-length": String(payload.length),
-          "accept-ranges": "bytes"
+          "accept-ranges": "bytes",
         });
         res.end();
         return;
@@ -654,7 +714,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         res.writeHead(206, {
           "content-length": String(slice.length),
           "content-range": `bytes ${start}-${end}/${payload.length}`,
-          "accept-ranges": "bytes"
+          "accept-ranges": "bytes",
         });
         res.end(slice);
         return;
@@ -663,7 +723,9 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       res.end(payload);
     });
 
-    await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", () => resolveListen()));
+    await new Promise<void>((resolveListen) =>
+      server.listen(0, "127.0.0.1", () => resolveListen()),
+    );
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
     const dir = mkdtempSync(join(tmpdir(), "pmx-qq-range-"));
@@ -672,9 +734,12 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     try {
       await downloadFileAccelerated(`http://127.0.0.1:${port}/payload.bin`, outPath, {
         concurrency: 4,
-        minBytesForParallel: 16 * 1024
+        minBytesForParallel: 16 * 1024,
       });
-      assert.ok(rangeRequestCount >= 4, `expected 4 parallel range requests, got ${rangeRequestCount}`);
+      assert.ok(
+        rangeRequestCount >= 4,
+        `expected 4 parallel range requests, got ${rangeRequestCount}`,
+      );
       const actualHash = createHash("sha256").update(readFileSync(outPath)).digest("hex");
       assert.equal(actualHash, expectedHash);
     } finally {
@@ -695,20 +760,28 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     assert.equal(parsedIife?.["version"], "3.2.35");
     assert.equal(
       (parsedIife?.["x64DownloadUrl"] as Record<string, unknown>)?.["deb"],
-      "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.37/release/816b3c79/QQ_3.2.35_261103_amd64_01.deb"
+      "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.37/release/816b3c79/QQ_3.2.35_261103_amd64_01.deb",
     );
 
-    const pureJson = parseRainbowConfigJson('{"Windows":{"version":"9.9.37"},"Linux":{"version":"3.2.35"}}');
+    const pureJson = parseRainbowConfigJson(
+      '{"Windows":{"version":"9.9.37"},"Linux":{"version":"3.2.35"}}',
+    );
     assert.equal((pureJson?.["Linux"] as Record<string, unknown>)?.["version"], "3.2.35");
 
     // 2. Signed URLs with query parameters are still recognized by extension
     assert.equal(
-      urlHasFileExtension("https://qqdl.gtimg.cn/qqfile/QQ_3.2.35_amd64_01.deb?sign=abc123&t=999", ".deb"),
-      true
+      urlHasFileExtension(
+        "https://qqdl.gtimg.cn/qqfile/QQ_3.2.35_amd64_01.deb?sign=abc123&t=999",
+        ".deb",
+      ),
+      true,
     );
     assert.equal(
-      urlHasFileExtension("https://qqdl.gtimg.cn/qqfile/QQ_9.9.37_x64_01.exe?sign=xyz&t=999", ".exe"),
-      true
+      urlHasFileExtension(
+        "https://qqdl.gtimg.cn/qqfile/QQ_9.9.37_x64_01.exe?sign=xyz&t=999",
+        ".exe",
+      ),
+      true,
     );
     assert.equal(urlHasFileExtension("https://im.qq.com/linuxqq/index.shtml", ".deb"), false);
 
@@ -718,7 +791,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       linuxQqDebUrl: "https://qqdl.gtimg.cn/qqfile/QQ_3.2.35_amd64_01.deb?sign=abc&t=123",
       installXvfb: true,
       installLinuxQq: true,
-      installNeroNet: false
+      installNeroNet: false,
     });
     assert.match(mirrorScript, /Acquire::ForceIPv4 "true"/);
     assert.match(mirrorScript, /DPkg::Lock::Timeout "60"/);
@@ -754,7 +827,11 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         res.end(`${expectedHash}  NeroNet-2.1.1-linux-x64.tar.gz\n`);
         return;
       }
-      if (req.url === "/source-a" || req.url === "/source-b" || req.url === "/NeroNet-2.1.1-linux-x64.tar.gz") {
+      if (
+        req.url === "/source-a" ||
+        req.url === "/source-b" ||
+        req.url === "/NeroNet-2.1.1-linux-x64.tar.gz"
+      ) {
         const rangeHeader = req.headers.range;
         if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=")) {
           const [startRaw, endRaw] = rangeHeader.slice(6).split("-");
@@ -768,7 +845,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
           res.writeHead(206, {
             "content-length": String(slice.length),
             "content-range": `bytes ${start}-${end}/${payload.length}`,
-            ...(req.url === "/source-b" ? { "accept-ranges": "bytes" } : {})
+            ...(req.url === "/source-b" ? { "accept-ranges": "bytes" } : {}),
           });
           res.end(slice);
           return;
@@ -782,7 +859,9 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       res.end();
     });
 
-    await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", () => resolveListen()));
+    await new Promise<void>((resolveListen) =>
+      server.listen(0, "127.0.0.1", () => resolveListen()),
+    );
     const address = server.address();
     const port = typeof address === "object" && address ? address.port : 0;
     const base = `http://127.0.0.1:${port}`;
@@ -799,23 +878,26 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
           chunkBytes: 64 * 1024,
           minBytesForSwarm: 32 * 1024,
           directSlots: 2,
-          mirrorSlots: 2
-        }
+          mirrorSlots: 2,
+        },
       );
       assert.equal(swarmRes.usedSwarm, true);
       assert.equal(swarmRes.activeSources.length, 2);
-      assert.ok(sourceAHits >= 2 && sourceBHits >= 2, "both healthy sources should serve range chunks");
+      assert.ok(
+        sourceAHits >= 2 && sourceBHits >= 2,
+        "both healthy sources should serve range chunks",
+      );
       assert.equal(createHash("sha256").update(readFileSync(outPath)).digest("hex"), expectedHash);
 
       // 5. Verified local cache hit skips duplicate download completely on retry
       const manager = new NeroNetRuntimeManager(dir, new QqLogRingBuffer(50));
       const assetOverride = {
         downloadUrl: `${base}/NeroNet-2.1.1-linux-x64.tar.gz`,
-        checksumsUrl: `${base}/SHA256SUMS.txt`
+        checksumsUrl: `${base}/SHA256SUMS.txt`,
       };
       const first = await manager.installPlatformRuntime("linux-x64", {
         skipExtract: true,
-        assetOverride
+        assetOverride,
       });
       assert.equal(first.sha256, expectedHash);
       const hitsAfterFirst = archiveDownloadHits;
@@ -823,10 +905,14 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
 
       const second = await manager.installPlatformRuntime("linux-x64", {
         skipExtract: true,
-        assetOverride
+        assetOverride,
       });
       assert.equal(second.sha256, expectedHash);
-      assert.equal(archiveDownloadHits, hitsAfterFirst, "cached archive with matching SHA-256 must not re-download");
+      assert.equal(
+        archiveDownloadHits,
+        hitsAfterFirst,
+        "cached archive with matching SHA-256 must not re-download",
+      );
     } finally {
       server.close();
     }
@@ -857,10 +943,28 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
           wslDistros: [],
           selectedWslReport: null,
           modes: {
-            "win-local": { mode: "win-local", available: true, readiness: "needs_setup", summary: "", blockers: [] },
-            "win-isolated": { mode: "win-isolated", available: true, readiness: "needs_setup", summary: "", blockers: [] },
-            "wsl-linux": { mode: "wsl-linux", available: false, readiness: "unavailable", summary: "", blockers: [] }
-          }
+            "win-local": {
+              mode: "win-local",
+              available: true,
+              readiness: "needs_setup",
+              summary: "",
+              blockers: [],
+            },
+            "win-isolated": {
+              mode: "win-isolated",
+              available: true,
+              readiness: "needs_setup",
+              summary: "",
+              blockers: [],
+            },
+            "wsl-linux": {
+              mode: "wsl-linux",
+              available: false,
+              readiness: "unavailable",
+              summary: "",
+              blockers: [],
+            },
+          },
         };
       };
 
@@ -877,7 +981,11 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       const joined = controller.provisionWsl();
       releaseDetect();
       await assert.rejects(() => joined, /未检测到可用的 WSL2 发行版/);
-      assert.equal(detectCalls, 1, "concurrent provisionWsl calls must share one single-flight execution");
+      assert.equal(
+        detectCalls,
+        1,
+        "concurrent provisionWsl calls must share one single-flight execution",
+      );
       assert.equal(controller.isWslProvisioning(), false);
     } finally {
       await controller.dispose();
@@ -897,7 +1005,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       installXvfb: false,
       installLinuxQq: false,
       repairLinuxQqLibs: true,
-      installNeroNet: false
+      installNeroNet: false,
     });
     assert.match(repairScript, /libasound2t64/);
     assert.match(repairScript, /libasound2/);
@@ -915,7 +1023,11 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
 
     // 4. Blank-screen detection & active-window auto-trim on synthetic 8-bit RGB PNGs
     const { deflateSync } = await import("node:zlib");
-    const makeRgbPng = (w: number, h: number, paint?: (x: number, y: number) => [number, number, number]): Buffer => {
+    const makeRgbPng = (
+      w: number,
+      h: number,
+      paint?: (x: number, y: number) => [number, number, number],
+    ): Buffer => {
       const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
       const crcTable = new Uint32Array(256);
       for (let i = 0; i < 256; i += 1) {
@@ -929,7 +1041,8 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         len.writeUInt32BE(data.length, 0);
         const body = Buffer.concat([t, data]);
         let crc = 0xffffffff;
-        for (let i = 0; i < body.length; i += 1) crc = crcTable[(crc ^ body[i]!) & 0xff]! ^ (crc >>> 8);
+        for (let i = 0; i < body.length; i += 1)
+          crc = crcTable[(crc ^ body[i]!) & 0xff]! ^ (crc >>> 8);
         const cBuf = Buffer.allocUnsafe(4);
         cBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0);
         return Buffer.concat([len, body, cBuf]);
@@ -954,7 +1067,12 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
           }
         }
       }
-      return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+      return Buffer.concat([
+        sig,
+        chunk("IHDR", ihdr),
+        chunk("IDAT", deflateSync(raw)),
+        chunk("IEND", Buffer.alloc(0)),
+      ]);
     };
 
     const pureBlack = makeRgbPng(400, 300);
@@ -965,7 +1083,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
 
     // Centered 160x200 bright QQ card inside 800x600 black Xvfb root
     const withWindow = makeRgbPng(800, 600, (x, y) =>
-      x >= 320 && x < 480 && y >= 200 && y < 400 ? [245, 245, 245] : [0, 0, 0]
+      x >= 320 && x < 480 && y >= 200 && y < 400 ? [245, 245, 245] : [0, 0, 0],
     );
     const trimmedRes = analyzeAndTrimXvfbPng(withWindow, 20);
     assert.equal(trimmedRes.supported, true);
@@ -985,7 +1103,12 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     assert.equal(roundTrip.originalHeight, 240);
 
     // 5. xdotool interact script validates coordinates & key allowlist strictly
-    const clickScript = buildWslXvfbInteractScript({ display: ":99", action: "click", x: 512.4, y: 310.7 });
+    const clickScript = buildWslXvfbInteractScript({
+      display: ":99",
+      action: "click",
+      x: 512.4,
+      y: 310.7,
+    });
     assert.match(clickScript, /export DISPLAY=:99/);
     assert.match(clickScript, /unset WAYLAND_DISPLAY/);
     assert.match(clickScript, /xdotool mousemove --sync 512 311 click 1/);
@@ -1018,7 +1141,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
       assert.match(localUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
 
       const res = await fetch(`${localUrl}/api/test`, {
-        headers: { Origin: localUrl }
+        headers: { Origin: localUrl },
       });
       assert.equal(res.status, 200);
       const body = (await res.json()) as { ok: boolean; host: string; origin: string };
@@ -1042,13 +1165,21 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     mkdirSync(cfgDir, { recursive: true });
     writeFileSync(join(cfgDir, "runtime.json"), JSON.stringify({ webuiPort: 5199 }), "utf8");
     writeFileSync(join(cfgDir, "local-token"), "tok-secret-123\n", "utf8");
-    writeFileSync(join(cfgDir, "webui.json"), JSON.stringify({ mustChangePassword: false }), "utf8");
-    writeFileSync(join(dataDir, "account-binding.json"), JSON.stringify({ uin: "3922300018" }), "utf8");
+    writeFileSync(
+      join(cfgDir, "webui.json"),
+      JSON.stringify({ mustChangePassword: false }),
+      "utf8",
+    );
+    writeFileSync(
+      join(dataDir, "account-binding.json"),
+      JSON.stringify({ uin: "3922300018" }),
+      "utf8",
+    );
     writeFileSync(join(dataDir, "webui-initial-password.txt"), "InitPass_ABC123\n", "utf8");
 
     const first = await readNeroNetMetadataAndSecrets({
       mode: "win-local",
-      winDataDir: dataDir
+      winDataDir: dataDir,
     });
     assert.equal(first.webuiPort, 5199);
     assert.equal(first.botUin, "3922300018");
@@ -1060,7 +1191,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     rmSync(join(dataDir, "webui-initial-password.txt"), { force: true });
     const afterChange = await readNeroNetMetadataAndSecrets({
       mode: "win-local",
-      winDataDir: dataDir
+      winDataDir: dataDir,
     });
     assert.equal(afterChange.initialPassword, null);
     assert.equal(afterChange.passwordChanged, true);
@@ -1097,8 +1228,8 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
           "Connection: Upgrade",
           `Sec-WebSocket-Accept: ${accept}`,
           "",
-          ""
-        ].join("\r\n")
+          "",
+        ].join("\r\n"),
       );
       if (connectionCount === 1) {
         // Drop first connection to simulate WSL/NeroNet transient disconnect.
@@ -1117,7 +1248,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         ownerQqId: "10001",
         authorizedGroups: [],
         reconnectIntervalMs: 120,
-        heartbeatIntervalMs: 5000
+        heartbeatIntervalMs: 5000,
       },
       {
         autoReconnect: true,
@@ -1126,8 +1257,8 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         },
         onClose: () => {
           closeCount += 1;
-        }
-      }
+        },
+      },
     );
     try {
       await bridge.connect();
@@ -1164,10 +1295,10 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
           },
           delete: async (k) => {
             credMap.delete(k);
-          }
-        }
+          },
+        },
       },
-      { pluginDataDir: dataDir, autoAdoptRunning: false }
+      { pluginDataDir: dataDir, autoAdoptRunning: false },
     );
     try {
       const saved1 = await runtime.configure({
@@ -1175,7 +1306,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         wsUrl: "ws://127.0.0.1:3021",
         ownerQqId: "1661715118",
         authorizedGroups: [],
-        accessToken: "super-secret-neronet-token"
+        accessToken: "super-secret-neronet-token",
       });
       assert.equal(saved1.hasAccessToken, true);
 
@@ -1183,7 +1314,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         mode: "forward-ws",
         wsUrl: "ws://127.0.0.1:3021",
         ownerQqId: "1661715118",
-        authorizedGroups: ["987654321"]
+        authorizedGroups: ["987654321"],
       });
       assert.equal(saved2.hasAccessToken, true);
       assert.deepEqual(saved2.authorizedGroups, ["987654321"]);
@@ -1192,9 +1323,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
     }
   });
 
-  test(
-    "preserves activeMode (wsl-linux), licenseAccepted, wslDistro, ownerQqId and authorizedGroups across plugin upgrades using persistent dataDir",
-    async () => {
+  test("preserves activeMode (wsl-linux), licenseAccepted, wslDistro, ownerQqId and authorizedGroups across plugin upgrades using persistent dataDir", async () => {
     const persistentDataDir = mkdtempSync(join(tmpdir(), "prismux-qq-upgrade-data-"));
     tempDirs.push(persistentDataDir);
     const credMap = new Map<string, string>();
@@ -1212,20 +1341,20 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         },
         delete: async (k: string) => {
           credMap.delete(k);
-        }
-      }
+        },
+      },
     });
 
     // Simulate v0.2.9-rc.8 saving WSL mode, license acceptance, and OneBot routing
     const runtimeV1 = new QqPluginRuntime(makeCtx("0.2.9-rc.8"), {
-      autoAdoptRunning: false
+      autoAdoptRunning: false,
     });
     try {
       const controllerV1 = runtimeV1.getController();
       controllerV1.updateSettings({
         activeMode: "wsl-linux",
         wslDistro: "Ubuntu-24.04",
-        wslDisplay: ":99"
+        wslDisplay: ":99",
       });
       controllerV1.acceptLicense(true);
       await runtimeV1.configure({
@@ -1233,7 +1362,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
         wsUrl: "ws://127.0.0.1:3021",
         ownerQqId: "3922300018",
         authorizedGroups: ["888888", "999999"],
-        accessToken: "persisted-upgrade-token"
+        accessToken: "persisted-upgrade-token",
       });
     } finally {
       await runtimeV1.dispose();
@@ -1241,7 +1370,7 @@ describe("@prismux/plugin-qq tri-mode runtime & NeroNet compliance", () => {
 
     // Simulate mounting upgraded v0.2.9-rc.9 against the same persistent plugin-data/qq dir
     const runtimeV2 = new QqPluginRuntime(makeCtx("0.2.9-rc.9"), {
-      autoAdoptRunning: false
+      autoAdoptRunning: false,
     });
     try {
       await runtimeV2.hydrateStoredToken();

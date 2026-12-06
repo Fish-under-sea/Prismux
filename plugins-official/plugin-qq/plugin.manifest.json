@@ -1,10 +1,7 @@
 {
   "id": "qq",
   "version": "0.3.8-rc.2",
-  "realms": [
-    "daemon",
-    "ui"
-  ],
+  "realms": ["daemon", "ui"],
   "permissions": [
     "network:outbound",
     "network:inbound",

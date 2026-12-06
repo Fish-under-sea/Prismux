@@ -97,25 +97,25 @@ export function normalizeWslScript(script: string): string {
 export function buildWslWorkdirGuardLines(): string[] {
   return [
     "set -eu",
-    "HOME_CLEAN=\"${HOME:-}\"",
-    "HOME_CLEAN=\"${HOME_CLEAN%/}\"",
-    "if [ -z \"$HOME_CLEAN\" ] || [ \"$HOME_CLEAN\" = \"/\" ] || [ ! -d \"$HOME_CLEAN\" ]; then",
+    'HOME_CLEAN="${HOME:-}"',
+    'HOME_CLEAN="${HOME_CLEAN%/}"',
+    'if [ -z "$HOME_CLEAN" ] || [ "$HOME_CLEAN" = "/" ] || [ ! -d "$HOME_CLEAN" ]; then',
     "  echo '[prismux] Refusing unsafe HOME directory.' >&2",
     "  exit 31",
     "fi",
-    "WORKDIR=\"$HOME_CLEAN/.prismux-qq-wsl\"",
-    "if [ -z \"${WORKDIR:-}\" ] || [ \"$WORKDIR\" = \"/\" ] || [ \"$WORKDIR\" = \"/.prismux-qq-wsl\" ]; then",
+    'WORKDIR="$HOME_CLEAN/.prismux-qq-wsl"',
+    'if [ -z "${WORKDIR:-}" ] || [ "$WORKDIR" = "/" ] || [ "$WORKDIR" = "/.prismux-qq-wsl" ]; then',
     "  echo '[prismux] Refusing unsafe WORKDIR.' >&2",
     "  exit 32",
     "fi",
-    "case \"$WORKDIR\" in",
+    'case "$WORKDIR" in',
     "  /*/.prismux-qq-wsl) ;;",
     "  *) echo '[prismux] Refusing unsafe WORKDIR.' >&2; exit 32 ;;",
     "esac",
-    "if [ -L \"$WORKDIR\" ]; then",
+    'if [ -L "$WORKDIR" ]; then',
     "  echo '[prismux] Refusing symlink WORKDIR.' >&2",
     "  exit 33",
-    "fi"
+    "fi",
   ];
 }
 
@@ -123,12 +123,12 @@ export function buildWslWorkdirGuardLines(): string[] {
  * Spawns a long-running WSL bash process by piping the script over stdin.
  */
 export function spawnWslBashScript(
-  options: WslBashCommandOptions & { readonly script: string }
+  options: WslBashCommandOptions & { readonly script: string },
 ): NodeChildProcess.ChildProcess {
   const args = buildWslBashArgs(options);
   const child = NodeChildProcess.spawn("wsl.exe", args, {
     windowsHide: true,
-    stdio: ["pipe", "pipe", "pipe"]
+    stdio: ["pipe", "pipe", "pipe"],
   });
   child.stdin?.on("error", () => {
     // Ignore EPIPE when the child exits before consuming all of stdin.
@@ -147,10 +147,14 @@ export function spawnWslStdioPipe(options: {
   readonly script: string;
 }): NodeChildProcess.ChildProcess {
   const distro = validateWslDistroName(options.distro);
-  const child = NodeChildProcess.spawn("wsl.exe", ["-d", distro, "--exec", "bash", "-c", options.script], {
-    windowsHide: true,
-    stdio: ["pipe", "pipe", "pipe"]
-  });
+  const child = NodeChildProcess.spawn(
+    "wsl.exe",
+    ["-d", distro, "--exec", "bash", "-c", options.script],
+    {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
   child.stdin?.on("error", () => {
     // Ignore EPIPE on peer close.
   });
@@ -162,7 +166,7 @@ export function spawnWslStdioPipe(options: {
  * resolves with its captured stdout/stderr.
  */
 export async function execWslBashScript(
-  options: ExecWslBashScriptOptions
+  options: ExecWslBashScriptOptions,
 ): Promise<ExecWslBashResult> {
   const args = buildWslBashArgs(options);
   const timeoutMs = options.timeoutMs ?? 120_000;
@@ -172,7 +176,7 @@ export async function execWslBashScript(
   return new Promise<ExecWslBashResult>((resolveExec, rejectExec) => {
     const child = NodeChildProcess.spawn("wsl.exe", args, {
       windowsHide: true,
-      stdio: ["pipe", "pipe", "pipe"]
+      stdio: ["pipe", "pipe", "pipe"],
     });
 
     const stdoutChunks: Buffer[] = [];
@@ -186,7 +190,7 @@ export async function execWslBashScript(
     const emitBufferedLines = (
       chunkText: string,
       stream: "stdout" | "stderr",
-      flush = false
+      flush = false,
     ): void => {
       if (!options.onOutputLine) return;
       const combined = (stream === "stdout" ? stdoutPendingLine : stderrPendingLine) + chunkText;
@@ -233,9 +237,7 @@ export async function execWslBashScript(
             } catch {
               // Best-effort termination
             }
-            const err: WslExecError = new Error(
-              `WSL bash script timed out after ${timeoutMs}ms`
-            );
+            const err: WslExecError = new Error(`WSL bash script timed out after ${timeoutMs}ms`);
             err.code = "ETIMEDOUT";
             err.stdout = Buffer.concat(stdoutChunks).toString("utf8");
             err.stderr = Buffer.concat(stderrChunks).toString("utf8");

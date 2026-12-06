@@ -6,7 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync
+  statSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,7 +16,7 @@ import {
   SAFE_TOGGLEABLE_NERONET_CATEGORIES,
   updateNeroNetActionsConfig,
   type NeroNetActionCategoryKey,
-  type NeroNetNativeActionPolicy
+  type NeroNetNativeActionPolicy,
 } from "./neronetActions.js";
 import type { NeroNetRuntimeManager } from "./neronetManager.js";
 import { NERONET_ATTRIBUTION, NERONET_VERSION, type QqRuntimeMode } from "./types.js";
@@ -132,7 +132,7 @@ export const PROTECTED_NERONET_DATA_FILES: readonly string[] = Object.freeze([
   "webui-initial-password.txt",
   "deployment.json",
   "active-supervisor.json",
-  "startup-result.json"
+  "startup-result.json",
 ]);
 
 const MAX_SUPERVISOR_LOGS_KEEP = 10;
@@ -151,7 +151,7 @@ const FALLBACK_MANIFEST: NeroNetPackManifest = {
   licensePreservationNote:
     "完整保留 NeroNet 原始 LICENSE、EULA.md、THIRD_PARTY_NOTICES.md 与全部版权声明；修改 webui/index.html 前自动生成 .prismux-orig.bak 支持一键还原。",
   defaultPanelPosition: "top",
-  plugins: []
+  plugins: [],
 };
 
 function isPathStrictlyInside(targetPath: string, parentDir: string): boolean {
@@ -185,7 +185,7 @@ export function resolveBundledNeroNetPackDir(): string {
   const moduleDir = dirname(fileURLToPath(import.meta.url));
   const candidates = [
     resolve(moduleDir, "..", "..", "assets", "neronet-pack"),
-    resolve(moduleDir, "..", "..", "..", "assets", "neronet-pack")
+    resolve(moduleDir, "..", "..", "..", "assets", "neronet-pack"),
   ];
   for (const candidate of candidates) {
     if (existsSync(join(candidate, "manifest.json"))) {
@@ -199,9 +199,11 @@ function isValidPanelPosition(value: unknown): value is NeroNetPanelPosition {
   return value === "top" || value === "sidebar" || value === "bottom";
 }
 
-export function loadBundledNeroNetPackManifest(
-  packDir: string = resolveBundledNeroNetPackDir()
-): { manifest: NeroNetPackManifest; available: boolean; packDir: string } {
+export function loadBundledNeroNetPackManifest(packDir: string = resolveBundledNeroNetPackDir()): {
+  manifest: NeroNetPackManifest;
+  available: boolean;
+  packDir: string;
+} {
   const manifestPath = join(packDir, "manifest.json");
   if (!existsSync(manifestPath)) {
     return { manifest: FALLBACK_MANIFEST, available: false, packDir };
@@ -217,12 +219,12 @@ export function loadBundledNeroNetPackManifest(
         ? item["linkedCategories"].filter(
             (c): c is NeroNetActionCategoryKey =>
               typeof c === "string" &&
-              (SAFE_TOGGLEABLE_NERONET_CATEGORIES as readonly string[]).includes(c)
+              (SAFE_TOGGLEABLE_NERONET_CATEGORIES as readonly string[]).includes(c),
           )
         : [];
       const linkedProfiles = Array.isArray(item["linkedProfiles"])
         ? item["linkedProfiles"].filter(
-            (p): p is string => typeof p === "string" && p !== "web-credentials"
+            (p): p is string => typeof p === "string" && p !== "web-credentials",
           )
         : [];
       const linkedExtraActions = Array.isArray(item["linkedExtraActions"])
@@ -231,7 +233,7 @@ export function loadBundledNeroNetPackManifest(
               typeof a === "string" &&
               a !== "get_cookies" &&
               a !== "get_csrf_token" &&
-              a !== "get_credentials"
+              a !== "get_credentials",
           )
         : [];
       plugins.push({
@@ -251,7 +253,7 @@ export function loadBundledNeroNetPackManifest(
         linkedProfiles,
         linkedExtraActions,
         entryDir:
-          typeof item["entryDir"] === "string" ? item["entryDir"] : `plugins/${item["id"].trim()}`
+          typeof item["entryDir"] === "string" ? item["entryDir"] : `plugins/${item["id"].trim()}`,
       });
     }
     return {
@@ -281,8 +283,8 @@ export function loadBundledNeroNetPackManifest(
         defaultPanelPosition: isValidPanelPosition(raw["defaultPanelPosition"])
           ? raw["defaultPanelPosition"]
           : "top",
-        plugins
-      }
+        plugins,
+      },
     };
   } catch {
     return { manifest: FALLBACK_MANIFEST, available: false, packDir };
@@ -294,7 +296,7 @@ export function injectOverlayIntoNeroNetHtml(rawHtml: string): string {
     NERONET_OVERLAY_START_MARKER,
     '    <link rel="stylesheet" href="/prismux-panel-overlay.css" />',
     '    <script defer src="/prismux-panel-overlay.js"></script>',
-    `    ${NERONET_OVERLAY_END_MARKER}`
+    `    ${NERONET_OVERLAY_END_MARKER}`,
   ].join("\n");
 
   const startIdx = rawHtml.indexOf(NERONET_OVERLAY_START_MARKER);
@@ -333,13 +335,13 @@ function buildDefaultPersistedConfig(manifest: NeroNetPackManifest): NeroNetPack
     lastDeployedAt: null,
     lastDeployedMode: null,
     lastDeployedTarget: null,
-    overlayInjected: false
+    overlayInjected: false,
   };
 }
 
 export function loadNeroNetPackConfig(
   pluginDataDir: string,
-  manifest: NeroNetPackManifest
+  manifest: NeroNetPackManifest,
 ): NeroNetPackPersistedConfig {
   const defaults = buildDefaultPersistedConfig(manifest);
   const configPath = join(pluginDataDir, NERONET_PACK_CONFIG_FILENAME);
@@ -360,7 +362,7 @@ export function loadNeroNetPackConfig(
         order:
           typeof entry?.["order"] === "number" && Number.isFinite(entry["order"])
             ? entry["order"]
-            : spec.defaultOrder
+            : spec.defaultOrder,
       };
     }
     return {
@@ -382,7 +384,7 @@ export function loadNeroNetPackConfig(
           : null,
       lastDeployedTarget:
         typeof raw["lastDeployedTarget"] === "string" ? raw["lastDeployedTarget"] : null,
-      overlayInjected: raw["overlayInjected"] === true
+      overlayInjected: raw["overlayInjected"] === true,
     };
   } catch {
     backupCorruptConfigFileSync(configPath);
@@ -392,17 +394,17 @@ export function loadNeroNetPackConfig(
 
 export function saveNeroNetPackConfig(
   pluginDataDir: string,
-  config: NeroNetPackPersistedConfig
+  config: NeroNetPackPersistedConfig,
 ): void {
   mkdirSync(pluginDataDir, { recursive: true });
   writeFileAtomicSync(
     join(pluginDataDir, NERONET_PACK_CONFIG_FILENAME),
-    `${JSON.stringify(config, null, 2)}\n`
+    `${JSON.stringify(config, null, 2)}\n`,
   );
 }
 
 export function computeCategoriesFromPackPlugins(
-  plugins: readonly NeroNetPackPluginState[]
+  plugins: readonly NeroNetPackPluginState[],
 ): Record<NeroNetActionCategoryKey, boolean> {
   const categories: Record<NeroNetActionCategoryKey, boolean> = {
     "group-notice": false,
@@ -410,7 +412,7 @@ export function computeCategoriesFromPackPlugins(
     "message-extended": false,
     "friend-ops": false,
     "file-ops": false,
-    "web-credentials": false
+    "web-credentials": false,
   };
   for (const plugin of plugins) {
     if (!plugin.enabled) continue;
@@ -426,7 +428,7 @@ export function computeCategoriesFromPackPlugins(
 
 function buildSortedPlugins(
   manifest: NeroNetPackManifest,
-  config: NeroNetPackPersistedConfig
+  config: NeroNetPackPersistedConfig,
 ): NeroNetPackPluginState[] {
   return manifest.plugins
     .map((spec) => {
@@ -434,16 +436,18 @@ function buildSortedPlugins(
       return {
         ...spec,
         enabled: saved ? saved.enabled : spec.defaultEnabled,
-        order: saved ? saved.order : spec.defaultOrder
+        order: saved ? saved.order : spec.defaultOrder,
       };
     })
-    .sort((a, b) => a.order - b.order || a.defaultOrder - b.defaultOrder || a.id.localeCompare(b.id))
+    .sort(
+      (a, b) => a.order - b.order || a.defaultOrder - b.defaultOrder || a.id.localeCompare(b.id),
+    )
     .map((item, idx) => ({ ...item, order: idx + 1 }));
 }
 
 export function buildNeroNetPackSnapshot(
   pluginDataDir: string,
-  packDir: string = resolveBundledNeroNetPackDir()
+  packDir: string = resolveBundledNeroNetPackDir(),
 ): NeroNetPackSnapshot {
   const loaded = loadBundledNeroNetPackManifest(packDir);
   const config = loadNeroNetPackConfig(pluginDataDir, loaded.manifest);
@@ -467,7 +471,7 @@ export function buildNeroNetPackSnapshot(
     lastDeployedMode: config.lastDeployedMode,
     lastDeployedTarget: config.lastDeployedTarget,
     overlayInjected: config.overlayInjected,
-    computedActionPolicy
+    computedActionPolicy,
   };
 }
 
@@ -541,7 +545,7 @@ export function updateNeroNetPackConfig(options: {
       typeof options.patch.autoSyncActions === "boolean"
         ? options.patch.autoSyncActions
         : current.autoSyncActions,
-    plugins: nextPlugins
+    plugins: nextPlugins,
   };
 
   saveNeroNetPackConfig(options.pluginDataDir, nextConfig);
@@ -551,7 +555,7 @@ export function updateNeroNetPackConfig(options: {
 function buildWebUiStatePayload(
   snapshot: NeroNetPackSnapshot,
   actionPolicy: NeroNetNativeActionPolicy,
-  deployedAt: string
+  deployedAt: string,
 ): string {
   return `${JSON.stringify(
     {
@@ -573,11 +577,11 @@ function buildWebUiStatePayload(
         enabled: p.enabled,
         order: p.order,
         linkedProfiles: p.linkedProfiles,
-        linkedExtraActions: p.linkedExtraActions
-      }))
+        linkedExtraActions: p.linkedExtraActions,
+      })),
     },
     null,
-    2
+    2,
   )}\n`;
 }
 
@@ -641,11 +645,11 @@ export async function deployNeroNetPackToRuntime(options: {
       wslDistro: options.wslDistro,
       webUiBaseUrl: options.webUiBaseUrl,
       patch: categories,
-      liveSupportedActions: options.liveSupportedActions
+      liveSupportedActions: options.liveSupportedActions,
     });
     actionPolicy = {
       profiles: updatedActions.profiles,
-      extraActions: updatedActions.extraActions
+      extraActions: updatedActions.extraActions,
     };
     actionsSynced = true;
   }
@@ -670,7 +674,7 @@ export async function deployNeroNetPackToRuntime(options: {
     targetDir = "~/.prismux-qq-wsl/neronet";
     const manifestB64 = Buffer.from(
       readFileSync(join(packDir, "manifest.json"), "utf8"),
-      "utf8"
+      "utf8",
     ).toString("base64");
     const stateB64 = Buffer.from(webuiStateJson, "utf8").toString("base64");
     const cssB64 = Buffer.from(cssText, "utf8").toString("base64");
@@ -683,7 +687,7 @@ export async function deployNeroNetPackToRuntime(options: {
       const pB64 = Buffer.from(readFileSync(srcJson, "utf8"), "utf8").toString("base64");
       pluginFileLines.push(
         `mkdir -p "\${WORKDIR:?}/neronet/data/prismux-plugins/plugins/${p.id}"`,
-        `printf '%s' '${pB64}' | base64 -d > "\${WORKDIR:?}/neronet/data/prismux-plugins/plugins/${p.id}/plugin.json"`
+        `printf '%s' '${pB64}' | base64 -d > "\${WORKDIR:?}/neronet/data/prismux-plugins/plugins/${p.id}/plugin.json"`,
       );
     }
 
@@ -712,7 +716,7 @@ export async function deployNeroNetPackToRuntime(options: {
       `  const p = path.join(webui, f);`,
       `  if (fs.existsSync(p)) { fs.rmSync(p, { force: true }); healed = true; }`,
       `}`,
-      `if (healed) process.stdout.write("WEBUI_HEALED\\n");`
+      `if (healed) process.stdout.write("WEBUI_HEALED\\n");`,
     ].join(" ");
 
     const scriptLines = [
@@ -729,13 +733,13 @@ export async function deployNeroNetPackToRuntime(options: {
       '  NODE_BIN="node"',
       '  if [ -x "${WORKDIR:?}/neronet/node" ]; then NODE_BIN="${WORKDIR:?}/neronet/node"; fi',
       `  "$NODE_BIN" -e '${selfHealWebUiJs.replace(/'/g, "'\\''")}'`,
-      "fi"
+      "fi",
     ];
 
     await execWslBashScript({
       distro,
       script: scriptLines.join("\n"),
-      timeoutMs: 15_000
+      timeoutMs: 15_000,
     });
     overlayInjected = shouldInjectOverlay;
   } else {
@@ -772,7 +776,7 @@ export async function deployNeroNetPackToRuntime(options: {
     for (const f of [
       "prismux-panel-overlay.css",
       "prismux-panel-overlay.js",
-      "prismux-pack-state.json"
+      "prismux-pack-state.json",
     ]) {
       const full = join(webuiDir, f);
       if (existsSync(full)) rmSync(full, { force: true });
@@ -786,7 +790,7 @@ export async function deployNeroNetPackToRuntime(options: {
     lastDeployedAt: deployedAt,
     lastDeployedMode: options.mode,
     lastDeployedTarget: targetDir,
-    overlayInjected
+    overlayInjected,
   });
 
   const snapshot = buildNeroNetPackSnapshot(options.pluginDataDir, packDir);
@@ -800,7 +804,7 @@ export async function deployNeroNetPackToRuntime(options: {
     actionsSynced,
     actionPolicy,
     message: `已离线装配 ${enabledCount}/${snapshot.plugins.length} 款内置插件到 NeroNet data/ 目录${overlayInjected ? "（重构版 WebUI 面板通过本机代理零篡改生效，NeroNet 原始包校验文件保持完好）" : ""}${actionsSynced ? "，动作策略已按 NeroNet 2.1.1 原生 Schema 落盘" : ""}。`,
-    snapshot
+    snapshot,
   };
 }
 
@@ -818,7 +822,7 @@ export interface NeroNetWebUiOverlayBundle {
  */
 export function resolveNeroNetWebUiOverlayBundle(
   pluginDataDir: string,
-  packDir: string = resolveBundledNeroNetPackDir()
+  packDir: string = resolveBundledNeroNetPackDir(),
 ): NeroNetWebUiOverlayBundle | null {
   const loaded = loadBundledNeroNetPackManifest(packDir);
   if (!loaded.available) return null;
@@ -834,7 +838,7 @@ export function resolveNeroNetWebUiOverlayBundle(
   const stateJson = buildWebUiStatePayload(
     snapshot,
     actionPolicy,
-    snapshot.lastDeployedAt ?? new Date().toISOString()
+    snapshot.lastDeployedAt ?? new Date().toISOString(),
   );
   return { enabled, css, js, stateJson };
 }
@@ -878,7 +882,7 @@ export async function restoreOriginalNeroNetPanel(options: {
       `for (const f of ["prismux-panel-overlay.css", "prismux-panel-overlay.js", "prismux-pack-state.json"]) {`,
       `  const p = path.join(webui, f); if (fs.existsSync(p)) { fs.rmSync(p, { force: true }); didRestore = true; }`,
       `}`,
-      `process.stdout.write(didRestore ? "RESTORED\\n" : "ALREADY_CLEAN\\n");`
+      `process.stdout.write(didRestore ? "RESTORED\\n" : "ALREADY_CLEAN\\n");`,
     ].join(" ");
     const out = await execWslBashScript({
       distro,
@@ -887,9 +891,9 @@ export async function restoreOriginalNeroNetPanel(options: {
         "export WORKDIR",
         'NODE_BIN="node"',
         'if [ -x "${WORKDIR:?}/neronet/node" ]; then NODE_BIN="${WORKDIR:?}/neronet/node"; fi',
-        `"$NODE_BIN" -e '${restoreJs.replace(/'/g, "'\\''")}'`
+        `"$NODE_BIN" -e '${restoreJs.replace(/'/g, "'\\''")}'`,
       ].join("\n"),
-      timeoutMs: 10_000
+      timeoutMs: 10_000,
     });
     restored = out.stdout.includes("RESTORED");
   } else {
@@ -912,7 +916,7 @@ export async function restoreOriginalNeroNetPanel(options: {
     for (const f of [
       "prismux-panel-overlay.css",
       "prismux-panel-overlay.js",
-      "prismux-pack-state.json"
+      "prismux-pack-state.json",
     ]) {
       const full = join(webuiDir, f);
       if (existsSync(full)) {
@@ -934,10 +938,10 @@ export async function restoreOriginalNeroNetPanel(options: {
       ...current.plugins,
       "prismux-panel-sync": {
         ...existingPanelSync,
-        enabled: false
-      }
+        enabled: false,
+      },
     },
-    overlayInjected: false
+    overlayInjected: false,
   });
   const snapshot = buildNeroNetPackSnapshot(options.pluginDataDir, packDir);
   return {
@@ -946,14 +950,14 @@ export async function restoreOriginalNeroNetPanel(options: {
     message: restored
       ? "已从 .prismux-orig.bak 还原 NeroNet 原版 WebUI 面板，并清理覆盖层资源。"
       : "当前 NeroNet WebUI 已是原版状态，无需还原。",
-    snapshot
+    snapshot,
   };
 }
 
 function cleanupLocalNeroNetDataDir(
   dataDir: string,
   nowMs: number,
-  removedItems: string[]
+  removedItems: string[],
 ): number {
   let freedBytes = 0;
   if (!isNonSymlinkDirectory(dataDir)) return freedBytes;
@@ -1106,7 +1110,7 @@ export async function cleanupLegacyNeroNetResources(options: {
         `    }`,
         `  }`,
         `}`,
-        `process.stdout.write(JSON.stringify({ removed, freed }));`
+        `process.stdout.write(JSON.stringify({ removed, freed }));`,
       ].join(" ");
       try {
         const out = await execWslBashScript({
@@ -1116,9 +1120,9 @@ export async function cleanupLegacyNeroNetResources(options: {
             "export WORKDIR",
             'NODE_BIN="node"',
             'if [ -x "${WORKDIR:?}/neronet/node" ]; then NODE_BIN="${WORKDIR:?}/neronet/node"; fi',
-            `"$NODE_BIN" -e '${cleanupJs.replace(/'/g, "'\\''")}'`
+            `"$NODE_BIN" -e '${cleanupJs.replace(/'/g, "'\\''")}'`,
           ].join("\n"),
-          timeoutMs: 12_000
+          timeoutMs: 12_000,
         });
         const parsed = JSON.parse(out.stdout.trim()) as { removed?: string[]; freed?: number };
         if (Array.isArray(parsed.removed)) removedItems.push(...parsed.removed);
@@ -1150,6 +1154,6 @@ export async function cleanupLegacyNeroNetResources(options: {
     freedBytes,
     removedItems,
     protectedFiles: PROTECTED_NERONET_DATA_FILES,
-    message
+    message,
   };
 }

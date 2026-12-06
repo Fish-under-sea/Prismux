@@ -21,14 +21,7 @@
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -44,7 +37,7 @@ function injectOverlayIntoHtml(rawHtml) {
     OVERLAY_START,
     '    <link rel="stylesheet" href="/prismux-panel-overlay.css" />',
     '    <script defer src="/prismux-panel-overlay.js"></script>',
-    `    ${OVERLAY_END}`
+    `    ${OVERLAY_END}`,
   ].join("\n");
   const startIdx = rawHtml.indexOf(OVERLAY_START);
   const endIdx = rawHtml.indexOf(OVERLAY_END);
@@ -68,13 +61,13 @@ function main() {
       source: { type: "string" },
       platform: { type: "string", default: "win-x64" },
       out: { type: "string" },
-      version: { type: "string", default: "2.1.1" }
-    }
+      version: { type: "string", default: "2.1.1" },
+    },
   });
 
   if (!values.source || !values.out) {
     console.error(
-      "Usage: node assemble-neronet-bundle.mjs --source <neronet-dir> --platform <win-x64|linux-x64|linux-x64-with-node> --out <out-dir> [--version 2.1.1]"
+      "Usage: node assemble-neronet-bundle.mjs --source <neronet-dir> --platform <win-x64|linux-x64|linux-x64-with-node> --out <out-dir> [--version 2.1.1]",
     );
     process.exit(1);
   }
@@ -127,12 +120,12 @@ function main() {
     }
     const defaultPolicy = {
       profiles: [...defaultProfiles].sort(),
-      extraActions: [...defaultExtras].sort()
+      extraActions: [...defaultExtras].sort(),
     };
     writeFileSync(
       join(cfgDir, "neronet-actions.json"),
       `${JSON.stringify(defaultPolicy, null, 2)}\n`,
-      "utf8"
+      "utf8",
     );
 
     // 3. Overlay redesigned WebUI & preserve original index.html backup
@@ -147,11 +140,11 @@ function main() {
       writeFileSync(indexPath, injectOverlayIntoHtml(origHtml), "utf8");
       cpSync(
         join(PACK_ROOT, "webui", "prismux-panel-overlay.css"),
-        join(webuiDir, "prismux-panel-overlay.css")
+        join(webuiDir, "prismux-panel-overlay.css"),
       );
       cpSync(
         join(PACK_ROOT, "webui", "prismux-panel-overlay.js"),
-        join(webuiDir, "prismux-panel-overlay.js")
+        join(webuiDir, "prismux-panel-overlay.js"),
       );
       writeFileSync(
         join(webuiDir, "prismux-pack-state.json"),
@@ -172,13 +165,13 @@ function main() {
               enabled: Boolean(p.defaultEnabled),
               order: p.defaultOrder,
               linkedProfiles: p.linkedProfiles || [],
-              linkedExtraActions: p.linkedExtraActions || []
-            }))
+              linkedExtraActions: p.linkedExtraActions || [],
+            })),
           },
           null,
-          2
+          2,
         )}\n`,
-        "utf8"
+        "utf8",
       );
     }
 
@@ -200,16 +193,19 @@ function main() {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            `Compress-Archive -LiteralPath '${srcEsc}' -DestinationPath '${dstEsc}' -Force`
+            `Compress-Archive -LiteralPath '${srcEsc}' -DestinationPath '${dstEsc}' -Force`,
           ],
-          { stdio: "inherit" }
+          { stdio: "inherit" },
         );
       } else {
-        execFileSync("zip", ["-rq", archivePath, folderName], { cwd: stagingRoot, stdio: "inherit" });
+        execFileSync("zip", ["-rq", archivePath, folderName], {
+          cwd: stagingRoot,
+          stdio: "inherit",
+        });
       }
     } else {
       execFileSync("tar", ["-czf", archivePath, "-C", stagingRoot, folderName], {
-        stdio: "inherit"
+        stdio: "inherit",
       });
     }
 

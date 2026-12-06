@@ -114,7 +114,8 @@
       packState && packState.actionPolicy && Array.isArray(packState.actionPolicy.extraActions)
         ? packState.actionPolicy.extraActions
         : [];
-    var liveProfiles = livePolicy && Array.isArray(livePolicy.profiles) ? livePolicy.profiles : null;
+    var liveProfiles =
+      livePolicy && Array.isArray(livePolicy.profiles) ? livePolicy.profiles : null;
     var synced = liveProfiles !== null ? arraysMatch(diskProfiles, liveProfiles) : null;
     var syncTone = synced === true ? "ok" : synced === false ? "warn" : "accent";
     var syncText =
@@ -271,7 +272,7 @@
   function refreshOverlay() {
     return Promise.all([
       fetchJsonNoStore("/prismux-pack-state.json"),
-      fetchJsonNoStore("/api/neronet/action-policy")
+      fetchJsonNoStore("/api/neronet/action-policy"),
     ]).then(function (results) {
       renderDock(results[0], results[1]);
     });

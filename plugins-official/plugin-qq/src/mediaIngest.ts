@@ -9,12 +9,12 @@ import type {
   OneBotActionCaller,
   OneBotCapabilityAdapter,
   OneBotForwardNodeRecord,
-  OneBotResolvedMessageRecord
+  OneBotResolvedMessageRecord,
 } from "./capabilityAdapter.js";
 import {
   extractPlainTextFromSegments,
   parseOneBotMessageSegments,
-  type OneBotMessageSegment
+  type OneBotMessageSegment,
 } from "./onebot.js";
 
 const execFileAsync = promisify(execFile);
@@ -96,7 +96,7 @@ const QQ_SYSTEM_FACE_LABELS: Readonly<Record<string, string>> = {
   "307": "喵喵",
   "318": "崇拜",
   "319": "比心",
-  "320": "庆祝"
+  "320": "庆祝",
 };
 
 export interface ExtractedQuotedMessageInfo {
@@ -199,7 +199,7 @@ export function sniffMimeFromBytes(bytes: Uint8Array, fallbackName?: string): st
     ".zip": "application/zip",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   };
   return byExt[ext] ?? "application/octet-stream";
 }
@@ -220,7 +220,7 @@ function ensureExtension(name: string, mimeType: string): string {
     "video/mp4": ".mp4",
     "audio/mpeg": ".mp3",
     "audio/ogg": ".ogg",
-    "application/pdf": ".pdf"
+    "application/pdf": ".pdf",
   };
   return `${name}${map[mimeType] ?? ".bin"}`;
 }
@@ -245,7 +245,11 @@ async function resolveBinaryPayload(input: {
       // fall through
     }
   }
-  if (input.localFile && !/^https?:\/\//i.test(input.localFile) && !input.localFile.startsWith("base64://")) {
+  if (
+    input.localFile &&
+    !/^https?:\/\//i.test(input.localFile) &&
+    !input.localFile.startsWith("base64://")
+  ) {
     const cleanPath = input.localFile.startsWith("file:///")
       ? decodeURIComponent(input.localFile.slice(process.platform === "win32" ? 8 : 7))
       : input.localFile;
@@ -270,11 +274,13 @@ async function resolveBinaryPayload(input: {
       // fall through
     }
   }
-  const targetUrl = input.url || (input.localFile && /^https?:\/\//i.test(input.localFile) ? input.localFile : undefined);
+  const targetUrl =
+    input.url ||
+    (input.localFile && /^https?:\/\//i.test(input.localFile) ? input.localFile : undefined);
   if (targetUrl) {
     try {
       const res = await input.fetchFn(targetUrl, {
-        signal: AbortSignal.timeout(12_000)
+        signal: AbortSignal.timeout(12_000),
       });
       if (res.ok) {
         const lenHeader = Number(res.headers.get("content-length") ?? "NaN");
@@ -298,7 +304,7 @@ async function resolveBinaryPayload(input: {
  */
 export async function extractVideoKeyframesWithFfmpeg(
   videoPath: string,
-  outDir: string
+  outDir: string,
 ): Promise<string[]> {
   mkdirSync(outDir, { recursive: true });
   const prefix = `kf-${randomUUID().slice(0, 8)}`;
@@ -333,7 +339,7 @@ export async function extractVideoKeyframesWithFfmpeg(
     "3",
     "-q:v",
     "4",
-    pattern
+    pattern,
   ]);
   if (multi.length > 0) return multi;
 
@@ -353,7 +359,7 @@ export async function extractVideoKeyframesWithFfmpeg(
     "1",
     "-q:v",
     "4",
-    join(outDir, `${prefix}-01.jpg`)
+    join(outDir, `${prefix}-01.jpg`),
   ]);
 }
 
@@ -372,13 +378,18 @@ function formatSenderIdentityTag(
   senderName: string | undefined,
   senderId: string | undefined,
   ownerQqId: string | undefined,
-  botQqId: string | undefined
+  botQqId: string | undefined,
 ): { label: string; isFromOwner: boolean; isFromBot: boolean } {
   const cleanId = senderId?.trim() || "";
   const cleanName = senderName?.trim() || "";
-  const isFromOwner = Boolean(ownerQqId && ownerQqId.trim().length > 0 && cleanId === ownerQqId.trim());
+  const isFromOwner = Boolean(
+    ownerQqId && ownerQqId.trim().length > 0 && cleanId === ownerQqId.trim(),
+  );
   const isFromBot = Boolean(botQqId && botQqId.trim().length > 0 && cleanId === botQqId.trim());
-  const base = cleanName && cleanId ? `${cleanName} (QQ:${cleanId})` : cleanName || (cleanId ? `QQ:${cleanId}` : "未知用户");
+  const base =
+    cleanName && cleanId
+      ? `${cleanName} (QQ:${cleanId})`
+      : cleanName || (cleanId ? `QQ:${cleanId}` : "未知用户");
   const roleSuffix = isFromBot ? " [机器人自己]" : isFromOwner ? " [主人]" : "";
   return { label: `${base}${roleSuffix}`, isFromOwner, isFromBot };
 }
@@ -398,8 +409,10 @@ function parseInlineForwardNodes(raw: unknown): OneBotForwardNodeRecord[] {
         ? (inner["sender"] as Record<string, unknown>)
         : null;
     const userId = inner["user_id"] ?? inner["uin"] ?? senderObj?.["user_id"];
-    const nickRaw = senderObj?.["card"] ?? senderObj?.["nickname"] ?? inner["nickname"] ?? inner["name"];
-    const nickname = typeof nickRaw === "string" && nickRaw.trim().length > 0 ? nickRaw.trim() : undefined;
+    const nickRaw =
+      senderObj?.["card"] ?? senderObj?.["nickname"] ?? inner["nickname"] ?? inner["name"];
+    const nickname =
+      typeof nickRaw === "string" && nickRaw.trim().length > 0 ? nickRaw.trim() : undefined;
     const content = inner["content"] ?? inner["message"] ?? inner["raw_message"];
     const segments = Array.isArray(content)
       ? parseOneBotMessageSegments(content as OneBotMessageSegment[])
@@ -411,7 +424,7 @@ function parseInlineForwardNodes(raw: unknown): OneBotForwardNodeRecord[] {
       ...(nickname ? { nickname } : {}),
       ...(typeof inner["time"] === "number" ? { time: inner["time"] } : {}),
       ...(typeof inner["raw_message"] === "string" ? { rawMessage: inner["raw_message"] } : {}),
-      segments
+      segments,
     });
   }
   return nodes;
@@ -453,7 +466,7 @@ function summarizeJsonCardFallback(parsed: Record<string, unknown>): string | nu
  * `at`, `share`, `location`, `music`, `dice`, `rps`) into Prismux `InboundMediaAttachment[]` and notes.
  */
 export async function extractQqInboundMedia(
-  options: ExtractQqInboundMediaOptions
+  options: ExtractQqInboundMediaOptions,
 ): Promise<ExtractQqInboundMediaResult> {
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const extractKeyframes = options.extractKeyframesFn ?? extractVideoKeyframesWithFfmpeg;
@@ -467,7 +480,7 @@ export async function extractQqInboundMedia(
 
   const expandForwardNodes = async (
     nodes: readonly OneBotForwardNodeRecord[],
-    headerTitle?: string
+    headerTitle?: string,
   ): Promise<void> => {
     hasForwardContent = true;
     const limitedNodes = nodes.slice(0, MAX_FORWARD_NODES);
@@ -480,11 +493,13 @@ export async function extractQqInboundMedia(
         node.nickname,
         node.userId,
         options.ownerQqId,
-        options.botQqId
+        options.botQqId,
       );
       const nodePlainText = (
         extractPlainTextFromSegments(node.segments) ||
-        (node.rawMessage ? extractPlainTextFromSegments(parseOneBotMessageSegments(node.rawMessage)) : "")
+        (node.rawMessage
+          ? extractPlainTextFromSegments(parseOneBotMessageSegments(node.rawMessage))
+          : "")
       ).trim();
 
       let nodeMediaSummary = "";
@@ -492,7 +507,7 @@ export async function extractQqInboundMedia(
         const sub = await extractQqInboundMedia({
           ...options,
           segments: node.segments,
-          currentDepth: currentDepth + 1
+          currentDepth: currentDepth + 1,
         });
         for (const att of sub.attachments) {
           if (
@@ -504,7 +519,7 @@ export async function extractQqInboundMedia(
           const prefix = `[合并转发第${idx + 1}条 · 来自 ${sender.label}]`;
           attachments.push({
             ...att,
-            caption: att.caption ? `${prefix} ${att.caption}` : prefix
+            caption: att.caption ? `${prefix} ${att.caption}` : prefix,
           });
           addedForwardAttachments += 1;
         }
@@ -512,8 +527,14 @@ export async function extractQqInboundMedia(
         if (sub.attachments.length > 0) {
           subBits.push(
             sub.attachments
-              .map((a) => (a.kind === "sticker" ? "[表情包]" : a.kind === "image" ? "[图片]" : `[${a.kind}:${a.name}]`))
-              .join(" ")
+              .map((a) =>
+                a.kind === "sticker"
+                  ? "[表情包]"
+                  : a.kind === "image"
+                    ? "[图片]"
+                    : `[${a.kind}:${a.name}]`,
+              )
+              .join(" "),
           );
         }
         if (sub.mediaNotes.length > 0) {
@@ -522,7 +543,8 @@ export async function extractQqInboundMedia(
         nodeMediaSummary = subBits.join(" ").trim();
       }
 
-      const contentText = [nodePlainText, nodeMediaSummary].filter(Boolean).join(" ").trim() || "(空消息)";
+      const contentText =
+        [nodePlainText, nodeMediaSummary].filter(Boolean).join(" ").trim() || "(空消息)";
       lines.push(`${idx + 1}. ${sender.label}: ${contentText.slice(0, 400)}`);
     }
 
@@ -532,7 +554,7 @@ export async function extractQqInboundMedia(
         ? `\n（共 ${nodes.length} 条，已展开前 ${limitedNodes.length} 条）`
         : "";
     mediaNotes.push(
-      `[合并转发·${title}（共 ${nodes.length} 条）]\n${lines.join("\n")}${truncatedNotice}`
+      `[合并转发·${title}（共 ${nodes.length} 条）]\n${lines.join("\n")}${truncatedNotice}`,
     );
   };
 
@@ -572,7 +594,7 @@ export async function extractQqInboundMedia(
         senderName,
         senderId,
         options.ownerQqId,
-        options.botQqId
+        options.botQqId,
       );
       const quotedPlainText = (
         extractPlainTextFromSegments(quotedSegments) ||
@@ -588,14 +610,14 @@ export async function extractQqInboundMedia(
         const sub = await extractQqInboundMedia({
           ...options,
           segments: quotedSegments,
-          currentDepth: currentDepth + 1
+          currentDepth: currentDepth + 1,
         });
         for (const att of sub.attachments) {
           if (attachments.length >= MAX_MEDIA_ITEMS_PER_MESSAGE) break;
           const prefix = `[引用消息${att.kind === "image" || att.kind === "sticker" ? "图片" : "附件"} · 来自 ${sender.label}]`;
           attachments.push({
             ...att,
-            caption: att.caption ? `${prefix} ${att.caption}` : prefix
+            caption: att.caption ? `${prefix} ${att.caption}` : prefix,
           });
           quotedAttachmentCount += 1;
         }
@@ -613,18 +635,20 @@ export async function extractQqInboundMedia(
           isFromBot: sender.isFromBot,
           isFromOwner: sender.isFromOwner,
           text: quotedPlainText,
-          attachmentCount: quotedAttachmentCount
+          attachmentCount: quotedAttachmentCount,
         };
       }
 
       if (resolved || inlineText || quotedAttachmentCount > 0) {
         const bodyParts = [
           quotedPlainText ? `正文：「${quotedPlainText.slice(0, 500)}」` : "",
-          quotedAttachmentCount > 0 ? `含 ${quotedAttachmentCount} 个引用媒体附件（已作为图片/附件附带）` : "",
-          quotedNotes.length > 0 ? quotedNotes.join(" ") : ""
+          quotedAttachmentCount > 0
+            ? `含 ${quotedAttachmentCount} 个引用媒体附件（已作为图片/附件附带）`
+            : "",
+          quotedNotes.length > 0 ? quotedNotes.join(" ") : "",
         ].filter(Boolean);
         mediaNotes.push(
-          `[引用回复 · 原消息 #${replyId} 来自 ${sender.label}] ${bodyParts.join("；") || "(原消息无可读文本)"}`
+          `[引用回复 · 原消息 #${replyId} 来自 ${sender.label}] ${bodyParts.join("；") || "(原消息无可读文本)"}`,
         );
       } else {
         mediaNotes.push(`[引用回复 · 原消息 #${replyId}（OneBot 未返回原消息详情）]`);
@@ -653,7 +677,7 @@ export async function extractQqInboundMedia(
       } else {
         hasForwardContent = true;
         mediaNotes.push(
-          `[合并转发聊天记录${forwardId ? ` #${forwardId}` : ""}（未能拉取转发节点详情）]`
+          `[合并转发聊天记录${forwardId ? ` #${forwardId}` : ""}（未能拉取转发节点详情）]`,
         );
       }
       continue;
@@ -707,7 +731,7 @@ export async function extractQqInboundMedia(
             mediaNotes.push(
               newsItems.length > 0
                 ? `[合并转发·${title}${summaryLine ? ` · ${summaryLine}` : ""}]\n${newsItems.join("\n")}`
-                : `[合并转发·${title}${summaryLine ? ` · ${summaryLine}` : ""}]`
+                : `[合并转发·${title}${summaryLine ? ` · ${summaryLine}` : ""}]`,
             );
           }
           continue;
@@ -761,7 +785,10 @@ export async function extractQqInboundMedia(
     }
 
     if (type === "xml") {
-      const xmlSnippet = (data["data"] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      const xmlSnippet = (data["data"] ?? "")
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
       if (xmlSnippet) {
         mediaNotes.push(`[QQ XML 卡片：${xmlSnippet.slice(0, 200)}]`);
       }
@@ -821,14 +848,14 @@ export async function extractQqInboundMedia(
         url,
         base64,
         maxBytes: QQ_MAX_IMAGE_BYTES,
-        fetchFn
+        fetchFn,
       });
 
       if (bytes !== null) {
         const mimeType = sniffMimeFromBytes(bytes, resolvedName);
         const safeName = ensureExtension(
           sanitizeSafeFileName(resolvedName, isSticker ? "qq-sticker" : "qq-image"),
-          mimeType
+          mimeType,
         );
         const localPath = stageBytesToDisk(stagingRoot, safeName, bytes);
         attachments.push({
@@ -838,7 +865,7 @@ export async function extractQqInboundMedia(
           sizeBytes: bytes.byteLength,
           localPath,
           ...(summary ? { caption: summary } : {}),
-          ...(data["emoji_id"] ? { emojiId: data["emoji_id"] } : {})
+          ...(data["emoji_id"] ? { emojiId: data["emoji_id"] } : {}),
         });
       } else {
         const caption = summary || data["emoji_id"] || resolvedName || "图片";
@@ -870,18 +897,18 @@ export async function extractQqInboundMedia(
         url,
         base64,
         maxBytes: QQ_MAX_FILE_BYTES,
-        fetchFn
+        fetchFn,
       });
 
       if (bytes !== null) {
         const mimeType = sniffMimeFromBytes(bytes, resolvedName);
         const safeName = ensureExtension(
           sanitizeSafeFileName(resolvedName, "qq-video"),
-          mimeType.startsWith("video/") ? mimeType : "video/mp4"
+          mimeType.startsWith("video/") ? mimeType : "video/mp4",
         );
         const localPath = stageBytesToDisk(stagingRoot, safeName, bytes);
         const keyframes = await extractKeyframes(localPath, join(stagingRoot, "keyframes")).catch(
-          () => []
+          () => [],
         );
         attachments.push({
           kind: "video",
@@ -889,7 +916,7 @@ export async function extractQqInboundMedia(
           mimeType: mimeType.startsWith("video/") ? mimeType : "video/mp4",
           sizeBytes: bytes.byteLength,
           localPath,
-          ...(keyframes.length > 0 ? { keyframePaths: keyframes } : {})
+          ...(keyframes.length > 0 ? { keyframePaths: keyframes } : {}),
         });
       } else {
         mediaNotes.push(`[QQ视频：${sanitizeSafeFileName(resolvedName, "video.mp4")}（未能下载）]`);
@@ -903,7 +930,8 @@ export async function extractQqInboundMedia(
       const fileId = (data["file_id"] ?? data["id"] ?? "").trim() || undefined;
       const busid = (data["busid"] ?? "").trim() || undefined;
       let base64: string | undefined;
-      let resolvedName = (data["name"] ?? data["filename"] ?? data["file"] ?? "").trim() || undefined;
+      let resolvedName =
+        (data["name"] ?? data["filename"] ?? data["file"] ?? "").trim() || undefined;
 
       if (!url && options.capabilityAdapter && options.bridge?.isConnected()) {
         if (fileId || fileRef) {
@@ -937,7 +965,7 @@ export async function extractQqInboundMedia(
         url,
         base64,
         maxBytes: QQ_MAX_FILE_BYTES,
-        fetchFn
+        fetchFn,
       });
 
       if (bytes !== null) {
@@ -955,7 +983,7 @@ export async function extractQqInboundMedia(
           name: safeName,
           mimeType,
           sizeBytes: bytes.byteLength,
-          localPath
+          localPath,
         });
       } else {
         mediaNotes.push(`[QQ文件：${sanitizeSafeFileName(resolvedName, "file")}（未能下载）]`);
@@ -982,7 +1010,7 @@ export async function extractQqInboundMedia(
         url,
         base64,
         maxBytes: QQ_MAX_FILE_BYTES,
-        fetchFn
+        fetchFn,
       });
       if (bytes !== null) {
         const mimeType = sniffMimeFromBytes(bytes, fileRef ?? "qq-voice.mp3");
@@ -993,7 +1021,7 @@ export async function extractQqInboundMedia(
           name: safeName,
           mimeType: mimeType.startsWith("audio/") ? mimeType : "audio/mpeg",
           sizeBytes: bytes.byteLength,
-          localPath
+          localPath,
         });
       } else {
         mediaNotes.push("[QQ语音消息]");
@@ -1005,6 +1033,6 @@ export async function extractQqInboundMedia(
     attachments,
     mediaNotes,
     ...(quotedMessage ? { quotedMessage } : {}),
-    ...(hasForwardContent ? { hasForwardContent: true } : {})
+    ...(hasForwardContent ? { hasForwardContent: true } : {}),
   };
 }

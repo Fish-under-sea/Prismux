@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import * as http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,7 +41,7 @@ import {
   QqRuntimeController,
   readBoundUinFromDataDir,
   sanitizeWslDisplay,
-  WslWebUiProxy
+  WslWebUiProxy,
 } from "../index.js";
 
 describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL anti-false-online", () => {
@@ -49,14 +57,14 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
   test("Issue #20: detects NERONET_ACCOUNT_MISMATCH / startupRejected in logs and /status, reads boundUin, and enforces safe 2-step rebind without touching ownerQqId or desktop QQ", async () => {
     // 1. Log & /status mismatch parsers
     const logSig1 = detectAccountMismatchInLogLine(
-      '[NeroNet] ERROR NERONET_ACCOUNT_MISMATCH boundUin=3922300018 detectedUin=1661715118 startupRejected=true'
+      "[NeroNet] ERROR NERONET_ACCOUNT_MISMATCH boundUin=3922300018 detectedUin=1661715118 startupRejected=true",
     );
     assert.ok(logSig1?.matched);
     assert.equal(logSig1?.boundUin, "3922300018");
     assert.equal(logSig1?.detectedUin, "1661715118");
 
     const logSig2 = detectAccountMismatchInLogLine(
-      '{"code":"account-mismatch","expectedUin":"88001122","actualUin":"99001122","startupRejected":true}'
+      '{"code":"account-mismatch","expectedUin":"88001122","actualUin":"99001122","startupRejected":true}',
     );
     assert.ok(logSig2?.matched);
     assert.equal(logSig2?.boundUin, "88001122");
@@ -70,8 +78,8 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         code: "NERONET_ACCOUNT_MISMATCH",
         boundUin: "3922300018",
         detectedUin: "1661715118",
-        message: "account-mismatch"
-      })
+        message: "account-mismatch",
+      }),
     );
     assert.equal(probeMismatch.reachable, true);
     assert.equal(probeMismatch.ready, false);
@@ -86,7 +94,10 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
     tempDirs.push(pluginDataDir);
 
     // Prepare win-local NeroNet data dir with account-binding.json and unrelated user files
-    const routes = new Map<string, (body?: unknown, meta?: unknown) => Promise<unknown> | unknown>();
+    const routes = new Map<
+      string,
+      (body?: unknown, meta?: unknown) => Promise<unknown> | unknown
+    >();
     const disposers: Array<() => Promise<void> | void> = [];
     const credMap = new Map<string, string>();
     const ctx: PluginContext = {
@@ -101,7 +112,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
       registerRoute: (method, path, handler) => {
         routes.set(
           `${method.toUpperCase()} ${path}`,
-          handler as (body?: unknown, meta?: unknown) => Promise<unknown> | unknown
+          handler as (body?: unknown, meta?: unknown) => Promise<unknown> | unknown,
         );
       },
       credentials: {
@@ -111,8 +122,8 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         },
         delete: async (k) => {
           credMap.delete(k);
-        }
-      }
+        },
+      },
     };
 
     const runtime = applyWithOptions(ctx, { pluginDataDir, autoAdoptRunning: false });
@@ -124,7 +135,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         ownerQqId: "1661715118",
         authorizedGroups: ["555666777"],
         botQqId: "3922300018",
-        accessToken: "keep-my-secret-token"
+        accessToken: "keep-my-secret-token",
       });
 
       const controller = runtime.getController();
@@ -141,7 +152,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
       // controller must read boundUin from data/account-binding.json and enter error state immediately.
       controller.inspectLogLineForDiagnostics(
         "[NeroNet] FATAL NERONET_ACCOUNT_MISMATCH detectedUin=1661715118",
-        "win-local"
+        "win-local",
       );
 
       const snapAfterMismatch = controller.getSnapshot();
@@ -151,7 +162,10 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
       assert.equal(snapAfterMismatch.accountMismatch?.detectedUin, "1661715118");
       assert.equal(snapAfterMismatch.accountMismatch?.dataDir, effectiveDataDir);
       assert.equal(snapAfterMismatch.accountMismatch?.mode, "win-local");
-      assert.equal(snapAfterMismatch.effectiveRuntimeDiagnostics?.effectiveDataDir, effectiveDataDir);
+      assert.equal(
+        snapAfterMismatch.effectiveRuntimeDiagnostics?.effectiveDataDir,
+        effectiveDataDir,
+      );
       assert.equal(snapAfterMismatch.effectiveRuntimeDiagnostics?.boundUin, "3922300018");
 
       // Route POST /plugins/qq/rebind-bot MUST reject missing or false confirm with HTTP 400
@@ -185,7 +199,9 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
       assert.equal(rebindRes.ok, true);
       assert.equal(rebindRes.backedUp, true);
       assert.equal(rebindRes.previousBoundUin, "3922300018");
-      assert.ok(rebindRes.backupPath && /account-binding\.json\.bak\.\d+$/.test(rebindRes.backupPath));
+      assert.ok(
+        rebindRes.backupPath && /account-binding\.json\.bak\.\d+$/.test(rebindRes.backupPath),
+      );
       assert.equal(existsSync(bindingFile), false, "original account-binding.json must be removed");
       assert.equal(existsSync(rebindRes.backupPath!), true, "backup file must exist");
       assert.equal(rebindRes.runtime.phase, "stopped");
@@ -206,7 +222,11 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
     const isoDir = mkdtempSync(join(tmpdir(), "pmx-qq-rebind-iso-"));
     tempDirs.push(isoDir);
     mkdirSync(join(isoDir, "data"), { recursive: true });
-    writeFileSync(join(isoDir, "data", "account-binding.json"), JSON.stringify({ uin: "22334455" }), "utf8");
+    writeFileSync(
+      join(isoDir, "data", "account-binding.json"),
+      JSON.stringify({ uin: "22334455" }),
+      "utf8",
+    );
     const isoBackup = backupAndRemoveAccountBindingFile(isoDir, 1733312000000);
     assert.equal(isoBackup.backedUp, true);
     assert.equal(isoBackup.previousBoundUin, "22334455");
@@ -217,7 +237,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
       mode: "win-isolated",
       dataDir: isoDir,
       boundUin: "22334455",
-      detectedUin: "99887766"
+      detectedUin: "99887766",
     });
     assert.match(mismatchInfo.message, /22334455/);
     assert.match(mismatchInfo.message, /99887766/);
@@ -235,8 +255,8 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         windir: "C:\\Windows",
         systemroot: "C:\\Windows",
         USERPROFILE: "C:\\Users\\PersonalUser",
-        AppData: "C:\\Users\\PersonalUser\\AppData\\Roaming"
-      }
+        AppData: "C:\\Users\\PersonalUser\\AppData\\Roaming",
+      },
     });
 
     assert.equal(spec.env["SystemRoot"], "C:\\Windows");
@@ -270,7 +290,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
       display: ":99",
       statusPort: 5100,
       wsPort: 3021,
-      httpPort: 3020
+      httpPort: 3020,
     });
 
     // Checks /tmp/.X11-unix existence & writability before standard Unix socket launch
@@ -280,7 +300,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
     // Automatic fallback to TCP mode with exact required command flags
     assert.match(
       spec.script,
-      /setsid Xvfb :99 -screen 0 1280x800x24 -nolisten unix -listen tcp >"\$\{WORKDIR:\?\}\/logs\/xvfb\.log" 2>&1 <\/dev\/null &/
+      /setsid Xvfb :99 -screen 0 1280x800x24 -nolisten unix -listen tcp >"\$\{WORKDIR:\?\}\/logs\/xvfb\.log" 2>&1 <\/dev\/null &/,
     );
     // Checks TCP port 6099 (6000 + 99) and switches DISPLAY to 127.0.0.1:99
     assert.match(spec.script, /pmx_probe_tcp_port 6099/);
@@ -308,7 +328,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
       display: "127.0.0.1:99",
       action: "click",
       x: 320,
-      y: 240
+      y: 240,
     });
     assert.match(interactScript, /^export DISPLAY=127\.0\.0\.1:99\n/);
     assert.match(interactScript, /\$\{WORKDIR\}\/runtime\/effective-display/);
@@ -320,7 +340,9 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
     // Real WSL2 bash -n syntax validation if WSL is running
     if (process.platform === "win32") {
       const wslInfo = await listWslDistros();
-      const running = wslInfo.distros.find((d) => d.version >= 2 && d.state.toLowerCase() === "running");
+      const running = wslInfo.distros.find(
+        (d) => d.version >= 2 && d.state.toLowerCase() === "running",
+      );
       if (running) {
         const scripts = [
           spec.script,
@@ -328,14 +350,14 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
           interactScript,
           blankDiag,
           buildWslRebindAccountBindingScript(),
-          buildWslPortSnapshotScript()
+          buildWslPortSnapshotScript(),
         ];
         for (const s of scripts) {
           await execWslBashScript({
             distro: running.name,
             login: false,
             script: `bash -n <<'__PMX_EOF__'\n${s}\n__PMX_EOF__`,
-            timeoutMs: 10_000
+            timeoutMs: 10_000,
           });
         }
       }
@@ -350,7 +372,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
       "  TCP    127.0.0.1:5100         0.0.0.0:0              LISTENING       12345",
       "  TCP    [::1]:3001             [::]:0                 LISTENING       23456",
       "  TCP    127.0.0.1:3001         127.0.0.1:59001        ESTABLISHED     23456",
-      "  TCP    0.0.0.0:15099          0.0.0.0:0              侦听             34567"
+      "  TCP    0.0.0.0:15099          0.0.0.0:0              侦听             34567",
     ].join("\r\n");
     const winPorts = parseWindowsNetstatListeningPids(netstatSample);
     assert.deepEqual(winPorts.get(5100), [12345]);
@@ -359,10 +381,28 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
 
     const winProcs = parseWindowsWin32ProcessJson(
       JSON.stringify([
-        { ProcessId: 100, ParentProcessId: 4, Name: "Prismux.exe", CommandLine: "Prismux.exe", ExecutablePath: "C:\\Prismux\\Prismux.exe" },
-        { ProcessId: 200, ParentProcessId: 100, Name: "node.exe", CommandLine: "node daemon.js", ExecutablePath: "C:\\node.exe" },
-        { ProcessId: 300, ParentProcessId: 200, Name: "node.exe", CommandLine: "node test.js", ExecutablePath: "C:\\node.exe" }
-      ])
+        {
+          ProcessId: 100,
+          ParentProcessId: 4,
+          Name: "Prismux.exe",
+          CommandLine: "Prismux.exe",
+          ExecutablePath: "C:\\Prismux\\Prismux.exe",
+        },
+        {
+          ProcessId: 200,
+          ParentProcessId: 100,
+          Name: "node.exe",
+          CommandLine: "node daemon.js",
+          ExecutablePath: "C:\\node.exe",
+        },
+        {
+          ProcessId: 300,
+          ParentProcessId: 200,
+          Name: "node.exe",
+          CommandLine: "node test.js",
+          ExecutablePath: "C:\\node.exe",
+        },
+      ]),
     );
     const parentMap = new Map<number, number>();
     for (const [p, r] of winProcs.entries()) parentMap.set(p, r.parentPid);
@@ -375,7 +415,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
     // 2. Linux ss & ps pure parsers
     const ssSample = [
       'LISTEN 0 511 127.0.0.1:5100 0.0.0.0:* users:(("node",pid=4123,fd=21))',
-      'LISTEN 0 128 [::1]:3021 [::]:* users:(("python3",pid=889,fd=4))'
+      'LISTEN 0 128 [::1]:3021 [::]:* users:(("python3",pid=889,fd=4))',
     ].join("\n");
     const ssMap = parseLinuxSsListeningOutput(ssSample);
     assert.deepEqual(ssMap.get(5100), [{ pid: 4123, processName: "node" }]);
@@ -383,7 +423,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
 
     const psSample = [
       " 4123  4100 node            /home/fish/.prismux-qq-wsl/neronet/node /home/fish/.prismux-qq-wsl/neronet/app/index.mjs",
-      "  889     1 python3         python3 -m http.server 3021"
+      "  889     1 python3         python3 -m http.server 3021",
     ].join("\n");
     const psMap = parseLinuxPsOutput(psSample);
     assert.equal(psMap.get(4123)?.comm, "node");
@@ -396,9 +436,9 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         pid: 4,
         processName: "System",
         commandLine: "neronet",
-        scope: "windows"
+        scope: "windows",
       }).classification,
-      "protected"
+      "protected",
     );
     assert.equal(
       classifyPortOwnerProcess({
@@ -407,9 +447,9 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         processName: "QQ.exe",
         commandLine: '"C:\\Program Files\\Tencent\\QQNT\\QQ.exe" neronet',
         executablePath: "C:\\Program Files\\Tencent\\QQNT\\QQ.exe",
-        scope: "windows"
+        scope: "windows",
       }).classification,
-      "protected"
+      "protected",
     );
     assert.equal(
       classifyPortOwnerProcess({
@@ -417,9 +457,9 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         pid: 9002,
         processName: "QQNT",
         commandLine: "/opt/QQ/qq",
-        scope: "wsl"
+        scope: "wsl",
       }).classification,
-      "protected"
+      "protected",
     );
     assert.equal(
       classifyPortOwnerProcess(
@@ -428,21 +468,22 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
           pid: 200,
           processName: "node.exe",
           commandLine: "node neronet",
-          scope: "windows"
+          scope: "windows",
         },
-        { currentPid: 300, ancestorPids: ancestors }
+        { currentPid: 300, ancestorPids: ancestors },
       ).classification,
-      "protected"
+      "protected",
     );
     assert.equal(
       classifyPortOwnerProcess({
         port: 5100,
         pid: 4123,
         processName: "node",
-        commandLine: "/home/fish/.prismux-qq-wsl/neronet/node /home/fish/.prismux-qq-wsl/neronet/app/index.mjs",
-        scope: "wsl"
+        commandLine:
+          "/home/fish/.prismux-qq-wsl/neronet/node /home/fish/.prismux-qq-wsl/neronet/app/index.mjs",
+        scope: "wsl",
       }).classification,
-      "same_kind"
+      "same_kind",
     );
     assert.equal(
       classifyPortOwnerProcess({
@@ -451,9 +492,9 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         processName: "python.exe",
         commandLine: "python -m flask run --port 5100",
         executablePath: "C:\\Python312\\python.exe",
-        scope: "windows"
+        scope: "windows",
       }).classification,
-      "foreign"
+      "foreign",
     );
 
     // 4. Preflight: same-kind graceful release succeeds without force-kill
@@ -478,9 +519,9 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
                   pid: 7777,
                   processName: "node.exe",
                   commandLine: "node plugin-data/qq/runtime/neronet/app/index.mjs",
-                  scope: "windows"
+                  scope: "windows",
                 },
-                reason: "same_kind"
+                reason: "same_kind",
               },
         gracefulStopSameKind: async () => {
           gracefulCalls += 1;
@@ -489,8 +530,8 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         forceKillSameKindPid: async () => {
           forceKillCalls += 1;
           return true;
-        }
-      }
+        },
+      },
     );
     assert.equal(sameKindRes.ok, true);
     assert.equal(gracefulCalls, 1);
@@ -518,17 +559,17 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
                   pid: 8888,
                   processName: "node.exe",
                   commandLine: "node neronet/app/index.mjs",
-                  scope: "windows"
+                  scope: "windows",
                 },
-                reason: "same_kind"
+                reason: "same_kind",
               },
         gracefulStopSameKind: async () => {},
         forceKillSameKindPid: async (pid) => {
           stuckKilledPid = pid;
           stuckFreed = true;
           return true;
-        }
-      }
+        },
+      },
     );
     assert.equal(stuckRes.ok, true);
     assert.equal(stuckKilledPid, 8888);
@@ -540,7 +581,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
     const foreignConfigurableRes = await portOwnershipGuard.preflightPorts(
       [
         { name: "wsPort", port: 3011, configurable: true, scope: "windows" },
-        { name: "webuiProxyPort", port: 15099, configurable: true, scope: "windows" }
+        { name: "webuiProxyPort", port: 15099, configurable: true, scope: "windows" },
       ],
       {
         inspectPort: async (port) =>
@@ -554,9 +595,9 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
                   pid: 4242,
                   processName: "nginx.exe",
                   commandLine: "nginx.exe -c conf",
-                  scope: "windows"
+                  scope: "windows",
                 },
-                reason: "foreign"
+                reason: "foreign",
               }
             : { port, occupied: false, classification: "free", owner: null, reason: "free" },
         isPortAvailable: async (port) => !busyPorts.has(port),
@@ -566,8 +607,8 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         forceKillSameKindPid: async () => {
           foreignStopOrKillCount += 1;
           return true;
-        }
-      }
+        },
+      },
     );
     assert.equal(foreignConfigurableRes.ok, true);
     assert.equal(foreignStopOrKillCount, 0, "foreign processes must NEVER be stopped or killed");
@@ -590,15 +631,15 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
             pid: 5151,
             processName: "python.exe",
             commandLine: "python app.py",
-            scope: "windows"
+            scope: "windows",
           },
-          reason: "foreign"
+          reason: "foreign",
         }),
         forceKillSameKindPid: async () => {
           foreignStopOrKillCount += 1;
           return true;
-        }
-      }
+        },
+      },
     );
     assert.equal(foreignFixedRes.ok, false);
     assert.equal(foreignStopOrKillCount, 0);
@@ -630,7 +671,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
           state: "ready",
           reason: null,
           selfId: "999999999",
-          rawStatusCode: 200
+          rawStatusCode: 200,
         };
       },
       wslStatusProber: async (_distro, _port) => {
@@ -642,9 +683,9 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
           state: "unreachable",
           reason: null,
           selfId: null,
-          rawStatusCode: null
+          rawStatusCode: null,
         };
-      }
+      },
     });
 
     try {
@@ -652,7 +693,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
       controller.updateSettings({
         activeMode: "wsl-linux",
         wslDistro: "Ubuntu-24.04",
-        wslStatusPort: decoyPort
+        wslStatusPort: decoyPort,
       });
 
       const probe = await controller.probeStatusForMode("wsl-linux");
@@ -662,7 +703,11 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
       assert.equal(probe.ready, false);
 
       const adopted = await controller.adoptRunningInstanceIfAvailable();
-      assert.equal(adopted, false, "must NOT falsely adopt a Windows server when in wsl-linux mode");
+      assert.equal(
+        adopted,
+        false,
+        "must NOT falsely adopt a Windows server when in wsl-linux mode",
+      );
       assert.equal(controller.getSnapshot().phase, "stopped");
 
       // Verify WslWebUiProxy exposes preferWslTunnel=true
@@ -670,7 +715,7 @@ describe("@prismux/plugin-qq Issue #20 / Issue #21 / M2 port ownership & WSL ant
         upstreamPort: 5099,
         preferredLocalPort: 0,
         wslDistro: "Ubuntu-24.04",
-        preferWslTunnel: true
+        preferWslTunnel: true,
       });
       assert.equal(proxy.isPreferWslTunnel(), true);
       await proxy.close();

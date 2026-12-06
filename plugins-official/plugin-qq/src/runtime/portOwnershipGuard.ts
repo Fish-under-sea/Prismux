@@ -81,7 +81,10 @@ export interface PortPreflightOptions {
   readonly gracefulWaitTimeoutMs?: number;
   readonly pollIntervalMs?: number;
   readonly gracefulStopSameKind?: (scope: "windows" | "wsl") => Promise<void>;
-  readonly inspectPort?: (port: number, scope: "windows" | "wsl") => Promise<PortOwnershipInspection>;
+  readonly inspectPort?: (
+    port: number,
+    scope: "windows" | "wsl",
+  ) => Promise<PortOwnershipInspection>;
   readonly isPortAvailable?: (port: number, scope: "windows" | "wsl") => Promise<boolean>;
   readonly forceKillSameKindPid?: (pid: number, scope: "windows" | "wsl") => Promise<boolean>;
   readonly sleep?: (ms: number) => Promise<void>;
@@ -108,7 +111,7 @@ const PROTECTED_PROCESS_BASENAMES = new Set([
   "lsass.exe",
   "svchost.exe",
   "systemd",
-  "init"
+  "init",
 ]);
 
 const SAME_KIND_RUNTIME_HOST_BASENAMES = new Set([
@@ -121,7 +124,7 @@ const SAME_KIND_RUNTIME_HOST_BASENAMES = new Set([
   "bash",
   "sh",
   "neronet",
-  "neronet.exe"
+  "neronet.exe",
 ]);
 
 function normalizePathForMatch(value: string): string {
@@ -158,7 +161,7 @@ function extractPortFromEndpoint(endpoint: string): number | null {
  */
 export function parseWindowsNetstatListeningPids(
   stdout: string,
-  targetPort?: number
+  targetPort?: number,
 ): Map<number, number[]> {
   const result = new Map<number, number[]>();
   for (const rawLine of stdout.split(/\r?\n/)) {
@@ -204,7 +207,12 @@ export function parseWindowsWin32ProcessJson(stdout: string): Map<number, Window
       map.set(pid, {
         pid,
         parentPid: Number.isInteger(parentPid) && parentPid >= 0 ? parentPid : 0,
-        name: typeof rec["Name"] === "string" ? rec["Name"] : typeof rec["name"] === "string" ? rec["name"] : "",
+        name:
+          typeof rec["Name"] === "string"
+            ? rec["Name"]
+            : typeof rec["name"] === "string"
+              ? rec["name"]
+              : "",
         commandLine:
           typeof rec["CommandLine"] === "string"
             ? rec["CommandLine"]
@@ -216,7 +224,7 @@ export function parseWindowsWin32ProcessJson(stdout: string): Map<number, Window
             ? rec["ExecutablePath"]
             : typeof rec["executablePath"] === "string"
               ? rec["executablePath"]
-              : ""
+              : "",
       });
     }
   } catch {
@@ -229,7 +237,7 @@ export function parseWindowsWin32ProcessJson(stdout: string): Map<number, Window
  * 纯函数解析 Linux / WSL `ss -ltnp` 输出，返回 `port -> { pid, processName }[]`。
  */
 export function parseLinuxSsListeningOutput(
-  stdout: string
+  stdout: string,
 ): Map<number, Array<{ readonly pid: number; readonly processName: string }>> {
   const result = new Map<number, Array<{ readonly pid: number; readonly processName: string }>>();
   for (const rawLine of stdout.split(/\r?\n/)) {
@@ -282,7 +290,7 @@ export function parseLinuxPsOutput(stdout: string): Map<number, LinuxProcessReco
       pid,
       parentPid: Number.isInteger(parentPid) && parentPid >= 0 ? parentPid : 0,
       comm: match[3]!,
-      args: match[4]!.trim()
+      args: match[4]!.trim(),
     });
   }
   return map;
@@ -294,7 +302,7 @@ export function parseLinuxPsOutput(stdout: string): Map<number, LinuxProcessReco
 export function collectAncestorPids(
   startPid: number,
   parentMap: ReadonlyMap<number, number>,
-  maxDepth = 64
+  maxDepth = 64,
 ): Set<number> {
   const ancestors = new Set<number>();
   let cursor = startPid;
@@ -318,7 +326,7 @@ export function collectAncestorPids(
  */
 export function classifyPortOwnerProcess(
   owner: PortOwnerProcessInfo,
-  options?: ClassifyPortOwnerOptions
+  options?: ClassifyPortOwnerOptions,
 ): { readonly classification: Exclude<PortOwnerClassification, "free">; readonly reason: string } {
   const currentPid = options?.currentPid ?? process.pid;
   const currentPpid = options?.currentPpid ?? process.ppid;
@@ -339,7 +347,10 @@ export function classifyPortOwnerProcess(
     (currentPpid > 0 && owner.pid === currentPpid) ||
     options?.ancestorPids?.has(owner.pid) === true
   ) {
-    return { classification: "protected", reason: `当前 Prismux 进程或祖先进程 (PID ${owner.pid})，永久排除` };
+    return {
+      classification: "protected",
+      reason: `当前 Prismux 进程或祖先进程 (PID ${owner.pid})，永久排除`,
+    };
   }
 
   const procBase = basename(owner.processName.trim()).toLowerCase();
@@ -366,7 +377,7 @@ export function classifyPortOwnerProcess(
   ) {
     return {
       classification: "protected",
-      reason: `受保护进程 ${owner.processName || exeBase || argv0Base} (PID ${owner.pid})，永久排除绝不终止`
+      reason: `受保护进程 ${owner.processName || exeBase || argv0Base} (PID ${owner.pid})，永久排除绝不终止`,
     };
   }
 
@@ -381,7 +392,7 @@ export function classifyPortOwnerProcess(
     .filter((r) => r.length > 0);
 
   const matchesManagedRoot = normalizedRoots.some(
-    (root) => cmdNormalized.includes(root) || exeNormalized.includes(root)
+    (root) => cmdNormalized.includes(root) || exeNormalized.includes(root),
   );
   const matchesNeroNetSignature =
     cmdNormalized.includes("neronet") ||
@@ -395,13 +406,13 @@ export function classifyPortOwnerProcess(
   if (isRuntimeHost && (matchesNeroNetSignature || matchesManagedRoot)) {
     return {
       classification: "same_kind",
-      reason: `已核实为同类 NeroNet / 受管 QQ 运行时进程 (${owner.processName || exeBase}, PID ${owner.pid})`
+      reason: `已核实为同类 NeroNet / 受管 QQ 运行时进程 (${owner.processName || exeBase}, PID ${owner.pid})`,
     };
   }
 
   return {
     classification: "foreign",
-    reason: `异类进程 ${owner.processName || exeBase || "unknown"} (PID ${owner.pid})，严禁终止`
+    reason: `异类进程 ${owner.processName || exeBase || "unknown"} (PID ${owner.pid})，严禁终止`,
   };
 }
 
@@ -425,7 +436,7 @@ async function queryWindowsNetstatMap(): Promise<Map<number, number[]>> {
     const { stdout } = await execFileAsync("netstat.exe", ["-ano", "-p", "TCP"], {
       windowsHide: true,
       timeout: 6_000,
-      maxBuffer: 8 * 1024 * 1024
+      maxBuffer: 8 * 1024 * 1024,
     });
     return parseWindowsNetstatListeningPids(stdout);
   } catch {
@@ -441,7 +452,7 @@ async function queryWindowsProcessTable(): Promise<Map<number, WindowsProcessRec
     const { stdout } = await execFileAsync(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", psScript],
-      { windowsHide: true, timeout: 10_000, maxBuffer: 16 * 1024 * 1024 }
+      { windowsHide: true, timeout: 10_000, maxBuffer: 16 * 1024 * 1024 },
     );
     return parseWindowsWin32ProcessJson(stdout);
   } catch {
@@ -455,7 +466,7 @@ export async function inspectWindowsPortOwnership(
     readonly managedDataRoots?: readonly string[];
     readonly netstatCache?: Map<number, number[]>;
     readonly processTableCache?: Map<number, WindowsProcessRecord>;
-  }
+  },
 ): Promise<PortOwnershipInspection> {
   const netstatMap = options?.netstatCache ?? (await queryWindowsNetstatMap());
   const pids = netstatMap.get(port) ?? [];
@@ -473,9 +484,9 @@ export async function inspectWindowsPortOwnership(
         pid: -1,
         processName: "unknown",
         commandLine: "",
-        scope: "windows"
+        scope: "windows",
       },
-      reason: "端口无法绑定但 netstat 未返回监听 PID，按异类进程保护处理"
+      reason: "端口无法绑定但 netstat 未返回监听 PID，按异类进程保护处理",
     };
   }
 
@@ -494,20 +505,20 @@ export async function inspectWindowsPortOwnership(
     processName: rec?.name || `PID-${primaryPid}`,
     commandLine: rec?.commandLine || "",
     executablePath: rec?.executablePath || "",
-    scope: "windows"
+    scope: "windows",
   };
   const classified = classifyPortOwnerProcess(owner, {
     currentPid: process.pid,
     currentPpid: process.ppid,
     ancestorPids,
-    managedDataRoots: options?.managedDataRoots
+    managedDataRoots: options?.managedDataRoots,
   });
   return {
     port,
     occupied: true,
     classification: classified.classification,
     owner,
-    reason: classified.reason
+    reason: classified.reason,
   };
 }
 
@@ -517,7 +528,7 @@ export function buildWslPortSnapshotScript(): string {
     "  ss -ltnpH 2>/dev/null || ss -ltnp 2>/dev/null || true",
     "fi",
     "echo '===PMX_PS==='",
-    "ps -eo pid=,ppid=,comm=,args= 2>/dev/null || true"
+    "ps -eo pid=,ppid=,comm=,args= 2>/dev/null || true",
   ].join("\n");
 }
 
@@ -533,7 +544,7 @@ async function queryWslPortSnapshot(distro: string): Promise<{
       distro: distro.trim(),
       login: false,
       script: buildWslPortSnapshotScript(),
-      timeoutMs: 8_000
+      timeoutMs: 8_000,
     });
     const parts = stdout.split("===PMX_PS===");
     const ssMap = parseLinuxSsListeningOutput(parts[0] ?? "");
@@ -553,7 +564,7 @@ export async function inspectWslPortOwnership(
       readonly ssMap: Map<number, Array<{ readonly pid: number; readonly processName: string }>>;
       readonly psMap: Map<number, LinuxProcessRecord>;
     };
-  }
+  },
 ): Promise<PortOwnershipInspection> {
   const snap = options?.snapshotCache ?? (await queryWslPortSnapshot(distro));
   const listeners = snap.ssMap.get(port) ?? [];
@@ -567,26 +578,26 @@ export async function inspectWslPortOwnership(
     pid: primary.pid,
     processName: psRec?.comm || primary.processName || "unknown",
     commandLine: psRec?.args || primary.processName || "",
-    scope: "wsl"
+    scope: "wsl",
   };
   const classified = classifyPortOwnerProcess(owner, {
     // WSL 内进程 PID 空间独立于 Windows 宿主，不与 Windows process.pid 冲突
     currentPid: -1,
     currentPpid: -1,
-    managedDataRoots: options?.managedDataRoots
+    managedDataRoots: options?.managedDataRoots,
   });
   return {
     port,
     occupied: true,
     classification: classified.classification,
     owner,
-    reason: classified.reason
+    reason: classified.reason,
   };
 }
 
 export async function forceKillVerifiedWindowsSameKindPid(
   pid: number,
-  options?: { readonly managedDataRoots?: readonly string[] }
+  options?: { readonly managedDataRoots?: readonly string[] },
 ): Promise<boolean> {
   if (process.platform !== "win32" || !Number.isInteger(pid) || pid <= 4 || pid === process.pid) {
     return false;
@@ -607,14 +618,14 @@ export async function forceKillVerifiedWindowsSameKindPid(
       processName: rec.name,
       commandLine: rec.commandLine,
       executablePath: rec.executablePath,
-      scope: "windows"
+      scope: "windows",
     },
     {
       currentPid: process.pid,
       currentPpid: process.ppid,
       ancestorPids,
-      managedDataRoots: options?.managedDataRoots
-    }
+      managedDataRoots: options?.managedDataRoots,
+    },
   );
   if (verdict.classification !== "same_kind") {
     return false;
@@ -622,7 +633,7 @@ export async function forceKillVerifiedWindowsSameKindPid(
   try {
     await execFileAsync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
       windowsHide: true,
-      timeout: 5_000
+      timeout: 5_000,
     });
     return true;
   } catch {
@@ -633,7 +644,7 @@ export async function forceKillVerifiedWindowsSameKindPid(
 export async function forceKillVerifiedWslSameKindPid(
   distro: string,
   pid: number,
-  options?: { readonly managedDataRoots?: readonly string[] }
+  options?: { readonly managedDataRoots?: readonly string[] },
 ): Promise<boolean> {
   if (process.platform !== "win32" || !distro.trim() || !Number.isInteger(pid) || pid <= 4) {
     return false;
@@ -647,13 +658,13 @@ export async function forceKillVerifiedWslSameKindPid(
       pid,
       processName: rec.comm,
       commandLine: rec.args,
-      scope: "wsl"
+      scope: "wsl",
     },
     {
       currentPid: -1,
       currentPpid: -1,
-      managedDataRoots: options?.managedDataRoots
-    }
+      managedDataRoots: options?.managedDataRoots,
+    },
   );
   if (verdict.classification !== "same_kind") {
     return false;
@@ -663,7 +674,7 @@ export async function forceKillVerifiedWslSameKindPid(
       distro: distro.trim(),
       login: false,
       script: `kill -TERM ${pid} 2>/dev/null || true; sleep 0.6; if kill -0 ${pid} 2>/dev/null; then kill -KILL ${pid} 2>/dev/null || true; fi`,
-      timeoutMs: 6_000
+      timeoutMs: 6_000,
     });
     return true;
   } catch {
@@ -686,7 +697,7 @@ function formatOwnerLabel(owner: PortOwnerProcessInfo | null): string {
  */
 export async function preflightPorts(
   items: readonly PortPreflightRequestItem[],
-  options: PortPreflightOptions = {}
+  options: PortPreflightOptions = {},
 ): Promise<PortPreflightSummary> {
   const gracefulWaitTimeoutMs = options.gracefulWaitTimeoutMs ?? 5_000;
   const pollIntervalMs = options.pollIntervalMs ?? 350;
@@ -719,7 +730,7 @@ export async function preflightPorts(
 
   const inspectPort = async (
     port: number,
-    scope: "windows" | "wsl"
+    scope: "windows" | "wsl",
   ): Promise<PortOwnershipInspection> => {
     if (options.inspectPort) {
       return options.inspectPort(port, scope);
@@ -727,14 +738,20 @@ export async function preflightPorts(
     if (scope === "wsl") {
       const distro = options.wslDistro?.trim() ?? "";
       if (!distro) {
-        return { port, occupied: false, classification: "free", owner: null, reason: "未指定 WSL 发行版" };
+        return {
+          port,
+          occupied: false,
+          classification: "free",
+          owner: null,
+          reason: "未指定 WSL 发行版",
+        };
       }
       if (!wslSnapCache) {
         wslSnapCache = await queryWslPortSnapshot(distro);
       }
       return inspectWslPortOwnership(distro, port, {
         managedDataRoots: options.managedDataRoots,
-        snapshotCache: wslSnapCache
+        snapshotCache: wslSnapCache,
       });
     }
     if (!winNetstatCache) {
@@ -747,7 +764,7 @@ export async function preflightPorts(
     return inspectWindowsPortOwnership(port, {
       managedDataRoots: options.managedDataRoots,
       netstatCache: winNetstatCache,
-      processTableCache: winProcTableCache
+      processTableCache: winProcTableCache,
     });
   };
 
@@ -765,7 +782,7 @@ export async function preflightPorts(
       if (!wslSnapCache) {
         wslSnapCache = await queryWslPortSnapshot(distro);
       }
-      return !(wslSnapCache.ssMap.get(port)?.length);
+      return !wslSnapCache.ssMap.get(port)?.length;
     }
     if (!winNetstatCache) {
       winNetstatCache = await queryWindowsNetstatMap();
@@ -783,7 +800,9 @@ export async function preflightPorts(
     if (scope === "wsl") {
       const distro = options.wslDistro?.trim() ?? "";
       return distro
-        ? forceKillVerifiedWslSameKindPid(distro, pid, { managedDataRoots: options.managedDataRoots })
+        ? forceKillVerifiedWslSameKindPid(distro, pid, {
+            managedDataRoots: options.managedDataRoots,
+          })
         : false;
     }
     return forceKillVerifiedWindowsSameKindPid(pid, { managedDataRoots: options.managedDataRoots });
@@ -804,7 +823,7 @@ export async function preflightPorts(
       const ownerLabel = formatOwnerLabel(inspection.owner);
       options.log?.(
         "info",
-        `检测到同类残留进程 ${ownerLabel} 占用 ${item.name} 端口 ${item.port}，先执行优雅释放（最多等待 ${Math.round(gracefulWaitTimeoutMs / 1000)}s）…`
+        `检测到同类残留进程 ${ownerLabel} 占用 ${item.name} 端口 ${item.port}，先执行优雅释放（最多等待 ${Math.round(gracefulWaitTimeoutMs / 1000)}s）…`,
       );
       if (!gracefulStopRan.has(item.scope)) {
         gracefulStopRan.add(item.scope);
@@ -813,7 +832,7 @@ export async function preflightPorts(
         } catch (err) {
           options.log?.(
             "warn",
-            `调用优雅停止脚本释放端口 ${item.port} 时出现告警：${err instanceof Error ? err.message : String(err)}`
+            `调用优雅停止脚本释放端口 ${item.port} 时出现告警：${err instanceof Error ? err.message : String(err)}`,
           );
         }
       }
@@ -832,7 +851,7 @@ export async function preflightPorts(
       if (inspection.occupied && inspection.classification === "same_kind" && inspection.owner) {
         options.log?.(
           "warn",
-          `优雅释放超时，精准终止核实后的同类残留进程 ${formatOwnerLabel(inspection.owner)} 以释放端口 ${item.port}。`
+          `优雅释放超时，精准终止核实后的同类残留进程 ${formatOwnerLabel(inspection.owner)} 以释放端口 ${item.port}。`,
         );
         await forceKillSameKind(inspection.owner.pid, item.scope);
         await sleep(Math.min(600, pollIntervalMs * 2));
@@ -855,7 +874,7 @@ export async function preflightPorts(
         blocked: false,
         foreignProcess: null,
         owner: null,
-        message: releasedSameKind ? `已释放同类残留占用的端口 ${item.port} (${item.name})。` : null
+        message: releasedSameKind ? `已释放同类残留占用的端口 ${item.port} (${item.name})。` : null,
       });
       continue;
     }
@@ -882,7 +901,7 @@ export async function preflightPorts(
           name: item.name,
           originalPort: item.port,
           assignedPort: foundPort,
-          foreignProcess
+          foreignProcess,
         });
         results.push({
           name: item.name,
@@ -893,7 +912,7 @@ export async function preflightPorts(
           blocked: false,
           foreignProcess,
           owner: inspection.owner,
-          message: msg
+          message: msg,
         });
         continue;
       }
@@ -909,7 +928,7 @@ export async function preflightPorts(
         blocked: true,
         foreignProcess,
         owner: inspection.owner,
-        message: failMsg
+        message: failMsg,
       });
       continue;
     }
@@ -930,7 +949,7 @@ export async function preflightPorts(
       blocked: true,
       foreignProcess,
       owner: inspection.owner,
-      message: blockMsg
+      message: blockMsg,
     });
   }
 
@@ -938,7 +957,7 @@ export async function preflightPorts(
     ok: blockingErrors.length === 0,
     items: results,
     reassignments,
-    blockingErrors
+    blockingErrors,
   };
 }
 
@@ -951,5 +970,5 @@ export const portOwnershipGuard = {
   parseWindowsWin32ProcessJson,
   parseLinuxSsListeningOutput,
   parseLinuxPsOutput,
-  collectAncestorPids
+  collectAncestorPids,
 };

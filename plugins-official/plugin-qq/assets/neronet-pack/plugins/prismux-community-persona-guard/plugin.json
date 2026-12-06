@@ -4,7 +4,12 @@
   "name": "社区人设预设与安全审计护栏",
   "ecosystemOrigin": "社区人设精华清洗",
   "targetRuntime": "NeroNet >= 2.1.1",
-  "capabilities": ["persona-preset-sanitization", "group-prompt-injection-guard", "anti-risk-throttle", "credential-hard-lock"],
+  "capabilities": [
+    "persona-preset-sanitization",
+    "group-prompt-injection-guard",
+    "anti-risk-throttle",
+    "credential-hard-lock"
+  ],
   "requiredProfiles": [],
   "requiredActions": [],
   "forbiddenActions": ["get_cookies", "get_csrf_token", "get_credentials"],

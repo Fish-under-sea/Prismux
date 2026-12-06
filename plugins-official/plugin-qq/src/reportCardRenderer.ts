@@ -147,7 +147,7 @@ function inferBulletAccent(line: string): "emerald" | "cyan" | "amber" | "muted"
  */
 export function parseReportMarkdown(
   markdown: string,
-  options?: ReportCardRenderOptions
+  options?: ReportCardRenderOptions,
 ): ParsedReportDocument {
   const normalized = sanitizeInternalPrismuxLinks(markdown).replace(/\r\n/g, "\n").trim();
   const lines = normalized.split("\n");
@@ -226,7 +226,7 @@ export function parseReportMarkdown(
         blocks.push({
           kind: "section",
           numberLabel: numberedInside[1]!.padStart(2, "0"),
-          text: numberedInside[2]!.trim()
+          text: numberedInside[2]!.trim(),
         });
       } else {
         blocks.push({ kind: "section", text: headingRaw });
@@ -241,7 +241,7 @@ export function parseReportMarkdown(
       blocks.push({
         kind: "section",
         numberLabel: numberedSection[1]!.padStart(2, "0"),
-        text: numberedSection[2]!.trim()
+        text: numberedSection[2]!.trim(),
       });
       i += 1;
       continue;
@@ -257,7 +257,7 @@ export function parseReportMarkdown(
         spans: parseInlineMarkdownSpans(bulletBody),
         accent: inferBulletAccent(bulletBody),
         rawText: sanitizeInternalPrismuxLinks(bulletBody),
-        indent: leadingSpaces >= 2 ? 1 : 0
+        indent: leadingSpaces >= 2 ? 1 : 0,
       });
       i += 1;
       continue;
@@ -266,7 +266,7 @@ export function parseReportMarkdown(
     // Standalone Key：Value spec line without leading bullet (e.g. `操作系统：Windows 11`)
     const bareKvMatch =
       /^(?:\*\*)?([A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff\s/+-]{0,18})(?:\*\*)?\s*([：:])\s*(\S.+)$/.exec(
-        trimmed
+        trimmed,
       );
     if (bareKvMatch && !trimmed.startsWith("http")) {
       const cleanRaw = sanitizeInternalPrismuxLinks(trimmed);
@@ -275,7 +275,7 @@ export function parseReportMarkdown(
         spans: parseInlineMarkdownSpans(trimmed),
         accent: inferBulletAccent(trimmed),
         rawText: cleanRaw,
-        indent: leadingSpaces >= 2 ? 1 : 0
+        indent: leadingSpaces >= 2 ? 1 : 0,
       });
       i += 1;
       continue;
@@ -287,7 +287,7 @@ export function parseReportMarkdown(
       blocks.push({
         kind: "paragraph",
         spans: parseInlineMarkdownSpans(quoteMatch[1]!.trim()),
-        tone: "closing"
+        tone: "closing",
       });
       i += 1;
       continue;
@@ -297,7 +297,7 @@ export function parseReportMarkdown(
     blocks.push({
       kind: "paragraph",
       spans: parseInlineMarkdownSpans(trimmed),
-      tone: "normal"
+      tone: "normal",
     });
     i += 1;
   }
@@ -315,15 +315,14 @@ export function parseReportMarkdown(
   const hh = String(now.getHours()).padStart(2, "0");
   const mm = String(now.getMinutes()).padStart(2, "0");
 
-  const resolvedTheme: ReportCardTheme =
-    options?.theme === "obsidian" ? "obsidian" : "editorial";
+  const resolvedTheme: ReportCardTheme = options?.theme === "obsidian" ? "obsidian" : "editorial";
 
   return {
     title: inferredTitle || "主秘书 · 工作台状态汇报",
     badge: options?.badge?.trim() || `${hh}:${mm}`,
     footer: options?.footer?.trim() || "Prismux · 状态简报",
     theme: resolvedTheme,
-    blocks
+    blocks,
   };
 }
 
@@ -722,7 +721,7 @@ function parseDriveCapacity(line: string): ParsedDriveCapacity | null {
   // Match patterns like `C: 剩余 574.8 GB / 总计 1028 GB` or `D 盘：已用 281.4 GB / 总计 852.1 GB`
   const freeTotalMatch =
     /^([A-Za-z]:|\/[^\s：:]{0,16}|[A-Za-z]\s*盘|[\u4e00-\u9fffA-Za-z0-9_-]{1,12})\s*[：:\s]\s*(?:剩余|可用|free)\s*([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|MB)\s*\/\s*(?:总计|总共|共|total)?\s*([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|MB)/i.exec(
-      clean
+      clean,
     );
   if (freeTotalMatch) {
     const unit = freeTotalMatch[5]!.toUpperCase();
@@ -740,14 +739,14 @@ function parseDriveCapacity(line: string): ParsedDriveCapacity | null {
         totalGb: totalVal,
         usedPercent: pct,
         unit,
-        rawNote: clean
+        rawNote: clean,
       };
     }
   }
 
   const usedTotalMatch =
     /^([A-Za-z]:|\/[^\s：:]{0,16}|[A-Za-z]\s*盘|[\u4e00-\u9fffA-Za-z0-9_-]{1,12})\s*[：:\s]\s*(?:已用|使用|used)?\s*([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|MB)\s*\/\s*(?:总计|总共|共|total)?\s*([0-9]+(?:\.[0-9]+)?)\s*(TB|GB|MB)/i.exec(
-      clean
+      clean,
     );
   if (usedTotalMatch) {
     const unit = usedTotalMatch[5]!.toUpperCase();
@@ -762,7 +761,7 @@ function parseDriveCapacity(line: string): ParsedDriveCapacity | null {
         totalGb: totalVal,
         usedPercent: pct,
         unit,
-        rawNote: clean
+        rawNote: clean,
       };
     }
   }
@@ -778,12 +777,12 @@ interface ParsedSpecTile {
 }
 
 function tryExtractSpecTile(
-  blk: Extract<ReportBlock, { kind: "bullet" }>
+  blk: Extract<ReportBlock, { kind: "bullet" }>,
 ): { readonly label: string; readonly value: string; readonly isGroupHeader: boolean } | null {
   const raw = (blk.rawText ?? blk.spans.map((s) => s.text).join("")).trim();
   const match =
     /^(?:\*\*)?([A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff\s/+-]{0,18})(?:\*\*)?\s*[：:]\s*(.*)$/.exec(
-      raw
+      raw,
     );
   if (!match) return null;
   const label = match[1]!.trim();
@@ -844,7 +843,10 @@ function renderSpecTileHtml(tile: ParsedSpecTile, isFullWidth: boolean): string 
   const subItemsHtml =
     tile.subItems.length > 0
       ? `<div class="spec-sublist">${tile.subItems
-          .map((s) => `<div class="spec-subitem"><span class="subdot"></span><span>${renderSpansHtml(parseInlineMarkdownSpans(s))}</span></div>`)
+          .map(
+            (s) =>
+              `<div class="spec-subitem"><span class="subdot"></span><span>${renderSpansHtml(parseInlineMarkdownSpans(s))}</span></div>`,
+          )
           .join("")}</div>`
       : "";
 
@@ -905,7 +907,7 @@ function renderReportBlocksHtml(blocks: ReadonlyArray<ReportBlock>): string {
           value: parsed.value,
           valueSpans: parseInlineMarkdownSpans(parsed.value),
           icon: inferSpecIconKind(parsed.label),
-          subItems
+          subItems,
         });
         cursor = lookahead;
       }
@@ -938,13 +940,13 @@ function renderReportBlocksHtml(blocks: ReadonlyArray<ReportBlock>): string {
             blk.numberLabel
               ? `<span class="num">${escapeHtml(blk.numberLabel)}</span>`
               : `<span class="sec-ico">${renderInlineSvgIcon(secIcon, 15)}</span>`
-          }<span>${escapeHtml(blk.text)}</span></div>`
+          }<span>${escapeHtml(blk.text)}</span></div>`,
         );
         break;
       }
       case "bullet":
         out.push(
-          `<div class="bul${(blk.indent ?? 0) > 0 ? " bul-sub" : ""}"><span class="dot dot-${blk.accent ?? "emerald"}"></span><div class="bt">${renderSpansHtml(blk.spans)}</div></div>`
+          `<div class="bul${(blk.indent ?? 0) > 0 ? " bul-sub" : ""}"><span class="dot dot-${blk.accent ?? "emerald"}"></span><div class="bt">${renderSpansHtml(blk.spans)}</div></div>`,
         );
         break;
       case "code":
@@ -959,7 +961,7 @@ function renderReportBlocksHtml(blocks: ReadonlyArray<ReportBlock>): string {
           .map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`)
           .join("");
         out.push(
-          `<div class="tbl-wrap"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+          `<div class="tbl-wrap"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`,
         );
         break;
       }
@@ -967,7 +969,7 @@ function renderReportBlocksHtml(blocks: ReadonlyArray<ReportBlock>): string {
         out.push(
           blk.tone === "closing"
             ? `<div class="note"><div>${renderSpansHtml(blk.spans)}</div></div>`
-            : `<p class="p">${renderSpansHtml(blk.spans)}</p>`
+            : `<p class="p">${renderSpansHtml(blk.spans)}</p>`,
         );
         break;
     }
@@ -1083,7 +1085,7 @@ html,body{background:var(--canvas);color:var(--ink);font-family:"PingFang SC","M
 export function buildReportCardHtml(
   doc: ParsedReportDocument,
   widthDip = 720,
-  theme?: ReportCardTheme
+  theme?: ReportCardTheme,
 ): string {
   const resolvedTheme: ReportCardTheme =
     theme ?? (doc.theme === "obsidian" ? "obsidian" : "editorial");
@@ -1104,10 +1106,16 @@ ${themeCss}
 export function sanitizeCustomCardHtml(rawHtml: string): string {
   let clean = rawHtml
     .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<(?:iframe|object|embed|applet|base|link|meta|form)[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|form)>/gi, "")
+    .replace(
+      /<(?:iframe|object|embed|applet|base|link|meta|form)[^>]*>[\s\S]*?<\/(?:iframe|object|embed|applet|form)>/gi,
+      "",
+    )
     .replace(/<(?:iframe|object|embed|applet|base|link|meta|form)[^>]*\/?>/gi, "")
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/(?:href|src|xlink:href)\s*=\s*["']\s*(?:javascript:|vbscript:|https?:|file:|\/\/)[^"']*["']/gi, 'href="#"')
+    .replace(
+      /(?:href|src|xlink:href)\s*=\s*["']\s*(?:javascript:|vbscript:|https?:|file:|\/\/)[^"']*["']/gi,
+      'href="#"',
+    )
     .replace(/url\(\s*["']?\s*(?:https?:|file:|\/\/)[^)]*\)/gi, "none");
   clean = clean.trim();
   return clean;
@@ -1118,7 +1126,7 @@ export function sanitizeCustomCardHtml(rawHtml: string): string {
  */
 export function buildCustomHtmlCardDocument(
   rawHtml: string,
-  options?: ReportCardRenderOptions
+  options?: ReportCardRenderOptions,
 ): string {
   const widthDip = Math.max(480, Math.min(960, Math.floor(options?.widthDip ?? 720)));
   const resolvedTheme: ReportCardTheme = options?.theme === "obsidian" ? "obsidian" : "editorial";
@@ -1144,7 +1152,7 @@ export function buildCustomHtmlCardDocument(
 
   const customCss = styleBlocks.join("\n");
   const wrapsOwnHeader = /class\s*=\s*["'][^"']*\b(?:card|pmx-card|dashboard|panel)\b/i.test(
-    innerContent
+    innerContent,
   );
 
   const stageBody = wrapsOwnHeader
@@ -1163,7 +1171,7 @@ ${customCss}
 function execFilePromise(
   command: string,
   args: ReadonlyArray<string>,
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -1176,7 +1184,7 @@ function execFilePromise(
           return;
         }
         resolve({ stdout: String(stdout ?? ""), stderr: String(stderr ?? "") });
-      }
+      },
     );
   });
 }
@@ -1192,15 +1200,20 @@ function findHeadlessBrowserExecutable(): string | null {
           "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
           "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
           "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-          "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe"
+          "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
         ]
       : process.platform === "darwin"
         ? [
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
             "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-            "/Applications/Chromium.app/Contents/MacOS/Chromium"
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
           ]
-        : ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/microsoft-edge"];
+        : [
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/usr/bin/google-chrome",
+            "/usr/bin/microsoft-edge",
+          ];
 
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
@@ -1209,10 +1222,16 @@ function findHeadlessBrowserExecutable(): string | null {
 }
 
 function readPngDimensions(buf: Buffer): { readonly widthPx?: number; readonly heightPx?: number } {
-  if (buf.length >= 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+  if (
+    buf.length >= 24 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
     return {
       widthPx: buf.readUInt32BE(16),
-      heightPx: buf.readUInt32BE(20)
+      heightPx: buf.readUInt32BE(20),
     };
   }
   return {};
@@ -1235,7 +1254,7 @@ async function renderHtmlWithChromiumCdp(
   htmlPath: string,
   profileDir: string,
   widthDip: number,
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<ReportCardRenderResult | null> {
   const WebSocketCtor = (globalThis as unknown as { WebSocket?: typeof WebSocket }).WebSocket;
   if (typeof WebSocketCtor !== "function") {
@@ -1256,9 +1275,9 @@ async function renderHtmlWithChromiumCdp(
       "--hide-scrollbars",
       "--remote-debugging-port=0",
       `--user-data-dir=${profileDir}`,
-      "about:blank"
+      "about:blank",
     ],
-    { stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
+    { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
   );
 
   let ws: WebSocket | null = null;
@@ -1268,9 +1287,12 @@ async function renderHtmlWithChromiumCdp(
   try {
     const wsUrl = await new Promise<string>((resolve, reject) => {
       let stderrBuf = "";
-      const timer = setTimeout(() => {
-        reject(new Error("Chromium CDP startup timeout"));
-      }, Math.min(8_000, remainingMs()));
+      const timer = setTimeout(
+        () => {
+          reject(new Error("Chromium CDP startup timeout"));
+        },
+        Math.min(8_000, remainingMs()),
+      );
       const onData = (chunk: Buffer) => {
         stderrBuf += chunk.toString("utf8");
         const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderrBuf);
@@ -1293,7 +1315,10 @@ async function renderHtmlWithChromiumCdp(
 
     ws = new WebSocketCtor(wsUrl);
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("CDP WebSocket open timeout")), remainingMs());
+      const timer = setTimeout(
+        () => reject(new Error("CDP WebSocket open timeout")),
+        remainingMs(),
+      );
       ws!.addEventListener("open", () => {
         clearTimeout(timer);
         resolve();
@@ -1305,8 +1330,12 @@ async function renderHtmlWithChromiumCdp(
     });
 
     let nextId = 1;
-    const pending = new Map<number, { resolve: (val: Record<string, unknown>) => void; reject: (err: Error) => void }>();
-    const eventWaiters: Array<{ predicate: (msg: CdpMessage) => boolean; resolve: () => void }> = [];
+    const pending = new Map<
+      number,
+      { resolve: (val: Record<string, unknown>) => void; reject: (err: Error) => void }
+    >();
+    const eventWaiters: Array<{ predicate: (msg: CdpMessage) => boolean; resolve: () => void }> =
+      [];
 
     ws.addEventListener("message", (event) => {
       try {
@@ -1339,7 +1368,7 @@ async function renderHtmlWithChromiumCdp(
     const sendCdp = (
       method: string,
       params?: Record<string, unknown>,
-      sessionId?: string
+      sessionId?: string,
     ): Promise<Record<string, unknown>> =>
       new Promise((resolve, reject) => {
         const id = nextId++;
@@ -1355,7 +1384,7 @@ async function renderHtmlWithChromiumCdp(
           reject: (err) => {
             clearTimeout(timer);
             reject(err);
-          }
+          },
         });
         const payload: Record<string, unknown> = { id, method };
         if (params) payload["params"] = params;
@@ -1389,12 +1418,12 @@ async function renderHtmlWithChromiumCdp(
     await sendCdp(
       "Emulation.setDeviceMetricsOverride",
       { width: widthDip, height: 900, deviceScaleFactor: 2, mobile: false },
-      sessionId
+      sessionId,
     );
 
     const loadDone = waitForEvent(
       (msg) => msg.sessionId === sessionId && msg.method === "Page.loadEventFired",
-      Math.min(5_000, remainingMs())
+      Math.min(5_000, remainingMs()),
     );
     await sendCdp("Page.navigate", { url: fileUrl }, sessionId);
     await loadDone;
@@ -1411,9 +1440,9 @@ async function renderHtmlWithChromiumCdp(
           return Math.ceil(Math.max(rect.height, el.scrollHeight, 120));
         })()`,
         awaitPromise: true,
-        returnByValue: true
+        returnByValue: true,
       },
-      sessionId
+      sessionId,
     );
 
     const rawHeight = (evalRes["result"] as { value?: unknown } | undefined)?.value;
@@ -1425,7 +1454,7 @@ async function renderHtmlWithChromiumCdp(
     await sendCdp(
       "Emulation.setDeviceMetricsOverride",
       { width: widthDip, height: measuredHeight, deviceScaleFactor: 2, mobile: false },
-      sessionId
+      sessionId,
     );
 
     await sendCdp(
@@ -1433,9 +1462,9 @@ async function renderHtmlWithChromiumCdp(
       {
         expression: `new Promise(r => requestAnimationFrame(() => r(true)))`,
         awaitPromise: true,
-        returnByValue: true
+        returnByValue: true,
       },
-      sessionId
+      sessionId,
     );
 
     const shotRes = await sendCdp(
@@ -1443,9 +1472,9 @@ async function renderHtmlWithChromiumCdp(
       {
         format: "png",
         fromSurface: true,
-        clip: { x: 0, y: 0, width: widthDip, height: measuredHeight, scale: 1 }
+        clip: { x: 0, y: 0, width: widthDip, height: measuredHeight, scale: 1 },
       },
-      sessionId
+      sessionId,
     );
 
     const pngBase64 = typeof shotRes["data"] === "string" ? shotRes["data"] : "";
@@ -1456,7 +1485,7 @@ async function renderHtmlWithChromiumCdp(
         pngBase64,
         ...(dims.widthPx ? { widthPx: dims.widthPx } : {}),
         ...(dims.heightPx ? { heightPx: dims.heightPx } : {}),
-        engine: "chromium-cdp"
+        engine: "chromium-cdp",
       };
     }
     return null;
@@ -1481,7 +1510,7 @@ async function renderHtmlDocumentToPng(
   workDir: string,
   widthDip: number,
   estimatedHeight: number,
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<ReportCardRenderResult | null> {
   const browser = findHeadlessBrowserExecutable();
   if (!browser) return null;
@@ -1496,7 +1525,7 @@ async function renderHtmlDocumentToPng(
     htmlPath,
     profileDir,
     widthDip,
-    timeoutMs
+    timeoutMs,
   );
   if (cdpResult?.ok) {
     return cdpResult;
@@ -1515,9 +1544,9 @@ async function renderHtmlDocumentToPng(
         "--force-device-scale-factor=2",
         `--window-size=${widthDip},${estimatedHeight}`,
         `--screenshot=${pngPath}`,
-        `file:///${htmlPath.replaceAll("\\", "/").replace(/^\/+/, "")}`
+        `file:///${htmlPath.replaceAll("\\", "/").replace(/^\/+/, "")}`,
       ],
-      timeoutMs
+      timeoutMs,
     );
     if (existsSync(pngPath)) {
       const buf = readFileSync(pngPath);
@@ -1528,7 +1557,7 @@ async function renderHtmlDocumentToPng(
           pngBase64: buf.toString("base64"),
           ...(dims.widthPx ? { widthPx: dims.widthPx } : {}),
           ...(dims.heightPx ? { heightPx: dims.heightPx } : {}),
-          engine: "chromium"
+          engine: "chromium",
         };
       }
     }
@@ -1544,7 +1573,7 @@ async function renderHtmlDocumentToPng(
  */
 export async function renderCustomHtmlCardPng(
   rawHtml: string,
-  options?: ReportCardRenderOptions
+  options?: ReportCardRenderOptions,
 ): Promise<ReportCardRenderResult> {
   const widthDip = Math.max(480, Math.min(960, Math.floor(options?.widthDip ?? 720)));
   const timeoutMs = Math.max(3_000, Math.min(25_000, Math.floor(options?.timeoutMs ?? 15_000)));
@@ -1560,7 +1589,7 @@ export async function renderCustomHtmlCardPng(
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err)
+      error: err instanceof Error ? err.message : String(err),
     };
   } finally {
     try {
@@ -1582,7 +1611,7 @@ export async function renderCustomHtmlCardPng(
  */
 export async function renderMarkdownReportCardPng(
   markdown: string,
-  options?: ReportCardRenderOptions
+  options?: ReportCardRenderOptions,
 ): Promise<ReportCardRenderResult> {
   const doc = parseReportMarkdown(markdown, options);
   const widthDip = Math.max(480, Math.min(960, Math.floor(options?.widthDip ?? 720)));
@@ -1596,7 +1625,7 @@ export async function renderMarkdownReportCardPng(
       workDir,
       widthDip,
       estHeight,
-      timeoutMs
+      timeoutMs,
     );
     if (htmlRes?.ok) {
       return htmlRes;
@@ -1608,7 +1637,7 @@ export async function renderMarkdownReportCardPng(
         "System32",
         "WindowsPowerShell",
         "v1.0",
-        "powershell.exe"
+        "powershell.exe",
       );
       if (existsSync(psPath)) {
         const scriptPath = join(workDir, "render.ps1");
@@ -1629,9 +1658,9 @@ export async function renderMarkdownReportCardPng(
             scriptPath,
             jsonPath,
             pngPath,
-            String(widthDip)
+            String(widthDip),
           ],
-          timeoutMs
+          timeoutMs,
         );
         if (existsSync(pngPath)) {
           const buf = readFileSync(pngPath);
@@ -1644,7 +1673,7 @@ export async function renderMarkdownReportCardPng(
               pngBase64: buf.toString("base64"),
               ...(Number.isFinite(widthPx) ? { widthPx } : {}),
               ...(Number.isFinite(heightPx) ? { heightPx } : {}),
-              engine: "wpf"
+              engine: "wpf",
             };
           }
         }
@@ -1655,7 +1684,7 @@ export async function renderMarkdownReportCardPng(
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err)
+      error: err instanceof Error ? err.message : String(err),
     };
   } finally {
     try {

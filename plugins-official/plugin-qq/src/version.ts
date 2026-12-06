@@ -6,7 +6,7 @@ import * as NodeProcess from "node:process";
 const FALLBACK_PLUGIN_QQ_VERSION = "0.3.3-rc.2";
 
 export function readBundledPluginManifestVersion(
-  fallback: string = FALLBACK_PLUGIN_QQ_VERSION
+  fallback: string = FALLBACK_PLUGIN_QQ_VERSION,
 ): string {
   for (const relativeManifest of ["../plugin.manifest.json", "../package.json"]) {
     try {

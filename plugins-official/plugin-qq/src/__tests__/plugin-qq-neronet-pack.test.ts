@@ -7,7 +7,7 @@ import {
   readFileSync,
   rmSync,
   utimesSync,
-  writeFileSync
+  writeFileSync,
 } from "node:fs";
 import * as http from "node:http";
 import { tmpdir } from "node:os";
@@ -36,7 +36,7 @@ import {
   stripOverlayFromNeroNetHtml,
   updateNeroNetActionsConfig,
   updateNeroNetPackConfig,
-  WSL_NERONET_ACTIONS_DISPLAY_PATH
+  WSL_NERONET_ACTIONS_DISPLAY_PATH,
 } from "../index.js";
 
 describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugin pack, WebUI redesign & legacy cleanup", () => {
@@ -52,7 +52,13 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
   test("neronetActions emits strict NeroNet 2.1.1 { profiles, extraActions } schema, migrates legacy format, verifies live WebUI policy, and hard-locks web-credentials", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pmx-nn-schema-"));
     tempDirs.push(dir);
-    const neronetWinDir = join(dir, "runtime-data", "runtimes", "neronet", `win-x64-${NERONET_VERSION}`);
+    const neronetWinDir = join(
+      dir,
+      "runtime-data",
+      "runtimes",
+      "neronet",
+      `win-x64-${NERONET_VERSION}`,
+    );
     const configDir = join(neronetWinDir, "data", "config");
     mkdirSync(configDir, { recursive: true });
     const actionsPath = join(configDir, "neronet-actions.json");
@@ -60,7 +66,7 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
     // 1. WSL display path must match buildWslWorkdirGuardLines() ($HOME/.prismux-qq-wsl)
     assert.equal(
       WSL_NERONET_ACTIONS_DISPLAY_PATH,
-      "~/.prismux-qq-wsl/neronet/data/config/neronet-actions.json"
+      "~/.prismux-qq-wsl/neronet/data/config/neronet-actions.json",
     );
 
     // 2. Legacy format read detection & lossless migration
@@ -77,19 +83,19 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
             "friend-ops": false,
             "group-admin": false,
             "message-extended": true,
-            "web-credentials": false
-          }
+            "web-credentials": false,
+          },
         },
         null,
-        2
+        2,
       ),
-      "utf8"
+      "utf8",
     );
 
     const legacyRead = await readNeroNetActionsState({
       mode: "win-local",
       pluginDataDir: dir,
-      neronetWinDir
+      neronetWinDir,
     });
     assert.equal(legacyRead.found, true);
     assert.equal(legacyRead.legacyFormatDetected, true);
@@ -103,7 +109,7 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
       mode: "win-local",
       pluginDataDir: dir,
       neronetWinDir,
-      patch: { "friend-ops": true }
+      patch: { "friend-ops": true },
     });
     assert.equal(migrated.legacyFormatDetected, false);
     const diskObj = JSON.parse(readFileSync(actionsPath, "utf8")) as Record<string, unknown>;
@@ -115,7 +121,11 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
     assert.ok(extras.includes("set_msg_emoji_like"));
     assert.ok(extras.includes("send_poke"));
     for (const act of extras) {
-      assert.match(act, NERONET_ACTION_NAME_RE, `extraAction "${act}" must match NeroNet 2.1.1 ACTION_NAME`);
+      assert.match(
+        act,
+        NERONET_ACTION_NAME_RE,
+        `extraAction "${act}" must match NeroNet 2.1.1 ACTION_NAME`,
+      );
     }
 
     // 4. Hard security guard forbids web-credentials and cookie/csrf actions
@@ -125,9 +135,9 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
           mode: "win-local",
           pluginDataDir: dir,
           neronetWinDir,
-          patch: { "web-credentials": true }
+          patch: { "web-credentials": true },
         }),
-      /NERONET_WEB_CREDENTIALS_FORBIDDEN/
+      /NERONET_WEB_CREDENTIALS_FORBIDDEN/,
     );
     await assert.rejects(
       () =>
@@ -136,18 +146,21 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
           pluginDataDir: dir,
           neronetWinDir,
           patch: {},
-          extraActionsOverride: ["get_cookies"]
+          extraActionsOverride: ["get_cookies"],
         }),
-      /NERONET_WEB_CREDENTIALS_FORBIDDEN/
+      /NERONET_WEB_CREDENTIALS_FORBIDDEN/,
     );
 
     const parsedManualRisk = parseNeroNetActionsPayload(
-      JSON.stringify({ profiles: ["group-notice", "web-credentials"], extraActions: ["get_csrf_token"] })
+      JSON.stringify({
+        profiles: ["group-notice", "web-credentials"],
+        extraActions: ["get_csrf_token"],
+      }),
     );
     assert.equal(parsedManualRisk.webCredentialsRiskDetected, true);
     const sanitizedPolicy = buildNativeNeroNetActionPolicy(parsedManualRisk.categories, [
       "get_csrf_token",
-      "get_cookies"
+      "get_cookies",
     ]);
     assert.equal(sanitizedPolicy.profiles.includes("web-credentials"), false);
     assert.equal(sanitizedPolicy.extraActions.includes("get_csrf_token"), false);
@@ -181,9 +194,9 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
               "set_essence_msg",
               "delete_essence_msg",
               "mark_msg_as_read",
-              "set_group_reaction"
-            ]
-          })
+              "set_group_reaction",
+            ],
+          }),
         );
         return;
       }
@@ -198,7 +211,7 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
         mode: "win-local",
         pluginDataDir: dir,
         neronetWinDir,
-        webUiBaseUrl: `http://127.0.0.1:${addr.port}`
+        webUiBaseUrl: `http://127.0.0.1:${addr.port}`,
       });
       assert.equal(syncedState.livePolicySynced, true);
       assert.equal(syncedState.needsRestart, false);
@@ -222,13 +235,13 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
       "prismux-message-ext",
       "prismux-sticker-media",
       "prismux-community-persona-guard",
-      "prismux-group-admin"
+      "prismux-group-admin",
     ]) {
       assert.ok(ids.includes(requiredId), `Missing bundled plugin module: ${requiredId}`);
       assert.equal(
         existsSync(join(packDir, "plugins", requiredId, "plugin.json")),
         true,
-        `Missing plugin.json for ${requiredId}`
+        `Missing plugin.json for ${requiredId}`,
       );
     }
     assert.equal(existsSync(join(packDir, "webui", "prismux-panel-overlay.css")), true);
@@ -237,10 +250,17 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
     // 2. Prepare a mock NeroNet 2.1.1 runtime directory with original LICENSE, EULA.md, and webui/index.html
     const dir = mkdtempSync(join(tmpdir(), "pmx-nn-pack-"));
     tempDirs.push(dir);
-    const neronetWinDir = join(dir, "runtime-data", "runtimes", "neronet", `win-x64-${NERONET_VERSION}`);
+    const neronetWinDir = join(
+      dir,
+      "runtime-data",
+      "runtimes",
+      "neronet",
+      `win-x64-${NERONET_VERSION}`,
+    );
     mkdirSync(join(neronetWinDir, "webui"), { recursive: true });
     mkdirSync(join(neronetWinDir, "data", "config"), { recursive: true });
-    const origLicense = "PolyForm Noncommercial License 1.0.0\nRequired Notice: Copyright 2026 NeroNet 项目组\n";
+    const origLicense =
+      "PolyForm Noncommercial License 1.0.0\nRequired Notice: Copyright 2026 NeroNet 项目组\n";
     const origEula = "NeroNet EULA\n";
     const origIndexHtml =
       '<!doctype html><html lang="zh-CN"><head><title>NeroNet</title></head><body>\n    <div id="root"></div>\n  </body>\n</html>\n';
@@ -254,8 +274,8 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
       patch: {
         panelPosition: "sidebar",
         pluginToggle: { id: "prismux-group-admin", enabled: true },
-        move: { id: "prismux-group-notice", direction: "up" }
-      }
+        move: { id: "prismux-group-notice", direction: "up" },
+      },
     });
     assert.equal(snap1.panelPosition, "sidebar");
     assert.equal(snap1.plugins[0]!.id, "prismux-group-notice");
@@ -266,7 +286,7 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
     writeFileSync(
       join(neronetWinDir, "webui", "index.html"),
       injectOverlayIntoNeroNetHtml(origIndexHtml),
-      "utf8"
+      "utf8",
     );
     writeFileSync(join(neronetWinDir, "webui", "prismux-panel-overlay.css"), "legacy", "utf8");
 
@@ -274,7 +294,7 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
     const deployed1 = await deployNeroNetPackToRuntime({
       mode: "win-local",
       pluginDataDir: dir,
-      neronetWinDir
+      neronetWinDir,
     });
     assert.equal(deployed1.ok, true);
     assert.equal(deployed1.overlayInjected, true);
@@ -295,15 +315,19 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
     assert.equal(existsSync(join(neronetWinDir, "webui", "prismux-panel-overlay.js")), false);
     assert.equal(existsSync(join(neronetWinDir, "webui", "prismux-pack-state.json")), false);
     assert.equal(
-      existsSync(join(neronetWinDir, "data", "prismux-plugins", "webui", "prismux-panel-overlay.css")),
-      true
+      existsSync(
+        join(neronetWinDir, "data", "prismux-plugins", "webui", "prismux-panel-overlay.css"),
+      ),
+      true,
     );
     assert.equal(
-      existsSync(join(neronetWinDir, "data", "prismux-plugins", "webui", "prismux-panel-overlay.js")),
-      true
+      existsSync(
+        join(neronetWinDir, "data", "prismux-plugins", "webui", "prismux-panel-overlay.js"),
+      ),
+      true,
     );
     const stateJson = JSON.parse(
-      readFileSync(join(neronetWinDir, "data", "prismux-plugins", "state.json"), "utf8")
+      readFileSync(join(neronetWinDir, "data", "prismux-plugins", "state.json"), "utf8"),
     ) as { panelPosition: string; plugins: Array<{ id: string }>; requiredNotice: string };
     assert.equal(stateJson.panelPosition, "sidebar");
     assert.equal(stateJson.plugins[0]!.id, "prismux-group-notice");
@@ -314,7 +338,9 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       res.end(origIndexHtml);
     });
-    await new Promise<void>((resolveListen) => mockUpstream.listen(0, "127.0.0.1", () => resolveListen()));
+    await new Promise<void>((resolveListen) =>
+      mockUpstream.listen(0, "127.0.0.1", () => resolveListen()),
+    );
     const upstreamAddr = mockUpstream.address();
     assert.ok(upstreamAddr && typeof upstreamAddr === "object");
     const proxy = new WslWebUiProxy({
@@ -322,7 +348,7 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
       preferredLocalPort: 0,
       wslDistro: null,
       preferWslTunnel: false,
-      overlayProvider: () => resolveNeroNetWebUiOverlayBundle(dir, packDir)
+      overlayProvider: () => resolveNeroNetWebUiOverlayBundle(dir, packDir),
     });
     try {
       const localUrl = await proxy.start();
@@ -342,13 +368,16 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
 
       // Pure HTML inject/strip roundtrip remains idempotent
       assert.equal(injectOverlayIntoNeroNetHtml(proxiedHtml), proxiedHtml);
-      assert.equal(stripOverlayFromNeroNetHtml(proxiedHtml).includes(NERONET_OVERLAY_START_MARKER), false);
+      assert.equal(
+        stripOverlayFromNeroNetHtml(proxiedHtml).includes(NERONET_OVERLAY_START_MARKER),
+        false,
+      );
 
       // 6. Restore original panel disables proxy overlay immediately while keeping index.html pristine
       const restored = await restoreOriginalNeroNetPanel({
         mode: "win-local",
         pluginDataDir: dir,
-        neronetWinDir
+        neronetWinDir,
       });
       assert.equal(restored.ok, true);
       assert.equal(restored.restored, true);
@@ -385,7 +414,7 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
       join(dataDir, "webui-initial-password.txt"),
       join(cfgDir, "onebot_123456.json"),
       join(cfgDir, "runtime.json"),
-      join(cfgDir, "neronet-actions.json")
+      join(cfgDir, "neronet-actions.json"),
     ];
     for (const file of protectedFiles) {
       writeFileSync(file, '{"protected":true}\n', "utf8");
@@ -423,7 +452,7 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
       runtimeDataDir,
       neronetWinDir,
       neronetManager: manager,
-      nowMs
+      nowMs,
     });
 
     assert.equal(res.ok, true);
@@ -453,7 +482,10 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
     mkdirSync(bundleDir, { recursive: true });
 
     const fileName = `NeroNet-${NERONET_VERSION}-linux-x64.tar.gz`;
-    const payload = Buffer.from("prismux-preassembled-neronet-offline-bundle-payload".repeat(32), "utf8");
+    const payload = Buffer.from(
+      "prismux-preassembled-neronet-offline-bundle-payload".repeat(32),
+      "utf8",
+    );
     const validSha = createHash("sha256").update(payload).digest("hex");
     writeFileSync(join(bundleDir, fileName), payload);
 
@@ -468,10 +500,10 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
           localBundleDirs: [bundleDir],
           assetOverride: {
             downloadUrl: "http://127.0.0.1:1/unreachable",
-            checksumsUrl: "http://127.0.0.1:1/unreachable"
-          }
+            checksumsUrl: "http://127.0.0.1:1/unreachable",
+          },
         }),
-      /SHA-256 校验失败/
+      /SHA-256 校验失败/,
     );
 
     // 2. Valid local SHA256SUMS.txt succeeds completely offline without touching unreachable URLs
@@ -481,8 +513,8 @@ describe("@prismux/plugin-qq Module 8: NeroNet native schema sync, offline plugi
       localBundleDirs: [bundleDir],
       assetOverride: {
         downloadUrl: "http://127.0.0.1:1/unreachable",
-        checksumsUrl: "http://127.0.0.1:1/unreachable"
-      }
+        checksumsUrl: "http://127.0.0.1:1/unreachable",
+      },
     });
     assert.equal(installed.source, "local-bundle");
     assert.equal(installed.sha256, validSha);

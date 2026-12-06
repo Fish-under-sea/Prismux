@@ -26,11 +26,7 @@ export type NeroNetClientProfileName =
 export const NERONET_CLIENT_PROFILES: Readonly<
   Record<NeroNetClientProfileName, readonly string[]>
 > = Object.freeze({
-  "group-notice": Object.freeze([
-    "_get_group_notice",
-    "_send_group_notice",
-    "_del_group_notice"
-  ]),
+  "group-notice": Object.freeze(["_get_group_notice", "_send_group_notice", "_del_group_notice"]),
   "group-admin": Object.freeze([
     "set_group_kick",
     "set_group_ban",
@@ -39,7 +35,7 @@ export const NERONET_CLIENT_PROFILES: Readonly<
     "set_group_card",
     "set_group_name",
     "set_group_special_title",
-    "set_group_leave"
+    "set_group_leave",
   ]),
   "group-files": Object.freeze([
     "create_group_file_folder",
@@ -49,14 +45,14 @@ export const NERONET_CLIENT_PROFILES: Readonly<
     "rename_group_file",
     "rename_group_file_folder",
     "move_group_file",
-    "trans_group_file"
+    "trans_group_file",
   ]),
   requests: Object.freeze([
     "set_friend_add_request",
     "set_group_add_request",
-    "get_group_system_msg"
+    "get_group_system_msg",
   ]),
-  "web-credentials": Object.freeze(["get_cookies", "get_csrf_token", "get_credentials"])
+  "web-credentials": Object.freeze(["get_cookies", "get_csrf_token", "get_credentials"]),
 });
 
 export const NERONET_SAFE_CLIENT_PROFILES: readonly Exclude<
@@ -65,7 +61,7 @@ export const NERONET_SAFE_CLIENT_PROFILES: readonly Exclude<
 >[] = Object.freeze(["group-notice", "group-admin", "group-files", "requests"]);
 
 export const NERONET_WEB_CREDENTIALS_ACTIONS: ReadonlySet<string> = new Set(
-  NERONET_CLIENT_PROFILES["web-credentials"]
+  NERONET_CLIENT_PROFILES["web-credentials"],
 );
 
 /** NeroNet 2.1.1 `ACTION_NAME` validation regex for `extraActions`. */
@@ -78,7 +74,7 @@ export const NERONET_CATEGORY_PROFILE_MAP: Readonly<
   "group-admin": "group-admin",
   "file-ops": "group-files",
   "friend-ops": "requests",
-  "web-credentials": "web-credentials"
+  "web-credentials": "web-credentials",
 });
 
 export const NERONET_CATEGORY_EXTRA_ACTIONS: Readonly<
@@ -88,7 +84,7 @@ export const NERONET_CATEGORY_EXTRA_ACTIONS: Readonly<
     "upload_private_file",
     "upload_group_file",
     "get_file",
-    "download_file"
+    "download_file",
   ]),
   "message-extended": Object.freeze([
     "set_msg_emoji_like",
@@ -103,8 +99,8 @@ export const NERONET_CATEGORY_EXTRA_ACTIONS: Readonly<
     "set_essence_msg",
     "delete_essence_msg",
     "mark_msg_as_read",
-    "set_group_reaction"
-  ])
+    "set_group_reaction",
+  ]),
 });
 
 export const SAFE_TOGGLEABLE_NERONET_CATEGORIES: readonly NeroNetActionCategoryKey[] = [
@@ -112,7 +108,7 @@ export const SAFE_TOGGLEABLE_NERONET_CATEGORIES: readonly NeroNetActionCategoryK
   "group-admin",
   "message-extended",
   "friend-ops",
-  "file-ops"
+  "file-ops",
 ] as const;
 
 export const WSL_NERONET_ACTIONS_DISPLAY_PATH =
@@ -153,12 +149,12 @@ const DEFAULT_CATEGORY_FLAGS: Record<NeroNetActionCategoryKey, boolean> = {
   "message-extended": false,
   "friend-ops": false,
   "file-ops": false,
-  "web-credentials": false
+  "web-credentials": false,
 };
 
 const ALL_MANAGED_EXTRA_ACTIONS: ReadonlySet<string> = new Set([
   ...(NERONET_CATEGORY_EXTRA_ACTIONS["file-ops"] ?? []),
-  ...(NERONET_CATEGORY_EXTRA_ACTIONS["message-extended"] ?? [])
+  ...(NERONET_CATEGORY_EXTRA_ACTIONS["message-extended"] ?? []),
 ]);
 
 export function resolveNeroNetConfigDir(options: {
@@ -177,7 +173,12 @@ export function resolveNeroNetConfigDir(options: {
       return join(base, "config");
     }
     if (options.runtimeDataDir?.trim()) {
-      const base = resolve(options.runtimeDataDir.trim(), "instances", "win-isolated", "neronet-data");
+      const base = resolve(
+        options.runtimeDataDir.trim(),
+        "instances",
+        "win-isolated",
+        "neronet-data",
+      );
       if (existsSync(join(base, "data", "config"))) {
         return join(base, "data", "config");
       }
@@ -188,7 +189,7 @@ export function resolveNeroNetConfigDir(options: {
       "runtime-data",
       "instances",
       "win-isolated",
-      "neronet-data"
+      "neronet-data",
     );
     if (existsSync(runtimeIsolated)) {
       return existsSync(join(runtimeIsolated, "data", "config"))
@@ -201,7 +202,7 @@ export function resolveNeroNetConfigDir(options: {
       "win-isolated",
       "neronet-data",
       "data",
-      "config"
+      "config",
     );
   }
   if (options.mode === "win-local") {
@@ -212,7 +213,7 @@ export function resolveNeroNetConfigDir(options: {
       options.runtimeDataDir?.trim() || resolve(options.pluginDataDir, "runtime-data"),
       "runtimes",
       "neronet",
-      `win-x64-${NERONET_VERSION}`
+      `win-x64-${NERONET_VERSION}`,
     );
     if (existsSync(versionedRuntime)) {
       return resolve(versionedRuntime, "data", "config");
@@ -245,13 +246,13 @@ export function parseNeroNetActionsPayload(raw: string): ParsedNeroNetActionsPay
         profiles,
         extraActions,
         legacyFormatDetected,
-        webCredentialsRiskDetected: false
+        webCredentialsRiskDetected: false,
       };
     }
     const obj = parsed as Record<string, unknown>;
     const hasNativeFields = Array.isArray(obj["profiles"]) || Array.isArray(obj["extraActions"]);
     const hasUnknownTopKeys = Object.keys(obj).some(
-      (k) => k !== "profiles" && k !== "extraActions"
+      (k) => k !== "profiles" && k !== "extraActions",
     );
 
     if (hasUnknownTopKeys) {
@@ -329,7 +330,7 @@ export function parseNeroNetActionsPayload(raw: string): ParsedNeroNetActionsPay
     profiles,
     extraActions,
     legacyFormatDetected,
-    webCredentialsRiskDetected: categories["web-credentials"] === true
+    webCredentialsRiskDetected: categories["web-credentials"] === true,
   };
 }
 
@@ -340,7 +341,7 @@ export function parseNeroNetActionsPayload(raw: string): ParsedNeroNetActionsPay
  */
 export function buildNativeNeroNetActionPolicy(
   categories: Record<NeroNetActionCategoryKey, boolean>,
-  preserveCustomExtraActions: readonly string[] = []
+  preserveCustomExtraActions: readonly string[] = [],
 ): NeroNetNativeActionPolicy {
   const profileSet = new Set<string>();
   const extraSet = new Set<string>();
@@ -375,7 +376,7 @@ export function buildNativeNeroNetActionPolicy(
 
   return {
     profiles: [...profileSet].sort(),
-    extraActions: [...extraSet].sort()
+    extraActions: [...extraSet].sort(),
   };
 }
 
@@ -400,7 +401,7 @@ function isLoopbackHttpUrl(rawUrl: string | null | undefined): string | null {
  */
 export async function probeLiveNeroNetActionPolicy(
   webUiBaseUrl: string | null | undefined,
-  timeoutMs = 1_500
+  timeoutMs = 1_500,
 ): Promise<NeroNetLiveActionPolicyProbe> {
   const origin = isLoopbackHttpUrl(webUiBaseUrl);
   if (!origin) {
@@ -413,7 +414,7 @@ export async function probeLiveNeroNetActionPolicy(
     const res = await fetch(`${origin}/api/neronet/action-policy`, {
       method: "GET",
       headers: { accept: "application/json" },
-      signal: ac.signal
+      signal: ac.signal,
     });
     if (!res.ok) {
       return { reachable: false, restricted: false, file: null, profiles: [], enabled: [] };
@@ -430,7 +431,7 @@ export async function probeLiveNeroNetActionPolicy(
       restricted: body["restricted"] === true,
       file: typeof body["file"] === "string" ? body["file"] : null,
       profiles,
-      enabled
+      enabled,
     };
   } catch {
     return { reachable: false, restricted: false, file: null, profiles: [], enabled: [] };
@@ -530,19 +531,19 @@ export async function readNeroNetActionsState(options: {
         livePolicySynced: liveProbe.reachable ? true : null,
         liveProfiles: [...liveProbe.profiles],
         needsRestart: false,
-        warning: "未配置 WSL2 发行版名称，无法读取 WSL 内 NeroNet 动作开关。"
+        warning: "未配置 WSL2 发行版名称，无法读取 WSL 内 NeroNet 动作开关。",
       };
     }
     try {
       const script = [
         ...buildWslWorkdirGuardLines(),
         'CFG="${WORKDIR:?}/neronet/data/config/neronet-actions.json"',
-        'if [ -f "$CFG" ]; then cat "$CFG"; else echo "__MISSING__"; fi'
+        'if [ -f "$CFG" ]; then cat "$CFG"; else echo "__MISSING__"; fi',
       ].join("\n");
       const out = await execWslBashScript({
         distro: options.wslDistro.trim(),
         script,
-        timeoutMs: 6_000
+        timeoutMs: 6_000,
       });
       const trimmed = out.stdout.trim();
       if (!trimmed || trimmed === "__MISSING__") {
@@ -558,7 +559,7 @@ export async function readNeroNetActionsState(options: {
           strictSegments: null,
           livePolicySynced: liveProbe.reachable ? liveProbe.profiles.length === 0 : null,
           liveProfiles: [...liveProbe.profiles],
-          needsRestart: false
+          needsRestart: false,
         };
       }
       const parsed = parseNeroNetActionsPayload(trimmed);
@@ -568,7 +569,7 @@ export async function readNeroNetActionsState(options: {
         extraActions: parsed.extraActions,
         legacyFormatDetected: parsed.legacyFormatDetected,
         liveSupportedActions: liveActions,
-        liveProbe
+        liveProbe,
       });
       return {
         found: true,
@@ -586,9 +587,9 @@ export async function readNeroNetActionsState(options: {
         ...(parsed.legacyFormatDetected
           ? {
               warning:
-                "检测到旧版格式 neronet-actions.json（含非法顶层字段），切换任意开关或点击同步将自动无损迁移为 NeroNet 2.1.1 原生 Schema。"
+                "检测到旧版格式 neronet-actions.json（含非法顶层字段），切换任意开关或点击同步将自动无损迁移为 NeroNet 2.1.1 原生 Schema。",
             }
-          : {})
+          : {}),
       };
     } catch (err) {
       return {
@@ -604,7 +605,7 @@ export async function readNeroNetActionsState(options: {
         livePolicySynced: null,
         liveProfiles: [...liveProbe.profiles],
         needsRestart: false,
-        warning: err instanceof Error ? err.message : String(err)
+        warning: err instanceof Error ? err.message : String(err),
       };
     }
   }
@@ -623,7 +624,7 @@ export async function readNeroNetActionsState(options: {
       strictSegments: null,
       livePolicySynced: null,
       liveProfiles: [...liveProbe.profiles],
-      needsRestart: false
+      needsRestart: false,
     };
   }
 
@@ -642,7 +643,7 @@ export async function readNeroNetActionsState(options: {
       strictSegments,
       livePolicySynced: liveProbe.reachable ? liveProbe.profiles.length === 0 : null,
       liveProfiles: [...liveProbe.profiles],
-      needsRestart: false
+      needsRestart: false,
     };
   }
 
@@ -653,7 +654,7 @@ export async function readNeroNetActionsState(options: {
     extraActions: parsed.extraActions,
     legacyFormatDetected: parsed.legacyFormatDetected,
     liveSupportedActions: liveActions,
-    liveProbe
+    liveProbe,
   });
   return {
     found: true,
@@ -671,9 +672,9 @@ export async function readNeroNetActionsState(options: {
     ...(parsed.legacyFormatDetected
       ? {
           warning:
-            "检测到旧版格式 neronet-actions.json（含非法顶层字段），切换任意开关或点击同步将自动无损迁移为 NeroNet 2.1.1 原生 Schema。"
+            "检测到旧版格式 neronet-actions.json（含非法顶层字段），切换任意开关或点击同步将自动无损迁移为 NeroNet 2.1.1 原生 Schema。",
         }
-      : {})
+      : {}),
   };
 }
 
@@ -697,21 +698,19 @@ export async function updateNeroNetActionsConfig(options: {
 }): Promise<NeroNetActionsConfigState> {
   if (options.patch["web-credentials"] === true) {
     throw new Error(
-      "NERONET_WEB_CREDENTIALS_FORBIDDEN: 严禁开启 NeroNet 的 web-credentials 类别（该类别会暴露 QQ Cookie 与 CSRF 凭据，存在高危账号风险）。"
+      "NERONET_WEB_CREDENTIALS_FORBIDDEN: 严禁开启 NeroNet 的 web-credentials 类别（该类别会暴露 QQ Cookie 与 CSRF 凭据，存在高危账号风险）。",
     );
   }
-  if (
-    options.extraActionsOverride?.some((act) => NERONET_WEB_CREDENTIALS_ACTIONS.has(act))
-  ) {
+  if (options.extraActionsOverride?.some((act) => NERONET_WEB_CREDENTIALS_ACTIONS.has(act))) {
     throw new Error(
-      "NERONET_WEB_CREDENTIALS_FORBIDDEN: 严禁通过 extraActions 启用 get_cookies / get_csrf_token / get_credentials。"
+      "NERONET_WEB_CREDENTIALS_FORBIDDEN: 严禁通过 extraActions 启用 get_cookies / get_csrf_token / get_credentials。",
     );
   }
 
   const current = await readNeroNetActionsState(options);
   const nextCategories: Record<NeroNetActionCategoryKey, boolean> = {
     ...current.categories,
-    "web-credentials": false
+    "web-credentials": false,
   };
   for (const key of SAFE_TOGGLEABLE_NERONET_CATEGORIES) {
     if (typeof options.patch[key] === "boolean") {
@@ -722,16 +721,16 @@ export async function updateNeroNetActionsConfig(options: {
 
   const nativePolicy = buildNativeNeroNetActionPolicy(
     nextCategories,
-    options.extraActionsOverride ?? current.extraActions
+    options.extraActionsOverride ?? current.extraActions,
   );
   // Strictly emit ONLY `{ profiles, extraActions }` so NeroNet 2.1.1 loadActionPolicy reports 0 problems.
   const serialized = `${JSON.stringify(
     {
       profiles: nativePolicy.profiles,
-      extraActions: nativePolicy.extraActions
+      extraActions: nativePolicy.extraActions,
     },
     null,
-    2
+    2,
   )}\n`;
 
   let resolvedPath = current.configPath;
@@ -743,12 +742,12 @@ export async function updateNeroNetActionsConfig(options: {
     const script = [
       ...buildWslWorkdirGuardLines(),
       'mkdir -p "${WORKDIR:?}/neronet/data/config"',
-      `printf '%s' '${b64}' | base64 -d > "\${WORKDIR:?}/neronet/data/config/neronet-actions.json"`
+      `printf '%s' '${b64}' | base64 -d > "\${WORKDIR:?}/neronet/data/config/neronet-actions.json"`,
     ].join("\n");
     await execWslBashScript({
       distro: options.wslDistro.trim(),
       script,
-      timeoutMs: 8_000
+      timeoutMs: 8_000,
     });
     resolvedPath = WSL_NERONET_ACTIONS_DISPLAY_PATH;
   } else {
@@ -769,7 +768,7 @@ export async function updateNeroNetActionsConfig(options: {
     extraActions: nativePolicy.extraActions,
     legacyFormatDetected: false,
     liveSupportedActions: options.liveSupportedActions ?? [],
-    liveProbe
+    liveProbe,
   });
 
   // NeroNet 2.1.1 loads action policy at gateway startup, so if WebUI is unreachable or differs,
@@ -788,6 +787,6 @@ export async function updateNeroNetActionsConfig(options: {
     livePolicySynced: liveProbe.reachable ? syncCheck.livePolicySynced : false,
     liveProfiles: [...liveProbe.profiles],
     needsRestart,
-    warning: undefined
+    warning: undefined,
   };
 }

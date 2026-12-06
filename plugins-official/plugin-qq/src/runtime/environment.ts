@@ -8,7 +8,7 @@ import type {
   QqModeAvailability,
   QqProcessInfo,
   WslDependencyReport,
-  WslDistroInfo
+  WslDistroInfo,
 } from "./types.js";
 import { execWslBashScript } from "./wslExec.js";
 import { parseNeroNetStatusProbePayload } from "./winLaunch.js";
@@ -20,7 +20,7 @@ const COMMON_WINDOWS_QQ_PATHS: readonly string[] = [
   "C:\\Program Files (x86)\\Tencent\\QQNT\\QQ.exe",
   "D:\\Program Files\\Tencent\\QQNT\\QQ.exe",
   "D:\\Tencent\\QQNT\\QQ.exe",
-  "E:\\Program Files\\Tencent\\QQNT\\QQ.exe"
+  "E:\\Program Files\\Tencent\\QQNT\\QQ.exe",
 ];
 
 export function decodeWslOutput(buffer: Buffer): string {
@@ -88,7 +88,7 @@ foreach ($k in $keys) {
     const { stdout } = await execFileAsync(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", psScript],
-      { windowsHide: true, timeout: 6_000 }
+      { windowsHide: true, timeout: 6_000 },
     );
     const found = stdout.trim().split(/\r?\n/)[0]?.trim();
     return found && existsSync(found) ? found : null;
@@ -142,7 +142,7 @@ if ($items.Count -eq 0) { '[]' } else { $items | ConvertTo-Json -Compress -AsArr
     const { stdout } = await execFileAsync(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", psScript],
-      { windowsHide: true, timeout: 8_000 }
+      { windowsHide: true, timeout: 8_000 },
     );
     const trimmed = stdout.trim();
     if (!trimmed) return [];
@@ -159,7 +159,7 @@ if ($items.Count -eq 0) { '[]' } else { $items | ConvertTo-Json -Compress -AsArr
         name: typeof rec["name"] === "string" ? rec["name"] : "QQ",
         windowTitle: typeof rec["windowTitle"] === "string" ? rec["windowTitle"] : "",
         executablePath: typeof rec["executablePath"] === "string" ? rec["executablePath"] : "",
-        memoryMb: typeof rec["memoryMb"] === "number" ? rec["memoryMb"] : 0
+        memoryMb: typeof rec["memoryMb"] === "number" ? rec["memoryMb"] : 0,
       });
     }
     return results;
@@ -179,7 +179,7 @@ export async function listWslDistros(): Promise<{
     const { stdout } = await execFileAsync("wsl.exe", ["-l", "-v"], {
       windowsHide: true,
       encoding: "buffer",
-      timeout: 8_000
+      timeout: 8_000,
     });
     const decoded = decodeWslOutput(stdout);
     const distros = parseWslListVerbose(decoded);
@@ -195,13 +195,13 @@ export function buildWslDependencyProbeScript(): string {
     "HAS_XVFB=$(command -v Xvfb >/dev/null 2>&1 && echo 1 || echo 0)",
     "QQ_BIN=$([ -x /opt/QQ/qq ] && echo /opt/QQ/qq || (command -v qq 2>/dev/null || true))",
     "MISSING_QQ_LIBS=''",
-    "if [ -n \"$QQ_BIN\" ] && command -v ldd >/dev/null 2>&1; then",
+    'if [ -n "$QQ_BIN" ] && command -v ldd >/dev/null 2>&1; then',
     "  MISSING_QQ_LIBS=$(ldd \"$QQ_BIN\" 2>/dev/null | awk '/not found/{print $1}' | sort -u | paste -sd, - || true)",
     "fi",
-    "HAS_QQ=$([ -n \"$QQ_BIN\" ] && [ -z \"$MISSING_QQ_LIBS\" ] && echo 1 || echo 0)",
+    'HAS_QQ=$([ -n "$QQ_BIN" ] && [ -z "$MISSING_QQ_LIBS" ] && echo 1 || echo 0)',
     "HAS_CAP=$( (command -v import >/dev/null 2>&1 || command -v xwd >/dev/null 2>&1 || command -v scrot >/dev/null 2>&1) && echo 1 || echo 0)",
-    "HAS_NN=$([ -n \"${HOME:-}\" ] && [ -f \"$HOME/.prismux-qq-wsl/neronet/app/index.mjs\" ] && echo 1 || echo 0)",
-    "printf '%s|%s|%s|%s|%s|%s\\n' \"$NODE_VER\" \"$HAS_XVFB\" \"$HAS_QQ\" \"$HAS_CAP\" \"$HAS_NN\" \"$MISSING_QQ_LIBS\""
+    'HAS_NN=$([ -n "${HOME:-}" ] && [ -f "$HOME/.prismux-qq-wsl/neronet/app/index.mjs" ] && echo 1 || echo 0)',
+    'printf \'%s|%s|%s|%s|%s|%s\\n\' "$NODE_VER" "$HAS_XVFB" "$HAS_QQ" "$HAS_CAP" "$HAS_NN" "$MISSING_QQ_LIBS"',
   ].join("\n");
 }
 
@@ -212,7 +212,7 @@ export async function inspectWslDistroDependencies(distro: string): Promise<WslD
     const { stdout } = await execWslBashScript({
       distro,
       script: probeCmd,
-      timeoutMs: 12_000
+      timeoutMs: 12_000,
     });
     const line = stdout.trim().split(/\r?\n/).pop() ?? "";
     const [nodeVerRaw, xvfbRaw, qqRaw, capRaw, nnRaw, missingLibsRaw] = line.split("|");
@@ -231,7 +231,7 @@ export async function inspectWslDistroDependencies(distro: string): Promise<WslD
       hasLinuxQq: qqRaw === "1" && linuxQqMissingLibs.length === 0,
       hasCaptureTool: capRaw === "1",
       hasNeroNet: nnRaw === "1",
-      ...(linuxQqMissingLibs.length > 0 ? { linuxQqMissingLibs } : {})
+      ...(linuxQqMissingLibs.length > 0 ? { linuxQqMissingLibs } : {}),
     };
   } catch {
     return {
@@ -241,7 +241,7 @@ export async function inspectWslDistroDependencies(distro: string): Promise<WslD
       hasXvfb: false,
       hasLinuxQq: false,
       hasCaptureTool: false,
-      hasNeroNet: false
+      hasNeroNet: false,
     };
   }
 }
@@ -249,7 +249,7 @@ export async function inspectWslDistroDependencies(distro: string): Promise<WslD
 export async function probeNeroNetStatusEndpoint(
   port: number,
   host = "127.0.0.1",
-  timeoutMs = 2500
+  timeoutMs = 2500,
 ): Promise<NeroNetStatusProbe> {
   return new Promise<NeroNetStatusProbe>((resolveProbe) => {
     const req = http.get(
@@ -258,7 +258,7 @@ export async function probeNeroNetStatusEndpoint(
         port,
         path: "/status?format=json",
         headers: { accept: "application/json" },
-        timeout: timeoutMs
+        timeout: timeoutMs,
       },
       (res) => {
         const chunks: Buffer[] = [];
@@ -268,7 +268,7 @@ export async function probeNeroNetStatusEndpoint(
           const raw = Buffer.concat(chunks).toString("utf8");
           resolveProbe(parseNeroNetStatusProbePayload(statusCode, raw));
         });
-      }
+      },
     );
     req.on("timeout", () => {
       req.destroy();
@@ -279,7 +279,7 @@ export async function probeNeroNetStatusEndpoint(
         state: "unreachable",
         reason: "status_timeout",
         selfId: null,
-        rawStatusCode: null
+        rawStatusCode: null,
       });
     });
     req.on("error", () => {
@@ -290,7 +290,7 @@ export async function probeNeroNetStatusEndpoint(
         state: "unreachable",
         reason: null,
         selfId: null,
-        rawStatusCode: null
+        rawStatusCode: null,
       });
     });
   });
@@ -306,7 +306,7 @@ export async function buildQqEnvironmentReport(options: {
   const [runningQqProcesses, wslInfo, registryQqExecutable] = await Promise.all([
     isWin ? listRunningWindowsQqProcesses() : Promise.resolve([]),
     isWin ? listWslDistros() : Promise.resolve({ available: false, distros: [] }),
-    isWin ? detectWindowsQqExecutableFromRegistry() : Promise.resolve(null)
+    isWin ? detectWindowsQqExecutableFromRegistry() : Promise.resolve(null),
   ]);
 
   const windowsQqExecutable =
@@ -323,9 +323,7 @@ export async function buildQqEnvironmentReport(options: {
     wslInfo.distros[0]?.name ||
     null;
 
-  const selectedWslReport = targetDistro
-    ? await inspectWslDistroDependencies(targetDistro)
-    : null;
+  const selectedWslReport = targetDistro ? await inspectWslDistroDependencies(targetDistro) : null;
 
   const winLocalBlockers: string[] = [];
   if (!isWin) winLocalBlockers.push("当前系统非 Windows，请改用 Linux / WSL 模式");
@@ -356,23 +354,20 @@ export async function buildQqEnvironmentReport(options: {
       wslBlockers.push(
         missingLibs.length > 0
           ? `WSL (${targetDistro}) 的 Linux QQ 缺少系统运行库（${missingLibs.join(", ")}）`
-          : `WSL (${targetDistro}) 尚未安装 Linux 版官方 QQ`
+          : `WSL (${targetDistro}) 尚未安装 Linux 版官方 QQ`,
       );
     }
     if (!selectedWslReport.hasXvfb || !selectedWslReport.hasCaptureTool) {
       wslBlockers.push(`WSL (${targetDistro}) 尚未安装 xvfb 或截图工具 (scrot / imagemagick)`);
     }
-    if (!selectedWslReport.hasNeroNet) wslBlockers.push(`WSL (${targetDistro}) 尚未部署 NeroNet Linux 运行时`);
+    if (!selectedWslReport.hasNeroNet)
+      wslBlockers.push(`WSL (${targetDistro}) 尚未部署 NeroNet Linux 运行时`);
   }
 
   const winLocal: QqModeAvailability = {
     mode: "win-local",
     available: isWin,
-    readiness: !isWin
-      ? "unavailable"
-      : winLocalBlockers.length === 0
-        ? "ready"
-        : "needs_setup",
+    readiness: !isWin ? "unavailable" : winLocalBlockers.length === 0 ? "ready" : "needs_setup",
     summary: !isWin
       ? "仅限 Windows 宿主机"
       : runningQqProcesses.length > 0
@@ -380,23 +375,19 @@ export async function buildQqEnvironmentReport(options: {
         : windowsQqExecutable
           ? "已检测到本机 NTQQ，登录后可直接挂载"
           : "未检测到本机 NTQQ，请先安装官方 Windows QQ",
-    blockers: winLocalBlockers
+    blockers: winLocalBlockers,
   };
 
   const winIsolated: QqModeAvailability = {
     mode: "win-isolated",
     available: isWin,
-    readiness: !isWin
-      ? "unavailable"
-      : winIsolatedBlockers.length === 0
-        ? "ready"
-        : "needs_setup",
+    readiness: !isWin ? "unavailable" : winIsolatedBlockers.length === 0 ? "ready" : "needs_setup",
     summary: !isWin
       ? "仅限 Windows 宿主机"
       : windowsQqExecutable
         ? "无 WSL 沙箱独立数据目录，自动保护并排除个人主号 QQ"
         : "需要指定 NTQQ 程序路径以拉起独立隔离实例",
-    blockers: winIsolatedBlockers
+    blockers: winIsolatedBlockers,
   };
 
   const wslLinux: QqModeAvailability = {
@@ -415,7 +406,7 @@ export async function buildQqEnvironmentReport(options: {
         : wslBlockers.length === 0
           ? `WSL2 (${targetDistro}) 环境就绪，支持 Xvfb 无头扫码与 24h 后台运行`
           : `已发现 WSL2 (${targetDistro})，还需补齐 ${wslBlockers.length} 项依赖`,
-    blockers: wslBlockers
+    blockers: wslBlockers,
   };
 
   return {
@@ -432,7 +423,7 @@ export async function buildQqEnvironmentReport(options: {
     modes: {
       "win-local": winLocal,
       "win-isolated": winIsolated,
-      "wsl-linux": wslLinux
-    }
+      "wsl-linux": wslLinux,
+    },
   };
 }

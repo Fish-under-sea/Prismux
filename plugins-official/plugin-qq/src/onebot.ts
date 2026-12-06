@@ -123,7 +123,7 @@ export interface OneBotNoticePokeEvent {
 
 export interface OneBotActionPayload<
   TAction extends string = string,
-  TParams extends Record<string, unknown> = Record<string, unknown>
+  TParams extends Record<string, unknown> = Record<string, unknown>,
 > {
   action: TAction;
   params: TParams;
@@ -163,20 +163,11 @@ function inferPortImplementation(port: number): OneBotImplementation | "unknown"
 }
 
 function isValidPort(port: unknown): port is number {
-  return (
-    typeof port === "number" &&
-    Number.isInteger(port) &&
-    port >= 1 &&
-    port <= 65535
-  );
+  return typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535;
 }
 
 function isSafeIdToken(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.trim().length > 0 &&
-    !/[\s\0/\\]/.test(value)
-  );
+  return typeof value === "string" && value.trim().length > 0 && !/[\s\0/\\]/.test(value);
 }
 
 /**
@@ -194,7 +185,7 @@ export function isValidOwnerQqId(value: unknown): value is string {
 
 export function buildOneBotAuthHeaders(
   accessToken?: string,
-  botQqId?: string
+  botQqId?: string,
 ): Record<string, string> {
   const headers: Record<string, string> = {};
   if (typeof accessToken === "string" && accessToken.length > 0) {
@@ -209,7 +200,7 @@ export function buildOneBotAuthHeaders(
 export function buildOneBotAdapterPreset(
   implementation: OneBotImplementation,
   mode: "forward-ws" | "reverse-ws",
-  options?: { host?: string; port?: number; reversePath?: string }
+  options?: { host?: string; port?: number; reversePath?: string },
 ): OneBotAdapterPreset {
   const host = options?.host?.trim() || "127.0.0.1";
   const reversePath = options?.reversePath?.trim() || "/onebot/v11/ws";
@@ -221,13 +212,10 @@ export function buildOneBotAdapterPreset(
       implementation,
       mode,
       defaultPort,
-      wsUrl:
-        mode === "forward-ws"
-          ? `ws://${host}:${port}`
-          : `ws://${host}:${port}${reversePath}`,
+      wsUrl: mode === "forward-ws" ? `ws://${host}:${port}` : `ws://${host}:${port}${reversePath}`,
       reversePath,
       authHeaderFormat: "bearer",
-      notes: "NeroNet OneBot v11 WebSocket adapter preset"
+      notes: "NeroNet OneBot v11 WebSocket adapter preset",
     };
   }
 
@@ -238,13 +226,10 @@ export function buildOneBotAdapterPreset(
       implementation,
       mode,
       defaultPort,
-      wsUrl:
-        mode === "forward-ws"
-          ? `ws://${host}:${port}`
-          : `ws://${host}:${port}${reversePath}`,
+      wsUrl: mode === "forward-ws" ? `ws://${host}:${port}` : `ws://${host}:${port}${reversePath}`,
       reversePath,
       authHeaderFormat: "query_or_bearer",
-      notes: "NapCatQQ OneBot v11 WebSocket adapter preset"
+      notes: "NapCatQQ OneBot v11 WebSocket adapter preset",
     };
   }
 
@@ -255,13 +240,11 @@ export function buildOneBotAdapterPreset(
       implementation,
       mode,
       defaultPort,
-      wsUrl:
-        mode === "forward-ws"
-          ? `ws://${host}:${port}`
-          : `ws://${host}:${port}${reversePath}`,
+      wsUrl: mode === "forward-ws" ? `ws://${host}:${port}` : `ws://${host}:${port}${reversePath}`,
       reversePath,
       authHeaderFormat: "query_or_bearer",
-      notes: "SnowLuma / NapCat-compatible OneBot v11 WebSocket adapter preset (WebUI default port 5099)"
+      notes:
+        "SnowLuma / NapCat-compatible OneBot v11 WebSocket adapter preset (WebUI default port 5099)",
     };
   }
 
@@ -272,13 +255,10 @@ export function buildOneBotAdapterPreset(
       implementation,
       mode,
       defaultPort,
-      wsUrl:
-        mode === "forward-ws"
-          ? `ws://${host}:${port}`
-          : `ws://${host}:${port}${reversePath}`,
+      wsUrl: mode === "forward-ws" ? `ws://${host}:${port}` : `ws://${host}:${port}${reversePath}`,
       reversePath,
       authHeaderFormat: "bearer",
-      notes: "Lagrange.Core OneBot v11 WebSocket adapter preset"
+      notes: "Lagrange.Core OneBot v11 WebSocket adapter preset",
     };
   }
 
@@ -288,24 +268,23 @@ export function buildOneBotAdapterPreset(
     implementation: "generic",
     mode,
     defaultPort,
-    wsUrl:
-      mode === "forward-ws"
-        ? `ws://${host}:${port}`
-        : `ws://${host}:${port}${reversePath}`,
+    wsUrl: mode === "forward-ws" ? `ws://${host}:${port}` : `ws://${host}:${port}${reversePath}`,
     reversePath,
     authHeaderFormat: "query_or_bearer",
-    notes: "Generic OneBot v11 WebSocket adapter preset"
+    notes: "Generic OneBot v11 WebSocket adapter preset",
   };
 }
 
 export function validateOneBotConnectionConfig(
-  config: OneBotConnectionConfig
+  config: OneBotConnectionConfig,
 ): OneBotConfigValidationResult {
   const errors: string[] = [];
   const warnings: string[] = [];
 
   if (config.mode !== "forward-ws" && config.mode !== "reverse-ws") {
-    errors.push(`Unsupported OneBot mode "${String(config.mode)}". Expected "forward-ws" or "reverse-ws".`);
+    errors.push(
+      `Unsupported OneBot mode "${String(config.mode)}". Expected "forward-ws" or "reverse-ws".`,
+    );
   }
 
   let parsedUrl: URL | null = null;
@@ -334,7 +313,7 @@ export function validateOneBotConnectionConfig(
   if (config.mode === "reverse-ws") {
     if (config.reverseListenPort !== undefined && !isValidPort(config.reverseListenPort)) {
       errors.push(
-        `reverseListenPort must be an integer between 1 and 65535, got "${String(config.reverseListenPort)}".`
+        `reverseListenPort must be an integer between 1 and 65535, got "${String(config.reverseListenPort)}".`,
       );
     }
     if (
@@ -347,7 +326,7 @@ export function validateOneBotConnectionConfig(
 
   if (!isValidOwnerQqId(config.ownerQqId)) {
     errors.push(
-      "ownerQqId must be a single numeric QQ UIN (5-13 digits, no wildcards or multiple IDs)."
+      "ownerQqId must be a single numeric QQ UIN (5-13 digits, no wildcards or multiple IDs).",
     );
   }
 
@@ -388,14 +367,14 @@ export function validateOneBotConnectionConfig(
     !config.accessToken
   ) {
     warnings.push(
-      "Remote OneBot endpoint configured without accessToken; consider enabling Bearer access_token."
+      "Remote OneBot endpoint configured without accessToken; consider enabling Bearer access_token.",
     );
   }
 
   if (config.implementation === "lagrange" && parsedUrl !== null) {
     if (config.mode === "reverse-ws" && parsedUrl.pathname === "/") {
       warnings.push(
-        "Lagrange.Core reverse-ws usually connects to a dedicated path such as /onebot/v11/ws."
+        "Lagrange.Core reverse-ws usually connects to a dedicated path such as /onebot/v11/ws.",
       );
     }
   }
@@ -405,7 +384,7 @@ export function validateOneBotConnectionConfig(
   }
 
   const dedupedGroups = Array.from(
-    new Set(config.authorizedGroups.map((groupId) => groupId.trim()))
+    new Set(config.authorizedGroups.map((groupId) => groupId.trim())),
   );
 
   const normalizedConfig: OneBotConnectionConfig = {
@@ -420,19 +399,19 @@ export function validateOneBotConnectionConfig(
     reverseListenPort: config.reverseListenPort,
     reversePath: config.reversePath?.trim(),
     reconnectIntervalMs: config.reconnectIntervalMs,
-    heartbeatIntervalMs: config.heartbeatIntervalMs
+    heartbeatIntervalMs: config.heartbeatIntervalMs,
   };
 
   return {
     valid: true,
     errors,
     warnings,
-    normalizedConfig
+    normalizedConfig,
   };
 }
 
 export function sanitizeOneBotConfig(
-  config: OneBotConnectionConfig
+  config: OneBotConnectionConfig,
 ): SanitizedOneBotConnectionConfig {
   return {
     mode: config.mode,
@@ -446,33 +425,31 @@ export function sanitizeOneBotConfig(
     reverseListenPort: config.reverseListenPort,
     reversePath: config.reversePath,
     reconnectIntervalMs: config.reconnectIntervalMs,
-    heartbeatIntervalMs: config.heartbeatIntervalMs
+    heartbeatIntervalMs: config.heartbeatIntervalMs,
   };
 }
 
 export async function saveOneBotAccessToken(
   credentials: PluginCredentialsHandle,
-  accessToken: string
+  accessToken: string,
 ): Promise<void> {
   await credentials.set(ONEBOT_ACCESS_TOKEN_CREDENTIAL_KEY, accessToken);
 }
 
 export async function loadOneBotAccessToken(
-  credentials: PluginCredentialsHandle
+  credentials: PluginCredentialsHandle,
 ): Promise<string | null> {
   return credentials.get(ONEBOT_ACCESS_TOKEN_CREDENTIAL_KEY);
 }
 
-export async function deleteOneBotAccessToken(
-  credentials: PluginCredentialsHandle
-): Promise<void> {
+export async function deleteOneBotAccessToken(credentials: PluginCredentialsHandle): Promise<void> {
   await credentials.delete(ONEBOT_ACCESS_TOKEN_CREDENTIAL_KEY);
 }
 
 function probeSingleTcpPort(
   host: string,
   port: number,
-  timeoutMs: number
+  timeoutMs: number,
 ): Promise<OneBotPortProbeEntry> {
   const startedAt = Date.now();
   const hintImplementation = inferPortImplementation(port);
@@ -508,7 +485,7 @@ function probeSingleTcpPort(
         latencyMs,
         hintImplementation,
         suggestedWsUrl,
-        error
+        error,
       });
     };
 
@@ -545,7 +522,7 @@ function probeSingleTcpPort(
  * after probing so zero open handles or leaked sockets remain.
  */
 export async function probeLocalOneBotPorts(
-  options?: OneBotPortProbeOptions
+  options?: OneBotPortProbeOptions,
 ): Promise<OneBotPortProbeResult> {
   const startedAt = Date.now();
   const host = options?.host?.trim() || "127.0.0.1";
@@ -556,7 +533,9 @@ export async function probeLocalOneBotPorts(
   const seen = new Set<number>();
   for (const port of rawPorts) {
     if (!isValidPort(port)) {
-      throw new RangeError(`Invalid OneBot probe port "${String(port)}". Expected integer 1..65535.`);
+      throw new RangeError(
+        `Invalid OneBot probe port "${String(port)}". Expected integer 1..65535.`,
+      );
     }
     if (!seen.has(port)) {
       seen.add(port);
@@ -566,7 +545,7 @@ export async function probeLocalOneBotPorts(
 
   const concurrency = Math.max(
     1,
-    Math.min(probedPorts.length || 1, Math.floor(options?.concurrency ?? 6))
+    Math.min(probedPorts.length || 1, Math.floor(options?.concurrency ?? 6)),
   );
 
   const entries: OneBotPortProbeEntry[] = new Array<OneBotPortProbeEntry>(probedPorts.length);
@@ -591,7 +570,7 @@ export async function probeLocalOneBotPorts(
     probedPorts,
     openPorts: entries.filter((entry) => entry.reachable),
     entries,
-    elapsedMs: Math.max(0, Date.now() - startedAt)
+    elapsedMs: Math.max(0, Date.now() - startedAt),
   };
 }
 
@@ -604,21 +583,16 @@ function unescapeCqValue(raw: string): string {
 }
 
 function unescapeCqText(raw: string): string {
-  return raw
-    .replaceAll("&#91;", "[")
-    .replaceAll("&#93;", "]")
-    .replaceAll("&amp;", "&");
+  return raw.replaceAll("&#91;", "[").replaceAll("&#93;", "]").replaceAll("&amp;", "&");
 }
 
 export function parseOneBotMessageSegments(
-  message: string | readonly OneBotMessageSegment[]
+  message: string | readonly OneBotMessageSegment[],
 ): OneBotMessageSegment[] {
   if (Array.isArray(message)) {
     return message.map((segment) => ({
       type: String(segment.type),
-      data: Object.fromEntries(
-        Object.entries(segment.data ?? {}).map(([k, v]) => [k, String(v)])
-      )
+      data: Object.fromEntries(Object.entries(segment.data ?? {}).map(([k, v]) => [k, String(v)])),
     }));
   }
 
@@ -669,9 +643,7 @@ export function parseOneBotMessageSegments(
   return segments;
 }
 
-export function extractPlainTextFromSegments(
-  segments: readonly OneBotMessageSegment[]
-): string {
+export function extractPlainTextFromSegments(segments: readonly OneBotMessageSegment[]): string {
   return segments
     .filter((segment) => segment.type === "text")
     .map((segment) => segment.data["text"] ?? "")
@@ -682,12 +654,12 @@ export function extractPlainTextFromSegments(
 export function detectBotMention(
   message: string | readonly OneBotMessageSegment[],
   botQqId?: string,
-  botAliases: readonly string[] = []
+  botAliases: readonly string[] = [],
 ): boolean {
   const segments = parseOneBotMessageSegments(message);
   if (botQqId) {
     const matchedAt = segments.some(
-      (segment) => segment.type === "at" && segment.data["qq"] === botQqId
+      (segment) => segment.type === "at" && segment.data["qq"] === botQqId,
     );
     if (matchedAt) {
       return true;
@@ -725,8 +697,7 @@ export function parseOneBotEvent(raw: unknown): OneBotInboundMessageEvent | null
     return null;
   }
 
-  const messageValue =
-    obj["message"] !== undefined ? obj["message"] : String(obj["raw_message"]);
+  const messageValue = obj["message"] !== undefined ? obj["message"] : String(obj["raw_message"]);
   const normalizedMessage: string | OneBotMessageSegment[] = Array.isArray(messageValue)
     ? parseOneBotMessageSegments(messageValue as OneBotMessageSegment[])
     : String(messageValue);
@@ -749,13 +720,12 @@ export function parseOneBotEvent(raw: unknown): OneBotInboundMessageEvent | null
         ? String(obj["group_id"])
         : undefined,
     message: normalizedMessage,
-    raw_message:
-      typeof obj["raw_message"] === "string" ? obj["raw_message"] : undefined,
+    raw_message: typeof obj["raw_message"] === "string" ? obj["raw_message"] : undefined,
     time: typeof obj["time"] === "number" ? obj["time"] : undefined,
     sender:
       typeof obj["sender"] === "object" && obj["sender"] !== null
         ? (obj["sender"] as OneBotInboundMessageEvent["sender"])
-        : undefined
+        : undefined,
   };
 }
 
@@ -764,7 +734,11 @@ export function parseOneBotNoticeEvent(raw: unknown): OneBotNoticePokeEvent | nu
     return null;
   }
   const obj = raw as Record<string, unknown>;
-  if (obj["post_type"] !== "notice" || obj["notice_type"] !== "notify" || obj["sub_type"] !== "poke") {
+  if (
+    obj["post_type"] !== "notice" ||
+    obj["notice_type"] !== "notify" ||
+    obj["sub_type"] !== "poke"
+  ) {
     return null;
   }
   if (obj["user_id"] === undefined || obj["user_id"] === null) {
@@ -787,11 +761,13 @@ export function parseOneBotNoticeEvent(raw: unknown): OneBotNoticePokeEvent | nu
       obj["group_id"] !== undefined && obj["group_id"] !== null
         ? String(obj["group_id"])
         : undefined,
-    time: typeof obj["time"] === "number" ? obj["time"] : undefined
+    time: typeof obj["time"] === "number" ? obj["time"] : undefined,
   };
 }
 
-export function isOneBotActionUnsupportedError(res: OneBotActionResponse | undefined | null): boolean {
+export function isOneBotActionUnsupportedError(
+  res: OneBotActionResponse | undefined | null,
+): boolean {
   if (!res) return false;
   if (res.retcode === 1404 || res.retcode === 404) {
     return true;
@@ -810,30 +786,36 @@ export function isOneBotActionUnsupportedError(res: OneBotActionResponse | undef
 export function buildOneBotSendPrivateMsgAction(
   userId: string,
   message: string | OneBotMessageSegment[],
-  echo?: string
-): OneBotActionPayload<"send_private_msg", { user_id: string; message: string | OneBotMessageSegment[] }> {
+  echo?: string,
+): OneBotActionPayload<
+  "send_private_msg",
+  { user_id: string; message: string | OneBotMessageSegment[] }
+> {
   return {
     action: "send_private_msg",
     params: {
       user_id: userId,
-      message
+      message,
     },
-    echo
+    echo,
   };
 }
 
 export function buildOneBotSendGroupMsgAction(
   groupId: string,
   message: string | OneBotMessageSegment[],
-  echo?: string
-): OneBotActionPayload<"send_group_msg", { group_id: string; message: string | OneBotMessageSegment[] }> {
+  echo?: string,
+): OneBotActionPayload<
+  "send_group_msg",
+  { group_id: string; message: string | OneBotMessageSegment[] }
+> {
   return {
     action: "send_group_msg",
     params: {
       group_id: groupId,
-      message
+      message,
     },
-    echo
+    echo,
   };
 }
 
@@ -841,16 +823,16 @@ export function buildOneBotUploadPrivateFileAction(
   userId: string,
   file: string,
   name: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"upload_private_file", { user_id: string; file: string; name: string }> {
   return {
     action: "upload_private_file",
     params: {
       user_id: userId,
       file,
-      name
+      name,
     },
-    echo
+    echo,
   };
 }
 
@@ -859,7 +841,7 @@ export function buildOneBotUploadGroupFileAction(
   file: string,
   name: string,
   folder?: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<
   "upload_group_file",
   { group_id: string; file: string; name: string; folder?: string }
@@ -870,9 +852,9 @@ export function buildOneBotUploadGroupFileAction(
       group_id: groupId,
       file,
       name,
-      ...(folder?.trim() ? { folder: folder.trim() } : {})
+      ...(folder?.trim() ? { folder: folder.trim() } : {}),
     },
-    echo
+    echo,
   };
 }
 
@@ -890,8 +872,8 @@ export function buildOneBotForwardNode(input: {
       uin: uid,
       nickname: nick,
       name: nick,
-      content: input.content
-    }
+      content: input.content,
+    },
   };
 }
 
@@ -899,7 +881,7 @@ export function buildOneBotSendGroupForwardMsgAction(
   groupId: string,
   messages: readonly OneBotForwardNodeSegment[],
   options?: { readonly source?: string; readonly prompt?: string; readonly summary?: string },
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<
   "send_group_forward_msg",
   {
@@ -917,9 +899,9 @@ export function buildOneBotSendGroupForwardMsgAction(
       messages,
       ...(options?.source ? { source: options.source } : {}),
       ...(options?.prompt ? { prompt: options.prompt } : {}),
-      ...(options?.summary ? { summary: options.summary } : {})
+      ...(options?.summary ? { summary: options.summary } : {}),
     },
-    echo
+    echo,
   };
 }
 
@@ -927,7 +909,7 @@ export function buildOneBotSendPrivateForwardMsgAction(
   userId: string,
   messages: readonly OneBotForwardNodeSegment[],
   options?: { readonly source?: string; readonly prompt?: string; readonly summary?: string },
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<
   "send_private_forward_msg",
   {
@@ -945,29 +927,29 @@ export function buildOneBotSendPrivateForwardMsgAction(
       messages,
       ...(options?.source ? { source: options.source } : {}),
       ...(options?.prompt ? { prompt: options.prompt } : {}),
-      ...(options?.summary ? { summary: options.summary } : {})
+      ...(options?.summary ? { summary: options.summary } : {}),
     },
-    echo
+    echo,
   };
 }
 
 export function buildOneBotGetMsgAction(
   messageId: string | number,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"get_msg", { message_id: string | number }> {
   return { action: "get_msg", params: { message_id: messageId }, echo };
 }
 
 export function buildOneBotGetForwardMsgAction(
   id: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"get_forward_msg", { id: string; message_id: string }> {
   return { action: "get_forward_msg", params: { id, message_id: id }, echo };
 }
 
 export function buildOneBotDeleteMsgAction(
   messageId: string | number,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"delete_msg", { message_id: string | number }> {
   return { action: "delete_msg", params: { message_id: messageId }, echo };
 }
@@ -976,7 +958,7 @@ export function buildOneBotGetGroupMsgHistoryAction(
   groupId: string,
   count = 20,
   messageSeq?: string | number,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<
   "get_group_msg_history",
   { group_id: string; count: number; message_seq?: string | number }
@@ -986,31 +968,35 @@ export function buildOneBotGetGroupMsgHistoryAction(
     params: {
       group_id: groupId,
       count: Math.max(1, Math.min(50, Math.floor(count))),
-      ...(messageSeq !== undefined ? { message_seq: messageSeq } : {})
+      ...(messageSeq !== undefined ? { message_seq: messageSeq } : {}),
     },
-    echo
+    echo,
   };
 }
 
 export function buildOneBotSetEssenceMsgAction(
   messageId: string | number,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"set_essence_msg", { message_id: string | number }> {
   return { action: "set_essence_msg", params: { message_id: messageId }, echo };
 }
 
 export function buildOneBotDeleteEssenceMsgAction(
   messageId: string | number,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"delete_essence_msg", { message_id: string | number }> {
   return { action: "delete_essence_msg", params: { message_id: messageId }, echo };
 }
 
-export function buildOneBotGetSupportedActionsAction(echo?: string): OneBotActionPayload<"get_supported_actions", Record<string, never>> {
+export function buildOneBotGetSupportedActionsAction(
+  echo?: string,
+): OneBotActionPayload<"get_supported_actions", Record<string, never>> {
   return { action: "get_supported_actions", params: {}, echo };
 }
 
-export function buildOneBotGetGroupListAction(echo?: string): OneBotActionPayload<"get_group_list", Record<string, never>> {
+export function buildOneBotGetGroupListAction(
+  echo?: string,
+): OneBotActionPayload<"get_group_list", Record<string, never>> {
   return { action: "get_group_list", params: {}, echo };
 }
 
@@ -1018,18 +1004,21 @@ export function buildOneBotGetGroupMemberInfoAction(
   groupId: string,
   userId: string,
   noCache = false,
-  echo?: string
-): OneBotActionPayload<"get_group_member_info", { group_id: string; user_id: string; no_cache: boolean }> {
+  echo?: string,
+): OneBotActionPayload<
+  "get_group_member_info",
+  { group_id: string; user_id: string; no_cache: boolean }
+> {
   return {
     action: "get_group_member_info",
     params: { group_id: groupId, user_id: userId, no_cache: noCache },
-    echo
+    echo,
   };
 }
 
 export function buildOneBotGetGroupNoticeAction(
   groupId: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"_get_group_notice", { group_id: string }> {
   return { action: "_get_group_notice", params: { group_id: groupId }, echo };
 }
@@ -1040,30 +1029,30 @@ export function buildOneBotGetGroupNoticeAction(
 export function buildOneBotSendGroupNoticeAction(
   groupId: string,
   content: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"_send_group_notice", { group_id: string; content: string }> {
   return {
     action: "_send_group_notice",
     params: { group_id: groupId, content },
-    echo
+    echo,
   };
 }
 
 export function buildOneBotDelGroupNoticeAction(
   groupId: string,
   noticeId: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"_del_group_notice", { group_id: string; notice_id: string }> {
   return {
     action: "_del_group_notice",
     params: { group_id: groupId, notice_id: noticeId },
-    echo
+    echo,
   };
 }
 
 export function buildOneBotGetEssenceMsgListAction(
   groupId: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"get_essence_msg_list", { group_id: string }> {
   return { action: "get_essence_msg_list", params: { group_id: groupId }, echo };
 }
@@ -1071,28 +1060,28 @@ export function buildOneBotGetEssenceMsgListAction(
 export function buildOneBotSetInputStatusAction(
   userId: string,
   eventType = 1,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"set_input_status", { user_id: string; event_type: number }> {
   return { action: "set_input_status", params: { user_id: userId, event_type: eventType }, echo };
 }
 
 export function buildOneBotMarkPrivateMsgAsReadAction(
   userId: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"mark_private_msg_as_read", { user_id: string }> {
   return { action: "mark_private_msg_as_read", params: { user_id: userId }, echo };
 }
 
 export function buildOneBotMarkGroupMsgAsReadAction(
   groupId: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"mark_group_msg_as_read", { group_id: string }> {
   return { action: "mark_group_msg_as_read", params: { group_id: groupId }, echo };
 }
 
 export function buildOneBotMarkMsgAsReadAction(
   messageId: string | number,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"mark_msg_as_read", { message_id: string | number }> {
   return { action: "mark_msg_as_read", params: { message_id: messageId }, echo };
 }
@@ -1102,12 +1091,15 @@ export function buildOneBotSetGroupReactionAction(
   messageId: string | number,
   code: string,
   isAdd = true,
-  echo?: string
-): OneBotActionPayload<"set_group_reaction", { group_id: string; message_id: string | number; code: string; is_add: boolean }> {
+  echo?: string,
+): OneBotActionPayload<
+  "set_group_reaction",
+  { group_id: string; message_id: string | number; code: string; is_add: boolean }
+> {
   return {
     action: "set_group_reaction",
     params: { group_id: groupId, message_id: messageId, code, is_add: isAdd },
-    echo
+    echo,
   };
 }
 
@@ -1115,48 +1107,51 @@ export function buildOneBotSetMsgEmojiLikeAction(
   messageId: string | number,
   emojiId: string,
   set = true,
-  echo?: string
-): OneBotActionPayload<"set_msg_emoji_like", { message_id: string | number; emoji_id: string; set: boolean }> {
+  echo?: string,
+): OneBotActionPayload<
+  "set_msg_emoji_like",
+  { message_id: string | number; emoji_id: string; set: boolean }
+> {
   return {
     action: "set_msg_emoji_like",
     params: { message_id: messageId, emoji_id: emojiId, set },
-    echo
+    echo,
   };
 }
 
 export function buildOneBotFetchCustomFaceAction(
   count = 48,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"fetch_custom_face", { count: number }> {
   return { action: "fetch_custom_face", params: { count }, echo };
 }
 
 export function buildOneBotSendCustomFaceAction(
   target: { groupId?: string; userId?: string; file: string },
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"send_custom_face", { group_id?: string; user_id?: string; file: string }> {
   return {
     action: "send_custom_face",
     params: {
       ...(target.groupId ? { group_id: target.groupId } : {}),
       ...(target.userId ? { user_id: target.userId } : {}),
-      file: target.file
+      file: target.file,
     },
-    echo
+    echo,
   };
 }
 
 export function buildOneBotGroupPokeAction(
   groupId: string,
   userId: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"group_poke", { group_id: string; user_id: string }> {
   return { action: "group_poke", params: { group_id: groupId, user_id: userId }, echo };
 }
 
 export function buildOneBotFriendPokeAction(
   userId: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"friend_poke", { user_id: string }> {
   return { action: "friend_poke", params: { user_id: userId }, echo };
 }
@@ -1165,19 +1160,19 @@ export function buildOneBotSetGroupBanAction(
   groupId: string,
   userId: string,
   durationSec: number,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"set_group_ban", { group_id: string; user_id: string; duration: number }> {
   return {
     action: "set_group_ban",
     params: { group_id: groupId, user_id: userId, duration: Math.max(0, Math.floor(durationSec)) },
-    echo
+    echo,
   };
 }
 
 export function buildOneBotSetGroupWholeBanAction(
   groupId: string,
   enable: boolean,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"set_group_whole_ban", { group_id: string; enable: boolean }> {
   return { action: "set_group_whole_ban", params: { group_id: groupId, enable }, echo };
 }
@@ -1186,18 +1181,14 @@ export function buildOneBotSetGroupCardAction(
   groupId: string,
   userId: string,
   card: string,
-  echo?: string
+  echo?: string,
 ): OneBotActionPayload<"set_group_card", { group_id: string; user_id: string; card: string }> {
   return { action: "set_group_card", params: { group_id: groupId, user_id: userId, card }, echo };
 }
 
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
-function encodeWsFrame(
-  opcode: number,
-  payload: Buffer,
-  maskFrame: boolean
-): Buffer {
+function encodeWsFrame(opcode: number, payload: Buffer, maskFrame: boolean): Buffer {
   const len = payload.length;
   let headerLength = 2;
   if (len >= 126 && len <= 65535) {
@@ -1300,7 +1291,7 @@ function tryDecodeWsFrame(buffer: Buffer): ParsedWsFrame | null {
     fin,
     opcode,
     payload,
-    bytesConsumed: offset + payloadLen
+    bytesConsumed: offset + payloadLen,
   };
 }
 
@@ -1313,7 +1304,7 @@ function attachWsFrameReader(
   maskOutgoing: boolean,
   onText: (text: string) => void,
   onClose: () => void,
-  onError: (err: Error) => void
+  onError: (err: Error) => void,
 ): { sendText: (text: string) => void; close: () => void } {
   let pending = Buffer.alloc(0);
   let fragmentedChunks: Buffer[] = [];
@@ -1392,7 +1383,7 @@ function attachWsFrameReader(
       }
       socket.write(encodeWsFrame(0x01, Buffer.from(text, "utf8"), maskOutgoing));
     },
-    close
+    close,
   };
 }
 
@@ -1432,15 +1423,10 @@ export class OneBotWsBridge {
   private readonly pendingEchoes = new Map<string, PendingOneBotEcho>();
   private echoSeq = 0;
 
-  constructor(
-    config: OneBotConnectionConfig,
-    handlers?: OneBotWsBridgeHandlers
-  ) {
+  constructor(config: OneBotConnectionConfig, handlers?: OneBotWsBridgeHandlers) {
     const validation = validateOneBotConnectionConfig(config);
     if (!validation.valid || validation.normalizedConfig === undefined) {
-      throw new Error(
-        `Invalid OneBot configuration: ${validation.errors.join("; ")}`
-      );
+      throw new Error(`Invalid OneBot configuration: ${validation.errors.join("; ")}`);
     }
     this.config = validation.normalizedConfig;
     this.handlers = handlers ?? {};
@@ -1543,7 +1529,7 @@ export class OneBotWsBridge {
   callAction<TData = unknown>(
     action: string,
     params: Record<string, unknown> = {},
-    timeoutMs = 8_000
+    timeoutMs = 8_000,
   ): Promise<OneBotActionResponse<TData>> {
     if (!this.connected || this.sendFn === null) {
       return Promise.reject(new Error("OneBotWsBridge is not connected."));
@@ -1563,7 +1549,7 @@ export class OneBotWsBridge {
       this.pendingEchoes.set(echo, {
         resolve: (res) => resolve(res as OneBotActionResponse<TData>),
         reject,
-        timer
+        timer,
       });
 
       try {
@@ -1607,7 +1593,7 @@ export class OneBotWsBridge {
           data: obj["data"],
           message: typeof obj["message"] === "string" ? obj["message"] : undefined,
           wording: typeof obj["wording"] === "string" ? obj["wording"] : undefined,
-          echo
+          echo,
         });
         return;
       }
@@ -1642,8 +1628,8 @@ export class OneBotWsBridge {
     if (targetUrl.protocol !== "ws:") {
       return Promise.reject(
         new Error(
-          `Native lightweight forward-ws bridge supports ws:// endpoints; got "${targetUrl.protocol}".`
-        )
+          `Native lightweight forward-ws bridge supports ws:// endpoints; got "${targetUrl.protocol}".`,
+        ),
       );
     }
 
@@ -1655,10 +1641,7 @@ export class OneBotWsBridge {
 
     return new Promise((resolve, reject) => {
       let handshakeDone = false;
-      const headers = buildOneBotAuthHeaders(
-        this.config.accessToken,
-        this.config.botQqId
-      );
+      const headers = buildOneBotAuthHeaders(this.config.accessToken, this.config.botQqId);
 
       const req = http.request({
         hostname: host,
@@ -1670,8 +1653,8 @@ export class OneBotWsBridge {
           Upgrade: "websocket",
           "Sec-WebSocket-Version": "13",
           "Sec-WebSocket-Key": secKey,
-          ...headers
-        }
+          ...headers,
+        },
       });
 
       req.once("upgrade", (res, socket, head) => {
@@ -1708,7 +1691,7 @@ export class OneBotWsBridge {
           },
           (err) => {
             this.handlers.onError?.(err);
-          }
+          },
         );
 
         this.sendFn = wire.sendText;
@@ -1727,9 +1710,7 @@ export class OneBotWsBridge {
       req.once("response", (res) => {
         if (!handshakeDone) {
           handshakeDone = true;
-          reject(
-            new Error(`OneBot forward-ws rejected upgrade with HTTP ${res.statusCode ?? 0}.`)
-          );
+          reject(new Error(`OneBot forward-ws rejected upgrade with HTTP ${res.statusCode ?? 0}.`));
         }
         res.resume();
       });
@@ -1750,9 +1731,7 @@ export class OneBotWsBridge {
   private startReverseWsServer(): Promise<void> {
     const parsed = new URL(this.config.wsUrl);
     const host = this.config.reverseListenHost ?? parsed.hostname ?? "127.0.0.1";
-    const port =
-      this.config.reverseListenPort ??
-      (parsed.port ? Number(parsed.port) : 8080);
+    const port = this.config.reverseListenPort ?? (parsed.port ? Number(parsed.port) : 8080);
     const expectedPath = this.config.reversePath ?? (parsed.pathname || "/");
 
     return new Promise((resolve, reject) => {
@@ -1796,8 +1775,8 @@ export class OneBotWsBridge {
             "Connection: Upgrade",
             `Sec-WebSocket-Accept: ${acceptKey}`,
             "",
-            ""
-          ].join("\r\n")
+            "",
+          ].join("\r\n"),
         );
 
         const rawSocket = socket as net.Socket;
@@ -1819,7 +1798,7 @@ export class OneBotWsBridge {
           },
           (err) => {
             this.handlers.onError?.(err);
-          }
+          },
         );
 
         this.sendFn = wire.sendText;

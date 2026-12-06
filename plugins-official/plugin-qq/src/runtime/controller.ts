@@ -10,29 +10,23 @@ import {
   detectWindowsQqExecutableFromRegistry,
   inspectWslDistroDependencies,
   listRunningWindowsQqProcesses,
-  probeNeroNetStatusEndpoint
+  probeNeroNetStatusEndpoint,
 } from "./environment.js";
 import { QqLogRingBuffer } from "./logRingBuffer.js";
 import { NeroNetRuntimeManager } from "./neronetManager.js";
 import {
   cleanupLegacyNeroNetResources,
   deployNeroNetPackToRuntime,
-  resolveNeroNetWebUiOverlayBundle
+  resolveNeroNetWebUiOverlayBundle,
 } from "./neronetPluginPack.js";
-import {
-  portOwnershipGuard,
-  type PortPreflightRequestItem
-} from "./portOwnershipGuard.js";
-import {
-  downloadAndLaunchWindowsQqInstaller,
-  provisionWslDependencies
-} from "./provisioner.js";
+import { portOwnershipGuard, type PortPreflightRequestItem } from "./portOwnershipGuard.js";
+import { downloadAndLaunchWindowsQqInstaller, provisionWslDependencies } from "./provisioner.js";
 import {
   captureWindowsQqWindowQr,
   captureWslXvfbQr,
   hideWindowsQqWindow,
   interactWslXvfbScreen,
-  sanitizeWslDisplay
+  sanitizeWslDisplay,
 } from "./qrCapture.js";
 import {
   backupAndRemoveAccountBindingFile,
@@ -50,13 +44,9 @@ import {
   resolveWinNodePathForNeroNet,
   type AccountMismatchSignal,
   type WinIsolatedSandboxSpec,
-  type WinLocalLaunchSpec
+  type WinLocalLaunchSpec,
 } from "./winLaunch.js";
-import {
-  buildWslWorkdirGuardLines,
-  execWslBashScript,
-  spawnWslBashScript
-} from "./wslExec.js";
+import { buildWslWorkdirGuardLines, execWslBashScript, spawnWslBashScript } from "./wslExec.js";
 import {
   NERONET_WEBUI_DEFAULT_PORT,
   NERONET_WEBUI_PROXY_PREFERRED_PORT,
@@ -65,7 +55,7 @@ import {
   readNeroNetMetadataAndSecrets,
   WslRawTcpTunnel,
   WslWebUiProxy,
-  type NeroNetMetadataReadResult
+  type NeroNetMetadataReadResult,
 } from "./wslBridge.js";
 
 const execFileAsync = promisify(execFile);
@@ -85,7 +75,7 @@ import {
   type QqRuntimeMode,
   type QqWebUiConsoleCredentials,
   type QqWebUiConsoleInfo,
-  type WslDependencyReport
+  type WslDependencyReport,
 } from "./types.js";
 
 export {
@@ -95,7 +85,7 @@ export {
   buildWinStopNeroNetArgs,
   resolveWinNodePathForNeroNet,
   type WinIsolatedSandboxSpec,
-  type WinLocalLaunchSpec
+  type WinLocalLaunchSpec,
 };
 
 export interface WslLaunchSpec {
@@ -110,10 +100,10 @@ export interface WslLaunchSpec {
 export function buildWslStopNeroNetScript(): string {
   return [
     ...buildWslWorkdirGuardLines(),
-    "if [ -x \"${WORKDIR:?}/neronet/stop.sh\" ]; then",
-    "  cd \"${WORKDIR:?}/neronet\"",
+    'if [ -x "${WORKDIR:?}/neronet/stop.sh" ]; then',
+    '  cd "${WORKDIR:?}/neronet"',
     "  bash ./stop.sh",
-    "fi"
+    "fi",
   ].join("\n");
 }
 
@@ -156,7 +146,7 @@ export function buildWslLaunchSpec(options: {
     "fi",
     "pmx_probe_tcp_port() {",
     '  if command -v "$PMX_NODE_BIN" >/dev/null 2>&1; then',
-    '    "$PMX_NODE_BIN" -e "const n=require(\'node:net\');const s=n.connect({host:\'127.0.0.1\',port:$1});s.setTimeout(400);s.on(\'connect\',()=>{s.destroy();process.exit(0);});s.on(\'error\',()=>process.exit(1));s.on(\'timeout\',()=>{s.destroy();process.exit(1);});" >/dev/null 2>&1',
+    "    \"$PMX_NODE_BIN\" -e \"const n=require('node:net');const s=n.connect({host:'127.0.0.1',port:$1});s.setTimeout(400);s.on('connect',()=>{s.destroy();process.exit(0);});s.on('error',()=>process.exit(1));s.on('timeout',()=>{s.destroy();process.exit(1);});\" >/dev/null 2>&1",
     "    return $?",
     "  fi",
     '  (exec 3<>"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1',
@@ -164,7 +154,7 @@ export function buildWslLaunchSpec(options: {
     "pmx_probe_unix_x11() {",
     '  if [ -S "/tmp/.X11-unix/X$1" ]; then',
     '    if command -v "$PMX_NODE_BIN" >/dev/null 2>&1; then',
-    '      "$PMX_NODE_BIN" -e "const n=require(\'node:net\');const s=n.connect({path:\'/tmp/.X11-unix/X$1\'});s.setTimeout(400);s.on(\'connect\',()=>{s.destroy();process.exit(0);});s.on(\'error\',()=>process.exit(1));s.on(\'timeout\',()=>{s.destroy();process.exit(1);});" >/dev/null 2>&1',
+    "      \"$PMX_NODE_BIN\" -e \"const n=require('node:net');const s=n.connect({path:'/tmp/.X11-unix/X$1'});s.setTimeout(400);s.on('connect',()=>{s.destroy();process.exit(0);});s.on('error',()=>process.exit(1));s.on('timeout',()=>{s.destroy();process.exit(1);});\" >/dev/null 2>&1",
     "      return $?",
     "    fi",
     "    return 0",
@@ -219,7 +209,7 @@ export function buildWslLaunchSpec(options: {
     "  fi",
     "fi",
     'if [ -z "$PMX_EFFECTIVE_DISPLAY" ]; then',
-    '  XVFB_TAIL=$(tail -n 5 "${WORKDIR:?}/logs/xvfb.log" 2>/dev/null | tr \'\\n\' \' \' | cut -c1-240 || true)',
+    "  XVFB_TAIL=$(tail -n 5 \"${WORKDIR:?}/logs/xvfb.log\" 2>/dev/null | tr '\\n' ' ' | cut -c1-240 || true)",
     `  echo "XVFB_START_FAILED: Xvfb ${unixDisplay} 在 Unix Socket 与 TCP (127.0.0.1:${tcpPort}) 模式下均启动失败（\${XVFB_TAIL:-请检查 xvfb.log}）。排查建议：若 WSLg 导致 /tmp/.X11-unix 只读且本地回环受限，可在 Windows %USERPROFILE%\\\\.wslconfig 中配置 [wsl2] guiApplications=false 并执行 wsl --shutdown，或检查 WSLg :0 显示服务及 Xvfb 安装状态。" >&2`,
     "  exit 14",
     "fi",
@@ -235,7 +225,7 @@ export function buildWslLaunchSpec(options: {
     "else",
     "  echo 'NERONET_WSL_NOT_INSTALLED' >&2",
     "  exit 12",
-    "fi"
+    "fi",
   ];
 
   return {
@@ -244,7 +234,7 @@ export function buildWslLaunchSpec(options: {
     script: lines.join("\n"),
     statusPort,
     wsPort,
-    httpPort
+    httpPort,
   };
 }
 
@@ -262,7 +252,7 @@ export interface QqRuntimeControllerOptions {
   readonly onReadyForOneBot?: (
     wsUrl: string,
     selfId: string | null,
-    accessToken?: string | null
+    accessToken?: string | null,
   ) => Promise<void> | void;
   readonly wslStatusProber?: (distro: string, port: number) => Promise<NeroNetStatusProbe>;
   readonly winStatusProber?: (port: number) => Promise<NeroNetStatusProbe>;
@@ -290,7 +280,7 @@ export class QqRuntimeController {
   private readonly onReadyForOneBot?: (
     wsUrl: string,
     selfId: string | null,
-    accessToken?: string | null
+    accessToken?: string | null,
   ) => Promise<void> | void;
   private readonly wslStatusProber: (distro: string, port: number) => Promise<NeroNetStatusProbe>;
   private readonly winStatusProber: (port: number) => Promise<NeroNetStatusProbe>;
@@ -361,7 +351,7 @@ export class QqRuntimeController {
       updatedAt: Date.now(),
       expiresAt: null,
       targetPid: null,
-      hintAutoLogin: this.settings.activeMode === "wsl-linux"
+      hintAutoLogin: this.settings.activeMode === "wsl-linux",
     };
   }
 
@@ -397,12 +387,12 @@ export class QqRuntimeController {
       attribution: NERONET_ATTRIBUTION,
       runtimeInstalled: {
         winX64: this.neronet.isWinInstalled(),
-        linuxX64Cached: this.neronet.isLinuxTarballCached()
+        linuxX64Cached: this.neronet.isLinuxTarballCached(),
       },
       lastProvisionManualHint: this.lastProvisionManualHint,
       webUiConsole: this.buildWebUiConsoleInfo(),
       accountMismatch: this.accountMismatch ? { ...this.accountMismatch } : null,
-      effectiveRuntimeDiagnostics: this.buildEffectiveRuntimeDiagnostics()
+      effectiveRuntimeDiagnostics: this.buildEffectiveRuntimeDiagnostics(),
     };
   }
 
@@ -419,7 +409,9 @@ export class QqRuntimeController {
     return null;
   }
 
-  resolveEffectiveDataDir(mode: QqRuntimeMode = this.runningMode ?? this.settings.activeMode): string | null {
+  resolveEffectiveDataDir(
+    mode: QqRuntimeMode = this.runningMode ?? this.settings.activeMode,
+  ): string | null {
     if (mode === "wsl-linux") {
       return "~/.prismux-qq-wsl/neronet/data";
     }
@@ -456,7 +448,7 @@ export class QqRuntimeController {
       boundUin,
       wslDistro,
       effectiveDisplay,
-      portReassignments: this.portReassignments.map((item) => ({ ...item }))
+      portReassignments: this.portReassignments.map((item) => ({ ...item })),
     };
   }
 
@@ -480,7 +472,7 @@ export class QqRuntimeController {
 
   private handleAccountMismatchDetected(
     mode: QqRuntimeMode,
-    signal: AccountMismatchSignal
+    signal: AccountMismatchSignal,
   ): QqAccountMismatchInfo {
     const effectiveDataDir = this.resolveEffectiveDataDir(mode);
     const mismatch = buildAccountMismatchInfo({
@@ -488,7 +480,7 @@ export class QqRuntimeController {
       dataDir: effectiveDataDir,
       boundUin: signal.boundUin ?? this.cachedMetadata?.botUin ?? null,
       detectedUin: signal.detectedUin,
-      rawMessage: signal.rawMessage
+      rawMessage: signal.rawMessage,
     });
     this.clearPollTimer();
     this.accountMismatch = mismatch;
@@ -499,12 +491,12 @@ export class QqRuntimeController {
       ...this.qr,
       phase: "error",
       message: mismatch.message,
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
     };
     this.logs.push(
       "error",
       mode,
-      `[NERONET_ACCOUNT_MISMATCH] 拒绝接入防误绑：绑定号=${mismatch.boundUin ?? "未知"}，检测到登录号=${mismatch.detectedUin ?? "未知"}，生效数据目录=${mismatch.dataDir ?? "未知"}`
+      `[NERONET_ACCOUNT_MISMATCH] 拒绝接入防误绑：绑定号=${mismatch.boundUin ?? "未知"}，检测到登录号=${mismatch.detectedUin ?? "未知"}，生效数据目录=${mismatch.dataDir ?? "未知"}`,
     );
     return mismatch;
   }
@@ -534,7 +526,9 @@ export class QqRuntimeController {
    * 备份为 `account-binding.json.bak.<ts>` 并移除原文件（绝不触碰桌面 QQ 用户数据与 `ownerQqId` 白名单）
    * -> 清空 `accountMismatch` 并引导重新启动扫码绑定新 Bot 号。
    */
-  async rebindBotAccount(options: { readonly confirm: boolean }): Promise<QqRebindBotAccountResult> {
+  async rebindBotAccount(options: {
+    readonly confirm: boolean;
+  }): Promise<QqRebindBotAccountResult> {
     this.assertActive();
     if (options?.confirm !== true) {
       throw new Error("REBIND_CONFIRM_REQUIRED: 更换机器人账号需要二次确认 (confirm=true)。");
@@ -555,7 +549,7 @@ export class QqRuntimeController {
         const { stdout } = await execWslBashScript({
           distro: wslDistro,
           script: buildWslRebindAccountBindingScript(),
-          timeoutMs: 10_000
+          timeoutMs: 10_000,
         });
         const lastLine = stdout.trim().split(/\r?\n/).pop() ?? "";
         const [statusTag, bakPathRaw, prevUinRaw] = lastLine.split("|");
@@ -593,7 +587,7 @@ export class QqRuntimeController {
       targetPid: null,
       hintAutoLogin: this.settings.activeMode === "wsl-linux",
       screenBounds: null,
-      interactive: false
+      interactive: false,
     };
     this.logs.push("info", "rebind", guideMessage);
 
@@ -605,7 +599,7 @@ export class QqRuntimeController {
       previousBoundUin,
       effectiveDataDir,
       message: guideMessage,
-      runtime: this.getSnapshot()
+      runtime: this.getSnapshot(),
     };
   }
 
@@ -627,13 +621,13 @@ export class QqRuntimeController {
       usernameHint: NERONET_WEBUI_USERNAME_HINT,
       hasInitialPassword: Boolean(this.cachedMetadata?.initialPassword),
       passwordChanged: this.cachedMetadata?.passwordChanged === true,
-      passwordFilePath: this.cachedMetadata?.passwordFilePath ?? null
+      passwordFilePath: this.cachedMetadata?.passwordFilePath ?? null,
     };
   }
 
   private async syncNeroNetMetadata(
     mode: QqRuntimeMode,
-    force = false
+    force = false,
   ): Promise<NeroNetMetadataReadResult> {
     const now = Date.now();
     if (!force && this.cachedMetadata !== null && now - this.lastMetadataSyncAt < 8_000) {
@@ -644,7 +638,7 @@ export class QqRuntimeController {
       mode,
       wslDistro: mode === "wsl-linux" ? distro : null,
       winDataDir: this.resolveWinDataDir(mode),
-      fallbackWebUiPort: this.resolveFallbackWebUiPort(mode)
+      fallbackWebUiPort: this.resolveFallbackWebUiPort(mode),
     });
     this.cachedMetadata = meta;
     this.lastMetadataSyncAt = Date.now();
@@ -686,7 +680,7 @@ export class QqRuntimeController {
         preferredLocalPort: this.effectiveWebUiProxyPort ?? NERONET_WEBUI_PROXY_PREFERRED_PORT,
         wslDistro: targetDistro,
         preferWslTunnel: useWslTunnel,
-        overlayProvider: () => resolveNeroNetWebUiOverlayBundle(this.pluginDataDir)
+        overlayProvider: () => resolveNeroNetWebUiOverlayBundle(this.pluginDataDir),
       });
       const localUrl = await proxy.start();
       if (this.disposed) {
@@ -699,14 +693,14 @@ export class QqRuntimeController {
         "webui-proxy",
         useWslTunnel
           ? `已建立 NeroNet 控制台本机穿透入口（强制 WSL 隧道 + 零篡改面板注入）：${localUrl} -> WSL (${distro}) 127.0.0.1:${upstreamPort}`
-          : `已建立 NeroNet 控制台本机代理入口（零篡改面板注入）：${localUrl} -> 127.0.0.1:${upstreamPort}`
+          : `已建立 NeroNet 控制台本机代理入口（零篡改面板注入）：${localUrl} -> 127.0.0.1:${upstreamPort}`,
       );
       return localUrl;
     } catch (err) {
       this.logs.push(
         "warn",
         "webui-proxy",
-        `启动本机控制台穿透代理失败：${err instanceof Error ? err.message : String(err)}`
+        `启动本机控制台穿透代理失败：${err instanceof Error ? err.message : String(err)}`,
       );
       return null;
     }
@@ -759,7 +753,7 @@ export class QqRuntimeController {
     this.logs.push(
       "info",
       "onebot",
-      `已启用 WSL 专属穿透隧道 ws://127.0.0.1:${localPort} -> WSL (${distro}) 127.0.0.1:${wsPort}`
+      `已启用 WSL 专属穿透隧道 ws://127.0.0.1:${localPort} -> WSL (${distro}) 127.0.0.1:${wsPort}`,
     );
     return `ws://127.0.0.1:${localPort}`;
   }
@@ -779,7 +773,7 @@ export class QqRuntimeController {
     return {
       ...info,
       initialPassword: meta.initialPassword,
-      botUin: this.botUin ?? meta.botUin
+      botUin: this.botUin ?? meta.botUin,
     };
   }
 
@@ -802,7 +796,7 @@ export class QqRuntimeController {
           state: "unreachable",
           reason: "missing_wsl_distro",
           selfId: null,
-          rawStatusCode: null
+          rawStatusCode: null,
         };
       }
       let wslProbe = await this.wslStatusProber(distro, NERONET_FIXED_STATUS_PORT);
@@ -863,7 +857,7 @@ export class QqRuntimeController {
         this.runtimeDataDir,
         "instances",
         "win-isolated",
-        "neronet-data"
+        "neronet-data",
       );
     }
     this.neronetProbe = probe;
@@ -882,7 +876,7 @@ export class QqRuntimeController {
     this.logs.push(
       "info",
       mode,
-      `检测到后台已运行的 NeroNet 实例（state=${probe.state}），已自动接管状态监控、控制台穿透与 OneBot 连接。`
+      `检测到后台已运行的 NeroNet 实例（state=${probe.state}），已自动接管状态监控、控制台穿透与 OneBot 连接。`,
     );
     await this.ensureWebUiConsoleProxy(mode);
     if (this.isInactive()) {
@@ -904,13 +898,13 @@ export class QqRuntimeController {
     this.settings = {
       ...this.settings,
       ...patch,
-      activeMode: nextMode
+      activeMode: nextMode,
     };
     if (this.phase === "stopped") {
       this.qr = {
         ...this.qr,
         mode: nextMode,
-        hintAutoLogin: nextMode === "wsl-linux"
+        hintAutoLogin: nextMode === "wsl-linux",
       };
     }
     this.persistSettings();
@@ -922,14 +916,14 @@ export class QqRuntimeController {
       ...this.settings,
       licenseAccepted: accepted,
       licenseAcceptedAt: accepted ? Date.now() : null,
-      licenseAcceptedVersion: accepted ? NERONET_VERSION : null
+      licenseAcceptedVersion: accepted ? NERONET_VERSION : null,
     };
     this.persistSettings();
     if (accepted) {
       this.logs.push(
         "info",
         "compliance",
-        `已确认 ${NERONET_ATTRIBUTION.projectName} (${NERONET_ATTRIBUTION.licenseName}) 非商业许可与账号风险须知。`
+        `已确认 ${NERONET_ATTRIBUTION.projectName} (${NERONET_ATTRIBUTION.licenseName}) 非商业许可与账号风险须知。`,
       );
     }
     return this.getSettings();
@@ -940,7 +934,7 @@ export class QqRuntimeController {
       neronetWinInstalled: this.neronet.isWinInstalled(),
       neronetWinDir: this.neronet.getPlatformDir("win-x64"),
       customQqPath: this.settings.winIsolatedQqPath,
-      preferredWslDistro: this.settings.wslDistro
+      preferredWslDistro: this.settings.wslDistro,
     });
   }
 
@@ -956,7 +950,7 @@ export class QqRuntimeController {
   }> {
     if (!this.settings.licenseAccepted) {
       throw new Error(
-        `请先阅读并确认 ${NERONET_ATTRIBUTION.projectName} 的 ${NERONET_ATTRIBUTION.licenseName} 非商业许可与风控须知后再下载运行时。`
+        `请先阅读并确认 ${NERONET_ATTRIBUTION.projectName} 的 ${NERONET_ATTRIBUTION.licenseName} 非商业许可与风控须知后再下载运行时。`,
       );
     }
     this.phase = "installing";
@@ -964,7 +958,7 @@ export class QqRuntimeController {
     this.lastError = null;
     try {
       const result = await this.neronet.installPlatformRuntime(platform, {
-        skipExtract: platform !== "win-x64"
+        skipExtract: platform !== "win-x64",
       });
       if (platform === "win-x64") {
         await this.syncBundledPackBestEffort("win-local");
@@ -994,7 +988,7 @@ export class QqRuntimeController {
         launchInstaller: options?.launchInstaller,
         onProgress: (_pct, message) => {
           this.statusMessage = message;
-        }
+        },
       });
       this.phase = "stopped";
       this.statusMessage = result.message;
@@ -1022,7 +1016,7 @@ export class QqRuntimeController {
     this.assertActive();
     if (!this.settings.licenseAccepted) {
       throw new Error(
-        `请先确认 ${NERONET_ATTRIBUTION.projectName} 的 ${NERONET_ATTRIBUTION.licenseName} 非商业许可与风控须知。`
+        `请先确认 ${NERONET_ATTRIBUTION.projectName} 的 ${NERONET_ATTRIBUTION.licenseName} 非商业许可与风控须知。`,
       );
     }
     if (this.activeWslProvisionPromise !== null) {
@@ -1031,7 +1025,7 @@ export class QqRuntimeController {
         accepted: true,
         running: true,
         alreadyRunning: true,
-        message: this.statusMessage || "WSL 依赖部署正在后台执行中，请勿重复触发。"
+        message: this.statusMessage || "WSL 依赖部署正在后台执行中，请勿重复触发。",
       };
     }
 
@@ -1048,7 +1042,7 @@ export class QqRuntimeController {
       downloadedBytes: 0,
       totalBytes: 0,
       message: this.statusMessage,
-      error: undefined
+      error: undefined,
     });
 
     void this.provisionWsl(distroOverride).catch(() => {
@@ -1060,7 +1054,7 @@ export class QqRuntimeController {
       accepted: true,
       running: true,
       alreadyRunning: false,
-      message: this.statusMessage
+      message: this.statusMessage,
     };
   }
 
@@ -1068,11 +1062,15 @@ export class QqRuntimeController {
     this.assertActive();
     if (!this.settings.licenseAccepted) {
       throw new Error(
-        `请先确认 ${NERONET_ATTRIBUTION.projectName} 的 ${NERONET_ATTRIBUTION.licenseName} 非商业许可与风控须知。`
+        `请先确认 ${NERONET_ATTRIBUTION.projectName} 的 ${NERONET_ATTRIBUTION.licenseName} 非商业许可与风控须知。`,
       );
     }
     if (this.activeWslProvisionPromise !== null) {
-      this.logs.push("info", "wsl-provision", "已有 WSL 依赖部署任务正在进行，已复用当前任务避免并发冲突。");
+      this.logs.push(
+        "info",
+        "wsl-provision",
+        "已有 WSL 依赖部署任务正在进行，已复用当前任务避免并发冲突。",
+      );
       return this.activeWslProvisionPromise;
     }
 
@@ -1089,7 +1087,7 @@ export class QqRuntimeController {
 
   private async executeWslProvision(
     distroOverride: string | undefined,
-    isCurrentRun: () => boolean
+    isCurrentRun: () => boolean,
   ) {
     if (isCurrentRun()) {
       this.phase = "installing";
@@ -1104,7 +1102,7 @@ export class QqRuntimeController {
         downloadedBytes: 0,
         totalBytes: 0,
         message: this.statusMessage,
-        error: undefined
+        error: undefined,
       });
     }
 
@@ -1139,7 +1137,7 @@ export class QqRuntimeController {
           downloadedBytes: 0,
           totalBytes: 0,
           message: `正在准备 WSL (${distro}) 依赖部署…`,
-          error: undefined
+          error: undefined,
         });
       }
 
@@ -1162,9 +1160,9 @@ export class QqRuntimeController {
             active: true,
             phase: phase ?? "downloading",
             percent,
-            message
+            message,
           });
-        }
+        },
       });
       const freshEnvReport = await this.detectEnvironment();
       if (res.ok && isCurrentRun()) {
@@ -1181,7 +1179,7 @@ export class QqRuntimeController {
           phase: res.ok ? "done" : "error",
           percent: res.ok ? 100 : 0,
           message: res.message,
-          ...(res.ok ? { error: undefined } : { error: res.message })
+          ...(res.ok ? { error: undefined } : { error: res.message }),
         });
       }
       return { ...res, envReport: freshEnvReport };
@@ -1198,7 +1196,7 @@ export class QqRuntimeController {
           phase: "error",
           percent: 0,
           message: displayMsg,
-          error: cleanMsg
+          error: cleanMsg,
         });
       }
       throw new Error(displayMsg);
@@ -1213,7 +1211,7 @@ export class QqRuntimeController {
     }
     if (!this.settings.licenseAccepted) {
       throw new Error(
-        `启动前请先确认 ${NERONET_ATTRIBUTION.projectName} (${NERONET_ATTRIBUTION.licenseName}) 许可协议与风险提示。`
+        `启动前请先确认 ${NERONET_ATTRIBUTION.projectName} (${NERONET_ATTRIBUTION.licenseName}) 许可协议与风险提示。`,
       );
     }
 
@@ -1242,7 +1240,7 @@ export class QqRuntimeController {
         this.logs.push(
           "info",
           "wsl-linux",
-          `检测到 WSL (${this.runningWslDistro}) 内 NeroNet 已在运行（state=${existingProbe.state}），已直接接管无需重复拉起。`
+          `检测到 WSL (${this.runningWslDistro}) 内 NeroNet 已在运行（state=${existingProbe.state}），已直接接管无需重复拉起。`,
         );
         await this.ensureWebUiConsoleProxy("wsl-linux");
         this.startStatusPolling("wsl-linux");
@@ -1275,7 +1273,7 @@ export class QqRuntimeController {
       updatedAt: Date.now(),
       expiresAt: null,
       targetPid: null,
-      hintAutoLogin: mode === "wsl-linux"
+      hintAutoLogin: mode === "wsl-linux",
     };
 
     try {
@@ -1297,14 +1295,16 @@ export class QqRuntimeController {
         ...this.qr,
         phase: "error",
         message: msg,
-        updatedAt: Date.now()
+        updatedAt: Date.now(),
       };
       this.logs.push("error", mode, `启动失败：${msg}`);
       throw err;
     }
   }
 
-  async stopMode(options?: { preserveExternalWslSupervisor?: boolean }): Promise<QqControllerSnapshot> {
+  async stopMode(options?: {
+    preserveExternalWslSupervisor?: boolean;
+  }): Promise<QqControllerSnapshot> {
     this.clearPollTimer();
     const prevMode = this.runningMode;
     const prevIsolatedHome = this.runningIsolatedHomeDir;
@@ -1341,11 +1341,7 @@ export class QqRuntimeController {
       // explicit stop/restart must stop any reachable WSL NeroNet so restart never hits code=1.
       const strayProbe = await this.probeStatusForMode("wsl-linux");
       if (strayProbe.reachable) {
-        await this.stopManagedNeroNetSupervisor(
-          "wsl-linux",
-          null,
-          this.settings.wslDistro.trim()
-        );
+        await this.stopManagedNeroNetSupervisor("wsl-linux", null, this.settings.wslDistro.trim());
       }
     }
 
@@ -1378,7 +1374,7 @@ export class QqRuntimeController {
       targetPid: null,
       hintAutoLogin: this.settings.activeMode === "wsl-linux",
       screenBounds: null,
-      interactive: false
+      interactive: false,
     };
     this.logs.push("info", "controller", "已停止所有受管子进程并释放状态轮询器。");
     return this.getSnapshot();
@@ -1397,7 +1393,7 @@ export class QqRuntimeController {
         updatedAt: Date.now(),
         expiresAt: null,
         targetPid: this.isolatedQqChild?.pid ?? this.settings.winLocalBotPid,
-        hintAutoLogin: mode === "wsl-linux"
+        hintAutoLogin: mode === "wsl-linux",
       };
       return { ...this.qr };
     }
@@ -1414,13 +1410,13 @@ export class QqRuntimeController {
           targetPid: null,
           hintAutoLogin: true,
           screenBounds: null,
-          interactive: false
+          interactive: false,
         };
         return { ...this.qr };
       }
       const cap = await captureWslXvfbQr(
         this.settings.wslDistro,
-        this.effectiveDisplay ?? this.settings.wslDisplay
+        this.effectiveDisplay ?? this.settings.wslDisplay,
       );
       // Preserve last valid virtual screen image on transient capture timeouts so clicking Refresh never blanks out the screen.
       const keepPrevImage =
@@ -1437,16 +1433,18 @@ export class QqRuntimeController {
         expiresAt: cap.ok ? Date.now() + 90_000 : keepPrevImage ? this.qr.expiresAt : null,
         targetPid: null,
         hintAutoLogin: true,
-        screenBounds: cap.ok ? (cap.screenBounds ?? null) : keepPrevImage ? (this.qr.screenBounds ?? null) : null,
-        interactive: cap.ok || keepPrevImage
+        screenBounds: cap.ok
+          ? (cap.screenBounds ?? null)
+          : keepPrevImage
+            ? (this.qr.screenBounds ?? null)
+            : null,
+        interactive: cap.ok || keepPrevImage,
       };
       return { ...this.qr };
     }
 
     let targetPid =
-      mode === "win-isolated"
-        ? (this.isolatedQqChild?.pid ?? null)
-        : this.settings.winLocalBotPid;
+      mode === "win-isolated" ? (this.isolatedQqChild?.pid ?? null) : this.settings.winLocalBotPid;
 
     if (!targetPid && mode === "win-local") {
       const procs = await listRunningWindowsQqProcesses();
@@ -1468,7 +1466,7 @@ export class QqRuntimeController {
         updatedAt: Date.now(),
         expiresAt: null,
         targetPid: null,
-        hintAutoLogin: false
+        hintAutoLogin: false,
       };
       return { ...this.qr };
     }
@@ -1484,7 +1482,7 @@ export class QqRuntimeController {
       targetPid,
       hintAutoLogin: false,
       screenBounds: null,
-      interactive: false
+      interactive: false,
     };
     return { ...this.qr };
   }
@@ -1510,7 +1508,7 @@ export class QqRuntimeController {
       action: input.action,
       x: input.x,
       y: input.y,
-      key: input.key
+      key: input.key,
     });
     const keepPrevImage = !cap.ok && Boolean(this.qr.imageDataUrl) && this.qr.mode === "wsl-linux";
     this.qr = {
@@ -1522,8 +1520,12 @@ export class QqRuntimeController {
       expiresAt: cap.ok ? Date.now() + 90_000 : keepPrevImage ? this.qr.expiresAt : null,
       targetPid: null,
       hintAutoLogin: true,
-      screenBounds: cap.ok ? (cap.screenBounds ?? null) : keepPrevImage ? (this.qr.screenBounds ?? null) : null,
-      interactive: cap.ok || keepPrevImage
+      screenBounds: cap.ok
+        ? (cap.screenBounds ?? null)
+        : keepPrevImage
+          ? (this.qr.screenBounds ?? null)
+          : null,
+      interactive: cap.ok || keepPrevImage,
     };
     return { ...this.qr };
   }
@@ -1545,7 +1547,7 @@ export class QqRuntimeController {
       this.runtimeDataDir,
       "instances",
       "win-isolated",
-      "neronet-data"
+      "neronet-data",
     );
 
     const requestItems: PortPreflightRequestItem[] =
@@ -1555,14 +1557,14 @@ export class QqRuntimeController {
               name: "statusPort",
               port: NERONET_FIXED_STATUS_PORT,
               configurable: false,
-              scope: "windows"
+              scope: "windows",
             },
             {
               name: "wsPort",
               port: this.settings.winLocalWsPort,
               configurable: true,
-              scope: "windows"
-            }
+              scope: "windows",
+            },
           ]
         : mode === "win-isolated"
           ? [
@@ -1570,52 +1572,52 @@ export class QqRuntimeController {
                 name: "statusPort",
                 port: NERONET_FIXED_STATUS_PORT,
                 configurable: false,
-                scope: "windows"
+                scope: "windows",
               },
               {
                 name: "wsPort",
                 port: this.settings.winIsolatedWsPort,
                 configurable: true,
-                scope: "windows"
+                scope: "windows",
               },
               {
                 name: "httpPort",
                 port: this.settings.winIsolatedHttpPort,
                 configurable: true,
-                scope: "windows"
+                scope: "windows",
               },
               {
                 name: "webuiPort",
                 port: this.settings.winIsolatedWebUiPort,
                 configurable: true,
-                scope: "windows"
-              }
+                scope: "windows",
+              },
             ]
           : [
               {
                 name: "statusPort",
                 port: NERONET_FIXED_STATUS_PORT,
                 configurable: false,
-                scope: "wsl"
+                scope: "wsl",
               },
               {
                 name: "wsPort",
                 port: this.settings.wslWsPort,
                 configurable: true,
-                scope: "wsl"
+                scope: "wsl",
               },
               {
                 name: "httpPort",
                 port: this.settings.wslHttpPort,
                 configurable: true,
-                scope: "wsl"
+                scope: "wsl",
               },
               {
                 name: "webuiProxyPort",
                 port: NERONET_WEBUI_PROXY_PREFERRED_PORT,
                 configurable: true,
-                scope: "windows"
-              }
+                scope: "windows",
+              },
             ];
 
     const summary = await this.portPreflightRunner(requestItems, {
@@ -1628,13 +1630,13 @@ export class QqRuntimeController {
           await this.stopManagedNeroNetSupervisor(
             mode === "win-isolated" ? "win-isolated" : "win-local",
             mode === "win-isolated" ? isolatedHomeDir : null,
-            null
+            null,
           );
         }
       },
       log: (level, message) => {
         this.logs.push(level, "port-guard", message);
-      }
+      },
     });
 
     this.portReassignments = summary.reassignments.map((item) => ({ ...item }));
@@ -1651,11 +1653,11 @@ export class QqRuntimeController {
         ? this.settings.winIsolatedWsPort
         : mode === "wsl-linux"
           ? this.settings.wslWsPort
-          : this.settings.winLocalWsPort
+          : this.settings.winLocalWsPort,
     );
     const httpPort = assigned(
       "httpPort",
-      mode === "win-isolated" ? this.settings.winIsolatedHttpPort : this.settings.wslHttpPort
+      mode === "win-isolated" ? this.settings.winIsolatedHttpPort : this.settings.wslHttpPort,
     );
     const webUiPort = assigned("webuiPort", this.settings.winIsolatedWebUiPort);
     const webUiProxyPort = assigned("webuiProxyPort", NERONET_WEBUI_PROXY_PREFERRED_PORT);
@@ -1684,17 +1686,21 @@ export class QqRuntimeController {
       botPid: this.settings.winLocalBotPid,
       adminPid: this.settings.winLocalAdminPid,
       statusPort: this.settings.winLocalStatusPort,
-      wsPort: ports.wsPort
+      wsPort: ports.wsPort,
     });
-    this.logs.push("info", "win-local", `正在启动 NeroNet 本机挂载：${launch.executable} ${launch.args.join(" ")}`);
+    this.logs.push(
+      "info",
+      "win-local",
+      `正在启动 NeroNet 本机挂载：${launch.executable} ${launch.args.join(" ")}`,
+    );
     const child = spawn(launch.executable, [...launch.args], {
       cwd: launch.cwd,
       env: {
         ...process.env,
-        NERONET_ONEBOT_WS_PORT: String(launch.wsPort)
+        NERONET_ONEBOT_WS_PORT: String(launch.wsPort),
       },
       windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"]
+      stdio: ["ignore", "pipe", "pipe"],
     });
     this.runningMode = "win-local";
     this.attachChildListeners(child, "win-local");
@@ -1714,7 +1720,9 @@ export class QqRuntimeController {
       detectWindowsQqExecutable(this.settings.winIsolatedQqPath) ??
       (await detectWindowsQqExecutableFromRegistry());
     if (!qqExe) {
-      throw new Error("未检测到 NTQQ 可执行文件，请点击「联网下载官方 Windows QQ」或在下方指定 QQ.exe 路径。");
+      throw new Error(
+        "未检测到 NTQQ 可执行文件，请点击「联网下载官方 Windows QQ」或在下方指定 QQ.exe 路径。",
+      );
     }
     const ports = await this.runPreflightForMode("win-isolated");
 
@@ -1729,7 +1737,7 @@ export class QqRuntimeController {
       statusPort: this.settings.winIsolatedStatusPort,
       wsPort: ports.wsPort,
       httpPort: ports.httpPort,
-      webUiPort: ports.webUiPort
+      webUiPort: ports.webUiPort,
     });
 
     ensureWinIsolatedSandboxDirs(sandbox);
@@ -1743,24 +1751,24 @@ export class QqRuntimeController {
         buildWinIsolatedDeploymentProfile({
           qqExecutable: sandbox.qqExecutable,
           neronetWinDir,
-          neronetHomeDir: sandbox.neronetHomeDir
+          neronetHomeDir: sandbox.neronetHomeDir,
         }),
         null,
-        2
-      )}\n`
+        2,
+      )}\n`,
     );
 
     this.logs.push(
       "info",
       "win-isolated",
-      `已构建独立沙箱目录 (${sandbox.instanceRoot})，预创建 AppData\\Roaming 与 AppData\\Local，自动排除个人 QQ PID: [${excludedPids.join(", ") || "无"}]`
+      `已构建独立沙箱目录 (${sandbox.instanceRoot})，预创建 AppData\\Roaming 与 AppData\\Local，自动排除个人 QQ PID: [${excludedPids.join(", ") || "无"}]`,
     );
 
     const qqChild = spawn(sandbox.qqExecutable, [], {
       cwd: sandbox.instanceRoot,
       env: sandbox.env,
       windowsHide: false,
-      stdio: "ignore"
+      stdio: "ignore",
     });
     this.isolatedQqChild = qqChild;
     qqChild.on("exit", (code) => {
@@ -1793,7 +1801,7 @@ export class QqRuntimeController {
       botPid: isolatedPid,
       adminPid: excludedPids[0] ?? null,
       statusPort: sandbox.statusPort,
-      wsPort: sandbox.wsPort
+      wsPort: sandbox.wsPort,
     });
 
     const child = spawn(launch.executable, [...launch.args], {
@@ -1803,10 +1811,10 @@ export class QqRuntimeController {
         NERONET_STATUS_PORT: String(sandbox.statusPort),
         NERONET_ONEBOT_WS_PORT: String(sandbox.wsPort),
         NERONET_ONEBOT_HTTP_PORT: String(sandbox.httpPort),
-        NERONET_WEBUI_PORT: String(sandbox.webUiPort)
+        NERONET_WEBUI_PORT: String(sandbox.webUiPort),
       },
       windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"]
+      stdio: ["ignore", "pipe", "pipe"],
     });
     this.runningMode = "win-isolated";
     this.runningIsolatedHomeDir = sandbox.neronetHomeDir;
@@ -1834,12 +1842,16 @@ export class QqRuntimeController {
       httpPort: ports.httpPort,
       cachedWindowsTarballPath: this.neronet.isLinuxTarballCached()
         ? this.neronet.getCachedLinuxTarballPath()
-        : null
+        : null,
     });
-    this.logs.push("info", "wsl-linux", `正在 WSL (${spec.distro}) 中启动 Xvfb ${spec.display} 与 NeroNet Linux…`);
+    this.logs.push(
+      "info",
+      "wsl-linux",
+      `正在 WSL (${spec.distro}) 中启动 Xvfb ${spec.display} 与 NeroNet Linux…`,
+    );
     const child = spawnWslBashScript({
       distro: spec.distro,
-      script: spec.script
+      script: spec.script,
     });
     this.runningMode = "wsl-linux";
     this.runningWslDistro = spec.distro;
@@ -1867,7 +1879,11 @@ export class QqRuntimeController {
           if (trimmed) {
             this.logs.push("info", source, trimmed);
             this.inspectLogLineForDiagnostics(trimmed, source);
-            if (/失败|错误|NERONET_|XVFB_START_FAILED|already|已经在运行|没有找到|请先|拒绝/i.test(trimmed)) {
+            if (
+              /失败|错误|NERONET_|XVFB_START_FAILED|already|已经在运行|没有找到|请先|拒绝/i.test(
+                trimmed,
+              )
+            ) {
               recordErrorLine(trimmed);
             }
           }
@@ -1912,7 +1928,11 @@ export class QqRuntimeController {
         if (alreadyRunningNotice) {
           this.lastError = null;
           this.statusMessage = "检测到 NeroNet 已在后台运行，正在自动接管状态与 OneBot 连接…";
-          this.logs.push("info", source, "检测到 NeroNet 已在运行，已自动切入接管模式（无需报错中断）。");
+          this.logs.push(
+            "info",
+            source,
+            "检测到 NeroNet 已在运行，已自动切入接管模式（无需报错中断）。",
+          );
           return;
         }
         const detail =
@@ -1927,7 +1947,7 @@ export class QqRuntimeController {
           ...this.qr,
           phase: "error",
           message: detail,
-          updatedAt: Date.now()
+          updatedAt: Date.now(),
         };
       }
     });
@@ -1936,7 +1956,7 @@ export class QqRuntimeController {
   private async stopManagedNeroNetSupervisor(
     mode: QqRuntimeMode,
     isolatedHomeDir: string | null,
-    wslDistro: string | null
+    wslDistro: string | null,
   ): Promise<void> {
     if (process.platform !== "win32") return;
     try {
@@ -1945,7 +1965,7 @@ export class QqRuntimeController {
         await execWslBashScript({
           distro: wslDistro,
           script: buildWslStopNeroNetScript(),
-          timeoutMs: 15_000
+          timeoutMs: 15_000,
         });
         return;
       }
@@ -1953,18 +1973,18 @@ export class QqRuntimeController {
       const neronetWinDir = this.neronet.getPlatformDir("win-x64");
       const stopArgs = buildWinStopNeroNetArgs({
         neronetWinDir,
-        homeDirectory: mode === "win-isolated" ? isolatedHomeDir : null
+        homeDirectory: mode === "win-isolated" ? isolatedHomeDir : null,
       });
       await execFileAsync("powershell.exe", stopArgs, {
         cwd: neronetWinDir,
         windowsHide: true,
-        timeout: 15_000
+        timeout: 15_000,
       });
     } catch (err) {
       this.logs.push(
         "warn",
         "controller",
-        `优雅停止 NeroNet 后台进程时出现告警：${err instanceof Error ? err.message : String(err)}`
+        `优雅停止 NeroNet 后台进程时出现告警：${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -1978,11 +1998,11 @@ export class QqRuntimeController {
           distro,
           script: [
             ...buildWslWorkdirGuardLines(),
-            "if [ -f \"${WORKDIR:?}/neronet/data/config/local-token\" ]; then",
-            "  cat \"${WORKDIR:?}/neronet/data/config/local-token\"",
-            "fi"
+            'if [ -f "${WORKDIR:?}/neronet/data/config/local-token" ]; then',
+            '  cat "${WORKDIR:?}/neronet/data/config/local-token"',
+            "fi",
           ].join("\n"),
-          timeoutMs: 8_000
+          timeoutMs: 8_000,
         });
         const tok = stdout.trim();
         return tok.length > 0 ? tok : null;
@@ -2055,7 +2075,7 @@ export class QqRuntimeController {
             this.logs.push(
               "warn",
               "onebot",
-              `自动衔接 OneBot WS 失败（稍后将自动重试）：${err instanceof Error ? err.message : String(err)}`
+              `自动衔接 OneBot WS 失败（稍后将自动重试）：${err instanceof Error ? err.message : String(err)}`,
             );
           } finally {
             this.oneBotConnectInFlight = false;
@@ -2080,7 +2100,7 @@ export class QqRuntimeController {
           updatedAt: Date.now(),
           expiresAt: null,
           targetPid: this.isolatedQqChild?.pid ?? this.settings.winLocalBotPid,
-          hintAutoLogin: mode === "wsl-linux"
+          hintAutoLogin: mode === "wsl-linux",
         };
         if (
           mode === "win-isolated" &&
@@ -2148,7 +2168,7 @@ export class QqRuntimeController {
       this.logs.push(
         "warn",
         label,
-        `终止子进程时出现告警：${err instanceof Error ? err.message : String(err)}`
+        `终止子进程时出现告警：${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
@@ -2167,11 +2187,7 @@ export class QqRuntimeController {
       const validPort = (v: unknown, fallback: number): number =>
         typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 65535 ? v : fallback;
       const validNullablePid = (v: unknown, fallback: number | null): number | null =>
-        v === null
-          ? null
-          : typeof v === "number" && Number.isInteger(v) && v > 0
-            ? v
-            : fallback;
+        v === null ? null : typeof v === "number" && Number.isInteger(v) && v > 0 ? v : fallback;
       return {
         activeMode:
           raw["activeMode"] === "win-local" ||
@@ -2181,39 +2197,36 @@ export class QqRuntimeController {
             : DEFAULT_QQ_MODE_SETTINGS.activeMode,
         winLocalBotPid: validNullablePid(
           raw["winLocalBotPid"],
-          DEFAULT_QQ_MODE_SETTINGS.winLocalBotPid
+          DEFAULT_QQ_MODE_SETTINGS.winLocalBotPid,
         ),
         winLocalAdminPid: validNullablePid(
           raw["winLocalAdminPid"],
-          DEFAULT_QQ_MODE_SETTINGS.winLocalAdminPid
+          DEFAULT_QQ_MODE_SETTINGS.winLocalAdminPid,
         ),
         winLocalStatusPort: validPort(
           raw["winLocalStatusPort"],
-          DEFAULT_QQ_MODE_SETTINGS.winLocalStatusPort
+          DEFAULT_QQ_MODE_SETTINGS.winLocalStatusPort,
         ),
-        winLocalWsPort: validPort(
-          raw["winLocalWsPort"],
-          DEFAULT_QQ_MODE_SETTINGS.winLocalWsPort
-        ),
+        winLocalWsPort: validPort(raw["winLocalWsPort"], DEFAULT_QQ_MODE_SETTINGS.winLocalWsPort),
         winIsolatedQqPath:
           typeof raw["winIsolatedQqPath"] === "string"
             ? raw["winIsolatedQqPath"]
             : DEFAULT_QQ_MODE_SETTINGS.winIsolatedQqPath,
         winIsolatedStatusPort: validPort(
           raw["winIsolatedStatusPort"],
-          DEFAULT_QQ_MODE_SETTINGS.winIsolatedStatusPort
+          DEFAULT_QQ_MODE_SETTINGS.winIsolatedStatusPort,
         ),
         winIsolatedWsPort: validPort(
           raw["winIsolatedWsPort"],
-          DEFAULT_QQ_MODE_SETTINGS.winIsolatedWsPort
+          DEFAULT_QQ_MODE_SETTINGS.winIsolatedWsPort,
         ),
         winIsolatedHttpPort: validPort(
           raw["winIsolatedHttpPort"],
-          DEFAULT_QQ_MODE_SETTINGS.winIsolatedHttpPort
+          DEFAULT_QQ_MODE_SETTINGS.winIsolatedHttpPort,
         ),
         winIsolatedWebUiPort: validPort(
           raw["winIsolatedWebUiPort"],
-          DEFAULT_QQ_MODE_SETTINGS.winIsolatedWebUiPort
+          DEFAULT_QQ_MODE_SETTINGS.winIsolatedWebUiPort,
         ),
         winIsolatedAutoHideOnReady:
           typeof raw["winIsolatedAutoHideOnReady"] === "boolean"
@@ -2227,18 +2240,9 @@ export class QqRuntimeController {
           typeof raw["wslDisplay"] === "string"
             ? raw["wslDisplay"]
             : DEFAULT_QQ_MODE_SETTINGS.wslDisplay,
-        wslStatusPort: validPort(
-          raw["wslStatusPort"],
-          DEFAULT_QQ_MODE_SETTINGS.wslStatusPort
-        ),
-        wslWsPort: validPort(
-          raw["wslWsPort"],
-          DEFAULT_QQ_MODE_SETTINGS.wslWsPort
-        ),
-        wslHttpPort: validPort(
-          raw["wslHttpPort"],
-          DEFAULT_QQ_MODE_SETTINGS.wslHttpPort
-        ),
+        wslStatusPort: validPort(raw["wslStatusPort"], DEFAULT_QQ_MODE_SETTINGS.wslStatusPort),
+        wslWsPort: validPort(raw["wslWsPort"], DEFAULT_QQ_MODE_SETTINGS.wslWsPort),
+        wslHttpPort: validPort(raw["wslHttpPort"], DEFAULT_QQ_MODE_SETTINGS.wslHttpPort),
         licenseAccepted:
           typeof raw["licenseAccepted"] === "boolean"
             ? raw["licenseAccepted"]
@@ -2253,7 +2257,7 @@ export class QqRuntimeController {
           raw["licenseAcceptedVersion"] === null ||
           typeof raw["licenseAcceptedVersion"] === "string"
             ? raw["licenseAcceptedVersion"]
-            : DEFAULT_QQ_MODE_SETTINGS.licenseAcceptedVersion
+            : DEFAULT_QQ_MODE_SETTINGS.licenseAcceptedVersion,
       };
     } catch {
       backupCorruptConfigFileSync(this.settingsFilePath);
@@ -2263,22 +2267,19 @@ export class QqRuntimeController {
 
   private persistSettings(): void {
     try {
-      writeFileAtomicSync(
-        this.settingsFilePath,
-        `${JSON.stringify(this.settings, null, 2)}\n`
-      );
+      writeFileAtomicSync(this.settingsFilePath, `${JSON.stringify(this.settings, null, 2)}\n`);
     } catch (err) {
       this.logs.push(
         "warn",
         "settings",
-        `写入模式配置失败：${err instanceof Error ? err.message : String(err)}`
+        `写入模式配置失败：${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
 
   private async syncBundledPackBestEffort(
     mode: QqRuntimeMode,
-    wslDistroOverride?: string
+    wslDistroOverride?: string,
   ): Promise<void> {
     try {
       const result = await deployNeroNetPackToRuntime({
@@ -2292,22 +2293,22 @@ export class QqRuntimeController {
             : undefined,
         wslDistro:
           mode === "wsl-linux"
-            ? (wslDistroOverride?.trim() || this.runningWslDistro || this.settings.wslDistro.trim())
-            : undefined
+            ? wslDistroOverride?.trim() || this.runningWslDistro || this.settings.wslDistro.trim()
+            : undefined,
       });
       this.logs.push("info", "neronet-pack", result.message);
     } catch (err) {
       this.logs.push(
         "warn",
         "neronet-pack",
-        `离线装配内置 NeroNet 插件包跳过：${err instanceof Error ? err.message : String(err)}`
+        `离线装配内置 NeroNet 插件包跳过：${err instanceof Error ? err.message : String(err)}`,
       );
     }
   }
 
   private async cleanupLegacyArtifactsBestEffort(
     mode: QqRuntimeMode,
-    wslDistroOverride?: string
+    wslDistroOverride?: string,
   ): Promise<void> {
     try {
       const cleanup = await cleanupLegacyNeroNetResources({
@@ -2321,9 +2322,9 @@ export class QqRuntimeController {
             : undefined,
         wslDistro:
           mode === "wsl-linux"
-            ? (wslDistroOverride?.trim() || this.runningWslDistro || this.settings.wslDistro.trim())
+            ? wslDistroOverride?.trim() || this.runningWslDistro || this.settings.wslDistro.trim()
             : undefined,
-        neronetManager: this.neronet
+        neronetManager: this.neronet,
       });
       if (cleanup.removedCount > 0) {
         this.logs.push("info", "cleanup", cleanup.message);

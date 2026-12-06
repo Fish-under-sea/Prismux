@@ -12,13 +12,13 @@ Official Harness-aware pixel AI companion mascot pack for the Prismux Chat Compo
 ## Bundled Atlases (9/9 Ready)
 
 | Canonical Harness ID | Display Name | Atlas (`320x720`, 4x9, `80x80`/frame) |
-| --- | --- | --- |
-| `claude-code` | Claude Code | `assets/atlases/claude-code.png` |
-| `antigravity` | Antigravity | `assets/atlases/antigravity.png` |
-| `codex` | Codex | `assets/atlases/codex.png` |
-| `dsh` | DSH | `assets/atlases/dsh.png` |
-| `pi` | Pi | `assets/atlases/pi.png` |
-| `zcode` | ZCode | `assets/atlases/zcode.png` |
-| `qoder` | Qoder | `assets/atlases/qoder.png` |
-| `grokbuild` | Grok Build | `assets/atlases/grokbuild.png` |
-| `minimax` | MiniMax | `assets/atlases/minimax.png` |
+| -------------------- | ------------ | ------------------------------------- |
+| `claude-code`        | Claude Code  | `assets/atlases/claude-code.png`      |
+| `antigravity`        | Antigravity  | `assets/atlases/antigravity.png`      |
+| `codex`              | Codex        | `assets/atlases/codex.png`            |
+| `dsh`                | DSH          | `assets/atlases/dsh.png`              |
+| `pi`                 | Pi           | `assets/atlases/pi.png`               |
+| `zcode`              | ZCode        | `assets/atlases/zcode.png`            |
+| `qoder`              | Qoder        | `assets/atlases/qoder.png`            |
+| `grokbuild`          | Grok Build   | `assets/atlases/grokbuild.png`        |
+| `minimax`            | MiniMax      | `assets/atlases/minimax.png`          |

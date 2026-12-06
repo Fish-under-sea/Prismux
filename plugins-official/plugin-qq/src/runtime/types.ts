@@ -44,7 +44,7 @@ export const NERONET_ATTRIBUTION: NeroNetAttributionInfo = {
   nonCommercialSummary:
     "NeroNet 仅按需下载至插件隔离目录运行，不包含在 Prismux MIT 主源码或桌面安装包内。依据 PolyForm Noncommercial License 1.0.0，仅限个人、学习、研究与非商业用途使用。",
   riskNotice:
-    "NeroNet 与腾讯无任何关联；以非官方方式接入 QQ 可能违反服务条款并存在账号受限风险，建议使用专用小号并自行评估承担风险。"
+    "NeroNet 与腾讯无任何关联；以非官方方式接入 QQ 可能违反服务条款并存在账号受限风险，建议使用专用小号并自行评估承担风险。",
 };
 
 export type NeroNetAssetPlatform = "win-x64" | "linux-x64" | "linux-x64-with-node";
@@ -65,22 +65,22 @@ export const NERONET_RELEASE_ASSETS: Readonly<
     version: NERONET_VERSION,
     fileName: `NeroNet-${NERONET_VERSION}-win-x64-with-node.zip`,
     downloadUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/NeroNet-${NERONET_VERSION}-win-x64-with-node.zip`,
-    checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`
+    checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`,
   },
   "linux-x64": {
     platform: "linux-x64",
     version: NERONET_VERSION,
     fileName: `NeroNet-${NERONET_VERSION}-linux-x64.tar.gz`,
     downloadUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/NeroNet-${NERONET_VERSION}-linux-x64.tar.gz`,
-    checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`
+    checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`,
   },
   "linux-x64-with-node": {
     platform: "linux-x64-with-node",
     version: NERONET_VERSION,
     fileName: `NeroNet-${NERONET_VERSION}-linux-x64-with-node.tar.gz`,
     downloadUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/NeroNet-${NERONET_VERSION}-linux-x64-with-node.tar.gz`,
-    checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`
-  }
+    checksumsUrl: `https://github.com/RinkaSK/NeroNet/releases/download/v${NERONET_VERSION}/SHA256SUMS.txt`,
+  },
 };
 
 export interface QqProcessInfo {
@@ -252,7 +252,7 @@ export const DEFAULT_QQ_MODE_SETTINGS: QqModeRuntimeSettings = {
   wslHttpPort: 3020,
   licenseAccepted: false,
   licenseAcceptedAt: null,
-  licenseAcceptedVersion: null
+  licenseAcceptedVersion: null,
 };
 
 export interface QqLogEntry {

@@ -3,24 +3,18 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import {
-  OneBotCapabilityAdapter,
-  type OneBotActionCaller
-} from "../capabilityAdapter.js";
-import {
-  extractQqInboundMedia,
-  sniffMimeFromBytes
-} from "../mediaIngest.js";
+import { OneBotCapabilityAdapter, type OneBotActionCaller } from "../capabilityAdapter.js";
+import { extractQqInboundMedia, sniffMimeFromBytes } from "../mediaIngest.js";
 
 const TINY_PNG_BYTES = Buffer.from(
   "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
-  "hex"
+  "hex",
 );
 const TINY_MP4_BYTES = Buffer.from("00000018667479706d703432000000006d70343269736f6d", "hex");
 const TINY_PDF_BYTES = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n", "utf8");
 
 function createMockBridge(
-  handlers: Record<string, (params?: Record<string, unknown>) => unknown>
+  handlers: Record<string, (params?: Record<string, unknown>) => unknown>,
 ): OneBotActionCaller {
   return {
     isConnected: () => true,
@@ -30,7 +24,7 @@ function createMockBridge(
         return { status: "failed", retcode: 1404, message: "unsupported" };
       }
       return { status: "ok", retcode: 0, data: fn(params) as TData };
-    }
+    },
   };
 }
 
@@ -51,7 +45,7 @@ describe("M8 QQ multimodal mediaIngest", () => {
       const bridge = createMockBridge({
         get_image: () => ({
           url: "https://mock.qq.test/sticker.png",
-          file_name: "cat-meme.png"
+          file_name: "cat-meme.png",
         }),
         get_file: (params) => {
           if (params?.["file_id"] === "vid-01") {
@@ -60,8 +54,8 @@ describe("M8 QQ multimodal mediaIngest", () => {
           return { file_name: "report.pdf" };
         },
         get_private_file_url: () => ({
-          url: "https://mock.qq.test/report.pdf"
-        })
+          url: "https://mock.qq.test/report.pdf",
+        }),
       });
 
       const mockFetch: typeof fetch = async (input) => {
@@ -84,14 +78,14 @@ describe("M8 QQ multimodal mediaIngest", () => {
           { type: "mface", data: { file: "sticker-hash", summary: "[动画表情]", emoji_id: "e42" } },
           { type: "image", data: { url: "https://mock.qq.test/photo.png", filename: "photo.png" } },
           { type: "video", data: { file: "vid-01" } },
-          { type: "file", data: { file_id: "file-09", name: "设计稿.pdf" } }
+          { type: "file", data: { file_id: "file-09", name: "设计稿.pdf" } },
         ],
         channel: "qq_private",
         bridge,
         capabilityAdapter: capability,
         stagingDir: join(tempDir, "staged"),
         fetchFn: mockFetch,
-        extractKeyframesFn: async () => [kfPath]
+        extractKeyframesFn: async () => [kfPath],
       });
 
       assert.deepEqual(res.mediaNotes, ["[QQ表情 #179:doge]"]);
@@ -133,8 +127,14 @@ describe("M8 QQ multimodal mediaIngest", () => {
               sender: { card: "巨龙群主", nickname: "Fish", role: "owner" },
               message: [
                 { type: "text", data: { text: "睡醒看到汇报截图" } },
-                { type: "image", data: { url: "https://mock.qq.test/quoted-report.png", filename: "quoted-report.png" } }
-              ]
+                {
+                  type: "image",
+                  data: {
+                    url: "https://mock.qq.test/quoted-report.png",
+                    filename: "quoted-report.png",
+                  },
+                },
+              ],
             };
           }
           return undefined;
@@ -149,23 +149,26 @@ describe("M8 QQ multimodal mediaIngest", () => {
                     user_id: "111222",
                     nickname: "ネ",
                     content: [
-                      { type: "image", data: { url: "https://mock.qq.test/fwd-pic.png", filename: "fwd-pic.png" } }
-                    ]
-                  }
+                      {
+                        type: "image",
+                        data: { url: "https://mock.qq.test/fwd-pic.png", filename: "fwd-pic.png" },
+                      },
+                    ],
+                  },
                 },
                 {
                   type: "node",
                   data: {
                     user_id: "1661715118",
                     nickname: "FISH",
-                    content: [{ type: "text", data: { text: "only test 看看这张图" } }]
-                  }
-                }
-              ]
+                    content: [{ type: "text", data: { text: "only test 看看这张图" } }],
+                  },
+                },
+              ],
             };
           }
           return { messages: [] };
-        }
+        },
       });
 
       const mockFetch: typeof fetch = async () => new Response(TINY_PNG_BYTES, { status: 200 });
@@ -175,7 +178,7 @@ describe("M8 QQ multimodal mediaIngest", () => {
         segments: [
           { type: "reply", data: { id: "msg-quoted-1" } },
           { type: "at", data: { qq: "999000", name: "区区" } },
-          { type: "text", data: { text: "only test" } }
+          { type: "text", data: { text: "only test" } },
         ],
         channel: "qq_group",
         groupId: "945310176",
@@ -184,7 +187,7 @@ describe("M8 QQ multimodal mediaIngest", () => {
         bridge,
         capabilityAdapter: capability,
         stagingDir: join(tempDir, "staged"),
-        fetchFn: mockFetch
+        fetchFn: mockFetch,
       });
 
       assert.ok(replyRes.quotedMessage);
@@ -195,7 +198,9 @@ describe("M8 QQ multimodal mediaIngest", () => {
       assert.equal(replyRes.quotedMessage.attachmentCount, 1);
       assert.equal(replyRes.attachments.length, 1);
       assert.match(replyRes.attachments[0]?.caption ?? "", /引用消息图片.*1661715118.*主人/);
-      assert.ok(replyRes.mediaNotes.some((n) => n.includes("引用回复") && n.includes("睡醒看到汇报截图")));
+      assert.ok(
+        replyRes.mediaNotes.some((n) => n.includes("引用回复") && n.includes("睡醒看到汇报截图")),
+      );
 
       // 2. Cache fallback when bridge has no get_msg support
       const cachedRes = await extractQqInboundMedia({
@@ -209,13 +214,17 @@ describe("M8 QQ multimodal mediaIngest", () => {
                 messageId: "msg-cached-2",
                 userId: "999000",
                 senderName: "区区",
-                segments: [{ type: "text", data: { text: "这是猫猫上一条回复" } }]
+                segments: [{ type: "text", data: { text: "这是猫猫上一条回复" } }],
               }
             : undefined,
-        stagingDir: join(tempDir, "staged")
+        stagingDir: join(tempDir, "staged"),
       });
       assert.equal(cachedRes.quotedMessage?.isFromBot, true);
-      assert.ok(cachedRes.mediaNotes.some((n) => n.includes("机器人自己") && n.includes("这是猫猫上一条回复")));
+      assert.ok(
+        cachedRes.mediaNotes.some(
+          (n) => n.includes("机器人自己") && n.includes("这是猫猫上一条回复"),
+        ),
+      );
 
       // 3. Merged forward chat record with nested image + owner text (reproduces user Figure 3)
       const fwdRes = await extractQqInboundMedia({
@@ -227,15 +236,16 @@ describe("M8 QQ multimodal mediaIngest", () => {
         bridge,
         capabilityAdapter: capability,
         stagingDir: join(tempDir, "staged"),
-        fetchFn: mockFetch
+        fetchFn: mockFetch,
       });
       assert.equal(fwdRes.hasForwardContent, true);
       assert.equal(fwdRes.attachments.length, 1);
       assert.match(fwdRes.attachments[0]?.caption ?? "", /合并转发第1条/);
       assert.ok(
         fwdRes.mediaNotes.some(
-          (n) => n.includes("合并转发") && n.includes("only test 看看这张图") && n.includes("[主人]")
-        )
+          (n) =>
+            n.includes("合并转发") && n.includes("only test 看看这张图") && n.includes("[主人]"),
+        ),
       );
 
       // 4. JSON com.tencent.multimsg card falls back cleanly to visible news preview when get_forward_msg fails
@@ -251,18 +261,22 @@ describe("M8 QQ multimodal mediaIngest", () => {
                   detail: {
                     source: "群聊的聊天记录",
                     summary: "查看3条转发消息",
-                    news: [{ text: "ネ: [图片]" }, { text: "FISH: @？！区区！？ only test" }]
-                  }
-                }
-              })
-            }
-          }
+                    news: [{ text: "ネ: [图片]" }, { text: "FISH: @？！区区！？ only test" }],
+                  },
+                },
+              }),
+            },
+          },
         ],
         channel: "qq_group",
-        stagingDir: join(tempDir, "staged")
+        stagingDir: join(tempDir, "staged"),
       });
       assert.equal(jsonFwdRes.hasForwardContent, true);
-      assert.ok(jsonFwdRes.mediaNotes.some((n) => n.includes("群聊的聊天记录") && n.includes("FISH: @？！区区！？ only test")));
+      assert.ok(
+        jsonFwdRes.mediaNotes.some(
+          (n) => n.includes("群聊的聊天记录") && n.includes("FISH: @？！区区！？ only test"),
+        ),
+      );
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

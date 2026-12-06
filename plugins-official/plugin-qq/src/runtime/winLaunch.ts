@@ -1,10 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, win32 } from "node:path";
-import type {
-  NeroNetStatusProbe,
-  QqAccountMismatchInfo,
-  QqRuntimeMode
-} from "./types.js";
+import type { NeroNetStatusProbe, QqAccountMismatchInfo, QqRuntimeMode } from "./types.js";
 import { buildWslWorkdirGuardLines } from "./wslExec.js";
 
 export const NERONET_FIXED_STATUS_PORT = 5100;
@@ -70,19 +66,21 @@ function extractWindowsDriveAndPath(targetDir: string): {
   if (match) {
     return {
       homeDrive: match[1]!.toUpperCase(),
-      homePath: match[2]!.replace(/\//g, "\\")
+      homePath: match[2]!.replace(/\//g, "\\"),
     };
   }
   return {
     homeDrive: "C:",
-    homePath: targetDir.startsWith("\\") ? targetDir : `\\${targetDir.replace(/^\/+/, "").replace(/\//g, "\\")}`
+    homePath: targetDir.startsWith("\\")
+      ? targetDir
+      : `\\${targetDir.replace(/^\/+/, "").replace(/\//g, "\\")}`,
   };
 }
 
 /** 当 NeroNet 已内嵌 `node.exe` 或 `execPath` 为 Electron 宿主程序时返回 `undefined`。 */
 export function resolveWinNodePathForNeroNet(
   neronetWinDir: string,
-  execPath: string = process.execPath
+  execPath: string = process.execPath,
 ): string | undefined {
   if (existsSync(join(neronetWinDir, "node.exe"))) {
     return undefined;
@@ -95,11 +93,15 @@ export function resolveWinNodePathForNeroNet(
 }
 
 function resolveMaybeWinPath(targetPath: string): string {
-  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(targetPath) ? win32.resolve(targetPath) : resolve(targetPath);
+  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(targetPath)
+    ? win32.resolve(targetPath)
+    : resolve(targetPath);
 }
 
 function dirnameMaybeWinPath(targetPath: string): string {
-  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(targetPath) ? win32.dirname(targetPath) : dirname(targetPath);
+  return /^(?:[A-Za-z]:[\\/]|\\\\)/.test(targetPath)
+    ? win32.dirname(targetPath)
+    : dirname(targetPath);
 }
 
 export function buildWinIsolatedDeploymentProfile(options: {
@@ -114,7 +116,7 @@ export function buildWinIsolatedDeploymentProfile(options: {
     qqExecutable: resolveMaybeWinPath(options.qqExecutable),
     installRoot: dirnameMaybeWinPath(resolveMaybeWinPath(options.neronetWinDir)),
     homeRoot: dirnameMaybeWinPath(resolveMaybeWinPath(options.neronetHomeDir)),
-    managementHosts: ["127.0.0.1", "::1", "localhost"]
+    managementHosts: ["127.0.0.1", "::1", "localhost"],
   };
 }
 
@@ -129,7 +131,7 @@ export function buildWinStopNeroNetArgs(options: {
     "-ExecutionPolicy",
     "Bypass",
     "-File",
-    scriptPath
+    scriptPath,
   ];
   if (options.homeDirectory && options.homeDirectory.trim().length > 0) {
     args.push("-HomeDirectory", options.homeDirectory.trim());
@@ -156,7 +158,7 @@ export function buildWinLocalLaunchSpec(options: {
     "-File",
     scriptPath,
     "-WaitSeconds",
-    "5"
+    "5",
   ];
   if (options.nodeExecutable && options.nodeExecutable.trim().length > 0) {
     args.push("-NodePath", options.nodeExecutable.trim());
@@ -171,10 +173,14 @@ export function buildWinLocalLaunchSpec(options: {
       "-DeploymentProfile",
       options.deploymentProfile.trim(),
       "-HomeDirectory",
-      options.homeDirectory.trim()
+      options.homeDirectory.trim(),
     );
   }
-  if (typeof options.botPid === "number" && Number.isInteger(options.botPid) && options.botPid > 0) {
+  if (
+    typeof options.botPid === "number" &&
+    Number.isInteger(options.botPid) &&
+    options.botPid > 0
+  ) {
     args.push("-BotPid", String(options.botPid));
   }
   if (
@@ -190,7 +196,7 @@ export function buildWinLocalLaunchSpec(options: {
     args,
     cwd: options.neronetWinDir,
     statusPort: options.statusPort ?? NERONET_FIXED_STATUS_PORT,
-    wsPort: options.wsPort ?? 3001
+    wsPort: options.wsPort ?? 3001,
   };
 }
 
@@ -205,7 +211,7 @@ const SANDBOX_OVERRIDDEN_ENV_KEYS = new Set([
   "localappdata",
   "temp",
   "tmp",
-  "prismux_qq_isolated"
+  "prismux_qq_isolated",
 ]);
 
 /**
@@ -273,7 +279,7 @@ export function buildWinIsolatedSandboxSpec(options: {
     statusPort: options.statusPort ?? NERONET_FIXED_STATUS_PORT,
     wsPort: options.wsPort ?? 3011,
     httpPort: options.httpPort ?? 3010,
-    webUiPort: options.webUiPort ?? 5109
+    webUiPort: options.webUiPort ?? 5109,
   };
 }
 
@@ -309,7 +315,7 @@ function normalizeUinValue(raw: unknown): string | null {
  */
 export function parseNeroNetStatusProbePayload(
   statusCode: number,
-  rawBody: string
+  rawBody: string,
 ): NeroNetStatusProbe {
   try {
     const parsed = JSON.parse(rawBody) as unknown;
@@ -322,11 +328,7 @@ export function parseNeroNetStatusProbePayload(
         ? (rec["error"] as Record<string, unknown>)
         : null;
     const state =
-      typeof rec["state"] === "string"
-        ? rec["state"]
-        : statusCode === 200
-          ? "ready"
-          : "not_ready";
+      typeof rec["state"] === "string" ? rec["state"] : statusCode === 200 ? "ready" : "not_ready";
     const reason =
       typeof rec["reason"] === "string"
         ? rec["reason"]
@@ -365,7 +367,7 @@ export function parseNeroNetStatusProbePayload(
         rec["expectedUin"] ??
         rec["bindingUin"] ??
         errObj?.["boundUin"] ??
-        errObj?.["expectedUin"]
+        errObj?.["expectedUin"],
     );
     const detectedUin = normalizeUinValue(
       rec["detectedUin"] ??
@@ -373,7 +375,7 @@ export function parseNeroNetStatusProbePayload(
         rec["currentUin"] ??
         rec["loginUin"] ??
         errObj?.["detectedUin"] ??
-        errObj?.["actualUin"]
+        errObj?.["actualUin"],
     );
     const combinedText = `${state} ${reason ?? ""} ${errorCode ?? ""} ${rawMessage ?? ""}`;
     const hasMismatchFlag =
@@ -391,7 +393,7 @@ export function parseNeroNetStatusProbePayload(
       ...(errorCode ? { errorCode } : {}),
       ...(detectedUin ? { detectedUin } : {}),
       ...(boundUin ? { boundUin } : {}),
-      ...(rawMessage ? { rawMessage } : {})
+      ...(rawMessage ? { rawMessage } : {}),
     };
   } catch {
     return {
@@ -401,7 +403,7 @@ export function parseNeroNetStatusProbePayload(
       state: statusCode === 200 ? "ready" : `http_${statusCode}`,
       reason: null,
       selfId: null,
-      rawStatusCode: statusCode > 0 ? statusCode : null
+      rawStatusCode: statusCode > 0 ? statusCode : null,
     };
   }
 }
@@ -432,7 +434,7 @@ export function readBoundUinFromDataDir(dataDir: string | null | undefined): Bou
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
       const rec = parsed as Record<string, unknown>;
       const uin = normalizeUinValue(
-        rec["uin"] ?? rec["boundUin"] ?? rec["botUin"] ?? rec["selfId"] ?? rec["account"]
+        rec["uin"] ?? rec["boundUin"] ?? rec["botUin"] ?? rec["selfId"] ?? rec["account"],
       );
       if (uin) {
         return { boundUin: uin, bindingFilePath: candidate };
@@ -445,7 +447,10 @@ export function readBoundUinFromDataDir(dataDir: string | null | undefined): Bou
   return { boundUin: null, bindingFilePath: null };
 }
 
-function extractUinsFromText(text: string): { boundUin: string | null; detectedUin: string | null } {
+function extractUinsFromText(text: string): {
+  boundUin: string | null;
+  detectedUin: string | null;
+} {
   let boundUin: string | null = null;
   let detectedUin: string | null = null;
 
@@ -455,9 +460,15 @@ function extractUinsFromText(text: string): { boundUin: string | null; detectedU
   if (jsonStart >= 0 && jsonEnd > jsonStart) {
     try {
       const parsed = JSON.parse(text.slice(jsonStart, jsonEnd + 1)) as Record<string, unknown>;
-      boundUin = normalizeUinValue(parsed["boundUin"] ?? parsed["expectedUin"] ?? parsed["bindingUin"]);
+      boundUin = normalizeUinValue(
+        parsed["boundUin"] ?? parsed["expectedUin"] ?? parsed["bindingUin"],
+      );
       detectedUin = normalizeUinValue(
-        parsed["detectedUin"] ?? parsed["actualUin"] ?? parsed["currentUin"] ?? parsed["loginUin"] ?? parsed["selfId"]
+        parsed["detectedUin"] ??
+          parsed["actualUin"] ??
+          parsed["currentUin"] ??
+          parsed["loginUin"] ??
+          parsed["selfId"],
       );
     } catch {
       // 非完整 JSON，继续用正则提取
@@ -467,14 +478,14 @@ function extractUinsFromText(text: string): { boundUin: string | null; detectedU
   if (!boundUin) {
     const m =
       /(?:boundUin|expectedUin|bindingUin|bound|expected|已绑定(?:账号|QQ)?|绑定(?:账号|QQ)?)\s*[:=：]?\s*["']?(\d{5,15})["']?/i.exec(
-        text
+        text,
       );
     if (m?.[1]) boundUin = m[1];
   }
   if (!detectedUin) {
     const m =
       /(?:detectedUin|actualUin|currentUin|loginUin|detected|actual|loggedIn|当前登录(?:账号|QQ)?|检测到(?:账号|QQ)?|登录(?:账号|QQ)?)\s*[:=：]?\s*["']?(\d{5,15})["']?/i.exec(
-        text
+        text,
       );
     if (m?.[1]) detectedUin = m[1];
   }
@@ -489,8 +500,7 @@ export function detectAccountMismatchInLogLine(line: string): AccountMismatchSig
   if (!trimmed) return null;
   const isDirectMismatch = /NERONET_ACCOUNT_MISMATCH|account[-_ ]?mismatch/i.test(trimmed);
   const isStartupRejected =
-    /startup[-_]?rejected/i.test(trimmed) &&
-    !/startupRejected\s*[:=]\s*false/i.test(trimmed);
+    /startup[-_]?rejected/i.test(trimmed) && !/startupRejected\s*[:=]\s*false/i.test(trimmed);
   if (!isDirectMismatch && !isStartupRejected) {
     return null;
   }
@@ -499,7 +509,7 @@ export function detectAccountMismatchInLogLine(line: string): AccountMismatchSig
     matched: true,
     boundUin,
     detectedUin,
-    rawMessage: trimmed
+    rawMessage: trimmed,
   };
 }
 
@@ -507,7 +517,7 @@ export function detectAccountMismatchInLogLine(line: string): AccountMismatchSig
  * 实时识别 `/status` 探针结果中的账号错配或启动拒绝信号。
  */
 export function detectAccountMismatchInStatusProbe(
-  probe: NeroNetStatusProbe | null | undefined
+  probe: NeroNetStatusProbe | null | undefined,
 ): AccountMismatchSignal | null {
   if (!probe || !probe.reachable) return null;
   const combined = `${probe.state} ${probe.reason ?? ""} ${probe.errorCode ?? ""} ${probe.rawMessage ?? ""}`;
@@ -527,7 +537,7 @@ export function detectAccountMismatchInStatusProbe(
     matched: true,
     boundUin,
     detectedUin,
-    rawMessage: probe.rawMessage ?? probe.reason ?? probe.errorCode ?? probe.state
+    rawMessage: probe.rawMessage ?? probe.reason ?? probe.errorCode ?? probe.state,
   };
 }
 
@@ -543,7 +553,9 @@ export function buildAccountMismatchInfo(input: {
     input.mode !== "wsl-linux" && input.dataDir ? readBoundUinFromDataDir(input.dataDir) : null;
   const boundUin = input.boundUin ?? diskBinding?.boundUin ?? null;
   const detectedUin = input.detectedUin ?? null;
-  const parts: string[] = ["检测到 QQ 账号错配（NERONET_ACCOUNT_MISMATCH），已拒绝接入以防止误绑个人主号。"];
+  const parts: string[] = [
+    "检测到 QQ 账号错配（NERONET_ACCOUNT_MISMATCH），已拒绝接入以防止误绑个人主号。",
+  ];
   if (boundUin && detectedUin) {
     parts.push(`当前数据目录已绑定机器人号 ${boundUin}，但检测到登录账号为 ${detectedUin}。`);
   } else if (boundUin) {
@@ -560,7 +572,7 @@ export function buildAccountMismatchInfo(input: {
     dataDir: input.dataDir,
     mode: input.mode,
     message: parts.join(""),
-    detectedAt: input.detectedAt ?? new Date().toISOString()
+    detectedAt: input.detectedAt ?? new Date().toISOString(),
   };
 }
 
@@ -575,7 +587,7 @@ function isStrictlyInsideDir(rootDir: string, targetPath: string): boolean {
  */
 export function backupAndRemoveAccountBindingFile(
   dataDir: string,
-  nowTs: number = Date.now()
+  nowTs: number = Date.now(),
 ): AccountBindingBackupResult {
   const root = resolve(dataDir);
   const ts = Math.floor(nowTs);
@@ -597,7 +609,7 @@ export function backupAndRemoveAccountBindingFile(
     try {
       const parsed = JSON.parse(readFileSync(candidate, "utf8")) as Record<string, unknown>;
       previousBoundUin = normalizeUinValue(
-        parsed["uin"] ?? parsed["boundUin"] ?? parsed["botUin"] ?? parsed["selfId"]
+        parsed["uin"] ?? parsed["boundUin"] ?? parsed["botUin"] ?? parsed["selfId"],
       );
     } catch {
       // 保留备份即使文件内容损坏
@@ -608,14 +620,14 @@ export function backupAndRemoveAccountBindingFile(
       backedUp: true,
       backupPath,
       removedPath: candidate,
-      previousBoundUin
+      previousBoundUin,
     };
   }
   return {
     backedUp: false,
     backupPath: null,
     removedPath: null,
-    previousBoundUin: null
+    previousBoundUin: null,
   };
 }
 
@@ -634,6 +646,6 @@ export function buildWslRebindAccountBindingScript(nowTs: number = Date.now()): 
     `  printf 'BACKED_UP|%s|%s\\n' "$BACKUP_FILE" "$PREV_UIN"`,
     `else`,
     `  printf 'NOT_FOUND||\\n'`,
-    `fi`
+    `fi`,
   ].join("\n");
 }

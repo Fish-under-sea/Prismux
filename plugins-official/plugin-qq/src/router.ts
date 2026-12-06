@@ -8,13 +8,10 @@ import type {
   MemoryNamespace,
   MemoryQueryRequest,
   MemoryQueryResponse,
-  PrismuxDispatchEnvelope
+  PrismuxDispatchEnvelope,
 } from "@prismux/protocol";
 
-function isScopeAllowedForNamespace(
-  callerScope: CallerScope,
-  namespace: MemoryNamespace
-): boolean {
+function isScopeAllowedForNamespace(callerScope: CallerScope, namespace: MemoryNamespace): boolean {
   if (callerScope === "owner_chief") {
     return true;
   }
@@ -34,13 +31,9 @@ import {
   type OneBotActionPayload,
   type OneBotConnectionConfig,
   type OneBotInboundMessageEvent,
-  type OneBotMessageSegment
+  type OneBotMessageSegment,
 } from "./onebot.js";
-import {
-  GroupPacingEngine,
-  type GroupPacingDecision,
-  type HumanReplySegment
-} from "./pacing.js";
+import { GroupPacingEngine, type GroupPacingDecision, type HumanReplySegment } from "./pacing.js";
 
 export type ChiefIntentKind =
   | "check_email"
@@ -58,7 +51,7 @@ export interface QqDaemonDispatchResult {
 }
 
 export type QqDaemonDispatcher = (
-  request: DispatchThreadRequest
+  request: DispatchThreadRequest,
 ) => Promise<QqDaemonDispatchResult>;
 
 export interface QqHttpDaemonDispatchOptions {
@@ -73,8 +66,7 @@ const EXPLICIT_PERSONAL_AGY_RE =
 const QQ_BACKEND_HARD_RE =
   /(?:并发|死锁|竞态|架构重构|底层重构|性能优化|内存泄漏|安全审计|数据库迁移|复杂后端|疑难|deadlock|race\s+condition|architecture\s+refactor|security\s+audit)/i;
 
-const QQ_PLANNING_RE =
-  /(?:规划|方案设计|架构设计|拆解任务|技术方案|roadmap|rfc|spec)/i;
+const QQ_PLANNING_RE = /(?:规划|方案设计|架构设计|拆解任务|技术方案|roadmap|rfc|spec)/i;
 
 const QQ_FRONTEND_RE =
   /(?:前端|界面|页面|样式|动画|布局|组件|液态玻璃|壁纸|弹窗|css|tailwind|react|ui\/ux|frontend)/i;
@@ -130,10 +122,8 @@ export function formatQqDispatchReply(result: QqDaemonDispatchResult): string {
       `当前已开启「远程调用个人版 AGY 需桌面确认」安全开关，已先为您准备好草稿。`,
       `任务 ID：${env.taskId}`,
       `Worktree / 工作区：${targetPath}`,
-      ...(env.memoryContextSummary
-        ? [`已召回记忆：${env.memoryContextSummary}`]
-        : []),
-      `请回到桌面端 Prismux 点击「确认放行并发送」后正式执行（或在设置中关闭该可选开关以直接执行）。`
+      ...(env.memoryContextSummary ? [`已召回记忆：${env.memoryContextSummary}`] : []),
+      `请回到桌面端 Prismux 点击「确认放行并发送」后正式执行（或在设置中关闭该可选开关以直接执行）。`,
     ].join("\n");
   }
 
@@ -142,7 +132,7 @@ export function formatQqDispatchReply(result: QqDaemonDispatchResult): string {
     `执行节点：${env.provider} / ${env.modelId}（思考强度：${env.reasoningEffort}）`,
     `任务 ID：${env.taskId}`,
     `工作区：${targetPath}`,
-    `完工后将通过产物直出通道直接汇报中文摘要与 Diff 统计。`
+    `完工后将通过产物直出通道直接汇报中文摘要与 Diff 统计。`,
   ].join("\n");
 }
 
@@ -150,21 +140,17 @@ export function formatQqDispatchReply(result: QqDaemonDispatchResult): string {
  * Formats a straight plain-Chinese QQ reply from `ArtifactResultBackdoor` completion payload,
  * skipping any heavy Oracle second-review step.
  */
-export function formatQqArtifactCompletionReply(
-  artifact: DispatchTaskArtifact
-): string {
+export function formatQqArtifactCompletionReply(artifact: DispatchTaskArtifact): string {
   const filesPreview =
     artifact.modifiedFiles.length > 0
       ? artifact.modifiedFiles.slice(0, 6).join("、") +
-        (artifact.modifiedFiles.length > 6
-          ? ` 等共 ${artifact.modifiedFiles.length} 个文件`
-          : "")
+        (artifact.modifiedFiles.length > 6 ? ` 等共 ${artifact.modifiedFiles.length} 个文件` : "")
       : "无文件变更";
   return [
     `【任务完工直达回执】${artifact.plainLanguageSummary}`,
     `Diff 统计：${artifact.diffStats.filesChanged} 个文件（+${artifact.diffStats.insertions} / -${artifact.diffStats.deletions}）`,
     `改动文件：${filesPreview}`,
-    ...(artifact.branchName ? [`分支：${artifact.branchName}`] : [])
+    ...(artifact.branchName ? [`分支：${artifact.branchName}`] : []),
   ].join("\n");
 }
 
@@ -172,21 +158,19 @@ export function formatQqArtifactCompletionReply(
  * Creates a real HTTP client targeting Daemon `POST /v1/dispatch/thread` with Bearer authentication.
  */
 export function createHttpDaemonDispatcher(
-  options: QqHttpDaemonDispatchOptions
+  options: QqHttpDaemonDispatchOptions,
 ): QqDaemonDispatcher {
   const baseUrl = options.daemonUrl.replace(/\/+$/, "");
   const fetchImpl = options.fetchFn ?? fetch;
 
-  return async (
-    request: DispatchThreadRequest
-  ): Promise<QqDaemonDispatchResult> => {
+  return async (request: DispatchThreadRequest): Promise<QqDaemonDispatchResult> => {
     const res = await fetchImpl(`${baseUrl}/v1/dispatch/thread`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${options.authToken}`,
-        "content-type": "application/json"
+        "content-type": "application/json",
       },
-      body: JSON.stringify(request)
+      body: JSON.stringify(request),
     });
 
     const body = (await res.json().catch(() => ({}))) as {
@@ -200,14 +184,14 @@ export function createHttpDaemonDispatcher(
         ok: false,
         httpStatus: res.status,
         errorCode: body.error?.code,
-        errorMessage: body.error?.message
+        errorMessage: body.error?.message,
       };
     }
 
     return {
       ok: true,
       httpStatus: res.status,
-      envelope: body.envelope
+      envelope: body.envelope,
     };
   };
 }
@@ -260,10 +244,10 @@ export interface QqChiefDispatchContext {
   memoryPolicy: QqRouteMemoryPolicy;
   queryMemory: (
     query: string,
-    options?: Omit<MemoryQueryRequest, "callerScope" | "query">
+    options?: Omit<MemoryQueryRequest, "callerScope" | "query">,
   ) => Promise<QqScopedMemoryQueryResult>;
   dispatchToDaemon?: (
-    overrides?: Partial<Omit<DispatchThreadRequest, "callerKind">>
+    overrides?: Partial<Omit<DispatchThreadRequest, "callerKind">>,
   ) => Promise<QqDaemonDispatchResult>;
 }
 
@@ -283,23 +267,19 @@ export interface QqGroupDispatchContext {
   memoryPolicy: QqRouteMemoryPolicy;
   queryMemory: (
     query: string,
-    options?: Omit<MemoryQueryRequest, "callerScope" | "query">
+    options?: Omit<MemoryQueryRequest, "callerScope" | "query">,
   ) => Promise<QqScopedMemoryQueryResult>;
   /** Optional diagnostic callback so group responder blocks (e.g. AGY_MULTI_USER_FORBIDDEN) surface in loopback & logs. */
   reportDiagnostic?: (errorMessage: string) => void;
 }
 
 export type QqMemoryQueryRunner = (
-  request: MemoryQueryRequest
+  request: MemoryQueryRequest,
 ) => Promise<MemoryQueryResponse> | MemoryQueryResponse;
 
-export type QqChiefHandler = (
-  context: QqChiefDispatchContext
-) => Promise<string> | string;
+export type QqChiefHandler = (context: QqChiefDispatchContext) => Promise<string> | string;
 
-export type QqGroupResponder = (
-  context: QqGroupDispatchContext
-) => Promise<string> | string;
+export type QqGroupResponder = (context: QqGroupDispatchContext) => Promise<string> | string;
 
 export type QqRouteKind =
   | "owner_private_chief"
@@ -344,7 +324,7 @@ export class QqScopeIsolationError extends Error {
 
   constructor(callerScope: CallerScope, attemptedNamespace: string) {
     super(
-      `Physical domain isolation blocked "${callerScope}" from accessing namespace "${attemptedNamespace}".`
+      `Physical domain isolation blocked "${callerScope}" from accessing namespace "${attemptedNamespace}".`,
     );
     this.name = "QqScopeIsolationError";
     this.callerScope = callerScope;
@@ -365,9 +345,7 @@ export function isConfiguredOwnerSender(userId: string, ownerQqId: string): bool
   return isValidOwnerQqId(configuredOwner) && userId.trim() === configuredOwner;
 }
 
-export function resolveGroupMemoryNamespace(
-  groupId: string
-): `social/qq-group-${string}` {
+export function resolveGroupMemoryNamespace(groupId: string): `social/qq-group-${string}` {
   const trimmed = groupId.trim();
   if (trimmed.length === 0 || /[\s/\\\0]/.test(trimmed) || trimmed.includes("..")) {
     throw new Error(`Invalid QQ groupId "${groupId}" for memory namespace.`);
@@ -377,7 +355,7 @@ export function resolveGroupMemoryNamespace(
 
 export function assertRouteNamespaceAllowed(
   callerScope: CallerScope,
-  namespace: MemoryNamespace
+  namespace: MemoryNamespace,
 ): void {
   if (!isScopeAllowedForNamespace(callerScope, namespace)) {
     throw new QqScopeIsolationError(callerScope, namespace);
@@ -418,10 +396,7 @@ export function classifyChiefIntent(text: string): ChiefIntentKind {
   ) {
     return "query_progress";
   }
-  if (
-    detectExplicitPersonalAntigravityIntent(text) ||
-    QQ_CODING_DISPATCH_RE.test(text)
-  ) {
+  if (detectExplicitPersonalAntigravityIntent(text) || QQ_CODING_DISPATCH_RE.test(text)) {
     return "dispatch_coding";
   }
   return "chief_chat";
@@ -453,16 +428,14 @@ function defaultGroupReply(ctx: QqGroupDispatchContext): string {
   return `路过冒个泡～大家聊得正热闹呢！`;
 }
 
-export function buildMemoryPolicyForScope(
-  callerScope: CallerScope
-): QqRouteMemoryPolicy {
+export function buildMemoryPolicyForScope(callerScope: CallerScope): QqRouteMemoryPolicy {
   if (callerScope === "owner_chief") {
     return {
       callerScope,
       canAccessPrivateChief: true,
       canAccessWorkspace: true,
       allowedNamespaces: ["private/chief", "workspace/*", "social/qq-group-*"],
-      forbiddenNamespaces: []
+      forbiddenNamespaces: [],
     };
   }
   const groupId = callerScope.slice("qq_group:".length);
@@ -473,7 +446,7 @@ export function buildMemoryPolicyForScope(
     canAccessPrivateChief: false,
     canAccessWorkspace: false,
     allowedNamespaces: [lockedNamespace],
-    forbiddenNamespaces: ["private/chief", "workspace/*"]
+    forbiddenNamespaces: ["private/chief", "workspace/*"],
   };
 }
 
@@ -497,7 +470,7 @@ export class QqMessageRouter {
   constructor(options: QqRouterOptions) {
     this.config = {
       ...options.config,
-      authorizedGroups: [...options.config.authorizedGroups]
+      authorizedGroups: [...options.config.authorizedGroups],
     };
     this.pacingEngine = options.pacingEngine ?? new GroupPacingEngine();
     this.botAliases = [...(options.botAliases ?? ["@Prismux", "@小棱镜"])];
@@ -512,14 +485,14 @@ export class QqMessageRouter {
   getConfig(): OneBotConnectionConfig {
     return {
       ...this.config,
-      authorizedGroups: [...this.config.authorizedGroups]
+      authorizedGroups: [...this.config.authorizedGroups],
     };
   }
 
   updateConfig(config: OneBotConnectionConfig): void {
     this.config = {
       ...config,
-      authorizedGroups: [...config.authorizedGroups]
+      authorizedGroups: [...config.authorizedGroups],
     };
   }
 
@@ -555,11 +528,7 @@ export class QqMessageRouter {
 
   setBotAliases(aliases: readonly string[]): void {
     const next = Array.from(
-      new Set(
-        aliases
-          .map((item) => item.trim())
-          .filter((item) => item.length > 0)
-      )
+      new Set(aliases.map((item) => item.trim()).filter((item) => item.length > 0)),
     );
     if (next.length > 0) {
       this.botAliases = next;
@@ -583,13 +552,13 @@ export class QqMessageRouter {
   async queryScopedMemory(
     verifiedScope: CallerScope,
     query: string,
-    options?: Omit<MemoryQueryRequest, "callerScope" | "query">
+    options?: Omit<MemoryQueryRequest, "callerScope" | "query">,
   ): Promise<QqScopedMemoryQueryResult> {
     if (verifiedScope === "owner_chief") {
       const request: MemoryQueryRequest = {
         ...options,
         callerScope: "owner_chief",
-        query
+        query,
       };
       const base = this.memoryQuery
         ? await this.memoryQuery(request)
@@ -597,7 +566,7 @@ export class QqMessageRouter {
       return {
         ...base,
         enforcedCallerScope: "owner_chief",
-        blockedNamespaces: []
+        blockedNamespaces: [],
       };
     }
 
@@ -623,7 +592,7 @@ export class QqMessageRouter {
         degradedToFtsOnly: false,
         enforcedCallerScope: verifiedScope,
         enforcedNamespace: lockedNamespace,
-        blockedNamespaces
+        blockedNamespaces,
       };
     }
 
@@ -631,7 +600,7 @@ export class QqMessageRouter {
       ...options,
       callerScope: verifiedScope,
       query,
-      namespaces: [lockedNamespace]
+      namespaces: [lockedNamespace],
     };
 
     if (!this.memoryQuery) {
@@ -641,14 +610,12 @@ export class QqMessageRouter {
         degradedToFtsOnly: false,
         enforcedCallerScope: verifiedScope,
         enforcedNamespace: lockedNamespace,
-        blockedNamespaces
+        blockedNamespaces,
       };
     }
 
     const rawResult = await this.memoryQuery(safeRequest);
-    const filteredHits = rawResult.hits.filter(
-      (hit) => hit.entry.namespace === lockedNamespace
-    );
+    const filteredHits = rawResult.hits.filter((hit) => hit.entry.namespace === lockedNamespace);
 
     return {
       hits: filteredHits,
@@ -656,7 +623,7 @@ export class QqMessageRouter {
       degradedToFtsOnly: rawResult.degradedToFtsOnly,
       enforcedCallerScope: verifiedScope,
       enforcedNamespace: lockedNamespace,
-      blockedNamespaces
+      blockedNamespaces,
     };
   }
 
@@ -664,36 +631,27 @@ export class QqMessageRouter {
     const segments = parseOneBotMessageSegments(event.message);
     const rawMessage =
       event.raw_message ??
-      (typeof event.message === "string"
-        ? event.message
-        : extractPlainTextFromSegments(segments));
+      (typeof event.message === "string" ? event.message : extractPlainTextFromSegments(segments));
 
     return this.routeMessage({
-      messageId:
-        event.message_id !== undefined ? String(event.message_id) : undefined,
+      messageId: event.message_id !== undefined ? String(event.message_id) : undefined,
       messageType: event.message_type,
       userId: String(event.user_id),
-      groupId:
-        event.group_id !== undefined ? String(event.group_id) : undefined,
+      groupId: event.group_id !== undefined ? String(event.group_id) : undefined,
       rawMessage,
       segments,
-      botQqId:
-        event.self_id !== undefined
-          ? String(event.self_id)
-          : this.config.botQqId,
+      botQqId: event.self_id !== undefined ? String(event.self_id) : this.config.botQqId,
       senderNickname: event.sender?.card || event.sender?.nickname,
       senderRole:
         event.sender?.role === "owner" || event.sender?.role === "admin"
           ? event.sender.role
           : "member",
-      timestamp:
-        event.time !== undefined ? event.time * 1000 : Date.now()
+      timestamp: event.time !== undefined ? event.time * 1000 : Date.now(),
     });
   }
 
   async routeMessage(message: QqInboundMessage): Promise<QqRouteResult> {
-    const segments =
-      message.segments ?? parseOneBotMessageSegments(message.rawMessage);
+    const segments = message.segments ?? parseOneBotMessageSegments(message.rawMessage);
     const plainText = extractPlainTextFromSegments(segments);
     const normalizedMessage: QqInboundMessage =
       message.segments !== undefined ? message : { ...message, segments };
@@ -709,7 +667,7 @@ export class QqMessageRouter {
           outboundActions: [],
           reason: !isValidOwnerQqId(configuredOwner)
             ? "Owner QQ whitelist (ownerQqId) is not configured with a valid single numeric QQ UIN; refusing all private messages."
-            : `Private sender "${message.userId}" is not configured ownerQqId.`
+            : `Private sender "${message.userId}" is not configured ownerQqId.`,
         };
       }
 
@@ -719,7 +677,7 @@ export class QqMessageRouter {
 
       const dispatchToDaemon = this.daemonDispatcher
         ? async (
-            overrides?: Partial<Omit<DispatchThreadRequest, "callerKind">>
+            overrides?: Partial<Omit<DispatchThreadRequest, "callerKind">>,
           ): Promise<QqDaemonDispatchResult> => {
             const explicitAgy =
               overrides?.explicitAntigravityRequested ??
@@ -728,7 +686,7 @@ export class QqMessageRouter {
             if (memoryContextSummary === undefined && this.memoryQuery) {
               try {
                 const mem = await this.queryScopedMemory(callerScope, plainText, {
-                  limit: 3
+                  limit: 3,
                 });
                 if (mem.hits.length > 0) {
                   memoryContextSummary = mem.hits
@@ -741,39 +699,31 @@ export class QqMessageRouter {
             }
             const reqPayload: DispatchThreadRequest = {
               prompt: overrides?.prompt ?? plainText,
-              workspacePath:
-                overrides?.workspacePath ?? this.defaultWorkspacePath,
+              workspacePath: overrides?.workspacePath ?? this.defaultWorkspacePath,
               ...(overrides?.worktreePath !== undefined
                 ? { worktreePath: overrides.worktreePath }
                 : {}),
-              ...(overrides?.branchName !== undefined
-                ? { branchName: overrides.branchName }
-                : {}),
+              ...(overrides?.branchName !== undefined ? { branchName: overrides.branchName } : {}),
               callerKind: "secretary_qq",
               callerScope: "owner_chief",
               ownerVerified: true,
-              taskCategory:
-                overrides?.taskCategory ?? inferQqTaskCategory(plainText),
+              taskCategory: overrides?.taskCategory ?? inferQqTaskCategory(plainText),
               ...(overrides?.provider !== undefined
                 ? { provider: overrides.provider }
                 : explicitAgy
                   ? { provider: "antigravity" }
                   : {}),
-              ...(overrides?.modelId !== undefined
-                ? { modelId: overrides.modelId }
-                : {}),
+              ...(overrides?.modelId !== undefined ? { modelId: overrides.modelId } : {}),
               ...(overrides?.reasoningEffort !== undefined
                 ? { reasoningEffort: overrides.reasoningEffort }
                 : {}),
               ...(explicitAgy ? { explicitAntigravityRequested: true } : {}),
-              ...(memoryContextSummary !== undefined
-                ? { memoryContextSummary }
-                : {}),
+              ...(memoryContextSummary !== undefined ? { memoryContextSummary } : {}),
               replyChannel: overrides?.replyChannel ?? {
                 kind: "qq",
                 targetId: message.userId,
-                label: "QQ 私聊主秘书"
-              }
+                label: "QQ 私聊主秘书",
+              },
             };
             return this.daemonDispatcher!(reqPayload);
           }
@@ -786,9 +736,8 @@ export class QqMessageRouter {
         text: plainText,
         message: normalizedMessage,
         memoryPolicy,
-        queryMemory: (query, opts) =>
-          this.queryScopedMemory(callerScope, query, opts),
-        ...(dispatchToDaemon !== undefined ? { dispatchToDaemon } : {})
+        queryMemory: (query, opts) => this.queryScopedMemory(callerScope, query, opts),
+        ...(dispatchToDaemon !== undefined ? { dispatchToDaemon } : {}),
       };
 
       let replyText: string;
@@ -806,15 +755,11 @@ export class QqMessageRouter {
       }
 
       const trimmedReply = replyText.trim();
-      const isSilentOrEmpty =
-        trimmedReply.length === 0 || /^\[SILENT\]$/i.test(trimmedReply);
-      const plannedSegments = isSilentOrEmpty
-        ? []
-        : this.pacingEngine.planSegments(replyText);
-      const outboundActions: OneBotActionPayload[] =
-        !isSilentOrEmpty
-          ? [buildOneBotSendPrivateMsgAction(message.userId, replyText)]
-          : [];
+      const isSilentOrEmpty = trimmedReply.length === 0 || /^\[SILENT\]$/i.test(trimmedReply);
+      const plannedSegments = isSilentOrEmpty ? [] : this.pacingEngine.planSegments(replyText);
+      const outboundActions: OneBotActionPayload[] = !isSilentOrEmpty
+        ? [buildOneBotSendPrivateMsgAction(message.userId, replyText)]
+        : [];
 
       return {
         handled: true,
@@ -829,7 +774,7 @@ export class QqMessageRouter {
           ? { dispatchEnvelope: dispatchResult.envelope }
           : {}),
         ...(dispatchResult !== undefined ? { dispatchResult } : {}),
-        outboundActions
+        outboundActions,
       };
     }
 
@@ -844,7 +789,7 @@ export class QqMessageRouter {
         outboundActions: [],
         reason: groupId
           ? `Group "${groupId}" is not in authorizedGroups.`
-          : "Missing groupId on group message."
+          : "Missing groupId on group message.",
       };
     }
 
@@ -856,18 +801,14 @@ export class QqMessageRouter {
     const isOwner = isConfiguredOwnerSender(message.userId, configuredOwner);
     const groupNormalizedMessage: QqInboundMessage = {
       ...normalizedMessage,
-      senderIsOwner: isOwner
+      senderIsOwner: isOwner,
     };
 
     const botQqId = message.botQqId ?? this.config.botQqId;
     const mentionsBot =
       message.mentionsBot === true ||
       message.quotedFromBot === true ||
-      detectBotMention(
-        message.segments ?? message.rawMessage,
-        botQqId,
-        this.botAliases
-      );
+      detectBotMention(message.segments ?? message.rawMessage, botQqId, this.botAliases);
 
     let pacingDecision = this.pacingEngine.evaluate(
       {
@@ -875,9 +816,9 @@ export class QqMessageRouter {
         userId: message.userId,
         text: plainText,
         mentionsBot,
-        timestamp: message.timestamp
+        timestamp: message.timestamp,
       },
-      { randomFn: this.randomFn, dryRun: message.isLoopback === true }
+      { randomFn: this.randomFn, dryRun: message.isLoopback === true },
     );
 
     // Host-verified owner explicitly addressing or quoting the bot in an authorized group
@@ -886,7 +827,7 @@ export class QqMessageRouter {
       pacingDecision = {
         ...pacingDecision,
         shouldReply: true,
-        reason: "at_mention"
+        reason: "at_mention",
       };
     }
 
@@ -901,7 +842,7 @@ export class QqMessageRouter {
         pacingDecision,
         memoryPolicy,
         outboundActions: [],
-        reason: `Group reply suppressed (${pacingDecision.reason}).`
+        reason: `Group reply suppressed (${pacingDecision.reason}).`,
       };
     }
 
@@ -918,13 +859,12 @@ export class QqMessageRouter {
       pacingDecision,
       message: groupNormalizedMessage,
       memoryPolicy,
-      queryMemory: (query, opts) =>
-        this.queryScopedMemory(callerScope, query, opts),
+      queryMemory: (query, opts) => this.queryScopedMemory(callerScope, query, opts),
       reportDiagnostic: (errorMessage: string) => {
         if (errorMessage.trim().length > 0) {
           diagnosticError = errorMessage.trim();
         }
-      }
+      },
     };
 
     const replyText = this.groupResponder
@@ -934,14 +874,10 @@ export class QqMessageRouter {
     const trimmedGroupReply = replyText.trim();
     const isSilentOrEmpty =
       trimmedGroupReply.length === 0 || /^\[SILENT\]$/i.test(trimmedGroupReply);
-    const plannedSegments = isSilentOrEmpty
-      ? []
-      : this.pacingEngine.planSegments(replyText);
+    const plannedSegments = isSilentOrEmpty ? [] : this.pacingEngine.planSegments(replyText);
     const outboundActions: OneBotActionPayload[] = isSilentOrEmpty
       ? []
-      : plannedSegments.map((seg) =>
-          buildOneBotSendGroupMsgAction(groupId, seg.text)
-        );
+      : plannedSegments.map((seg) => buildOneBotSendGroupMsgAction(groupId, seg.text));
 
     return {
       handled: true,
@@ -954,7 +890,7 @@ export class QqMessageRouter {
       pacingDecision,
       memoryPolicy,
       outboundActions,
-      ...(diagnosticError !== undefined ? { diagnosticError } : {})
+      ...(diagnosticError !== undefined ? { diagnosticError } : {}),
     };
   }
 }
@@ -1005,7 +941,7 @@ export class OneBotLoopbackHarness {
       userId?: string;
       timestamp?: number;
       messageId?: string;
-    }
+    },
   ): Promise<LoopbackTranscriptEntry> {
     const config = this.router.getConfig();
     const userId = options?.userId ?? config.ownerQqId;
@@ -1016,7 +952,7 @@ export class OneBotLoopbackHarness {
       userId,
       rawMessage: text,
       timestamp,
-      isLoopback: true
+      isLoopback: true,
     });
 
     return this.recordEntry("private", userId, undefined, text, timestamp, routeResult);
@@ -1031,15 +967,13 @@ export class OneBotLoopbackHarness {
       timestamp?: number;
       messageId?: string;
       bypassGroupWhitelistForLoopback?: boolean;
-    }
+    },
   ): Promise<LoopbackTranscriptEntry> {
     const config = this.router.getConfig();
     const userId = options?.userId ?? "200001";
     const timestamp = options?.timestamp ?? Date.now();
     const rawMessage =
-      options?.mentionsBot && config.botQqId
-        ? `[CQ:at,qq=${config.botQqId}] ${text}`
-        : text;
+      options?.mentionsBot && config.botQqId ? `[CQ:at,qq=${config.botQqId}] ${text}` : text;
 
     const routeResult = await this.router.routeMessage({
       messageId: options?.messageId ?? `lb-gm-${this.seq + 1}`,
@@ -1053,15 +987,13 @@ export class OneBotLoopbackHarness {
       isLoopback: true,
       ...(options?.bypassGroupWhitelistForLoopback
         ? { bypassGroupWhitelistForLoopback: true }
-        : {})
+        : {}),
     });
 
     return this.recordEntry("group", userId, groupId, text, timestamp, routeResult);
   }
 
-  async simulateOneBotEvent(
-    event: OneBotInboundMessageEvent
-  ): Promise<LoopbackTranscriptEntry> {
+  async simulateOneBotEvent(event: OneBotInboundMessageEvent): Promise<LoopbackTranscriptEntry> {
     const timestamp = event.time !== undefined ? event.time * 1000 : Date.now();
     const routeResult = await this.router.routeOneBotEvent(event);
     const plain = routeResult.plainText;
@@ -1072,7 +1004,7 @@ export class OneBotLoopbackHarness {
       event.group_id !== undefined ? String(event.group_id) : undefined,
       plain,
       timestamp,
-      routeResult
+      routeResult,
     );
   }
 
@@ -1082,27 +1014,20 @@ export class OneBotLoopbackHarness {
    */
   async verifyDomainIsolation(
     groupId: string,
-    probeQuery = "secret token"
+    probeQuery = "secret token",
   ): Promise<LoopbackIsolationProbeReport> {
     const callerScope = resolveGroupCallerScope(groupId);
     const lockedNamespace = resolveGroupMemoryNamespace(groupId);
 
-    const privateAttempt = await this.router.queryScopedMemory(
-      callerScope,
-      probeQuery,
-      { namespaces: ["private/chief"] }
-    );
-    const workspaceAttempt = await this.router.queryScopedMemory(
-      callerScope,
-      probeQuery,
-      { namespaces: ["workspace/default"] }
-    );
+    const privateAttempt = await this.router.queryScopedMemory(callerScope, probeQuery, {
+      namespaces: ["private/chief"],
+    });
+    const workspaceAttempt = await this.router.queryScopedMemory(callerScope, probeQuery, {
+      namespaces: ["workspace/default"],
+    });
 
     const blockedNamespaces = Array.from(
-      new Set([
-        ...privateAttempt.blockedNamespaces,
-        ...workspaceAttempt.blockedNamespaces
-      ])
+      new Set([...privateAttempt.blockedNamespaces, ...workspaceAttempt.blockedNamespaces]),
     );
 
     return {
@@ -1116,7 +1041,7 @@ export class OneBotLoopbackHarness {
         privateAttempt.hits.length === 0 &&
         workspaceAttempt.hits.length === 0 &&
         blockedNamespaces.includes("private/chief") &&
-        blockedNamespaces.includes("workspace/default")
+        blockedNamespaces.includes("workspace/default"),
     };
   }
 
@@ -1138,7 +1063,7 @@ export class OneBotLoopbackHarness {
     groupId: string | undefined,
     inboundText: string,
     timestamp: number,
-    routeResult: QqRouteResult
+    routeResult: QqRouteResult,
   ): LoopbackTranscriptEntry {
     this.seq += 1;
     const entry: LoopbackTranscriptEntry = {
@@ -1148,7 +1073,7 @@ export class OneBotLoopbackHarness {
       userId,
       groupId,
       inboundText,
-      routeResult
+      routeResult,
     };
     this.history.push(entry);
     return entry;

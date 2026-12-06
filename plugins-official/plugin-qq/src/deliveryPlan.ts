@@ -83,12 +83,10 @@ const THINKING_BLOCK_RE = /<(?:thinking|thought)>[\s\S]*?<\/(?:thinking|thought)
 const CONTROL_TOKEN_RE = /\[(?:SILENT|REPLY|POKE|AT:[^\]]*|REACT:[^\]]*|STICKER:[^\]]*)\]/gi;
 const FORWARD_BLOCK_RE = /<<<FORWARD(?::([^>\r\n]+))?>>>([\s\S]*?)<<<END_FORWARD>>>/gi;
 const FORWARD_NODE_SPLIT_RE = /(?:^|\n)\s*<<<NODE(?::([^>\r\n]+))?>>>\s*(?:\n|$)/gi;
-const CARD_OR_HTML_BLOCK_RE =
-  /<<<(HTML_CARD|CARD)>>>([\s\S]*?)<<<END_\1>>>/gi;
+const CARD_OR_HTML_BLOCK_RE = /<<<(HTML_CARD|CARD)>>>([\s\S]*?)<<<END_\1>>>/gi;
 const MSG_SPLIT_RE = /(?:^|\r?\n)\s*<<<MSG>>>\s*(?:\r?\n|$)/gi;
 
-const SECTION_HEADING_LINE_RE =
-  /^(?:#{1,6}\s+.+|(?:\*\*)?\d{1,2}\s*[.、]\s*[^\s].+)$/;
+const SECTION_HEADING_LINE_RE = /^(?:#{1,6}\s+.+|(?:\*\*)?\d{1,2}\s*[.、]\s*[^\s].+)$/;
 const BULLET_LINE_RE = /^\s*[-*•·]\s+.+$/;
 const KV_SPEC_LINE_RE =
   /^\s*(?:[-*•·]\s+)?(?:\*\*)?[A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff\s/+-]{0,20}(?:\*\*)?\s*[：:]\s*\S+/;
@@ -112,7 +110,7 @@ function computeBubbleDelay(
   textSample: string,
   charCount: number,
   index: number,
-  options?: BuildQqDeliveryPlanOptions
+  options?: BuildQqDeliveryPlanOptions,
 ): number {
   const base = Math.max(40, Math.floor(options?.baseTypingDelayMs ?? 360));
   const perChar = Math.max(4, Math.floor(options?.perCharDelayMs ?? 24));
@@ -126,9 +124,14 @@ function computeBubbleDelay(
     hash = Math.imul(hash ^ textSample.charCodeAt(i), 16777619);
   }
   const rhythmMultiplier = 0.84 + ((hash >>> 0) % 35) / 100; // 0.84..1.18
-  const punctuationPause =
-    /[…？?]$/.test(textSample) ? 140 : ROLEPLAY_ACTION_LINE_RE.test(textSample) ? 100 : 0;
-  const raw = Math.round((base + Math.min(charCount, 84) * perChar + punctuationPause) * rhythmMultiplier);
+  const punctuationPause = /[…？?]$/.test(textSample)
+    ? 140
+    : ROLEPLAY_ACTION_LINE_RE.test(textSample)
+      ? 100
+      : 0;
+  const raw = Math.round(
+    (base + Math.min(charCount, 84) * perChar + punctuationPause) * rhythmMultiplier,
+  );
   return Math.max(Math.round(base * 0.65), Math.min(maxDelay, raw));
 }
 
@@ -162,10 +165,7 @@ function htmlToPlainFallback(rawHtml: string): string {
  * Infers a tailored report card title (e.g. hardware specs vs workspace status vs engineering update)
  * while preserving the user's configured secretary prefix (`主秘书「区区」`).
  */
-export function inferReportCardTitle(
-  markdown: string,
-  defaultTitle?: string
-): string | undefined {
+export function inferReportCardTitle(markdown: string, defaultTitle?: string): string | undefined {
   const base = defaultTitle?.trim();
   const prefixMatch = base ? /^(主秘书「[^」]+」)/.exec(base) : null;
   const prefix = prefixMatch ? prefixMatch[1]! : base ? base.split("·")[0]!.trim() : "";
@@ -193,21 +193,15 @@ export function inferReportCardTitle(
  */
 function splitSentencesOutsideEnclosures(paragraph: string): string[] {
   const protectedTokens: string[] = [];
-  const masked = paragraph.replace(
-    PROTECTED_PROSE_UNIT_RE,
-    (match) => {
-      const tokenId = `__PMX_UNIT_${protectedTokens.length}__`;
-      protectedTokens.push(match);
-      return tokenId;
-    }
-  );
+  const masked = paragraph.replace(PROTECTED_PROSE_UNIT_RE, (match) => {
+    const tokenId = `__PMX_UNIT_${protectedTokens.length}__`;
+    protectedTokens.push(match);
+    return tokenId;
+  });
   const restore = (s: string): string =>
     s.replace(/__PMX_UNIT_(\d+)__/g, (_m, idxStr: string) => protectedTokens[Number(idxStr)] ?? "");
 
-  const splitPass = (
-    input: string,
-    allowSoftMoodOrCommaBreaks: boolean
-  ): string[] => {
+  const splitPass = (input: string, allowSoftMoodOrCommaBreaks: boolean): string[] => {
     const out: string[] = [];
     let buf = "";
     let parenDepth = 0;
@@ -255,23 +249,17 @@ function splitSentencesOutsideEnclosures(paragraph: string): string[] {
         const isCjkTerminator =
           ch === "。" || ch === "！" || ch === "？" || ch === "～" || ch === "~" || ch === "…";
         const isAsciiTerminator =
-          (ch === "!" || ch === "?" || ch === ".") &&
-          (nextCh === undefined || /\s/.test(nextCh));
+          (ch === "!" || ch === "?" || ch === ".") && (nextCh === undefined || /\s/.test(nextCh));
         const isSoftClausePause =
           allowSoftMoodOrCommaBreaks &&
           buf.length >= 22 &&
           (ch === "；" ||
             ch === ";" ||
             ch === "，" ||
-            (/[吧呢呀啦嘛哦哈啊]/.test(ch) &&
-              nextCh !== undefined &&
-              /[\s、，,]/.test(nextCh)));
+            (/[吧呢呀啦嘛哦哈啊]/.test(ch) && nextCh !== undefined && /[\s、，,]/.test(nextCh)));
 
         if (isCjkTerminator || isAsciiTerminator || isSoftClausePause) {
-          while (
-            i + 1 < input.length &&
-            /[。！？!?～~…，,；;）)」』”"\]】]/.test(input[i + 1]!)
-          ) {
+          while (i + 1 < input.length && /[。！？!?～~…，,；;）)」』”"\]】]/.test(input[i + 1]!)) {
             i += 1;
             buf += input[i]!;
           }
@@ -320,9 +308,14 @@ function packSentencesNaturally(sentences: ReadonlyArray<string>): string[] {
     const isTinyTail =
       KAOMOJI_ONLY_RE.test(trimmed) ||
       (trimmed.length <= 12 && /^(?:呼噜|呜|唔|嗯|哎|呀|啦|喵|晚安|早安|好的|收到)/.test(trimmed));
-    if (isTinyTail && cohesive.length > 0 && cohesive[cohesive.length - 1]!.length + trimmed.length <= MAX_BUBBLE_CHARS) {
+    if (
+      isTinyTail &&
+      cohesive.length > 0 &&
+      cohesive[cohesive.length - 1]!.length + trimmed.length <= MAX_BUBBLE_CHARS
+    ) {
       const prev = cohesive[cohesive.length - 1]!;
-      const sep = /[a-zA-Z0-9~～!！?？。…]$/.test(prev) && !/^[~～!！?？。…]/.test(trimmed) ? " " : "";
+      const sep =
+        /[a-zA-Z0-9~～!！?？。…]$/.test(prev) && !/^[~～!！?？。…]/.test(trimmed) ? " " : "";
       cohesive[cohesive.length - 1] = `${prev}${sep}${trimmed}`;
     } else {
       cohesive.push(trimmed);
@@ -370,7 +363,8 @@ function balanceAutoBubbles(bubbles: ReadonlyArray<string>, maxBubbles: number):
     for (let i = 0; i < result.length - 1; i += 1) {
       const a = result[i]!;
       const b = result[i + 1]!;
-      const actionPenalty = ROLEPLAY_ACTION_LINE_RE.test(a) || ROLEPLAY_ACTION_LINE_RE.test(b) ? 60 : 0;
+      const actionPenalty =
+        ROLEPLAY_ACTION_LINE_RE.test(a) || ROLEPLAY_ACTION_LINE_RE.test(b) ? 60 : 0;
       const score = a.length + b.length + actionPenalty;
       if (score < bestScore) {
         bestScore = score;
@@ -420,7 +414,7 @@ function splitConversationalIntro(introText: string, stripMarkdown: boolean): st
  * cleanly separates its conversational lead-in from the card body.
  */
 export function detectImplicitStructuredReport(
-  rawText: string
+  rawText: string,
 ): { readonly intro: string; readonly reportMarkdown: string } | null {
   const normalized = rawText.replace(/\r\n/g, "\n").trim();
   if (normalized.length < 85) return null;
@@ -498,7 +492,7 @@ export function detectImplicitStructuredReport(
  */
 function splitConversationalBlock(
   rawBlock: string,
-  options?: BuildQqDeliveryPlanOptions
+  options?: BuildQqDeliveryPlanOptions,
 ): string[] {
   const stripMd = options?.stripMarkdown !== false;
   const allowMulti = options?.enableMultiSegment !== false;
@@ -549,7 +543,10 @@ function splitConversationalBlock(
       continue;
     }
     // Check if the paragraph starts with a standalone `*action*` line followed by dialogue on next line
-    const lines = para.split("\n").map((l) => l.trim()).filter(Boolean);
+    const lines = para
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
     const subBlocks: string[] = [];
     let proseAccum: string[] = [];
     for (const line of lines) {
@@ -618,10 +615,7 @@ function splitConversationalBlock(
     }
 
     if (isTinyFragment) {
-      if (
-        merged.length > 0 &&
-        !ROLEPLAY_ACTION_LINE_RE.test(merged[merged.length - 1]!)
-      ) {
+      if (merged.length > 0 && !ROLEPLAY_ACTION_LINE_RE.test(merged[merged.length - 1]!)) {
         const prev = merged[merged.length - 1]!;
         merged[merged.length - 1] = `${prev}${KAOMOJI_ONLY_RE.test(bubble) ? " " : "\n"}${bubble}`;
       } else {
@@ -651,7 +645,7 @@ const IMAGE_ATTACHMENT_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
 function parseExplicitForwardBlock(
   rawBody: string,
   title: string,
-  options?: BuildQqDeliveryPlanOptions
+  options?: BuildQqDeliveryPlanOptions,
 ): { forwardItem: Extract<RawDeliveryItem, { kind: "forward" }>; nonImageAttachments: string[] } {
   const defaultSender = options?.defaultSenderName?.trim() || "主秘书";
   const allowAttach = options?.enableAttachments === true;
@@ -690,7 +684,11 @@ function parseExplicitForwardBlock(
           if (tagKind === "HTML_CARD") {
             nodes.push({ senderName, htmlCard: inner, title });
           } else {
-            nodes.push({ senderName, reportCardMarkdown: sanitizeInternalPrismuxLinks(inner), title });
+            nodes.push({
+              senderName,
+              reportCardMarkdown: sanitizeInternalPrismuxLinks(inner),
+              title,
+            });
           }
         }
         cursor = m.index + m[0].length;
@@ -719,7 +717,7 @@ function parseExplicitForwardBlock(
     nodeMatches.push({
       index: nm.index,
       end: nm.index + nm[0].length,
-      sender: nm[1]?.trim() || undefined
+      sender: nm[1]?.trim() || undefined,
     });
   }
 
@@ -736,8 +734,14 @@ function parseExplicitForwardBlock(
     }
   } else {
     const parts = rawBody.includes(QQ_MSG_SPLIT_TOKEN)
-      ? rawBody.split(MSG_SPLIT_RE).map((p) => p.trim()).filter(Boolean)
-      : rawBody.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+      ? rawBody
+          .split(MSG_SPLIT_RE)
+          .map((p) => p.trim())
+          .filter(Boolean)
+      : rawBody
+          .split(/\n{2,}/)
+          .map((p) => p.trim())
+          .filter(Boolean);
     for (const part of parts) {
       pushNodeBody(defaultSender, part);
     }
@@ -749,13 +753,15 @@ function parseExplicitForwardBlock(
 
   const plainFallback = [
     `【${title}】`,
-    ...nodes.map((n) => {
-      if (n.text) return n.text;
-      if (n.reportCardMarkdown) return cleanTextBubble(n.reportCardMarkdown, true);
-      if (n.htmlCard) return htmlToPlainFallback(n.htmlCard);
-      if (n.attachmentPath) return `[图片附件]`;
-      return "";
-    }).filter(Boolean)
+    ...nodes
+      .map((n) => {
+        if (n.text) return n.text;
+        if (n.reportCardMarkdown) return cleanTextBubble(n.reportCardMarkdown, true);
+        if (n.htmlCard) return htmlToPlainFallback(n.htmlCard);
+        if (n.attachmentPath) return `[图片附件]`;
+        return "";
+      })
+      .filter(Boolean),
   ].join("\n\n");
 
   return {
@@ -763,9 +769,9 @@ function parseExplicitForwardBlock(
       kind: "forward",
       title,
       nodes,
-      plainFallback
+      plainFallback,
     },
-    nonImageAttachments
+    nonImageAttachments,
   };
 }
 
@@ -790,7 +796,7 @@ function inferAutoForwardTitle(rawText: string, options?: BuildQqDeliveryPlanOpt
 function shouldAutoWrapAsForward(
   items: readonly RawDeliveryItem[],
   rawText: string,
-  options?: BuildQqDeliveryPlanOptions
+  options?: BuildQqDeliveryPlanOptions,
 ): boolean {
   if (items.some((item) => item.kind === "forward")) {
     return false;
@@ -811,7 +817,7 @@ function shouldAutoWrapAsForward(
     (i) =>
       i.kind === "report_card" ||
       i.kind === "html_card" ||
-      (i.kind === "attachment" && IMAGE_ATTACHMENT_EXT_RE.test(i.path))
+      (i.kind === "attachment" && IMAGE_ATTACHMENT_EXT_RE.test(i.path)),
   );
   const totalTextChars = textBubbles.reduce((acc, i) => acc + i.text.length, 0);
 
@@ -835,7 +841,7 @@ function shouldAutoWrapAsForward(
 function packItemsIntoForward(
   items: readonly RawDeliveryItem[],
   rawText: string,
-  options?: BuildQqDeliveryPlanOptions
+  options?: BuildQqDeliveryPlanOptions,
 ): RawDeliveryItem[] {
   const defaultSender = options?.defaultSenderName?.trim() || "主秘书";
   const title = inferAutoForwardTitle(rawText, options);
@@ -853,7 +859,10 @@ function packItemsIntoForward(
       if (part.startsWith("```")) {
         nodes.push({ senderName: `${defaultSender} · 代码`, text: part });
       } else {
-        for (const para of part.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)) {
+        for (const para of part
+          .split(/\n{2,}/)
+          .map((p) => p.trim())
+          .filter(Boolean)) {
           const cleaned = cleanTextBubble(para, options?.stripMarkdown !== false);
           if (cleaned) nodes.push({ senderName: defaultSender, text: cleaned });
         }
@@ -876,13 +885,13 @@ function packItemsIntoForward(
         nodes.push({
           senderName: defaultSender,
           reportCardMarkdown: item.markdown,
-          ...(item.title ? { title: item.title } : {})
+          ...(item.title ? { title: item.title } : {}),
         });
       } else if (item.kind === "html_card") {
         nodes.push({
           senderName: defaultSender,
           htmlCard: item.html,
-          ...(item.title ? { title: item.title } : {})
+          ...(item.title ? { title: item.title } : {}),
         });
       } else if (item.kind === "attachment") {
         if (IMAGE_ATTACHMENT_EXT_RE.test(item.path)) {
@@ -908,7 +917,7 @@ function packItemsIntoForward(
         if (n.attachmentPath) return "[图片附件]";
         return "";
       })
-      .filter(Boolean)
+      .filter(Boolean),
   ].join("\n\n");
 
   return [
@@ -916,9 +925,9 @@ function packItemsIntoForward(
       kind: "forward",
       title,
       nodes,
-      plainFallback
+      plainFallback,
     },
-    ...trailingNonImageFiles
+    ...trailingNonImageFiles,
   ];
 }
 
@@ -930,7 +939,7 @@ function packItemsIntoForward(
  */
 export function buildQqDeliveryPlan(
   rawReply: string,
-  options?: BuildQqDeliveryPlanOptions
+  options?: BuildQqDeliveryPlanOptions,
 ): QqDeliveryItem[] {
   let strippedThinking = rawReply
     .replace(THINKING_BLOCK_RE, "")
@@ -954,7 +963,7 @@ export function buildQqDeliveryPlan(
       if (before.length > 0) {
         const beforePlan = buildQqDeliveryPlan(before, {
           ...options,
-          deliveryMode: "text"
+          deliveryMode: "text",
         });
         for (const sub of beforePlan) {
           if (sub.kind === "text") items.push({ kind: "text", text: sub.text });
@@ -964,14 +973,14 @@ export function buildQqDeliveryPlan(
               kind: "report_card",
               markdown: sub.markdown,
               plainFallback: sub.plainFallback,
-              ...(sub.title ? { title: sub.title } : {})
+              ...(sub.title ? { title: sub.title } : {}),
             });
           } else if (sub.kind === "html_card") {
             items.push({
               kind: "html_card",
               html: sub.html,
               plainFallback: sub.plainFallback,
-              ...(sub.title ? { title: sub.title } : {})
+              ...(sub.title ? { title: sub.title } : {}),
             });
           }
         }
@@ -990,7 +999,7 @@ export function buildQqDeliveryPlan(
     if (after.length > 0) {
       const afterPlan = buildQqDeliveryPlan(after, {
         ...options,
-        deliveryMode: "text"
+        deliveryMode: "text",
       });
       for (const sub of afterPlan) {
         if (sub.kind === "text") items.push({ kind: "text", text: sub.text });
@@ -1000,14 +1009,14 @@ export function buildQqDeliveryPlan(
             kind: "report_card",
             markdown: sub.markdown,
             plainFallback: sub.plainFallback,
-            ...(sub.title ? { title: sub.title } : {})
+            ...(sub.title ? { title: sub.title } : {}),
           });
         } else if (sub.kind === "html_card") {
           items.push({
             kind: "html_card",
             html: sub.html,
             plainFallback: sub.plainFallback,
-            ...(sub.title ? { title: sub.title } : {})
+            ...(sub.title ? { title: sub.title } : {}),
           });
         }
       }
@@ -1057,7 +1066,7 @@ export function buildQqDeliveryPlan(
               kind: "html_card",
               html: body,
               plainFallback: htmlToPlainFallback(body),
-              ...(options?.reportCardTitle ? { title: options.reportCardTitle } : {})
+              ...(options?.reportCardTitle ? { title: options.reportCardTitle } : {}),
             });
           } else {
             const cardMd = sanitizeInternalPrismuxLinks(body).trim();
@@ -1066,7 +1075,7 @@ export function buildQqDeliveryPlan(
               kind: "report_card",
               markdown: cardMd,
               plainFallback: cleanTextBubble(cardMd, true),
-              ...(cardTitle ? { title: cardTitle } : {})
+              ...(cardTitle ? { title: cardTitle } : {}),
             });
           }
         }
@@ -1098,7 +1107,7 @@ export function buildQqDeliveryPlan(
           kind: "report_card",
           markdown: cardMd,
           plainFallback: cleanTextBubble(cardMd, true),
-          ...(cardTitle ? { title: cardTitle } : {})
+          ...(cardTitle ? { title: cardTitle } : {}),
         });
       } else {
         for (const bubble of splitConversationalBlock(strippedThinking, options)) {
@@ -1109,7 +1118,7 @@ export function buildQqDeliveryPlan(
       // Cards disabled: strip any card tags and treat as conversational prose.
       const unwrapped = strippedThinking
         .replace(/<<<HTML_CARD>>>([\s\S]*?)<<<END_HTML_CARD>>>/gi, (_m, inner: string) =>
-          htmlToPlainFallback(inner)
+          htmlToPlainFallback(inner),
         )
         .replace(/<<<(?:END_)?(?:HTML_)?CARD>>>/gi, "");
       for (const bubble of splitConversationalBlock(unwrapped, options)) {
@@ -1143,7 +1152,7 @@ export function buildQqDeliveryPlan(
         title: item.title,
         nodes: item.nodes,
         plainFallback: item.plainFallback,
-        delayMs
+        delayMs,
       };
     }
     if (item.kind === "html_card") {
@@ -1152,7 +1161,7 @@ export function buildQqDeliveryPlan(
         html: item.html,
         plainFallback: item.plainFallback,
         ...(item.title ? { title: item.title } : {}),
-        delayMs
+        delayMs,
       };
     }
     return {
@@ -1160,7 +1169,7 @@ export function buildQqDeliveryPlan(
       markdown: item.markdown,
       plainFallback: item.plainFallback,
       ...(item.title ? { title: item.title } : {}),
-      delayMs
+      delayMs,
     };
   });
 }

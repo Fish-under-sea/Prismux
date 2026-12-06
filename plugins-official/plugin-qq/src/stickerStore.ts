@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { writeFileAtomicSync } from "./version.js";
 
@@ -15,7 +23,7 @@ export const STICKER_EMOTIONS = [
   "confused",
   "tired",
   "agree",
-  "greeting"
+  "greeting",
 ] as const;
 
 export type StickerEmotion = (typeof STICKER_EMOTIONS)[number];
@@ -71,14 +79,14 @@ const ALLOWED_EXT_TO_MIME: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
-  ".webp": "image/webp"
+  ".webp": "image/webp",
 };
 const MIME_TO_EXT: Record<string, string> = {
   "image/png": ".png",
   "image/jpeg": ".jpg",
   "image/jpg": ".jpg",
   "image/gif": ".gif",
-  "image/webp": ".webp"
+  "image/webp": ".webp",
 };
 
 const FOLDER_EMOTION_ALIAS: Record<string, StickerEmotion> = {
@@ -116,7 +124,7 @@ const FOLDER_EMOTION_ALIAS: Record<string, StickerEmotion> = {
   greeting: "greeting",
   打招呼: "greeting",
   早安: "greeting",
-  晚安: "greeting"
+  晚安: "greeting",
 };
 
 /**
@@ -224,7 +232,11 @@ export class StickerLibraryStore {
     return candidate;
   }
 
-  list(filter?: { emotion?: StickerEmotion; scope?: StickerScope; search?: string }): StickerEntry[] {
+  list(filter?: {
+    emotion?: StickerEmotion;
+    scope?: StickerScope;
+    search?: string;
+  }): StickerEntry[] {
     let result = [...this.entries];
     if (filter?.emotion) {
       result = result.filter((e) => e.emotion === filter.emotion);
@@ -240,7 +252,7 @@ export class StickerLibraryStore {
           e.caption.toLowerCase().includes(q) ||
           e.character.toLowerCase().includes(q) ||
           e.emotion.toLowerCase().includes(q) ||
-          e.scenes.some((s) => s.toLowerCase().includes(q))
+          e.scenes.some((s) => s.toLowerCase().includes(q)),
       );
     }
     return result;
@@ -257,7 +269,7 @@ export class StickerLibraryStore {
    */
   selectForCallerScope(
     callerScope: "owner_chief" | `qq_group:${string}`,
-    limit = 24
+    limit = 24,
   ): StickerEntry[] {
     const allowed = this.entries.filter((e) => {
       if (!e.enabled) return false;
@@ -285,7 +297,9 @@ export class StickerLibraryStore {
       .join("\n");
   }
 
-  uploadBase64(input: StickerUploadInput): { ok: true; entry: StickerEntry; deduplicated: boolean } | { ok: false; error: string } {
+  uploadBase64(
+    input: StickerUploadInput,
+  ): { ok: true; entry: StickerEntry; deduplicated: boolean } | { ok: false; error: string } {
     const rawB64 = input.base64Data.trim().replace(/^data:[^;]+;base64,/, "");
     if (!rawB64) {
       return { ok: false, error: "图片数据为空" };
@@ -295,7 +309,10 @@ export class StickerLibraryStore {
       return { ok: false, error: "无效的 Base64 图片内容" };
     }
     if (buffer.length > MAX_STICKER_BYTES) {
-      return { ok: false, error: `表情包体积超过 2 MiB 上限（当前 ${(buffer.length / (1024 * 1024)).toFixed(2)} MiB）` };
+      return {
+        ok: false,
+        error: `表情包体积超过 2 MiB 上限（当前 ${(buffer.length / (1024 * 1024)).toFixed(2)} MiB）`,
+      };
     }
 
     const magicExt = detectImageExtFromMagic(buffer);
@@ -342,7 +359,7 @@ export class StickerLibraryStore {
       enabled: true,
       source: input.source ?? "upload",
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
     };
     this.entries.unshift(entry);
     this.save();
@@ -355,11 +372,17 @@ export class StickerLibraryStore {
    */
   scanLocalFolder(
     folderPath: string,
-    defaults?: { scope?: StickerScope; character?: string; maxImport?: number }
+    defaults?: { scope?: StickerScope; character?: string; maxImport?: number },
   ): { ok: boolean; imported: number; deduplicated: number; skipped: number; error?: string } {
     const absRoot = resolve(folderPath.trim());
     if (!existsSync(absRoot)) {
-      return { ok: false, imported: 0, deduplicated: 0, skipped: 0, error: `目录不存在：${absRoot}` };
+      return {
+        ok: false,
+        imported: 0,
+        deduplicated: 0,
+        skipped: 0,
+        error: `目录不存在：${absRoot}`,
+      };
     }
     const rootStat = statSync(absRoot);
     if (!rootStat.isDirectory()) {
@@ -403,7 +426,7 @@ export class StickerLibraryStore {
             caption: basename(dirent.name, ext),
             character: defaults?.character,
             scope: defaults?.scope ?? "global",
-            source: "upload"
+            source: "upload",
           });
           if (res.ok) {
             if (res.deduplicated) {
@@ -431,7 +454,7 @@ export class StickerLibraryStore {
    */
   importQqFavoriteUrls(
     urls: readonly string[],
-    defaults?: { scope?: StickerScope }
+    defaults?: { scope?: StickerScope },
   ): { imported: number; deduplicated: number } {
     let imported = 0;
     let deduplicated = 0;
@@ -462,7 +485,7 @@ export class StickerLibraryStore {
         source: "qq_favorite",
         remoteUrl: url,
         createdAt: now,
-        updatedAt: now
+        updatedAt: now,
       });
       imported += 1;
     }
@@ -554,7 +577,7 @@ export class StickerLibraryStore {
           (item): item is StickerEntry =>
             typeof item === "object" &&
             item !== null &&
-            typeof (item as StickerEntry).id === "string"
+            typeof (item as StickerEntry).id === "string",
         );
       }
     } catch {

@@ -21,7 +21,10 @@ const STICKER_TOKEN_RE = /\[STICKER:([a-zA-Z0-9_-]{1,64})\]/i;
  * and parses strictly whitelisted control tokens (`[SILENT]`, `[REACT:<id>]`, `[STICKER:<id>]`,
  * `[REPLY]`, `[POKE]`, `[AT:<qq|all>]`).
  */
-export function humanizeReplyText(rawText: string, options?: { stripMarkdown?: boolean }): HumanizedReplyPlan {
+export function humanizeReplyText(
+  rawText: string,
+  options?: { stripMarkdown?: boolean },
+): HumanizedReplyPlan {
   const stripMd = options?.stripMarkdown !== false;
   let working = rawText.replace(THINKING_BLOCK_RE, "").trim();
 
@@ -57,7 +60,7 @@ export function humanizeReplyText(rawText: string, options?: { stripMarkdown?: b
 
     // Unwrap fenced code blocks while keeping short content readable.
     working = working.replace(/```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)```/g, (_m, body: string) =>
-      body.trim()
+      body.trim(),
     );
     // Strip markdown links `[label](url)` -> `label (url)`
     working = working.replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)");
@@ -76,7 +79,7 @@ export function humanizeReplyText(rawText: string, options?: { stripMarkdown?: b
         .split("|")
         .map((c) => c.trim())
         .filter(Boolean)
-        .join(" / ")
+        .join(" / "),
     );
     // Normalize list bullets to concise Chinese middle dot
     working = working.replace(/^\s*[-*]\s+/gm, "· ");
@@ -98,7 +101,7 @@ export function humanizeReplyText(rawText: string, options?: { stripMarkdown?: b
     ...(stickerId ? { stickerId } : {}),
     shouldQuoteReply,
     shouldPoke,
-    ...(atUserId ? { atUserId } : {})
+    ...(atUserId ? { atUserId } : {}),
   };
 }
 
@@ -121,7 +124,7 @@ export const DEFAULT_GROUP_ATMOSPHERE_CONFIG: GroupAtmosphereGuardConfig = {
   quietStart: "01:00",
   quietEnd: "07:30",
   allowMentionDuringQuietHours: true,
-  botQqBlacklist: []
+  botQqBlacklist: [],
 };
 
 function parseHmToMinutes(hm: string, fallback: number): number {
@@ -159,14 +162,16 @@ export class GroupAtmosphereGuard {
     this.config = {
       ...DEFAULT_GROUP_ATMOSPHERE_CONFIG,
       ...config,
-      botQqBlacklist: [...(config?.botQqBlacklist ?? DEFAULT_GROUP_ATMOSPHERE_CONFIG.botQqBlacklist)]
+      botQqBlacklist: [
+        ...(config?.botQqBlacklist ?? DEFAULT_GROUP_ATMOSPHERE_CONFIG.botQqBlacklist),
+      ],
     };
   }
 
   getConfig(): GroupAtmosphereGuardConfig {
     return {
       ...this.config,
-      botQqBlacklist: [...this.config.botQqBlacklist]
+      botQqBlacklist: [...this.config.botQqBlacklist],
     };
   }
 
@@ -181,7 +186,7 @@ export class GroupAtmosphereGuard {
       botQqBlacklist:
         patch.botQqBlacklist !== undefined
           ? Array.from(new Set(patch.botQqBlacklist.map((id) => id.trim()).filter(Boolean)))
-          : [...this.config.botQqBlacklist]
+          : [...this.config.botQqBlacklist],
     };
   }
 
@@ -235,7 +240,7 @@ export const DEFAULT_ANTI_RISK_LIMITS: AntiRiskRateLimits = {
   pokesPerTwoMinutes: 1,
   stickersPerThreeMinutes: 1,
   consecutiveErrorThreshold: 3,
-  circuitBreakerCooldownMs: 30 * 60_000
+  circuitBreakerCooldownMs: 30 * 60_000,
 };
 
 export interface CircuitBreakerStatus {
@@ -274,16 +279,20 @@ export class AntiRiskRateLimiter {
       consecutiveErrors: this.consecutiveErrors,
       openedAt: this.breakerOpenedAt,
       resumeAt: this.breakerResumeAt,
-      lastError: this.lastError
+      lastError: this.lastError,
     };
   }
 
-  tryConsume(groupId: string, kind: RateLimitKind, now = Date.now()): { allowed: boolean; reason?: string } {
+  tryConsume(
+    groupId: string,
+    kind: RateLimitKind,
+    now = Date.now(),
+  ): { allowed: boolean; reason?: string } {
     const breaker = this.getCircuitBreakerStatus(now);
     if (breaker.open) {
       return {
         allowed: false,
-        reason: `风控熔断器已触发，将于 ${new Date(breaker.resumeAt!).toLocaleTimeString()} 后自动恢复（可手动复位）。`
+        reason: `风控熔断器已触发，将于 ${new Date(breaker.resumeAt!).toLocaleTimeString()} 后自动恢复（可手动复位）。`,
       };
     }
 
@@ -295,7 +304,7 @@ export class AntiRiskRateLimiter {
       this.buckets.set(key, timestamps);
       return {
         allowed: false,
-        reason: `群 ${groupId} 触发 ${kind} 频控（${limit} 次 / ${Math.round(windowMs / 1000)}s）。`
+        reason: `群 ${groupId} 触发 ${kind} 频控（${limit} 次 / ${Math.round(windowMs / 1000)}s）。`,
       };
     }
     timestamps.push(now);

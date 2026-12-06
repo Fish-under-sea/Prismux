@@ -12,7 +12,7 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
-  statSync
+  statSync,
 } from "node:fs";
 import { open as openFileHandle } from "node:fs/promises";
 import * as http from "node:http";
@@ -25,7 +25,7 @@ import {
   NERONET_VERSION,
   type NeroNetAssetPlatform,
   type NeroNetInstallProgress,
-  type NeroNetReleaseAssetSpec
+  type NeroNetReleaseAssetSpec,
 } from "./types.js";
 import type { QqLogRingBuffer } from "./logRingBuffer.js";
 import { PLUGIN_QQ_USER_AGENT } from "../version.js";
@@ -35,7 +35,7 @@ const execFileAsync = promisify(execFile);
 const GITHUB_PROXY_PREFIXES = [
   "https://ghfast.top/",
   "https://wget.la/",
-  "https://gh.dpik.top/"
+  "https://gh.dpik.top/",
 ] as const;
 
 const MULTI_SEGMENT_MIN_BYTES = 2 * 1024 * 1024;
@@ -143,7 +143,7 @@ async function probeRangeWithGet(
   url: string,
   timeoutMs = 10_000,
   maxRedirects = 8,
-  agent?: http.Agent
+  agent?: http.Agent,
 ): Promise<HttpProbeResult> {
   return new Promise<HttpProbeResult>((resolveProbe, rejectProbe) => {
     const go = (currentUrl: string, redirectsLeft: number): void => {
@@ -154,14 +154,14 @@ async function probeRangeWithGet(
         {
           method: "GET",
           ...socketFamilyOption(parsed.hostname),
-          ...(agent && ((parsed.protocol === "https:") === (agent instanceof https.Agent))
+          ...(agent && (parsed.protocol === "https:") === agent instanceof https.Agent
             ? { agent }
             : {}),
           headers: {
             "user-agent": PLUGIN_QQ_USER_AGENT,
-            range: "bytes=0-0"
+            range: "bytes=0-0",
           },
-          timeout: timeoutMs
+          timeout: timeoutMs,
         },
         (res) => {
           const status = res.statusCode ?? 0;
@@ -185,7 +185,7 @@ async function probeRangeWithGet(
             resolveProbe({
               finalUrl: currentUrl,
               totalBytes,
-              acceptRanges: totalBytes > 0
+              acceptRanges: totalBytes > 0,
             });
             return;
           }
@@ -199,13 +199,13 @@ async function probeRangeWithGet(
             resolveProbe({
               finalUrl: currentUrl,
               totalBytes,
-              acceptRanges
+              acceptRanges,
             });
             return;
           }
           res.resume();
           rejectProbe(new Error(`HTTP ${status} probing ${currentUrl}`));
-        }
+        },
       );
       req.on("timeout", () => req.destroy(new Error(`Timed out probing ${currentUrl}`)));
       req.on("error", rejectProbe);
@@ -219,7 +219,7 @@ async function probeDownloadEndpoint(
   url: string,
   timeoutMs = 10_000,
   maxRedirects = 8,
-  agent?: http.Agent
+  agent?: http.Agent,
 ): Promise<HttpProbeResult> {
   try {
     return await probeRangeWithGet(url, timeoutMs, maxRedirects, agent);
@@ -235,13 +235,13 @@ async function probeDownloadEndpoint(
         {
           method: "HEAD",
           ...socketFamilyOption(parsed.hostname),
-          ...(agent && ((parsed.protocol === "https:") === (agent instanceof https.Agent))
+          ...(agent && (parsed.protocol === "https:") === agent instanceof https.Agent
             ? { agent }
             : {}),
           headers: {
-            "user-agent": PLUGIN_QQ_USER_AGENT
+            "user-agent": PLUGIN_QQ_USER_AGENT,
           },
-          timeout: timeoutMs
+          timeout: timeoutMs,
         },
         (res) => {
           res.resume();
@@ -258,17 +258,16 @@ async function probeDownloadEndpoint(
             rejectProbe(new Error(`HTTP ${status} probing ${currentUrl}`));
             return;
           }
-          const totalBytes =
-            Number.parseInt(String(res.headers["content-length"] ?? "0"), 10) || 0;
+          const totalBytes = Number.parseInt(String(res.headers["content-length"] ?? "0"), 10) || 0;
           const acceptRanges = String(res.headers["accept-ranges"] ?? "")
             .toLowerCase()
             .includes("bytes");
           resolveProbe({
             finalUrl: currentUrl,
             totalBytes,
-            acceptRanges
+            acceptRanges,
           });
-        }
+        },
       );
       req.on("timeout", () => req.destroy(new Error(`Timed out probing ${currentUrl}`)));
       req.on("error", rejectProbe);
@@ -286,7 +285,7 @@ async function downloadSingleStreamWithRetry(
     readonly timeoutMs?: number;
     readonly maxRedirects?: number;
     readonly maxRetries?: number;
-  }
+  },
 ): Promise<void> {
   const timeoutMs = options?.timeoutMs ?? 60_000;
   const maxRedirects = options?.maxRedirects ?? 8;
@@ -304,7 +303,7 @@ async function downloadSingleStreamWithRetry(
           const parsed = new URL(currentUrl);
           const transport = parsed.protocol === "http:" ? http : https;
           const headers: Record<string, string> = {
-            "user-agent": PLUGIN_QQ_USER_AGENT
+            "user-agent": PLUGIN_QQ_USER_AGENT,
           };
           if (downloadedSoFar > 0) {
             headers["range"] = `bytes=${downloadedSoFar}-`;
@@ -314,7 +313,7 @@ async function downloadSingleStreamWithRetry(
             {
               ...socketFamilyOption(parsed.hostname),
               headers,
-              timeout: timeoutMs
+              timeout: timeoutMs,
             },
             (res) => {
               const status = res.statusCode ?? 0;
@@ -340,8 +339,7 @@ async function downloadSingleStreamWithRetry(
               }
               if (status === 200) {
                 downloadedSoFar = 0;
-                knownTotal =
-                  Number.parseInt(String(res.headers["content-length"] ?? "0"), 10) || 0;
+                knownTotal = Number.parseInt(String(res.headers["content-length"] ?? "0"), 10) || 0;
               } else {
                 const contentLen =
                   Number.parseInt(String(res.headers["content-length"] ?? "0"), 10) || 0;
@@ -350,7 +348,7 @@ async function downloadSingleStreamWithRetry(
                 }
               }
               const out = createWriteStream(destPath, {
-                flags: isPartial ? "a" : "w"
+                flags: isPartial ? "a" : "w",
               });
               res.on("data", (chunk: Buffer) => {
                 downloadedSoFar += chunk.byteLength;
@@ -361,7 +359,7 @@ async function downloadSingleStreamWithRetry(
                   onProgress?.({
                     downloadedBytes: downloadedSoFar,
                     totalBytes: knownTotal,
-                    speedBytesPerSec: downloadedSoFar / elapsedSec
+                    speedBytesPerSec: downloadedSoFar / elapsedSec,
                   });
                 }
               });
@@ -372,7 +370,7 @@ async function downloadSingleStreamWithRetry(
                 onProgress?.({
                   downloadedBytes: downloadedSoFar,
                   totalBytes: knownTotal || downloadedSoFar,
-                  speedBytesPerSec: downloadedSoFar / elapsedSec
+                  speedBytesPerSec: downloadedSoFar / elapsedSec,
                 });
                 resolveDownload();
               });
@@ -384,7 +382,7 @@ async function downloadSingleStreamWithRetry(
                 out.destroy();
                 rejectDownload(err);
               });
-            }
+            },
           );
           req.on("timeout", () => {
             req.destroy(new Error(`Timed out downloading ${currentUrl}`));
@@ -426,8 +424,7 @@ async function downloadRangeSegment(options: {
           const parsed = new URL(currentUrl);
           const transport = parsed.protocol === "http:" ? http : https;
           const useAgent =
-            options.agent &&
-            ((parsed.protocol === "https:") === (options.agent instanceof https.Agent))
+            options.agent && (parsed.protocol === "https:") === options.agent instanceof https.Agent
               ? options.agent
               : undefined;
           const req = transport.get(
@@ -437,9 +434,9 @@ async function downloadRangeSegment(options: {
               ...(useAgent ? { agent: useAgent } : {}),
               headers: {
                 "user-agent": PLUGIN_QQ_USER_AGENT,
-                range: `bytes=${cursor}-${options.end}`
+                range: `bytes=${cursor}-${options.end}`,
               },
-              timeout: options.timeoutMs
+              timeout: options.timeoutMs,
             },
             (res) => {
               const status = res.statusCode ?? 0;
@@ -465,8 +462,7 @@ async function downloadRangeSegment(options: {
                 if (failed) return;
                 const remaining = options.end + 1 - cursor;
                 if (remaining <= 0) return;
-                const slice =
-                  chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
+                const slice = chunk.byteLength > remaining ? chunk.subarray(0, remaining) : chunk;
                 const writeOffset = cursor;
                 cursor += slice.byteLength;
                 const delta = slice.byteLength;
@@ -490,8 +486,8 @@ async function downloadRangeSegment(options: {
                     if (cursor < options.end + 1) {
                       rejectSeg(
                         new Error(
-                          `Incomplete range segment (${cursor - options.start}/${options.end - options.start + 1} bytes)`
-                        )
+                          `Incomplete range segment (${cursor - options.start}/${options.end - options.start + 1} bytes)`,
+                        ),
                       );
                       return;
                     }
@@ -504,9 +500,11 @@ async function downloadRangeSegment(options: {
                 failed = true;
                 rejectSeg(err);
               });
-            }
+            },
           );
-          req.on("timeout", () => req.destroy(new Error(`Timed out downloading segment ${currentUrl}`)));
+          req.on("timeout", () =>
+            req.destroy(new Error(`Timed out downloading segment ${currentUrl}`)),
+          );
           req.on("error", rejectSeg);
         };
         requestUrl(options.url, 6);
@@ -541,14 +539,14 @@ export async function downloadFileSwarm(
   options?: {
     readonly officialUrl?: string;
     readonly onProgress?: (
-      progress: AcceleratedDownloadProgress & { readonly activeSources: number }
+      progress: AcceleratedDownloadProgress & { readonly activeSources: number },
     ) => void;
     readonly chunkBytes?: number;
     readonly timeoutMs?: number;
     readonly minBytesForSwarm?: number;
     readonly directSlots?: number;
     readonly mirrorSlots?: number;
-  }
+  },
 ): Promise<{ readonly usedSwarm: boolean; readonly activeSources: readonly string[] }> {
   const uniqueUrls = [...new Set(candidateUrls.filter((u) => u.trim().length > 0))];
   const minSwarm = options?.minBytesForSwarm ?? MULTI_SEGMENT_MIN_BYTES;
@@ -589,13 +587,13 @@ export async function downloadFileSwarm(
           totalBytes: result.totalBytes,
           slots,
           agent,
-          isDirect
+          isDirect,
         };
       } catch {
         agent.destroy();
         return null;
       }
-    })
+    }),
   );
 
   const valid = probed.filter((item): item is NonNullable<typeof item> => item !== null);
@@ -635,14 +633,23 @@ export async function downloadFileSwarm(
 
   const effectiveChunk =
     canonicalTotal < chunkBytes * 4
-      ? Math.max(32 * 1024, Math.ceil(canonicalTotal / Math.max(4, sources.reduce((a, s) => a + s.slots, 0))))
+      ? Math.max(
+          32 * 1024,
+          Math.ceil(
+            canonicalTotal /
+              Math.max(
+                4,
+                sources.reduce((a, s) => a + s.slots, 0),
+              ),
+          ),
+        )
       : chunkBytes;
   const queue: Array<{ start: number; end: number; attempts: number }> = [];
   for (let start = 0; start < canonicalTotal; start += effectiveChunk) {
     queue.push({
       start,
       end: Math.min(canonicalTotal - 1, start + effectiveChunk - 1),
-      attempts: 0
+      attempts: 0,
     });
   }
 
@@ -687,10 +694,10 @@ export async function downloadFileSwarm(
                         downloadedBytes: capped,
                         totalBytes: canonicalTotal,
                         speedBytesPerSec: capped / elapsedSec,
-                        activeSources: sources.length
+                        activeSources: sources.length,
                       });
                     }
-                  }
+                  },
                 });
                 completedBytes += job.end - job.start + 1;
               } catch (err) {
@@ -704,7 +711,7 @@ export async function downloadFileSwarm(
                 }
               }
             }
-          })()
+          })(),
         );
       }
     }
@@ -719,11 +726,11 @@ export async function downloadFileSwarm(
       downloadedBytes: canonicalTotal,
       totalBytes: canonicalTotal,
       speedBytesPerSec: canonicalTotal / elapsedSec,
-      activeSources: sources.length
+      activeSources: sources.length,
     });
     return {
       usedSwarm: true,
-      activeSources: sources.map((s) => s.label)
+      activeSources: sources.map((s) => s.label),
     };
   } catch (err) {
     await fileHandle.close().catch(() => undefined);
@@ -749,7 +756,7 @@ export async function downloadFileAccelerated(
     readonly concurrency?: number;
     readonly timeoutMs?: number;
     readonly minBytesForParallel?: number;
-  }
+  },
 ): Promise<void> {
   const concurrency = Math.max(1, Math.min(8, options?.concurrency ?? DEFAULT_CONCURRENCY));
   const timeoutMs = options?.timeoutMs ?? 60_000;
@@ -762,7 +769,7 @@ export async function downloadFileAccelerated(
         directSlots: concurrency,
         minBytesForSwarm: minParallel,
         timeoutMs: Math.min(timeoutMs, 30_000),
-        onProgress: options?.onProgress
+        onProgress: options?.onProgress,
       });
       if (swarmRes.usedSwarm) {
         return;
@@ -778,7 +785,7 @@ export async function downloadFileAccelerated(
 async function fetchTextWithRedirects(
   url: string,
   timeoutMs = 15_000,
-  maxRedirects = 8
+  maxRedirects = 8,
 ): Promise<string> {
   return new Promise<string>((resolveText, rejectText) => {
     const requestUrl = (currentUrl: string, redirectsLeft: number): void => {
@@ -789,7 +796,7 @@ async function fetchTextWithRedirects(
         {
           ...socketFamilyOption(parsed.hostname),
           headers: { "user-agent": PLUGIN_QQ_USER_AGENT },
-          timeout: timeoutMs
+          timeout: timeoutMs,
         },
         (res) => {
           const status = res.statusCode ?? 0;
@@ -811,7 +818,7 @@ async function fetchTextWithRedirects(
           res.on("data", (c: Buffer) => chunks.push(c));
           res.on("end", () => resolveText(Buffer.concat(chunks).toString("utf8")));
           res.on("error", rejectText);
-        }
+        },
       );
       req.on("timeout", () => req.destroy(new Error(`Timed out fetching ${currentUrl}`)));
       req.on("error", rejectText);
@@ -826,7 +833,7 @@ async function fetchChecksumsPreferringOfficial(checksumsUrl: string): Promise<s
     return await fetchTextWithRedirects(checksumsUrl, 12_000);
   } catch (officialErr) {
     const candidates = buildGitHubDownloadCandidates(checksumsUrl).filter(
-      (candidate) => candidate !== checksumsUrl
+      (candidate) => candidate !== checksumsUrl,
     );
     for (const mirrorUrl of candidates) {
       try {
@@ -853,7 +860,7 @@ async function orderFastestDownloadCandidates(urls: readonly string[]): Promise<
       } catch {
         return { url: candidate, ok: false, latencyMs: Number.POSITIVE_INFINITY, index };
       }
-    })
+    }),
   );
   const reachable = probed
     .filter((item) => item.ok)
@@ -864,8 +871,10 @@ async function orderFastestDownloadCandidates(urls: readonly string[]): Promise<
 }
 
 const NERONET_ARCHIVE_NAME_RE = /^NeroNet-[0-9A-Za-z._-]+\.(?:zip|tar\.gz)(?:\.part)?$/i;
-const NERONET_STAGING_NAME_RE = /^(?:win-x64|linux-x64|linux-x64-with-node)-[0-9A-Za-z._-]+\.staging-\d+$/;
-const NERONET_VERSION_DIR_RE = /^(win-x64|linux-x64|linux-x64-with-node)-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
+const NERONET_STAGING_NAME_RE =
+  /^(?:win-x64|linux-x64|linux-x64-with-node)-[0-9A-Za-z._-]+\.staging-\d+$/;
+const NERONET_VERSION_DIR_RE =
+  /^(win-x64|linux-x64|linux-x64-with-node)-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/;
 
 function isPathStrictlyInside(targetPath: string, parentDir: string): boolean {
   const rel = relative(resolve(parentDir), resolve(targetPath));
@@ -912,7 +921,7 @@ export class NeroNetRuntimeManager {
     percent: 0,
     downloadedBytes: 0,
     totalBytes: 0,
-    message: "未开始下载"
+    message: "未开始下载",
   };
 
   constructor(pluginRuntimeDataDir: string, logs: QqLogRingBuffer) {
@@ -932,7 +941,7 @@ export class NeroNetRuntimeManager {
     const withNode = resolve(
       this.runtimeRoot,
       "downloads",
-      NERONET_RELEASE_ASSETS["linux-x64-with-node"].fileName
+      NERONET_RELEASE_ASSETS["linux-x64-with-node"].fileName,
     );
     if (existsSync(withNode) && statSync(withNode).size > 1024) {
       return withNode;
@@ -964,7 +973,7 @@ export class NeroNetRuntimeManager {
   setExternalProgress(patch: Partial<NeroNetInstallProgress>): void {
     this.progress = {
       ...this.progress,
-      ...patch
+      ...patch,
     };
   }
 
@@ -977,8 +986,13 @@ export class NeroNetRuntimeManager {
       skipExtract?: boolean;
       keepActiveOnFinish?: boolean;
       progressScale?: { readonly minPercent: number; readonly maxPercent: number };
-    }
-  ): Promise<{ installedDir: string; archivePath: string; sha256: string; source?: "local-bundle" | "custom-release" | "cached" | "upstream" }> {
+    },
+  ): Promise<{
+    installedDir: string;
+    archivePath: string;
+    sha256: string;
+    source?: "local-bundle" | "custom-release" | "cached" | "upstream";
+  }> {
     if (this.progress.active && !options?.progressScale) {
       throw new Error("已有 NeroNet 运行时安装任务正在进行，请稍候。");
     }
@@ -990,7 +1004,7 @@ export class NeroNetRuntimeManager {
 
     const spec: NeroNetReleaseAssetSpec = {
       ...NERONET_RELEASE_ASSETS[platform],
-      ...options?.assetOverride
+      ...options?.assetOverride,
     };
     const downloadsDir = resolve(this.runtimeRoot, "downloads");
     mkdirSync(downloadsDir, { recursive: true });
@@ -1007,14 +1021,14 @@ export class NeroNetRuntimeManager {
         percent: mapPct(40),
         downloadedBytes: 0,
         totalBytes: 0,
-        message: `命中本地离线 NeroNet 预装包 (${spec.fileName})，正在校验完整性…`
+        message: `命中本地离线 NeroNet 预装包 (${spec.fileName})，正在校验完整性…`,
       };
       this.logs.push("info", "neronet", `命中本地离线预装包：${localMatch.archivePath}`);
       try {
         const actualSha256 = await sha256File(localMatch.archivePath);
         if (localMatch.expectedSha256 && actualSha256 !== localMatch.expectedSha256) {
           throw new Error(
-            `本地离线包 SHA-256 校验失败：期望 ${localMatch.expectedSha256.slice(0, 16)}…，实际 ${actualSha256.slice(0, 16)}…`
+            `本地离线包 SHA-256 校验失败：期望 ${localMatch.expectedSha256.slice(0, 16)}…，实际 ${actualSha256.slice(0, 16)}…`,
           );
         }
         if (resolve(localMatch.archivePath) !== archivePath) {
@@ -1027,7 +1041,7 @@ export class NeroNetRuntimeManager {
             ...this.progress,
             phase: "extracting",
             percent: mapPct(85),
-            message: "正在从本地离线包解压至插件隔离目录…"
+            message: "正在从本地离线包解压至插件隔离目录…",
           };
           await this.extractZipArchive(archivePath, targetDir);
           this.cleanupConsumedArchive(archivePath);
@@ -1040,10 +1054,15 @@ export class NeroNetRuntimeManager {
           percent: mapPct(100),
           downloadedBytes: archiveBytes,
           totalBytes: archiveBytes,
-          message: `NeroNet ${spec.version} (${platform}) 已通过本地离线包就绪`
+          message: `NeroNet ${spec.version} (${platform}) 已通过本地离线包就绪`,
         };
         this.logs.push("info", "neronet", `NeroNet ${spec.version} (${platform}) 本地离线安装完成`);
-        return { installedDir: targetDir, archivePath, sha256: actualSha256, source: "local-bundle" };
+        return {
+          installedDir: targetDir,
+          archivePath,
+          sha256: actualSha256,
+          source: "local-bundle",
+        };
       } catch (localErr) {
         const msg = localErr instanceof Error ? localErr.message : String(localErr);
         this.progress = {
@@ -1054,7 +1073,7 @@ export class NeroNetRuntimeManager {
           downloadedBytes: 0,
           totalBytes: 0,
           message: `本地离线包校验/解压失败：${msg}`,
-          error: msg
+          error: msg,
         };
         throw localErr;
       }
@@ -1074,12 +1093,16 @@ export class NeroNetRuntimeManager {
         effectiveSpec = {
           ...spec,
           downloadUrl: `${normalizedBase}/${spec.fileName}`,
-          checksumsUrl: `${normalizedBase}/SHA256SUMS.txt`
+          checksumsUrl: `${normalizedBase}/SHA256SUMS.txt`,
         };
         resolvedSource = "custom-release";
         this.logs.push("info", "neronet", `优先使用 Prismux 定制预装归档源：${normalizedBase}`);
       } catch {
-        this.logs.push("info", "neronet", "定制预装源暂不可达，自动回退至上游官方校验通道并叠加本地离线插件包。");
+        this.logs.push(
+          "info",
+          "neronet",
+          "定制预装源暂不可达，自动回退至上游官方校验通道并叠加本地离线插件包。",
+        );
       }
     }
 
@@ -1090,7 +1113,7 @@ export class NeroNetRuntimeManager {
       percent: mapPct(5),
       downloadedBytes: 0,
       totalBytes: 0,
-      message: `正在获取 ${effectiveSpec.fileName} 官方校验清单…`
+      message: `正在获取 ${effectiveSpec.fileName} 官方校验清单…`,
     };
     this.logs.push("info", "neronet", `开始按需安装 ${effectiveSpec.fileName}`);
 
@@ -1099,7 +1122,9 @@ export class NeroNetRuntimeManager {
       const sums = parseSha256Sums(checksumText);
       const expectedSha256 = sums.get(effectiveSpec.fileName);
       if (!expectedSha256) {
-        throw new Error(`SHA256SUMS.txt 中未找到 ${effectiveSpec.fileName} 的校验摘要，已终止安装。`);
+        throw new Error(
+          `SHA256SUMS.txt 中未找到 ${effectiveSpec.fileName} 的校验摘要，已终止安装。`,
+        );
       }
 
       let actualSha256 = "";
@@ -1114,13 +1139,13 @@ export class NeroNetRuntimeManager {
             this.logs.push(
               "info",
               "neronet",
-              `命中本地已校验缓存 ${effectiveSpec.fileName} (${cachedSha.slice(0, 12)}…)，跳过重复下载。`
+              `命中本地已校验缓存 ${effectiveSpec.fileName} (${cachedSha.slice(0, 12)}…)，跳过重复下载。`,
             );
             this.progress = {
               ...this.progress,
               phase: "verifying",
               percent: mapPct(86),
-              message: `已命中本地缓存并完成 SHA-256 校验 (${effectiveSpec.fileName})`
+              message: `已命中本地缓存并完成 SHA-256 校验 (${effectiveSpec.fileName})`,
             };
           }
         } catch {
@@ -1137,7 +1162,7 @@ export class NeroNetRuntimeManager {
           this.logs.push(
             "info",
             "neronet",
-            `启动多源并发分片加速下载（直连 + ${rawCandidates.length - 1} 个镜像节点联合拉取）: ${effectiveSpec.fileName}`
+            `启动多源并发分片加速下载（直连 + ${rawCandidates.length - 1} 个镜像节点联合拉取）: ${effectiveSpec.fileName}`,
           );
           try {
             rmSync(tmpArchivePath, { force: true });
@@ -1160,31 +1185,35 @@ export class NeroNetRuntimeManager {
                   percent: mapPct(rawPct),
                   downloadedBytes,
                   totalBytes,
-                  message: `正在下载 ${effectiveSpec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${activeSources} 源并发）`
+                  message: `正在下载 ${effectiveSpec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${activeSources} 源并发）`,
                 };
-              }
+              },
             });
             if (swarmRes.usedSwarm) {
               this.progress = {
                 ...this.progress,
                 phase: "verifying",
                 percent: mapPct(86),
-                message: "正在校验 SHA-256 完整性…"
+                message: "正在校验 SHA-256 完整性…",
               };
               actualSha256 = await sha256File(tmpArchivePath);
               if (actualSha256 === expectedSha256) {
                 this.logs.push(
                   "info",
                   "neronet",
-                  `多源并发下载完成并校验通过（参与节点：${swarmRes.activeSources.join(", ")}）`
+                  `多源并发下载完成并校验通过（参与节点：${swarmRes.activeSources.join(", ")}）`,
                 );
                 lastCandidateError = null;
               } else {
                 rmSync(tmpArchivePath, { force: true });
                 const mismatchErr = new Error(
-                  `SHA-256 校验失败：期望 ${expectedSha256.slice(0, 16)}…，实际 ${actualSha256.slice(0, 16)}…`
+                  `SHA-256 校验失败：期望 ${expectedSha256.slice(0, 16)}…，实际 ${actualSha256.slice(0, 16)}…`,
                 );
-                this.logs.push("warn", "neronet", `多源合并产物校验未通过，回退至单源通道重试：${mismatchErr.message}`);
+                this.logs.push(
+                  "warn",
+                  "neronet",
+                  `多源合并产物校验未通过，回退至单源通道重试：${mismatchErr.message}`,
+                );
                 actualSha256 = "";
                 lastCandidateError = mismatchErr;
               }
@@ -1207,7 +1236,7 @@ export class NeroNetRuntimeManager {
             this.logs.push(
               "info",
               "neronet",
-              `开始多线程下载 (${sourceTag} ${i + 1}/${orderedCandidates.length}): ${candidateUrl}`
+              `开始多线程下载 (${sourceTag} ${i + 1}/${orderedCandidates.length}): ${candidateUrl}`,
             );
             try {
               rmSync(tmpArchivePath, { force: true });
@@ -1229,24 +1258,28 @@ export class NeroNetRuntimeManager {
                     percent: mapPct(rawPct),
                     downloadedBytes,
                     totalBytes,
-                    message: `正在下载 ${effectiveSpec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${sourceTag}）`
+                    message: `正在下载 ${effectiveSpec.fileName}（${sizeStr}${speedStr ? ` · ${speedStr}` : ""} · ${sourceTag}）`,
                   };
-                }
+                },
               });
 
               this.progress = {
                 ...this.progress,
                 phase: "verifying",
                 percent: mapPct(86),
-                message: "正在校验 SHA-256 完整性…"
+                message: "正在校验 SHA-256 完整性…",
               };
               actualSha256 = await sha256File(tmpArchivePath);
               if (actualSha256 !== expectedSha256) {
                 rmSync(tmpArchivePath, { force: true });
                 const mismatchErr = new Error(
-                  `SHA-256 校验失败：期望 ${expectedSha256.slice(0, 16)}…，实际 ${actualSha256.slice(0, 16)}…`
+                  `SHA-256 校验失败：期望 ${expectedSha256.slice(0, 16)}…，实际 ${actualSha256.slice(0, 16)}…`,
                 );
-                this.logs.push("warn", "neronet", `${sourceTag}校验未通过，准备切换回退源：${mismatchErr.message}`);
+                this.logs.push(
+                  "warn",
+                  "neronet",
+                  `${sourceTag}校验未通过，准备切换回退源：${mismatchErr.message}`,
+                );
                 lastCandidateError = mismatchErr;
                 continue;
               }
@@ -1255,7 +1288,8 @@ export class NeroNetRuntimeManager {
             } catch (downloadErr) {
               rmSync(tmpArchivePath, { force: true });
               lastCandidateError = downloadErr;
-              const errMsg = downloadErr instanceof Error ? downloadErr.message : String(downloadErr);
+              const errMsg =
+                downloadErr instanceof Error ? downloadErr.message : String(downloadErr);
               this.logs.push("warn", "neronet", `${sourceTag}下载失败，尝试下一通道：${errMsg}`);
             }
           }
@@ -1274,7 +1308,7 @@ export class NeroNetRuntimeManager {
         this.logs.push(
           "info",
           "neronet",
-          `${effectiveSpec.fileName} SHA-256 校验通过 (${actualSha256.slice(0, 12)}…)`
+          `${effectiveSpec.fileName} SHA-256 校验通过 (${actualSha256.slice(0, 12)}…)`,
         );
       }
 
@@ -1285,7 +1319,7 @@ export class NeroNetRuntimeManager {
           ...this.progress,
           phase: "extracting",
           percent: mapPct(92),
-          message: "正在解压至插件隔离目录…"
+          message: "正在解压至插件隔离目录…",
         };
         await this.extractZipArchive(archivePath, targetDir);
         // Remove consumed archive, stale staging dirs, and older versions so runtimeRoot stays tidy.
@@ -1300,7 +1334,7 @@ export class NeroNetRuntimeManager {
         percent: mapPct(100),
         downloadedBytes: archiveBytes,
         totalBytes: archiveBytes,
-        message: `NeroNet ${effectiveSpec.version} (${platform}) 已就绪`
+        message: `NeroNet ${effectiveSpec.version} (${platform}) 已就绪`,
       };
       this.logs.push("info", "neronet", `NeroNet ${effectiveSpec.version} (${platform}) 安装完成`);
       return { installedDir: targetDir, archivePath, sha256: actualSha256, source: resolvedSource };
@@ -1315,7 +1349,7 @@ export class NeroNetRuntimeManager {
         downloadedBytes: 0,
         totalBytes: 0,
         message: `安装失败：${msg}`,
-        error: msg
+        error: msg,
       };
       this.logs.push("error", "neronet", `安装失败：${msg}`);
       throw err;
@@ -1329,7 +1363,7 @@ export class NeroNetRuntimeManager {
    */
   findLocalBundledArchive(
     fileName: string,
-    extraDirs?: readonly string[]
+    extraDirs?: readonly string[],
   ): { archivePath: string; expectedSha256: string | null } | null {
     const moduleDir = dirname(fileURLToPath(import.meta.url));
     const candidateDirs = [
@@ -1338,7 +1372,7 @@ export class NeroNetRuntimeManager {
         ? [process.env["PRISMUX_NERONET_BUNDLE_DIR"].trim()]
         : []),
       resolve(moduleDir, "..", "..", "assets", "neronet-runtimes"),
-      resolve(moduleDir, "..", "..", "..", "assets", "neronet-runtimes")
+      resolve(moduleDir, "..", "..", "..", "assets", "neronet-runtimes"),
     ];
 
     for (const dir of candidateDirs) {
@@ -1448,7 +1482,7 @@ export class NeroNetRuntimeManager {
       const keepNames = new Set<string>([
         `win-x64-${NERONET_VERSION}`,
         `linux-x64-${NERONET_VERSION}`,
-        `linux-x64-with-node-${NERONET_VERSION}`
+        `linux-x64-with-node-${NERONET_VERSION}`,
       ]);
       for (const name of readdirSync(this.runtimeRoot)) {
         const full = resolve(this.runtimeRoot, name);
@@ -1483,7 +1517,7 @@ export class NeroNetRuntimeManager {
       return { removedItems, freedBytes };
     }
     const currentArchiveNames = new Set(
-      Object.values(NERONET_RELEASE_ASSETS).map((a) => a.fileName)
+      Object.values(NERONET_RELEASE_ASSETS).map((a) => a.fileName),
     );
     for (const entry of readdirSync(downloadsDir)) {
       if (!NERONET_ARCHIVE_NAME_RE.test(entry)) continue;
@@ -1512,7 +1546,9 @@ export class NeroNetRuntimeManager {
 
   private async extractZipArchive(zipPath: string, targetDir: string): Promise<void> {
     if (!isPathStrictlyInside(targetDir, this.runtimeRoot)) {
-      throw new Error(`Refusing unsafe NeroNet extraction target outside runtimeRoot: ${targetDir}`);
+      throw new Error(
+        `Refusing unsafe NeroNet extraction target outside runtimeRoot: ${targetDir}`,
+      );
     }
     const stagingDir = `${targetDir}.staging-${Date.now()}`;
     if (!isPathStrictlyInside(stagingDir, this.runtimeRoot)) {
@@ -1529,9 +1565,9 @@ export class NeroNetRuntimeManager {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            `Expand-Archive -LiteralPath '${escapedZip}' -DestinationPath '${escapedStaging}' -Force`
+            `Expand-Archive -LiteralPath '${escapedZip}' -DestinationPath '${escapedStaging}' -Force`,
           ],
-          { windowsHide: true, timeout: 120_000 }
+          { windowsHide: true, timeout: 120_000 },
         );
       } else {
         await execFileAsync("unzip", ["-oq", zipPath, "-d", stagingDir], { timeout: 120_000 });

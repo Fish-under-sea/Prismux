@@ -4,7 +4,13 @@
   "name": "消息扩展、戳一戳与转发解析",
   "ecosystemOrigin": "NapCat / SnowLuma / 社区改造",
   "targetRuntime": "NeroNet >= 2.1.1",
-  "capabilities": ["emoji-reaction", "poke-interaction", "forward-msg-read", "mark-msg-read", "recall-aware"],
+  "capabilities": [
+    "emoji-reaction",
+    "poke-interaction",
+    "forward-msg-read",
+    "mark-msg-read",
+    "recall-aware"
+  ],
   "requiredProfiles": [],
   "requiredActions": [
     "set_msg_emoji_like",

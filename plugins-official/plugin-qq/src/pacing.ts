@@ -29,7 +29,8 @@ export const ANTHROPOMORPHISM_PRESETS: Readonly<
   restrained_secretary: {
     id: "restrained_secretary",
     label: "克制秘书",
-    description: "默认推荐：仅 @ 触发、零随机插话、清晰短句去 Markdown、开启夜间静音与频控保护，稳妥且自然。",
+    description:
+      "默认推荐：仅 @ 触发、零随机插话、清晰短句去 Markdown、开启夜间静音与频控保护，稳妥且自然。",
     triggerMode: "at_only",
     cooldownMs: 25_000,
     randomChimeProbability: 0,
@@ -41,12 +42,13 @@ export const ANTHROPOMORPHISM_PRESETS: Readonly<
     enableMarkdownClean: true,
     enableMultiSegment: true,
     quietHoursEnabled: true,
-    staleCancelThreshold: 3
+    staleCancelThreshold: 3,
   },
   group_buddy: {
     id: "group_buddy",
     label: "群友搭子",
-    description: "温和活跃：支持 @ + 自定义关键词、偶尔贴表情回应与表情包互动，保持反刷屏冷却与防注入隔离。",
+    description:
+      "温和活跃：支持 @ + 自定义关键词、偶尔贴表情回应与表情包互动，保持反刷屏冷却与防注入隔离。",
     triggerMode: "at_and_keywords",
     cooldownMs: 18_000,
     randomChimeProbability: 0.04,
@@ -58,12 +60,13 @@ export const ANTHROPOMORPHISM_PRESETS: Readonly<
     enableMarkdownClean: true,
     enableMultiSegment: true,
     quietHoursEnabled: true,
-    staleCancelThreshold: 3
+    staleCancelThreshold: 3,
   },
   immersive_companion: {
     id: "immersive_companion",
     label: "沉浸拟人",
-    description: "高拟人表现：开启低频随机接茬、输入态/已读/表情贴纸/戳一戳回戳全链路体验，仍受安全风控与群沙箱约束。",
+    description:
+      "高拟人表现：开启低频随机接茬、输入态/已读/表情贴纸/戳一戳回戳全链路体验，仍受安全风控与群沙箱约束。",
     triggerMode: "at_keywords_and_chime",
     cooldownMs: 15_000,
     randomChimeProbability: 0.08,
@@ -75,8 +78,8 @@ export const ANTHROPOMORPHISM_PRESETS: Readonly<
     enableMarkdownClean: true,
     enableMultiSegment: true,
     quietHoursEnabled: true,
-    staleCancelThreshold: 3
-  }
+    staleCancelThreshold: 3,
+  },
 };
 
 export interface GroupPacingConfig {
@@ -138,7 +141,7 @@ export const DEFAULT_GROUP_PACING_CONFIG: GroupPacingConfig = {
   maxCharsPerSegment: 46,
   baseTypingDelayMs: 320,
   perCharDelayMs: 42,
-  maxSegmentDelayMs: 2400
+  maxSegmentDelayMs: 2400,
 };
 
 function clampProbability(value: number): number {
@@ -150,7 +153,7 @@ function clampProbability(value: number): number {
 
 function splitOutsideEnclosures(
   input: string,
-  isDelimiter: (ch: string, nextCh: string | undefined, text: string, idx: number) => boolean
+  isDelimiter: (ch: string, nextCh: string | undefined, text: string, idx: number) => boolean,
 ): string[] {
   const parts: string[] = [];
   let buf = "";
@@ -212,10 +215,7 @@ function splitOutsideEnclosures(
       isDelimiter(ch, nextCh, input, i)
     ) {
       // Absorb consecutive trailing sentence terminators / closing quotes (e.g. `……`, `？！`, `~`)
-      while (
-        i + 1 < input.length &&
-        /[。！？!?～~…\.）)」』”"\]】]/.test(input[i + 1]!)
-      ) {
+      while (i + 1 < input.length && /[。！？!?～~…\.）)」』”"\]】]/.test(input[i + 1]!)) {
         i += 1;
         buf += input[i]!;
       }
@@ -249,7 +249,7 @@ function computeOrganicDelayMs(
   index: number,
   baseTypingDelayMs: number,
   perCharDelayMs: number,
-  maxSegmentDelayMs: number
+  maxSegmentDelayMs: number,
 ): number {
   let hash = (index + 1) * 2654435761;
   for (let i = 0; i < text.length; i += 1) {
@@ -258,9 +258,16 @@ function computeOrganicDelayMs(
   // Natural ±16% rhythmic variation so consecutive bubbles never feel like a fixed metronome.
   const jitterFactor = 0.86 + ((hash >>> 0) % 33) / 100;
   // Brief thoughtful pause after ellipsis/questions or roleplay action lines.
-  const toneBonus =
-    /[…？?]$/.test(text) ? 140 : /^\*[^*]+\*$/.test(text) ? 90 : text.length <= 10 ? -60 : 0;
-  const raw = Math.round((baseTypingDelayMs + text.length * perCharDelayMs + toneBonus) * jitterFactor);
+  const toneBonus = /[…？?]$/.test(text)
+    ? 140
+    : /^\*[^*]+\*$/.test(text)
+      ? 90
+      : text.length <= 10
+        ? -60
+        : 0;
+  const raw = Math.round(
+    (baseTypingDelayMs + text.length * perCharDelayMs + toneBonus) * jitterFactor,
+  );
   const floorMs = Math.max(40, Math.round(baseTypingDelayMs * 0.65));
   return Math.max(floorMs, Math.min(maxSegmentDelayMs, raw));
 }
@@ -268,32 +275,25 @@ function computeOrganicDelayMs(
 function splitLongClause(clause: string, maxChars: number): string[] {
   const trimmed = clause.trim();
   // Never mechanically chop structured bullet/spec lines, protected blocks, or short clauses.
-  if (
-    trimmed.length <= maxChars ||
-    /^[-*•·]\s+/.test(trimmed) ||
-    /__PMX_BLK_\d+__/.test(trimmed)
-  ) {
+  if (trimmed.length <= maxChars || /^[-*•·]\s+/.test(trimmed) || /__PMX_BLK_\d+__/.test(trimmed)) {
     return trimmed.length > 0 ? [trimmed] : [];
   }
 
   // Split on top-level commas/semicolons or Chinese mood-particle pauses strictly OUTSIDE enclosures.
-  const clausePieces = splitOutsideEnclosures(
-    trimmed,
-    (ch, nextCh, text, idx) => {
-      if (ch === "，" || ch === "," || ch === "；" || ch === ";") {
-        return true;
-      }
-      if (
-        /[吧呢呀啦嘛哦哈啊]/.test(ch) &&
-        idx >= 6 &&
-        nextCh !== undefined &&
-        /[\s、，,]/.test(nextCh)
-      ) {
-        return true;
-      }
-      return false;
+  const clausePieces = splitOutsideEnclosures(trimmed, (ch, nextCh, text, idx) => {
+    if (ch === "，" || ch === "," || ch === "；" || ch === ";") {
+      return true;
     }
-  );
+    if (
+      /[吧呢呀啦嘛哦哈啊]/.test(ch) &&
+      idx >= 6 &&
+      nextCh !== undefined &&
+      /[\s、，,]/.test(nextCh)
+    ) {
+      return true;
+    }
+    return false;
+  });
 
   const subParts: string[] = [];
   let buffer = "";
@@ -326,7 +326,7 @@ function splitLongClause(clause: string, maxChars: number): string[] {
  */
 export function splitHumanSegments(
   replyText: string,
-  options?: SplitHumanSegmentsOptions
+  options?: SplitHumanSegmentsOptions,
 ): HumanReplySegment[] {
   const trimmed = replyText.trim();
   if (trimmed.length === 0) {
@@ -339,7 +339,7 @@ export function splitHumanSegments(
   const perCharDelayMs = Math.max(5, Math.floor(options?.perCharDelayMs ?? 42));
   const maxSegmentDelayMs = Math.max(
     baseTypingDelayMs,
-    Math.floor(options?.maxSegmentDelayMs ?? 2400)
+    Math.floor(options?.maxSegmentDelayMs ?? 2400),
   );
 
   // 1. Honor explicit `<<<MSG>>>` delimiters chosen by the model 1:1!
@@ -357,7 +357,7 @@ export function splitHumanSegments(
           index,
           baseTypingDelayMs,
           perCharDelayMs,
-          maxSegmentDelayMs
+          maxSegmentDelayMs,
         );
         cumulativeDelayMs += delayMs;
         return { index, text, delayMs, cumulativeDelayMs };
@@ -408,7 +408,16 @@ export function splitHumanSegments(
     }
 
     const parts = splitOutsideEnclosures(line, (ch, nextCh) => {
-      if (ch === "。" || ch === "！" || ch === "？" || ch === "～" || ch === "~" || ch === "…" || ch === "；" || ch === ";") {
+      if (
+        ch === "。" ||
+        ch === "！" ||
+        ch === "？" ||
+        ch === "～" ||
+        ch === "~" ||
+        ch === "…" ||
+        ch === "；" ||
+        ch === ";"
+      ) {
         return true;
       }
       if ((ch === "." || ch === "!" || ch === "?") && (nextCh === undefined || /\s/.test(nextCh))) {
@@ -469,7 +478,10 @@ export function splitHumanSegments(
     const left = merged[bestIdx]!;
     const right = merged[bestIdx + 1]!;
     const joiner =
-      /^[-*•·]/.test(right) || /^\*[^*]+\*$/.test(left) || left.includes("```") || right.includes("```")
+      /^[-*•·]/.test(right) ||
+      /^\*[^*]+\*$/.test(left) ||
+      left.includes("```") ||
+      right.includes("```")
         ? "\n"
         : " ";
     merged.splice(bestIdx, 2, `${left}${joiner}${right}`);
@@ -482,14 +494,14 @@ export function splitHumanSegments(
       index,
       baseTypingDelayMs,
       perCharDelayMs,
-      maxSegmentDelayMs
+      maxSegmentDelayMs,
     );
     cumulativeDelayMs += delayMs;
     return {
       index,
       text,
       delayMs,
-      cumulativeDelayMs
+      cumulativeDelayMs,
     };
   });
 }
@@ -526,25 +538,22 @@ export class GroupPacingEngine {
       cooldownMs: Math.max(0, config?.cooldownMs ?? DEFAULT_GROUP_PACING_CONFIG.cooldownMs),
       keywords: [...(config?.keywords ?? DEFAULT_GROUP_PACING_CONFIG.keywords)],
       randomChimeProbability: clampProbability(
-        config?.randomChimeProbability ?? DEFAULT_GROUP_PACING_CONFIG.randomChimeProbability
+        config?.randomChimeProbability ?? DEFAULT_GROUP_PACING_CONFIG.randomChimeProbability,
       ),
       maxSegmentsPerReply:
         config?.maxSegmentsPerReply ?? DEFAULT_GROUP_PACING_CONFIG.maxSegmentsPerReply,
       maxCharsPerSegment:
         config?.maxCharsPerSegment ?? DEFAULT_GROUP_PACING_CONFIG.maxCharsPerSegment,
-      baseTypingDelayMs:
-        config?.baseTypingDelayMs ?? DEFAULT_GROUP_PACING_CONFIG.baseTypingDelayMs,
-      perCharDelayMs:
-        config?.perCharDelayMs ?? DEFAULT_GROUP_PACING_CONFIG.perCharDelayMs,
-      maxSegmentDelayMs:
-        config?.maxSegmentDelayMs ?? DEFAULT_GROUP_PACING_CONFIG.maxSegmentDelayMs
+      baseTypingDelayMs: config?.baseTypingDelayMs ?? DEFAULT_GROUP_PACING_CONFIG.baseTypingDelayMs,
+      perCharDelayMs: config?.perCharDelayMs ?? DEFAULT_GROUP_PACING_CONFIG.perCharDelayMs,
+      maxSegmentDelayMs: config?.maxSegmentDelayMs ?? DEFAULT_GROUP_PACING_CONFIG.maxSegmentDelayMs,
     };
   }
 
   getConfig(): GroupPacingConfig {
     return {
       ...this.config,
-      keywords: [...this.config.keywords]
+      keywords: [...this.config.keywords],
     };
   }
 
@@ -553,17 +562,12 @@ export class GroupPacingEngine {
       ...this.config,
       ...partial,
       cooldownMs:
-        partial.cooldownMs !== undefined
-          ? Math.max(0, partial.cooldownMs)
-          : this.config.cooldownMs,
-      keywords:
-        partial.keywords !== undefined
-          ? [...partial.keywords]
-          : [...this.config.keywords],
+        partial.cooldownMs !== undefined ? Math.max(0, partial.cooldownMs) : this.config.cooldownMs,
+      keywords: partial.keywords !== undefined ? [...partial.keywords] : [...this.config.keywords],
       randomChimeProbability:
         partial.randomChimeProbability !== undefined
           ? clampProbability(partial.randomChimeProbability)
-          : this.config.randomChimeProbability
+          : this.config.randomChimeProbability,
     };
   }
 
@@ -587,10 +591,7 @@ export class GroupPacingEngine {
     this.lastReplyByGroup.delete(groupId);
   }
 
-  evaluate(
-    signal: GroupMessageSignal,
-    options?: GroupPacingEvaluateOptions
-  ): GroupPacingDecision {
+  evaluate(signal: GroupMessageSignal, options?: GroupPacingEvaluateOptions): GroupPacingDecision {
     const now = signal.timestamp ?? Date.now();
     const cooldownRemainingMs = this.getCooldownRemainingMs(signal.groupId, now);
     const inCooldown = cooldownRemainingMs > 0;
@@ -604,7 +605,7 @@ export class GroupPacingEngine {
         shouldReply: true,
         reason: "at_mention",
         cooldownRemainingMs: 0,
-        bypassedCooldown: inCooldown
+        bypassedCooldown: inCooldown,
       };
     }
 
@@ -613,7 +614,7 @@ export class GroupPacingEngine {
         shouldReply: false,
         reason: "cooldown_suppressed",
         cooldownRemainingMs,
-        bypassedCooldown: false
+        bypassedCooldown: false,
       };
     }
 
@@ -623,7 +624,7 @@ export class GroupPacingEngine {
         shouldReply: false,
         reason: "no_trigger",
         cooldownRemainingMs: 0,
-        bypassedCooldown: false
+        bypassedCooldown: false,
       };
     }
 
@@ -639,7 +640,7 @@ export class GroupPacingEngine {
           reason: "keyword_match",
           matchedKeyword: normalized,
           cooldownRemainingMs: 0,
-          bypassedCooldown: false
+          bypassedCooldown: false,
         };
       }
     }
@@ -655,7 +656,7 @@ export class GroupPacingEngine {
           shouldReply: true,
           reason: "random_chime",
           cooldownRemainingMs: 0,
-          bypassedCooldown: false
+          bypassedCooldown: false,
         };
       }
     }
@@ -664,7 +665,7 @@ export class GroupPacingEngine {
       shouldReply: false,
       reason: "no_trigger",
       cooldownRemainingMs: 0,
-      bypassedCooldown: false
+      bypassedCooldown: false,
     };
   }
 
@@ -674,14 +675,14 @@ export class GroupPacingEngine {
       maxCharsPerSegment: this.config.maxCharsPerSegment,
       baseTypingDelayMs: this.config.baseTypingDelayMs,
       perCharDelayMs: this.config.perCharDelayMs,
-      maxSegmentDelayMs: this.config.maxSegmentDelayMs
+      maxSegmentDelayMs: this.config.maxSegmentDelayMs,
     });
   }
 
   async dispatchSegmentedReply(
     replyText: string,
     sendSegment: (segment: HumanReplySegment) => Promise<void> | void,
-    options?: { immediate?: boolean }
+    options?: { immediate?: boolean },
   ): Promise<HumanReplySegment[]> {
     if (this.disposed) {
       return [];

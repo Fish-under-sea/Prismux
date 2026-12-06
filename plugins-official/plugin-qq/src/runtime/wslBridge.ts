@@ -34,13 +34,13 @@ export function buildWslTcpBridgeBashScript(targetPort: number): string {
     `s.on("close", done);`,
     `process.stdin.on("end", () => { try { s.end(); } catch {} });`,
     `process.stdin.on("error", done);`,
-    `process.stdout.on("error", done);`
+    `process.stdout.on("error", done);`,
   ].join(" ");
   return [
     ...buildWslWorkdirGuardLines(),
     `NODE_BIN="node"`,
     `if [ -x "\${WORKDIR:?}/neronet/node" ]; then NODE_BIN="\${WORKDIR:?}/neronet/node"; fi`,
-    `exec "$NODE_BIN" -e '${nodeJs.replace(/'/g, "'\\''")}'`
+    `exec "$NODE_BIN" -e '${nodeJs.replace(/'/g, "'\\''")}'`,
   ].join("\n");
 }
 
@@ -85,7 +85,7 @@ class WslStdioSocketDuplex extends Duplex {
   override _write(
     chunk: Buffer | string,
     encoding: BufferEncoding,
-    callback: (error?: Error | null) => void
+    callback: (error?: Error | null) => void,
   ): void {
     if (this.disposed || !this.child.stdin || this.child.stdin.destroyed) {
       callback(new Error("WSL tunnel stdin is closed."));
@@ -119,7 +119,7 @@ class WslStdioSocketDuplex extends Duplex {
 export async function isLocalTcpPortOpen(
   port: number,
   host = "127.0.0.1",
-  timeoutMs = 700
+  timeoutMs = 700,
 ): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     let settled = false;
@@ -153,7 +153,7 @@ function createUpstreamStream(options: {
     }
     const child = spawnWslStdioPipe({
       distro,
-      script: buildWslTcpBridgeBashScript(options.upstreamPort)
+      script: buildWslTcpBridgeBashScript(options.upstreamPort),
     });
     options.trackChild?.(child);
     return new WslStdioSocketDuplex(child);
@@ -171,7 +171,7 @@ function createUpstreamStream(options: {
     let settled = false;
     const sock = net.createConnection({
       host: options.upstreamHost,
-      port: options.upstreamPort
+      port: options.upstreamPort,
     });
     sock.setNoDelay(true);
     sock.setTimeout(options.directTimeoutMs ?? 700);
@@ -198,7 +198,9 @@ function createUpstreamStream(options: {
       sock.setTimeout(0);
       resolve(sock);
     });
-    sock.once("timeout", () => fallbackOrReject(new Error("Direct upstream TCP connect timed out.")));
+    sock.once("timeout", () =>
+      fallbackOrReject(new Error("Direct upstream TCP connect timed out.")),
+    );
     sock.once("error", (err) => fallbackOrReject(err));
   });
 }
@@ -286,7 +288,7 @@ export class WslWebUiProxy {
   }
 
   private rewriteRequestHeaders(
-    incoming: http.IncomingHttpHeaders
+    incoming: http.IncomingHttpHeaders,
   ): Record<string, string | string[]> {
     const out: Record<string, string | string[]> = {};
     const targetHost = `${this.upstreamHost}:${this.upstreamPort}`;
@@ -305,7 +307,7 @@ export class WslWebUiProxy {
       if (lower === "referer" && typeof value === "string" && this.localPort !== null) {
         out[key] = value.replace(
           new RegExp(`^https?://(?:127\\.0\\.0\\.1|localhost):${this.localPort}`, "i"),
-          targetOrigin
+          targetOrigin,
         );
         continue;
       }
@@ -316,7 +318,7 @@ export class WslWebUiProxy {
   }
 
   private rewriteResponseHeaders(
-    incoming: http.IncomingHttpHeaders
+    incoming: http.IncomingHttpHeaders,
   ): Record<string, string | string[]> {
     const out: Record<string, string | string[]> = {};
     const localOrigin = this.localPort !== null ? `http://127.0.0.1:${this.localPort}` : null;
@@ -326,7 +328,7 @@ export class WslWebUiProxy {
       if (lower === "location" && typeof value === "string" && localOrigin) {
         out[key] = value.replace(
           new RegExp(`^http://(?:127\\.0\\.0\\.1|localhost):${this.upstreamPort}`, "i"),
-          localOrigin
+          localOrigin,
         );
         continue;
       }
@@ -393,7 +395,7 @@ export class WslWebUiProxy {
     req: http.IncomingMessage,
     res: http.ServerResponse,
     pathname: string,
-    overlay: WslWebUiOverlayBundle | null
+    overlay: WslWebUiOverlayBundle | null,
   ): boolean {
     if (!overlay) return false;
     const method = (req.method ?? "GET").toUpperCase();
@@ -415,7 +417,7 @@ export class WslWebUiProxy {
     res.writeHead(200, {
       "content-type": contentType,
       "content-length": String(buf.byteLength),
-      "cache-control": "no-store"
+      "cache-control": "no-store",
     });
     if (method === "HEAD") {
       res.end();
@@ -427,7 +429,7 @@ export class WslWebUiProxy {
 
   private async handleHttpRequest(
     req: http.IncomingMessage,
-    res: http.ServerResponse
+    res: http.ServerResponse,
   ): Promise<void> {
     const rawUrl = req.url ?? "/";
     const pathname = rawUrl.split("?", 1)[0] || "/";
@@ -443,7 +445,7 @@ export class WslWebUiProxy {
         upstreamPort: this.upstreamPort,
         wslDistro: this.wslDistro,
         preferWslTunnel: this.preferWslTunnel,
-        trackChild: (child) => this.trackChild(child)
+        trackChild: (child) => this.trackChild(child),
       });
     } catch (err) {
       if (!res.headersSent) {
@@ -452,7 +454,7 @@ export class WslWebUiProxy {
         res.end(
           `NeroNet 控制台穿透代理暂未连通上游 (${this.upstreamHost}:${this.upstreamPort})：${
             err instanceof Error ? err.message : String(err)
-          }`
+          }`,
         );
       }
       return;
@@ -475,7 +477,7 @@ export class WslWebUiProxy {
         method: req.method ?? "GET",
         path: rawUrl,
         headers,
-        createConnection: () => upstream as unknown as net.Socket
+        createConnection: () => upstream as unknown as net.Socket,
       },
       (proxyRes) => {
         const respHeaders = this.rewriteResponseHeaders(proxyRes.headers);
@@ -529,7 +531,7 @@ export class WslWebUiProxy {
             startMarker,
             '    <link rel="stylesheet" href="/prismux-panel-overlay.css" />',
             '    <script defer src="/prismux-panel-overlay.js"></script>',
-            `    ${endMarker}`
+            `    ${endMarker}`,
           ].join("\n");
           let nextHtml = rawHtml;
           if (!rawHtml.includes(startMarker)) {
@@ -553,7 +555,7 @@ export class WslWebUiProxy {
           res.writeHead(200, proxyRes.statusMessage, outHeaders);
           res.end(outBuf);
         });
-      }
+      },
     );
 
     proxyReq.on("error", (err) => {
@@ -578,7 +580,7 @@ export class WslWebUiProxy {
   private async handleUpgrade(
     req: http.IncomingMessage,
     clientSocket: net.Socket,
-    head: Buffer
+    head: Buffer,
   ): Promise<void> {
     this.trackSocket(clientSocket);
     let upstream: Duplex;
@@ -588,7 +590,7 @@ export class WslWebUiProxy {
         upstreamPort: this.upstreamPort,
         wslDistro: this.wslDistro,
         preferWslTunnel: this.preferWslTunnel,
-        trackChild: (child) => this.trackChild(child)
+        trackChild: (child) => this.trackChild(child),
       });
     } catch {
       clientSocket.write("HTTP/1.1 502 Bad Gateway\r\n\r\n");
@@ -693,7 +695,7 @@ export class WslRawTcpTunnel {
       clientSocket.setNoDelay(true);
       const child = spawnWslStdioPipe({
         distro: this.distro,
-        script: buildWslTcpBridgeBashScript(this.targetPort)
+        script: buildWslTcpBridgeBashScript(this.targetPort),
       });
       this.activeChildren.add(child);
       const upstream = new WslStdioSocketDuplex(child);
@@ -769,13 +771,13 @@ export function buildWslNeroNetStatusProbeScript(port: number): string {
     `  let body = ""; res.on("data", c => body += c); res.on("end", () => { process.stdout.write(JSON.stringify({ statusCode: res.statusCode || 0, body })); });`,
     `});`,
     `req.on("timeout", () => { req.destroy(); process.exit(2); });`,
-    `req.on("error", () => process.exit(1));`
+    `req.on("error", () => process.exit(1));`,
   ].join(" ");
   return [
     ...buildWslWorkdirGuardLines(),
     `NODE_BIN="node"`,
     `if [ -x "\${WORKDIR:?}/neronet/node" ]; then NODE_BIN="\${WORKDIR:?}/neronet/node"; fi`,
-    `"$NODE_BIN" -e '${js.replace(/'/g, "'\\''")}'`
+    `"$NODE_BIN" -e '${js.replace(/'/g, "'\\''")}'`,
   ].join("\n");
 }
 
@@ -785,13 +787,13 @@ export function buildWslNeroNetStatusProbeScript(port: number): string {
  */
 export async function probeNeroNetStatusInsideWsl(
   distro: string,
-  port: number
+  port: number,
 ): Promise<NeroNetStatusProbe> {
   try {
     const { stdout } = await execWslBashScript({
       distro,
       script: buildWslNeroNetStatusProbeScript(port),
-      timeoutMs: 6_000
+      timeoutMs: 6_000,
     });
     const wrapper = JSON.parse(stdout.trim()) as { statusCode?: number; body?: string };
     const statusCode = typeof wrapper.statusCode === "number" ? wrapper.statusCode : 0;
@@ -805,7 +807,7 @@ export async function probeNeroNetStatusInsideWsl(
       state: "unreachable",
       reason: null,
       selfId: null,
-      rawStatusCode: null
+      rawStatusCode: null,
     };
   }
 }
@@ -834,20 +836,20 @@ export function buildWslNeroNetMetadataScript(): string {
     `const initialPassword = readTrim(pwPath);`,
     `const webuiJsonExists = fs.existsSync(path.join(cfgDir, "webui.json"));`,
     `const effectiveDisplay = readTrim(path.join(process.env.WORKDIR, "runtime", "effective-display"));`,
-    `process.stdout.write(JSON.stringify({ webuiPort, botUin, localToken, initialPassword, passwordChanged: !initialPassword && webuiJsonExists, passwordFilePath: pwPath, effectiveDisplay }));`
+    `process.stdout.write(JSON.stringify({ webuiPort, botUin, localToken, initialPassword, passwordChanged: !initialPassword && webuiJsonExists, passwordFilePath: pwPath, effectiveDisplay }));`,
   ].join(" ");
   return [
     ...buildWslWorkdirGuardLines(),
     `export WORKDIR`,
     `NODE_BIN="node"`,
     `if [ -x "\${WORKDIR:?}/neronet/node" ]; then NODE_BIN="\${WORKDIR:?}/neronet/node"; fi`,
-    `"$NODE_BIN" -e '${js.replace(/'/g, "'\\''")}'`
+    `"$NODE_BIN" -e '${js.replace(/'/g, "'\\''")}'`,
   ].join("\n");
 }
 
 function readLocalNeroNetMetadata(
   dataDir: string,
-  fallbackWebUiPort: number
+  fallbackWebUiPort: number,
 ): NeroNetMetadataReadResult {
   const cfgDir = join(dataDir, "config");
   const readJson = (p: string): Record<string, unknown> | null => {
@@ -919,7 +921,7 @@ function readLocalNeroNetMetadata(
     localToken,
     initialPassword,
     passwordChanged: !initialPassword && webuiJsonExists,
-    passwordFilePath: pwPath
+    passwordFilePath: pwPath,
   };
 }
 
@@ -939,14 +941,14 @@ export async function readNeroNetMetadataAndSecrets(options: {
         localToken: null,
         initialPassword: null,
         passwordChanged: false,
-        passwordFilePath: null
+        passwordFilePath: null,
       };
     }
     try {
       const { stdout } = await execWslBashScript({
         distro,
         script: buildWslNeroNetMetadataScript(),
-        timeoutMs: 8_000
+        timeoutMs: 8_000,
       });
       const parsed = JSON.parse(stdout.trim()) as Partial<NeroNetMetadataReadResult>;
       return {
@@ -957,7 +959,8 @@ export async function readNeroNetMetadataAndSecrets(options: {
           parsed.webuiPort <= 65535
             ? parsed.webuiPort
             : fallbackPort,
-        botUin: typeof parsed.botUin === "string" && parsed.botUin.trim() ? parsed.botUin.trim() : null,
+        botUin:
+          typeof parsed.botUin === "string" && parsed.botUin.trim() ? parsed.botUin.trim() : null,
         localToken:
           typeof parsed.localToken === "string" && parsed.localToken.trim()
             ? parsed.localToken.trim()
@@ -974,7 +977,7 @@ export async function readNeroNetMetadataAndSecrets(options: {
         effectiveDisplay:
           typeof parsed.effectiveDisplay === "string" && parsed.effectiveDisplay.trim()
             ? parsed.effectiveDisplay.trim()
-            : null
+            : null,
       };
     } catch {
       return {
@@ -983,7 +986,7 @@ export async function readNeroNetMetadataAndSecrets(options: {
         localToken: null,
         initialPassword: null,
         passwordChanged: false,
-        passwordFilePath: null
+        passwordFilePath: null,
       };
     }
   }
@@ -995,7 +998,7 @@ export async function readNeroNetMetadataAndSecrets(options: {
       localToken: null,
       initialPassword: null,
       passwordChanged: false,
-      passwordFilePath: null
+      passwordFilePath: null,
     };
   }
   return readLocalNeroNetMetadata(options.winDataDir, fallbackPort);

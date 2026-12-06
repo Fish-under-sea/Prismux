@@ -2,7 +2,7 @@ import type { QqLogEntry } from "./types.js";
 
 const SECRET_PATTERNS: readonly RegExp[] = [
   /(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi,
-  /((?:access[_-]?token|token|password|passwd|secret|authorization)["']?\s*[:=]\s*["']?)[^\s"',;&}]+/gi
+  /((?:access[_-]?token|token|password|passwd|secret|authorization)["']?\s*[:=]\s*["']?)[^\s"',;&}]+/gi,
 ];
 
 export function redactSensitiveLogText(input: string): string {
@@ -28,7 +28,7 @@ export class QqLogRingBuffer {
       timestamp: Date.now(),
       level,
       source,
-      message: redactSensitiveLogText(message.trim())
+      message: redactSensitiveLogText(message.trim()),
     };
     this.entries.push(entry);
     if (this.entries.length > this.maxEntries) {

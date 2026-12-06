@@ -1,13 +1,8 @@
 {
   "id": "composer-mascots",
   "version": "0.3.8-rc.2",
-  "realms": [
-    "daemon",
-    "ui"
-  ],
-  "permissions": [
-    "ui:panel"
-  ],
+  "realms": ["daemon", "ui"],
+  "permissions": ["ui:panel"],
   "modelVisible": false,
   "ui": "components",
   "behaviors": {

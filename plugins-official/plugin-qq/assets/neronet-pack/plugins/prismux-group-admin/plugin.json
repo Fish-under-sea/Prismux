@@ -4,7 +4,12 @@
   "name": "群管、名片与入群审核增强",
   "ecosystemOrigin": "NapCat / Lagrange 改造",
   "targetRuntime": "NeroNet >= 2.1.1",
-  "capabilities": ["group-ban-mute", "group-card-title", "friend-request-review", "group-join-review"],
+  "capabilities": [
+    "group-ban-mute",
+    "group-card-title",
+    "friend-request-review",
+    "group-join-review"
+  ],
   "requiredProfiles": ["group-admin", "requests"],
   "requiredActions": [
     "set_group_ban",

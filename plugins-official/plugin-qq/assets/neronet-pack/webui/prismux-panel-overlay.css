@@ -135,7 +135,11 @@ body {
 #root input,
 #root select,
 #root textarea {
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    box-shadow 140ms ease;
 }
 
 #root input:focus-visible,
@@ -176,7 +180,9 @@ body.pmx-nn-pos-bottom {
 #pmx-nn-dock {
   position: fixed;
   z-index: 9990;
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei",
+    sans-serif;
   color: var(--pmx-ink);
   font-size: 12.5px;
   line-height: 1.5;

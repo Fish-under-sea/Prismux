@@ -65,7 +65,7 @@ export function buildTtsRecommendationsForTier(tier: HardwareVramTier): {
       summary:
         "Apache-2.0 82M 轻量榜首：无需独显即可在 CPU 亚秒级合成自然中英文语音；亦可选 Piper 或轻量 Edge-TTS 本地封装，零显存占用。",
       repoUrl: "https://github.com/hexgrad/kokoro",
-      recommended: tier === "0gb_cpu"
+      recommended: tier === "0gb_cpu",
     },
     {
       id: "cosyvoice3-qwen3-0.6b",
@@ -78,7 +78,7 @@ export function buildTtsRecommendationsForTier(tier: HardwareVramTier): {
       summary:
         "4–6 GB 显存轻量克隆 SOTA：Apache-2.0 协议的 Fun-CosyVoice3-0.5B（18+ 方言/双向流式）与 Qwen3-TTS-0.6B（3 秒克隆/低延迟），亦可部署 Breeze-TTS-2.cpp 量化版。",
       repoUrl: "https://github.com/FunAudioLLM/CosyVoice",
-      recommended: tier === "4_6gb"
+      recommended: tier === "4_6gb",
     },
     {
       id: "breeze-tts-2-qwen3-1.7b",
@@ -91,7 +91,7 @@ export function buildTtsRecommendationsForTier(tier: HardwareVramTier): {
       summary:
         "8–12 GB 显存高表现力 SOTA：Breeze TTS 2（约 7.7 GiB，中英双语 + 音色设计/导演控制 + [笑]/[叹气]）与 Apache-2.0 的 Qwen3-TTS-1.7B（~100ms 首包）/ VoxCPM2（2B）。",
       repoUrl: "https://github.com/breezeblue-ai/breeze-tts",
-      recommended: tier === "8_12gb"
+      recommended: tier === "8_12gb",
     },
     {
       id: "breeze-tts-2-fish-s2-pro",
@@ -104,33 +104,36 @@ export function buildTtsRecommendationsForTier(tier: HardwareVramTier): {
       summary:
         "16 GB+ 显存开源榜首旗舰：Breeze TTS 2 高速模式（~14.4 GiB，极低延迟实时流式与自然语言导演控制）与 Fish Audio S2-Pro（4.4B 双自回归 / 80+ 语种 / [laugh][whispers] 韵律），另可选 Apache-2.0 商用友好之 Qwen3-TTS-1.7B 与 IndexTTS-2。",
       repoUrl: "https://github.com/breezeblue-ai/breeze-tts",
-      recommended: tier === "16gb_plus"
-    }
+      recommended: tier === "16gb_plus",
+    },
   ];
 
   const meta: Record<HardwareVramTier, { label: string; summary: string }> = {
     "0gb_cpu": {
       label: "零显存 / CPU 档（< 4 GB VRAM）",
-      summary: "推荐 Kokoro-82M-v1.1-zh（Apache-2.0）、Piper 或轻量 Edge-TTS，不挤占本地开发内存。"
+      summary: "推荐 Kokoro-82M-v1.1-zh（Apache-2.0）、Piper 或轻量 Edge-TTS，不挤占本地开发内存。",
     },
     "4_6gb": {
       label: "入门独显档（4–6 GB VRAM）",
-      summary: "推荐 Fun-CosyVoice3-0.5B、Qwen3-TTS-0.6B（均 Apache-2.0）或 Breeze-TTS-2.cpp 量化版。"
+      summary:
+        "推荐 Fun-CosyVoice3-0.5B、Qwen3-TTS-0.6B（均 Apache-2.0）或 Breeze-TTS-2.cpp 量化版。",
     },
     "8_12gb": {
       label: "主流甜点档（8–12 GB VRAM）",
-      summary: "推荐 Breeze TTS 2（~7.7 GiB）、Qwen3-TTS-1.7B（Apache-2.0）、Fun-CosyVoice3 或 VoxCPM2。"
+      summary:
+        "推荐 Breeze TTS 2（~7.7 GiB）、Qwen3-TTS-1.7B（Apache-2.0）、Fun-CosyVoice3 或 VoxCPM2。",
     },
     "16gb_plus": {
       label: "旗舰大显存档（16 GB+ VRAM）",
-      summary: "推荐 Breeze TTS 2 (--fast-all)、Fish Audio S2-Pro (2.5)、Qwen3-TTS-1.7B 或 IndexTTS-2，支持电影级情感与精细韵律控制。"
-    }
+      summary:
+        "推荐 Breeze TTS 2 (--fast-all)、Fish Audio S2-Pro (2.5)、Qwen3-TTS-1.7B 或 IndexTTS-2，支持电影级情感与精细韵律控制。",
+    },
   };
 
   return {
     tierLabel: meta[tier].label,
     tierSummary: meta[tier].summary,
-    recommendations: all
+    recommendations: all,
   };
 }
 
@@ -192,7 +195,7 @@ export function normalizeProbedGpus(gpus: readonly GpuHardwareInfo[]): GpuHardwa
       ...rawGpu,
       name: cleanName,
       vendor: detectVendor(cleanName),
-      vramMb: Number.isFinite(rawGpu.vramMb) ? Math.max(0, Math.round(rawGpu.vramMb)) : 0
+      vramMb: Number.isFinite(rawGpu.vramMb) ? Math.max(0, Math.round(rawGpu.vramMb)) : 0,
     };
     const key = cleanName.toLowerCase();
     const existing = dedup.get(key);
@@ -221,11 +224,21 @@ export function normalizeProbedGpus(gpus: readonly GpuHardwareInfo[]): GpuHardwa
 
 function detectVendor(name: string): GpuHardwareInfo["vendor"] {
   const lower = name.toLowerCase();
-  if (lower.includes("nvidia") || lower.includes("geforce") || lower.includes("rtx") || lower.includes("quadro")) {
+  if (
+    lower.includes("nvidia") ||
+    lower.includes("geforce") ||
+    lower.includes("rtx") ||
+    lower.includes("quadro")
+  ) {
     return "nvidia";
   }
   if (lower.includes("amd") || lower.includes("radeon")) return "amd";
-  if (lower.includes("intel") || lower.includes("arc") || lower.includes("uhd") || lower.includes("iris")) {
+  if (
+    lower.includes("intel") ||
+    lower.includes("arc") ||
+    lower.includes("uhd") ||
+    lower.includes("iris")
+  ) {
     return "intel";
   }
   if (lower.includes("apple")) return "apple";
@@ -237,7 +250,7 @@ async function probeNvidiaSmi(): Promise<GpuHardwareInfo[]> {
     const { stdout } = await execFileAsync(
       "nvidia-smi",
       ["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-      { timeout: 3_000, windowsHide: true }
+      { timeout: 3_000, windowsHide: true },
     );
     const gpus: GpuHardwareInfo[] = [];
     for (const rawLine of stdout.split(/\r?\n/)) {
@@ -252,7 +265,7 @@ async function probeNvidiaSmi(): Promise<GpuHardwareInfo[]> {
           name,
           vendor: "nvidia",
           vramMb: Math.round(vramMb),
-          source: "nvidia-smi"
+          source: "nvidia-smi",
         });
       }
     }
@@ -281,14 +294,14 @@ async function probeWindowsRegistryGpus(): Promise<GpuHardwareInfo[]> {
     "  if ($qw -is [int64] -or $qw -is [uint64] -or $qw -is [int32]) { $mb = [math]::Round([double]$qw / 1MB) }",
     "  if ($name) { $items += [pscustomobject]@{ name = $name.Trim(); vramMb = [int]$mb } }",
     "}",
-    "$items | ConvertTo-Json -Compress"
+    "$items | ConvertTo-Json -Compress",
   ].join("; ");
 
   try {
     const { stdout } = await execFileAsync(
       "powershell.exe",
       ["-NoProfile", "-NonInteractive", "-Command", psScript],
-      { timeout: 4_000, windowsHide: true }
+      { timeout: 4_000, windowsHide: true },
     );
     const trimmed = stdout.trim();
     if (!trimmed) return [];
@@ -306,7 +319,7 @@ async function probeWindowsRegistryGpus(): Promise<GpuHardwareInfo[]> {
         name,
         vendor: detectVendor(name),
         vramMb,
-        source: "windows-registry"
+        source: "windows-registry",
       });
     }
     return gpus;
@@ -331,7 +344,7 @@ function probeLinuxSysfsGpus(): GpuHardwareInfo[] {
           name: `Linux DRM ${entry}`,
           vendor: "amd",
           vramMb: Math.round(bytes / (1024 * 1024)),
-          source: "linux-sysfs"
+          source: "linux-sysfs",
         });
       }
     }
@@ -360,7 +373,7 @@ export async function probeHardwareForQqTts(): Promise<QqHardwareRecommendationR
   const [nvidiaGpus, ffmpegAvailable, pythonAvailable] = await Promise.all([
     probeNvidiaSmi(),
     checkBinaryExists("ffmpeg", ["-version"]),
-    checkBinaryExists(process.platform === "win32" ? "python" : "python3", ["--version"])
+    checkBinaryExists(process.platform === "win32" ? "python" : "python3", ["--version"]),
   ]);
 
   let gpus: GpuHardwareInfo[] = [...nvidiaGpus];
@@ -373,7 +386,7 @@ export async function probeHardwareForQqTts(): Promise<QqHardwareRecommendationR
       name: "Apple Silicon Unified GPU",
       vendor: "apple",
       vramMb: Math.round(systemMemoryGb * 0.7 * 1024),
-      source: "macos-unified"
+      source: "macos-unified",
     });
   } else if (process.platform === "linux" && gpus.length === 0) {
     gpus = probeLinuxSysfsGpus();
@@ -397,7 +410,7 @@ export async function probeHardwareForQqTts(): Promise<QqHardwareRecommendationR
     tierSummary,
     ffmpegAvailable,
     pythonAvailable,
-    recommendations
+    recommendations,
   };
 }
 
@@ -407,7 +420,7 @@ export async function probeHardwareForQqTts(): Promise<QqHardwareRecommendationR
  */
 export async function testLocalTtsEndpoint(
   endpointUrl: string,
-  fetchFn: typeof fetch = fetch
+  fetchFn: typeof fetch = fetch,
 ): Promise<{ ok: boolean; status?: number; latencyMs: number; message: string }> {
   const startedAt = Date.now();
   let parsed: URL;
@@ -424,7 +437,7 @@ export async function testLocalTtsEndpoint(
     return {
       ok: false,
       latencyMs: 0,
-      message: "安全限制：仅允许探测本机回环地址（127.0.0.1 / localhost / ::1）的 TTS 服务。"
+      message: "安全限制：仅允许探测本机回环地址（127.0.0.1 / localhost / ::1）的 TTS 服务。",
     };
   }
 
@@ -442,14 +455,14 @@ export async function testLocalTtsEndpoint(
       message:
         res.status < 500
           ? `本机 TTS 端点已响应（HTTP ${res.status}，${latencyMs} ms）。`
-          : `本机 TTS 端点返回服务端错误（HTTP ${res.status}）。`
+          : `本机 TTS 端点返回服务端错误（HTTP ${res.status}）。`,
     };
   } catch (err) {
     const latencyMs = Math.max(0, Date.now() - startedAt);
     return {
       ok: false,
       latencyMs,
-      message: `无法连接本机 TTS 端点：${err instanceof Error ? err.message : String(err)}`
+      message: `无法连接本机 TTS 端点：${err instanceof Error ? err.message : String(err)}`,
     };
   } finally {
     clearTimeout(timer);
