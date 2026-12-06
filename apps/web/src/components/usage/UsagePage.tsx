@@ -587,7 +587,10 @@ export function UsagePage() {
                         }
                         aria-label={gt("Usage period")}
                       >
-                        <CalendarIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                        <CalendarIcon
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
                         <span className="whitespace-nowrap">
                           {windowOptionLabel ? m(windowOptionLabel) : `${windowDays}d`}
                         </span>

@@ -507,7 +507,8 @@ export function UsageHeatmap({
                         onClick={() => onSelectDay?.(selectedDay === cell.day ? null : cell.day)}
                         className={cn(
                           "aspect-square min-h-[10px] w-full rounded-[3px] transition-[transform,filter] duration-100 hover:z-10 hover:brightness-120 hover:outline-1 hover:outline-foreground/65 focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/70",
-                          isSelected && "z-10 ring-2 ring-foreground/85 ring-offset-1 ring-offset-background",
+                          isSelected &&
+                            "z-10 ring-2 ring-foreground/85 ring-offset-1 ring-offset-background",
                         )}
                         style={levelStyle}
                       />
