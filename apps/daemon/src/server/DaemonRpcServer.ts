@@ -60,10 +60,7 @@ import {
   handleThinkingGifHttpRoute,
   isThinkingGifRoute,
 } from "../appearance/ThinkingGifAssetStore.js";
-import {
-  handleChiefAvatarHttpRoute,
-  isChiefAvatarRoute,
-} from "../chief/ChiefAvatarAssetStore.js";
+import { handleChiefAvatarHttpRoute, isChiefAvatarRoute } from "../chief/ChiefAvatarAssetStore.js";
 import type { ChiefMemoryDreamEngine } from "../chief/ChiefMemoryDreamEngine.js";
 import type { ChiefSessionManager } from "../chief/ChiefSessionManager.js";
 import type { ChiefThreadManager } from "../chief/ChiefThreadManager.js";

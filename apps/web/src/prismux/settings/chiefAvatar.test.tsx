@@ -23,10 +23,7 @@ import {
   resetLastKnownChiefAvatarForTests,
 } from "../ChiefSecretaryAvatar";
 import { prismuxDaemonClient } from "../daemonClient";
-import {
-  PrismuxChiefStatusPill,
-  resetLastKnownChiefSlotForTests,
-} from "../PrismuxChiefStatusPill";
+import { PrismuxChiefStatusPill, resetLastKnownChiefSlotForTests } from "../PrismuxChiefStatusPill";
 import { ChiefIdentityAndAgentsMdSection } from "./ChiefIdentityAndAgentsMdSection";
 import {
   AVATAR_CROP_CIRCLE_DIAMETER_PX,
@@ -57,9 +54,9 @@ describe("Chief Secretary circular avatar crop logic", () => {
     expect(validateAvatarImageFile({ name: "cat.webp", type: "image/webp", size: 4096 }).ok).toBe(
       true,
     );
-    expect(
-      validateAvatarImageFile({ name: "xss.svg", type: "image/svg+xml", size: 1024 }).ok,
-    ).toBe(false);
+    expect(validateAvatarImageFile({ name: "xss.svg", type: "image/svg+xml", size: 1024 }).ok).toBe(
+      false,
+    );
     expect(validateAvatarImageFile({ name: "empty.png", type: "image/png", size: 0 }).ok).toBe(
       false,
     );
@@ -262,7 +259,9 @@ describe("Chief avatar surface separation: sidebar + tab + QQBOT synced, topbar 
       );
       expect(html).toContain('data-pmx-qqbot-synced-avatar="true"');
       expect(html).toContain('data-pmx-chief-avatar-custom="1"');
-      expect(html).toContain("http://127.0.0.1:49200/v1/chief/avatar?v=rev-sync-1234&amp;token=tok");
+      expect(html).toContain(
+        "http://127.0.0.1:49200/v1/chief/avatar?v=rev-sync-1234&amp;token=tok",
+      );
       expect(html).toContain("rounded-full");
     } finally {
       spy.mockRestore();

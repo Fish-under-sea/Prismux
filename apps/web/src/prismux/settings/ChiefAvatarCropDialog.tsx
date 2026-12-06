@@ -294,8 +294,8 @@ export function ChiefAvatarCropDialog({
         <DialogHeader>
           <DialogTitle>划分主秘书圆形头像</DialogTitle>
           <DialogDescription>
-            拖动图片或滚动缩放以划分圆形取景区域。保存后将同步应用于「{displayName}的工作区」、主秘书会话标签与
-            QQBOT 插件卡片（顶部状态栏仍保留底层引擎图标与运行状态）。
+            拖动图片或滚动缩放以划分圆形取景区域。保存后将同步应用于「{displayName}
+            的工作区」、主秘书会话标签与 QQBOT 插件卡片（顶部状态栏仍保留底层引擎图标与运行状态）。
           </DialogDescription>
         </DialogHeader>
 

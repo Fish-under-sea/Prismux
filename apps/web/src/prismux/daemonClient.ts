@@ -2053,9 +2053,7 @@ export class PrismuxDaemonClient {
     return `${base}/v1/chief/avatar?${params.toString()}`;
   }
 
-  uploadChiefAvatar(payload: {
-    imageBase64: string;
-  }): Promise<DaemonChiefAvatarUploadResponse> {
+  uploadChiefAvatar(payload: { imageBase64: string }): Promise<DaemonChiefAvatarUploadResponse> {
     return this.requestJson<DaemonChiefAvatarUploadResponse>("/v1/chief/avatar", {
       method: "PUT",
       body: JSON.stringify(payload),

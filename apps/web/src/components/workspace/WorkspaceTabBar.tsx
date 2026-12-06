@@ -428,13 +428,7 @@ function renderTabLeadingIcon(
     case "thread":
     case "draft":
     case "agent":
-      if (
-        isChiefSessionTab(
-          tab,
-          chiefContext?.chiefServerThreadId,
-          chiefContext?.chiefThreadIds,
-        )
-      ) {
+      if (isChiefSessionTab(tab, chiefContext?.chiefServerThreadId, chiefContext?.chiefThreadIds)) {
         return <ChiefSecretaryAvatar size={15} alt={tab.title || "主秘书会话"} />;
       }
       return tab.providerId ? (

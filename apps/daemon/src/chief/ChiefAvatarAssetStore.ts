@@ -46,7 +46,11 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function writeJsonResponse(res: NodeHttp.ServerResponse, statusCode: number, payload: unknown): void {
+function writeJsonResponse(
+  res: NodeHttp.ServerResponse,
+  statusCode: number,
+  payload: unknown,
+): void {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     "content-type": "application/json; charset=utf-8",
@@ -85,7 +89,9 @@ function detectImageMagic(bytes: Buffer): ChiefAvatarContentType | null {
   return null;
 }
 
-function readPngDimensions(bytes: Buffer): { readonly width: number; readonly height: number } | null {
+function readPngDimensions(
+  bytes: Buffer,
+): { readonly width: number; readonly height: number } | null {
   if (bytes.length < 24) return null;
   if (bytes.subarray(12, 16).toString("ascii") !== "IHDR") return null;
   const width = bytes.readUInt32BE(16);
@@ -129,7 +135,10 @@ function writeFileAtomic(filePath: string, content: Buffer | string): void {
   }
 }
 
-async function readBoundedJsonBody(req: NodeHttp.IncomingMessage, maxBytes: number): Promise<unknown> {
+async function readBoundedJsonBody(
+  req: NodeHttp.IncomingMessage,
+  maxBytes: number,
+): Promise<unknown> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
