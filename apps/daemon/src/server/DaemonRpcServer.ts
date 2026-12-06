@@ -3748,6 +3748,49 @@ export class DaemonRpcServer {
       return true;
     }
 
+    if (method === "GET" && pathname.startsWith("/v1/plugins/icon/")) {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res, requestUrl, true);
+      if (trustedCallerScope === null) return true;
+      if (!this.businessService) {
+        throw new BusinessRouteError(
+          503,
+          "SERVICE_UNAVAILABLE",
+          "Business routes service is not configured.",
+        );
+      }
+      const rawId = pathname.slice("/v1/plugins/icon/".length);
+      let decodedId = rawId;
+      try {
+        decodedId = decodeURIComponent(rawId);
+      } catch {
+        throw new BusinessRouteError(400, "INVALID_PLUGIN_ID", "Malformed plugin id in icon URL.");
+      }
+      const icon = await this.businessService.getInstalledPluginIcon(decodedId, trustedCallerScope);
+      res.writeHead(200, {
+        "Content-Type": icon.contentType,
+        "Content-Length": String(icon.bytes.byteLength),
+        "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(icon.bytes);
+      return true;
+    }
+
+    if (method === "GET" && pathname === "/v1/plugins/auto-upgrade/status") {
+      const trustedCallerScope = this.authenticateHttpRequest(req, res);
+      if (trustedCallerScope === null) return true;
+      if (!this.businessService) {
+        throw new BusinessRouteError(
+          503,
+          "SERVICE_UNAVAILABLE",
+          "Business routes service is not configured.",
+        );
+      }
+      const result = await this.businessService.getPluginAutoUpgradeStatus(trustedCallerScope);
+      writeJsonResponse(res, 200, result);
+      return true;
+    }
+
     if (method === "GET" && pathname === "/v1/plugins/logs") {
       const trustedCallerScope = this.authenticateHttpRequest(req, res);
       if (trustedCallerScope === null) return true;

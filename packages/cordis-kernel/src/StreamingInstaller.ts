@@ -1425,6 +1425,29 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
     );
   }
 
+  let iconPath: string | undefined;
+  const iconRaw = raw["icon"];
+  if (iconRaw !== undefined) {
+    if (typeof iconRaw !== "string") {
+      throw new Error('plugin.manifest.json field "icon" must be a relative image path string.');
+    }
+    const trimmedIcon = iconRaw.trim();
+    if (
+      trimmedIcon.length === 0 ||
+      trimmedIcon.length > 128 ||
+      trimmedIcon.startsWith("/") ||
+      trimmedIcon.includes("\\") ||
+      trimmedIcon.includes("\0") ||
+      trimmedIcon.split("/").some((seg) => seg === "" || seg === "." || seg === "..") ||
+      !/\.(png|webp|svg|jpe?g)$/i.test(trimmedIcon)
+    ) {
+      throw new Error(
+        `plugin.manifest.json field "icon" must be a safe relative image path (.png/.webp/.svg/.jpg), got "${trimmedIcon}".`,
+      );
+    }
+    iconPath = trimmedIcon;
+  }
+
   let settingsEntry: PluginManifest["settingsEntry"];
   const rawSettingsEntry = raw["settingsEntry"];
   if (rawSettingsEntry !== undefined) {
@@ -1455,7 +1478,9 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
         ? rawSettingsEntry["subtitle"].trim().slice(0, 120)
         : undefined;
     const icon =
-      rawSettingsEntry["icon"] === "prismux-app" || rawSettingsEntry["icon"] === "puzzle"
+      rawSettingsEntry["icon"] === "plugin-icon" ||
+      rawSettingsEntry["icon"] === "prismux-app" ||
+      rawSettingsEntry["icon"] === "puzzle"
         ? rawSettingsEntry["icon"]
         : undefined;
     const statusRoute =
@@ -1476,6 +1501,7 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
   return {
     id,
     version: versionRaw.trim(),
+    ...(iconPath !== undefined ? { icon: iconPath } : {}),
     realms: [...realmsRaw],
     permissions: [...permissionsRaw],
     modelVisible: modelVisibleRaw,

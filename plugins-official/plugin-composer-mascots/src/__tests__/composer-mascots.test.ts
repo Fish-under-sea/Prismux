@@ -66,7 +66,16 @@ NodeTest.test(
       apply(ctx);
 
       NodeAssert.equal(manifest.id, "composer-mascots");
+      NodeAssert.equal(manifest.icon, "assets/icon.png");
       NodeAssert.equal(manifest.modelVisible, false);
+      const iconPath = NodePath.resolve(import.meta.dirname, "..", "..", "assets", "icon.png");
+      NodeAssert.equal(NodeFS.existsSync(iconPath), true, "composer-mascots assets/icon.png must exist");
+      const iconHeader = NodeFS.readFileSync(iconPath).subarray(0, 8);
+      NodeAssert.deepEqual(
+        [...iconHeader],
+        [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+        "composer-mascots icon must be a valid PNG",
+      );
 
       const status = routes.get("GET /plugins/composer-mascots/status")!() as {
         ok: boolean;

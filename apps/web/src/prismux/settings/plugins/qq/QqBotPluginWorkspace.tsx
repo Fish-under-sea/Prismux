@@ -62,7 +62,7 @@ import {
   CHIEF_SLOT_UPDATED_EVENT,
   type ChiefSlotBroadcastDetail,
 } from "../../../PrismuxChiefStatusPill";
-import { resolvePrismuxLogoSrc } from "../../../PrismuxBootSplash";
+import { PluginIconBadge } from "../PluginIconBadge";
 import { ContinuityPillGroup } from "../../../motion/ContinuityMotion";
 import { getAnchorHighlightProps, useAnchorHighlight } from "../../useAnchorHighlight";
 import { comparePluginSemver } from "../pluginCenterModel";
@@ -162,6 +162,8 @@ interface QqModeSettings {
   readonly wslStatusPort: number;
   readonly wslWsPort: number;
   readonly wslHttpPort: number;
+  readonly autoStartOnLaunch?: boolean;
+  readonly autoStopOnHostExit?: boolean;
   readonly licenseAccepted: boolean;
   readonly licenseAcceptedAt: number | null;
   readonly licenseAcceptedVersion: string | null;
@@ -677,7 +679,6 @@ export function QqBotPluginWorkspace() {
   const phase = status?.runtime.phase ?? "stopped";
   const qr = status?.runtime.qr;
   const installProgress = status?.runtime.installProgress;
-  const logoSrc = resolvePrismuxLogoSrc();
 
   const webUiConsole = status?.runtime.webUiConsole ?? null;
   const accountMismatch = status?.runtime.accountMismatch?.detected
@@ -1469,11 +1470,19 @@ export function QqBotPluginWorkspace() {
         <section className="pmx-step-card flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-4">
           <div className="flex min-w-0 items-center gap-4">
             <div className="relative flex size-13 shrink-0 items-center justify-center rounded-2xl border border-border/70 bg-background/80 shadow-sm">
-              <img
-                src={logoSrc}
+              <PluginIconBadge
+                pluginId="qq"
                 alt="QQBOT"
-                className="size-8 rounded-md object-contain select-none"
-                draggable={false}
+                resolvedDaemonIconUrl={
+                  typeof daemon?.resolveMediaUrl === "function"
+                    ? daemon.resolveMediaUrl(
+                        `/v1/plugins/icon/qq?v=${encodeURIComponent(displayedPluginVersion || "0")}`,
+                      )
+                    : null
+                }
+                fallbackKind="prismux-app"
+                className="size-11 rounded-xl border-0 bg-transparent"
+                sizePx={44}
               />
             </div>
             <div className="min-w-0">
@@ -2831,6 +2840,67 @@ export function QqBotPluginWorkspace() {
                   ) : null}
                 </>
               ) : null}
+
+              {/* Universal QQBOT Lifecycle Automation Switches (all 3 modes) */}
+              <div className="mt-1 space-y-2 border-t border-border/50 pt-3">
+                <div className="text-xs font-semibold text-foreground">启停与退出释放策略</div>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/45 px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">
+                      随 Prismux 启动自动拉起 QQBOT
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      软件启动时优先接管后台运行中的实例；若未运行且当前模式依赖已就绪，则自动启动并恢复 OneBot 连接
+                    </div>
+                  </div>
+                  <Switch
+                    aria-label="随 Prismux 启动自动拉起 QQBOT"
+                    checked={settings?.autoStartOnLaunch !== false}
+                    disabled={busyAction !== null}
+                    onCheckedChange={(checked) =>
+                      void runAction("auto-start-on-launch", async () => {
+                        await postJson(`${API_BASE}/mode/settings`, {
+                          autoStartOnLaunch: Boolean(checked),
+                        });
+                        toastManager.add({
+                          type: "success",
+                          title: checked
+                            ? "已开启「随 Prismux 自动启动 QQBOT」"
+                            : "已关闭「随 Prismux 自动启动 QQBOT」",
+                        });
+                      })
+                    }
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/45 px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">
+                      关闭软件时自动释放并关闭 QQBOT
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      开启后退出 Prismux 会同步关闭 NeroNet / 隔离 QQ / WSL 实例并释放内存与端口；关闭后退出软件仍允许后台持续运行
+                    </div>
+                  </div>
+                  <Switch
+                    aria-label="关闭软件时自动释放并关闭 QQBOT"
+                    checked={settings?.autoStopOnHostExit !== false}
+                    disabled={busyAction !== null}
+                    onCheckedChange={(checked) =>
+                      void runAction("auto-stop-on-exit", async () => {
+                        await postJson(`${API_BASE}/mode/settings`, {
+                          autoStopOnHostExit: Boolean(checked),
+                        });
+                        toastManager.add({
+                          type: "success",
+                          title: checked
+                            ? "已开启「关闭软件自动释放并关闭 QQBOT」"
+                            : "已关闭「关闭软件自动释放并关闭 QQBOT」（允许后台驻留）",
+                        });
+                      })
+                    }
+                  />
+                </div>
+              </div>
             </section>
           </div>
 

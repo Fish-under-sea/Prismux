@@ -246,6 +246,14 @@ export function toWslMountPath(windowsPath: string): string | null {
   return `/mnt/${drive}/${rest}`;
 }
 
+export interface QqAutoStartResult {
+  readonly started: boolean;
+  readonly adopted: boolean;
+  readonly skipped: boolean;
+  readonly mode: QqRuntimeMode;
+  readonly reason: string;
+}
+
 export interface QqRuntimeControllerOptions {
   readonly pluginDataDir?: string;
   readonly isOneBotConnected?: () => boolean;
@@ -257,6 +265,15 @@ export interface QqRuntimeControllerOptions {
   readonly wslStatusProber?: (distro: string, port: number) => Promise<NeroNetStatusProbe>;
   readonly winStatusProber?: (port: number) => Promise<NeroNetStatusProbe>;
   readonly portPreflightRunner?: typeof portOwnershipGuard.preflightPorts;
+  readonly wslDependencyInspector?: (distro: string) => Promise<WslDependencyReport>;
+  readonly winQqProcessLister?: () => Promise<readonly { readonly pid: number }[]>;
+  readonly winQqExecutableDetector?: (preferredPath?: string) => Promise<string | null>;
+  readonly stopSupervisorOverride?: (
+    mode: QqRuntimeMode,
+    isolatedHomeDir: string | null,
+    wslDistro: string | null,
+  ) => Promise<void>;
+  readonly startModeOverride?: (mode: QqRuntimeMode) => Promise<QqControllerSnapshot>;
 }
 
 export interface QqRebindBotAccountResult {
@@ -285,6 +302,16 @@ export class QqRuntimeController {
   private readonly wslStatusProber: (distro: string, port: number) => Promise<NeroNetStatusProbe>;
   private readonly winStatusProber: (port: number) => Promise<NeroNetStatusProbe>;
   private readonly portPreflightRunner: typeof portOwnershipGuard.preflightPorts;
+  private readonly wslDependencyInspector: (distro: string) => Promise<WslDependencyReport>;
+  private readonly winQqProcessLister: () => Promise<readonly { readonly pid: number }[]>;
+  private readonly winQqExecutableDetector: (preferredPath?: string) => Promise<string | null>;
+  private readonly stopSupervisorOverride?: (
+    mode: QqRuntimeMode,
+    isolatedHomeDir: string | null,
+    wslDistro: string | null,
+  ) => Promise<void>;
+  private readonly startModeOverride?: (mode: QqRuntimeMode) => Promise<QqControllerSnapshot>;
+  private autoStartInFlight: Promise<QqAutoStartResult> | null = null;
 
   private settings: QqModeRuntimeSettings;
   private phase: QqLifecyclePhase = "stopped";
@@ -342,6 +369,15 @@ export class QqRuntimeController {
     this.wslStatusProber = options?.wslStatusProber ?? probeNeroNetStatusInsideWsl;
     this.winStatusProber = options?.winStatusProber ?? probeNeroNetStatusEndpoint;
     this.portPreflightRunner = options?.portPreflightRunner ?? portOwnershipGuard.preflightPorts;
+    this.wslDependencyInspector = options?.wslDependencyInspector ?? inspectWslDistroDependencies;
+    this.winQqProcessLister = options?.winQqProcessLister ?? listRunningWindowsQqProcesses;
+    this.winQqExecutableDetector =
+      options?.winQqExecutableDetector ??
+      (async (preferredPath?: string) =>
+        detectWindowsQqExecutable(preferredPath) ??
+        (await detectWindowsQqExecutableFromRegistry()));
+    this.stopSupervisorOverride = options?.stopSupervisorOverride;
+    this.startModeOverride = options?.startModeOverride;
     this.settings = this.loadPersistedSettings();
     this.qr = {
       phase: "idle",
@@ -887,6 +923,206 @@ export class QqRuntimeController {
     return true;
   }
 
+  /**
+   * 随 Prismux 启动自动接管或拉起 QQBOT 实例：
+   * 1) 优先无感接管后台仍在运行的 NeroNet 实例；
+   * 2) 若后台未运行且已开启 `autoStartOnLaunch` 与 `licenseAccepted`，校验当前模式前置条件就绪后自动拉起；
+   * 3) 前置条件未就绪时仅写入清晰日志并保持 `stopped`，绝不阻塞 Daemon 或置红异常态。
+   */
+  async autoStartIfConfigured(): Promise<QqAutoStartResult> {
+    if (this.autoStartInFlight) {
+      return this.autoStartInFlight;
+    }
+    const run = this.executeAutoStartIfConfigured();
+    this.autoStartInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (this.autoStartInFlight === run) {
+        this.autoStartInFlight = null;
+      }
+    }
+  }
+
+  private async executeAutoStartIfConfigured(): Promise<QqAutoStartResult> {
+    const mode = this.settings.activeMode;
+    if (this.disposed) {
+      return { started: false, adopted: false, skipped: true, mode, reason: "disposed" };
+    }
+    if (this.phase !== "stopped") {
+      return { started: false, adopted: false, skipped: true, mode, reason: `phase:${this.phase}` };
+    }
+    if (!this.settings.licenseAccepted) {
+      return {
+        started: false,
+        adopted: false,
+        skipped: true,
+        mode,
+        reason: "license-not-accepted",
+      };
+    }
+
+    const adopted = await this.adoptRunningInstanceIfAvailable();
+    if (adopted) {
+      return {
+        started: true,
+        adopted: true,
+        skipped: false,
+        mode,
+        reason: "adopted-running-instance",
+      };
+    }
+
+    if (this.disposed || this.phase !== "stopped") {
+      return { started: false, adopted: false, skipped: true, mode, reason: "state-changed" };
+    }
+
+    if (!this.settings.autoStartOnLaunch) {
+      this.logs.push("info", "autostart", "已关闭「随 Prismux 自动启动 QQBOT」，跳过自动拉起。");
+      return {
+        started: false,
+        adopted: false,
+        skipped: true,
+        mode,
+        reason: "autostart-disabled",
+      };
+    }
+
+    const readiness = await this.checkAutoStartReadiness(mode);
+    if (!readiness.ready) {
+      this.logs.push(
+        "info",
+        "autostart",
+        `已开启随 Prismux 自启动，但当前 ${mode} 模式前置条件未就绪（${readiness.detail}），本次跳过自动拉起。`,
+      );
+      return {
+        started: false,
+        adopted: false,
+        skipped: true,
+        mode,
+        reason: readiness.reason,
+      };
+    }
+
+    if (this.disposed || this.phase !== "stopped") {
+      return { started: false, adopted: false, skipped: true, mode, reason: "state-changed" };
+    }
+
+    this.logs.push(
+      "info",
+      "autostart",
+      `已开启随 Prismux 自动启动，正在自动拉起 ${mode} 模式 QQBOT 实例…`,
+    );
+    try {
+      if (this.startModeOverride) {
+        await this.startModeOverride(mode);
+      } else {
+        await this.startMode(mode);
+      }
+      return {
+        started: true,
+        adopted: false,
+        skipped: false,
+        mode,
+        reason: "started",
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logs.push("warn", "autostart", `随 Prismux 自动拉起 QQBOT 失败：${msg}`);
+      return {
+        started: false,
+        adopted: false,
+        skipped: false,
+        mode,
+        reason: `start-failed:${msg}`,
+      };
+    }
+  }
+
+  private async checkAutoStartReadiness(mode: QqRuntimeMode): Promise<{
+    readonly ready: boolean;
+    readonly reason: string;
+    readonly detail: string;
+  }> {
+    if (process.platform !== "win32" && !this.startModeOverride) {
+      return {
+        ready: false,
+        reason: "unsupported-platform",
+        detail: `当前平台 ${process.platform} 需手动接入外部 OneBot`,
+      };
+    }
+
+    if (mode === "wsl-linux") {
+      const distro = this.settings.wslDistro.trim();
+      if (!distro) {
+        return { ready: false, reason: "wsl-distro-empty", detail: "尚未选择目标 WSL2 发行版" };
+      }
+      try {
+        const dep = await this.wslDependencyInspector(distro);
+        if (!dep.hasNeroNet || !dep.hasLinuxQq || !dep.hasXvfb || !dep.hasNode24) {
+          const missing: string[] = [];
+          if (!dep.hasNode24) missing.push("Node 24");
+          if (!dep.hasXvfb) missing.push("Xvfb");
+          if (!dep.hasLinuxQq) missing.push("Linux QQ");
+          if (!dep.hasNeroNet) missing.push("NeroNet");
+          return {
+            ready: false,
+            reason: "wsl-deps-missing",
+            detail: `WSL (${distro}) 缺少依赖：${missing.join("、")}`,
+          };
+        }
+        return { ready: true, reason: "ok", detail: "ok" };
+      } catch (err) {
+        return {
+          ready: false,
+          reason: "wsl-inspect-failed",
+          detail: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    if (!this.neronet.isWinInstalled() && !this.startModeOverride) {
+      return {
+        ready: false,
+        reason: "neronet-win-not-installed",
+        detail: "尚未下载 Windows 版 NeroNet 运行时",
+      };
+    }
+
+    if (mode === "win-isolated") {
+      const qqExe = await this.winQqExecutableDetector(this.settings.winIsolatedQqPath);
+      if (!qqExe) {
+        return {
+          ready: false,
+          reason: "win-qq-not-found",
+          detail: "未检测到 Windows NTQQ 可执行文件",
+        };
+      }
+      return { ready: true, reason: "ok", detail: "ok" };
+    }
+
+    // win-local: requires an active target Windows QQ process (avoiding admin main account)
+    const procs = await this.winQqProcessLister();
+    if (procs.length === 0) {
+      return {
+        ready: false,
+        reason: "win-local-qq-not-running",
+        detail: "尚未检测到运行中的本机 Windows QQ 进程",
+      };
+    }
+    if (
+      this.settings.winLocalAdminPid !== null &&
+      procs.every((p) => p.pid === this.settings.winLocalAdminPid)
+    ) {
+      return {
+        ready: false,
+        reason: "win-local-only-admin-qq",
+        detail: "当前仅检测到受保护的个人主号 QQ 进程，为防误接已跳过自启动",
+      };
+    }
+    return { ready: true, reason: "ok", detail: "ok" };
+  }
+
   updateSettings(patch: Partial<QqModeRuntimeSettings>): QqModeRuntimeSettings {
     const nextMode: QqRuntimeMode =
       patch.activeMode === "win-local" ||
@@ -1304,6 +1540,7 @@ export class QqRuntimeController {
 
   async stopMode(options?: {
     preserveExternalWslSupervisor?: boolean;
+    forceStopOnDispose?: boolean;
   }): Promise<QqControllerSnapshot> {
     this.clearPollTimer();
     const prevMode = this.runningMode;
@@ -1326,19 +1563,20 @@ export class QqRuntimeController {
     }
 
     const skipWslStop = options?.preserveExternalWslSupervisor === true;
+    const allowStrayCheck = !this.disposed || options?.forceStopOnDispose === true;
     if (prevMode) {
       if (!(skipWslStop && prevMode === "wsl-linux")) {
         await this.stopManagedNeroNetSupervisor(prevMode, prevIsolatedHome, prevWslDistro);
       }
     } else if (
       !skipWslStop &&
-      process.platform === "win32" &&
+      allowStrayCheck &&
+      (process.platform === "win32" || Boolean(this.stopSupervisorOverride)) &&
       this.settings.activeMode === "wsl-linux" &&
-      this.settings.wslDistro.trim().length > 0 &&
-      !this.disposed
+      this.settings.wslDistro.trim().length > 0
     ) {
       // Even if this controller did not launch the WSL supervisor (e.g. survived a Prismux restart),
-      // explicit stop/restart must stop any reachable WSL NeroNet so restart never hits code=1.
+      // explicit stop/restart or host-exit release must stop any reachable WSL NeroNet.
       const strayProbe = await this.probeStatusForMode("wsl-linux");
       if (strayProbe.reachable) {
         await this.stopManagedNeroNetSupervisor("wsl-linux", null, this.settings.wslDistro.trim());
@@ -1533,7 +1771,52 @@ export class QqRuntimeController {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
-    await this.stopMode({ preserveExternalWslSupervisor: true });
+    if (this.settings.autoStopOnHostExit) {
+      this.logs.push(
+        "info",
+        "controller",
+        "「关闭软件自动释放并关闭 QQBOT」已开启，正在释放全部受管进程、隧道与端口…",
+      );
+      await this.stopMode({
+        preserveExternalWslSupervisor: false,
+        forceStopOnDispose: true,
+      });
+      return;
+    }
+
+    // autoStopOnHostExit === false: detach Prismux-side pollers/proxies/handles cleanly
+    // while leaving external NeroNet / QQ / WSL2 background processes running for 24h hosting.
+    this.clearPollTimer();
+    await this.closeWebUiProxy();
+    await this.closeWslOneBotTunnel();
+    if (this.managedChild) {
+      try {
+        this.managedChild.unref();
+      } catch {
+        // ignore
+      }
+      this.managedChild = null;
+    }
+    if (this.isolatedQqChild) {
+      try {
+        this.isolatedQqChild.unref();
+      } catch {
+        // ignore
+      }
+      this.isolatedQqChild = null;
+    }
+    this.runningMode = null;
+    this.runningIsolatedHomeDir = null;
+    this.runningWslDistro = null;
+    this.oneBotConnectedForRun = false;
+    this.oneBotConnectInFlight = false;
+    this.phase = "stopped";
+    this.statusMessage = "已释放 Prismux 本侧连接（后台 QQBOT 保持运行）";
+    this.logs.push(
+      "info",
+      "controller",
+      "已关闭「退出软件自动释放 QQBOT」，仅断开本侧轮询与代理并保留后台运行实例。",
+    );
   }
 
   private async runPreflightForMode(mode: QqRuntimeMode): Promise<{
@@ -1958,6 +2241,10 @@ export class QqRuntimeController {
     isolatedHomeDir: string | null,
     wslDistro: string | null,
   ): Promise<void> {
+    if (this.stopSupervisorOverride) {
+      await this.stopSupervisorOverride(mode, isolatedHomeDir, wslDistro);
+      return;
+    }
     if (process.platform !== "win32") return;
     try {
       if (mode === "wsl-linux") {
@@ -2243,6 +2530,14 @@ export class QqRuntimeController {
         wslStatusPort: validPort(raw["wslStatusPort"], DEFAULT_QQ_MODE_SETTINGS.wslStatusPort),
         wslWsPort: validPort(raw["wslWsPort"], DEFAULT_QQ_MODE_SETTINGS.wslWsPort),
         wslHttpPort: validPort(raw["wslHttpPort"], DEFAULT_QQ_MODE_SETTINGS.wslHttpPort),
+        autoStartOnLaunch:
+          typeof raw["autoStartOnLaunch"] === "boolean"
+            ? raw["autoStartOnLaunch"]
+            : DEFAULT_QQ_MODE_SETTINGS.autoStartOnLaunch,
+        autoStopOnHostExit:
+          typeof raw["autoStopOnHostExit"] === "boolean"
+            ? raw["autoStopOnHostExit"]
+            : DEFAULT_QQ_MODE_SETTINGS.autoStopOnHostExit,
         licenseAccepted:
           typeof raw["licenseAccepted"] === "boolean"
             ? raw["licenseAccepted"]

@@ -3,13 +3,14 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { registerHooks } from "node:module";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ChecksumMismatchError,
@@ -95,6 +96,7 @@ import {
 } from "../system/ResourceMonitorService.js";
 import type { CoreRpcClient } from "../core/CoreRpcClient.js";
 import type { AppUpdater } from "../updater/AppUpdater.js";
+import type { PluginVersionAutoUpdaterStatus } from "../plugins/PluginVersionAutoUpdater.js";
 import { isPathStrictlyInsideDir } from "../wallpapers/WallpaperMediaService.js";
 import {
   downloadOfficialPluginReleaseArchive,
@@ -249,6 +251,7 @@ export interface DaemonBusinessContext {
     enabled: boolean,
   ) => Promise<{ pluginId: string; enabled: boolean }>;
   onUninstallPlugin?: (pluginId: string, options?: { purgeData?: boolean }) => Promise<void>;
+  getPluginAutoUpgradeStatus?: () => PluginVersionAutoUpdaterStatus;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -2806,6 +2809,7 @@ export class DaemonBusinessService {
           ? {
               installedVersion: installedRecord.manifest.version,
               distribution: installedRecord.distribution,
+              ...(installedRecord.iconUrl ? { iconUrl: installedRecord.iconUrl } : {}),
               ...(typeof prevVersionRaw === "string" && prevVersionRaw.length > 0
                 ? { previousVersion: prevVersionRaw }
                 : {}),
@@ -3549,20 +3553,163 @@ export class DaemonBusinessService {
     return this.ctx.resourceMonitorService.ingestHostMetrics(normalized);
   }
 
+  async getPluginAutoUpgradeStatus(
+    trustedCallerScope: CallerScope,
+  ): Promise<Record<string, unknown>> {
+    assertOwnerChief(trustedCallerScope, "/v1/plugins/auto-upgrade/status");
+    const status = this.ctx.getPluginAutoUpgradeStatus?.() ?? null;
+    return {
+      ok: true,
+      status,
+    };
+  }
+
+  async loadOfficialCatalogForAutoUpgrade(): Promise<OfficialPluginCatalog | null> {
+    if (!this.ctx.pluginInstaller) {
+      return null;
+    }
+    const catalogPath = resolveDefaultOfficialCatalogPath(this.ctx.officialCatalogPath);
+    if (!catalogPath) {
+      return null;
+    }
+    const { catalog } = await this.loadMergedOfficialCatalog(catalogPath, { refresh: true });
+    return catalog;
+  }
+
+  async silentUpgradeOfficialPlugin(
+    pluginId: string,
+    options: { readonly preserveDisabled: boolean },
+  ): Promise<{ readonly version: string }> {
+    const installedRes = await this.installPlugin(
+      {
+        source: "official",
+        pluginId,
+        confirmedAudit: true,
+      },
+      "owner_chief",
+    );
+    const pluginDetails = installedRes["plugin"] as InstalledPluginDetails | undefined;
+    const upgradedVersion = pluginDetails?.manifest.version ?? "unknown";
+    if (options.preserveDisabled) {
+      await this.togglePlugin({ pluginId, enabled: false }, "owner_chief");
+    }
+    return { version: upgradedVersion };
+  }
+
+  recordAutoUpgradeLog(
+    pluginId: string,
+    level: "info" | "warn" | "error",
+    source: string,
+    message: string,
+  ): void {
+    this.recordPluginLog(pluginId, level, source, message);
+  }
+
+  async getInstalledPluginIcon(
+    rawPluginId: string,
+    trustedCallerScope: CallerScope,
+  ): Promise<{ readonly bytes: Buffer; readonly contentType: string; readonly version: string }> {
+    assertOwnerChief(trustedCallerScope, "/v1/plugins/icon");
+    const pluginId = rawPluginId.trim();
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(pluginId)) {
+      throw new BusinessRouteError(400, "INVALID_PLUGIN_ID", `Invalid plugin id "${pluginId}".`);
+    }
+    const installedList = await this.getMergedInstalledPlugins();
+    const record = installedList.find((item) => item.manifest.id === pluginId);
+    const iconRel = record?.manifest.icon?.trim();
+    if (!record || !iconRel) {
+      throw new BusinessRouteError(
+        404,
+        "PLUGIN_ICON_NOT_FOUND",
+        `Plugin "${pluginId}" does not declare a bundled icon.`,
+      );
+    }
+    if (
+      iconRel.startsWith("/") ||
+      iconRel.includes("\\") ||
+      iconRel.includes("\0") ||
+      iconRel.split("/").some((seg) => seg === "" || seg === "." || seg === "..")
+    ) {
+      throw new BusinessRouteError(400, "INVALID_PLUGIN_ICON_PATH", "Unsafe plugin icon path.");
+    }
+
+    const installRoot = resolve(record.installPath);
+    if (!existsSync(installRoot)) {
+      throw new BusinessRouteError(404, "PLUGIN_ICON_NOT_FOUND", "Plugin directory not found.");
+    }
+    const realRoot = realpathSync(installRoot);
+    const candidatePath = resolve(realRoot, iconRel);
+    if (!existsSync(candidatePath)) {
+      throw new BusinessRouteError(404, "PLUGIN_ICON_NOT_FOUND", "Plugin icon file not found.");
+    }
+    const realIconPath = realpathSync(candidatePath);
+    const rel = relative(realRoot, realIconPath);
+    if (!rel || rel.startsWith("..") || rel.includes("..\\") || rel.includes("../")) {
+      throw new BusinessRouteError(
+        403,
+        "PLUGIN_ICON_OUT_OF_BOUNDS",
+        "Plugin icon resolves outside plugin directory.",
+      );
+    }
+
+    const ext = extname(realIconPath).toLowerCase();
+    const contentType =
+      ext === ".png"
+        ? "image/png"
+        : ext === ".webp"
+          ? "image/webp"
+          : ext === ".svg"
+            ? "image/svg+xml"
+            : ext === ".jpg" || ext === ".jpeg"
+              ? "image/jpeg"
+              : null;
+    if (!contentType) {
+      throw new BusinessRouteError(
+        415,
+        "UNSUPPORTED_PLUGIN_ICON_TYPE",
+        `Unsupported plugin icon extension "${ext}".`,
+      );
+    }
+
+    const stats = statSync(realIconPath);
+    if (!stats.isFile() || stats.size <= 0 || stats.size > 2 * 1024 * 1024) {
+      throw new BusinessRouteError(
+        413,
+        "INVALID_PLUGIN_ICON_SIZE",
+        "Plugin icon must be a non-empty file <= 2 MB.",
+      );
+    }
+
+    return {
+      bytes: readFileSync(realIconPath),
+      contentType,
+      version: record.manifest.version,
+    };
+  }
+
+  private buildPluginIconUrl(record: InstalledPluginRecord): string | undefined {
+    const iconRel = record.manifest.icon?.trim();
+    if (!iconRel) return undefined;
+    const versionParam = encodeURIComponent(record.manifest.version || "0");
+    return `/v1/plugins/icon/${encodeURIComponent(record.manifest.id)}?v=${versionParam}`;
+  }
+
   private async getMergedInstalledPlugins(): Promise<
-    Array<InstalledPluginRecord & { mounted: boolean }>
+    Array<InstalledPluginRecord & { mounted: boolean; iconUrl?: string }>
   > {
-    const merged = new Map<string, InstalledPluginRecord & { mounted: boolean }>();
+    const merged = new Map<string, InstalledPluginRecord & { mounted: boolean; iconUrl?: string }>();
 
     if (this.ctx.pluginInstaller) {
       const diskRecords = await this.ctx.pluginInstaller.listInstalled();
       for (const rec of diskRecords) {
         const mounted = this.ctx.pluginHost?.isMounted(rec.manifest.id) ?? false;
         const hostRec = this.ctx.pluginHost?.getRecord(rec.manifest.id);
+        const iconUrl = this.buildPluginIconUrl(rec);
         merged.set(rec.manifest.id, {
           ...rec,
           enabled: hostRec ? hostRec.enabled : rec.enabled,
           mounted,
+          ...(iconUrl ? { iconUrl } : {}),
         });
       }
     }
@@ -3570,9 +3717,11 @@ export class DaemonBusinessService {
     if (this.ctx.pluginHost) {
       for (const hostRec of this.ctx.pluginHost.listInstalled()) {
         if (!merged.has(hostRec.manifest.id)) {
+          const iconUrl = this.buildPluginIconUrl(hostRec);
           merged.set(hostRec.manifest.id, {
             ...hostRec,
             mounted: this.ctx.pluginHost.isMounted(hostRec.manifest.id),
+            ...(iconUrl ? { iconUrl } : {}),
           });
         }
       }

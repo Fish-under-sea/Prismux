@@ -12,7 +12,6 @@ import {
   DownloadIcon,
   HistoryIcon,
   LockIcon,
-  PackageIcon,
   RefreshCwIcon,
   ScrollTextIcon,
   ShieldAlertIcon,
@@ -38,9 +37,11 @@ import {
   type PluginCenterItem,
   type PluginRuntimeLogEntry,
 } from "./pluginCenterModel";
+import { PluginIconBadge } from "./PluginIconBadge";
 
 export interface PluginDetailDrawerProps {
   readonly plugin: PluginCenterItem | null;
+  readonly resolvedIconUrl?: string | null;
   readonly logs: readonly PluginRuntimeLogEntry[];
   readonly loadingLogs?: boolean;
   readonly busyKey: string | null;
@@ -88,6 +89,7 @@ function formatInstallDate(ts: number | null): string {
  */
 export function PluginDetailDrawer({
   plugin,
+  resolvedIconUrl = null,
   logs,
   loadingLogs = false,
   busyKey,
@@ -202,8 +204,15 @@ export function PluginDetailDrawer({
           className="flex shrink-0 items-start justify-between gap-3 border-b border-border/70 px-5 pb-4"
         >
           <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <PackageIcon className="size-4 shrink-0 text-primary" />
+            <div className="flex flex-wrap items-center gap-2.5">
+              <PluginIconBadge
+                pluginId={plugin.id}
+                alt={plugin.title}
+                resolvedDaemonIconUrl={resolvedIconUrl}
+                fallbackKind="package"
+                className="size-8 rounded-lg shadow-xs"
+                sizePx={32}
+              />
               <h3
                 id={titleId}
                 ref={headingRef}

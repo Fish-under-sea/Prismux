@@ -65,14 +65,14 @@ describe("SettingsPluginSidebarFooter (plugin isolation & QQBOT footer card)", (
     expect(html).toBe("");
   });
 
-  it("renders full QQBOT card with Prismux app logo when qq plugin is active", () => {
+  it("renders full QQBOT card with dedicated plugin icon when qq plugin is active", () => {
     const entries: SidebarFooterPluginEntry[] = [
       {
         pluginId: "qq",
-        version: "0.2.7-rc.1",
+        version: "0.4.1-rc.2",
         title: "QQBOT",
         subtitle: "三模式 OneBot v11 秘书与群聊桥接",
-        icon: "prismux-app",
+        icon: "plugin-icon",
         routePath: "/settings/plugin/qq",
         statusRoute: "/v1/plugins/runtime/qq/status",
       },
@@ -85,7 +85,7 @@ describe("SettingsPluginSidebarFooter (plugin isolation & QQBOT footer card)", (
       />,
     );
     expect(html).toContain("QQBOT");
-    expect(html).toContain('src="/prismux-logo.png"');
+    expect(html).toContain('src="/plugin-icons/qq.png"');
     expect(html).toContain('data-settings-plugin-entry="qq"');
     expect(html).toContain('data-active="true"');
     expect(html).toContain('data-plugin-footer-top-rim="true"');

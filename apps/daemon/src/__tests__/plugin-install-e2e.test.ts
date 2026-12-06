@@ -378,6 +378,28 @@ test("E2E plugin install: GitHub 404 -> Gitee release fallback, npm wrapper fall
   };
   assert.equal(qqStatusBody.runtime?.attribution?.projectName, "RinkaSK/NeroNet");
 
+  // Verify installed plugin icon endpoint serves bundled PNG with strict headers
+  const qqIconRes = await fetch(
+    `${ready.httpUrl}/v1/plugins/icon/qq?token=${encodeURIComponent(authToken)}`,
+  );
+  assert.equal(qqIconRes.status, 200);
+  assert.equal(qqIconRes.headers.get("content-type"), "image/png");
+  assert.equal(qqIconRes.headers.get("x-content-type-options"), "nosniff");
+  const qqIconBytes = new Uint8Array(await qqIconRes.arrayBuffer());
+  assert.deepEqual([...qqIconBytes.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47]);
+
+  // Verify read-only auto-upgrade status endpoint responds cleanly
+  const autoUpgradeRes = await fetch(`${ready.httpUrl}/v1/plugins/auto-upgrade/status`, {
+    headers: authHeaders,
+  });
+  assert.equal(autoUpgradeRes.status, 200);
+  const autoUpgradeBody = (await autoUpgradeRes.json()) as {
+    ok: boolean;
+    status?: { hostVersion?: string };
+  };
+  assert.equal(autoUpgradeBody.ok, true);
+  assert.equal(autoUpgradeBody.status?.hostVersion, "0.1.2-preview.2");
+
   const disableQqRes = await fetch(`${ready.httpUrl}/v1/plugins/disable`, {
     method: "POST",
     headers: authHeaders,
