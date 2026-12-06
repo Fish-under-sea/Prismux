@@ -811,5 +811,9 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
     expect(zhCatalog["0c8868a7d74a2efb"]).toBe("官方定价预设");
     expect(zhCatalog["c7e54b1bd079cf48"]).toBe("填入官方美元预设");
     expect(zhCatalog["65ea9d3bfa2711e6"]).toBe("填入官方人民币预设");
+    expect(m(msg("Just synced"))).toBe("刚刚同步");
+    expect(m(msg("Environments / providers"))).toBe("环境 / 供应商");
+    expect(zhCatalog["561ce141b2c6267c"]).toBe("用量统计");
+    expect(zhCatalog["25adc12314cdb81f"]).toBe("订阅限制");
   });
 });

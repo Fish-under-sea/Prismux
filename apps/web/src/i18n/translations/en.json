@@ -3093,7 +3093,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3105,7 +3108,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -13209,5 +13215,15 @@
   "0c8868a7d74a2efb": "Official pricing presets",
   "ea879c33427d4db9": "Pick model",
   "c7e54b1bd079cf48": "Apply official USD",
-  "65ea9d3bfa2711e6": "Apply official CNY"
+  "65ea9d3bfa2711e6": "Apply official CNY",
+  "2688df72ef2797e2": "Usage statistics info",
+  "af60defb50177f81": "Syncing…",
+  "e04da850983f4f20": "Just synced",
+  "0ae4f92b111d96b1": "Usage mode",
+  "7f99d5c6cd55f245": "Provider filter",
+  "710b7bc8755af00c": "Environments / providers",
+  "561ce141b2c6267c": "Usage statistics",
+  "0ccf76c9c9248272": "Aggregates local and connected environment transcripts and call logs. Switch between 53-week heatmap and trend chart views, or inspect provider limits.",
+  "25adc12314cdb81f": "Limits",
+  "a65ad03dda72be9a": "All"
 }
