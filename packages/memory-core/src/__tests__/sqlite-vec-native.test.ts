@@ -10,7 +10,7 @@ import {
   getSqliteVecPlatformSpec,
   loadSqliteVecExtension,
   normalizeAsarUnpackedCandidates,
-  resolveSqliteVecCandidatePaths
+  resolveSqliteVecCandidatePaths,
 } from "../index.js";
 
 test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), and executes KNN + FTS5 hybrid search", async () => {
@@ -18,7 +18,7 @@ test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), a
     dbPath: ":memory:",
     machineId: "vec-native-dev",
     embeddingDimensions: 4,
-    enableWal: false
+    enableWal: false,
   });
 
   try {
@@ -29,7 +29,7 @@ test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), a
     const vecVersion = store.getVectorExtensionVersion();
     assert.ok(
       typeof vecVersion === "string" && /^v?\d+\.\d+\.\d+/.test(vecVersion),
-      `Expected valid semver from SELECT vec_version(), got: ${String(vecVersion)}`
+      `Expected valid semver from SELECT vec_version(), got: ${String(vecVersion)}`,
     );
 
     const status = store.getVectorExtensionStatus();
@@ -58,9 +58,9 @@ test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), a
         title: "SQLite Vec Hybrid Engine",
         content: "Prismux desktop bundles vec0 native library for hybrid FTS5 and vector search.",
         machineId: "vec-native-dev",
-        importance: 0.9
+        importance: 0.9,
       },
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
     const semanticOnly = await store.upsert(
       {
@@ -69,9 +69,9 @@ test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), a
         title: "Dense Semantic Neighbor",
         content: "Unrelated wording without any matching query keywords.",
         machineId: "vec-native-dev",
-        importance: 0.6
+        importance: 0.6,
       },
-      [0.95, 0.05, 0, 0]
+      [0.95, 0.05, 0, 0],
     );
     await store.upsert(
       {
@@ -80,9 +80,9 @@ test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), a
         title: "Orthogonal Distractor",
         content: "Completely orthogonal embedding and unrelated text.",
         machineId: "vec-native-dev",
-        importance: 0.2
+        importance: 0.2,
       },
-      [0, 0, 0, 1]
+      [0, 0, 0, 1],
     );
 
     const hybrid = await store.query(
@@ -90,10 +90,10 @@ test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), a
         callerScope: "owner_chief",
         query: "hybrid vector",
         mode: "hybrid",
-        limit: 5
+        limit: 5,
       },
       "owner_chief",
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
     assert.equal(hybrid.degradedToFtsOnly, false);
     assert.ok(hybrid.hits.length >= 2);
@@ -102,7 +102,7 @@ test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), a
     assert.ok((hybrid.hits[0]?.score ?? 0) > 0);
     assert.ok(
       hybrid.hits.some((hit) => hit.entry.id === semanticOnly.id),
-      "Expected KNN semantic neighbor to be fused into hybrid results"
+      "Expected KNN semantic neighbor to be fused into hybrid results",
     );
 
     const knn = await store.query(
@@ -110,10 +110,10 @@ test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), a
         callerScope: "owner_chief",
         query: "",
         mode: "vector",
-        limit: 2
+        limit: 2,
       },
       "owner_chief",
-      [0.96, 0.04, 0, 0]
+      [0.96, 0.04, 0, 0],
     );
     assert.equal(knn.degradedToFtsOnly, false);
     assert.equal(knn.hits.length, 2);
@@ -127,13 +127,14 @@ test("sqlite-vec loads out-of-the-box in dev mode, reports real vec_version(), a
 test("resolveSqliteVecCandidatePaths enforces priority order and rewrites .asar paths to .asar.unpacked", () => {
   const candidates = resolveSqliteVecCandidatePaths({
     env: {
-      [PRISMUX_SQLITE_VEC_PATH_ENV]: "C:\\custom\\vec0.dll"
+      [PRISMUX_SQLITE_VEC_PATH_ENV]: "C:\\custom\\vec0.dll",
     },
     resourcesPath: "C:\\Program Files\\Prismux\\resources",
     cwd: "C:\\Program Files\\Prismux\\resources\\prismux-daemon",
-    moduleDir: "C:\\Program Files\\Prismux\\resources\\prismux-daemon\\node_modules\\@prismux\\memory-core\\dist",
+    moduleDir:
+      "C:\\Program Files\\Prismux\\resources\\prismux-daemon\\node_modules\\@prismux\\memory-core\\dist",
     platform: "win32",
-    arch: "x64"
+    arch: "x64",
   });
 
   assert.equal(candidates[0]?.source, "env");
@@ -144,11 +145,11 @@ test("resolveSqliteVecCandidatePaths enforces priority order and rewrites .asar 
   assert.ok(firstElectronIdx > 0, "Electron resources should come immediately after env");
   assert.ok(
     firstLocalIdx > firstElectronIdx,
-    "Local node_modules should come after Electron resources"
+    "Local node_modules should come after Electron resources",
   );
   assert.ok(
     candidates[firstElectronIdx]?.path.includes(join("native", "sqlite-vec", "vec0.dll")),
-    `Expected native/sqlite-vec/vec0.dll first in Electron resources, got ${candidates[firstElectronIdx]?.path}`
+    `Expected native/sqlite-vec/vec0.dll first in Electron resources, got ${candidates[firstElectronIdx]?.path}`,
   );
 
   // Explicit config override is strict and does not fall back to other tiers.
@@ -157,14 +158,14 @@ test("resolveSqliteVecCandidatePaths enforces priority order and rewrites .asar 
     env: { [PRISMUX_SQLITE_VEC_PATH_ENV]: "C:\\ignored\\vec0.dll" },
     resourcesPath: "C:\\Program Files\\Prismux\\resources",
     platform: "win32",
-    arch: "x64"
+    arch: "x64",
   });
   assert.equal(strictCandidates.length, 1);
   assert.equal(strictCandidates[0]?.source, "explicit-config");
 
   // ASAR paths expand to .asar.unpacked before .asar.
   const asarExpanded = normalizeAsarUnpackedCandidates(
-    "C:\\Apps\\Prismux\\resources\\app.asar\\node_modules\\sqlite-vec-windows-x64\\vec0.dll"
+    "C:\\Apps\\Prismux\\resources\\app.asar\\node_modules\\sqlite-vec-windows-x64\\vec0.dll",
   );
   assert.equal(asarExpanded.length, 2);
   assert.ok(asarExpanded[0]?.includes("app.asar.unpacked"));
@@ -180,7 +181,7 @@ test("SqliteMemoryStore loads vec0 from Electron resourcesPath, PRISMUX_SQLITE_V
       dbPath: ":memory:",
       machineId: "bootstrap",
       embeddingDimensions: 4,
-      enableWal: false
+      enableWal: false,
     });
     await bootstrapStore.initialize();
     const realDllPath = bootstrapStore.getVectorExtensionPath();
@@ -196,7 +197,7 @@ test("SqliteMemoryStore loads vec0 from Electron resourcesPath, PRISMUX_SQLITE_V
       packagedResourcesDir,
       "native",
       "sqlite-vec",
-      spec.libraryFileName
+      spec.libraryFileName,
     );
     await mkdir(join(packagedResourcesDir, "native", "sqlite-vec"), { recursive: true });
     await copyFile(realDllPath, packagedDllPath);
@@ -207,7 +208,7 @@ test("SqliteMemoryStore loads vec0 from Electron resourcesPath, PRISMUX_SQLITE_V
       embeddingDimensions: 4,
       enableWal: false,
       resourcesPath: packagedResourcesDir,
-      allowPackageImport: false
+      allowPackageImport: false,
     });
     try {
       await packagedStore.initialize();
@@ -228,7 +229,7 @@ test("SqliteMemoryStore loads vec0 from Electron resourcesPath, PRISMUX_SQLITE_V
       embeddingDimensions: 4,
       enableWal: false,
       vectorExtensionPath: withoutExt,
-      allowPackageImport: false
+      allowPackageImport: false,
     });
     try {
       await extensionlessStore.initialize();
@@ -253,7 +254,7 @@ test("SqliteMemoryStore loads vec0 from Electron resourcesPath, PRISMUX_SQLITE_V
       embeddingDimensions: 4,
       enableWal: false,
       resourcesPath: null,
-      allowPackageImport: false
+      allowPackageImport: false,
     });
     try {
       await envStore.initialize();
@@ -281,7 +282,7 @@ test("SqliteMemoryStore degrades gracefully to FTS5-only with diagnostics when v
     machineId: "degraded-regression",
     embeddingDimensions: 4,
     enableWal: false,
-    vectorExtensionPath: missingDll
+    vectorExtensionPath: missingDll,
   });
 
   try {
@@ -296,7 +297,7 @@ test("SqliteMemoryStore degrades gracefully to FTS5-only with diagnostics when v
     assert.equal(status.mode, "fts5-only");
     assert.ok(
       typeof status.error === "string" && status.error.length > 0,
-      "Expected diagnostic error reason when vec0 is missing"
+      "Expected diagnostic error reason when vec0 is missing",
     );
 
     await store.upsert(
@@ -305,19 +306,19 @@ test("SqliteMemoryStore degrades gracefully to FTS5-only with diagnostics when v
         kind: "fact",
         title: "FTS5 Fallback Note",
         content: "Even without vec0.dll, FTS5 lexical memory search stays completely functional.",
-        machineId: "degraded-regression"
+        machineId: "degraded-regression",
       },
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
 
     const result = await store.query(
       {
         callerScope: "owner_chief",
         query: "lexical memory",
-        mode: "hybrid"
+        mode: "hybrid",
       },
       "owner_chief",
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
     assert.equal(result.degradedToFtsOnly, true);
     assert.equal(result.hits.length, 1);

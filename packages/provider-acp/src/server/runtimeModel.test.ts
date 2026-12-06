@@ -1703,7 +1703,11 @@ describe("extractMcpToolCallIdentity", () => {
       kind: "other",
       title: "unrelated display title",
       status: "pending",
-      _meta: { toolName: "mcp::t3-code::prismux_thread_send", serverId: "prismux", provenance: "mcp" },
+      _meta: {
+        toolName: "mcp::t3-code::prismux_thread_send",
+        serverId: "prismux",
+        provenance: "mcp",
+      },
     });
 
     expect(extractMcpToolCallIdentity(toolCall)).toEqual({

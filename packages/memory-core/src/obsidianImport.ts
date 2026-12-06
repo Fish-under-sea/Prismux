@@ -14,7 +14,7 @@ import {
   type ObsidianImportCommitResponse,
   type ObsidianImportPlanRequest,
   type ObsidianImportPlanResponse,
-  type ObsidianImportPlanStats
+  type ObsidianImportPlanStats,
 } from "@prismux/protocol";
 import {
   DEFAULT_OBSIDIAN_MAX_FILE_BYTES,
@@ -23,7 +23,7 @@ import {
   parseObsidianMarkdown,
   resolveObsidianNoteNamespace,
   stripMarkdownExtension,
-  type ParsedObsidianNote
+  type ParsedObsidianNote,
 } from "./ObsidianImporter.js";
 import type { MemoryStore } from "./types.js";
 
@@ -127,50 +127,53 @@ const SECRET_PATTERNS: ReadonlyArray<{
 }> = [
   {
     regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-    replace: "[REDACTED_PRIVATE_KEY]"
+    replace: "[REDACTED_PRIVATE_KEY]",
   },
   {
     regex: /\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,})\b/g,
-    replace: "[REDACTED_SECRET]"
+    replace: "[REDACTED_SECRET]",
   },
   {
     regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g,
-    replace: "[REDACTED_SECRET]"
+    replace: "[REDACTED_SECRET]",
   },
   {
     regex: /\bgithub_pat_[A-Za-z0-9_]{24,}\b/g,
-    replace: "[REDACTED_SECRET]"
+    replace: "[REDACTED_SECRET]",
   },
   {
     regex: /\bAKIA[0-9A-Z]{16}\b/g,
-    replace: "[REDACTED_SECRET]"
+    replace: "[REDACTED_SECRET]",
   },
   {
     regex: /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/g,
-    replace: "[REDACTED_SECRET]"
+    replace: "[REDACTED_SECRET]",
   },
   {
     regex: /\bAIza[0-9A-Za-z_-]{30,}\b/g,
-    replace: "[REDACTED_SECRET]"
+    replace: "[REDACTED_SECRET]",
   },
   {
     regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{20,}\b/gi,
-    replace: "Bearer [REDACTED_SECRET]"
+    replace: "Bearer [REDACTED_SECRET]",
   },
   {
     regex: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
-    replace: "[REDACTED_JWT]"
+    replace: "[REDACTED_JWT]",
   },
   {
     regex:
       /((?:api[_-]?key|access[_-]?token|secret[_-]?key|client[_-]?secret|auth[_-]?token|password|passwd|passphrase)\s*[:=]\s*["']?)([^\s"'`,;]{8,})(["']?)/gi,
     replace: (_match: string, prefix: string, value: string, suffix: string) => {
-      if (/^\[REDACTED/i.test(value) || /^(?:your[_-]|example|placeholder|xxx|\*+|<.+>)/i.test(value)) {
+      if (
+        /^\[REDACTED/i.test(value) ||
+        /^(?:your[_-]|example|placeholder|xxx|\*+|<.+>)/i.test(value)
+      ) {
         return `${prefix}${value}${suffix}`;
       }
       return `${prefix}[REDACTED_SECRET]${suffix}`;
-    }
-  }
+    },
+  },
 ];
 
 /**
@@ -210,7 +213,7 @@ function cleanMarkdownFormatting(raw: string): string {
     .replace(/\[\[([^\]]+)\]\]/g, "$1")
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
     .replace(/`{3}[\s\S]*?`{3}/g, (block) =>
-      block.length > 260 ? `${block.slice(0, 220).trim()}...` : block
+      block.length > 260 ? `${block.slice(0, 220).trim()}...` : block,
     )
     .replace(/^#{1,6}\s+/gm, "")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
@@ -248,7 +251,10 @@ export function isNoiseOrEmptyTemplateNote(body: string, title: string): boolean
     return true;
   }
 
-  const normalizedTitle = title.trim().toLowerCase().replace(/[\s\p{P}]+/gu, "");
+  const normalizedTitle = title
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\p{P}]+/gu, "");
   const normalizedJoined = meaningfulChars.toLowerCase();
   if (normalizedJoined === normalizedTitle && meaningfulChars.length < 18) {
     return true;
@@ -271,7 +277,7 @@ function extractInlineTags(rawBody: string): string[] {
 
 export function normalizeObsidianCuratedKind(
   rawKind: string | undefined,
-  textHint?: string
+  textHint?: string,
 ): ObsidianCuratedKind {
   const key = rawKind?.trim().toLowerCase() ?? "";
   if ((OBSIDIAN_CURATED_KINDS as readonly string[]).includes(key)) {
@@ -296,28 +302,28 @@ export function normalizeObsidianCuratedKind(
   const sample = (textHint ?? "").toLowerCase();
   if (
     /(?:偏好|习惯|喜欢|风格|回复风格|不要|禁止|务必|优先使用|称呼|prefer(?:s|red)?|convention|coding\s+style|always\s+use|never\s+use)/i.test(
-      sample
+      sample,
     )
   ) {
     return "preference";
   }
   if (
     /(?:决定|决策|最终采用|选型|架构|方案确定|权衡|adr\b|decided\s+to|architecture\s+decision|trade-?off|chosen\s+to)/i.test(
-      sample
+      sample,
     )
   ) {
     return "decision";
   }
   if (
     /(?:踩坑|教训|复盘|排查|根因|故障|解决步骤|坑点|workaround|postmortem|root\s+cause|bug\s*fix|troubleshoot|lesson\s+learned)/i.test(
-      sample
+      sample,
     )
   ) {
     return "experience";
   }
   if (
     /(?:项目|仓库|里程碑|路线图|模块|部署|架构图|接口文档|project|repository|milestone|roadmap|monorepo|deployment)/i.test(
-      sample
+      sample,
     )
   ) {
     return "project";
@@ -434,17 +440,12 @@ function deduplicateCuratedItems(items: ObsidianCuratedItem[]): {
         ...existing,
         summary: nextSummary,
         tags: mergedTags,
-        redactedSecretCount:
-          (existing.redactedSecretCount ?? 0) + (item.redactedSecretCount ?? 0)
+        redactedSecretCount: (existing.redactedSecretCount ?? 0) + (item.redactedSecretCount ?? 0),
       };
       if (keepNewSummary) {
-        fingerprints[duplicateIndex] = normalizeFingerprint(
-          `${existing.title} ${nextSummary}`
-        );
+        fingerprints[duplicateIndex] = normalizeFingerprint(`${existing.title} ${nextSummary}`);
         summaryFingerprints[duplicateIndex] = summaryFp;
-        tokenSets[duplicateIndex] = tokenizeForSimilarity(
-          `${existing.title} ${nextSummary}`
-        );
+        tokenSets[duplicateIndex] = tokenizeForSimilarity(`${existing.title} ${nextSummary}`);
       }
       continue;
     }
@@ -511,10 +512,14 @@ function splitNoteIntoAtomicSections(rawBody: string): AtomicSectionSlice[] {
         .split("\n")
         .map((line) => line.trim())
         .filter((line) => line.length > 0);
-      if (bulletFacts.length >= 2 && bulletFacts.length <= 8 && bulletFacts.length >= nonEmptyLines.length * 0.6) {
+      if (
+        bulletFacts.length >= 2 &&
+        bulletFacts.length <= 8 &&
+        bulletFacts.length >= nonEmptyLines.length * 0.6
+      ) {
         return bulletFacts.map((fact) => ({
           heading: single.heading,
-          body: fact
+          body: fact,
         }));
       }
     }
@@ -526,7 +531,7 @@ function splitNoteIntoAtomicSections(rawBody: string): AtomicSectionSlice[] {
 function deriveAtomicTitle(
   noteTitle: string,
   sectionHeading: string | null,
-  summary: string
+  summary: string,
 ): string {
   if (
     sectionHeading &&
@@ -550,9 +555,7 @@ function deriveAtomicTitle(
  * or as an offline/timeout fallback. Splits notes into atomic one-fact items, classifies
  * kinds, strips Markdown noise, and deduplicates overlapping statements.
  */
-export function curateNotesWithStructuredFallback(
-  notes: readonly ScannedObsidianNoteDigest[]
-): {
+export function curateNotesWithStructuredFallback(notes: readonly ScannedObsidianNoteDigest[]): {
   readonly items: ObsidianCuratedItem[];
   readonly filteredNoiseCount: number;
   readonly deduplicatedCount: number;
@@ -574,14 +577,14 @@ export function curateNotesWithStructuredFallback(
       const title = deriveAtomicTitle(note.title, section.heading, summary);
       const sectionScopedKind = normalizeObsidianCuratedKind(
         note.frontmatterKind,
-        `${section.heading ?? ""} ${summary}`
+        `${section.heading ?? ""} ${summary}`,
       );
       const kind =
         sectionScopedKind !== "knowledge"
           ? sectionScopedKind
           : normalizeObsidianCuratedKind(
               undefined,
-              `${note.sourceFile} ${note.title} ${note.tags.join(" ")}`
+              `${note.sourceFile} ${note.title} ${note.tags.join(" ")}`,
             );
 
       const folderTag = note.sourceFile.includes("/")
@@ -590,8 +593,8 @@ export function curateNotesWithStructuredFallback(
       const tags = [
         ...new Set([
           ...note.tags.map((t) => t.toLowerCase()),
-          ...(folderTag && folderTag !== "default" ? [folderTag] : [])
-        ])
+          ...(folderTag && folderTag !== "default" ? [folderTag] : []),
+        ]),
       ].slice(0, 6);
 
       candidates.push({
@@ -605,7 +608,7 @@ export function curateNotesWithStructuredFallback(
         selected: true,
         curationSource: "structured-fallback",
         importance: note.importance ?? (kind === "preference" || kind === "decision" ? 0.8 : 0.65),
-        ...(note.redactedSecretCount > 0 ? { redactedSecretCount: note.redactedSecretCount } : {})
+        ...(note.redactedSecretCount > 0 ? { redactedSecretCount: note.redactedSecretCount } : {}),
       });
       producedForNote += 1;
     }
@@ -619,7 +622,7 @@ export function curateNotesWithStructuredFallback(
   return {
     items: deduped.items,
     filteredNoiseCount,
-    deduplicatedCount: deduped.deduplicatedCount
+    deduplicatedCount: deduped.deduplicatedCount,
   };
 }
 
@@ -690,7 +693,7 @@ export function parseAgentCurationJson(rawOutput: string): ObsidianAgentCuration
           ...(typeof rec["sourceFile"] === "string" ? { sourceFile: rec["sourceFile"] } : {}),
           ...(typeof rec["importance"] === "number" && Number.isFinite(rec["importance"])
             ? { importance: Math.max(0, Math.min(1, rec["importance"])) }
-            : {})
+            : {}),
         });
       }
       if (proposals.length > 0) {
@@ -718,7 +721,7 @@ export function buildObsidianCurationPrompt(input: {
     title: note.title,
     namespace: note.namespace,
     tags: note.tags,
-    excerpt: note.body.slice(0, MAX_NOTE_DIGEST_CHARS)
+    excerpt: note.body.slice(0, MAX_NOTE_DIGEST_CHARS),
   }));
 
   return [
@@ -733,7 +736,7 @@ export function buildObsidianCurationPrompt(input: {
     '{"items":[{"title":"简明标题","summary":"一条清晰完整的事实摘要","kind":"preference","namespace":"private/chief","tags":["tag1"],"sourceFile":"notes/a.md"}]}',
     "",
     "待整理笔记摘要：",
-    JSON.stringify(digestPayload, null, 2)
+    JSON.stringify(digestPayload, null, 2),
   ].join("\n");
 }
 
@@ -744,7 +747,7 @@ export function buildObsidianCurationPrompt(input: {
  */
 export async function planObsidianImport(
   request: ObsidianImportPlanRequest,
-  options: ObsidianPlanOptions = {}
+  options: ObsidianPlanOptions = {},
 ): Promise<ObsidianImportPlanResponse> {
   const vaultPath = request.vaultPath?.trim();
   if (!vaultPath) {
@@ -769,9 +772,15 @@ export async function planObsidianImport(
     extra: Partial<
       Pick<
         ObsidianPlanProgressEvent,
-        "active" | "scannedFiles" | "totalFiles" | "validNotes" | "currentBatch" | "totalBatches" | "curatedSoFar"
+        | "active"
+        | "scannedFiles"
+        | "totalFiles"
+        | "validNotes"
+        | "currentBatch"
+        | "totalBatches"
+        | "curatedSoFar"
       >
-    > = {}
+    > = {},
   ): void => {
     options.onProgress?.({
       active:
@@ -786,7 +795,7 @@ export async function planObsidianImport(
       totalBatches: extra.totalBatches ?? 0,
       curatedSoFar: extra.curatedSoFar ?? 0,
       startedAt,
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
     });
   };
 
@@ -794,14 +803,19 @@ export async function planObsidianImport(
     extra: Partial<
       Pick<
         ObsidianPlanProgressEvent,
-        "scannedFiles" | "totalFiles" | "validNotes" | "currentBatch" | "totalBatches" | "curatedSoFar"
+        | "scannedFiles"
+        | "totalFiles"
+        | "validNotes"
+        | "currentBatch"
+        | "totalBatches"
+        | "curatedSoFar"
       >
-    > = {}
+    > = {},
   ): void => {
     if (options.signal?.aborted) {
       emitProgress("cancelled", "已手动取消 Obsidian 记忆导入任务。", {
         active: false,
-        ...extra
+        ...extra,
       });
       throw new ObsidianImportCancelledError();
     }
@@ -818,9 +832,13 @@ export async function planObsidianImport(
   const warnings: string[] = [];
   const files = await collectObsidianMarkdownFiles(vaultPath, { warnings });
   assertNotCancelled({ totalFiles: files.length });
-  emitProgress("filtering", `已发现 ${files.length} 篇 Markdown 笔记，正在过滤空模板并脱敏敏感凭据…`, {
-    totalFiles: files.length
-  });
+  emitProgress(
+    "filtering",
+    `已发现 ${files.length} 篇 Markdown 笔记，正在过滤空模板并脱敏敏感凭据…`,
+    {
+      totalFiles: files.length,
+    },
+  );
 
   const digests: ScannedObsidianNoteDigest[] = [];
   let scannedFiles = 0;
@@ -832,15 +850,11 @@ export async function planObsidianImport(
     assertNotCancelled({ scannedFiles, totalFiles: files.length, validNotes: digests.length });
     scannedFiles += 1;
     if (scannedFiles % 25 === 0 || scannedFiles === files.length) {
-      emitProgress(
-        "filtering",
-        `正在读取与脱敏笔记（${scannedFiles} / ${files.length} 篇）…`,
-        {
-          scannedFiles,
-          totalFiles: files.length,
-          validNotes: digests.length
-        }
-      );
+      emitProgress("filtering", `正在读取与脱敏笔记（${scannedFiles} / ${files.length} 篇）…`, {
+        scannedFiles,
+        totalFiles: files.length,
+        validNotes: digests.length,
+      });
     }
     let rawContent: string;
     try {
@@ -848,7 +862,7 @@ export async function planObsidianImport(
       if (fileStat.size > DEFAULT_OBSIDIAN_MAX_FILE_BYTES) {
         skippedFiles += 1;
         warnings.push(
-          `Skipped oversized note (${fileStat.size} bytes > ${DEFAULT_OBSIDIAN_MAX_FILE_BYTES}): ${file.posixRelPath}`
+          `Skipped oversized note (${fileStat.size} bytes > ${DEFAULT_OBSIDIAN_MAX_FILE_BYTES}): ${file.posixRelPath}`,
         );
         continue;
       }
@@ -856,7 +870,7 @@ export async function planObsidianImport(
     } catch (error) {
       skippedFiles += 1;
       warnings.push(
-        `Failed to read ${file.posixRelPath}: ${error instanceof Error ? error.message : String(error)}`
+        `Failed to read ${file.posixRelPath}: ${error instanceof Error ? error.message : String(error)}`,
       );
       continue;
     }
@@ -889,14 +903,14 @@ export async function planObsidianImport(
       file.posixRelPath,
       explicitNamespace,
       parsed.frontmatter.namespace,
-      warnings
+      warnings,
     );
 
     const tags = [
       ...new Set([
         ...parsed.frontmatter.tags.map((t) => t.toLowerCase()),
-        ...extractInlineTags(redactedBody.text)
-      ])
+        ...extractInlineTags(redactedBody.text),
+      ]),
     ].slice(0, 8);
 
     digests.push({
@@ -905,11 +919,13 @@ export async function planObsidianImport(
       namespace,
       body: redactedBody.text,
       tags,
-      ...(parsed.frontmatter.kind !== undefined ? { frontmatterKind: parsed.frontmatter.kind } : {}),
+      ...(parsed.frontmatter.kind !== undefined
+        ? { frontmatterKind: parsed.frontmatter.kind }
+        : {}),
       ...(parsed.frontmatter.importance !== undefined
         ? { importance: Math.max(0, Math.min(1, parsed.frontmatter.importance)) }
         : {}),
-      redactedSecretCount: noteSecretCount
+      redactedSecretCount: noteSecretCount,
     });
   }
 
@@ -921,7 +937,7 @@ export async function planObsidianImport(
   if (digests.length > 0 && useAgentCuration && options.agentCurator) {
     const perBatchTimeoutMs = Math.max(
       1000,
-      options.agentTimeoutMs ?? DEFAULT_AGENT_CURATION_TIMEOUT_MS
+      options.agentTimeoutMs ?? DEFAULT_AGENT_CURATION_TIMEOUT_MS,
     );
     const agentEligible = digests.slice(0, MAX_PLAN_NOTES_FOR_AGENT);
     const batches: ScannedObsidianNoteDigest[][] = [];
@@ -941,7 +957,7 @@ export async function planObsidianImport(
         validNotes: digests.length,
         currentBatch: batchIdx + 1,
         totalBatches,
-        curatedSoFar: normalizedFromAgent.length
+        curatedSoFar: normalizedFromAgent.length,
       });
       const batch = batches[batchIdx]!;
       emitProgress(
@@ -955,8 +971,8 @@ export async function planObsidianImport(
           validNotes: digests.length,
           currentBatch: batchIdx + 1,
           totalBatches,
-          curatedSoFar: normalizedFromAgent.length
-        }
+          curatedSoFar: normalizedFromAgent.length,
+        },
       );
 
       const controller = new AbortController();
@@ -972,7 +988,7 @@ export async function planObsidianImport(
       }
       const timer = setTimeout(
         () => controller.abort(new Error("Agent curation timed out")),
-        perBatchTimeoutMs
+        perBatchTimeoutMs,
       );
       try {
         const agentResult = await options.agentCurator({
@@ -984,7 +1000,7 @@ export async function planObsidianImport(
           ...(options.jobId ? { jobId: options.jobId } : {}),
           batchIndex: batchIdx,
           totalBatches,
-          signal: controller.signal
+          signal: controller.signal,
         });
 
         assertNotCancelled({
@@ -993,7 +1009,7 @@ export async function planObsidianImport(
           validNotes: digests.length,
           currentBatch: batchIdx + 1,
           totalBatches,
-          curatedSoFar: normalizedFromAgent.length
+          curatedSoFar: normalizedFromAgent.length,
         });
 
         if (agentResult?.curatorLabel) {
@@ -1022,7 +1038,7 @@ export async function planObsidianImport(
             const matchedSource =
               proposal.sourceFile && noteByPath.has(proposal.sourceFile)
                 ? proposal.sourceFile
-                : (proposal.sourceFile?.trim() || batch[0]!.sourceFile);
+                : proposal.sourceFile?.trim() || batch[0]!.sourceFile;
             const sourceDigest = noteByPath.get(matchedSource);
             const nsCandidate = proposal.namespace?.trim();
             const namespace: MemoryNamespace =
@@ -1034,13 +1050,13 @@ export async function planObsidianImport(
 
             const kind = normalizeObsidianCuratedKind(
               proposal.kind,
-              `${cleanTitle} ${cleanSummary}`
+              `${cleanTitle} ${cleanSummary}`,
             );
             const tags = [
               ...new Set([
                 ...(proposal.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
-                ...(sourceDigest?.tags ?? [])
-              ])
+                ...(sourceDigest?.tags ?? []),
+              ]),
             ].slice(0, 6);
 
             normalizedFromAgent.push({
@@ -1059,7 +1075,7 @@ export async function planObsidianImport(
                 (kind === "preference" || kind === "decision" ? 0.82 : 0.68),
               ...((sourceDigest?.redactedSecretCount ?? 0) + extraSecrets > 0
                 ? { redactedSecretCount: (sourceDigest?.redactedSecretCount ?? 0) + extraSecrets }
-                : {})
+                : {}),
             });
           }
         } else {
@@ -1080,7 +1096,7 @@ export async function planObsidianImport(
             validNotes: digests.length,
             currentBatch: batchIdx + 1,
             totalBatches,
-            curatedSoFar: normalizedFromAgent.length
+            curatedSoFar: normalizedFromAgent.length,
           });
           throw error;
         }
@@ -1108,13 +1124,13 @@ export async function planObsidianImport(
         validNotes: digests.length,
         currentBatch: totalBatches,
         totalBatches,
-        curatedSoFar: normalizedFromAgent.length
+        curatedSoFar: normalizedFromAgent.length,
       });
       const overflowDigests = [
         ...fallbackDigestsForFailedBatches,
         ...(digests.length > MAX_PLAN_NOTES_FOR_AGENT
           ? digests.slice(MAX_PLAN_NOTES_FOR_AGENT)
-          : [])
+          : []),
       ];
       let combined = normalizedFromAgent;
       if (overflowDigests.length > 0) {
@@ -1134,7 +1150,7 @@ export async function planObsidianImport(
     emitProgress("deduplicating", "正在执行本地结构化语义提炼与去重…", {
       scannedFiles,
       totalFiles: files.length,
-      validNotes: digests.length
+      validNotes: digests.length,
     });
     const fallback = curateNotesWithStructuredFallback(digests);
     finalItems = fallback.items;
@@ -1152,16 +1168,20 @@ export async function planObsidianImport(
     deduplicatedCount,
     filteredNoiseCount,
     redactedSecretCount: totalRedactedSecrets,
-    skippedFiles
+    skippedFiles,
   };
 
-  emitProgress("done", `整理完成：扫描 ${scannedFiles} 篇，生成 ${finalItems.length} 条候选记忆。`, {
-    active: false,
-    scannedFiles,
-    totalFiles: files.length,
-    validNotes: digests.length,
-    curatedSoFar: finalItems.length
-  });
+  emitProgress(
+    "done",
+    `整理完成：扫描 ${scannedFiles} 篇，生成 ${finalItems.length} 条候选记忆。`,
+    {
+      active: false,
+      scannedFiles,
+      totalFiles: files.length,
+      validNotes: digests.length,
+      curatedSoFar: finalItems.length,
+    },
+  );
 
   return {
     ok: true,
@@ -1172,7 +1192,7 @@ export async function planObsidianImport(
     ...(curatorLabel ? { curatorLabel } : {}),
     items: finalItems,
     stats,
-    warnings
+    warnings,
   };
 }
 
@@ -1183,7 +1203,7 @@ export async function planObsidianImport(
 export async function commitObsidianImportPlan(
   store: MemoryStore,
   machineId: string,
-  request: ObsidianImportCommitRequest
+  request: ObsidianImportCommitRequest,
 ): Promise<ObsidianImportCommitResponse> {
   if (!Array.isArray(request.items)) {
     throw new Error("items must be an array.");
@@ -1217,14 +1237,18 @@ export async function commitObsidianImportPlan(
     const summaryRedacted = redactSensitiveCredentials(rawSummary);
     redactedSecretCount += titleRedacted.count + summaryRedacted.count;
 
-    const curatedKind = normalizeObsidianCuratedKind(item.kind, `${titleRedacted.text} ${summaryRedacted.text}`);
+    const curatedKind = normalizeObsidianCuratedKind(
+      item.kind,
+      `${titleRedacted.text} ${summaryRedacted.text}`,
+    );
     const memoryKind = mapCuratedKindToMemoryKind(curatedKind);
     const tags = Array.isArray(item.tags)
       ? [...new Set(item.tags.map((t) => String(t).trim()).filter(Boolean))].slice(0, 8)
       : [];
-    const sourceFile = typeof item.sourceFile === "string" && item.sourceFile.trim().length > 0
-      ? item.sourceFile.trim()
-      : "unknown.md";
+    const sourceFile =
+      typeof item.sourceFile === "string" && item.sourceFile.trim().length > 0
+        ? item.sourceFile.trim()
+        : "unknown.md";
 
     const contentParts = [summaryRedacted.text];
     contentParts.push(`[Category: ${curatedKind}]`);
@@ -1247,7 +1271,7 @@ export async function commitObsidianImportPlan(
       content: contentParts.join("\n\n"),
       sourceRef: `obsidian-curated:${sourceFile}#${item.id || buildStableCandidateId(sourceFile, titleRedacted.text, summaryRedacted.text)}`,
       importance,
-      machineId
+      machineId,
     });
     entryIds.push(entry.id);
     committedCount += 1;
@@ -1259,6 +1283,6 @@ export async function commitObsidianImportPlan(
     skippedCount,
     redactedSecretCount,
     entryIds,
-    warnings
+    warnings,
   };
 }

@@ -1,7 +1,11 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@prismux/core-contracts";
+import {
+  type ChatAttachment,
+  type ModelSelection,
+  TextGenerationError,
+} from "@prismux/core-contracts";
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@prismux/core-shared/git";
 import { extractJsonObject } from "@prismux/core-shared/schemaJson";
 

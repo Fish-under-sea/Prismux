@@ -2,13 +2,13 @@
   "name": "@prismux/wallpaper",
   "version": "0.3.8-rc.2",
   "private": true,
+  "description": "Prismux multi-source wallpaper stage, right-sidebar QuickPanel, full settings view, and Node Steam Workshop 431960 + local wallpaper scanner.",
   "type": "module",
   "sideEffects": [
     "*.css",
     "./dist/**/*.css",
     "./src/**/*.css"
   ],
-  "description": "Prismux multi-source wallpaper stage, right-sidebar QuickPanel, full settings view, and Node Steam Workshop 431960 + local wallpaper scanner.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -29,6 +29,10 @@
     "build": "tsc --rootDir src && node -e \"const fs=require('node:fs');fs.mkdirSync('dist/styles',{recursive:true});fs.copyFileSync('src/styles/wallpaper-panel.css','dist/styles/wallpaper-panel.css');\"",
     "test": "node --test dist/__tests__/wallpaper.test.js"
   },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "react": "^19.1.0"
+  },
   "peerDependencies": {
     "react": ">=19.0.0"
   },
@@ -36,9 +40,5 @@
     "react": {
       "optional": true
     }
-  },
-  "devDependencies": {
-    "@types/react": "^19.1.0",
-    "react": "^19.1.0"
   }
 }

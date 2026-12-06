@@ -1,13 +1,13 @@
-export const PMX_SCROLL_ACTIVE_ATTR = 'data-pmx-scroll-active';
-export const PMX_SCROLL_SCROLLING_ATTR = 'data-pmx-scroll-scrolling';
-export const PMX_FLOATING_SCROLLBARS_ROOT_ATTR = 'data-pmx-floating-scrollbars';
-export const PMX_NO_FLOATING_SCROLLBAR_ATTR = 'data-pmx-no-floating-scrollbar';
+export const PMX_SCROLL_ACTIVE_ATTR = "data-pmx-scroll-active";
+export const PMX_SCROLL_SCROLLING_ATTR = "data-pmx-scroll-scrolling";
+export const PMX_FLOATING_SCROLLBARS_ROOT_ATTR = "data-pmx-floating-scrollbars";
+export const PMX_NO_FLOATING_SCROLLBAR_ATTR = "data-pmx-no-floating-scrollbar";
 
 export const DEFAULT_SCROLL_HOVER_HIDE_DELAY_MS = 450;
 export const DEFAULT_SCROLL_ACTIVE_HIDE_DELAY_MS = 800;
 
-const SCROLLABLE_OVERFLOW_VALUES = new Set(['auto', 'scroll', 'overlay']);
-const SKIPPED_TAG_NAMES = new Set(['HTML', 'BODY', 'IFRAME', 'SVG', 'CANVAS', 'VIDEO', 'AUDIO']);
+const SCROLLABLE_OVERFLOW_VALUES = new Set(["auto", "scroll", "overlay"]);
+const SKIPPED_TAG_NAMES = new Set(["HTML", "BODY", "IFRAME", "SVG", "CANVAS", "VIDEO", "AUDIO"]);
 const SUBPIXEL_OVERFLOW_TOLERANCE_PX = 1;
 const NON_SCROLLABLE_RECHECK_WINDOW_MS = 80;
 
@@ -54,13 +54,13 @@ export interface FloatingScrollbarDocumentLike extends FloatingScrollbarEventTar
   readonly documentElement: {
     setAttribute(name: string, value: string): void;
     removeAttribute(name: string): void;
-    addEventListener?: FloatingScrollbarEventTargetLike['addEventListener'];
-    removeEventListener?: FloatingScrollbarEventTargetLike['removeEventListener'];
+    addEventListener?: FloatingScrollbarEventTargetLike["addEventListener"];
+    removeEventListener?: FloatingScrollbarEventTargetLike["removeEventListener"];
   } | null;
   readonly defaultView?: {
     getComputedStyle?: (el: never) => ComputedOverflowStyleLike | null;
-    addEventListener?: FloatingScrollbarEventTargetLike['addEventListener'];
-    removeEventListener?: FloatingScrollbarEventTargetLike['removeEventListener'];
+    addEventListener?: FloatingScrollbarEventTargetLike["addEventListener"];
+    removeEventListener?: FloatingScrollbarEventTargetLike["removeEventListener"];
   } | null;
 }
 
@@ -85,21 +85,21 @@ export interface FloatingScrollbarHandle {
 }
 
 function isScrollableElementCandidate(value: unknown): value is ScrollableElementLike {
-  if (!value || typeof value !== 'object') return false;
+  if (!value || typeof value !== "object") return false;
   const candidate = value as Partial<ScrollableElementLike>;
-  if (typeof candidate.nodeType === 'number' && candidate.nodeType !== 1) return false;
+  if (typeof candidate.nodeType === "number" && candidate.nodeType !== 1) return false;
   return (
-    typeof candidate.clientHeight === 'number' &&
-    typeof candidate.scrollHeight === 'number' &&
-    typeof candidate.clientWidth === 'number' &&
-    typeof candidate.scrollWidth === 'number' &&
-    typeof candidate.setAttribute === 'function' &&
-    typeof candidate.removeAttribute === 'function'
+    typeof candidate.clientHeight === "number" &&
+    typeof candidate.scrollHeight === "number" &&
+    typeof candidate.clientWidth === "number" &&
+    typeof candidate.scrollWidth === "number" &&
+    typeof candidate.setAttribute === "function" &&
+    typeof candidate.removeAttribute === "function"
   );
 }
 
 function resolveStartElement(target: unknown): ScrollableElementLike | null {
-  if (!target || typeof target !== 'object') return null;
+  if (!target || typeof target !== "object") return null;
   if (isScrollableElementCandidate(target)) return target;
   const maybeNode = target as { parentElement?: unknown };
   if (isScrollableElementCandidate(maybeNode.parentElement)) {
@@ -109,7 +109,7 @@ function resolveStartElement(target: unknown): ScrollableElementLike | null {
 }
 
 function defaultGetComputedStyle(el: ScrollableElementLike): ComputedOverflowStyleLike | null {
-  if (typeof globalThis.getComputedStyle === 'function') {
+  if (typeof globalThis.getComputedStyle === "function") {
     try {
       return globalThis.getComputedStyle(el as unknown as Element);
     } catch {
@@ -129,12 +129,12 @@ export function isElementScrollable(
 ): boolean {
   if (!el || !isScrollableElementCandidate(el)) return false;
 
-  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  const tag = typeof el.tagName === "string" ? el.tagName.toUpperCase() : "";
   if (tag && SKIPPED_TAG_NAMES.has(tag)) return false;
 
-  if (el.getAttribute?.(PMX_NO_FLOATING_SCROLLBAR_ATTR) === '1') return false;
-  if (el.getAttribute?.('data-testid') === 'prismux-status-bar-strip') return false;
-  if (el.classList?.contains('scrollbar-none')) return false;
+  if (el.getAttribute?.(PMX_NO_FLOATING_SCROLLBAR_ATTR) === "1") return false;
+  if (el.getAttribute?.("data-testid") === "prismux-status-bar-strip") return false;
+  if (el.classList?.contains("scrollbar-none")) return false;
 
   // Fast path: skip getComputedStyle entirely when element has no scrollable overflow.
   const canScrollY =
@@ -145,25 +145,25 @@ export function isElementScrollable(
 
   const style = getStyle ? getStyle(el) : defaultGetComputedStyle(el);
   if (!style) {
-    return tag === 'TEXTAREA';
+    return tag === "TEXTAREA";
   }
 
-  const isBaseUiViewport = el.getAttribute?.('data-slot') === 'scroll-area-viewport';
+  const isBaseUiViewport = el.getAttribute?.("data-slot") === "scroll-area-viewport";
   if (isBaseUiViewport) {
     // Base UI ScrollArea hides the native scrollbar on its viewport and renders a sibling
     // `[data-slot="scroll-area-scrollbar"]`. Only activate if that overlay scrollbar exists.
     const parent = el.parentElement;
     const hasOverlayBar =
-      typeof parent?.querySelector === 'function'
+      typeof parent?.querySelector === "function"
         ? Boolean(parent.querySelector('[data-slot="scroll-area-scrollbar"]'))
-        : style.scrollbarWidth !== 'none';
+        : style.scrollbarWidth !== "none";
     if (!hasOverlayBar) return false;
-  } else if (style.scrollbarWidth === 'none') {
+  } else if (style.scrollbarWidth === "none") {
     return false;
   }
 
-  const overflowY = (style.overflowY ?? '').toLowerCase();
-  const overflowX = (style.overflowX ?? '').toLowerCase();
+  const overflowY = (style.overflowY ?? "").toLowerCase();
+  const overflowX = (style.overflowX ?? "").toLowerCase();
 
   if (canScrollY && SCROLLABLE_OVERFLOW_VALUES.has(overflowY)) return true;
   if (canScrollX && SCROLLABLE_OVERFLOW_VALUES.has(overflowX)) return true;
@@ -225,7 +225,7 @@ export function installPrismuxFloatingScrollbars(
   const resolveStyle: ComputedStyleResolver =
     options.getComputedStyle ??
     ((el) => {
-      if (win && typeof win.getComputedStyle === 'function') {
+      if (win && typeof win.getComputedStyle === "function") {
         try {
           return (win.getComputedStyle as (node: unknown) => ComputedOverflowStyleLike | null)(el);
         } catch {
@@ -236,7 +236,7 @@ export function installPrismuxFloatingScrollbars(
     });
 
   const html = targetDoc.documentElement;
-  html.setAttribute(PMX_FLOATING_SCROLLBARS_ROOT_ATTR, '1');
+  html.setAttribute(PMX_FLOATING_SCROLLBARS_ROOT_ATTR, "1");
 
   let disposed = false;
   let activeEl: ScrollableElementLike | null = null;
@@ -276,7 +276,7 @@ export function installPrismuxFloatingScrollbars(
     if (nextEl === activeEl) {
       if (nextEl !== null) {
         cancelHoverHide(nextEl);
-        nextEl.setAttribute(PMX_SCROLL_ACTIVE_ATTR, '1');
+        nextEl.setAttribute(PMX_SCROLL_ACTIVE_ATTR, "1");
       }
       return;
     }
@@ -294,7 +294,7 @@ export function installPrismuxFloatingScrollbars(
       }
       cancelHoverHide(nextEl);
       activeEl = nextEl;
-      nextEl.setAttribute(PMX_SCROLL_ACTIVE_ATTR, '1');
+      nextEl.setAttribute(PMX_SCROLL_ACTIVE_ATTR, "1");
       return;
     }
 
@@ -355,7 +355,7 @@ export function installPrismuxFloatingScrollbars(
     const target = resolveStartElement(event.target);
     if (!target || !isElementScrollable(target, resolveStyle)) return;
 
-    target.setAttribute(PMX_SCROLL_SCROLLING_ATTR, '1');
+    target.setAttribute(PMX_SCROLL_SCROLLING_ATTR, "1");
     const existing = scrollHideTimers.get(target);
     if (existing !== undefined) {
       clearTimeout(existing);
@@ -368,13 +368,13 @@ export function installPrismuxFloatingScrollbars(
     scrollHideTimers.set(target, timer);
   };
 
-  targetDoc.addEventListener('pointermove', handlePointerMove, { passive: true });
-  targetDoc.addEventListener('pointerdown', handlePointerDown, { passive: true });
-  targetDoc.addEventListener('pointerup', handlePointerUpOrCancel, { passive: true });
-  targetDoc.addEventListener('pointercancel', handlePointerUpOrCancel, { passive: true });
-  targetDoc.addEventListener('scroll', handleScroll, { capture: true, passive: true });
-  html.addEventListener?.('pointerleave', handleViewportLeave, { passive: true });
-  win?.addEventListener?.('blur', handleViewportLeave);
+  targetDoc.addEventListener("pointermove", handlePointerMove, { passive: true });
+  targetDoc.addEventListener("pointerdown", handlePointerDown, { passive: true });
+  targetDoc.addEventListener("pointerup", handlePointerUpOrCancel, { passive: true });
+  targetDoc.addEventListener("pointercancel", handlePointerUpOrCancel, { passive: true });
+  targetDoc.addEventListener("scroll", handleScroll, { capture: true, passive: true });
+  html.addEventListener?.("pointerleave", handleViewportLeave, { passive: true });
+  win?.addEventListener?.("blur", handleViewportLeave);
 
   return {
     getActiveElement: () => activeEl,
@@ -382,13 +382,13 @@ export function installPrismuxFloatingScrollbars(
       if (disposed) return;
       disposed = true;
 
-      targetDoc.removeEventListener('pointermove', handlePointerMove);
-      targetDoc.removeEventListener('pointerdown', handlePointerDown);
-      targetDoc.removeEventListener('pointerup', handlePointerUpOrCancel);
-      targetDoc.removeEventListener('pointercancel', handlePointerUpOrCancel);
-      targetDoc.removeEventListener('scroll', handleScroll, true);
-      html.removeEventListener?.('pointerleave', handleViewportLeave);
-      win?.removeEventListener?.('blur', handleViewportLeave);
+      targetDoc.removeEventListener("pointermove", handlePointerMove);
+      targetDoc.removeEventListener("pointerdown", handlePointerDown);
+      targetDoc.removeEventListener("pointerup", handlePointerUpOrCancel);
+      targetDoc.removeEventListener("pointercancel", handlePointerUpOrCancel);
+      targetDoc.removeEventListener("scroll", handleScroll, true);
+      html.removeEventListener?.("pointerleave", handleViewportLeave);
+      win?.removeEventListener?.("blur", handleViewportLeave);
 
       if (activeEl !== null) {
         activeEl.removeAttribute(PMX_SCROLL_ACTIVE_ATTR);

@@ -6,8 +6,8 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-} from 'react';
-import type { ThemeMode } from './types.js';
+} from "react";
+import type { ThemeMode } from "./types.js";
 import {
   CELESTIAL_SPRING,
   applyCelestialPaintVarsToElement,
@@ -18,8 +18,8 @@ import {
   snapCelestialPhysicsState,
   stepCelestialPhysics,
   type CelestialPhysicsState,
-} from './celestialPhysics.js';
-import { clampNumber } from './colorUtils.js';
+} from "./celestialPhysics.js";
+import { clampNumber } from "./colorUtils.js";
 
 export interface CelestialThemeCapsuleProps {
   /** Active theme mode: 'light' | 'dark' | 'glass'. */
@@ -27,7 +27,7 @@ export interface CelestialThemeCapsuleProps {
   /** Fired when user drags, clicks, or keyboard-selects a mode. */
   onChange: (nextMode: ThemeMode) => void;
   /** 'default' (34px FISH-Dock full-width) or 'compact' (28px sidebar-friendly). */
-  size?: 'default' | 'compact';
+  size?: "default" | "compact";
   /** Shorthand compact sidebar toggle (takes precedence over `size` when explicitly provided). */
   compact?: boolean;
   /** Disables interaction and shows inline disabledReason when provided. */
@@ -43,33 +43,33 @@ export interface CelestialThemeCapsuleProps {
   className?: string;
 }
 
-const MODES: readonly ThemeMode[] = ['light', 'dark', 'glass'] as const;
+const MODES: readonly ThemeMode[] = ["light", "dark", "glass"] as const;
 
 const DEFAULT_LABELS: Record<ThemeMode, string> = {
-  light: '浅色',
-  dark: '深色',
-  glass: '玻璃',
+  light: "浅色",
+  dark: "深色",
+  glass: "玻璃",
 };
 
 function readPrefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 export function CelestialThemeCapsule({
   mode,
   onChange,
-  size = 'default',
+  size = "default",
   compact,
   disabled = false,
   disabledReason,
-  ariaLabel = '外观模式切换',
+  ariaLabel = "外观模式切换",
   labels,
   showLabels = true,
   className,
 }: CelestialThemeCapsuleProps) {
-  const effectiveSize: 'default' | 'compact' =
-    compact !== undefined ? (compact ? 'compact' : 'default') : size;
+  const effectiveSize: "default" | "compact" =
+    compact !== undefined ? (compact ? "compact" : "default") : size;
   const trackRef = useRef<HTMLDivElement | null>(null);
   const hitRefs = useRef<Array<HTMLButtonElement | null>>([null, null, null]);
   const physRef = useRef<CelestialPhysicsState>(createCelestialPhysicsState(mode));
@@ -96,7 +96,7 @@ export function CelestialThemeCapsule({
     [labels?.dark, labels?.glass, labels?.light],
   );
 
-  const trackHeightPx = effectiveSize === 'compact' ? 28 : 34;
+  const trackHeightPx = effectiveSize === "compact" ? 28 : 34;
   const halfTrackPx = trackHeightPx / 2;
 
   const paintNow = useCallback(() => {
@@ -121,7 +121,7 @@ export function CelestialThemeCapsule({
       paintNow();
 
       if (settled) {
-        track.classList.remove('is-physics');
+        track.classList.remove("is-physics");
         prevTsRef.current = 0;
       } else {
         rafRef.current = window.requestAnimationFrame(stepFrame);
@@ -136,11 +136,11 @@ export function CelestialThemeCapsule({
     if (reducedMotionRef.current && !physRef.current.dragging) {
       snapCelestialPhysicsState(physRef.current, physRef.current.targetMode);
       paintNow();
-      track.classList.remove('is-physics');
+      track.classList.remove("is-physics");
       return;
     }
-    track.classList.add('is-physics');
-    if (!rafRef.current && typeof window !== 'undefined') {
+    track.classList.add("is-physics");
+    if (!rafRef.current && typeof window !== "undefined") {
       prevTsRef.current = 0;
       rafRef.current = window.requestAnimationFrame(stepFrame);
     }
@@ -148,8 +148,8 @@ export function CelestialThemeCapsule({
 
   // Listen for OS prefers-reduced-motion changes.
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
     reducedMotionRef.current = mq.matches;
     const handleChange = (ev: MediaQueryListEvent) => {
       reducedMotionRef.current = ev.matches;
@@ -160,12 +160,12 @@ export function CelestialThemeCapsule({
         }
         snapCelestialPhysicsState(physRef.current, physRef.current.targetMode);
         paintNow();
-        trackRef.current?.classList.remove('is-physics');
+        trackRef.current?.classList.remove("is-physics");
       }
     };
-    mq.addEventListener?.('change', handleChange);
+    mq.addEventListener?.("change", handleChange);
     return () => {
-      mq.removeEventListener?.('change', handleChange);
+      mq.removeEventListener?.("change", handleChange);
     };
   }, [paintNow]);
 
@@ -173,7 +173,7 @@ export function CelestialThemeCapsule({
   useEffect(() => {
     paintNow();
     return () => {
-      if (rafRef.current && typeof window !== 'undefined') {
+      if (rafRef.current && typeof window !== "undefined") {
         window.cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
       }
@@ -325,7 +325,7 @@ export function CelestialThemeCapsule({
       } else {
         const rect = track.getBoundingClientRect();
         const ratio = (e.clientX - rect.left) / (rect.width || 1);
-        chosen = ratio < 1 / 3 ? 'light' : ratio < 2 / 3 ? 'dark' : 'glass';
+        chosen = ratio < 1 / 3 ? "light" : ratio < 2 / 3 ? "dark" : "glass";
       }
       commitMode(chosen);
     },
@@ -345,15 +345,15 @@ export function CelestialThemeCapsule({
     (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
       if (disabled) return;
       let nextIdx: number | null = null;
-      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
         nextIdx = (index + 1) % MODES.length;
-      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
         nextIdx = (index - 1 + MODES.length) % MODES.length;
-      } else if (e.key === 'Home') {
+      } else if (e.key === "Home") {
         nextIdx = 0;
-      } else if (e.key === 'End') {
+      } else if (e.key === "End") {
         nextIdx = MODES.length - 1;
-      } else if (e.key === ' ' || e.key === 'Enter') {
+      } else if (e.key === " " || e.key === "Enter") {
         e.preventDefault();
         const selected = MODES[index];
         if (selected) commitMode(selected);
@@ -373,15 +373,15 @@ export function CelestialThemeCapsule({
   );
 
   const rootClassName = [
-    'pmx-theme-pill',
-    'dock-theme-pill',
-    effectiveSize === 'compact' ? 'is-compact' : '',
-    disabled ? 'is-disabled' : '',
-    isDraggingUI ? 'is-dragging' : '',
-    className ?? '',
+    "pmx-theme-pill",
+    "dock-theme-pill",
+    effectiveSize === "compact" ? "is-compact" : "",
+    disabled ? "is-disabled" : "",
+    isDraggingUI ? "is-dragging" : "",
+    className ?? "",
   ]
     .filter(Boolean)
-    .join(' ');
+    .join(" ");
 
   return (
     <div
@@ -504,7 +504,7 @@ export function CelestialThemeCapsule({
               <button
                 key={m}
                 type="button"
-                className={`dtp-label-btn${on ? ' on' : ''}`}
+                className={`dtp-label-btn${on ? " on" : ""}`}
                 data-dock-theme={m}
                 data-dtp-stop={m}
                 aria-pressed={on}

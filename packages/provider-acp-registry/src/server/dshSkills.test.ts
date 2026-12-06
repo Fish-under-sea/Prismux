@@ -6,7 +6,10 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import type * as AcpSchema from "@prismux/effect-acp/compat";
-import { mergeToolCallState, parseSessionUpdateEvent } from "@prismux/provider-acp/server/runtimeModel";
+import {
+  mergeToolCallState,
+  parseSessionUpdateEvent,
+} from "@prismux/provider-acp/server/runtimeModel";
 
 import {
   extractDshProposedPlanMarkdown,
@@ -30,7 +33,12 @@ function makeTempDir(prefix: string): string {
   return NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix));
 }
 
-function writeSkill(dir: string, name: string, frontmatter: string, body = "# Instructions\n"): string {
+function writeSkill(
+  dir: string,
+  name: string,
+  frontmatter: string,
+  body = "# Instructions\n",
+): string {
   const skillDir = NodePath.join(dir, name);
   NodeFS.mkdirSync(skillDir, { recursive: true });
   const filePath = NodePath.join(skillDir, "SKILL.md");
@@ -133,11 +141,7 @@ describe("dshSkills", () => {
         "name: ego-browser\ndescription: Browser automation skill",
       );
       // Bundled skill
-      writeSkill(
-        bundledDir,
-        "office-docx",
-        "name: office-docx\ndescription: Office DOCX helper",
-      );
+      writeSkill(bundledDir, "office-docx", "name: office-docx\ndescription: Office DOCX helper");
 
       const skills = discoverDshLocalSkills({
         cwd: subDir,
@@ -191,12 +195,9 @@ describe("dshSkills", () => {
         "utf8",
       );
 
-      expect(
-        resolveDshHomeDirectory(
-          { APPDATA: appData, USERPROFILE: root },
-          "win32",
-        ),
-      ).toBe(customHome);
+      expect(resolveDshHomeDirectory({ APPDATA: appData, USERPROFILE: root }, "win32")).toBe(
+        customHome,
+      );
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
     }
@@ -330,9 +331,9 @@ describe("dshAcp", () => {
         agentInfo: { name: "deepseek-harness-acp", version: "0.0.1" },
       }),
     ).toBe(true);
-    expect(isDeepSeekHarnessAgentInfo({ agentInfo: { name: "claude-acp", version: "1.0.0" } })).toBe(
-      false,
-    );
+    expect(
+      isDeepSeekHarnessAgentInfo({ agentInfo: { name: "claude-acp", version: "1.0.0" } }),
+    ).toBe(false);
   });
 
   it("upgrades DSH kind='other' tool calls to semantic ACP kinds and preserves diffs across tool_call_update", () => {
@@ -394,10 +395,7 @@ describe("dshAcp", () => {
     };
     const parsedEditDone = parseSessionUpdateEvent(normalizeDshSessionUpdate(editDone)).events[0];
     expect(parsedEditDone?._tag).toBe("ToolCallUpdated");
-    if (
-      parsedEditStart?._tag === "ToolCallUpdated" &&
-      parsedEditDone?._tag === "ToolCallUpdated"
-    ) {
+    if (parsedEditStart?._tag === "ToolCallUpdated" && parsedEditDone?._tag === "ToolCallUpdated") {
       const merged = normalizeDshToolCall(
         mergeToolCallState(parsedEditStart.toolCall, parsedEditDone.toolCall),
       );

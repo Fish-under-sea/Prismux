@@ -3,10 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type {
-  ServerProviderSkill,
-  ServerProviderSlashCommand,
-} from "@prismux/core-contracts";
+import type { ServerProviderSkill, ServerProviderSlashCommand } from "@prismux/core-contracts";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 
 import { resolveDshDesktopHome } from "./dshLocal.ts";
@@ -194,7 +191,9 @@ export function findDshProjectRoot(
   const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
   const resolvedCwd = path.resolve(cwd);
   const normalizedHome = userHome
-    ? (platform === "win32" ? path.resolve(userHome).toLowerCase() : path.resolve(userHome))
+    ? platform === "win32"
+      ? path.resolve(userHome).toLowerCase()
+      : path.resolve(userHome)
     : undefined;
   let cursor = resolvedCwd;
   for (let depth = 0; depth < MAX_PROJECT_ROOT_DEPTH; depth += 1) {
@@ -216,20 +215,18 @@ export function findDshProjectRoot(
 function unquoteYamlScalar(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    return trimmed
-      .slice(1, -1)
-      .replace(/\\(["\\ntr])/gu, (_match, escaped: string) => {
-        switch (escaped) {
-          case "n":
-            return "\n";
-          case "t":
-            return "\t";
-          case "r":
-            return "\r";
-          default:
-            return escaped;
-        }
-      });
+    return trimmed.slice(1, -1).replace(/\\(["\\ntr])/gu, (_match, escaped: string) => {
+      switch (escaped) {
+        case "n":
+          return "\n";
+        case "t":
+          return "\t";
+        case "r":
+          return "\r";
+        default:
+          return escaped;
+      }
+    });
   }
   if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
     return trimmed.slice(1, -1).replaceAll("''", "'");
@@ -320,7 +317,12 @@ export function parseSkillMarkdownFrontmatter(
     return undefined;
   }
 
-  const rawDescription = (fields.get("description") ?? fields.get("when-to-use") ?? fields.get("whentouse") ?? "")
+  const rawDescription = (
+    fields.get("description") ??
+    fields.get("when-to-use") ??
+    fields.get("whentouse") ??
+    ""
+  )
     .replace(/\s+/gu, " ")
     .trim()
     .slice(0, MAX_DESCRIPTION_LENGTH);
@@ -357,14 +359,12 @@ function buildDshSkillRoots(input: {
   const dshHome = resolveDshHomeDirectory(input.env, input.platform, input.fs);
   const agentsHome = resolveAgentsHomeDirectory(input.env, input.platform);
   const userHome = resolveUserHome(input.env, input.platform);
-  const userSkillKeys = new Set<string>(
-    [
-      ...(dshHome ? [normalizeKey(path.join(dshHome, "skills"))] : []),
-      ...(agentsHome ? [normalizeKey(path.join(agentsHome, "skills"))] : []),
-      ...(userHome ? [normalizeKey(path.join(userHome, ".dsh", "skills"))] : []),
-      ...(userHome ? [normalizeKey(path.join(userHome, ".agents", "skills"))] : []),
-    ],
-  );
+  const userSkillKeys = new Set<string>([
+    ...(dshHome ? [normalizeKey(path.join(dshHome, "skills"))] : []),
+    ...(agentsHome ? [normalizeKey(path.join(agentsHome, "skills"))] : []),
+    ...(userHome ? [normalizeKey(path.join(userHome, ".dsh", "skills"))] : []),
+    ...(userHome ? [normalizeKey(path.join(userHome, ".agents", "skills"))] : []),
+  ]);
 
   const roots: Array<DshSkillRoot> = [];
   const seen = new Set<string>();
@@ -420,7 +420,9 @@ export function clearDshLocalSkillsCache(): void {
   dshLocalSkillsCache.clear();
 }
 
-function computeDshSkillRootsFingerprint(roots: ReadonlyArray<{ readonly directory: string; readonly scope: string }>): string {
+function computeDshSkillRootsFingerprint(
+  roots: ReadonlyArray<{ readonly directory: string; readonly scope: string }>,
+): string {
   const parts: Array<string> = [];
   for (const root of roots) {
     try {
@@ -574,7 +576,11 @@ export function mergeAcpCommandsAndSkills(
     if (isSyntheticAcpSkill(existing) && !isSyntheticAcpSkill(skill)) {
       skillByKey.set(key, {
         ...skill,
-        ...(skill.description ? {} : existing.description ? { description: existing.description } : {}),
+        ...(skill.description
+          ? {}
+          : existing.description
+            ? { description: existing.description }
+            : {}),
       });
       return;
     }

@@ -1022,9 +1022,9 @@ html[data-pmx-glass="1"]:is([data-pmx-wallpaper="1"], [data-pmx-wallpaper-visibl
     [data-slot="composer-shell"]
   ):not([data-slot="composer-host"]):not([data-chat-composer-main-surface="true"]):not(button):not(
     input
-  ):not(textarea):not([role="dialog"]):not([data-slot="popover-popup"]):not([data-slot="switch"]):not(
-    [data-slot="switch-thumb"]
-  ),
+  ):not(textarea):not([role="dialog"]):not([data-slot="popover-popup"]):not(
+    [data-slot="switch"]
+  ):not([data-slot="switch-thumb"]),
 html[data-pmx-glass="1"]
   [data-pmx-glass-zone="mainCanvas"]
   :is(
@@ -1035,9 +1035,9 @@ html[data-pmx-glass="1"]
         [data-chat-header]
       ):not([data-slot="composer-shell"]):not([data-slot="composer-host"]):not(
         [data-chat-composer-main-surface="true"]
-      ):not(button):not(input):not(textarea):not([role="dialog"]):not([data-slot="popover-popup"]):not(
-        [data-slot="switch"]
-      ):not([data-slot="switch-thumb"])
+      ):not(button):not(input):not(textarea):not([role="dialog"]):not(
+        [data-slot="popover-popup"]
+      ):not([data-slot="switch"]):not([data-slot="switch-thumb"])
   ) {
   background-color: transparent;
 }
@@ -2943,8 +2943,8 @@ html[data-pmx-glass="1"]
     [data-slot="scroll-area"],
     [data-slot="scroll-area-viewport"],
     .bg-background:not(button):not(input):not(textarea):not([role="dialog"]):not(
-      [data-slot="switch"]
-    ):not([data-slot="switch-thumb"])
+        [data-slot="switch"]
+      ):not([data-slot="switch-thumb"])
   ) {
   background-color: transparent;
   background-image: none;
@@ -4110,9 +4110,9 @@ html[data-pmx-glass="0"][data-pmx-glass-base]:not([data-pmx-glass-base="pure"]):
         [data-chat-header]
       ):not([data-slot="composer-shell"]):not([data-slot="composer-host"]):not(
         [data-chat-composer-main-surface="true"]
-      ):not(button):not(input):not(textarea):not([role="dialog"]):not([data-slot="popover-popup"]):not(
-        [data-slot="switch"]
-      ):not([data-slot="switch-thumb"])
+      ):not(button):not(input):not(textarea):not([role="dialog"]):not(
+        [data-slot="popover-popup"]
+      ):not([data-slot="switch"]):not([data-slot="switch-thumb"])
   ) {
   background-color: transparent;
 }
@@ -6326,7 +6326,11 @@ html[data-pmx-theme="light"] .pmx-appearance.pmx-decl-root .pmx-decl-switch[data
     var(--dock-accent, var(--pmx-accent, var(--primary, #3b82f6))) 76%,
     #0b0f17 24%
   );
-  background-image: linear-gradient(180deg, rgba(11, 15, 23, 0.14) 0%, rgba(255, 255, 255, 0.08) 100%);
+  background-image: linear-gradient(
+    180deg,
+    rgba(11, 15, 23, 0.14) 0%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
   box-shadow:
     inset 0 1px 2px rgba(0, 0, 0, 0.24),
     inset 0 0 0 1px

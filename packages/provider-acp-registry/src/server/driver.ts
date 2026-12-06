@@ -330,27 +330,29 @@ const makeAcpRegistryTextGeneration = (input: {
 
       const acpSessionRuntime = yield* loadAcpSessionRuntime();
       const runtimeContext = yield* Layer.build(
-        acpSessionRuntime.layer({
-          spawn,
-          cwd: helperCwd,
-          clientCapabilities: {
-            auth: { terminal: false },
-            elicitation: {},
-            fs: { readTextFile: false, writeTextFile: false },
-            terminal: false,
-          },
-          clientInfo: { name: "prismux-text-generation", version: "0.0.0" },
-          mcpServers: [],
-          authenticateOnAuthRequired: false,
-          ...(settings.authMethodId ? { authMethodId: settings.authMethodId } : {}),
-        }).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-              Layer.succeed(SecureRandom.SecureRandom, random),
+        acpSessionRuntime
+          .layer({
+            spawn,
+            cwd: helperCwd,
+            clientCapabilities: {
+              auth: { terminal: false },
+              elicitation: {},
+              fs: { readTextFile: false, writeTextFile: false },
+              terminal: false,
+            },
+            clientInfo: { name: "prismux-text-generation", version: "0.0.0" },
+            mcpServers: [],
+            authenticateOnAuthRequired: false,
+            ...(settings.authMethodId ? { authMethodId: settings.authMethodId } : {}),
+          })
+          .pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Layer.succeed(SecureRandom.SecureRandom, random),
+              ),
             ),
           ),
-        ),
       );
       const runtime = yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(runtimeContext),
@@ -1675,25 +1677,27 @@ export const AcpRegistryDriver: ProviderDriver<
       return Effect.gen(function* () {
         const acpSessionRuntime = yield* loadAcpSessionRuntime();
         const context = yield* Layer.build(
-          acpSessionRuntime.layer({
-            spawn,
-            cwd: probeCwd,
-            authenticateOnAuthRequired: false,
-            clientCapabilities: {
-              auth: { terminal: Option.isSome(ptyOption) },
-              elicitation: { url: {} },
-              fs: { readTextFile: false, writeTextFile: false },
-              terminal: false,
-            },
-            clientInfo: { name: "prismux-provider-auth", version: "0.0.0" },
-          }).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, probeAwareSpawner),
-                Layer.succeed(SecureRandom.SecureRandom, random),
+          acpSessionRuntime
+            .layer({
+              spawn,
+              cwd: probeCwd,
+              authenticateOnAuthRequired: false,
+              clientCapabilities: {
+                auth: { terminal: Option.isSome(ptyOption) },
+                elicitation: { url: {} },
+                fs: { readTextFile: false, writeTextFile: false },
+                terminal: false,
+              },
+              clientInfo: { name: "prismux-provider-auth", version: "0.0.0" },
+            })
+            .pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, probeAwareSpawner),
+                  Layer.succeed(SecureRandom.SecureRandom, random),
+                ),
               ),
             ),
-          ),
         );
         return yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(
           Effect.provide(context),

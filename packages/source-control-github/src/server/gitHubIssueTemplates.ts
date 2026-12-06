@@ -2,7 +2,11 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { parse as parseYaml } from "yaml";
-import { IssueTrackerKind, TrimmedNonEmptyString, type IssueTemplate } from "@prismux/core-contracts";
+import {
+  IssueTrackerKind,
+  TrimmedNonEmptyString,
+  type IssueTemplate,
+} from "@prismux/core-contracts";
 import { IssueTrackerError } from "@prismux/source-control-core/server/IssueTracker";
 
 import type * as Issues from "./issues.graphql.ts";

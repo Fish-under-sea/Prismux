@@ -119,11 +119,7 @@ export function hasRawTraversal(rawPath: string): boolean {
  * Pure lexical containment check: returns true strictly when `targetPath` is
  * inside `baseDir` (and equal to `baseDir` only when `allowSelf` is true).
  */
-export function isPathInsideDir(
-  baseDir: string,
-  targetPath: string,
-  allowSelf = false,
-): boolean {
+export function isPathInsideDir(baseDir: string, targetPath: string, allowSelf = false): boolean {
   if (!baseDir || !targetPath || baseDir.includes("\0") || targetPath.includes("\0")) {
     return false;
   }
@@ -818,13 +814,7 @@ function readEbmlVint(
 }
 
 export function parseEbmlVideoDimensions(buf: Buffer): ImageDimensions | null {
-  if (
-    buf.length < 32 ||
-    buf[0] !== 0x1a ||
-    buf[1] !== 0x45 ||
-    buf[2] !== 0xdf ||
-    buf[3] !== 0xa3
-  ) {
+  if (buf.length < 32 || buf[0] !== 0x1a || buf[1] !== 0x45 || buf[2] !== 0xdf || buf[3] !== 0xa3) {
     return null;
   }
 
@@ -877,11 +867,7 @@ export function parseEbmlVideoDimensions(buf: Buffer): ImageDimensions | null {
 
 function isEbmlMagic(head: Buffer): boolean {
   return (
-    head.length >= 4 &&
-    head[0] === 0x1a &&
-    head[1] === 0x45 &&
-    head[2] === 0xdf &&
-    head[3] === 0xa3
+    head.length >= 4 && head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3
   );
 }
 

@@ -378,9 +378,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
                         message: live.latestRetry.message,
                       },
                     }),
-                ...(live.terminalError === undefined
-                  ? {}
-                  : { terminalError: live.terminalError }),
+                ...(live.terminalError === undefined ? {} : { terminalError: live.terminalError }),
               };
             }),
           readContextInjections: () => Effect.sync(() => watcher.readContextInjections()),

@@ -41,4 +41,4 @@ export {
   type JsonSafeRecord,
   type JsonSafeValue,
   type ValidateDeclarativeUiOptions,
-} from '@prismux/protocol/declarative-ui';
+} from "@prismux/protocol/declarative-ui";

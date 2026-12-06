@@ -1433,20 +1433,8 @@ html[data-pmx-reduced-transparency="1"] .pmx-plugin-overlay-surface {
     #7ab8ef 100%
   );
   --pmx-re-track-light: #e5f0ff;
-  --pmx-re-track-fill: linear-gradient(
-    90deg,
-    #ffffff 0%,
-    #e2f0ff 20%,
-    #a8d0fb 57%,
-    #438fdf 100%
-  );
-  --pmx-re-track-peak: linear-gradient(
-    90deg,
-    #ffffff 0%,
-    #d7eaff 18%,
-    #75afea 54%,
-    #0751ad 100%
-  );
+  --pmx-re-track-fill: linear-gradient(90deg, #ffffff 0%, #e2f0ff 20%, #a8d0fb 57%, #438fdf 100%);
+  --pmx-re-track-peak: linear-gradient(90deg, #ffffff 0%, #d7eaff 18%, #75afea 54%, #0751ad 100%);
   --pmx-re-track-accent: #7ec0ff;
   --pmx-re-track-accent-light: #377ec9;
   display: flex;
@@ -1499,20 +1487,8 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
   --pmx-re-track-light: #e5f0ff;
-  --pmx-re-track-fill: linear-gradient(
-    90deg,
-    #ffffff 0%,
-    #e2f0ff 20%,
-    #a8d0fb 57%,
-    #438fdf 100%
-  );
-  --pmx-re-track-peak: linear-gradient(
-    90deg,
-    #ffffff 0%,
-    #d7eaff 18%,
-    #75afea 54%,
-    #0751ad 100%
-  );
+  --pmx-re-track-fill: linear-gradient(90deg, #ffffff 0%, #e2f0ff 20%, #a8d0fb 57%, #438fdf 100%);
+  --pmx-re-track-peak: linear-gradient(90deg, #ffffff 0%, #d7eaff 18%, #75afea 54%, #0751ad 100%);
   --pmx-re-track-accent: #7ec0ff;
   --pmx-re-track-accent-light: #377ec9;
 }
@@ -1529,20 +1505,8 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
   --pmx-re-track-light: #f4ecfd;
-  --pmx-re-track-fill: linear-gradient(
-    90deg,
-    #ffffff 0%,
-    #f6ebff 20%,
-    #dab8fb 57%,
-    #9d4fe8 100%
-  );
-  --pmx-re-track-peak: linear-gradient(
-    90deg,
-    #ffffff 0%,
-    #edd4ff 18%,
-    #bd6fed 54%,
-    #7b12d4 100%
-  );
+  --pmx-re-track-fill: linear-gradient(90deg, #ffffff 0%, #f6ebff 20%, #dab8fb 57%, #9d4fe8 100%);
+  --pmx-re-track-peak: linear-gradient(90deg, #ffffff 0%, #edd4ff 18%, #bd6fed 54%, #7b12d4 100%);
   --pmx-re-track-accent: #b56cff;
   --pmx-re-track-accent-light: #9348c8;
 }
@@ -1559,20 +1523,8 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
   --pmx-re-track-light: #fdf5ee;
-  --pmx-re-track-fill: linear-gradient(
-    90deg,
-    #ffffff 0%,
-    #fff1e5 20%,
-    #fcd0ab 57%,
-    #ee742d 100%
-  );
-  --pmx-re-track-peak: linear-gradient(
-    90deg,
-    #ffffff 0%,
-    #fedfc4 18%,
-    #f89d58 54%,
-    #cc4e08 100%
-  );
+  --pmx-re-track-fill: linear-gradient(90deg, #ffffff 0%, #fff1e5 20%, #fcd0ab 57%, #ee742d 100%);
+  --pmx-re-track-peak: linear-gradient(90deg, #ffffff 0%, #fedfc4 18%, #f89d58 54%, #cc4e08 100%);
   --pmx-re-track-accent: #ff934f;
   --pmx-re-track-accent-light: #c56334;
 }
@@ -1625,20 +1577,8 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root {
   --pmx-re-track-dark-fill: transparent;
   --pmx-re-track-dark-peak: transparent;
   --pmx-re-track-light: #f7e6ea;
-  --pmx-re-track-fill: linear-gradient(
-    90deg,
-    #f9e3e7 0%,
-    #dda0ab 23%,
-    #ae5066 54%,
-    #84233e 100%
-  );
-  --pmx-re-track-peak: linear-gradient(
-    90deg,
-    #f4d0d8 0%,
-    #c77c91 20%,
-    #952c4a 55%,
-    #601329 100%
-  );
+  --pmx-re-track-fill: linear-gradient(90deg, #f9e3e7 0%, #dda0ab 23%, #ae5066 54%, #84233e 100%);
+  --pmx-re-track-peak: linear-gradient(90deg, #f4d0d8 0%, #c77c91 20%, #952c4a 55%, #601329 100%);
   --pmx-re-track-accent: #ffcf68;
   --pmx-re-track-accent-light: #961e3c;
 }
@@ -2054,8 +1994,7 @@ html:not(.dark):not([data-pmx-theme="dark"])
   background-position: 0 0;
   background-size: calc(var(--pmx-re-runner-frames, 16) * 100%) 100%;
   box-shadow: none !important;
-  filter:
-    drop-shadow(0 1px 1px rgba(0, 0, 0, 0.28))
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.28))
     drop-shadow(0 0 5px color-mix(in srgb, var(--pmx-re-track-accent) 44%, transparent));
   animation: pmx-re-runner-run 720ms steps(var(--pmx-re-runner-frames, 16), jump-none) infinite;
   transform-origin: 50% 68%;
@@ -2069,8 +2008,7 @@ html:not(.dark):not([data-pmx-theme="dark"])
   transform: translate(-50%, -50%) scale(1.06);
   will-change: transform;
   transition: filter 140ms ease;
-  filter:
-    drop-shadow(0 2px 1px rgba(0, 0, 0, 0.3))
+  filter: drop-shadow(0 2px 1px rgba(0, 0, 0, 0.3))
     drop-shadow(0 0 8px color-mix(in srgb, var(--pmx-re-track-accent) 72%, transparent));
 }
 
@@ -2157,7 +2095,10 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-flare::after {
   box-shadow: 0 0 7px color-mix(in srgb, var(--pmx-re-track-accent) 44%, transparent);
 }
 html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root.is-orb.is-dragging .pmx-re-knob,
-html:not(.dark):not([data-pmx-theme="dark"]) .pmx-re-root.is-orb .pmx-re-slider[data-top] .pmx-re-knob {
+html:not(.dark):not([data-pmx-theme="dark"])
+  .pmx-re-root.is-orb
+  .pmx-re-slider[data-top]
+  .pmx-re-knob {
   box-shadow:
     0 0 0 3px color-mix(in srgb, var(--pmx-re-track-accent) 18%, transparent),
     0 0 18px color-mix(in srgb, var(--pmx-re-track-accent) 42%, transparent),
@@ -2423,7 +2364,11 @@ html:not(.dark):not([data-pmx-theme="dark"]) .pmx-rs-deepseek-default {
   background: rgba(255, 255, 255, 0.72);
 }
 .pmx-rs-deepseek-default.is-active {
-  border-color: color-mix(in srgb, var(--pmx-accent, #5e9bff) 32%, var(--dock-border, rgba(255, 255, 255, 0.14)));
+  border-color: color-mix(
+    in srgb,
+    var(--pmx-accent, #5e9bff) 32%,
+    var(--dock-border, rgba(255, 255, 255, 0.14))
+  );
 }
 .pmx-rs-deepseek-default.is-standby {
   opacity: 0.78;
@@ -3938,9 +3883,7 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
 }
 
 :root[data-pmx-theme="light"] .pmx-appearance .pmx-thinking-stats-row,
-html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
-  .pmx-appearance
-  .pmx-thinking-stats-row,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx-thinking-stats-row,
 .pmx-light .pmx-appearance .pmx-thinking-stats-row,
 .tb-light .pmx-appearance .pmx-thinking-stats-row {
   border-top-color: rgba(15, 23, 42, 0.12);
@@ -3985,9 +3928,7 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
 }
 
 :root[data-pmx-theme="light"] .pmx-appearance .pmx-thinking-crisp-tag,
-html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
-  .pmx-appearance
-  .pmx-thinking-crisp-tag,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx-thinking-crisp-tag,
 .pmx-light .pmx-appearance .pmx-thinking-crisp-tag,
 .tb-light .pmx-appearance .pmx-thinking-crisp-tag {
   color: #065f46;
@@ -4014,9 +3955,7 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
 }
 
 :root[data-pmx-theme="light"] .pmx-appearance .pmx-thinking-dropzone,
-html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
-  .pmx-appearance
-  .pmx-thinking-dropzone,
+html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark) .pmx-appearance .pmx-thinking-dropzone,
 .pmx-light .pmx-appearance .pmx-thinking-dropzone,
 .tb-light .pmx-appearance .pmx-thinking-dropzone {
   border-color: rgba(15, 23, 42, 0.22);
@@ -4025,11 +3964,7 @@ html:not(.dark):not([data-pmx-theme="dark"]):not(.pmx-dark)
 
 .pmx-appearance .pmx-thinking-dropzone.is-dragover {
   border-color: var(--dock-accent, var(--pmx-accent, #5e9bff));
-  background: color-mix(
-    in srgb,
-    var(--dock-accent, var(--pmx-accent, #5e9bff)) 14%,
-    transparent
-  );
+  background: color-mix(in srgb, var(--dock-accent, var(--pmx-accent, #5e9bff)) 14%, transparent);
 }
 
 .pmx-appearance .pmx-thinking-dropzone.is-busy {

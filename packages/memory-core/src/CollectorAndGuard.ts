@@ -6,7 +6,7 @@ import {
   sliceUnicodeSafeRange,
   type CallerScope,
   type MemoryNamespace,
-  type MemoryQueryRequest
+  type MemoryQueryRequest,
 } from "@prismux/protocol";
 
 export const MCP_TOOL_TIMEOUT_MS = 60_000 as const;
@@ -72,7 +72,7 @@ export class BasicContentCollector implements ContentCollector {
       chunks.push({
         chunkIndex: index,
         text: piece,
-        sourceRef: input.sourceRef
+        sourceRef: input.sourceRef,
       });
       offset += step;
       index += 1;
@@ -85,11 +85,7 @@ function normalizeNewlines(value: string): string {
   return value.replace(/\r\n?/g, "\n");
 }
 
-function splitLongParagraph(
-  paragraph: string,
-  maxChars: number,
-  overlapChars: number
-): string[] {
+function splitLongParagraph(paragraph: string, maxChars: number, overlapChars: number): string[] {
   const trimmed = paragraph.trim();
   if (trimmed.length === 0) {
     return [];
@@ -98,10 +94,7 @@ function splitLongParagraph(
     return [trimmed];
   }
 
-  const effectiveOverlap = Math.max(
-    0,
-    Math.min(overlapChars, Math.floor(maxChars / 2))
-  );
+  const effectiveOverlap = Math.max(0, Math.min(overlapChars, Math.floor(maxChars / 2)));
   const slices: string[] = [];
   let start = 0;
 
@@ -133,11 +126,7 @@ function splitLongParagraph(
   return slices;
 }
 
-function chunkTextByParagraphs(
-  text: string,
-  maxChars: number,
-  overlapChars: number
-): string[] {
+function chunkTextByParagraphs(text: string, maxChars: number, overlapChars: number): string[] {
   const normalized = normalizeNewlines(text).trim();
   if (normalized.length === 0) {
     return [];
@@ -152,17 +141,14 @@ function chunkTextByParagraphs(
     return [];
   }
 
-  const effectiveOverlap = Math.max(
-    0,
-    Math.min(overlapChars, Math.floor(maxChars / 2))
-  );
+  const effectiveOverlap = Math.max(0, Math.min(overlapChars, Math.floor(maxChars / 2)));
   const segments: Array<{ text: string; alreadyOverlapped: boolean }> = [];
   for (const para of rawParagraphs) {
     const pieces = splitLongParagraph(para, maxChars, effectiveOverlap);
     for (let i = 0; i < pieces.length; i += 1) {
       segments.push({
         text: pieces[i]!,
-        alreadyOverlapped: i > 0
+        alreadyOverlapped: i > 0,
       });
     }
   }
@@ -195,11 +181,7 @@ function chunkTextByParagraphs(
         if (combined.length <= maxChars) {
           current = combined;
         } else {
-          const splitWithTail = splitLongParagraph(
-            combined,
-            maxChars,
-            effectiveOverlap
-          );
+          const splitWithTail = splitLongParagraph(combined, maxChars, effectiveOverlap);
           for (let i = 0; i < splitWithTail.length - 1; i += 1) {
             chunks.push(splitWithTail[i]!);
           }
@@ -229,18 +211,15 @@ function parseEmailDocument(raw: string): ParsedEmailResult {
     ? normalized.slice(0, blankLineMatch.index)
     : normalized;
 
-  const hasRfcHeaders =
-    /^(?:Subject|From|Date|To|Cc|Reply-To|Message-ID|Content-Type)\s*:/im.test(
-      candidateHeaderBlock
-    );
+  const hasRfcHeaders = /^(?:Subject|From|Date|To|Cc|Reply-To|Message-ID|Content-Type)\s*:/im.test(
+    candidateHeaderBlock,
+  );
 
   const headers: Record<string, string> = {};
   let body = normalized;
 
   if (hasRfcHeaders) {
-    body = blankLineMatch
-      ? normalized.slice(blankLineMatch.index + 2)
-      : "";
+    body = blankLineMatch ? normalized.slice(blankLineMatch.index + 2) : "";
     const unfoldedLines: string[] = [];
     for (const line of candidateHeaderBlock.split("\n")) {
       if ((line.startsWith(" ") || line.startsWith("\t")) && unfoldedLines.length > 0) {
@@ -293,7 +272,7 @@ function decodeHtmlEntities(text: string): string {
     quot: '"',
     apos: "'",
     "#39": "'",
-    nbsp: " "
+    nbsp: " ",
   };
 
   return text.replace(
@@ -318,7 +297,7 @@ function decodeHtmlEntities(text: string): string {
         return full;
       }
       return full;
-    }
+    },
   );
 }
 
@@ -334,7 +313,7 @@ function extractTextFromHtml(raw: string): string {
   cleaned = cleaned
     .replace(
       /<\/?(?:p|div|section|article|header|footer|aside|main|nav|blockquote|pre|h[1-6]|ul|ol|table|thead|tbody|tfoot|dl|dt|dd|hr)\b[^>]*>/gi,
-      "\n\n"
+      "\n\n",
     )
     .replace(/<\/?(?:br|li|tr)\b[^>]*>/gi, "\n")
     .replace(/<\/(?:td|th)\b[^>]*>/gi, " ");
@@ -369,7 +348,7 @@ function parseMarkdownSections(raw: string): MarkdownSection[] {
     if (body.length > 0) {
       sections.push({
         headingPath: [...currentPath],
-        body
+        body,
       });
     }
     buffer = [];
@@ -415,7 +394,7 @@ function parseMarkdownSections(raw: string): MarkdownSection[] {
   if (sections.length === 0 && stack.length > 0) {
     sections.push({
       headingPath: stack.map((item) => item.title),
-      body: stack.map((item) => item.title).join(" > ")
+      body: stack.map((item) => item.title).join(" > "),
     });
   }
 
@@ -451,7 +430,7 @@ export class DocumentCollector implements ContentCollector {
     sourceRef: string,
     raw: string,
     maxChars: number,
-    overlapChars: number
+    overlapChars: number,
   ): CollectorChunk[] {
     const { headers, cleanedBody } = parseEmailDocument(raw);
     const headerLines: string[] = [];
@@ -472,7 +451,7 @@ export class DocumentCollector implements ContentCollector {
       chunkIndex: index,
       text,
       sourceRef,
-      ...(hasMetadata ? { metadata: { ...headers } } : {})
+      ...(hasMetadata ? { metadata: { ...headers } } : {}),
     }));
   }
 
@@ -480,14 +459,14 @@ export class DocumentCollector implements ContentCollector {
     sourceRef: string,
     raw: string,
     maxChars: number,
-    overlapChars: number
+    overlapChars: number,
   ): CollectorChunk[] {
     const extracted = extractTextFromHtml(raw);
     const pieces = chunkTextByParagraphs(extracted, maxChars, overlapChars);
     return pieces.map((text, index) => ({
       chunkIndex: index,
       text,
-      sourceRef
+      sourceRef,
     }));
   }
 
@@ -495,7 +474,7 @@ export class DocumentCollector implements ContentCollector {
     sourceRef: string,
     raw: string,
     maxChars: number,
-    overlapChars: number
+    overlapChars: number,
   ): CollectorChunk[] {
     const sections = parseMarkdownSections(raw);
     if (sections.length === 0) {
@@ -509,11 +488,7 @@ export class DocumentCollector implements ContentCollector {
       const breadcrumb = section.headingPath.join(" > ");
       const prefix = breadcrumb.length > 0 ? `[${breadcrumb}]\n` : "";
       const bodyBudget = Math.max(16, maxChars - prefix.length);
-      const bodyChunks = chunkTextByParagraphs(
-        section.body,
-        bodyBudget,
-        overlapChars
-      );
+      const bodyChunks = chunkTextByParagraphs(section.body, bodyBudget, overlapChars);
 
       for (const bodyPart of bodyChunks) {
         chunks.push({
@@ -522,7 +497,7 @@ export class DocumentCollector implements ContentCollector {
           sourceRef,
           ...(section.headingPath.length > 0
             ? { headingPath: [...section.headingPath], breadcrumb }
-            : {})
+            : {}),
         });
         chunkIndex += 1;
       }
@@ -535,13 +510,13 @@ export class DocumentCollector implements ContentCollector {
     sourceRef: string,
     raw: string,
     maxChars: number,
-    overlapChars: number
+    overlapChars: number,
   ): CollectorChunk[] {
     const pieces = chunkTextByParagraphs(raw, maxChars, overlapChars);
     return pieces.map((text, index) => ({
       chunkIndex: index,
       text,
-      sourceRef
+      sourceRef,
     }));
   }
 }
@@ -576,7 +551,7 @@ export function validateTrustedCallerScope(scope: string): CallerScope {
 export class ForwardIdentityGuard {
   resolveQueryConstraints(
     trustedCallerScope: CallerScope,
-    requestedNamespaces?: MemoryNamespace[]
+    requestedNamespaces?: MemoryNamespace[],
   ): ScopedQueryConstraints {
     const verifiedScope = validateTrustedCallerScope(trustedCallerScope);
 
@@ -588,7 +563,7 @@ export class ForwardIdentityGuard {
         _callerScope: verifiedScope,
         allowedNamespaces: [lockedNamespace],
         unrestricted: false,
-        timeoutMs: MCP_TOOL_TIMEOUT_MS
+        timeoutMs: MCP_TOOL_TIMEOUT_MS,
       };
     }
 
@@ -598,14 +573,12 @@ export class ForwardIdentityGuard {
         _callerScope: verifiedScope,
         allowedNamespaces: [],
         unrestricted: true,
-        timeoutMs: MCP_TOOL_TIMEOUT_MS
+        timeoutMs: MCP_TOOL_TIMEOUT_MS,
       };
     }
 
     const allowedNamespaces = requestedNamespaces.filter(
-      (ns) =>
-        isValidMemoryNamespace(ns) &&
-        isScopeAllowedForNamespace(verifiedScope, ns)
+      (ns) => isValidMemoryNamespace(ns) && isScopeAllowedForNamespace(verifiedScope, ns),
     );
 
     return {
@@ -613,7 +586,7 @@ export class ForwardIdentityGuard {
       _callerScope: verifiedScope,
       allowedNamespaces,
       unrestricted: false,
-      timeoutMs: MCP_TOOL_TIMEOUT_MS
+      timeoutMs: MCP_TOOL_TIMEOUT_MS,
     };
   }
 
@@ -622,19 +595,14 @@ export class ForwardIdentityGuard {
     request: Omit<MemoryQueryRequest, "callerScope"> & {
       callerScope?: unknown;
       _callerScope?: unknown;
-    }
+    },
   ): BoundMemoryQueryRequest {
-    const constraints = this.resolveQueryConstraints(
-      trustedCallerScope,
-      request.namespaces
-    );
+    const constraints = this.resolveQueryConstraints(trustedCallerScope, request.namespaces);
     const bound: BoundMemoryQueryRequest = {
       ...request,
       callerScope: constraints.callerScope,
       _callerScope: constraints._callerScope,
-      namespaces: constraints.unrestricted
-        ? undefined
-        : constraints.allowedNamespaces
+      namespaces: constraints.unrestricted ? undefined : constraints.allowedNamespaces,
     };
     return bound;
   }
@@ -659,11 +627,11 @@ export class McpToolTimeoutError extends Error {
 export async function withMcpTimeout<T>(
   toolName: string,
   fn: (signal: AbortSignal) => Promise<T> | T,
-  timeoutMs: number = MCP_TOOL_TIMEOUT_MS
+  timeoutMs: number = MCP_TOOL_TIMEOUT_MS,
 ): Promise<T> {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new RangeError(
-      `Invalid MCP tool timeout (${timeoutMs}ms); expected positive finite number.`
+      `Invalid MCP tool timeout (${timeoutMs}ms); expected positive finite number.`,
     );
   }
 
@@ -712,7 +680,7 @@ export class McpTimeoutBreaker {
   constructor(defaultTimeoutMs: number = MCP_TOOL_TIMEOUT_MS) {
     if (!Number.isFinite(defaultTimeoutMs) || defaultTimeoutMs <= 0) {
       throw new RangeError(
-        `Invalid defaultTimeoutMs (${defaultTimeoutMs}); expected positive finite number.`
+        `Invalid defaultTimeoutMs (${defaultTimeoutMs}); expected positive finite number.`,
       );
     }
     this.defaultTimeoutMs = defaultTimeoutMs;
@@ -721,7 +689,7 @@ export class McpTimeoutBreaker {
   async run<T>(
     toolName: string,
     fn: (signal: AbortSignal) => Promise<T> | T,
-    timeoutMs: number = this.defaultTimeoutMs
+    timeoutMs: number = this.defaultTimeoutMs,
   ): Promise<T> {
     this.activeCount += 1;
     try {
@@ -745,7 +713,7 @@ export class McpTimeoutBreaker {
       activeCount: this.activeCount,
       completedCount: this.completedCount,
       timeoutCount: this.timeoutCount,
-      errorCount: this.errorCount
+      errorCount: this.errorCount,
     };
   }
 }

@@ -1,9 +1,4 @@
-import type {
-  UserPropDef,
-  UserPropOption,
-  UserPropType,
-  UserPropWireValue,
-} from "./types.js";
+import type { UserPropDef, UserPropOption, UserPropType, UserPropWireValue } from "./types.js";
 
 const LANG_ORDER = ["zh-chs", "zh-cht", "en-us"] as const;
 
@@ -54,7 +49,10 @@ export function stripWeHtml(raw: unknown): string {
     .trim();
 }
 
-function lookupLocalization(project: Record<string, unknown> | null, key: string): string | undefined {
+function lookupLocalization(
+  project: Record<string, unknown> | null,
+  key: string,
+): string | undefined {
   const general = project?.general;
   if (!general || typeof general !== "object") return undefined;
   const table = (general as Record<string, unknown>).localization;
@@ -89,7 +87,10 @@ function resolveText(
   return clean !== "" ? clean : fallback;
 }
 
-function wireValue(ptype: UserPropType, def: Record<string, unknown>): UserPropWireValue | undefined {
+function wireValue(
+  ptype: UserPropType,
+  def: Record<string, unknown>,
+): UserPropWireValue | undefined {
   if (!("value" in def)) return undefined;
   const raw = def.value;
   if (raw === null || raw === undefined) return undefined;
@@ -112,7 +113,9 @@ function wireValue(ptype: UserPropType, def: Record<string, unknown>): UserPropW
   }
 }
 
-function rawProps(project: Record<string, unknown> | null): Array<[string, Record<string, unknown>]> {
+function rawProps(
+  project: Record<string, unknown> | null,
+): Array<[string, Record<string, unknown>]> {
   const general = project?.general;
   if (!general || typeof general !== "object") return [];
   const props = (general as Record<string, unknown>).properties;
@@ -124,10 +127,7 @@ function rawProps(project: Record<string, unknown> | null): Array<[string, Recor
     }
   }
   // Float ascending order; tie-break by code point (matches Wallpaper Engine byte order)
-  out.sort(
-    (a, b) =>
-      orderOf(a[1]) - orderOf(b[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
-  );
+  out.sort((a, b) => orderOf(a[1]) - orderOf(b[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   return out;
 }
 
@@ -182,7 +182,11 @@ export function parseUserPropDefs(
         const o = rawOpt as Record<string, unknown>;
         if (typeof o.label !== "string" || !("value" in o)) continue;
         const optVal = o.value;
-        if (typeof optVal !== "string" && typeof optVal !== "number" && typeof optVal !== "boolean") {
+        if (
+          typeof optVal !== "string" &&
+          typeof optVal !== "number" &&
+          typeof optVal !== "boolean"
+        ) {
           continue;
         }
         const opt: UserPropOption = {
@@ -212,7 +216,7 @@ export function parseUserPropDefs(
     if (ft) entry.fileType = ft;
 
     if ((kind === "file" || kind === "directory") && Array.isArray(opts.listFiles)) {
-      const exts = ft ? FILE_EXT[ft] ?? null : null;
+      const exts = ft ? (FILE_EXT[ft] ?? null) : null;
       const files = opts.listFiles.filter((f) => {
         if (exts === null) return true;
         const lower = f.toLowerCase();
@@ -234,7 +238,7 @@ export function applyUserPropOverrides(
   const ov = overrides && typeof overrides === "object" ? overrides : {};
   return defs.map((def) => {
     const hasOv = Object.prototype.hasOwnProperty.call(ov, def.name);
-    const val = hasOv ? ov[def.name] ?? null : def.defaultValue;
+    const val = hasOv ? (ov[def.name] ?? null) : def.defaultValue;
     return {
       ...def,
       value: val,
@@ -327,7 +331,14 @@ function tokenizeCondition(expr: string): Token[] {
       i += 3;
       continue;
     }
-    if (two === "&&" || two === "||" || two === "==" || two === "!=" || two === "<=" || two === ">=") {
+    if (
+      two === "&&" ||
+      two === "||" ||
+      two === "==" ||
+      two === "!=" ||
+      two === "<=" ||
+      two === ">="
+    ) {
       tokens.push({ kind: "op", value: two });
       i += 2;
       continue;

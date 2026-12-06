@@ -1,5 +1,5 @@
-import type { ThemeMode } from './types.js';
-import { clampNumber } from './colorUtils.js';
+import type { ThemeMode } from "./types.js";
+import { clampNumber } from "./colorUtils.js";
 
 export const CELESTIAL_STOPS: Readonly<Record<ThemeMode, number>> = {
   light: 0,
@@ -112,10 +112,10 @@ export function computeCelestialLabelCenterX(
   const { trackHeightPx } = getCelestialGeometryMetrics(compact);
   const safeW = Math.max(trackHeightPx, trackWidthPx);
   const effectiveEdgeBtnW = Math.min(safeW, Math.max(trackHeightPx, Math.max(0, labelWidthPx)));
-  if (mode === 'light') {
+  if (mode === "light") {
     return effectiveEdgeBtnW / 2;
   }
-  if (mode === 'glass') {
+  if (mode === "glass") {
     return safeW - effectiveEdgeBtnW / 2;
   }
   return safeW / 2;
@@ -138,9 +138,9 @@ export function ledTargetAngleForPosition(p: number): number {
 }
 
 export function nearestThemeMode(p: number): ThemeMode {
-  if (p < 0.25) return 'light';
-  if (p < 0.75) return 'dark';
-  return 'glass';
+  if (p < 0.25) return "light";
+  if (p < 0.75) return "dark";
+  return "glass";
 }
 
 /**
@@ -308,17 +308,17 @@ export function applyCelestialPaintVarsToElement(
   vars: CelestialPaintVars,
 ): void {
   const s = el.style;
-  s.setProperty('--dtp-p', vars.p.toFixed(4));
-  s.setProperty('--dtp-w-light', vars.wLight.toFixed(4));
-  s.setProperty('--dtp-w-dark', vars.wDark.toFixed(4));
-  s.setProperty('--dtp-w-glass', vars.wGlass.toFixed(4));
-  s.setProperty('--dtp-led-deg', `${vars.ledDeg.toFixed(2)}deg`);
-  s.setProperty('--dtp-led-color', vars.ledColor);
-  s.setProperty('--dtp-sx', vars.sx.toFixed(4));
-  s.setProperty('--dtp-sy', vars.sy.toFixed(4));
-  s.setProperty('--dtp-lift', vars.lift.toFixed(4));
-  s.setProperty('--dtp-boost', vars.boost.toFixed(4));
-  s.setProperty('--dtp-spin-sun', `${vars.spinSunDeg.toFixed(2)}deg`);
-  s.setProperty('--dtp-spin-moon', `${vars.spinMoonDeg.toFixed(2)}deg`);
-  s.setProperty('--dtp-spin-glass', `${vars.spinGlassDeg.toFixed(2)}deg`);
+  s.setProperty("--dtp-p", vars.p.toFixed(4));
+  s.setProperty("--dtp-w-light", vars.wLight.toFixed(4));
+  s.setProperty("--dtp-w-dark", vars.wDark.toFixed(4));
+  s.setProperty("--dtp-w-glass", vars.wGlass.toFixed(4));
+  s.setProperty("--dtp-led-deg", `${vars.ledDeg.toFixed(2)}deg`);
+  s.setProperty("--dtp-led-color", vars.ledColor);
+  s.setProperty("--dtp-sx", vars.sx.toFixed(4));
+  s.setProperty("--dtp-sy", vars.sy.toFixed(4));
+  s.setProperty("--dtp-lift", vars.lift.toFixed(4));
+  s.setProperty("--dtp-boost", vars.boost.toFixed(4));
+  s.setProperty("--dtp-spin-sun", `${vars.spinSunDeg.toFixed(2)}deg`);
+  s.setProperty("--dtp-spin-moon", `${vars.spinMoonDeg.toFixed(2)}deg`);
+  s.setProperty("--dtp-spin-glass", `${vars.spinGlassDeg.toFixed(2)}deg`);
 }

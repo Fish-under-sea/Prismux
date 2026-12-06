@@ -2,8 +2,8 @@
   "name": "@prismux/memory-core",
   "version": "0.3.8-rc.2",
   "private": true,
-  "type": "module",
   "description": "Single-file SQLite WAL + FTS5 + sqlite-vec hybrid memory engine and physical scope guard for Prismux.",
+  "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

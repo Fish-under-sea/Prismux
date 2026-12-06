@@ -19,26 +19,11 @@ export const RATING_TIER_VALUES: readonly ContentRating[] = [
   "unrated",
 ];
 
-export const TYPE_TIER_VALUES: readonly WallpaperType[] = [
-  "scene",
-  "web",
-  "video",
-  "image",
-];
+export const TYPE_TIER_VALUES: readonly WallpaperType[] = ["scene", "web", "video", "image"];
 
-export const OBJECT_FIT_VALUES: readonly ObjectFitMode[] = [
-  "cover",
-  "contain",
-  "center",
-  "fill",
-];
+export const OBJECT_FIT_VALUES: readonly ObjectFitMode[] = ["cover", "contain", "center", "fill"];
 
-export const SIDEBAR_CORNER_RADIUS_VALUES: readonly SidebarCornerRadius[] = [
-  "native",
-  6,
-  12,
-  20,
-];
+export const SIDEBAR_CORNER_RADIUS_VALUES: readonly SidebarCornerRadius[] = ["native", 6, 12, 20];
 
 export const PLAYBACK_RATE_VALUES: readonly number[] = [0.5, 0.75, 1, 1.25, 1.5, 2];
 export const FPS_CAP_VALUES: readonly (0 | 30 | 60)[] = [0, 60, 30];

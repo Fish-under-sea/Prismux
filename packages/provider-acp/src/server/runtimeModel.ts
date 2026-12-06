@@ -554,7 +554,10 @@ function normalizePlanStepStatus(
   raw: unknown,
 ): "pending" | "inProgress" | "completed" | "cancelled" {
   if (typeof raw !== "string") return "pending";
-  const normalized = raw.trim().toLowerCase().replace(/[\s-]+/gu, "_");
+  const normalized = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/gu, "_");
   switch (normalized) {
     case "completed":
     case "complete":
@@ -610,7 +613,9 @@ function normalizeAcpTodoToolName(raw: string): string {
 function parseAcpTodoStepItem(
   entry: unknown,
   index: number,
-): { readonly step: string; readonly status: "pending" | "inProgress" | "completed" | "cancelled" } | undefined {
+):
+  | { readonly step: string; readonly status: "pending" | "inProgress" | "completed" | "cancelled" }
+  | undefined {
   if (typeof entry === "string") {
     const trimmed = entry.trim();
     if (!trimmed) return undefined;
@@ -661,10 +666,12 @@ function parseAcpTodoStepItem(
   };
 }
 
-function extractTodoArrayFromContainer(container: unknown): {
-  readonly items: ReadonlyArray<unknown>;
-  readonly explanation?: string;
-} | undefined {
+function extractTodoArrayFromContainer(container: unknown):
+  | {
+      readonly items: ReadonlyArray<unknown>;
+      readonly explanation?: string;
+    }
+  | undefined {
   if (Array.isArray(container)) {
     return container.length > 0 ? { items: container } : undefined;
   }
@@ -681,9 +688,9 @@ function extractTodoArrayFromContainer(container: unknown): {
   }
   if (!isRecord(container)) return undefined;
   const explanation =
-    [container.explanation, container.summary, container.note].find(
-      (value): value is string => typeof value === "string" && value.trim().length > 0,
-    )?.trim() || undefined;
+    [container.explanation, container.summary, container.note]
+      .find((value): value is string => typeof value === "string" && value.trim().length > 0)
+      ?.trim() || undefined;
   const keys = ["todos", "steps", "plan", "items", "tasks", "entries"] as const;
   for (const key of keys) {
     const field = container[key];
@@ -1348,10 +1355,7 @@ const PRISMUX_MCP_HERMES_SERVER_PATTERN = /^editor_(?:prismux|t3_?code)_[0-9a-f]
 
 export function normalizeAcpMcpServerName(server: string): string {
   const trimmed = server.trim();
-  if (
-    PRISMUX_MCP_SERVER_PATTERN.test(trimmed) ||
-    PRISMUX_MCP_HERMES_SERVER_PATTERN.test(trimmed)
-  ) {
+  if (PRISMUX_MCP_SERVER_PATTERN.test(trimmed) || PRISMUX_MCP_HERMES_SERVER_PATTERN.test(trimmed)) {
     return "prismux";
   }
   if (PRISMUX_MCP_LEGACY_DIRECT_PATTERN.test(trimmed)) return "prismux-direct";

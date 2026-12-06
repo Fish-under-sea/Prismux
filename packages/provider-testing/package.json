@@ -31,8 +31,8 @@
   "dependencies": {
     "@effect/platform-node": "catalog:",
     "@prismux/core-contracts": "workspace:*",
-    "@prismux/provider-core": "workspace:*",
     "@prismux/core-shared": "workspace:*",
+    "@prismux/provider-core": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

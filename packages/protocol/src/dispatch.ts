@@ -1,7 +1,4 @@
-import type {
-  PrismuxProviderProbeSnapshot,
-  ProviderAuthMode
-} from "./providerProbe.js";
+import type { PrismuxProviderProbeSnapshot, ProviderAuthMode } from "./providerProbe.js";
 
 export const DISPATCH_CALLER_KINDS = [
   "human_desktop",
@@ -13,7 +10,7 @@ export const DISPATCH_CALLER_KINDS = [
   "agent_subtask",
   "swarm",
   "internal_script",
-  "post_stop_loop"
+  "post_stop_loop",
 ] as const;
 
 export type DispatchCallerKind = (typeof DISPATCH_CALLER_KINDS)[number];
@@ -23,21 +20,14 @@ export const DISPATCH_TASK_CATEGORIES = [
   "backend_hard",
   "frontend",
   "planning",
-  "general"
+  "general",
 ] as const;
 
 export type DispatchTaskCategory = (typeof DISPATCH_TASK_CATEGORIES)[number];
 
-export const DISPATCH_REASONING_EFFORTS = [
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "default"
-] as const;
+export const DISPATCH_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "default"] as const;
 
-export type DispatchReasoningEffort =
-  (typeof DISPATCH_REASONING_EFFORTS)[number];
+export type DispatchReasoningEffort = (typeof DISPATCH_REASONING_EFFORTS)[number];
 
 export const DISPATCH_MODES = ["send", "draft_only"] as const;
 
@@ -52,7 +42,7 @@ export const DISPATCH_TASK_STATUSES = [
   "completed",
   "cancelled",
   "failed",
-  "denied"
+  "denied",
 ] as const;
 
 export type DispatchTaskStatus = (typeof DISPATCH_TASK_STATUSES)[number];
@@ -318,27 +308,18 @@ export type DispatchSseEventName =
   | "dispatch_completed";
 
 export function isDispatchCallerKind(value: unknown): value is DispatchCallerKind {
+  return typeof value === "string" && (DISPATCH_CALLER_KINDS as readonly string[]).includes(value);
+}
+
+export function isDispatchTaskCategory(value: unknown): value is DispatchTaskCategory {
   return (
-    typeof value === "string" &&
-    (DISPATCH_CALLER_KINDS as readonly string[]).includes(value)
+    typeof value === "string" && (DISPATCH_TASK_CATEGORIES as readonly string[]).includes(value)
   );
 }
 
-export function isDispatchTaskCategory(
-  value: unknown
-): value is DispatchTaskCategory {
+export function isDispatchReasoningEffort(value: unknown): value is DispatchReasoningEffort {
   return (
-    typeof value === "string" &&
-    (DISPATCH_TASK_CATEGORIES as readonly string[]).includes(value)
-  );
-}
-
-export function isDispatchReasoningEffort(
-  value: unknown
-): value is DispatchReasoningEffort {
-  return (
-    typeof value === "string" &&
-    (DISPATCH_REASONING_EFFORTS as readonly string[]).includes(value)
+    typeof value === "string" && (DISPATCH_REASONING_EFFORTS as readonly string[]).includes(value)
   );
 }
 

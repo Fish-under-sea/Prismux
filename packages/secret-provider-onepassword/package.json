@@ -18,9 +18,9 @@
   },
   "dependencies": {
     "@prismux/core-contracts": "workspace:*",
+    "@prismux/core-shared": "workspace:*",
     "@prismux/provider-core": "workspace:*",
     "@prismux/secret-provider-core": "workspace:*",
-    "@prismux/core-shared": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

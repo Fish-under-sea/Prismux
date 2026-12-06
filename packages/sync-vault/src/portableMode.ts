@@ -23,16 +23,14 @@ export interface SyncVaultPaths {
  * Detects Magpie-style Portable Mode: if `<executableDir>/data` exists and is a directory,
  * all databases, caches, logs, configs, and credentials converge inside it.
  */
-export function resolvePortableDataDir(
-  input: ResolvePortableDataDirInput
-): PortableModeResolution {
+export function resolvePortableDataDir(input: ResolvePortableDataDirInput): PortableModeResolution {
   const candidate = join(input.executableDir, "data");
   try {
     const stat = statSync(candidate);
     if (stat.isDirectory()) {
       return {
         isPortable: true,
-        dataDir: candidate
+        dataDir: candidate,
       };
     }
   } catch {
@@ -41,7 +39,7 @@ export function resolvePortableDataDir(
 
   return {
     isPortable: false,
-    dataDir: input.defaultDataDir
+    dataDir: input.defaultDataDir,
   };
 }
 
@@ -49,9 +47,7 @@ export function resolvePortableDataDir(
  * Resolves all vault storage paths from a portable/standard mode resolution.
  * In portable mode, 100% of returned paths reside inside `<executableDir>/data/`.
  */
-export function resolveVaultPaths(
-  resolution: PortableModeResolution
-): SyncVaultPaths {
+export function resolveVaultPaths(resolution: PortableModeResolution): SyncVaultPaths {
   return {
     isPortable: resolution.isPortable,
     dataDir: resolution.dataDir,
@@ -61,6 +57,6 @@ export function resolveVaultPaths(
     configDir: join(resolution.dataDir, "config"),
     credentialsDir: join(resolution.dataDir, "credentials"),
     backupsDir: join(resolution.dataDir, "backups"),
-    syncStatePath: join(resolution.dataDir, "sync-state.json")
+    syncStatePath: join(resolution.dataDir, "sync-state.json"),
   };
 }

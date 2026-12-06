@@ -7,7 +7,10 @@ import type {
   OrchestrationV2SubagentWorkflow,
   OrchestrationV2TurnItem,
 } from "@prismux/core-contracts";
-import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@prismux/core-contracts";
+import {
+  isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+} from "@prismux/core-contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 

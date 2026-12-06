@@ -9,18 +9,18 @@ export const DIAL_MODE_DESCRIPTIONS: Record<
   agent: {
     label: "Agent",
     readOnly: false,
-    purpose: "Full read-write coding and task execution mode."
+    purpose: "Full read-write coding and task execution mode.",
   },
   oracle: {
     label: "Oracle",
     readOnly: true,
-    purpose: "High-level read-only architectural advisor and planner."
+    purpose: "High-level read-only architectural advisor and planner.",
   },
   review: {
     label: "Review",
     readOnly: true,
-    purpose: "Independent read-only git diff and defect reviewer."
-  }
+    purpose: "Independent read-only git diff and defect reviewer.",
+  },
 };
 
 export interface HandoffSummary {

@@ -22,7 +22,7 @@ export function clampNumber(value: number, min: number, max: number): number {
 }
 
 export function isValidHex6(value: unknown): value is string {
-  return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value.trim());
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value.trim());
 }
 
 /**
@@ -30,7 +30,7 @@ export function isValidHex6(value: unknown): value is string {
  * Returns '' if invalid.
  */
 export function normalizeHex(input: unknown, allowShortHex = true): string {
-  if (typeof input !== 'string') return '';
+  if (typeof input !== "string") return "";
   const trimmed = input.trim().toLowerCase();
   const m6 = HEX6_RE.exec(trimmed);
   if (m6 && m6[1]) return `#${m6[1]}`;
@@ -38,13 +38,13 @@ export function normalizeHex(input: unknown, allowShortHex = true): string {
     const m3 = HEX3_RE.exec(trimmed);
     if (m3 && m3[1]) {
       const expanded = m3[1]
-        .split('')
+        .split("")
         .map((c) => c + c)
-        .join('');
+        .join("");
       return `#${expanded}`;
     }
   }
-  return '';
+  return "";
 }
 
 export function hexToRgb(hex: string): RgbColor {
@@ -59,11 +59,13 @@ export function hexToRgb(hex: string): RgbColor {
 
 export function rgbToHex(r: number, g: number, b: number): string {
   const toByte = (v: number): string =>
-    Math.round(clampNumber(v, 0, 255)).toString(16).padStart(2, '0');
+    Math.round(clampNumber(v, 0, 255))
+      .toString(16)
+      .padStart(2, "0");
   return `#${toByte(r)}${toByte(g)}${toByte(b)}`;
 }
 
-export function toRgbTriple(hex: string, fallback = '255, 255, 255'): string {
+export function toRgbTriple(hex: string, fallback = "255, 255, 255"): string {
   const clean = normalizeHex(hex, true);
   if (!clean) return fallback;
   const { r, g, b } = hexToRgb(clean);
@@ -101,22 +103,34 @@ export function hsvToRgb(h: number, s: number, v: number): RgbColor {
   let b1 = 0;
   switch (sector) {
     case 0:
-      r1 = c; g1 = x; b1 = 0;
+      r1 = c;
+      g1 = x;
+      b1 = 0;
       break;
     case 1:
-      r1 = x; g1 = c; b1 = 0;
+      r1 = x;
+      g1 = c;
+      b1 = 0;
       break;
     case 2:
-      r1 = 0; g1 = c; b1 = x;
+      r1 = 0;
+      g1 = c;
+      b1 = x;
       break;
     case 3:
-      r1 = 0; g1 = x; b1 = c;
+      r1 = 0;
+      g1 = x;
+      b1 = c;
       break;
     case 4:
-      r1 = x; g1 = 0; b1 = c;
+      r1 = x;
+      g1 = 0;
+      b1 = c;
       break;
     default:
-      r1 = c; g1 = 0; b1 = x;
+      r1 = c;
+      g1 = 0;
+      b1 = x;
       break;
   }
   const m = vn - c;
@@ -161,11 +175,11 @@ export function contrastRatioHex(hexA: string, hexB: string): number {
  * Picks either '#ffffff' or '#000000' for maximum WCAG contrast over an accent fill.
  * Because the white/black crossover is at L ≈ 0.1791, the winning ink always has >= 4.58:1.
  */
-export function selectHighContrastInk(bgHex: string): '#ffffff' | '#000000' {
+export function selectHighContrastInk(bgHex: string): "#ffffff" | "#000000" {
   const bgLum = relativeLuminance(hexToRgb(bgHex));
   return contrastRatioFromLuminance(1, bgLum) >= contrastRatioFromLuminance(0, bgLum)
-    ? '#ffffff'
-    : '#000000';
+    ? "#ffffff"
+    : "#000000";
 }
 
 /**
@@ -174,7 +188,7 @@ export function selectHighContrastInk(bgHex: string): '#ffffff' | '#000000' {
  * Preserves the raw accent color verbatim whenever it already meets >= 4.6:1 contrast.
  */
 export function resolveReadableAccentText(accentHex: string, isDark: boolean): string {
-  const fallback = isDark ? '#5e9bff' : '#005fb8';
+  const fallback = isDark ? "#5e9bff" : "#005fb8";
   const clean = normalizeHex(accentHex, true) || fallback;
   const rgb = hexToRgb(clean);
   // Worst-case polarity surface: #f4f4f5 (zinc-100) in Light, #181a24 (raised card/glass) in Dark.

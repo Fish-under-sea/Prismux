@@ -7,12 +7,7 @@ import type { ProviderInteractionMode } from "@prismux/core-contracts";
  * never falsely trigger heavy orchestration instructions on delegated children.
  */
 export function stripPrismuxSenderPrefix(prompt: string): string {
-  return prompt
-    .replace(
-      /^\s*\[Prismux:[^\]]*sent this message, not the user\.\]\s*/iu,
-      "",
-    )
-    .trim();
+  return prompt.replace(/^\s*\[Prismux:[^\]]*sent this message, not the user\.\]\s*/iu, "").trim();
 }
 
 export interface PrismuxPromptIntentSignals {
@@ -253,8 +248,7 @@ export function resolvePrismuxAcpPromptPlan(input: {
     }
 
     const linkedEnvRelevant =
-      !isSubagent &&
-      (input.state.hasLinkedEnvironments === true || intent.needsLinkedEnvironments);
+      !isSubagent && (input.state.hasLinkedEnvironments === true || intent.needsLinkedEnvironments);
     if (linkedEnvRelevant && !delivered.has("linked-environments")) {
       instructions.push(PRISMUX_LINKED_ENVIRONMENTS_INSTRUCTIONS);
       delivered.add("linked-environments");

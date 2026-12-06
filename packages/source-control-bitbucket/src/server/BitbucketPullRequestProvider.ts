@@ -1,6 +1,9 @@
 import { resolvePullRequestAuthorFilter, SourceControlProviderKind } from "@prismux/core-contracts";
 import * as Effect from "effect/Effect";
-import type { PullRequestCapabilities, PullRequestViewerPermissions } from "@prismux/core-contracts";
+import type {
+  PullRequestCapabilities,
+  PullRequestViewerPermissions,
+} from "@prismux/core-contracts";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
 import * as BitbucketPullRequestApi from "./BitbucketPullRequestApi.ts";

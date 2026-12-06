@@ -7,7 +7,7 @@ import type {
   MemoryQueryResponse,
   MemoryUpsertInput,
   ObsidianImportRequest,
-  ObsidianImportResult
+  ObsidianImportResult,
 } from "@prismux/protocol";
 
 export interface MemoryStoreConfig {
@@ -27,14 +27,11 @@ export interface ListEntriesOptions {
 
 export interface MemoryStore {
   initialize(): Promise<void>;
-  upsert(
-    input: MemoryUpsertInput,
-    embedding?: Float32Array | number[]
-  ): Promise<MemoryEntry>;
+  upsert(input: MemoryUpsertInput, embedding?: Float32Array | number[]): Promise<MemoryEntry>;
   query(
     request: MemoryQueryRequest,
     trustedCallerScope?: CallerScope,
-    queryEmbedding?: Float32Array | number[]
+    queryEmbedding?: Float32Array | number[],
   ): Promise<MemoryQueryResponse>;
   softDelete(id: string, deletedAt?: number): Promise<boolean>;
   close(): Promise<void>;

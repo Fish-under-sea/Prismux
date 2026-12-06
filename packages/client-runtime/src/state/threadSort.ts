@@ -1,5 +1,8 @@
 import type { ProjectId } from "@prismux/core-contracts";
-import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@prismux/core-contracts/settings";
+import type {
+  SidebarProjectSortOrder,
+  SidebarThreadSortOrder,
+} from "@prismux/core-contracts/settings";
 import { generateSpreadPinOrderKeys, pinOrderKeyBetween } from "@prismux/core-shared/pinOrderKey";
 import type { EnvironmentThreadShell } from "./models.ts";
 

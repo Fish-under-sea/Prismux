@@ -2024,7 +2024,10 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
       (cssNoComments.match(/\}/g) ?? []).length,
     );
     assert.match(panelCss, /\.pmx-wp-switch-track::before/);
-    assert.match(panelCss, /\.pmx-wp-switch-track::before[\s\S]*?background:\s*rgba\(255, 255, 255, 0\.86\)/);
+    assert.match(
+      panelCss,
+      /\.pmx-wp-switch-track::before[\s\S]*?background:\s*rgba\(255, 255, 255, 0\.86\)/,
+    );
     assert.match(
       panelCss,
       /color-mix\(\s*in srgb,\s*var\(--pmx-accent, var\(--pmx-wp-accent, #3b82f6\)\) 76%,\s*#0b0f17 24%\s*\)/,
@@ -2056,7 +2059,11 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
 
     store.setAudioEnergy(0.42);
     store.setAudioEnergy([0.8, 0.5, 0.2]);
-    assert.equal(reactCommits, 0, "60Hz audio energy updates must not trigger React snapshot commits");
+    assert.equal(
+      reactCommits,
+      0,
+      "60Hz audio energy updates must not trigger React snapshot commits",
+    );
     assert.deepEqual(receivedEnergies, [0.42, [0.8, 0.5, 0.2]]);
     assert.deepEqual(store.getAudioEnergy(), [0.8, 0.5, 0.2]);
 

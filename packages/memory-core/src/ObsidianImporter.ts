@@ -6,7 +6,7 @@ import {
   type MemoryKind,
   type MemoryNamespace,
   type ObsidianImportRequest,
-  type ObsidianImportResult
+  type ObsidianImportResult,
 } from "@prismux/protocol";
 import type { MemoryStore, ObsidianVaultImporter } from "./types.js";
 
@@ -17,7 +17,7 @@ export const OBSIDIAN_IGNORED_DIRECTORY_NAMES: ReadonlySet<string> = new Set([
   ".git",
   "node_modules",
   ".smart-env",
-  ".stversions"
+  ".stversions",
 ]);
 
 /** Single source of truth for top-level Obsidian vault folders mapped to `private/chief`. */
@@ -25,7 +25,7 @@ export const OBSIDIAN_PRIVATE_TOP_DIRECTORIES: ReadonlySet<string> = new Set([
   "daily",
   "journal",
   "inbox",
-  "private"
+  "private",
 ]);
 
 export interface ScannedObsidianVaultFile {
@@ -228,13 +228,13 @@ export function extractWikiLinks(markdownBody: string): ParsedWikiLink[] {
         links.push({
           raw: match[0],
           target,
-          ...(alias.length > 0 ? { alias } : {})
+          ...(alias.length > 0 ? { alias } : {}),
         });
       }
     } else {
       links.push({
         raw: match[0],
-        target: inner
+        target: inner,
       });
     }
   }
@@ -246,7 +246,7 @@ export function extractWikiLinks(markdownBody: string): ParsedWikiLink[] {
  */
 export function parseObsidianMarkdown(
   rawMarkdown: string,
-  fallbackTitle: string
+  fallbackTitle: string,
 ): ParsedObsidianNote {
   const normalized = rawMarkdown.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   const lines = normalized.split("\n");
@@ -281,7 +281,7 @@ export function parseObsidianMarkdown(
     body: trimmedBody,
     title,
     wikiLinks,
-    hasFrontmatter
+    hasFrontmatter,
   };
 }
 
@@ -299,7 +299,7 @@ export function resolveObsidianNoteNamespace(
   posixRelPath: string,
   targetNamespace: MemoryNamespace | undefined,
   frontmatterNamespace: string | undefined,
-  warnings: string[]
+  warnings: string[],
 ): MemoryNamespace {
   if (targetNamespace !== undefined) {
     return targetNamespace;
@@ -310,7 +310,7 @@ export function resolveObsidianNoteNamespace(
       return frontmatterNamespace;
     }
     warnings.push(
-      `Ignored invalid frontmatter namespace "${frontmatterNamespace}" in ${posixRelPath}.`
+      `Ignored invalid frontmatter namespace "${frontmatterNamespace}" in ${posixRelPath}.`,
     );
   }
 
@@ -350,7 +350,7 @@ async function walkObsidianMarkdownFiles(
   ignoredDirectoryNames: ReadonlySet<string>,
   maxDepth: number,
   maxFiles: number,
-  warnings?: string[]
+  warnings?: string[],
 ): Promise<void> {
   if (results.length >= maxFiles) {
     return;
@@ -362,7 +362,7 @@ async function walkObsidianMarkdownFiles(
   for (const entry of dirEntries) {
     if (results.length >= maxFiles) {
       warnings?.push(
-        `Reached maximum scanned Markdown file limit (${maxFiles}); remaining files skipped.`
+        `Reached maximum scanned Markdown file limit (${maxFiles}); remaining files skipped.`,
       );
       return;
     }
@@ -373,7 +373,7 @@ async function walkObsidianMarkdownFiles(
       }
       if (depth >= maxDepth) {
         warnings?.push(
-          `Skipped directory "${childRel}" exceeding max nesting depth (${maxDepth}).`
+          `Skipped directory "${childRel}" exceeding max nesting depth (${maxDepth}).`,
         );
         continue;
       }
@@ -385,7 +385,7 @@ async function walkObsidianMarkdownFiles(
         ignoredDirectoryNames,
         maxDepth,
         maxFiles,
-        warnings
+        warnings,
       );
       continue;
     }
@@ -393,7 +393,7 @@ async function walkObsidianMarkdownFiles(
     if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
       results.push({
         absPath: join(currentDir, entry.name),
-        posixRelPath: childRel
+        posixRelPath: childRel,
       });
     }
   }
@@ -408,14 +408,15 @@ export async function collectObsidianMarkdownFiles(
   rootDir: string,
   ignoredOrOptions:
     | ReadonlySet<string>
-    | CollectObsidianFilesOptions = OBSIDIAN_IGNORED_DIRECTORY_NAMES
+    | CollectObsidianFilesOptions = OBSIDIAN_IGNORED_DIRECTORY_NAMES,
 ): Promise<ScannedObsidianVaultFile[]> {
-  const isSet = ignoredOrOptions instanceof Set || typeof (ignoredOrOptions as ReadonlySet<string>).has === "function";
+  const isSet =
+    ignoredOrOptions instanceof Set ||
+    typeof (ignoredOrOptions as ReadonlySet<string>).has === "function";
   const opts: CollectObsidianFilesOptions = isSet
     ? { ignoredDirectoryNames: ignoredOrOptions as ReadonlySet<string> }
     : (ignoredOrOptions as CollectObsidianFilesOptions);
-  const ignoredDirectoryNames =
-    opts.ignoredDirectoryNames ?? OBSIDIAN_IGNORED_DIRECTORY_NAMES;
+  const ignoredDirectoryNames = opts.ignoredDirectoryNames ?? OBSIDIAN_IGNORED_DIRECTORY_NAMES;
   const maxDepth = Math.max(1, Math.trunc(opts.maxDepth ?? DEFAULT_OBSIDIAN_MAX_DEPTH));
   const maxFiles = Math.max(1, Math.trunc(opts.maxFiles ?? DEFAULT_OBSIDIAN_MAX_FILES));
 
@@ -428,7 +429,7 @@ export async function collectObsidianMarkdownFiles(
     ignoredDirectoryNames,
     maxDepth,
     maxFiles,
-    opts.warnings
+    opts.warnings,
   );
   results.sort((a, b) => a.posixRelPath.localeCompare(b.posixRelPath));
   return results;
@@ -445,11 +446,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
   private readonly defaultKind: MemoryKind;
   private readonly defaultImportance: number;
 
-  constructor(
-    store: MemoryStore,
-    machineId: string,
-    options?: ObsidianImporterOptions
-  ) {
+  constructor(store: MemoryStore, machineId: string, options?: ObsidianImporterOptions) {
     this.store = store;
     this.machineId = machineId;
     this.defaultKind = options?.defaultKind ?? "fact";
@@ -457,10 +454,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
   }
 
   async importVault(request: ObsidianImportRequest): Promise<ObsidianImportResult> {
-    if (
-      request.targetNamespace !== undefined &&
-      !isValidMemoryNamespace(request.targetNamespace)
-    ) {
+    if (request.targetNamespace !== undefined && !isValidMemoryNamespace(request.targetNamespace)) {
       throw new Error(`Invalid targetNamespace: "${request.targetNamespace}"`);
     }
 
@@ -490,7 +484,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
           if (st.size > DEFAULT_OBSIDIAN_MAX_FILE_BYTES) {
             rawContents[idx] = {
               ok: false,
-              warning: `Skipped oversized note (${st.size} bytes > ${DEFAULT_OBSIDIAN_MAX_FILE_BYTES}): ${file.posixRelPath}`
+              warning: `Skipped oversized note (${st.size} bytes > ${DEFAULT_OBSIDIAN_MAX_FILE_BYTES}): ${file.posixRelPath}`,
             };
             continue;
           }
@@ -501,7 +495,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
             ok: false,
             warning: `Failed to read ${file.posixRelPath}: ${
               error instanceof Error ? error.message : String(error)
-            }`
+            }`,
           };
         }
       }
@@ -551,7 +545,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
           kind = parsed.frontmatter.kind as MemoryKind;
         } else {
           warnings.push(
-            `Unknown frontmatter kind "${parsed.frontmatter.kind}" in ${file.posixRelPath}; defaulted to "${this.defaultKind}".`
+            `Unknown frontmatter kind "${parsed.frontmatter.kind}" in ${file.posixRelPath}; defaulted to "${this.defaultKind}".`,
           );
         }
       }
@@ -562,7 +556,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
           importance = Math.max(0, Math.min(1, parsed.frontmatter.importance));
         } else {
           warnings.push(
-            `Invalid frontmatter importance "${parsed.frontmatter.rawImportance}" in ${file.posixRelPath}; defaulted to ${this.defaultImportance}.`
+            `Invalid frontmatter importance "${parsed.frontmatter.rawImportance}" in ${file.posixRelPath}; defaulted to ${this.defaultImportance}.`,
           );
         }
       }
@@ -571,7 +565,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
         file.posixRelPath,
         request.targetNamespace,
         parsed.frontmatter.namespace,
-        warnings
+        warnings,
       );
 
       const contentParts: string[] = [];
@@ -587,7 +581,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
 
       if (parsed.wikiLinks.length > 0) {
         const formattedLinks = parsed.wikiLinks.map((link) =>
-          link.alias ? `${link.target} (${link.alias})` : link.target
+          link.alias ? `${link.target} (${link.alias})` : link.target,
         );
         contentParts.push(`[WikiLinks: ${formattedLinks.join(", ")}]`);
       }
@@ -607,15 +601,15 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
           content,
           sourceRef,
           importance,
-          machineId: this.machineId
-        }
+          machineId: this.machineId,
+        },
       });
     }
 
     if (!request.dryRun && pendingUpserts.length > 0) {
       const maybeBatchStore = this.store as MemoryStore & {
         upsertBatch?: (
-          items: ReadonlyArray<{ input: typeof pendingUpserts[number]["input"] }>
+          items: ReadonlyArray<{ input: (typeof pendingUpserts)[number]["input"] }>,
         ) => Promise<unknown[]>;
       };
       if (typeof maybeBatchStore.upsertBatch === "function") {
@@ -633,7 +627,7 @@ export class ObsidianVaultImporterImpl implements ObsidianVaultImporter {
       scannedFiles,
       importedEntries,
       skippedFiles,
-      warnings
+      warnings,
     };
   }
 }

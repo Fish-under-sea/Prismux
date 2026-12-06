@@ -1,7 +1,11 @@
 import { resolveProviderProbeTimeoutMs } from "@prismux/provider-core/server/snapshotProbe";
 import * as NodeURL from "node:url";
 
-import type { ChatAttachment, ModelSelection, ProviderApprovalDecision } from "@prismux/core-contracts";
+import type {
+  ChatAttachment,
+  ModelSelection,
+  ProviderApprovalDecision,
+} from "@prismux/core-contracts";
 import {
   createOpencodeClient,
   type Agent,

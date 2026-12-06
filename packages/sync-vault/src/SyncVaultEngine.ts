@@ -1,34 +1,17 @@
-import {
-  GitHubSyncChannel,
-  S3SyncChannel,
-  SyncHttpError,
-  WebDavSyncChannel
-} from "./channels.js";
+import { GitHubSyncChannel, S3SyncChannel, SyncHttpError, WebDavSyncChannel } from "./channels.js";
 import type {
   Argon2KdfParams,
   ExportOfflineBackupOptions,
   OfflineBackupExportResult,
   OfflineBackupSnapshot,
   SealBackupOptions,
-  UnsealedBackupResult
+  UnsealedBackupResult,
 } from "./cryptoSeal.js";
-import {
-  exportOfflineBackup,
-  sealBackupPayload,
-  unsealBackupPayload
-} from "./cryptoSeal.js";
+import { exportOfflineBackup, sealBackupPayload, unsealBackupPayload } from "./cryptoSeal.js";
 import type { ResolvePortableDataDirInput, SyncVaultPaths } from "./portableMode.js";
 import { resolvePortableDataDir, resolveVaultPaths } from "./portableMode.js";
-import type {
-  FullPayloadMergeResult,
-  SyncConflict,
-  SyncVaultPayload
-} from "./threeWayMerge.js";
-import {
-  filterInboundPayload,
-  filterOutboundPayload,
-  mergeSyncPayloads
-} from "./threeWayMerge.js";
+import type { FullPayloadMergeResult, SyncConflict, SyncVaultPayload } from "./threeWayMerge.js";
+import { filterInboundPayload, filterOutboundPayload, mergeSyncPayloads } from "./threeWayMerge.js";
 import type {
   ConditionalWriteResult,
   GitHubSyncConfig,
@@ -39,12 +22,12 @@ import type {
   SyncChannelKind,
   SyncDomainMatrix,
   SyncVaultStatus,
-  WebDavSyncConfig
+  WebDavSyncConfig,
 } from "./types.js";
 import {
   DEFAULT_METADATA_TIMEOUT_MS,
   DEFAULT_STALL_TIMEOUT_MS,
-  DEFAULT_SYNC_DOMAIN_MATRIX
+  DEFAULT_SYNC_DOMAIN_MATRIX,
 } from "./types.js";
 
 export interface SyncVaultEngineOptions {
@@ -106,39 +89,32 @@ export class SyncVaultEngine {
     this.channels = {
       webdav: options?.webdav ? structuredClone(options.webdav) : undefined,
       s3: options?.s3 ? structuredClone(options.s3) : undefined,
-      github: options?.github ? structuredClone(options.github) : undefined
+      github: options?.github ? structuredClone(options.github) : undefined,
     };
     this.watchdog = {
-      stallTimeoutMs:
-        options?.watchdog?.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS,
-      metadataTimeoutMs:
-        options?.watchdog?.metadataTimeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS
+      stallTimeoutMs: options?.watchdog?.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS,
+      metadataTimeoutMs: options?.watchdog?.metadataTimeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS,
     };
     this.portableResolution = options?.portable
       ? resolvePortableDataDir(options.portable)
       : { isPortable: false, dataDir: "" };
     this.matrix = {
       privateMemory:
-        options?.matrix?.privateMemory ??
-        structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.privateMemory),
+        options?.matrix?.privateMemory ?? structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.privateMemory),
       workspaceMemory:
         options?.matrix?.workspaceMemory ??
         structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.workspaceMemory),
       socialMemory:
-        options?.matrix?.socialMemory ??
-        structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.socialMemory),
+        options?.matrix?.socialMemory ?? structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.socialMemory),
       commandsAndMcp:
         options?.matrix?.commandsAndMcp ??
         structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.commandsAndMcp),
-      plugins:
-        options?.matrix?.plugins ??
-        structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.plugins),
+      plugins: options?.matrix?.plugins ?? structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.plugins),
       appearancePresets:
         options?.matrix?.appearancePresets ??
         structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.appearancePresets),
       usageLedger:
-        options?.matrix?.usageLedger ??
-        structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.usageLedger)
+        options?.matrix?.usageLedger ?? structuredClone(DEFAULT_SYNC_DOMAIN_MATRIX.usageLedger),
     };
     this.resolveSecret = options?.resolveSecret;
     this.kdfParams = options?.kdfParams;
@@ -160,7 +136,7 @@ export class SyncVaultEngine {
     return {
       portable: { ...this.portableResolution },
       enabledChannels: this.getEnabledChannels(),
-      watchdog: this.getWatchdogConfig()
+      watchdog: this.getWatchdogConfig(),
     };
   }
 
@@ -173,7 +149,7 @@ export class SyncVaultEngine {
   setChannelConfig(kind: "github", config: GitHubSyncConfig): void;
   setChannelConfig(
     kind: SyncChannelKind,
-    config: WebDavSyncConfig | S3SyncConfig | GitHubSyncConfig
+    config: WebDavSyncConfig | S3SyncConfig | GitHubSyncConfig,
   ): void {
     if (kind === "webdav") {
       this.channels.webdav = structuredClone(config as WebDavSyncConfig);
@@ -188,7 +164,7 @@ export class SyncVaultEngine {
   getChannelConfig(kind: "s3"): S3SyncConfig | undefined;
   getChannelConfig(kind: "github"): GitHubSyncConfig | undefined;
   getChannelConfig(
-    kind: SyncChannelKind
+    kind: SyncChannelKind,
   ): WebDavSyncConfig | S3SyncConfig | GitHubSyncConfig | undefined {
     const cfg = this.channels[kind];
     return cfg ? structuredClone(cfg) : undefined;
@@ -202,9 +178,7 @@ export class SyncVaultEngine {
     const current = this.channels[kind];
     if (!current) {
       if (enabled) {
-        throw new Error(
-          `Cannot enable unconfigured sync channel "${kind}".`
-        );
+        throw new Error(`Cannot enable unconfigured sync channel "${kind}".`);
       }
       return;
     }
@@ -218,20 +192,18 @@ export class SyncVaultEngine {
   setSyncMatrix(partial: Partial<SyncDomainMatrix>): void {
     this.matrix = {
       ...this.matrix,
-      ...structuredClone(partial)
+      ...structuredClone(partial),
     };
   }
 
   getChannelClient(kind: "webdav"): WebDavSyncChannel;
   getChannelClient(kind: "s3"): S3SyncChannel;
   getChannelClient(kind: "github"): GitHubSyncChannel;
-  getChannelClient(
-    kind: SyncChannelKind
-  ): WebDavSyncChannel | S3SyncChannel | GitHubSyncChannel {
+  getChannelClient(kind: SyncChannelKind): WebDavSyncChannel | S3SyncChannel | GitHubSyncChannel {
     const runtimeOpts = {
       resolveSecret: this.resolveSecret,
       stallTimeoutMs: this.watchdog.stallTimeoutMs,
-      metadataTimeoutMs: this.watchdog.metadataTimeoutMs
+      metadataTimeoutMs: this.watchdog.metadataTimeoutMs,
     };
 
     if (kind === "webdav") {
@@ -263,9 +235,7 @@ export class SyncVaultEngine {
     if (this.channels.webdav) {
       pushIfPresent(this.channels.webdav.password);
       if (this.channels.webdav.passwordRef && this.resolveSecret) {
-        pushIfPresent(
-          await this.resolveSecret(this.channels.webdav.passwordRef)
-        );
+        pushIfPresent(await this.resolveSecret(this.channels.webdav.passwordRef));
       }
     }
     if (this.channels.s3) {
@@ -287,42 +257,39 @@ export class SyncVaultEngine {
   async sealPayload<T>(
     payload: T,
     passphrase: string,
-    options?: SealBackupOptions
+    options?: SealBackupOptions,
   ): Promise<Buffer> {
     const remoteSecrets = await this.collectConfiguredRemoteSecrets();
     return sealBackupPayload(payload, passphrase, remoteSecrets, {
       kdfParams: this.kdfParams,
-      ...options
+      ...options,
     });
   }
 
   unsealPayload<T = SyncVaultPayload>(
     sealedBytes: Uint8Array,
-    passphrase: string
+    passphrase: string,
   ): UnsealedBackupResult<T> {
     return unsealBackupPayload<T>(sealedBytes, passphrase);
   }
 
   async exportOfflineBackup(
     snapshot: OfflineBackupSnapshot,
-    options: ExportOfflineBackupOptions
+    options: ExportOfflineBackupOptions,
   ): Promise<OfflineBackupExportResult> {
     const configuredSecrets = await this.collectConfiguredRemoteSecrets();
-    const mergedSecrets = [
-      ...configuredSecrets,
-      ...(options.remoteSecrets ?? [])
-    ];
+    const mergedSecrets = [...configuredSecrets, ...(options.remoteSecrets ?? [])];
     return exportOfflineBackup(snapshot, {
       kdfParams: this.kdfParams,
       ...options,
-      remoteSecrets: mergedSecrets
+      remoteSecrets: mergedSecrets,
     });
   }
 
   async pullAndUnseal(
     kind: SyncChannelKind,
     passphrase: string,
-    remotePath?: string
+    remotePath?: string,
   ): Promise<{
     etag: string | null;
     payload: SyncVaultPayload;
@@ -336,26 +303,18 @@ export class SyncVaultEngine {
           : this.getChannelClient("github");
 
     const downloaded = await client.download(remotePath);
-    const unsealed = unsealBackupPayload<SyncVaultPayload>(
-      downloaded.data,
-      passphrase
-    );
-    const filtered = filterInboundPayload(
-      unsealed.payload,
-      this.matrix,
-      this.machineId
-    );
+    const unsealed = unsealBackupPayload<SyncVaultPayload>(downloaded.data, passphrase);
+    const filtered = filterInboundPayload(unsealed.payload, this.matrix, this.machineId);
     return {
       etag: downloaded.etag,
       payload: filtered,
-      rawPayload: unsealed.payload
+      rawPayload: unsealed.payload,
     };
   }
 
   private async syncSingleChannel(
     kind: SyncChannelKind,
-    options: Required<Pick<SyncNowOptions, "passphrase" | "localPayload">> &
-      SyncNowOptions
+    options: Required<Pick<SyncNowOptions, "passphrase" | "localPayload">> & SyncNowOptions,
   ): Promise<ChannelSyncOutcome> {
     const client =
       kind === "webdav"
@@ -367,30 +326,27 @@ export class SyncVaultEngine {
     const outboundPayload = filterOutboundPayload(
       options.localPayload,
       this.matrix,
-      options.targetMachineId
+      options.targetMachineId,
     );
-    const sealedBytes = await this.sealPayload(
-      outboundPayload,
-      options.passphrase
-    );
+    const sealedBytes = await this.sealPayload(outboundPayload, options.passphrase);
 
     const writeResult = await client.uploadConditional(
       sealedBytes,
       options.expectedEtag ?? null,
-      options.remotePath
+      options.remotePath,
     );
 
     if (!writeResult.conflictDetected) {
       return {
         channel: kind,
-        ...writeResult
+        ...writeResult,
       };
     }
 
     if (options.autoMergeOnConflict === false) {
       return {
         channel: kind,
-        ...writeResult
+        ...writeResult,
       };
     }
 
@@ -405,19 +361,12 @@ export class SyncVaultEngine {
       try {
         const downloaded = await client.download(options.remotePath);
         latestEtag = downloaded.etag ?? latestEtag;
-        const unsealed = unsealBackupPayload<SyncVaultPayload>(
-          downloaded.data,
-          options.passphrase
-        );
-        const inboundRemote = filterInboundPayload(
-          unsealed.payload,
-          this.matrix,
-          this.machineId
-        );
+        const unsealed = unsealBackupPayload<SyncVaultPayload>(downloaded.data, options.passphrase);
+        const inboundRemote = filterInboundPayload(unsealed.payload, this.matrix, this.machineId);
         mergedOutcome = mergeSyncPayloads(
           currentLocalPayload,
           inboundRemote,
-          options.baseConfig ?? {}
+          options.baseConfig ?? {},
         );
       } catch (err) {
         if (!(err instanceof SyncHttpError && err.statusCode === 404)) {
@@ -425,22 +374,14 @@ export class SyncVaultEngine {
         }
       }
 
-      if (
-        attempt < maxCleanMergeRetries &&
-        mergedOutcome &&
-        mergedOutcome.conflicts.length === 0
-      ) {
+      if (attempt < maxCleanMergeRetries && mergedOutcome && mergedOutcome.conflicts.length === 0) {
         const reFiltered = filterOutboundPayload(
           mergedOutcome.merged,
           this.matrix,
-          options.targetMachineId
+          options.targetMachineId,
         );
         const reSealed = await this.sealPayload(reFiltered, options.passphrase);
-        const retryWrite = await client.uploadConditional(
-          reSealed,
-          latestEtag,
-          options.remotePath
-        );
+        const retryWrite = await client.uploadConditional(reSealed, latestEtag, options.remotePath);
         latestEtag = retryWrite.etag ?? latestEtag;
         latestDegradedToHead = retryWrite.degradedToHead ?? latestDegradedToHead;
         latestCommitSha = retryWrite.commitSha ?? latestCommitSha;
@@ -449,7 +390,7 @@ export class SyncVaultEngine {
             channel: kind,
             ...retryWrite,
             mergedPayload: mergedOutcome.merged,
-            conflicts: mergedOutcome.conflicts
+            conflicts: mergedOutcome.conflicts,
           };
         }
         currentLocalPayload = mergedOutcome.merged;
@@ -465,21 +406,19 @@ export class SyncVaultEngine {
       degradedToHead: latestDegradedToHead,
       commitSha: latestCommitSha,
       mergedPayload: mergedOutcome?.merged,
-      conflicts: mergedOutcome?.conflicts
+      conflicts: mergedOutcome?.conflicts,
     };
   }
 
   async syncNow(options?: SyncNowOptions): Promise<SyncNowResult> {
     const enabled = this.getEnabledChannels();
-    const targetChannels: SyncChannelKind[] = options?.channel
-      ? [options.channel]
-      : enabled;
+    const targetChannels: SyncChannelKind[] = options?.channel ? [options.channel] : enabled;
 
     if (targetChannels.length === 0) {
       return {
         etag: null,
         conflictDetected: false,
-        channelResults: []
+        channelResults: [],
       };
     }
 
@@ -490,9 +429,7 @@ export class SyncVaultEngine {
     }
 
     if (!options?.passphrase || !options.localPayload) {
-      throw new Error(
-        "Sync execution requires both `passphrase` and `localPayload`."
-      );
+      throw new Error("Sync execution requires both `passphrase` and `localPayload`.");
     }
 
     const channelResults: ChannelSyncOutcome[] = [];
@@ -500,7 +437,7 @@ export class SyncVaultEngine {
       const outcome = await this.syncSingleChannel(kind, {
         ...options,
         passphrase: options.passphrase,
-        localPayload: options.localPayload
+        localPayload: options.localPayload,
       });
       channelResults.push(outcome);
     }
@@ -513,7 +450,7 @@ export class SyncVaultEngine {
       commitSha: primary?.commitSha,
       mergedPayload: primary?.mergedPayload,
       conflicts: primary?.conflicts,
-      channelResults
+      channelResults,
     };
   }
 }

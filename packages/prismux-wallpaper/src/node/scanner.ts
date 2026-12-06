@@ -360,9 +360,11 @@ export async function discoverSteamLibraryDirs(
       } catch {
         // Ignore malformed VDF
       }
-    } else if (await isDirectory(join(root, "steamapps", "workshop", "content", WALLPAPER_ENGINE_APP_ID))) {
+    } else if (
+      await isDirectory(join(root, "steamapps", "workshop", "content", WALLPAPER_ENGINE_APP_ID))
+    ) {
       addLib(root);
-    } else if (await isDirectory(root) && opts.steamRootOverride) {
+    } else if ((await isDirectory(root)) && opts.steamRootOverride) {
       // Allow pointing directly at a workshop/content/431960 directory or library root
       addLib(root);
     }
@@ -508,10 +510,12 @@ async function parseWorkshopProjectDir(
     if (type === "image") slides = [fileRel];
   } else {
     // Picture / slideshow preset project
-    const preset = o.preset && typeof o.preset === "object" ? (o.preset as Record<string, unknown>) : null;
+    const preset =
+      o.preset && typeof o.preset === "object" ? (o.preset as Record<string, unknown>) : null;
     if (!preset) return null;
     const mode = Number(preset.wallpapermode);
-    const customDir = typeof preset.customdirectory === "string" ? preset.customdirectory.trim() : "";
+    const customDir =
+      typeof preset.customdirectory === "string" ? preset.customdirectory.trim() : "";
     const singleImg = typeof preset.image === "string" ? preset.image.trim() : "";
     if (customDir && (mode === 1 || mode === 2)) {
       const targetDir = resolve(dir, customDir);
@@ -609,7 +613,8 @@ async function parseWorkshopProjectDir(
     // Ignore stat errors
   }
 
-  const general = o.general && typeof o.general === "object" ? (o.general as Record<string, unknown>) : null;
+  const general =
+    o.general && typeof o.general === "object" ? (o.general as Record<string, unknown>) : null;
   const propsObj =
     general?.properties && typeof general.properties === "object"
       ? (general.properties as Record<string, unknown>)
@@ -752,9 +757,7 @@ export async function scanCustomWallpaperDir(
 
     const type: WallpaperType = VIDEO_EXTS.has(ext) ? "video" : "image";
     const dims =
-      type === "video"
-        ? await readVideoDimensions(absFile)
-        : await readImageDimensions(absFile);
+      type === "video" ? await readVideoDimensions(absFile) : await readImageDimensions(absFile);
     let fileSize: number | undefined;
     let mtimeMs: number | undefined;
     try {
@@ -847,9 +850,7 @@ export async function importLocalWallpaperFile(
   await copyFile(absSrc, destFile);
   const type: WallpaperType = VIDEO_EXTS.has(ext) ? "video" : "image";
   const dims =
-    type === "video"
-      ? await readVideoDimensions(destFile)
-      : await readImageDimensions(destFile);
+    type === "video" ? await readVideoDimensions(destFile) : await readImageDimensions(destFile);
   const st = await stat(destFile);
   const mediaUrl = opts.toMediaUrl ? opts.toMediaUrl(destFile) : destFile;
 

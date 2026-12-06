@@ -1,8 +1,4 @@
-import type {
-  MachineScopedEntry,
-  SyncDomainKey,
-  SyncDomainMatrix
-} from "./types.js";
+import type { MachineScopedEntry, SyncDomainKey, SyncDomainMatrix } from "./types.js";
 import { DEFAULT_SYNC_DOMAIN_MATRIX } from "./types.js";
 
 export interface MergeableMemoryRecord extends MachineScopedEntry {
@@ -62,17 +58,14 @@ const SYNC_DOMAIN_KEYS: readonly SyncDomainKey[] = [
   "commandsAndMcp",
   "plugins",
   "appearancePresets",
-  "usageLedger"
+  "usageLedger",
 ];
 
 function effectiveMemoryTimestamp(record: MergeableMemoryRecord): number {
   return Math.max(record.updatedAt, record.deletedAt ?? 0);
 }
 
-function pickPreferredMemoryRecord<T extends MergeableMemoryRecord>(
-  current: T,
-  candidate: T
-): T {
+function pickPreferredMemoryRecord<T extends MergeableMemoryRecord>(current: T, candidate: T): T {
   const currentTs = effectiveMemoryTimestamp(current);
   const candidateTs = effectiveMemoryTimestamp(candidate);
 
@@ -99,9 +92,7 @@ function pickPreferredMemoryRecord<T extends MergeableMemoryRecord>(
   }
 
   // Deterministic commutative tie-breaker for idempotency.
-  return JSON.stringify(candidate) >= JSON.stringify(current)
-    ? candidate
-    : current;
+  return JSON.stringify(candidate) >= JSON.stringify(current) ? candidate : current;
 }
 
 /**
@@ -111,24 +102,18 @@ function pickPreferredMemoryRecord<T extends MergeableMemoryRecord>(
  */
 export function mergeMemoryRecords<T extends MergeableMemoryRecord>(
   local: readonly T[],
-  remote: readonly T[]
+  remote: readonly T[],
 ): T[] {
   const byId = new Map<string, T>();
 
   for (const record of local) {
     const existing = byId.get(record.id);
-    byId.set(
-      record.id,
-      existing ? pickPreferredMemoryRecord(existing, record) : record
-    );
+    byId.set(record.id, existing ? pickPreferredMemoryRecord(existing, record) : record);
   }
 
   for (const record of remote) {
     const existing = byId.get(record.id);
-    byId.set(
-      record.id,
-      existing ? pickPreferredMemoryRecord(existing, record) : record
-    );
+    byId.set(record.id, existing ? pickPreferredMemoryRecord(existing, record) : record);
   }
 
   const result = new Array<T>(byId.size);
@@ -150,7 +135,7 @@ function usageLedgerTimestamp(entry: UsageLedgerEntry): number {
  */
 export function mergeUsageLedger<T extends UsageLedgerEntry>(
   local: readonly T[],
-  remote: readonly T[]
+  remote: readonly T[],
 ): T[] {
   const byCompositeKey = new Map<string, T>();
 
@@ -187,7 +172,7 @@ export function mergeUsageLedger<T extends UsageLedgerEntry>(
 const FORBIDDEN_MERGE_KEYS: ReadonlySet<string> = new Set([
   "__proto__",
   "constructor",
-  "prototype"
+  "prototype",
 ]);
 
 function hasOwnKey(obj: Record<string, unknown>, key: string): boolean {
@@ -198,11 +183,7 @@ function readOwnValue(obj: Record<string, unknown>, key: string): unknown {
   return hasOwnKey(obj, key) ? obj[key] : undefined;
 }
 
-function setSafeProperty(
-  target: Record<string, unknown>,
-  key: string,
-  value: unknown
-): void {
+function setSafeProperty(target: Record<string, unknown>, key: string, value: unknown): void {
   if (FORBIDDEN_MERGE_KEYS.has(key)) {
     return;
   }
@@ -210,7 +191,7 @@ function setSafeProperty(
     value,
     enumerable: true,
     writable: true,
-    configurable: true
+    configurable: true,
   });
 }
 
@@ -274,7 +255,7 @@ function mergeConfigRecursive(
   local: Record<string, unknown>,
   remote: Record<string, unknown>,
   pathPrefix: string,
-  conflicts: SyncConflict[]
+  conflicts: SyncConflict[],
 ): Record<string, unknown> {
   const keys = new Set<string>();
   for (const key of Object.keys(base)) {
@@ -316,21 +297,11 @@ function mergeConfigRecursive(
     }
 
     // Both sides changed this key differently.
-    if (
-      isPlainObject(lVal) &&
-      isPlainObject(rVal) &&
-      (bVal === undefined || isPlainObject(bVal))
-    ) {
+    if (isPlainObject(lVal) && isPlainObject(rVal) && (bVal === undefined || isPlainObject(bVal))) {
       setSafeProperty(
         merged,
         key,
-        mergeConfigRecursive(
-          isPlainObject(bVal) ? bVal : {},
-          lVal,
-          rVal,
-          fullPath,
-          conflicts
-        )
+        mergeConfigRecursive(isPlainObject(bVal) ? bVal : {}, lVal, rVal, fullPath, conflicts),
       );
       continue;
     }
@@ -339,7 +310,7 @@ function mergeConfigRecursive(
       path: fullPath,
       baseValue: cloneValue(bVal),
       localValue: cloneValue(lVal),
-      remoteValue: cloneValue(rVal)
+      remoteValue: cloneValue(rVal),
     });
     if (lVal !== undefined) {
       setSafeProperty(merged, key, cloneValue(lVal));
@@ -357,17 +328,14 @@ function mergeConfigRecursive(
 export function mergeConfigObject(
   base: Record<string, unknown>,
   local: Record<string, unknown>,
-  remote: Record<string, unknown>
+  remote: Record<string, unknown>,
 ): ConfigMergeResult {
   const conflicts: SyncConflict[] = [];
   const merged = mergeConfigRecursive(base, local, remote, "", conflicts);
   return { merged, conflicts };
 }
 
-function isMachineScopedAllowed(
-  entry: unknown,
-  machineId: string | undefined
-): boolean {
+function isMachineScopedAllowed(entry: unknown, machineId: string | undefined): boolean {
   if (!isPlainObject(entry)) {
     return true;
   }
@@ -386,10 +354,7 @@ function isMachineScopedAllowed(
   return true;
 }
 
-function filterMachineScopedValue(
-  value: unknown,
-  machineId: string | undefined
-): unknown {
+function filterMachineScopedValue(value: unknown, machineId: string | undefined): unknown {
   if (Array.isArray(value)) {
     const out: unknown[] = [];
     for (const item of value) {
@@ -422,21 +387,16 @@ function filterMachineScopedValue(
   return value;
 }
 
-function resolveMatrix(
-  matrix?: Partial<SyncDomainMatrix>
-): SyncDomainMatrix {
+function resolveMatrix(matrix?: Partial<SyncDomainMatrix>): SyncDomainMatrix {
   if (!matrix) return DEFAULT_SYNC_DOMAIN_MATRIX;
   return {
     privateMemory: matrix.privateMemory ?? DEFAULT_SYNC_DOMAIN_MATRIX.privateMemory,
-    workspaceMemory:
-      matrix.workspaceMemory ?? DEFAULT_SYNC_DOMAIN_MATRIX.workspaceMemory,
+    workspaceMemory: matrix.workspaceMemory ?? DEFAULT_SYNC_DOMAIN_MATRIX.workspaceMemory,
     socialMemory: matrix.socialMemory ?? DEFAULT_SYNC_DOMAIN_MATRIX.socialMemory,
-    commandsAndMcp:
-      matrix.commandsAndMcp ?? DEFAULT_SYNC_DOMAIN_MATRIX.commandsAndMcp,
+    commandsAndMcp: matrix.commandsAndMcp ?? DEFAULT_SYNC_DOMAIN_MATRIX.commandsAndMcp,
     plugins: matrix.plugins ?? DEFAULT_SYNC_DOMAIN_MATRIX.plugins,
-    appearancePresets:
-      matrix.appearancePresets ?? DEFAULT_SYNC_DOMAIN_MATRIX.appearancePresets,
-    usageLedger: matrix.usageLedger ?? DEFAULT_SYNC_DOMAIN_MATRIX.usageLedger
+    appearancePresets: matrix.appearancePresets ?? DEFAULT_SYNC_DOMAIN_MATRIX.appearancePresets,
+    usageLedger: matrix.usageLedger ?? DEFAULT_SYNC_DOMAIN_MATRIX.usageLedger,
   };
 }
 
@@ -444,7 +404,7 @@ function filterPayloadByDirection(
   payload: SyncVaultPayload,
   matrix: Partial<SyncDomainMatrix>,
   direction: "upload" | "download",
-  machineId: string | undefined
+  machineId: string | undefined,
 ): SyncVaultPayload {
   const resolved = resolveMatrix(matrix);
   const filtered: SyncVaultPayload = {};
@@ -491,7 +451,7 @@ function filterPayloadByDirection(
 export function filterOutboundPayload(
   payload: SyncVaultPayload,
   matrix: Partial<SyncDomainMatrix>,
-  targetMachineId?: string
+  targetMachineId?: string,
 ): SyncVaultPayload {
   return filterPayloadByDirection(payload, matrix, "upload", targetMachineId);
 }
@@ -503,7 +463,7 @@ export function filterOutboundPayload(
 export function filterInboundPayload(
   payload: SyncVaultPayload,
   matrix: Partial<SyncDomainMatrix>,
-  currentMachineId: string
+  currentMachineId: string,
 ): SyncVaultPayload {
   return filterPayloadByDirection(payload, matrix, "download", currentMachineId);
 }
@@ -519,87 +479,65 @@ export interface FullPayloadMergeResult {
 export function mergeSyncPayloads(
   local: SyncVaultPayload,
   remote: SyncVaultPayload,
-  baseConfig: Record<string, unknown> = {}
+  baseConfig: Record<string, unknown> = {},
 ): FullPayloadMergeResult {
   const merged: SyncVaultPayload = {
     schemaVersion: Math.max(local.schemaVersion ?? 1, remote.schemaVersion ?? 1),
     sourceMachineId: local.sourceMachineId ?? remote.sourceMachineId,
-    exportedAt: Math.max(local.exportedAt ?? 0, remote.exportedAt ?? 0)
+    exportedAt: Math.max(local.exportedAt ?? 0, remote.exportedAt ?? 0),
   };
 
   if (local.privateMemory !== undefined || remote.privateMemory !== undefined) {
     merged.privateMemory = mergeMemoryRecords(
       local.privateMemory ?? [],
-      remote.privateMemory ?? []
+      remote.privateMemory ?? [],
     );
   }
   if (local.workspaceMemory !== undefined || remote.workspaceMemory !== undefined) {
     merged.workspaceMemory = mergeMemoryRecords(
       local.workspaceMemory ?? [],
-      remote.workspaceMemory ?? []
+      remote.workspaceMemory ?? [],
     );
   }
   if (local.socialMemory !== undefined || remote.socialMemory !== undefined) {
-    merged.socialMemory = mergeMemoryRecords(
-      local.socialMemory ?? [],
-      remote.socialMemory ?? []
-    );
+    merged.socialMemory = mergeMemoryRecords(local.socialMemory ?? [], remote.socialMemory ?? []);
   }
   if (local.usageLedger !== undefined || remote.usageLedger !== undefined) {
-    merged.usageLedger = mergeUsageLedger(
-      local.usageLedger ?? [],
-      remote.usageLedger ?? []
-    );
+    merged.usageLedger = mergeUsageLedger(local.usageLedger ?? [], remote.usageLedger ?? []);
   }
 
   const conflicts: SyncConflict[] = [];
 
-  if (
-    isPlainObject(local.commandsAndMcp) ||
-    isPlainObject(remote.commandsAndMcp)
-  ) {
+  if (isPlainObject(local.commandsAndMcp) || isPlainObject(remote.commandsAndMcp)) {
     const cmdMerge = mergeConfigObject(
       {},
       isPlainObject(local.commandsAndMcp) ? local.commandsAndMcp : {},
-      isPlainObject(remote.commandsAndMcp) ? remote.commandsAndMcp : {}
+      isPlainObject(remote.commandsAndMcp) ? remote.commandsAndMcp : {},
     );
     merged.commandsAndMcp = cmdMerge.merged;
     for (const c of cmdMerge.conflicts) {
       conflicts.push({ ...c, path: `commandsAndMcp.${c.path}` });
     }
-  } else if (
-    Array.isArray(local.commandsAndMcp) ||
-    Array.isArray(remote.commandsAndMcp)
-  ) {
+  } else if (Array.isArray(local.commandsAndMcp) || Array.isArray(remote.commandsAndMcp)) {
     merged.commandsAndMcp = mergeIdKeyedRecordArrays(
       Array.isArray(local.commandsAndMcp) ? local.commandsAndMcp : [],
-      Array.isArray(remote.commandsAndMcp) ? remote.commandsAndMcp : []
+      Array.isArray(remote.commandsAndMcp) ? remote.commandsAndMcp : [],
     );
   }
 
   if (local.plugins !== undefined || remote.plugins !== undefined) {
-    merged.plugins = mergeIdKeyedRecordArrays(
-      local.plugins ?? [],
-      remote.plugins ?? []
-    );
+    merged.plugins = mergeIdKeyedRecordArrays(local.plugins ?? [], remote.plugins ?? []);
   }
 
-  if (
-    local.appearancePresets !== undefined ||
-    remote.appearancePresets !== undefined
-  ) {
+  if (local.appearancePresets !== undefined || remote.appearancePresets !== undefined) {
     merged.appearancePresets = mergeIdKeyedRecordArrays(
       local.appearancePresets ?? [],
-      remote.appearancePresets ?? []
+      remote.appearancePresets ?? [],
     );
   }
 
   if (local.config !== undefined || remote.config !== undefined) {
-    const cfgMerge = mergeConfigObject(
-      baseConfig,
-      local.config ?? {},
-      remote.config ?? {}
-    );
+    const cfgMerge = mergeConfigObject(baseConfig, local.config ?? {}, remote.config ?? {});
     merged.config = cfgMerge.merged;
     for (const c of cfgMerge.conflicts) {
       conflicts.push({ ...c, path: `config.${c.path}` });
@@ -611,14 +549,12 @@ export function mergeSyncPayloads(
 
 function mergeIdKeyedRecordArrays<T extends Record<string, unknown>>(
   local: readonly T[],
-  remote: readonly T[]
+  remote: readonly T[],
 ): T[] {
   const byKey = new Map<string, T>();
   const getKey = (item: T): string => {
     const id = item["id"] ?? item["packageName"] ?? item["name"];
-    return typeof id === "string" && id.length > 0
-      ? id
-      : JSON.stringify(item);
+    return typeof id === "string" && id.length > 0 ? id : JSON.stringify(item);
   };
   for (const item of local) {
     byKey.set(getKey(item), item);
@@ -630,10 +566,8 @@ function mergeIdKeyedRecordArrays<T extends Record<string, unknown>>(
       byKey.set(key, item);
       continue;
     }
-    const existingTs =
-      typeof existing["updatedAt"] === "number" ? existing["updatedAt"] : 0;
-    const itemTs =
-      typeof item["updatedAt"] === "number" ? item["updatedAt"] : 0;
+    const existingTs = typeof existing["updatedAt"] === "number" ? existing["updatedAt"] : 0;
+    const itemTs = typeof item["updatedAt"] === "number" ? item["updatedAt"] : 0;
     if (itemTs >= existingTs) {
       byKey.set(key, item);
     }

@@ -157,7 +157,11 @@ function pruneClaudeSessionsIndex(indexPath: string, sessionId: string): boolean
       }
       return mutated;
     }
-    if (parsed && typeof parsed === "object" && Array.isArray((parsed as { entries?: unknown }).entries)) {
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      Array.isArray((parsed as { entries?: unknown }).entries)
+    ) {
       const container = parsed as { entries: Array<Record<string, unknown>> };
       const nextEntries = container.entries.filter((item) => {
         const match = item?.sessionId === sessionId || item?.id === sessionId;
@@ -184,7 +188,10 @@ function pruneClaudeSessionsIndex(indexPath: string, sessionId: string): boolean
 function deleteSessionRowsFromSqlite(
   dbPath: string,
   sessionId: string,
-  candidateTables: ReadonlyArray<{ readonly table: string; readonly columns: ReadonlyArray<string> }>,
+  candidateTables: ReadonlyArray<{
+    readonly table: string;
+    readonly columns: ReadonlyArray<string>;
+  }>,
 ): boolean {
   try {
     const stat = NodeFS.lstatSync(dbPath);
@@ -276,7 +283,10 @@ export function deleteClaudeLocalSession(
           const stat = NodeFS.lstatSync(transcriptFile);
           if (!stat.isSymbolicLink() && stat.isFile()) {
             const realFile = NodeFS.realpathSync(transcriptFile);
-            if (isPathStrictlyInside(realProjectsRoot, realFile) && removePathWithRetry(transcriptFile, false)) {
+            if (
+              isPathStrictlyInside(realProjectsRoot, realFile) &&
+              removePathWithRetry(transcriptFile, false)
+            ) {
               deletedPaths.push(transcriptFile);
               deletedTranscriptInProject = true;
               deletedInProject = true;
@@ -293,7 +303,10 @@ export function deleteClaudeLocalSession(
           const stat = NodeFS.lstatSync(companionDir);
           if (!stat.isSymbolicLink() && stat.isDirectory()) {
             const realDir = NodeFS.realpathSync(companionDir);
-            if (isPathStrictlyInside(realProjectsRoot, realDir) && removePathWithRetry(companionDir, true)) {
+            if (
+              isPathStrictlyInside(realProjectsRoot, realDir) &&
+              removePathWithRetry(companionDir, true)
+            ) {
               deletedPaths.push(companionDir);
               deletedInProject = true;
             }
@@ -304,7 +317,10 @@ export function deleteClaudeLocalSession(
       }
 
       const sessionsIndexPath = NodePath.resolve(projectDir, "sessions-index.json");
-      if (isPathStrictlyInside(projectDir, sessionsIndexPath) && pruneClaudeSessionsIndex(sessionsIndexPath, trimmedId)) {
+      if (
+        isPathStrictlyInside(projectDir, sessionsIndexPath) &&
+        pruneClaudeSessionsIndex(sessionsIndexPath, trimmedId)
+      ) {
         deletedPaths.push(sessionsIndexPath);
         deletedInProject = true;
       }
@@ -319,7 +335,10 @@ export function deleteClaudeLocalSession(
   const realClaudeHome = resolveRealDirectory(claudeHome);
   if (realClaudeHome !== undefined) {
     const historyFile = NodePath.resolve(claudeHome, "history.jsonl");
-    if (isPathStrictlyInside(claudeHome, historyFile) && pruneJsonlSessionLines(historyFile, trimmedId)) {
+    if (
+      isPathStrictlyInside(claudeHome, historyFile) &&
+      pruneJsonlSessionLines(historyFile, trimmedId)
+    ) {
       deletedPaths.push(historyFile);
     }
 
@@ -363,11 +382,7 @@ function matchesCodexSessionFilename(filename: string, sessionId: string): boole
   for (const ext of [".jsonl", ".jsonl.zst", ".jsonl.zstd"] as const) {
     if (!filename.endsWith(ext)) continue;
     const stem = filename.slice(0, -ext.length);
-    if (
-      stem === sessionId ||
-      stem.endsWith(`-${sessionId}`) ||
-      stem.endsWith(`_${sessionId}`)
-    ) {
+    if (stem === sessionId || stem.endsWith(`-${sessionId}`) || stem.endsWith(`_${sessionId}`)) {
       return true;
     }
   }
@@ -422,7 +437,10 @@ export function deleteCodexLocalSession(
             const stat = NodeFS.lstatSync(candidate);
             if (!stat.isSymbolicLink() && stat.isFile()) {
               const realFile = NodeFS.realpathSync(candidate);
-              if (isPathStrictlyInside(realRoot, realFile) && removePathWithRetry(candidate, false)) {
+              if (
+                isPathStrictlyInside(realRoot, realFile) &&
+                removePathWithRetry(candidate, false)
+              ) {
                 deletedPaths.push(candidate);
               }
             }
@@ -439,7 +457,10 @@ export function deleteCodexLocalSession(
   const realHome = resolveRealDirectory(codexSharedHome);
   if (realHome !== undefined) {
     const sessionIndex = NodePath.resolve(codexSharedHome, "session_index.jsonl");
-    if (isPathStrictlyInside(codexSharedHome, sessionIndex) && pruneJsonlSessionLines(sessionIndex, trimmedId)) {
+    if (
+      isPathStrictlyInside(codexSharedHome, sessionIndex) &&
+      pruneJsonlSessionLines(sessionIndex, trimmedId)
+    ) {
       deletedPaths.push(sessionIndex);
     }
     const stateDb = NodePath.resolve(codexSharedHome, "state_5.sqlite");
@@ -505,7 +526,10 @@ export function deleteAntigravityLocalSession(
         const stat = NodeFS.lstatSync(targetDir);
         if (!stat.isSymbolicLink() && stat.isDirectory()) {
           const realTarget = NodeFS.realpathSync(targetDir);
-          if (isPathStrictlyInside(realBrainDir, realTarget) && removePathWithRetry(targetDir, true)) {
+          if (
+            isPathStrictlyInside(realBrainDir, realTarget) &&
+            removePathWithRetry(targetDir, true)
+          ) {
             deletedPaths.push(targetDir);
           }
         }
@@ -557,7 +581,10 @@ export function deleteOpenCodeLocalSession(
 
   const sessionStorageDir = NodePath.resolve(openCodeDataDir, "storage", "session");
   const realSessionStorageDir = resolveRealDirectory(sessionStorageDir);
-  if (realSessionStorageDir !== undefined && isPathStrictlyInside(realRoot, realSessionStorageDir)) {
+  if (
+    realSessionStorageDir !== undefined &&
+    isPathStrictlyInside(realRoot, realSessionStorageDir)
+  ) {
     try {
       for (const entry of NodeFS.readdirSync(sessionStorageDir, { withFileTypes: true })) {
         if (entry.isSymbolicLink()) continue;
@@ -576,7 +603,10 @@ export function deleteOpenCodeLocalSession(
           }
         } else if (entry.isFile() && entry.name === `${trimmedId}.json`) {
           const target = NodePath.resolve(sessionStorageDir, entry.name);
-          if (isPathStrictlyInside(sessionStorageDir, target) && removePathWithRetry(target, false)) {
+          if (
+            isPathStrictlyInside(sessionStorageDir, target) &&
+            removePathWithRetry(target, false)
+          ) {
             deletedPaths.push(target);
           }
         }

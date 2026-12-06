@@ -4,7 +4,7 @@ import {
   createDecipheriv,
   getCiphers,
   randomBytes,
-  scryptSync
+  scryptSync,
 } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { assertDistinctBackupPassphrase } from "./types.js";
@@ -19,19 +19,11 @@ export const BACKUP_SALT_LENGTH = 16;
 export const BACKUP_AUTH_TAG_LENGTH = 16;
 export const BACKUP_KEY_LENGTH = 32;
 
-export type BackupCipherName =
-  | typeof BACKUP_CIPHER_NAME
-  | typeof BACKUP_FALLBACK_CIPHER_NAME;
-export type BackupKdfName =
-  | typeof BACKUP_KDF_NAME
-  | typeof BACKUP_FALLBACK_KDF_NAME;
+export type BackupCipherName = typeof BACKUP_CIPHER_NAME | typeof BACKUP_FALLBACK_CIPHER_NAME;
+export type BackupKdfName = typeof BACKUP_KDF_NAME | typeof BACKUP_FALLBACK_KDF_NAME;
 
 const MAX_METADATA_BYTES = 1024 * 1024;
-const SENSITIVE_SNAPSHOT_KEYS = new Set([
-  "apiKeys",
-  "authSessions",
-  "pluginCredentials"
-]);
+const SENSITIVE_SNAPSHOT_KEYS = new Set(["apiKeys", "authSessions", "pluginCredentials"]);
 
 export interface Argon2KdfParams {
   memory: number;
@@ -53,14 +45,14 @@ export const DEFAULT_ARGON2_PARAMS: Argon2KdfParams = {
   memory: 65_536,
   passes: 3,
   parallelism: 4,
-  tagLength: BACKUP_KEY_LENGTH
+  tagLength: BACKUP_KEY_LENGTH,
 };
 
 export const DEFAULT_SCRYPT_PARAMS: ScryptKdfParams = {
   N: 32_768,
   r: 8,
   p: 1,
-  tagLength: BACKUP_KEY_LENGTH
+  tagLength: BACKUP_KEY_LENGTH,
 };
 
 let chacha20SupportedCache: boolean | null = null;
@@ -84,7 +76,7 @@ export function isArgon2idSupported(): boolean {
           parallelism: 1,
           tagLength: 32,
           memory: 64,
-          passes: 1
+          passes: 1,
         });
         argon2idSupportedCache = true;
       } catch {
@@ -163,73 +155,51 @@ export class BackupDecryptionError extends Error {
   }
 }
 
-function resolveAndValidateKdfParams(
-  partial?: Partial<Argon2KdfParams>
-): Argon2KdfParams {
+function resolveAndValidateKdfParams(partial?: Partial<Argon2KdfParams>): Argon2KdfParams {
   const params: Argon2KdfParams = {
     memory: partial?.memory ?? DEFAULT_ARGON2_PARAMS.memory,
     passes: partial?.passes ?? DEFAULT_ARGON2_PARAMS.passes,
     parallelism: partial?.parallelism ?? DEFAULT_ARGON2_PARAMS.parallelism,
-    tagLength: partial?.tagLength ?? DEFAULT_ARGON2_PARAMS.tagLength
+    tagLength: partial?.tagLength ?? DEFAULT_ARGON2_PARAMS.tagLength,
   };
 
   if (params.tagLength !== BACKUP_KEY_LENGTH) {
     throw new Error(
-      `Invalid Argon2id tagLength: expected ${BACKUP_KEY_LENGTH}, got ${params.tagLength}.`
+      `Invalid Argon2id tagLength: expected ${BACKUP_KEY_LENGTH}, got ${params.tagLength}.`,
     );
   }
-  if (
-    !Number.isInteger(params.parallelism) ||
-    params.parallelism < 1 ||
-    params.parallelism > 16
-  ) {
-    throw new Error(
-      `Invalid Argon2id parallelism: ${params.parallelism} (must be integer 1..16).`
-    );
+  if (!Number.isInteger(params.parallelism) || params.parallelism < 1 || params.parallelism > 16) {
+    throw new Error(`Invalid Argon2id parallelism: ${params.parallelism} (must be integer 1..16).`);
   }
-  if (
-    !Number.isInteger(params.passes) ||
-    params.passes < 1 ||
-    params.passes > 32
-  ) {
-    throw new Error(
-      `Invalid Argon2id passes: ${params.passes} (must be integer 1..32).`
-    );
+  if (!Number.isInteger(params.passes) || params.passes < 1 || params.passes > 32) {
+    throw new Error(`Invalid Argon2id passes: ${params.passes} (must be integer 1..32).`);
   }
   const minMemory = Math.max(64, 8 * params.parallelism);
-  if (
-    !Number.isInteger(params.memory) ||
-    params.memory < minMemory ||
-    params.memory > 1_048_576
-  ) {
+  if (!Number.isInteger(params.memory) || params.memory < minMemory || params.memory > 1_048_576) {
     throw new Error(
-      `Invalid Argon2id memory: ${params.memory} KiB (must be integer ${minMemory}..1048576).`
+      `Invalid Argon2id memory: ${params.memory} KiB (must be integer ${minMemory}..1048576).`,
     );
   }
 
   return params;
 }
 
-function resolveAndValidateScryptParams(
-  partial?: Partial<ScryptKdfParams>
-): ScryptKdfParams {
+function resolveAndValidateScryptParams(partial?: Partial<ScryptKdfParams>): ScryptKdfParams {
   const params: ScryptKdfParams = {
     N: partial?.N ?? DEFAULT_SCRYPT_PARAMS.N,
     r: partial?.r ?? DEFAULT_SCRYPT_PARAMS.r,
     p: partial?.p ?? DEFAULT_SCRYPT_PARAMS.p,
-    tagLength: partial?.tagLength ?? DEFAULT_SCRYPT_PARAMS.tagLength
+    tagLength: partial?.tagLength ?? DEFAULT_SCRYPT_PARAMS.tagLength,
   };
   if (params.tagLength !== BACKUP_KEY_LENGTH) {
     throw new Error(
-      `Invalid scrypt tagLength: expected ${BACKUP_KEY_LENGTH}, got ${params.tagLength}.`
+      `Invalid scrypt tagLength: expected ${BACKUP_KEY_LENGTH}, got ${params.tagLength}.`,
     );
   }
   const isPowerOfTwo = (n: number): boolean =>
     Number.isInteger(n) && n >= 1024 && n <= 1_048_576 && (n & (n - 1)) === 0;
   if (!isPowerOfTwo(params.N)) {
-    throw new Error(
-      `Invalid scrypt N: ${params.N} (must be power of two in 1024..1048576).`
-    );
+    throw new Error(`Invalid scrypt N: ${params.N} (must be power of two in 1024..1048576).`);
   }
   if (!Number.isInteger(params.r) || params.r < 1 || params.r > 32) {
     throw new Error(`Invalid scrypt r: ${params.r} (must be integer 1..32).`);
@@ -240,11 +210,7 @@ function resolveAndValidateScryptParams(
   return params;
 }
 
-function deriveKeyArgon2id(
-  passphrase: string,
-  salt: Buffer,
-  params: Argon2KdfParams
-): Buffer {
+function deriveKeyArgon2id(passphrase: string, salt: Buffer, params: Argon2KdfParams): Buffer {
   return Buffer.from(
     argon2Sync("argon2id", {
       message: Buffer.from(passphrase, "utf8"),
@@ -252,24 +218,20 @@ function deriveKeyArgon2id(
       parallelism: params.parallelism,
       tagLength: params.tagLength,
       memory: params.memory,
-      passes: params.passes
-    })
+      passes: params.passes,
+    }),
   );
 }
 
-function deriveKeyScrypt(
-  passphrase: string,
-  salt: Buffer,
-  params: ScryptKdfParams
-): Buffer {
+function deriveKeyScrypt(passphrase: string, salt: Buffer, params: ScryptKdfParams): Buffer {
   const maxmem = Math.max(64 * 1024 * 1024, 256 * params.N * params.r);
   return Buffer.from(
     scryptSync(Buffer.from(passphrase, "utf8"), salt, params.tagLength, {
       N: params.N,
       r: params.r,
       p: params.p,
-      maxmem
-    })
+      maxmem,
+    }),
   );
 }
 
@@ -277,7 +239,7 @@ function deriveBackupKey(
   kdf: BackupKdfName,
   passphrase: string,
   salt: Buffer,
-  params: BackupKdfParams
+  params: BackupKdfParams,
 ): Buffer {
   if (kdf === BACKUP_KDF_NAME) {
     return deriveKeyArgon2id(passphrase, salt, params as Argon2KdfParams);
@@ -294,18 +256,15 @@ export function sealBackupPayload<T>(
   payload: T,
   passphrase: string,
   remoteSecrets: readonly string[] = [],
-  options?: SealBackupOptions
+  options?: SealBackupOptions,
 ): Buffer {
   assertDistinctBackupPassphrase(passphrase, remoteSecrets);
 
   const selectedKdf: BackupKdfName =
-    options?.kdf ??
-    (isArgon2idSupported() ? BACKUP_KDF_NAME : BACKUP_FALLBACK_KDF_NAME);
+    options?.kdf ?? (isArgon2idSupported() ? BACKUP_KDF_NAME : BACKUP_FALLBACK_KDF_NAME);
   const selectedCipher: BackupCipherName =
     options?.cipher ??
-    (isChaCha20Poly1305Supported()
-      ? BACKUP_CIPHER_NAME
-      : BACKUP_FALLBACK_CIPHER_NAME);
+    (isChaCha20Poly1305Supported() ? BACKUP_CIPHER_NAME : BACKUP_FALLBACK_CIPHER_NAME);
   const kdfParams: BackupKdfParams =
     selectedKdf === BACKUP_KDF_NAME
       ? resolveAndValidateKdfParams(options?.kdfParams)
@@ -342,7 +301,7 @@ export function sealBackupPayload<T>(
     authTagLength: BACKUP_AUTH_TAG_LENGTH,
     createdAt: options?.createdAt ?? Date.now(),
     compressed: compression,
-    containsSecrets: options?.containsSecrets ?? false
+    containsSecrets: options?.containsSecrets ?? false,
   };
 
   const metaBytes = Buffer.from(JSON.stringify(metadata), "utf8");
@@ -357,14 +316,14 @@ export function sealBackupPayload<T>(
     let authTag: Buffer;
     if (selectedCipher === BACKUP_CIPHER_NAME) {
       const cipher = createCipheriv(BACKUP_CIPHER_NAME, key, iv, {
-        authTagLength: BACKUP_AUTH_TAG_LENGTH
+        authTagLength: BACKUP_AUTH_TAG_LENGTH,
       });
       cipher.setAAD(headerBytes, { plaintextLength: plaintext.length });
       ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
       authTag = cipher.getAuthTag();
     } else {
       const cipher = createCipheriv(BACKUP_FALLBACK_CIPHER_NAME, key, iv, {
-        authTagLength: BACKUP_AUTH_TAG_LENGTH
+        authTagLength: BACKUP_AUTH_TAG_LENGTH,
       });
       cipher.setAAD(headerBytes);
       ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
@@ -389,27 +348,19 @@ export interface InspectedBackupHeader {
  * Parses and structurally validates the self-describing `.prismux-backup` header
  * without decrypting the payload.
  */
-export function inspectSealedBackupHeader(
-  sealedBytes: Uint8Array
-): InspectedBackupHeader {
+export function inspectSealedBackupHeader(sealedBytes: Uint8Array): InspectedBackupHeader {
   const buf = Buffer.isBuffer(sealedBytes)
     ? sealedBytes
-    : Buffer.from(
-        sealedBytes.buffer,
-        sealedBytes.byteOffset,
-        sealedBytes.byteLength
-      );
+    : Buffer.from(sealedBytes.buffer, sealedBytes.byteOffset, sealedBytes.byteLength);
 
   if (buf.length < 12 + 2 + BACKUP_AUTH_TAG_LENGTH) {
-    throw new BackupDecryptionError(
-      "Backup block is truncated or malformed (too short)."
-    );
+    throw new BackupDecryptionError("Backup block is truncated or malformed (too short).");
   }
 
   const magic = buf.subarray(0, 8).toString("ascii");
   if (magic !== BACKUP_HEADER_MAGIC) {
     throw new BackupDecryptionError(
-      `Invalid backup header magic: expected ${BACKUP_HEADER_MAGIC}.`
+      `Invalid backup header magic: expected ${BACKUP_HEADER_MAGIC}.`,
     );
   }
 
@@ -419,9 +370,7 @@ export function inspectSealedBackupHeader(
     metaLen > MAX_METADATA_BYTES ||
     12 + metaLen + BACKUP_AUTH_TAG_LENGTH > buf.length
   ) {
-    throw new BackupDecryptionError(
-      "Backup metadata length is out of valid bounds."
-    );
+    throw new BackupDecryptionError("Backup metadata length is out of valid bounds.");
   }
 
   const headerEnd = 12 + metaLen;
@@ -441,14 +390,11 @@ export function inspectSealedBackupHeader(
 
   const meta = parsed as Partial<SealedBackupMetadata>;
   const cipherName: BackupCipherName | null =
-    meta.cipher === BACKUP_CIPHER_NAME ||
-    meta.cipher === BACKUP_FALLBACK_CIPHER_NAME
+    meta.cipher === BACKUP_CIPHER_NAME || meta.cipher === BACKUP_FALLBACK_CIPHER_NAME
       ? meta.cipher
       : null;
   const kdfName: BackupKdfName | null =
-    meta.kdf === BACKUP_KDF_NAME || meta.kdf === BACKUP_FALLBACK_KDF_NAME
-      ? meta.kdf
-      : null;
+    meta.kdf === BACKUP_KDF_NAME || meta.kdf === BACKUP_FALLBACK_KDF_NAME ? meta.kdf : null;
   if (
     meta.format !== BACKUP_HEADER_MAGIC ||
     cipherName === null ||
@@ -462,9 +408,7 @@ export function inspectSealedBackupHeader(
     typeof meta.kdfParams !== "object" ||
     meta.kdfParams === null
   ) {
-    throw new BackupDecryptionError(
-      "Unsupported or tampered backup metadata fields."
-    );
+    throw new BackupDecryptionError("Unsupported or tampered backup metadata fields.");
   }
 
   let kdfParams: BackupKdfParams;
@@ -474,9 +418,7 @@ export function inspectSealedBackupHeader(
         ? resolveAndValidateKdfParams(meta.kdfParams as Partial<Argon2KdfParams>)
         : resolveAndValidateScryptParams(meta.kdfParams as Partial<ScryptKdfParams>);
   } catch (err) {
-    throw new BackupDecryptionError(
-      err instanceof Error ? err.message : "Invalid KDF parameters."
-    );
+    throw new BackupDecryptionError(err instanceof Error ? err.message : "Invalid KDF parameters.");
   }
 
   const salt = Buffer.from(meta.saltB64, "base64");
@@ -503,13 +445,13 @@ export function inspectSealedBackupHeader(
       authTagLength: meta.authTagLength,
       createdAt: meta.createdAt,
       compressed: meta.compressed,
-      containsSecrets: meta.containsSecrets
+      containsSecrets: meta.containsSecrets,
     },
     headerBytes,
     ciphertext,
     authTag,
     salt,
-    iv
+    iv,
   };
 }
 
@@ -519,7 +461,7 @@ export function inspectSealedBackupHeader(
  */
 export function unsealBackupPayload<T = unknown>(
   sealedBytes: Uint8Array,
-  passphrase: string
+  passphrase: string,
 ): UnsealedBackupResult<T> {
   if (passphrase.length === 0) {
     throw new BackupDecryptionError("Backup passphrase must not be empty.");
@@ -530,75 +472,59 @@ export function unsealBackupPayload<T = unknown>(
     inspected.metadata.kdf,
     passphrase,
     inspected.salt,
-    inspected.metadata.kdfParams
+    inspected.metadata.kdfParams,
   );
 
   let plaintext: Buffer;
   try {
     if (inspected.metadata.cipher === BACKUP_CIPHER_NAME) {
       const decipher = createDecipheriv(BACKUP_CIPHER_NAME, key, inspected.iv, {
-        authTagLength: BACKUP_AUTH_TAG_LENGTH
+        authTagLength: BACKUP_AUTH_TAG_LENGTH,
       });
       decipher.setAAD(inspected.headerBytes, {
-        plaintextLength: inspected.ciphertext.length
+        plaintextLength: inspected.ciphertext.length,
       });
       decipher.setAuthTag(inspected.authTag);
-      plaintext = Buffer.concat([
-        decipher.update(inspected.ciphertext),
-        decipher.final()
-      ]);
+      plaintext = Buffer.concat([decipher.update(inspected.ciphertext), decipher.final()]);
     } else {
-      const decipher = createDecipheriv(
-        BACKUP_FALLBACK_CIPHER_NAME,
-        key,
-        inspected.iv,
-        {
-          authTagLength: BACKUP_AUTH_TAG_LENGTH
-        }
-      );
+      const decipher = createDecipheriv(BACKUP_FALLBACK_CIPHER_NAME, key, inspected.iv, {
+        authTagLength: BACKUP_AUTH_TAG_LENGTH,
+      });
       decipher.setAAD(inspected.headerBytes);
       decipher.setAuthTag(inspected.authTag);
-      plaintext = Buffer.concat([
-        decipher.update(inspected.ciphertext),
-        decipher.final()
-      ]);
+      plaintext = Buffer.concat([decipher.update(inspected.ciphertext), decipher.final()]);
     }
   } catch (err) {
     throw new BackupDecryptionError(
       `Backup authentication or decryption failed (wrong passphrase or corrupted/tampered payload): ${
         err instanceof Error ? err.message : String(err)
-      }`
+      }`,
     );
   } finally {
     key.fill(0);
   }
 
-  const jsonBytes =
-    inspected.metadata.compressed === "gzip"
-      ? gunzipSync(plaintext)
-      : plaintext;
+  const jsonBytes = inspected.metadata.compressed === "gzip" ? gunzipSync(plaintext) : plaintext;
 
   try {
     const payload = JSON.parse(jsonBytes.toString("utf8")) as T;
     return {
       metadata: inspected.metadata,
-      payload
+      payload,
     };
   } catch {
-    throw new BackupDecryptionError(
-      "Decrypted backup payload is not valid JSON."
-    );
+    throw new BackupDecryptionError("Decrypted backup payload is not valid JSON.");
   }
 }
 
 function stripSensitiveFieldsRecursive(
   value: unknown,
   pathPrefix: string,
-  strippedFields: string[]
+  strippedFields: string[],
 ): unknown {
   if (Array.isArray(value)) {
     return value.map((item, idx) =>
-      stripSensitiveFieldsRecursive(item, `${pathPrefix}[${idx}]`, strippedFields)
+      stripSensitiveFieldsRecursive(item, `${pathPrefix}[${idx}]`, strippedFields),
     );
   }
   if (typeof value === "object" && value !== null) {
@@ -613,11 +539,7 @@ function stripSensitiveFieldsRecursive(
         continue;
       }
       if (entryVal !== undefined) {
-        out[key] = stripSensitiveFieldsRecursive(
-          entryVal,
-          nextPath,
-          strippedFields
-        );
+        out[key] = stripSensitiveFieldsRecursive(entryVal, nextPath, strippedFields);
       }
     }
     return out;
@@ -632,19 +554,14 @@ function stripSensitiveFieldsRecursive(
  */
 export function exportOfflineBackup(
   snapshot: OfflineBackupSnapshot,
-  options: ExportOfflineBackupOptions
+  options: ExportOfflineBackupOptions,
 ): OfflineBackupExportResult {
-  const allowSecrets =
-    options.includeSecrets === true && options.passphraseConfirmed === true;
+  const allowSecrets = options.includeSecrets === true && options.passphraseConfirmed === true;
 
   const strippedFields: string[] = [];
   const preparedSnapshot = allowSecrets
     ? (structuredClone(snapshot) as OfflineBackupSnapshot)
-    : (stripSensitiveFieldsRecursive(
-        snapshot,
-        "",
-        strippedFields
-      ) as OfflineBackupSnapshot);
+    : (stripSensitiveFieldsRecursive(snapshot, "", strippedFields) as OfflineBackupSnapshot);
 
   const sealedBytes = sealBackupPayload(
     preparedSnapshot,
@@ -653,8 +570,8 @@ export function exportOfflineBackup(
     {
       kdfParams: options.kdfParams,
       compression: options.compression,
-      containsSecrets: allowSecrets
-    }
+      containsSecrets: allowSecrets,
+    },
   );
 
   const { metadata } = inspectSealedBackupHeader(sealedBytes);
@@ -663,6 +580,6 @@ export function exportOfflineBackup(
     sealedBytes,
     containsSecrets: allowSecrets,
     strippedFields,
-    metadata
+    metadata,
   };
 }

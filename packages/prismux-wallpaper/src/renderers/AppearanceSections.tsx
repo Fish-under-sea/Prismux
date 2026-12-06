@@ -41,7 +41,9 @@ export interface AppearanceSectionsProps {
     cornersOpen?: boolean;
     uiColorOpen?: boolean;
     fontOpen?: boolean;
-    onToggle?: (key: "detailOpen" | "glassUiOpen" | "cornersOpen" | "uiColorOpen" | "fontOpen") => void;
+    onToggle?: (
+      key: "detailOpen" | "glassUiOpen" | "cornersOpen" | "uiColorOpen" | "fontOpen",
+    ) => void;
   };
 }
 
@@ -99,7 +101,10 @@ function DefaultThemePill({
     { id: "dark", label: "深色" },
     { id: "glass", label: "液态玻璃" },
   ];
-  const idx = Math.max(0, modes.findIndex((m) => m.id === themeMode));
+  const idx = Math.max(
+    0,
+    modes.findIndex((m) => m.id === themeMode),
+  );
   return (
     <div className="pmx-wp-tabs pmx-wp-theme-fallback" role="radiogroup" aria-label="外观模式">
       <span
@@ -116,9 +121,7 @@ function DefaultThemePill({
           type="button"
           role="radio"
           aria-checked={themeMode === m.id}
-          className={
-            "pmx-wp-tabs__tab" + (themeMode === m.id ? " pmx-wp-tabs__tab--active" : "")
-          }
+          className={"pmx-wp-tabs__tab" + (themeMode === m.id ? " pmx-wp-tabs__tab--active" : "")}
           onClick={() => onChange(m.id)}
         >
           {m.label}
@@ -171,21 +174,11 @@ export function AppearanceSections({
     notifyBridge(store.getSnapshot().settings);
   };
 
-  const detailOpen = sidebarSurface
-    ? ui.detailOpen
-    : (settingsSectionOpen?.detailOpen ?? true);
-  const glassUiOpen = sidebarSurface
-    ? ui.glassUiOpen
-    : (settingsSectionOpen?.glassUiOpen ?? true);
-  const cornersOpen = sidebarSurface
-    ? ui.cornersOpen
-    : (settingsSectionOpen?.cornersOpen ?? true);
-  const uiColorOpen = sidebarSurface
-    ? ui.uiColorOpen
-    : (settingsSectionOpen?.uiColorOpen ?? false);
-  const fontOpen = sidebarSurface
-    ? ui.fontOpen
-    : (settingsSectionOpen?.fontOpen ?? false);
+  const detailOpen = sidebarSurface ? ui.detailOpen : (settingsSectionOpen?.detailOpen ?? true);
+  const glassUiOpen = sidebarSurface ? ui.glassUiOpen : (settingsSectionOpen?.glassUiOpen ?? true);
+  const cornersOpen = sidebarSurface ? ui.cornersOpen : (settingsSectionOpen?.cornersOpen ?? true);
+  const uiColorOpen = sidebarSurface ? ui.uiColorOpen : (settingsSectionOpen?.uiColorOpen ?? false);
+  const fontOpen = sidebarSurface ? ui.fontOpen : (settingsSectionOpen?.fontOpen ?? false);
 
   const toggleSection = (
     key: "detailOpen" | "glassUiOpen" | "cornersOpen" | "uiColorOpen" | "fontOpen",
@@ -209,8 +202,7 @@ export function AppearanceSections({
     settings,
   };
 
-  const heroNode =
-    renderThemeHero?.(heroCtx) ??
+  const heroNode = renderThemeHero?.(heroCtx) ??
     bridge?.renderThemeHero?.(heroCtx) ??
     bridge?.renderThemeCapsule?.(heroCtx) ?? (
       <DefaultThemePill themeMode={settings.themeMode} onChange={handleThemeMode} />
@@ -218,8 +210,7 @@ export function AppearanceSections({
 
   // ── Helper: Sidebar corner group (left / right) ──
   const renderCornerGroup = (side: "left" | "right", sideLabel: string) => {
-    const segClass =
-      "pmx-wp-seg" + (equalWidthCorners ? " pmx-wp-seg--corners-eq" : "");
+    const segClass = "pmx-wp-seg" + (equalWidthCorners ? " pmx-wp-seg--corners-eq" : "");
     const currentRadius: SidebarCornerRadius =
       side === "left" ? settings.leftSidebarCornerRadius : settings.rightSidebarCornerRadius;
 
@@ -248,8 +239,7 @@ export function AppearanceSections({
                 key={String(r)}
                 type="button"
                 className={
-                  "pmx-wp-btn pmx-wp-rate" +
-                  (currentRadius === r ? " pmx-wp-rate--active" : "")
+                  "pmx-wp-btn pmx-wp-rate" + (currentRadius === r ? " pmx-wp-rate--active" : "")
                 }
                 aria-pressed={currentRadius === r}
                 onClick={() => setRadius(r)}
@@ -268,9 +258,7 @@ export function AppearanceSections({
                 <button
                   key={c.key}
                   type="button"
-                  className={
-                    "pmx-wp-btn pmx-wp-rate" + (round ? " pmx-wp-rate--active" : "")
-                  }
+                  className={"pmx-wp-btn pmx-wp-rate" + (round ? " pmx-wp-rate--active" : "")}
                   aria-pressed={round}
                   onClick={() => toggleSquare(c.key)}
                 >
@@ -573,10 +561,7 @@ export function AppearanceSections({
       value: `sys:${name}`,
       label: name,
     }));
-    if (
-      currentVal.startsWith("sys:") &&
-      !sysFonts.some((f) => f.value === currentVal)
-    ) {
+    if (currentVal.startsWith("sys:") && !sysFonts.some((f) => f.value === currentVal)) {
       sysFonts.unshift({ value: currentVal, label: currentVal.slice(4) });
     }
     return (
@@ -612,11 +597,7 @@ export function AppearanceSections({
     <div className="pmx-wp-appearance" data-pmx-surface={surface}>
       {/* ── 1. 主题 ── */}
       <div className="pmx-wp-section" data-pmx-section="theme">
-        <SectionHead
-          label="主题"
-          resetModule="theme"
-          onResetModule={handleResetModule}
-        />
+        <SectionHead label="主题" resetModule="theme" onResetModule={handleResetModule} />
         {heroNode}
         <SwitchRow
           label="主题随壁纸"
@@ -1191,7 +1172,8 @@ export function AppearanceSections({
                 />
                 {visibleTypeRoles.length === 0 ? (
                   <div className="pmx-wp-hint">
-                    当前没有改过的角色（共 {TYPOGRAPHY_ROLES.length} 个），关闭「只看改过的」可展开全部。
+                    当前没有改过的角色（共 {TYPOGRAPHY_ROLES.length}{" "}
+                    个），关闭「只看改过的」可展开全部。
                   </div>
                 ) : (
                   <div className="pmx-wp-table-wrap">

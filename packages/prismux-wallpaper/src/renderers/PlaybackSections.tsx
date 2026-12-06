@@ -235,9 +235,7 @@ export function PlaybackEffectsSection({
           <div className="pmx-wp-seg">
             <button
               type="button"
-              className={
-                "pmx-wp-btn pmx-wp-rate" + (settings.flipX ? " pmx-wp-rate--active" : "")
-              }
+              className={"pmx-wp-btn pmx-wp-rate" + (settings.flipX ? " pmx-wp-rate--active" : "")}
               aria-pressed={settings.flipX}
               onClick={() => store.setSetting("flipX", !settings.flipX)}
             >
@@ -245,9 +243,7 @@ export function PlaybackEffectsSection({
             </button>
             <button
               type="button"
-              className={
-                "pmx-wp-btn pmx-wp-rate" + (settings.flipY ? " pmx-wp-rate--active" : "")
-              }
+              className={"pmx-wp-btn pmx-wp-rate" + (settings.flipY ? " pmx-wp-rate--active" : "")}
               aria-pressed={settings.flipY}
               onClick={() => store.setSetting("flipY", !settings.flipY)}
             >

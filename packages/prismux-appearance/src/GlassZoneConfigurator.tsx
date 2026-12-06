@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState } from "react";
 import {
   GLASS_ZONE_IDS,
   GLASS_ZONE_LIMITS,
@@ -7,7 +7,7 @@ import {
   type GlassZoneDescriptor,
   type GlassZoneId,
   type GlassZoneMode,
-} from './types.js';
+} from "./types.js";
 import {
   countCustomizedGlassZones,
   resetAllGlassZones,
@@ -15,7 +15,7 @@ import {
   resolveAppearanceRuntime,
   updateGlassZone,
   type ResolvedGlassZone,
-} from './glassEngine.js';
+} from "./glassEngine.js";
 
 export interface GlassZoneConfiguratorProps {
   config: AppearanceConfig;
@@ -39,15 +39,15 @@ const ZONE_META_BY_ID: Readonly<Record<GlassZoneId, GlassZoneDescriptor>> = Obje
 ) as Record<GlassZoneId, GlassZoneDescriptor>;
 
 const MODE_OPTIONS: ReadonlyArray<{ id: GlassZoneMode; label: string; compactLabel: string }> = [
-  { id: 'inherit', label: '跟随', compactLabel: '跟随' },
-  { id: 'custom', label: '自定义', compactLabel: '自定义' },
-  { id: 'solid', label: '不透明', compactLabel: '不透明' },
+  { id: "inherit", label: "跟随", compactLabel: "跟随" },
+  { id: "custom", label: "自定义", compactLabel: "自定义" },
+  { id: "solid", label: "不透明", compactLabel: "不透明" },
 ];
 
 const MODE_STATUS_LABELS: Record<GlassZoneMode, string> = {
-  inherit: '跟随',
-  custom: '自定义',
-  solid: '不透明',
+  inherit: "跟随",
+  custom: "自定义",
+  solid: "不透明",
 };
 
 interface ZoneCardProps {
@@ -76,20 +76,20 @@ function GlassZoneCard({
   onResetZone,
 }: ZoneCardProps) {
   const activeMode = resolved.effectiveMode;
-  const isCustom = activeMode === 'custom';
-  const isSolid = activeMode === 'solid';
-  const canReset = resolved.mode !== 'inherit' || activeMode !== 'inherit';
+  const isCustom = activeMode === "custom";
+  const isSolid = activeMode === "solid";
+  const canReset = resolved.mode !== "inherit" || activeMode !== "inherit";
 
   const displayTitle = meta.compactTitle ?? meta.title;
   const compactSummary = isSolid
-    ? '不透明实底'
+    ? "不透明实底"
     : `跟随全局 · ${resolved.opacity}% / ${resolved.blurPx}px`;
 
   return (
     <div
-      className={['pmx-gz-card', isCustom ? 'is-custom' : '', isSolid ? 'is-solid' : '']
+      className={["pmx-gz-card", isCustom ? "is-custom" : "", isSolid ? "is-solid" : ""]
         .filter(Boolean)
-        .join(' ')}
+        .join(" ")}
       data-pmx-zone-item={meta.id}
       data-pmx-zone-state={activeMode}
     >
@@ -120,22 +120,20 @@ function GlassZoneCard({
           {!isCustom ? (
             <div className="pmx-gz-summary">{compactSummary}</div>
           ) : (
-            <div className="pmx-gz-note">{compact ? (meta.compactNote ?? meta.note) : meta.note}</div>
+            <div className="pmx-gz-note">
+              {compact ? (meta.compactNote ?? meta.note) : meta.note}
+            </div>
           )}
         </div>
 
-        <div
-          className="seg pmx-gz-mode-seg"
-          role="group"
-          aria-label={`${meta.title}玻璃模式`}
-        >
+        <div className="seg pmx-gz-mode-seg" role="group" aria-label={`${meta.title}玻璃模式`}>
           {MODE_OPTIONS.map((opt) => {
             const selected = activeMode === opt.id;
             return (
               <button
                 key={opt.id}
                 type="button"
-                className={selected ? 'on' : ''}
+                className={selected ? "on" : ""}
                 data-pmx-zone-mode-btn={`${meta.id}:${opt.id}`}
                 aria-pressed={selected}
                 disabled={disabled}
@@ -252,17 +250,17 @@ export function GlassZoneConfigurator({
   );
 
   const [activeSecondaryId, setActiveSecondaryId] = useState<GlassZoneId>(
-    secondaryDescriptors[0]?.id ?? 'mainCanvas',
+    secondaryDescriptors[0]?.id ?? "mainCanvas",
   );
   const [expandAllSecondary, setExpandAllSecondary] = useState<boolean>(defaultExpandAllZones);
 
   const effectiveSecondaryId = secondaryDescriptors.some((d) => d.id === activeSecondaryId)
     ? activeSecondaryId
-    : (secondaryDescriptors[0]?.id ?? 'mainCanvas');
+    : (secondaryDescriptors[0]?.id ?? "mainCanvas");
 
   const handleSelectMode = (zoneId: GlassZoneId, mode: GlassZoneMode) => {
     if (disabled) return;
-    if (mode === 'inherit') {
+    if (mode === "inherit") {
       onChange(resetGlassZone(config, zoneId));
       return;
     }
@@ -271,17 +269,17 @@ export function GlassZoneConfigurator({
 
   const handleChangeOpacity = (zoneId: GlassZoneId, opacity: number) => {
     if (disabled) return;
-    onChange(updateGlassZone(config, zoneId, { mode: 'custom', opacity }));
+    onChange(updateGlassZone(config, zoneId, { mode: "custom", opacity }));
   };
 
   const handleChangeBlur = (zoneId: GlassZoneId, blurPx: number) => {
     if (disabled) return;
-    onChange(updateGlassZone(config, zoneId, { mode: 'custom', blurPx }));
+    onChange(updateGlassZone(config, zoneId, { mode: "custom", blurPx }));
   };
 
   const handleChangeSaturation = (zoneId: GlassZoneId, saturation: number) => {
     if (disabled) return;
-    onChange(updateGlassZone(config, zoneId, { mode: 'custom', saturation }));
+    onChange(updateGlassZone(config, zoneId, { mode: "custom", saturation }));
   };
 
   const handleResetZone = (zoneId: GlassZoneId) => {
@@ -295,14 +293,14 @@ export function GlassZoneConfigurator({
   };
 
   const rootClassName = [
-    'pmx-appearance',
-    'pmx-gz-root',
-    compact ? 'is-compact' : '',
-    disabled ? 'is-disabled' : '',
-    className ?? '',
+    "pmx-appearance",
+    "pmx-gz-root",
+    compact ? "is-compact" : "",
+    disabled ? "is-disabled" : "",
+    className ?? "",
   ]
     .filter(Boolean)
-    .join(' ');
+    .join(" ");
 
   const renderCard = (meta: GlassZoneDescriptor) => (
     <GlassZoneCard
@@ -324,13 +322,13 @@ export function GlassZoneConfigurator({
     <div
       className={rootClassName}
       data-pmx-zone-configurator="1"
-      data-compact={compact ? '1' : '0'}
+      data-compact={compact ? "1" : "0"}
       aria-disabled={disabled || undefined}
     >
       <div className="pmx-gz-header">
         <div className="pmx-gz-header-text">
           <span className="glass-reg-t">
-            {compact ? '工作台分区独立玻璃' : '工作台 8 分区精细玻璃控制'}
+            {compact ? "工作台分区独立玻璃" : "工作台 8 分区精细玻璃控制"}
           </span>
           {!compact ? (
             <span className="glass-reg-d">
@@ -340,7 +338,9 @@ export function GlassZoneConfigurator({
         </div>
         <div className="pmx-gz-header-actions">
           <span className="ilook-hero-badge" data-pmx-zone-count={String(customizedCount)}>
-            {customizedCount > 0 ? `已独立 ${customizedCount}/${zoneDescriptors.length}` : '全部跟随全局'}
+            {customizedCount > 0
+              ? `已独立 ${customizedCount}/${zoneDescriptors.length}`
+              : "全部跟随全局"}
           </span>
           {customizedCount > 0 ? (
             <button
@@ -380,17 +380,13 @@ export function GlassZoneConfigurator({
                   disabled={disabled}
                   onClick={() => setExpandAllSecondary((prev) => !prev)}
                 >
-                  {expandAllSecondary ? '切回单区' : `展开全部 ${zoneDescriptors.length} 区`}
+                  {expandAllSecondary ? "切回单区" : `展开全部 ${zoneDescriptors.length} 区`}
                 </button>
               </div>
 
               {!expandAllSecondary ? (
                 <>
-                  <div
-                    className="pmx-gz-pill-bar"
-                    role="tablist"
-                    aria-label="其他工作台玻璃分区"
-                  >
+                  <div className="pmx-gz-pill-bar" role="tablist" aria-label="其他工作台玻璃分区">
                     {secondaryDescriptors.map((meta) => {
                       const zState = runtime.zones[meta.id].effectiveMode;
                       const selected = effectiveSecondaryId === meta.id;
@@ -401,7 +397,9 @@ export function GlassZoneConfigurator({
                           role="tab"
                           aria-selected={selected}
                           data-pmx-zone-tab={meta.id}
-                          className={['pmx-gz-pill', selected ? 'on' : ''].filter(Boolean).join(' ')}
+                          className={["pmx-gz-pill", selected ? "on" : ""]
+                            .filter(Boolean)
+                            .join(" ")}
                           disabled={disabled}
                           onClick={() => setActiveSecondaryId(meta.id)}
                         >
@@ -416,9 +414,7 @@ export function GlassZoneConfigurator({
                     .map(renderCard)}
                 </>
               ) : (
-                <div className="pmx-gz-compact-stack">
-                  {secondaryDescriptors.map(renderCard)}
-                </div>
+                <div className="pmx-gz-compact-stack">{secondaryDescriptors.map(renderCard)}</div>
               )}
             </div>
           ) : null}

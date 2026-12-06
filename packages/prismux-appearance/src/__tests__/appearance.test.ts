@@ -1268,8 +1268,9 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     stepReasoningRadiationClock(clock, 180, true, false); // clamped to 50ms
     assert.equal(clock.time, REASONING_RADIATION_MAX_STEP_MS);
     assert.ok(
-      Math.abs(clock.dragAmount - REASONING_RADIATION_MAX_STEP_MS / REASONING_RADIATION_DRAG_RAMP_MS) <
-        1e-9,
+      Math.abs(
+        clock.dragAmount - REASONING_RADIATION_MAX_STEP_MS / REASONING_RADIATION_DRAG_RAMP_MS,
+      ) < 1e-9,
     );
     const waveAfterRamp1 = clock.waveTime;
     const distAfterRamp1 = clock.particleDistance;
@@ -1355,7 +1356,10 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
         false,
       );
     }
-    assert.ok(rectCalls > 150, "radiation canvas should render pixel columns, streaks and drag trails");
+    assert.ok(
+      rectCalls > 150,
+      "radiation canvas should render pixel columns, streaks and drag trails",
+    );
   });
 
   it("exports reasoning slider styles with 9 families, 16-frame steps, light+dark breathe, non-purple DeepSeek dark track, zero prefers-color-scheme, and zero backdrop-filter", () => {
@@ -1990,7 +1994,11 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
           pathLineCount += 1;
         },
         stroke() {
-          strokes.push({ style: currentStroke, lineWidth: currentLineWidth, segments: pathLineCount });
+          strokes.push({
+            style: currentStroke,
+            lineWidth: currentLineWidth,
+            segments: pathLineCount,
+          });
         },
         fill() {
           fills.push({ style: currentFill, vertices: pathLineCount });
@@ -2011,7 +2019,17 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     };
 
     const winterDarkIdle = makeRecordingCanvas();
-    const paintedIdle = drawWinterSnowflakeTrail(winterDarkIdle.ctx, 320, 28, 220, 200, 1200, 64, 0, true);
+    const paintedIdle = drawWinterSnowflakeTrail(
+      winterDarkIdle.ctx,
+      320,
+      28,
+      220,
+      200,
+      1200,
+      64,
+      0,
+      true,
+    );
     assert.ok(paintedIdle >= 5, `Expected >= 5 idle hexagonal snow crystals, got ${paintedIdle}`);
     assert.ok(
       winterDarkIdle.strokes.some((s) => s.segments >= 18),
@@ -2023,7 +2041,17 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     );
 
     const winterDarkDrag = makeRecordingCanvas();
-    const paintedDrag = drawWinterSnowflakeTrail(winterDarkDrag.ctx, 320, 28, 220, 200, 1200, 64, 1, true);
+    const paintedDrag = drawWinterSnowflakeTrail(
+      winterDarkDrag.ctx,
+      320,
+      28,
+      220,
+      200,
+      1200,
+      64,
+      1,
+      true,
+    );
     assert.ok(
       paintedDrag > paintedIdle,
       `Expected extra flurry crystals while dragging (${paintedDrag} vs ${paintedIdle})`,
@@ -2053,7 +2081,11 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
         isDark,
         "deepseek-winter",
       );
-      assert.equal(plainRec.strokes.length, 0, `plain deepseek must not draw snowflake strokes (isDark=${isDark})`);
+      assert.equal(
+        plainRec.strokes.length,
+        0,
+        `plain deepseek must not draw snowflake strokes (isDark=${isDark})`,
+      );
       assert.ok(
         winterRec.strokes.length >= 10,
         `deepseek-winter must draw 6-fold hexagonal crystal strokes (isDark=${isDark})`,
@@ -2063,8 +2095,21 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
     // 5. Supersampled normal-blend snow overlay renders 1:1 6-fold stellar dendrites & star-plates ONLY for deepseek-winter
     for (const isDark of [true, false]) {
       const overlayIdle = makeRecordingCanvas();
-      const idleCount = drawWinterSnowOverlay(overlayIdle.ctx, 332, 56, 226, 206, 1400, 72, 0, isDark);
-      assert.ok(idleCount >= 10, `Expected >= 10 overlay hexagonal snow crystals, got ${idleCount}`);
+      const idleCount = drawWinterSnowOverlay(
+        overlayIdle.ctx,
+        332,
+        56,
+        226,
+        206,
+        1400,
+        72,
+        0,
+        isDark,
+      );
+      assert.ok(
+        idleCount >= 10,
+        `Expected >= 10 overlay hexagonal snow crystals, got ${idleCount}`,
+      );
       assert.ok(
         overlayIdle.strokes.some((s) => s.segments >= 42),
         `Expected ornate 6-arm stellar dendrite crystals with double 60° chevron branches & sub-prongs (isDark=${isDark})`,
@@ -2075,7 +2120,17 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
       );
 
       const overlayDrag = makeRecordingCanvas();
-      const dragCount = drawWinterSnowOverlay(overlayDrag.ctx, 332, 56, 226, 206, 1400, 72, 1, isDark);
+      const dragCount = drawWinterSnowOverlay(
+        overlayDrag.ctx,
+        332,
+        56,
+        226,
+        206,
+        1400,
+        72,
+        1,
+        isDark,
+      );
       assert.ok(
         dragCount > idleCount,
         `Expected blizzard burst crystals while dragging (${dragCount} vs ${idleCount})`,
@@ -2115,7 +2170,10 @@ describe("PrismuxReasoningEffortSlider (dsh-reasoning-effort v1.0.0 model-aware 
         isDark,
         2,
       );
-      assert.ok(paintedSpeed >= 12, `Expected >= 12 speed-line beams/dashes (isDark=${isDark}), got ${paintedSpeed}`);
+      assert.ok(
+        paintedSpeed >= 12,
+        `Expected >= 12 speed-line beams/dashes (isDark=${isDark}), got ${paintedSpeed}`,
+      );
     }
   });
 });
@@ -5600,7 +5658,8 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
         originalBytes: 1_820_000,
         optimizedBytes: 64_000,
         frameCount: 24,
-        inlineGifDataUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+        inlineGifDataUrl:
+          "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
         inlineStaticDataUrl: "data:image/png;base64,iVBORw0KGgo=",
       },
     });
@@ -5634,7 +5693,10 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       ["ThinkingIndicatorCard", fullThinkingHtml],
       ["InlineAppearanceStudio", inlineHtml],
     ] as const) {
-      assert.ok(html.includes('data-pmx-thinking-indicator-section="1"'), `${label} missing section`);
+      assert.ok(
+        html.includes('data-pmx-thinking-indicator-section="1"'),
+        `${label} missing section`,
+      );
       assert.ok(html.includes('data-pmx-thinking-preview-bar="1"'), `${label} missing preview bar`);
       assert.ok(
         html.includes('data-pmx-thinking-preview-phrase="1"'),
@@ -5671,8 +5733,14 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
         html.includes('data-pmx-skip-boot-splash-toggle="1"'),
         `${label} missing auto-skip toggle`,
       );
-      assert.ok(html.includes('aria-checked="true"'), `${label} toggle must reflect skipBootSplash=true`);
-      assert.ok(html.includes('data-pmx-preview-boot-splash="1"'), `${label} missing 5s preview button`);
+      assert.ok(
+        html.includes('aria-checked="true"'),
+        `${label} toggle must reflect skipBootSplash=true`,
+      );
+      assert.ok(
+        html.includes('data-pmx-preview-boot-splash="1"'),
+        `${label} missing 5s preview button`,
+      );
       assert.ok(html.includes("预览开屏演播（5s）"), `${label} missing preview button label`);
     }
 
@@ -5929,7 +5997,10 @@ describe("Light, Dark & Liquid Glass accent color propagation & WCAG contrast", 
       cardsCss,
       /\.pmx-appearance\s+\.pmx-disabled-cross,[\s\S]*?\[data-disabled-cross="true"\][\s\S]*?cursor:\s*not-allowed;/,
     );
-    assert.match(cardsCss, /\.pmx-appearance\s+\.pmx-disabled-cross-badge[\s\S]*?color:\s*#ef4444;/);
+    assert.match(
+      cardsCss,
+      /\.pmx-appearance\s+\.pmx-disabled-cross-badge[\s\S]*?color:\s*#ef4444;/,
+    );
     // Layered non-flat .pmx-switch track + opaque white 3D thumb
     assert.match(
       cardsCss,

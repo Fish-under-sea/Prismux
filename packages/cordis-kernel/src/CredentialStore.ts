@@ -4,7 +4,7 @@ import {
   getCiphers,
   hkdfSync,
   randomBytes,
-  randomUUID
+  randomUUID,
 } from "node:crypto";
 import {
   chmodSync,
@@ -13,7 +13,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  writeFileSync
+  writeFileSync,
 } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import type { PluginCredentialsHandle } from "@prismux/protocol";
@@ -67,7 +67,7 @@ export function validateCredentialPluginId(pluginId: string): string {
     !SAFE_PLUGIN_ID_PATTERN.test(pluginId)
   ) {
     throw new PluginCredentialError(
-      `Invalid or unsafe plugin ID for credential storage: "${pluginId}".`
+      `Invalid or unsafe plugin ID for credential storage: "${pluginId}".`,
     );
   }
   return pluginId;
@@ -118,12 +118,9 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
   getCredentialFilePath(pluginId: string): string {
     const safeId = validateCredentialPluginId(pluginId);
     const resolved = resolve(this.credentialsDir, `${safeId}.enc`);
-    if (
-      dirname(resolved) !== this.credentialsDir ||
-      basename(resolved) !== `${safeId}.enc`
-    ) {
+    if (dirname(resolved) !== this.credentialsDir || basename(resolved) !== `${safeId}.enc`) {
       throw new PluginCredentialError(
-        `Credential file path escaped credentials directory for "${pluginId}".`
+        `Credential file path escaped credentials directory for "${pluginId}".`,
       );
     }
     return resolved;
@@ -137,27 +134,23 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
       get: (key: string): Promise<string | null> => {
         if (typeof key !== "string" || key.length === 0) {
           return Promise.reject(
-            new PluginCredentialError("Credential key must be a non-empty string.")
+            new PluginCredentialError("Credential key must be a non-empty string."),
           );
         }
         return this.enqueue(safeId, () => {
           const map = this.readPluginMap(safeId, filePath);
-          return Object.prototype.hasOwnProperty.call(map, key)
-            ? (map[key] ?? null)
-            : null;
+          return Object.prototype.hasOwnProperty.call(map, key) ? (map[key] ?? null) : null;
         });
       },
 
       set: (key: string, value: string): Promise<void> => {
         if (typeof key !== "string" || key.length === 0) {
           return Promise.reject(
-            new PluginCredentialError("Credential key must be a non-empty string.")
+            new PluginCredentialError("Credential key must be a non-empty string."),
           );
         }
         if (typeof value !== "string") {
-          return Promise.reject(
-            new PluginCredentialError("Credential value must be a string.")
-          );
+          return Promise.reject(new PluginCredentialError("Credential value must be a string."));
         }
         return this.enqueue(safeId, () => {
           const map = this.readPluginMap(safeId, filePath);
@@ -169,7 +162,7 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
       delete: (key: string): Promise<void> => {
         if (typeof key !== "string" || key.length === 0) {
           return Promise.reject(
-            new PluginCredentialError("Credential key must be a non-empty string.")
+            new PluginCredentialError("Credential key must be a non-empty string."),
           );
         }
         return this.enqueue(safeId, () => {
@@ -183,7 +176,7 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
           delete map[key];
           this.writePluginMap(safeId, filePath, map);
         });
-      }
+      },
     };
 
     return Object.freeze(handle);
@@ -192,20 +185,15 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
   /**
    * Decrypts an explicit raw `.enc` buffer using the key and AAD bound solely to `pluginId`.
    */
-  decryptRawForPlugin(
-    pluginId: string,
-    rawBytes: Uint8Array
-  ): Record<string, string> {
+  decryptRawForPlugin(pluginId: string, rawBytes: Uint8Array): Record<string, string> {
     const safeId = validateCredentialPluginId(pluginId);
     const buf = Buffer.isBuffer(rawBytes) ? rawBytes : Buffer.from(rawBytes);
 
     const minBytes =
-      CREDENTIAL_MAGIC_V2.byteLength +
-      CREDENTIAL_IV_BYTES +
-      CREDENTIAL_AUTH_TAG_BYTES;
+      CREDENTIAL_MAGIC_V2.byteLength + CREDENTIAL_IV_BYTES + CREDENTIAL_AUTH_TAG_BYTES;
     if (buf.byteLength < minBytes) {
       throw new PluginCredentialError(
-        `Corrupted credential blob for "${safeId}": payload too short.`
+        `Corrupted credential blob for "${safeId}": payload too short.`,
       );
     }
 
@@ -216,13 +204,13 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
     } else if (magic.equals(CREDENTIAL_MAGIC_V1)) {
       if (!isChaCha20Supported()) {
         throw new PluginCredentialError(
-          `Legacy ChaCha20 credential blob for "${safeId}" cannot be decrypted in this Electron/BoringSSL runtime without re-saving credentials.`
+          `Legacy ChaCha20 credential blob for "${safeId}" cannot be decrypted in this Electron/BoringSSL runtime without re-saving credentials.`,
         );
       }
       cipherAlgorithm = CREDENTIAL_CIPHER_V1;
     } else {
       throw new PluginCredentialError(
-        `Corrupted credential blob for "${safeId}": invalid magic header.`
+        `Corrupted credential blob for "${safeId}": invalid magic header.`,
       );
     }
 
@@ -240,30 +228,24 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
       let plaintext: string;
       if (cipherAlgorithm === CREDENTIAL_CIPHER_V1) {
         const decipher = createDecipheriv(CREDENTIAL_CIPHER_V1, pluginKey, iv, {
-          authTagLength: CREDENTIAL_AUTH_TAG_BYTES
+          authTagLength: CREDENTIAL_AUTH_TAG_BYTES,
         });
         decipher.setAAD(aad, { plaintextLength: ciphertext.byteLength });
         decipher.setAuthTag(authTag);
-        plaintext = Buffer.concat([
-          decipher.update(ciphertext),
-          decipher.final()
-        ]).toString("utf8");
+        plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
       } else {
         const decipher = createDecipheriv(CREDENTIAL_CIPHER_V2, pluginKey, iv, {
-          authTagLength: CREDENTIAL_AUTH_TAG_BYTES
+          authTagLength: CREDENTIAL_AUTH_TAG_BYTES,
         });
         decipher.setAAD(aad);
         decipher.setAuthTag(authTag);
-        plaintext = Buffer.concat([
-          decipher.update(ciphertext),
-          decipher.final()
-        ]).toString("utf8");
+        plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8");
       }
 
       const parsed: unknown = JSON.parse(plaintext);
       if (!isPlainStringRecord(parsed)) {
         throw new PluginCredentialError(
-          `Decrypted credential payload for "${safeId}" is not a string map.`
+          `Decrypted credential payload for "${safeId}" is not a string map.`,
         );
       }
       return { ...parsed };
@@ -273,7 +255,7 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
       }
       const message = error instanceof Error ? error.message : String(error);
       throw new PluginCredentialError(
-        `Failed to decrypt credentials for plugin "${safeId}": ${message}`
+        `Failed to decrypt credentials for plugin "${safeId}": ${message}`,
       );
     } finally {
       pluginKey.fill(0);
@@ -286,29 +268,23 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
       this.masterKey,
       pluginId,
       CREDENTIAL_HKDF_INFO,
-      CREDENTIAL_KEY_BYTES
+      CREDENTIAL_KEY_BYTES,
     );
     return Buffer.from(derived);
   }
 
-  private encryptMapForPlugin(
-    pluginId: string,
-    map: Record<string, string>
-  ): Buffer {
+  private encryptMapForPlugin(pluginId: string, map: Record<string, string>): Buffer {
     const pluginKey = this.derivePluginKey(pluginId);
     try {
       const iv = randomBytes(CREDENTIAL_IV_BYTES);
       const plaintext = Buffer.from(JSON.stringify(map), "utf8");
       const aad = Buffer.from(`${CREDENTIAL_HKDF_INFO}:${pluginId}`, "utf8");
       const cipher = createCipheriv(CREDENTIAL_CIPHER_V2, pluginKey, iv, {
-        authTagLength: CREDENTIAL_AUTH_TAG_BYTES
+        authTagLength: CREDENTIAL_AUTH_TAG_BYTES,
       });
       cipher.setAAD(aad);
 
-      const ciphertext = Buffer.concat([
-        cipher.update(plaintext),
-        cipher.final()
-      ]);
+      const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
       const authTag = cipher.getAuthTag();
 
       return Buffer.concat([CREDENTIAL_MAGIC_V2, iv, authTag, ciphertext]);
@@ -317,10 +293,7 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
     }
   }
 
-  private readPluginMap(
-    pluginId: string,
-    filePath: string
-  ): Record<string, string> {
+  private readPluginMap(pluginId: string, filePath: string): Record<string, string> {
     if (!existsSync(filePath)) {
       return {};
     }
@@ -328,16 +301,12 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
     return this.decryptRawForPlugin(pluginId, raw);
   }
 
-  private writePluginMap(
-    pluginId: string,
-    filePath: string,
-    map: Record<string, string>
-  ): void {
+  private writePluginMap(pluginId: string, filePath: string, map: Record<string, string>): void {
     mkdirSync(this.credentialsDir, { recursive: true, mode: 0o700 });
     const encrypted = this.encryptMapForPlugin(pluginId, map);
     const tempPath = resolve(
       this.credentialsDir,
-      `.${pluginId}.enc.tmp-${process.pid}-${randomUUID()}`
+      `.${pluginId}.enc.tmp-${process.pid}-${randomUUID()}`,
     );
 
     try {
@@ -355,11 +324,11 @@ export class EncryptedPluginCredentialStore implements PluginCredentialStore {
     const previous = this.pluginQueues.get(pluginId) ?? Promise.resolve();
     const run = previous.then(
       () => task(),
-      () => task()
+      () => task(),
     );
     const settled = run.then(
       () => undefined,
-      () => undefined
+      () => undefined,
     );
     this.pluginQueues.set(pluginId, settled);
     void settled.finally(() => {

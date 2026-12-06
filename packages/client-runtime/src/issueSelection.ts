@@ -1,4 +1,8 @@
-import type { IssueAssigneeCandidate, IssueDetail, IssueLabelCandidate } from "@prismux/core-contracts";
+import type {
+  IssueAssigneeCandidate,
+  IssueDetail,
+  IssueLabelCandidate,
+} from "@prismux/core-contracts";
 
 import { selectionChanges, type SelectionDraft } from "./pullRequestSelection.ts";
 

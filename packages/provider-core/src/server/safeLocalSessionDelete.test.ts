@@ -112,8 +112,10 @@ describe("safeLocalSessionDelete", () => {
     expect(deleteCodexLocalSession(home, "COM1").deleted).toBe(false);
     expect(deleteCodexLocalSession(home, "thr:ads").deleted).toBe(false);
     expect(
-      deletePiLocalSession([NodePath.join(home, "sessions")], NodePath.join(home, "sessions", "CON.jsonl"))
-        .deleted,
+      deletePiLocalSession(
+        [NodePath.join(home, "sessions")],
+        NodePath.join(home, "sessions", "CON.jsonl"),
+      ).deleted,
     ).toBe(false);
     expect(
       deletePiLocalSession(

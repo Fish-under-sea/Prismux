@@ -46,8 +46,8 @@ describe("resolveModelShortName", () => {
     [{ name: "Claude Opus 5.5", shortName: "opus-5.5" }, "claudeAgent", "Opus 5.5"],
     [{ name: "Claude Opus 5.5", shortName: "Opus" }, "claudeAgent", "Opus"],
   ] as const)("normalizes %j for driver %s -> %s", (model, driver, expected) => {
-    expect(
-      resolveModelShortName(model, driver ? ProviderDriverKind.make(driver) : null),
-    ).toBe(expected);
+    expect(resolveModelShortName(model, driver ? ProviderDriverKind.make(driver) : null)).toBe(
+      expected,
+    );
   });
 });

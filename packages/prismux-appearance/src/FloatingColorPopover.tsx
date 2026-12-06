@@ -7,17 +7,10 @@ import {
   type ChangeEvent,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-} from 'react';
-import { createPortal } from 'react-dom';
-import { DEFAULT_QUICK_SWATCHES } from './types.js';
-import {
-  clampNumber,
-  hexToRgb,
-  hsvToRgb,
-  normalizeHex,
-  rgbToHex,
-  rgbToHsv,
-} from './colorUtils.js';
+} from "react";
+import { createPortal } from "react-dom";
+import { DEFAULT_QUICK_SWATCHES } from "./types.js";
+import { clampNumber, hexToRgb, hsvToRgb, normalizeHex, rgbToHex, rgbToHsv } from "./colorUtils.js";
 
 export interface FloatingColorPopoverProps {
   open: boolean;
@@ -52,7 +45,7 @@ interface InternalColorState {
 }
 
 function createColorState(hexInput: string): InternalColorState {
-  const hex = normalizeHex(hexInput, true) || '#5e9bff';
+  const hex = normalizeHex(hexInput, true) || "#5e9bff";
   const rgb = hexToRgb(hex);
   const hsv = rgbToHsv(rgb.r, rgb.g, rgb.b);
   return { ...hsv, ...rgb, hex };
@@ -61,11 +54,11 @@ function createColorState(hexInput: string): InternalColorState {
 export function FloatingColorPopover({
   open,
   value,
-  fallbackColor = '#5e9bff',
+  fallbackColor = "#5e9bff",
   anchorEl = null,
   anchorPoint = null,
-  title = '选择颜色',
-  clearLabel = '清空',
+  title = "选择颜色",
+  clearLabel = "清空",
   allowClear = true,
   swatches = DEFAULT_QUICK_SWATCHES,
   onChange,
@@ -77,9 +70,9 @@ export function FloatingColorPopover({
   const popRef = useRef<HTMLDivElement | null>(null);
   const svRef = useRef<HTMLDivElement | null>(null);
   const hueRef = useRef<HTMLDivElement | null>(null);
-  const draggingKindRef = useRef<'sv' | 'hue' | null>(null);
+  const draggingKindRef = useRef<"sv" | "hue" | null>(null);
 
-  const effectiveSeed = normalizeHex(value, true) || normalizeHex(fallbackColor, true) || '#5e9bff';
+  const effectiveSeed = normalizeHex(value, true) || normalizeHex(fallbackColor, true) || "#5e9bff";
   const [color, setColor] = useState<InternalColorState>(() => createColorState(effectiveSeed));
   const [hexDraft, setHexDraft] = useState<string>(color.hex);
   const [hexFocused, setHexFocused] = useState(false);
@@ -100,7 +93,7 @@ export function FloatingColorPopover({
   }, [effectiveSeed, hexFocused, open]);
 
   const updatePosition = useCallback(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === "undefined") return;
     const pop = popRef.current;
     const popW = pop?.offsetWidth || 244;
     const popH = pop?.offsetHeight || 320;
@@ -109,7 +102,9 @@ export function FloatingColorPopover({
     const margin = 12;
 
     const host =
-      portalContainer && portalContainer !== document.body && portalContainer !== document.documentElement
+      portalContainer &&
+      portalContainer !== document.body &&
+      portalContainer !== document.documentElement
         ? portalContainer
         : null;
     const hostRect = host ? host.getBoundingClientRect() : null;
@@ -164,7 +159,7 @@ export function FloatingColorPopover({
 
   // Outside click, Escape key, resize & external scroll handling (mandate §1.4: never close on inner scroll!).
   useEffect(() => {
-    if (!open || typeof window === 'undefined') return;
+    if (!open || typeof window === "undefined") return;
 
     const handlePointerDownOutside = (e: PointerEvent) => {
       const target = e.target as Node | null;
@@ -175,7 +170,7 @@ export function FloatingColorPopover({
     };
 
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
         onClose();
@@ -189,15 +184,15 @@ export function FloatingColorPopover({
       updatePosition();
     };
 
-    window.addEventListener('pointerdown', handlePointerDownOutside, true);
-    window.addEventListener('keydown', handleKeyDown, true);
-    window.addEventListener('resize', handleScrollOrResize, { passive: true });
-    window.addEventListener('scroll', handleScrollOrResize, { capture: true, passive: true });
+    window.addEventListener("pointerdown", handlePointerDownOutside, true);
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("resize", handleScrollOrResize, { passive: true });
+    window.addEventListener("scroll", handleScrollOrResize, { capture: true, passive: true });
     return () => {
-      window.removeEventListener('pointerdown', handlePointerDownOutside, true);
-      window.removeEventListener('keydown', handleKeyDown, true);
-      window.removeEventListener('resize', handleScrollOrResize);
-      window.removeEventListener('scroll', handleScrollOrResize, true);
+      window.removeEventListener("pointerdown", handlePointerDownOutside, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
     };
   }, [anchorEl, onClose, open, updatePosition]);
 
@@ -239,7 +234,7 @@ export function FloatingColorPopover({
   const onSvPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    draggingKindRef.current = 'sv';
+    draggingKindRef.current = "sv";
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -249,13 +244,13 @@ export function FloatingColorPopover({
   };
 
   const onSvPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (draggingKindRef.current !== 'sv') return;
+    if (draggingKindRef.current !== "sv") return;
     e.preventDefault();
     handleSvPoint(e.clientX, e.clientY, false);
   };
 
   const onSvPointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (draggingKindRef.current !== 'sv') return;
+    if (draggingKindRef.current !== "sv") return;
     draggingKindRef.current = null;
     try {
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
@@ -270,7 +265,7 @@ export function FloatingColorPopover({
   const onHuePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    draggingKindRef.current = 'hue';
+    draggingKindRef.current = "hue";
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -280,13 +275,13 @@ export function FloatingColorPopover({
   };
 
   const onHuePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (draggingKindRef.current !== 'hue') return;
+    if (draggingKindRef.current !== "hue") return;
     e.preventDefault();
     handleHuePoint(e.clientX, false);
   };
 
   const onHuePointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (draggingKindRef.current !== 'hue') return;
+    if (draggingKindRef.current !== "hue") return;
     draggingKindRef.current = null;
     try {
       if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
@@ -298,11 +293,11 @@ export function FloatingColorPopover({
     handleHuePoint(e.clientX, true);
   };
 
-  const handleRgbChange = (channel: 'r' | 'g' | 'b', raw: string, commit: boolean) => {
-    const num = clampNumber(Number.parseInt(raw.replace(/[^\d]/g, ''), 10) || 0, 0, 255);
-    const nextR = channel === 'r' ? num : color.r;
-    const nextG = channel === 'g' ? num : color.g;
-    const nextB = channel === 'b' ? num : color.b;
+  const handleRgbChange = (channel: "r" | "g" | "b", raw: string, commit: boolean) => {
+    const num = clampNumber(Number.parseInt(raw.replace(/[^\d]/g, ""), 10) || 0, 0, 255);
+    const nextR = channel === "r" ? num : color.r;
+    const nextG = channel === "g" ? num : color.g;
+    const nextB = channel === "b" ? num : color.b;
     const hex = rgbToHex(nextR, nextG, nextB);
     const hsv = rgbToHsv(nextR, nextG, nextB);
     const nextH = hsv.s > 0 && hsv.v > 0 ? hsv.h : color.h;
@@ -339,7 +334,7 @@ export function FloatingColorPopover({
   };
 
   const handleHexKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
+    if (e.key === "Enter") {
       e.preventDefault();
       commitHexDraft();
     }
@@ -367,7 +362,7 @@ export function FloatingColorPopover({
       ref={popRef}
       role="dialog"
       aria-label={title}
-      className={['pmx-cp-popover', 'cp-popover', className ?? ''].filter(Boolean).join(' ')}
+      className={["pmx-cp-popover", "cp-popover", className ?? ""].filter(Boolean).join(" ")}
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
@@ -440,7 +435,7 @@ export function FloatingColorPopover({
                 key={clean}
                 type="button"
                 role="listitem"
-                className={`cp-swatch${active ? ' on' : ''}`}
+                className={`cp-swatch${active ? " on" : ""}`}
                 style={{ backgroundColor: clean }}
                 title={clean}
                 aria-label={`选择颜色 ${clean}`}
@@ -454,7 +449,7 @@ export function FloatingColorPopover({
 
       {/* RGB 0-255 Inputs */}
       <div className="cp-rgb-row">
-        {(['r', 'g', 'b'] as const).map((ch) => (
+        {(["r", "g", "b"] as const).map((ch) => (
           <label key={ch} className="cp-rgb-field">
             <span>{ch.toUpperCase()}</span>
             <input
@@ -510,7 +505,6 @@ export function FloatingColorPopover({
     </div>
   );
 
-  const target =
-    portalContainer ?? (typeof document !== 'undefined' ? document.body : null);
+  const target = portalContainer ?? (typeof document !== "undefined" ? document.body : null);
   return target ? createPortal(popoverNode, target) : popoverNode;
 }

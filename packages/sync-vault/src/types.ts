@@ -6,7 +6,7 @@ export const DEFAULT_METADATA_TIMEOUT_MS = 30_000 as const;
 export type SyncChannelKind = "webdav" | "s3" | "github";
 
 export type SecretResolver = (
-  secretRef: string
+  secretRef: string,
 ) => string | undefined | Promise<string | undefined>;
 
 export interface WebDavSyncConfig {
@@ -81,7 +81,7 @@ export const DEFAULT_SYNC_DOMAIN_MATRIX: SyncDomainMatrix = {
   commandsAndMcp: { upload: true, download: true },
   plugins: { upload: true, download: true },
   appearancePresets: { upload: true, download: true },
-  usageLedger: { upload: true, download: true }
+  usageLedger: { upload: true, download: true },
 };
 
 export interface MachineScopedEntry {
@@ -114,7 +114,7 @@ export interface SyncVaultStatus {
 
 export function assertDistinctBackupPassphrase(
   passphrase: string,
-  remoteSecrets: readonly string[]
+  remoteSecrets: readonly string[],
 ): void {
   if (passphrase.length === 0) {
     throw new Error("Backup encryption passphrase must not be empty.");
@@ -122,7 +122,7 @@ export function assertDistinctBackupPassphrase(
   for (const secret of remoteSecrets) {
     if (secret.length > 0 && passphrase === secret) {
       throw new Error(
-        "Backup encryption passphrase must not match any S3 Secret Access Key or WebDAV password."
+        "Backup encryption passphrase must not match any S3 Secret Access Key or WebDAV password.",
       );
     }
   }

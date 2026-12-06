@@ -186,8 +186,7 @@ export function sanitizeAcpReasoningDescriptor<T extends ProviderOptionDescripto
     return descriptor;
   }
   const isReasoning =
-    descriptor.role === "reasoning" ||
-    REASONING_OPTION_DESCRIPTOR_IDS.has(descriptor.id.trim());
+    descriptor.role === "reasoning" || REASONING_OPTION_DESCRIPTOR_IDS.has(descriptor.id.trim());
   if (!isReasoning || descriptor.options.length === 0) {
     return descriptor;
   }
@@ -597,36 +596,36 @@ export type AcpRegistryConfigurationProbe<Requirements = never> = (
   input: AcpRegistryConfigurationProbeInput,
 ) => Effect.Effect<AcpRegistryConfigurationProbeResult, AcpRegistryOperationError, Requirements>;
 
-export const isolateDeepSeekProbeHistory = Effect.fn("AcpRegistryProbe.isolateDeepSeekProbeHistory")(
-  function* (commandPath: string, spawn: AcpSessionRuntime.AcpSpawnInput) {
-    if (!isDeepSeekHarnessSpawn(commandPath || spawn.command, spawn.args)) return spawn;
+export const isolateDeepSeekProbeHistory = Effect.fn(
+  "AcpRegistryProbe.isolateDeepSeekProbeHistory",
+)(function* (commandPath: string, spawn: AcpSessionRuntime.AcpSpawnInput) {
+  if (!isDeepSeekHarnessSpawn(commandPath || spawn.command, spawn.args)) return spawn;
 
-    const argumentSeparator = spawn.args.indexOf("--");
-    const launcherArgs =
-      argumentSeparator === -1 ? spawn.args : spawn.args.slice(0, argumentSeparator);
-    const cliArgs = launcherArgs.slice(findDeepSeekCliArgStart(launcherArgs));
-    const usesAcpProfile =
-      cliArgs[0] === "acp" ||
-      cliArgs.includes("--profile=acp") ||
-      cliArgs.some((arg, index) => arg === "--profile" && cliArgs[index + 1] === "acp");
-    if (!usesAcpProfile) return spawn;
+  const argumentSeparator = spawn.args.indexOf("--");
+  const launcherArgs =
+    argumentSeparator === -1 ? spawn.args : spawn.args.slice(0, argumentSeparator);
+  const cliArgs = launcherArgs.slice(findDeepSeekCliArgStart(launcherArgs));
+  const usesAcpProfile =
+    cliArgs[0] === "acp" ||
+    cliArgs.includes("--profile=acp") ||
+    cliArgs.some((arg, index) => arg === "--profile" && cliArgs[index + 1] === "acp");
+  if (!usesAcpProfile) return spawn;
 
-    // DeepSeek persists session/new before any prompt and does not advertise session/delete.
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-dsh-acp-probe-" });
-    const patchPath = path.join(directory, "probe.json");
-    const patch = yield* encodeJson([
-      { id: "session-persistence-jsonl", config: { root: path.join(directory, "sessions") } },
-      { id: "session-projection-cache", disabled: true },
-    ]);
-    yield* fs.writeFileString(patchPath, patch);
-    return {
-      ...spawn,
-      args: [...launcherArgs, "--patch", patchPath, ...spawn.args.slice(launcherArgs.length)],
-    };
-  },
-);
+  // DeepSeek persists session/new before any prompt and does not advertise session/delete.
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "prismux-dsh-acp-probe-" });
+  const patchPath = path.join(directory, "probe.json");
+  const patch = yield* encodeJson([
+    { id: "session-persistence-jsonl", config: { root: path.join(directory, "sessions") } },
+    { id: "session-projection-cache", disabled: true },
+  ]);
+  yield* fs.writeFileString(patchPath, patch);
+  return {
+    ...spawn,
+    args: [...launcherArgs, "--patch", patchPath, ...spawn.args.slice(launcherArgs.length)],
+  };
+});
 
 export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeConfiguration")(
   function* (
@@ -675,34 +674,36 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       );
       const acpSessionRuntime = yield* loadAcpSessionRuntime();
       const runtimeContext = yield* Layer.build(
-        acpSessionRuntime.layer({
-          spawn,
-          cwd: input.cwd,
-          clientCapabilities: {
-            auth: { terminal: Option.isSome(pty) },
-            elicitation: { url: {} },
-            fs: { readTextFile: false, writeTextFile: false },
-            terminal: false,
-          },
-          clientInfo: { name: "prismux-provider-test", version: "0.0.0" },
-          authenticateOnAuthRequired: false,
-          onInitialized: (initializeResult) =>
-            Ref.set(
-              authMethodsRef,
-              normalizeAcpRegistryAuthMethods(initializeResult.authMethods, {
-                command: resolved.spawn.command,
-                args: resolved.spawn.args,
-              }),
-            ),
-          ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
-        }).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
-              Layer.succeed(SecureRandom.SecureRandom, random),
+        acpSessionRuntime
+          .layer({
+            spawn,
+            cwd: input.cwd,
+            clientCapabilities: {
+              auth: { terminal: Option.isSome(pty) },
+              elicitation: { url: {} },
+              fs: { readTextFile: false, writeTextFile: false },
+              terminal: false,
+            },
+            clientInfo: { name: "prismux-provider-test", version: "0.0.0" },
+            authenticateOnAuthRequired: false,
+            onInitialized: (initializeResult) =>
+              Ref.set(
+                authMethodsRef,
+                normalizeAcpRegistryAuthMethods(initializeResult.authMethods, {
+                  command: resolved.spawn.command,
+                  args: resolved.spawn.args,
+                }),
+              ),
+            ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
+          })
+          .pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+                Layer.succeed(SecureRandom.SecureRandom, random),
+              ),
             ),
           ),
-        ),
       );
       const runtime = yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(
         Effect.provide(runtimeContext),
@@ -748,8 +749,7 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
         const update = notification.update;
         if (update.sessionUpdate === "available_commands_update") {
           const normalized = normalizeAcpRegistryCommands(update.availableCommands);
-          const hasEntries =
-            normalized.slashCommands.length > 0 || normalized.skills.length > 0;
+          const hasEntries = normalized.slashCommands.length > 0 || normalized.skills.length > 0;
           return Ref.set(commandsRef, normalized).pipe(
             Effect.andThen(
               hasEntries
@@ -882,8 +882,10 @@ export const probeAcpRegistryConfiguration = Effect.fn("AcpRegistryProbe.probeCo
       const rawCommands = yield* Ref.get(commandsRef);
       const platform = yield* HostProcess.Platform;
       const isDsh =
-        isDeepSeekHarnessSpawn(input.settings.commandPath || resolved.spawn.command, resolved.spawn.args) ||
-        isDeepSeekHarnessAgentInfo(started.initializeResult);
+        isDeepSeekHarnessSpawn(
+          input.settings.commandPath || resolved.spawn.command,
+          resolved.spawn.args,
+        ) || isDeepSeekHarnessAgentInfo(started.initializeResult);
       const commands = isDsh
         ? augmentDshAvailableCommands(rawCommands, {
             cwd: input.cwd,
@@ -963,26 +965,28 @@ const makeAcpRegistryManagementRuntime = Effect.fn("AcpRegistryProbe.makeManagem
       .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError));
     const acpSessionRuntime = yield* loadAcpSessionRuntime();
     const runtimeContext = yield* Layer.build(
-      acpSessionRuntime.layer({
-        spawn: resolved.spawn,
-        cwd: input.cwd,
-        clientCapabilities: {
-          auth: { terminal: false },
-          elicitation: { url: {} },
-          fs: { readTextFile: false, writeTextFile: false },
-          terminal: false,
-        },
-        clientInfo: { name: "prismux-session-manager", version: "0.0.0" },
-        authenticateOnAuthRequired: false,
-        ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
-      }).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
-            Layer.succeed(SecureRandom.SecureRandom, random),
+      acpSessionRuntime
+        .layer({
+          spawn: resolved.spawn,
+          cwd: input.cwd,
+          clientCapabilities: {
+            auth: { terminal: false },
+            elicitation: { url: {} },
+            fs: { readTextFile: false, writeTextFile: false },
+            terminal: false,
+          },
+          clientInfo: { name: "prismux-session-manager", version: "0.0.0" },
+          authenticateOnAuthRequired: false,
+          ...(input.settings.authMethodId ? { authMethodId: input.settings.authMethodId } : {}),
+        })
+        .pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+              Layer.succeed(SecureRandom.SecureRandom, random),
+            ),
           ),
         ),
-      ),
     );
     const runtime = yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(
       Effect.provide(runtimeContext),

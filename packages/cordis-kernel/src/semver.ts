@@ -35,12 +35,7 @@ const PARTIAL_SEMVER_RE =
 const NON_NEGATIVE_INT_RE = /^(0|[1-9]\d*)$/;
 
 function isWildcardSegment(segment: string | undefined): boolean {
-  return (
-    segment === undefined ||
-    segment === "*" ||
-    segment === "x" ||
-    segment === "X"
-  );
+  return segment === undefined || segment === "*" || segment === "x" || segment === "X";
 }
 
 function parseNumericSegment(segment: string): number | null {
@@ -52,7 +47,7 @@ function parseNumericSegment(segment: string): number | null {
 }
 
 function parsePrereleaseIdentifiers(
-  rawPre: string | undefined
+  rawPre: string | undefined,
 ): readonly (number | string)[] | null {
   if (rawPre === undefined) {
     return [];
@@ -93,11 +88,7 @@ export function parseSemver(input: string): ParsedSemver | null {
   const majorStr = match[1];
   const minorStr = match[2];
   const patchStr = match[3];
-  if (
-    majorStr === undefined ||
-    minorStr === undefined ||
-    patchStr === undefined
-  ) {
+  if (majorStr === undefined || minorStr === undefined || patchStr === undefined) {
     return null;
   }
 
@@ -124,7 +115,7 @@ export function parseSemver(input: string): ParsedSemver | null {
     patch,
     prerelease,
     build,
-    raw: trimmed
+    raw: trimmed,
   };
 }
 
@@ -185,10 +176,7 @@ function compareParsedSemver(a: ParsedSemver, b: ParsedSemver): number {
 /**
  * Compares two SemVer 2.0 strings (`-1`, `0`, `1`). Build metadata is ignored per spec.
  */
-export function compareSemver(
-  a: string | ParsedSemver,
-  b: string | ParsedSemver
-): number {
+export function compareSemver(a: string | ParsedSemver, b: string | ParsedSemver): number {
   const parsedA = typeof a === "string" ? parseSemver(a) : a;
   const parsedB = typeof b === "string" ? parseSemver(b) : b;
   if (parsedA === null) {
@@ -212,7 +200,7 @@ function makeVersion(
   major: number,
   minor: number,
   patch: number,
-  prerelease: readonly (number | string)[] = []
+  prerelease: readonly (number | string)[] = [],
 ): ParsedSemver {
   const preStr = prerelease.length > 0 ? `-${prerelease.join(".")}` : "";
   return {
@@ -221,7 +209,7 @@ function makeVersion(
     patch,
     prerelease,
     build: [],
-    raw: `${major}.${minor}.${patch}${preStr}`
+    raw: `${major}.${minor}.${patch}${preStr}`,
   };
 }
 
@@ -289,7 +277,7 @@ function parsePartialVersion(raw: string): PartialVersion | null {
     minor,
     patch,
     prerelease,
-    hasPrerelease: rawPre !== undefined
+    hasPrerelease: rawPre !== undefined,
   };
 }
 
@@ -299,8 +287,8 @@ function expandCaret(pv: PartialVersion): PrimitiveComparator[] {
       {
         op: ">=",
         version: makeVersion(0, 0, 0),
-        allowPrereleaseOnTuple: false
-      }
+        allowPrereleaseOnTuple: false,
+      },
     ];
   }
   if (pv.minor === null) {
@@ -309,31 +297,29 @@ function expandCaret(pv: PartialVersion): PrimitiveComparator[] {
       {
         op: ">=",
         version: makeVersion(pv.major, 0, 0),
-        allowPrereleaseOnTuple: false
+        allowPrereleaseOnTuple: false,
       },
       {
         op: "<",
         version: makeVersion(upperMajor, 0, 0, [0]),
-        allowPrereleaseOnTuple: false
-      }
+        allowPrereleaseOnTuple: false,
+      },
     ];
   }
   if (pv.patch === null) {
     const upper =
-      pv.major === 0
-        ? makeVersion(0, pv.minor + 1, 0, [0])
-        : makeVersion(pv.major + 1, 0, 0, [0]);
+      pv.major === 0 ? makeVersion(0, pv.minor + 1, 0, [0]) : makeVersion(pv.major + 1, 0, 0, [0]);
     return [
       {
         op: ">=",
         version: makeVersion(pv.major, pv.minor, 0),
-        allowPrereleaseOnTuple: false
+        allowPrereleaseOnTuple: false,
       },
       {
         op: "<",
         version: upper,
-        allowPrereleaseOnTuple: false
-      }
+        allowPrereleaseOnTuple: false,
+      },
     ];
   }
 
@@ -350,13 +336,13 @@ function expandCaret(pv: PartialVersion): PrimitiveComparator[] {
     {
       op: ">=",
       version: makeVersion(pv.major, pv.minor, pv.patch, pv.prerelease),
-      allowPrereleaseOnTuple: pv.hasPrerelease
+      allowPrereleaseOnTuple: pv.hasPrerelease,
     },
     {
       op: "<",
       version: upper,
-      allowPrereleaseOnTuple: false
-    }
+      allowPrereleaseOnTuple: false,
+    },
   ];
 }
 
@@ -366,8 +352,8 @@ function expandTilde(pv: PartialVersion): PrimitiveComparator[] {
       {
         op: ">=",
         version: makeVersion(0, 0, 0),
-        allowPrereleaseOnTuple: false
-      }
+        allowPrereleaseOnTuple: false,
+      },
     ];
   }
   if (pv.minor === null) {
@@ -375,13 +361,13 @@ function expandTilde(pv: PartialVersion): PrimitiveComparator[] {
       {
         op: ">=",
         version: makeVersion(pv.major, 0, 0),
-        allowPrereleaseOnTuple: false
+        allowPrereleaseOnTuple: false,
       },
       {
         op: "<",
         version: makeVersion(pv.major + 1, 0, 0, [0]),
-        allowPrereleaseOnTuple: false
-      }
+        allowPrereleaseOnTuple: false,
+      },
     ];
   }
   if (pv.patch === null) {
@@ -389,13 +375,13 @@ function expandTilde(pv: PartialVersion): PrimitiveComparator[] {
       {
         op: ">=",
         version: makeVersion(pv.major, pv.minor, 0),
-        allowPrereleaseOnTuple: false
+        allowPrereleaseOnTuple: false,
       },
       {
         op: "<",
         version: makeVersion(pv.major, pv.minor + 1, 0, [0]),
-        allowPrereleaseOnTuple: false
-      }
+        allowPrereleaseOnTuple: false,
+      },
     ];
   }
 
@@ -403,19 +389,19 @@ function expandTilde(pv: PartialVersion): PrimitiveComparator[] {
     {
       op: ">=",
       version: makeVersion(pv.major, pv.minor, pv.patch, pv.prerelease),
-      allowPrereleaseOnTuple: pv.hasPrerelease
+      allowPrereleaseOnTuple: pv.hasPrerelease,
     },
     {
       op: "<",
       version: makeVersion(pv.major, pv.minor + 1, 0, [0]),
-      allowPrereleaseOnTuple: false
-    }
+      allowPrereleaseOnTuple: false,
+    },
   ];
 }
 
 function expandPrimitiveOrWildcard(
   op: ComparatorOperator | "",
-  pv: PartialVersion
+  pv: PartialVersion,
 ): PrimitiveComparator[] | null {
   if (pv.major === null) {
     if (op === "" || op === "=" || op === ">=") {
@@ -423,8 +409,8 @@ function expandPrimitiveOrWildcard(
         {
           op: ">=",
           version: makeVersion(0, 0, 0),
-          allowPrereleaseOnTuple: false
-        }
+          allowPrereleaseOnTuple: false,
+        },
       ];
     }
     if (op === "<=") {
@@ -432,8 +418,8 @@ function expandPrimitiveOrWildcard(
         {
           op: ">=",
           version: makeVersion(0, 0, 0),
-          allowPrereleaseOnTuple: false
-        }
+          allowPrereleaseOnTuple: false,
+        },
       ];
     }
     if (op === ">" || op === "<") {
@@ -442,8 +428,8 @@ function expandPrimitiveOrWildcard(
         {
           op: "<",
           version: makeVersion(0, 0, 0, [0]),
-          allowPrereleaseOnTuple: false
-        }
+          allowPrereleaseOnTuple: false,
+        },
       ];
     }
     return null;
@@ -456,8 +442,8 @@ function expandPrimitiveOrWildcard(
       {
         op: resolvedOp,
         version: makeVersion(pv.major, pv.minor!, pv.patch!, pv.prerelease),
-        allowPrereleaseOnTuple: pv.hasPrerelease
-      }
+        allowPrereleaseOnTuple: pv.hasPrerelease,
+      },
     ];
   }
 
@@ -468,26 +454,26 @@ function expandPrimitiveOrWildcard(
         {
           op: ">=",
           version: makeVersion(pv.major, 0, 0),
-          allowPrereleaseOnTuple: false
+          allowPrereleaseOnTuple: false,
         },
         {
           op: "<",
           version: makeVersion(pv.major + 1, 0, 0, [0]),
-          allowPrereleaseOnTuple: false
-        }
+          allowPrereleaseOnTuple: false,
+        },
       ];
     }
     return [
       {
         op: ">=",
         version: makeVersion(pv.major, pv.minor, 0),
-        allowPrereleaseOnTuple: false
+        allowPrereleaseOnTuple: false,
       },
       {
         op: "<",
         version: makeVersion(pv.major, pv.minor + 1, 0, [0]),
-        allowPrereleaseOnTuple: false
-      }
+        allowPrereleaseOnTuple: false,
+      },
     ];
   }
 
@@ -496,8 +482,8 @@ function expandPrimitiveOrWildcard(
       {
         op: ">=",
         version: makeVersion(pv.major, pv.minor ?? 0, 0),
-        allowPrereleaseOnTuple: false
-      }
+        allowPrereleaseOnTuple: false,
+      },
     ];
   }
 
@@ -510,8 +496,8 @@ function expandPrimitiveOrWildcard(
       {
         op: ">=",
         version: target,
-        allowPrereleaseOnTuple: false
-      }
+        allowPrereleaseOnTuple: false,
+      },
     ];
   }
 
@@ -520,8 +506,8 @@ function expandPrimitiveOrWildcard(
       {
         op: "<",
         version: makeVersion(pv.major, pv.minor ?? 0, 0, [0]),
-        allowPrereleaseOnTuple: false
-      }
+        allowPrereleaseOnTuple: false,
+      },
     ];
   }
 
@@ -534,15 +520,12 @@ function expandPrimitiveOrWildcard(
     {
       op: "<",
       version: upper,
-      allowPrereleaseOnTuple: false
-    }
+      allowPrereleaseOnTuple: false,
+    },
   ];
 }
 
-function parseHyphenBounds(
-  leftRaw: string,
-  rightRaw: string
-): PrimitiveComparator[] | null {
+function parseHyphenBounds(leftRaw: string, rightRaw: string): PrimitiveComparator[] | null {
   const left = parsePartialVersion(leftRaw);
   const right = parsePartialVersion(rightRaw);
   if (left === null || right === null) {
@@ -554,18 +537,13 @@ function parseHyphenBounds(
     comparators.push({
       op: ">=",
       version: makeVersion(0, 0, 0),
-      allowPrereleaseOnTuple: false
+      allowPrereleaseOnTuple: false,
     });
   } else {
     comparators.push({
       op: ">=",
-      version: makeVersion(
-        left.major,
-        left.minor ?? 0,
-        left.patch ?? 0,
-        left.prerelease
-      ),
-      allowPrereleaseOnTuple: left.hasPrerelease
+      version: makeVersion(left.major, left.minor ?? 0, left.patch ?? 0, left.prerelease),
+      allowPrereleaseOnTuple: left.hasPrerelease,
     });
   }
 
@@ -574,24 +552,19 @@ function parseHyphenBounds(
       comparators.push({
         op: "<",
         version: makeVersion(right.major + 1, 0, 0, [0]),
-        allowPrereleaseOnTuple: false
+        allowPrereleaseOnTuple: false,
       });
     } else if (right.patch === null) {
       comparators.push({
         op: "<",
         version: makeVersion(right.major, right.minor + 1, 0, [0]),
-        allowPrereleaseOnTuple: false
+        allowPrereleaseOnTuple: false,
       });
     } else {
       comparators.push({
         op: "<=",
-        version: makeVersion(
-          right.major,
-          right.minor,
-          right.patch,
-          right.prerelease
-        ),
-        allowPrereleaseOnTuple: right.hasPrerelease
+        version: makeVersion(right.major, right.minor, right.patch, right.prerelease),
+        allowPrereleaseOnTuple: right.hasPrerelease,
       });
     }
   }
@@ -659,10 +632,8 @@ function parseComparatorSet(branchRaw: string): ComparatorSet | null {
 }
 
 export function validateSemverRange(
-  range: string
-):
-  | { valid: true; sets: readonly ComparatorSet[] }
-  | { valid: false; reason: string } {
+  range: string,
+): { valid: true; sets: readonly ComparatorSet[] } | { valid: false; reason: string } {
   if (typeof range !== "string" || range.trim().length === 0) {
     return { valid: false, reason: "SemVer range must be a non-empty string." };
   }
@@ -674,7 +645,7 @@ export function validateSemverRange(
     if (parsedSet === null) {
       return {
         valid: false,
-        reason: `Invalid SemVer range syntax: "${range}".`
+        reason: `Invalid SemVer range syntax: "${range}".`,
       };
     }
     sets.push(parsedSet);
@@ -687,10 +658,7 @@ export function isValidSemverRange(range: string): boolean {
   return validateSemverRange(range).valid;
 }
 
-function matchesPrimitiveComparator(
-  version: ParsedSemver,
-  comp: PrimitiveComparator
-): boolean {
+function matchesPrimitiveComparator(version: ParsedSemver, comp: PrimitiveComparator): boolean {
   const cmp = compareParsedSemver(version, comp.version);
   switch (comp.op) {
     case "=":
@@ -709,7 +677,7 @@ function matchesPrimitiveComparator(
 function matchesComparatorSet(
   version: ParsedSemver,
   set: ComparatorSet,
-  options?: { includePrerelease?: boolean }
+  options?: { includePrerelease?: boolean },
 ): boolean {
   for (const comp of set) {
     if (!matchesPrimitiveComparator(version, comp)) {
@@ -723,7 +691,7 @@ function matchesComparatorSet(
         comp.allowPrereleaseOnTuple &&
         comp.version.major === version.major &&
         comp.version.minor === version.minor &&
-        comp.version.patch === version.patch
+        comp.version.patch === version.patch,
     );
     if (hasMatchingTuplePrerelease) {
       return true;
@@ -737,7 +705,7 @@ function matchesComparatorSet(
         !comp.allowPrereleaseOnTuple &&
         comp.version.major === version.major &&
         comp.version.minor === version.minor &&
-        comp.version.patch === version.patch
+        comp.version.patch === version.patch,
     );
     if (isBlockedByExclusiveUpperBound) {
       return false;
@@ -750,9 +718,7 @@ function matchesComparatorSet(
     // Allow prerelease versions across subsequent patch/minor tuples when a lower bound
     // explicitly opted into prereleases (e.g. `>=0.1.0-0 <2.0.0` matching `0.1.2-preview.2`).
     const hasLowerBoundPrereleaseOptIn = set.some(
-      (comp) =>
-        comp.allowPrereleaseOnTuple &&
-        (comp.op === ">=" || comp.op === ">")
+      (comp) => comp.allowPrereleaseOnTuple && (comp.op === ">=" || comp.op === ">"),
     );
     if (!hasLowerBoundPrereleaseOptIn) {
       return false;
@@ -769,7 +735,7 @@ function matchesComparatorSet(
 export function satisfiesSemverRange(
   version: string,
   range: string,
-  options?: { includePrerelease?: boolean }
+  options?: { includePrerelease?: boolean },
 ): boolean {
   const parsedVersion = parseSemver(version);
   if (parsedVersion === null) {
@@ -779,9 +745,7 @@ export function satisfiesSemverRange(
   if (!parsedRange.valid) {
     return false;
   }
-  return parsedRange.sets.some((set) =>
-    matchesComparatorSet(parsedVersion, set, options)
-  );
+  return parsedRange.sets.some((set) => matchesComparatorSet(parsedVersion, set, options));
 }
 
 /**
@@ -790,10 +754,9 @@ export function satisfiesSemverRange(
  */
 export function checkTopLevelEngineCompatibility(
   engines: Partial<PluginPackageEngines> | undefined,
-  hostVersion: string
+  hostVersion: string,
 ): EngineCompatibilityResult {
-  const rawPrismux =
-    typeof engines === "object" && engines !== null ? engines.prismux : undefined;
+  const rawPrismux = typeof engines === "object" && engines !== null ? engines.prismux : undefined;
   const requiredRange = typeof rawPrismux === "string" ? rawPrismux.trim() : "";
 
   if (requiredRange.length === 0) {
@@ -802,7 +765,7 @@ export function checkTopLevelEngineCompatibility(
       requiredRange,
       hostVersion,
       reason:
-        "Missing required top-level engines.prismux range (peerDependencies fallback is forbidden)."
+        "Missing required top-level engines.prismux range (peerDependencies fallback is forbidden).",
     };
   }
 
@@ -812,7 +775,7 @@ export function checkTopLevelEngineCompatibility(
       compatible: false,
       requiredRange,
       hostVersion,
-      reason: `Invalid host SemVer 2.0 version: "${hostVersion}".`
+      reason: `Invalid host SemVer 2.0 version: "${hostVersion}".`,
     };
   }
 
@@ -822,7 +785,7 @@ export function checkTopLevelEngineCompatibility(
       compatible: false,
       requiredRange,
       hostVersion,
-      reason: validatedRange.reason
+      reason: validatedRange.reason,
     };
   }
 
@@ -830,21 +793,21 @@ export function checkTopLevelEngineCompatibility(
     validatedRange.sets.some((set) => matchesComparatorSet(parsedHost, set)) ||
     (parsedHost.prerelease.length > 0 &&
       validatedRange.sets.some((set) =>
-        matchesComparatorSet(parsedHost, set, { includePrerelease: true })
+        matchesComparatorSet(parsedHost, set, { includePrerelease: true }),
       ));
   if (!matched) {
     return {
       compatible: false,
       requiredRange,
       hostVersion,
-      reason: `Host version ${hostVersion} does not satisfy top-level engines.prismux "${requiredRange}".`
+      reason: `Host version ${hostVersion} does not satisfy top-level engines.prismux "${requiredRange}".`,
     };
   }
 
   return {
     compatible: true,
     requiredRange,
-    hostVersion
+    hostVersion,
   };
 }
 
@@ -860,7 +823,7 @@ export interface PackageMetadataForEngineCheck {
  */
 export function checkPackageEngineCompatibility(
   packageJson: PackageMetadataForEngineCheck | undefined,
-  hostVersion: string
+  hostVersion: string,
 ): EngineCompatibilityResult {
   if (typeof packageJson !== "object" || packageJson === null) {
     return checkTopLevelEngineCompatibility(undefined, hostVersion);
@@ -884,7 +847,7 @@ export function checkPackageEngineCompatibility(
     return {
       ...result,
       reason:
-        "Missing required top-level engines.prismux range; peerDependencies cannot be used as fallback."
+        "Missing required top-level engines.prismux range; peerDependencies cannot be used as fallback.",
     };
   }
 

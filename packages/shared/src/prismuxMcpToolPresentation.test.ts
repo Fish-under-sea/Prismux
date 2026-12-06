@@ -26,9 +26,7 @@ describe("formatPrismuxMcpToolDisplayName", () => {
     expect(formatPrismuxMcpToolDisplayName("prismux.prismux_thread_send")).toBe(
       "prismux.prismux_thread_send",
     );
-    expect(formatPrismuxMcpToolDisplayName("t3-code.delegate_task")).toBe(
-      "prismux.delegate_task",
-    );
+    expect(formatPrismuxMcpToolDisplayName("t3-code.delegate_task")).toBe("prismux.delegate_task");
     // Unrelated external MCP servers stay untouched.
     expect(formatPrismuxMcpToolDisplayName("mcp__github__create_issue")).toBe(
       "mcp__github__create_issue",
@@ -70,9 +68,12 @@ describe("resolvePrismuxMcpToolPresentation", () => {
 
   it("matches OpenCode 2's per-thread server names, whose thread ids hold underscores", () => {
     expect(
-      resolvePrismuxMcpToolPresentation("t3-code-thread_opencode2-adapter_delegate_task")?.displayName,
+      resolvePrismuxMcpToolPresentation("t3-code-thread_opencode2-adapter_delegate_task")
+        ?.displayName,
     ).toBe("Delegate a child task");
-    expect(resolvePrismuxMcpToolPresentation("t3-code-thread_opencode2-adapter_not_a_tool")).toBeNull();
+    expect(
+      resolvePrismuxMcpToolPresentation("t3-code-thread_opencode2-adapter_not_a_tool"),
+    ).toBeNull();
   });
 });
 
@@ -81,9 +82,9 @@ describe("resolvePrismuxMcpToolDefinition", () => {
     expect(
       resolvePrismuxMcpToolDefinition("mcp__prismux__preview_act", { action: "type" })?.labels,
     ).toEqual(resolvePrismuxMcpToolDefinition("preview_type")?.labels);
-    expect(resolvePrismuxMcpToolDefinition("prismux_thread_transfer", { action: "fork" })?.displayName).toBe(
-      resolvePrismuxMcpToolDefinition("prismux_thread_fork")?.displayName,
-    );
+    expect(
+      resolvePrismuxMcpToolDefinition("prismux_thread_transfer", { action: "fork" })?.displayName,
+    ).toBe(resolvePrismuxMcpToolDefinition("prismux_thread_fork")?.displayName);
     expect(resolvePrismuxMcpToolDefinition("preview_act", { action: "unknown" })?.labels[2]).toBe(
       "Used",
     );
@@ -99,12 +100,16 @@ describe("resolvePrismuxMcpSummaryAction", () => {
     expect(resolvePrismuxMcpSummaryAction("prismux_thread_transfer", { action: "status" })).toBe(
       "thread-transfers",
     );
-    expect(resolvePrismuxMcpSummaryAction("prismux_thread_configure", {})).toBe("thread-configuration");
+    expect(resolvePrismuxMcpSummaryAction("prismux_thread_configure", {})).toBe(
+      "thread-configuration",
+    );
     expect(resolvePrismuxMcpSummaryAction("schedule_task", { scheduledTaskId: "task-1" })).toBe(
       "schedule-update",
     );
     expect(resolvePrismuxMcpSummaryAction("delegate_task", { task: "x" })).toBe("delegate");
-    expect(resolvePrismuxMcpSummaryAction("prismux.prismux_memory_search", {})).toBe("memory-search");
+    expect(resolvePrismuxMcpSummaryAction("prismux.prismux_memory_search", {})).toBe(
+      "memory-search",
+    );
     expect(resolvePrismuxMcpSummaryAction("prismux_memory_save", {})).toBe("memory-save");
     expect(resolvePrismuxMcpSummaryAction("prismux_memory_forget", {})).toBe("memory-forget");
     expect(resolvePrismuxMcpSummaryAction("prismux_memory_context", {})).toBe("memory-context");

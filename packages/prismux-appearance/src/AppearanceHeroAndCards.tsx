@@ -972,7 +972,9 @@ export function ThemePaletteCard({
         <div className="ilook-typo-row">
           <div className="grow">
             <div className="ilook-typo-lbl">输入光标颜色</div>
-            <div className="glass-reg-d">默认跟随强调色，也可打开浮窗调色盘自定义输入框光标颜色。</div>
+            <div className="glass-reg-d">
+              默认跟随强调色，也可打开浮窗调色盘自定义输入框光标颜色。
+            </div>
           </div>
           <div className="winaccent-mode">
             <button
@@ -1145,7 +1147,9 @@ export function UiColorsCard({
         <div className="ilook-typo-row">
           <div className="grow">
             <div className="ilook-typo-lbl">输入光标颜色</div>
-            <div className="glass-reg-d">默认跟随强调色，也可打开浮窗调色盘自定义输入框光标颜色。</div>
+            <div className="glass-reg-d">
+              默认跟随强调色，也可打开浮窗调色盘自定义输入框光标颜色。
+            </div>
           </div>
           <div className="winaccent-mode">
             <button
@@ -1603,7 +1607,9 @@ export function TypographyCard({
             <div className="ilook-typo-row">
               <div className="grow">
                 <div className="ilook-typo-lbl">输入光标颜色</div>
-                <div className="glass-reg-d">默认跟随强调色，也可打开浮窗调色盘自定义输入框光标颜色。</div>
+                <div className="glass-reg-d">
+                  默认跟随强调色，也可打开浮窗调色盘自定义输入框光标颜色。
+                </div>
               </div>
               <div className="winaccent-mode">
                 <button

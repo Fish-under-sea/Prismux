@@ -10,13 +10,13 @@
  * (Copyright (c) 2026 HanaAyane, MIT). Pure host visual layer (0 LLM token overhead).
  */
 
-import { useCallback, useEffect, useId, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useId, useState, type CSSProperties } from "react";
 import {
   DEFAULT_REASONING_SLIDER_CONFIG,
   type AppearanceConfig,
   type ReasoningSliderConfig,
-} from './types.js';
-import { normalizeReasoningSliderConfig } from './glassEngine.js';
+} from "./types.js";
+import { normalizeReasoningSliderConfig } from "./glassEngine.js";
 import {
   getCachedReasoningRunnerSprite,
   loadAllReasoningRunnerSprites,
@@ -27,9 +27,9 @@ import {
   type DeepSeekDefaultRunner,
   type ReasoningModelFamily,
   type ReasoningRunnerPreference,
-} from './reasoningEffort/modelThemeMeta.js';
-import type { ReasoningRunnerId } from './reasoningEffort/runnerSprites.js';
-import { PrismuxReasoningEffortSlider } from './reasoningEffort/PrismuxReasoningEffortSlider.js';
+} from "./reasoningEffort/modelThemeMeta.js";
+import type { ReasoningRunnerId } from "./reasoningEffort/runnerSprites.js";
+import { PrismuxReasoningEffortSlider } from "./reasoningEffort/PrismuxReasoningEffortSlider.js";
 
 export interface ReasoningSliderCardProps {
   readonly config: AppearanceConfig;
@@ -41,19 +41,19 @@ export interface ReasoningSliderCardProps {
   readonly className?: string | undefined;
 }
 
-const PREVIEW_SAMPLE_STOPS = ['low', 'medium', 'high'] as const;
-const ORB_SIZE_DISABLED_REASON = '当前为普通光球模式，人物大小不适用';
+const PREVIEW_SAMPLE_STOPS = ["low", "medium", "high"] as const;
+const ORB_SIZE_DISABLED_REASON = "当前为普通光球模式，人物大小不适用";
 
 function resolveBadgeLabel(slider: ReasoningSliderConfig): string {
-  if (slider.preference === 'off') {
-    return '普通光球';
+  if (slider.preference === "off") {
+    return "普通光球";
   }
   const deepseekDefault = normalizeDeepSeekDefaultRunner(slider.deepseekDefaultRunner);
   const name =
-    slider.preference === 'auto'
-      ? deepseekDefault === 'deepseek-winter'
-        ? '跟随模型 · 冬装'
-        : '跟随模型'
+    slider.preference === "auto"
+      ? deepseekDefault === "deepseek-winter"
+        ? "跟随模型 · 冬装"
+        : "跟随模型"
       : (REASONING_RUNNER_DESCRIPTORS.find((item) => item.id === slider.preference)?.labelZh ??
         slider.preference);
   return `${name} · ${slider.runnerSizePercent}%`;
@@ -62,7 +62,7 @@ function resolveBadgeLabel(slider: ReasoningSliderConfig): string {
 export function ReasoningSliderCard({
   config,
   onChange,
-  activeModelFamily = 'deepseek',
+  activeModelFamily = "deepseek",
   compact = false,
   className,
 }: ReasoningSliderCardProps) {
@@ -71,7 +71,7 @@ export function ReasoningSliderCard({
     DEFAULT_REASONING_SLIDER_CONFIG,
   );
   const deepseekDefaultRunner = normalizeDeepSeekDefaultRunner(sliderConfig.deepseekDefaultRunner);
-  const [previewLevel, setPreviewLevel] = useState<string>('medium');
+  const [previewLevel, setPreviewLevel] = useState<string>("medium");
   const [sprites, setSprites] = useState<Partial<Record<ReasoningRunnerId, string>>>(() => {
     const initial: Partial<Record<ReasoningRunnerId, string>> = {};
     for (const item of REASONING_RUNNER_DESCRIPTORS) {
@@ -145,8 +145,8 @@ export function ReasoningSliderCard({
     });
   }, [config, onChange]);
 
-  const isPlainOrb = sliderConfig.preference === 'off';
-  const isFollowModel = sliderConfig.preference === 'auto';
+  const isPlainOrb = sliderConfig.preference === "off";
+  const isFollowModel = sliderConfig.preference === "auto";
   const isDefault =
     sliderConfig.preference === DEFAULT_REASONING_SLIDER_CONFIG.preference &&
     sliderConfig.runnerSizePercent === DEFAULT_REASONING_SLIDER_CONFIG.runnerSizePercent &&
@@ -162,15 +162,20 @@ export function ReasoningSliderCard({
           <div className="pmx-rs-preview-copy">
             <span className="pmx-rs-preview-title">实时试拖预览</span>
             <span id={previewHintId} className="pmx-rs-preview-hint">
-              在此拖动仅用于预览 16 帧加速、高速气流尾迹 / 冬装雪花与缩放效果，不会改动当前会话的推理强度。
+              在此拖动仅用于预览 16 帧加速、高速气流尾迹 /
+              冬装雪花与缩放效果，不会改动当前会话的推理强度。
             </span>
           </div>
           <button
             type="button"
             className="pbtn sm"
             disabled={isDefault}
-            aria-disabled={isDefault ? 'true' : undefined}
-            aria-label={isDefault ? '恢复默认配置（当前已是跟随模型 · 100%）' : '恢复默认配置（跟随模型 · 100%）'}
+            aria-disabled={isDefault ? "true" : undefined}
+            aria-label={
+              isDefault
+                ? "恢复默认配置（当前已是跟随模型 · 100%）"
+                : "恢复默认配置（跟随模型 · 100%）"
+            }
             data-pmx-reasoning-slider-reset="1"
             onClick={handleReset}
           >
@@ -179,9 +184,9 @@ export function ReasoningSliderCard({
         </div>
 
         <label
-          className={['pmx-gz-slider-row', 'pmx-rs-size-row', isPlainOrb ? 'is-disabled' : '']
+          className={["pmx-gz-slider-row", "pmx-rs-size-row", isPlainOrb ? "is-disabled" : ""]
             .filter(Boolean)
-            .join(' ')}
+            .join(" ")}
           htmlFor={sizeInputId}
         >
           <span className="pmx-gz-slider-lbl">人物大小</span>
@@ -194,9 +199,9 @@ export function ReasoningSliderCard({
             step={REASONING_RUNNER_SIZE_LIMITS.step}
             value={sliderConfig.runnerSizePercent}
             disabled={isPlainOrb}
-            aria-disabled={isPlainOrb ? 'true' : undefined}
+            aria-disabled={isPlainOrb ? "true" : undefined}
             aria-valuetext={`${sliderConfig.runnerSizePercent}%`}
-            aria-label={isPlainOrb ? `人物大小（${ORB_SIZE_DISABLED_REASON}）` : '人物大小'}
+            aria-label={isPlainOrb ? `人物大小（${ORB_SIZE_DISABLED_REASON}）` : "人物大小"}
             data-pmx-reasoning-size-slider="1"
             onChange={(event) => handleSizeChange(Number(event.currentTarget.value))}
           />
@@ -231,14 +236,16 @@ export function ReasoningSliderCard({
       <fieldset className="pmx-rs-picker" aria-describedby={pickerDescId}>
         <legend className="pmx-rs-picker-legend">滑块形象与轨道主题</legend>
         <p id={pickerDescId} className="pmx-rs-picker-desc">
-          「跟随模型」自动识别 9 大模型家族；手动固定角色后，其形象、轨道与拖尾配色将应用于全部模型（纯宿主渲染，0 Token 开销）。
+          「跟随模型」自动识别 9
+          大模型家族；手动固定角色后，其形象、轨道与拖尾配色将应用于全部模型（纯宿主渲染，0 Token
+          开销）。
         </p>
 
         <div className="pmx-rs-mode-row" role="radiogroup" aria-label="滑块外观模式">
           {(
             [
-              { id: 'auto', title: '跟随模型', note: '按模型自动匹配 9 大家族' },
-              { id: 'off', title: '普通滑块', note: '简洁发光圆球 + 家族轨道' },
+              { id: "auto", title: "跟随模型", note: "按模型自动匹配 9 大家族" },
+              { id: "off", title: "普通滑块", note: "简洁发光圆球 + 家族轨道" },
             ] as const
           ).map((modeOption) => {
             const checked = sliderConfig.preference === modeOption.id;
@@ -263,41 +270,37 @@ export function ReasoningSliderCard({
 
         {/* DeepSeek Default Outfit Switcher (Ordinary vs Winter Snowflake) */}
         <div
-          className={[
-            'pmx-rs-deepseek-default',
-            isFollowModel ? 'is-active' : 'is-standby',
-          ].join(' ')}
+          className={["pmx-rs-deepseek-default", isFollowModel ? "is-active" : "is-standby"].join(
+            " ",
+          )}
           data-pmx-deepseek-default-section="1"
         >
           <div className="pmx-rs-deepseek-default-copy">
             <div className="pmx-rs-deepseek-default-title-row">
               <span className="pmx-rs-deepseek-default-title">DeepSeek 默认形象</span>
               <span className="pmx-rs-deepseek-default-tag">
-                {isFollowModel ? '跟随模型已生效' : '切回「跟随模型」时生效'}
+                {isFollowModel ? "跟随模型已生效" : "切回「跟随模型」时生效"}
               </span>
             </div>
             <span className="pmx-rs-deepseek-default-note">
-              命中 DeepSeek 系列模型时，默认启用普通大肥鱼（海蓝音速尾迹），也可切换为冬装大肥鱼（六角晶体飘雪）；其余未适配模型默认使用冬装大肥鱼。
+              命中 DeepSeek
+              系列模型时，默认启用普通大肥鱼（海蓝音速尾迹），也可切换为冬装大肥鱼（六角晶体飘雪）；其余未适配模型默认使用冬装大肥鱼。
             </span>
           </div>
-          <div
-            className="pmx-rs-deepseek-pills"
-            role="radiogroup"
-            aria-label="DeepSeek 默认形象"
-          >
+          <div className="pmx-rs-deepseek-pills" role="radiogroup" aria-label="DeepSeek 默认形象">
             {(
               [
-                { id: 'deepseek', label: '普通 · 大肥鱼' },
-                { id: 'deepseek-winter', label: '冬装 · 六角飘雪' },
+                { id: "deepseek", label: "普通 · 大肥鱼" },
+                { id: "deepseek-winter", label: "冬装 · 六角飘雪" },
               ] as const
             ).map((opt) => {
               const selected = deepseekDefaultRunner === opt.id;
               return (
                 <label
                   key={opt.id}
-                  className={['pmx-rs-deepseek-pill', selected ? 'is-selected' : '']
+                  className={["pmx-rs-deepseek-pill", selected ? "is-selected" : ""]
                     .filter(Boolean)
-                    .join(' ')}
+                    .join(" ")}
                 >
                   <input
                     type="radio"
@@ -319,7 +322,7 @@ export function ReasoningSliderCard({
             const checked = sliderConfig.preference === runner.id;
             const isDeepSeekDefaultBadge =
               isFollowModel &&
-              (runner.id === 'deepseek' || runner.id === 'deepseek-winter') &&
+              (runner.id === "deepseek" || runner.id === "deepseek-winter") &&
               runner.id === deepseekDefaultRunner;
             const spriteUri = sprites[runner.id];
             const thumbStyle = spriteUri
@@ -366,9 +369,9 @@ export function ReasoningSliderCard({
   if (compact) {
     return (
       <section
-        className={['pmx-inline-section', 'pmx-rs-card', 'is-compact', className ?? '']
+        className={["pmx-inline-section", "pmx-rs-card", "is-compact", className ?? ""]
           .filter(Boolean)
-          .join(' ')}
+          .join(" ")}
         data-pmx-reasoning-slider-section="1"
       >
         <div className="pmx-inline-section__head">
@@ -382,16 +385,17 @@ export function ReasoningSliderCard({
 
   return (
     <section
-      className={['pmx-appearance', 'ilook-sec-card', 'pmx-rs-card', className ?? '']
+      className={["pmx-appearance", "ilook-sec-card", "pmx-rs-card", className ?? ""]
         .filter(Boolean)
-        .join(' ')}
+        .join(" ")}
       data-pmx-reasoning-slider-section="1"
     >
       <div className="ilook-hero-head">
         <div className="ilook-box-head">
           <span className="ilook-box-title">思考强度滑块（Reasoning Effort Slider）</span>
           <span className="ilook-box-note">
-            自定义 9 大模型家族、10 款 16 帧奔跑小人形象与 50%–125% 人物缩放，并可实时试拖体验流光拖尾。
+            自定义 9 大模型家族、10 款 16 帧奔跑小人形象与 50%–125%
+            人物缩放，并可实时试拖体验流光拖尾。
           </span>
         </div>
         <span className="ilook-hero-badge" data-pmx-reasoning-slider-badge="1">

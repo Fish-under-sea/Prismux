@@ -9,9 +9,7 @@ export const MCP_TOOL_EXPOSURE_HEADER = "prismux-tool-exposure";
 export const MCP_TOOL_EXPOSURE_ENV = "PRISMUX_MCP_TOOL_EXPOSURE";
 export type McpToolExposureMode = "full" | "deferred" | "gateway";
 
-export function parseMcpToolExposureMode(
-  raw: string | undefined,
-): McpToolExposureMode | undefined {
+export function parseMcpToolExposureMode(raw: string | undefined): McpToolExposureMode | undefined {
   const normalized = raw?.trim().toLowerCase();
   if (normalized === "full" || normalized === "deferred" || normalized === "gateway") {
     return normalized;

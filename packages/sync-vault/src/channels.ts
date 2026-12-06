@@ -3,19 +3,16 @@ import { Readable } from "node:stream";
 import {
   readStreamWithStallWatchdog,
   requestWithStallWatchdog,
-  type WatchdogHttpResponse
+  type WatchdogHttpResponse,
 } from "./stallWatchdog.js";
 import type {
   ConditionalWriteResult,
   GitHubSyncConfig,
   S3SyncConfig,
   SecretResolver,
-  WebDavSyncConfig
+  WebDavSyncConfig,
 } from "./types.js";
-import {
-  DEFAULT_METADATA_TIMEOUT_MS,
-  DEFAULT_STALL_TIMEOUT_MS
-} from "./types.js";
+import { DEFAULT_METADATA_TIMEOUT_MS, DEFAULT_STALL_TIMEOUT_MS } from "./types.js";
 
 export interface ChannelRuntimeOptions {
   resolveSecret?: SecretResolver;
@@ -109,9 +106,7 @@ export class SyncHttpError extends Error {
   }
 }
 
-export function normalizeEtag(
-  raw: string | string[] | undefined | null
-): string | null {
+export function normalizeEtag(raw: string | string[] | undefined | null): string | null {
   if (raw === undefined || raw === null) return null;
   const first = Array.isArray(raw) ? raw[0] : raw;
   if (!first) return null;
@@ -143,7 +138,7 @@ function hmacSha256(key: Buffer | string, data: string): Buffer {
 function awsUriEncode(value: string, encodeSlash = true): string {
   const encoded = encodeURIComponent(value).replace(
     /[!'()*]/g,
-    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
   );
   return encodeSlash ? encoded : encoded.replace(/%2F/g, "/");
 }
@@ -171,7 +166,7 @@ function decodeSafe(segment: string): string {
 async function resolveConfiguredSecret(
   inlineSecret: string | undefined,
   secretRef: string | undefined,
-  resolver: SecretResolver | undefined
+  resolver: SecretResolver | undefined,
 ): Promise<string> {
   if (inlineSecret !== undefined && inlineSecret.length > 0) {
     return inlineSecret;
@@ -188,7 +183,7 @@ async function resolveConfiguredSecret(
 function extractXmlTag(xml: string, localTag: string): string | undefined {
   const regex = new RegExp(
     `<(?:[a-zA-Z0-9_-]+:)?${localTag}\\b[^>]*>([\\s\\S]*?)<\\/(?:[a-zA-Z0-9_-]+:)?${localTag}>`,
-    "i"
+    "i",
   );
   const match = regex.exec(xml);
   return match?.[1]?.trim();
@@ -206,15 +201,12 @@ function parseWebDavPropfindXml(xml: string): WebDavEntry[] {
     const rawEtag = extractXmlTag(block, "getetag");
     const rawLen = extractXmlTag(block, "getcontentlength");
     const lastModified = extractXmlTag(block, "getlastmodified");
-    const contentLength =
-      rawLen !== undefined && /^\d+$/.test(rawLen)
-        ? Number(rawLen)
-        : undefined;
+    const contentLength = rawLen !== undefined && /^\d+$/.test(rawLen) ? Number(rawLen) : undefined;
     entries.push({
       href,
       etag: normalizeEtag(rawEtag),
       contentLength,
-      lastModified
+      lastModified,
     });
   }
   return entries;
@@ -232,16 +224,15 @@ async function executeConditionalPutWithHeadFallback(params: {
   if (res.statusCode >= 200 && res.statusCode < 300) {
     return {
       etag: normalizeEtag(res.headers.etag),
-      conflictDetected: false
+      conflictDetected: false,
     };
   }
 
   if (res.statusCode === 412 || res.statusCode === 409) {
-    const currentEtag =
-      normalizeEtag(res.headers.etag) ?? (await params.headCheck()).etag;
+    const currentEtag = normalizeEtag(res.headers.etag) ?? (await params.headCheck()).etag;
     return {
       etag: currentEtag,
-      conflictDetected: true
+      conflictDetected: true,
     };
   }
 
@@ -251,14 +242,13 @@ async function executeConditionalPutWithHeadFallback(params: {
     const matched =
       params.expectedEtag === null
         ? !headInfo.exists
-        : headInfo.exists &&
-          normalizeEtag(headInfo.etag) === normalizeEtag(params.expectedEtag);
+        : headInfo.exists && normalizeEtag(headInfo.etag) === normalizeEtag(params.expectedEtag);
 
     if (!matched) {
       return {
         etag: headInfo.etag,
         conflictDetected: true,
-        degradedToHead: true
+        degradedToHead: true,
       };
     }
 
@@ -267,32 +257,31 @@ async function executeConditionalPutWithHeadFallback(params: {
       return {
         etag: normalizeEtag(fallbackRes.headers.etag),
         conflictDetected: false,
-        degradedToHead: true
+        degradedToHead: true,
       };
     }
 
     if (fallbackRes.statusCode === 412 || fallbackRes.statusCode === 409) {
       const currentEtag =
-        normalizeEtag(fallbackRes.headers.etag) ??
-        (await params.headCheck()).etag;
+        normalizeEtag(fallbackRes.headers.etag) ?? (await params.headCheck()).etag;
       return {
         etag: currentEtag,
         conflictDetected: true,
-        degradedToHead: true
+        degradedToHead: true,
       };
     }
 
     throw new SyncHttpError(
       fallbackRes.statusCode,
       `${params.channelLabel} degraded PUT failed with HTTP ${fallbackRes.statusCode}`,
-      fallbackRes.body.toString("utf8")
+      fallbackRes.body.toString("utf8"),
     );
   }
 
   throw new SyncHttpError(
     res.statusCode,
     `${params.channelLabel} PUT failed with HTTP ${res.statusCode}`,
-    res.body.toString("utf8")
+    res.body.toString("utf8"),
   );
 }
 
@@ -313,18 +302,12 @@ export class WebDavSyncChannel {
   }
 
   private getStallTimeoutMs(): number {
-    return (
-      this.config.stallTimeoutMs ??
-      this.options.stallTimeoutMs ??
-      DEFAULT_STALL_TIMEOUT_MS
-    );
+    return this.config.stallTimeoutMs ?? this.options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   }
 
   private getMetadataTimeoutMs(): number {
     return (
-      this.config.metadataTimeoutMs ??
-      this.options.metadataTimeoutMs ??
-      DEFAULT_METADATA_TIMEOUT_MS
+      this.config.metadataTimeoutMs ?? this.options.metadataTimeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS
     );
   }
 
@@ -332,28 +315,21 @@ export class WebDavSyncChannel {
     const password = await resolveConfiguredSecret(
       this.config.password,
       this.config.passwordRef,
-      this.options.resolveSecret
+      this.options.resolveSecret,
     );
-    const token = Buffer.from(`${this.config.username}:${password}`, "utf8").toString(
-      "base64"
-    );
+    const token = Buffer.from(`${this.config.username}:${password}`, "utf8").toString("base64");
     return `Basic ${token}`;
   }
 
   private targetUrl(remotePath?: string): URL {
     return joinUrlPath(
       this.config.endpointUrl,
-      remotePath ?? this.config.remotePath ?? "prismux-sync.prismux-backup"
+      remotePath ?? this.config.remotePath ?? "prismux-sync.prismux-backup",
     );
   }
 
-  async propfind(
-    remotePath?: string,
-    depth: "0" | "1" = "1"
-  ): Promise<WebDavEntry[]> {
-    const url = remotePath
-      ? this.targetUrl(remotePath)
-      : new URL(this.config.endpointUrl);
+  async propfind(remotePath?: string, depth: "0" | "1" = "1"): Promise<WebDavEntry[]> {
+    const url = remotePath ? this.targetUrl(remotePath) : new URL(this.config.endpointUrl);
     const auth = await this.getAuthHeader();
     const res = await requestWithStallWatchdog({
       url,
@@ -364,16 +340,16 @@ export class WebDavSyncChannel {
       headers: {
         Authorization: auth,
         Depth: depth,
-        "Content-Type": "application/xml; charset=utf-8"
+        "Content-Type": "application/xml; charset=utf-8",
       },
-      body: `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>`
+      body: `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:getetag/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>`,
     });
 
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw new SyncHttpError(
         res.statusCode,
         `WebDAV PROPFIND failed with HTTP ${res.statusCode}`,
-        res.body.toString("utf8")
+        res.body.toString("utf8"),
       );
     }
 
@@ -390,30 +366,25 @@ export class WebDavSyncChannel {
       metadataTimeoutMs: this.getMetadataTimeoutMs(),
       rejectUnauthorized: !this.config.allowSelfSignedTls,
       headers: {
-        Authorization: auth
-      }
+        Authorization: auth,
+      },
     });
 
     if (res.statusCode === 404) {
       return { exists: false, etag: null };
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw new SyncHttpError(
-        res.statusCode,
-        `WebDAV HEAD failed with HTTP ${res.statusCode}`
-      );
+      throw new SyncHttpError(res.statusCode, `WebDAV HEAD failed with HTTP ${res.statusCode}`);
     }
 
     const lenHeader = res.headers["content-length"];
     const contentLength =
-      typeof lenHeader === "string" && /^\d+$/.test(lenHeader)
-        ? Number(lenHeader)
-        : undefined;
+      typeof lenHeader === "string" && /^\d+$/.test(lenHeader) ? Number(lenHeader) : undefined;
 
     return {
       exists: true,
       etag: normalizeEtag(res.headers.etag),
-      contentLength
+      contentLength,
     };
   }
 
@@ -426,28 +397,28 @@ export class WebDavSyncChannel {
       stallTimeoutMs: this.getStallTimeoutMs(),
       rejectUnauthorized: !this.config.allowSelfSignedTls,
       headers: {
-        Authorization: auth
-      }
+        Authorization: auth,
+      },
     });
 
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw new SyncHttpError(
         res.statusCode,
         `WebDAV GET failed with HTTP ${res.statusCode}`,
-        res.body.toString("utf8")
+        res.body.toString("utf8"),
       );
     }
 
     return {
       data: res.body,
-      etag: normalizeEtag(res.headers.etag)
+      etag: normalizeEtag(res.headers.etag),
     };
   }
 
   async uploadConditional(
     data: Buffer | Uint8Array | Readable,
     expectedEtag: string | null,
-    remotePath?: string
+    remotePath?: string,
   ): Promise<ConditionalWriteResult> {
     const url = this.targetUrl(remotePath);
     const auth = await this.getAuthHeader();
@@ -459,7 +430,7 @@ export class WebDavSyncChannel {
 
     const conditionalHeaders: Record<string, string> = {
       Authorization: auth,
-      "Content-Type": "application/octet-stream"
+      "Content-Type": "application/octet-stream",
     };
     if (expectedEtag !== null) {
       conditionalHeaders["If-Match"] = formatIfMatchHeader(expectedEtag);
@@ -478,7 +449,7 @@ export class WebDavSyncChannel {
           stallTimeoutMs: this.getStallTimeoutMs(),
           rejectUnauthorized: !this.config.allowSelfSignedTls,
           headers: conditionalHeaders,
-          body: payload
+          body: payload,
         }),
       sendUnconditionalPut: () =>
         requestWithStallWatchdog({
@@ -488,10 +459,10 @@ export class WebDavSyncChannel {
           rejectUnauthorized: !this.config.allowSelfSignedTls,
           headers: {
             Authorization: auth,
-            "Content-Type": "application/octet-stream"
+            "Content-Type": "application/octet-stream",
           },
-          body: payload
-        })
+          body: payload,
+        }),
     });
   }
 }
@@ -549,19 +520,9 @@ export function signS3Request(params: {
     queryPairs.push([awsUriEncode(key, true), awsUriEncode(value, true)]);
   });
   queryPairs.sort((a, b) =>
-    a[0] === b[0]
-      ? a[1] < b[1]
-        ? -1
-        : a[1] > b[1]
-          ? 1
-          : 0
-      : a[0] < b[0]
-        ? -1
-        : 1
+    a[0] === b[0] ? (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) : a[0] < b[0] ? -1 : 1,
   );
-  const canonicalQueryString = queryPairs
-    .map(([k, v]) => `${k}=${v}`)
-    .join("&");
+  const canonicalQueryString = queryPairs.map(([k, v]) => `${k}=${v}`).join("&");
 
   const canonicalRequest = [
     params.method.toUpperCase(),
@@ -569,7 +530,7 @@ export function signS3Request(params: {
     canonicalQueryString,
     canonicalHeaders,
     signedHeaders,
-    params.payloadHashHex
+    params.payloadHashHex,
   ].join("\n");
 
   const credentialScope = `${dateStamp}/${params.region}/s3/aws4_request`;
@@ -577,7 +538,7 @@ export function signS3Request(params: {
     "AWS4-HMAC-SHA256",
     amzDate,
     credentialScope,
-    sha256Hex(canonicalRequest)
+    sha256Hex(canonicalRequest),
   ].join("\n");
 
   const kDate = hmacSha256(`AWS4${params.secretAccessKey}`, dateStamp);
@@ -598,7 +559,7 @@ export function signS3Request(params: {
     headers: outHeaders,
     canonicalRequest,
     stringToSign,
-    signature
+    signature,
   };
 }
 
@@ -618,29 +579,22 @@ export class S3SyncChannel {
   }
 
   private getStallTimeoutMs(): number {
-    return (
-      this.config.stallTimeoutMs ??
-      this.options.stallTimeoutMs ??
-      DEFAULT_STALL_TIMEOUT_MS
-    );
+    return this.config.stallTimeoutMs ?? this.options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   }
 
   private getMetadataTimeoutMs(): number {
     return (
-      this.config.metadataTimeoutMs ??
-      this.options.metadataTimeoutMs ??
-      DEFAULT_METADATA_TIMEOUT_MS
+      this.config.metadataTimeoutMs ?? this.options.metadataTimeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS
     );
   }
 
   buildObjectUrl(objectKey?: string): URL {
     const endpoint = new URL(this.config.endpointUrl);
     const prefix = (this.config.keyPrefix ?? "").replace(/^\/+|\/+$/g, "");
-    const rawKey = (
-      objectKey ??
-      this.config.remoteKey ??
-      "prismux-sync.prismux-backup"
-    ).replace(/^\/+/, "");
+    const rawKey = (objectKey ?? this.config.remoteKey ?? "prismux-sync.prismux-backup").replace(
+      /^\/+/,
+      "",
+    );
     const fullKey = prefix ? `${prefix}/${rawKey}` : rawKey;
     const basePath = endpoint.pathname.replace(/\/+$/, "");
 
@@ -666,7 +620,7 @@ export class S3SyncChannel {
     return resolveConfiguredSecret(
       this.config.secretAccessKey,
       this.config.secretKeyRef,
-      this.options.resolveSecret
+      this.options.resolveSecret,
     );
   }
 
@@ -679,7 +633,7 @@ export class S3SyncChannel {
       region: this.config.region || "auto",
       accessKeyId: this.config.accessKeyId,
       secretAccessKey,
-      payloadHashHex: sha256Hex("")
+      payloadHashHex: sha256Hex(""),
     });
 
     const res = await requestWithStallWatchdog({
@@ -688,29 +642,24 @@ export class S3SyncChannel {
       isMetadataRequest: true,
       metadataTimeoutMs: this.getMetadataTimeoutMs(),
       rejectUnauthorized: !this.config.allowSelfSignedTls,
-      headers: signed.headers
+      headers: signed.headers,
     });
 
     if (res.statusCode === 404) {
       return { exists: false, etag: null };
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw new SyncHttpError(
-        res.statusCode,
-        `S3 HEAD failed with HTTP ${res.statusCode}`
-      );
+      throw new SyncHttpError(res.statusCode, `S3 HEAD failed with HTTP ${res.statusCode}`);
     }
 
     const lenHeader = res.headers["content-length"];
     const contentLength =
-      typeof lenHeader === "string" && /^\d+$/.test(lenHeader)
-        ? Number(lenHeader)
-        : undefined;
+      typeof lenHeader === "string" && /^\d+$/.test(lenHeader) ? Number(lenHeader) : undefined;
 
     return {
       exists: true,
       etag: normalizeEtag(res.headers.etag),
-      contentLength
+      contentLength,
     };
   }
 
@@ -723,7 +672,7 @@ export class S3SyncChannel {
       region: this.config.region || "auto",
       accessKeyId: this.config.accessKeyId,
       secretAccessKey,
-      payloadHashHex: sha256Hex("")
+      payloadHashHex: sha256Hex(""),
     });
 
     const res = await requestWithStallWatchdog({
@@ -731,27 +680,27 @@ export class S3SyncChannel {
       method: "GET",
       stallTimeoutMs: this.getStallTimeoutMs(),
       rejectUnauthorized: !this.config.allowSelfSignedTls,
-      headers: signed.headers
+      headers: signed.headers,
     });
 
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw new SyncHttpError(
         res.statusCode,
         `S3 GET failed with HTTP ${res.statusCode}`,
-        res.body.toString("utf8")
+        res.body.toString("utf8"),
       );
     }
 
     return {
       data: res.body,
-      etag: normalizeEtag(res.headers.etag)
+      etag: normalizeEtag(res.headers.etag),
     };
   }
 
   async uploadConditional(
     data: Buffer | Uint8Array | Readable,
     expectedEtag: string | null,
-    objectKey?: string
+    objectKey?: string,
   ): Promise<ConditionalWriteResult> {
     const url = this.buildObjectUrl(objectKey);
     const secretAccessKey = await this.getSecretAccessKey();
@@ -765,7 +714,7 @@ export class S3SyncChannel {
 
     const payloadHashHex = sha256Hex(bodyBuffer);
     const conditionalExtra: Record<string, string> = {
-      "content-type": "application/octet-stream"
+      "content-type": "application/octet-stream",
     };
     if (expectedEtag !== null) {
       conditionalExtra["if-match"] = formatIfMatchHeader(expectedEtag);
@@ -785,7 +734,7 @@ export class S3SyncChannel {
           accessKeyId: this.config.accessKeyId,
           secretAccessKey,
           payloadHashHex,
-          extraHeaders: conditionalExtra
+          extraHeaders: conditionalExtra,
         });
         return requestWithStallWatchdog({
           url,
@@ -793,7 +742,7 @@ export class S3SyncChannel {
           stallTimeoutMs: this.getStallTimeoutMs(),
           rejectUnauthorized: !this.config.allowSelfSignedTls,
           headers: signed.headers,
-          body: bodyBuffer
+          body: bodyBuffer,
         });
       },
       sendUnconditionalPut: () => {
@@ -805,8 +754,8 @@ export class S3SyncChannel {
           secretAccessKey,
           payloadHashHex,
           extraHeaders: {
-            "content-type": "application/octet-stream"
-          }
+            "content-type": "application/octet-stream",
+          },
         });
         return requestWithStallWatchdog({
           url,
@@ -814,9 +763,9 @@ export class S3SyncChannel {
           stallTimeoutMs: this.getStallTimeoutMs(),
           rejectUnauthorized: !this.config.allowSelfSignedTls,
           headers: fallbackSigned.headers,
-          body: bodyBuffer
+          body: bodyBuffer,
         });
-      }
+      },
     });
   }
 }
@@ -836,33 +785,23 @@ export class GitHubSyncChannel {
   }
 
   private getApiBaseUrl(): string {
-    return (this.config.apiBaseUrl ?? "https://api.github.com").replace(
-      /\/+$/,
-      ""
-    );
+    return (this.config.apiBaseUrl ?? "https://api.github.com").replace(/\/+$/, "");
   }
 
   private getDefaultFilePath(filePath?: string): string {
-    return (
-      filePath ??
-      this.config.filePath ??
-      "vault/prismux-sync.prismux-backup"
-    ).replace(/^\/+/, "");
+    return (filePath ?? this.config.filePath ?? "vault/prismux-sync.prismux-backup").replace(
+      /^\/+/,
+      "",
+    );
   }
 
   private getStallTimeoutMs(): number {
-    return (
-      this.config.stallTimeoutMs ??
-      this.options.stallTimeoutMs ??
-      DEFAULT_STALL_TIMEOUT_MS
-    );
+    return this.config.stallTimeoutMs ?? this.options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   }
 
   private getMetadataTimeoutMs(): number {
     return (
-      this.config.metadataTimeoutMs ??
-      this.options.metadataTimeoutMs ??
-      DEFAULT_METADATA_TIMEOUT_MS
+      this.config.metadataTimeoutMs ?? this.options.metadataTimeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS
     );
   }
 
@@ -878,12 +817,12 @@ export class GitHubSyncChannel {
     const token = await resolveConfiguredSecret(
       this.config.token,
       this.config.tokenRef,
-      this.options.resolveSecret
+      this.options.resolveSecret,
     );
     const headers: Record<string, string> = {
       Accept: "application/vnd.github+json",
       "User-Agent": "Prismux-SyncVault/1.0",
-      "X-GitHub-Api-Version": "2022-11-28"
+      "X-GitHub-Api-Version": "2022-11-28",
     };
     if (token.length > 0) {
       headers["Authorization"] = `Bearer ${token}`;
@@ -912,14 +851,10 @@ export class GitHubSyncChannel {
    * the encrypted snapshot file, distinguishing 401/403/404 repo/auth failures and
    * non-existent branches from a valid empty repo or not-yet-uploaded snapshot file.
    */
-  async verifyAccess(
-    filePath?: string,
-    ref?: string
-  ): Promise<GitHubAccessProbeResult> {
+  async verifyAccess(filePath?: string, ref?: string): Promise<GitHubAccessProbeResult> {
     const headers = await this.buildHeaders();
     const hasToken =
-      typeof headers["Authorization"] === "string" &&
-      headers["Authorization"].length > 0;
+      typeof headers["Authorization"] === "string" && headers["Authorization"].length > 0;
     const repoLabel = `${this.config.owner}/${this.config.repo}`;
 
     const repoRes = await requestWithStallWatchdog({
@@ -927,7 +862,7 @@ export class GitHubSyncChannel {
       method: "GET",
       isMetadataRequest: true,
       metadataTimeoutMs: this.getMetadataTimeoutMs(),
-      headers
+      headers,
     });
 
     const repoBodyText = repoRes.body.toString("utf8");
@@ -935,15 +870,13 @@ export class GitHubSyncChannel {
       throw new SyncHttpError(
         401,
         "GitHub 认证失败（HTTP 401）：Personal Access Token 无效或已过期，请检查并重新保存 Token。",
-        repoBodyText
+        repoBodyText,
       );
     }
     if (repoRes.statusCode === 403) {
       let ghMsg = "";
       try {
-        ghMsg = String(
-          (JSON.parse(repoBodyText) as { message?: unknown }).message ?? ""
-        );
+        ghMsg = String((JSON.parse(repoBodyText) as { message?: unknown }).message ?? "");
       } catch {
         // ignore non-JSON body
       }
@@ -953,7 +886,7 @@ export class GitHubSyncChannel {
         isRateLimit
           ? "GitHub API 请求频率受限（HTTP 403）：请稍后重试或配置已认证的 Personal Access Token。"
           : `GitHub 权限不足（HTTP 403）：Token 无权访问仓库「${repoLabel}」，请授予目标仓库 Contents 读写权限。`,
-        repoBodyText
+        repoBodyText,
       );
     }
     if (repoRes.statusCode === 404) {
@@ -962,14 +895,14 @@ export class GitHubSyncChannel {
         hasToken
           ? `未找到 GitHub 仓库「${repoLabel}」或当前 Token 无访问权限（HTTP 404）：请核对 Owner / 私有仓库名，并确认 PAT 已勾选目标仓库的 Contents 读写权限。`
           : `未找到 GitHub 仓库「${repoLabel}」或私有仓库未提供访问凭据（HTTP 404）：请填写具备目标仓库 Contents 读写权限的 Personal Access Token。`,
-        repoBodyText
+        repoBodyText,
       );
     }
     if (repoRes.statusCode < 200 || repoRes.statusCode >= 300) {
       throw new SyncHttpError(
         repoRes.statusCode,
         `GitHub 仓库探测失败（HTTP ${repoRes.statusCode}）。`,
-        repoBodyText
+        repoBodyText,
       );
     }
 
@@ -993,7 +926,7 @@ export class GitHubSyncChannel {
       method: "GET",
       isMetadataRequest: true,
       metadataTimeoutMs: this.getMetadataTimeoutMs(),
-      headers
+      headers,
     });
     const contentsBodyText = contentsRes.body.toString("utf8");
 
@@ -1001,27 +934,24 @@ export class GitHubSyncChannel {
       throw new SyncHttpError(
         401,
         "GitHub 内容读取认证失败（HTTP 401）：Personal Access Token 无效或已过期。",
-        contentsBodyText
+        contentsBodyText,
       );
     }
     if (contentsRes.statusCode === 403) {
       throw new SyncHttpError(
         403,
         `GitHub 仓库内容访问被拒绝（HTTP 403）：请确认 Token 具备「${repoLabel}」的 Contents 读写权限。`,
-        contentsBodyText
+        contentsBodyText,
       );
     }
     if (contentsRes.statusCode === 404) {
       let ghMsg = "";
       try {
-        ghMsg = String(
-          (JSON.parse(contentsBodyText) as { message?: unknown }).message ?? ""
-        );
+        ghMsg = String((JSON.parse(contentsBodyText) as { message?: unknown }).message ?? "");
       } catch {
         // ignore non-JSON body
       }
-      const isEmptyRepo =
-        /repository is empty/i.test(ghMsg) || repoMeta.size === 0;
+      const isEmptyRepo = /repository is empty/i.test(ghMsg) || repoMeta.size === 0;
       if (!isEmptyRepo && /no commit found for the ref/i.test(ghMsg)) {
         const defaultHint = repoMeta.default_branch
           ? `（仓库默认分支为「${repoMeta.default_branch}」）`
@@ -1029,7 +959,7 @@ export class GitHubSyncChannel {
         throw new SyncHttpError(
           404,
           `GitHub 分支「${targetBranch}」在仓库「${repoLabel}」中不存在${defaultHint}，请修正分支名称。`,
-          contentsBodyText
+          contentsBodyText,
         );
       }
       return {
@@ -1042,14 +972,14 @@ export class GitHubSyncChannel {
         hasToken,
         ...(typeof repoMeta.permissions?.push === "boolean"
           ? { canPush: repoMeta.permissions.push }
-          : {})
+          : {}),
       };
     }
     if (contentsRes.statusCode < 200 || contentsRes.statusCode >= 300) {
       throw new SyncHttpError(
         contentsRes.statusCode,
         `GitHub Contents 探测失败（HTTP ${contentsRes.statusCode}）。`,
-        contentsBodyText
+        contentsBodyText,
       );
     }
 
@@ -1068,7 +998,7 @@ export class GitHubSyncChannel {
       hasToken,
       ...(typeof repoMeta.permissions?.push === "boolean"
         ? { canPush: repoMeta.permissions.push }
-        : {})
+        : {}),
     };
   }
 
@@ -1081,7 +1011,7 @@ export class GitHubSyncChannel {
       method: "GET",
       isMetadataRequest: true,
       metadataTimeoutMs: this.getMetadataTimeoutMs(),
-      headers
+      headers,
     });
 
     if (res.statusCode === 404) {
@@ -1091,7 +1021,7 @@ export class GitHubSyncChannel {
       throw new SyncHttpError(
         res.statusCode,
         `GitHub Contents HEAD/GET failed with HTTP ${res.statusCode}`,
-        res.body.toString("utf8")
+        res.body.toString("utf8"),
       );
     }
 
@@ -1102,7 +1032,7 @@ export class GitHubSyncChannel {
     return {
       exists: true,
       etag: parsed.sha ?? null,
-      contentLength: parsed.size
+      contentLength: parsed.size,
     };
   }
 
@@ -1114,14 +1044,14 @@ export class GitHubSyncChannel {
       url,
       method: "GET",
       stallTimeoutMs: this.getStallTimeoutMs(),
-      headers
+      headers,
     });
 
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw new SyncHttpError(
         res.statusCode,
         `GitHub Contents GET failed with HTTP ${res.statusCode}`,
-        res.body.toString("utf8")
+        res.body.toString("utf8"),
       );
     }
 
@@ -1138,13 +1068,13 @@ export class GitHubSyncChannel {
         url: blobUrl,
         method: "GET",
         stallTimeoutMs: this.getStallTimeoutMs(),
-        headers
+        headers,
       });
       if (blobRes.statusCode < 200 || blobRes.statusCode >= 300) {
         throw new SyncHttpError(
           blobRes.statusCode,
           `GitHub Git Blob GET failed with HTTP ${blobRes.statusCode}`,
-          blobRes.body.toString("utf8")
+          blobRes.body.toString("utf8"),
         );
       }
       const blobJson = JSON.parse(blobRes.body.toString("utf8")) as {
@@ -1156,7 +1086,7 @@ export class GitHubSyncChannel {
     const data = Buffer.from(b64.replace(/\s+/g, ""), "base64");
     return {
       data,
-      etag: parsed.sha ?? null
+      etag: parsed.sha ?? null,
     };
   }
 
@@ -1164,7 +1094,7 @@ export class GitHubSyncChannel {
     data: Buffer | Uint8Array | Readable,
     expectedSha: string | null,
     filePath?: string,
-    commitMessage = "chore(sync-vault): update encrypted backup snapshot"
+    commitMessage = "chore(sync-vault): update encrypted backup snapshot",
   ): Promise<ConditionalWriteResult> {
     const targetPath = this.getDefaultFilePath(filePath);
     const bodyBuffer: Buffer =
@@ -1177,7 +1107,7 @@ export class GitHubSyncChannel {
     const payload: Record<string, string> = {
       message: commitMessage,
       content: bodyBuffer.toString("base64"),
-      branch: this.config.branch
+      branch: this.config.branch,
     };
     if (expectedSha !== null) {
       payload["sha"] = expectedSha;
@@ -1191,7 +1121,7 @@ export class GitHubSyncChannel {
       method: "PUT",
       stallTimeoutMs: this.getStallTimeoutMs(),
       headers,
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
     });
 
     if (res.statusCode >= 200 && res.statusCode < 300) {
@@ -1202,29 +1132,25 @@ export class GitHubSyncChannel {
       return {
         etag: parsed.content?.sha ?? null,
         commitSha: parsed.commit?.sha,
-        conflictDetected: false
+        conflictDetected: false,
       };
     }
 
-    if (
-      res.statusCode === 409 ||
-      res.statusCode === 422 ||
-      res.statusCode === 412
-    ) {
+    if (res.statusCode === 409 || res.statusCode === 422 || res.statusCode === 412) {
       const currentHead = await this.head(targetPath).catch(() => ({
         exists: false,
-        etag: null
+        etag: null,
       }));
       return {
         etag: currentHead.etag,
-        conflictDetected: true
+        conflictDetected: true,
       };
     }
 
     throw new SyncHttpError(
       res.statusCode,
       `GitHub Contents PUT failed with HTTP ${res.statusCode}`,
-      res.body.toString("utf8")
+      res.body.toString("utf8"),
     );
   }
 
@@ -1246,7 +1172,7 @@ export class GitHubSyncChannel {
       method: "GET",
       isMetadataRequest: true,
       metadataTimeoutMs: this.getMetadataTimeoutMs(),
-      headers
+      headers,
     });
 
     let commits: GitHubCommitSummary[] = [];
@@ -1262,13 +1188,13 @@ export class GitHubSyncChannel {
         sha: item.sha,
         message: item.commit?.message ?? "",
         author: item.commit?.author?.name,
-        date: item.commit?.author?.date
+        date: item.commit?.author?.date,
       }));
     } else if (commitsRes.statusCode !== 404) {
       throw new SyncHttpError(
         commitsRes.statusCode,
         `GitHub commits lookup failed with HTTP ${commitsRes.statusCode}`,
-        commitsRes.body.toString("utf8")
+        commitsRes.body.toString("utf8"),
       );
     }
 
@@ -1283,7 +1209,7 @@ export class GitHubSyncChannel {
         method: "GET",
         isMetadataRequest: true,
         metadataTimeoutMs: this.getMetadataTimeoutMs(),
-        headers
+        headers,
       });
       if (compareRes.statusCode >= 200 && compareRes.statusCode < 300) {
         const rawCompare = JSON.parse(compareRes.body.toString("utf8")) as {
@@ -1298,7 +1224,7 @@ export class GitHubSyncChannel {
           status: rawCompare.status ?? "diverged",
           aheadBy: rawCompare.ahead_by ?? 0,
           behindBy: rawCompare.behind_by ?? 0,
-          files: rawCompare.files ?? []
+          files: rawCompare.files ?? [],
         };
       }
     }
@@ -1310,7 +1236,7 @@ export class GitHubSyncChannel {
         : Buffer.from(
             options.localBytes.buffer,
             options.localBytes.byteOffset,
-            options.localBytes.byteLength
+            options.localBytes.byteLength,
           );
       const localSha256 = sha256Hex(localBuf);
       try {
@@ -1323,7 +1249,7 @@ export class GitHubSyncChannel {
           localBytes: localBuf.length,
           remoteSha256,
           localSha256,
-          changed: remoteSha256 !== localSha256
+          changed: remoteSha256 !== localSha256,
         };
       } catch (err) {
         if (err instanceof SyncHttpError && err.statusCode === 404) {
@@ -1334,7 +1260,7 @@ export class GitHubSyncChannel {
             localBytes: localBuf.length,
             remoteSha256: null,
             localSha256,
-            changed: true
+            changed: true,
           };
         } else {
           throw err;
@@ -1347,14 +1273,11 @@ export class GitHubSyncChannel {
       filePath: targetPath,
       commits,
       compare,
-      localComparison
+      localComparison,
     };
   }
 
-  async rollbackToCommit(
-    commitSha: string,
-    filePath?: string
-  ): Promise<GitHubRollbackResult> {
+  async rollbackToCommit(commitSha: string, filePath?: string): Promise<GitHubRollbackResult> {
     const targetPath = this.getDefaultFilePath(filePath);
     const historical = await this.download(targetPath, commitSha);
     const currentHead = await this.head(targetPath, this.config.branch);
@@ -1363,7 +1286,7 @@ export class GitHubSyncChannel {
       historical.data,
       currentHead.etag,
       targetPath,
-      `revert(sync-vault): rollback ${targetPath} to ${commitSha}`
+      `revert(sync-vault): rollback ${targetPath} to ${commitSha}`,
     );
 
     return {
@@ -1371,7 +1294,7 @@ export class GitHubSyncChannel {
       newCommitSha: writeRes.commitSha ?? null,
       etag: writeRes.etag,
       conflictDetected: writeRes.conflictDetected,
-      restoredBytes: historical.data.length
+      restoredBytes: historical.data.length,
     };
   }
 }

@@ -1767,11 +1767,7 @@ describe("dshSessionUsage", () => {
           .schemaVersion,
       ).toBe(DSH_USAGE_DISK_CACHE_SCHEMA_VERSION);
 
-      NodeFS.writeFileSync(
-        cachePath,
-        JSON.stringify({ schemaVersion: 999, entries: [] }),
-        "utf8",
-      );
+      NodeFS.writeFileSync(cachePath, JSON.stringify({ schemaVersion: 999, entries: [] }), "utf8");
       const recoveredFromSchemaMismatch = await scanDshUsageFiles({
         dshHome: root,
         sinceMs: freshTime - 10_000,
@@ -1781,15 +1777,18 @@ describe("dshSessionUsage", () => {
       expect(recoveredFromSchemaMismatch.files).toEqual(firstFiles.files);
 
       // 4. Default cache path resolution respects PRISMUX_DATA_DIR / PRISMUX_HOME and stays disabled under VITEST.
+      expect(resolveDefaultDshUsageCachePath({ PRISMUX_HOME: "D:\\CustomPrismux" }, "win32")).toBe(
+        `D:\\CustomPrismux\\cache\\${DSH_USAGE_DISK_CACHE_FILE_NAME}`,
+      );
       expect(
-        resolveDefaultDshUsageCachePath({ PRISMUX_HOME: "D:\\CustomPrismux" }, "win32"),
-      ).toBe(`D:\\CustomPrismux\\cache\\${DSH_USAGE_DISK_CACHE_FILE_NAME}`);
-      expect(
-        resolveDefaultDshUsageCachePath({ VITEST: "true", USERPROFILE: "C:\\Users\\Test" }, "win32"),
+        resolveDefaultDshUsageCachePath(
+          { VITEST: "true", USERPROFILE: "C:\\Users\\Test" },
+          "win32",
+        ),
       ).toBeUndefined();
-      expect(
-        resolveDefaultDshUsageCachePath({ USERPROFILE: "C:\\Users\\Test" }, "win32"),
-      ).toBe(`C:\\Users\\Test\\.prismux\\cache\\${DSH_USAGE_DISK_CACHE_FILE_NAME}`);
+      expect(resolveDefaultDshUsageCachePath({ USERPROFILE: "C:\\Users\\Test" }, "win32")).toBe(
+        `C:\\Users\\Test\\.prismux\\cache\\${DSH_USAGE_DISK_CACHE_FILE_NAME}`,
+      );
     });
   });
 
@@ -1842,7 +1841,13 @@ describe("dshSessionUsage", () => {
       const tArchiveNested = baseNow - 4_000;
       const tArchiveFlat = baseNow - 6_000;
 
-      const writeSession = (dir: string, sessionId: string, time: number, model: string, input: number) => {
+      const writeSession = (
+        dir: string,
+        sessionId: string,
+        time: number,
+        model: string,
+        input: number,
+      ) => {
         NodeFS.mkdirSync(dir, { recursive: true });
         NodeFS.writeFileSync(
           NodePath.join(dir, "session.jsonl.zstd"),

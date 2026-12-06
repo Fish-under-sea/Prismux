@@ -64,17 +64,13 @@ export interface SqliteVecLoadStatus {
 
 export function getSqliteVecPlatformSpec(
   platform: NodeJS.Platform = process.platform,
-  arch: string = process.arch
+  arch: string = process.arch,
 ): SqliteVecPlatformSpec {
   const osToken = platform === "win32" ? "windows" : platform;
   const extension: "dll" | "dylib" | "so" =
     platform === "win32" ? "dll" : platform === "darwin" ? "dylib" : "so";
   const libraryFileName: "vec0.dll" | "vec0.dylib" | "vec0.so" =
-    platform === "win32"
-      ? "vec0.dll"
-      : platform === "darwin"
-        ? "vec0.dylib"
-        : "vec0.so";
+    platform === "win32" ? "vec0.dll" : platform === "darwin" ? "vec0.dylib" : "vec0.so";
 
   return {
     platform,
@@ -83,7 +79,7 @@ export function getSqliteVecPlatformSpec(
     packageName: `sqlite-vec-${osToken}-${arch}`,
     baseName: "vec0",
     extension,
-    libraryFileName
+    libraryFileName,
   };
 }
 
@@ -98,9 +94,7 @@ export function normalizeAsarUnpackedCandidates(candidatePath: string): string[]
     return [candidatePath];
   }
   const unpackedPath = candidatePath.replace(asarPattern, "$1.unpacked$2");
-  return unpackedPath === candidatePath
-    ? [candidatePath]
-    : [unpackedPath, candidatePath];
+  return unpackedPath === candidatePath ? [candidatePath] : [unpackedPath, candidatePath];
 }
 
 function getProcessResourcesPath(): string | undefined {
@@ -126,7 +120,7 @@ function normalizeCandidateKey(filePath: string, platform: NodeJS.Platform): str
  * 3. Local `cwd` and ancestor `node_modules/<pkg>/vec0.dll` directories.
  */
 export function resolveSqliteVecCandidatePaths(
-  options: ResolveSqliteVecCandidatesOptions = {}
+  options: ResolveSqliteVecCandidatesOptions = {},
 ): SqliteVecCandidate[] {
   const platform = options.platform ?? process.platform;
   const arch = options.arch ?? process.arch;
@@ -179,24 +173,30 @@ export function resolveSqliteVecCandidatePaths(
   }
 
   for (const resRoot of resourceRoots) {
-    pushCandidate(join(resRoot, "native", "sqlite-vec", spec.libraryFileName), "electron-resources");
-    pushCandidate(join(resRoot, "prismux-daemon", "native", spec.libraryFileName), "electron-resources");
+    pushCandidate(
+      join(resRoot, "native", "sqlite-vec", spec.libraryFileName),
+      "electron-resources",
+    );
+    pushCandidate(
+      join(resRoot, "prismux-daemon", "native", spec.libraryFileName),
+      "electron-resources",
+    );
     pushCandidate(join(resRoot, "daemon", "native", spec.libraryFileName), "electron-resources");
     pushCandidate(
       join(resRoot, "prismux-daemon", "node_modules", spec.packageName, spec.libraryFileName),
-      "electron-resources"
+      "electron-resources",
     );
     pushCandidate(
       join(resRoot, "daemon", "node_modules", spec.packageName, spec.libraryFileName),
-      "electron-resources"
+      "electron-resources",
     );
     pushCandidate(
       join(resRoot, "app.asar.unpacked", "node_modules", spec.packageName, spec.libraryFileName),
-      "electron-resources"
+      "electron-resources",
     );
     pushCandidate(
       join(resRoot, "server.asar.unpacked", "node_modules", spec.packageName, spec.libraryFileName),
-      "electron-resources"
+      "electron-resources",
     );
   }
 
@@ -204,15 +204,21 @@ export function resolveSqliteVecCandidatePaths(
   const cwd = options.cwd ?? process.cwd();
   pushCandidate(join(cwd, "native", "sqlite-vec", spec.libraryFileName), "local-node-modules");
   pushCandidate(join(cwd, "native", spec.libraryFileName), "local-node-modules");
-  pushCandidate(join(cwd, "..", "native", "sqlite-vec", spec.libraryFileName), "local-node-modules");
-  pushCandidate(join(cwd, "node_modules", spec.packageName, spec.libraryFileName), "local-node-modules");
+  pushCandidate(
+    join(cwd, "..", "native", "sqlite-vec", spec.libraryFileName),
+    "local-node-modules",
+  );
+  pushCandidate(
+    join(cwd, "node_modules", spec.packageName, spec.libraryFileName),
+    "local-node-modules",
+  );
   pushCandidate(
     join(cwd, "apps", "daemon", "node_modules", spec.packageName, spec.libraryFileName),
-    "local-node-modules"
+    "local-node-modules",
   );
   pushCandidate(
     join(cwd, "packages", "memory-core", "node_modules", spec.packageName, spec.libraryFileName),
-    "local-node-modules"
+    "local-node-modules",
   );
 
   const startModuleDir = options.moduleDir ?? dirname(fileURLToPath(import.meta.url));
@@ -220,7 +226,10 @@ export function resolveSqliteVecCandidatePaths(
   for (let depth = 0; depth < 6; depth += 1) {
     pushCandidate(join(cursor, "native", "sqlite-vec", spec.libraryFileName), "local-node-modules");
     pushCandidate(join(cursor, "native", spec.libraryFileName), "local-node-modules");
-    pushCandidate(join(cursor, "node_modules", spec.packageName, spec.libraryFileName), "local-node-modules");
+    pushCandidate(
+      join(cursor, "node_modules", spec.packageName, spec.libraryFileName),
+      "local-node-modules",
+    );
     pushCandidate(join(cursor, spec.packageName, spec.libraryFileName), "local-node-modules");
 
     const parent = dirname(cursor);
@@ -235,7 +244,7 @@ export function resolveSqliteVecCandidatePaths(
 
 function resolveExistingLibraryFile(
   candidatePath: string,
-  spec: SqliteVecPlatformSpec
+  spec: SqliteVecPlatformSpec,
 ): string | null {
   try {
     if (existsSync(candidatePath)) {
@@ -278,7 +287,7 @@ function resolveExistingLibraryFile(
 function tryLoadExtensionBinary(
   db: DatabaseSync,
   libraryFilePath: string,
-  spec: SqliteVecPlatformSpec
+  spec: SqliteVecPlatformSpec,
 ): string {
   const attempts: string[] = [libraryFilePath];
   const extSuffix = `.${spec.extension}`;
@@ -316,7 +325,7 @@ function tryLoadExtensionBinary(
  */
 export async function loadSqliteVecExtension(
   db: DatabaseSync,
-  options: LoadSqliteVecOptions = {}
+  options: LoadSqliteVecOptions = {},
 ): Promise<SqliteVecLoadResult> {
   const platform = options.platform ?? process.platform;
   const arch = options.arch ?? process.arch;
@@ -347,7 +356,7 @@ export async function loadSqliteVecExtension(
         extensionPath: existingFile,
         source: candidate.source,
         error: null,
-        searchedPaths
+        searchedPaths,
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -373,7 +382,7 @@ export async function loadSqliteVecExtension(
       for (const expanded of normalizeAsarUnpackedCandidates(packageLoadablePath)) {
         const loaded = tryCandidate({
           path: resolve(expanded),
-          source: "sqlite-vec-package"
+          source: "sqlite-vec-package",
         });
         if (loaded !== null) {
           return loaded;
@@ -393,8 +402,7 @@ export async function loadSqliteVecExtension(
     extensionPath: null,
     source: null,
     error:
-      lastError ??
-      `未找到 ${spec.libraryFileName}（已检查 ${searchedPaths.length} 个候选路径）`,
-    searchedPaths
+      lastError ?? `未找到 ${spec.libraryFileName}（已检查 ${searchedPaths.length} 个候选路径）`,
+    searchedPaths,
   };
 }

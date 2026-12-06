@@ -19,7 +19,7 @@ import {
   type DeclarativeAtomStorage,
   type DeclarativeAtomValue,
   type DeclarativeUiNode,
-  type DeclarativeUiPanelSpec
+  type DeclarativeUiPanelSpec,
 } from "../index.js";
 
 function buildFullValidSpec(): DeclarativeUiPanelSpec {
@@ -31,11 +31,11 @@ function buildFullValidSpec(): DeclarativeUiPanelSpec {
     atoms: [
       { key: "enabled", type: "boolean", defaultValue: true, persist: true },
       { key: "endpoint", type: "string", defaultValue: "https://example.com", persist: true },
-      { key: "retryLimit", type: "number", defaultValue: 3, persist: false }
+      { key: "retryLimit", type: "number", defaultValue: 3, persist: false },
     ],
     actions: [
       { id: "panel:save", label: "保存配置", mutatesAtoms: ["endpoint"] },
-      { id: "panel:reset", label: "重置", confirm: true, confirmMessage: "确认重置？" }
+      { id: "panel:reset", label: "重置", confirm: true, confirmMessage: "确认重置？" },
     ],
     root: {
       type: "Stack",
@@ -56,30 +56,30 @@ function buildFullValidSpec(): DeclarativeUiPanelSpec {
               justify: "between",
               children: [
                 { type: "Text", content: "连接状态", variant: "heading" },
-                { type: "Badge", label: "0 Token 安全层", variant: "success" }
-              ]
+                { type: "Badge", label: "0 Token 安全层", variant: "success" },
+              ],
             },
             {
               type: "Switch",
               label: "启用自动同步",
               description: "仅同步公开配置",
-              atomKey: "enabled"
+              atomKey: "enabled",
             },
             {
               type: "Input",
               label: "服务地址",
               atomKey: "endpoint",
               inputType: "url",
-              placeholder: "https://..."
+              placeholder: "https://...",
             },
             {
               type: "Button",
               label: "保存配置",
               actionId: "panel:save",
               variant: "primary",
-              payload: { reason: "manual", tags: ["safe", 1, true, null] }
-            }
-          ]
+              payload: { reason: "manual", tags: ["safe", 1, true, null] },
+            },
+          ],
         },
         {
           type: "Table",
@@ -87,15 +87,15 @@ function buildFullValidSpec(): DeclarativeUiPanelSpec {
           columns: [
             { key: "name", label: "名称" },
             { key: "latency", label: "延迟 (ms)", align: "right", mono: true },
-            { key: "ok", label: "健康", align: "center" }
+            { key: "ok", label: "健康", align: "center" },
           ],
           rows: [
             { name: "primary", latency: 18, ok: true },
-            { name: "fallback", latency: null, ok: false }
-          ]
-        }
-      ]
-    }
+            { name: "fallback", latency: null, ok: false },
+          ],
+        },
+      ],
+    },
   };
 }
 
@@ -108,7 +108,7 @@ test("validateDeclarativePanelSpec & validateDeclarativeUiTree parse all 8 primi
     "Button",
     "Switch",
     "Input",
-    "Table"
+    "Table",
   ]);
 
   const inputSpec = buildFullValidSpec();
@@ -129,7 +129,7 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
     assert.throws(
       () => validateDeclarativeUiTree({ type: badType, content: "x" }),
       (err: unknown) =>
-        err instanceof DeclarativeUiValidationError && err.code === "UNKNOWN_NODE_TYPE"
+        err instanceof DeclarativeUiValidationError && err.code === "UNKNOWN_NODE_TYPE",
     );
   }
 
@@ -137,39 +137,39 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
   assert.throws(
     () => assertJsonSafeProps({ cb: () => "boom" }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE"
+      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
   assert.throws(
     () => assertJsonSafeProps({ sym: Symbol("secret") }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE"
+      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
   assert.throws(
     () => assertJsonSafeProps({ [Symbol("hidden")]: "x" }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE"
+      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
   assert.throws(
     () => assertJsonSafeProps({ count: BigInt(42) }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE"
+      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
   assert.throws(
     () => assertJsonSafeProps({ ratio: Number.NaN }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE"
+      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
   assert.throws(
     () => assertJsonSafeProps({ createdAt: new Date() }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE"
+      err instanceof DeclarativeUiValidationError && err.code === "NON_JSON_SAFE_VALUE",
   );
   const cyclic: Record<string, unknown> = { ok: 1 };
   cyclic["self"] = cyclic;
   assert.throws(
     () => assertJsonSafeProps(cyclic),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "CIRCULAR_REFERENCE"
+      err instanceof DeclarativeUiValidationError && err.code === "CIRCULAR_REFERENCE",
   );
 
   // 3. Prototype pollution keys (__proto__, constructor, prototype)
@@ -177,20 +177,20 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
   assert.throws(
     () => assertJsonSafeProps(protoPayload),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "PROTOTYPE_POLLUTION_KEY"
+      err instanceof DeclarativeUiValidationError && err.code === "PROTOTYPE_POLLUTION_KEY",
   );
   assert.throws(
     () => assertJsonSafeProps({ constructor: { prototype: { pwn: 1 } } }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "PROTOTYPE_POLLUTION_KEY"
+      err instanceof DeclarativeUiValidationError && err.code === "PROTOTYPE_POLLUTION_KEY",
   );
   const protoNode = JSON.parse(
-    '{"type":"Text","content":"ok","__proto__":{"polluted":true}}'
+    '{"type":"Text","content":"ok","__proto__":{"polluted":true}}',
   ) as unknown;
   assert.throws(
     () => validateDeclarativeUiTree(protoNode),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "PROTOTYPE_POLLUTION_KEY"
+      err instanceof DeclarativeUiValidationError && err.code === "PROTOTYPE_POLLUTION_KEY",
   );
   assert.equal(({} as Record<string, unknown>)["polluted"], undefined);
 
@@ -202,13 +202,13 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
     { type: "Card", title: "x", rawCss: "body { display:none }" },
     { type: "Card", title: "x", style: { color: "red" } },
     { type: "Button", label: "Go", actionId: "go", onClick: "alert(1)" },
-    { type: "Button", label: "Go", actionId: "go", payload: { rawHtml: "<b>x</b>" } }
+    { type: "Button", label: "Go", actionId: "go", payload: { rawHtml: "<b>x</b>" } },
   ];
   for (const payload of injectionPayloads) {
     assert.throws(
       () => validateDeclarativeUiTree(payload),
       (err: unknown) =>
-        err instanceof DeclarativeUiValidationError && err.code === "FORBIDDEN_INJECTION_KEY"
+        err instanceof DeclarativeUiValidationError && err.code === "FORBIDDEN_INJECTION_KEY",
     );
   }
 
@@ -220,7 +220,7 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
   assert.throws(
     () => validateDeclarativeUiTree(deepNode, { maxDepth: 8 }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "MAX_DEPTH_EXCEEDED"
+      err instanceof DeclarativeUiValidationError && err.code === "MAX_DEPTH_EXCEEDED",
   );
 
   assert.throws(
@@ -229,11 +229,11 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
         type: "Stack",
         children: [
           { type: "Text", id: "dup-id", content: "a" },
-          { type: "Text", id: "dup-id", content: "b" }
-        ]
+          { type: "Text", id: "dup-id", content: "b" },
+        ],
       }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "DUPLICATE_SIBLING_ID"
+      err instanceof DeclarativeUiValidationError && err.code === "DUPLICATE_SIBLING_ID",
   );
 
   assert.throws(
@@ -243,13 +243,13 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
           type: "Stack",
           children: [
             { type: "Text", content: "a".repeat(400) },
-            { type: "Text", content: "b".repeat(400) }
-          ]
+            { type: "Text", content: "b".repeat(400) },
+          ],
         },
-        { maxTreeBytes: 512 }
+        { maxTreeBytes: 512 },
       ),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "MAX_TREE_BYTES_EXCEEDED"
+      err instanceof DeclarativeUiValidationError && err.code === "MAX_TREE_BYTES_EXCEEDED",
   );
 
   // Scoped & versioned atom migration (Orca declarative-atoms alignment)
@@ -262,22 +262,27 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
     ui: "components",
     atoms: [
       { key: "theme", type: "string", defaultValue: "glass", persist: "workspace", version: 2 },
-      { key: "ephemeral", type: "number", defaultValue: 0, persist: "memory" }
+      { key: "ephemeral", type: "number", defaultValue: 0, persist: "memory" },
     ],
-    root: { type: "Text", content: "ok" }
+    root: { type: "Text", content: "ok" },
   });
   const resetStore = new DeclarativeAtomStore(versionedSpec.atoms, {
     theme: { version: 1, value: "legacy-light" },
-    ephemeral: 99
+    ephemeral: 99,
   });
-  assert.equal(resetStore.get("theme"), "glass", "version mismatch without migrator resets to default");
+  assert.equal(
+    resetStore.get("theme"),
+    "glass",
+    "version mismatch without migrator resets to default",
+  );
   assert.equal(resetStore.get("ephemeral"), 0, "memory-scoped atom ignores persisted snapshot");
 
   const migratedStore = new DeclarativeAtomStore(
     versionedSpec.atoms,
     { theme: { version: 1, value: "legacy-dark" } },
     undefined,
-    (_key, stored, fromV, toV) => (fromV === 1 && toV === 2 && stored === "legacy-dark" ? "dark-v2" : undefined)
+    (_key, stored, fromV, toV) =>
+      fromV === 1 && toV === 2 && stored === "legacy-dark" ? "dark-v2" : undefined,
   );
   assert.equal(migratedStore.get("theme"), "dark-v2");
   resetStore.dispose();
@@ -288,30 +293,30 @@ test("Declarative UI validators reject unknown nodes, non-JSON-safe props, proto
     () =>
       validateDeclarativePanelSpec({
         ui: "raw-html",
-        root: { type: "Text", content: "nope" }
+        root: { type: "Text", content: "nope" },
       }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "UNSUPPORTED_UI_MODE"
+      err instanceof DeclarativeUiValidationError && err.code === "UNSUPPORTED_UI_MODE",
   );
   assert.throws(
     () =>
       validateDeclarativePanelSpec({
         ui: "components",
         atoms: [{ key: "count", type: "number", defaultValue: 1 }],
-        root: { type: "Switch", label: "Wrong atom type", atomKey: "count" }
+        root: { type: "Switch", label: "Wrong atom type", atomKey: "count" },
       }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "INVALID_ATOM_DEFINITION"
+      err instanceof DeclarativeUiValidationError && err.code === "INVALID_ATOM_DEFINITION",
   );
   assert.throws(
     () =>
       validateDeclarativePanelSpec({
         ui: "components",
         actions: [{ id: "allowed:action" }],
-        root: { type: "Button", label: "Bad", actionId: "undeclared:action" }
+        root: { type: "Button", label: "Bad", actionId: "undeclared:action" },
       }),
     (err: unknown) =>
-      err instanceof DeclarativeUiValidationError && err.code === "INVALID_ACTION_DEFINITION"
+      err instanceof DeclarativeUiValidationError && err.code === "INVALID_ACTION_DEFINITION",
   );
 });
 
@@ -320,7 +325,7 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
   try {
     const credStore = new EncryptedPluginCredentialStore({
       dataDir: workDir,
-      masterKey: "declarative-ui-unit-test-master-key"
+      masterKey: "declarative-ui-unit-test-master-key",
     });
 
     const persistedStore = new Map<string, Record<string, DeclarativeAtomValue>>();
@@ -330,7 +335,7 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       },
       save(pluginId, panelId, atoms) {
         persistedStore.set(`${pluginId}:${panelId}`, { ...atoms });
-      }
+      },
     };
 
     const adapterEvents: string[] = [];
@@ -342,8 +347,8 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
           return () => {
             adapterEvents.push(`dispose:${entry.panelId}`);
           };
-        }
-      }
+        },
+      },
     });
 
     // Manifest with invalid ui mode must fail validation
@@ -354,9 +359,9 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
         realms: ["ui"],
         permissions: ["ui:panel"],
         modelVisible: false,
-        ui: "iframe"
+        ui: "iframe",
       } as unknown as PluginManifest),
-      false
+      false,
     );
 
     const manifest = {
@@ -365,7 +370,7 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       realms: ["ui"],
       permissions: ["ui:panel"],
       modelVisible: false,
-      ui: "components"
+      ui: "components",
     } as PluginManifest;
     assert.equal(uiHost.validateManifest(manifest), true);
 
@@ -375,10 +380,11 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       distribution: "managed",
       enabled: true,
       installPath: join(workDir, "plugins", "decl-demo"),
-      installedAt: Date.now()
+      installedAt: Date.now(),
     };
 
-    const observedActions: Array<{ actionId: string; endpoint: DeclarativeAtomValue | undefined }> = [];
+    const observedActions: Array<{ actionId: string; endpoint: DeclarativeAtomValue | undefined }> =
+      [];
     const observedAtomChanges: Array<{ key: string; value: DeclarativeAtomValue }> = [];
     let endpointSubCalls = 0;
 
@@ -389,12 +395,12 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
           onAction(invocation) {
             observedActions.push({
               actionId: invocation.actionId,
-              endpoint: invocation.atomsSnapshot["endpoint"]
+              endpoint: invocation.atomsSnapshot["endpoint"],
             });
           },
           onAtomChange(key, value) {
             observedAtomChanges.push({ key, value });
-          }
+          },
         });
         // Subscribe without manually unsubscribing — ctx.effect() MUST clean it up on unload!
         handle.subscribeAtom("endpoint", () => {
@@ -402,7 +408,7 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
         });
         ctx.registerRoute?.("GET", "/plugins/decl-demo/info", () => ({ ok: true }));
         ctx.onHook?.("Notification", () => undefined);
-      }
+      },
     };
 
     await uiHost.mountPlugin(record, mod, credStore.openForPlugin("decl-demo"));
@@ -411,7 +417,7 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
     assert.deepEqual(uiHost.getDeclarativeRuntimeCounts("decl-demo"), {
       declarativePanels: 1,
       atomSubscriptions: 2, // 1 onAtomChange + 1 subscribeAtom("endpoint")
-      actionHandlers: 1
+      actionHandlers: 1,
     });
     assert.equal(uiHost.getActiveResourceCounts().panels, 1);
     assert.equal(uiHost.getActiveResourceCounts().routes, 1);
@@ -425,13 +431,13 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
     assert.equal(observedAtomChanges.length, 2);
     assert.deepEqual(persistedStore.get("decl-demo:decl-main"), {
       enabled: true,
-      endpoint: "https://prismux.local"
+      endpoint: "https://prismux.local",
     });
 
     // Dispatch controlled action
     await uiHost.dispatchDeclarativeAction("decl-main", "panel:save", { source: "test" });
     assert.deepEqual(observedActions, [
-      { actionId: "panel:save", endpoint: "https://prismux.local" }
+      { actionId: "panel:save", endpoint: "https://prismux.local" },
     ]);
 
     // Unmount -> ZERO residual panels, subscriptions, handlers, routes, hooks, effects
@@ -442,28 +448,25 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       panels: 0,
       styles: 0,
       timers: 0,
-      effects: 0
+      effects: 0,
     });
     assert.deepEqual(uiHost.getDeclarativeRuntimeCounts(), {
       declarativePanels: 0,
       atomSubscriptions: 0,
-      actionHandlers: 0
+      actionHandlers: 0,
     });
     assert.equal(uiHost.getDeclarativePanels().length, 0);
     assert.deepEqual(adapterEvents, ["register:decl-main", "dispose:decl-main"]);
 
     // Remounting hydrates persisted atoms cleanly
     await uiHost.mountPlugin(record, mod, credStore.openForPlugin("decl-demo"));
-    assert.equal(
-      uiHost.getDeclarativePanelAtoms("decl-main")["endpoint"],
-      "https://prismux.local"
-    );
+    assert.equal(uiHost.getDeclarativePanelAtoms("decl-main")["endpoint"], "https://prismux.local");
     assert.equal(uiHost.getDeclarativePanelAtoms("decl-main")["retryLimit"], 3);
     await uiHost.uninstallPlugin("decl-demo");
     assert.deepEqual(uiHost.getDeclarativeRuntimeCounts(), {
       declarativePanels: 0,
       atomSubscriptions: 0,
-      actionHandlers: 0
+      actionHandlers: 0,
     });
 
     // Mid-apply failure after registering a declarative panel rolls back cleanly
@@ -472,7 +475,7 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       version: "0.1.0",
       realms: ["ui"],
       permissions: ["ui:panel"],
-      modelVisible: false
+      modelVisible: false,
     };
     await assert.rejects(
       () =>
@@ -483,21 +486,21 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
             distribution: "managed",
             enabled: true,
             installPath: join(workDir, "plugins", "decl-flaky"),
-            installedAt: Date.now()
+            installedAt: Date.now(),
           },
           {
             manifest: flakyManifest,
             apply(ctx) {
               const handle = ctx.registerDeclarativePanel("flaky-panel", buildFullValidSpec(), {
-                onAction: () => undefined
+                onAction: () => undefined,
               });
               handle.subscribeAtom("enabled", () => undefined);
               throw new Error("Simulated declarative apply failure");
-            }
+            },
           } as CordisPluginModule,
-          credStore.openForPlugin("decl-flaky")
+          credStore.openForPlugin("decl-flaky"),
         ),
-      /Simulated declarative apply failure/
+      /Simulated declarative apply failure/,
     );
 
     assert.deepEqual(uiHost.getActiveResourceCounts(), {
@@ -506,12 +509,12 @@ test("CordisPluginHost mounts declarative UI panels via ctx.effect() with zero r
       panels: 0,
       styles: 0,
       timers: 0,
-      effects: 0
+      effects: 0,
     });
     assert.deepEqual(uiHost.getDeclarativeRuntimeCounts(), {
       declarativePanels: 0,
       atomSubscriptions: 0,
-      actionHandlers: 0
+      actionHandlers: 0,
     });
   } finally {
     rmSync(workDir, { recursive: true, force: true });

@@ -63,8 +63,9 @@ describe("labels and reference links", () => {
         ?.label,
     ).toHaveLength(200);
     expect(
-      collectComposerContextReferences(`[${"x".repeat(199)}😀tail](prismux-context://v1/file/ctx_1)`)[0]
-        ?.label,
+      collectComposerContextReferences(
+        `[${"x".repeat(199)}😀tail](prismux-context://v1/file/ctx_1)`,
+      )[0]?.label,
     ).toBe("x".repeat(199));
   });
 
@@ -92,7 +93,9 @@ describe("labels and reference links", () => {
     const image = "![a.png](prismux-context://v1/image/ctx_1)";
     const file = "[notes.md](prismux-context://v1/file/ctx_3)";
     expect(isImageReferencesOnly(image)).toBe(true);
-    expect(isImageReferencesOnly(` ${image}\n![b.png](prismux-context://v1/image/ctx_2) `)).toBe(true);
+    expect(isImageReferencesOnly(` ${image}\n![b.png](prismux-context://v1/image/ctx_2) `)).toBe(
+      true,
+    );
     expect(isImageReferencesOnly(`${image} what is this?`)).toBe(false);
     expect(isImageReferencesOnly(file)).toBe(false);
     expect(isImageReferencesOnly(`${image} ${file}`)).toBe(false);
@@ -462,12 +465,14 @@ describe("provider projection", () => {
       text: "How does If-Match retry work?",
       records: [guardrailRecord],
     });
-    expect(projected.startsWith("How does If-Match retry work?\n\n<prismux_context version=\"1\">")).toBe(
-      true,
-    );
+    expect(
+      projected.startsWith('How does If-Match retry work?\n\n<prismux_context version="1">'),
+    ).toBe(true);
     expect(projected).toContain('<context kind="btw-guardrail" id="btw-guardrail_readonly">');
     expect(projected).toContain("Answer concisely. Do NOT modify workspace files.");
-    expect(projected).toContain("Main conversation context summary:\nCurrent thread: Refactoring sync vault");
+    expect(projected).toContain(
+      "Main conversation context summary:\nCurrent thread: Refactoring sync vault",
+    );
   });
 });
 

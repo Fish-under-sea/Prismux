@@ -1,10 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { Readable } from "node:stream";
-import {
-  DEFAULT_METADATA_TIMEOUT_MS,
-  DEFAULT_STALL_TIMEOUT_MS
-} from "./types.js";
+import { DEFAULT_METADATA_TIMEOUT_MS, DEFAULT_STALL_TIMEOUT_MS } from "./types.js";
 
 export { DEFAULT_METADATA_TIMEOUT_MS, DEFAULT_STALL_TIMEOUT_MS };
 
@@ -17,10 +14,7 @@ interface DestroyableEmitter {
   removeListener(event: string, listener: (...args: unknown[]) => void): unknown;
 }
 
-function safeDestroyEmitter(
-  emitter: DestroyableEmitter | undefined,
-  err?: Error
-): void {
+function safeDestroyEmitter(emitter: DestroyableEmitter | undefined, err?: Error): void {
   if (!emitter || typeof emitter.destroy !== "function" || emitter.destroyed) {
     return;
   }
@@ -36,10 +30,7 @@ function safeDestroyEmitter(
 export class StallTimeoutError extends Error {
   readonly timeoutMs: number;
 
-  constructor(
-    message = "连续 60 秒无数据收发",
-    timeoutMs: number = DEFAULT_STALL_TIMEOUT_MS
-  ) {
+  constructor(message = "连续 60 秒无数据收发", timeoutMs: number = DEFAULT_STALL_TIMEOUT_MS) {
     super(message);
     this.name = "StallTimeoutError";
     this.timeoutMs = timeoutMs;
@@ -73,7 +64,7 @@ function validateTimeoutMs(timeoutMs: number, label: string): void {
  */
 export async function readStreamWithStallWatchdog(
   stream: NodeJS.ReadableStream,
-  stallTimeoutMs: number = DEFAULT_STALL_TIMEOUT_MS
+  stallTimeoutMs: number = DEFAULT_STALL_TIMEOUT_MS,
 ): Promise<Buffer> {
   validateTimeoutMs(stallTimeoutMs, "stallTimeoutMs");
 
@@ -109,8 +100,7 @@ export async function readStreamWithStallWatchdog(
       };
 
       const onData = (chunk: Buffer | string): void => {
-        const buf =
-          typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+        const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
         if (buf.length > 0) {
           chunks.push(buf);
           resetWatchdog();
@@ -127,9 +117,7 @@ export async function readStreamWithStallWatchdog(
 
       const onClose = (): void => {
         if (!settled) {
-          finishReject(
-            new Error("Stream closed unexpectedly before reaching end.")
-          );
+          finishReject(new Error("Stream closed unexpectedly before reaching end."));
         }
       };
 
@@ -147,7 +135,7 @@ export async function readStreamWithStallWatchdog(
           if (settled) return;
           const stallError = new StallTimeoutError(
             formatStallMessage(stallTimeoutMs, false),
-            stallTimeoutMs
+            stallTimeoutMs,
           );
           const destroyable = stream as unknown as DestroyableEmitter;
           settled = true;
@@ -190,7 +178,7 @@ export interface WatchdogHttpResponse {
 }
 
 function normalizeHeaders(
-  headers?: Record<string, string | number | string[] | undefined>
+  headers?: Record<string, string | number | string[] | undefined>,
 ): http.OutgoingHttpHeaders {
   const out: http.OutgoingHttpHeaders = {};
   if (!headers) return out;
@@ -209,22 +197,16 @@ function normalizeHeaders(
  * timeout and reset `stallTimeoutMs` (default 60s) whenever bytes flow in either direction.
  */
 export async function requestWithStallWatchdog(
-  options: WatchdogHttpRequestOptions
+  options: WatchdogHttpRequestOptions,
 ): Promise<WatchdogHttpResponse> {
-  const targetUrl =
-    options.url instanceof URL ? options.url : new URL(options.url);
+  const targetUrl = options.url instanceof URL ? options.url : new URL(options.url);
   const method = options.method.toUpperCase();
-  const isMetadata =
-    options.isMetadataRequest ?? (method === "HEAD" || method === "PROPFIND");
+  const isMetadata = options.isMetadataRequest ?? (method === "HEAD" || method === "PROPFIND");
   const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
-  const metadataTimeoutMs =
-    options.metadataTimeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS;
+  const metadataTimeoutMs = options.metadataTimeoutMs ?? DEFAULT_METADATA_TIMEOUT_MS;
   const activeTimeoutMs = isMetadata ? metadataTimeoutMs : stallTimeoutMs;
 
-  validateTimeoutMs(
-    activeTimeoutMs,
-    isMetadata ? "metadataTimeoutMs" : "stallTimeoutMs"
-  );
+  validateTimeoutMs(activeTimeoutMs, isMetadata ? "metadataTimeoutMs" : "stallTimeoutMs");
 
   const isHttps = targetUrl.protocol === "https:";
   if (targetUrl.protocol !== "http:" && !isHttps) {
@@ -238,7 +220,7 @@ export async function requestWithStallWatchdog(
   } else if (isHttps && options.rejectUnauthorized === false) {
     ephemeralAgent = new https.Agent({
       rejectUnauthorized: false,
-      keepAlive: false
+      keepAlive: false,
     });
     agent = ephemeralAgent;
   } else {
@@ -261,7 +243,7 @@ export async function requestWithStallWatchdog(
       bodyBuffer = Buffer.from(
         options.body.buffer,
         options.body.byteOffset,
-        options.body.byteLength
+        options.body.byteLength,
       );
     }
 
@@ -294,20 +276,14 @@ export async function requestWithStallWatchdog(
       const requestOptions: http.RequestOptions = {
         protocol: targetUrl.protocol,
         hostname: targetUrl.hostname,
-        port: targetUrl.port
-          ? Number(targetUrl.port)
-          : isHttps
-            ? 443
-            : 80,
+        port: targetUrl.port ? Number(targetUrl.port) : isHttps ? 443 : 80,
         path: `${targetUrl.pathname}${targetUrl.search}`,
         method,
         headers: outgoingHeaders,
-        agent
+        agent,
       };
 
-      const req = isHttps
-        ? https.request(requestOptions)
-        : http.request(requestOptions);
+      const req = isHttps ? https.request(requestOptions) : http.request(requestOptions);
       reqRef = req;
 
       const cleanupBodyStream = (): void => {
@@ -318,8 +294,7 @@ export async function requestWithStallWatchdog(
       };
 
       const onResData = (chunk: Buffer | string): void => {
-        const buf =
-          typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+        const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
         if (buf.length > 0) {
           responseChunks.push(buf);
           resetWatchdog();
@@ -335,7 +310,7 @@ export async function requestWithStallWatchdog(
           statusCode: resRef?.statusCode ?? 0,
           statusMessage: resRef?.statusMessage ?? "",
           headers: resRef?.headers ?? {},
-          body: Buffer.concat(responseChunks)
+          body: Buffer.concat(responseChunks),
         });
       };
 
@@ -345,9 +320,7 @@ export async function requestWithStallWatchdog(
 
       const onResClose = (): void => {
         if (!settled) {
-          failWithError(
-            new Error("HTTP response closed unexpectedly before completion.")
-          );
+          failWithError(new Error("HTTP response closed unexpectedly before completion."));
         }
       };
 
@@ -371,9 +344,7 @@ export async function requestWithStallWatchdog(
         cleanupAllListeners();
         safeDestroyEmitter(req as unknown as DestroyableEmitter);
         safeDestroyEmitter(resRef as unknown as DestroyableEmitter | undefined);
-        safeDestroyEmitter(
-          bodyStream as unknown as DestroyableEmitter | undefined
-        );
+        safeDestroyEmitter(bodyStream as unknown as DestroyableEmitter | undefined);
         reject(err);
       };
 
@@ -383,7 +354,7 @@ export async function requestWithStallWatchdog(
         timer = setTimeout(() => {
           const stallError = new StallTimeoutError(
             formatStallMessage(activeTimeoutMs, isMetadata),
-            activeTimeoutMs
+            activeTimeoutMs,
           );
           failWithError(stallError);
         }, activeTimeoutMs);
@@ -399,10 +370,7 @@ export async function requestWithStallWatchdog(
       const pumpBuffer = (): void => {
         if (!bodyBuffer || settled || responseReceived) return;
         while (bufferOffset < bodyBuffer.length) {
-          const end = Math.min(
-            bufferOffset + UPLOAD_CHUNK_SIZE,
-            bodyBuffer.length
-          );
+          const end = Math.min(bufferOffset + UPLOAD_CHUNK_SIZE, bodyBuffer.length);
           const slice = bodyBuffer.subarray(bufferOffset, end);
           bufferOffset = end;
           if (slice.length > 0) {
@@ -431,8 +399,7 @@ export async function requestWithStallWatchdog(
 
       const onBodyData = (chunk: Buffer | string): void => {
         if (settled || responseReceived) return;
-        const buf =
-          typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+        const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
         if (buf.length > 0) {
           resetWatchdog();
         }

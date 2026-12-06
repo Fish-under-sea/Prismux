@@ -41,56 +41,58 @@ const decodeOpenCodeSettings = Schema.decodeSync(OpenCodeSettings);
 
 const DEFAULT_VERSION_STDOUT = "opencode 1.14.19\n";
 
-it.effect("reads Go limits only from explicit OPENCODE_API_KEY and never reads host credential files", () =>
-  Effect.gen(function* () {
-    const resetsAt = "2026-09-17T12:00:00.000Z";
-    const limits = yield* readOpenCodeGoUsageLimits({
-      enabled: true,
-      serverUrl: "",
-      environment: { XDG_DATA_HOME: "/instance/data", OPENCODE_API_KEY: "env-key" },
-    }).pipe(
-      Effect.provideService(
-        FileSystem.FileSystem,
-        FileSystem.makeNoop({
-          readFileString: () => Effect.die("must never read auth.json or opencode.db from disk"),
-        }),
-      ),
-      Effect.provideService(
-        HttpClient.HttpClient,
-        HttpClient.make((request) => {
-          NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
-          NodeAssert.equal(request.headers.authorization, "Bearer env-key");
-          return Effect.succeed(
-            HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                usage: {
-                  rolling: { percent: 0, resetsAt },
-                  weekly: { percent: 10, resetsAt },
-                  monthly: { percent: 125, resetsAt },
-                },
-              }),
-            ),
-          );
-        }),
-      ),
-      Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
-    NodeAssert.equal(limits.unavailable, undefined);
-    NodeAssert.equal(typeof limits.credentialFingerprint, "string");
-    NodeAssert.deepEqual(
-      limits.windows.map(({ kind, usedPercent, resetsAt: reset }) => ({
-        kind,
-        usedPercent,
-        reset,
-      })),
-      [
-        { kind: "session", usedPercent: 0, reset: resetsAt },
-        { kind: "weekly", usedPercent: 10, reset: resetsAt },
-        { kind: "monthly", usedPercent: 100, reset: resetsAt },
-      ],
-    );
-  }),
+it.effect(
+  "reads Go limits only from explicit OPENCODE_API_KEY and never reads host credential files",
+  () =>
+    Effect.gen(function* () {
+      const resetsAt = "2026-09-17T12:00:00.000Z";
+      const limits = yield* readOpenCodeGoUsageLimits({
+        enabled: true,
+        serverUrl: "",
+        environment: { XDG_DATA_HOME: "/instance/data", OPENCODE_API_KEY: "env-key" },
+      }).pipe(
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.makeNoop({
+            readFileString: () => Effect.die("must never read auth.json or opencode.db from disk"),
+          }),
+        ),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) => {
+            NodeAssert.equal(request.url, "https://opencode.ai/zen/go/v1/usage");
+            NodeAssert.equal(request.headers.authorization, "Bearer env-key");
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                Response.json({
+                  usage: {
+                    rolling: { percent: 0, resetsAt },
+                    weekly: { percent: 10, resetsAt },
+                    monthly: { percent: 125, resetsAt },
+                  },
+                }),
+              ),
+            );
+          }),
+        ),
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+      NodeAssert.equal(limits.unavailable, undefined);
+      NodeAssert.equal(typeof limits.credentialFingerprint, "string");
+      NodeAssert.deepEqual(
+        limits.windows.map(({ kind, usedPercent, resetsAt: reset }) => ({
+          kind,
+          usedPercent,
+          reset,
+        })),
+        [
+          { kind: "session", usedPercent: 0, reset: resetsAt },
+          { kind: "weekly", usedPercent: 10, reset: resetsAt },
+          { kind: "monthly", usedPercent: 100, reset: resetsAt },
+        ],
+      );
+    }),
 );
 
 it.effect("returns unsupported without touching disk when OPENCODE_API_KEY is absent", () =>

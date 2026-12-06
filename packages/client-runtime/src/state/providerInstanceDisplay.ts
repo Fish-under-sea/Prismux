@@ -9,8 +9,7 @@ const FULL_UUID_FRAGMENT_RE =
   /(?:^|(?<=[\s_:/-]))[0-9a-f]{8}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{4}[\s_-][0-9a-f]{12}(?=$|[\s_:/.,)…-])/gi;
 const PARTIAL_UUID_FRAGMENT_RE =
   /(?:^|(?<=[\s_:/-]))[0-9a-f]{8}(?:[\s_-][0-9a-f]{4}){2,}(?:[\s_-][0-9a-f]{1,12})?(?:\.{3}|…)?(?=$|[\s_:/.,)…-])/gi;
-const COMPACT_UUID_FRAGMENT_RE =
-  /(?:^|(?<=[\s_:/-]))[0-9a-f]{32}(?=$|[\s_:/.,)…-])/gi;
+const COMPACT_UUID_FRAGMENT_RE = /(?:^|(?<=[\s_:/-]))[0-9a-f]{32}(?=$|[\s_:/.,)…-])/gi;
 
 function humanizeSlug(slug: string): string {
   return slug

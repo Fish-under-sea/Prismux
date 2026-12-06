@@ -7,7 +7,7 @@ import {
   type DeclarativeAtomDefinition,
   type DeclarativeAtomMigrator,
   type DeclarativeAtomValue,
-  type DeclarativeStoredAtomEnvelope
+  type DeclarativeStoredAtomEnvelope,
 } from "@prismux/protocol";
 
 export {
@@ -58,14 +58,14 @@ export {
   type JsonSafePrimitive,
   type JsonSafeRecord,
   type JsonSafeValue,
-  type ValidateDeclarativeUiOptions
+  type ValidateDeclarativeUiOptions,
 } from "@prismux/protocol";
 
 export type DeclarativeAtomListener = (value: DeclarativeAtomValue) => void;
 export type DeclarativeAtomAnyListener = (
   key: string,
   value: DeclarativeAtomValue,
-  snapshot: Readonly<Record<string, DeclarativeAtomValue>>
+  snapshot: Readonly<Record<string, DeclarativeAtomValue>>,
 ) => void;
 
 /**
@@ -77,7 +77,7 @@ export class DeclarativeAtomStore {
   private readonly keyListeners = new Map<string, Set<DeclarativeAtomListener>>();
   private readonly anyListeners = new Set<DeclarativeAtomAnyListener>();
   private readonly persistCallback?: (
-    persisted: Readonly<Record<string, DeclarativeAtomValue>>
+    persisted: Readonly<Record<string, DeclarativeAtomValue>>,
   ) => void;
   private disposed = false;
 
@@ -87,7 +87,7 @@ export class DeclarativeAtomStore {
       Record<string, DeclarativeAtomValue | DeclarativeStoredAtomEnvelope>
     >,
     persistCallback?: (persisted: Readonly<Record<string, DeclarativeAtomValue>>) => void,
-    migrator?: DeclarativeAtomMigrator
+    migrator?: DeclarativeAtomMigrator,
   ) {
     this.persistCallback = persistCallback;
     for (const def of definitions ?? []) {
@@ -138,10 +138,7 @@ export class DeclarativeAtomStore {
     }
   }
 
-  private matchesDefinition(
-    def: DeclarativeAtomDefinition,
-    value: DeclarativeAtomValue
-  ): boolean {
+  private matchesDefinition(def: DeclarativeAtomDefinition, value: DeclarativeAtomValue): boolean {
     if (def.type === "string") return typeof value === "string";
     if (def.type === "boolean") return typeof value === "boolean";
     return typeof value === "number" && Number.isFinite(value);
@@ -184,13 +181,13 @@ export class DeclarativeAtomStore {
       key,
       DECLARATIVE_UI_SAFE_KEY_PATTERN,
       "$.atomKey",
-      "INVALID_ATOM_DEFINITION"
+      "INVALID_ATOM_DEFINITION",
     );
     if (!this.isJsonSafeAtomValue(value)) {
       throw new DeclarativeUiValidationError(
         "NON_JSON_SAFE_VALUE",
         `Atom "${key}" value must be string | number | boolean | null.`,
-        `$.atoms.${key}`
+        `$.atoms.${key}`,
       );
     }
 
@@ -200,14 +197,14 @@ export class DeclarativeAtomStore {
         throw new DeclarativeUiValidationError(
           "INVALID_ATOM_DEFINITION",
           `Atom "${key}" is not declared in this panel.`,
-          `$.atoms.${key}`
+          `$.atoms.${key}`,
         );
       }
       if (!this.matchesDefinition(def, value)) {
         throw new DeclarativeUiValidationError(
           "INVALID_ATOM_DEFINITION",
           `Atom "${key}" expects type "${def.type}".`,
-          `$.atoms.${key}`
+          `$.atoms.${key}`,
         );
       }
     }
@@ -249,7 +246,7 @@ export class DeclarativeAtomStore {
       key,
       DECLARATIVE_UI_SAFE_KEY_PATTERN,
       "$.atomKey",
-      "INVALID_ATOM_DEFINITION"
+      "INVALID_ATOM_DEFINITION",
     );
     let set = this.keyListeners.get(key);
     if (!set) {

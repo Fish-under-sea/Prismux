@@ -264,10 +264,7 @@ const PRISMUX_MCP_TOOLS: Readonly<Record<string, PrismuxMcpToolDefinition>> = {
   tool_search: tool(["Search", "Searching", "Searched", "Prismux tools"], "capabilities"),
   prismux_invoke: tool(["Run", "Running", "Ran", "a Prismux tool"], "capabilities"),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
-  ask_user_question: tool(
-    ["Ask", "Asking", "Asked", "the user to choose"],
-    "question-read",
-  ),
+  ask_user_question: tool(["Ask", "Asking", "Asked", "the user to choose"], "question-read"),
   create_threads: tool(["Create", "Creating", "Created", "Prismux threads"], "thread-create"),
   prismux_thread_start: tool(["Start", "Starting", "Started", "a Prismux thread"], "thread-create"),
   prismux_thread_list: tool(["List", "Listing", "Listed", "Prismux threads"], "thread-list"),
@@ -412,7 +409,10 @@ const PRISMUX_MCP_TOOLS: Readonly<Record<string, PrismuxMcpToolDefinition>> = {
     ["Cancel", "Canceling", "Requested cancellation of", "a queued run"],
     "queue-cancel",
   ),
-  prismux_queue_reorder: tool(["Reorder", "Reordering", "Reordered", "a queued run"], "queue-reorder"),
+  prismux_queue_reorder: tool(
+    ["Reorder", "Reordering", "Reordered", "a queued run"],
+    "queue-reorder",
+  ),
   prismux_queue_promote_to_steer: tool(
     ["Steer with", "Steering with", "Requested steering with", "a queued message"],
     "queue-steer",
@@ -462,10 +462,7 @@ const PRISMUX_MCP_TOOLS: Readonly<Record<string, PrismuxMcpToolDefinition>> = {
     ["Update", "Updating", "Updated", "Prismux thread metadata"],
     "thread-update",
   ),
-  prismux_worktree_list: tool(
-    ["List", "Listing", "Listed", "workspace branches"],
-    "worktree-list",
-  ),
+  prismux_worktree_list: tool(["List", "Listing", "Listed", "workspace branches"], "worktree-list"),
   prismux_preview_list: tool(["List", "Listing", "Listed", "preview tabs"], "browser", "browser"),
   prismux_preview_close: tool(
     ["Close", "Closing", "Closed", "a preview tab"],
@@ -500,7 +497,10 @@ const PRISMUX_MCP_TOOLS: Readonly<Record<string, PrismuxMcpToolDefinition>> = {
   ),
   prismux_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),
   prismux_project_read: tool(["Read", "Reading", "Read", "a project"], "project-read"),
-  prismux_project_create: tool(["Register", "Registering", "Registered", "a project"], "project-create"),
+  prismux_project_create: tool(
+    ["Register", "Registering", "Registered", "a project"],
+    "project-create",
+  ),
   prismux_project_update: tool(["Update", "Updating", "Updated", "a project"], "project-update"),
   prismux_project_delete: tool(["Delete", "Deleting", "Deleted", "a project"], "project-delete"),
   prismux_project_clone: tool(["Clone", "Cloning", "Cloned", "a repository"], "project-clone"),
@@ -521,7 +521,10 @@ const PRISMUX_MCP_TOOLS: Readonly<Record<string, PrismuxMcpToolDefinition>> = {
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   prismux_memory_search: tool(["Search", "Searching", "Searched", "memory"], "memory-search"),
   prismux_memory_save: tool(["Save", "Saving", "Saved", "to memory"], "memory-save"),
-  prismux_memory_forget: tool(["Forget", "Forgetting", "Forgot", "a memory entry"], "memory-forget"),
+  prismux_memory_forget: tool(
+    ["Forget", "Forgetting", "Forgot", "a memory entry"],
+    "memory-forget",
+  ),
   prismux_memory_context: tool(["Read", "Reading", "Read", "memory context"], "memory-context"),
   prismux_chief_reply_channel: tool(
     ["Reply", "Replying", "Replied", "to owner channel"],
@@ -616,7 +619,9 @@ export function formatPrismuxMcpToolDisplayName(toolName: string): string {
     );
   if (singleUnderscoreMatch?.groups?.server && singleUnderscoreMatch.groups.tool) {
     const normalizedServer = normalizeLegacyServerName(singleUnderscoreMatch.groups.server);
-    const normalizedTool = normalizeLegacyToolIdUnderPrismuxServer(singleUnderscoreMatch.groups.tool);
+    const normalizedTool = normalizeLegacyToolIdUnderPrismuxServer(
+      singleUnderscoreMatch.groups.tool,
+    );
     return `mcp_${normalizedServer}_${normalizedTool}`;
   }
 
@@ -739,7 +744,9 @@ function parsePrismuxMcpToolName(value: string): string | null {
   if (!/^(?:prismux|t3-code)-/i.test(label)) return null;
   let longest: string | null = null;
   for (const toolKey of Object.keys(PRISMUX_MCP_TOOLS)) {
-    const legacyKey = toolKey.startsWith("prismux_") ? `t3_${toolKey.slice("prismux_".length)}` : null;
+    const legacyKey = toolKey.startsWith("prismux_")
+      ? `t3_${toolKey.slice("prismux_".length)}`
+      : null;
     if (
       (label.endsWith(`_${toolKey}`) || (legacyKey !== null && label.endsWith(`_${legacyKey}`))) &&
       toolKey.length > (longest?.length ?? 0)

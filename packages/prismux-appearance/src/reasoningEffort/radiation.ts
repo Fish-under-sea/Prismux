@@ -12,9 +12,9 @@
 import {
   computeReasoningEffortFillWidth,
   computeReasoningEffortThumbAnchorX,
-} from './effortLevels.js';
-import type { ReasoningModelFamily } from './modelThemeMeta.js';
-import type { ReasoningRunnerId } from './runnerSprites.js';
+} from "./effortLevels.js";
+import type { ReasoningModelFamily } from "./modelThemeMeta.js";
+import type { ReasoningRunnerId } from "./runnerSprites.js";
 import {
   drawGlmFoxFireSparks,
   drawKimiLunarStars,
@@ -24,7 +24,7 @@ import {
   drawReasoningRunnerStreak,
   drawWinterSnowflakeTrail,
   resolveReasoningEffectColor,
-} from './runnerTrail.js';
+} from "./runnerTrail.js";
 
 export const REASONING_RADIATION_DRAG_RAMP_MS = 75;
 export const REASONING_RADIATION_DRAG_DECAY_MS = 220;
@@ -65,9 +65,7 @@ export function stepReasoningRadiationClock(
   const deltaDrag = dragging
     ? elapsed / REASONING_RADIATION_DRAG_RAMP_MS
     : -elapsed / REASONING_RADIATION_DRAG_DECAY_MS;
-  const nextDragAmount = reducedMotion
-    ? 0
-    : Math.max(0, Math.min(1, clock.dragAmount + deltaDrag));
+  const nextDragAmount = reducedMotion ? 0 : Math.max(0, Math.min(1, clock.dragAmount + deltaDrag));
   const avgDrag = (clock.dragAmount + nextDragAmount) / 2;
 
   clock.time += elapsed;
@@ -98,25 +96,28 @@ export interface ReasoningRadiationState {
 
 /** Detect Prismux dark polarity from the document root without querying OS prefers-color-scheme. */
 export function detectReasoningSliderDarkPolarity(doc?: Document | null): boolean {
-  const target = doc ?? (typeof document !== 'undefined' ? document : null);
+  const target = doc ?? (typeof document !== "undefined" ? document : null);
   if (!target) return true;
   const root = target.documentElement;
-  if (root.classList.contains('dark')) return true;
-  const pmxTheme = root.getAttribute('data-pmx-theme');
-  if (pmxTheme === 'dark') return true;
-  if (pmxTheme === 'light') return false;
-  return target.body?.hasAttribute('data-ds-dark-theme') ?? false;
+  if (root.classList.contains("dark")) return true;
+  const pmxTheme = root.getAttribute("data-pmx-theme");
+  if (pmxTheme === "dark") return true;
+  if (pmxTheme === "light") return false;
+  return target.body?.hasAttribute("data-ds-dark-theme") ?? false;
 }
 
 // Precomputed 16-level DeepSeek pure ocean-to-ice-blue LUTs (eliminates ~900 CSS color parses/frame)
 const DEEPSEEK_LUT_BUCKETS = 16;
-const DEEPSEEK_DARK_LUT: readonly string[] = Array.from({ length: DEEPSEEK_LUT_BUCKETS }, (_, i) => {
-  const t = i / (DEEPSEEK_LUT_BUCKETS - 1);
-  const r = Math.round(32 + 128 * t);
-  const g = Math.round(108 + 114 * t);
-  const b = Math.round(202 + 53 * t);
-  return `rgb(${r} ${g} ${b})`;
-});
+const DEEPSEEK_DARK_LUT: readonly string[] = Array.from(
+  { length: DEEPSEEK_LUT_BUCKETS },
+  (_, i) => {
+    const t = i / (DEEPSEEK_LUT_BUCKETS - 1);
+    const r = Math.round(32 + 128 * t);
+    const g = Math.round(108 + 114 * t);
+    const b = Math.round(202 + 53 * t);
+    return `rgb(${r} ${g} ${b})`;
+  },
+);
 const DEEPSEEK_LIGHT_LUT: readonly string[] = Array.from(
   { length: DEEPSEEK_LUT_BUCKETS },
   (_, i) => {
@@ -162,7 +163,7 @@ export function drawReasoningRadiation(
   height: number,
   time: number,
   state: ReasoningRadiationState,
-  family: ReasoningModelFamily = 'deepseek',
+  family: ReasoningModelFamily = "deepseek",
   isDark: boolean = detectReasoningSliderDarkPolarity(),
   runner?: ReasoningRunnerId | null,
 ): void {
@@ -192,18 +193,18 @@ export function drawReasoningRadiation(
       : time * (state.dragging ? 0.16 : 0.065);
 
   const activeRunner = runner !== undefined ? runner : (state.runner ?? null);
-  const isWinterSnowRunner = activeRunner === 'deepseek-winter';
+  const isWinterSnowRunner = activeRunner === "deepseek-winter";
 
-  const isGemini = family === 'gemini';
-  const tint = family === 'deepseek' ? undefined : resolveReasoningEffectColor(family, isDark);
+  const isGemini = family === "gemini";
+  const tint = family === "deepseek" ? undefined : resolveReasoningEffectColor(family, isDark);
   const waveTint = isGemini
     ? isDark
-      ? '172 198 255'
-      : '89 108 183'
-    : family === 'grok'
+      ? "172 198 255"
+      : "89 108 183"
+    : family === "grok"
       ? isDark
-        ? '181 51 75'
-        : '133 33 57'
+        ? "181 51 75"
+        : "133 33 57"
       : tint;
   const waveOpacity = isGemini ? (isDark ? 0.92 : 0.45) : 1;
 
@@ -290,10 +291,7 @@ export function drawReasoningRadiation(
         const hot = Math.max(0, 1 - radial / 2.4);
         const bucket = Math.min(
           DEEPSEEK_LUT_BUCKETS - 1,
-          Math.max(
-            0,
-            Math.round((hot * 0.75 + deepseekWaveBoost) * (DEEPSEEK_LUT_BUCKETS - 1)),
-          ),
+          Math.max(0, Math.round((hot * 0.75 + deepseekWaveBoost) * (DEEPSEEK_LUT_BUCKETS - 1))),
         );
         context.fillStyle = deepseekLut[bucket]!;
       }
@@ -315,9 +313,7 @@ export function drawReasoningRadiation(
     const length = isWinterSnowRunner
       ? 4 + (i % 3) * 3 + dragAmount * 5
       : 14 + (i % 4) * 7 + dragAmount * 14;
-    const baseOpacity = isWinterSnowRunner
-      ? 0.28 + (i % 4) * 0.07
-      : 0.56 + (i % 5) * 0.095;
+    const baseOpacity = isWinterSnowRunner ? 0.28 + (i % 4) * 0.07 : 0.56 + (i % 5) * 0.095;
     drawReasoningRunnerStreak(context, family, i, isDark, {
       start: particleX,
       end: particleX + length,
@@ -328,24 +324,24 @@ export function drawReasoningRadiation(
   }
 
   const glow = context.createRadialGradient(origin, height / 2, 0, origin, height / 2, 24);
-  glow.addColorStop(0, isDark ? 'rgba(255,255,255,.86)' : 'rgba(255,255,255,.88)');
+  glow.addColorStop(0, isDark ? "rgba(255,255,255,.86)" : "rgba(255,255,255,.88)");
   glow.addColorStop(
     0.14,
     tint === undefined
       ? isDark
-        ? 'rgba(154,210,255,.58)'
-        : 'rgba(162,210,255,.48)'
+        ? "rgba(154,210,255,.58)"
+        : "rgba(162,210,255,.48)"
       : `rgb(${tint} / .54)`,
   );
   glow.addColorStop(
     0.44,
     tint === undefined
       ? isDark
-        ? 'rgba(58,136,240,.3)'
-        : 'rgba(37,112,207,.22)'
+        ? "rgba(58,136,240,.3)"
+        : "rgba(37,112,207,.22)"
       : `rgb(${tint} / .28)`,
   );
-  glow.addColorStop(1, 'transparent');
+  glow.addColorStop(1, "transparent");
   context.fillStyle = glow;
   context.fillRect(origin - 26, 0, 52, height);
 
@@ -359,16 +355,24 @@ export function drawReasoningRadiation(
     : state.showRunner === false
       ? dragAmount
       : Math.max(0.58, dragAmount);
-  drawReasoningDragTrail(context, family, isDark, thumbX - 6, height, particleDistance, slipstreamAmount);
+  drawReasoningDragTrail(
+    context,
+    family,
+    isDark,
+    thumbX - 6,
+    height,
+    particleDistance,
+    slipstreamAmount,
+  );
 
   // Per-family bespoke signature motifs inside the clipped track
-  if (family === 'kimi') {
+  if (family === "kimi") {
     drawKimiLunarStars(context, width, height, fillWidth, time, particleDistance, isDark);
-  } else if (family === 'glm') {
+  } else if (family === "glm") {
     drawGlmFoxFireSparks(context, width, height, fillWidth, time, particleDistance, isDark);
-  } else if (family === 'qwen') {
+  } else if (family === "qwen") {
     drawQwenCrystalPrisms(context, width, height, fillWidth, time, particleDistance, isDark);
-  } else if (family === 'minimax') {
+  } else if (family === "minimax") {
     drawMinimaxConchPearls(context, width, height, fillWidth, time, particleDistance, isDark);
   }
 

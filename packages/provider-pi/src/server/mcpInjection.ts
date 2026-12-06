@@ -232,36 +232,36 @@ function isWindowsRenameLock(error: unknown): boolean {
   return code === "EBUSY" || code === "EPERM" || code === "EACCES";
 }
 
-export const materializePiPrismuxMcpExtension = Effect.fn("materializePiPrismuxMcpExtension")(function* (
-  cacheDir: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.makeDirectory(cacheDir, { recursive: true });
-  const dest = piPrismuxMcpExtensionDestPath(cacheDir);
-  const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
-  if (existing !== PI_PRISMUX_MCP_EXTENSION_SOURCE) {
-    // Concurrent pi launches read this file: stage it in a per-call directory
-    // and rename so readers and other writers never see a partial file.
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const stagingDir = yield* fs.makeTempDirectoryScoped({ directory: cacheDir });
-        const staging = `${stagingDir.replace(/\\/g, "/")}/${PI_PRISMUX_MCP_EXTENSION_FILENAME}`;
-        yield* fs.writeFileString(staging, PI_PRISMUX_MCP_EXTENSION_SOURCE);
-        for (let attempt = 0; attempt <= 20; attempt += 1) {
-          const renamed = yield* Effect.result(fs.rename(staging, dest));
-          if (Result.isSuccess(renamed)) return;
-          const current = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
-          if (current === PI_PRISMUX_MCP_EXTENSION_SOURCE) return;
-          if (!isWindowsRenameLock(renamed.failure) || attempt === 20) {
-            return yield* renamed.failure;
+export const materializePiPrismuxMcpExtension = Effect.fn("materializePiPrismuxMcpExtension")(
+  function* (cacheDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.makeDirectory(cacheDir, { recursive: true });
+    const dest = piPrismuxMcpExtensionDestPath(cacheDir);
+    const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
+    if (existing !== PI_PRISMUX_MCP_EXTENSION_SOURCE) {
+      // Concurrent pi launches read this file: stage it in a per-call directory
+      // and rename so readers and other writers never see a partial file.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const stagingDir = yield* fs.makeTempDirectoryScoped({ directory: cacheDir });
+          const staging = `${stagingDir.replace(/\\/g, "/")}/${PI_PRISMUX_MCP_EXTENSION_FILENAME}`;
+          yield* fs.writeFileString(staging, PI_PRISMUX_MCP_EXTENSION_SOURCE);
+          for (let attempt = 0; attempt <= 20; attempt += 1) {
+            const renamed = yield* Effect.result(fs.rename(staging, dest));
+            if (Result.isSuccess(renamed)) return;
+            const current = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
+            if (current === PI_PRISMUX_MCP_EXTENSION_SOURCE) return;
+            if (!isWindowsRenameLock(renamed.failure) || attempt === 20) {
+              return yield* renamed.failure;
+            }
+            yield* Effect.sleep("10 millis");
           }
-          yield* Effect.sleep("10 millis");
-        }
-      }),
-    );
-  }
-  return dest;
-});
+        }),
+      );
+    }
+    return dest;
+  },
+);
 
 export function buildPiRpcLaunch(input: {
   readonly launchArgs: ReadonlyArray<string>;

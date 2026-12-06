@@ -523,10 +523,13 @@ export const PRISMUX_CONNECT_TROUBLESHOOTING_SECTIONS = [
   "the-host-runs-an-older-prismux",
   "prismux-connect-returned-an-error",
 ] as const;
-export type PrismuxConnectTroubleshootingSection = (typeof PRISMUX_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
+export type PrismuxConnectTroubleshootingSection =
+  (typeof PRISMUX_CONNECT_TROUBLESHOOTING_SECTIONS)[number];
 
 /** Clients, the CLI, and server logs link here as "More info". */
-export function prismuxConnectTroubleshootingUrl(section: PrismuxConnectTroubleshootingSection): string {
+export function prismuxConnectTroubleshootingUrl(
+  section: PrismuxConnectTroubleshootingSection,
+): string {
   return `https://github.com/Fish-under-sea/Prismux/blob/main/README.md#${section}`;
 }
 

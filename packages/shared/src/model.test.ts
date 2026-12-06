@@ -479,7 +479,9 @@ describe("unified fastMode and reasoning capability helpers", () => {
     expect(supportsFastMode(acpCaps)).toBe(false);
 
     const haikuCaps = createModelCapabilities({
-      optionDescriptors: [{ id: "thinking", label: "Thinking", type: "boolean", currentValue: true }],
+      optionDescriptors: [
+        { id: "thinking", label: "Thinking", type: "boolean", currentValue: true },
+      ],
     });
     expect(getReasoningEffortDescriptor(haikuCaps)?.id).toBe("thinking");
     expect(getReasoningEffortLevels(haikuCaps)).toEqual([]);

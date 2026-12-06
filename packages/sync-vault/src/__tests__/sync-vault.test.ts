@@ -35,14 +35,14 @@ import {
   WebDavSyncChannel,
   type Argon2KdfParams,
   type OfflineBackupSnapshot,
-  type SyncVaultPayload
+  type SyncVaultPayload,
 } from "../index.js";
 
 const FAST_KDF: Partial<Argon2KdfParams> = {
   memory: 1024,
   passes: 1,
   parallelism: 1,
-  tagLength: 32
+  tagLength: 32,
 };
 
 function normalizeRawEtag(raw: string | string[] | undefined): string | null {
@@ -50,9 +50,7 @@ function normalizeRawEtag(raw: string | string[] | undefined): string | null {
   const first = Array.isArray(raw) ? raw[0] : raw;
   if (!first) return null;
   const trimmed = first.trim();
-  return trimmed.startsWith('"') && trimmed.endsWith('"')
-    ? trimmed.slice(1, -1)
-    : trimmed;
+  return trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed;
 }
 
 async function readIncomingBody(req: http.IncomingMessage): Promise<Buffer> {
@@ -64,7 +62,7 @@ async function readIncomingBody(req: http.IncomingMessage): Promise<Buffer> {
 }
 
 async function listenServer(
-  server: http.Server | https.Server
+  server: http.Server | https.Server,
 ): Promise<{ port: number; baseUrl: string }> {
   await new Promise<void>((resolve) => {
     server.listen(0, "127.0.0.1", () => resolve());
@@ -74,7 +72,7 @@ async function listenServer(
   const scheme = server instanceof https.Server ? "https" : "http";
   return {
     port: addr.port,
-    baseUrl: `${scheme}://127.0.0.1:${addr.port}`
+    baseUrl: `${scheme}://127.0.0.1:${addr.port}`,
   };
 }
 
@@ -105,31 +103,29 @@ function generateSelfSignedCertForLocalhost(): {
   };
   const derInt = (buf: Buffer): Buffer => {
     const firstByte = buf[0] ?? 0;
-    const b =
-      (firstByte & 0x80) !== 0 ? Buffer.concat([Buffer.from([0]), buf]) : buf;
+    const b = (firstByte & 0x80) !== 0 ? Buffer.concat([Buffer.from([0]), buf]) : buf;
     return tlv(0x02, b);
   };
-  const derBitString = (buf: Buffer): Buffer =>
-    tlv(0x03, Buffer.from([0]), buf);
+  const derBitString = (buf: Buffer): Buffer => tlv(0x03, Buffer.from([0]), buf);
   const oid = (bytes: number[]): Buffer => tlv(0x06, Buffer.from(bytes));
 
   const { privateKey, publicKey } = generateKeyPairSync("rsa", {
-    modulusLength: 2048
+    modulusLength: 2048,
   });
   const spki = publicKey.export({ type: "spki", format: "der" }) as Buffer;
   const sha256RsaOid = tlv(
     0x30,
     oid([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]),
-    tlv(0x05)
+    tlv(0x05),
   );
   const cn = tlv(
     0x30,
-    tlv(0x31, tlv(0x30, oid([0x55, 0x04, 0x03]), tlv(0x0c, Buffer.from("127.0.0.1"))))
+    tlv(0x31, tlv(0x30, oid([0x55, 0x04, 0x03]), tlv(0x0c, Buffer.from("127.0.0.1")))),
   );
   const validity = tlv(
     0x30,
     tlv(0x17, Buffer.from("240101000000Z")),
-    tlv(0x17, Buffer.from("350101000000Z"))
+    tlv(0x17, Buffer.from("350101000000Z")),
   );
   const san = tlv(
     0xa3,
@@ -138,9 +134,9 @@ function generateSelfSignedCertForLocalhost(): {
       tlv(
         0x30,
         oid([0x55, 0x1d, 0x11]),
-        tlv(0x04, tlv(0x30, tlv(0x87, Buffer.from([127, 0, 0, 1]))))
-      )
-    )
+        tlv(0x04, tlv(0x30, tlv(0x87, Buffer.from([127, 0, 0, 1])))),
+      ),
+    ),
   );
   const tbs = tlv(
     0x30,
@@ -151,14 +147,18 @@ function generateSelfSignedCertForLocalhost(): {
     validity,
     cn,
     spki,
-    san
+    san,
   );
   const sig = createSign("RSA-SHA256").update(tbs).sign(privateKey);
   const certDer = tlv(0x30, tbs, sha256RsaOid, derBitString(sig));
-  const certB64 = certDer.toString("base64").match(/.{1,64}/g)?.join("\n") ?? "";
+  const certB64 =
+    certDer
+      .toString("base64")
+      .match(/.{1,64}/g)
+      ?.join("\n") ?? "";
   return {
     certPem: `-----BEGIN CERTIFICATE-----\n${certB64}\n-----END CERTIFICATE-----\n`,
-    keyPem: privateKey.export({ type: "pkcs8", format: "pem" }) as string
+    keyPem: privateKey.export({ type: "pkcs8", format: "pem" }) as string,
   };
 }
 
@@ -167,7 +167,7 @@ function verifyS3SigV4Header(
   urlPath: string,
   payloadBytes: Buffer,
   expectedAccessKeyId: string,
-  secretAccessKey: string
+  secretAccessKey: string,
 ): boolean {
   const auth = req.headers.authorization;
   const amzDate = req.headers["x-amz-date"];
@@ -182,16 +182,14 @@ function verifyS3SigV4Header(
     return false;
   }
 
-  const expectedPayloadHash = createHash("sha256")
-    .update(payloadBytes)
-    .digest("hex");
+  const expectedPayloadHash = createHash("sha256").update(payloadBytes).digest("hex");
   if (contentSha !== expectedPayloadHash) {
     return false;
   }
 
   const match =
     /^AWS4-HMAC-SHA256 Credential=([^/]+)\/(\d{8})\/([^/]+)\/s3\/aws4_request,\s*SignedHeaders=([^,]+),\s*Signature=([0-9a-f]+)$/.exec(
-      auth
+      auth,
     );
   if (!match) return false;
 
@@ -215,14 +213,14 @@ function verifyS3SigV4Header(
     "",
     canonicalHeaders,
     signedHeadersStr,
-    contentSha
+    contentSha,
   ].join("\n");
 
   const stringToSign = [
     "AWS4-HMAC-SHA256",
     amzDate,
     `${dateStamp}/${region}/s3/aws4_request`,
-    createHash("sha256").update(canonicalRequest).digest("hex")
+    createHash("sha256").update(canonicalRequest).digest("hex"),
   ].join("\n");
 
   const hmac = (k: Buffer | string, d: string): Buffer =>
@@ -278,7 +276,7 @@ test("DoD 1b: stream stalls after 60s zero-byte silence and ignores zero-byte wr
     (err: unknown) => {
       settledState = "rejected";
       capturedError = err;
-    }
+    },
   );
 
   // Initial 16 bytes resets the 60s countdown.
@@ -290,11 +288,7 @@ test("DoD 1b: stream stalls after 60s zero-byte silence and ignores zero-byte wr
   stream.write(Buffer.alloc(0));
   t.mock.timers.tick(19_000);
   await Promise.resolve();
-  assert.equal(
-    settledState,
-    "pending",
-    "Watchdog must not fire before 60,000 ms of silence"
-  );
+  assert.equal(settledState, "pending", "Watchdog must not fire before 60,000 ms of silence");
 
   // Advance another 1,500 ms -> crosses 60,000 ms silence threshold.
   t.mock.timers.tick(1_500);
@@ -363,7 +357,7 @@ test("DoD 1c: real wall-clock HTTP slow trickle succeeds while stalled HTTP tran
     const okRes = await requestWithStallWatchdog({
       url: `${baseUrl}/slow-ok`,
       method: "GET",
-      stallTimeoutMs: 110
+      stallTimeoutMs: 110,
     });
     assert.equal(okRes.statusCode, 200);
     assert.equal(okRes.body.length, 64);
@@ -386,7 +380,7 @@ test("DoD 1c: real wall-clock HTTP slow trickle succeeds while stalled HTTP tran
       url: `${baseUrl}/upload-ok`,
       method: "PUT",
       body: uploadStreamOk,
-      stallTimeoutMs: 110
+      stallTimeoutMs: 110,
     });
     assert.equal(okUploadRes.statusCode, 200);
     assert.equal(okUploadRes.body.toString("utf8"), "128");
@@ -400,13 +394,13 @@ test("DoD 1c: real wall-clock HTTP slow trickle succeeds while stalled HTTP tran
           url: `${baseUrl}/upload-stall`,
           method: "PUT",
           body: stalledUploadStream,
-          stallTimeoutMs: 110
+          stallTimeoutMs: 110,
         }),
       (err: unknown) => {
         assert.ok(err instanceof StallTimeoutError);
         assert.equal(err.timeoutMs, 110);
         return true;
-      }
+      },
     );
 
     // Stalled response -> triggers StallTimeoutError
@@ -415,13 +409,13 @@ test("DoD 1c: real wall-clock HTTP slow trickle succeeds while stalled HTTP tran
         requestWithStallWatchdog({
           url: `${baseUrl}/stall-midway`,
           method: "GET",
-          stallTimeoutMs: 110
+          stallTimeoutMs: 110,
         }),
       (err: unknown) => {
         assert.ok(err instanceof StallTimeoutError);
         assert.equal(err.timeoutMs, 110);
         return true;
-      }
+      },
     );
 
     // Hung HEAD metadata request -> triggers metadataTimeoutMs fast timeout
@@ -431,13 +425,13 @@ test("DoD 1c: real wall-clock HTTP slow trickle succeeds while stalled HTTP tran
           url: `${baseUrl}/hang-head`,
           method: "HEAD",
           metadataTimeoutMs: 90,
-          stallTimeoutMs: 5_000
+          stallTimeoutMs: 5_000,
         }),
       (err: unknown) => {
         assert.ok(err instanceof StallTimeoutError);
         assert.equal(err.timeoutMs, 90);
         return true;
-      }
+      },
     );
   } finally {
     for (const timer of timers) clearTimeout(timer);
@@ -455,8 +449,7 @@ test("DoD 2a: WebDAV concurrent uploads from Device A and Device B reject stale 
   const currentEtag = (): string => `"etag-v${currentVersion}"`;
 
   const server = http.createServer(async (req, res) => {
-    const expectedAuth =
-      "Basic " + Buffer.from("alice:dav-secret").toString("base64");
+    const expectedAuth = "Basic " + Buffer.from("alice:dav-secret").toString("base64");
     if (req.headers.authorization !== expectedAuth) {
       res.writeHead(401);
       res.end("Unauthorized");
@@ -466,7 +459,7 @@ test("DoD 2a: WebDAV concurrent uploads from Device A and Device B reject stale 
     if (req.method === "PROPFIND") {
       res.writeHead(207, { "Content-Type": "application/xml" });
       res.end(
-        `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/vault.prismux-backup</d:href><d:propstat><d:prop><d:getetag>${currentEtag()}</d:getetag><d:getcontentlength>${storedBytes.length}</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`
+        `<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/vault.prismux-backup</d:href><d:propstat><d:prop><d:getetag>${currentEtag()}</d:getetag><d:getcontentlength>${storedBytes.length}</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`,
       );
       return;
     }
@@ -474,7 +467,7 @@ test("DoD 2a: WebDAV concurrent uploads from Device A and Device B reject stale 
     if (req.method === "HEAD") {
       res.writeHead(200, {
         ETag: currentEtag(),
-        "Content-Length": String(storedBytes.length)
+        "Content-Length": String(storedBytes.length),
       });
       res.end();
       return;
@@ -483,7 +476,7 @@ test("DoD 2a: WebDAV concurrent uploads from Device A and Device B reject stale 
     if (req.method === "GET") {
       res.writeHead(200, {
         ETag: currentEtag(),
-        "Content-Length": String(storedBytes.length)
+        "Content-Length": String(storedBytes.length),
       });
       res.end(storedBytes);
       return;
@@ -515,7 +508,7 @@ test("DoD 2a: WebDAV concurrent uploads from Device A and Device B reject stale 
       endpointUrl: `${baseUrl}/dav`,
       username: "alice",
       password: "dav-secret",
-      remotePath: "vault.prismux-backup"
+      remotePath: "vault.prismux-backup",
     };
     const deviceA = new WebDavSyncChannel(cfg);
     const deviceB = new WebDavSyncChannel(cfg);
@@ -531,7 +524,7 @@ test("DoD 2a: WebDAV concurrent uploads from Device A and Device B reject stale 
 
     const [resA, resB] = await Promise.all([
       deviceA.uploadConditional(Buffer.from("payload-from-A"), headA.etag),
-      deviceB.uploadConditional(Buffer.from("payload-from-B"), headB.etag)
+      deviceB.uploadConditional(Buffer.from("payload-from-B"), headB.etag),
     ]);
 
     const successes = [resA, resB].filter((r) => !r.conflictDetected);
@@ -544,7 +537,7 @@ test("DoD 2a: WebDAV concurrent uploads from Device A and Device B reject stale 
     const downloaded = await deviceA.download();
     assert.equal(
       downloaded.data.toString("utf8"),
-      resA.conflictDetected ? "payload-from-B" : "payload-from-A"
+      resA.conflictDetected ? "payload-from-B" : "payload-from-A",
     );
   } finally {
     await closeServer(server);
@@ -561,7 +554,7 @@ test("DoD 2b: legacy NAS returning 501 on If-Match triggers degraded HEAD ETag c
     if (req.method === "HEAD") {
       res.writeHead(200, {
         ETag: currentEtag(),
-        "Content-Length": String(storedBytes.length)
+        "Content-Length": String(storedBytes.length),
       });
       res.end();
       return;
@@ -575,10 +568,7 @@ test("DoD 2b: legacy NAS returning 501 on If-Match triggers degraded HEAD ETag c
 
     if (req.method === "PUT") {
       const body = await readIncomingBody(req);
-      if (
-        req.headers["if-match"] !== undefined ||
-        req.headers["if-none-match"] !== undefined
-      ) {
+      if (req.headers["if-match"] !== undefined || req.headers["if-none-match"] !== undefined) {
         // Legacy NAS rejects conditional headers with 501 Not Implemented.
         res.writeHead(501);
         res.end("Not Implemented");
@@ -603,7 +593,7 @@ test("DoD 2b: legacy NAS returning 501 on If-Match triggers degraded HEAD ETag c
       endpointUrl: `${baseUrl}/legacy`,
       username: "nas",
       password: "nas-password",
-      remotePath: "backup.prismux-backup"
+      remotePath: "backup.prismux-backup",
     };
     const deviceA = new WebDavSyncChannel(cfg);
     const deviceB = new WebDavSyncChannel(cfg);
@@ -614,19 +604,13 @@ test("DoD 2b: legacy NAS returning 501 on If-Match triggers degraded HEAD ETag c
     assert.equal(initialB.etag, "nas-v1");
 
     // Device A writes first: gets 501 -> HEAD matches nas-v1 -> unconditional PUT succeeds.
-    const writeA = await deviceA.uploadConditional(
-      Buffer.from("device-A-win"),
-      initialA.etag
-    );
+    const writeA = await deviceA.uploadConditional(Buffer.from("device-A-win"), initialA.etag);
     assert.equal(writeA.conflictDetected, false);
     assert.equal(writeA.degradedToHead, true);
     assert.equal(writeA.etag, "nas-v2");
 
     // Device B writes with stale nas-v1: gets 501 -> HEAD sees nas-v2 != nas-v1 -> aborts BEFORE PUT!
-    const writeB = await deviceB.uploadConditional(
-      Buffer.from("device-B-stale"),
-      initialB.etag
-    );
+    const writeB = await deviceB.uploadConditional(Buffer.from("device-B-stale"), initialB.etag);
     assert.equal(writeB.conflictDetected, true);
     assert.equal(writeB.degradedToHead, true);
     assert.equal(writeB.etag, "nas-v2");
@@ -634,7 +618,7 @@ test("DoD 2b: legacy NAS returning 501 on If-Match triggers degraded HEAD ETag c
     // First-create expectation (expectedEtag = null) on legacy NAS also detects existing remote file!
     const createConflict = await deviceB.uploadConditional(
       Buffer.from("device-B-create-conflict"),
-      null
+      null,
     );
     assert.equal(createConflict.conflictDetected, true);
     assert.equal(createConflict.degradedToHead, true);
@@ -643,7 +627,7 @@ test("DoD 2b: legacy NAS returning 501 on If-Match triggers degraded HEAD ETag c
     assert.equal(
       unconditionalPutCount,
       1,
-      "Stale Device B must never send unconditional PUT after degraded HEAD mismatch"
+      "Stale Device B must never send unconditional PUT after degraded HEAD mismatch",
     );
     assert.equal(storedBytes.toString("utf8"), "device-A-win");
   } finally {
@@ -659,21 +643,12 @@ test("DoD 2c: S3SyncChannel enforces path-style URLs, SigV4 region=auto signing,
   let forceLegacy501 = false;
   const seenPaths: string[] = [];
 
-  const handleS3 = async (
-    req: http.IncomingMessage,
-    res: http.ServerResponse
-  ): Promise<void> => {
+  const handleS3 = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
     seenPaths.push(reqUrl.pathname);
     const body = await readIncomingBody(req);
 
-    const sigValid = verifyS3SigV4Header(
-      req,
-      reqUrl.pathname,
-      body,
-      accessKeyId,
-      secretAccessKey
-    );
+    const sigValid = verifyS3SigV4Header(req, reqUrl.pathname, body, accessKeyId, secretAccessKey);
     if (!sigValid) {
       res.writeHead(403);
       res.end("SignatureDoesNotMatch");
@@ -688,7 +663,7 @@ test("DoD 2c: S3SyncChannel enforces path-style URLs, SigV4 region=auto signing,
       }
       res.writeHead(200, {
         ETag: `"s3-v${version}"`,
-        "Content-Length": String(objectData.length)
+        "Content-Length": String(objectData.length),
       });
       res.end();
       return;
@@ -708,8 +683,7 @@ test("DoD 2c: S3SyncChannel enforces path-style URLs, SigV4 region=auto signing,
     if (req.method === "PUT") {
       if (
         forceLegacy501 &&
-        (req.headers["if-match"] !== undefined ||
-          req.headers["if-none-match"] !== undefined)
+        (req.headers["if-match"] !== undefined || req.headers["if-none-match"] !== undefined)
       ) {
         res.writeHead(501);
         res.end("NotImplemented");
@@ -752,13 +726,10 @@ test("DoD 2c: S3SyncChannel enforces path-style URLs, SigV4 region=auto signing,
       accessKeyId,
       secretAccessKey,
       keyPrefix: "devices",
-      remoteKey: "sync.prismux-backup"
+      remoteKey: "sync.prismux-backup",
     });
 
-    assert.equal(
-      s3.buildObjectUrl().pathname,
-      "/prismux-vault/devices/sync.prismux-backup"
-    );
+    assert.equal(s3.buildObjectUrl().pathname, "/prismux-vault/devices/sync.prismux-backup");
 
     const virtualHosted = new S3SyncChannel({
       enabled: true,
@@ -769,37 +740,28 @@ test("DoD 2c: S3SyncChannel enforces path-style URLs, SigV4 region=auto signing,
       allowSelfSignedTls: false,
       accessKeyId,
       secretAccessKey,
-      remoteKey: "sync.prismux-backup"
+      remoteKey: "sync.prismux-backup",
     });
     assert.equal(
       virtualHosted.buildObjectUrl().toString(),
-      "https://prismux-vault.s3.us-east-1.amazonaws.com/sync.prismux-backup"
+      "https://prismux-vault.s3.us-east-1.amazonaws.com/sync.prismux-backup",
     );
 
     const head1 = await s3.head();
     assert.equal(head1.exists, true);
     assert.equal(head1.etag, "s3-v1");
 
-    const okPut = await s3.uploadConditional(
-      Buffer.from("s3-v2-data"),
-      "s3-v1"
-    );
+    const okPut = await s3.uploadConditional(Buffer.from("s3-v2-data"), "s3-v1");
     assert.equal(okPut.conflictDetected, false);
     assert.equal(okPut.etag, "s3-v2");
 
-    const stalePut = await s3.uploadConditional(
-      Buffer.from("s3-stale"),
-      "s3-v1"
-    );
+    const stalePut = await s3.uploadConditional(Buffer.from("s3-stale"), "s3-v1");
     assert.equal(stalePut.conflictDetected, true);
     assert.equal(stalePut.etag, "s3-v2");
 
     // Verify 501 fallback on S3/MinIO
     forceLegacy501 = true;
-    const staleFallback = await s3.uploadConditional(
-      Buffer.from("s3-stale-fallback"),
-      "s3-v1"
-    );
+    const staleFallback = await s3.uploadConditional(Buffer.from("s3-stale-fallback"), "s3-v1");
     assert.equal(staleFallback.conflictDetected, true);
     assert.equal(staleFallback.degradedToHead, true);
     assert.equal(staleFallback.etag, "s3-v2");
@@ -814,7 +776,7 @@ test("DoD 2c: S3SyncChannel enforces path-style URLs, SigV4 region=auto signing,
       allowSelfSignedTls: false,
       accessKeyId,
       secretAccessKey,
-      remoteKey: "sync.prismux-backup"
+      remoteKey: "sync.prismux-backup",
     });
     await assert.rejects(() => strictTlsS3.head());
 
@@ -827,13 +789,11 @@ test("DoD 2c: S3SyncChannel enforces path-style URLs, SigV4 region=auto signing,
       allowSelfSignedTls: true,
       accessKeyId,
       secretAccessKey,
-      remoteKey: "sync.prismux-backup"
+      remoteKey: "sync.prismux-backup",
     });
     const downloaded = await trustedSelfSignedS3.download();
     assert.equal(downloaded.data.toString("utf8"), "s3-v2-data");
-    assert.ok(
-      seenPaths.includes("/prismux-vault/devices/sync.prismux-backup")
-    );
+    assert.ok(seenPaths.includes("/prismux-vault/devices/sync.prismux-backup"));
   } finally {
     await closeServer(httpServer);
     await closeServer(httpsServer);
@@ -853,8 +813,8 @@ test("DoD 2d: GitHubSyncChannel supports sha optimistic locking, diff preview, a
       sha: "commit-1",
       message: "init backup",
       blobSha: "blob-1",
-      contentB64: Buffer.from("gh-payload-v1").toString("base64")
-    }
+      contentB64: Buffer.from("gh-payload-v1").toString("base64"),
+    },
   ];
 
   const server = http.createServer(async (req, res) => {
@@ -862,15 +822,10 @@ test("DoD 2d: GitHubSyncChannel supports sha optimistic locking, diff preview, a
     const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
     const path = reqUrl.pathname;
 
-    if (
-      req.method === "GET" &&
-      path === "/repos/fish/vault/contents/vault/sync.prismux-backup"
-    ) {
+    if (req.method === "GET" && path === "/repos/fish/vault/contents/vault/sync.prismux-backup") {
       const ref = reqUrl.searchParams.get("ref") ?? "main";
       const targetCommit =
-        ref === "main"
-          ? commits[commits.length - 1]
-          : commits.find((c) => c.sha === ref);
+        ref === "main" ? commits[commits.length - 1] : commits.find((c) => c.sha === ref);
       if (!targetCommit) {
         res.writeHead(404);
         res.end(JSON.stringify({ message: "Not Found" }));
@@ -882,19 +837,14 @@ test("DoD 2d: GitHubSyncChannel supports sha optimistic locking, diff preview, a
           sha: targetCommit.blobSha,
           size: Buffer.from(targetCommit.contentB64, "base64").length,
           encoding: "base64",
-          content: targetCommit.contentB64
-        })
+          content: targetCommit.contentB64,
+        }),
       );
       return;
     }
 
-    if (
-      req.method === "PUT" &&
-      path === "/repos/fish/vault/contents/vault/sync.prismux-backup"
-    ) {
-      const bodyJson = JSON.parse(
-        (await readIncomingBody(req)).toString("utf8")
-      ) as {
+    if (req.method === "PUT" && path === "/repos/fish/vault/contents/vault/sync.prismux-backup") {
+      const bodyJson = JSON.parse((await readIncomingBody(req)).toString("utf8")) as {
         message: string;
         content: string;
         branch: string;
@@ -911,15 +861,15 @@ test("DoD 2d: GitHubSyncChannel supports sha optimistic locking, diff preview, a
         sha: `commit-${nextNum}`,
         message: bodyJson.message,
         blobSha: `blob-${nextNum}`,
-        contentB64: bodyJson.content
+        contentB64: bodyJson.content,
       };
       commits.push(nextCommit);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           content: { sha: nextCommit.blobSha },
-          commit: { sha: nextCommit.sha }
-        })
+          commit: { sha: nextCommit.sha },
+        }),
       );
       return;
     }
@@ -932,18 +882,15 @@ test("DoD 2d: GitHubSyncChannel supports sha optimistic locking, diff preview, a
             sha: c.sha,
             commit: {
               message: c.message,
-              author: { name: "Prismux", date: "2026-11-22T00:00:00Z" }
-            }
-          }))
-        )
+              author: { name: "Prismux", date: "2026-11-22T00:00:00Z" },
+            },
+          })),
+        ),
       );
       return;
     }
 
-    if (
-      req.method === "GET" &&
-      path.startsWith("/repos/fish/vault/compare/")
-    ) {
+    if (req.method === "GET" && path.startsWith("/repos/fish/vault/compare/")) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -956,10 +903,10 @@ test("DoD 2d: GitHubSyncChannel supports sha optimistic locking, diff preview, a
               status: "modified",
               additions: 1,
               deletions: 1,
-              changes: 2
-            }
-          ]
-        })
+              changes: 2,
+            },
+          ],
+        }),
       );
       return;
     }
@@ -977,29 +924,23 @@ test("DoD 2d: GitHubSyncChannel supports sha optimistic locking, diff preview, a
       branch: "main",
       token: "gh-token-secret",
       apiBaseUrl: baseUrl,
-      filePath: "vault/sync.prismux-backup"
+      filePath: "vault/sync.prismux-backup",
     });
 
     const head1 = await gh.head();
     assert.equal(head1.etag, "blob-1");
 
-    const okWrite = await gh.uploadConditional(
-      Buffer.from("gh-payload-v2"),
-      "blob-1"
-    );
+    const okWrite = await gh.uploadConditional(Buffer.from("gh-payload-v2"), "blob-1");
     assert.equal(okWrite.conflictDetected, false);
     assert.equal(okWrite.etag, "blob-2");
     assert.equal(okWrite.commitSha, "commit-2");
 
-    const staleWrite = await gh.uploadConditional(
-      Buffer.from("gh-stale"),
-      "blob-1"
-    );
+    const staleWrite = await gh.uploadConditional(Buffer.from("gh-stale"), "blob-1");
     assert.equal(staleWrite.conflictDetected, true);
     assert.equal(staleWrite.etag, "blob-2");
 
     const diff = await gh.previewDiff({
-      localBytes: Buffer.from("gh-local-candidate")
+      localBytes: Buffer.from("gh-local-candidate"),
     });
     assert.equal(diff.commits.length, 2);
     assert.equal(diff.compare?.aheadBy, 1);
@@ -1022,11 +963,11 @@ test("DoD 2e: SyncVaultEngine end-to-end concurrent sync detects conflict, unsea
     {
       schemaVersion: 1,
       privateMemory: [{ id: "01J00000000000000000000001", updatedAt: 100, text: "init" }],
-      config: { theme: "dark", fontSize: 14 }
+      config: { theme: "dark", fontSize: 14 },
     } satisfies SyncVaultPayload,
     "passphrase-alpha",
     [],
-    { kdfParams: FAST_KDF }
+    { kdfParams: FAST_KDF },
   );
   let version = 1;
 
@@ -1067,8 +1008,8 @@ test("DoD 2e: SyncVaultEngine end-to-end concurrent sync detects conflict, unsea
         enabled: true,
         endpointUrl: `${baseUrl}/sync`,
         username: "u",
-        password: "dav-password-only"
-      }
+        password: "dav-password-only",
+      },
     });
     const engineB = new SyncVaultEngine({
       machineId: "machine-b",
@@ -1077,8 +1018,8 @@ test("DoD 2e: SyncVaultEngine end-to-end concurrent sync detects conflict, unsea
         enabled: true,
         endpointUrl: `${baseUrl}/sync`,
         username: "u",
-        password: "dav-password-only"
-      }
+        password: "dav-password-only",
+      },
     });
 
     const baseConfig = { theme: "dark", fontSize: 14 };
@@ -1086,24 +1027,24 @@ test("DoD 2e: SyncVaultEngine end-to-end concurrent sync detects conflict, unsea
       schemaVersion: 1,
       privateMemory: [
         { id: "01J00000000000000000000001", updatedAt: 100, text: "init" },
-        { id: "01J00000000000000000000002", updatedAt: 200, text: "from-A" }
+        { id: "01J00000000000000000000002", updatedAt: 200, text: "from-A" },
       ],
-      config: { theme: "liquid-glass", fontSize: 14 }
+      config: { theme: "liquid-glass", fontSize: 14 },
     };
     const payloadB: SyncVaultPayload = {
       schemaVersion: 1,
       privateMemory: [
         { id: "01J00000000000000000000001", updatedAt: 100, text: "init" },
-        { id: "01J00000000000000000000003", updatedAt: 250, text: "from-B" }
+        { id: "01J00000000000000000000003", updatedAt: 250, text: "from-B" },
       ],
-      config: { theme: "dark", fontSize: 18 }
+      config: { theme: "dark", fontSize: 18 },
     };
 
     const resA = await engineA.syncNow({
       passphrase: "passphrase-alpha",
       localPayload: payloadA,
       baseConfig,
-      expectedEtag: "v1"
+      expectedEtag: "v1",
     });
     assert.equal(resA.conflictDetected, false);
     assert.equal(resA.etag, "v2");
@@ -1113,7 +1054,7 @@ test("DoD 2e: SyncVaultEngine end-to-end concurrent sync detects conflict, unsea
       passphrase: "passphrase-alpha",
       localPayload: payloadB,
       baseConfig,
-      expectedEtag: "v1"
+      expectedEtag: "v1",
     });
     assert.equal(resB.conflictDetected, true);
     assert.equal(resB.etag, "v2");
@@ -1121,7 +1062,7 @@ test("DoD 2e: SyncVaultEngine end-to-end concurrent sync detects conflict, unsea
     assert.equal(resB.mergedPayload?.privateMemory?.length, 3);
     assert.deepEqual(resB.mergedPayload?.config, {
       theme: "liquid-glass",
-      fontSize: 18
+      fontSize: 18,
     });
   } finally {
     await closeServer(server);
@@ -1137,81 +1078,56 @@ test("DoD 3a: Argon2id + ChaCha20-Poly1305 seal/unseal rejects wrong passphrase,
   const passphrase = "correct-horse-battery-staple";
 
   assert.throws(
-    () =>
-      assertDistinctBackupPassphrase("same-secret", [
-        "other",
-        "same-secret"
-      ]),
-    /must not match/i
+    () => assertDistinctBackupPassphrase("same-secret", ["other", "same-secret"]),
+    /must not match/i,
   );
 
   assert.throws(
     () =>
       sealBackupPayload(payload, "s3-secret-pw", ["s3-secret-pw"], {
-        kdfParams: FAST_KDF
+        kdfParams: FAST_KDF,
       }),
-    /must not match/i
+    /must not match/i,
   );
 
   // Test production default Argon2id parameters once as well.
   const prodSealed = sealBackupPayload(payload, passphrase, ["unrelated-secret"]);
-  assert.equal(
-    prodSealed.subarray(0, 8).toString("ascii"),
-    BACKUP_HEADER_MAGIC
-  );
-  const prodUnsealed = unsealBackupPayload<typeof payload>(
-    prodSealed,
-    passphrase
-  );
+  assert.equal(prodSealed.subarray(0, 8).toString("ascii"), BACKUP_HEADER_MAGIC);
+  const prodUnsealed = unsealBackupPayload<typeof payload>(prodSealed, passphrase);
   assert.deepEqual(prodUnsealed.payload, payload);
   assert.equal(prodUnsealed.metadata.kdf, "argon2id");
   assert.equal(prodUnsealed.metadata.cipher, "chacha20-poly1305");
 
   // Fast KDF seal for comprehensive byte-tampering assertions.
   const sealed = sealBackupPayload(payload, passphrase, ["remote-pw"], {
-    kdfParams: FAST_KDF
+    kdfParams: FAST_KDF,
   });
 
   // Wrong passphrase rejected.
-  assert.throws(
-    () => unsealBackupPayload(sealed, "wrong-passphrase"),
-    BackupDecryptionError
-  );
+  assert.throws(() => unsealBackupPayload(sealed, "wrong-passphrase"), BackupDecryptionError);
 
   // Tampering 1 byte in magic header rejected.
   const badMagic = Buffer.from(sealed);
   badMagic[0] = badMagic[0]! ^ 0xff;
-  assert.throws(
-    () => unsealBackupPayload(badMagic, passphrase),
-    BackupDecryptionError
-  );
+  assert.throws(() => unsealBackupPayload(badMagic, passphrase), BackupDecryptionError);
 
   // Tampering 1 byte inside metadata JSON rejected by AAD check.
   const inspected = inspectSealedBackupHeader(sealed);
   const badMeta = Buffer.from(sealed);
   const metaMid = 12 + Math.floor((inspected.headerBytes.length - 12) / 2);
   badMeta[metaMid] = badMeta[metaMid]! ^ 0x01;
-  assert.throws(
-    () => unsealBackupPayload(badMeta, passphrase),
-    BackupDecryptionError
-  );
+  assert.throws(() => unsealBackupPayload(badMeta, passphrase), BackupDecryptionError);
 
   // Tampering 1 byte in ciphertext rejected by Poly1305 authTag.
   const badCipher = Buffer.from(sealed);
   const cipherIdx = inspected.headerBytes.length;
   badCipher[cipherIdx] = badCipher[cipherIdx]! ^ 0x01;
-  assert.throws(
-    () => unsealBackupPayload(badCipher, passphrase),
-    BackupDecryptionError
-  );
+  assert.throws(() => unsealBackupPayload(badCipher, passphrase), BackupDecryptionError);
 
   // Tampering 1 byte in AuthTag rejected.
   const badTag = Buffer.from(sealed);
   badTag[badTag.length - 1] = badTag[badTag.length - 1]! ^ 0x01;
-  assert.throws(
-    () => unsealBackupPayload(badTag, passphrase),
-    BackupDecryptionError
-  );
+  assert.throws(() => unsealBackupPayload(badTag, passphrase), BackupDecryptionError);
 });
 
 test("DoD 3b: exportOfflineBackup strips apiKeys/authSessions/pluginCredentials unless double-confirmed", () => {
@@ -1221,13 +1137,13 @@ test("DoD 3b: exportOfflineBackup strips apiKeys/authSessions/pluginCredentials 
     privateMemory: [{ id: "m1", content: "note" }],
     apiKeys: { openai: "sk-secret-123" },
     authSessions: [{ provider: "github", token: "gho_xxx" }],
-    pluginCredentials: { qq: { accessToken: "qq-secret" } }
+    pluginCredentials: { qq: { accessToken: "qq-secret" } },
   };
 
   // Default export strips all secrets.
   const defaultExport = exportOfflineBackup(snapshot, {
     passphrase: "offline-passphrase",
-    kdfParams: FAST_KDF
+    kdfParams: FAST_KDF,
   });
   assert.equal(defaultExport.containsSecrets, false);
   assert.ok(defaultExport.strippedFields.includes("apiKeys"));
@@ -1236,7 +1152,7 @@ test("DoD 3b: exportOfflineBackup strips apiKeys/authSessions/pluginCredentials 
 
   const unsealedDefault = unsealBackupPayload<OfflineBackupSnapshot>(
     defaultExport.sealedBytes,
-    "offline-passphrase"
+    "offline-passphrase",
   );
   assert.equal(unsealedDefault.metadata.containsSecrets, false);
   assert.equal(unsealedDefault.payload.apiKeys, undefined);
@@ -1249,12 +1165,12 @@ test("DoD 3b: exportOfflineBackup strips apiKeys/authSessions/pluginCredentials 
     passphrase: "offline-passphrase",
     includeSecrets: true,
     passphraseConfirmed: false,
-    kdfParams: FAST_KDF
+    kdfParams: FAST_KDF,
   });
   assert.equal(unconfirmedExport.containsSecrets, false);
   const unsealedUnconfirmed = unsealBackupPayload<OfflineBackupSnapshot>(
     unconfirmedExport.sealedBytes,
-    "offline-passphrase"
+    "offline-passphrase",
   );
   assert.equal(unsealedUnconfirmed.payload.apiKeys, undefined);
   assert.equal(unsealedUnconfirmed.payload.authSessions, undefined);
@@ -1265,21 +1181,18 @@ test("DoD 3b: exportOfflineBackup strips apiKeys/authSessions/pluginCredentials 
     passphrase: "offline-passphrase",
     includeSecrets: true,
     passphraseConfirmed: true,
-    kdfParams: FAST_KDF
+    kdfParams: FAST_KDF,
   });
   assert.equal(confirmedExport.containsSecrets, true);
   assert.deepEqual(confirmedExport.strippedFields, []);
   const unsealedConfirmed = unsealBackupPayload<OfflineBackupSnapshot>(
     confirmedExport.sealedBytes,
-    "offline-passphrase"
+    "offline-passphrase",
   );
   assert.equal(unsealedConfirmed.metadata.containsSecrets, true);
   assert.deepEqual(unsealedConfirmed.payload.apiKeys, snapshot.apiKeys);
   assert.deepEqual(unsealedConfirmed.payload.authSessions, snapshot.authSessions);
-  assert.deepEqual(
-    unsealedConfirmed.payload.pluginCredentials,
-    snapshot.pluginCredentials
-  );
+  assert.deepEqual(unsealedConfirmed.payload.pluginCredentials, snapshot.pluginCredentials);
 });
 
 test("DoD 3c: portable mode converges all vault paths into executableDir/data/ when directory exists", () => {
@@ -1289,7 +1202,7 @@ test("DoD 3c: portable mode converges all vault paths into executableDir/data/ w
     // No data/ directory -> standard mode
     const stdRes = resolvePortableDataDir({
       executableDir: root,
-      defaultDataDir: defaultDir
+      defaultDataDir: defaultDir,
     });
     assert.deepEqual(stdRes, { isPortable: false, dataDir: defaultDir });
 
@@ -1299,7 +1212,7 @@ test("DoD 3c: portable mode converges all vault paths into executableDir/data/ w
     writeFileSync(join(execWithFile, "data"), "not-a-dir");
     const fileRes = resolvePortableDataDir({
       executableDir: execWithFile,
-      defaultDataDir: defaultDir
+      defaultDataDir: defaultDir,
     });
     assert.deepEqual(fileRes, { isPortable: false, dataDir: defaultDir });
 
@@ -1309,7 +1222,7 @@ test("DoD 3c: portable mode converges all vault paths into executableDir/data/ w
     mkdirSync(expectedDataDir, { recursive: true });
     const portRes = resolvePortableDataDir({
       executableDir: execPortable,
-      defaultDataDir: defaultDir
+      defaultDataDir: defaultDir,
     });
     assert.deepEqual(portRes, { isPortable: true, dataDir: expectedDataDir });
 
@@ -1323,11 +1236,11 @@ test("DoD 3c: portable mode converges all vault paths into executableDir/data/ w
       paths.configDir,
       paths.credentialsDir,
       paths.backupsDir,
-      paths.syncStatePath
+      paths.syncStatePath,
     ]) {
       assert.ok(
         p.startsWith(expectedDataDir),
-        `Expected path "${p}" to reside inside "${expectedDataDir}"`
+        `Expected path "${p}" to reside inside "${expectedDataDir}"`,
       );
     }
   } finally {
@@ -1341,7 +1254,7 @@ test("DoD 3d: independent remote channel toggles preserve configuration when dis
       enabled: true,
       endpointUrl: "https://dav.nutstore.example/dav",
       username: "fish",
-      passwordRef: "webdav-pw"
+      passwordRef: "webdav-pw",
     },
     s3: {
       enabled: true,
@@ -1351,15 +1264,15 @@ test("DoD 3d: independent remote channel toggles preserve configuration when dis
       forcePathStyle: true,
       allowSelfSignedTls: true,
       accessKeyId: "MINIO_KEY",
-      secretKeyRef: "s3-secret"
+      secretKeyRef: "s3-secret",
     },
     github: {
       enabled: true,
       owner: "Fish-under-sea",
       repo: "prismux-backup",
       branch: "main",
-      tokenRef: "gh-token"
-    }
+      tokenRef: "gh-token",
+    },
   });
 
   assert.deepEqual(engine.getEnabledChannels(), ["webdav", "s3", "github"]);
@@ -1388,7 +1301,7 @@ test("DoD 3f: zero-arg SyncVaultEngine preserves compatibility and enforces conf
   assert.deepEqual(emptyEngine.getEnabledChannels(), []);
   assert.deepEqual(emptyEngine.getWatchdogConfig(), {
     stallTimeoutMs: 60_000,
-    metadataTimeoutMs: 30_000
+    metadataTimeoutMs: 30_000,
   });
   const emptyRun = await emptyEngine.syncNow();
   assert.equal(emptyRun.conflictDetected, false);
@@ -1396,8 +1309,7 @@ test("DoD 3f: zero-arg SyncVaultEngine preserves compatibility and enforces conf
 
   const engineWithSecretResolver = new SyncVaultEngine({
     kdfParams: FAST_KDF,
-    resolveSecret: (ref) =>
-      ref === "s3-secret" ? "resolved-s3-secret" : undefined,
+    resolveSecret: (ref) => (ref === "s3-secret" ? "resolved-s3-secret" : undefined),
     s3: {
       enabled: true,
       endpointUrl: "https://s3.example.com",
@@ -1406,17 +1318,17 @@ test("DoD 3f: zero-arg SyncVaultEngine preserves compatibility and enforces conf
       forcePathStyle: true,
       allowSelfSignedTls: false,
       accessKeyId: "AK",
-      secretKeyRef: "s3-secret"
-    }
+      secretKeyRef: "s3-secret",
+    },
   });
 
   await assert.rejects(
     () =>
       engineWithSecretResolver.exportOfflineBackup(
         { privateMemory: [] },
-        { passphrase: "resolved-s3-secret" }
+        { passphrase: "resolved-s3-secret" },
       ),
-    /must not match/i
+    /must not match/i,
   );
 });
 
@@ -1428,13 +1340,13 @@ test("DoD 3e: three-way merge handles ULID tombstones, usage ledger deduplicatio
       id: "01JAAA00000000000000000002",
       updatedAt: 200,
       deletedAt: 200,
-      content: "deleted-locally"
+      content: "deleted-locally",
     },
     {
       id: "01JAAA00000000000000000003",
       updatedAt: 300,
-      content: "tie-active"
-    }
+      content: "tie-active",
+    },
   ];
   const remoteMem = [
     { id: "01JAAA00000000000000000001", updatedAt: 150, content: "newer" },
@@ -1442,14 +1354,14 @@ test("DoD 3e: three-way merge handles ULID tombstones, usage ledger deduplicatio
       id: "01JAAA00000000000000000002",
       updatedAt: 120,
       deletedAt: null,
-      content: "stale-resurrection-attempt"
+      content: "stale-resurrection-attempt",
     },
     {
       id: "01JAAA00000000000000000003",
       updatedAt: 300,
       deletedAt: 300,
-      content: "tie-tombstone"
-    }
+      content: "tie-tombstone",
+    },
   ];
   const mergedMem = mergeMemoryRecords(localMem, remoteMem);
   assert.equal(mergedMem.length, 3);
@@ -1465,28 +1377,28 @@ test("DoD 3e: three-way merge handles ULID tombstones, usage ledger deduplicatio
       machineId: "laptop-1",
       entryId: "usage-001",
       totalTokens: 1200,
-      estimatedCostUsd: 0.02
+      estimatedCostUsd: 0.02,
     },
     {
       machineId: "laptop-1",
       entryId: "usage-002",
       totalTokens: 800,
-      estimatedCostUsd: 0.01
-    }
+      estimatedCostUsd: 0.01,
+    },
   ];
   const remoteUsage = [
     {
       machineId: "laptop-1",
       entryId: "usage-001",
       totalTokens: 1200,
-      estimatedCostUsd: 0.02
+      estimatedCostUsd: 0.02,
     },
     {
       machineId: "desktop-2",
       entryId: "usage-001",
       totalTokens: 500,
-      estimatedCostUsd: 0.01
-    }
+      estimatedCostUsd: 0.01,
+    },
   ];
   const mergedUsage = mergeUsageLedger(localUsage, remoteUsage);
   assert.equal(mergedUsage.length, 3);
@@ -1497,17 +1409,17 @@ test("DoD 3e: three-way merge handles ULID tombstones, usage ledger deduplicatio
   const baseCfg = {
     theme: "light",
     language: "zh-CN",
-    glass: { blur: 18, rim: 0.45 }
+    glass: { blur: 18, rim: 0.45 },
   };
   const localCfg = {
     theme: "dark",
     language: "zh-CN",
-    glass: { blur: 24, rim: 0.45 }
+    glass: { blur: 24, rim: 0.45 },
   };
   const remoteCfg = {
     theme: "liquid-glass",
     language: "en-US",
-    glass: { blur: 24, rim: 0.6 }
+    glass: { blur: 24, rim: 0.6 },
   };
   const cfgResult = mergeConfigObject(baseCfg, localCfg, remoteCfg);
   assert.equal(cfgResult.merged["language"], "en-US");
@@ -1517,7 +1429,7 @@ test("DoD 3e: three-way merge handles ULID tombstones, usage ledger deduplicatio
     path: "theme",
     baseValue: "light",
     localValue: "dark",
-    remoteValue: "liquid-glass"
+    remoteValue: "liquid-glass",
   });
 
   // 4. 7-domain matrix & local/allowedMachines filtering
@@ -1528,33 +1440,30 @@ test("DoD 3e: three-way merge handles ULID tombstones, usage ledger deduplicatio
     commandsAndMcp: {
       localSteamBridge: { path: "D:\\Steam", local: true },
       macOnlyMcp: { url: "http://10.0.0.2", allowedMachines: ["mac-pro"] },
-      sharedMcp: { url: "https://mcp.shared.example" }
+      sharedMcp: { url: "https://mcp.shared.example" },
     },
     plugins: [
       { id: "plugin-a", allowedMachines: ["work-pc", "mac-pro"] },
-      { id: "plugin-local", local: true }
+      { id: "plugin-local", local: true },
     ],
-    appearancePresets: [
-      { id: "preset-shared" },
-      { id: "preset-local-wall", local: true }
-    ],
-    usageLedger: [{ machineId: "work-pc", entryId: "u1", totalTokens: 100 }]
+    appearancePresets: [{ id: "preset-shared" }, { id: "preset-local-wall", local: true }],
+    usageLedger: [{ machineId: "work-pc", entryId: "u1", totalTokens: 100 }],
   };
 
   const matrix = {
     ...DEFAULT_SYNC_DOMAIN_MATRIX,
     socialMemory: { upload: false, download: false },
-    workspaceMemory: { upload: true, download: false }
+    workspaceMemory: { upload: true, download: false },
   };
 
   const outboundForWork = filterOutboundPayload(rawPayload, matrix, "work-pc");
   assert.equal(outboundForWork.socialMemory, undefined);
   assert.equal(outboundForWork.workspaceMemory?.length, 1);
   assert.deepEqual(outboundForWork.commandsAndMcp, {
-    sharedMcp: { url: "https://mcp.shared.example" }
+    sharedMcp: { url: "https://mcp.shared.example" },
   });
   assert.deepEqual(outboundForWork.plugins, [
-    { id: "plugin-a", allowedMachines: ["work-pc", "mac-pro"] }
+    { id: "plugin-a", allowedMachines: ["work-pc", "mac-pro"] },
   ]);
   assert.deepEqual(outboundForWork.appearancePresets, [{ id: "preset-shared" }]);
 
@@ -1563,7 +1472,7 @@ test("DoD 3e: three-way merge handles ULID tombstones, usage ledger deduplicatio
   assert.equal(inboundForLaptop.workspaceMemory, undefined);
   assert.deepEqual(inboundForLaptop.plugins, []);
   assert.deepEqual(inboundForLaptop.commandsAndMcp, {
-    sharedMcp: { url: "https://mcp.shared.example" }
+    sharedMcp: { url: "https://mcp.shared.example" },
   });
 });
 
@@ -1600,8 +1509,8 @@ test("GitHubSyncChannel.verifyAccess distinguishes 401/403/404 repo/auth/branch 
           private: true,
           default_branch: "main",
           size: scenario === "empty-repo" ? 0 : 24,
-          permissions: { push: true, pull: true }
-        })
+          permissions: { push: true, pull: true },
+        }),
       );
       return;
     }
@@ -1627,17 +1536,15 @@ test("GitHubSyncChannel.verifyAccess distinguishes 401/403/404 repo/auth/branch 
       }
       if (scenario === "branch-missing") {
         res.writeHead(404, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({ message: "No commit found for the ref wrong-branch" })
-        );
+        res.end(JSON.stringify({ message: "No commit found for the ref wrong-branch" }));
         return;
       }
       if (scenario === "contents-403") {
         res.writeHead(403, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
-            message: "Resource not accessible by personal access token"
-          })
+            message: "Resource not accessible by personal access token",
+          }),
         );
         return;
       }
@@ -1657,7 +1564,7 @@ test("GitHubSyncChannel.verifyAccess distinguishes 401/403/404 repo/auth/branch 
         branch,
         filePath: "prismux-vault.prismux-backup",
         token: "ghp_mock_secret_token_value",
-        apiBaseUrl: baseUrl
+        apiBaseUrl: baseUrl,
       });
 
     // 1. Snapshot exists -> exists: true
@@ -1693,7 +1600,7 @@ test("GitHubSyncChannel.verifyAccess distinguishes 401/403/404 repo/auth/branch 
         assert.match(err.message, /401/);
         assert.ok(!err.message.includes("ghp_mock_secret_token_value"));
         return true;
-      }
+      },
     );
 
     // 5. Missing / unauthorized private repo (404 on /repos/{owner}/{repo}) -> rejects with 404
@@ -1705,7 +1612,7 @@ test("GitHubSyncChannel.verifyAccess distinguishes 401/403/404 repo/auth/branch 
         assert.equal(err.statusCode, 404);
         assert.match(err.message, /Fish-under-sea\/prismux-vault/);
         return true;
-      }
+      },
     );
 
     // 6. Token lacks Contents permission (403 on /contents/...) -> rejects with 403
@@ -1717,7 +1624,7 @@ test("GitHubSyncChannel.verifyAccess distinguishes 401/403/404 repo/auth/branch 
         assert.equal(err.statusCode, 403);
         assert.match(err.message, /Contents/);
         return true;
-      }
+      },
     );
 
     // 7. Non-existent branch on non-empty repo -> rejects with 404 naming the branch
@@ -1729,7 +1636,7 @@ test("GitHubSyncChannel.verifyAccess distinguishes 401/403/404 repo/auth/branch 
         assert.equal(err.statusCode, 404);
         assert.match(err.message, /wrong-branch/);
         return true;
-      }
+      },
     );
   } finally {
     await closeServer(server);
@@ -1742,29 +1649,23 @@ test("BoringSSL / Electron fallback: scrypt + aes-256-gcm seal/unseal roundtrip 
   const sealed = sealBackupPayload(payload, passphrase, ["remote-secret"], {
     kdf: "scrypt",
     cipher: "aes-256-gcm",
-    scryptParams: { N: 1024, r: 8, p: 1, tagLength: 32 }
+    scryptParams: { N: 1024, r: 8, p: 1, tagLength: 32 },
   });
   const unsealed = unsealBackupPayload<typeof payload>(sealed, passphrase);
   assert.deepEqual(unsealed.payload, payload);
   assert.equal(unsealed.metadata.kdf, "scrypt");
   assert.equal(unsealed.metadata.cipher, "aes-256-gcm");
 
-  assert.throws(
-    () => unsealBackupPayload(sealed, "wrong-passphrase"),
-    BackupDecryptionError
-  );
+  assert.throws(() => unsealBackupPayload(sealed, "wrong-passphrase"), BackupDecryptionError);
 
   const tampered = Buffer.from(sealed);
   tampered[tampered.length - 1] = (tampered[tampered.length - 1]! ^ 0x01) & 0xff;
-  assert.throws(
-    () => unsealBackupPayload(tampered, passphrase),
-    BackupDecryptionError
-  );
+  assert.throws(() => unsealBackupPayload(tampered, passphrase), BackupDecryptionError);
 });
 
 test("threeWayMerge: blocks __proto__, constructor, and prototype pollution across config merge and filtering", () => {
   const remoteMalicious = JSON.parse(
-    '{"__proto__":{"isAdmin":true},"constructor":{"prototype":{"pwned":1}},"nested":{"__proto__":{"bad":true},"ok":1},"safe":"remote"}'
+    '{"__proto__":{"isAdmin":true},"constructor":{"prototype":{"pwned":1}},"nested":{"__proto__":{"bad":true},"ok":1},"safe":"remote"}',
   ) as Record<string, unknown>;
   const base = { safe: "base" };
   const local = { safe: "base", keepLocal: true };
@@ -1785,12 +1686,9 @@ test("threeWayMerge: blocks __proto__, constructor, and prototype pollution acro
   const filtered = filterInboundPayload(
     { config: remoteMalicious },
     DEFAULT_SYNC_DOMAIN_MATRIX,
-    "machine-a"
+    "machine-a",
   );
-  assert.equal(
-    Object.prototype.hasOwnProperty.call(filtered.config ?? {}, "__proto__"),
-    false
-  );
+  assert.equal(Object.prototype.hasOwnProperty.call(filtered.config ?? {}, "__proto__"), false);
   assert.equal(({} as Record<string, unknown>)["isAdmin"], undefined);
 });
 
@@ -1800,26 +1698,26 @@ test("threeWayMerge: large vault merge (10,000 memories + 10,000 usage ledger en
     namespace: "private/chief",
     title: `Title ${i}`,
     content: `Content payload ${i}`,
-    updatedAt: 1000 + i
+    updatedAt: 1000 + i,
   }));
   const remoteMem = Array.from({ length: 10_000 }, (_, i) => ({
     id: `01J00000000000000000${String(i + 5_000).padStart(6, "0")}`,
     namespace: "private/chief",
     title: `Remote ${i}`,
     content: `Remote payload ${i}`,
-    updatedAt: 2000 + i
+    updatedAt: 2000 + i,
   }));
   const localUsage = Array.from({ length: 10_000 }, (_, i) => ({
     machineId: "m1",
     entryId: `e-${i}`,
     totalTokens: 100 + i,
-    updatedAt: 1000 + i
+    updatedAt: 1000 + i,
   }));
   const remoteUsage = Array.from({ length: 10_000 }, (_, i) => ({
     machineId: i % 2 === 0 ? "m1" : "m2",
     entryId: `e-${i}`,
     totalTokens: 200 + i,
-    updatedAt: 2000 + i
+    updatedAt: 2000 + i,
   }));
 
   const t0 = performance.now();

@@ -1808,9 +1808,12 @@ export function summarizePrismuxToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg("{count, plural, one {Searched memory {count} time} other {Searched memory {count} times}}", {
-              count,
-            }),
+            msg(
+              "{count, plural, one {Searched memory {count} time} other {Searched memory {count} times}}",
+              {
+                count,
+              },
+            ),
           )
         : resolve(
             msg(
@@ -1824,9 +1827,12 @@ export function summarizePrismuxToolCalls(
       const count = selected.length;
       label = done
         ? resolve(
-            msg("{count, plural, one {Saved {count} memory entry} other {Saved {count} memory entries}}", {
-              count,
-            }),
+            msg(
+              "{count, plural, one {Saved {count} memory entry} other {Saved {count} memory entries}}",
+              {
+                count,
+              },
+            ),
           )
         : resolve(
             msg(

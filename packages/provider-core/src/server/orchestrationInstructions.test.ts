@@ -65,7 +65,10 @@ describe("Prismux device instructions", () => {
     );
     assert.isUndefined(prismuxOrchestrationSystemPrompt(false, true));
 
-    const firstRun = (hasDeviceTools: boolean, prompt = "Check the login screen on iOS simulator.") =>
+    const firstRun = (
+      hasDeviceTools: boolean,
+      prompt = "Check the login screen on iOS simulator.",
+    ) =>
       prismuxOrchestrationPrompt({
         prompt,
         hasPrismuxMcp: true,

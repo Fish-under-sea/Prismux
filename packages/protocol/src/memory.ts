@@ -3,15 +3,12 @@ export const MEMORY_KINDS = [
   "fact",
   "preference",
   "member_profile",
-  "handoff_note"
+  "handoff_note",
 ] as const;
 
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
 
-export type MemoryNamespace =
-  | "private/chief"
-  | `workspace/${string}`
-  | `social/qq-group-${string}`;
+export type MemoryNamespace = "private/chief" | `workspace/${string}` | `social/qq-group-${string}`;
 
 export type CallerScope = "owner_chief" | `qq_group:${string}`;
 
@@ -79,7 +76,7 @@ export const OBSIDIAN_CURATED_KINDS = [
   "decision",
   "project",
   "knowledge",
-  "experience"
+  "experience",
 ] as const;
 
 export type ObsidianCuratedKind = (typeof OBSIDIAN_CURATED_KINDS)[number];
@@ -143,16 +140,19 @@ export interface ObsidianImportCommitResponse {
   warnings: string[];
 }
 
-export type ObsidianImportJobStatus =
-  | "idle"
-  | "running"
-  | "completed"
-  | "failed"
-  | "cancelled";
+export type ObsidianImportJobStatus = "idle" | "running" | "completed" | "failed" | "cancelled";
 
 export interface ObsidianImportJobProgress {
   active: boolean;
-  stage: "idle" | "scanning" | "filtering" | "curating" | "deduplicating" | "done" | "error" | "cancelled";
+  stage:
+    | "idle"
+    | "scanning"
+    | "filtering"
+    | "curating"
+    | "deduplicating"
+    | "done"
+    | "error"
+    | "cancelled";
   message: string;
   scannedFiles: number;
   totalFiles: number;
@@ -196,11 +196,7 @@ export function parseQqGroupScope(scope: string): string | null {
     return null;
   }
   const groupId = scope.slice(QQ_GROUP_SCOPE_PREFIX.length);
-  if (
-    groupId.length === 0 ||
-    /[\s/\\\0]/.test(groupId) ||
-    groupId.includes("..")
-  ) {
+  if (groupId.length === 0 || /[\s/\\\0]/.test(groupId) || groupId.includes("..")) {
     return null;
   }
   return groupId;
@@ -222,16 +218,9 @@ export function formatQqGroupNamespace(groupId: string): `social/qq-group-${stri
  * Slices a JS string by UTF-16 code unit bounds without tearing Unicode surrogate
  * pairs (Emoji / CJK Extension B-F), guaranteeing `result.isWellFormed() === true`.
  */
-export function sliceUnicodeSafeRange(
-  text: string,
-  start: number,
-  end?: number
-): string {
+export function sliceUnicodeSafeRange(text: string, start: number, end?: number): string {
   const len = text.length;
-  let s =
-    start < 0
-      ? Math.max(0, len + Math.trunc(start))
-      : Math.min(len, Math.trunc(start));
+  let s = start < 0 ? Math.max(0, len + Math.trunc(start)) : Math.min(len, Math.trunc(start));
   let e =
     end === undefined
       ? len
@@ -305,7 +294,7 @@ export function isValidMemoryNamespace(value: string): value is MemoryNamespace 
  */
 export function isScopeAllowedForNamespace(
   callerScope: CallerScope,
-  namespace: MemoryNamespace
+  namespace: MemoryNamespace,
 ): boolean {
   if (callerScope === "owner_chief") {
     return true;

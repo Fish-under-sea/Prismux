@@ -727,8 +727,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     return {
       id,
       kind: first.kind,
-      label:
-        members.length > 1 && first.id === "relay-balance" ? "API Relay Balance" : first.label,
+      label: members.length > 1 && first.id === "relay-balance" ? "API Relay Balance" : first.label,
       members,
       columns: accounts.map(
         (account) => memberByAccount.get(account.key) ?? { account, window: null },

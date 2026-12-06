@@ -18,10 +18,7 @@ import { BootSplashCard } from "./BootSplashCard.js";
 import { CelestialThemeCapsule } from "./CelestialThemeCapsule.js";
 import { FloatingColorPopover } from "./FloatingColorPopover.js";
 import { GlassZoneConfigurator } from "./GlassZoneConfigurator.js";
-import {
-  ThinkingIndicatorCard,
-  type ThinkingGifResolvedUrls,
-} from "./ThinkingIndicatorCard.js";
+import { ThinkingIndicatorCard, type ThinkingGifResolvedUrls } from "./ThinkingIndicatorCard.js";
 import type { ThinkingGifOptimizationResult } from "./thinkingGifOptimizer.js";
 
 export interface InlineAppearanceStudioProps {

@@ -114,25 +114,27 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
       Effect.gen(function* () {
         const acpSessionRuntime = yield* loadAcpSessionRuntime();
         const context = yield* Layer.build(
-          acpSessionRuntime.layer({
-            spawn,
-            cwd: options.cwd,
-            authenticateOnAuthRequired: false,
-            clientCapabilities: {
-              auth: { terminal: Option.isSome(pty) },
-              elicitation: { url: {} },
-              fs: { readTextFile: false, writeTextFile: false },
-              terminal: false,
-            },
-            clientInfo: { name: "prismux-provider-auth", version: "0.0.0" },
-          }).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Layer.succeed(SecureRandom.SecureRandom, random),
+          acpSessionRuntime
+            .layer({
+              spawn,
+              cwd: options.cwd,
+              authenticateOnAuthRequired: false,
+              clientCapabilities: {
+                auth: { terminal: Option.isSome(pty) },
+                elicitation: { url: {} },
+                fs: { readTextFile: false, writeTextFile: false },
+                terminal: false,
+              },
+              clientInfo: { name: "prismux-provider-auth", version: "0.0.0" },
+            })
+            .pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                  Layer.succeed(SecureRandom.SecureRandom, random),
+                ),
               ),
             ),
-          ),
         );
         return yield* Effect.service(acpSessionRuntime.AcpSessionRuntime).pipe(
           Effect.provide(context),

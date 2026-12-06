@@ -4974,11 +4974,7 @@ function piUiResponse(
   answers: Record<string, unknown> | undefined,
 ): PiRpcRecord {
   if (pending.method === "confirm") {
-    if (
-      decision === "accept" ||
-      decision === "acceptForSession" ||
-      decision === "acceptAlways"
-    ) {
+    if (decision === "accept" || decision === "acceptForSession" || decision === "acceptAlways") {
       return { confirmed: true };
     }
     if (decision === "decline") return { confirmed: false };

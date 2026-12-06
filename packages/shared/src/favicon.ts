@@ -69,9 +69,6 @@ export function toolActivityFaviconUrl(
  * Zero-telemetry privacy guard: never leak visited external hostnames to third-party
  * favicon proxies (such as Google S2); callers fall back cleanly to the local GlobeIcon.
  */
-export function faviconUrlForOrigin(
-  _rawUrl: string | null | undefined,
-  _size = 32,
-): string | null {
+export function faviconUrlForOrigin(_rawUrl: string | null | undefined, _size = 32): string | null {
   return null;
 }

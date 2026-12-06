@@ -2,12 +2,7 @@ import { useEffect } from "react";
 import type { WallpaperStore } from "../store.js";
 import { useWallpaperStore } from "../store.js";
 import type { UserPropDef, UserPropWireValue, WallpaperHostAdapter } from "../types.js";
-import {
-  sameUserPropValue,
-  weColorToHex,
-  weEvalCondition,
-  weHexToColor,
-} from "../userProps.js";
+import { sameUserPropValue, weColorToHex, weEvalCondition, weHexToColor } from "../userProps.js";
 
 export interface UserPropsDrillPanelProps {
   store: WallpaperStore;

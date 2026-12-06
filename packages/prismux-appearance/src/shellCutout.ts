@@ -1,10 +1,10 @@
-import { DEFAULT_INNER_STAGE_RADIUS_PX } from './glassEngine.js';
+import { DEFAULT_INNER_STAGE_RADIUS_PX } from "./glassEngine.js";
 
-export const PMX_SHELL_CUTOUT_ROOT_ATTR = 'data-pmx-shell-cutout';
-export const PMX_SHELL_BACKDROP_ATTR = 'data-pmx-shell-backdrop';
-export const PMX_SHELL_CUTOUT_SVG_ATTR = 'data-pmx-shell-cutout-svg';
-export const PMX_CUTOUT_ACTIVE_ATTR = 'data-pmx-cutout-active';
-export const PMX_SHELL_CUTOUT_MASK_ID = 'pmx-shell-cutout-mask';
+export const PMX_SHELL_CUTOUT_ROOT_ATTR = "data-pmx-shell-cutout";
+export const PMX_SHELL_BACKDROP_ATTR = "data-pmx-shell-backdrop";
+export const PMX_SHELL_CUTOUT_SVG_ATTR = "data-pmx-shell-cutout-svg";
+export const PMX_CUTOUT_ACTIVE_ATTR = "data-pmx-cutout-active";
+export const PMX_SHELL_CUTOUT_MASK_ID = "pmx-shell-cutout-mask";
 
 export const DEFAULT_SHELL_CUTOUT_INSET_PX = 0.5;
 export const DEFAULT_STAGE_FRAME_SELECTOR = '[data-pmx-stage-frame="1"]';
@@ -12,30 +12,30 @@ export const DEFAULT_RIGHT_SIDEBAR_SELECTOR =
   '[data-preview-panel-mode="inline"]:not([data-preview-panel-maximized="true"])';
 const SIDEBAR_GAP_SELECTOR = '[data-slot="sidebar-gap"], [data-slot="sidebar-container"]';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
+const SVG_NS = "http://www.w3.org/2000/svg";
 const MIN_VISIBLE_EXTENT_PX = 1;
 const DEFAULT_MAX_TRANSITION_TRACK_MS = 650;
 
 const LAYOUT_TRANSITION_PROPS = new Set([
-  'all',
-  'width',
-  'min-width',
-  'max-width',
-  'height',
-  'left',
-  'right',
-  'top',
-  'bottom',
-  'flex',
-  'flex-basis',
-  'margin',
-  'margin-left',
-  'margin-right',
-  'padding',
-  'padding-left',
-  'padding-right',
-  'grid-template-columns',
-  'transform',
+  "all",
+  "width",
+  "min-width",
+  "max-width",
+  "height",
+  "left",
+  "right",
+  "top",
+  "bottom",
+  "flex",
+  "flex-basis",
+  "margin",
+  "margin-left",
+  "margin-right",
+  "padding",
+  "padding-left",
+  "padding-right",
+  "grid-template-columns",
+  "transform",
 ]);
 
 export interface ShellCutoutRect {
@@ -188,7 +188,7 @@ const EMPTY_GEOMETRY: ShellCutoutGeometry = Object.freeze({
   viewportHeight: 0,
   stageHoles: Object.freeze([]),
   rightSidebarHoles: Object.freeze([]),
-  signature: 'inactive',
+  signature: "inactive",
 });
 
 function round2(value: number): number {
@@ -235,11 +235,11 @@ export function computeShellCutoutGeometry(input: ShellCutoutGeometryInput): She
   }
 
   const rawRadius =
-    typeof input.stageRadiusPx === 'number' && Number.isFinite(input.stageRadiusPx)
+    typeof input.stageRadiusPx === "number" && Number.isFinite(input.stageRadiusPx)
       ? Math.max(0, input.stageRadiusPx)
       : DEFAULT_INNER_STAGE_RADIUS_PX;
   const rawInset =
-    typeof input.insetPx === 'number' && Number.isFinite(input.insetPx)
+    typeof input.insetPx === "number" && Number.isFinite(input.insetPx)
       ? Math.max(0, input.insetPx)
       : DEFAULT_SHELL_CUTOUT_INSET_PX;
 
@@ -268,10 +268,10 @@ export function computeShellCutoutGeometry(input: ShellCutoutGeometryInput): She
     };
   }
 
-  const rightMode = (input.rightSidebarMode ?? '').trim().toLowerCase();
+  const rightMode = (input.rightSidebarMode ?? "").trim().toLowerCase();
   const rightSidebarSeparate =
     input.glassActive &&
-    (rightMode === 'custom' || rightMode === 'solid' || Boolean(input.rightSidebarFullClear));
+    (rightMode === "custom" || rightMode === "solid" || Boolean(input.rightSidebarFullClear));
 
   const rightSidebarHoles: ShellCutoutRect[] = [];
   if (rightSidebarSeparate && input.rightSidebarRects && input.rightSidebarRects.length > 0) {
@@ -288,10 +288,8 @@ export function computeShellCutoutGeometry(input: ShellCutoutGeometryInput): She
 
   const stageSig = stageHoles
     .map((h) => `${h.x},${h.y},${h.width},${h.height},${h.rx},${h.ry}`)
-    .join(';');
-  const rightSig = rightSidebarHoles
-    .map((r) => `${r.x},${r.y},${r.width},${r.height}`)
-    .join(';');
+    .join(";");
+  const rightSig = rightSidebarHoles.map((r) => `${r.x},${r.y},${r.width},${r.height}`).join(";");
 
   return {
     active: true,
@@ -303,11 +301,8 @@ export function computeShellCutoutGeometry(input: ShellCutoutGeometryInput): She
   };
 }
 
-function createSvgElement(
-  doc: ShellCutoutDocumentLike,
-  tagName: string,
-): ShellCutoutElementLike {
-  if (typeof doc.createElementNS === 'function') {
+function createSvgElement(doc: ShellCutoutDocumentLike, tagName: string): ShellCutoutElementLike {
+  if (typeof doc.createElementNS === "function") {
     return doc.createElementNS(SVG_NS, tagName);
   }
   return doc.createElement(tagName);
@@ -321,7 +316,7 @@ function parsePixelValue(raw: string | null | undefined, fallback: number): numb
 
 function setStyleProp(el: ShellCutoutElementLike, prop: string, value: string): void {
   if (!el.style) return;
-  if (typeof el.style.setProperty === 'function') {
+  if (typeof el.style.setProperty === "function") {
     el.style.setProperty(prop, value);
     return;
   }
@@ -334,10 +329,14 @@ function isElementVisiblyRendered(
   resolveStyle: (node: unknown) => { visibility?: string; display?: string } | null,
 ): boolean {
   if (el.isConnected === false) return false;
-  if (el.getAttribute?.('data-workspace-unavailable') === 'true') return false;
+  if (el.getAttribute?.("data-workspace-unavailable") === "true") return false;
   const style = resolveStyle(el);
   if (style) {
-    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse"
+    ) {
       return false;
     }
   }
@@ -345,17 +344,17 @@ function isElementVisiblyRendered(
 }
 
 function nodeContainsSelector(node: unknown, selector: string): boolean {
-  if (!node || typeof node !== 'object') return false;
+  if (!node || typeof node !== "object") return false;
   const el = node as Partial<ShellCutoutElementLike>;
-  if (typeof el.nodeType === 'number' && el.nodeType !== 1) return false;
-  if (typeof el.matches === 'function') {
+  if (typeof el.nodeType === "number" && el.nodeType !== 1) return false;
+  if (typeof el.matches === "function") {
     try {
       if (el.matches(selector)) return true;
     } catch {
       // Ignore selector syntax issues in mock DOMs.
     }
   }
-  if (typeof el.querySelector === 'function') {
+  if (typeof el.querySelector === "function") {
     try {
       if (el.querySelector(selector)) return true;
     } catch {
@@ -369,18 +368,18 @@ const CHAT_STREAM_IGNORE_SELECTOR =
   '[data-pmx-inner-stage="1"], [data-chat-column], [data-message-id], [data-pmx-chat-stream="1"]';
 
 const TRACKED_BODY_MUTATION_ATTRS = new Set([
-  'data-preview-panel-maximized',
-  'data-workspace-unavailable',
+  "data-preview-panel-maximized",
+  "data-workspace-unavailable",
 ]);
 
 function isStructuralElementNode(node: unknown, selector: string): boolean {
-  if (!node || typeof node !== 'object') return false;
+  if (!node || typeof node !== "object") return false;
   const el = node as Partial<ShellCutoutElementLike>;
-  if (typeof el.nodeType === 'number' && el.nodeType !== 1) return false;
-  const hasMatcher = typeof el.matches === 'function' || typeof el.querySelector === 'function';
+  if (typeof el.nodeType === "number" && el.nodeType !== 1) return false;
+  const hasMatcher = typeof el.matches === "function" || typeof el.querySelector === "function";
   if (!hasMatcher) {
     // Minimal mock element without DOM selector methods: conservatively treat as structural.
-    return typeof el.nodeType === 'number' && el.nodeType === 1;
+    return typeof el.nodeType === "number" && el.nodeType === 1;
   }
   return nodeContainsSelector(node, selector);
 }
@@ -430,13 +429,13 @@ export function installPrismuxShellCutout(
     options.getComputedStyle ??
     ((el: unknown) => {
       const fn =
-        win && typeof win.getComputedStyle === 'function'
+        win && typeof win.getComputedStyle === "function"
           ? (win.getComputedStyle as (node: unknown) => {
               getPropertyValue?: (prop: string) => string;
               visibility?: string;
               display?: string;
             } | null)
-          : typeof globalThis.getComputedStyle === 'function'
+          : typeof globalThis.getComputedStyle === "function"
             ? (globalThis.getComputedStyle as (node: unknown) => {
                 getPropertyValue?: (prop: string) => string;
                 visibility?: string;
@@ -452,21 +451,21 @@ export function installPrismuxShellCutout(
     });
 
   const scheduleFrame: (cb: (ts: number) => void) => number =
-    win && typeof win.requestAnimationFrame === 'function'
+    win && typeof win.requestAnimationFrame === "function"
       ? (cb) => win.requestAnimationFrame!(cb)
-      : typeof globalThis.requestAnimationFrame === 'function'
+      : typeof globalThis.requestAnimationFrame === "function"
         ? (cb) => globalThis.requestAnimationFrame(cb)
         : (cb) => Number(setTimeout(() => cb(now()), 16));
 
   const cancelFrame: (id: number) => void =
-    win && typeof win.cancelAnimationFrame === 'function'
+    win && typeof win.cancelAnimationFrame === "function"
       ? (id) => win.cancelAnimationFrame!(id)
-      : typeof globalThis.cancelAnimationFrame === 'function'
+      : typeof globalThis.cancelAnimationFrame === "function"
         ? (id) => globalThis.cancelAnimationFrame(id)
         : (id) => clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
 
   // Remove any stale instances (e.g. Vite HMR re-mount) so only one cutout layer exists.
-  if (typeof body.querySelectorAll === 'function') {
+  if (typeof body.querySelectorAll === "function") {
     const stale = Array.from(
       body.querySelectorAll(`[${PMX_SHELL_BACKDROP_ATTR}="1"], [${PMX_SHELL_CUTOUT_SVG_ATTR}="1"]`),
     );
@@ -476,37 +475,37 @@ export function installPrismuxShellCutout(
   }
 
   // Build inline SVG <mask> (never `display: none`, which disables `<mask>` lookup in Chromium).
-  const svgEl = createSvgElement(targetDoc, 'svg');
-  svgEl.setAttribute('aria-hidden', 'true');
-  svgEl.setAttribute(PMX_SHELL_CUTOUT_SVG_ATTR, '1');
-  svgEl.setAttribute('width', '0');
-  svgEl.setAttribute('height', '0');
-  setStyleProp(svgEl, 'position', 'fixed');
-  setStyleProp(svgEl, 'top', '0');
-  setStyleProp(svgEl, 'left', '0');
-  setStyleProp(svgEl, 'width', '0');
-  setStyleProp(svgEl, 'height', '0');
-  setStyleProp(svgEl, 'overflow', 'hidden');
-  setStyleProp(svgEl, 'pointer-events', 'none');
+  const svgEl = createSvgElement(targetDoc, "svg");
+  svgEl.setAttribute("aria-hidden", "true");
+  svgEl.setAttribute(PMX_SHELL_CUTOUT_SVG_ATTR, "1");
+  svgEl.setAttribute("width", "0");
+  svgEl.setAttribute("height", "0");
+  setStyleProp(svgEl, "position", "fixed");
+  setStyleProp(svgEl, "top", "0");
+  setStyleProp(svgEl, "left", "0");
+  setStyleProp(svgEl, "width", "0");
+  setStyleProp(svgEl, "height", "0");
+  setStyleProp(svgEl, "overflow", "hidden");
+  setStyleProp(svgEl, "pointer-events", "none");
 
-  const defsEl = createSvgElement(targetDoc, 'defs');
-  const maskEl = createSvgElement(targetDoc, 'mask');
-  maskEl.setAttribute('id', maskId);
-  maskEl.setAttribute('maskUnits', 'userSpaceOnUse');
-  maskEl.setAttribute('maskContentUnits', 'userSpaceOnUse');
-  maskEl.setAttribute('x', '0');
-  maskEl.setAttribute('y', '0');
-  maskEl.setAttribute('width', '0');
-  maskEl.setAttribute('height', '0');
-  setStyleProp(maskEl, 'mask-type', 'luminance');
+  const defsEl = createSvgElement(targetDoc, "defs");
+  const maskEl = createSvgElement(targetDoc, "mask");
+  maskEl.setAttribute("id", maskId);
+  maskEl.setAttribute("maskUnits", "userSpaceOnUse");
+  maskEl.setAttribute("maskContentUnits", "userSpaceOnUse");
+  maskEl.setAttribute("x", "0");
+  maskEl.setAttribute("y", "0");
+  maskEl.setAttribute("width", "0");
+  maskEl.setAttribute("height", "0");
+  setStyleProp(maskEl, "mask-type", "luminance");
 
-  const bgRectEl = createSvgElement(targetDoc, 'rect');
-  bgRectEl.setAttribute('data-pmx-cutout-bg', '1');
-  bgRectEl.setAttribute('x', '0');
-  bgRectEl.setAttribute('y', '0');
-  bgRectEl.setAttribute('width', '0');
-  bgRectEl.setAttribute('height', '0');
-  bgRectEl.setAttribute('fill', '#ffffff');
+  const bgRectEl = createSvgElement(targetDoc, "rect");
+  bgRectEl.setAttribute("data-pmx-cutout-bg", "1");
+  bgRectEl.setAttribute("x", "0");
+  bgRectEl.setAttribute("y", "0");
+  bgRectEl.setAttribute("width", "0");
+  bgRectEl.setAttribute("height", "0");
+  bgRectEl.setAttribute("fill", "#ffffff");
 
   maskEl.appendChild?.(bgRectEl);
   defsEl.appendChild?.(maskEl);
@@ -514,14 +513,14 @@ export function installPrismuxShellCutout(
 
   // Build single continuous viewport-wide shell backdrop layer (z-index: 0, after #root in body:
   // strictly above Z-0 wallpaper inside #root and strictly below z-index: 1 appShell!).
-  const backdropEl = targetDoc.createElement('div');
-  backdropEl.setAttribute('aria-hidden', 'true');
-  backdropEl.setAttribute(PMX_SHELL_BACKDROP_ATTR, '1');
-  backdropEl.setAttribute(PMX_CUTOUT_ACTIVE_ATTR, '0');
+  const backdropEl = targetDoc.createElement("div");
+  backdropEl.setAttribute("aria-hidden", "true");
+  backdropEl.setAttribute(PMX_SHELL_BACKDROP_ATTR, "1");
+  backdropEl.setAttribute(PMX_CUTOUT_ACTIVE_ATTR, "0");
   const maskUrl = `url(#${maskId})`;
-  setStyleProp(backdropEl, '-webkit-mask-image', maskUrl);
-  setStyleProp(backdropEl, 'mask-image', maskUrl);
-  setStyleProp(backdropEl, 'mask-mode', 'luminance');
+  setStyleProp(backdropEl, "-webkit-mask-image", maskUrl);
+  setStyleProp(backdropEl, "mask-image", maskUrl);
+  setStyleProp(backdropEl, "mask-mode", "luminance");
 
   body.appendChild(svgEl);
   body.appendChild(backdropEl);
@@ -542,10 +541,10 @@ export function installPrismuxShellCutout(
 
   const ResizeObserverCtor =
     win?.ResizeObserver ??
-    (typeof globalThis.ResizeObserver === 'function' ? globalThis.ResizeObserver : null);
+    (typeof globalThis.ResizeObserver === "function" ? globalThis.ResizeObserver : null);
   const MutationObserverCtor =
     win?.MutationObserver ??
-    (typeof globalThis.MutationObserver === 'function' ? globalThis.MutationObserver : null);
+    (typeof globalThis.MutationObserver === "function" ? globalThis.MutationObserver : null);
 
   let resizeObserver: ResizeObserver | null = null;
   let rootAttrObserver: MutationObserver | null = null;
@@ -556,7 +555,7 @@ export function installPrismuxShellCutout(
       return cachedStageRadiusPx;
     }
     const computed = resolveStyle(html);
-    const raw = computed?.getPropertyValue?.('--pmx-inner-stage-radius');
+    const raw = computed?.getPropertyValue?.("--pmx-inner-stage-radius");
     const resolved = parsePixelValue(raw, DEFAULT_INNER_STAGE_RADIUS_PX);
     cachedStageRadiusPx = resolved;
     return resolved;
@@ -564,15 +563,15 @@ export function installPrismuxShellCutout(
 
   const readViewportSize = (): { width: number; height: number } => {
     const width =
-      typeof win?.innerWidth === 'number' && win.innerWidth > 0
+      typeof win?.innerWidth === "number" && win.innerWidth > 0
         ? win.innerWidth
-        : typeof html.clientWidth === 'number' && html.clientWidth > 0
+        : typeof html.clientWidth === "number" && html.clientWidth > 0
           ? html.clientWidth
           : 0;
     const height =
-      typeof win?.innerHeight === 'number' && win.innerHeight > 0
+      typeof win?.innerHeight === "number" && win.innerHeight > 0
         ? win.innerHeight
-        : typeof html.clientHeight === 'number' && html.clientHeight > 0
+        : typeof html.clientHeight === "number" && html.clientHeight > 0
           ? html.clientHeight
           : 0;
     return { width, height };
@@ -618,11 +617,11 @@ export function installPrismuxShellCutout(
     crispEdges: boolean,
   ): void => {
     while (pool.length < targetCount) {
-      const rectEl = createSvgElement(targetDoc, 'rect');
+      const rectEl = createSvgElement(targetDoc, "rect");
       rectEl.setAttribute(dataAttr, String(pool.length));
-      rectEl.setAttribute('fill', '#000000');
+      rectEl.setAttribute("fill", "#000000");
       if (crispEdges) {
-        rectEl.setAttribute('shape-rendering', 'crispEdges');
+        rectEl.setAttribute("shape-rendering", "crispEdges");
       }
       maskEl.appendChild?.(rectEl);
       pool.push(rectEl);
@@ -640,47 +639,47 @@ export function installPrismuxShellCutout(
     lastGeometry = geometry;
 
     if (!geometry.active) {
-      backdropEl.setAttribute(PMX_CUTOUT_ACTIVE_ATTR, '0');
+      backdropEl.setAttribute(PMX_CUTOUT_ACTIVE_ATTR, "0");
       html.removeAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR);
       return;
     }
 
     const vwStr = String(geometry.viewportWidth);
     const vhStr = String(geometry.viewportHeight);
-    maskEl.setAttribute('width', vwStr);
-    maskEl.setAttribute('height', vhStr);
-    bgRectEl.setAttribute('width', vwStr);
-    bgRectEl.setAttribute('height', vhStr);
+    maskEl.setAttribute("width", vwStr);
+    maskEl.setAttribute("height", vhStr);
+    bgRectEl.setAttribute("width", vwStr);
+    bgRectEl.setAttribute("height", vhStr);
 
-    reconcileRectPool(stageRectPool, geometry.stageHoles.length, 'data-pmx-cutout-stage', false);
+    reconcileRectPool(stageRectPool, geometry.stageHoles.length, "data-pmx-cutout-stage", false);
     for (let i = 0; i < geometry.stageHoles.length; i += 1) {
       const hole = geometry.stageHoles[i]!;
       const rectEl = stageRectPool[i]!;
-      rectEl.setAttribute('x', String(hole.x));
-      rectEl.setAttribute('y', String(hole.y));
-      rectEl.setAttribute('width', String(hole.width));
-      rectEl.setAttribute('height', String(hole.height));
-      rectEl.setAttribute('rx', String(hole.rx));
-      rectEl.setAttribute('ry', String(hole.ry));
+      rectEl.setAttribute("x", String(hole.x));
+      rectEl.setAttribute("y", String(hole.y));
+      rectEl.setAttribute("width", String(hole.width));
+      rectEl.setAttribute("height", String(hole.height));
+      rectEl.setAttribute("rx", String(hole.rx));
+      rectEl.setAttribute("ry", String(hole.ry));
     }
 
     reconcileRectPool(
       rightRectPool,
       geometry.rightSidebarHoles.length,
-      'data-pmx-cutout-right',
+      "data-pmx-cutout-right",
       true,
     );
     for (let i = 0; i < geometry.rightSidebarHoles.length; i += 1) {
       const hole = geometry.rightSidebarHoles[i]!;
       const rectEl = rightRectPool[i]!;
-      rectEl.setAttribute('x', String(hole.x));
-      rectEl.setAttribute('y', String(hole.y));
-      rectEl.setAttribute('width', String(hole.width));
-      rectEl.setAttribute('height', String(hole.height));
+      rectEl.setAttribute("x", String(hole.x));
+      rectEl.setAttribute("y", String(hole.y));
+      rectEl.setAttribute("width", String(hole.width));
+      rectEl.setAttribute("height", String(hole.height));
     }
 
-    backdropEl.setAttribute(PMX_CUTOUT_ACTIVE_ATTR, '1');
-    html.setAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR, '1');
+    backdropEl.setAttribute(PMX_CUTOUT_ACTIVE_ATTR, "1");
+    html.setAttribute(PMX_SHELL_CUTOUT_ROOT_ATTR, "1");
   };
 
   const syncInternal = (forceRadiusRefresh: boolean): ShellCutoutGeometry => {
@@ -711,7 +710,7 @@ export function installPrismuxShellCutout(
 
     const rightSidebarRects: ShellCutoutRect[] = [];
     for (const el of rightEls) {
-      if (el.getAttribute?.('data-preview-panel-maximized') === 'true') continue;
+      if (el.getAttribute?.("data-preview-panel-maximized") === "true") continue;
       if (!isElementVisiblyRendered(el, resolveStyle)) continue;
       const box = el.getBoundingClientRect();
       rightSidebarRects.push({
@@ -722,9 +721,9 @@ export function installPrismuxShellCutout(
       });
     }
 
-    const glassActive = html.getAttribute('data-pmx-glass') === '1';
-    const rightSidebarMode = html.getAttribute('data-pmx-zone-right-sidebar-mode');
-    const rightSidebarFullClear = html.getAttribute('data-pmx-right-sidebar-fullclear') === '1';
+    const glassActive = html.getAttribute("data-pmx-glass") === "1";
+    const rightSidebarMode = html.getAttribute("data-pmx-zone-right-sidebar-mode");
+    const rightSidebarFullClear = html.getAttribute("data-pmx-right-sidebar-fullclear") === "1";
 
     const geometry = computeShellCutoutGeometry({
       viewportWidth,
@@ -773,9 +772,9 @@ export function installPrismuxShellCutout(
   const trackedTransitionSelector = `[data-slot="sidebar-gap"], [data-slot="sidebar-container"], [data-slot="sidebar"], [data-preview-panel-mode="inline"], ${rightSelector}, ${stageSelector}, [data-pmx-stage-shell="1"]`;
 
   const isTrackedTransitionEvent = (event: unknown): boolean => {
-    if (!event || typeof event !== 'object') return false;
+    if (!event || typeof event !== "object") return false;
     const evt = event as { propertyName?: unknown; target?: unknown };
-    const prop = typeof evt.propertyName === 'string' ? evt.propertyName.toLowerCase() : '';
+    const prop = typeof evt.propertyName === "string" ? evt.propertyName.toLowerCase() : "";
     if (prop && !LAYOUT_TRANSITION_PROPS.has(prop)) {
       return false;
     }
@@ -783,14 +782,14 @@ export function installPrismuxShellCutout(
     if (!target) return false;
     // Match ONLY the structural layout container itself (never descendant buttons/chevrons/pills
     // inside sidebar or stage-frame that run transform/scale/rotate micro-animations on hover!).
-    if (typeof target.matches === 'function') {
+    if (typeof target.matches === "function") {
       try {
         return target.matches(trackedTransitionSelector);
       } catch {
         return false;
       }
     }
-    if (typeof target.closest === 'function') {
+    if (typeof target.closest === "function") {
       return Boolean(target.closest(trackedTransitionSelector));
     }
     return true;
@@ -839,17 +838,17 @@ export function installPrismuxShellCutout(
       rootAttrObserver.observe(html as unknown as Node, {
         attributes: true,
         attributeFilter: [
-          'data-pmx-glass',
-          'data-pmx-zone-right-sidebar-mode',
-          'data-pmx-right-sidebar-fullclear',
-          'data-pmx-theme',
-          'data-pmx-wallpaper',
-          'data-pmx-wallpaper-visible',
-          'data-pmx-gpu',
-          'data-prismux-gpu',
-          'data-pmx-reduced-transparency',
-          'style',
-          'class',
+          "data-pmx-glass",
+          "data-pmx-zone-right-sidebar-mode",
+          "data-pmx-right-sidebar-fullclear",
+          "data-pmx-theme",
+          "data-pmx-wallpaper",
+          "data-pmx-wallpaper-visible",
+          "data-pmx-gpu",
+          "data-prismux-gpu",
+          "data-pmx-reduced-transparency",
+          "style",
+          "class",
         ],
       });
     } catch {
@@ -860,30 +859,27 @@ export function installPrismuxShellCutout(
       if (disposed || (pendingRafId !== null && targetsDirty)) return;
       let shouldRescan = false;
       for (const mutation of mutations) {
-        if (mutation.type === 'characterData') {
+        if (mutation.type === "characterData") {
           continue;
         }
         const target = mutation.target as unknown;
         if (target === svgEl || target === defsEl || target === maskEl || target === backdropEl) {
           continue;
         }
-        if (mutation.type === 'attributes') {
-          if (
-            !mutation.attributeName ||
-            TRACKED_BODY_MUTATION_ATTRS.has(mutation.attributeName)
-          ) {
+        if (mutation.type === "attributes") {
+          if (!mutation.attributeName || TRACKED_BODY_MUTATION_ATTRS.has(mutation.attributeName)) {
             shouldRescan = true;
             break;
           }
           continue;
         }
-        if (mutation.type !== 'childList') {
+        if (mutation.type !== "childList") {
           continue;
         }
         // Fast-path skip streaming text/markdown/timeline mutations BEFORE any DOM traversal!
         const targetEl = target as Partial<ShellCutoutElementLike> | null;
         if (
-          typeof targetEl?.closest === 'function' &&
+          typeof targetEl?.closest === "function" &&
           Boolean(targetEl.closest(CHAT_STREAM_IGNORE_SELECTOR))
         ) {
           continue;
@@ -892,7 +888,11 @@ export function installPrismuxShellCutout(
         let insideCachedStage = false;
         for (let i = 0; i < cachedStageEls.length; i += 1) {
           const stageEl = cachedStageEls[i]!;
-          if (stageEl !== targetEl && typeof stageEl.contains === 'function' && stageEl.contains(target)) {
+          if (
+            stageEl !== targetEl &&
+            typeof stageEl.contains === "function" &&
+            stageEl.contains(target)
+          ) {
             insideCachedStage = true;
             break;
           }
@@ -952,17 +952,17 @@ export function installPrismuxShellCutout(
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['data-preview-panel-maximized', 'data-workspace-unavailable'],
+        attributeFilter: ["data-preview-panel-maximized", "data-workspace-unavailable"],
       });
     } catch {
       // Ignore non-Node mock body.
     }
   }
 
-  win?.addEventListener?.('resize', handleWindowResize, { passive: true });
-  targetDoc.addEventListener?.('transitionrun', handleTransitionStart, { passive: true });
-  targetDoc.addEventListener?.('transitionend', handleTransitionEnd, { passive: true });
-  targetDoc.addEventListener?.('transitioncancel', handleTransitionEnd, { passive: true });
+  win?.addEventListener?.("resize", handleWindowResize, { passive: true });
+  targetDoc.addEventListener?.("transitionrun", handleTransitionStart, { passive: true });
+  targetDoc.addEventListener?.("transitionend", handleTransitionEnd, { passive: true });
+  targetDoc.addEventListener?.("transitioncancel", handleTransitionEnd, { passive: true });
 
   // Synchronously measure immediately + schedule one post-layout confirmation frame.
   syncNow();
@@ -992,10 +992,10 @@ export function installPrismuxShellCutout(
       bodyTreeObserver?.disconnect();
       bodyTreeObserver = null;
 
-      win?.removeEventListener?.('resize', handleWindowResize);
-      targetDoc.removeEventListener?.('transitionrun', handleTransitionStart);
-      targetDoc.removeEventListener?.('transitionend', handleTransitionEnd);
-      targetDoc.removeEventListener?.('transitioncancel', handleTransitionEnd);
+      win?.removeEventListener?.("resize", handleWindowResize);
+      targetDoc.removeEventListener?.("transitionrun", handleTransitionStart);
+      targetDoc.removeEventListener?.("transitionend", handleTransitionEnd);
+      targetDoc.removeEventListener?.("transitioncancel", handleTransitionEnd);
 
       backdropEl.remove?.();
       svgEl.remove?.();

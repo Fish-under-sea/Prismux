@@ -12,8 +12,8 @@ import {
   REASONING_MODEL_THEME_META,
   type ReasoningModelFamily,
   type ReasoningModelThemeMeta,
-} from './modelThemeMeta.js';
-import { REASONING_RUNNER_SPRITES } from './runnerSprites.js';
+} from "./modelThemeMeta.js";
+import { REASONING_RUNNER_SPRITES } from "./runnerSprites.js";
 
 export { detectReasoningModelFamily, type ReasoningModelFamily };
 

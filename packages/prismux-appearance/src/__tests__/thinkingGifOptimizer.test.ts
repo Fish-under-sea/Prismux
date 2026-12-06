@@ -199,7 +199,9 @@ describe("thinkingGifOptimizer pure-TS GIF compression engine", () => {
         /有效/.test(err.message),
     );
 
-    const fakePng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0]);
+    const fakePng = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0,
+    ]);
     assert.throws(
       () => validateGifInput(fakePng),
       (err: unknown) =>
@@ -227,27 +229,63 @@ describe("thinkingGifOptimizer pure-TS GIF compression engine", () => {
     // Frame 2 (disposal=3 restore-prev): draws 2x2 yellow LCT box at (2,0) -> after frame 2, reverts to post-frame-1 state!
     // Frame 3 (disposal=0 keep): draws 1x1 blue pixel at (3,7) -> sees transparent at (0,0) and red at (2,0), proving zero ghosting!
     const gct = [
-      0, 0, 0, // 0: transparent
-      255, 0, 0, // 1: red
-      0, 255, 0, // 2: green
-      0, 0, 255, // 3: blue
+      0,
+      0,
+      0, // 0: transparent
+      255,
+      0,
+      0, // 1: red
+      0,
+      255,
+      0, // 2: green
+      0,
+      0,
+      255, // 3: blue
     ];
     const lctYellow = [
-      0, 0, 0, // 0: transparent
-      255, 255, 0, // 1: yellow
+      0,
+      0,
+      0, // 0: transparent
+      255,
+      255,
+      0, // 1: yellow
     ];
 
     // Interlaced 4x8 frame 0: rows appear in order [0, 4, 2, 6, 1, 3, 5, 7].
     // Put green on row 0 (pass 1) and red on all other rows so deinterlace order is verified too.
     const interlacedPixels = [
-      2, 2, 2, 2, // pass 1 -> row 0 (green)
-      1, 1, 1, 1, // pass 2 -> row 4 (red)
-      1, 1, 1, 1, // pass 3 -> row 2 (red)
-      1, 1, 1, 1, // pass 3 -> row 6 (red)
-      1, 1, 1, 1, // pass 4 -> row 1 (red)
-      1, 1, 1, 1, // pass 4 -> row 3 (red)
-      1, 1, 1, 1, // pass 4 -> row 5 (red)
-      1, 1, 1, 1, // pass 4 -> row 7 (red)
+      2,
+      2,
+      2,
+      2, // pass 1 -> row 0 (green)
+      1,
+      1,
+      1,
+      1, // pass 2 -> row 4 (red)
+      1,
+      1,
+      1,
+      1, // pass 3 -> row 2 (red)
+      1,
+      1,
+      1,
+      1, // pass 3 -> row 6 (red)
+      1,
+      1,
+      1,
+      1, // pass 4 -> row 1 (red)
+      1,
+      1,
+      1,
+      1, // pass 4 -> row 3 (red)
+      1,
+      1,
+      1,
+      1, // pass 4 -> row 5 (red)
+      1,
+      1,
+      1,
+      1, // pass 4 -> row 7 (red)
     ];
 
     const gif = buildRawTestGif({
@@ -373,14 +411,14 @@ describe("thinkingGifOptimizer pure-TS GIF compression engine", () => {
     assert.equal(resSquare.width, 96);
     assert.equal(resSquare.height, 96);
     assert.equal(resSquare.pixelCrisp, false);
-    assert.equal(
-      String.fromCharCode(...resSquare.gifBytes.subarray(0, 6)),
-      "GIF89a",
-    );
+    assert.equal(String.fromCharCode(...resSquare.gifBytes.subarray(0, 6)), "GIF89a");
     assert.equal(resSquare.gifBytes.at(-1), 0x3b);
     // Contains NETSCAPE2.0 infinite loop block
     const gifText = new TextDecoder("latin1").decode(resSquare.gifBytes);
-    assert.ok(gifText.includes("NETSCAPE2.0"), "Multi-frame output must include NETSCAPE2.0 loop block");
+    assert.ok(
+      gifText.includes("NETSCAPE2.0"),
+      "Multi-frame output must include NETSCAPE2.0 loop block",
+    );
 
     // Verify no dark edge halo on the red boundary row (y=47 in 96x96)
     const decodedOut = decodeGifFrames(resSquare.gifBytes);
@@ -443,8 +481,14 @@ describe("thinkingGifOptimizer pure-TS GIF compression engine", () => {
     const denseRes = optimizeThinkingGif(rawDense, { smartTrim: false });
 
     assert.equal(denseRes.originalFrameCount, 90);
-    assert.ok(denseRes.frameCount <= THINKING_GIF_MAX_FRAMES, `Expected <= 72 frames, got ${denseRes.frameCount}`);
-    assert.ok(denseRes.frameCount <= 35, `Expected ~16-18 FPS throttling (<=35 frames), got ${denseRes.frameCount}`);
+    assert.ok(
+      denseRes.frameCount <= THINKING_GIF_MAX_FRAMES,
+      `Expected <= 72 frames, got ${denseRes.frameCount}`,
+    );
+    assert.ok(
+      denseRes.frameCount <= 35,
+      `Expected ~16-18 FPS throttling (<=35 frames), got ${denseRes.frameCount}`,
+    );
     assert.ok(
       Math.abs(denseRes.durationMs - 1800) <= 60,
       `Duration must be preserved near 1800ms (got ${denseRes.durationMs}ms)`,
@@ -453,7 +497,10 @@ describe("thinkingGifOptimizer pure-TS GIF compression engine", () => {
       denseRes.optimizedBytes <= THINKING_GIF_TARGET_BUDGET_BYTES,
       `Output ${denseRes.optimizedBytes}B must stay within 320 KB budget`,
     );
-    assert.ok(denseRes.optimizedBytes < rawDense.length, "Optimized GIF must be smaller than raw input");
+    assert.ok(
+      denseRes.optimizedBytes < rawDense.length,
+      "Optimized GIF must be smaller than raw input",
+    );
 
     // Verify helper exports work cleanly
     const b64 = bytesToBase64(denseRes.gifBytes);
@@ -475,15 +522,41 @@ describe("thinkingGifOptimizer pure-TS GIF compression engine", () => {
   it("rejects malformed oversized local Image Descriptor frames (65535x65535) without OOM and handles single-frame GIF87a & fully transparent GIFs", () => {
     // 1. 34-byte malformed GIF: logical canvas 10x10, local Image Descriptor 65535x65535
     const bomb = new Uint8Array([
-      0x47, 0x49, 0x46, 0x38, 0x39, 0x61, // GIF89a
-      0x0a, 0x00, 0x0a, 0x00, // logical 10x10
-      0x80, 0x00, 0x00, // GCT 2 colors
-      0x00, 0x00, 0x00, 0xff, 0xff, 0xff,
+      0x47,
+      0x49,
+      0x46,
+      0x38,
+      0x39,
+      0x61, // GIF89a
+      0x0a,
+      0x00,
+      0x0a,
+      0x00, // logical 10x10
+      0x80,
+      0x00,
+      0x00, // GCT 2 colors
+      0x00,
+      0x00,
+      0x00,
+      0xff,
+      0xff,
+      0xff,
       0x2c, // Image Descriptor
-      0x00, 0x00, 0x00, 0x00, // left=0, top=0
-      0xff, 0xff, 0xff, 0xff, // frameW=65535, frameH=65535
+      0x00,
+      0x00,
+      0x00,
+      0x00, // left=0, top=0
+      0xff,
+      0xff,
+      0xff,
+      0xff, // frameW=65535, frameH=65535
       0x00, // packed
-      0x02, 0x02, 0x44, 0x01, 0x00, 0x3b,
+      0x02,
+      0x02,
+      0x44,
+      0x01,
+      0x00,
+      0x3b,
     ]);
     assert.throws(
       () => decodeGifFrames(bomb),

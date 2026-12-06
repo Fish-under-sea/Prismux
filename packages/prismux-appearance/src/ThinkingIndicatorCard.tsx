@@ -91,12 +91,7 @@ function DisabledCrossIcon({
           fill="none"
           className="pmx-disabled-cross-svg"
         >
-          <path
-            d="M3 3L9 9M9 3L3 9"
-            stroke="#ef4444"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
+          <path d="M3 3L9 9M9 3L3 9" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" />
         </svg>
       </span>
     );
@@ -104,11 +99,7 @@ function DisabledCrossIcon({
 
   const size = compact ? 13 : 14;
   return (
-    <span
-      className="pmx-disabled-cross-badge"
-      aria-hidden="true"
-      data-pmx-disabled-cross-icon="1"
-    >
+    <span className="pmx-disabled-cross-badge" aria-hidden="true" data-pmx-disabled-cross-icon="1">
       <svg
         width={size}
         height={size}
@@ -227,8 +218,7 @@ export function ThinkingIndicatorCard({
     );
   }, [previewPhraseStep]);
 
-  const resolvedAnimatedUrl =
-    thinkingGifUrls?.animatedUrl || indicator.inlineGifDataUrl || "";
+  const resolvedAnimatedUrl = thinkingGifUrls?.animatedUrl || indicator.inlineGifDataUrl || "";
   const resolvedStaticUrl =
     thinkingGifUrls?.staticUrl || indicator.inlineStaticDataUrl || resolvedAnimatedUrl;
   const previewKey = `${indicator.revision}:${resolvedAnimatedUrl}`;
@@ -497,9 +487,7 @@ export function ThinkingIndicatorCard({
       {statsSummary ? (
         <div className="pmx-thinking-stats-row" data-pmx-thinking-stats="1">
           <span className="pmx-thinking-stats-badge">{statsSummary}</span>
-          {indicator.pixelCrisp ? (
-            <span className="pmx-thinking-crisp-tag">像素锐利</span>
-          ) : null}
+          {indicator.pixelCrisp ? <span className="pmx-thinking-crisp-tag">像素锐利</span> : null}
         </div>
       ) : null}
     </div>
@@ -832,7 +820,8 @@ export function ThinkingIndicatorCard({
         <div className="ilook-box-head">
           <span className="ilook-box-title">思考态动图（Thinking Indicator）</span>
           <span className="ilook-box-note">
-            自定义对话中「正在处理，用时 X秒 ···」左侧的思考态小人/动图，自动压缩至 HiDPI 最佳清晰尺寸。
+            自定义对话中「正在处理，用时 X秒 ···」左侧的思考态小人/动图，自动压缩至 HiDPI
+            最佳清晰尺寸。
           </span>
         </div>
         <span className="ilook-hero-badge" data-pmx-thinking-badge="1">

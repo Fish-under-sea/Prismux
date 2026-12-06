@@ -276,7 +276,8 @@ const CANVAS2D_PALETTES_LIGHT: ReadonlyArray<readonly [string, string, string]> 
  */
 export function buildWebWallGLFallbackGradient(sceneIndex: number, themeMode: ThemeMode): string {
   const palettes = themeMode === "light" ? CANVAS2D_PALETTES_LIGHT : CANVAS2D_PALETTES_DARK;
-  const normalizedIdx = ((Math.trunc(sceneIndex) % palettes.length) + palettes.length) % palettes.length;
+  const normalizedIdx =
+    ((Math.trunc(sceneIndex) % palettes.length) + palettes.length) % palettes.length;
   const pal = palettes[normalizedIdx]!;
   return `linear-gradient(135deg, ${pal[0]} 0%, ${pal[1]} 55%, ${pal[0]} 100%)`;
 }
@@ -541,11 +542,7 @@ export const WebWallGLStageCanvas = memo(function WebWallGLStageCanvas({
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
-        if (
-          !contextLost &&
-          gl &&
-          (typeof gl.isContextLost !== "function" || !gl.isContextLost())
-        ) {
+        if (!contextLost && gl && (typeof gl.isContextLost !== "function" || !gl.isContextLost())) {
           gl.viewport(0, 0, targetW, targetH);
         }
       }
@@ -883,12 +880,10 @@ function preloadAndDecodeImage(url: string): { promise: Promise<boolean>; cancel
         return;
       }
       if (typeof target.decode === "function") {
-        void target
-          .decode()
-          .then(
-            () => finish(true),
-            () => finish(target.naturalWidth > 0),
-          );
+        void target.decode().then(
+          () => finish(true),
+          () => finish(target.naturalWidth > 0),
+        );
       } else {
         finish(true);
       }
@@ -1021,9 +1016,7 @@ export function ImageCrossfadeStage({
       queueMicrotask(() => {
         if (cancelled) return;
         setSlots((prev) =>
-          prev.currentCanonical === effectiveCanonical
-            ? { ...prev, current: effectiveSrc }
-            : prev,
+          prev.currentCanonical === effectiveCanonical ? { ...prev, current: effectiveSrc } : prev,
         );
       });
       return () => {
@@ -1143,7 +1136,12 @@ export function ImageCrossfadeStage({
         window.removeEventListener("online", triggerManualRetry);
       }
     };
-  }, [slots.currentCanonical, retryState.errored, retryState.baseCanonical, applyCandidateImageUrl]);
+  }, [
+    slots.currentCanonical,
+    retryState.errored,
+    retryState.baseCanonical,
+    applyCandidateImageUrl,
+  ]);
 
   // oxlint-disable-next-line prismux/no-unreasoned-state-sync -- retries errored image wallpaper when user explicitly re-selects it
   useEffect(() => {
@@ -1695,7 +1693,11 @@ export function VideoStage({
       }
     };
 
-    const configureVideoElement = (target: HTMLVideoElement, url: string, adoptedMatch: boolean) => {
+    const configureVideoElement = (
+      target: HTMLVideoElement,
+      url: string,
+      adoptedMatch: boolean,
+    ) => {
       const cur = stateRef.current;
       target.className = "pmx-wp-stage__media";
       target.removeAttribute("width");

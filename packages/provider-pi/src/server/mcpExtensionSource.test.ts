@@ -7,7 +7,10 @@ import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@prismux/provider-core/server/runtimeInstructions";
 
-import { PI_PRISMUX_MCP_EXTENSION_SOURCE, PI_PRISMUX_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_PRISMUX_MCP_EXTENSION_SOURCE,
+  PI_PRISMUX_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
@@ -200,11 +203,7 @@ describe("Pi MCP tool exposure", () => {
       "mcp__prismux__delegate_task",
       "mcp__prismux__task_status",
     ];
-    assert.sameMembers(bridge.getActiveTools(), [
-      "read",
-      "tool_search",
-      ...publicDirect,
-    ]);
+    assert.sameMembers(bridge.getActiveTools(), ["read", "tool_search", ...publicDirect]);
     assert.deepEqual(bridge.declaredTools(), publicDirect);
     assert.deepEqual(
       bridge.tools

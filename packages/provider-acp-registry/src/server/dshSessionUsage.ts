@@ -2664,9 +2664,10 @@ function isValidPersistedUsageRecord(value: unknown): value is UsageRecord {
   );
 }
 
-async function loadPersistedDshUsageCacheAsync(
-  cachePath: string,
-): Promise<{ readonly valid: boolean; readonly entries: ReadonlyArray<PersistedDshUsageDiskCacheEntry> }> {
+async function loadPersistedDshUsageCacheAsync(cachePath: string): Promise<{
+  readonly valid: boolean;
+  readonly entries: ReadonlyArray<PersistedDshUsageDiskCacheEntry>;
+}> {
   let raw: string;
   try {
     raw = await NodeFSP.readFile(cachePath, "utf8");
@@ -3026,7 +3027,9 @@ export async function readDshSingleSessionUsageRecordsAsync(
   dshHome: string,
   sessionId: string,
   cwd?: string,
-): Promise<{ readonly filePath: string; readonly records: ReadonlyArray<UsageRecord> } | undefined> {
+): Promise<
+  { readonly filePath: string; readonly records: ReadonlyArray<UsageRecord> } | undefined
+> {
   const filePath = findDshSessionFile(dshHome, sessionId, cwd);
   if (filePath === undefined) return undefined;
   const records = await parseDshUsageFileRecordsAsync(filePath, sessionId.trim());

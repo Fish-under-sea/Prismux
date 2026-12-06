@@ -2,13 +2,13 @@
   "name": "@prismux/appearance",
   "version": "0.3.8-rc.2",
   "private": true,
+  "description": "Prismux celestial 3-state theme capsule, floating liquid-glass color popover, appearance cards, contrast-clamped glass engine, and Prismux Tailwind v4 token bridge.",
   "type": "module",
   "sideEffects": [
     "*.css",
     "./dist/**/*.css",
     "./src/**/*.css"
   ],
-  "description": "Prismux celestial 3-state theme capsule, floating liquid-glass color popover, appearance cards, contrast-clamped glass engine, and Prismux Tailwind v4 token bridge.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -50,6 +50,12 @@
   "dependencies": {
     "@prismux/protocol": "workspace:*"
   },
+  "devDependencies": {
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
   "peerDependencies": {
     "react": ">=19.0.0",
     "react-dom": ">=19.0.0"
@@ -58,11 +64,5 @@
     "react-dom": {
       "optional": true
     }
-  },
-  "devDependencies": {
-    "@types/react": "^19.1.0",
-    "@types/react-dom": "^19.1.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
   }
 }

@@ -830,8 +830,9 @@ export function getReasoningEffortDescriptor(
     if (select) return select;
   }
   return (
-    descriptors.find((descriptor) => descriptor.type === "boolean" && descriptor.id === "thinking") ??
-    null
+    descriptors.find(
+      (descriptor) => descriptor.type === "boolean" && descriptor.id === "thinking",
+    ) ?? null
   );
 }
 
@@ -927,11 +928,12 @@ export function getFastModeDescriptor(
       descriptor.type === "select" && descriptor.id === "serviceTier",
   );
   if (!serviceTier) return null;
-  const standardChoice =
-    serviceTier.options.find((choice) => choice.id === DEFAULT_SERVICE_TIER_CHOICE_ID) ?? {
-      id: DEFAULT_SERVICE_TIER_CHOICE_ID,
-      label: "Standard",
-    };
+  const standardChoice = serviceTier.options.find(
+    (choice) => choice.id === DEFAULT_SERVICE_TIER_CHOICE_ID,
+  ) ?? {
+    id: DEFAULT_SERVICE_TIER_CHOICE_ID,
+    label: "Standard",
+  };
   const speedChoices = serviceTier.options.filter(
     (choice) => choice.id !== DEFAULT_SERVICE_TIER_CHOICE_ID,
   );
@@ -955,9 +957,7 @@ export function supportsFastMode(caps: ModelCapabilities | null | undefined): bo
   const control = getFastModeDescriptor(caps);
   if (!control) return false;
   return (
-    control.kind === "boolean" ||
-    control.fastChoice !== null ||
-    control.ultrafastChoice !== null
+    control.kind === "boolean" || control.fastChoice !== null || control.ultrafastChoice !== null
   );
 }
 

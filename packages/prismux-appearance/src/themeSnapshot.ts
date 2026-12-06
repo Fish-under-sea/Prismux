@@ -7,8 +7,8 @@ import {
   type DeepPartialAppearanceConfig,
   type WbThemeParseOutcome,
   type WbThemeSnapshot,
-} from './types.js';
-import { normalizeAppearanceConfig } from './glassEngine.js';
+} from "./types.js";
+import { normalizeAppearanceConfig } from "./glassEngine.js";
 
 export interface WbThemeExportMetadata {
   name?: string;
@@ -18,46 +18,46 @@ export interface WbThemeExportMetadata {
 }
 
 const ALLOWED_SNAPSHOT_KEYS = new Set([
-  'format',
-  'version',
-  'name',
-  'author',
-  'description',
-  'exportedAt',
-  'appearance',
+  "format",
+  "version",
+  "name",
+  "author",
+  "description",
+  "exportedAt",
+  "appearance",
 ]);
 
 const ALLOWED_APPEARANCE_KEYS = new Set<keyof AppearanceConfig>([
-  'themeMode',
-  'glassBasePolarity',
-  'accentMode',
-  'accent',
-  'glassPreset',
-  'glassThemeBase',
-  'glassRegions',
-  'glassColor',
-  'glassDarkSeparate',
-  'glassDarkColor',
-  'glassFidelity',
-  'fresnelStrength',
-  'wallpaperDim',
-  'thinkingMode',
-  'leftSidebarGlass',
-  'titlebarGlass',
-  'rightSidebarGlass',
-  'rightSidebarFullClear',
-  'perSurfaceOverrides',
-  'glassZones',
-  'sidebarCornerRadius',
-  'sidebarSquareCorners',
-  'rightSidebarCornerRadius',
-  'rightSidebarSquareCorners',
-  'uiColorCustom',
-  'caretColor',
-  'typography',
-  'skipBootSplash',
-  'thinkingIndicator',
-  'reasoningSlider',
+  "themeMode",
+  "glassBasePolarity",
+  "accentMode",
+  "accent",
+  "glassPreset",
+  "glassThemeBase",
+  "glassRegions",
+  "glassColor",
+  "glassDarkSeparate",
+  "glassDarkColor",
+  "glassFidelity",
+  "fresnelStrength",
+  "wallpaperDim",
+  "thinkingMode",
+  "leftSidebarGlass",
+  "titlebarGlass",
+  "rightSidebarGlass",
+  "rightSidebarFullClear",
+  "perSurfaceOverrides",
+  "glassZones",
+  "sidebarCornerRadius",
+  "sidebarSquareCorners",
+  "rightSidebarCornerRadius",
+  "rightSidebarSquareCorners",
+  "uiColorCustom",
+  "caretColor",
+  "typography",
+  "skipBootSplash",
+  "thinkingIndicator",
+  "reasoningSlider",
 ]);
 
 const SENSITIVE_OR_PATH_KEY_RE =
@@ -70,7 +70,7 @@ const CREDENTIAL_VALUE_RE =
   /^(?:sk-[a-zA-Z0-9_-]{12,}|ghp_[a-zA-Z0-9]{20,}|gho_[a-zA-Z0-9]{20,}|Bearer\s+\S{12,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}\.)/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isSuspiciousStringValue(value: string): boolean {
@@ -84,12 +84,12 @@ function sanitizeMetaString(
   strippedFields: string[],
   maxLen: number,
 ): string {
-  if (typeof value !== 'string') return '';
+  if (typeof value !== "string") return "";
   const trimmed = value.trim();
-  if (!trimmed) return '';
+  if (!trimmed) return "";
   if (isSuspiciousStringValue(trimmed)) {
     strippedFields.push(fieldPath);
-    return '';
+    return "";
   }
   return trimmed.slice(0, maxLen);
 }
@@ -107,7 +107,7 @@ function collectStrippedFields(
       strippedFields.push(path);
       continue;
     }
-    if (typeof val === 'string' && isSuspiciousStringValue(val)) {
+    if (typeof val === "string" && isSuspiciousStringValue(val)) {
       strippedFields.push(path);
       continue;
     }
@@ -119,7 +119,7 @@ function collectStrippedFields(
           strippedFields.push(subPath);
           continue;
         }
-        if (typeof subVal === 'string' && isSuspiciousStringValue(subVal)) {
+        if (typeof subVal === "string" && isSuspiciousStringValue(subVal)) {
           strippedFields.push(subPath);
           continue;
         }
@@ -131,7 +131,7 @@ function collectStrippedFields(
               strippedFields.push(leafPath);
               continue;
             }
-            if (typeof leafVal === 'string' && isSuspiciousStringValue(leafVal)) {
+            if (typeof leafVal === "string" && isSuspiciousStringValue(leafVal)) {
               strippedFields.push(leafPath);
               continue;
             }
@@ -161,16 +161,16 @@ export function exportWbThemeSnapshot(
   const cleanConfig = normalizeAppearanceConfig(config, DEFAULT_APPEARANCE_CONFIG);
   // Double-pass string scan on font stacks just in case caller passed a raw path.
   const safeFontFamily = isSuspiciousStringValue(cleanConfig.typography.fontFamily)
-    ? ''
+    ? ""
     : cleanConfig.typography.fontFamily;
   const safeCodeFontFamily = isSuspiciousStringValue(cleanConfig.typography.codeFontFamily)
-    ? ''
+    ? ""
     : cleanConfig.typography.codeFontFamily;
 
   const name =
-    sanitizeMetaString(meta.name ?? 'Prismux Theme', 'name', stripped, 80) || 'Prismux Theme';
-  const author = sanitizeMetaString(meta.author, 'author', stripped, 80);
-  const description = sanitizeMetaString(meta.description, 'description', stripped, 240);
+    sanitizeMetaString(meta.name ?? "Prismux Theme", "name", stripped, 80) || "Prismux Theme";
+  const author = sanitizeMetaString(meta.author, "author", stripped, 80);
+  const description = sanitizeMetaString(meta.description, "description", stripped, 240);
 
   return {
     format: WB_THEME_FORMAT,
@@ -210,20 +210,20 @@ export function serializeWbThemeSnapshot(
  */
 export function importWbThemeSnapshot(rawInput: string | unknown): WbThemeParseOutcome {
   let parsed: unknown = rawInput;
-  if (typeof rawInput === 'string') {
+  if (typeof rawInput === "string") {
     const trimmed = rawInput.trim();
     if (!trimmed) {
-      return { ok: false, error: '主题文件内容为空，请选择有效的 .wb-theme 预设文件。' };
+      return { ok: false, error: "主题文件内容为空，请选择有效的 .wb-theme 预设文件。" };
     }
     try {
       parsed = JSON.parse(trimmed);
     } catch {
-      return { ok: false, error: '主题文件不是合法的 JSON 格式，请检查文件是否完整。' };
+      return { ok: false, error: "主题文件不是合法的 JSON 格式，请检查文件是否完整。" };
     }
   }
 
   if (!isRecord(parsed)) {
-    return { ok: false, error: '主题文件顶层结构无效，应为 JSON 对象。' };
+    return { ok: false, error: "主题文件顶层结构无效，应为 JSON 对象。" };
   }
 
   const strippedFields: string[] = [];
@@ -237,7 +237,7 @@ export function importWbThemeSnapshot(rawInput: string | unknown): WbThemeParseO
 
   if (
     parsed.version !== undefined &&
-    (typeof parsed.version !== 'number' || parsed.version > WB_THEME_VERSION || parsed.version < 1)
+    (typeof parsed.version !== "number" || parsed.version > WB_THEME_VERSION || parsed.version < 1)
   ) {
     return {
       ok: false,
@@ -257,7 +257,7 @@ export function importWbThemeSnapshot(rawInput: string | unknown): WbThemeParseO
   }
 
   if (!isRecord(rawAppearance)) {
-    return { ok: false, error: '主题文件缺少有效的 appearance 外观配置段。' };
+    return { ok: false, error: "主题文件缺少有效的 appearance 外观配置段。" };
   }
 
   // Ensure at least one recognized appearance key exists to avoid accepting unrelated JSON files.
@@ -265,13 +265,13 @@ export function importWbThemeSnapshot(rawInput: string | unknown): WbThemeParseO
     ALLOWED_APPEARANCE_KEYS.has(k as keyof AppearanceConfig),
   );
   if (!hasAnyRecognizedKey) {
-    return { ok: false, error: '未识别到 Prismux 外观配置字段，请确认选择了 .wb-theme 文件。' };
+    return { ok: false, error: "未识别到 Prismux 外观配置字段，请确认选择了 .wb-theme 文件。" };
   }
 
   const sanitizedAppearanceObj = collectStrippedFields(
     rawAppearance,
     ALLOWED_APPEARANCE_KEYS as ReadonlySet<string>,
-    hasAppearanceWrapper ? 'appearance' : '',
+    hasAppearanceWrapper ? "appearance" : "",
     strippedFields,
   );
 
@@ -284,9 +284,9 @@ export function importWbThemeSnapshot(rawInput: string | unknown): WbThemeParseO
     ? sanitizedAppearanceObj.thinkingIndicator
     : null;
   if (rawThinking) {
-    for (const nonPortableKey of ['inlineGifDataUrl', 'inlineStaticDataUrl', 'revision']) {
+    for (const nonPortableKey of ["inlineGifDataUrl", "inlineStaticDataUrl", "revision"]) {
       const val = rawThinking[nonPortableKey];
-      if (typeof val === 'string' && val.trim().length > 0) {
+      if (typeof val === "string" && val.trim().length > 0) {
         strippedFields.push(
           hasAppearanceWrapper
             ? `appearance.thinkingIndicator.${nonPortableKey}`
@@ -305,12 +305,11 @@ export function importWbThemeSnapshot(rawInput: string | unknown): WbThemeParseO
     },
   };
 
-  const name =
-    sanitizeMetaString(parsed.name, 'name', strippedFields, 80) || '导入的主题预设';
-  const author = sanitizeMetaString(parsed.author, 'author', strippedFields, 80);
-  const description = sanitizeMetaString(parsed.description, 'description', strippedFields, 240);
+  const name = sanitizeMetaString(parsed.name, "name", strippedFields, 80) || "导入的主题预设";
+  const author = sanitizeMetaString(parsed.author, "author", strippedFields, 80);
+  const description = sanitizeMetaString(parsed.description, "description", strippedFields, 240);
   const exportedAt =
-    typeof parsed.exportedAt === 'string' && !Number.isNaN(Date.parse(parsed.exportedAt))
+    typeof parsed.exportedAt === "string" && !Number.isNaN(Date.parse(parsed.exportedAt))
       ? parsed.exportedAt
       : new Date().toISOString();
 

@@ -11,7 +11,7 @@ export const BRAND = {
   backupExtension: ".prismux-backup",
   themeExtension: ".wb-theme",
   pluginArchiveExtension: ".wb-plugin",
-  chiefWorkspaceDir: "chief-workspace"
+  chiefWorkspaceDir: "chief-workspace",
 } as const;
 
 export type BrandConfig = typeof BRAND;

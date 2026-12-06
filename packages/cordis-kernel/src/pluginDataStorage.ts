@@ -1,11 +1,4 @@
-import {
-  copyFileSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  statSync
-} from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const PLUGIN_DATA_DIR_NAME = "plugin-data" as const;
@@ -44,7 +37,7 @@ const PLUGIN_PACKAGE_OWNED_NAMES = new Set<string>([
   "tsconfig.json",
   ".npmignore",
   ".gitignore",
-  ".git"
+  ".git",
 ]);
 
 export interface ResolvePluginDataDirOptions {
@@ -66,11 +59,7 @@ export interface LegacyPluginDataMigrationResult {
 
 function assertSafePluginIdSegment(pluginId: string): string {
   const trimmed = pluginId.trim();
-  if (
-    trimmed.length === 0 ||
-    !SAFE_PLUGIN_ID_PATTERN.test(trimmed) ||
-    trimmed.includes("..")
-  ) {
+  if (trimmed.length === 0 || !SAFE_PLUGIN_ID_PATTERN.test(trimmed) || trimmed.includes("..")) {
     throw new Error(`Invalid plugin id for data directory resolution: "${pluginId}".`);
   }
   return trimmed;
@@ -101,7 +90,7 @@ export function derivePluginDataRootFromPluginsDir(pluginsDir: string): string {
  */
 export function resolvePluginDataDir(
   pluginId: string,
-  options: ResolvePluginDataDirOptions
+  options: ResolvePluginDataDirOptions,
 ): string | undefined {
   const safeId = assertSafePluginIdSegment(pluginId);
 
@@ -144,7 +133,7 @@ function copyMissingTree(
   srcPath: string,
   destPath: string,
   relPrefix: string,
-  migratedFiles: string[]
+  migratedFiles: string[],
 ): void {
   let stat;
   try {
@@ -172,7 +161,7 @@ function copyMissingTree(
         join(srcPath, child.name),
         join(destPath, child.name),
         childRel,
-        migratedFiles
+        migratedFiles,
       );
     }
     return;
@@ -226,7 +215,7 @@ function listSnapshotsNewestFirst(snapshotsRoot: string): string[] {
  * - Never mutates or deletes the source directories.
  */
 export function migrateLegacyPluginDataDir(
-  options: MigrateLegacyPluginDataOptions
+  options: MigrateLegacyPluginDataOptions,
 ): LegacyPluginDataMigrationResult {
   const safeId = assertSafePluginIdSegment(options.pluginId);
   const resolvedTarget = resolve(options.targetDataDir);
@@ -285,6 +274,6 @@ export function migrateLegacyPluginDataDir(
 
   return {
     migratedFiles,
-    sourcesChecked
+    sourcesChecked,
   };
 }

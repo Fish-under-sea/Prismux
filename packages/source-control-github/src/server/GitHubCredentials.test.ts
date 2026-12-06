@@ -7,7 +7,11 @@ import * as Redacted from "effect/Redacted";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
-import { DEFAULT_SERVER_SETTINGS, SecretProviderId, SecretProviderKind } from "@prismux/core-contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  SecretProviderId,
+  SecretProviderKind,
+} from "@prismux/core-contracts";
 import type * as SourceControlHost from "@prismux/source-control-core/server/SourceControlHost";
 import { applyServerSettingsPatch } from "@prismux/core-shared/serverSettings";
 import * as TestSourceControlHost from "@prismux/source-control-testing/TestSourceControlHost";

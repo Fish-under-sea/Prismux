@@ -84,23 +84,35 @@ function classifyCommandSemantics(command: string): CommandExplanation {
   const trimmed = command.trim();
   const lower = trimmed.toLowerCase();
 
-  if (/\b(?:pnpm|npm|yarn|bun|pip|pip3|uv|cargo|go|composer)\s+(?:install|add|i|update|upgrade|uninstall|remove)\b/i.test(lower)) {
+  if (
+    /\b(?:pnpm|npm|yarn|bun|pip|pip3|uv|cargo|go|composer)\s+(?:install|add|i|update|upgrade|uninstall|remove)\b/i.test(
+      lower,
+    )
+  ) {
     return {
       level: "caution",
       categoryLabel: "依赖包变更",
       whatZh: "在终端安装、更新或卸载项目依赖包。",
-      impactZh: "将联网拉取依赖并写入本地依赖目录（如 node_modules）与锁文件，部分包可能运行安装脚本；仅对本次调用生效。",
+      impactZh:
+        "将联网拉取依赖并写入本地依赖目录（如 node_modules）与锁文件，部分包可能运行安装脚本；仅对本次调用生效。",
     };
   }
-  if (/\b(?:pnpm|npm|yarn|bun|vitest|jest|pytest|cargo|go|mvn|gradle|dotnet)\s+(?:test|build|check|typecheck|lint|fmt|run\s+(?:test|build|lint|typecheck|check|dev))\b/i.test(lower)) {
+  if (
+    /\b(?:pnpm|npm|yarn|bun|vitest|jest|pytest|cargo|go|mvn|gradle|dotnet)\s+(?:test|build|check|typecheck|lint|fmt|run\s+(?:test|build|lint|typecheck|check|dev))\b/i.test(
+      lower,
+    )
+  ) {
     return {
       level: "info",
       categoryLabel: "构建 / 测试 / 检查",
       whatZh: "运行项目的测试、类型检查、代码格式化或本地构建脚本。",
-      impactZh: "通常仅读取代码并在工作区内生成构建/缓存产物，风险较低；若脚本包含自定义命令请留意参数。",
+      impactZh:
+        "通常仅读取代码并在工作区内生成构建/缓存产物，风险较低；若脚本包含自定义命令请留意参数。",
     };
   }
-  if (/\bgit\s+(?:status|diff|log|show|branch(?!\s+-[dD])|rev-parse|grep|ls-files)\b/i.test(lower)) {
+  if (
+    /\bgit\s+(?:status|diff|log|show|branch(?!\s+-[dD])|rev-parse|grep|ls-files)\b/i.test(lower)
+  ) {
     return {
       level: "info",
       categoryLabel: "Git 只读查询",
@@ -108,7 +120,11 @@ function classifyCommandSemantics(command: string): CommandExplanation {
       impactZh: "纯只读查看，不会修改工作区文件或推送远端仓库。",
     };
   }
-  if (/\bgit\s+(?:commit|checkout|switch|merge|rebase|cherry-pick|stash|tag|push|pull|fetch|add)\b/i.test(lower)) {
+  if (
+    /\bgit\s+(?:commit|checkout|switch|merge|rebase|cherry-pick|stash|tag|push|pull|fetch|add)\b/i.test(
+      lower,
+    )
+  ) {
     const isRemote = /\bgit\s+push\b/i.test(lower);
     return {
       level: isRemote ? "danger" : "caution",
@@ -121,7 +137,11 @@ function classifyCommandSemantics(command: string): CommandExplanation {
         : "会改变本地工作树或 Git 提交记录，但通常未推送到远端前仍可在本地回退。",
     };
   }
-  if (/\b(?:curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|gh\s+|ssh\s+|scp\s+|rsync\s+)\b/i.test(lower)) {
+  if (
+    /\b(?:curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|gh\s+|ssh\s+|scp\s+|rsync\s+)\b/i.test(
+      lower,
+    )
+  ) {
     return {
       level: "caution",
       categoryLabel: "网络请求 / 远端交互",
@@ -137,7 +157,11 @@ function classifyCommandSemantics(command: string): CommandExplanation {
       impactZh: "被删除或覆写的文件可能无法通过回收站恢复，请核对路径是否严格位于预期工作区内。",
     };
   }
-  if (/\b(?:docker|kubectl|terraform|helm|systemctl|service|net\s+stop|taskkill|stop-process)\b/i.test(lower)) {
+  if (
+    /\b(?:docker|kubectl|terraform|helm|systemctl|service|net\s+stop|taskkill|stop-process)\b/i.test(
+      lower,
+    )
+  ) {
     return {
       level: "caution",
       categoryLabel: "进程 / 容器 / 基础设施操作",
@@ -145,7 +169,11 @@ function classifyCommandSemantics(command: string): CommandExplanation {
       impactZh: "可能中止运行中的服务、重启容器或变更环境状态，请确认影响对象准确无误。",
     };
   }
-  if (/\b(?:cat|type|get-content|head|tail|ls|dir|get-childitem|find|rg|grep|select-string|pwd|whoami|which|where)\b/i.test(lower)) {
+  if (
+    /\b(?:cat|type|get-content|head|tail|ls|dir|get-childitem|find|rg|grep|select-string|pwd|whoami|which|where)\b/i.test(
+      lower,
+    )
+  ) {
     return {
       level: "info",
       categoryLabel: "只读查看 / 检索",
@@ -157,7 +185,8 @@ function classifyCommandSemantics(command: string): CommandExplanation {
     level: "caution",
     categoryLabel: "终端命令执行",
     whatZh: "在终端中执行一次外部命令或脚本（仅对本次调用生效，不会形成长期授权）。",
-    impactZh: "批准后命令将按当前终端权限运行，可能读写工作区文件、调用子进程或访问本机环境；请先核对下方命令全文。",
+    impactZh:
+      "批准后命令将按当前终端权限运行，可能读写工作区文件、调用子进程或访问本机环境；请先核对下方命令全文。",
   };
 }
 
@@ -298,11 +327,7 @@ export function explainApprovalOperation(input: ExplainApprovalInput): ApprovalO
     return {
       level: cmdInfo.level,
       levelLabelZh:
-        cmdInfo.level === "danger"
-          ? "高风险"
-          : cmdInfo.level === "info"
-            ? "低风险"
-            : "需确认",
+        cmdInfo.level === "danger" ? "高风险" : cmdInfo.level === "info" ? "低风险" : "需确认",
       scope: "command",
       titleZh: `终端命令审批 · ${cmdInfo.categoryLabel}`,
       whatZh: cmdInfo.whatZh,
@@ -322,7 +347,8 @@ export function explainApprovalOperation(input: ExplainApprovalInput): ApprovalO
       scope: "file-change",
       titleZh: "文件修改审批",
       whatZh: "代理请求创建、覆写、编辑或移动工作区/目标路径下的文件。",
-      impactZh: "会直接变更目标文件内容；若为 Git 仓库可通过 diff 对比与撤回，未纳入版本控制的文件请提前确认。",
+      impactZh:
+        "会直接变更目标文件内容；若为 Git 仓库可通过 diff 对比与撤回，未纳入版本控制的文件请提前确认。",
       adviceZh: DEFAULT_ADVICE_ZH,
       facts,
       isExtremeHighRisk: false,
@@ -338,7 +364,8 @@ export function explainApprovalOperation(input: ExplainApprovalInput): ApprovalO
       scope: "file-read",
       titleZh: "文件读取审批",
       whatZh: "代理请求读取指定文件或目录内容（可能位于当前工作区之外）。",
-      impactZh: "不会修改或删除任何文件，但文件内容将进入当前会话上下文；请确认目标文件不含未授权泄露的私钥或密码。",
+      impactZh:
+        "不会修改或删除任何文件，但文件内容将进入当前会话上下文；请确认目标文件不含未授权泄露的私钥或密码。",
       adviceZh: DEFAULT_ADVICE_ZH,
       facts,
       isExtremeHighRisk: false,
@@ -377,7 +404,8 @@ export function explainApprovalOperation(input: ExplainApprovalInput): ApprovalO
     scope: "permission",
     titleZh: "工具权限审批",
     whatZh: `${toolLabel || "当前代理"} 请求以更高权限执行本次操作。`,
-    impactZh: "批准后将按其请求的权限执行，可能修改文件、运行本机命令或访问外部资源；请先核对下方详情与依据。",
+    impactZh:
+      "批准后将按其请求的权限执行，可能修改文件、运行本机命令或访问外部资源；请先核对下方详情与依据。",
     adviceZh: DEFAULT_ADVICE_ZH,
     facts,
     isExtremeHighRisk: false,

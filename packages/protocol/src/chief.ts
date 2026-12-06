@@ -7,7 +7,7 @@ export const CHIEF_PROVIDER_KINDS = [
   "cursor",
   "acp",
   "dsh",
-  "pi"
+  "pi",
 ] as const;
 
 export type BuiltinChiefProviderKind = (typeof CHIEF_PROVIDER_KINDS)[number];
@@ -69,16 +69,12 @@ export const CHIEF_PROVIDER_ALIASES: Readonly<Record<string, BuiltinChiefProvide
   "pi acp": "pi",
   "pi-coding-agent": "pi",
   pi_coding_agent: "pi",
-  "pi coding agent": "pi"
+  "pi coding agent": "pi",
 };
 
 const CUSTOM_CHIEF_PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,127}$/;
 const CONTROL_CHAR_PATTERN = /[\r\n\t\u0000-\u001f\u007f]/;
-const DISALLOWED_CHIEF_PROVIDER_KEYS = new Set<string>([
-  "__proto__",
-  "constructor",
-  "prototype"
-]);
+const DISALLOWED_CHIEF_PROVIDER_KEYS = new Set<string>(["__proto__", "constructor", "prototype"]);
 
 /**
  * Returns `true` if the value names a retired Chief provider (such as `omp` / `oh-my-pi`)
@@ -275,13 +271,13 @@ export interface ChiefUnifiedPolicy {
 export const DEFAULT_CHIEF_DELEGATION_POLICY: Readonly<ChiefDelegationPolicy> = {
   enforceSubagentForHeavyWork: true,
   maxConcurrentSubagents: 4,
-  fastAckTimeoutMs: 12_000
+  fastAckTimeoutMs: 12_000,
 };
 
 export const DEFAULT_CHIEF_CHANNEL_POLICY: Readonly<ChiefChannelPolicy> = {
   shareMainThreadAcrossDesktopAndQq: true,
   emailIntakeMode: "unified_chief",
-  qqGroupReadOnlyStatusEnabled: false
+  qqGroupReadOnlyStatusEnabled: false,
 };
 
 export interface QqGroupAnnouncementEntry {
@@ -380,12 +376,7 @@ export interface ChiefThreadSlotState {
   switchHistory: ChiefSwitchRecord[];
 }
 
-export type CoreSupervisorState =
-  | "stopped"
-  | "starting"
-  | "running"
-  | "restarting"
-  | "failed";
+export type CoreSupervisorState = "stopped" | "starting" | "running" | "restarting" | "failed";
 
 /** @deprecated Use CoreSupervisorState */
 export type T3SupervisorState = CoreSupervisorState;
@@ -429,7 +420,7 @@ export const CHIEF_SESSION_SOURCES = [
   "obsidian_import",
   "overnight_factory",
   "dispatch_task",
-  "chief_dream"
+  "chief_dream",
 ] as const;
 
 export type ChiefSessionSource = (typeof CHIEF_SESSION_SOURCES)[number];

@@ -76,14 +76,16 @@ const EXTREME_RISK_COMMAND_RULES: ReadonlyArray<RiskPatternRule> = [
   {
     category: "destructive_delete",
     summaryZh: "递归强制删除文件或目录",
-    reasonZh: "检测到高危递归强制删除命令（如 rm -rf / Remove-Item -Recurse -Force / rd /s），删除后难以恢复。",
+    reasonZh:
+      "检测到高危递归强制删除命令（如 rm -rf / Remove-Item -Recurse -Force / rd /s），删除后难以恢复。",
     pattern:
       /(?:^|[\s;&|(])rm\s+(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive\s+--force|--force\s+--recursive)\b|\bRemove-Item\b[^\n]*(?:-Recurse[^\n]*-Force|-Force[^\n]*-Recurse)|\b(?:rmdir|rd)\s+(?:\/s\b[^\n]*\/q\b|\/q\b[^\n]*\/s\b|\/s\b)|\bdel\s+[^\n]*\/f\b[^\n]*\/s\b|\bshred\s+/i,
   },
   {
     category: "irreversible_git",
     summaryZh: "不可逆 Git 强推 / 硬重置 / 清空忽略文件",
-    reasonZh: "检测到不可逆 Git 操作（force push / reset --hard / clean -fdx / 强删主干分支），可能永久丢失历史或本地环境配置。",
+    reasonZh:
+      "检测到不可逆 Git 操作（force push / reset --hard / clean -fdx / 强删主干分支），可能永久丢失历史或本地环境配置。",
     pattern:
       /\bgit\s+(?:push\b[^\n]*(?:--force\b|-f\b|--force-with-lease\b|--delete\b)|reset\s+--hard\b|clean\s+(?:-[a-z]*f[a-z]*x|-[a-z]*x[a-z]*f)\b|branch\s+-D\s+(?:main|master|production|release)\b)/i,
   },
@@ -96,7 +98,8 @@ const EXTREME_RISK_COMMAND_RULES: ReadonlyArray<RiskPatternRule> = [
   {
     category: "external_release_or_infra",
     summaryZh: "公开发布 / 删除线上版本或销毁云资源",
-    reasonZh: "检测到对外发布或不可逆云端变更命令（npm publish / gh release delete / terraform destroy / kubectl delete）。",
+    reasonZh:
+      "检测到对外发布或不可逆云端变更命令（npm publish / gh release delete / terraform destroy / kubectl delete）。",
     pattern:
       /\b(?:npm\s+publish|pnpm\s+publish|gh\s+release\s+delete|terraform\s+destroy|kubectl\s+delete\s+(?:namespace|ns|deployment|statefulset|pvc|pv|secret)|docker\s+system\s+prune\s+-a)\b/i,
   },
@@ -138,8 +141,7 @@ const HARMLESS_BUILD_CACHE_DIR_NAMES = new Set([
 function isHarmlessRecursiveDeleteSegment(segment: string): boolean {
   const trimmed = segment.trim();
   // Match `rm -rf <targets...>`
-  const rmMatch =
-    /^rm\s+(?:(?:-[a-z]+|--recursive|--force)\s+)+(.+)$/i.exec(trimmed);
+  const rmMatch = /^rm\s+(?:(?:-[a-z]+|--recursive|--force)\s+)+(.+)$/i.exec(trimmed);
   // Match `Remove-Item [-Path] <target> -Recurse -Force` (either flag order)
   const psMatch =
     /^Remove-Item\b(?:\s+-LiteralPath|\s+-Path)?\s+["']?([^\s"';&|]+)["']?\s+(?:-[a-z]+\s*)+$/i.exec(
@@ -147,7 +149,10 @@ function isHarmlessRecursiveDeleteSegment(segment: string): boolean {
     );
 
   const rawTargets = rmMatch
-    ? rmMatch[1]!.trim().split(/\s+/).filter((tok) => !tok.startsWith("-"))
+    ? rmMatch[1]!
+        .trim()
+        .split(/\s+/)
+        .filter((tok) => !tok.startsWith("-"))
     : psMatch
       ? [psMatch[1]!.trim()]
       : null;
@@ -155,7 +160,10 @@ function isHarmlessRecursiveDeleteSegment(segment: string): boolean {
   if (!rawTargets || rawTargets.length === 0) return false;
 
   return rawTargets.every((rawTarget) => {
-    const cleaned = rawTarget.replace(/^["']|["']$/g, "").replaceAll("\\", "/").replace(/\/+$/, "");
+    const cleaned = rawTarget
+      .replace(/^["']|["']$/g, "")
+      .replaceAll("\\", "/")
+      .replace(/\/+$/, "");
     if (!cleaned || cleaned.includes("..") || cleaned.includes("*")) return false;
     // Allow explicit temp scratch subpaths (must be a child under $env:TEMP or /tmp, never temp root itself)
     if (
@@ -238,12 +246,23 @@ function extractRawInputText(rawInput: unknown): {
     if (typeof val === "string" && val.trim()) {
       commandParts.push(val.trim());
     } else if (Array.isArray(val)) {
-      const joined = val.filter((v): v is string => typeof v === "string").join(" ").trim();
+      const joined = val
+        .filter((v): v is string => typeof v === "string")
+        .join(" ")
+        .trim();
       if (joined) commandParts.push(joined);
     }
   }
   const pathParts: string[] = [];
-  for (const key of ["path", "file_path", "filePath", "targetPath", "TargetFile", "directory", "cwd"]) {
+  for (const key of [
+    "path",
+    "file_path",
+    "filePath",
+    "targetPath",
+    "TargetFile",
+    "directory",
+    "cwd",
+  ]) {
     const val = rec[key];
     if (typeof val === "string" && val.trim()) {
       pathParts.push(val.trim());
@@ -360,7 +379,8 @@ export function assessExtremeHighRiskOperation(
         isExtremeHighRisk: true,
         category: "credential_or_core_dir",
         summaryZh: "修改或删除核心凭据 / 系统 / Prismux 关键目录",
-        reasonZh: "目标路径涉及敏感凭据、核心记忆库、全局 Git/npm 配置或实机安装目录，必须经主人审批。",
+        reasonZh:
+          "目标路径涉及敏感凭据、核心记忆库、全局 Git/npm 配置或实机安装目录，必须经主人审批。",
       };
     }
   }

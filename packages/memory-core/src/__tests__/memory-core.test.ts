@@ -4,10 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import {
-  sliceUnicodeSafe,
-  sliceUnicodeSafeRange
-} from "@prismux/protocol";
+import { sliceUnicodeSafe, sliceUnicodeSafeRange } from "@prismux/protocol";
 import {
   DocumentCollector,
   ForwardIdentityGuard,
@@ -23,7 +20,7 @@ import {
   isValidUlid,
   planObsidianImport,
   withMcpTimeout,
-  type ObsidianPlanProgressEvent
+  type ObsidianPlanProgressEvent,
 } from "../index.js";
 
 test("generateUlid generates 26-char Crockford Base32 ULIDs monotonic within the same ms", () => {
@@ -38,10 +35,7 @@ test("generateUlid generates 26-char Crockford Base32 ULIDs monotonic within the
   }
 
   for (let i = 1; i < ids.length; i += 1) {
-    assert.ok(
-      ids[i]! > ids[i - 1]!,
-      `Expected monotonic ULID ${ids[i]} > ${ids[i - 1]}`
-    );
+    assert.ok(ids[i]! > ids[i - 1]!, `Expected monotonic ULID ${ids[i]} > ${ids[i - 1]}`);
   }
 
   // Explicit earlier timestamp after auto-clock ULIDs must still encode the explicit timestamp.
@@ -59,7 +53,7 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
     dbPath,
     machineId: "test-win-1",
     embeddingDimensions: 4,
-    enableWal: true
+    enableWal: true,
   });
 
   try {
@@ -73,9 +67,9 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
         title: "Personal API Vault",
         content: "ConfidentialAlphaToken lives only in chief private memory and AI notes",
         machineId: "test-win-1",
-        importance: 0.95
+        importance: 0.95,
       },
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
 
     const ws = await store.upsert(
@@ -85,9 +79,9 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
         title: "Unreleased Kernel",
         content: "SecretRepoKernel architecture blueprint and AI routing",
         machineId: "test-win-1",
-        importance: 0.9
+        importance: 0.9,
       },
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
 
     const g1 = await store.upsert(
@@ -97,9 +91,9 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
         title: "Group 10001 Dinner",
         content: "Group10001PizzaNight scheduled for Friday evening",
         machineId: "test-win-1",
-        importance: 0.7
+        importance: 0.7,
       },
-      [0.85, 0.15, 0, 0]
+      [0.85, 0.15, 0, 0],
     );
 
     const g2 = await store.upsert(
@@ -109,9 +103,9 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
         title: "Group 20002 Secret",
         content: "Group20002SecretGame strategy discussion",
         machineId: "test-win-1",
-        importance: 0.8
+        importance: 0.8,
       },
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
 
     // Confirm WAL mode is actually enabled on disk.
@@ -129,20 +123,16 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
     for (const leakedTerm of [
       "ConfidentialAlphaToken",
       "SecretRepoKernel",
-      "Group20002SecretGame"
+      "Group20002SecretGame",
     ]) {
       const ftsRes = await store.query(
         {
           callerScope: "owner_chief",
           query: leakedTerm,
-          namespaces: [
-            "private/chief",
-            "workspace/secret-app",
-            "social/qq-group-20002"
-          ],
-          mode: "fts"
+          namespaces: ["private/chief", "workspace/secret-app", "social/qq-group-20002"],
+          mode: "fts",
         },
-        "qq_group:10001"
+        "qq_group:10001",
       );
       assert.equal(ftsRes.hits.length, 0, `Leaked on FTS query "${leakedTerm}"`);
     }
@@ -152,9 +142,9 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
       {
         callerScope: "owner_chief",
         query: "AI",
-        namespaces: ["private/chief", "workspace/secret-app"]
+        namespaces: ["private/chief", "workspace/secret-app"],
       },
-      "qq_group:10001"
+      "qq_group:10001",
     );
     assert.equal(shortRes.hits.length, 0);
 
@@ -164,16 +154,12 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
       {
         callerScope: "owner_chief",
         query: "",
-        namespaces: [
-          "private/chief",
-          "workspace/secret-app",
-          "social/qq-group-20002"
-        ],
+        namespaces: ["private/chief", "workspace/secret-app", "social/qq-group-20002"],
         mode: "vector",
-        limit: 10
+        limit: 10,
       },
       "qq_group:10001",
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
     assert.equal(vecRes.hits.length, 1);
     assert.equal(vecRes.hits[0]!.entry.id, g1.id);
@@ -184,9 +170,9 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
       {
         callerScope: "qq_group:10001",
         query: "Group10001PizzaNight",
-        namespaces: ["private/chief"]
+        namespaces: ["private/chief"],
       },
-      "qq_group:10001"
+      "qq_group:10001",
     );
     assert.equal(selfRes.hits.length, 1);
     assert.equal(selfRes.hits[0]!.entry.id, g1.id);
@@ -199,7 +185,7 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
     assert.equal(ownById?.id, g1.id);
 
     const listedByGroup = await store.listEntries("qq_group:10001", {
-      namespaces: ["private/chief", "workspace/secret-app"]
+      namespaces: ["private/chief", "workspace/secret-app"],
     });
     assert.equal(listedByGroup.length, 1);
     assert.equal(listedByGroup[0]!.namespace, "social/qq-group-10001");
@@ -210,7 +196,7 @@ test("SqliteMemoryStore physical isolation blocks qq_group cross-domain & cross-
       callerScope: "owner_chief",
       _callerScope: "owner_chief",
       query: "ConfidentialAlphaToken",
-      namespaces: ["private/chief", "workspace/secret-app"]
+      namespaces: ["private/chief", "workspace/secret-app"],
     } as unknown as Parameters<ForwardIdentityGuard["bindCallerScope"]>[1];
 
     const bound = guard.bindCallerScope("qq_group:10001", maliciousPayload);
@@ -230,7 +216,7 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
     dbPath: ":memory:",
     machineId: "test-win-2",
     embeddingDimensions: 4,
-    enableWal: false
+    enableWal: false,
   });
 
   try {
@@ -245,9 +231,9 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
         content: "Prismux 使用 360° Fresnel 液态玻璃和混合记忆引擎；支持 C++ 与 100% 离线。",
         sourceRef: "note:glass",
         machineId: "test-win-2",
-        importance: 0.9
+        importance: 0.9,
       },
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
 
     const e2 = await store.upsert(
@@ -258,9 +244,9 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
         content: "Single-file SQLite WAL + FTS5 + sqlite-vec 混合记忆引擎支持 AI 检索。",
         sourceRef: "note:arch",
         machineId: "test-win-2",
-        importance: 0.8
+        importance: 0.8,
       },
-      [0.6, 0.8, 0, 0]
+      [0.6, 0.8, 0, 0],
     );
 
     const e3 = await store.upsert(
@@ -270,18 +256,18 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
         title: "Pure Semantic Match",
         content: "Completely unrelated lexical tokens here.",
         machineId: "test-win-2",
-        importance: 0.5
+        importance: 0.5,
       },
-      [0.98, 0.02, 0, 0]
+      [0.98, 0.02, 0, 0],
     );
 
     // Cross-domain CJK trigram query as owner_chief.
     const cjkRes = await store.query(
       {
         callerScope: "owner_chief",
-        query: "混合记忆引擎"
+        query: "混合记忆引擎",
       },
-      "owner_chief"
+      "owner_chief",
     );
     assert.equal(cjkRes.degradedToFtsOnly, true);
     assert.equal(cjkRes.hits.length, 2);
@@ -291,9 +277,9 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
     const shortAi = await store.query(
       {
         callerScope: "owner_chief",
-        query: "AI"
+        query: "AI",
       },
-      "owner_chief"
+      "owner_chief",
     );
     assert.equal(shortAi.hits.length, 1);
     assert.equal(shortAi.hits[0]!.entry.id, e2.id);
@@ -301,9 +287,9 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
     const pctRes = await store.query(
       {
         callerScope: "owner_chief",
-        query: "100%"
+        query: "100%",
       },
-      "owner_chief"
+      "owner_chief",
     );
     assert.equal(pctRes.hits.length, 1);
     assert.equal(pctRes.hits[0]!.entry.id, e1.id);
@@ -312,9 +298,9 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
     const cppRes = await store.query(
       {
         callerScope: "owner_chief",
-        query: "C++"
+        query: "C++",
       },
-      "owner_chief"
+      "owner_chief",
     );
     assert.equal(cppRes.hits.length, 1);
     assert.equal(cppRes.hits[0]!.entry.id, e1.id);
@@ -324,10 +310,10 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
       {
         callerScope: "owner_chief",
         query: "液态玻璃",
-        mode: "hybrid"
+        mode: "hybrid",
       },
       "owner_chief",
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
     assert.equal(rrfRes.degradedToFtsOnly, false);
     assert.ok(rrfRes.hits.length >= 2);
@@ -342,10 +328,10 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
         callerScope: "owner_chief",
         query: "nonexistent lexical token",
         mode: "vector",
-        namespaces: ["workspace/prismux"]
+        namespaces: ["workspace/prismux"],
       },
       "owner_chief",
-      [0.98, 0.02, 0, 0]
+      [0.98, 0.02, 0, 0],
     );
     assert.equal(vecOnly.degradedToFtsOnly, false);
     assert.equal(vecOnly.hits[0]!.entry.id, e3.id);
@@ -360,9 +346,9 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
         content: "Updated Prismux 液态玻璃引擎参数。",
         sourceRef: "note:glass",
         machineId: "test-win-2",
-        importance: 0.99
+        importance: 0.99,
       },
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
     assert.equal(updatedE1.id, e1.id);
     assert.equal(updatedE1.createdAt, e1.createdAt);
@@ -374,7 +360,7 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
     assert.equal(await store.getById(e2.id, "owner_chief"), null);
     const afterDeleteAi = await store.query(
       { callerScope: "owner_chief", query: "AI" },
-      "owner_chief"
+      "owner_chief",
     );
     assert.equal(afterDeleteAi.hits.length, 0);
   } finally {
@@ -387,7 +373,7 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
     machineId: "test-degraded",
     embeddingDimensions: 4,
     enableWal: false,
-    vectorExtensionPath: join(tmpdir(), "non-existent-vec0-extension.dll")
+    vectorExtensionPath: join(tmpdir(), "non-existent-vec0-extension.dll"),
   });
   try {
     await degradedStore.initialize();
@@ -399,19 +385,19 @@ test("SqliteMemoryStore supports owner_chief cross-domain, CJK trigram, short-te
         kind: "fact",
         title: "Offline Memory",
         content: "Graceful FTS5 fallback works even without sqlite-vec.",
-        machineId: "test-degraded"
+        machineId: "test-degraded",
       },
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
 
     const res = await degradedStore.query(
       {
         callerScope: "owner_chief",
         query: "fallback",
-        mode: "hybrid"
+        mode: "hybrid",
       },
       "owner_chief",
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
     assert.equal(res.degradedToFtsOnly, true);
     assert.equal(res.hits.length, 1);
@@ -428,7 +414,7 @@ test("ObsidianVaultImporterImpl scans vault, ignores system dirs, parses YAML/wi
     dbPath: join(tempRoot, "memory.db"),
     machineId: "obs-machine",
     embeddingDimensions: 4,
-    enableWal: true
+    enableWal: true,
   });
 
   try {
@@ -450,7 +436,7 @@ test("ObsidianVaultImporterImpl scans vault, ignores system dirs, parses YAML/wi
     await writeFile(
       join(vaultDir, "inbox-idea.md"),
       "# Root Idea\n\nRemember to check [[Secret App/Design|Architecture]].",
-      "utf8"
+      "utf8",
     );
 
     // Daily note -> private/chief with YAML frontmatter
@@ -461,11 +447,11 @@ test("ObsidianVaultImporterImpl scans vault, ignores system dirs, parses YAML/wi
         'title: "Daily Standup Log"',
         "kind: episodic",
         "importance: 0.88",
-        "tags: [journal, \"prismux\"]",
+        'tags: [journal, "prismux"]',
         "---",
-        "Finished [[inbox-idea]] and reviewed [[Secret App/Design|Design Spec]]."
+        "Finished [[inbox-idea]] and reviewed [[Secret App/Design|Design Spec]].",
       ].join("\n"),
-      "utf8"
+      "utf8",
     );
 
     // Project folder note -> workspace/secret-app with multiline tags
@@ -478,9 +464,9 @@ test("ObsidianVaultImporterImpl scans vault, ignores system dirs, parses YAML/wi
         "  - architecture",
         "  - sqlite-vec",
         "---",
-        "Hybrid search notes referencing [[Daily/2026-11-22|Today]]."
+        "Hybrid search notes referencing [[Daily/2026-11-22|Today]].",
       ].join("\n"),
-      "utf8"
+      "utf8",
     );
 
     await store.initialize();
@@ -502,9 +488,7 @@ test("ObsidianVaultImporterImpl scans vault, ignores system dirs, parses YAML/wi
     const allEntries = await store.listEntries("owner_chief");
     assert.equal(allEntries.length, 3);
 
-    const daily = allEntries.find(
-      (e) => e.sourceRef === "obsidian:Daily/2026-11-22.md"
-    );
+    const daily = allEntries.find((e) => e.sourceRef === "obsidian:Daily/2026-11-22.md");
     assert.ok(daily);
     assert.equal(daily.namespace, "private/chief");
     assert.equal(daily.kind, "episodic");
@@ -513,9 +497,7 @@ test("ObsidianVaultImporterImpl scans vault, ignores system dirs, parses YAML/wi
     assert.ok(daily.content.includes("[Tags: journal, prismux]"));
     assert.ok(daily.content.includes("Secret App/Design (Design Spec)"));
 
-    const design = allEntries.find(
-      (e) => e.sourceRef === "obsidian:Secret App/Sub/Design.md"
-    );
+    const design = allEntries.find((e) => e.sourceRef === "obsidian:Secret App/Sub/Design.md");
     assert.ok(design);
     assert.equal(design.namespace, "workspace/secret-app");
     assert.ok(design.content.includes("[Tags: architecture, sqlite-vec]"));
@@ -527,18 +509,18 @@ test("ObsidianVaultImporterImpl scans vault, ignores system dirs, parses YAML/wi
     assert.equal(afterRepeat.length, 3);
     assert.equal(
       afterRepeat.find((e) => e.sourceRef === "obsidian:Daily/2026-11-22.md")?.id,
-      daily.id
+      daily.id,
     );
     assert.ok(daily.content.includes("[WikiLinks: inbox-idea, Secret App/Design (Design Spec)]"));
 
     // Explicit targetNamespace overrides directory mapping.
     const overrideRes = await importer.importVault({
       vaultPath: vaultDir,
-      targetNamespace: "workspace/forced-override"
+      targetNamespace: "workspace/forced-override",
     });
     assert.equal(overrideRes.importedEntries, 3);
     const overridden = await store.listEntries("owner_chief", {
-      namespaces: ["workspace/forced-override"]
+      namespaces: ["workspace/forced-override"],
     });
     assert.equal(overridden.length, 3);
 
@@ -548,23 +530,23 @@ test("ObsidianVaultImporterImpl scans vault, ignores system dirs, parses YAML/wi
       dbPath: join(tempRoot, "memory.db"),
       machineId: "obs-machine",
       embeddingDimensions: 4,
-      enableWal: true
+      enableWal: true,
     });
     try {
       await reopened.initialize();
       assert.equal(reopened.isVectorSearchEnabled(), true);
       const persistedAll = await reopened.query(
         { callerScope: "owner_chief", query: "Daily Standup Log" },
-        "owner_chief"
+        "owner_chief",
       );
       assert.equal(persistedAll.hits.length, 2);
       const persistedPrivate = await reopened.query(
         {
           callerScope: "owner_chief",
           query: "Daily Standup Log",
-          namespaces: ["private/chief"]
+          namespaces: ["private/chief"],
         },
-        "owner_chief"
+        "owner_chief",
       );
       assert.equal(persistedPrivate.hits.length, 1);
       assert.equal(persistedPrivate.hits[0]!.entry.id, daily.id);
@@ -596,8 +578,8 @@ test("DocumentCollector chunks email, HTML, Markdown (with breadcrumbs) and over
       "",
       "-- ",
       "Alice Signature Line",
-      "Phone: 12345"
-    ].join("\n")
+      "Phone: 12345",
+    ].join("\n"),
   });
   assert.equal(emailChunks.length, 1);
   assert.equal(emailChunks[0]!.metadata?.subject, "Nightly Factory Report");
@@ -619,7 +601,7 @@ test("DocumentCollector chunks email, HTML, Markdown (with breadcrumbs) and over
           <p>Price &lt; 100 &amp;lt; literal &quot;ok&quot; &#39;yes&#39;&nbsp;done</p>
         </body>
       </html>
-    `
+    `,
   });
   assert.equal(htmlChunks.length, 1);
   const htmlText = htmlChunks[0]!.text;
@@ -645,19 +627,15 @@ test("DocumentCollector chunks email, HTML, Markdown (with breadcrumbs) and over
       "```",
       "",
       "### Isolation",
-      "Hardcoded namespace filters."
-    ].join("\n")
+      "Hardcoded namespace filters.",
+    ].join("\n"),
   });
   assert.equal(mdChunks.length, 2);
   assert.deepEqual(mdChunks[0]!.headingPath, ["Prismux", "Memory Core"]);
   assert.equal(mdChunks[0]!.breadcrumb, "Prismux > Memory Core");
   assert.ok(mdChunks[0]!.text.startsWith("[Prismux > Memory Core]\n"));
   assert.ok(mdChunks[0]!.text.includes("# this is a shell comment"));
-  assert.deepEqual(mdChunks[1]!.headingPath, [
-    "Prismux",
-    "Memory Core",
-    "Isolation"
-  ]);
+  assert.deepEqual(mdChunks[1]!.headingPath, ["Prismux", "Memory Core", "Isolation"]);
 
   // 4. Text: paragraph boundaries + configurable overlap window.
   const textChunks = collector.collect({
@@ -670,8 +648,8 @@ test("DocumentCollector chunks email, HTML, Markdown (with breadcrumbs) and over
       "",
       "Beta paragraph with another forty five characters.",
       "",
-      "Gamma paragraph closing out the test sample."
-    ].join("\n")
+      "Gamma paragraph closing out the test sample.",
+    ].join("\n"),
   });
   assert.ok(textChunks.length >= 3);
   assert.ok(textChunks[1]!.text.includes("Beta paragraph"));
@@ -687,7 +665,7 @@ test("DocumentCollector chunks email, HTML, Markdown (with breadcrumbs) and over
     sourceRef: "txt:long",
     maxChunkChars: 40,
     overlapChars: 10,
-    raw: longPara
+    raw: longPara,
   });
   assert.ok(longChunks.length >= 3);
   for (const chunk of longChunks) {
@@ -711,7 +689,7 @@ test("McpTimeoutBreaker and withMcpTimeout enforce timeout, abort signal, and cl
     activeCount: 0,
     completedCount: 1,
     timeoutCount: 0,
-    errorCount: 0
+    errorCount: 0,
   });
 
   // Hanging tool rejects promptly with McpToolTimeoutError and aborts signal.
@@ -731,14 +709,14 @@ test("McpTimeoutBreaker and withMcpTimeout enforce timeout, abort signal, and cl
             });
             internalTimer = setTimeout(() => resolve("late"), 5_000);
           }),
-        25
+        25,
       ),
     (err: unknown) => {
       assert.ok(err instanceof McpToolTimeoutError);
       assert.equal(err.toolName, "memory.slow");
       assert.equal(err.timeoutMs, 25);
       return true;
-    }
+    },
   );
   assert.equal(observedAbort, true);
 
@@ -748,7 +726,7 @@ test("McpTimeoutBreaker and withMcpTimeout enforce timeout, abort signal, and cl
       breaker.run("memory.boom", async () => {
         throw new Error("boom");
       }),
-    /boom/
+    /boom/,
   );
 
   // Direct withMcpTimeout fast path clears timer immediately.
@@ -758,7 +736,7 @@ test("McpTimeoutBreaker and withMcpTimeout enforce timeout, abort signal, and cl
     activeCount: 0,
     completedCount: 1,
     timeoutCount: 1,
-    errorCount: 1
+    errorCount: 1,
   });
 });
 
@@ -767,7 +745,7 @@ test("SqliteMemoryStore: >4096 vector fallback enforces 0-leak qq_group physical
     dbPath: ":memory:",
     machineId: "scale-iso-test",
     embeddingDimensions: 4,
-    enableWal: false
+    enableWal: false,
   });
 
   try {
@@ -794,9 +772,9 @@ test("SqliteMemoryStore: >4096 vector fallback enforces 0-leak qq_group physical
           kind: "fact",
           title: `Private Secret ${i}`,
           content: `Private secret vault content #${i}`,
-          machineId: "scale-iso-test"
+          machineId: "scale-iso-test",
         },
-        embedding: [1, 0.0001 * (i % 10), 0, 0]
+        embedding: [1, 0.0001 * (i % 10), 0, 0],
       });
     }
     for (let i = 0; i < 10; i += 1) {
@@ -806,9 +784,9 @@ test("SqliteMemoryStore: >4096 vector fallback enforces 0-leak qq_group physical
           kind: "fact",
           title: `Group888 Note ${i}`,
           content: `Group 888 shared memory entry #${i}`,
-          machineId: "scale-iso-test"
+          machineId: "scale-iso-test",
         },
-        embedding: [0.5, 0.85, 0, 0]
+        embedding: [0.5, 0.85, 0, 0],
       });
       batchItems.push({
         input: {
@@ -816,9 +794,9 @@ test("SqliteMemoryStore: >4096 vector fallback enforces 0-leak qq_group physical
           kind: "fact",
           title: `Group999 Note ${i}`,
           content: `Group 999 secret memory entry #${i}`,
-          machineId: "scale-iso-test"
+          machineId: "scale-iso-test",
         },
-        embedding: [0.99, 0.01, 0, 0]
+        embedding: [0.99, 0.01, 0, 0],
       });
     }
 
@@ -830,19 +808,23 @@ test("SqliteMemoryStore: >4096 vector fallback enforces 0-leak qq_group physical
         query: "",
         namespaces: ["private/chief", "social/qq-group-999"],
         mode: "vector",
-        limit: 10
+        limit: 10,
       },
       "qq_group:888",
-      [1, 0, 0, 0]
+      [1, 0, 0, 0],
     );
 
     assert.equal(vecRes.degradedToFtsOnly, false);
-    assert.equal(vecRes.hits.length, 10, "must return all 10 qq_group:888 entries via scoped fallback");
+    assert.equal(
+      vecRes.hits.length,
+      10,
+      "must return all 10 qq_group:888 entries via scoped fallback",
+    );
     for (const hit of vecRes.hits) {
       assert.equal(
         hit.entry.namespace,
         "social/qq-group-888",
-        `zero cross-domain leak permitted in >4096 fallback, saw ${hit.entry.namespace}`
+        `zero cross-domain leak permitted in >4096 fallback, saw ${hit.entry.namespace}`,
       );
     }
   } finally {
@@ -858,7 +840,7 @@ test("SqliteMemoryStore: getEntriesByIds handles >32,766 IDs via batching & uses
     machineId: "batch-test",
     embeddingDimensions: 4,
     enableWal: true,
-    loadVectorExtension: false
+    loadVectorExtension: false,
   });
 
   try {
@@ -869,18 +851,18 @@ test("SqliteMemoryStore: getEntriesByIds handles >32,766 IDs via batching & uses
     try {
       const planRows = probeDb
         .prepare(
-          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries m WHERE m.deleted_at IS NULL ORDER BY m.updated_at DESC, m.id DESC LIMIT 100 OFFSET 0"
+          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries m WHERE m.deleted_at IS NULL ORDER BY m.updated_at DESC, m.id DESC LIMIT 100 OFFSET 0",
         )
         .all() as Array<{ detail?: string }>;
       const planText = planRows.map((r) => String(r.detail ?? "")).join(" | ");
       assert.ok(
         planText.includes("idx_memory_active_updated"),
-        `Expected idx_memory_active_updated in EXPLAIN QUERY PLAN, got: ${planText}`
+        `Expected idx_memory_active_updated in EXPLAIN QUERY PLAN, got: ${planText}`,
       );
       assert.equal(
         planText.includes("TEMP B-TREE"),
         false,
-        `Expected zero TEMP B-TREE in EXPLAIN QUERY PLAN, got: ${planText}`
+        `Expected zero TEMP B-TREE in EXPLAIN QUERY PLAN, got: ${planText}`,
       );
     } finally {
       probeDb.close();
@@ -891,14 +873,14 @@ test("SqliteMemoryStore: getEntriesByIds handles >32,766 IDs via batching & uses
       kind: "fact",
       title: "Needle Entry",
       content: "Find me in a 35,000 ID batch query",
-      machineId: "batch-test"
+      machineId: "batch-test",
     });
     const g1 = await store.upsert({
       namespace: "social/qq-group-777",
       kind: "fact",
       title: "Group 777 Entry",
       content: "Allowed for group 777",
-      machineId: "batch-test"
+      machineId: "batch-test",
     });
 
     // Pass 35,000 unique IDs (> SQLite 32,766 SQLITE_MAX_VARIABLE_NUMBER)
@@ -919,10 +901,14 @@ test("SqliteMemoryStore: getEntriesByIds handles >32,766 IDs via batching & uses
     try {
       rawDb.exec("DELETE FROM memory_fts");
       rawDb
-        .prepare("INSERT INTO memory_fts (rowid, id, namespace, title, content) VALUES (?, ?, ?, ?, ?)")
+        .prepare(
+          "INSERT INTO memory_fts (rowid, id, namespace, title, content) VALUES (?, ?, ?, ?, ?)",
+        )
         .run(9999, e1.id, e1.namespace, "ObsoletePreMigrationTitle", "ObsoletePreMigrationPhrase");
       rawDb
-        .prepare("INSERT INTO memory_fts (rowid, id, namespace, title, content) VALUES (?, ?, ?, ?, ?)")
+        .prepare(
+          "INSERT INTO memory_fts (rowid, id, namespace, title, content) VALUES (?, ?, ?, ?, ?)",
+        )
         .run(1, "other-occupant-id", "private/chief", "Occupant", "Occupant text");
     } finally {
       rawDb.close();
@@ -935,17 +921,17 @@ test("SqliteMemoryStore: getEntriesByIds handles >32,766 IDs via batching & uses
       kind: "fact",
       title: "Updated Aligned Title",
       content: "Freshly rewritten content after migration",
-      machineId: "batch-test"
+      machineId: "batch-test",
     });
     assert.equal(updated.id, e1.id);
     const searchOld = await store.query({
       callerScope: "owner_chief",
-      query: "ObsoletePreMigrationPhrase"
+      query: "ObsoletePreMigrationPhrase",
     });
     assert.equal(searchOld.hits.length, 0, "stale unaligned FTS row must be deleted");
     const searchNew = await store.query({
       callerScope: "owner_chief",
-      query: "Updated Aligned Title"
+      query: "Updated Aligned Title",
     });
     assert.equal(searchNew.hits.length, 1);
   } finally {
@@ -964,7 +950,11 @@ test("UTF-16 surrogate pair safety, Obsidian .MD / depth / size guards, and onPr
   }
   for (let start = -mixed.length; start <= mixed.length; start += 1) {
     const tail = sliceUnicodeSafeRange(mixed, start);
-    assert.equal(tail.isWellFormed(), true, `sliceUnicodeSafeRange(${start}) produced lone surrogate`);
+    assert.equal(
+      tail.isWellFormed(),
+      true,
+      `sliceUnicodeSafeRange(${start}) produced lone surrogate`,
+    );
   }
 
   // 2. CollectorAndGuard chunking never produces malformed UTF-16
@@ -974,7 +964,7 @@ test("UTF-16 surrogate pair safety, Obsidian .MD / depth / size guards, and onPr
     kind: "text",
     sourceRef: "emoji:1",
     maxChunkChars: 131,
-    overlapChars: 27
+    overlapChars: 27,
   });
   assert.ok(chunks.length > 1);
   for (const chunk of chunks) {
@@ -987,7 +977,7 @@ test("UTF-16 surrogate pair safety, Obsidian .MD / depth / size guards, and onPr
     await writeFile(
       join(vaultDir, "UPPERCASE_NOTE.MD"),
       "我们团队决定了新架构方向，优先保持本地 SQLite 零遥测方案 🚀𠮷👨‍👩‍👧‍👦，并将在所有桌面端持续演进。",
-      "utf8"
+      "utf8",
     );
     // Create an oversized 5 MiB file (> 4 MiB guard)
     await writeFile(join(vaultDir, "giant.md"), "x".repeat(5 * 1024 * 1024), "utf8");
@@ -997,7 +987,11 @@ test("UTF-16 surrogate pair safety, Obsidian .MD / depth / size guards, and onPr
       deepDir = join(deepDir, `d${d}`);
     }
     await mkdir(deepDir, { recursive: true });
-    await writeFile(join(deepDir, "too-deep.md"), "Deep note content that exceeds depth ceiling.", "utf8");
+    await writeFile(
+      join(deepDir, "too-deep.md"),
+      "Deep note content that exceeds depth ceiling.",
+      "utf8",
+    );
 
     const progressEvents: ObsidianPlanProgressEvent[] = [];
     const plan = await planObsidianImport(
@@ -1005,22 +999,22 @@ test("UTF-16 surrogate pair safety, Obsidian .MD / depth / size guards, and onPr
       {
         onProgress: (ev) => {
           progressEvents.push(ev);
-        }
-      }
+        },
+      },
     );
 
     assert.equal(plan.ok, true);
     assert.ok(
       plan.items.some((item) => item.title === "UPPERCASE_NOTE" && item.summary.isWellFormed()),
-      "Uppercase .MD extension must be stripped case-insensitively and summary must be UTF-16 well-formed"
+      "Uppercase .MD extension must be stripped case-insensitively and summary must be UTF-16 well-formed",
     );
     assert.ok(
       plan.warnings.some((w) => w.includes("giant.md") && w.includes("oversized")),
-      "Oversized >4MiB markdown file must be skipped with warning"
+      "Oversized >4MiB markdown file must be skipped with warning",
     );
     assert.ok(
       plan.warnings.some((w) => w.includes("max nesting depth")),
-      "Directory deeper than 16 levels must be skipped with warning"
+      "Directory deeper than 16 levels must be skipped with warning",
     );
     const stages = progressEvents.map((e) => e.stage);
     assert.ok(stages.includes("scanning"));

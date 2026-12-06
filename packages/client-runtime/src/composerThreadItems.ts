@@ -5,7 +5,11 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@prismux/core-contracts";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@prismux/core-shared/paletteSearch";
+import {
+  foldSearchQuery,
+  rankSearchItems,
+  scoreThreadSearch,
+} from "@prismux/core-shared/paletteSearch";
 
 import type { EnvironmentThreadShell } from "./state/models.ts";
 import { threadSearchSubject, type ThreadSearchShell } from "./state/threadSearch.ts";
@@ -143,7 +147,9 @@ export function matchComposerThreadItems(
       combined.push(shell);
       if (combined.length >= COMPOSER_THREAD_RESULT_LIMIT) break;
     }
-    return combined.map((shell) => toThreadItem(shell, isChineseKeyword || includeRecentOnEmptyQuery));
+    return combined.map((shell) =>
+      toThreadItem(shell, isChineseKeyword || includeRecentOnEmptyQuery),
+    );
   }
 
   return rankedMatches

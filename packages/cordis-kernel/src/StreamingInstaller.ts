@@ -9,19 +9,12 @@ import {
   renameSync,
   rmSync,
   statSync,
-  writeFileSync
+  writeFileSync,
 } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import * as http from "node:http";
 import * as https from "node:https";
-import {
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep
-} from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
@@ -37,7 +30,7 @@ import {
   type PluginManifest,
   type PluginPermission,
   type PluginRealm,
-  type PluginRegistryId
+  type PluginRegistryId,
 } from "@prismux/protocol";
 import {
   checkPackageEngineCompatibility,
@@ -45,12 +38,12 @@ import {
   compareSemver,
   parseSemver,
   satisfiesSemverRange,
-  type EngineCompatibilityResult
+  type EngineCompatibilityResult,
 } from "./semver.js";
 import {
   derivePluginDataRootFromPluginsDir,
   migrateLegacyPluginDataDir,
-  resolvePluginDataDir
+  resolvePluginDataDir,
 } from "./pluginDataStorage.js";
 
 const TAR_BLOCK_SIZE = 512;
@@ -74,13 +67,13 @@ const TRAILING_DOT_OR_SPACE_RE = /[. ]$/;
 const SENSITIVE_REDIRECT_HEADERS = new Set<string>([
   "authorization",
   "cookie",
-  "proxy-authorization"
+  "proxy-authorization",
 ]);
 
 export const DEFAULT_ALLOWED_REGISTRY_HOSTS: ReadonlySet<string> = new Set([
   "registry.npmjs.org",
   "registry.npmmirror.com",
-  "cdn.npmmirror.com"
+  "cdn.npmmirror.com",
 ]);
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -88,9 +81,7 @@ function isLoopbackHostname(hostname: string): boolean {
   return lower === "127.0.0.1" || lower === "localhost" || lower === "[::1]" || lower === "::1";
 }
 
-function stripSensitiveRedirectHeaders(
-  headers: Record<string, string>
-): Record<string, string> {
+function stripSensitiveRedirectHeaders(headers: Record<string, string>): Record<string, string> {
   const sanitized: Record<string, string> = {};
   for (const [key, value] of Object.entries(headers)) {
     if (!SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())) {
@@ -100,39 +91,34 @@ function stripSensitiveRedirectHeaders(
   return sanitized;
 }
 
-const INSTALL_LIFECYCLE_SCRIPT_NAMES = [
-  "preinstall",
-  "install",
-  "postinstall",
-  "prepare"
-] as const;
+const INSTALL_LIFECYCLE_SCRIPT_NAMES = ["preinstall", "install", "postinstall", "prepare"] as const;
 
 const PERMISSION_LABELS_ZH: Record<string, { labelZh: string; elevated: boolean }> = {
   "network:outbound": { labelZh: "发起出站网络请求", elevated: false },
   "network:inbound": { labelZh: "监听入站网络请求与本地端口", elevated: true },
   "memory:private-chief": {
     labelZh: "读写主人私密主秘书记忆 (private/chief)",
-    elevated: true
+    elevated: true,
   },
   "memory:workspace": {
     labelZh: "读写工作区项目记忆 (workspace/*)",
-    elevated: false
+    elevated: false,
   },
   "memory:social-qq": {
     labelZh: "读写隔离 QQ 群聊记忆 (social/qq-group-*)",
-    elevated: false
+    elevated: false,
   },
   "hooks:subscribe": { labelZh: "只读订阅生命周期钩子事件", elevated: false },
   "hooks:intercept": {
     labelZh: "拦截并改写工具调用与模型生命周期钩子 (高风险)",
-    elevated: true
+    elevated: true,
   },
   "pty:spawn": { labelZh: "创建本地或远程交互式终端 (PTY)", elevated: true },
   "fs:read": { labelZh: "读取本地文件系统", elevated: false },
   "fs:write": { labelZh: "写入或修改本地文件系统", elevated: true },
   "ui:panel": { labelZh: "注册工作台分屏面板", elevated: false },
   "ui:status-bar": { labelZh: "注册状态栏与顶部胶囊组件", elevated: false },
-  "notifications:push": { labelZh: "推送系统或灵动岛通知卡片", elevated: false }
+  "notifications:push": { labelZh: "推送系统或灵动岛通知卡片", elevated: false },
 };
 
 export type AuditSeverity = "info" | "warning";
@@ -215,7 +201,7 @@ export interface StreamingNpmInstaller {
   installOfficialEntry(
     entry: OfficialPluginCatalogEntry,
     archiveBytes: Uint8Array,
-    options?: OfficialInstallOptions
+    options?: OfficialInstallOptions,
   ): Promise<InstalledPluginRecord>;
   uninstall(pluginId: string, options?: UninstallPluginOptions): Promise<void>;
 }
@@ -294,7 +280,7 @@ export interface CommunityPluginSummary {
 
 export type CommunitySearchFetcher = (
   url: string,
-  init?: { headers?: Record<string, string> }
+  init?: { headers?: Record<string, string> },
 ) => Promise<{
   ok: boolean;
   status: number;
@@ -320,9 +306,7 @@ export class ChecksumMismatchError extends Error {
   readonly actual: string;
 
   constructor(expected: string, actual: string, algorithm = "sha256") {
-    super(
-      `${algorithm.toUpperCase()} checksum mismatch: expected ${expected}, got ${actual}.`
-    );
+    super(`${algorithm.toUpperCase()} checksum mismatch: expected ${expected}, got ${actual}.`);
     this.name = "ChecksumMismatchError";
     this.expected = expected;
     this.actual = actual;
@@ -354,7 +338,7 @@ export class PermissionAuditRequiredError extends Error {
       reasons.push(`install scripts (${audit.ignoredInstallScripts.join(", ")})`);
     }
     super(
-      `Plugin "${audit.pluginId}" requires explicit audit confirmation (confirmedAudit: true) due to: ${reasons.join(", ") || "elevated permissions"}.`
+      `Plugin "${audit.pluginId}" requires explicit audit confirmation (confirmedAudit: true) due to: ${reasons.join(", ") || "elevated permissions"}.`,
     );
     this.name = "PermissionAuditRequiredError";
     this.audit = audit;
@@ -365,10 +349,7 @@ export class PluginDeprecatedError extends Error {
   readonly pluginId: string;
 
   constructor(pluginId: string, noticeZh?: string) {
-    super(
-      noticeZh ??
-        `官方插件 "${pluginId}" 已停用（已被 Prismux 内置功能取代），无法继续安装。`
-    );
+    super(noticeZh ?? `官方插件 "${pluginId}" 已停用（已被 Prismux 内置功能取代），无法继续安装。`);
     this.name = "PluginDeprecatedError";
     this.pluginId = pluginId;
   }
@@ -389,9 +370,7 @@ export class RegistryHttpError extends Error {
   readonly statusCode: number;
 
   constructor(url: string, statusCode: number, message?: string) {
-    super(
-      `Registry HTTP ${statusCode} for ${url}${message ? `: ${message}` : ""}`
-    );
+    super(`Registry HTTP ${statusCode} for ${url}${message ? `: ${message}` : ""}`);
     this.name = "RegistryHttpError";
     this.url = url;
     this.statusCode = statusCode;
@@ -404,7 +383,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 function validateSafePluginId(pluginId: unknown): string {
   if (typeof pluginId !== "string" || pluginId.length === 0) {
-    throw new Error("plugin.manifest.json field \"id\" must be a non-empty string.");
+    throw new Error('plugin.manifest.json field "id" must be a non-empty string.');
   }
   if (
     pluginId.includes("..") ||
@@ -425,7 +404,7 @@ function validateSafePluginId(pluginId: unknown): string {
  */
 export function buildPermissionAuditCard(
   manifest: PluginManifest,
-  packageJson?: PluginPackageJsonLike
+  packageJson?: PluginPackageJsonLike,
 ): PermissionAuditCard {
   const permissions: PermissionAuditItem[] = manifest.permissions.map((perm) => {
     const known = PERMISSION_LABELS_ZH[perm];
@@ -433,13 +412,13 @@ export function buildPermissionAuditCard(
       return {
         permission: perm,
         labelZh: known.labelZh,
-        elevated: known.elevated
+        elevated: known.elevated,
       };
     }
     return {
       permission: perm,
       labelZh: `自定义权限 (${perm})`,
-      elevated: false
+      elevated: false,
     };
   });
 
@@ -448,14 +427,12 @@ export function buildPermissionAuditCard(
 
   if (manifest.modelVisible === true) {
     warnings.push(
-      "该插件声明 modelVisible: true，可向大模型暴露工具或影响系统提示词，请二次确认后安装。"
+      "该插件声明 modelVisible: true，可向大模型暴露工具或影响系统提示词，请二次确认后安装。",
     );
   }
 
   if (manifest.permissions.includes("hooks:intercept")) {
-    warnings.push(
-      "该插件请求 hooks:intercept 高危权限，可拦截并改写代理工具调用执行链路。"
-    );
+    warnings.push("该插件请求 hooks:intercept 高危权限，可拦截并改写代理工具调用执行链路。");
   }
 
   if (isPlainRecord(packageJson?.scripts)) {
@@ -467,7 +444,7 @@ export function buildPermissionAuditCard(
     }
     if (ignoredInstallScripts.length > 0) {
       warnings.push(
-        `检测到包内含安装脚本 (${ignoredInstallScripts.join(", ")})，已由安全策略强制禁用且绝不会执行。`
+        `检测到包内含安装脚本 (${ignoredInstallScripts.join(", ")})，已由安全策略强制禁用且绝不会执行。`,
       );
     }
   }
@@ -485,7 +462,7 @@ export function buildPermissionAuditCard(
     modelVisible: manifest.modelVisible,
     permissions,
     warnings,
-    ignoredInstallScripts
+    ignoredInstallScripts,
   };
 }
 
@@ -500,9 +477,7 @@ function verifyTarHeaderChecksum(header: Buffer): void {
   const expectedOctal = readNullTerminatedUtf8(header, 148, 8).trim();
   const expected = Number.parseInt(expectedOctal, 8);
   if (Number.isNaN(expected)) {
-    throw new TarFormatError(
-      `Invalid tar header checksum string: "${expectedOctal}".`
-    );
+    throw new TarFormatError(`Invalid tar header checksum string: "${expectedOctal}".`);
   }
 
   let unsignedSum = 0;
@@ -511,7 +486,7 @@ function verifyTarHeaderChecksum(header: Buffer): void {
   }
   if (unsignedSum !== expected) {
     throw new TarFormatError(
-      `Tar header checksum mismatch: expected ${expected}, computed ${unsignedSum}.`
+      `Tar header checksum mismatch: expected ${expected}, computed ${unsignedSum}.`,
     );
   }
 }
@@ -541,8 +516,7 @@ function parsePaxRecords(buf: Buffer): Record<string, string> {
     if (!Number.isFinite(recLen) || recLen <= 0 || pos + recLen > buf.length) {
       break;
     }
-    const lineEnd =
-      buf[pos + recLen - 1] === 0x0a ? pos + recLen - 1 : pos + recLen;
+    const lineEnd = buf[pos + recLen - 1] === 0x0a ? pos + recLen - 1 : pos + recLen;
     const record = buf.subarray(spaceIdx + 1, lineEnd).toString("utf8");
     const eqIdx = record.indexOf("=");
     if (eqIdx !== -1) {
@@ -559,27 +533,18 @@ function parsePaxRecords(buf: Buffer): Record<string, string> {
  * Validates and normalizes a tar entry path strictly against Tar-Slip path traversal,
  * absolute paths, Windows drive paths, backslashes, and NUL bytes.
  */
-export function normalizeAndValidateTarPath(
-  rawPath: string,
-  isDirectory: boolean
-): string | null {
+export function normalizeAndValidateTarPath(rawPath: string, isDirectory: boolean): string | null {
   if (typeof rawPath !== "string" || rawPath.length === 0) {
     throw new TarSecurityError("Tar entry path cannot be empty.");
   }
   if (rawPath.includes("\0")) {
-    throw new TarSecurityError(
-      `Tar entry path contains NUL byte: "${rawPath}".`
-    );
+    throw new TarSecurityError(`Tar entry path contains NUL byte: "${rawPath}".`);
   }
   if (rawPath.includes("\\")) {
-    throw new TarSecurityError(
-      `Tar entry path contains forbidden backslash: "${rawPath}".`
-    );
+    throw new TarSecurityError(`Tar entry path contains forbidden backslash: "${rawPath}".`);
   }
   if (rawPath.startsWith("/") || /^[A-Za-z]:/.test(rawPath)) {
-    throw new TarSecurityError(
-      `Absolute tar entry path is forbidden: "${rawPath}".`
-    );
+    throw new TarSecurityError(`Absolute tar entry path is forbidden: "${rawPath}".`);
   }
 
   let candidate = rawPath;
@@ -601,22 +566,22 @@ export function normalizeAndValidateTarPath(
   for (const segment of segments) {
     if (segment.length === 0 || segment === "." || segment === "..") {
       throw new TarSecurityError(
-        `Tar-Slip path traversal or unsafe segment detected: "${rawPath}".`
+        `Tar-Slip path traversal or unsafe segment detected: "${rawPath}".`,
       );
     }
     if (FORBIDDEN_SEGMENT_CHARS_RE.test(segment)) {
       throw new TarSecurityError(
-        `Tar entry path contains forbidden character or NTFS ADS colon: "${rawPath}".`
+        `Tar entry path contains forbidden character or NTFS ADS colon: "${rawPath}".`,
       );
     }
     if (TRAILING_DOT_OR_SPACE_RE.test(segment)) {
       throw new TarSecurityError(
-        `Tar entry path segment ends with forbidden trailing dot or space: "${rawPath}".`
+        `Tar entry path segment ends with forbidden trailing dot or space: "${rawPath}".`,
       );
     }
     if (WINDOWS_RESERVED_SEGMENT_RE.test(segment)) {
       throw new TarSecurityError(
-        `Tar entry path contains forbidden Windows reserved device name: "${rawPath}".`
+        `Tar entry path contains forbidden Windows reserved device name: "${rawPath}".`,
       );
     }
   }
@@ -636,7 +601,7 @@ interface ExtractedArchiveStats {
 async function extractSafeTarFromStream(
   tarInput: Readable,
   destDir: string,
-  options?: { maxEntryBytes?: number; gunzipMaxOutputBytes?: number }
+  options?: { maxEntryBytes?: number; gunzipMaxOutputBytes?: number },
 ): Promise<ExtractedArchiveStats> {
   const maxEntryBytes = options?.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
   const resolvedDest = resolve(destDir);
@@ -711,7 +676,7 @@ async function extractSafeTarFromStream(
           typeflag === "K"
         ) {
           throw new TarSecurityError(
-            `Forbidden tar entry type "${typeflag}" (symlinks, hardlinks, and special devices are blocked).`
+            `Forbidden tar entry type "${typeflag}" (symlinks, hardlinks, and special devices are blocked).`,
           );
         }
 
@@ -743,7 +708,7 @@ async function extractSafeTarFromStream(
         }
         if (effectiveSize > maxEntryBytes) {
           throw new TarFormatError(
-            `Tar entry exceeds maximum allowed size (${effectiveSize} > ${maxEntryBytes}).`
+            `Tar entry exceeds maximum allowed size (${effectiveSize} > ${maxEntryBytes}).`,
           );
         }
 
@@ -753,10 +718,7 @@ async function extractSafeTarFromStream(
           (headerPrefix.length > 0 ? `${headerPrefix}/${headerName}` : headerName);
 
         if (typeflag === "0" || typeflag === "5") {
-          const normalized = normalizeAndValidateTarPath(
-            rawPath,
-            typeflag === "5"
-          );
+          const normalized = normalizeAndValidateTarPath(rawPath, typeflag === "5");
           // Consume per-entry overrides only for real filesystem entries.
           nextPaxAttrs = {};
           nextGnuLongName = null;
@@ -768,7 +730,7 @@ async function extractSafeTarFromStream(
               const rel = relative(resolvedDest, targetDir);
               if (rel.startsWith("..") || isAbsolute(rel)) {
                 throw new TarSecurityError(
-                  `Directory path escaped staging directory: "${rawPath}".`
+                  `Directory path escaped staging directory: "${rawPath}".`,
                 );
               }
               await ensureDir(targetDir);
@@ -792,9 +754,7 @@ async function extractSafeTarFromStream(
             const targetFile = resolve(resolvedDest, currentPath);
             const rel = relative(resolvedDest, targetFile);
             if (rel.startsWith("..") || isAbsolute(rel) || rel === "") {
-              throw new TarSecurityError(
-                `File path escaped staging directory: "${currentPath}".`
-              );
+              throw new TarSecurityError(`File path escaped staging directory: "${currentPath}".`);
             }
             await ensureDir(dirname(targetFile));
             await writeFile(targetFile, Buffer.alloc(0));
@@ -827,12 +787,12 @@ async function extractSafeTarFromStream(
           if (currentType === "x") {
             nextPaxAttrs = {
               ...nextPaxAttrs,
-              ...parsePaxRecords(Buffer.concat(metaChunks))
+              ...parsePaxRecords(Buffer.concat(metaChunks)),
             };
           } else if (currentType === "g") {
             globalPaxAttrs = {
               ...globalPaxAttrs,
-              ...parsePaxRecords(Buffer.concat(metaChunks))
+              ...parsePaxRecords(Buffer.concat(metaChunks)),
             };
           } else if (currentType === "L") {
             const longStr = Buffer.concat(metaChunks).toString("utf8");
@@ -842,9 +802,7 @@ async function extractSafeTarFromStream(
             const targetFile = resolve(resolvedDest, currentPath);
             const rel = relative(resolvedDest, targetFile);
             if (rel.startsWith("..") || isAbsolute(rel) || rel === "") {
-              throw new TarSecurityError(
-                `File path escaped staging directory: "${currentPath}".`
-              );
+              throw new TarSecurityError(`File path escaped staging directory: "${currentPath}".`);
             }
             await ensureDir(dirname(targetFile));
             await writeFile(targetFile, Buffer.concat(currentFileChunks));
@@ -876,7 +834,7 @@ async function extractSafeTarFromStream(
       pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
       void processBuffer().then(
         () => callback(),
-        (err) => callback(err instanceof Error ? err : new Error(String(err)))
+        (err) => callback(err instanceof Error ? err : new Error(String(err))),
       );
     },
     final(callback): void {
@@ -885,12 +843,12 @@ async function extractSafeTarFromStream(
         return;
       }
       callback();
-    }
+    },
   });
 
   if (options?.gunzipMaxOutputBytes !== undefined) {
     const gunzip = createGunzip({
-      maxOutputLength: options.gunzipMaxOutputBytes
+      maxOutputLength: options.gunzipMaxOutputBytes,
     });
     await pipeline(tarInput, gunzip, sink);
   } else {
@@ -919,7 +877,7 @@ async function streamArchiveToStaging(
   options: {
     maxArchiveBytes: number;
     maxUncompressedBytes: number;
-  }
+  },
 ): Promise<StreamExtractResult> {
   const hash256 = createHash("sha256");
   const hash512 = createHash("sha512");
@@ -936,16 +894,14 @@ async function streamArchiveToStaging(
       if (next.done) {
         break;
       }
-      const buf = Buffer.isBuffer(next.value)
-        ? next.value
-        : Buffer.from(next.value as Uint8Array);
+      const buf = Buffer.isBuffer(next.value) ? next.value : Buffer.from(next.value as Uint8Array);
       if (buf.length === 0) {
         continue;
       }
       totalBytes += buf.length;
       if (totalBytes > options.maxArchiveBytes) {
         throw new TarFormatError(
-          `Archive exceeds maximum allowed compressed size (${options.maxArchiveBytes} bytes).`
+          `Archive exceeds maximum allowed compressed size (${options.maxArchiveBytes} bytes).`,
         );
       }
       hash256.update(buf);
@@ -978,7 +934,7 @@ async function streamArchiveToStaging(
         totalBytes += buf.length;
         if (totalBytes > options.maxArchiveBytes) {
           throw new TarFormatError(
-            `Archive exceeds maximum allowed compressed size (${options.maxArchiveBytes} bytes).`
+            `Archive exceeds maximum allowed compressed size (${options.maxArchiveBytes} bytes).`,
           );
         }
         hash256.update(buf);
@@ -990,7 +946,7 @@ async function streamArchiveToStaging(
 
     const rawReadable = Readable.from(generateRawChunks());
     const stats = await extractSafeTarFromStream(rawReadable, stagingDir, {
-      gunzipMaxOutputBytes: isGzip ? options.maxUncompressedBytes : undefined
+      gunzipMaxOutputBytes: isGzip ? options.maxUncompressedBytes : undefined,
     });
 
     return {
@@ -999,7 +955,7 @@ async function streamArchiveToStaging(
       sha1: hash1.digest("hex"),
       bytes: totalBytes,
       files: stats.files,
-      dirs: stats.dirs
+      dirs: stats.dirs,
     };
   } finally {
     source.destroy();
@@ -1021,7 +977,7 @@ export interface HttpStreamSecurityOptions {
 function validateRemotePluginHttpUrl(
   rawUrl: string,
   security: HttpStreamSecurityOptions,
-  previousProtocol?: string
+  previousProtocol?: string,
 ): URL {
   let parsedUrl: URL;
   try {
@@ -1033,7 +989,7 @@ function validateRemotePluginHttpUrl(
   if (previousProtocol === "https:" && parsedUrl.protocol !== "https:") {
     throw new RegistryNetworkError(
       rawUrl,
-      `HTTPS-to-${parsedUrl.protocol} redirect downgrade is forbidden.`
+      `HTTPS-to-${parsedUrl.protocol} redirect downgrade is forbidden.`,
     );
   }
 
@@ -1045,18 +1001,17 @@ function validateRemotePluginHttpUrl(
     if (!(parsedUrl.protocol === "http:" && allowLoopback && isLoopback)) {
       throw new RegistryNetworkError(
         rawUrl,
-        `Insecure or unsupported protocol "${parsedUrl.protocol}" is forbidden (HTTPS required).`
+        `Insecure or unsupported protocol "${parsedUrl.protocol}" is forbidden (HTTPS required).`,
       );
     }
   }
 
   const allowedHosts = security.allowedHosts ?? DEFAULT_ALLOWED_REGISTRY_HOSTS;
-  const hostAllowed =
-    allowedHosts.has(host) || (allowLoopback && isLoopback);
+  const hostAllowed = allowedHosts.has(host) || (allowLoopback && isLoopback);
   if (!hostAllowed) {
     throw new RegistryNetworkError(
       rawUrl,
-      `Host "${host}" is not in the trusted registry/redirect allowlist.`
+      `Host "${host}" is not in the trusted registry/redirect allowlist.`,
     );
   }
 
@@ -1069,7 +1024,7 @@ function openHttpStream(
   timeoutMs: number,
   redirectsRemaining = 5,
   security: HttpStreamSecurityOptions = {},
-  previousProtocol?: string
+  previousProtocol?: string,
 ): Promise<HttpResponseStream> {
   return new Promise((resolvePromise, rejectPromise) => {
     let parsedUrl: URL;
@@ -1089,8 +1044,8 @@ function openHttpStream(
         headers: {
           "user-agent": "Prismux-Cordis-Kernel/0.1",
           connection: "close",
-          ...headers
-        }
+          ...headers,
+        },
       },
       (res) => {
         const statusCode = res.statusCode ?? 0;
@@ -1108,15 +1063,13 @@ function openHttpStream(
               new RegistryHttpError(
                 parsedUrl.toString(),
                 statusCode,
-                "Redirect response missing Location header."
-              )
+                "Redirect response missing Location header.",
+              ),
             );
             return;
           }
           if (redirectsRemaining <= 0) {
-            rejectPromise(
-              new RegistryNetworkError(rawUrl, "Too many redirects.")
-            );
+            rejectPromise(new RegistryNetworkError(rawUrl, "Too many redirects."));
             return;
           }
           let nextParsed: URL;
@@ -1124,7 +1077,7 @@ function openHttpStream(
             nextParsed = new URL(location, parsedUrl);
           } catch {
             rejectPromise(
-              new RegistryNetworkError(rawUrl, `Invalid redirect Location "${location}".`)
+              new RegistryNetworkError(rawUrl, `Invalid redirect Location "${location}".`),
             );
             return;
           }
@@ -1138,7 +1091,7 @@ function openHttpStream(
             timeoutMs,
             redirectsRemaining - 1,
             security,
-            parsedUrl.protocol
+            parsedUrl.protocol,
           ).then(resolvePromise, rejectPromise);
           return;
         }
@@ -1147,9 +1100,9 @@ function openHttpStream(
           statusCode,
           headers: res.headers,
           stream: res,
-          finalUrl: parsedUrl.toString()
+          finalUrl: parsedUrl.toString(),
         });
-      }
+      },
     );
 
     req.setTimeout(timeoutMs, () => {
@@ -1172,7 +1125,7 @@ async function fetchJsonViaHttp(
   url: string,
   headers: Record<string, string>,
   timeoutMs: number,
-  security: HttpStreamSecurityOptions = {}
+  security: HttpStreamSecurityOptions = {},
 ): Promise<unknown> {
   const response = await openHttpStream(url, headers, timeoutMs, 5, security);
   if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -1260,31 +1213,27 @@ interface NpmPackumentVersion {
 
 function resolvePackumentVersion(
   packument: Record<string, unknown>,
-  rangeOrTag: string
+  rangeOrTag: string,
 ): { version: string; versionDoc: NpmPackumentVersion } {
-  const distTags = isPlainRecord(packument["dist-tags"])
-    ? packument["dist-tags"]
-    : {};
-  const versionsObj = isPlainRecord(packument["versions"])
-    ? packument["versions"]
-    : null;
+  const distTags = isPlainRecord(packument["dist-tags"]) ? packument["dist-tags"] : {};
+  const versionsObj = isPlainRecord(packument["versions"]) ? packument["versions"] : null;
 
   if (versionsObj === null) {
-    throw new Error("Invalid npm packument: missing \"versions\" map.");
+    throw new Error('Invalid npm packument: missing "versions" map.');
   }
 
   const tagVersion = distTags[rangeOrTag];
   if (typeof tagVersion === "string" && isPlainRecord(versionsObj[tagVersion])) {
     return {
       version: tagVersion,
-      versionDoc: versionsObj[tagVersion] as NpmPackumentVersion
+      versionDoc: versionsObj[tagVersion] as NpmPackumentVersion,
     };
   }
 
   if (isPlainRecord(versionsObj[rangeOrTag])) {
     return {
       version: rangeOrTag,
-      versionDoc: versionsObj[rangeOrTag] as NpmPackumentVersion
+      versionDoc: versionsObj[rangeOrTag] as NpmPackumentVersion,
     };
   }
 
@@ -1296,13 +1245,11 @@ function resolvePackumentVersion(
   if (best !== undefined && isPlainRecord(versionsObj[best])) {
     return {
       version: best,
-      versionDoc: versionsObj[best] as NpmPackumentVersion
+      versionDoc: versionsObj[best] as NpmPackumentVersion,
     };
   }
 
-  throw new Error(
-    `No version matching "${rangeOrTag}" found in npm packument.`
-  );
+  throw new Error(`No version matching "${rangeOrTag}" found in npm packument.`);
 }
 
 interface ParsedSriCheck {
@@ -1327,9 +1274,7 @@ function parseAndValidateIntegrityExpectations(expected: {
   if (expected.expectedSha256 !== undefined) {
     const trimmed = expected.expectedSha256.trim().toLowerCase();
     if (!SHA256_HEX_RE.test(trimmed)) {
-      throw new Error(
-        `Invalid expectedSha256 checksum: must be a 64-char hex SHA-256 string.`
-      );
+      throw new Error(`Invalid expectedSha256 checksum: must be a 64-char hex SHA-256 string.`);
     }
     normalizedSha256 = trimmed;
   }
@@ -1345,7 +1290,7 @@ function parseAndValidateIntegrityExpectations(expected: {
       const rawDigest = token.slice(dashIdx + 1);
       if (algorithm !== "sha512" && algorithm !== "sha256") {
         throw new Error(
-          `Unsupported SRI hash algorithm "${algorithm}" in integrity "${token}". Only sha512 and sha256 are allowed.`
+          `Unsupported SRI hash algorithm "${algorithm}" in integrity "${token}". Only sha512 and sha256 are allowed.`,
         );
       }
       if (rawDigest.length === 0 || !BASE64_DIGEST_RE.test(rawDigest)) {
@@ -1355,18 +1300,18 @@ function parseAndValidateIntegrityExpectations(expected: {
       const expectedBytes = algorithm === "sha512" ? 64 : 32;
       if (decoded.byteLength !== expectedBytes) {
         throw new Error(
-          `Invalid ${algorithm} SRI digest byte length (${decoded.byteLength}, expected ${expectedBytes}) in "${token}".`
+          `Invalid ${algorithm} SRI digest byte length (${decoded.byteLength}, expected ${expectedBytes}) in "${token}".`,
         );
       }
       sriChecks.push({
         algorithm,
-        expectedHex: decoded.toString("hex")
+        expectedHex: decoded.toString("hex"),
       });
     }
   } else if (expected.integrity !== undefined && expected.integrity.trim().length === 0) {
     if (expected.requireStrongIntegrity && normalizedSha256 === undefined) {
       throw new Error(
-        "Remote plugin tarball is missing valid SRI integrity (sha512/sha256) or explicit expectedSha256."
+        "Remote plugin tarball is missing valid SRI integrity (sha512/sha256) or explicit expectedSha256.",
       );
     }
   }
@@ -1385,14 +1330,14 @@ function parseAndValidateIntegrityExpectations(expected: {
     sriChecks.length === 0
   ) {
     throw new Error(
-      "Refusing to install remote plugin tarball without valid SRI integrity (sha512/sha256) or explicit expectedSha256."
+      "Refusing to install remote plugin tarball without valid SRI integrity (sha512/sha256) or explicit expectedSha256.",
     );
   }
 
   return {
     ...(normalizedSha256 !== undefined ? { expectedSha256: normalizedSha256 } : {}),
     sriChecks,
-    ...(normalizedSha1 !== undefined ? { expectedSha1: normalizedSha1 } : {})
+    ...(normalizedSha1 !== undefined ? { expectedSha1: normalizedSha1 } : {}),
   };
 }
 
@@ -1403,7 +1348,7 @@ function verifyExtractedIntegrity(
     integrity?: string;
     shasum?: string;
     requireStrongIntegrity?: boolean;
-  }
+  },
 ): void {
   const parsed = parseAndValidateIntegrityExpectations(expected);
 
@@ -1449,7 +1394,7 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
   const versionRaw = raw["version"];
   if (typeof versionRaw !== "string" || parseSemver(versionRaw) === null) {
     throw new Error(
-      `plugin.manifest.json field "version" must be a valid SemVer 2.0 string, got "${String(versionRaw)}".`
+      `plugin.manifest.json field "version" must be a valid SemVer 2.0 string, got "${String(versionRaw)}".`,
     );
   }
   const realmsRaw = raw["realms"];
@@ -1459,7 +1404,7 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
     !realmsRaw.every((item): item is PluginRealm => item === "daemon" || item === "ui")
   ) {
     throw new Error(
-      "plugin.manifest.json field \"realms\" must be a non-empty array of \"daemon\" | \"ui\"."
+      'plugin.manifest.json field "realms" must be a non-empty array of "daemon" | "ui".',
     );
   }
   const permissionsRaw = raw["permissions"];
@@ -1467,16 +1412,16 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
     !Array.isArray(permissionsRaw) ||
     !permissionsRaw.every((item): item is string => typeof item === "string")
   ) {
-    throw new Error("plugin.manifest.json field \"permissions\" must be a string array.");
+    throw new Error('plugin.manifest.json field "permissions" must be a string array.');
   }
   const modelVisibleRaw = raw["modelVisible"];
   if (typeof modelVisibleRaw !== "boolean") {
-    throw new Error("plugin.manifest.json field \"modelVisible\" must be a boolean.");
+    throw new Error('plugin.manifest.json field "modelVisible" must be a boolean.');
   }
   const uiRaw = raw["ui"];
   if (uiRaw !== undefined && uiRaw !== "components") {
     throw new Error(
-      `plugin.manifest.json field "ui" only supports "components" when specified, got "${String(uiRaw)}".`
+      `plugin.manifest.json field "ui" only supports "components" when specified, got "${String(uiRaw)}".`,
     );
   }
 
@@ -1484,29 +1429,29 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
   const rawSettingsEntry = raw["settingsEntry"];
   if (rawSettingsEntry !== undefined) {
     if (!isPlainRecord(rawSettingsEntry)) {
-      throw new Error("plugin.manifest.json field \"settingsEntry\" must be an object.");
+      throw new Error('plugin.manifest.json field "settingsEntry" must be an object.');
     }
     const slot = rawSettingsEntry["slot"];
     const title = rawSettingsEntry["title"];
     const routeSlug = rawSettingsEntry["routeSlug"];
     if (slot !== "settings-sidebar-footer") {
       throw new Error(
-        `plugin.manifest.json settingsEntry.slot only supports "settings-sidebar-footer", got "${String(slot)}".`
+        `plugin.manifest.json settingsEntry.slot only supports "settings-sidebar-footer", got "${String(slot)}".`,
       );
     }
     if (typeof title !== "string" || title.trim().length === 0 || title.length > 64) {
-      throw new Error("plugin.manifest.json settingsEntry.title must be a non-empty string (<= 64 chars).");
-    }
-    if (
-      typeof routeSlug !== "string" ||
-      !/^[a-z0-9][a-z0-9-]{0,63}$/.test(routeSlug.trim())
-    ) {
       throw new Error(
-        `plugin.manifest.json settingsEntry.routeSlug must match /^[a-z0-9][a-z0-9-]{0,63}$/, got "${String(routeSlug)}".`
+        "plugin.manifest.json settingsEntry.title must be a non-empty string (<= 64 chars).",
+      );
+    }
+    if (typeof routeSlug !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(routeSlug.trim())) {
+      throw new Error(
+        `plugin.manifest.json settingsEntry.routeSlug must match /^[a-z0-9][a-z0-9-]{0,63}$/, got "${String(routeSlug)}".`,
       );
     }
     const subtitle =
-      typeof rawSettingsEntry["subtitle"] === "string" && rawSettingsEntry["subtitle"].trim().length > 0
+      typeof rawSettingsEntry["subtitle"] === "string" &&
+      rawSettingsEntry["subtitle"].trim().length > 0
         ? rawSettingsEntry["subtitle"].trim().slice(0, 120)
         : undefined;
     const icon =
@@ -1524,7 +1469,7 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
       routeSlug: routeSlug.trim(),
       ...(subtitle !== undefined ? { subtitle } : {}),
       ...(icon !== undefined ? { icon } : {}),
-      ...(statusRoute !== undefined ? { statusRoute } : {})
+      ...(statusRoute !== undefined ? { statusRoute } : {}),
     };
   }
 
@@ -1538,21 +1483,16 @@ function validateExtractedManifest(raw: Record<string, unknown>): PluginManifest
       ? (raw["behaviors"] as PluginManifest["behaviors"])
       : undefined,
     ...(settingsEntry !== undefined ? { settingsEntry } : {}),
-    ...(uiRaw === "components" ? { ui: "components" as const } : {})
+    ...(uiRaw === "components" ? { ui: "components" as const } : {}),
   } as PluginManifest;
 }
 
-function resolvePluginRootInStaging(
-  stagingDir: string,
-  extractedFiles: readonly string[]
-): string {
+function resolvePluginRootInStaging(stagingDir: string, extractedFiles: readonly string[]): string {
   if (extractedFiles.length === 0) {
     throw new TarFormatError("Plugin archive contains no regular files.");
   }
 
-  const allInsidePackageDir = extractedFiles.every((filePath) =>
-    filePath.startsWith("package/")
-  );
+  const allInsidePackageDir = extractedFiles.every((filePath) => filePath.startsWith("package/"));
   const packagedDir = join(stagingDir, "package");
   if (
     allInsidePackageDir &&
@@ -1588,29 +1528,26 @@ function isFallbackEligibleError(error: unknown): boolean {
 export function resolveRegistryOrder(
   preference: NetworkRoutePreference = "auto",
   primaryOverride?: string,
-  fallbackOverride?: string
+  fallbackOverride?: string,
 ): RegistryOrderResolution {
   const globalUrl = normalizeBaseUrl(primaryOverride ?? DEFAULT_REGISTRY_URL);
-  const domesticUrl = normalizeBaseUrl(
-    fallbackOverride ?? DEFAULT_FALLBACK_REGISTRY_URL
-  );
+  const domesticUrl = normalizeBaseUrl(fallbackOverride ?? DEFAULT_FALLBACK_REGISTRY_URL);
 
   const primary = preference === "domestic" ? domesticUrl : globalUrl;
   const fallback = preference === "domestic" ? globalUrl : domesticUrl;
-  const order =
-    fallback.length === 0 || fallback === primary ? [primary] : [primary, fallback];
+  const order = fallback.length === 0 || fallback === primary ? [primary] : [primary, fallback];
 
   return {
     preference,
     primary,
     fallback,
-    order
+    order,
   };
 }
 
 function buildRegistryAllowedHosts(
   urls: readonly (string | undefined)[],
-  allowInsecureLoopbackForTesting: boolean
+  allowInsecureLoopbackForTesting: boolean,
 ): Set<string> {
   const allowed = new Set<string>(DEFAULT_ALLOWED_REGISTRY_HOSTS);
   for (const raw of urls) {
@@ -1622,9 +1559,7 @@ function buildRegistryAllowedHosts(
       const host = parsed.hostname.toLowerCase();
       if (
         parsed.protocol === "https:" ||
-        (allowInsecureLoopbackForTesting &&
-          parsed.protocol === "http:" &&
-          isLoopbackHostname(host))
+        (allowInsecureLoopbackForTesting && parsed.protocol === "http:" && isLoopbackHostname(host))
       ) {
         allowed.add(host);
       }
@@ -1641,7 +1576,7 @@ async function probeSingleRegistry(
   probePath: string,
   timeoutMs: number,
   headers: Record<string, string>,
-  security: HttpStreamSecurityOptions = {}
+  security: HttpStreamSecurityOptions = {},
 ): Promise<PluginRegistryProbeEntry> {
   const normalizedBase = normalizeBaseUrl(baseUrl);
   const normalizedPath = probePath.startsWith("/") ? probePath : `/${probePath}`;
@@ -1653,11 +1588,11 @@ async function probeSingleRegistry(
       targetUrl,
       {
         accept: "application/json",
-        ...headers
+        ...headers,
       },
       timeoutMs,
       3,
-      security
+      security,
     );
     response.stream.resume();
     const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
@@ -1668,7 +1603,7 @@ async function probeSingleRegistry(
       reachable,
       statusCode: response.statusCode,
       latencyMs,
-      ...(reachable ? {} : { error: `HTTP ${response.statusCode}` })
+      ...(reachable ? {} : { error: `HTTP ${response.statusCode}` }),
     };
   } catch (error) {
     return {
@@ -1677,7 +1612,7 @@ async function probeSingleRegistry(
       reachable: false,
       statusCode: null,
       latencyMs: null,
-      error: error instanceof Error ? error.message : String(error)
+      error: error instanceof Error ? error.message : String(error),
     };
   }
 }
@@ -1687,36 +1622,24 @@ async function probeSingleRegistry(
  * and ranks the fastest reachable registry first, keeping the other as automatic fallback.
  */
 export async function probePluginRegistries(
-  options?: ProbePluginRegistriesOptions
+  options?: ProbePluginRegistriesOptions,
 ): Promise<PluginRegistryProbeReport> {
-  const npmRegistryUrl = normalizeBaseUrl(
-    options?.npmRegistryUrl ?? DEFAULT_REGISTRY_URL
-  );
+  const npmRegistryUrl = normalizeBaseUrl(options?.npmRegistryUrl ?? DEFAULT_REGISTRY_URL);
   const npmMirrorRegistryUrl = normalizeBaseUrl(
-    options?.npmMirrorRegistryUrl ?? DEFAULT_FALLBACK_REGISTRY_URL
+    options?.npmMirrorRegistryUrl ?? DEFAULT_FALLBACK_REGISTRY_URL,
   );
   const timeoutMs = options?.timeoutMs ?? 5_000;
   const probePath = options?.probePath ?? "/";
   const headers = options?.headers ?? {};
   const allowLoopback = options?.allowInsecureLoopbackForTesting === true;
   const security: HttpStreamSecurityOptions = {
-    allowedHosts: buildRegistryAllowedHosts(
-      [npmRegistryUrl, npmMirrorRegistryUrl],
-      allowLoopback
-    ),
-    allowInsecureLoopbackForTesting: allowLoopback
+    allowedHosts: buildRegistryAllowedHosts([npmRegistryUrl, npmMirrorRegistryUrl], allowLoopback),
+    allowInsecureLoopbackForTesting: allowLoopback,
   };
 
   const [npmjsProbe, mirrorProbe] = await Promise.all([
     probeSingleRegistry("npmjs", npmRegistryUrl, probePath, timeoutMs, headers, security),
-    probeSingleRegistry(
-      "npmmirror",
-      npmMirrorRegistryUrl,
-      probePath,
-      timeoutMs,
-      headers,
-      security
-    )
+    probeSingleRegistry("npmmirror", npmMirrorRegistryUrl, probePath, timeoutMs, headers, security),
   ]);
 
   let recommended: PluginRegistryProbeEntry = npmjsProbe;
@@ -1740,7 +1663,7 @@ export async function probePluginRegistries(
     recommendedUrl: recommended.url,
     fallbackUrl: fallback.url,
     order: [recommended.url, fallback.url],
-    registries: [npmjsProbe, mirrorProbe]
+    registries: [npmjsProbe, mirrorProbe],
   };
 }
 
@@ -1755,17 +1678,15 @@ export async function searchCommunityPlugins(
     perPage?: number;
     timeoutMs?: number;
     allowInsecureLoopbackForTesting?: boolean;
-  }
+  },
 ): Promise<CommunityPluginSummary[]> {
   const cleanTopic = topic.trim() || BRAND.githubTopic;
-  const baseUrl = normalizeBaseUrl(
-    options?.githubApiBaseUrl ?? DEFAULT_GITHUB_API_URL
-  );
+  const baseUrl = normalizeBaseUrl(options?.githubApiBaseUrl ?? DEFAULT_GITHUB_API_URL);
   const perPage = options?.perPage ?? 20;
   const url = `${baseUrl}/search/repositories?q=${encodeURIComponent(`topic:${cleanTopic}`)}&sort=stars&order=desc&per_page=${perPage}`;
   const headers = {
     accept: "application/vnd.github+json",
-    "user-agent": "Prismux-Cordis-Kernel/0.1"
+    "user-agent": "Prismux-Cordis-Kernel/0.1",
   };
 
   let payload: unknown;
@@ -1796,8 +1717,8 @@ export async function searchCommunityPlugins(
       options?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
       {
         allowedHosts,
-        allowInsecureLoopbackForTesting: allowLoopback
-      }
+        allowInsecureLoopbackForTesting: allowLoopback,
+      },
     );
   }
 
@@ -1813,15 +1734,14 @@ export async function searchCommunityPlugins(
     results.push({
       fullName: String(item["full_name"] ?? ""),
       name: String(item["name"] ?? ""),
-      description:
-        typeof item["description"] === "string" ? item["description"] : null,
+      description: typeof item["description"] === "string" ? item["description"] : null,
       htmlUrl: String(item["html_url"] ?? ""),
       stars: typeof item["stargazers_count"] === "number" ? item["stargazers_count"] : 0,
       topics: Array.isArray(item["topics"])
         ? item["topics"].filter((t): t is string => typeof t === "string")
         : [],
       defaultBranch: String(item["default_branch"] ?? "main"),
-      updatedAt: String(item["updated_at"] ?? "")
+      updatedAt: String(item["updated_at"] ?? ""),
     });
   }
   return results;
@@ -1861,41 +1781,31 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         ? resolve(options.pluginDataRoot)
         : derivePluginDataRootFromPluginsDir(this.pluginsDir);
     this.hostVersion = options.hostVersion;
-    this.defaultRegistryUrl = normalizeBaseUrl(
-      options.defaultRegistryUrl ?? DEFAULT_REGISTRY_URL
-    );
+    this.defaultRegistryUrl = normalizeBaseUrl(options.defaultRegistryUrl ?? DEFAULT_REGISTRY_URL);
     this.defaultFallbackRegistryUrl = normalizeBaseUrl(
-      options.defaultFallbackRegistryUrl ?? DEFAULT_FALLBACK_REGISTRY_URL
+      options.defaultFallbackRegistryUrl ?? DEFAULT_FALLBACK_REGISTRY_URL,
     );
     this.networkPreference = options.networkPreference;
     this.hasCustomRegistries =
-      options.defaultRegistryUrl !== undefined ||
-      options.defaultFallbackRegistryUrl !== undefined;
-    this.githubApiBaseUrl = normalizeBaseUrl(
-      options.githubApiBaseUrl ?? DEFAULT_GITHUB_API_URL
-    );
-    this.requestTimeoutMs =
-      options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+      options.defaultRegistryUrl !== undefined || options.defaultFallbackRegistryUrl !== undefined;
+    this.githubApiBaseUrl = normalizeBaseUrl(options.githubApiBaseUrl ?? DEFAULT_GITHUB_API_URL);
+    this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.maxArchiveBytes = options.maxArchiveBytes ?? DEFAULT_MAX_ARCHIVE_BYTES;
-    this.maxUncompressedBytes =
-      options.maxUncompressedBytes ?? DEFAULT_MAX_UNCOMPRESSED_BYTES;
-    this.allowInsecureLoopbackForTesting =
-      options.allowInsecureLoopbackForTesting === true;
+    this.maxUncompressedBytes = options.maxUncompressedBytes ?? DEFAULT_MAX_UNCOMPRESSED_BYTES;
+    this.allowInsecureLoopbackForTesting = options.allowInsecureLoopbackForTesting === true;
   }
 
   async probeRegistries(
-    options?: ProbePluginRegistriesOptions
+    options?: ProbePluginRegistriesOptions,
   ): Promise<PluginRegistryProbeReport> {
     return probePluginRegistries({
       npmRegistryUrl: options?.npmRegistryUrl ?? this.defaultRegistryUrl,
-      npmMirrorRegistryUrl:
-        options?.npmMirrorRegistryUrl ?? this.defaultFallbackRegistryUrl,
+      npmMirrorRegistryUrl: options?.npmMirrorRegistryUrl ?? this.defaultFallbackRegistryUrl,
       timeoutMs: options?.timeoutMs ?? Math.min(this.requestTimeoutMs, 5_000),
       headers: options?.headers,
       probePath: options?.probePath,
       allowInsecureLoopbackForTesting:
-        options?.allowInsecureLoopbackForTesting ??
-        this.allowInsecureLoopbackForTesting
+        options?.allowInsecureLoopbackForTesting ?? this.allowInsecureLoopbackForTesting,
     });
   }
 
@@ -1910,7 +1820,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
   getPluginDataDir(pluginId: string): string {
     const safeId = validateSafePluginId(pluginId);
     const resolved = resolvePluginDataDir(safeId, {
-      pluginDataRoot: this.pluginDataRoot
+      pluginDataRoot: this.pluginDataRoot,
     });
     if (!resolved) {
       throw new Error(`Unable to resolve plugin data dir for "${safeId}".`);
@@ -1924,11 +1834,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       throw new Error(`Official plugin catalog not found: ${resolved}`);
     }
     const raw = JSON.parse(readFileSync(resolved, "utf8")) as unknown;
-    if (
-      !isPlainRecord(raw) ||
-      raw["schemaVersion"] !== 1 ||
-      !Array.isArray(raw["plugins"])
-    ) {
+    if (!isPlainRecord(raw) || raw["schemaVersion"] !== 1 || !Array.isArray(raw["plugins"])) {
       throw new Error(`Invalid official plugin catalog schema: ${resolved}`);
     }
     return raw as unknown as OfficialPluginCatalog;
@@ -1937,7 +1843,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
   async installOfficialEntry(
     entry: OfficialPluginCatalogEntry,
     archiveBytes: Uint8Array,
-    options?: OfficialInstallOptions
+    options?: OfficialInstallOptions,
   ): Promise<InstalledPluginDetails> {
     if (entry.status === "deprecated") {
       throw new PluginDeprecatedError(entry.id);
@@ -1946,14 +1852,10 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     const hostVersion = options?.hostVersion ?? this.hostVersion;
     const expectedSha = entry.sha256?.trim().toLowerCase() ?? "";
     if (!/^[0-9a-f]{64}$/.test(expectedSha)) {
-      throw new Error(
-        `Official plugin "${entry.id}" is missing a valid 64-char SHA-256 checksum.`
-      );
+      throw new Error(`Official plugin "${entry.id}" is missing a valid 64-char SHA-256 checksum.`);
     }
 
-    const buf = Buffer.isBuffer(archiveBytes)
-      ? archiveBytes
-      : Buffer.from(archiveBytes);
+    const buf = Buffer.isBuffer(archiveBytes) ? archiveBytes : Buffer.from(archiveBytes);
     const actualSha = createHash("sha256").update(buf).digest("hex");
     if (actualSha !== expectedSha) {
       throw new ChecksumMismatchError(expectedSha, actualSha, "sha256");
@@ -1961,14 +1863,11 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
     if (entry.bytes !== undefined && entry.bytes !== null && buf.byteLength !== entry.bytes) {
       throw new Error(
-        `Official plugin "${entry.id}" archive byte length mismatch: expected ${entry.bytes}, got ${buf.byteLength}.`
+        `Official plugin "${entry.id}" archive byte length mismatch: expected ${entry.bytes}, got ${buf.byteLength}.`,
       );
     }
 
-    const entryEngineResult = checkTopLevelEngineCompatibility(
-      entry.engines,
-      hostVersion
-    );
+    const entryEngineResult = checkTopLevelEngineCompatibility(entry.engines, hostVersion);
     if (!entryEngineResult.compatible) {
       throw new EngineIncompatibleError(entryEngineResult);
     }
@@ -1979,7 +1878,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       expectedPluginId: entry.id,
       expectedVersion: entry.version,
       confirmedAudit: options?.confirmedAudit,
-      hostVersion
+      hostVersion,
     });
     return options?.sourceUsed !== undefined
       ? { ...details, sourceUsed: options.sourceUsed }
@@ -1994,11 +1893,9 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
    */
   async installLocalArchive(
     archiveBytes: Uint8Array,
-    options?: LocalArchiveInstallOptions
+    options?: LocalArchiveInstallOptions,
   ): Promise<InstalledPluginDetails> {
-    const buf = Buffer.isBuffer(archiveBytes)
-      ? archiveBytes
-      : Buffer.from(archiveBytes);
+    const buf = Buffer.isBuffer(archiveBytes) ? archiveBytes : Buffer.from(archiveBytes);
     if (buf.byteLength === 0) {
       throw new TarFormatError("Local plugin archive is empty.");
     }
@@ -2008,17 +1905,15 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       expectedSha256: options?.expectedSha256,
       expectedPluginId: options?.expectedPluginId,
       confirmedAudit: options?.confirmedAudit,
-      hostVersion
+      hostVersion,
     });
     return {
       ...details,
-      sourceUsed: "local-archive"
+      sourceUsed: "local-archive",
     };
   }
 
-  async installFromNpm(
-    options: StreamingInstallOptions
-  ): Promise<InstalledPluginDetails> {
+  async installFromNpm(options: StreamingInstallOptions): Promise<InstalledPluginDetails> {
     const hostVersion = options.hostVersion ?? this.hostVersion;
     const specInput = options.packageNameOrTarball.trim();
 
@@ -2034,7 +1929,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       existsSync(specInput)
     ) {
       throw new Error(
-        "Local filesystem paths and file:// URLs are forbidden in installFromNpm; use installLocalArchive with archive bytes instead."
+        "Local filesystem paths and file:// URLs are forbidden in installFromNpm; use installLocalArchive with archive bytes instead.",
       );
     }
 
@@ -2044,9 +1939,9 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
           options.registryUrl,
           options.fallbackRegistryUrl,
           this.defaultRegistryUrl,
-          this.defaultFallbackRegistryUrl
+          this.defaultFallbackRegistryUrl,
         ],
-        this.allowInsecureLoopbackForTesting
+        this.allowInsecureLoopbackForTesting,
       );
       return this.installFromHttpTarballUrl(specInput, {
         expectedSha256: options.expectedSha256,
@@ -2057,24 +1952,22 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         packageNameHint: specInput,
         security: {
           allowedHosts,
-          allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting
-        }
+          allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting,
+        },
       });
     }
 
     if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(specInput)) {
       throw new RegistryNetworkError(
         specInput,
-        `Unsupported or forbidden URI scheme in "${specInput}".`
+        `Unsupported or forbidden URI scheme in "${specInput}".`,
       );
     }
 
     const parsedSpec = parseNpmPackageSpec(specInput);
-    const baseGlobal = normalizeBaseUrl(
-      options.registryUrl ?? this.defaultRegistryUrl
-    );
+    const baseGlobal = normalizeBaseUrl(options.registryUrl ?? this.defaultRegistryUrl);
     const baseDomestic = normalizeBaseUrl(
-      options.fallbackRegistryUrl ?? this.defaultFallbackRegistryUrl
+      options.fallbackRegistryUrl ?? this.defaultFallbackRegistryUrl,
     );
     const hasExplicitDifferentRegistry =
       options.registryUrl !== undefined &&
@@ -2087,15 +1980,8 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     if (hasExplicitDifferentRegistry && options.networkPreference === undefined) {
       primaryRegistry = baseGlobal;
       fallbackRegistry = baseDomestic;
-    } else if (
-      effectivePreference === "domestic" ||
-      effectivePreference === "global"
-    ) {
-      const resolved = resolveRegistryOrder(
-        effectivePreference,
-        baseGlobal,
-        baseDomestic
-      );
+    } else if (effectivePreference === "domestic" || effectivePreference === "global") {
+      const resolved = resolveRegistryOrder(effectivePreference, baseGlobal, baseDomestic);
       primaryRegistry = resolved.primary;
       fallbackRegistry = resolved.fallback;
     } else if (effectivePreference === "auto" || !this.hasCustomRegistries) {
@@ -2104,28 +1990,24 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         npmMirrorRegistryUrl: baseDomestic,
         timeoutMs: Math.min(this.requestTimeoutMs, 5_000),
         headers: options.headers,
-        allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting
+        allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting,
       });
       primaryRegistry = probe.recommendedUrl;
       fallbackRegistry = probe.fallbackUrl;
     }
 
     try {
-      const details = await this.installFromRegistryBase(
-        primaryRegistry,
-        parsedSpec,
-        {
-          expectedSha256: options.expectedSha256,
-          expectedPluginId: options.expectedPluginId,
-          confirmedAudit: options.confirmedAudit,
-          hostVersion,
-          headers: options.headers
-        }
-      );
+      const details = await this.installFromRegistryBase(primaryRegistry, parsedSpec, {
+        expectedSha256: options.expectedSha256,
+        expectedPluginId: options.expectedPluginId,
+        confirmedAudit: options.confirmedAudit,
+        hostVersion,
+        headers: options.headers,
+      });
       return {
         ...details,
         registryUsed: primaryRegistry,
-        usedFallbackRegistry: false
+        usedFallbackRegistry: false,
       };
     } catch (primaryError) {
       if (
@@ -2136,39 +2018,33 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         throw primaryError;
       }
 
-      const details = await this.installFromRegistryBase(
-        fallbackRegistry,
-        parsedSpec,
-        {
-          expectedSha256: options.expectedSha256,
-          expectedPluginId: options.expectedPluginId,
-          confirmedAudit: options.confirmedAudit,
-          hostVersion,
-          headers: options.headers
-        }
-      );
+      const details = await this.installFromRegistryBase(fallbackRegistry, parsedSpec, {
+        expectedSha256: options.expectedSha256,
+        expectedPluginId: options.expectedPluginId,
+        confirmedAudit: options.confirmedAudit,
+        hostVersion,
+        headers: options.headers,
+      });
       return {
         ...details,
         registryUsed: fallbackRegistry,
-        usedFallbackRegistry: true
+        usedFallbackRegistry: true,
       };
     }
   }
 
   async searchCommunityPlugins(
     topic: string = BRAND.githubTopic,
-    fetcher?: CommunitySearchFetcher
+    fetcher?: CommunitySearchFetcher,
   ): Promise<CommunityPluginSummary[]> {
     return searchCommunityPlugins(topic, fetcher, {
       githubApiBaseUrl: this.githubApiBaseUrl,
       timeoutMs: this.requestTimeoutMs,
-      allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting
+      allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting,
     });
   }
 
-  async getInstalledRecord(
-    pluginId: string
-  ): Promise<InstalledPluginDetails | null> {
+  async getInstalledRecord(pluginId: string): Promise<InstalledPluginDetails | null> {
     const safeId = validateSafePluginId(pluginId);
     const metaPath = resolve(this.pluginsDir, safeId, INSTALL_METADATA_FILENAME);
     if (!existsSync(metaPath)) {
@@ -2189,9 +2065,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       }
       const metaPath = join(this.pluginsDir, entry.name, INSTALL_METADATA_FILENAME);
       if (existsSync(metaPath)) {
-        records.push(
-          JSON.parse(readFileSync(metaPath, "utf8")) as InstalledPluginDetails
-        );
+        records.push(JSON.parse(readFileSync(metaPath, "utf8")) as InstalledPluginDetails);
       }
     }
     return records;
@@ -2214,9 +2088,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         continue;
       }
       try {
-        const parsed = JSON.parse(
-          readFileSync(metaPath, "utf8")
-        ) as InstalledPluginDetails;
+        const parsed = JSON.parse(readFileSync(metaPath, "utf8")) as InstalledPluginDetails;
         const ver = parsed.manifest?.version ?? entry.name;
         const mtimeMs = statSync(metaPath).mtimeMs;
         versions.push({ version: ver, mtimeMs });
@@ -2224,15 +2096,10 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         // Ignore corrupted snapshot entries.
       }
     }
-    return versions
-      .sort((a, b) => b.mtimeMs - a.mtimeMs)
-      .map((item) => item.version);
+    return versions.sort((a, b) => b.mtimeMs - a.mtimeMs).map((item) => item.version);
   }
 
-  async rollback(
-    pluginId: string,
-    targetVersion?: string
-  ): Promise<InstalledPluginDetails> {
+  async rollback(pluginId: string, targetVersion?: string): Promise<InstalledPluginDetails> {
     const safeId = validateSafePluginId(pluginId);
     const current = await this.getInstalledRecord(safeId);
     const pluginSnapRoot = resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, safeId);
@@ -2241,27 +2108,18 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     }
 
     const desiredVersion =
-      targetVersion?.trim() ||
-      current?.previousVersion?.trim() ||
-      this.listSnapshots(safeId)[0];
+      targetVersion?.trim() || current?.previousVersion?.trim() || this.listSnapshots(safeId)[0];
     if (!desiredVersion) {
       throw new Error(`插件 "${safeId}" 没有找到可回滚的目标版本快照。`);
     }
 
-    const snapDir = resolve(
-      pluginSnapRoot,
-      sanitizeSnapshotSegment(desiredVersion)
-    );
+    const snapDir = resolve(pluginSnapRoot, sanitizeSnapshotSegment(desiredVersion));
     const snapMetaPath = join(snapDir, INSTALL_METADATA_FILENAME);
     if (!existsSync(snapMetaPath)) {
-      throw new Error(
-        `插件 "${safeId}" 的目标版本快照 v${desiredVersion} 不存在或已损坏。`
-      );
+      throw new Error(`插件 "${safeId}" 的目标版本快照 v${desiredVersion} 不存在或已损坏。`);
     }
 
-    const snapshotRecord = JSON.parse(
-      readFileSync(snapMetaPath, "utf8")
-    ) as InstalledPluginDetails;
+    const snapshotRecord = JSON.parse(readFileSync(snapMetaPath, "utf8")) as InstalledPluginDetails;
     const stagingDir = resolve(this.pluginsDir, `.rollback-${randomUUID()}`);
     const targetDir = resolve(this.pluginsDir, safeId);
 
@@ -2275,19 +2133,19 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         installedAt: Date.now(),
         ...(current && current.manifest.version !== snapshotRecord.manifest.version
           ? { previousVersion: current.manifest.version }
-          : {})
+          : {}),
       };
       writeFileSync(
         join(stagingDir, INSTALL_METADATA_FILENAME),
         `${JSON.stringify(restored, null, 2)}\n`,
-        "utf8"
+        "utf8",
       );
 
       await this.atomicReplacePluginDirectory(
         stagingDir,
         targetDir,
         safeId,
-        snapshotRecord.manifest.version
+        snapshotRecord.manifest.version,
       );
       return restored;
     } finally {
@@ -2309,7 +2167,12 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     if (options?.purgeData === true) {
       const dataDir = this.getPluginDataDir(safeId);
       const dataRel = relative(this.pluginDataRoot, dataDir);
-      if (dataRel.startsWith("..") || isAbsolute(dataRel) || dataRel === "" || dataRel.includes(sep)) {
+      if (
+        dataRel.startsWith("..") ||
+        isAbsolute(dataRel) ||
+        dataRel === "" ||
+        dataRel.includes(sep)
+      ) {
         throw new Error(`Unsafe plugin data purge path: "${dataDir}".`);
       }
       rmSync(dataDir, { recursive: true, force: true });
@@ -2325,24 +2188,24 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       confirmedAudit?: boolean;
       hostVersion: string;
       headers?: Record<string, string>;
-    }
+    },
   ): Promise<InstalledPluginDetails> {
     const security: HttpStreamSecurityOptions = {
       allowedHosts: buildRegistryAllowedHosts(
         [registryBaseUrl, this.defaultRegistryUrl, this.defaultFallbackRegistryUrl],
-        this.allowInsecureLoopbackForTesting
+        this.allowInsecureLoopbackForTesting,
       ),
-      allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting
+      allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting,
     };
     const packumentUrl = `${registryBaseUrl}/${encodeNpmPackageUrlSegment(spec.name)}`;
     const packumentRaw = await fetchJsonViaHttp(
       packumentUrl,
       {
         accept: "application/json",
-        ...options.headers
+        ...options.headers,
       },
       this.requestTimeoutMs,
-      security
+      security,
     );
 
     if (!isPlainRecord(packumentRaw)) {
@@ -2353,7 +2216,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     if (versionDoc.engines !== undefined) {
       const packumentEngineResult = checkPackageEngineCompatibility(
         { engines: versionDoc.engines },
-        options.hostVersion
+        options.hostVersion,
       );
       if (!packumentEngineResult.compatible) {
         throw new EngineIncompatibleError(packumentEngineResult);
@@ -2362,9 +2225,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
     const rawTarballUrl = versionDoc.dist?.tarball;
     if (typeof rawTarballUrl !== "string" || rawTarballUrl.trim().length === 0) {
-      throw new Error(
-        `Missing dist.tarball URL in packument for ${spec.name}.`
-      );
+      throw new Error(`Missing dist.tarball URL in packument for ${spec.name}.`);
     }
     const tarballUrl = new URL(rawTarballUrl, `${registryBaseUrl}/`).toString();
 
@@ -2377,7 +2238,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       hostVersion: options.hostVersion,
       headers: options.headers,
       packageNameHint: spec.name,
-      security
+      security,
     });
   }
 
@@ -2393,22 +2254,22 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       headers?: Record<string, string>;
       packageNameHint: string;
       security?: HttpStreamSecurityOptions;
-    }
+    },
   ): Promise<InstalledPluginDetails> {
     // Fail-closed BEFORE opening the network stream if strong integrity (SRI sha512/sha256 or expectedSha256) is missing or invalid.
     parseAndValidateIntegrityExpectations({
       expectedSha256: options.expectedSha256,
       integrity: options.integrity,
       shasum: options.shasum,
-      requireStrongIntegrity: true
+      requireStrongIntegrity: true,
     });
 
     const security: HttpStreamSecurityOptions = options.security ?? {
       allowedHosts: buildRegistryAllowedHosts(
         [this.defaultRegistryUrl, this.defaultFallbackRegistryUrl],
-        this.allowInsecureLoopbackForTesting
+        this.allowInsecureLoopbackForTesting,
       ),
-      allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting
+      allowInsecureLoopbackForTesting: this.allowInsecureLoopbackForTesting,
     };
 
     const response = await openHttpStream(
@@ -2416,7 +2277,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       options.headers ?? {},
       this.requestTimeoutMs,
       5,
-      security
+      security,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
       response.stream.resume();
@@ -2431,7 +2292,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       shasum: options.shasum,
       requireStrongIntegrity: true,
       confirmedAudit: options.confirmedAudit,
-      hostVersion: options.hostVersion
+      hostVersion: options.hostVersion,
     });
   }
 
@@ -2447,7 +2308,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       expectedVersion?: string;
       confirmedAudit?: boolean;
       hostVersion: string;
-    }
+    },
   ): Promise<InstalledPluginDetails> {
     mkdirSync(this.pluginsDir, { recursive: true });
     const stagingDir = resolve(this.pluginsDir, `.staging-${randomUUID()}`);
@@ -2456,26 +2317,23 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     try {
       const extracted = await streamArchiveToStaging(source, stagingDir, {
         maxArchiveBytes: this.maxArchiveBytes,
-        maxUncompressedBytes: this.maxUncompressedBytes
+        maxUncompressedBytes: this.maxUncompressedBytes,
       });
 
       verifyExtractedIntegrity(extracted, {
         expectedSha256: options.expectedSha256,
         integrity: options.integrity,
         shasum: options.shasum,
-        requireStrongIntegrity: options.requireStrongIntegrity
+        requireStrongIntegrity: options.requireStrongIntegrity,
       });
 
       let pluginRoot = resolvePluginRootInStaging(stagingDir, extracted.files);
       let packageJson = readJsonFileRecord(
         join(pluginRoot, "package.json"),
-        "package.json"
+        "package.json",
       ) as PluginPackageJsonLike;
 
-      const outerEngineResult = checkPackageEngineCompatibility(
-        packageJson,
-        options.hostVersion
-      );
+      const outerEngineResult = checkPackageEngineCompatibility(packageJson, options.hostVersion);
       if (!outerEngineResult.compatible) {
         throw new EngineIncompatibleError(outerEngineResult);
       }
@@ -2504,18 +2362,15 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
           unwrappedDir,
           {
             maxArchiveBytes: this.maxArchiveBytes,
-            maxUncompressedBytes: this.maxUncompressedBytes
-          }
+            maxUncompressedBytes: this.maxUncompressedBytes,
+          },
         );
         pluginRoot = resolvePluginRootInStaging(unwrappedDir, innerExtracted.files);
         packageJson = readJsonFileRecord(
           join(pluginRoot, "package.json"),
-          "package.json"
+          "package.json",
         ) as PluginPackageJsonLike;
-        const innerEngineResult = checkPackageEngineCompatibility(
-          packageJson,
-          options.hostVersion
-        );
+        const innerEngineResult = checkPackageEngineCompatibility(packageJson, options.hostVersion);
         if (!innerEngineResult.compatible) {
           throw new EngineIncompatibleError(innerEngineResult);
         }
@@ -2524,24 +2379,18 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
       const manifestRaw = readJsonFileRecord(
         join(pluginRoot, "plugin.manifest.json"),
-        "plugin.manifest.json"
+        "plugin.manifest.json",
       );
       const manifest = validateExtractedManifest(manifestRaw);
 
-      if (
-        options.expectedPluginId !== undefined &&
-        manifest.id !== options.expectedPluginId
-      ) {
+      if (options.expectedPluginId !== undefined && manifest.id !== options.expectedPluginId) {
         throw new Error(
-          `Catalog plugin ID mismatch: expected "${options.expectedPluginId}", got "${manifest.id}".`
+          `Catalog plugin ID mismatch: expected "${options.expectedPluginId}", got "${manifest.id}".`,
         );
       }
-      if (
-        options.expectedVersion !== undefined &&
-        manifest.version !== options.expectedVersion
-      ) {
+      if (options.expectedVersion !== undefined && manifest.version !== options.expectedVersion) {
         throw new Error(
-          `Catalog plugin version mismatch: expected "${options.expectedVersion}", got "${manifest.version}".`
+          `Catalog plugin version mismatch: expected "${options.expectedVersion}", got "${manifest.version}".`,
         );
       }
 
@@ -2558,7 +2407,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
           audit.requiresExplicitConfirmation = true;
           audit.severity = "warning";
           audit.warnings.push(
-            `检测到外层包内含安装脚本 (${addedOuter.join(", ")})，已由安全策略强制禁用且绝不会执行。`
+            `检测到外层包内含安装脚本 (${addedOuter.join(", ")})，已由安全策略强制禁用且绝不会执行。`,
           );
         }
       }
@@ -2577,7 +2426,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
       if (existsSync(existingMetaPath)) {
         try {
           const existingRecord = JSON.parse(
-            readFileSync(existingMetaPath, "utf8")
+            readFileSync(existingMetaPath, "utf8"),
           ) as InstalledPluginDetails;
           const prevVer = existingRecord.manifest?.version;
           if (typeof prevVer === "string" && prevVer.length > 0 && prevVer !== manifest.version) {
@@ -2604,39 +2453,30 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         sha256: effectiveSha256,
         audit,
         ...(previousVersion !== undefined ? { previousVersion } : {}),
-        ignoredInstallScripts: [...audit.ignoredInstallScripts]
+        ignoredInstallScripts: [...audit.ignoredInstallScripts],
       };
 
       writeFileSync(
         join(pluginRoot, INSTALL_METADATA_FILENAME),
         `${JSON.stringify(details, null, 2)}\n`,
-        "utf8"
+        "utf8",
       );
 
-      await this.atomicReplacePluginDirectory(
-        pluginRoot,
-        targetDir,
-        manifest.id,
-        manifest.version
-      );
+      await this.atomicReplacePluginDirectory(pluginRoot, targetDir, manifest.id, manifest.version);
       return details;
     } finally {
       rmSync(stagingDir, { recursive: true, force: true });
     }
   }
 
-  private saveVersionSnapshot(
-    existingDir: string,
-    pluginId: string,
-    nextVersion: string
-  ): void {
+  private saveVersionSnapshot(existingDir: string, pluginId: string, nextVersion: string): void {
     const existingMetaPath = join(existingDir, INSTALL_METADATA_FILENAME);
     if (!existsSync(existingMetaPath)) {
       return;
     }
     try {
       const existingRecord = JSON.parse(
-        readFileSync(existingMetaPath, "utf8")
+        readFileSync(existingMetaPath, "utf8"),
       ) as InstalledPluginDetails;
       const prevVer = existingRecord.manifest?.version;
       if (typeof prevVer !== "string" || prevVer.length === 0 || prevVer === nextVersion) {
@@ -2669,7 +2509,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
     stagedPluginRoot: string,
     targetDir: string,
     pluginId: string,
-    nextVersion: string
+    nextVersion: string,
   ): Promise<void> {
     const hasExisting = existsSync(targetDir);
     if (!hasExisting) {
@@ -2686,7 +2526,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
         pluginId,
         targetDataDir: persistentDataDir,
         installPath: targetDir,
-        snapshotsRoot: resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, pluginId)
+        snapshotsRoot: resolve(this.pluginsDir, SNAPSHOTS_DIR_NAME, pluginId),
       });
     } catch {
       // Best-effort legacy migration should never block an install/upgrade.
@@ -2694,10 +2534,7 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
     this.saveVersionSnapshot(targetDir, pluginId, nextVersion);
 
-    const backupDir = resolve(
-      this.pluginsDir,
-      `.backup-${pluginId}-${randomUUID()}`
-    );
+    const backupDir = resolve(this.pluginsDir, `.backup-${pluginId}-${randomUUID()}`);
     await moveDirectoryResilient(targetDir, backupDir);
     try {
       await moveDirectoryResilient(stagedPluginRoot, targetDir);
@@ -2717,10 +2554,9 @@ export class CordisStreamingInstaller implements StreamingNpmInstaller {
 
 function findNestedWbPluginArchive(
   pluginRoot: string,
-  packageJson: PluginPackageJsonLike
+  packageJson: PluginPackageJsonLike,
 ): string | null {
-  const hasMain =
-    typeof packageJson["main"] === "string" && packageJson["main"].trim().length > 0;
+  const hasMain = typeof packageJson["main"] === "string" && packageJson["main"].trim().length > 0;
   const hasExports = packageJson["exports"] !== undefined;
   if (
     hasMain ||

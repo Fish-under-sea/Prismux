@@ -161,7 +161,10 @@ describe("acpPermissionDisposition", () => {
       "allow",
     );
     assert.equal(
-      acpPermissionDisposition(chiefPolicy, makeToolReq("execute", "pnpm test", { command: "pnpm test" })),
+      acpPermissionDisposition(
+        chiefPolicy,
+        makeToolReq("execute", "pnpm test", { command: "pnpm test" }),
+      ),
       "allow",
     );
     assert.equal(

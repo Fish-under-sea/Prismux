@@ -10,7 +10,9 @@ export interface PrismuxToolSentence {
   readonly changeRequest?: string;
 }
 
-export function prismuxToolSentence(labels: ReadonlyArray<string>): PrismuxToolSentence | undefined {
+export function prismuxToolSentence(
+  labels: ReadonlyArray<string>,
+): PrismuxToolSentence | undefined {
   return PRISMUX_TOOL_SENTENCES.get(labels.join("\n"));
 }
 

@@ -69,7 +69,10 @@ describe("pi T3 MCP injection", () => {
     assert.equal(launch.env[PRISMUX_MCP_URL_ENV], "http://127.0.0.1:43123/mcp");
     assert.equal(launch.env[PRISMUX_MCP_BEARER_ENV], "secret-pi-token");
     assert.equal(launch.env[PRISMUX_PI_RUNTIME_MODE_ENV], "approval-required");
-    assert.equal(launch.env[PRISMUX_PI_MCP_EXTENSION_PATH_ENV], "/tmp/cache/pi-prismux-mcp-extension.ts");
+    assert.equal(
+      launch.env[PRISMUX_PI_MCP_EXTENSION_PATH_ENV],
+      "/tmp/cache/pi-prismux-mcp-extension.ts",
+    );
 
     const permissionOnly = buildPiRpcLaunch({
       launchArgs: [],
@@ -175,7 +178,10 @@ describe("materializePiPrismuxMcpExtension", () => {
               .remove(path.join(directory, "pi-prismux-mcp-extension.ts"), { force: true })
               .pipe(Effect.ignore);
             yield* Effect.all(
-              [materializePiPrismuxMcpExtension(directory), materializePiPrismuxMcpExtension(directory)],
+              [
+                materializePiPrismuxMcpExtension(directory),
+                materializePiPrismuxMcpExtension(directory),
+              ],
               { concurrency: "unbounded" },
             );
           }

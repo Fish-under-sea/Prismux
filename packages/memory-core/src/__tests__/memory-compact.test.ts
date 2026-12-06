@@ -4,10 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import {
-  MEMORY_DB_JOURNAL_SIZE_LIMIT_BYTES,
-  SqliteMemoryStore
-} from "../index.js";
+import { MEMORY_DB_JOURNAL_SIZE_LIMIT_BYTES, SqliteMemoryStore } from "../index.js";
 
 test("SqliteMemoryStore configures 64 MiB journal_size_limit, INCREMENTAL auto_vacuum, and compact() purges old tombstones & excess recall snapshots", async () => {
   const tempRoot = await mkdtemp(join(tmpdir(), "prismux-mem-compact-"));
@@ -17,7 +14,7 @@ test("SqliteMemoryStore configures 64 MiB journal_size_limit, INCREMENTAL auto_v
     machineId: "compact-test-1",
     embeddingDimensions: 4,
     enableWal: true,
-    loadVectorExtension: false
+    loadVectorExtension: false,
   });
 
   try {
@@ -43,21 +40,21 @@ test("SqliteMemoryStore configures 64 MiB journal_size_limit, INCREMENTAL auto_v
       kind: "fact",
       title: "Active Entry",
       content: "Keep this active memory entry intact across compact.",
-      machineId: "compact-test-1"
+      machineId: "compact-test-1",
     });
     const recentDeleted = await store.upsert({
       namespace: "private/chief",
       kind: "fact",
       title: "Recent Tombstone",
       content: "Deleted 5 days ago, should be kept during 30d grace window.",
-      machineId: "compact-test-1"
+      machineId: "compact-test-1",
     });
     const oldDeleted = await store.upsert({
       namespace: "private/chief",
       kind: "fact",
       title: "Old Tombstone",
       content: "Deleted 45 days ago, must be hard-purged by compact().",
-      machineId: "compact-test-1"
+      machineId: "compact-test-1",
     });
 
     await store.softDelete(recentDeleted.id, now - 5 * dayMs);
@@ -74,7 +71,7 @@ test("SqliteMemoryStore configures 64 MiB journal_size_limit, INCREMENTAL auto_v
         entriesJson: "[]",
         revisionsJson: "{}",
         createdAt: oldTs,
-        updatedAt: oldTs
+        updatedAt: oldTs,
       });
     }
     for (let i = 0; i < 505; i += 1) {
@@ -87,7 +84,7 @@ test("SqliteMemoryStore configures 64 MiB journal_size_limit, INCREMENTAL auto_v
         entriesJson: "[]",
         revisionsJson: "{}",
         createdAt: recentTs,
-        updatedAt: recentTs
+        updatedAt: recentTs,
       });
     }
 
@@ -102,7 +99,7 @@ test("SqliteMemoryStore configures 64 MiB journal_size_limit, INCREMENTAL auto_v
 
     // 5. Verify active entry & recent tombstone remain, old tombstone hard-purged
     const allWithDeleted = await store.listEntries("owner_chief", {
-      includeDeleted: true
+      includeDeleted: true,
     });
     const ids = new Set(allWithDeleted.map((e) => e.id));
     assert.equal(ids.has(active.id), true);
@@ -113,12 +110,8 @@ test("SqliteMemoryStore configures 64 MiB journal_size_limit, INCREMENTAL auto_v
     assert.equal(store.loadRecallSnapshotRecord("old-session-0", "owner_chief"), null);
     assert.equal(store.loadRecallSnapshotRecord("recent-session-0", "owner_chief"), null);
     assert.equal(store.loadRecallSnapshotRecord("recent-session-4", "owner_chief"), null);
-    assert.ok(
-      store.loadRecallSnapshotRecord("recent-session-5", "owner_chief") !== null
-    );
-    assert.ok(
-      store.loadRecallSnapshotRecord("recent-session-504", "owner_chief") !== null
-    );
+    assert.ok(store.loadRecallSnapshotRecord("recent-session-5", "owner_chief") !== null);
+    assert.ok(store.loadRecallSnapshotRecord("recent-session-504", "owner_chief") !== null);
 
     assert.equal(MEMORY_DB_JOURNAL_SIZE_LIMIT_BYTES, 64 * 1024 * 1024);
   } finally {
@@ -135,7 +128,7 @@ test("SqliteMemoryStore creates partial & recall indexes, configures memory temp
     machineId: "index-test-1",
     embeddingDimensions: 4,
     enableWal: true,
-    loadVectorExtension: false
+    loadVectorExtension: false,
   });
 
   try {
@@ -146,7 +139,7 @@ test("SqliteMemoryStore creates partial & recall indexes, configures memory temp
     try {
       const indexRows = verifyDb
         .prepare(
-          "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_memory_ns_active_updated', 'idx_memory_deleted_at', 'idx_memory_recall_updated')"
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_memory_ns_active_updated', 'idx_memory_deleted_at', 'idx_memory_recall_updated')",
         )
         .all() as Array<{ name: string }>;
       const indexNames = new Set(indexRows.map((row) => row.name));
@@ -156,32 +149,32 @@ test("SqliteMemoryStore creates partial & recall indexes, configures memory temp
 
       const activePlan = verifyDb
         .prepare(
-          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries WHERE namespace = 'private/chief' AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 20"
+          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries WHERE namespace = 'private/chief' AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 20",
         )
         .all() as Array<{ detail: string }>;
       assert.ok(
         activePlan.some((row) => row.detail.includes("idx_memory_ns_active_updated")),
-        `expected idx_memory_ns_active_updated in plan: ${JSON.stringify(activePlan)}`
+        `expected idx_memory_ns_active_updated in plan: ${JSON.stringify(activePlan)}`,
       );
 
       const deletedPlan = verifyDb
         .prepare(
-          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries WHERE deleted_at IS NOT NULL AND deleted_at < 1000"
+          "EXPLAIN QUERY PLAN SELECT id FROM memory_entries WHERE deleted_at IS NOT NULL AND deleted_at < 1000",
         )
         .all() as Array<{ detail: string }>;
       assert.ok(
         deletedPlan.some((row) => row.detail.includes("idx_memory_deleted_at")),
-        `expected idx_memory_deleted_at in plan: ${JSON.stringify(deletedPlan)}`
+        `expected idx_memory_deleted_at in plan: ${JSON.stringify(deletedPlan)}`,
       );
 
       const recallPlan = verifyDb
         .prepare(
-          "EXPLAIN QUERY PLAN SELECT rowid FROM memory_recall_snapshots ORDER BY updated_at DESC LIMIT 10"
+          "EXPLAIN QUERY PLAN SELECT rowid FROM memory_recall_snapshots ORDER BY updated_at DESC LIMIT 10",
         )
         .all() as Array<{ detail: string }>;
       assert.ok(
         recallPlan.some((row) => row.detail.includes("idx_memory_recall_updated")),
-        `expected idx_memory_recall_updated in plan: ${JSON.stringify(recallPlan)}`
+        `expected idx_memory_recall_updated in plan: ${JSON.stringify(recallPlan)}`,
       );
     } finally {
       verifyDb.close();
@@ -196,7 +189,7 @@ test("SqliteMemoryStore creates partial & recall indexes, configures memory temp
         kind: "fact",
         title: `Expired-${i}`,
         content: `UniqueExpiredToken${i} content to purge from FTS5`,
-        machineId: "index-test-1"
+        machineId: "index-test-1",
       });
       await store.softDelete(entry.id, now - (40 + i) * dayMs);
     }

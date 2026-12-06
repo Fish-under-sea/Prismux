@@ -1,29 +1,14 @@
-import type {
-  ChiefProviderKind,
-  ChiefThreadSlotState,
-  T3BridgeStatus
-} from "./chief.js";
+import type { ChiefProviderKind, ChiefThreadSlotState, T3BridgeStatus } from "./chief.js";
 import type { DialMode, HandoffRequest, HandoffResult } from "./handoff.js";
 import type { ApprovalGuideCard, RiskLevel } from "./hooks.js";
-import type {
-  MemoryQueryRequest,
-  MemoryQueryResponse,
-  MemoryUpsertInput
-} from "./memory.js";
+import type { MemoryQueryRequest, MemoryQueryResponse, MemoryUpsertInput } from "./memory.js";
 import type { InstalledPluginRecord } from "./plugin.js";
 
-export const APPEARANCE_THEME_MODES = [
-  "light",
-  "dark",
-  "liquid-glass"
-] as const;
+export const APPEARANCE_THEME_MODES = ["light", "dark", "liquid-glass"] as const;
 
 export type AppearanceThemeMode = (typeof APPEARANCE_THEME_MODES)[number];
 
-export const LAYOUT_PRESET_IDS = [
-  "secretary-standby",
-  "multi-agent-coding"
-] as const;
+export const LAYOUT_PRESET_IDS = ["secretary-standby", "multi-agent-coding"] as const;
 
 export type LayoutPresetId = (typeof LAYOUT_PRESET_IDS)[number];
 
@@ -32,13 +17,7 @@ export interface GlassRegionConfig {
   blur: number;
 }
 
-export const GLASS_PRESET_KINDS = [
-  "off",
-  "light",
-  "balanced",
-  "clear",
-  "custom"
-] as const;
+export const GLASS_PRESET_KINDS = ["off", "light", "balanced", "clear", "custom"] as const;
 
 export type GlassPresetKind = (typeof GLASS_PRESET_KINDS)[number];
 
@@ -80,7 +59,7 @@ export const DEFAULT_FOUR_REGION_GLASS_SETTINGS: FourRegionGlassSettings = {
   overlay: { fill: 92, blur: 20 },
   control: { fill: 76, blur: 14 },
   preset: "balanced",
-  fresnelRimOpacity: 0.45
+  fresnelRimOpacity: 0.45,
 };
 
 export const DEFAULT_WALLPAPER_SETTINGS: WallpaperSettings = {
@@ -90,7 +69,7 @@ export const DEFAULT_WALLPAPER_SETTINGS: WallpaperSettings = {
   blurPx: 0,
   fpsLimit: 60,
   pauseWhenOccluded: true,
-  audioReactive: false
+  audioReactive: false,
 };
 
 export const DEFAULT_TYPOGRAPHY_COLOR_SETTINGS: TypographyColorSettings = {
@@ -98,7 +77,7 @@ export const DEFAULT_TYPOGRAPHY_COLOR_SETTINGS: TypographyColorSettings = {
   darkTextColor: "#eef2f8",
   lightMutedColor: "#5b6472",
   darkMutedColor: "#98a2b3",
-  controlFgColor: "#ffffff"
+  controlFgColor: "#ffffff",
 };
 
 export interface LiquidGlassSettings {
@@ -122,7 +101,7 @@ export const DEFAULT_LIQUID_GLASS_SETTINGS: LiquidGlassSettings = {
   vignetteStrength: 0.2,
   regions: DEFAULT_FOUR_REGION_GLASS_SETTINGS,
   wallpaper: DEFAULT_WALLPAPER_SETTINGS,
-  typography: DEFAULT_TYPOGRAPHY_COLOR_SETTINGS
+  typography: DEFAULT_TYPOGRAPHY_COLOR_SETTINGS,
 };
 
 export interface WorkbenchPresetConfig {
@@ -134,17 +113,9 @@ export interface WorkbenchPresetConfig {
   typography?: TypographyColorSettings;
 }
 
-export type IslandCardKind =
-  | "approval"
-  | "email"
-  | "factory_complete"
-  | "notification";
+export type IslandCardKind = "approval" | "email" | "factory_complete" | "notification";
 
-export type IslandCardAction =
-  | "approve"
-  | "reject"
-  | "open_workbench"
-  | "dismiss";
+export type IslandCardAction = "approve" | "reject" | "open_workbench" | "dismiss";
 
 export interface IslandHookEvent {
   cardId: string;

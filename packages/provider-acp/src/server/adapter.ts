@@ -738,7 +738,9 @@ export function enrichAcpContextUsageFromTurnTokenUsage(
     return base;
   }
   const inputTokens =
-    turnUsage.inputTokens === undefined ? undefined : Math.max(0, Math.trunc(turnUsage.inputTokens));
+    turnUsage.inputTokens === undefined
+      ? undefined
+      : Math.max(0, Math.trunc(turnUsage.inputTokens));
   const outputTokens =
     turnUsage.outputTokens === undefined
       ? undefined
@@ -754,7 +756,8 @@ export function enrichAcpContextUsageFromTurnTokenUsage(
   const cachedInputTokens =
     turnUsage.cachedInputTokens !== undefined
       ? Math.max(0, Math.trunc(turnUsage.cachedInputTokens))
-      : (inputTokens ?? 0) > 0 && (options.defaultZeroCacheWhenMissing === true || hadCachedCounters)
+      : (inputTokens ?? 0) > 0 &&
+          (options.defaultZeroCacheWhenMissing === true || hadCachedCounters)
         ? 0
         : undefined;
   const cacheCreationTokens =
@@ -776,9 +779,7 @@ export function enrichAcpContextUsageFromTurnTokenUsage(
       : undefined;
 
   const usedTokens =
-    base !== null
-      ? base.usedTokens
-      : Math.max(0, (inputTokens ?? 0) + (outputTokens ?? 0));
+    base !== null ? base.usedTokens : Math.max(0, (inputTokens ?? 0) + (outputTokens ?? 0));
 
   const nextBase: ThreadTokenUsageSnapshot = {
     ...(base?.totalProcessedTokens === undefined
@@ -795,18 +796,14 @@ export function enrichAcpContextUsageFromTurnTokenUsage(
     ...(base?.cost === undefined ? {} : { cost: base.cost }),
     usedTokens,
     lastUsedTokens: usedTokens,
-    ...(inputTokens === undefined
-      ? {}
-      : { inputTokens, lastInputTokens: inputTokens }),
+    ...(inputTokens === undefined ? {} : { inputTokens, lastInputTokens: inputTokens }),
     ...(cachedInputTokens === undefined
       ? {}
       : { cachedInputTokens, lastCachedInputTokens: cachedInputTokens }),
     ...(cacheCreationTokens === undefined
       ? {}
       : { cacheCreationTokens, lastCacheCreationTokens: cacheCreationTokens }),
-    ...(outputTokens === undefined
-      ? {}
-      : { outputTokens, lastOutputTokens: outputTokens }),
+    ...(outputTokens === undefined ? {} : { outputTokens, lastOutputTokens: outputTokens }),
     ...(reasoningOutputTokens === undefined
       ? {}
       : { reasoningOutputTokens, lastReasoningOutputTokens: reasoningOutputTokens }),
@@ -2768,7 +2765,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const hasSessionApprovedRequestKind = (
           sessionId: string,
           requestKind: ProviderRequestKind,
-        ): boolean => sessionApprovedRequestKindsBySessionId.get(sessionId)?.has(requestKind) === true;
+        ): boolean =>
+          sessionApprovedRequestKindsBySessionId.get(sessionId)?.has(requestKind) === true;
         const recordSessionApprovedRequestKind = (
           sessionId: string,
           requestKind: ProviderRequestKind,
@@ -10932,7 +10930,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       }),
                       retry: {
                         attempt: status.retry.attempt ?? (previous?.retry.attempt ?? 0) + 1,
-                        maxAttempts: status.retry.maxAttempts ?? previous?.retry.maxAttempts ?? null,
+                        maxAttempts:
+                          status.retry.maxAttempts ?? previous?.retry.maxAttempts ?? null,
                         retryDelayMs: status.retry.delayMs ?? null,
                       },
                       startedAt: previous?.startedAt ?? (yield* DateTime.now),
@@ -11438,7 +11437,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 runtime,
                 context.nativeThreadId,
                 text,
-                supportsImagePrompts ? yield* imageAttachmentBlocks(turnInput.message.attachments) : [],
+                supportsImagePrompts
+                  ? yield* imageAttachmentBlocks(turnInput.message.attachments)
+                  : [],
               );
               if (
                 steerOutcome !== undefined &&

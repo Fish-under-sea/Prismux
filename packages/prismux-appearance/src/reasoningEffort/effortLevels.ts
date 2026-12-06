@@ -14,9 +14,9 @@ import {
   normalizeReasoningRunnerSizePercent,
   REASONING_RUNNER_SIZE_LIMITS,
   type ReasoningModelFamily,
-} from './modelThemeMeta.js';
+} from "./modelThemeMeta.js";
 
-export type ReasoningEffortLocale = 'zh' | 'en';
+export type ReasoningEffortLocale = "zh" | "en";
 
 export interface ReasoningEffortOption {
   /** Canonical effort identifier passed through to backend / provider options (e.g. "low", "high", "xhigh", "max", "ultracode"). */
@@ -38,33 +38,33 @@ export interface NormalizedReasoningEffortOption {
 
 /** Canonical English effort-level labels shared across slider stops, badges, composer triggers & settings. */
 export const CANONICAL_EFFORT_LABELS: Readonly<Record<string, string>> = {
-  off: 'Off',
-  none: 'None',
-  minimal: 'Minimal',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'XHigh',
-  extra_high: 'XHigh',
-  'extra-high': 'XHigh',
-  'extra high': 'XHigh',
-  max: 'Max',
-  ultracode: 'Ultracode',
-  ultrathink: 'Ultrathink',
-  extreme: 'Extreme',
-  auto: 'Auto',
+  off: "Off",
+  none: "None",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "XHigh",
+  extra_high: "XHigh",
+  "extra-high": "XHigh",
+  "extra high": "XHigh",
+  max: "Max",
+  ultracode: "Ultracode",
+  ultrathink: "Ultrathink",
+  extreme: "Extreme",
+  auto: "Auto",
 };
 
 const FAMILY_DEFAULT_LEVEL_VALUES: Readonly<Record<ReasoningModelFamily, readonly string[]>> = {
-  claude: ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
-  openai: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
-  gemini: ['off', 'low', 'medium', 'high', 'max'],
-  grok: ['off', 'low', 'medium', 'high', 'max'],
-  deepseek: ['off', 'low', 'medium', 'high', 'max'],
-  kimi: ['off', 'low', 'medium', 'high', 'max'],
-  glm: ['off', 'low', 'medium', 'high', 'max'],
-  qwen: ['off', 'low', 'medium', 'high', 'max'],
-  minimax: ['off', 'low', 'medium', 'high', 'max'],
+  claude: ["low", "medium", "high", "xhigh", "max", "ultracode"],
+  openai: ["minimal", "low", "medium", "high", "xhigh", "max"],
+  gemini: ["off", "low", "medium", "high", "max"],
+  grok: ["off", "low", "medium", "high", "max"],
+  deepseek: ["off", "low", "medium", "high", "max"],
+  kimi: ["off", "low", "medium", "high", "max"],
+  glm: ["off", "low", "medium", "high", "max"],
+  qwen: ["off", "low", "medium", "high", "max"],
+  minimax: ["off", "low", "medium", "high", "max"],
 };
 
 function capitalizeToken(raw: string): string {
@@ -90,7 +90,7 @@ export function formatEffortLabel(level: string): string {
 /** Return canonical English display label for an effort value regardless of UI locale. */
 export function formatReasoningEffortLabel(
   value: string,
-  _locale: ReasoningEffortLocale = 'en',
+  _locale: ReasoningEffortLocale = "en",
 ): string {
   return formatEffortLabel(value);
 }
@@ -98,7 +98,7 @@ export function formatReasoningEffortLabel(
 /** Return canonical English short pill label for an effort value regardless of UI locale. */
 export function formatReasoningEffortShortLabel(
   value: string,
-  _locale: ReasoningEffortLocale = 'en',
+  _locale: ReasoningEffortLocale = "en",
 ): string {
   return formatEffortLabel(value);
 }
@@ -106,7 +106,7 @@ export function formatReasoningEffortShortLabel(
 /** Return the default discrete effort stops for a recognized model family. */
 export function getEffortPresetForFamily(
   family: ReasoningModelFamily,
-  locale: ReasoningEffortLocale = 'zh',
+  locale: ReasoningEffortLocale = "zh",
 ): readonly NormalizedReasoningEffortOption[] {
   const values = FAMILY_DEFAULT_LEVEL_VALUES[family] ?? FAMILY_DEFAULT_LEVEL_VALUES.deepseek;
   return values.map((value) => ({
@@ -167,43 +167,43 @@ export function getReasoningEffortThumbInsetPx(options?: {
 }
 
 const PHANTOM_EFFORT_VALUES = new Set([
-  '',
-  '_t3/empty',
-  'default',
-  't3:default',
-  'provider_default',
-  'provider-default',
-  'providerdefault',
-  'provider default',
-  'model_default',
-  'model-default',
-  'modeldefault',
-  'model default',
-  'system_default',
-  'system-default',
-  'systemdefault',
-  'system default',
-  'agent_default',
-  'agent-default',
-  'agentdefault',
-  'agent default',
-  'unset',
-  'inherit',
+  "",
+  "_t3/empty",
+  "default",
+  "t3:default",
+  "provider_default",
+  "provider-default",
+  "providerdefault",
+  "provider default",
+  "model_default",
+  "model-default",
+  "modeldefault",
+  "model default",
+  "system_default",
+  "system-default",
+  "systemdefault",
+  "system default",
+  "agent_default",
+  "agent-default",
+  "agentdefault",
+  "agent default",
+  "unset",
+  "inherit",
 ]);
 
 const PHANTOM_EFFORT_LABELS = new Set([
-  '',
-  'default',
-  'provider default',
-  'model default',
-  'system default',
-  'agent default',
-  'use default',
-  'use provider default',
-  '默认',
-  '提供商默认',
-  '模型默认',
-  '系统默认',
+  "",
+  "default",
+  "provider default",
+  "model default",
+  "system default",
+  "agent default",
+  "use default",
+  "use provider default",
+  "默认",
+  "提供商默认",
+  "模型默认",
+  "系统默认",
 ]);
 
 /**
@@ -219,11 +219,11 @@ export function isPhantomReasoningEffortOption(
   if (PHANTOM_EFFORT_VALUES.has(normalizedValue)) {
     return true;
   }
-  if (typeof label === 'string') {
+  if (typeof label === "string") {
     const normalizedLabel = label
       .trim()
       .toLowerCase()
-      .replace(/[\s_-]+/gu, ' ');
+      .replace(/[\s_-]+/gu, " ");
     if (
       PHANTOM_EFFORT_LABELS.has(normalizedLabel) ||
       /^provider default(?:\s*\(|$)/u.test(normalizedLabel)
@@ -242,7 +242,7 @@ export function isPhantomReasoningEffortOption(
 export function normalizeReasoningEffortOptions(
   options: readonly (string | ReasoningEffortOption)[] | undefined,
   family: ReasoningModelFamily,
-  locale: ReasoningEffortLocale = 'zh',
+  locale: ReasoningEffortLocale = "zh",
 ): readonly NormalizedReasoningEffortOption[] {
   if (!options || options.length === 0) {
     return getEffortPresetForFamily(family, locale);
@@ -250,7 +250,7 @@ export function normalizeReasoningEffortOptions(
   const seen = new Set<string>();
   const out: NormalizedReasoningEffortOption[] = [];
   for (const item of options) {
-    if (typeof item === 'string') {
+    if (typeof item === "string") {
       const value = item.trim();
       if (!value || seen.has(value)) continue;
       seen.add(value);
@@ -285,16 +285,16 @@ export function resolveEffortStopIndex(
   value: string | null | undefined,
 ): number {
   if (stops.length === 0) return 0;
-  if (typeof value === 'string' && value.trim().length > 0) {
+  if (typeof value === "string" && value.trim().length > 0) {
     const exact = stops.findIndex((s) => s.value === value);
     if (exact >= 0) return exact;
     const lowered = value.trim().toLowerCase();
     const ci = stops.findIndex((s) => s.value.toLowerCase() === lowered);
     if (ci >= 0) return ci;
   }
-  const mediumIdx = stops.findIndex((s) => s.value.toLowerCase() === 'medium');
+  const mediumIdx = stops.findIndex((s) => s.value.toLowerCase() === "medium");
   if (mediumIdx >= 0) return mediumIdx;
-  const highIdx = stops.findIndex((s) => s.value.toLowerCase() === 'high');
+  const highIdx = stops.findIndex((s) => s.value.toLowerCase() === "high");
   if (highIdx >= 0) return highIdx;
   return Math.floor((stops.length - 1) / 2);
 }

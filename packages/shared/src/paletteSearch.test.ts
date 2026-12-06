@@ -472,7 +472,10 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
       pullRequests: [
         {
           number: 22889,
-          references: ["Fish-under-sea/Prismux#22889", "https://github.com/Fish-under-sea/Prismux/pull/22889"],
+          references: [
+            "Fish-under-sea/Prismux#22889",
+            "https://github.com/Fish-under-sea/Prismux/pull/22889",
+          ],
         },
       ],
     });

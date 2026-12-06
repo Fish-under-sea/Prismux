@@ -29,7 +29,11 @@ import * as EffectAcpErrors from "@prismux/effect-acp/errors";
 import type * as EffectAcpSchema from "@prismux/effect-acp/compat";
 import * as EffectAcpProtocol from "@prismux/effect-acp/protocol";
 import { resolveSpawnCommand } from "@prismux/core-shared/shell";
-import { AgentScope, AgentScopeThreadId, RAISE_OOM_SCORE_LINE } from "@prismux/core-shared/AgentScope";
+import {
+  AgentScope,
+  AgentScopeThreadId,
+  RAISE_OOM_SCORE_LINE,
+} from "@prismux/core-shared/AgentScope";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 
 import { signalProcessGroup } from "@prismux/provider-core/server/processGroup";
@@ -1436,10 +1440,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       if (yield* Ref.get(stoppingRef)) return;
       if (Option.isSome(yield* Ref.get(terminationErrorRef))) return;
       yield* recordTermination(exitError);
-      yield* Scope.close(runtimeScope, Exit.fail(exitError)).pipe(
-        Effect.forkDetach,
-        Effect.asVoid,
-      );
+      yield* Scope.close(runtimeScope, Exit.fail(exitError)).pipe(Effect.forkDetach, Effect.asVoid);
     });
   yield* child.exitCode.pipe(
     Effect.matchEffect({
@@ -1894,7 +1895,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       meta !== null &&
       typeof meta === "object" &&
       !Array.isArray(meta) &&
-      (meta as { readonly prismuxSessionLoadReady?: unknown }).prismuxSessionLoadReady === "replay_idle";
+      (meta as { readonly prismuxSessionLoadReady?: unknown }).prismuxSessionLoadReady ===
+        "replay_idle";
     const extractedModelConfigId = extractModelConfigId(sessionSetupResult);
     const nextModelConfigId =
       extractedModelConfigId ?? (syntheticReplayIdle ? current.modelConfigId : undefined);

@@ -48,9 +48,7 @@ export function SectionHead({
 
   return (
     <div
-      className={
-        "pmx-wp-section-head" + (collapsible ? " pmx-wp-section-head--toggle" : "")
-      }
+      className={"pmx-wp-section-head" + (collapsible ? " pmx-wp-section-head--toggle" : "")}
       role={collapsible ? "button" : undefined}
       tabIndex={collapsible ? 0 : undefined}
       aria-expanded={collapsible ? Boolean(open) : undefined}
@@ -75,10 +73,7 @@ export function SectionHead({
         </button>
       ) : null}
       {collapsible ? (
-        <span
-          className={"pmx-wp-section-caret" + (open ? " is-open" : "")}
-          aria-hidden="true"
-        >
+        <span className={"pmx-wp-section-caret" + (open ? " is-open" : "")} aria-hidden="true">
           ▾
         </span>
       ) : null}
@@ -124,11 +119,7 @@ export function SliderRow({
       className={"pmx-wp-slider-row" + (disabled ? " pmx-wp-ctl--disabled" : "")}
       title={tooltip}
     >
-      <span
-        className="pmx-wp-label"
-        onDoubleClick={onLabelDoubleClick}
-        title={tooltip}
-      >
+      <span className="pmx-wp-label" onDoubleClick={onLabelDoubleClick} title={tooltip}>
         {label}
       </span>
       <input
@@ -166,7 +157,7 @@ export function SliderRow({
             {unit ? <span className="pmx-wp-value-unit">{unit}</span> : null}
           </>
         ) : (
-          displayValue ?? `${safeVal}${unit}`
+          (displayValue ?? `${safeVal}${unit}`)
         )}
       </span>
     </div>
@@ -191,10 +182,7 @@ export function SwitchRow({
   disabled = false,
 }: SwitchRowProps) {
   return (
-    <div
-      className={"pmx-wp-ctl" + (disabled ? " pmx-wp-ctl--disabled" : "")}
-      title={tooltip}
-    >
+    <div className={"pmx-wp-ctl" + (disabled ? " pmx-wp-ctl--disabled" : "")} title={tooltip}>
       <CtlText label={label} hint={hint} tooltip={tooltip} />
       <label className="pmx-wp-switch">
         <input
@@ -246,9 +234,7 @@ export function SwatchRow({
 
   return (
     <div
-      className={
-        "pmx-wp-ctl pmx-wp-ctl--wrap" + (disabled ? " pmx-wp-ctl--disabled" : "")
-      }
+      className={"pmx-wp-ctl pmx-wp-ctl--wrap" + (disabled ? " pmx-wp-ctl--disabled" : "")}
       title={tooltip}
     >
       <CtlText label={label} hint={hint} tooltip={tooltip} />
@@ -257,8 +243,7 @@ export function SwatchRow({
           <button
             type="button"
             className={
-              "pmx-wp-swatch pmx-wp-swatch--auto" +
-              (value === "" ? " pmx-wp-swatch--active" : "")
+              "pmx-wp-swatch pmx-wp-swatch--auto" + (value === "" ? " pmx-wp-swatch--active" : "")
             }
             disabled={disabled}
             title={autoTitle ?? autoLabel}
@@ -327,11 +312,7 @@ export function ConfirmRow({
   return (
     <div className="pmx-wp-confirm-row" role="alert">
       <span className="pmx-wp-hint">{prompt}</span>
-      <button
-        type="button"
-        className="pmx-wp-btn pmx-wp-btn--danger"
-        onClick={onConfirm}
-      >
+      <button type="button" className="pmx-wp-btn pmx-wp-btn--danger" onClick={onConfirm}>
         {confirmLabel}
       </button>
       <button type="button" className="pmx-wp-btn" onClick={onCancel}>
@@ -348,12 +329,7 @@ export interface VinylRecordProps {
   size?: "sm" | "lg";
 }
 
-export function VinylRecord({
-  cover,
-  title,
-  playing,
-  size = "lg",
-}: VinylRecordProps) {
+export function VinylRecord({ cover, title, playing, size = "lg" }: VinylRecordProps) {
   return (
     <div
       className={
@@ -365,11 +341,7 @@ export function VinylRecord({
       aria-hidden="true"
     >
       <div className="pmx-wp-vinyl__cover">
-        {cover ? (
-          <img src={cover} alt="" />
-        ) : (
-          <span className="pmx-wp-vinyl__empty">♪</span>
-        )}
+        {cover ? <img src={cover} alt="" /> : <span className="pmx-wp-vinyl__empty">♪</span>}
       </div>
       <div className="pmx-wp-vinyl__hole" />
     </div>

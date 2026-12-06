@@ -138,7 +138,9 @@ export function formatThinkingGifStatsSummary(stats: {
  * Encodes raw bytes to standard base64 in both browser and Node.js runtimes.
  */
 export function bytesToBase64(bytes: Uint8Array): string {
-  const globalBuf = (globalThis as { Buffer?: { from: (arr: Uint8Array) => { toString: (enc: string) => string } } }).Buffer;
+  const globalBuf = (
+    globalThis as { Buffer?: { from: (arr: Uint8Array) => { toString: (enc: string) => string } } }
+  ).Buffer;
   if (globalBuf && typeof globalBuf.from === "function") {
     return globalBuf.from(bytes).toString("base64");
   }
@@ -157,7 +159,8 @@ export function bytesToBase64(bytes: Uint8Array): string {
 export function base64ToBytes(rawBase64: string): Uint8Array {
   const commaIdx = rawBase64.indexOf(",");
   const clean = (commaIdx >= 0 ? rawBase64.slice(commaIdx + 1) : rawBase64).trim();
-  const globalBuf = (globalThis as { Buffer?: { from: (str: string, enc: string) => Uint8Array } }).Buffer;
+  const globalBuf = (globalThis as { Buffer?: { from: (str: string, enc: string) => Uint8Array } })
+    .Buffer;
   if (globalBuf && typeof globalBuf.from === "function") {
     const buf = globalBuf.from(clean, "base64");
     return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -221,7 +224,11 @@ export function validateGifInput(
   return { version: header, width, height };
 }
 
-function decodeGifLzw(minCodeSize: number, subBlockData: Uint8Array, expectedPixels: number): Uint8Array {
+function decodeGifLzw(
+  minCodeSize: number,
+  subBlockData: Uint8Array,
+  expectedPixels: number,
+): Uint8Array {
   const output = new Uint8Array(expectedPixels);
   if (minCodeSize < 2 || minCodeSize > 8 || expectedPixels <= 0) {
     return output;
@@ -316,7 +323,7 @@ function decodeGifLzw(minCodeSize: number, subBlockData: Uint8Array, expectedPix
       prefix[nextCode] = oldCode;
       suffix[nextCode] = firstChar;
       nextCode += 1;
-      if (nextCode === (1 << codeSize) && codeSize < 12) {
+      if (nextCode === 1 << codeSize && codeSize < 12) {
         codeSize += 1;
         codeMask = (1 << codeSize) - 1;
       }
@@ -347,7 +354,10 @@ function deinterlaceIndices(indices: Uint8Array, width: number, height: number):
   return out;
 }
 
-function readSubBlocks(bytes: Uint8Array, startPos: number): { readonly data: Uint8Array; readonly nextPos: number } {
+function readSubBlocks(
+  bytes: Uint8Array,
+  startPos: number,
+): { readonly data: Uint8Array; readonly nextPos: number } {
   let pos = startPos;
   let totalLen = 0;
   const ranges: Array<{ start: number; end: number }> = [];
@@ -393,10 +403,11 @@ export function decodeGifFrames(
   },
 ): DecodedGif {
   const bytes = toUint8Array(rawInput);
-  const { version, width: logicalWidth, height: logicalHeight } = validateGifInput(
-    bytes,
-    options?.maxUploadBytes ?? THINKING_GIF_MAX_UPLOAD_BYTES,
-  );
+  const {
+    version,
+    width: logicalWidth,
+    height: logicalHeight,
+  } = validateGifInput(bytes, options?.maxUploadBytes ?? THINKING_GIF_MAX_UPLOAD_BYTES);
 
   const lsdPacked = bytes[10] ?? 0;
   const hasGct = (lsdPacked & 0x80) !== 0;
@@ -607,7 +618,12 @@ function smartTrimFrames(
   frames: readonly DecodedGifFrame[],
   width: number,
   height: number,
-): { readonly frames: DecodedGifFrame[]; readonly width: number; readonly height: number; readonly trimmed: boolean } {
+): {
+  readonly frames: DecodedGifFrame[];
+  readonly width: number;
+  readonly height: number;
+  readonly trimmed: boolean;
+} {
   let minX = width;
   let minY = height;
   let maxX = -1;
@@ -768,7 +784,11 @@ function resampleRgbaPremultiplied(
   return dst;
 }
 
-function areFramesNearlyIdentical(a: Uint8ClampedArray, b: Uint8ClampedArray, pixelCount: number): boolean {
+function areFramesNearlyIdentical(
+  a: Uint8ClampedArray,
+  b: Uint8ClampedArray,
+  pixelCount: number,
+): boolean {
   const maxDiffPixels = Math.floor(pixelCount * 0.0015);
   let diffPixels = 0;
 
@@ -835,7 +855,12 @@ function optimizeFrameTimeline(
       targetIntervalMs = Math.max(targetIntervalMs, totalDurationMs / maxFrames);
     }
 
-    const throttled: Array<{ width: number; height: number; rgba: Uint8ClampedArray; delayMs: number }> = [];
+    const throttled: Array<{
+      width: number;
+      height: number;
+      rgba: Uint8ClampedArray;
+      delayMs: number;
+    }> = [];
     let i = 0;
     while (i < working.length) {
       const head = working[i]!;
@@ -1077,7 +1102,8 @@ function quantizeFramesMedianCut(
   }
 
   // Exact lookup for lossless palettes, plus 5-bit perceptual nearest-neighbor cache for quantized palettes
-  const exactMap = !exactOverflow && exactColorSet.size <= maxOpaqueColors ? new Map<number, number>() : null;
+  const exactMap =
+    !exactOverflow && exactColorSet.size <= maxOpaqueColors ? new Map<number, number>() : null;
   if (exactMap) {
     for (let i = 0; i < opaqueRgb.length; i++) {
       const rgb = opaqueRgb[i]!;
@@ -1269,7 +1295,7 @@ function writeGifLzwSubBlocks(writer: ByteWriter, indices: Uint8Array, minCodeSi
           keys[slot] = key;
           vals[slot] = nextCode;
           // Increase code width when nextCode exceeds current max code representable in codeSize
-          if (nextCode === (1 << codeSize) && codeSize < 12) {
+          if (nextCode === 1 << codeSize && codeSize < 12) {
             codeSize += 1;
           }
           nextCode += 1;
@@ -1281,7 +1307,7 @@ function writeGifLzwSubBlocks(writer: ByteWriter, indices: Uint8Array, minCodeSi
       }
     }
     emitCode(prefix);
-    if (nextCode === (1 << codeSize) && codeSize < 12) {
+    if (nextCode === 1 << codeSize && codeSize < 12) {
       codeSize += 1;
     }
   }
@@ -1319,7 +1345,7 @@ function encodeQuantizedGif89a(
   const { palette, paletteCount, transparentIndex, frames } = quantized;
 
   let colorTableExp = 1;
-  while ((1 << colorTableExp) < paletteCount && colorTableExp < 8) {
+  while (1 << colorTableExp < paletteCount && colorTableExp < 8) {
     colorTableExp += 1;
   }
   const gctSize = 1 << colorTableExp;
@@ -1423,7 +1449,9 @@ function encodeQuantizedGif89a(
         top = 0;
         subW = 1;
         subH = 1;
-        subIndices = new Uint8Array([transparentIndex >= 0 ? transparentIndex : (frame.indices[0] ?? 0)]);
+        subIndices = new Uint8Array([
+          transparentIndex >= 0 ? transparentIndex : (frame.indices[0] ?? 0),
+        ]);
       }
     }
 
@@ -1650,7 +1678,10 @@ export function optimizeThinkingGif(
   ];
 
   // Cache resampled + timeline-optimized frames by `(width, height, maxFrames)` to avoid repeated work
-  const resizedCache = new Map<string, { readonly frames: DecodedGifFrame[]; readonly width: number; readonly height: number }>();
+  const resizedCache = new Map<
+    string,
+    { readonly frames: DecodedGifFrame[]; readonly width: number; readonly height: number }
+  >();
 
   const getPreparedFrames = (passMaxSquare: number, passMaxWide: number, passMaxFrames: number) => {
     const dims = computeOptimalThinkingGifDimensions(

@@ -1,11 +1,6 @@
-export const NETWORK_ROUTE_PREFERENCES = [
-  "auto",
-  "domestic",
-  "global"
-] as const;
+export const NETWORK_ROUTE_PREFERENCES = ["auto", "domestic", "global"] as const;
 
-export type NetworkRoutePreference =
-  (typeof NETWORK_ROUTE_PREFERENCES)[number];
+export type NetworkRoutePreference = (typeof NETWORK_ROUTE_PREFERENCES)[number];
 
 export const UPDATE_SOURCE_IDS = ["github", "gitee"] as const;
 
@@ -82,7 +77,7 @@ export const DEFAULT_UPDATE_POLICY: UpdatePolicyConfig = {
   customGhProxyPrefix: "",
   pluginRegistryOverride: "auto",
   timeoutMs: 15_000,
-  autoCheckEnabled: false
+  autoCheckEnabled: false,
 } as const;
 
 export const UPDATE_ENDPOINTS = {
@@ -95,7 +90,7 @@ export const UPDATE_ENDPOINTS = {
   giteeApiBase: "https://gitee.com/api/v5",
   giteeWebBase: "https://gitee.com",
   npmRegistry: "https://registry.npmjs.org",
-  npmMirrorRegistry: "https://registry.npmmirror.com"
+  npmMirrorRegistry: "https://registry.npmmirror.com",
 } as const;
 
 export interface SourceEndpointProbe {
@@ -222,7 +217,7 @@ export const DIAGNOSTIC_CATEGORIES = [
   "ai_providers",
   "simulators_media",
   "network_mirrors",
-  "dormant_engines"
+  "dormant_engines",
 ] as const;
 
 export type DiagnosticCategoryId = (typeof DIAGNOSTIC_CATEGORIES)[number];

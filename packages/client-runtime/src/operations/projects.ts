@@ -12,7 +12,11 @@ import type {
 } from "@prismux/core-contracts";
 import { SourceControlProviderKind } from "@prismux/core-contracts";
 import { cloneUrlRepositoryPath } from "@prismux/core-shared/cloneUrl";
-import { isAbsolutePath, isExplicitRelativePath, newProjectFolderName } from "@prismux/core-shared/path";
+import {
+  isAbsolutePath,
+  isExplicitRelativePath,
+  newProjectFolderName,
+} from "@prismux/core-shared/path";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";

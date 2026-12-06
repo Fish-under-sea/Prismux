@@ -122,7 +122,8 @@ export function BootSplashCard({
         <div className="pmx-boot-toggle-meta">
           <span className="pmx-boot-toggle-lbl">跳过星河开屏动画（回归极简开屏）</span>
           <span className="pmx-boot-toggle-note">
-            勾选后冷启动将回归最初的极简轻量开屏画面并瞬时进入工作台；关闭时呈现 5 秒高帧三棱镜星河演播（仍可随时点击下方按钮预览）。
+            勾选后冷启动将回归最初的极简轻量开屏画面并瞬时进入工作台；关闭时呈现 5
+            秒高帧三棱镜星河演播（仍可随时点击下方按钮预览）。
           </span>
         </div>
         <button

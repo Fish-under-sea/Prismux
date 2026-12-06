@@ -8,7 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  writeFileSync
+  writeFileSync,
 } from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -22,7 +22,7 @@ import type {
   InstalledPluginRecord,
   OfficialPluginCatalogEntry,
   PluginCredentialsHandle,
-  PluginManifest
+  PluginManifest,
 } from "@prismux/protocol";
 import {
   CORDIS_KERNEL_MILESTONE,
@@ -48,7 +48,7 @@ import {
   satisfiesSemverRange,
   searchCommunityPlugins,
   type CordisPluginContext,
-  type CordisPluginModule
+  type CordisPluginModule,
 } from "../index.js";
 
 function createTestUstarArchive(
@@ -58,7 +58,7 @@ function createTestUstarArchive(
     typeflag?: "0" | "1" | "2" | "5" | "x";
     linkname?: string;
     prefix?: string;
-  }>
+  }>,
 ): Buffer {
   const blocks: Buffer[] = [];
 
@@ -77,10 +77,7 @@ function createTestUstarArchive(
     Buffer.from("0000644\0", "ascii").copy(header, 100);
     Buffer.from("0000000\0", "ascii").copy(header, 108);
     Buffer.from("0000000\0", "ascii").copy(header, 116);
-    Buffer.from(`${size.toString(8).padStart(11, "0")}\0`, "ascii").copy(
-      header,
-      124
-    );
+    Buffer.from(`${size.toString(8).padStart(11, "0")}\0`, "ascii").copy(header, 124);
     Buffer.from("00000000000\0", "ascii").copy(header, 136);
     header.fill(0x20, 148, 156);
     header[156] = typeflag.charCodeAt(0);
@@ -97,10 +94,7 @@ function createTestUstarArchive(
     for (let i = 0; i < 512; i += 1) {
       checksum += header[i] ?? 0;
     }
-    Buffer.from(`${checksum.toString(8).padStart(6, "0")}\0 `, "ascii").copy(
-      header,
-      148
-    );
+    Buffer.from(`${checksum.toString(8).padStart(6, "0")}\0 `, "ascii").copy(header, 148);
 
     blocks.push(header);
     if (size > 0) {
@@ -129,9 +123,7 @@ function createPaxRecord(key: string, value: string): Buffer {
   }
 }
 
-function createGzipTestTarball(
-  entries: Parameters<typeof createTestUstarArchive>[0]
-): Buffer {
+function createGzipTestTarball(entries: Parameters<typeof createTestUstarArchive>[0]): Buffer {
   const tar = createTestUstarArchive(entries);
   const gz = gzipSync(tar);
   assert.equal(Buffer.compare(gunzipSync(gz), tar), 0);
@@ -139,7 +131,7 @@ function createGzipTestTarball(
 }
 
 async function startHttpServer(
-  handler: http.RequestListener
+  handler: http.RequestListener,
 ): Promise<{ server: http.Server; baseUrl: string }> {
   const server = http.createServer(handler);
   await new Promise<void>((resolvePromise) => {
@@ -148,7 +140,7 @@ async function startHttpServer(
   const addr = server.address() as AddressInfo;
   return {
     server,
-    baseUrl: `http://127.0.0.1:${addr.port}`
+    baseUrl: `http://127.0.0.1:${addr.port}`,
   };
 }
 
@@ -181,7 +173,7 @@ test("SemVer 2.0 parsing, prerelease precedence, ranges, and top-level engines.p
     "1.0.0-beta.2",
     "1.0.0-beta.11",
     "1.0.0-rc.1",
-    "1.0.0"
+    "1.0.0",
   ];
   for (let i = 0; i < ordered.length - 1; i += 1) {
     assert.equal(compareSemver(ordered[i]!, ordered[i + 1]!), -1);
@@ -218,7 +210,7 @@ test("SemVer 2.0 parsing, prerelease precedence, ranges, and top-level engines.p
   // Top-level engines.prismux check
   assert.equal(
     checkTopLevelEngineCompatibility({ prismux: ">=0.1.0 <2.0.0" }, "0.1.0").compatible,
-    true
+    true,
   );
 
   const incompatible = checkTopLevelEngineCompatibility({ prismux: "^2.0.0" }, "0.1.0");
@@ -234,8 +226,8 @@ test("SemVer 2.0 parsing, prerelease precedence, ranges, and top-level engines.p
     version: "1.0.0",
     peerDependencies: {
       prismux: ">=0.1.0 <2.0.0",
-      "@prismux/protocol": "^0.1.0"
-    }
+      "@prismux/protocol": "^0.1.0",
+    },
   };
   const peerRejected = checkPackageEngineCompatibility(peerOnlyPkg, "0.1.0");
   assert.equal(peerRejected.compatible, false);
@@ -244,7 +236,7 @@ test("SemVer 2.0 parsing, prerelease precedence, ranges, and top-level engines.p
   // Even forcing peerDependencies into checkTopLevelEngineCompatibility fails
   const forcedRejected = checkTopLevelEngineCompatibility(
     { peerDependencies: { prismux: "*" } } as unknown as { prismux?: string },
-    "0.1.0"
+    "0.1.0",
   );
   assert.equal(forcedRejected.compatible, false);
 });
@@ -272,7 +264,7 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
   try {
     const credStore = new EncryptedPluginCredentialStore({
       dataDir: credDir,
-      masterKey: "unit-test-master-key-32-bytes-ok"
+      masterKey: "unit-test-master-key-32-bytes-ok",
     });
 
     const daemonHost = new CordisPluginHost("daemon");
@@ -284,7 +276,7 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
       version: "1.0.0",
       realms: ["daemon", "ui"],
       permissions: ["hooks:subscribe", "ui:panel"],
-      modelVisible: false
+      modelVisible: false,
     };
 
     const daemonRecord: InstalledPluginRecord = {
@@ -293,7 +285,7 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
       distribution: "managed",
       enabled: true,
       installPath: join(credDir, "plugins", "dual-sample"),
-      installedAt: Date.now()
+      installedAt: Date.now(),
     };
 
     const dualModule: CordisPluginModule = {
@@ -304,7 +296,7 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
           ctx.onHook?.("PreToolUse", () => ({
             decision: "allow",
             exitCode: 0,
-            feedback: "ok"
+            feedback: "ok",
           }));
           ctx.setInterval(() => undefined, 60_000);
           ctx.effect(() => {
@@ -318,7 +310,7 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
             cleanupLog.push("ui-effect");
           });
         }
-      }
+      },
     };
 
     const handle = credStore.openForPlugin("dual-sample");
@@ -342,22 +334,19 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
       sessionId: "s1",
       threadId: "t1",
       permissionMode: "auto",
-      timestamp: Date.now()
+      timestamp: Date.now(),
     });
     assert.equal(hookOutcomes.length, 1);
     assert.equal(hookOutcomes[0]?.decision, "allow");
 
     // Managed single-write lock forbids in-app self-update
-    assert.throws(
-      () => assertPluginSelfUpdateAllowed(daemonRecord),
-      ManagedPluginSelfUpdateError
-    );
+    assert.throws(() => assertPluginSelfUpdateAllowed(daemonRecord), ManagedPluginSelfUpdateError);
     assert.throws(
       () => daemonHost.assertSelfUpdateAllowed("dual-sample"),
-      ManagedPluginSelfUpdateError
+      ManagedPluginSelfUpdateError,
     );
     assert.doesNotThrow(() =>
-      assertPluginSelfUpdateAllowed({ ...daemonRecord, distribution: "local" })
+      assertPluginSelfUpdateAllowed({ ...daemonRecord, distribution: "local" }),
     );
 
     // Unmount daemon & uninstall ui -> ZERO residual resources
@@ -368,18 +357,22 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
       panels: 0,
       styles: 0,
       timers: 0,
-      effects: 0
+      effects: 0,
     });
-    assert.deepEqual(
-      daemonHost.getActiveResourceCountsForPlugin("dual-sample"),
-      { routes: 0, hooks: 0, panels: 0, styles: 0, timers: 0, effects: 0 }
-    );
+    assert.deepEqual(daemonHost.getActiveResourceCountsForPlugin("dual-sample"), {
+      routes: 0,
+      hooks: 0,
+      panels: 0,
+      styles: 0,
+      timers: 0,
+      effects: 0,
+    });
     const afterUnmountHooks = await daemonHost.dispatchHook({
       event: "PreToolUse",
       sessionId: "s1",
       threadId: "t1",
       permissionMode: "auto",
-      timestamp: Date.now()
+      timestamp: Date.now(),
     });
     assert.equal(afterUnmountHooks.length, 0);
 
@@ -390,7 +383,7 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
       panels: 0,
       styles: 0,
       timers: 0,
-      effects: 0
+      effects: 0,
     });
     assert.equal(uiHost.listInstalled().length, 0);
     assert.deepEqual(cleanupLog, ["daemon-effect", "ui-effect"]);
@@ -402,7 +395,7 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
       version: "0.1.0",
       realms: ["daemon"],
       permissions: ["hooks:subscribe"],
-      modelVisible: false
+      modelVisible: false,
     };
     const flakyRecord: InstalledPluginRecord = {
       manifest: flakyManifest,
@@ -410,7 +403,7 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
       distribution: "managed",
       enabled: true,
       installPath: join(credDir, "plugins", "flaky-plugin"),
-      installedAt: Date.now()
+      installedAt: Date.now(),
     };
 
     await assert.rejects(
@@ -430,11 +423,11 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
                 rollbackOrder.push("second");
               });
               throw new Error("Simulated mid-apply failure");
-            }
+            },
           } as CordisPluginModule,
-          credStore.openForPlugin("flaky-plugin")
+          credStore.openForPlugin("flaky-plugin"),
         ),
-      /Simulated mid-apply failure/
+      /Simulated mid-apply failure/,
     );
 
     assert.deepEqual(rollbackOrder, ["second", "first"]);
@@ -444,7 +437,7 @@ test("CordisPluginHost dual-realm lifecycle: zero residual resources, LIFO rollb
       panels: 0,
       styles: 0,
       timers: 0,
-      effects: 0
+      effects: 0,
     });
     assert.equal(daemonHost.isMounted("flaky-plugin"), false);
   } finally {
@@ -464,8 +457,8 @@ test("CordisStreamingInstaller Track 1: official .wb-plugin SHA-256 verification
         content: JSON.stringify({
           name: "@prismux/plugin-demo-official",
           version: "0.2.0",
-          engines: { prismux: ">=0.1.0 <2.0.0" }
-        })
+          engines: { prismux: ">=0.1.0 <2.0.0" },
+        }),
       },
       {
         path: "plugin.manifest.json",
@@ -474,13 +467,13 @@ test("CordisStreamingInstaller Track 1: official .wb-plugin SHA-256 verification
           version: "0.2.0",
           realms: ["daemon"],
           permissions: ["hooks:subscribe"],
-          modelVisible: false
-        })
+          modelVisible: false,
+        }),
       },
       {
         path: "dist/index.js",
-        content: "export function apply() {}\n"
-      }
+        content: "export function apply() {}\n",
+      },
     ]);
     const sha256 = createHash("sha256").update(archive).digest("hex");
 
@@ -501,16 +494,16 @@ test("CordisStreamingInstaller Track 1: official .wb-plugin SHA-256 verification
             modelVisible: false,
             sha256,
             bytes: archive.byteLength,
-            status: "verified"
-          }
-        ]
+            status: "verified",
+          },
+        ],
       }),
-      "utf8"
+      "utf8",
     );
 
     const installer = new CordisStreamingInstaller({
       pluginsDir,
-      hostVersion: "0.1.0"
+      hostVersion: "0.1.0",
     });
     const catalog = await installer.loadOfficialCatalog(catalogPath);
     const entry: OfficialPluginCatalogEntry = catalog.plugins[0]!;
@@ -520,7 +513,7 @@ test("CordisStreamingInstaller Track 1: official .wb-plugin SHA-256 verification
     tampered[tampered.length - 1] = (tampered[tampered.length - 1]! ^ 0xff) & 0xff;
     await assert.rejects(
       () => installer.installOfficialEntry(entry, tampered),
-      ChecksumMismatchError
+      ChecksumMismatchError,
     );
     assert.equal(existsSync(join(pluginsDir, "demo-official")), false);
 
@@ -529,10 +522,7 @@ test("CordisStreamingInstaller Track 1: official .wb-plugin SHA-256 verification
     assert.equal(installed.manifest.id, "demo-official");
     assert.equal(installed.distribution, "managed");
     assert.equal(installed.sha256, sha256);
-    assert.equal(
-      existsSync(join(pluginsDir, "demo-official", "dist", "index.js")),
-      true
-    );
+    assert.equal(existsSync(join(pluginsDir, "demo-official", "dist", "index.js")), true);
 
     const persisted = await installer.getInstalledRecord("demo-official");
     assert.equal(persisted?.distribution, "managed");
@@ -541,7 +531,7 @@ test("CordisStreamingInstaller Track 1: official .wb-plugin SHA-256 verification
     const __dirname = dirname(fileURLToPath(import.meta.url));
     const repoOfficialCatalogPath = resolve(
       __dirname,
-      "../../../../plugins-official/catalog/official.json"
+      "../../../../plugins-official/catalog/official.json",
     );
     const repoCatalog = await installer.loadOfficialCatalog(repoOfficialCatalogPath);
     assert.equal(repoCatalog.schemaVersion, 1);
@@ -569,9 +559,9 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
         scripts: {
           preinstall: `node -e "require('fs').writeFileSync(${JSON.stringify(markerPath)}, 'pre')"`,
           postinstall: `node -e "require('fs').writeFileSync(${JSON.stringify(markerPath)}, 'post')"`,
-          prepare: "echo should-not-run"
-        }
-      })
+          prepare: "echo should-not-run",
+        },
+      }),
     },
     {
       path: "package/plugin.manifest.json",
@@ -580,13 +570,13 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
         version: "1.1.0",
         realms: ["daemon", "ui"],
         permissions: ["network:outbound", "ui:panel"],
-        modelVisible: false
-      })
+        modelVisible: false,
+      }),
     },
     {
       path: "package/dist/index.js",
-      content: "export const ok = true;\n"
-    }
+      content: "export const ok = true;\n",
+    },
   ]);
 
   // 2) Tar-Slip archive attempting `../escape.txt`
@@ -596,13 +586,13 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
       content: JSON.stringify({
         name: "prismux-plugin-evil",
         version: "1.0.0",
-        engines: { prismux: ">=0.1.0 <2.0.0" }
-      })
+        engines: { prismux: ">=0.1.0 <2.0.0" },
+      }),
     },
     {
       path: "../escape.txt",
-      content: "escaped!"
-    }
+      content: "escaped!",
+    },
   ]);
 
   // 3) Symlink archive attempting symlink entry
@@ -612,14 +602,14 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
       content: JSON.stringify({
         name: "prismux-plugin-symlink",
         version: "1.0.0",
-        engines: { prismux: ">=0.1.0 <2.0.0" }
-      })
+        engines: { prismux: ">=0.1.0 <2.0.0" },
+      }),
     },
     {
       path: "package/link",
       typeflag: "2",
-      linkname: "/etc/passwd"
-    }
+      linkname: "/etc/passwd",
+    },
   ]);
 
   // 4) modelVisible: true plugin requiring explicit audit confirmation
@@ -629,8 +619,8 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
       content: JSON.stringify({
         name: "@thirdparty/prismux-plugin-tools",
         version: "1.0.0",
-        engines: { prismux: "^0.1.0" }
-      })
+        engines: { prismux: "^0.1.0" },
+      }),
     },
     {
       path: "package/plugin.manifest.json",
@@ -639,13 +629,13 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
         version: "1.0.0",
         realms: ["daemon"],
         permissions: ["hooks:intercept", "network:outbound"],
-        modelVisible: true
-      })
+        modelVisible: true,
+      }),
     },
     {
       path: "package/dist/index.js",
-      content: "export function apply() {}\n"
-    }
+      content: "export function apply() {}\n",
+    },
   ]);
 
   // 5) peerDependencies-only plugin (no top-level engines.prismux)
@@ -655,8 +645,8 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
       content: JSON.stringify({
         name: "prismux-plugin-peer-only",
         version: "1.0.0",
-        peerDependencies: { prismux: ">=0.1.0" }
-      })
+        peerDependencies: { prismux: ">=0.1.0" },
+      }),
     },
     {
       path: "package/plugin.manifest.json",
@@ -665,9 +655,9 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
         version: "1.0.0",
         realms: ["daemon"],
         permissions: ["hooks:subscribe"],
-        modelVisible: false
-      })
-    }
+        modelVisible: false,
+      }),
+    },
   ]);
 
   let primaryHits = 0;
@@ -683,13 +673,12 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
     fallbackHits += 1;
     const urlPath = req.url ?? "/";
 
-    const sri512 = (buf: Buffer) =>
-      `sha512-${createHash("sha512").update(buf).digest("base64")}`;
+    const sri512 = (buf: Buffer) => `sha512-${createHash("sha512").update(buf).digest("base64")}`;
     const sendPackument = (
       pkgName: string,
       version: string,
       tarballPath: string,
-      tarballBuf: Buffer
+      tarballBuf: Buffer,
     ) => {
       res.statusCode = 200;
       res.setHeader("content-type", "application/json");
@@ -702,11 +691,11 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
               version,
               dist: {
                 tarball: `${fallback.baseUrl}${tarballPath}`,
-                integrity: sri512(tarballBuf)
-              }
-            }
-          }
-        })
+                integrity: sri512(tarballBuf),
+              },
+            },
+          },
+        }),
       );
     };
 
@@ -742,7 +731,7 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
         "@thirdparty/prismux-plugin-tools",
         "1.0.0",
         "/tar/tools.tgz",
-        modelVisibleTarball
+        modelVisibleTarball,
       );
       return;
     }
@@ -771,7 +760,7 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
       hostVersion: "0.1.0",
       defaultRegistryUrl: primary.baseUrl,
       defaultFallbackRegistryUrl: fallback.baseUrl,
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     // 1. Primary 503 -> automatic fallback to npmmirror + postinstall NEVER executed
@@ -781,16 +770,16 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-community",
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      PermissionAuditRequiredError
+      PermissionAuditRequiredError,
     );
 
     const installed = await installer.installFromNpm({
       packageNameOrTarball: "prismux-plugin-community",
       ignoreScripts: true,
       distribution: "managed",
-      confirmedAudit: true
+      confirmedAudit: true,
     });
     assert.ok(primaryHits >= 1);
     assert.ok(fallbackHits >= 2);
@@ -798,17 +787,10 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
     assert.equal(installed.distribution, "managed");
     assert.equal(installed.manifest.id, "community-demo");
     assert.equal(existsSync(markerPath), false, "postinstall script MUST NEVER run");
-    assert.deepEqual(installed.ignoredInstallScripts, [
-      "preinstall",
-      "postinstall",
-      "prepare"
-    ]);
+    assert.deepEqual(installed.ignoredInstallScripts, ["preinstall", "postinstall", "prepare"]);
     assert.equal(installed.audit.severity, "warning");
     assert.equal(installed.audit.requiresExplicitConfirmation, true);
-    assert.equal(
-      existsSync(join(pluginsDir, "community-demo", "dist", "index.js")),
-      true
-    );
+    assert.equal(existsSync(join(pluginsDir, "community-demo", "dist", "index.js")), true);
 
     // 2. Tar-Slip `../escape.txt` MUST be rejected
     await assert.rejects(
@@ -816,9 +798,9 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-evil",
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      TarSecurityError
+      TarSecurityError,
     );
     assert.equal(existsSync(escapedTargetPath), false);
 
@@ -828,9 +810,9 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-symlink",
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      TarSecurityError
+      TarSecurityError,
     );
 
     // 4. peerDependencies-only package MUST be rejected
@@ -839,9 +821,9 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-peer-only",
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      EngineIncompatibleError
+      EngineIncompatibleError,
     );
 
     // 5. modelVisible: true without confirmedAudit MUST be rejected
@@ -850,7 +832,7 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
       version: "1.0.0",
       realms: ["daemon"],
       permissions: ["hooks:intercept", "network:outbound"],
-      modelVisible: true
+      modelVisible: true,
     });
     assert.equal(auditCard.severity, "warning");
     assert.equal(auditCard.requiresExplicitConfirmation, true);
@@ -861,9 +843,9 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
         installer.installFromNpm({
           packageNameOrTarball: "@thirdparty/prismux-plugin-tools",
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      PermissionAuditRequiredError
+      PermissionAuditRequiredError,
     );
     assert.equal(existsSync(join(pluginsDir, "thirdparty-tools")), false);
 
@@ -872,7 +854,7 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
       packageNameOrTarball: "@thirdparty/prismux-plugin-tools",
       ignoreScripts: true,
       distribution: "managed",
-      confirmedAudit: true
+      confirmedAudit: true,
     });
     assert.equal(confirmedInstall.manifest.id, "thirdparty-tools");
     assert.equal(confirmedInstall.distribution, "managed");
@@ -887,32 +869,29 @@ test("CordisStreamingInstaller Track 2: 503 npmmirror fallback, scriptless posti
 
     // 8. GitHub topic search (`prismux-plugin`)
     let requestedSearchUrl = "";
-    const communityList = await searchCommunityPlugins(
-      "prismux-plugin",
-      async (url) => {
-        requestedSearchUrl = url;
-        return {
-          ok: true,
-          status: 200,
-          async json() {
-            return {
-              items: [
-                {
-                  full_name: "community/prismux-plugin-awesome",
-                  name: "prismux-plugin-awesome",
-                  description: "Awesome plugin",
-                  html_url: "https://github.com/community/prismux-plugin-awesome",
-                  stargazers_count: 42,
-                  topics: ["prismux-plugin"],
-                  default_branch: "main",
-                  updated_at: "2026-11-22T00:00:00Z"
-                }
-              ]
-            };
-          }
-        };
-      }
-    );
+    const communityList = await searchCommunityPlugins("prismux-plugin", async (url) => {
+      requestedSearchUrl = url;
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            items: [
+              {
+                full_name: "community/prismux-plugin-awesome",
+                name: "prismux-plugin-awesome",
+                description: "Awesome plugin",
+                html_url: "https://github.com/community/prismux-plugin-awesome",
+                stargazers_count: 42,
+                topics: ["prismux-plugin"],
+                default_branch: "main",
+                updated_at: "2026-11-22T00:00:00Z",
+              },
+            ],
+          };
+        },
+      };
+    });
     assert.match(requestedSearchUrl, /topic%3Aprismux-plugin/);
     assert.equal(communityList.length, 1);
     assert.equal(communityList[0]?.name, "prismux-plugin-awesome");
@@ -937,8 +916,8 @@ test("CordisStreamingInstaller security edge cases: ustar prefix, PAX paths, sma
         content: JSON.stringify({
           name: "prismux-plugin-pax",
           version: "1.0.0",
-          engines: { prismux: ">=0.1.0 <2.0.0" }
-        })
+          engines: { prismux: ">=0.1.0 <2.0.0" },
+        }),
       },
       {
         path: "plugin.manifest.json",
@@ -948,25 +927,25 @@ test("CordisStreamingInstaller security edge cases: ustar prefix, PAX paths, sma
           version: "1.0.0",
           realms: ["ui"],
           permissions: ["ui:panel"],
-          modelVisible: false
-        })
+          modelVisible: false,
+        }),
       },
       {
         path: "PaxHeader/long",
         typeflag: "x",
-        content: createPaxRecord("path", `package/${longSubPath}`)
+        content: createPaxRecord("path", `package/${longSubPath}`),
       },
       {
         path: "placeholder",
-        content: "export const longPathOk = true;\n"
-      }
+        content: "export const longPathOk = true;\n",
+      },
     ]);
 
     const pkgEscapeTarball = createGzipTestTarball([
       {
         path: "package/../escape.txt",
-        content: "nope"
-      }
+        content: "nope",
+      },
     ]);
 
     const hardlinkTarball = createGzipTestTarball([
@@ -975,14 +954,14 @@ test("CordisStreamingInstaller security edge cases: ustar prefix, PAX paths, sma
         content: JSON.stringify({
           name: "prismux-plugin-hardlink",
           version: "1.0.0",
-          engines: { prismux: ">=0.1.0 <2.0.0" }
-        })
+          engines: { prismux: ">=0.1.0 <2.0.0" },
+        }),
       },
       {
         path: "package/hard",
         typeflag: "1",
-        linkname: "package/package.json"
-      }
+        linkname: "package/package.json",
+      },
     ]);
 
     // Reserve and immediately close a port so primary triggers real ECONNREFUSED network error
@@ -1004,11 +983,11 @@ test("CordisStreamingInstaller security edge cases: ustar prefix, PAX paths, sma
                 version: "1.0.0",
                 dist: {
                   tarball: "/tar/pax.tgz",
-                  integrity: `sha512-${createHash("sha512").update(paxTarball).digest("base64")}`
-                }
-              }
-            }
-          })
+                  integrity: `sha512-${createHash("sha512").update(paxTarball).digest("base64")}`,
+                },
+              },
+            },
+          }),
         );
         return;
       }
@@ -1054,10 +1033,10 @@ test("CordisStreamingInstaller security edge cases: ustar prefix, PAX paths, sma
                 stargazers_count: 7,
                 topics: ["prismux-plugin"],
                 default_branch: "main",
-                updated_at: "2026-11-22T01:00:00Z"
-              }
-            ]
-          })
+                updated_at: "2026-11-22T01:00:00Z",
+              },
+            ],
+          }),
         );
         return;
       }
@@ -1072,20 +1051,17 @@ test("CordisStreamingInstaller security edge cases: ustar prefix, PAX paths, sma
         defaultRegistryUrl: deadPrimaryUrl,
         defaultFallbackRegistryUrl: fallbackAndGithub.baseUrl,
         githubApiBaseUrl: fallbackAndGithub.baseUrl,
-        allowInsecureLoopbackForTesting: true
+        allowInsecureLoopbackForTesting: true,
       });
 
       const installed = await installer.installFromNpm({
         packageNameOrTarball: "prismux-plugin-pax",
         ignoreScripts: true,
-        distribution: "managed"
+        distribution: "managed",
       });
       assert.equal(installed.usedFallbackRegistry, true);
       assert.equal(installed.distribution, "managed");
-      assert.equal(
-        existsSync(join(pluginsDir, "pax-demo", longSubPath)),
-        true
-      );
+      assert.equal(existsSync(join(pluginsDir, "pax-demo", longSubPath)), true);
 
       await assert.rejects(
         () =>
@@ -1093,9 +1069,9 @@ test("CordisStreamingInstaller security edge cases: ustar prefix, PAX paths, sma
             packageNameOrTarball: `${fallbackAndGithub.baseUrl}/tar/pkg-escape.tgz`,
             expectedSha256: createHash("sha256").update(pkgEscapeTarball).digest("hex"),
             ignoreScripts: true,
-            distribution: "managed"
+            distribution: "managed",
           }),
-        TarSecurityError
+        TarSecurityError,
       );
 
       await assert.rejects(
@@ -1104,9 +1080,9 @@ test("CordisStreamingInstaller security edge cases: ustar prefix, PAX paths, sma
             packageNameOrTarball: `${fallbackAndGithub.baseUrl}/tar/hardlink.tgz`,
             expectedSha256: createHash("sha256").update(hardlinkTarball).digest("hex"),
             ignoreScripts: true,
-            distribution: "managed"
+            distribution: "managed",
           }),
-        TarSecurityError
+        TarSecurityError,
       );
 
       const viaHttp = await installer.searchCommunityPlugins("prismux-plugin");
@@ -1125,7 +1101,7 @@ test("EncryptedPluginCredentialStore: isolated <plugin-id>.enc, ChaCha20-Poly130
   try {
     const store = new EncryptedPluginCredentialStore({
       dataDir,
-      masterKey: "prismux-super-secret-master-key-material"
+      masterKey: "prismux-super-secret-master-key-material",
     });
 
     // Reject path traversal in pluginId
@@ -1140,7 +1116,7 @@ test("EncryptedPluginCredentialStore: isolated <plugin-id>.enc, ChaCha20-Poly130
     await Promise.all([
       handleA.set("apiKey", "alpha-secret-token-123"),
       handleA.set("endpoint", "https://alpha.local"),
-      handleB.set("apiKey", "beta-secret-token-999")
+      handleB.set("apiKey", "beta-secret-token-999"),
     ]);
 
     assert.equal(await handleA.get("apiKey"), "alpha-secret-token-123");
@@ -1163,10 +1139,7 @@ test("EncryptedPluginCredentialStore: isolated <plugin-id>.enc, ChaCha20-Poly130
     }
 
     // Physical cross-plugin isolation: plugin A key CANNOT decrypt plugin B file
-    assert.throws(
-      () => store.decryptRawForPlugin("plugin-alpha", rawB),
-      PluginCredentialError
-    );
+    assert.throws(() => store.decryptRawForPlugin("plugin-alpha", rawB), PluginCredentialError);
 
     // Even overwriting plugin-alpha.enc with plugin-beta.enc MUST fail authentication
     copyFileSync(fileB, fileA);
@@ -1198,28 +1171,28 @@ test("SemVer prerelease host compatibility: 0.1.2-preview.2 satisfies >=0.1.0-0 
   // Prerelease host evaluating standard plugin ranges
   assert.equal(
     checkTopLevelEngineCompatibility({ prismux: ">=0.1.0-0 <2.0.0" }, "0.1.2-preview.2").compatible,
-    true
+    true,
   );
   assert.equal(
     checkTopLevelEngineCompatibility({ prismux: ">=0.1.0 <2.0.0" }, "0.1.2-preview.2").compatible,
-    true
+    true,
   );
   assert.equal(
     checkTopLevelEngineCompatibility({ prismux: "^0.1.0" }, "0.1.2-preview.2").compatible,
-    true
+    true,
   );
   // Strict bounds still enforced on prerelease hosts
   assert.equal(
     checkTopLevelEngineCompatibility({ prismux: ">=0.1.0 <2.0.0" }, "0.1.0-preview.1").compatible,
-    false
+    false,
   );
   assert.equal(
     checkTopLevelEngineCompatibility({ prismux: ">=0.1.0 <2.0.0" }, "2.0.0-alpha.1").compatible,
-    false
+    false,
   );
   assert.equal(
     checkTopLevelEngineCompatibility({ prismux: "^2.0.0" }, "0.1.2-preview.2").compatible,
-    false
+    false,
   );
 });
 
@@ -1230,7 +1203,7 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
     const installer = new CordisStreamingInstaller({
       pluginsDir,
       hostVersion: "0.1.2-preview.2",
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     // 1. Deprecated official entry is strictly rejected
@@ -1244,11 +1217,11 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
       permissions: [],
       modelVisible: false,
       sha256: "0".repeat(64),
-      status: "deprecated"
+      status: "deprecated",
     };
     await assert.rejects(
       () => installer.installOfficialEntry(deprecatedEntry, Buffer.from("dummy")),
-      PluginDeprecatedError
+      PluginDeprecatedError,
     );
 
     // 2. Official npm wrapper tarball containing a nested `.wb-plugin` unpacks real dist/index.js
@@ -1259,8 +1232,8 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
           name: "@prismux/plugin-qq",
           version: "0.1.2-preview.1",
           main: "./dist/index.js",
-          engines: { prismux: ">=0.1.0-0 <2.0.0" }
-        })
+          engines: { prismux: ">=0.1.0-0 <2.0.0" },
+        }),
       },
       {
         path: "plugin.manifest.json",
@@ -1269,13 +1242,13 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
           version: "0.1.2-preview.1",
           realms: ["daemon", "ui"],
           permissions: ["network:outbound"],
-          modelVisible: false
-        })
+          modelVisible: false,
+        }),
       },
       {
         path: "dist/index.js",
-        content: "export const marker = 'v1-unwrapped'; export function apply() {}\n"
-      }
+        content: "export const marker = 'v1-unwrapped'; export function apply() {}\n",
+      },
     ]);
     const wrapperNpmTgz = createGzipTestTarball([
       {
@@ -1285,8 +1258,8 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
           version: "0.1.2-preview.1",
           bin: { "prismux-plugin-qq": "bin/install.mjs" },
           engines: { prismux: ">=0.1.0-0 <2.0.0" },
-          scripts: { postinstall: "echo must-never-run" }
-        })
+          scripts: { postinstall: "echo must-never-run" },
+        }),
       },
       {
         path: "package/plugin.manifest.json",
@@ -1295,13 +1268,13 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
           version: "0.1.2-preview.1",
           realms: ["daemon", "ui"],
           permissions: ["network:outbound"],
-          modelVisible: false
-        })
+          modelVisible: false,
+        }),
       },
       {
         path: "package/prismux-plugin-qq-0.1.2-preview.1.wb-plugin",
-        content: innerWbV1
-      }
+        content: innerWbV1,
+      },
     ]);
 
     const wrapperSha512 = `sha512-${createHash("sha512").update(wrapperNpmTgz).digest("base64")}`;
@@ -1319,11 +1292,11 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
                 engines: { prismux: ">=0.1.0-0 <2.0.0" },
                 dist: {
                   tarball: `${registry.baseUrl}/tarballs/prismux-plugin-qq-0.1.2-preview.1.tgz`,
-                  integrity: wrapperSha512
-                }
-              }
-            }
-          })
+                  integrity: wrapperSha512,
+                },
+              },
+            },
+          }),
         );
         return;
       }
@@ -1346,9 +1319,9 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
             fallbackRegistryUrl: registry.baseUrl,
             expectedPluginId: "qq",
             ignoreScripts: true,
-            distribution: "managed"
+            distribution: "managed",
           }),
-        PermissionAuditRequiredError
+        PermissionAuditRequiredError,
       );
 
       const installedV1 = await installer.installFromNpm({
@@ -1358,7 +1331,7 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
         expectedPluginId: "qq",
         ignoreScripts: true,
         distribution: "managed",
-        confirmedAudit: true
+        confirmedAudit: true,
       });
       assert.equal(installedV1.manifest.id, "qq");
       assert.equal(installedV1.manifest.version, "0.1.2-preview.1");
@@ -1368,7 +1341,7 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
       assert.ok(existsSync(join(installedV1.installPath, "dist", "index.js")));
       assert.match(
         readFileSync(join(installedV1.installPath, "dist", "index.js"), "utf8"),
-        /v1-unwrapped/
+        /v1-unwrapped/,
       );
 
       // 3. Upgrade via installLocalArchive to v2 and verify previous snapshot + rollback
@@ -1379,8 +1352,8 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
             name: "@prismux/plugin-qq",
             version: "0.1.2-preview.2",
             main: "./dist/index.js",
-            engines: { prismux: ">=0.1.0 <2.0.0" }
-          })
+            engines: { prismux: ">=0.1.0 <2.0.0" },
+          }),
         },
         {
           path: "plugin.manifest.json",
@@ -1389,24 +1362,24 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
             version: "0.1.2-preview.2",
             realms: ["daemon", "ui"],
             permissions: ["network:outbound"],
-            modelVisible: false
-          })
+            modelVisible: false,
+          }),
         },
         {
           path: "dist/index.js",
-          content: "export const marker = 'v2-upgraded'; export function apply() {}\n"
-        }
+          content: "export const marker = 'v2-upgraded'; export function apply() {}\n",
+        },
       ]);
 
       const installedV2 = await installer.installLocalArchive(innerWbV2, {
-        fileName: "prismux-plugin-qq-0.1.2-preview.2.wb-plugin"
+        fileName: "prismux-plugin-qq-0.1.2-preview.2.wb-plugin",
       });
       assert.equal(installedV2.manifest.version, "0.1.2-preview.2");
       assert.equal(installedV2.previousVersion, "0.1.2-preview.1");
       assert.deepEqual(installer.listSnapshots("qq"), ["0.1.2-preview.1"]);
       assert.match(
         readFileSync(join(installedV2.installPath, "dist", "index.js"), "utf8"),
-        /v2-upgraded/
+        /v2-upgraded/,
       );
 
       const rolledBack = await installer.rollback("qq", "0.1.2-preview.1");
@@ -1414,7 +1387,7 @@ test("CordisStreamingInstaller: unwraps official npm .wb-plugin wrappers, blocks
       assert.equal(rolledBack.previousVersion, "0.1.2-preview.2");
       assert.match(
         readFileSync(join(rolledBack.installPath, "dist", "index.js"), "utf8"),
-        /v1-unwrapped/
+        /v1-unwrapped/,
       );
 
       // 4. Uninstall cleans both plugin dir and snapshots dir
@@ -1436,7 +1409,7 @@ test("CordisPluginHost: concurrent mount/remount/unmount on same pluginId serial
       return null;
     },
     async set() {},
-    async delete() {}
+    async delete() {},
   };
 
   let disposeCount = 0;
@@ -1445,7 +1418,7 @@ test("CordisPluginHost: concurrent mount/remount/unmount on same pluginId serial
     version: "1.0.0",
     realms: ["daemon"],
     permissions: ["hooks:subscribe"],
-    modelVisible: false
+    modelVisible: false,
   };
   const record: InstalledPluginRecord = {
     manifest,
@@ -1453,7 +1426,7 @@ test("CordisPluginHost: concurrent mount/remount/unmount on same pluginId serial
     distribution: "managed",
     enabled: true,
     installPath: "/tmp/concurrent-demo",
-    installedAt: Date.now()
+    installedAt: Date.now(),
   };
 
   const makeModule = (delayMs: number): CordisPluginModule => ({
@@ -1466,13 +1439,13 @@ test("CordisPluginHost: concurrent mount/remount/unmount on same pluginId serial
         disposeCount += 1;
       });
       await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs));
-    }
+    },
   });
 
   await Promise.all([
     host.mountPlugin(record, makeModule(35), credentials),
     host.mountPlugin(record, makeModule(20), credentials),
-    host.unmountPlugin("concurrent-demo")
+    host.unmountPlugin("concurrent-demo"),
   ]);
 
   assert.equal(host.isMounted("concurrent-demo"), false);
@@ -1483,7 +1456,7 @@ test("CordisPluginHost: concurrent mount/remount/unmount on same pluginId serial
     panels: 0,
     styles: 0,
     timers: 0,
-    effects: 0
+    effects: 0,
   });
 });
 
@@ -1499,7 +1472,7 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
       version,
       realms: ["daemon"],
       permissions: ["hooks:subscribe"],
-      modelVisible: false
+      modelVisible: false,
     };
     const archiveBytes = gzipSync(
       createTestUstarArchive([
@@ -1509,18 +1482,18 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
             name: "@prismux/plugin-qq",
             version,
             engines: { prismux: ">=0.1.0" },
-            prismux: manifest
-          })
+            prismux: manifest,
+          }),
         },
         {
           path: "package/plugin.manifest.json",
-          content: JSON.stringify(manifest)
+          content: JSON.stringify(manifest),
         },
         {
           path: "package/dist/index.js",
-          content: `export const marker = "${marker}";\n`
-        }
-      ])
+          content: `export const marker = "${marker}";\n`,
+        },
+      ]),
     );
     const sha256 = createHash("sha256").update(archiveBytes).digest("hex");
     return { manifest, archiveBytes, sha256 };
@@ -1530,7 +1503,7 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
     const installer = new CordisStreamingInstaller({
       pluginsDir,
       pluginDataRoot,
-      hostVersion: "0.2.9"
+      hostVersion: "0.2.9",
     });
     const host = new CordisPluginHost("daemon", { pluginDataRoot });
     const credentials: PluginCredentialsHandle = {
@@ -1538,7 +1511,7 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
         return null;
       },
       async set() {},
-      async delete() {}
+      async delete() {},
     };
 
     // 1. Install v1 and verify ctx.dataDir resolves to decoupled plugin-data/qq
@@ -1555,10 +1528,10 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
         realms: ["daemon"],
         permissions: ["hooks:subscribe"],
         modelVisible: false,
-        description: "QQ test v1"
+        description: "QQ test v1",
       },
       v1.archiveBytes,
-      { confirmedAudit: true, hostVersion: "0.2.9" }
+      { confirmedAudit: true, hostVersion: "0.2.9" },
     );
 
     let capturedDataDirV1: string | undefined;
@@ -1575,22 +1548,22 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
               mode: "forward-ws",
               wsUrl: "ws://127.0.0.1:3021",
               ownerQqId: "3922300018",
-              authorizedGroups: ["111222333"]
+              authorizedGroups: ["111222333"],
             }),
-            "utf8"
+            "utf8",
           );
           writeFileSync(
             join(ctx.dataDir!, "runtime-data", "mode-settings.json"),
             JSON.stringify({
               activeMode: "wsl-linux",
               wslDistro: "Ubuntu-24.04",
-              licenseAccepted: true
+              licenseAccepted: true,
             }),
-            "utf8"
+            "utf8",
           );
-        }
+        },
       },
-      credentials
+      credentials,
     );
 
     const expectedDataDir = resolve(pluginDataRoot, "qq");
@@ -1602,13 +1575,13 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
     writeFileSync(
       join(installedV1.installPath, "onebot-config.json"),
       JSON.stringify({ ownerQqId: "OLD_SHOULD_NOT_OVERWRITE" }),
-      "utf8"
+      "utf8",
     );
     mkdirSync(join(installedV1.installPath, "runtime-data"), { recursive: true });
     writeFileSync(
       join(installedV1.installPath, "runtime-data", "legacy-cache.txt"),
       "migrated-from-old-install-dir",
-      "utf8"
+      "utf8",
     );
     const oldSnapDir = join(pluginsDir, ".snapshots", "qq", "0.2.7", "runtime-data");
     mkdirSync(oldSnapDir, { recursive: true });
@@ -1629,13 +1602,16 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
         realms: ["daemon"],
         permissions: ["hooks:subscribe"],
         modelVisible: false,
-        description: "QQ test v2"
+        description: "QQ test v2",
       },
       v2.archiveBytes,
-      { confirmedAudit: true, hostVersion: "0.2.9" }
+      { confirmedAudit: true, hostVersion: "0.2.9" },
     );
 
-    assert.match(readFileSync(join(installedV2.installPath, "dist", "index.js"), "utf8"), /v2-code/);
+    assert.match(
+      readFileSync(join(installedV2.installPath, "dist", "index.js"), "utf8"),
+      /v2-code/,
+    );
 
     let capturedDataDirV2: string | undefined;
     await host.mountPlugin(
@@ -1644,20 +1620,20 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
         manifest: v2.manifest,
         apply(ctx: CordisPluginContext) {
           capturedDataDirV2 = ctx.dataDir;
-        }
+        },
       },
-      credentials
+      credentials,
     );
 
     assert.equal(capturedDataDirV2, expectedDataDir);
     // All existing user config survived upgrade untouched & was NOT clobbered by legacy copy
     const onebotCfg = JSON.parse(
-      readFileSync(join(expectedDataDir, "onebot-config.json"), "utf8")
+      readFileSync(join(expectedDataDir, "onebot-config.json"), "utf8"),
     ) as { ownerQqId: string; authorizedGroups: string[] };
     assert.equal(onebotCfg.ownerQqId, "3922300018");
     assert.deepEqual(onebotCfg.authorizedGroups, ["111222333"]);
     const modeCfg = JSON.parse(
-      readFileSync(join(expectedDataDir, "runtime-data", "mode-settings.json"), "utf8")
+      readFileSync(join(expectedDataDir, "runtime-data", "mode-settings.json"), "utf8"),
     ) as { activeMode: string; wslDistro: string; licenseAccepted: boolean };
     assert.equal(modeCfg.activeMode, "wsl-linux");
     assert.equal(modeCfg.wslDistro, "Ubuntu-24.04");
@@ -1665,11 +1641,11 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
     // Missing legacy files were migrated cleanly from old installPath & snapshot
     assert.equal(
       readFileSync(join(expectedDataDir, "runtime-data", "legacy-cache.txt"), "utf8"),
-      "migrated-from-old-install-dir"
+      "migrated-from-old-install-dir",
     );
     assert.equal(
       readFileSync(join(expectedDataDir, "runtime-data", "snapshot-only.txt"), "utf8"),
-      "migrated-from-snapshot"
+      "migrated-from-snapshot",
     );
     // Package-owned code/metadata MUST NOT leak into plugin-data/qq
     assert.equal(existsSync(join(expectedDataDir, "package.json")), false);
@@ -1689,11 +1665,11 @@ test("CordisPluginHost & CordisStreamingInstaller: plugin upgrades preserve pers
     // 6. Direct helper coverage: derived path + idempotent migration
     assert.equal(
       resolvePluginDataDir("demo", { installPath: join(workDir, "plugins", "demo") }),
-      join(workDir, "plugin-data", "demo")
+      join(workDir, "plugin-data", "demo"),
     );
     const noopMigration = migrateLegacyPluginDataDir({
       pluginId: "demo",
-      targetDataDir: join(workDir, "plugin-data", "demo")
+      targetDataDir: join(workDir, "plugin-data", "demo"),
     });
     assert.deepEqual(noopMigration.migratedFiles, []);
   } finally {

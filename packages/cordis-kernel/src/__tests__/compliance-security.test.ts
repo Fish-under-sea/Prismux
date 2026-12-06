@@ -15,12 +15,10 @@ import {
   RegistryNetworkError,
   TarSecurityError,
   normalizeAndValidateTarPath,
-  probePluginRegistries
+  probePluginRegistries,
 } from "../index.js";
 
-function createTestUstarArchive(
-  entries: ReadonlyArray<{ path: string; content: string }>
-): Buffer {
+function createTestUstarArchive(entries: ReadonlyArray<{ path: string; content: string }>): Buffer {
   const blocks: Buffer[] = [];
   for (const entry of entries) {
     const content = Buffer.from(entry.content, "utf8");
@@ -29,10 +27,7 @@ function createTestUstarArchive(
     Buffer.from("0000644\0", "ascii").copy(header, 100);
     Buffer.from("0000000\0", "ascii").copy(header, 108);
     Buffer.from("0000000\0", "ascii").copy(header, 116);
-    Buffer.from(`${content.length.toString(8).padStart(11, "0")}\0`, "ascii").copy(
-      header,
-      124
-    );
+    Buffer.from(`${content.length.toString(8).padStart(11, "0")}\0`, "ascii").copy(header, 124);
     Buffer.from("00000000000\0", "ascii").copy(header, 136);
     header.fill(0x20, 148, 156);
     header[156] = "0".charCodeAt(0);
@@ -43,10 +38,7 @@ function createTestUstarArchive(
     for (let i = 0; i < 512; i += 1) {
       checksum += header[i] ?? 0;
     }
-    Buffer.from(`${checksum.toString(8).padStart(6, "0")}\0 `, "ascii").copy(
-      header,
-      148
-    );
+    Buffer.from(`${checksum.toString(8).padStart(6, "0")}\0 `, "ascii").copy(header, 148);
 
     blocks.push(header, content);
     const rem = content.length % 512;
@@ -79,8 +71,8 @@ function buildPluginTgz(opts: {
         name: `prismux-plugin-${opts.id}`,
         version,
         engines: { prismux: ">=0.1.0 <2.0.0" },
-        ...(opts.scripts ? { scripts: opts.scripts } : {})
-      })
+        ...(opts.scripts ? { scripts: opts.scripts } : {}),
+      }),
     },
     {
       path: "package/plugin.manifest.json",
@@ -89,13 +81,13 @@ function buildPluginTgz(opts: {
         version,
         realms: ["daemon"],
         permissions: opts.permissions ?? ["hooks:subscribe"],
-        modelVisible: opts.modelVisible ?? false
-      })
+        modelVisible: opts.modelVisible ?? false,
+      }),
     },
     {
       path: "package/dist/index.js",
-      content: "export function apply() {}\n"
-    }
+      content: "export function apply() {}\n",
+    },
   ]);
   const tarball = gzipSync(tar);
   return {
@@ -103,12 +95,12 @@ function buildPluginTgz(opts: {
     sha256: createHash("sha256").update(tarball).digest("hex"),
     sha1: createHash("sha1").update(tarball).digest("hex"),
     sriSha512: `sha512-${createHash("sha512").update(tarball).digest("base64")}`,
-    sriSha256: `sha256-${createHash("sha256").update(tarball).digest("base64")}`
+    sriSha256: `sha256-${createHash("sha256").update(tarball).digest("base64")}`,
   };
 }
 
 async function startLocalServer(
-  handler: http.RequestListener
+  handler: http.RequestListener,
 ): Promise<{ server: http.Server; baseUrl: string }> {
   const server = http.createServer(handler);
   await new Promise<void>((resolveListen) => {
@@ -150,14 +142,14 @@ test("P2-5 normalizeAndValidateTarPath blocks Windows reserved device names, NTF
     "package/trailing-dot.",
     "package/trailing-space ",
     "package/dir./index.js",
-    "package/dir /index.js"
+    "package/dir /index.js",
   ];
 
   for (const unsafePath of blocked) {
     assert.throws(
       () => normalizeAndValidateTarPath(unsafePath, false),
       TarSecurityError,
-      `Expected TarSecurityError for "${unsafePath}"`
+      `Expected TarSecurityError for "${unsafePath}"`,
     );
   }
 
@@ -169,7 +161,7 @@ test("P2-5 normalizeAndValidateTarPath blocks Windows reserved device names, NTF
     "package/common/auxillary.js",
     "package/com10.js",
     "package/lpt0.js",
-    "package/.prismux-install.json"
+    "package/.prismux-install.json",
   ]) {
     assert.equal(normalizeAndValidateTarPath(safePath, false), safePath);
   }
@@ -181,14 +173,14 @@ test("P1-7 audit gate enforces confirmedAudit for modelVisible, hooks:intercept 
   try {
     const installer = new CordisStreamingInstaller({
       pluginsDir,
-      hostVersion: "0.2.0"
+      hostVersion: "0.2.0",
     });
 
     // 1. hooks:intercept with modelVisible=false MUST require explicit confirmation
     const interceptPkg = buildPluginTgz({
       id: "intercept-only",
       modelVisible: false,
-      permissions: ["hooks:intercept"]
+      permissions: ["hooks:intercept"],
     });
     await assert.rejects(
       () => installer.installLocalArchive(interceptPkg.tarball),
@@ -198,12 +190,12 @@ test("P1-7 audit gate enforces confirmedAudit for modelVisible, hooks:intercept 
         assert.equal(err.audit.modelVisible, false);
         assert.match(err.message, /hooks:intercept/);
         return true;
-      }
+      },
     );
     assert.equal(existsSync(join(pluginsDir, "intercept-only")), false);
 
     const interceptConfirmed = await installer.installLocalArchive(interceptPkg.tarball, {
-      confirmedAudit: true
+      confirmedAudit: true,
     });
     assert.equal(interceptConfirmed.manifest.id, "intercept-only");
 
@@ -212,7 +204,7 @@ test("P1-7 audit gate enforces confirmedAudit for modelVisible, hooks:intercept 
       id: "script-only",
       modelVisible: false,
       permissions: ["ui:panel"],
-      scripts: { postinstall: "node evil.js" }
+      scripts: { postinstall: "node evil.js" },
     });
     await assert.rejects(
       () => installer.installLocalArchive(scriptPkg.tarball),
@@ -222,12 +214,12 @@ test("P1-7 audit gate enforces confirmedAudit for modelVisible, hooks:intercept 
         assert.deepEqual(err.audit.ignoredInstallScripts, ["postinstall"]);
         assert.match(err.message, /postinstall/);
         return true;
-      }
+      },
     );
     assert.equal(existsSync(join(pluginsDir, "script-only")), false);
 
     const scriptConfirmed = await installer.installLocalArchive(scriptPkg.tarball, {
-      confirmedAudit: true
+      confirmedAudit: true,
     });
     assert.equal(scriptConfirmed.manifest.id, "script-only");
     assert.deepEqual(scriptConfirmed.ignoredInstallScripts, ["postinstall"]);
@@ -236,7 +228,7 @@ test("P1-7 audit gate enforces confirmedAudit for modelVisible, hooks:intercept 
     const cleanPkg = buildPluginTgz({
       id: "clean-plugin",
       modelVisible: false,
-      permissions: ["ui:panel"]
+      permissions: ["ui:panel"],
     });
     const cleanInstalled = await installer.installLocalArchive(cleanPkg.tarball);
     assert.equal(cleanInstalled.manifest.id, "clean-plugin");
@@ -254,15 +246,20 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
   const localTgzPath = join(workDir, "local-demo.tgz");
   writeFileSync(localTgzPath, cleanPkg.tarball);
 
-  let registryMode: "no-integrity" | "sha1-only-shasum" | "unsupported-sri" | "sha256-sri" | "sha512-sri" | "tampered" =
-    "no-integrity";
+  let registryMode:
+    | "no-integrity"
+    | "sha1-only-shasum"
+    | "unsupported-sri"
+    | "sha256-sri"
+    | "sha512-sri"
+    | "tampered" = "no-integrity";
   let tarballHits = 0;
 
   const registry = await startLocalServer((req, res) => {
     const urlPath = req.url ?? "/";
     if (urlPath === "/prismux-plugin-sri-demo") {
       const dist: Record<string, string> = {
-        tarball: `${registry.baseUrl}/tar/sri-demo.tgz`
+        tarball: `${registry.baseUrl}/tar/sri-demo.tgz`,
       };
       if (registryMode === "sha1-only-shasum") {
         dist["shasum"] = cleanPkg.sha1;
@@ -278,15 +275,14 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
         JSON.stringify({
           name: "prismux-plugin-sri-demo",
           "dist-tags": { latest: "1.0.0" },
-          versions: { "1.0.0": { version: "1.0.0", dist } }
-        })
+          versions: { "1.0.0": { version: "1.0.0", dist } },
+        }),
       );
       return;
     }
     if (urlPath === "/tar/sri-demo.tgz") {
       tarballHits += 1;
-      const body =
-        registryMode === "tampered" ? tamperedPkg.tarball : cleanPkg.tarball;
+      const body = registryMode === "tampered" ? tamperedPkg.tarball : cleanPkg.tarball;
       res.writeHead(200, { "content-type": "application/gzip" });
       res.end(body);
       return;
@@ -301,7 +297,7 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
       hostVersion: "0.2.0",
       defaultRegistryUrl: registry.baseUrl,
       defaultFallbackRegistryUrl: registry.baseUrl,
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     // 1. Disallow file:// URLs and local paths in installFromNpm
@@ -310,7 +306,7 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
       localTgzPath,
       "./local-demo.tgz",
       "../local-demo.tgz",
-      "C:\\Windows\\System32\\cmd.exe"
+      "C:\\Windows\\System32\\cmd.exe",
     ]) {
       await assert.rejects(
         () =>
@@ -318,9 +314,9 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
             packageNameOrTarball: forbiddenSpec,
             expectedSha256: cleanPkg.sha256,
             ignoreScripts: true,
-            distribution: "managed"
+            distribution: "managed",
           }),
-        /Local filesystem paths and file:\/\/ URLs are forbidden/i
+        /Local filesystem paths and file:\/\/ URLs are forbidden/i,
       );
     }
 
@@ -331,9 +327,9 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
         installer.installFromNpm({
           packageNameOrTarball: `${registry.baseUrl}/tar/sri-demo.tgz`,
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      /without valid SRI integrity/i
+      /without valid SRI integrity/i,
     );
     assert.equal(tarballHits, 0);
 
@@ -344,9 +340,9 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-sri-demo",
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      /without valid SRI integrity/i
+      /without valid SRI integrity/i,
     );
     assert.equal(tarballHits, 0);
 
@@ -357,9 +353,9 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-sri-demo",
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      /without valid SRI integrity/i
+      /without valid SRI integrity/i,
     );
     assert.equal(tarballHits, 0);
 
@@ -370,9 +366,9 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-sri-demo",
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      /Unsupported SRI hash algorithm/i
+      /Unsupported SRI hash algorithm/i,
     );
     assert.equal(tarballHits, 0);
 
@@ -381,7 +377,7 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
     const ok256 = await installer.installFromNpm({
       packageNameOrTarball: "prismux-plugin-sri-demo",
       ignoreScripts: true,
-      distribution: "managed"
+      distribution: "managed",
     });
     assert.equal(ok256.manifest.id, "sri-demo");
 
@@ -390,7 +386,7 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
     const ok512 = await installer.installFromNpm({
       packageNameOrTarball: "prismux-plugin-sri-demo",
       ignoreScripts: true,
-      distribution: "managed"
+      distribution: "managed",
     });
     assert.equal(ok512.manifest.id, "sri-demo");
 
@@ -401,9 +397,9 @@ test("P1-7 installFromNpm forbids file:// URLs and local filesystem paths and en
         installer.installFromNpm({
           packageNameOrTarball: "prismux-plugin-sri-demo",
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      ChecksumMismatchError
+      ChecksumMismatchError,
     );
   } finally {
     await closeLocalServer(registry.server);
@@ -441,7 +437,7 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
     // 1. Without allowInsecureLoopbackForTesting, http://127.0.0.1 and http://registry.npmjs.org are rejected
     const prodInstaller = new CordisStreamingInstaller({
       pluginsDir,
-      hostVersion: "0.2.0"
+      hostVersion: "0.2.0",
     });
     await assert.rejects(
       () =>
@@ -449,9 +445,9 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
           packageNameOrTarball: `${originA.baseUrl}/tar/redirect-demo.tgz`,
           expectedSha256: cleanPkg.sha256,
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      RegistryNetworkError
+      RegistryNetworkError,
     );
     await assert.rejects(
       () =>
@@ -459,14 +455,14 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
           packageNameOrTarball: "https://evil.example.com/tar/demo.tgz",
           expectedSha256: cleanPkg.sha256,
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      /not in the trusted registry\/redirect allowlist/i
+      /not in the trusted registry\/redirect allowlist/i,
     );
 
     const probeReport = await probePluginRegistries({
       npmRegistryUrl: originA.baseUrl,
-      npmMirrorRegistryUrl: originB.baseUrl
+      npmMirrorRegistryUrl: originB.baseUrl,
     });
     assert.equal(probeReport.registries[0].reachable, false);
     assert.match(probeReport.registries[0].error ?? "", /HTTPS required/i);
@@ -475,7 +471,7 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
     const testInstaller = new CordisStreamingInstaller({
       pluginsDir,
       hostVersion: "0.2.0",
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
     redirectMode = "cross-origin-loopback";
     const installed = await testInstaller.installFromNpm({
@@ -487,8 +483,8 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
         Authorization: "Bearer super-secret-token",
         Cookie: "session=secret-cookie",
         "Proxy-Authorization": "Basic c2VjcmV0",
-        "X-Custom-Safe": "keep-me"
-      }
+        "X-Custom-Safe": "keep-me",
+      },
     });
     assert.equal(installed.manifest.id, "redirect-demo");
     assert.equal(originAHeaders?.authorization, "Bearer super-secret-token");
@@ -507,9 +503,9 @@ test("P1-6 StreamingInstaller enforces HTTPS-only by default, blocks untrusted r
           packageNameOrTarball: `${originA.baseUrl}/start.tgz`,
           expectedSha256: cleanPkg.sha256,
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      /not in the trusted registry\/redirect allowlist/i
+      /not in the trusted registry\/redirect allowlist/i,
     );
   } finally {
     await closeLocalServer(originA.server);

@@ -115,10 +115,12 @@ describe("filesystem browse model", () => {
     });
     expect(getFilesystemBrowseTabCompletion([], "x")).toBeNull();
     // The list also shows substring and fuzzy matches; Tab completes only the typed name.
-    expect(getFilesystemBrowseTabCompletion([entry("prismux"), entry("my-prismux")], "pr")).toEqual({
-      name: "prismux",
-      isComplete: true,
-    });
+    expect(getFilesystemBrowseTabCompletion([entry("prismux"), entry("my-prismux")], "pr")).toEqual(
+      {
+        name: "prismux",
+        isComplete: true,
+      },
+    );
     expect(
       getFilesystemBrowseTabCompletion(
         [entry("OpenSourced"), entry("OpenAI"), entry("reopen"), entry("photos")],
@@ -177,10 +179,12 @@ describe("browse navigation", () => {
 });
 
 describe("browse entry filtering", () => {
-  const entries = ["my-prismux", "prismux", "cotton", "Prismux-old", ".prismux", "docs"].map((name) => ({
-    name,
-    fullPath: `~/code/${name}`,
-  }));
+  const entries = ["my-prismux", "prismux", "cotton", "Prismux-old", ".prismux", "docs"].map(
+    (name) => ({
+      name,
+      fullPath: `~/code/${name}`,
+    }),
+  );
   const names = (query: string) =>
     filterFilesystemBrowseEntries(entries, query).visibleEntries.map((entry) => entry.name);
 

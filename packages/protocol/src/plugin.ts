@@ -1,31 +1,17 @@
 import { BRAND } from "./brand.js";
-import type {
-  DispatchThreadRequest,
-  PrismuxDispatchEnvelope
-} from "./dispatch.js";
-import type {
-  HookExecutionResult,
-  HookInvocationContext,
-  LifecycleHookEvent
-} from "./hooks.js";
-import type {
-  CallerScope,
-  MemoryQueryRequest,
-  MemoryQueryResponse
-} from "./memory.js";
+import type { DispatchThreadRequest, PrismuxDispatchEnvelope } from "./dispatch.js";
+import type { HookExecutionResult, HookInvocationContext, LifecycleHookEvent } from "./hooks.js";
+import type { CallerScope, MemoryQueryRequest, MemoryQueryResponse } from "./memory.js";
 
 export const PLUGIN_INSTALL_METADATA_FILENAME = ".prismux-install.json" as const;
 
-export function getOfficialPluginArchiveNames(
-  pluginId: string,
-  version: string
-): string[] {
+export function getOfficialPluginArchiveNames(pluginId: string, version: string): string[] {
   const cleanId = pluginId.trim();
   const cleanVersion = version.trim();
   const ext = BRAND.pluginArchiveExtension;
   return [
     `${BRAND.pluginPrefix}${cleanId}-${cleanVersion}${ext}`,
-    `${cleanId}-${cleanVersion}${ext}`
+    `${cleanId}-${cleanVersion}${ext}`,
   ];
 }
 
@@ -33,14 +19,9 @@ export const OFFICIAL_PLUGIN_IDS = ["qq", "composer-mascots"] as const;
 
 export type OfficialPluginId = (typeof OFFICIAL_PLUGIN_IDS)[number];
 
-export const RETIRED_OFFICIAL_PLUGIN_IDS = [
-  "pet",
-  "ssh",
-  "fishdock-hook"
-] as const;
+export const RETIRED_OFFICIAL_PLUGIN_IDS = ["pet", "ssh", "fishdock-hook"] as const;
 
-export type RetiredOfficialPluginId =
-  (typeof RETIRED_OFFICIAL_PLUGIN_IDS)[number];
+export type RetiredOfficialPluginId = (typeof RETIRED_OFFICIAL_PLUGIN_IDS)[number];
 
 export const PLUGIN_REALMS = ["daemon", "ui"] as const;
 
@@ -179,12 +160,7 @@ export interface PluginChiefReplyGroupContext {
   }>;
 }
 
-export type InboundMediaAttachmentKind =
-  | "image"
-  | "sticker"
-  | "video"
-  | "file"
-  | "audio";
+export type InboundMediaAttachmentKind = "image" | "sticker" | "video" | "file" | "audio";
 
 export interface InboundMediaAttachment {
   readonly id?: string;
@@ -342,17 +318,17 @@ export interface PluginQqOutboundHandlers {
   readonly sendPrivateMessage: (
     userId: string,
     text: string,
-    meta?: PluginQqPrivateMessageMeta
+    meta?: PluginQqPrivateMessageMeta,
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
   readonly sendGroupMessage?: (
     groupId: string,
     text: string,
-    meta?: PluginQqGroupMessageMeta
+    meta?: PluginQqGroupMessageMeta,
   ) => Promise<{ readonly ok: boolean; readonly mode?: string; readonly error?: string }>;
   readonly sendGroupAnnouncement: (
     groupId: string,
     text: string,
-    options?: { readonly title?: string; readonly preferQqNotice?: boolean }
+    options?: { readonly title?: string; readonly preferQqNotice?: boolean },
   ) => Promise<{
     readonly ok: boolean;
     readonly mode?: "qq_notice" | "group_broadcast" | "local_only";
@@ -360,7 +336,7 @@ export interface PluginQqOutboundHandlers {
     readonly error?: string;
   }>;
   readonly executeNativeAction?: (
-    request: PluginQqNativeActionRequest
+    request: PluginQqNativeActionRequest,
   ) => Promise<PluginQqNativeActionResult>;
   readonly getStatus?: () => {
     readonly connected: boolean;
@@ -383,19 +359,19 @@ export interface PluginHostBridge {
   readonly sendQqPrivateMessage?: (
     userId: string,
     text: string,
-    meta?: PluginQqPrivateMessageMeta
+    meta?: PluginQqPrivateMessageMeta,
   ) => Promise<{ readonly ok: boolean; readonly error?: string }>;
   /** Pushes an owner-authorized message/forward/attachments to a whitelisted QQ group. */
   readonly sendQqGroupMessage?: (
     groupId: string,
     text: string,
-    meta?: PluginQqGroupMessageMeta
+    meta?: PluginQqGroupMessageMeta,
   ) => Promise<{ readonly ok: boolean; readonly mode?: string; readonly error?: string }>;
   /** Publishes an owner-authorized announcement to a whitelisted QQ group (never callable by group chat). */
   readonly sendQqGroupAnnouncement?: (
     groupId: string,
     text: string,
-    options?: { readonly title?: string; readonly preferQqNotice?: boolean }
+    options?: { readonly title?: string; readonly preferQqNotice?: boolean },
   ) => Promise<{
     readonly ok: boolean;
     readonly mode?: "qq_notice" | "group_broadcast" | "local_only";
@@ -404,14 +380,12 @@ export interface PluginHostBridge {
   }>;
   /** Executes a whitelisted native OneBot v11 action on behalf of the owner Chief Secretary. */
   readonly executeQqNativeAction?: (
-    request: PluginQqNativeActionRequest
+    request: PluginQqNativeActionRequest,
   ) => Promise<PluginQqNativeActionResult>;
   /** Registers active QQ plugin outbound handlers with the Daemon host (returns cleanup disposer). */
   readonly registerQqOutboundHandlers?: (handlers: PluginQqOutboundHandlers) => () => void;
   /** Dispatches a coding/factory thread through Daemon's dual-track Parameter Backdoor. */
-  readonly dispatchThread?: (
-    request: DispatchThreadRequest
-  ) => Promise<{
+  readonly dispatchThread?: (request: DispatchThreadRequest) => Promise<{
     readonly ok: boolean;
     readonly httpStatus: number;
     readonly envelope?: PrismuxDispatchEnvelope;
@@ -438,18 +412,11 @@ export interface PluginContext {
   onHook?(
     event: LifecycleHookEvent,
     handler: (
-      context: HookInvocationContext
-    ) => Promise<HookExecutionResult | void> | HookExecutionResult | void
+      context: HookInvocationContext,
+    ) => Promise<HookExecutionResult | void> | HookExecutionResult | void,
   ): void;
-  registerRoute?(
-    method: "GET" | "POST" | "PUT" | "DELETE",
-    path: string,
-    handler: unknown
-  ): void;
-  registerPanel?(
-    panelId: string,
-    definition: { title: string; component?: unknown }
-  ): void;
+  registerRoute?(method: "GET" | "POST" | "PUT" | "DELETE", path: string, handler: unknown): void;
+  registerPanel?(panelId: string, definition: { title: string; component?: unknown }): void;
 }
 
 export interface PrismuxPluginModule {

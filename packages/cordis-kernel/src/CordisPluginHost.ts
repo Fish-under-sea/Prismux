@@ -13,7 +13,7 @@ import type {
   PluginLogger,
   PluginManifest,
   PluginRealm,
-  PrismuxPluginModule
+  PrismuxPluginModule,
 } from "@prismux/protocol";
 import {
   DECLARATIVE_UI_MODE,
@@ -29,12 +29,9 @@ import {
   type DeclarativePanelHandlers,
   type DeclarativeUiNode,
   type DeclarativeUiPanelSpec,
-  type JsonSafeRecord
+  type JsonSafeRecord,
 } from "./DeclarativeUi.js";
-import {
-  migrateLegacyPluginDataDir,
-  resolvePluginDataDir
-} from "./pluginDataStorage.js";
+import { migrateLegacyPluginDataDir, resolvePluginDataDir } from "./pluginDataStorage.js";
 
 export interface PluginResourceCounts {
   routes: number;
@@ -56,7 +53,7 @@ export interface RegisteredRouteEntry {
 }
 
 export type PluginHookHandler = (
-  context: HookInvocationContext
+  context: HookInvocationContext,
 ) => Promise<HookExecutionResult | void> | HookExecutionResult | void;
 
 export interface RegisteredPluginHookEntry {
@@ -115,14 +112,11 @@ export interface CordisPluginContext extends PluginContext {
   registerDeclarativePanel(
     panelId: string,
     spec: DeclarativeUiPanelSpec,
-    handlers?: DeclarativePanelHandlers
+    handlers?: DeclarativePanelHandlers,
   ): DeclarativePanelHandle;
   setInterval(fn: () => void, intervalMs: number): ReturnType<typeof setInterval>;
   setTimeout(fn: () => void, delayMs: number): ReturnType<typeof setTimeout>;
-  registerTimer(
-    cancel: () => void,
-    kind?: "interval" | "timeout" | "custom"
-  ): void;
+  registerTimer(cancel: () => void, kind?: "interval" | "timeout" | "custom"): void;
 }
 
 export interface CordisPluginModule {
@@ -133,9 +127,7 @@ export interface CordisPluginModule {
 export interface CordisPluginHostAdapters {
   onRegisterRoute?: (entry: RegisteredRouteEntry) => (() => void) | void;
   onRegisterPanel?: (entry: RegisteredPanelEntry) => (() => void) | void;
-  onRegisterDeclarativePanel?: (
-    entry: RegisteredDeclarativePanelEntry
-  ) => (() => void) | void;
+  onRegisterDeclarativePanel?: (entry: RegisteredDeclarativePanelEntry) => (() => void) | void;
   onUpdateDeclarativePanel?: (entry: RegisteredDeclarativePanelEntry) => void;
   declarativeAtomStorage?: DeclarativeAtomStorage;
   onRegisterStyle?: (entry: RegisteredStyleEntry) => (() => void) | void;
@@ -161,12 +153,9 @@ export class ManagedPluginSelfUpdateError extends Error {
   readonly pluginId: string;
   readonly distribution: PluginDistribution;
 
-  constructor(
-    pluginId: string,
-    distribution: PluginDistribution = "managed"
-  ) {
+  constructor(pluginId: string, distribution: PluginDistribution = "managed") {
     super(
-      `Plugin "${pluginId}" is protected by managed single-write lock (distribution="${distribution}"); runtime in-app self-update is forbidden.`
+      `Plugin "${pluginId}" is protected by managed single-write lock (distribution="${distribution}"); runtime in-app self-update is forbidden.`,
     );
     this.name = "ManagedPluginSelfUpdateError";
     this.pluginId = pluginId;
@@ -180,13 +169,10 @@ export class ManagedPluginSelfUpdateError extends Error {
 export function assertPluginSelfUpdateAllowed(
   record: Pick<InstalledPluginRecord, "distribution"> & {
     manifest: Pick<PluginManifest, "id">;
-  }
+  },
 ): void {
   if (record.distribution === "managed") {
-    throw new ManagedPluginSelfUpdateError(
-      record.manifest.id,
-      record.distribution
-    );
+    throw new ManagedPluginSelfUpdateError(record.manifest.id, record.distribution);
   }
 }
 
@@ -208,9 +194,7 @@ export class ReversibleEffectScope {
 
   add(disposable: PluginDisposable): void {
     if (this.disposed) {
-      throw new Error(
-        "Cannot attach effect to an already disposed plugin scope."
-      );
+      throw new Error("Cannot attach effect to an already disposed plugin scope.");
     }
     this.disposables.push(disposable);
   }
@@ -239,7 +223,7 @@ export class ReversibleEffectScope {
     if (errors.length > 1) {
       throw new AggregateError(
         errors,
-        `Multiple errors occurred while disposing plugin scope (${errors.length}).`
+        `Multiple errors occurred while disposing plugin scope (${errors.length}).`,
       );
     }
   }
@@ -310,7 +294,7 @@ export class CordisPluginHost {
   getPluginDataDir(pluginId: string, installPath?: string): string | undefined {
     return resolvePluginDataDir(pluginId, {
       pluginDataRoot: this.pluginDataRoot,
-      installPath
+      installPath,
     });
   }
 
@@ -362,14 +346,14 @@ export class CordisPluginHost {
   }
 
   private toDeclarativePanelEntry(
-    record: DeclarativePanelRuntimeRecord
+    record: DeclarativePanelRuntimeRecord,
   ): RegisteredDeclarativePanelEntry {
     return {
       pluginId: record.pluginId,
       panelId: record.panelId,
       title: record.title,
       spec: record.spec,
-      atoms: record.atomStore.getSnapshot()
+      atoms: record.atomStore.getSnapshot(),
     };
   }
 
@@ -396,11 +380,7 @@ export class CordisPluginHost {
     return record.atomStore.getSnapshot();
   }
 
-  setDeclarativePanelAtom(
-    panelId: string,
-    key: string,
-    value: DeclarativeAtomValue
-  ): void {
+  setDeclarativePanelAtom(panelId: string, key: string, value: DeclarativeAtomValue): void {
     const record = this.declarativePanels.get(panelId);
     if (!record) {
       throw new Error(`Declarative panel "${panelId}" is not registered.`);
@@ -412,7 +392,7 @@ export class CordisPluginHost {
   async dispatchDeclarativeAction(
     panelId: string,
     actionId: string,
-    payload?: JsonSafeRecord
+    payload?: JsonSafeRecord,
   ): Promise<void> {
     const record = this.declarativePanels.get(panelId);
     if (!record) {
@@ -423,9 +403,7 @@ export class CordisPluginHost {
       record.spec.actions.length > 0 &&
       !record.spec.actions.some((item) => item.id === actionId)
     ) {
-      throw new Error(
-        `Declarative action "${actionId}" is not declared on panel "${panelId}".`
-      );
+      throw new Error(`Declarative action "${actionId}" is not declared on panel "${panelId}".`);
     }
     const cleanPayload =
       payload !== undefined ? assertJsonSafeProps(payload, "$.action.payload") : undefined;
@@ -435,7 +413,7 @@ export class CordisPluginHost {
         pluginId: record.pluginId,
         actionId,
         ...(cleanPayload !== undefined ? { payload: cleanPayload } : {}),
-        atomsSnapshot: record.atomStore.getSnapshot()
+        atomsSnapshot: record.atomStore.getSnapshot(),
       });
     }
   }
@@ -457,7 +435,7 @@ export class CordisPluginHost {
     return {
       declarativePanels,
       atomSubscriptions,
-      actionHandlers
+      actionHandlers,
     };
   }
 
@@ -465,9 +443,7 @@ export class CordisPluginHost {
     return Array.from(this.styles.values());
   }
 
-  async dispatchHook(
-    context: HookInvocationContext
-  ): Promise<HookExecutionResult[]> {
+  async dispatchHook(context: HookInvocationContext): Promise<HookExecutionResult[]> {
     const matching = this.getHooks(context.event);
     const results: HookExecutionResult[] = [];
     for (const hook of matching) {
@@ -490,7 +466,7 @@ export class CordisPluginHost {
       panels: this.panels.size,
       styles: this.styles.size,
       timers: this.timers.size,
-      effects
+      effects,
     };
   }
 
@@ -523,7 +499,7 @@ export class CordisPluginHost {
       panels,
       styles,
       timers,
-      effects
+      effects,
     };
   }
 
@@ -537,16 +513,14 @@ export class CordisPluginHost {
   async mountPlugin(
     record: InstalledPluginRecord,
     module: PrismuxPluginModule | CordisPluginModule,
-    credentials: PluginCredentialsHandle
+    credentials: PluginCredentialsHandle,
   ): Promise<void> {
     if (!this.validateManifest(record.manifest)) {
-      throw new Error(
-        `Invalid plugin manifest for "${record?.manifest?.id ?? "unknown"}".`
-      );
+      throw new Error(`Invalid plugin manifest for "${record?.manifest?.id ?? "unknown"}".`);
     }
     if (record.manifest.id !== module.manifest.id) {
       throw new Error(
-        `Plugin manifest ID mismatch: record="${record.manifest.id}", module="${module.manifest.id}".`
+        `Plugin manifest ID mismatch: record="${record.manifest.id}", module="${module.manifest.id}".`,
       );
     }
     if (!record.manifest.realms.includes(this.realm)) {
@@ -555,7 +529,7 @@ export class CordisPluginHost {
 
     const pluginId = record.manifest.id;
     return this.withPluginLock(pluginId, () =>
-      this.mountPluginLocked(pluginId, record, module, credentials)
+      this.mountPluginLocked(pluginId, record, module, credentials),
     );
   }
 
@@ -563,7 +537,7 @@ export class CordisPluginHost {
     pluginId: string,
     record: InstalledPluginRecord,
     module: PrismuxPluginModule | CordisPluginModule,
-    credentials: PluginCredentialsHandle
+    credentials: PluginCredentialsHandle,
   ): Promise<void> {
     if (this.scopes.has(pluginId)) {
       await this.unmountPluginLocked(pluginId);
@@ -578,17 +552,13 @@ export class CordisPluginHost {
       return `${pluginId}#${this.seqCounter}`;
     };
 
-    const logger: PluginLogger =
-      this.adapters.loggerFactory?.(pluginId, this.realm) ?? {
-        info: () => undefined,
-        warn: () => undefined,
-        error: () => undefined
-      };
+    const logger: PluginLogger = this.adapters.loggerFactory?.(pluginId, this.realm) ?? {
+      info: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+    };
 
-    const registerTimerEntry = (
-      kind: RegisteredTimerEntry["kind"],
-      cancel: () => void
-    ): string => {
+    const registerTimerEntry = (kind: RegisteredTimerEntry["kind"], cancel: () => void): string => {
       const id = nextSeq();
       const entry: RegisteredTimerEntry = { id, pluginId, kind };
       this.timers.set(id, { entry, cancel });
@@ -604,7 +574,7 @@ export class CordisPluginHost {
 
     const resolvedDataDir = resolvePluginDataDir(pluginId, {
       pluginDataRoot: this.pluginDataRoot,
-      installPath: record.installPath
+      installPath: record.installPath,
     });
     if (resolvedDataDir) {
       const shouldPrepareOnDisk =
@@ -617,7 +587,7 @@ export class CordisPluginHost {
           migrateLegacyPluginDataDir({
             pluginId,
             targetDataDir: resolvedDataDir,
-            installPath: record.installPath
+            installPath: record.installPath,
           });
         } catch {
           // Best-effort data directory initialization/migration should not break mount.
@@ -649,7 +619,7 @@ export class CordisPluginHost {
           id,
           pluginId,
           event,
-          handler
+          handler,
         };
         this.hooks.set(id, entry);
         scope.add(() => {
@@ -661,7 +631,7 @@ export class CordisPluginHost {
         const key = `${method} ${path}`;
         if (this.routes.has(key)) {
           throw new Error(
-            `Route "${key}" is already registered by plugin "${this.routes.get(key)!.pluginId}".`
+            `Route "${key}" is already registered by plugin "${this.routes.get(key)!.pluginId}".`,
           );
         }
         const entry: RegisteredRouteEntry = {
@@ -669,7 +639,7 @@ export class CordisPluginHost {
           pluginId,
           method,
           path,
-          handler
+          handler,
         };
         this.routes.set(key, entry);
         const adapterCleanup = this.adapters.onRegisterRoute?.(entry);
@@ -683,7 +653,7 @@ export class CordisPluginHost {
         const existing = this.panels.get(panelId);
         if (existing !== undefined) {
           throw new Error(
-            `Panel "${panelId}" is already registered by plugin "${existing.pluginId}".`
+            `Panel "${panelId}" is already registered by plugin "${existing.pluginId}".`,
           );
         }
         let normalizedComponent = definition.component;
@@ -697,7 +667,7 @@ export class CordisPluginHost {
           panelId,
           title: definition.title,
           component: normalizedComponent,
-          ...(uiMode !== undefined ? { ui: uiMode } : {})
+          ...(uiMode !== undefined ? { ui: uiMode } : {}),
         };
         this.panels.set(panelId, entry);
         const adapterCleanup = this.adapters.onRegisterPanel?.(entry);
@@ -719,16 +689,13 @@ export class CordisPluginHost {
         const existing = this.panels.get(panelId) ?? this.declarativePanels.get(panelId);
         if (existing !== undefined) {
           throw new Error(
-            `Panel "${panelId}" is already registered by plugin "${existing.pluginId}".`
+            `Panel "${panelId}" is already registered by plugin "${existing.pluginId}".`,
           );
         }
 
         const validatedSpec = validateDeclarativePanelSpec(rawSpec);
         const title = validatedSpec.title ?? panelId;
-        const persistedInitial = this.adapters.declarativeAtomStorage?.load(
-          pluginId,
-          panelId
-        );
+        const persistedInitial = this.adapters.declarativeAtomStorage?.load(pluginId, panelId);
         const atomStore = new DeclarativeAtomStore(
           validatedSpec.atoms,
           persistedInitial,
@@ -736,7 +703,7 @@ export class CordisPluginHost {
             ? (persisted) => {
                 this.adapters.declarativeAtomStorage?.save(pluginId, panelId, persisted);
               }
-            : undefined
+            : undefined,
         );
 
         const runtimeRecord: DeclarativePanelRuntimeRecord = {
@@ -745,7 +712,7 @@ export class CordisPluginHost {
           title,
           spec: validatedSpec,
           atomStore,
-          ...(handlers?.onAction ? { onAction: handlers.onAction } : {})
+          ...(handlers?.onAction ? { onAction: handlers.onAction } : {}),
         };
 
         const panelEntry: RegisteredPanelEntry = {
@@ -753,7 +720,7 @@ export class CordisPluginHost {
           panelId,
           title,
           ui: DECLARATIVE_UI_MODE,
-          component: validatedSpec
+          component: validatedSpec,
         };
 
         this.panels.set(panelId, panelEntry);
@@ -761,7 +728,7 @@ export class CordisPluginHost {
 
         const panelAdapterCleanup = this.adapters.onRegisterPanel?.(panelEntry);
         const declarativeAdapterCleanup = this.adapters.onRegisterDeclarativePanel?.(
-          this.toDeclarativePanelEntry(runtimeRecord)
+          this.toDeclarativePanelEntry(runtimeRecord),
         );
 
         // Register deterministic cleanup through ctx.effect() for zero residual state on unload.
@@ -786,9 +753,7 @@ export class CordisPluginHost {
           getAtom: (key) => atomStore.get(key),
           setAtom: (key, value) => {
             atomStore.set(key, value);
-            this.adapters.onUpdateDeclarativePanel?.(
-              this.toDeclarativePanelEntry(runtimeRecord)
-            );
+            this.adapters.onUpdateDeclarativePanel?.(this.toDeclarativePanelEntry(runtimeRecord));
           },
           getAtoms: () => atomStore.getSnapshot(),
           subscribeAtom: (key, listener) => {
@@ -806,30 +771,26 @@ export class CordisPluginHost {
             const validatedRoot = validateDeclarativeUiTree(nextRoot);
             const nextSpec: DeclarativeUiPanelSpec = {
               ...runtimeRecord.spec,
-              root: validatedRoot
+              root: validatedRoot,
             };
             const revalidatedSpec = validateDeclarativePanelSpec(nextSpec);
             runtimeRecord.spec = revalidatedSpec;
             panelEntry.component = revalidatedSpec;
-            this.adapters.onUpdateDeclarativePanel?.(
-              this.toDeclarativePanelEntry(runtimeRecord)
-            );
-          }
+            this.adapters.onUpdateDeclarativePanel?.(this.toDeclarativePanelEntry(runtimeRecord));
+          },
         };
       },
 
       registerStyle: (styleId, cssText): void => {
         const key = `${pluginId}:${styleId}`;
         if (this.styles.has(key)) {
-          throw new Error(
-            `Style "${styleId}" is already registered by plugin "${pluginId}".`
-          );
+          throw new Error(`Style "${styleId}" is already registered by plugin "${pluginId}".`);
         }
         const entry: RegisteredStyleEntry = {
           key,
           pluginId,
           styleId,
-          cssText
+          cssText,
         };
         this.styles.set(key, entry);
         const adapterCleanup = this.adapters.onRegisterStyle?.(entry);
@@ -861,7 +822,7 @@ export class CordisPluginHost {
 
       registerTimer: (cancel, kind = "custom"): void => {
         registerTimerEntry(kind, cancel);
-      }
+      },
     };
 
     this.records.set(pluginId, { ...record, enabled: true });

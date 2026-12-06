@@ -9,7 +9,7 @@ export const DECLARATIVE_UI_NODE_TYPES = [
   "Button",
   "Switch",
   "Input",
-  "Table"
+  "Table",
 ] as const;
 
 export type DeclarativeUiNodeType = (typeof DECLARATIVE_UI_NODE_TYPES)[number];
@@ -28,10 +28,7 @@ const NODE_OVERHEAD_BYTES = 32;
 const TEXT_OVERHEAD_BYTES = 8;
 
 export type JsonSafePrimitive = string | number | boolean | null;
-export type JsonSafeValue =
-  | JsonSafePrimitive
-  | JsonSafeRecord
-  | readonly JsonSafeValue[];
+export type JsonSafeValue = JsonSafePrimitive | JsonSafeRecord | readonly JsonSafeValue[];
 
 export interface JsonSafeRecord {
   readonly [key: string]: JsonSafeValue;
@@ -66,11 +63,11 @@ export type DeclarativeAtomMigrator = (
   key: string,
   storedValue: unknown,
   fromVersion: number,
-  toVersion: number
+  toVersion: number,
 ) => DeclarativeAtomValue | undefined;
 
 export function normalizeAtomPersistScope(
-  persist: DeclarativeAtomDefinition["persist"]
+  persist: DeclarativeAtomDefinition["persist"],
 ): DeclarativeAtomPersistScope {
   if (persist === false || persist === "memory") return "memory";
   if (persist === "workspace") return "workspace";
@@ -218,7 +215,7 @@ export interface DeclarativePanelHandlers {
   onAtomChange?: (
     key: string,
     value: DeclarativeAtomValue,
-    atomsSnapshot: Readonly<Record<string, DeclarativeAtomValue>>
+    atomsSnapshot: Readonly<Record<string, DeclarativeAtomValue>>,
   ) => void;
 }
 
@@ -227,7 +224,7 @@ export interface DeclarativeAtomStorage {
   save(
     pluginId: string,
     panelId: string,
-    atoms: Readonly<Record<string, DeclarativeAtomValue>>
+    atoms: Readonly<Record<string, DeclarativeAtomValue>>,
   ): void;
   clear?(pluginId: string, panelId: string): void;
 }
@@ -252,11 +249,7 @@ export class DeclarativeUiValidationError extends Error {
   readonly code: DeclarativeUiValidationErrorCode;
   readonly path: string;
 
-  constructor(
-    code: DeclarativeUiValidationErrorCode,
-    message: string,
-    path = "$"
-  ) {
+  constructor(code: DeclarativeUiValidationErrorCode, message: string, path = "$") {
     super(`[${code}] at ${path}: ${message}`);
     this.name = "DeclarativeUiValidationError";
     this.code = code;
@@ -275,7 +268,7 @@ const NODE_TYPE_SET = new Set<string>(DECLARATIVE_UI_NODE_TYPES);
 export const DECLARATIVE_UI_PROTOTYPE_POLLUTION_KEYS: ReadonlySet<string> = new Set<string>([
   "__proto__",
   "constructor",
-  "prototype"
+  "prototype",
 ]);
 const FORBIDDEN_INJECTION_KEYS_LOWER = new Set<string>([
   "dangerouslysetinnerhtml",
@@ -295,7 +288,7 @@ const FORBIDDEN_INJECTION_KEYS_LOWER = new Set<string>([
   "class",
   "srcdoc",
   "iframe",
-  "eval"
+  "eval",
 ]);
 
 const DOM_EVENT_HANDLER_KEY = /^on[A-Z]/;
@@ -330,7 +323,7 @@ const ALLOWED_KEYS_BY_NODE_TYPE: Readonly<Record<DeclarativeUiNodeType, Readonly
     "size",
     "disabled",
     "disabledReason",
-    "loading"
+    "loading",
   ]),
   Switch: new Set([
     "type",
@@ -341,7 +334,7 @@ const ALLOWED_KEYS_BY_NODE_TYPE: Readonly<Record<DeclarativeUiNodeType, Readonly
     "checked",
     "actionId",
     "disabled",
-    "disabledReason"
+    "disabledReason",
   ]),
   Input: new Set([
     "type",
@@ -357,9 +350,9 @@ const ALLOWED_KEYS_BY_NODE_TYPE: Readonly<Record<DeclarativeUiNodeType, Readonly
     "disabled",
     "disabledReason",
     "readOnly",
-    "maxLength"
+    "maxLength",
   ]),
-  Table: new Set(["type", "id", "caption", "columns", "rows", "emptyText", "compact"])
+  Table: new Set(["type", "id", "caption", "columns", "rows", "emptyText", "compact"]),
 };
 
 const ALLOWED_SPEC_KEYS = new Set([
@@ -369,17 +362,11 @@ const ALLOWED_SPEC_KEYS = new Set([
   "description",
   "atoms",
   "actions",
-  "root"
+  "root",
 ]);
 
 const ALLOWED_ATOM_KEYS = new Set(["key", "type", "defaultValue", "persist", "version", "label"]);
-const ALLOWED_ACTION_KEYS = new Set([
-  "id",
-  "label",
-  "confirm",
-  "confirmMessage",
-  "mutatesAtoms"
-]);
+const ALLOWED_ACTION_KEYS = new Set(["id", "label", "confirm", "confirmMessage", "mutatesAtoms"]);
 const ALLOWED_TABLE_COLUMN_KEYS = new Set(["key", "label", "align", "mono", "sortable"]);
 
 function assertPlainObject(value: unknown, path: string): Record<string, unknown> {
@@ -387,7 +374,7 @@ function assertPlainObject(value: unknown, path: string): Record<string, unknown
     throw new DeclarativeUiValidationError(
       "NON_JSON_SAFE_VALUE",
       "Expected a plain JSON object.",
-      path
+      path,
     );
   }
   const proto = Object.getPrototypeOf(value);
@@ -395,14 +382,14 @@ function assertPlainObject(value: unknown, path: string): Record<string, unknown
     throw new DeclarativeUiValidationError(
       "NON_JSON_SAFE_VALUE",
       "Class instances and non-plain objects are not allowed in declarative UI.",
-      path
+      path,
     );
   }
   if (Object.getOwnPropertySymbols(value).length > 0) {
     throw new DeclarativeUiValidationError(
       "NON_JSON_SAFE_VALUE",
       "Symbol keys are forbidden in declarative UI objects.",
-      path
+      path,
     );
   }
   return value as Record<string, unknown>;
@@ -413,7 +400,7 @@ function assertSafeKey(key: string, path: string): void {
     throw new DeclarativeUiValidationError(
       "PROTOTYPE_POLLUTION_KEY",
       `Prototype pollution key "${key}" is strictly forbidden.`,
-      `${path}.${key}`
+      `${path}.${key}`,
     );
   }
   const lower = key.toLowerCase();
@@ -421,7 +408,7 @@ function assertSafeKey(key: string, path: string): void {
     throw new DeclarativeUiValidationError(
       "FORBIDDEN_INJECTION_KEY",
       `Raw HTML/SVG/CSS/script/event injection key "${key}" is strictly forbidden.`,
-      `${path}.${key}`
+      `${path}.${key}`,
     );
   }
 }
@@ -429,7 +416,7 @@ function assertSafeKey(key: string, path: string): void {
 function assertKeysAllowed(
   record: Record<string, unknown>,
   allowed: ReadonlySet<string>,
-  path: string
+  path: string,
 ): void {
   for (const key of Object.getOwnPropertyNames(record)) {
     assertSafeKey(key, path);
@@ -437,7 +424,7 @@ function assertKeysAllowed(
       throw new DeclarativeUiValidationError(
         "INVALID_NODE_PROPS",
         `Unknown or unsupported property "${key}".`,
-        `${path}.${key}`
+        `${path}.${key}`,
       );
     }
   }
@@ -446,29 +433,21 @@ function assertKeysAllowed(
 function assertBoundedString(
   value: unknown,
   path: string,
-  options?: { required?: boolean; maxLength?: number }
+  options?: { required?: boolean; maxLength?: number },
 ): string {
   if (typeof value !== "string") {
-    throw new DeclarativeUiValidationError(
-      "INVALID_NODE_PROPS",
-      "Expected a string value.",
-      path
-    );
+    throw new DeclarativeUiValidationError("INVALID_NODE_PROPS", "Expected a string value.", path);
   }
   const maxLength = options?.maxLength ?? DEFAULT_DECLARATIVE_UI_MAX_TEXT_LENGTH;
   if (value.length > maxLength) {
     throw new DeclarativeUiValidationError(
       "INVALID_NODE_PROPS",
       `String exceeds maximum length (${maxLength}).`,
-      path
+      path,
     );
   }
   if (options?.required && value.trim().length === 0) {
-    throw new DeclarativeUiValidationError(
-      "INVALID_NODE_PROPS",
-      "String must be non-empty.",
-      path
-    );
+    throw new DeclarativeUiValidationError("INVALID_NODE_PROPS", "String must be non-empty.", path);
   }
   return value;
 }
@@ -476,7 +455,7 @@ function assertBoundedString(
 function assertOptionalString(
   value: unknown,
   path: string,
-  maxLength = DEFAULT_DECLARATIVE_UI_MAX_TEXT_LENGTH
+  maxLength = DEFAULT_DECLARATIVE_UI_MAX_TEXT_LENGTH,
 ): string | undefined {
   if (value === undefined) return undefined;
   return assertBoundedString(value, path, { maxLength });
@@ -485,11 +464,7 @@ function assertOptionalString(
 function assertOptionalBoolean(value: unknown, path: string): boolean | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "boolean") {
-    throw new DeclarativeUiValidationError(
-      "INVALID_NODE_PROPS",
-      "Expected a boolean value.",
-      path
-    );
+    throw new DeclarativeUiValidationError("INVALID_NODE_PROPS", "Expected a boolean value.", path);
   }
   return value;
 }
@@ -497,14 +472,14 @@ function assertOptionalBoolean(value: unknown, path: string): boolean | undefine
 function assertOptionalEnum<T extends string>(
   value: unknown,
   allowed: ReadonlySet<string>,
-  path: string
+  path: string,
 ): T | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || !allowed.has(value)) {
     throw new DeclarativeUiValidationError(
       "INVALID_NODE_PROPS",
       `Expected one of [${Array.from(allowed).join(", ")}], got "${String(value)}".`,
-      path
+      path,
     );
   }
   return value as T;
@@ -514,20 +489,16 @@ export function assertDeclarativeUiIdentifier(
   value: unknown,
   pattern: RegExp,
   path: string,
-  code: DeclarativeUiValidationErrorCode = "INVALID_NODE_PROPS"
+  code: DeclarativeUiValidationErrorCode = "INVALID_NODE_PROPS",
 ): string {
   if (typeof value !== "string" || !pattern.test(value)) {
-    throw new DeclarativeUiValidationError(
-      code,
-      `Invalid identifier "${String(value)}".`,
-      path
-    );
+    throw new DeclarativeUiValidationError(code, `Invalid identifier "${String(value)}".`, path);
   }
   if (DECLARATIVE_UI_PROTOTYPE_POLLUTION_KEYS.has(value)) {
     throw new DeclarativeUiValidationError(
       "PROTOTYPE_POLLUTION_KEY",
       `Prototype pollution identifier "${value}" is strictly forbidden.`,
-      path
+      path,
     );
   }
   return value;
@@ -538,7 +509,7 @@ function cloneAndValidateJsonSafeValue(
   path: string,
   depth: number,
   maxDepth: number,
-  seen: WeakSet<object>
+  seen: WeakSet<object>,
 ): JsonSafeValue {
   if (value === null) {
     return null;
@@ -549,7 +520,7 @@ function cloneAndValidateJsonSafeValue(
       throw new DeclarativeUiValidationError(
         "NON_JSON_SAFE_VALUE",
         `String value exceeds maximum length (${DEFAULT_DECLARATIVE_UI_MAX_TEXT_LENGTH}).`,
-        path
+        path,
       );
     }
     return value as string;
@@ -562,7 +533,7 @@ function cloneAndValidateJsonSafeValue(
       throw new DeclarativeUiValidationError(
         "NON_JSON_SAFE_VALUE",
         "NaN and Infinity are not JSON-safe numbers.",
-        path
+        path,
       );
     }
     return value as number;
@@ -571,7 +542,7 @@ function cloneAndValidateJsonSafeValue(
     throw new DeclarativeUiValidationError(
       "NON_JSON_SAFE_VALUE",
       `Values of type "${kind}" are not JSON-safe.`,
-      path
+      path,
     );
   }
 
@@ -579,7 +550,7 @@ function cloneAndValidateJsonSafeValue(
     throw new DeclarativeUiValidationError(
       "MAX_DEPTH_EXCEEDED",
       `JSON-safe payload exceeds maximum nesting depth (${maxDepth}).`,
-      path
+      path,
     );
   }
 
@@ -588,7 +559,7 @@ function cloneAndValidateJsonSafeValue(
     throw new DeclarativeUiValidationError(
       "CIRCULAR_REFERENCE",
       "Circular references are forbidden in declarative UI payloads.",
-      path
+      path,
     );
   }
 
@@ -599,11 +570,11 @@ function cloneAndValidateJsonSafeValue(
         throw new DeclarativeUiValidationError(
           "NON_JSON_SAFE_VALUE",
           "Symbol properties on arrays are forbidden.",
-          path
+          path,
         );
       }
       return value.map((item, idx) =>
-        cloneAndValidateJsonSafeValue(item, `${path}[${idx}]`, depth + 1, maxDepth, seen)
+        cloneAndValidateJsonSafeValue(item, `${path}[${idx}]`, depth + 1, maxDepth, seen),
       );
     }
 
@@ -616,7 +587,7 @@ function cloneAndValidateJsonSafeValue(
         `${path}.${key}`,
         depth + 1,
         maxDepth,
-        seen
+        seen,
       );
     }
     return out;
@@ -636,7 +607,7 @@ function cloneAndValidateJsonSafeValue(
 export function assertJsonSafeProps(
   props: unknown,
   path = "$.props",
-  maxDepth = DEFAULT_DECLARATIVE_UI_MAX_PROPS_DEPTH
+  maxDepth = DEFAULT_DECLARATIVE_UI_MAX_PROPS_DEPTH,
 ): JsonSafeRecord {
   const effectiveMaxDepth = Math.max(1, Math.min(maxDepth, HARD_DECLARATIVE_UI_MAX_DEPTH));
   const record = assertPlainObject(props, path);
@@ -650,7 +621,7 @@ export function assertJsonSafeProps(
       `${path}.${key}`,
       1,
       effectiveMaxDepth,
-      seen
+      seen,
     );
   }
   return out;
@@ -674,7 +645,7 @@ function chargeTreeBytes(state: TreeValidationState, bytes: number, path: string
     throw new DeclarativeUiValidationError(
       "MAX_TREE_BYTES_EXCEEDED",
       `Declarative UI tree exceeds metered byte budget (${state.maxTreeBytes} bytes).`,
-      path
+      path,
     );
   }
 }
@@ -704,13 +675,13 @@ function validateNodeInternal(
   raw: unknown,
   path: string,
   depth: number,
-  state: TreeValidationState
+  state: TreeValidationState,
 ): DeclarativeUiNode {
   if (depth > state.maxDepth) {
     throw new DeclarativeUiValidationError(
       "MAX_DEPTH_EXCEEDED",
       `Declarative UI tree exceeds maximum nesting depth (${state.maxDepth}).`,
-      path
+      path,
     );
   }
 
@@ -719,7 +690,7 @@ function validateNodeInternal(
     throw new DeclarativeUiValidationError(
       "MAX_NODES_EXCEEDED",
       `Declarative UI tree exceeds maximum node count (${state.maxNodes}).`,
-      path
+      path,
     );
   }
 
@@ -728,7 +699,7 @@ function validateNodeInternal(
     throw new DeclarativeUiValidationError(
       "CIRCULAR_REFERENCE",
       "Circular reference detected in declarative UI tree.",
-      path
+      path,
     );
   }
 
@@ -737,7 +708,7 @@ function validateNodeInternal(
     throw new DeclarativeUiValidationError(
       "INVALID_NODE_PROPS",
       `Node exceeds maximum property count (${DEFAULT_DECLARATIVE_UI_MAX_PROPS_PER_NODE}).`,
-      path
+      path,
     );
   }
 
@@ -752,7 +723,7 @@ function validateNodeInternal(
     throw new DeclarativeUiValidationError(
       "UNKNOWN_NODE_TYPE",
       `Unsupported declarative UI node type "${String(rawType)}". Allowed primitives: ${DECLARATIVE_UI_NODE_TYPES.join(", ")}.`,
-      `${path}.type`
+      `${path}.type`,
     );
   }
 
@@ -761,11 +732,7 @@ function validateNodeInternal(
 
   const id =
     record["id"] !== undefined
-      ? assertDeclarativeUiIdentifier(
-          record["id"],
-          DECLARATIVE_UI_SAFE_KEY_PATTERN,
-          `${path}.id`
-        )
+      ? assertDeclarativeUiIdentifier(record["id"], DECLARATIVE_UI_SAFE_KEY_PATTERN, `${path}.id`)
       : undefined;
 
   state.seen.add(record);
@@ -775,29 +742,29 @@ function validateNodeInternal(
         const direction = assertOptionalEnum<"row" | "column">(
           record["direction"],
           STACK_DIRECTIONS,
-          `${path}.direction`
+          `${path}.direction`,
         );
         const gap = assertOptionalEnum<"none" | "xs" | "sm" | "md" | "lg">(
           record["gap"],
           STACK_GAPS,
-          `${path}.gap`
+          `${path}.gap`,
         );
         const align = assertOptionalEnum<"start" | "center" | "end" | "stretch">(
           record["align"],
           STACK_ALIGNS,
-          `${path}.align`
+          `${path}.align`,
         );
         const justify = assertOptionalEnum<"start" | "center" | "end" | "between">(
           record["justify"],
           STACK_JUSTIFIES,
-          `${path}.justify`
+          `${path}.justify`,
         );
         const wrap = assertOptionalBoolean(record["wrap"], `${path}.wrap`);
         const children = validateChildrenArray(
           record["children"],
           `${path}.children`,
           depth,
-          state
+          state,
         );
         return {
           type: "Stack",
@@ -807,22 +774,24 @@ function validateNodeInternal(
           ...(align !== undefined ? { align } : {}),
           ...(justify !== undefined ? { justify } : {}),
           ...(wrap !== undefined ? { wrap } : {}),
-          ...(children !== undefined ? { children } : {})
+          ...(children !== undefined ? { children } : {}),
         };
       }
 
       case "Card": {
         const title = assertOptionalString(record["title"], `${path}.title`, 240);
         const subtitle = assertOptionalString(record["subtitle"], `${path}.subtitle`, 600);
-        const tone = assertOptionalEnum<
-          "default" | "subtle" | "accent" | "warning" | "danger"
-        >(record["tone"], CARD_TONES, `${path}.tone`);
+        const tone = assertOptionalEnum<"default" | "subtle" | "accent" | "warning" | "danger">(
+          record["tone"],
+          CARD_TONES,
+          `${path}.tone`,
+        );
         const padded = assertOptionalBoolean(record["padded"], `${path}.padded`);
         const children = validateChildrenArray(
           record["children"],
           `${path}.children`,
           depth,
-          state
+          state,
         );
         return {
           type: "Card",
@@ -831,7 +800,7 @@ function validateNodeInternal(
           ...(subtitle !== undefined ? { subtitle } : {}),
           ...(tone !== undefined ? { tone } : {}),
           ...(padded !== undefined ? { padded } : {}),
-          ...(children !== undefined ? { children } : {})
+          ...(children !== undefined ? { children } : {}),
         };
       }
 
@@ -843,24 +812,21 @@ function validateNodeInternal(
         const tone = assertOptionalEnum<
           "default" | "muted" | "accent" | "success" | "warning" | "danger"
         >(record["tone"], TEXT_TONES, `${path}.tone`);
-        const tabularNums = assertOptionalBoolean(
-          record["tabularNums"],
-          `${path}.tabularNums`
-        );
+        const tabularNums = assertOptionalBoolean(record["tabularNums"], `${path}.tabularNums`);
         return {
           type: "Text",
           ...(id !== undefined ? { id } : {}),
           content,
           ...(variant !== undefined ? { variant } : {}),
           ...(tone !== undefined ? { tone } : {}),
-          ...(tabularNums !== undefined ? { tabularNums } : {})
+          ...(tabularNums !== undefined ? { tabularNums } : {}),
         };
       }
 
       case "Badge": {
         const label = assertBoundedString(record["label"], `${path}.label`, {
           required: true,
-          maxLength: 120
+          maxLength: 120,
         });
         const variant = assertOptionalEnum<
           "default" | "info" | "success" | "warning" | "danger" | "outline"
@@ -869,19 +835,19 @@ function validateNodeInternal(
           type: "Badge",
           ...(id !== undefined ? { id } : {}),
           label,
-          ...(variant !== undefined ? { variant } : {})
+          ...(variant !== undefined ? { variant } : {}),
         };
       }
 
       case "Button": {
         const label = assertBoundedString(record["label"], `${path}.label`, {
           required: true,
-          maxLength: 120
+          maxLength: 120,
         });
         const actionId = assertDeclarativeUiIdentifier(
           record["actionId"],
           SAFE_ACTION_ID_PATTERN,
-          `${path}.actionId`
+          `${path}.actionId`,
         );
         if (
           state.declaredActions &&
@@ -891,7 +857,7 @@ function validateNodeInternal(
           throw new DeclarativeUiValidationError(
             "INVALID_ACTION_DEFINITION",
             `Action "${actionId}" is not declared in panel actions.`,
-            `${path}.actionId`
+            `${path}.actionId`,
           );
         }
         const payload =
@@ -901,16 +867,12 @@ function validateNodeInternal(
         const variant = assertOptionalEnum<
           "primary" | "secondary" | "outline" | "ghost" | "danger"
         >(record["variant"], BUTTON_VARIANTS, `${path}.variant`);
-        const size = assertOptionalEnum<"sm" | "md">(
-          record["size"],
-          BUTTON_SIZES,
-          `${path}.size`
-        );
+        const size = assertOptionalEnum<"sm" | "md">(record["size"], BUTTON_SIZES, `${path}.size`);
         const disabled = assertOptionalBoolean(record["disabled"], `${path}.disabled`);
         const disabledReason = assertOptionalString(
           record["disabledReason"],
           `${path}.disabledReason`,
-          240
+          240,
         );
         const loading = assertOptionalBoolean(record["loading"], `${path}.loading`);
         return {
@@ -923,26 +885,22 @@ function validateNodeInternal(
           ...(size !== undefined ? { size } : {}),
           ...(disabled !== undefined ? { disabled } : {}),
           ...(disabledReason !== undefined ? { disabledReason } : {}),
-          ...(loading !== undefined ? { loading } : {})
+          ...(loading !== undefined ? { loading } : {}),
         };
       }
 
       case "Switch": {
         const label = assertBoundedString(record["label"], `${path}.label`, {
           required: true,
-          maxLength: 180
+          maxLength: 180,
         });
-        const description = assertOptionalString(
-          record["description"],
-          `${path}.description`,
-          400
-        );
+        const description = assertOptionalString(record["description"], `${path}.description`, 400);
         const atomKey =
           record["atomKey"] !== undefined
             ? assertDeclarativeUiIdentifier(
                 record["atomKey"],
                 DECLARATIVE_UI_SAFE_KEY_PATTERN,
-                `${path}.atomKey`
+                `${path}.atomKey`,
               )
             : undefined;
         if (atomKey !== undefined && state.declaredAtoms && state.declaredAtoms.size > 0) {
@@ -951,14 +909,14 @@ function validateNodeInternal(
             throw new DeclarativeUiValidationError(
               "INVALID_ATOM_DEFINITION",
               `Switch references undeclared atom "${atomKey}".`,
-              `${path}.atomKey`
+              `${path}.atomKey`,
             );
           }
           if (atomDef.type !== "boolean") {
             throw new DeclarativeUiValidationError(
               "INVALID_ATOM_DEFINITION",
               `Switch atom "${atomKey}" must have type "boolean", got "${atomDef.type}".`,
-              `${path}.atomKey`
+              `${path}.atomKey`,
             );
           }
         }
@@ -968,7 +926,7 @@ function validateNodeInternal(
             ? assertDeclarativeUiIdentifier(
                 record["actionId"],
                 SAFE_ACTION_ID_PATTERN,
-                `${path}.actionId`
+                `${path}.actionId`,
               )
             : undefined;
         if (
@@ -980,14 +938,14 @@ function validateNodeInternal(
           throw new DeclarativeUiValidationError(
             "INVALID_ACTION_DEFINITION",
             `Action "${actionId}" is not declared in panel actions.`,
-            `${path}.actionId`
+            `${path}.actionId`,
           );
         }
         const disabled = assertOptionalBoolean(record["disabled"], `${path}.disabled`);
         const disabledReason = assertOptionalString(
           record["disabledReason"],
           `${path}.disabledReason`,
-          240
+          240,
         );
         return {
           type: "Switch",
@@ -998,7 +956,7 @@ function validateNodeInternal(
           ...(checked !== undefined ? { checked } : {}),
           ...(actionId !== undefined ? { actionId } : {}),
           ...(disabled !== undefined ? { disabled } : {}),
-          ...(disabledReason !== undefined ? { disabledReason } : {})
+          ...(disabledReason !== undefined ? { disabledReason } : {}),
         };
       }
 
@@ -1006,20 +964,16 @@ function validateNodeInternal(
         const label = assertOptionalString(
           record["label"],
           `${path}.label`,
-          DEFAULT_DECLARATIVE_UI_MAX_LABEL_LENGTH
+          DEFAULT_DECLARATIVE_UI_MAX_LABEL_LENGTH,
         );
         const labelHidden = assertOptionalBoolean(record["labelHidden"], `${path}.labelHidden`);
-        const description = assertOptionalString(
-          record["description"],
-          `${path}.description`,
-          400
-        );
+        const description = assertOptionalString(record["description"], `${path}.description`, 400);
         const atomKey =
           record["atomKey"] !== undefined
             ? assertDeclarativeUiIdentifier(
                 record["atomKey"],
                 DECLARATIVE_UI_SAFE_KEY_PATTERN,
-                `${path}.atomKey`
+                `${path}.atomKey`,
               )
             : undefined;
         if (atomKey !== undefined && state.declaredAtoms && state.declaredAtoms.size > 0) {
@@ -1028,32 +982,30 @@ function validateNodeInternal(
             throw new DeclarativeUiValidationError(
               "INVALID_ATOM_DEFINITION",
               `Input references undeclared atom "${atomKey}".`,
-              `${path}.atomKey`
+              `${path}.atomKey`,
             );
           }
           if (atomDef.type !== "string" && atomDef.type !== "number") {
             throw new DeclarativeUiValidationError(
               "INVALID_ATOM_DEFINITION",
               `Input atom "${atomKey}" must have type "string" or "number", got "${atomDef.type}".`,
-              `${path}.atomKey`
+              `${path}.atomKey`,
             );
           }
         }
         const value = assertOptionalString(record["value"], `${path}.value`, 2000);
-        const placeholder = assertOptionalString(
-          record["placeholder"],
-          `${path}.placeholder`,
-          240
+        const placeholder = assertOptionalString(record["placeholder"], `${path}.placeholder`, 240);
+        const inputType = assertOptionalEnum<"text" | "number" | "password" | "search" | "url">(
+          record["inputType"],
+          INPUT_TYPES,
+          `${path}.inputType`,
         );
-        const inputType = assertOptionalEnum<
-          "text" | "number" | "password" | "search" | "url"
-        >(record["inputType"], INPUT_TYPES, `${path}.inputType`);
         const actionId =
           record["actionId"] !== undefined
             ? assertDeclarativeUiIdentifier(
                 record["actionId"],
                 SAFE_ACTION_ID_PATTERN,
-                `${path}.actionId`
+                `${path}.actionId`,
               )
             : undefined;
         if (
@@ -1065,14 +1017,14 @@ function validateNodeInternal(
           throw new DeclarativeUiValidationError(
             "INVALID_ACTION_DEFINITION",
             `Action "${actionId}" is not declared in panel actions.`,
-            `${path}.actionId`
+            `${path}.actionId`,
           );
         }
         const disabled = assertOptionalBoolean(record["disabled"], `${path}.disabled`);
         const disabledReason = assertOptionalString(
           record["disabledReason"],
           `${path}.disabledReason`,
-          240
+          240,
         );
         const readOnly = assertOptionalBoolean(record["readOnly"], `${path}.readOnly`);
         let maxLength: number | undefined;
@@ -1086,7 +1038,7 @@ function validateNodeInternal(
             throw new DeclarativeUiValidationError(
               "INVALID_NODE_PROPS",
               "Input maxLength must be a positive integer.",
-              `${path}.maxLength`
+              `${path}.maxLength`,
             );
           }
           maxLength = record["maxLength"];
@@ -1105,7 +1057,7 @@ function validateNodeInternal(
           ...(disabled !== undefined ? { disabled } : {}),
           ...(disabledReason !== undefined ? { disabledReason } : {}),
           ...(readOnly !== undefined ? { readOnly } : {}),
-          ...(maxLength !== undefined ? { maxLength } : {})
+          ...(maxLength !== undefined ? { maxLength } : {}),
         };
       }
 
@@ -1118,14 +1070,14 @@ function validateNodeInternal(
           throw new DeclarativeUiValidationError(
             "INVALID_NODE_PROPS",
             "Table requires a non-empty columns array.",
-            `${path}.columns`
+            `${path}.columns`,
           );
         }
         if (record["columns"].length > 24) {
           throw new DeclarativeUiValidationError(
             "INVALID_NODE_PROPS",
             "Table supports at most 24 columns.",
-            `${path}.columns`
+            `${path}.columns`,
           );
         }
 
@@ -1137,24 +1089,24 @@ function validateNodeInternal(
           const key = assertDeclarativeUiIdentifier(
             colRec["key"],
             DECLARATIVE_UI_SAFE_KEY_PATTERN,
-            `${colPath}.key`
+            `${colPath}.key`,
           );
           if (seenColumnKeys.has(key)) {
             throw new DeclarativeUiValidationError(
               "INVALID_NODE_PROPS",
               `Duplicate Table column key "${key}".`,
-              `${colPath}.key`
+              `${colPath}.key`,
             );
           }
           seenColumnKeys.add(key);
           const label = assertBoundedString(colRec["label"], `${colPath}.label`, {
             required: true,
-            maxLength: 120
+            maxLength: 120,
           });
           const align = assertOptionalEnum<"left" | "center" | "right">(
             colRec["align"],
             TABLE_ALIGNS,
-            `${colPath}.align`
+            `${colPath}.align`,
           );
           const mono = assertOptionalBoolean(colRec["mono"], `${colPath}.mono`);
           const sortable = assertOptionalBoolean(colRec["sortable"], `${colPath}.sortable`);
@@ -1163,7 +1115,7 @@ function validateNodeInternal(
             label,
             ...(align !== undefined ? { align } : {}),
             ...(mono !== undefined ? { mono } : {}),
-            ...(sortable !== undefined ? { sortable } : {})
+            ...(sortable !== undefined ? { sortable } : {}),
           };
         });
 
@@ -1171,14 +1123,14 @@ function validateNodeInternal(
           throw new DeclarativeUiValidationError(
             "INVALID_NODE_PROPS",
             "Table rows must be an array.",
-            `${path}.rows`
+            `${path}.rows`,
           );
         }
         if (record["rows"].length > 500) {
           throw new DeclarativeUiValidationError(
             "INVALID_NODE_PROPS",
             "Table supports at most 500 rows.",
-            `${path}.rows`
+            `${path}.rows`,
           );
         }
 
@@ -1198,14 +1150,14 @@ function validateNodeInternal(
               throw new DeclarativeUiValidationError(
                 "NON_JSON_SAFE_VALUE",
                 `Table cell "${key}" must be string | number | boolean | null.`,
-                `${rowPath}.${key}`
+                `${rowPath}.${key}`,
               );
             }
             if (typeof cell === "string" && cell.length > 2000) {
               throw new DeclarativeUiValidationError(
                 "INVALID_NODE_PROPS",
                 `Table cell "${key}" exceeds 2000 characters.`,
-                `${rowPath}.${key}`
+                `${rowPath}.${key}`,
               );
             }
             cleanRow[key] = cell;
@@ -1220,7 +1172,7 @@ function validateNodeInternal(
           columns,
           rows,
           ...(emptyText !== undefined ? { emptyText } : {}),
-          ...(compact !== undefined ? { compact } : {})
+          ...(compact !== undefined ? { compact } : {}),
         };
       }
     }
@@ -1233,7 +1185,7 @@ function validateChildrenArray(
   rawChildren: unknown,
   path: string,
   parentDepth: number,
-  state: TreeValidationState
+  state: TreeValidationState,
 ): DeclarativeUiNode[] | undefined {
   if (rawChildren === undefined) {
     return undefined;
@@ -1242,7 +1194,7 @@ function validateChildrenArray(
     throw new DeclarativeUiValidationError(
       "INVALID_NODE_PROPS",
       "children must be an array of declarative UI nodes.",
-      path
+      path,
     );
   }
   const siblingIds = new Set<string>();
@@ -1253,7 +1205,7 @@ function validateChildrenArray(
         throw new DeclarativeUiValidationError(
           "DUPLICATE_SIBLING_ID",
           `Duplicate sibling node id "${validated.id}".`,
-          `${path}[${idx}].id`
+          `${path}[${idx}].id`,
         );
       }
       siblingIds.add(validated.id);
@@ -1267,29 +1219,29 @@ function validateChildrenArray(
  */
 export function validateDeclarativeUiTree(
   root: unknown,
-  options?: ValidateDeclarativeUiOptions
+  options?: ValidateDeclarativeUiOptions,
 ): DeclarativeUiNode {
   const maxDepth = Math.max(
     1,
-    Math.min(options?.maxDepth ?? DEFAULT_DECLARATIVE_UI_MAX_DEPTH, HARD_DECLARATIVE_UI_MAX_DEPTH)
+    Math.min(options?.maxDepth ?? DEFAULT_DECLARATIVE_UI_MAX_DEPTH, HARD_DECLARATIVE_UI_MAX_DEPTH),
   );
   const maxNodes = Math.max(
     1,
-    Math.min(options?.maxNodes ?? DEFAULT_DECLARATIVE_UI_MAX_NODES, HARD_DECLARATIVE_UI_MAX_NODES)
+    Math.min(options?.maxNodes ?? DEFAULT_DECLARATIVE_UI_MAX_NODES, HARD_DECLARATIVE_UI_MAX_NODES),
   );
   const maxPropsDepth = Math.max(
     1,
     Math.min(
       options?.maxPropsDepth ?? DEFAULT_DECLARATIVE_UI_MAX_PROPS_DEPTH,
-      HARD_DECLARATIVE_UI_MAX_DEPTH
-    )
+      HARD_DECLARATIVE_UI_MAX_DEPTH,
+    ),
   );
   const maxTreeBytes = Math.max(
     256,
     Math.min(
       options?.maxTreeBytes ?? DEFAULT_DECLARATIVE_UI_MAX_TREE_BYTES,
-      HARD_DECLARATIVE_UI_MAX_TREE_BYTES
-    )
+      HARD_DECLARATIVE_UI_MAX_TREE_BYTES,
+    ),
   );
 
   return validateNodeInternal(root, "$.root", 0, {
@@ -1299,7 +1251,7 @@ export function validateDeclarativeUiTree(
     maxNodes,
     maxPropsDepth,
     maxTreeBytes,
-    seen: new WeakSet<object>()
+    seen: new WeakSet<object>(),
   });
 }
 
@@ -1309,7 +1261,7 @@ export function validateDeclarativeUiTree(
  */
 export function validateDeclarativePanelSpec(
   rawSpec: unknown,
-  options?: ValidateDeclarativeUiOptions
+  options?: ValidateDeclarativeUiOptions,
 ): DeclarativeUiPanelSpec {
   const record = assertPlainObject(rawSpec, "$");
   assertKeysAllowed(record, ALLOWED_SPEC_KEYS, "$");
@@ -1318,7 +1270,7 @@ export function validateDeclarativePanelSpec(
     throw new DeclarativeUiValidationError(
       "UNSUPPORTED_UI_MODE",
       `Expected ui: "${DECLARATIVE_UI_MODE}", got "${String(record["ui"])}".`,
-      "$.ui"
+      "$.ui",
     );
   }
 
@@ -1328,7 +1280,7 @@ export function validateDeclarativePanelSpec(
       throw new DeclarativeUiValidationError(
         "INVALID_SPEC",
         `Unsupported declarative UI schemaVersion "${String(record["schemaVersion"])}".`,
-        "$.schemaVersion"
+        "$.schemaVersion",
       );
     }
     schemaVersion = DECLARATIVE_UI_SCHEMA_VERSION;
@@ -1344,14 +1296,14 @@ export function validateDeclarativePanelSpec(
       throw new DeclarativeUiValidationError(
         "INVALID_ATOM_DEFINITION",
         "atoms must be an array.",
-        "$.atoms"
+        "$.atoms",
       );
     }
     if (record["atoms"].length > 64) {
       throw new DeclarativeUiValidationError(
         "INVALID_ATOM_DEFINITION",
         "A declarative panel may declare at most 64 atoms.",
-        "$.atoms"
+        "$.atoms",
       );
     }
     atoms = record["atoms"].map((rawAtom, idx) => {
@@ -1362,13 +1314,13 @@ export function validateDeclarativePanelSpec(
         atomRec["key"],
         DECLARATIVE_UI_SAFE_KEY_PATTERN,
         `${atomPath}.key`,
-        "INVALID_ATOM_DEFINITION"
+        "INVALID_ATOM_DEFINITION",
       );
       if (declaredAtoms.has(key)) {
         throw new DeclarativeUiValidationError(
           "INVALID_ATOM_DEFINITION",
           `Duplicate atom key "${key}".`,
-          `${atomPath}.key`
+          `${atomPath}.key`,
         );
       }
       const atomType = atomRec["type"];
@@ -1376,7 +1328,7 @@ export function validateDeclarativePanelSpec(
         throw new DeclarativeUiValidationError(
           "INVALID_ATOM_DEFINITION",
           `Atom type must be "string" | "number" | "boolean", got "${String(atomType)}".`,
-          `${atomPath}.type`
+          `${atomPath}.type`,
         );
       }
       const defaultValue = atomRec["defaultValue"];
@@ -1389,7 +1341,7 @@ export function validateDeclarativePanelSpec(
         throw new DeclarativeUiValidationError(
           "INVALID_ATOM_DEFINITION",
           `Atom "${key}" defaultValue does not match declared type "${atomType}".`,
-          `${atomPath}.defaultValue`
+          `${atomPath}.defaultValue`,
         );
       }
       let persist: DeclarativeAtomDefinition["persist"];
@@ -1404,7 +1356,7 @@ export function validateDeclarativePanelSpec(
           throw new DeclarativeUiValidationError(
             "INVALID_ATOM_DEFINITION",
             `Atom "${key}" persist must be boolean | "memory" | "plugin" | "workspace".`,
-            `${atomPath}.persist`
+            `${atomPath}.persist`,
           );
         }
         persist = rawPersist;
@@ -1421,7 +1373,7 @@ export function validateDeclarativePanelSpec(
           throw new DeclarativeUiValidationError(
             "INVALID_ATOM_DEFINITION",
             `Atom "${key}" version must be an integer between 0 and 10000.`,
-            `${atomPath}.version`
+            `${atomPath}.version`,
           );
         }
         version = rawVersion;
@@ -1433,7 +1385,7 @@ export function validateDeclarativePanelSpec(
         defaultValue: defaultValue as string | number | boolean,
         ...(persist !== undefined ? { persist } : {}),
         ...(version !== undefined ? { version } : {}),
-        ...(label !== undefined ? { label } : {})
+        ...(label !== undefined ? { label } : {}),
       };
       declaredAtoms.set(key, def);
       return def;
@@ -1447,14 +1399,14 @@ export function validateDeclarativePanelSpec(
       throw new DeclarativeUiValidationError(
         "INVALID_ACTION_DEFINITION",
         "actions must be an array.",
-        "$.actions"
+        "$.actions",
       );
     }
     if (record["actions"].length > 64) {
       throw new DeclarativeUiValidationError(
         "INVALID_ACTION_DEFINITION",
         "A declarative panel may declare at most 64 actions.",
-        "$.actions"
+        "$.actions",
       );
     }
     actions = record["actions"].map((rawAction, idx) => {
@@ -1465,13 +1417,13 @@ export function validateDeclarativePanelSpec(
         actionRec["id"],
         SAFE_ACTION_ID_PATTERN,
         `${actionPath}.id`,
-        "INVALID_ACTION_DEFINITION"
+        "INVALID_ACTION_DEFINITION",
       );
       if (declaredActions.has(id)) {
         throw new DeclarativeUiValidationError(
           "INVALID_ACTION_DEFINITION",
           `Duplicate action id "${id}".`,
-          `${actionPath}.id`
+          `${actionPath}.id`,
         );
       }
       const label = assertOptionalString(actionRec["label"], `${actionPath}.label`, 120);
@@ -1479,7 +1431,7 @@ export function validateDeclarativePanelSpec(
       const confirmMessage = assertOptionalString(
         actionRec["confirmMessage"],
         `${actionPath}.confirmMessage`,
-        300
+        300,
       );
       let mutatesAtoms: string[] | undefined;
       if (actionRec["mutatesAtoms"] !== undefined) {
@@ -1487,7 +1439,7 @@ export function validateDeclarativePanelSpec(
           throw new DeclarativeUiValidationError(
             "INVALID_ACTION_DEFINITION",
             "mutatesAtoms must be an array of atom keys.",
-            `${actionPath}.mutatesAtoms`
+            `${actionPath}.mutatesAtoms`,
           );
         }
         mutatesAtoms = actionRec["mutatesAtoms"].map((k, kIdx) => {
@@ -1495,13 +1447,13 @@ export function validateDeclarativePanelSpec(
             k,
             DECLARATIVE_UI_SAFE_KEY_PATTERN,
             `${actionPath}.mutatesAtoms[${kIdx}]`,
-            "INVALID_ACTION_DEFINITION"
+            "INVALID_ACTION_DEFINITION",
           );
           if (declaredAtoms.size > 0 && !declaredAtoms.has(safeKey)) {
             throw new DeclarativeUiValidationError(
               "INVALID_ACTION_DEFINITION",
               `Action "${id}" references undeclared atom "${safeKey}" in mutatesAtoms.`,
-              `${actionPath}.mutatesAtoms[${kIdx}]`
+              `${actionPath}.mutatesAtoms[${kIdx}]`,
             );
           }
           return safeKey;
@@ -1512,7 +1464,7 @@ export function validateDeclarativePanelSpec(
         ...(label !== undefined ? { label } : {}),
         ...(confirm !== undefined ? { confirm } : {}),
         ...(confirmMessage !== undefined ? { confirmMessage } : {}),
-        ...(mutatesAtoms !== undefined ? { mutatesAtoms } : {})
+        ...(mutatesAtoms !== undefined ? { mutatesAtoms } : {}),
       };
       declaredActions.set(id, def);
       return def;
@@ -1521,26 +1473,26 @@ export function validateDeclarativePanelSpec(
 
   const maxDepth = Math.max(
     1,
-    Math.min(options?.maxDepth ?? DEFAULT_DECLARATIVE_UI_MAX_DEPTH, HARD_DECLARATIVE_UI_MAX_DEPTH)
+    Math.min(options?.maxDepth ?? DEFAULT_DECLARATIVE_UI_MAX_DEPTH, HARD_DECLARATIVE_UI_MAX_DEPTH),
   );
   const maxNodes = Math.max(
     1,
-    Math.min(options?.maxNodes ?? DEFAULT_DECLARATIVE_UI_MAX_NODES, HARD_DECLARATIVE_UI_MAX_NODES)
+    Math.min(options?.maxNodes ?? DEFAULT_DECLARATIVE_UI_MAX_NODES, HARD_DECLARATIVE_UI_MAX_NODES),
   );
   const maxPropsDepth = Math.max(
     1,
     Math.min(
       options?.maxPropsDepth ?? DEFAULT_DECLARATIVE_UI_MAX_PROPS_DEPTH,
-      HARD_DECLARATIVE_UI_MAX_DEPTH
-    )
+      HARD_DECLARATIVE_UI_MAX_DEPTH,
+    ),
   );
 
   const maxTreeBytes = Math.max(
     256,
     Math.min(
       options?.maxTreeBytes ?? DEFAULT_DECLARATIVE_UI_MAX_TREE_BYTES,
-      HARD_DECLARATIVE_UI_MAX_TREE_BYTES
-    )
+      HARD_DECLARATIVE_UI_MAX_TREE_BYTES,
+    ),
   );
 
   const root = validateNodeInternal(record["root"], "$.root", 0, {
@@ -1552,7 +1504,7 @@ export function validateDeclarativePanelSpec(
     maxTreeBytes,
     seen: new WeakSet<object>(),
     declaredAtoms,
-    declaredActions
+    declaredActions,
   });
 
   return {
@@ -1562,7 +1514,7 @@ export function validateDeclarativePanelSpec(
     ...(description !== undefined ? { description } : {}),
     ...(atoms !== undefined ? { atoms } : {}),
     ...(actions !== undefined ? { actions } : {}),
-    root
+    root,
   };
 }
 

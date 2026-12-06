@@ -35,7 +35,7 @@
   animation: pmx-cp-pop-in 0.22s var(--cp-spring) both;
 }
 
-:root[data-pmx-theme='light'] .pmx-cp-popover.cp-popover,
+:root[data-pmx-theme="light"] .pmx-cp-popover.cp-popover,
 .pmx-light .pmx-cp-popover.cp-popover,
 .tb-light .pmx-cp-popover.cp-popover {
   --cp-g2: #f0f0f3;
@@ -197,7 +197,9 @@
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.35),
     0 0 0 1px rgba(0, 0, 0, 0.25);
-  transition: transform 0.16s var(--cp-spring), box-shadow 0.16s ease;
+  transition:
+    transform 0.16s var(--cp-spring),
+    box-shadow 0.16s ease;
 }
 
 .pmx-cp-popover .cp-swatch:hover {
@@ -281,7 +283,9 @@
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.16s ease, transform 0.2s var(--cp-spring);
+  transition:
+    background-color 0.16s ease,
+    transform 0.2s var(--cp-spring);
 }
 
 .pmx-cp-popover .cp-clear:hover {
@@ -335,12 +339,12 @@
   color: var(--dock-fg, var(--cp-fg));
   font-size: 12px;
   letter-spacing: 0.03em;
-  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
 
 .pmx-cp-popover .mono {
-  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
 /* Solid fallbacks when backdrop blur is unavailable or transparency is reduced. */
@@ -350,7 +354,7 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  :root[data-pmx-theme='light'] .pmx-cp-popover.cp-popover,
+  :root[data-pmx-theme="light"] .pmx-cp-popover.cp-popover,
   .pmx-light .pmx-cp-popover.cp-popover {
     background: #ffffff;
   }
@@ -362,21 +366,21 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  :root[data-pmx-theme='light'] .pmx-cp-popover.cp-popover,
+  :root[data-pmx-theme="light"] .pmx-cp-popover.cp-popover,
   .pmx-light .pmx-cp-popover.cp-popover {
     background: #ffffff;
   }
 }
 
-html[data-pmx-gpu='0'] .pmx-cp-popover.cp-popover,
-html[data-prismux-gpu='0'] .pmx-cp-popover.cp-popover {
+html[data-pmx-gpu="0"] .pmx-cp-popover.cp-popover,
+html[data-prismux-gpu="0"] .pmx-cp-popover.cp-popover {
   background: #1b1e2b;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-html[data-pmx-theme='light'][data-pmx-gpu='0'] .pmx-cp-popover.cp-popover,
-html[data-prismux-theme='light'][data-prismux-gpu='0'] .pmx-cp-popover.cp-popover {
+html[data-pmx-theme="light"][data-pmx-gpu="0"] .pmx-cp-popover.cp-popover,
+html[data-prismux-theme="light"][data-prismux-gpu="0"] .pmx-cp-popover.cp-popover {
   background: #ffffff;
 }
 

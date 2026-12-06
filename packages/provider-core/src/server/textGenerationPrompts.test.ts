@@ -30,7 +30,10 @@ describe("buildThreadTitlePrompt", () => {
       expect(prompt).not.toContain("under 36 characters total");
       expect(prompt).toContain("Title instructions from the user:\nPrefix every title");
     }
-    const defaultInitial = buildThreadTitlePrompt({ message: "Fix login", instructions: " " }).prompt;
+    const defaultInitial = buildThreadTitlePrompt({
+      message: "Fix login",
+      instructions: " ",
+    }).prompt;
     expect(defaultInitial).toContain("简体中文");
     expect(defaultInitial).toContain("6-18 Chinese characters (under 36 characters total)");
     expect(defaultInitial).toContain("GitHub, Electron, OAuth, API");

@@ -68,9 +68,7 @@ function validateTimestamp(timestampMs: number): number {
   }
   const normalized = Math.trunc(timestampMs);
   if (normalized < 0 || normalized > MAX_ULID_TIME) {
-    throw new RangeError(
-      `ULID timestamp out of 48-bit range [0, ${MAX_ULID_TIME}]: ${normalized}`
-    );
+    throw new RangeError(`ULID timestamp out of 48-bit range [0, ${MAX_ULID_TIME}]: ${normalized}`);
   }
   return normalized;
 }
@@ -90,13 +88,10 @@ export interface MonotonicUlidGeneratorOptions {
  * Creates an isolated monotonic ULID generator (26-char Crockford Base32).
  */
 export function createMonotonicUlidGenerator(
-  options?: MonotonicUlidGeneratorOptions
+  options?: MonotonicUlidGeneratorOptions,
 ): UlidGenerator {
   const nowFn = options?.now ?? Date.now;
-  const maxRollbackHoldMs = Math.max(
-    0,
-    options?.maxRollbackHoldMs ?? MAX_CLOCK_ROLLBACK_HOLD_MS
-  );
+  const maxRollbackHoldMs = Math.max(0, options?.maxRollbackHoldMs ?? MAX_CLOCK_ROLLBACK_HOLD_MS);
 
   let autoLastTimestamp = -1;
   const autoLastDigits = new Uint8Array(RANDOM_CHAR_COUNT);

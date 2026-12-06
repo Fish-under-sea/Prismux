@@ -4,7 +4,7 @@ export const LIFECYCLE_HOOK_EVENTS = [
   "PostToolUse",
   "Notification",
   "SubagentStop",
-  "Stop"
+  "Stop",
 ] as const;
 
 export type LifecycleHookEvent = (typeof LIFECYCLE_HOOK_EVENTS)[number];
@@ -15,12 +15,7 @@ export type HookFailurePolicy = (typeof HOOK_FAILURE_POLICIES)[number];
 
 export const DEFAULT_SECURITY_HOOK_FAILURE_POLICY: HookFailurePolicy = "block";
 
-export const PERMISSION_MODES = [
-  "plan",
-  "acceptEdits",
-  "auto",
-  "supervised"
-] as const;
+export const PERMISSION_MODES = ["plan", "acceptEdits", "auto", "supervised"] as const;
 
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 

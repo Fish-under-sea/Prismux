@@ -175,7 +175,8 @@ export function deriveLatestContextWindowSnapshot(
       liveUsage.cachedInputTokens ?? asFiniteNumber(fallbackThreadUsage?.cachedInputTokens);
     const cacheCreationTokens =
       liveUsage.cacheCreationTokens ?? asFiniteNumber(fallbackThreadUsage?.cacheCreationTokens);
-    const outputTokens = liveUsage.outputTokens ?? asFiniteNumber(fallbackThreadUsage?.outputTokens);
+    const outputTokens =
+      liveUsage.outputTokens ?? asFiniteNumber(fallbackThreadUsage?.outputTokens);
     const reasoningOutputTokens =
       liveUsage.reasoningOutputTokens ?? asFiniteNumber(fallbackThreadUsage?.reasoningOutputTokens);
     return {

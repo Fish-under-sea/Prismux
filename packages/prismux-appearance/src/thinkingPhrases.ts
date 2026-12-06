@@ -58,7 +58,11 @@ export const THINKING_PHRASES: readonly ThinkingPhraseEntry[] = [
   { id: "unravel-complexity", zh: "正在拆解复杂度结界", en: "Unraveling the complexity barrier" },
   { id: "branch-prediction", zh: "分支预测全速校准中", en: "Calibrating branch prediction" },
   { id: "wild-edge-cases", zh: "正在捕捉野生边界条件", en: "Catching wild edge cases" },
-  { id: "feed-type-checker", zh: "正在给类型系统投喂糖果", en: "Feeding snacks to the type checker" },
+  {
+    id: "feed-type-checker",
+    zh: "正在给类型系统投喂糖果",
+    en: "Feeding snacks to the type checker",
+  },
   { id: "sync-multidim-ctx", zh: "正在同步多维上下文", en: "Syncing multi-dimensional context" },
   { id: "code-star-trails", zh: "代码星轨测绘中", en: "Charting the code star-trails" },
   { id: "refactor-wand", zh: "正在擦亮重构魔杖", en: "Polishing the refactoring wand" },
@@ -89,8 +93,7 @@ export function getThinkingPhraseText(
   if (pool.length === 0) {
     return getDefaultThinkingPhrase(resolvedLocale);
   }
-  const safeIndex =
-    Number.isFinite(index) && index >= 0 ? Math.trunc(index) % pool.length : 0;
+  const safeIndex = Number.isFinite(index) && index >= 0 ? Math.trunc(index) % pool.length : 0;
   const entry = pool[safeIndex] ?? pool[0];
   if (!entry) {
     return getDefaultThinkingPhrase(resolvedLocale);
@@ -102,7 +105,7 @@ function normalizePrngSeed(seed?: number): number {
   const raw =
     typeof seed === "number" && Number.isFinite(seed)
       ? Math.trunc(seed) >>> 0
-      : ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+      : (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
   // Avoid all-zero absorbing state for xorshift32
   return raw === 0 ? 0x9e3779b9 : raw;
 }
@@ -115,7 +118,7 @@ export function stepThinkingPhrasePrng(seed: number): number {
   x ^= (x << 13) >>> 0;
   x ^= x >>> 17;
   x ^= (x << 5) >>> 0;
-  return (x >>> 0) || 0x9e3779b9;
+  return x >>> 0 || 0x9e3779b9;
 }
 
 /**

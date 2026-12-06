@@ -12,12 +12,10 @@ import {
   CordisStreamingInstaller,
   PermissionAuditRequiredError,
   probePluginRegistries,
-  resolveRegistryOrder
+  resolveRegistryOrder,
 } from "../index.js";
 
-function createTestUstarArchive(
-  entries: ReadonlyArray<{ path: string; content: string }>
-): Buffer {
+function createTestUstarArchive(entries: ReadonlyArray<{ path: string; content: string }>): Buffer {
   const blocks: Buffer[] = [];
   for (const entry of entries) {
     const content = Buffer.from(entry.content, "utf8");
@@ -26,10 +24,7 @@ function createTestUstarArchive(
     Buffer.from("0000644\0", "ascii").copy(header, 100);
     Buffer.from("0000000\0", "ascii").copy(header, 108);
     Buffer.from("0000000\0", "ascii").copy(header, 116);
-    Buffer.from(`${content.length.toString(8).padStart(11, "0")}\0`, "ascii").copy(
-      header,
-      124
-    );
+    Buffer.from(`${content.length.toString(8).padStart(11, "0")}\0`, "ascii").copy(header, 124);
     Buffer.from("00000000000\0", "ascii").copy(header, 136);
     header.fill(0x20, 148, 156);
     header[156] = "0".charCodeAt(0);
@@ -40,10 +35,7 @@ function createTestUstarArchive(
     for (let i = 0; i < 512; i += 1) {
       checksum += header[i] ?? 0;
     }
-    Buffer.from(`${checksum.toString(8).padStart(6, "0")}\0 `, "ascii").copy(
-      header,
-      148
-    );
+    Buffer.from(`${checksum.toString(8).padStart(6, "0")}\0 `, "ascii").copy(header, 148);
 
     blocks.push(header, content);
     const rem = content.length % 512;
@@ -55,7 +47,11 @@ function createTestUstarArchive(
   return Buffer.concat(blocks);
 }
 
-function createPluginTarball(pkgName: string, id: string, modelVisible = false): {
+function createPluginTarball(
+  pkgName: string,
+  id: string,
+  modelVisible = false,
+): {
   tarball: Buffer;
   sha256: string;
 } {
@@ -67,9 +63,9 @@ function createPluginTarball(pkgName: string, id: string, modelVisible = false):
         version: "0.0.1-alpha.1",
         engines: { prismux: ">=0.0.1-0 <2.0.0" },
         scripts: {
-          postinstall: "node -e \"process.exit(1)\""
-        }
-      })
+          postinstall: 'node -e "process.exit(1)"',
+        },
+      }),
     },
     {
       path: "package/plugin.manifest.json",
@@ -78,23 +74,23 @@ function createPluginTarball(pkgName: string, id: string, modelVisible = false):
         version: "0.0.1-alpha.1",
         realms: ["daemon"],
         permissions: ["hooks:subscribe"],
-        modelVisible
-      })
+        modelVisible,
+      }),
     },
     {
       path: "package/dist/index.js",
-      content: "export function apply() {}\n"
-    }
+      content: "export function apply() {}\n",
+    },
   ]);
   const tarball = gzipSync(tar);
   return {
     tarball,
-    sha256: createHash("sha256").update(tarball).digest("hex")
+    sha256: createHash("sha256").update(tarball).digest("hex"),
   };
 }
 
 async function startHttpServer(
-  handler: http.RequestListener
+  handler: http.RequestListener,
 ): Promise<{ server: http.Server; baseUrl: string }> {
   const server = http.createServer(handler);
   await new Promise<void>((resolvePromise) => {
@@ -120,7 +116,7 @@ test("resolveRegistryOrder orders npmjs and npmmirror according to auto/domestic
   assert.equal(domestic.fallback, UPDATE_ENDPOINTS.npmRegistry);
   assert.deepEqual(domestic.order, [
     UPDATE_ENDPOINTS.npmMirrorRegistry,
-    UPDATE_ENDPOINTS.npmRegistry
+    UPDATE_ENDPOINTS.npmRegistry,
   ]);
 
   const global = resolveRegistryOrder("global");
@@ -128,24 +124,21 @@ test("resolveRegistryOrder orders npmjs and npmmirror according to auto/domestic
   assert.equal(global.fallback, UPDATE_ENDPOINTS.npmMirrorRegistry);
   assert.deepEqual(global.order, [
     UPDATE_ENDPOINTS.npmRegistry,
-    UPDATE_ENDPOINTS.npmMirrorRegistry
+    UPDATE_ENDPOINTS.npmMirrorRegistry,
   ]);
 
   const autoStatic = resolveRegistryOrder("auto");
   assert.deepEqual(autoStatic.order, [
     UPDATE_ENDPOINTS.npmRegistry,
-    UPDATE_ENDPOINTS.npmMirrorRegistry
+    UPDATE_ENDPOINTS.npmMirrorRegistry,
   ]);
 
   const customDomestic = resolveRegistryOrder(
     "domestic",
     "http://127.0.0.1:4100/",
-    "http://127.0.0.1:4200/"
+    "http://127.0.0.1:4200/",
   );
-  assert.deepEqual(customDomestic.order, [
-    "http://127.0.0.1:4200",
-    "http://127.0.0.1:4100"
-  ]);
+  assert.deepEqual(customDomestic.order, ["http://127.0.0.1:4200", "http://127.0.0.1:4100"]);
 });
 
 test("probePluginRegistries selects fastest reachable registry and falls back on unhealthy mirror", async () => {
@@ -183,7 +176,7 @@ test("probePluginRegistries selects fastest reachable registry and falls back on
       npmRegistryUrl: slowNpmjs.baseUrl,
       npmMirrorRegistryUrl: fastMirror.baseUrl,
       timeoutMs: 2_000,
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
     assert.equal(fastReport.recommendedRegistryId, "npmmirror");
     assert.equal(fastReport.recommendedUrl, fastMirror.baseUrl);
@@ -194,7 +187,7 @@ test("probePluginRegistries selects fastest reachable registry and falls back on
       npmRegistryUrl: slowNpmjs.baseUrl,
       npmMirrorRegistryUrl: failingNpmjs.baseUrl,
       timeoutMs: 2_000,
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
     assert.equal(healthyNpmReport.recommendedRegistryId, "npmjs");
     assert.equal(healthyNpmReport.recommendedUrl, slowNpmjs.baseUrl);
@@ -250,11 +243,11 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
               engines: { prismux: ">=0.0.1-0 <2.0.0" },
               dist: {
                 tarball: `${npmjsServer.baseUrl}/tar/demo.tgz`,
-                integrity: pkgSri
-              }
-            }
-          }
-        })
+                integrity: pkgSri,
+              },
+            },
+          },
+        }),
       );
       return;
     }
@@ -294,11 +287,11 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
               engines: { prismux: ">=0.0.1-0 <2.0.0" },
               dist: {
                 tarball: `${npmmirrorServer.baseUrl}/tar/demo.tgz`,
-                integrity: pkgSri
-              }
-            }
-          }
-        })
+                integrity: pkgSri,
+              },
+            },
+          },
+        }),
       );
       return;
     }
@@ -320,11 +313,11 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
               engines: { prismux: ">=0.0.1-0 <2.0.0" },
               dist: {
                 tarball: `${npmmirrorServer.baseUrl}/tar/risky.tgz`,
-                integrity: riskyPkgSri
-              }
-            }
-          }
-        })
+                integrity: riskyPkgSri,
+              },
+            },
+          },
+        }),
       );
       return;
     }
@@ -343,7 +336,7 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
       hostVersion: "0.0.1-alpha.1",
       defaultRegistryUrl: npmjsServer.baseUrl,
       defaultFallbackRegistryUrl: npmmirrorServer.baseUrl,
-      allowInsecureLoopbackForTesting: true
+      allowInsecureLoopbackForTesting: true,
     });
 
     // 1. domestic hits npmmirror directly without touching npmjs
@@ -355,7 +348,7 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
       expectedSha256: pkg.sha256,
       ignoreScripts: true,
       distribution: "managed",
-      confirmedAudit: true
+      confirmedAudit: true,
     });
     assert.equal(domesticRes.registryUsed, npmmirrorServer.baseUrl);
     assert.equal(domesticRes.usedFallbackRegistry, false);
@@ -374,7 +367,7 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
       expectedSha256: pkg.sha256,
       ignoreScripts: true,
       distribution: "managed",
-      confirmedAudit: true
+      confirmedAudit: true,
     });
     assert.equal(domesticFallbackRes.registryUsed, npmjsServer.baseUrl);
     assert.equal(domesticFallbackRes.usedFallbackRegistry, true);
@@ -392,7 +385,7 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
       expectedSha256: pkg.sha256,
       ignoreScripts: true,
       distribution: "managed",
-      confirmedAudit: true
+      confirmedAudit: true,
     });
     assert.equal(globalFallbackRes.registryUsed, npmmirrorServer.baseUrl);
     assert.equal(globalFallbackRes.usedFallbackRegistry, true);
@@ -408,7 +401,7 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
       expectedSha256: pkg.sha256,
       ignoreScripts: true,
       distribution: "managed",
-      confirmedAudit: true
+      confirmedAudit: true,
     });
     assert.equal(autoRes.registryUsed, npmmirrorServer.baseUrl);
     assert.equal(autoRes.usedFallbackRegistry, false);
@@ -420,9 +413,9 @@ test("installFromNpm honors auto/domestic/global preference and falls back on 40
           packageNameOrTarball: "prismux-plugin-risky-mirror",
           networkPreference: "domestic",
           ignoreScripts: true,
-          distribution: "managed"
+          distribution: "managed",
         }),
-      PermissionAuditRequiredError
+      PermissionAuditRequiredError,
     );
     assert.equal(existsSync(join(pluginsDir, "risky-mirror")), false);
   } finally {

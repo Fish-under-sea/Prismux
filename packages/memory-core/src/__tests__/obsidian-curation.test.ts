@@ -9,7 +9,7 @@ import {
   commitObsidianImportPlan,
   parseAgentCurationJson,
   planObsidianImport,
-  redactSensitiveCredentials
+  redactSensitiveCredentials,
 } from "../index.js";
 
 const tempDirs: string[] = [];
@@ -32,7 +32,7 @@ describe("Obsidian Agent-Curated Import Plan & Commit", () => {
       "OpenAI key: sk-proj-abcdefghijklmnopqrstuvwxyz123456",
       "GitHub token: ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ12345678",
       "password: SuperSecretPassword123!",
-      "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"
+      "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
     ].join("\n");
 
     const redacted = redactSensitiveCredentials(sample);
@@ -56,7 +56,11 @@ describe("Obsidian Agent-Curated Import Plan & Commit", () => {
     writeFileSync(join(vaultDir, ".trash", "deleted.md"), "# Deleted note content", "utf8");
 
     // Empty / template noise notes
-    writeFileSync(join(vaultDir, "daily", "2026-11-24-empty.md"), "# {{date}}\n\n- [ ]\nTODO:\n", "utf8");
+    writeFileSync(
+      join(vaultDir, "daily", "2026-11-24-empty.md"),
+      "# {{date}}\n\n- [ ]\nTODO:\n",
+      "utf8",
+    );
     writeFileSync(join(vaultDir, "daily", "blank.md"), "   \n\n  ", "utf8");
 
     // High-signal preference & experience notes + duplicate
@@ -72,16 +76,16 @@ describe("Obsidian Agent-Curated Import Plan & Commit", () => {
         "始终偏好使用简体中文进行技术交流，结论先行并保留关键代码路径。",
         "",
         "## 踩坑复盘",
-        "Windows 下执行 Rust 链接踩坑偶发 0xC0000005，排查根因是高并发链接冲突，解决方案是固定传入 -j 1。"
+        "Windows 下执行 Rust 链接踩坑偶发 0xC0000005，排查根因是高并发链接冲突，解决方案是固定传入 -j 1。",
       ].join("\n"),
-      "utf8"
+      "utf8",
     );
 
     // Duplicate of preference note to verify deduplication
     writeFileSync(
       join(vaultDir, "daily", "preferences-copy.md"),
       "# 语言与沟通风格\n\n始终偏好使用简体中文进行技术交流，结论先行并保留关键代码路径。\n",
-      "utf8"
+      "utf8",
     );
 
     // Project architecture note with an accidental API key that must be redacted
@@ -91,22 +95,22 @@ describe("Obsidian Agent-Curated Import Plan & Commit", () => {
         "# Prismux 架构决策",
         "",
         "最终决定采用单文件 SQLite WAL + FTS5 作为 Prismux 记忆引擎，绝不引入 PostgreSQL 外部依赖。",
-        "测试误粘密钥：api_key=sk-proj-secret1234567890abcdef1234567890"
+        "测试误粘密钥：api_key=sk-proj-secret1234567890abcdef1234567890",
       ].join("\n"),
-      "utf8"
+      "utf8",
     );
 
     const plan = await planObsidianImport(
       {
         vaultPath: vaultDir,
-        useAgentCuration: true
+        useAgentCuration: true,
       },
       {
         // Simulate unavailable CLI -> graceful structured-fallback without throwing
         agentCurator: async () => {
           throw new Error("CLI offline");
-        }
-      }
+        },
+      },
     );
 
     assert.equal(plan.ok, true);
@@ -137,7 +141,7 @@ describe("Obsidian Agent-Curated Import Plan & Commit", () => {
     writeFileSync(
       join(vaultDir, "notes.md"),
       "# 团队约定\n\n我们决定所有插件都默认不预装，主秘书独立保留 AGENTS.md。\n",
-      "utf8"
+      "utf8",
     );
 
     const promptCheck: string[] = [];
@@ -146,7 +150,7 @@ describe("Obsidian Agent-Curated Import Plan & Commit", () => {
         vaultPath: vaultDir,
         namespace: "private/chief",
         useAgentCuration: true,
-        provider: "claude-code"
+        provider: "claude-code",
       },
       {
         agentCurator: async ({ notes, defaultNamespace }) => {
@@ -154,8 +158,8 @@ describe("Obsidian Agent-Curated Import Plan & Commit", () => {
             buildObsidianCurationPrompt({
               secretaryName: "猫猫",
               defaultNamespace,
-              notes
-            })
+              notes,
+            }),
           );
           const parsed = parseAgentCurationJson(
             [
@@ -167,23 +171,24 @@ describe("Obsidian Agent-Curated Import Plan & Commit", () => {
                     summary: "官方独立插件 qq 按需安装，绝不预装。",
                     kind: "decision",
                     tags: ["plugins", "architecture"],
-                    sourceFile: "notes.md"
+                    sourceFile: "notes.md",
                   },
                   {
                     title: "主秘书独立身份文件约定",
-                    summary: "主秘书独立持久化 ~/.prismux/chief/AGENTS.md，不随切换底层 Agent 而丢失。",
+                    summary:
+                      "主秘书独立持久化 ~/.prismux/chief/AGENTS.md，不随切换底层 Agent 而丢失。",
                     kind: "project",
                     tags: ["chief", "agents-md"],
-                    sourceFile: "notes.md"
-                  }
-                ]
+                    sourceFile: "notes.md",
+                  },
+                ],
               }),
-              "```"
-            ].join("\n")
+              "```",
+            ].join("\n"),
           );
           return parsed ? { items: parsed, curatorLabel: "猫猫 · Claude Code" } : null;
-        }
-      }
+        },
+      },
     );
 
     assert.equal(plan.curationSource, "agent");
@@ -195,19 +200,19 @@ describe("Obsidian Agent-Curated Import Plan & Commit", () => {
     // User deselects item[1] before committing
     const reviewItems = plan.items.map((item, idx) => ({
       ...item,
-      selected: idx === 0
+      selected: idx === 0,
     }));
 
     const store = new SqliteMemoryStore({
       dbPath: join(dbDir, "memory.db"),
       machineId: "test-machine",
       embeddingDimensions: 8,
-      enableWal: true
+      enableWal: true,
     });
     await store.initialize();
     try {
       const committed = await commitObsidianImportPlan(store, "test-machine", {
-        items: reviewItems
+        items: reviewItems,
       });
       assert.equal(committed.ok, true);
       assert.equal(committed.committedCount, 1);
