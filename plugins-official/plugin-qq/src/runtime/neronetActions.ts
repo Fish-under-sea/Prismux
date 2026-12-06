@@ -93,7 +93,15 @@ export const NERONET_CATEGORY_EXTRA_ACTIONS: Readonly<
   "message-extended": Object.freeze([
     "set_msg_emoji_like",
     "send_poke",
+    "get_msg",
     "get_forward_msg",
+    "send_group_forward_msg",
+    "send_private_forward_msg",
+    "send_forward_msg",
+    "get_group_msg_history",
+    "delete_msg",
+    "set_essence_msg",
+    "delete_essence_msg",
     "mark_msg_as_read",
     "set_group_reaction"
   ])

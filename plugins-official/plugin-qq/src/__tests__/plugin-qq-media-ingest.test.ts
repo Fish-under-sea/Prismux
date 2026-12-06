@@ -117,4 +117,154 @@ describe("M8 QQ multimodal mediaIngest", () => {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  it("resolves OneBot reply (quoted text + image), cache fallback, and merged-forward chat records with nested media", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "prismux-qq-reply-fwd-"));
+    try {
+      const capability = new OneBotCapabilityAdapter("neronet");
+      const bridge = createMockBridge({
+        get_msg: (params) => {
+          if (String(params?.["message_id"]) === "msg-quoted-1") {
+            return {
+              message_id: "msg-quoted-1",
+              message_type: "group",
+              group_id: "945310176",
+              user_id: "1661715118",
+              sender: { card: "巨龙群主", nickname: "Fish", role: "owner" },
+              message: [
+                { type: "text", data: { text: "睡醒看到汇报截图" } },
+                { type: "image", data: { url: "https://mock.qq.test/quoted-report.png", filename: "quoted-report.png" } }
+              ]
+            };
+          }
+          return undefined;
+        },
+        get_forward_msg: (params) => {
+          if (String(params?.["id"]) === "fwd-res-99") {
+            return {
+              messages: [
+                {
+                  type: "node",
+                  data: {
+                    user_id: "111222",
+                    nickname: "ネ",
+                    content: [
+                      { type: "image", data: { url: "https://mock.qq.test/fwd-pic.png", filename: "fwd-pic.png" } }
+                    ]
+                  }
+                },
+                {
+                  type: "node",
+                  data: {
+                    user_id: "1661715118",
+                    nickname: "FISH",
+                    content: [{ type: "text", data: { text: "only test 看看这张图" } }]
+                  }
+                }
+              ]
+            };
+          }
+          return { messages: [] };
+        }
+      });
+
+      const mockFetch: typeof fetch = async () => new Response(TINY_PNG_BYTES, { status: 200 });
+
+      // 1. Quoted reply containing text + image (reproduces user Figure 2)
+      const replyRes = await extractQqInboundMedia({
+        segments: [
+          { type: "reply", data: { id: "msg-quoted-1" } },
+          { type: "at", data: { qq: "999000", name: "区区" } },
+          { type: "text", data: { text: "only test" } }
+        ],
+        channel: "qq_group",
+        groupId: "945310176",
+        ownerQqId: "1661715118",
+        botQqId: "999000",
+        bridge,
+        capabilityAdapter: capability,
+        stagingDir: join(tempDir, "staged"),
+        fetchFn: mockFetch
+      });
+
+      assert.ok(replyRes.quotedMessage);
+      assert.equal(replyRes.quotedMessage.messageId, "msg-quoted-1");
+      assert.equal(replyRes.quotedMessage.senderId, "1661715118");
+      assert.equal(replyRes.quotedMessage.isFromOwner, true);
+      assert.equal(replyRes.quotedMessage.isFromBot, false);
+      assert.equal(replyRes.quotedMessage.attachmentCount, 1);
+      assert.equal(replyRes.attachments.length, 1);
+      assert.match(replyRes.attachments[0]?.caption ?? "", /引用消息图片.*1661715118.*主人/);
+      assert.ok(replyRes.mediaNotes.some((n) => n.includes("引用回复") && n.includes("睡醒看到汇报截图")));
+
+      // 2. Cache fallback when bridge has no get_msg support
+      const cachedRes = await extractQqInboundMedia({
+        segments: [{ type: "reply", data: { id: "msg-cached-2" } }],
+        channel: "qq_group",
+        groupId: "945310176",
+        botQqId: "999000",
+        resolveCachedMessage: (id) =>
+          id === "msg-cached-2"
+            ? {
+                messageId: "msg-cached-2",
+                userId: "999000",
+                senderName: "区区",
+                segments: [{ type: "text", data: { text: "这是猫猫上一条回复" } }]
+              }
+            : undefined,
+        stagingDir: join(tempDir, "staged")
+      });
+      assert.equal(cachedRes.quotedMessage?.isFromBot, true);
+      assert.ok(cachedRes.mediaNotes.some((n) => n.includes("机器人自己") && n.includes("这是猫猫上一条回复")));
+
+      // 3. Merged forward chat record with nested image + owner text (reproduces user Figure 3)
+      const fwdRes = await extractQqInboundMedia({
+        segments: [{ type: "forward", data: { id: "fwd-res-99" } }],
+        channel: "qq_group",
+        groupId: "945310176",
+        ownerQqId: "1661715118",
+        botQqId: "999000",
+        bridge,
+        capabilityAdapter: capability,
+        stagingDir: join(tempDir, "staged"),
+        fetchFn: mockFetch
+      });
+      assert.equal(fwdRes.hasForwardContent, true);
+      assert.equal(fwdRes.attachments.length, 1);
+      assert.match(fwdRes.attachments[0]?.caption ?? "", /合并转发第1条/);
+      assert.ok(
+        fwdRes.mediaNotes.some(
+          (n) => n.includes("合并转发") && n.includes("only test 看看这张图") && n.includes("[主人]")
+        )
+      );
+
+      // 4. JSON com.tencent.multimsg card falls back cleanly to visible news preview when get_forward_msg fails
+      const jsonFwdRes = await extractQqInboundMedia({
+        segments: [
+          {
+            type: "json",
+            data: {
+              data: JSON.stringify({
+                app: "com.tencent.multimsg",
+                prompt: "[聊天记录]",
+                meta: {
+                  detail: {
+                    source: "群聊的聊天记录",
+                    summary: "查看3条转发消息",
+                    news: [{ text: "ネ: [图片]" }, { text: "FISH: @？！区区！？ only test" }]
+                  }
+                }
+              })
+            }
+          }
+        ],
+        channel: "qq_group",
+        stagingDir: join(tempDir, "staged")
+      });
+      assert.equal(jsonFwdRes.hasForwardContent, true);
+      assert.ok(jsonFwdRes.mediaNotes.some((n) => n.includes("群聊的聊天记录") && n.includes("FISH: @？！区区！？ only test")));
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -5,8 +5,17 @@ import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { promisify } from "node:util";
 import type { InboundMediaAttachment } from "@prismux/protocol";
-import type { OneBotActionCaller, OneBotCapabilityAdapter } from "./capabilityAdapter.js";
-import type { OneBotMessageSegment } from "./onebot.js";
+import type {
+  OneBotActionCaller,
+  OneBotCapabilityAdapter,
+  OneBotForwardNodeRecord,
+  OneBotResolvedMessageRecord
+} from "./capabilityAdapter.js";
+import {
+  extractPlainTextFromSegments,
+  parseOneBotMessageSegments,
+  type OneBotMessageSegment
+} from "./onebot.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -90,20 +99,37 @@ const QQ_SYSTEM_FACE_LABELS: Readonly<Record<string, string>> = {
   "320": "庆祝"
 };
 
+export interface ExtractedQuotedMessageInfo {
+  readonly messageId: string;
+  readonly senderId?: string;
+  readonly senderName?: string;
+  readonly isFromBot: boolean;
+  readonly isFromOwner: boolean;
+  readonly text: string;
+  readonly attachmentCount: number;
+}
+
 export interface ExtractQqInboundMediaOptions {
   readonly segments: readonly OneBotMessageSegment[];
   readonly channel: "qq_private" | "qq_group";
   readonly groupId?: string;
+  readonly ownerQqId?: string;
+  readonly botQqId?: string;
   readonly bridge?: OneBotActionCaller | null;
   readonly capabilityAdapter?: OneBotCapabilityAdapter;
+  readonly resolveCachedMessage?: (messageId: string) => OneBotResolvedMessageRecord | undefined;
   readonly stagingDir?: string;
   readonly fetchFn?: typeof fetch;
   readonly extractKeyframesFn?: (videoPath: string, outDir: string) => Promise<string[]>;
+  readonly maxDepth?: number;
+  readonly currentDepth?: number;
 }
 
 export interface ExtractQqInboundMediaResult {
   readonly attachments: InboundMediaAttachment[];
   readonly mediaNotes: string[];
+  readonly quotedMessage?: ExtractedQuotedMessageInfo;
+  readonly hasForwardContent?: boolean;
 }
 
 export function sniffMimeFromBytes(bytes: Uint8Array, fallbackName?: string): string {
@@ -339,9 +365,92 @@ function stageBytesToDisk(stagingDir: string, name: string, bytes: Buffer): stri
   return target;
 }
 
+const MAX_FORWARD_NODES = 20;
+const MAX_FORWARD_ATTACHMENTS = 6;
+
+function formatSenderIdentityTag(
+  senderName: string | undefined,
+  senderId: string | undefined,
+  ownerQqId: string | undefined,
+  botQqId: string | undefined
+): { label: string; isFromOwner: boolean; isFromBot: boolean } {
+  const cleanId = senderId?.trim() || "";
+  const cleanName = senderName?.trim() || "";
+  const isFromOwner = Boolean(ownerQqId && ownerQqId.trim().length > 0 && cleanId === ownerQqId.trim());
+  const isFromBot = Boolean(botQqId && botQqId.trim().length > 0 && cleanId === botQqId.trim());
+  const base = cleanName && cleanId ? `${cleanName} (QQ:${cleanId})` : cleanName || (cleanId ? `QQ:${cleanId}` : "未知用户");
+  const roleSuffix = isFromBot ? " [机器人自己]" : isFromOwner ? " [主人]" : "";
+  return { label: `${base}${roleSuffix}`, isFromOwner, isFromBot };
+}
+
+function parseInlineForwardNodes(raw: unknown): OneBotForwardNodeRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const nodes: OneBotForwardNodeRecord[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue;
+    const rec = item as Record<string, unknown>;
+    const inner =
+      rec["type"] === "node" && typeof rec["data"] === "object" && rec["data"] !== null
+        ? (rec["data"] as Record<string, unknown>)
+        : rec;
+    const senderObj =
+      typeof inner["sender"] === "object" && inner["sender"] !== null
+        ? (inner["sender"] as Record<string, unknown>)
+        : null;
+    const userId = inner["user_id"] ?? inner["uin"] ?? senderObj?.["user_id"];
+    const nickRaw = senderObj?.["card"] ?? senderObj?.["nickname"] ?? inner["nickname"] ?? inner["name"];
+    const nickname = typeof nickRaw === "string" && nickRaw.trim().length > 0 ? nickRaw.trim() : undefined;
+    const content = inner["content"] ?? inner["message"] ?? inner["raw_message"];
+    const segments = Array.isArray(content)
+      ? parseOneBotMessageSegments(content as OneBotMessageSegment[])
+      : typeof content === "string"
+        ? parseOneBotMessageSegments(content)
+        : [];
+    nodes.push({
+      ...(userId !== undefined && userId !== null ? { userId: String(userId) } : {}),
+      ...(nickname ? { nickname } : {}),
+      ...(typeof inner["time"] === "number" ? { time: inner["time"] } : {}),
+      ...(typeof inner["raw_message"] === "string" ? { rawMessage: inner["raw_message"] } : {}),
+      segments
+    });
+  }
+  return nodes;
+}
+
+function summarizeJsonCardFallback(parsed: Record<string, unknown>): string | null {
+  const prompt = typeof parsed["prompt"] === "string" ? parsed["prompt"].trim() : "";
+  const meta =
+    typeof parsed["meta"] === "object" && parsed["meta"] !== null
+      ? (parsed["meta"] as Record<string, unknown>)
+      : null;
+  const news =
+    meta && typeof meta["news"] === "object" && meta["news"] !== null
+      ? (meta["news"] as Record<string, unknown>)
+      : null;
+  const detail1 =
+    meta && typeof meta["detail_1"] === "object" && meta["detail_1"] !== null
+      ? (meta["detail_1"] as Record<string, unknown>)
+      : null;
+  const title =
+    (typeof news?.["title"] === "string" && news["title"].trim()) ||
+    (typeof detail1?.["title"] === "string" && detail1["title"].trim()) ||
+    "";
+  const desc =
+    (typeof news?.["desc"] === "string" && news["desc"].trim()) ||
+    (typeof detail1?.["desc"] === "string" && detail1["desc"].trim()) ||
+    "";
+  const url =
+    (typeof news?.["jumpUrl"] === "string" && news["jumpUrl"].trim()) ||
+    (typeof detail1?.["qqdocurl"] === "string" && detail1["qqdocurl"].trim()) ||
+    "";
+  const parts = [title || prompt, desc && desc !== title ? desc : "", url].filter(Boolean);
+  return parts.length > 0 ? `[QQ分享卡片：${parts.join(" | ").slice(0, 300)}]` : null;
+}
+
 /**
- * Extracts and normalizes QQ OneBot v11 media segments (`image`, `mface`/stickers, `face`,
- * `video` with optional `ffmpeg` keyframes, `file`, `record`) into Prismux `InboundMediaAttachment[]`.
+ * Extracts and normalizes QQ OneBot v11 media & rich segments (`reply`, `forward`, `json`,
+ * `image`, `mface`/stickers, `face`, `video` with optional `ffmpeg` keyframes, `file`, `record`,
+ * `at`, `share`, `location`, `music`, `dice`, `rps`) into Prismux `InboundMediaAttachment[]` and notes.
  */
 export async function extractQqInboundMedia(
   options: ExtractQqInboundMediaOptions
@@ -349,13 +458,325 @@ export async function extractQqInboundMedia(
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const extractKeyframes = options.extractKeyframesFn ?? extractVideoKeyframesWithFfmpeg;
   const stagingRoot = options.stagingDir ?? join(tmpdir(), "prismux-qq-media-staging");
+  const maxDepth = options.maxDepth ?? 2;
+  const currentDepth = options.currentDepth ?? 0;
   const attachments: InboundMediaAttachment[] = [];
   const mediaNotes: string[] = [];
+  let quotedMessage: ExtractedQuotedMessageInfo | undefined;
+  let hasForwardContent = false;
+
+  const expandForwardNodes = async (
+    nodes: readonly OneBotForwardNodeRecord[],
+    headerTitle?: string
+  ): Promise<void> => {
+    hasForwardContent = true;
+    const limitedNodes = nodes.slice(0, MAX_FORWARD_NODES);
+    const lines: string[] = [];
+    let addedForwardAttachments = 0;
+
+    for (let idx = 0; idx < limitedNodes.length; idx += 1) {
+      const node = limitedNodes[idx]!;
+      const sender = formatSenderIdentityTag(
+        node.nickname,
+        node.userId,
+        options.ownerQqId,
+        options.botQqId
+      );
+      const nodePlainText = (
+        extractPlainTextFromSegments(node.segments) ||
+        (node.rawMessage ? extractPlainTextFromSegments(parseOneBotMessageSegments(node.rawMessage)) : "")
+      ).trim();
+
+      let nodeMediaSummary = "";
+      if (currentDepth < maxDepth && node.segments.length > 0) {
+        const sub = await extractQqInboundMedia({
+          ...options,
+          segments: node.segments,
+          currentDepth: currentDepth + 1
+        });
+        for (const att of sub.attachments) {
+          if (
+            attachments.length >= MAX_MEDIA_ITEMS_PER_MESSAGE ||
+            addedForwardAttachments >= MAX_FORWARD_ATTACHMENTS
+          ) {
+            break;
+          }
+          const prefix = `[合并转发第${idx + 1}条 · 来自 ${sender.label}]`;
+          attachments.push({
+            ...att,
+            caption: att.caption ? `${prefix} ${att.caption}` : prefix
+          });
+          addedForwardAttachments += 1;
+        }
+        const subBits: string[] = [];
+        if (sub.attachments.length > 0) {
+          subBits.push(
+            sub.attachments
+              .map((a) => (a.kind === "sticker" ? "[表情包]" : a.kind === "image" ? "[图片]" : `[${a.kind}:${a.name}]`))
+              .join(" ")
+          );
+        }
+        if (sub.mediaNotes.length > 0) {
+          subBits.push(sub.mediaNotes.join(" "));
+        }
+        nodeMediaSummary = subBits.join(" ").trim();
+      }
+
+      const contentText = [nodePlainText, nodeMediaSummary].filter(Boolean).join(" ").trim() || "(空消息)";
+      lines.push(`${idx + 1}. ${sender.label}: ${contentText.slice(0, 400)}`);
+    }
+
+    const title = headerTitle?.trim() || "聊天记录";
+    const truncatedNotice =
+      nodes.length > limitedNodes.length
+        ? `\n（共 ${nodes.length} 条，已展开前 ${limitedNodes.length} 条）`
+        : "";
+    mediaNotes.push(
+      `[合并转发·${title}（共 ${nodes.length} 条）]\n${lines.join("\n")}${truncatedNotice}`
+    );
+  };
 
   for (const seg of options.segments) {
-    if (attachments.length >= MAX_MEDIA_ITEMS_PER_MESSAGE) break;
     const type = seg.type.toLowerCase();
     const data = seg.data ?? {};
+    const rawData = seg.data as unknown as Record<string, unknown> | undefined;
+
+    if (type === "reply") {
+      const replyId = (data["id"] ?? data["seq"] ?? "").trim();
+      if (!replyId) continue;
+
+      let resolved: OneBotResolvedMessageRecord | undefined;
+      if (options.capabilityAdapter && options.bridge?.isConnected()) {
+        const fetched = await options.capabilityAdapter
+          .getMsg(options.bridge, replyId)
+          .catch(() => null);
+        if (fetched?.ok && fetched.message) {
+          resolved = fetched.message;
+        }
+      }
+      if (!resolved && options.resolveCachedMessage) {
+        resolved = options.resolveCachedMessage(replyId);
+      }
+
+      const inlineText = (data["text"] ?? "").trim();
+      const inlineQq = (data["qq"] ?? "").trim() || undefined;
+      const quotedSegments =
+        resolved?.segments && resolved.segments.length > 0
+          ? resolved.segments
+          : inlineText
+            ? parseOneBotMessageSegments(inlineText)
+            : [];
+      const senderId = resolved?.userId ?? inlineQq;
+      const senderName = resolved?.senderName;
+      const sender = formatSenderIdentityTag(
+        senderName,
+        senderId,
+        options.ownerQqId,
+        options.botQqId
+      );
+      const quotedPlainText = (
+        extractPlainTextFromSegments(quotedSegments) ||
+        (resolved?.rawMessage
+          ? extractPlainTextFromSegments(parseOneBotMessageSegments(resolved.rawMessage))
+          : "") ||
+        inlineText
+      ).trim();
+
+      let quotedAttachmentCount = 0;
+      const quotedNotes: string[] = [];
+      if (currentDepth < Math.min(maxDepth, 1) && quotedSegments.length > 0) {
+        const sub = await extractQqInboundMedia({
+          ...options,
+          segments: quotedSegments,
+          currentDepth: currentDepth + 1
+        });
+        for (const att of sub.attachments) {
+          if (attachments.length >= MAX_MEDIA_ITEMS_PER_MESSAGE) break;
+          const prefix = `[引用消息${att.kind === "image" || att.kind === "sticker" ? "图片" : "附件"} · 来自 ${sender.label}]`;
+          attachments.push({
+            ...att,
+            caption: att.caption ? `${prefix} ${att.caption}` : prefix
+          });
+          quotedAttachmentCount += 1;
+        }
+        quotedNotes.push(...sub.mediaNotes);
+        if (sub.hasForwardContent) {
+          hasForwardContent = true;
+        }
+      }
+
+      if (!quotedMessage) {
+        quotedMessage = {
+          messageId: replyId,
+          ...(senderId ? { senderId } : {}),
+          ...(senderName ? { senderName } : {}),
+          isFromBot: sender.isFromBot,
+          isFromOwner: sender.isFromOwner,
+          text: quotedPlainText,
+          attachmentCount: quotedAttachmentCount
+        };
+      }
+
+      if (resolved || inlineText || quotedAttachmentCount > 0) {
+        const bodyParts = [
+          quotedPlainText ? `正文：「${quotedPlainText.slice(0, 500)}」` : "",
+          quotedAttachmentCount > 0 ? `含 ${quotedAttachmentCount} 个引用媒体附件（已作为图片/附件附带）` : "",
+          quotedNotes.length > 0 ? quotedNotes.join(" ") : ""
+        ].filter(Boolean);
+        mediaNotes.push(
+          `[引用回复 · 原消息 #${replyId} 来自 ${sender.label}] ${bodyParts.join("；") || "(原消息无可读文本)"}`
+        );
+      } else {
+        mediaNotes.push(`[引用回复 · 原消息 #${replyId}（OneBot 未返回原消息详情）]`);
+      }
+      continue;
+    }
+
+    if (type === "forward") {
+      const forwardId = (data["id"] ?? data["resid"] ?? data["res_id"] ?? "").trim();
+      let nodes = parseInlineForwardNodes(rawData?.["content"] ?? rawData?.["messages"]);
+      if (
+        nodes.length === 0 &&
+        forwardId &&
+        options.capabilityAdapter &&
+        options.bridge?.isConnected()
+      ) {
+        const fetched = await options.capabilityAdapter
+          .getForwardMsg(options.bridge, forwardId)
+          .catch(() => null);
+        if (fetched?.ok && fetched.nodes.length > 0) {
+          nodes = fetched.nodes;
+        }
+      }
+      if (nodes.length > 0) {
+        await expandForwardNodes(nodes, data["source"] || data["title"]);
+      } else {
+        hasForwardContent = true;
+        mediaNotes.push(
+          `[合并转发聊天记录${forwardId ? ` #${forwardId}` : ""}（未能拉取转发节点详情）]`
+        );
+      }
+      continue;
+    }
+
+    if (type === "json") {
+      const jsonRaw = (data["data"] ?? "").trim();
+      if (!jsonRaw) continue;
+      try {
+        const parsed = JSON.parse(jsonRaw) as Record<string, unknown>;
+        const app = typeof parsed["app"] === "string" ? parsed["app"] : "";
+        const meta =
+          typeof parsed["meta"] === "object" && parsed["meta"] !== null
+            ? (parsed["meta"] as Record<string, unknown>)
+            : null;
+        const detail =
+          meta && typeof meta["detail"] === "object" && meta["detail"] !== null
+            ? (meta["detail"] as Record<string, unknown>)
+            : null;
+        const resid =
+          typeof detail?.["resid"] === "string"
+            ? detail["resid"].trim()
+            : typeof detail?.["uniseq"] === "string"
+              ? detail["uniseq"].trim()
+              : "";
+
+        if (app === "com.tencent.multimsg" || (resid && Array.isArray(detail?.["news"]))) {
+          const title =
+            (typeof detail?.["source"] === "string" && detail["source"].trim()) ||
+            (typeof parsed["prompt"] === "string" && parsed["prompt"].trim()) ||
+            "聊天记录";
+          let expanded = false;
+          if (resid && options.capabilityAdapter && options.bridge?.isConnected()) {
+            const fetched = await options.capabilityAdapter
+              .getForwardMsg(options.bridge, resid)
+              .catch(() => null);
+            if (fetched?.ok && fetched.nodes.length > 0) {
+              await expandForwardNodes(fetched.nodes, title);
+              expanded = true;
+            }
+          }
+          if (!expanded) {
+            hasForwardContent = true;
+            const newsItems = Array.isArray(detail?.["news"])
+              ? (detail!["news"] as Array<Record<string, unknown>>)
+                  .map((n) => (typeof n?.["text"] === "string" ? n["text"].trim() : ""))
+                  .filter(Boolean)
+              : [];
+            const summaryLine =
+              typeof detail?.["summary"] === "string" ? detail["summary"].trim() : "";
+            mediaNotes.push(
+              newsItems.length > 0
+                ? `[合并转发·${title}${summaryLine ? ` · ${summaryLine}` : ""}]\n${newsItems.join("\n")}`
+                : `[合并转发·${title}${summaryLine ? ` · ${summaryLine}` : ""}]`
+            );
+          }
+          continue;
+        }
+
+        const cardNote = summarizeJsonCardFallback(parsed);
+        if (cardNote) {
+          mediaNotes.push(cardNote);
+        }
+      } catch {
+        mediaNotes.push(`[QQ JSON 卡片消息]`);
+      }
+      continue;
+    }
+
+    if (type === "at") {
+      const targetQq = (data["qq"] ?? "").trim();
+      if (targetQq === "all") {
+        mediaNotes.push("[@全体成员]");
+      } else if (targetQq && targetQq !== options.botQqId?.trim()) {
+        const targetName = (data["name"] ?? "").trim();
+        mediaNotes.push(targetName ? `[@${targetName} (QQ:${targetQq})]` : `[@QQ:${targetQq}]`);
+      }
+      continue;
+    }
+
+    if (type === "share") {
+      const title = (data["title"] ?? "").trim();
+      const url = (data["url"] ?? "").trim();
+      const content = (data["content"] ?? "").trim();
+      const parts = [title, content, url].filter(Boolean);
+      if (parts.length > 0) {
+        mediaNotes.push(`[QQ链接分享：${parts.join(" | ").slice(0, 260)}]`);
+      }
+      continue;
+    }
+
+    if (type === "location") {
+      const title = (data["title"] ?? data["content"] ?? "").trim();
+      const lat = (data["lat"] ?? "").trim();
+      const lon = (data["lon"] ?? "").trim();
+      mediaNotes.push(`[QQ位置分享：${title || `${lat},${lon}`}]`);
+      continue;
+    }
+
+    if (type === "music") {
+      const title = (data["title"] ?? data["id"] ?? "").trim();
+      const musicType = (data["type"] ?? "").trim();
+      mediaNotes.push(`[QQ音乐分享：${musicType ? `${musicType} ` : ""}${title || "歌曲"}]`);
+      continue;
+    }
+
+    if (type === "xml") {
+      const xmlSnippet = (data["data"] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (xmlSnippet) {
+        mediaNotes.push(`[QQ XML 卡片：${xmlSnippet.slice(0, 200)}]`);
+      }
+      continue;
+    }
+
+    if (type === "dice") {
+      mediaNotes.push(`[QQ掷骰子：${data["result"] || "随机"}]`);
+      continue;
+    }
+
+    if (type === "rps") {
+      mediaNotes.push(`[QQ猜拳：${data["result"] || "随机"}]`);
+      continue;
+    }
 
     if (type === "face") {
       const faceId = (data["id"] ?? "").trim();
@@ -363,6 +784,10 @@ export async function extractQqInboundMedia(
         const label = QQ_SYSTEM_FACE_LABELS[faceId];
         mediaNotes.push(label ? `[QQ表情 #${faceId}:${label}]` : `[QQ表情 #${faceId}]`);
       }
+      continue;
+    }
+
+    if (attachments.length >= MAX_MEDIA_ITEMS_PER_MESSAGE) {
       continue;
     }
 
@@ -576,5 +1001,10 @@ export async function extractQqInboundMedia(
     }
   }
 
-  return { attachments, mediaNotes };
+  return {
+    attachments,
+    mediaNotes,
+    ...(quotedMessage ? { quotedMessage } : {}),
+    ...(hasForwardContent ? { hasForwardContent: true } : {})
+  };
 }

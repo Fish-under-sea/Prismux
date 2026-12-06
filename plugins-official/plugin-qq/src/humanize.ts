@@ -4,17 +4,22 @@ export interface HumanizedReplyPlan {
   readonly reactEmojiId?: string;
   readonly stickerId?: string;
   readonly shouldQuoteReply: boolean;
+  readonly shouldPoke: boolean;
+  readonly atUserId?: string;
 }
 
 const THINKING_BLOCK_RE = /<(?:thinking|thought)>[\s\S]*?<\/(?:thinking|thought)>/gi;
 const SILENT_TOKEN_RE = /\[SILENT\]/gi;
 const REPLY_TOKEN_RE = /\[REPLY\]/gi;
+const POKE_TOKEN_RE = /\[POKE\]/gi;
+const AT_TOKEN_RE = /\[AT:(\d{5,15}|all)\]/i;
 const REACT_TOKEN_RE = /\[REACT:([a-zA-Z0-9_-]{1,32})\]/i;
 const STICKER_TOKEN_RE = /\[STICKER:([a-zA-Z0-9_-]{1,64})\]/i;
 
 /**
  * Strips LLM chain-of-thought XML tags, converts Markdown formatting into natural QQ prose,
- * and parses strictly whitelisted control tokens (`[SILENT]`, `[REACT:<id>]`, `[STICKER:<id>]`, `[REPLY]`).
+ * and parses strictly whitelisted control tokens (`[SILENT]`, `[REACT:<id>]`, `[STICKER:<id>]`,
+ * `[REPLY]`, `[POKE]`, `[AT:<qq|all>]`).
  */
 export function humanizeReplyText(rawText: string, options?: { stripMarkdown?: boolean }): HumanizedReplyPlan {
   const stripMd = options?.stripMarkdown !== false;
@@ -25,6 +30,13 @@ export function humanizeReplyText(rawText: string, options?: { stripMarkdown?: b
 
   const shouldQuoteReply = REPLY_TOKEN_RE.test(working);
   working = working.replace(REPLY_TOKEN_RE, "");
+
+  const shouldPoke = POKE_TOKEN_RE.test(working);
+  working = working.replace(POKE_TOKEN_RE, "");
+
+  const atMatch = AT_TOKEN_RE.exec(working);
+  const atUserId = atMatch?.[1]?.trim();
+  working = working.replace(/\[AT:[^\]]*\]/gi, "");
 
   const reactMatch = REACT_TOKEN_RE.exec(working);
   const reactEmojiId = reactMatch?.[1]?.trim();
@@ -80,11 +92,13 @@ export function humanizeReplyText(rawText: string, options?: { stripMarkdown?: b
     .trim();
 
   return {
-    silent: silent && working.length === 0 && !reactEmojiId && !stickerId,
+    silent: silent && working.length === 0 && !reactEmojiId && !stickerId && !shouldPoke,
     text: working,
     ...(reactEmojiId ? { reactEmojiId } : {}),
     ...(stickerId ? { stickerId } : {}),
-    shouldQuoteReply
+    shouldQuoteReply,
+    shouldPoke,
+    ...(atUserId ? { atUserId } : {})
   };
 }
 

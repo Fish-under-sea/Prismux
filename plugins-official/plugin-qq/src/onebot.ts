@@ -75,6 +75,22 @@ export interface OneBotMessageSegment {
   data: Record<string, string>;
 }
 
+/**
+ * Rich OneBot v11 forward message node segment (`type: "node"`) supporting both
+ * `uin`/`name` (classic OneBot v11 / go-cqhttp / Lagrange) and `user_id`/`nickname`
+ * (NapCat / NeroNet / OneBot 11 extensions) with nested segment arrays or plain strings.
+ */
+export interface OneBotForwardNodeSegment {
+  type: "node";
+  data: {
+    user_id: string;
+    uin?: string;
+    nickname: string;
+    name?: string;
+    content: string | OneBotMessageSegment[];
+  };
+}
+
 export interface OneBotInboundMessageEvent {
   post_type: "message" | "message_sent";
   message_type: "private" | "group";
@@ -836,6 +852,158 @@ export function buildOneBotUploadPrivateFileAction(
     },
     echo
   };
+}
+
+export function buildOneBotUploadGroupFileAction(
+  groupId: string,
+  file: string,
+  name: string,
+  folder?: string,
+  echo?: string
+): OneBotActionPayload<
+  "upload_group_file",
+  { group_id: string; file: string; name: string; folder?: string }
+> {
+  return {
+    action: "upload_group_file",
+    params: {
+      group_id: groupId,
+      file,
+      name,
+      ...(folder?.trim() ? { folder: folder.trim() } : {})
+    },
+    echo
+  };
+}
+
+export function buildOneBotForwardNode(input: {
+  readonly userId: string;
+  readonly nickname: string;
+  readonly content: string | OneBotMessageSegment[];
+}): OneBotForwardNodeSegment {
+  const uid = input.userId.trim() || "10000";
+  const nick = input.nickname.trim() || "Prismux";
+  return {
+    type: "node",
+    data: {
+      user_id: uid,
+      uin: uid,
+      nickname: nick,
+      name: nick,
+      content: input.content
+    }
+  };
+}
+
+export function buildOneBotSendGroupForwardMsgAction(
+  groupId: string,
+  messages: readonly OneBotForwardNodeSegment[],
+  options?: { readonly source?: string; readonly prompt?: string; readonly summary?: string },
+  echo?: string
+): OneBotActionPayload<
+  "send_group_forward_msg",
+  {
+    group_id: string;
+    messages: readonly OneBotForwardNodeSegment[];
+    source?: string;
+    prompt?: string;
+    summary?: string;
+  }
+> {
+  return {
+    action: "send_group_forward_msg",
+    params: {
+      group_id: groupId,
+      messages,
+      ...(options?.source ? { source: options.source } : {}),
+      ...(options?.prompt ? { prompt: options.prompt } : {}),
+      ...(options?.summary ? { summary: options.summary } : {})
+    },
+    echo
+  };
+}
+
+export function buildOneBotSendPrivateForwardMsgAction(
+  userId: string,
+  messages: readonly OneBotForwardNodeSegment[],
+  options?: { readonly source?: string; readonly prompt?: string; readonly summary?: string },
+  echo?: string
+): OneBotActionPayload<
+  "send_private_forward_msg",
+  {
+    user_id: string;
+    messages: readonly OneBotForwardNodeSegment[];
+    source?: string;
+    prompt?: string;
+    summary?: string;
+  }
+> {
+  return {
+    action: "send_private_forward_msg",
+    params: {
+      user_id: userId,
+      messages,
+      ...(options?.source ? { source: options.source } : {}),
+      ...(options?.prompt ? { prompt: options.prompt } : {}),
+      ...(options?.summary ? { summary: options.summary } : {})
+    },
+    echo
+  };
+}
+
+export function buildOneBotGetMsgAction(
+  messageId: string | number,
+  echo?: string
+): OneBotActionPayload<"get_msg", { message_id: string | number }> {
+  return { action: "get_msg", params: { message_id: messageId }, echo };
+}
+
+export function buildOneBotGetForwardMsgAction(
+  id: string,
+  echo?: string
+): OneBotActionPayload<"get_forward_msg", { id: string; message_id: string }> {
+  return { action: "get_forward_msg", params: { id, message_id: id }, echo };
+}
+
+export function buildOneBotDeleteMsgAction(
+  messageId: string | number,
+  echo?: string
+): OneBotActionPayload<"delete_msg", { message_id: string | number }> {
+  return { action: "delete_msg", params: { message_id: messageId }, echo };
+}
+
+export function buildOneBotGetGroupMsgHistoryAction(
+  groupId: string,
+  count = 20,
+  messageSeq?: string | number,
+  echo?: string
+): OneBotActionPayload<
+  "get_group_msg_history",
+  { group_id: string; count: number; message_seq?: string | number }
+> {
+  return {
+    action: "get_group_msg_history",
+    params: {
+      group_id: groupId,
+      count: Math.max(1, Math.min(50, Math.floor(count))),
+      ...(messageSeq !== undefined ? { message_seq: messageSeq } : {})
+    },
+    echo
+  };
+}
+
+export function buildOneBotSetEssenceMsgAction(
+  messageId: string | number,
+  echo?: string
+): OneBotActionPayload<"set_essence_msg", { message_id: string | number }> {
+  return { action: "set_essence_msg", params: { message_id: messageId }, echo };
+}
+
+export function buildOneBotDeleteEssenceMsgAction(
+  messageId: string | number,
+  echo?: string
+): OneBotActionPayload<"delete_essence_msg", { message_id: string | number }> {
+  return { action: "delete_essence_msg", params: { message_id: messageId }, echo };
 }
 
 export function buildOneBotGetSupportedActionsAction(echo?: string): OneBotActionPayload<"get_supported_actions", Record<string, never>> {

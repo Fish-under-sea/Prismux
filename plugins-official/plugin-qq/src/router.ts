@@ -223,8 +223,14 @@ export interface QqInboundMessage {
   botQqId?: string;
   senderNickname?: string;
   senderRole?: "owner" | "admin" | "member";
+  /** Host-verified owner match computed strictly from `ownerQqId`, never trusted from message text. */
+  senderIsOwner?: boolean;
   timestamp?: number;
   mentionsBot?: boolean;
+  /** True when the inbound message quotes/replies directly to a message sent by the bot itself. */
+  quotedFromBot?: boolean;
+  /** Resolved quoted message text/metadata summary when the inbound message contains a `reply` segment. */
+  quotedMessageSummary?: string;
   isLoopback?: boolean;
   /** Internal loopback-only flag used by group_injection_attack self-test when testing an unconfigured group ID. */
   bypassGroupWhitelistForLoopback?: boolean;
@@ -268,6 +274,10 @@ export interface QqGroupDispatchContext {
   userId: string;
   text: string;
   mentionsBot: boolean;
+  /** True ONLY when `userId` strictly matches the configured numeric `ownerQqId` whitelist. */
+  isOwner: boolean;
+  /** Configured numeric owner QQ UIN (when valid), passed to host/prompt identity anchor. */
+  ownerQqId?: string;
   pacingDecision: GroupPacingDecision;
   message: QqInboundMessage;
   memoryPolicy: QqRouteMemoryPolicy;
@@ -344,6 +354,15 @@ export class QqScopeIsolationError extends Error {
 
 export function resolveGroupCallerScope(groupId: string): CallerScope {
   return `qq_group:${groupId}`;
+}
+
+/**
+ * Host-authoritative check determining whether an inbound QQ sender UIN matches the
+ * single configured numeric `ownerQqId` whitelist. Never inspects nickname or group role.
+ */
+export function isConfiguredOwnerSender(userId: string, ownerQqId: string): boolean {
+  const configuredOwner = ownerQqId.trim();
+  return isValidOwnerQqId(configuredOwner) && userId.trim() === configuredOwner;
 }
 
 export function resolveGroupMemoryNamespace(
@@ -528,6 +547,32 @@ export class QqMessageRouter {
     if (workspacePath.trim().length > 0) {
       this.defaultWorkspacePath = workspacePath.trim();
     }
+  }
+
+  getBotAliases(): readonly string[] {
+    return [...this.botAliases];
+  }
+
+  setBotAliases(aliases: readonly string[]): void {
+    const next = Array.from(
+      new Set(
+        aliases
+          .map((item) => item.trim())
+          .filter((item) => item.length > 0)
+      )
+    );
+    if (next.length > 0) {
+      this.botAliases = next;
+    }
+  }
+
+  syncSecretaryAlias(secretaryName: string): void {
+    const clean = secretaryName.trim();
+    if (!clean) return;
+    const merged = new Set(this.botAliases);
+    merged.add(`@${clean}`);
+    merged.add(clean);
+    this.botAliases = Array.from(merged);
   }
 
   /**
@@ -807,16 +852,24 @@ export class QqMessageRouter {
     const lockedNamespace = resolveGroupMemoryNamespace(groupId);
     const memoryPolicy = buildMemoryPolicyForScope(callerScope);
 
+    const configuredOwner = this.config.ownerQqId.trim();
+    const isOwner = isConfiguredOwnerSender(message.userId, configuredOwner);
+    const groupNormalizedMessage: QqInboundMessage = {
+      ...normalizedMessage,
+      senderIsOwner: isOwner
+    };
+
     const botQqId = message.botQqId ?? this.config.botQqId;
     const mentionsBot =
       message.mentionsBot === true ||
+      message.quotedFromBot === true ||
       detectBotMention(
         message.segments ?? message.rawMessage,
         botQqId,
         this.botAliases
       );
 
-    const pacingDecision = this.pacingEngine.evaluate(
+    let pacingDecision = this.pacingEngine.evaluate(
       {
         groupId,
         userId: message.userId,
@@ -826,6 +879,16 @@ export class QqMessageRouter {
       },
       { randomFn: this.randomFn, dryRun: message.isLoopback === true }
     );
+
+    // Host-verified owner explicitly addressing or quoting the bot in an authorized group
+    // should never be silently dropped by ordinary group cooldown / quiet-hours throttling.
+    if (isOwner && mentionsBot && !pacingDecision.shouldReply) {
+      pacingDecision = {
+        ...pacingDecision,
+        shouldReply: true,
+        reason: "at_mention"
+      };
+    }
 
     if (!pacingDecision.shouldReply) {
       return {
@@ -850,8 +913,10 @@ export class QqMessageRouter {
       userId: message.userId,
       text: plainText,
       mentionsBot,
+      isOwner,
+      ...(isValidOwnerQqId(configuredOwner) ? { ownerQqId: configuredOwner } : {}),
       pacingDecision,
-      message: normalizedMessage,
+      message: groupNormalizedMessage,
       memoryPolicy,
       queryMemory: (query, opts) =>
         this.queryScopedMemory(callerScope, query, opts),

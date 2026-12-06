@@ -11,23 +11,32 @@ import type {
   PluginChiefReplyRequest,
   PluginChiefReplyResult,
   PluginContext,
-  PluginManifest
+  PluginManifest,
+  PluginQqGroupMessageMeta,
+  PluginQqNativeActionRequest,
+  PluginQqNativeActionResult,
+  PluginQqPrivateMessageMeta,
+  QqOutboundDeliveryMode
 } from "@prismux/protocol";
 import {
   OneBotCapabilityAdapter,
   type OneBotCapabilitySnapshot,
   type OneBotGroupListEntry,
-  type OneBotGroupNoticeEntry
+  type OneBotGroupNoticeEntry,
+  type OneBotResolvedMessageRecord
 } from "./capabilityAdapter.js";
 import {
   buildQqDeliveryPlan,
   QQ_CARD_CLOSE_TOKEN,
   QQ_CARD_OPEN_TOKEN,
+  QQ_FORWARD_CLOSE_TOKEN,
+  QQ_FORWARD_OPEN_TOKEN,
   QQ_HTML_CARD_CLOSE_TOKEN,
   QQ_HTML_CARD_OPEN_TOKEN,
   QQ_MSG_SPLIT_TOKEN,
   type BuildQqDeliveryPlanOptions,
-  type QqDeliveryItem
+  type QqDeliveryItem,
+  type QqForwardNodePlan
 } from "./deliveryPlan.js";
 import {
   AntiRiskRateLimiter,
@@ -57,17 +66,23 @@ import {
   type ReportCardRenderResult
 } from "./reportCardRenderer.js";
 import {
+  buildOneBotForwardNode,
   buildOneBotSendGroupMsgAction,
   buildOneBotSendPrivateMsgAction,
+  buildOneBotUploadGroupFileAction,
   buildOneBotUploadPrivateFileAction,
   deleteOneBotAccessToken,
+  extractPlainTextFromSegments,
   loadOneBotAccessToken,
   OneBotWsBridge,
+  parseOneBotMessageSegments,
   probeLocalOneBotPorts,
   sanitizeOneBotConfig,
   saveOneBotAccessToken,
   validateOneBotConnectionConfig,
   type OneBotConnectionConfig,
+  type OneBotForwardNodeSegment,
+  type OneBotInboundMessageEvent,
   type OneBotMessageSegment,
   type OneBotPortProbeOptions,
   type OneBotPortProbeResult,
@@ -83,6 +98,7 @@ import {
 import {
   createHttpDaemonDispatcher,
   formatQqArtifactCompletionReply,
+  isConfiguredOwnerSender,
   OneBotLoopbackHarness,
   QqMessageRouter,
   type QqChiefHandler,
@@ -521,6 +537,8 @@ export class QqPluginRuntime {
   private connectTransportInFlight: Promise<void> | null = null;
   private readonly seenInboundMessageIds = new Map<string, number>();
   private readonly recentOutboundDigests = new Map<string, number>();
+  private readonly recentInboundMessages = new Map<string, OneBotResolvedMessageRecord>();
+  private readonly recentGroupTranscripts = new Map<string, string[]>();
   private lastKnownSecretaryName = "主秘书";
   private config: OneBotConnectionConfig;
   private disposed = false;
@@ -603,7 +621,7 @@ export class QqPluginRuntime {
     this.chiefBridgeConnected = Boolean(options?.chiefHandler || chiefRequester);
 
     // Unified Chief Secretary v5: ALL owner private messages (including multimodal stickers,
-    // images, videos, and files) route directly into the persistent Chief Main Thread.
+    // images, videos, files, quoted replies, and merged forwards) route directly into the persistent Chief Main Thread.
     const resolvedChiefHandler: QqChiefHandler | undefined =
       options?.chiefHandler ??
       (chiefRequester
@@ -619,8 +637,11 @@ export class QqPluginRuntime {
                 ? await extractQqInboundMedia({
                     segments: dispatchCtx.message.segments ?? [],
                     channel: "qq_private",
+                    ownerQqId: this.config.ownerQqId.trim(),
+                    botQqId: this.config.botQqId,
                     bridge: this.wsBridge,
                     capabilityAdapter: this.capabilityAdapter,
+                    resolveCachedMessage: (id) => this.recentInboundMessages.get(id),
                     stagingDir: mediaStagingDir
                   }).catch(() => ({ attachments: [], mediaNotes: [] }))
                 : { attachments: [], mediaNotes: [] };
@@ -628,16 +649,37 @@ export class QqPluginRuntime {
               ...(dispatchCtx.message.attachments ?? []),
               ...extractedMedia.attachments
             ];
-            const combinedMessage = [dispatchCtx.text, ...extractedMedia.mediaNotes]
+            const baseMessage = [dispatchCtx.text, ...extractedMedia.mediaNotes]
               .map((part) => part.trim())
               .filter((part) => part.length > 0)
               .join("\n");
 
+            // Issue #26 fix: inject owner-scoped sticker catalog (`private_only` + `global`) into private DM prompt.
+            const stickerHint =
+              this.governance.features.enableStickerReply && this.stickerStore
+                ? this.stickerStore.buildPromptCatalog("owner_chief", 12)
+                : "";
+            const combinedMessage =
+              stickerHint.length > 0
+                ? `${baseMessage}\n\n[可选表情包标签列表，需要时可在回复末尾附 1 个 [STICKER:<id>]：\n${stickerHint}\n]`
+                : baseMessage;
+            const availableStickers =
+              this.governance.features.enableStickerReply && this.stickerStore
+                ? this.stickerStore.selectForCallerScope("owner_chief", 12).map((s) => ({
+                    id: s.id,
+                    emotion: s.emotion,
+                    scenes: s.scenes,
+                    caption: s.caption
+                  }))
+                : undefined;
+
             const chiefRes = await chiefRequester({
               callerScope: "owner_chief",
               channel: "qq_private",
+              ownerVerified: true,
               message: combinedMessage,
               ...(combinedAttachments.length > 0 ? { attachments: combinedAttachments } : {}),
+              ...(availableStickers && availableStickers.length > 0 ? { availableStickers } : {}),
               senderId: dispatchCtx.userId,
               senderName: dispatchCtx.message.senderNickname,
               senderRole: "owner",
@@ -647,6 +689,7 @@ export class QqPluginRuntime {
             if (chiefRes.ok) {
               if (typeof chiefRes.secretaryName === "string" && chiefRes.secretaryName.trim().length > 0) {
                 this.lastKnownSecretaryName = chiefRes.secretaryName.trim();
+                this.router.syncSecretaryAlias(this.lastKnownSecretaryName);
               }
               // Silent Fast-Ack / debounced merged bubble / intentional `[SILENT]` -> stay silent
               // and wait for async turn-settled delivery instead of emitting an error fallback!
@@ -654,7 +697,7 @@ export class QqPluginRuntime {
                 return "";
               }
               // Check `[SILENT]` / `<thinking>` without prematurely stripping rich Markdown or
-              // `<<<MSG>>>` / `<<<CARD>>>` directives needed by `deliverPlannedReply`.
+              // `<<<MSG>>>` / `<<<CARD>>>` / `<<<FORWARD>>>` / `[STICKER:...]` directives needed by `deliverPlannedReply`.
               const probe = humanizeReplyText(chiefRes.reply, { stripMarkdown: false });
               if (probe.silent) return "";
               return chiefRes.reply.replace(/<(?:thinking|thought)>[\s\S]*?<\/(?:thinking|thought)>/gi, "").trim();
@@ -669,8 +712,11 @@ export class QqPluginRuntime {
           }
         : undefined);
 
-    // Physically isolated QQ group responder: tool-less sandbox, quiet hours, bot loop breaker,
-    // stale-cancel guard, markdown cleaning, and whitelisted reaction/sticker control tokens.
+    // Person-based QQ group responder:
+    // - Host-verified owner (`groupCtx.isOwner === true`): full equivalent Chief privileges/memory/tools
+    //   (still subject to `AGY_MULTI_USER_FORBIDDEN`, approvals routed strictly to private DM).
+    // - Other group members: equivalent unified Bot persona & native QQ interactions, strictly isolated
+    //   in `social/qq-group-<gid>` with zero privileged tools or local file egress.
     const resolvedGroupResponder: QqGroupResponder | undefined =
       options?.groupResponder ??
       (chiefRequester
@@ -679,7 +725,11 @@ export class QqPluginRuntime {
             if (!isLoopback && this.atmosphereGuard.isBlacklistedBot(groupCtx.userId, this.config.botQqId)) {
               return "";
             }
-            if (!isLoopback && this.atmosphereGuard.shouldSuppressForQuietHours(groupCtx.mentionsBot)) {
+            if (
+              !isLoopback &&
+              !groupCtx.isOwner &&
+              this.atmosphereGuard.shouldSuppressForQuietHours(groupCtx.mentionsBot)
+            ) {
               return "";
             }
             const capturedSeq = isLoopback ? 0 : this.atmosphereGuard.recordGroupMessage(groupCtx.groupId);
@@ -713,17 +763,24 @@ export class QqPluginRuntime {
             const hasNonTextSegment = (groupCtx.message.segments ?? []).some(
               (seg) => seg.type !== "text"
             );
-            const extractedMedia =
+            const extractedMedia: ExtractQqInboundMediaResult =
               !isLoopback && hasNonTextSegment
                 ? await extractQqInboundMedia({
                     segments: groupCtx.message.segments ?? [],
                     channel: "qq_group",
                     groupId: groupCtx.groupId,
+                    ownerQqId: this.config.ownerQqId.trim(),
+                    botQqId: this.config.botQqId,
                     bridge: this.wsBridge,
                     capabilityAdapter: this.capabilityAdapter,
+                    resolveCachedMessage: (id) => this.recentInboundMessages.get(id),
                     stagingDir: mediaStagingDir
                   }).catch(() => ({ attachments: [], mediaNotes: [] }))
                 : { attachments: [], mediaNotes: [] };
+            const combinedGroupAttachments = [
+              ...(groupCtx.message.attachments ?? []),
+              ...extractedMedia.attachments
+            ];
             const groupBaseText = [groupCtx.text, ...extractedMedia.mediaNotes]
               .map((part) => part.trim())
               .filter((part) => part.length > 0)
@@ -748,14 +805,22 @@ export class QqPluginRuntime {
                   }))
                 : undefined;
 
+            const recentGroupMessages = this.getRecentGroupLines(groupCtx.groupId);
+            const quotedSummary =
+              extractedMedia.quotedMessage
+                ? `原消息 #${extractedMedia.quotedMessage.messageId} 来自 ${extractedMedia.quotedMessage.senderName || extractedMedia.quotedMessage.senderId || "群友"}${extractedMedia.quotedMessage.senderId ? ` (QQ:${extractedMedia.quotedMessage.senderId})` : ""}${extractedMedia.quotedMessage.isFromOwner ? " [主人]" : extractedMedia.quotedMessage.isFromBot ? " [机器人自己]" : ""}：${extractedMedia.quotedMessage.text || "(含附件)"}`
+                : groupCtx.message.quotedMessageSummary;
+
             const chiefRes = await chiefRequester({
               callerScope: groupCtx.callerScope,
               channel: "qq_group",
               groupId: groupCtx.groupId,
+              ownerVerified: groupCtx.isOwner,
               message: messageWithStickerHint,
-              ...(extractedMedia.attachments.length > 0
-                ? { attachments: extractedMedia.attachments }
+              ...(combinedGroupAttachments.length > 0
+                ? { attachments: combinedGroupAttachments }
                 : {}),
+              ...(availableStickers && availableStickers.length > 0 ? { availableStickers } : {}),
               senderId: groupCtx.userId,
               senderName: groupCtx.message.senderNickname,
               senderRole: groupCtx.message.senderRole ?? "member",
@@ -766,12 +831,22 @@ export class QqPluginRuntime {
                 essenceHighlights,
                 mentionsBot: groupCtx.mentionsBot,
                 anthropomorphismPreset: this.governance.preset,
+                ownerVerified: groupCtx.isOwner,
+                ...(groupCtx.ownerQqId ? { ownerQqId: groupCtx.ownerQqId } : {}),
+                ...(recentGroupMessages.length > 0 ? { recentGroupMessages } : {}),
+                ...(quotedSummary ? { quotedMessageSummary: quotedSummary } : {}),
                 ...(availableStickers && availableStickers.length > 0
                   ? { availableStickers }
                   : {})
               }
             });
-            if (!chiefRes.ok || chiefRes.reply.trim().length === 0) {
+
+            if (chiefRes.ok && typeof chiefRes.secretaryName === "string" && chiefRes.secretaryName.trim().length > 0) {
+              this.lastKnownSecretaryName = chiefRes.secretaryName.trim();
+              this.router.syncSecretaryAlias(this.lastKnownSecretaryName);
+            }
+
+            if (!chiefRes.ok) {
               const errMsg = chiefRes.error?.trim() || "群聊引擎未返回有效回复";
               this.ctx.logger.warn("Chief Secretary reply failed for QQ group message", {
                 groupId: groupCtx.groupId,
@@ -784,66 +859,36 @@ export class QqPluginRuntime {
               return "";
             }
 
-            // Stale-Cancel: if >= N newer messages arrived in this group while thinking, abort cleanly.
-            if (!isLoopback && this.atmosphereGuard.isReplyStale(groupCtx.groupId, capturedSeq)) {
+            // Silent Fast-Ack (async owner Chief turn running in background) or intentional empty reply.
+            if (chiefRes.reply.trim().length === 0) {
+              return "";
+            }
+
+            // Stale-Cancel: only applies to non-owner casual chatter so owner commands are never aborted mid-task.
+            if (
+              !isLoopback &&
+              !groupCtx.isOwner &&
+              this.atmosphereGuard.isReplyStale(groupCtx.groupId, capturedSeq)
+            ) {
               this.controller
                 .getLogBuffer()
                 .push("info", "humanize", `群 ${groupCtx.groupId} 话题已滚动，自动取消过期回复（Stale-Cancel）。`);
               return "";
             }
 
-            const plan = humanizeReplyText(chiefRes.reply, {
-              stripMarkdown: this.governance.features.enableMarkdownClean
-            });
-            if (plan.silent) {
+            const probe = humanizeReplyText(chiefRes.reply, { stripMarkdown: false });
+            if (probe.silent) {
               return "";
             }
 
-            // Execute optional whitelisted [REACT:<id>] action under anti-risk rate limit.
-            if (
-              !isLoopback &&
-              plan.reactEmojiId &&
-              this.governance.features.enableEmojiReaction &&
-              groupCtx.message.messageId &&
-              this.wsBridge?.isConnected()
-            ) {
-              const lim = this.rateLimiter.tryConsume(groupCtx.groupId, "reaction");
-              if (lim.allowed) {
-                void this.capabilityAdapter
-                  .reactToGroupMessage(
-                    this.wsBridge,
-                    groupCtx.groupId,
-                    groupCtx.message.messageId,
-                    plan.reactEmojiId
-                  )
-                  .catch(() => undefined);
-              }
+            // For loopback self-tests (where `deliverPlannedReply` is not invoked), return clean readable text.
+            if (isLoopback) {
+              return humanizeReplyText(chiefRes.reply, {
+                stripMarkdown: this.governance.features.enableMarkdownClean
+              }).text;
             }
 
-            // Execute optional whitelisted [STICKER:<id>] action (physically scope-checked!).
-            if (
-              !isLoopback &&
-              plan.stickerId &&
-              this.governance.features.enableStickerReply &&
-              this.stickerStore &&
-              this.wsBridge?.isConnected()
-            ) {
-              const allowed = this.stickerStore.selectForCallerScope(groupCtx.callerScope, 60);
-              const sticker = allowed.find((s) => s.id === plan.stickerId);
-              if (sticker) {
-                const lim = this.rateLimiter.tryConsume(groupCtx.groupId, "sticker");
-                if (lim.allowed) {
-                  void this.sendStickerToTarget({ groupId: groupCtx.groupId, sticker }).catch(
-                    () => undefined
-                  );
-                }
-              }
-            }
-
-            if (!plan.text) {
-              return "";
-            }
-            if (!isLoopback) {
+            if (!groupCtx.isOwner) {
               const msgLimit = this.rateLimiter.tryConsume(groupCtx.groupId, "message");
               if (!msgLimit.allowed) {
                 this.controller
@@ -852,7 +897,12 @@ export class QqPluginRuntime {
                 return "";
               }
             }
-            return plan.text;
+
+            // Return raw clean reply (preserving `<<<FORWARD>>>`, `<<<CARD>>>`, `<<<ATTACH>>>`,
+            // `[REPLY]`, `[AT]`, `[POKE]`, `[REACT]`, `[STICKER]`) for `deliverPlannedReply` to execute uniformly.
+            return chiefRes.reply
+              .replace(/<(?:thinking|thought)>[\s\S]*?<\/(?:thinking|thought)>/gi, "")
+              .trim();
           }
         : undefined);
 
@@ -1235,6 +1285,62 @@ export class QqPluginRuntime {
     return this.capabilityAdapter.listGroupNotices(this.wsBridge, groupId);
   }
 
+  private recordInboundEventCache(
+    event: OneBotInboundMessageEvent,
+    segments: OneBotMessageSegment[]
+  ): void {
+    const senderName = (event.sender?.card || event.sender?.nickname || "").trim();
+    const userId = String(event.user_id);
+    const groupId = event.group_id !== undefined ? String(event.group_id) : undefined;
+    if (event.message_id !== undefined && event.message_id !== null) {
+      const msgId = String(event.message_id);
+      this.recentInboundMessages.set(msgId, {
+        messageId: msgId,
+        messageType: event.message_type,
+        ...(groupId ? { groupId } : {}),
+        userId,
+        ...(senderName ? { senderName } : {}),
+        ...(event.sender?.role === "owner" || event.sender?.role === "admin"
+          ? { senderRole: event.sender.role }
+          : { senderRole: "member" as const }),
+        ...(typeof event.time === "number" ? { time: event.time } : {}),
+        ...(typeof event.raw_message === "string" ? { rawMessage: event.raw_message } : {}),
+        segments
+      });
+      if (this.recentInboundMessages.size > 500) {
+        const oldestKey = this.recentInboundMessages.keys().next().value;
+        if (oldestKey !== undefined) {
+          this.recentInboundMessages.delete(oldestKey);
+        }
+      }
+    }
+
+    if (event.message_type === "group" && groupId) {
+      const isOwner = isConfiguredOwnerSender(userId, this.config.ownerQqId);
+      const plain = extractPlainTextFromSegments(segments).trim();
+      const nonTextTypes = segments
+        .filter((s) => s.type !== "text")
+        .map((s) => `[${s.type}]`)
+        .slice(0, 3)
+        .join(" ");
+      const preview = [plain, nonTextTypes].filter(Boolean).join(" ").slice(0, 180);
+      if (preview.length > 0) {
+        const label = `${isOwner ? "主人·" : ""}${senderName || "群友"}(QQ:${userId})`;
+        const list = this.recentGroupTranscripts.get(groupId) ?? [];
+        list.push(`${label}: ${preview}`);
+        if (list.length > 15) {
+          list.splice(0, list.length - 15);
+        }
+        this.recentGroupTranscripts.set(groupId, list);
+      }
+    }
+  }
+
+  private getRecentGroupLines(groupId: string): string[] {
+    const list = this.recentGroupTranscripts.get(groupId);
+    return list ? [...list] : [];
+  }
+
   private isDuplicateOutboundDelivery(targetKey: string, rawText: string, now = Date.now()): boolean {
     for (const [k, ts] of this.recentOutboundDigests.entries()) {
       if (now - ts > 20_000) this.recentOutboundDigests.delete(k);
@@ -1335,6 +1441,16 @@ export class QqPluginRuntime {
     userId: string,
     attachments: ReadonlyArray<OutboundFileAttachment>
   ): Promise<{ ok: boolean; sentCount: number; errors: string[] }> {
+    return this.deliverAttachmentsToTarget(bridge, { kind: "private", userId }, attachments);
+  }
+
+  async deliverAttachmentsToTarget(
+    bridge: OneBotWsBridge,
+    target:
+      | { readonly kind: "private"; readonly userId: string }
+      | { readonly kind: "group"; readonly groupId: string },
+    attachments: ReadonlyArray<OutboundFileAttachment>
+  ): Promise<{ ok: boolean; sentCount: number; errors: string[] }> {
     if (attachments.length === 0) {
       return { ok: true, sentCount: 0, errors: [] };
     }
@@ -1397,7 +1513,7 @@ export class QqPluginRuntime {
         return {
           ok: false,
           sentCount: 0,
-          errors: ["QQ 私聊附件总大小超过 50 MB 上限。"]
+          errors: [`QQ ${target.kind === "group" ? "群聊" : "私聊"}附件总大小超过 50 MB 上限。`]
         };
       }
       const name = (att.name?.trim() || basename(absPath)).replace(/[\r\n\t/\\]+/g, "_");
@@ -1437,7 +1553,7 @@ export class QqPluginRuntime {
       return preferFileUrlFallback ? pathToFileURL(realPath).href : realPath;
     };
 
-    const uploadAsPrivateFile = async (
+    const uploadAsFile = async (
       item: { realPath: string; name: string; sizeBytes: number }
     ): Promise<{ ok: boolean; error?: string }> => {
       const primaryFileSource = resolveOutboundMediaSource(item.realPath, item.sizeBytes, false);
@@ -1452,9 +1568,13 @@ export class QqPluginRuntime {
         fallbackCandidates.push(item.realPath);
       }
 
-      let lastError = "当前 OneBot 协议端可能未开启私聊文件上传";
+      const actionLabel = target.kind === "group" ? "upload_group_file" : "upload_private_file";
+      let lastError = `当前 OneBot 协议端可能未开启${target.kind === "group" ? "群" : "私聊"}文件上传`;
       for (const candidate of fallbackCandidates) {
-        const actionPayload = buildOneBotUploadPrivateFileAction(userId, candidate, item.name);
+        const actionPayload =
+          target.kind === "group"
+            ? buildOneBotUploadGroupFileAction(target.groupId, candidate, item.name)
+            : buildOneBotUploadPrivateFileAction(target.userId, candidate, item.name);
         try {
           const res = await bridge.callAction(
             actionPayload.action,
@@ -1464,9 +1584,9 @@ export class QqPluginRuntime {
           if (res.status === "ok" || res.retcode === 0) {
             return { ok: true };
           }
-          lastError = `upload_private_file 失败（retcode=${res.retcode}）：${res.wording || res.message || "当前 OneBot 协议端可能未开启私聊文件上传"}`;
+          lastError = `${actionLabel} 失败（retcode=${res.retcode}）：${res.wording || res.message || lastError}`;
         } catch (err) {
-          lastError = `upload_private_file 调用异常：${err instanceof Error ? err.message : String(err)}`;
+          lastError = `${actionLabel} 调用异常：${err instanceof Error ? err.message : String(err)}`;
         }
       }
       return { ok: false, error: lastError };
@@ -1482,7 +1602,11 @@ export class QqPluginRuntime {
         const fileUri = resolveOutboundMediaSource(item.realPath, item.sizeBytes, true);
         const segs: OneBotMessageSegment[] = [{ type: "image", data: { file: fileUri } }];
         try {
-          bridge.sendAction(buildOneBotSendPrivateMsgAction(userId, segs));
+          bridge.sendAction(
+            target.kind === "group"
+              ? buildOneBotSendGroupMsgAction(target.groupId, segs)
+              : buildOneBotSendPrivateMsgAction(target.userId, segs)
+          );
           this.rateLimiter.recordSendSuccess();
           sentCount += 1;
         } catch (err) {
@@ -1497,11 +1621,18 @@ export class QqPluginRuntime {
         const segs: OneBotMessageSegment[] = [{ type: segType, data: { file: fileUri } }];
         let deliveredMedia = false;
         try {
-          const mediaRes = await bridge.callAction(
-            "send_private_msg",
-            { user_id: userId, message: segs },
-            20_000
-          );
+          const mediaRes =
+            target.kind === "group"
+              ? await bridge.callAction(
+                  "send_group_msg",
+                  { group_id: target.groupId, message: segs },
+                  20_000
+                )
+              : await bridge.callAction(
+                  "send_private_msg",
+                  { user_id: target.userId, message: segs },
+                  20_000
+                );
           if (mediaRes.status === "ok" || mediaRes.retcode === 0) {
             this.rateLimiter.recordSendSuccess();
             sentCount += 1;
@@ -1511,8 +1642,7 @@ export class QqPluginRuntime {
           deliveredMedia = false;
         }
         if (!deliveredMedia) {
-          // Graceful fallback to direct private file upload when OneBot backend rejects record/video segment
-          const fallbackRes = await uploadAsPrivateFile(item);
+          const fallbackRes = await uploadAsFile(item);
           if (fallbackRes.ok) {
             this.rateLimiter.recordSendSuccess();
             sentCount += 1;
@@ -1523,7 +1653,7 @@ export class QqPluginRuntime {
         continue;
       }
 
-      const fileRes = await uploadAsPrivateFile(item);
+      const fileRes = await uploadAsFile(item);
       if (fileRes.ok) {
         this.rateLimiter.recordSendSuccess();
         sentCount += 1;
@@ -1535,21 +1665,175 @@ export class QqPluginRuntime {
     return { ok: errors.length === 0, sentCount, errors };
   }
 
+  private async deliverForwardItem(input: {
+    readonly bridge: OneBotWsBridge;
+    readonly target:
+      | { readonly kind: "private"; readonly userId: string }
+      | { readonly kind: "group"; readonly groupId: string };
+    readonly title: string;
+    readonly nodes: readonly QqForwardNodePlan[];
+    readonly plainFallback: string;
+    readonly allowAttachments: boolean;
+  }): Promise<{ ok: boolean; sentCount: number; cardCount: number; errors: string[] }> {
+    const botUin = this.config.botQqId?.trim() || "10000";
+    const builtNodes: OneBotForwardNodeSegment[] = [];
+    const deferredFiles: OutboundFileAttachment[] = [];
+    let cardCount = 0;
+
+    for (const node of input.nodes) {
+      const senderName = node.senderName?.trim() || this.lastKnownSecretaryName || "主秘书";
+      const segs: OneBotMessageSegment[] = [];
+
+      if (node.text && node.text.trim().length > 0) {
+        segs.push({ type: "text", data: { text: node.text.trim() } });
+      }
+
+      if (node.reportCardMarkdown || node.htmlCard) {
+        const rendered = node.htmlCard
+          ? await renderCustomHtmlCardPng(node.htmlCard, {
+              title: node.title ?? input.title,
+              footer: `主秘书「${this.lastKnownSecretaryName}」· Prismux`
+            })
+          : await renderMarkdownReportCardPng(node.reportCardMarkdown!, {
+              title: node.title ?? input.title,
+              footer: `主秘书「${this.lastKnownSecretaryName}」· Prismux`
+            });
+        if (rendered.ok && rendered.pngBase64) {
+          segs.push({ type: "image", data: { file: `base64://${rendered.pngBase64}` } });
+          cardCount += 1;
+        } else {
+          const fallback = node.reportCardMarkdown ?? input.plainFallback;
+          if (fallback) {
+            segs.push({ type: "text", data: { text: fallback } });
+          }
+        }
+      }
+
+      if (node.attachmentPath && input.allowAttachments) {
+        const absPath = resolve(node.attachmentPath);
+        if (!this.isSensitiveQqOutboundPath(absPath) && existsSync(absPath)) {
+          try {
+            const realPath = realpathSync(absPath);
+            const stat = statSync(realPath);
+            if (!this.isSensitiveQqOutboundPath(realPath) && stat.isFile()) {
+              const kind = this.inferQqAttachmentKind({ path: realPath }, realPath);
+              if (kind === "image" && stat.size <= QqPluginRuntime.MAX_OUTBOUND_QQ_INLINE_BASE64_BYTES) {
+                segs.push({
+                  type: "image",
+                  data: { file: `base64://${readFileSync(realPath).toString("base64")}` }
+                });
+              } else {
+                deferredFiles.push({ path: realPath });
+              }
+            }
+          } catch {
+            // Skip unreadable attachment path inside forward node
+          }
+        }
+      }
+
+      if (segs.length > 0) {
+        builtNodes.push(buildOneBotForwardNode({ userId: botUin, nickname: senderName, content: segs }));
+      }
+    }
+
+    let sentCount = 0;
+    const errors: string[] = [];
+
+    if (builtNodes.length > 0) {
+      const fwdRes = await this.capabilityAdapter.sendForwardMessage(
+        input.bridge,
+        input.target,
+        builtNodes,
+        {
+          source: input.title,
+          prompt: `[聊天记录] ${input.title}`,
+          summary: `查看${builtNodes.length}条转发消息`
+        }
+      );
+      if (fwdRes.ok) {
+        this.rateLimiter.recordSendSuccess();
+        sentCount += 1;
+      } else {
+        // Graceful fallback when OneBot backend disables `send_group_forward_msg` / `send_forward_msg`
+        this.controller
+          .getLogBuffer()
+          .push("warn", "onebot", `合并转发降级为卡片/文本发送：${fwdRes.error ?? "unsupported"}`);
+        const renderedCard = await renderMarkdownReportCardPng(input.plainFallback, {
+          title: input.title,
+          footer: `主秘书「${this.lastKnownSecretaryName}」· Prismux`
+        }).catch(() => ({ ok: false, pngBase64: undefined }));
+        if (renderedCard.ok && renderedCard.pngBase64) {
+          const segs: OneBotMessageSegment[] = [
+            { type: "image", data: { file: `base64://${renderedCard.pngBase64}` } }
+          ];
+          input.bridge.sendAction(
+            input.target.kind === "private"
+              ? buildOneBotSendPrivateMsgAction(input.target.userId, segs)
+              : buildOneBotSendGroupMsgAction(input.target.groupId, segs)
+          );
+          cardCount += 1;
+        } else {
+          const safeText =
+            input.plainFallback.length > 1500
+              ? `${input.plainFallback.slice(0, 1499)}…`
+              : input.plainFallback;
+          input.bridge.sendAction(
+            input.target.kind === "private"
+              ? buildOneBotSendPrivateMsgAction(input.target.userId, safeText)
+              : buildOneBotSendGroupMsgAction(input.target.groupId, safeText)
+          );
+        }
+        this.rateLimiter.recordSendSuccess();
+        sentCount += 1;
+      }
+    }
+
+    if (deferredFiles.length > 0 && input.allowAttachments) {
+      const attRes = await this.deliverAttachmentsToTarget(input.bridge, input.target, deferredFiles);
+      sentCount += attRes.sentCount;
+      if (!attRes.ok) errors.push(...attRes.errors);
+    }
+
+    return { ok: errors.length === 0, sentCount, cardCount, errors };
+  }
+
   private async deliverPlannedReply(input: {
     readonly bridge: OneBotWsBridge;
-    readonly target: { readonly kind: "private"; readonly userId: string } | { readonly kind: "group"; readonly groupId: string };
+    readonly target:
+      | { readonly kind: "private"; readonly userId: string }
+      | { readonly kind: "group"; readonly groupId: string };
     readonly rawText: string;
     readonly allowSegment: boolean;
     readonly allowReportCards: boolean;
+    readonly allowAttachments?: boolean;
+    readonly isOwnerAuthorized?: boolean;
+    readonly deliveryMode?: QqOutboundDeliveryMode;
+    readonly forwardTitle?: string;
+    readonly replyToMessageId?: string;
+    readonly atUserId?: string;
+    readonly pokeTargetUserId?: string;
     readonly immediate?: boolean;
     readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
   }): Promise<{ ok: boolean; sentCount: number; cardCount: number; deduplicated?: boolean; error?: string }> {
     const trimmed = input.rawText.trim();
+    const attachmentsAllowed =
+      input.allowAttachments === true || input.target.kind === "private";
     const explicitAttachments =
-      input.target.kind === "private" && Array.isArray(input.attachments) ? input.attachments : [];
+      attachmentsAllowed && Array.isArray(input.attachments) ? input.attachments : [];
     if (!trimmed && explicitAttachments.length === 0) {
       return { ok: true, sentCount: 0, cardCount: 0 };
     }
+
+    // Extract whitelisted native control tokens (`[SILENT]`, `[REPLY]`, `[AT:<qq>]`, `[POKE]`, `[REACT:<id>]`, `[STICKER:<id>]`)
+    // uniformly for BOTH private DM (sync + async) AND group chats!
+    const control = trimmed
+      ? humanizeReplyText(trimmed, { stripMarkdown: false })
+      : { silent: false, text: "", shouldQuoteReply: false, shouldPoke: false };
+    if (control.silent && explicitAttachments.length === 0) {
+      return { ok: true, sentCount: 0, cardCount: 0 };
+    }
+
     const targetKey =
       input.target.kind === "private" ? `dm:${input.target.userId}` : `grp:${input.target.groupId}`;
     if (trimmed && explicitAttachments.length === 0 && this.isDuplicateOutboundDelivery(targetKey, trimmed)) {
@@ -1559,22 +1843,74 @@ export class QqPluginRuntime {
       return { ok: true, sentCount: 0, cardCount: 0, deduplicated: true };
     }
 
+    // 1. Optional native `[REACT:<id>]` emoji reaction (uniform for private & group when supported).
+    if (
+      control.reactEmojiId &&
+      this.governance.features.enableEmojiReaction &&
+      input.replyToMessageId &&
+      input.bridge.isConnected()
+    ) {
+      if (input.target.kind === "group") {
+        const allowReact =
+          input.isOwnerAuthorized === true ||
+          this.rateLimiter.tryConsume(input.target.groupId, "reaction").allowed;
+        if (allowReact) {
+          void this.capabilityAdapter
+            .reactToGroupMessage(
+              input.bridge,
+              input.target.groupId,
+              input.replyToMessageId,
+              control.reactEmojiId
+            )
+            .catch(() => undefined);
+        }
+      } else {
+        void input.bridge
+          .callAction("set_msg_emoji_like", {
+            message_id: input.replyToMessageId,
+            emoji_id: control.reactEmojiId
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    // 2. Optional native `[POKE]` poke interaction (uniform for private & group).
+    if (control.shouldPoke && this.governance.features.enablePokeReply && input.bridge.isConnected()) {
+      if (input.target.kind === "private") {
+        void this.capabilityAdapter
+          .sendPoke(input.bridge, { userId: input.target.userId })
+          .catch(() => undefined);
+      } else {
+        const pokeUid = input.pokeTargetUserId ?? control.atUserId ?? input.atUserId;
+        if (pokeUid && pokeUid !== "all") {
+          const allowPoke =
+            input.isOwnerAuthorized === true ||
+            this.rateLimiter.tryConsume(input.target.groupId, "poke").allowed;
+          if (allowPoke) {
+            void this.capabilityAdapter
+              .sendPoke(input.bridge, { groupId: input.target.groupId, userId: pokeUid })
+              .catch(() => undefined);
+          }
+        }
+      }
+    }
+
     const plan = trimmed
       ? buildQqDeliveryPlan(trimmed, {
           enableMultiSegment: input.allowSegment,
           stripMarkdown: input.allowSegment ? this.governance.features.enableMarkdownClean : false,
           enableReportCards: input.allowReportCards,
-          enableAttachments: input.target.kind === "private",
+          enableAttachments: attachmentsAllowed,
+          deliveryMode: input.deliveryMode ?? "auto",
+          channel: input.target.kind,
+          ...(input.forwardTitle ? { forwardTitle: input.forwardTitle } : {}),
+          defaultSenderName: this.lastKnownSecretaryName,
           reportCardTitle: `主秘书「${this.lastKnownSecretaryName}」· 工作台状态汇报`,
           baseTypingDelayMs: this.governance.pacing.baseTypingDelayMs,
           perCharDelayMs: this.governance.pacing.perCharDelayMs,
           maxBubbleDelayMs: this.governance.pacing.maxSegmentDelayMs
         })
       : [];
-
-    if (plan.length === 0 && explicitAttachments.length === 0) {
-      return { ok: true, sentCount: 0, cardCount: 0 };
-    }
 
     if (
       input.target.kind === "private" &&
@@ -1590,6 +1926,42 @@ export class QqPluginRuntime {
     let cardCount = 0;
     const inlineAttachmentErrors: string[] = [];
 
+    // Prefix segments (`reply` and/or `at`) applied cleanly onto the FIRST sent bubble!
+    const prefixSegments: OneBotMessageSegment[] = [];
+    if (control.shouldQuoteReply && input.replyToMessageId) {
+      prefixSegments.push({ type: "reply", data: { id: input.replyToMessageId } });
+    }
+    const targetAt =
+      input.target.kind === "group"
+        ? (control.atUserId ?? input.atUserId)?.trim()
+        : undefined;
+    if (targetAt) {
+      prefixSegments.push({ type: "at", data: { qq: targetAt } });
+    }
+    let prefixConsumed = prefixSegments.length === 0;
+
+    const sendWithOptionalPrefix = (content: string | OneBotMessageSegment[]): void => {
+      if (!prefixConsumed) {
+        prefixConsumed = true;
+        const bodySegs: OneBotMessageSegment[] =
+          typeof content === "string"
+            ? [{ type: "text", data: { text: prefixSegments.some((s) => s.type === "at") ? ` ${content}` : content } }]
+            : content;
+        const combined = [...prefixSegments, ...bodySegs];
+        input.bridge.sendAction(
+          input.target.kind === "private"
+            ? buildOneBotSendPrivateMsgAction(input.target.userId, combined)
+            : buildOneBotSendGroupMsgAction(input.target.groupId, combined)
+        );
+        return;
+      }
+      input.bridge.sendAction(
+        input.target.kind === "private"
+          ? buildOneBotSendPrivateMsgAction(input.target.userId, content)
+          : buildOneBotSendGroupMsgAction(input.target.groupId, content)
+      );
+    };
+
     for (let idx = 0; idx < plan.length; idx += 1) {
       const item = plan[idx]!;
       if (!input.bridge.isConnected() || this.disposed) break;
@@ -1598,9 +1970,26 @@ export class QqPluginRuntime {
         if (!alive || !input.bridge.isConnected()) break;
       }
 
+      if (item.kind === "forward") {
+        const fwdRes = await this.deliverForwardItem({
+          bridge: input.bridge,
+          target: input.target,
+          title: item.title,
+          nodes: item.nodes,
+          plainFallback: item.plainFallback,
+          allowAttachments: attachmentsAllowed
+        });
+        sentCount += fwdRes.sentCount;
+        cardCount += fwdRes.cardCount;
+        if (!fwdRes.ok) {
+          inlineAttachmentErrors.push(...fwdRes.errors);
+        }
+        continue;
+      }
+
       if (item.kind === "attachment") {
-        if (input.target.kind === "private") {
-          const attRes = await this.deliverPrivateAttachments(input.bridge, input.target.userId, [
+        if (attachmentsAllowed) {
+          const attRes = await this.deliverAttachmentsToTarget(input.bridge, input.target, [
             { path: item.path }
           ]);
           sentCount += attRes.sentCount;
@@ -1626,11 +2015,7 @@ export class QqPluginRuntime {
           const segs: OneBotMessageSegment[] = [
             { type: "image", data: { file: `base64://${rendered.pngBase64}` } }
           ];
-          input.bridge.sendAction(
-            input.target.kind === "private"
-              ? buildOneBotSendPrivateMsgAction(input.target.userId, segs)
-              : buildOneBotSendGroupMsgAction(input.target.groupId, segs)
-          );
+          sendWithOptionalPrefix(segs);
           this.rateLimiter.recordSendSuccess();
           sentCount += 1;
           cardCount += 1;
@@ -1639,34 +2024,55 @@ export class QqPluginRuntime {
         // Graceful fallback to clean text if local card renderer is unavailable.
         const fallbackText =
           item.plainFallback || (item.kind === "report_card" ? item.markdown : "主秘书已发送可视化卡片。");
-        input.bridge.sendAction(
-          input.target.kind === "private"
-            ? buildOneBotSendPrivateMsgAction(input.target.userId, fallbackText)
-            : buildOneBotSendGroupMsgAction(input.target.groupId, fallbackText)
-        );
+        sendWithOptionalPrefix(fallbackText);
         this.rateLimiter.recordSendSuccess();
         sentCount += 1;
         continue;
       }
 
-      input.bridge.sendAction(
-        input.target.kind === "private"
-          ? buildOneBotSendPrivateMsgAction(input.target.userId, item.text)
-          : buildOneBotSendGroupMsgAction(input.target.groupId, item.text)
-      );
+      sendWithOptionalPrefix(item.text);
       this.rateLimiter.recordSendSuccess();
       sentCount += 1;
     }
 
-    if (input.target.kind === "private" && explicitAttachments.length > 0) {
-      const attRes = await this.deliverPrivateAttachments(
+    if (attachmentsAllowed && explicitAttachments.length > 0) {
+      const attRes = await this.deliverAttachmentsToTarget(
         input.bridge,
-        input.target.userId,
+        input.target,
         explicitAttachments
       );
       sentCount += attRes.sentCount;
       if (!attRes.ok) {
         inlineAttachmentErrors.push(...attRes.errors);
+      }
+    }
+
+    // 3. Issue #26 fix: execute whitelisted `[STICKER:<id>]` uniformly across sync DM, async DM, and group!
+    if (
+      control.stickerId &&
+      this.governance.features.enableStickerReply &&
+      this.stickerStore &&
+      input.bridge.isConnected()
+    ) {
+      const stickerScope =
+        input.target.kind === "private"
+          ? ("owner_chief" as const)
+          : (`qq_group:${input.target.groupId}` as const);
+      const allowed = this.stickerStore.selectForCallerScope(stickerScope, 60);
+      const sticker = allowed.find((s) => s.id === control.stickerId);
+      if (sticker) {
+        const allowSticker =
+          input.target.kind === "private" ||
+          input.isOwnerAuthorized === true ||
+          this.rateLimiter.tryConsume(input.target.groupId, "sticker").allowed;
+        if (allowSticker) {
+          await this.sendStickerToTarget(
+            input.target.kind === "private"
+              ? { userId: input.target.userId, sticker }
+              : { groupId: input.target.groupId, sticker }
+          ).catch(() => undefined);
+          sentCount += 1;
+        }
       }
     }
 
@@ -1687,6 +2093,9 @@ export class QqPluginRuntime {
     options?: {
       readonly segmented?: boolean;
       readonly immediate?: boolean;
+      readonly replyToMessageId?: string;
+      readonly deliveryMode?: QqOutboundDeliveryMode;
+      readonly forwardTitle?: string;
       readonly attachments?: ReadonlyArray<OutboundFileAttachment>;
     }
   ): Promise<{ ok: boolean; error?: string }> {
@@ -1706,6 +2115,11 @@ export class QqPluginRuntime {
         rawText: text,
         allowSegment,
         allowReportCards,
+        allowAttachments: true,
+        isOwnerAuthorized: true,
+        ...(options?.replyToMessageId ? { replyToMessageId: options.replyToMessageId } : {}),
+        ...(options?.deliveryMode ? { deliveryMode: options.deliveryMode } : {}),
+        ...(options?.forwardTitle ? { forwardTitle: options.forwardTitle } : {}),
         immediate: options?.immediate,
         attachments: options?.attachments
       });
@@ -1714,6 +2128,246 @@ export class QqPluginRuntime {
       const msg = err instanceof Error ? err.message : String(err);
       this.handleDeliveryFailure(msg);
       return { ok: false, error: msg };
+    }
+  }
+
+  /**
+   * Sends a message (supporting natural bubbles, merged-forward chat records, cards, stickers,
+   * `[REPLY]`/`[AT]`/`[POKE]`/`[REACT]`, and owner-authorized local file/photo attachments) to an authorized QQ group.
+   */
+  async sendGroupMessage(
+    groupId: string,
+    text: string,
+    meta?: PluginQqGroupMessageMeta
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (this.disposed) return { ok: false, error: "QQ 插件已卸载" };
+    const cleanGroupId = groupId.trim();
+    if (!cleanGroupId || !this.config.authorizedGroups.includes(cleanGroupId)) {
+      return { ok: false, error: `群 ${cleanGroupId || "(空)"} 不在授权白名单内。` };
+    }
+    if (!this.wsBridge?.isConnected()) {
+      return { ok: false, error: "OneBot WebSocket 未连接" };
+    }
+    const allowSegment =
+      meta?.segmented !== false && this.governance.features.enableMultiSegment;
+    const allowReportCards = meta?.segmented !== false;
+    try {
+      const res = await this.deliverPlannedReply({
+        bridge: this.wsBridge,
+        target: { kind: "group", groupId: cleanGroupId },
+        rawText: text,
+        allowSegment,
+        allowReportCards,
+        allowAttachments: meta?.ownerAuthorized === true,
+        isOwnerAuthorized: meta?.ownerAuthorized === true,
+        deliveryMode: meta?.deliveryMode ?? "auto",
+        ...(meta?.forwardTitle ? { forwardTitle: meta.forwardTitle } : {}),
+        ...(meta?.replyToMessageId ? { replyToMessageId: meta.replyToMessageId } : {}),
+        ...(meta?.atUserId ? { atUserId: meta.atUserId } : {}),
+        ...(meta?.atUserId ? { pokeTargetUserId: meta.atUserId } : {}),
+        attachments: meta?.attachments
+      });
+      return res.ok ? { ok: true } : { ok: false, error: res.error };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.handleDeliveryFailure(msg);
+      return { ok: false, error: msg };
+    }
+  }
+
+  /**
+   * Executes an owner-authorized native OneBot v11 QQ action (used by Chief Secretary MCP `prismux_chief_qq_action`).
+   */
+  async executeNativeAction(request: PluginQqNativeActionRequest): Promise<PluginQqNativeActionResult> {
+    if (this.disposed) {
+      return { ok: false, action: request.action, error: "QQ 插件已卸载。" };
+    }
+    if (!this.wsBridge?.isConnected()) {
+      return { ok: false, action: request.action, error: "OneBot WebSocket 未连接。" };
+    }
+    const bridge = this.wsBridge;
+    const checkGroupAuthorized = (gid: string | undefined): string | null => {
+      const clean = gid?.trim() ?? "";
+      if (!clean || !this.config.authorizedGroups.includes(clean)) {
+        return `群 ${clean || "(空)"} 不在授权白名单内。`;
+      }
+      return null;
+    };
+
+    switch (request.action) {
+      case "get_group_list": {
+        const res = await this.capabilityAdapter.listGroups(bridge);
+        return { ok: res.ok, action: request.action, data: res.groups, error: res.error };
+      }
+      case "get_msg": {
+        const res = await this.capabilityAdapter.getMsg(bridge, request.messageId ?? "");
+        if (!res.ok && request.messageId && this.recentInboundMessages.has(request.messageId)) {
+          return { ok: true, action: request.action, data: this.recentInboundMessages.get(request.messageId) };
+        }
+        return { ok: res.ok, action: request.action, data: res.message, unsupported: res.unsupported, error: res.error };
+      }
+      case "get_forward_msg": {
+        const res = await this.capabilityAdapter.getForwardMsg(bridge, request.forwardId ?? request.messageId ?? "");
+        return { ok: res.ok, action: request.action, data: res.nodes, unsupported: res.unsupported, error: res.error };
+      }
+      case "get_group_msg_history": {
+        const err = checkGroupAuthorized(request.groupId);
+        if (err) return { ok: false, action: request.action, error: err };
+        const res = await this.capabilityAdapter.getGroupMsgHistory(bridge, request.groupId!, request.count ?? 20);
+        return { ok: res.ok, action: request.action, data: res.messages, unsupported: res.unsupported, error: res.error };
+      }
+      case "get_group_info": {
+        const err = checkGroupAuthorized(request.groupId);
+        if (err) return { ok: false, action: request.action, error: err };
+        const res = await this.capabilityAdapter.getGroupInfo(bridge, request.groupId!);
+        return { ok: res.ok, action: request.action, data: res.info, unsupported: res.unsupported, error: res.error };
+      }
+      case "get_group_member_list": {
+        const err = checkGroupAuthorized(request.groupId);
+        if (err) return { ok: false, action: request.action, error: err };
+        const res = await this.capabilityAdapter.getGroupMemberList(bridge, request.groupId!);
+        return { ok: res.ok, action: request.action, data: res.members, unsupported: res.unsupported, error: res.error };
+      }
+      case "get_group_member_info": {
+        const err = checkGroupAuthorized(request.groupId);
+        if (err) return { ok: false, action: request.action, error: err };
+        const res = await this.capabilityAdapter.getGroupMemberInfo(bridge, request.groupId!, request.userId ?? "");
+        return { ok: res.ok, action: request.action, data: res.member, unsupported: res.unsupported, error: res.error };
+      }
+      case "get_friend_list": {
+        const res = await this.capabilityAdapter.getFriendList(bridge);
+        return { ok: res.ok, action: request.action, data: res.friends, unsupported: res.unsupported, error: res.error };
+      }
+      case "get_stranger_info": {
+        const res = await this.capabilityAdapter.getStrangerInfo(bridge, request.userId ?? "");
+        return { ok: res.ok, action: request.action, data: res.info, unsupported: res.unsupported, error: res.error };
+      }
+      case "delete_msg": {
+        const res = await this.capabilityAdapter.deleteMsg(bridge, request.messageId ?? "");
+        return { ok: res.ok, action: request.action, unsupported: res.unsupported, error: res.error };
+      }
+      case "set_essence_msg": {
+        const res = await this.capabilityAdapter.setEssenceMsg(bridge, request.messageId ?? "");
+        return { ok: res.ok, action: request.action, unsupported: res.unsupported, error: res.error };
+      }
+      case "delete_essence_msg": {
+        const res = await this.capabilityAdapter.deleteEssenceMsg(bridge, request.messageId ?? "");
+        return { ok: res.ok, action: request.action, unsupported: res.unsupported, error: res.error };
+      }
+      case "send_poke": {
+        if (request.groupId) {
+          const err = checkGroupAuthorized(request.groupId);
+          if (err) return { ok: false, action: request.action, error: err };
+        }
+        const res = await this.capabilityAdapter.sendPoke(bridge, {
+          ...(request.groupId ? { groupId: request.groupId } : {}),
+          userId: request.userId ?? this.config.ownerQqId.trim()
+        });
+        return { ok: res.ok, action: request.action, unsupported: res.unsupported, error: res.error };
+      }
+      case "react_emoji":
+      case "set_msg_emoji_like": {
+        if (request.groupId) {
+          const err = checkGroupAuthorized(request.groupId);
+          if (err) return { ok: false, action: request.action, error: err };
+          const res = await this.capabilityAdapter.reactToGroupMessage(
+            bridge,
+            request.groupId,
+            request.messageId ?? "",
+            request.emojiId ?? "76"
+          );
+          return { ok: res.ok, action: request.action, unsupported: res.unsupported, error: res.error };
+        }
+        const call = await bridge.callAction("set_msg_emoji_like", {
+          message_id: request.messageId ?? "",
+          emoji_id: request.emojiId ?? "76"
+        });
+        return {
+          ok: call.status === "ok" || call.retcode === 0,
+          action: request.action,
+          error: call.wording || call.message
+        };
+      }
+      case "set_group_card": {
+        const err = checkGroupAuthorized(request.groupId);
+        if (err) return { ok: false, action: request.action, error: err };
+        const res = await this.capabilityAdapter.setGroupCard(
+          bridge,
+          request.groupId!,
+          request.userId ?? "",
+          request.text ?? request.card ?? ""
+        );
+        return { ok: res.ok, action: request.action, unsupported: res.unsupported, error: res.error };
+      }
+      case "set_group_ban": {
+        const err = checkGroupAuthorized(request.groupId);
+        if (err) return { ok: false, action: request.action, error: err };
+        const res = await this.capabilityAdapter.setGroupBan(
+          bridge,
+          request.groupId!,
+          request.userId ?? "",
+          request.durationSeconds ?? request.durationSec ?? 60
+        );
+        return { ok: res.ok, action: request.action, unsupported: res.unsupported, error: res.error };
+      }
+      case "set_group_whole_ban": {
+        const err = checkGroupAuthorized(request.groupId);
+        if (err) return { ok: false, action: request.action, error: err };
+        const res = await this.capabilityAdapter.setGroupWholeBan(
+          bridge,
+          request.groupId!,
+          request.enable !== false
+        );
+        return { ok: res.ok, action: request.action, unsupported: res.unsupported, error: res.error };
+      }
+      case "upload_group_file": {
+        const err = checkGroupAuthorized(request.groupId);
+        if (err) return { ok: false, action: request.action, error: err };
+        const filePath = request.filePath?.trim() ?? "";
+        if (!filePath) return { ok: false, action: request.action, error: "缺少 filePath 参数。" };
+        const res = await this.deliverAttachmentsToTarget(
+          bridge,
+          { kind: "group", groupId: request.groupId! },
+          [{ path: filePath, ...(request.fileName ? { name: request.fileName } : {}), kind: "file" }]
+        );
+        return {
+          ok: res.ok,
+          action: request.action,
+          data: { sentCount: res.sentCount },
+          error: res.errors.join("；") || undefined
+        };
+      }
+      case "send_forward":
+      case "send_forward_msg": {
+        const target = request.groupId
+          ? ({ kind: "group", groupId: request.groupId.trim() } as const)
+          : ({ kind: "private", userId: request.userId?.trim() || this.config.ownerQqId.trim() } as const);
+        if (target.kind === "group") {
+          const err = checkGroupAuthorized(target.groupId);
+          if (err) return { ok: false, action: request.action, error: err };
+        }
+        const nodes: QqForwardNodePlan[] = (request.nodes ?? []).map((n) => ({
+          ...(n.senderName ? { senderName: n.senderName } : {}),
+          ...(n.text ? { text: n.text } : {}),
+          ...(n.imagePath ? { attachmentPath: n.imagePath } : {})
+        }));
+        const res = await this.deliverForwardItem({
+          bridge,
+          target,
+          title: request.title?.trim() || `${this.lastKnownSecretaryName} · 聊天记录`,
+          nodes,
+          plainFallback: nodes.map((n) => n.text ?? "").filter(Boolean).join("\n\n") || "聊天记录",
+          allowAttachments: true
+        });
+        return {
+          ok: res.ok,
+          action: request.action,
+          data: { sentCount: res.sentCount, cardCount: res.cardCount },
+          error: res.errors.join("；") || undefined
+        };
+      }
+      default:
+        return { ok: false, action: request.action, error: `Unsupported native QQ action "${String(request.action)}".` };
     }
   }
 
@@ -2181,13 +2835,73 @@ export class QqPluginRuntime {
             void this.capabilityAdapter.setInputStatus(bridge, String(event.user_id), 1).catch(() => undefined);
           }
 
-          const routed = await this.router.routeOneBotEvent(event);
+          const segments = parseOneBotMessageSegments(event.message);
+          const rawMessage =
+            event.raw_message ??
+            (typeof event.message === "string"
+              ? event.message
+              : extractPlainTextFromSegments(segments));
+
+          // Always cache inbound messages (for quote/reply fallback & read-only recent group context)
+          // BEFORE checking whether this message triggers a reply!
+          this.recordInboundEventCache(event, segments);
+
+          // Pre-check whether a group reply segment directly quotes the bot's own message so
+          // quoting the bot naturally triggers a reply even without an explicit `@bot`.
+          const botQqId =
+            event.self_id !== undefined ? String(event.self_id) : this.config.botQqId;
+          let quotedFromBot = false;
+          if (event.message_type === "group") {
+            const replySeg = segments.find((s) => s.type.toLowerCase() === "reply");
+            const replyId = (replySeg?.data?.["id"] ?? replySeg?.data?.["seq"] ?? "").trim();
+            if (replyId) {
+              let quotedRecord = this.recentInboundMessages.get(replyId);
+              if (!quotedRecord && bridge.isConnected()) {
+                const fetched = await this.capabilityAdapter.getMsg(bridge, replyId).catch(() => null);
+                if (fetched?.ok && fetched.message) {
+                  quotedRecord = fetched.message;
+                  this.recentInboundMessages.set(replyId, fetched.message);
+                }
+              }
+              if (quotedRecord?.userId && botQqId && quotedRecord.userId.trim() === botQqId.trim()) {
+                quotedFromBot = true;
+              }
+            }
+          }
+
+          const routed = await this.router.routeMessage({
+            messageId:
+              event.message_id !== undefined ? String(event.message_id) : undefined,
+            messageType: event.message_type,
+            userId: String(event.user_id),
+            groupId:
+              event.group_id !== undefined ? String(event.group_id) : undefined,
+            rawMessage,
+            segments,
+            botQqId,
+            quotedFromBot,
+            senderNickname: event.sender?.card || event.sender?.nickname,
+            senderRole:
+              event.sender?.role === "owner" || event.sender?.role === "admin"
+                ? event.sender.role
+                : "member",
+            timestamp:
+              event.time !== undefined ? event.time * 1000 : Date.now()
+          });
           if (!routed.handled || !bridge.isConnected()) {
             return;
           }
+          const inboundMessageIdStr =
+            event.message_id !== undefined && event.message_id !== null
+              ? String(event.message_id)
+              : undefined;
           if (routed.route === "authorized_group_reply" && event.group_id !== undefined) {
             const gid = String(event.group_id);
             const rawReply = routed.replyText ?? "";
+            const senderIsOwner = isConfiguredOwnerSender(
+              String(event.user_id),
+              this.config.ownerQqId
+            );
             if (rawReply.trim().length > 0) {
               try {
                 await this.deliverPlannedReply({
@@ -2195,7 +2909,12 @@ export class QqPluginRuntime {
                   target: { kind: "group", groupId: gid },
                   rawText: rawReply,
                   allowSegment: this.governance.features.enableMultiSegment,
-                  allowReportCards: false
+                  allowReportCards: true,
+                  allowAttachments: senderIsOwner,
+                  isOwnerAuthorized: senderIsOwner,
+                  deliveryMode: "auto",
+                  ...(inboundMessageIdStr ? { replyToMessageId: inboundMessageIdStr } : {}),
+                  pokeTargetUserId: String(event.user_id)
                 });
               } catch (err) {
                 this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
@@ -2213,7 +2932,11 @@ export class QqPluginRuntime {
                   target: { kind: "private", userId: uid },
                   rawText: rawReply,
                   allowSegment: this.governance.features.enableMultiSegment,
-                  allowReportCards: true
+                  allowReportCards: true,
+                  allowAttachments: true,
+                  isOwnerAuthorized: true,
+                  deliveryMode: "auto",
+                  ...(inboundMessageIdStr ? { replyToMessageId: inboundMessageIdStr } : {})
                 });
               } catch (err) {
                 this.handleDeliveryFailure(err instanceof Error ? err.message : String(err));
@@ -2768,9 +3491,9 @@ export function applyWithOptions(
     );
 
     // Register outbound handlers with Daemon host bridge so Chief Secretary async completions
-    // and MCP `prismux_chief_reply_channel` / `prismux_chief_group_announce` deliver straight to QQ!
+    // and MCP `prismux_chief_reply_channel` / `prismux_chief_group_announce` / `prismux_chief_qq_action` deliver straight to QQ!
     const unregisterOutbound = ctx.host?.registerQqOutboundHandlers?.({
-      sendPrivateMessage: async (userId, text, meta) => {
+      sendPrivateMessage: async (userId, text, meta?: PluginQqPrivateMessageMeta) => {
         const ownerId = runtime.getRouter().getConfig().ownerQqId.trim();
         const target = userId.trim();
         if (target && target !== "owner" && ownerId && target !== ownerId) {
@@ -2778,11 +3501,18 @@ export function applyWithOptions(
         }
         return runtime.sendPrivateToOwner(text, {
           ...(meta?.segmented !== undefined ? { segmented: meta.segmented } : {}),
+          ...(meta?.replyToMessageId ? { replyToMessageId: meta.replyToMessageId } : {}),
+          ...(meta?.deliveryMode ? { deliveryMode: meta.deliveryMode } : {}),
+          ...(meta?.forwardTitle ? { forwardTitle: meta.forwardTitle } : {}),
           ...(meta?.attachments && meta.attachments.length > 0
             ? { attachments: meta.attachments }
             : {})
         });
       },
+      sendGroupMessage: async (groupId, text, meta?: PluginQqGroupMessageMeta) =>
+        runtime.sendGroupMessage(groupId, text, meta),
+      executeNativeAction: async (request: PluginQqNativeActionRequest) =>
+        runtime.executeNativeAction(request),
       sendGroupAnnouncement: async (groupId, text, options) => {
         const prefix = options?.title?.trim() ? `【${options.title.trim()}】\n` : "";
         const res = await runtime.sendGroupAnnouncement(groupId, `${prefix}${text}`);

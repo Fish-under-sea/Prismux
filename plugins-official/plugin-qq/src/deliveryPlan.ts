@@ -6,7 +6,18 @@ export const QQ_CARD_OPEN_TOKEN = "<<<CARD>>>";
 export const QQ_CARD_CLOSE_TOKEN = "<<<END_CARD>>>";
 export const QQ_HTML_CARD_OPEN_TOKEN = "<<<HTML_CARD>>>";
 export const QQ_HTML_CARD_CLOSE_TOKEN = "<<<END_HTML_CARD>>>";
+export const QQ_FORWARD_OPEN_TOKEN = "<<<FORWARD>>>";
+export const QQ_FORWARD_CLOSE_TOKEN = "<<<END_FORWARD>>>";
 export const QQ_ATTACH_TOKEN_RE = /<<<ATTACH:([^>\r\n]+)>>>/gi;
+
+export interface QqForwardNodePlan {
+  readonly senderName?: string;
+  readonly text?: string;
+  readonly attachmentPath?: string;
+  readonly reportCardMarkdown?: string;
+  readonly htmlCard?: string;
+  readonly title?: string;
+}
 
 export type QqDeliveryItem =
   | {
@@ -32,6 +43,13 @@ export type QqDeliveryItem =
       readonly kind: "attachment";
       readonly path: string;
       readonly delayMs: number;
+    }
+  | {
+      readonly kind: "forward";
+      readonly title: string;
+      readonly nodes: readonly QqForwardNodePlan[];
+      readonly plainFallback: string;
+      readonly delayMs: number;
     };
 
 export interface BuildQqDeliveryPlanOptions {
@@ -41,8 +59,16 @@ export interface BuildQqDeliveryPlanOptions {
   readonly stripMarkdown?: boolean;
   /** Render explicit `<<<CARD>>>` / `<<<HTML_CARD>>>` or auto-detected structured reports/specs as PNG cards. */
   readonly enableReportCards?: boolean;
-  /** Extract `<<<ATTACH:path>>>` inline file attachments (owner private DM ONLY; NEVER enable for groups). */
+  /** Extract `<<<ATTACH:path>>>` inline file attachments (owner private DM & owner-verified group ONLY). */
   readonly enableAttachments?: boolean;
+  /** Delivery mode preference (`auto` intelligently wraps long/code/multi-step outputs into a native merged-forward chat record to avoid spam). */
+  readonly deliveryMode?: "auto" | "text" | "forward" | "card";
+  /** Target channel context used by `deliveryMode: "auto"` anti-spam heuristics. */
+  readonly channel?: "private" | "group";
+  /** Optional custom title for merged-forward chat records. */
+  readonly forwardTitle?: string;
+  /** Default sender display name on merged-forward nodes. */
+  readonly defaultSenderName?: string;
   /** Default report card header title. */
   readonly reportCardTitle?: string;
   /** Base typing delay per bubble (ms). Defaults to 360. */
@@ -54,7 +80,9 @@ export interface BuildQqDeliveryPlanOptions {
 }
 
 const THINKING_BLOCK_RE = /<(?:thinking|thought)>[\s\S]*?<\/(?:thinking|thought)>/gi;
-const CONTROL_TOKEN_RE = /\[(?:SILENT|REPLY|REACT:[^\]]*|STICKER:[^\]]*)\]/gi;
+const CONTROL_TOKEN_RE = /\[(?:SILENT|REPLY|POKE|AT:[^\]]*|REACT:[^\]]*|STICKER:[^\]]*)\]/gi;
+const FORWARD_BLOCK_RE = /<<<FORWARD(?::([^>\r\n]+))?>>>([\s\S]*?)<<<END_FORWARD>>>/gi;
+const FORWARD_NODE_SPLIT_RE = /(?:^|\n)\s*<<<NODE(?::([^>\r\n]+))?>>>\s*(?:\n|$)/gi;
 const CARD_OR_HTML_BLOCK_RE =
   /<<<(HTML_CARD|CARD)>>>([\s\S]*?)<<<END_\1>>>/gi;
 const MSG_SPLIT_RE = /(?:^|\r?\n)\s*<<<MSG>>>\s*(?:\r?\n|$)/gi;
@@ -611,9 +639,294 @@ function splitConversationalBlock(
   return balanceAutoBubbles(merged, MAX_AUTO_BUBBLES);
 }
 
+type RawDeliveryItem =
+  | { kind: "text"; text: string }
+  | { kind: "report_card"; markdown: string; plainFallback: string; title?: string }
+  | { kind: "html_card"; html: string; plainFallback: string; title?: string }
+  | { kind: "attachment"; path: string }
+  | { kind: "forward"; title: string; nodes: QqForwardNodePlan[]; plainFallback: string };
+
+const IMAGE_ATTACHMENT_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
+
+function parseExplicitForwardBlock(
+  rawBody: string,
+  title: string,
+  options?: BuildQqDeliveryPlanOptions
+): { forwardItem: Extract<RawDeliveryItem, { kind: "forward" }>; nonImageAttachments: string[] } {
+  const defaultSender = options?.defaultSenderName?.trim() || "主秘书";
+  const allowAttach = options?.enableAttachments === true;
+  const allowCards = options?.enableReportCards !== false;
+  const nonImageAttachments: string[] = [];
+  const nodes: QqForwardNodePlan[] = [];
+
+  const pushNodeBody = (senderName: string, bodyRaw: string): void => {
+    let body = bodyRaw.trim();
+    if (!body) return;
+    const nodeAttachments: string[] = [];
+    QQ_ATTACH_TOKEN_RE.lastIndex = 0;
+    body = body
+      .replace(QQ_ATTACH_TOKEN_RE, (_m, p: string) => {
+        const cleaned = p.trim();
+        if (allowAttach && cleaned.length > 0 && nodeAttachments.length < 8) {
+          nodeAttachments.push(cleaned);
+        }
+        return "";
+      })
+      .trim();
+
+    CARD_OR_HTML_BLOCK_RE.lastIndex = 0;
+    if (allowCards && CARD_OR_HTML_BLOCK_RE.test(body)) {
+      CARD_OR_HTML_BLOCK_RE.lastIndex = 0;
+      let cursor = 0;
+      let m: RegExpExecArray | null;
+      while ((m = CARD_OR_HTML_BLOCK_RE.exec(body)) !== null) {
+        const before = body.slice(cursor, m.index).trim();
+        if (before) {
+          nodes.push({ senderName, text: sanitizeInternalPrismuxLinks(before) });
+        }
+        const tagKind = (m[1] ?? "CARD").toUpperCase();
+        const inner = (m[2] ?? "").trim();
+        if (inner) {
+          if (tagKind === "HTML_CARD") {
+            nodes.push({ senderName, htmlCard: inner, title });
+          } else {
+            nodes.push({ senderName, reportCardMarkdown: sanitizeInternalPrismuxLinks(inner), title });
+          }
+        }
+        cursor = m.index + m[0].length;
+      }
+      const after = body.slice(cursor).trim();
+      if (after) {
+        nodes.push({ senderName, text: sanitizeInternalPrismuxLinks(after) });
+      }
+    } else if (body.length > 0) {
+      nodes.push({ senderName, text: sanitizeInternalPrismuxLinks(body) });
+    }
+
+    for (const attPath of nodeAttachments) {
+      if (IMAGE_ATTACHMENT_EXT_RE.test(attPath)) {
+        nodes.push({ senderName, attachmentPath: attPath });
+      } else {
+        nonImageAttachments.push(attPath);
+      }
+    }
+  };
+
+  FORWARD_NODE_SPLIT_RE.lastIndex = 0;
+  const nodeMatches: Array<{ index: number; end: number; sender?: string }> = [];
+  let nm: RegExpExecArray | null;
+  while ((nm = FORWARD_NODE_SPLIT_RE.exec(rawBody)) !== null) {
+    nodeMatches.push({
+      index: nm.index,
+      end: nm.index + nm[0].length,
+      sender: nm[1]?.trim() || undefined
+    });
+  }
+
+  if (nodeMatches.length > 0) {
+    const leading = rawBody.slice(0, nodeMatches[0]!.index).trim();
+    if (leading) {
+      pushNodeBody(defaultSender, leading);
+    }
+    for (let i = 0; i < nodeMatches.length; i += 1) {
+      const cur = nodeMatches[i]!;
+      const nextIdx = i + 1 < nodeMatches.length ? nodeMatches[i + 1]!.index : rawBody.length;
+      const chunk = rawBody.slice(cur.end, nextIdx).trim();
+      pushNodeBody(cur.sender || defaultSender, chunk);
+    }
+  } else {
+    const parts = rawBody.includes(QQ_MSG_SPLIT_TOKEN)
+      ? rawBody.split(MSG_SPLIT_RE).map((p) => p.trim()).filter(Boolean)
+      : rawBody.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+    for (const part of parts) {
+      pushNodeBody(defaultSender, part);
+    }
+  }
+
+  if (nodes.length === 0) {
+    nodes.push({ senderName: defaultSender, text: title });
+  }
+
+  const plainFallback = [
+    `【${title}】`,
+    ...nodes.map((n) => {
+      if (n.text) return n.text;
+      if (n.reportCardMarkdown) return cleanTextBubble(n.reportCardMarkdown, true);
+      if (n.htmlCard) return htmlToPlainFallback(n.htmlCard);
+      if (n.attachmentPath) return `[图片附件]`;
+      return "";
+    }).filter(Boolean)
+  ].join("\n\n");
+
+  return {
+    forwardItem: {
+      kind: "forward",
+      title,
+      nodes,
+      plainFallback
+    },
+    nonImageAttachments
+  };
+}
+
+function inferAutoForwardTitle(rawText: string, options?: BuildQqDeliveryPlanOptions): string {
+  if (options?.forwardTitle?.trim()) {
+    return options.forwardTitle.trim();
+  }
+  const headingMatch = /^\s*#{1,4}\s+([^\r\n]{2,40})/m.exec(rawText);
+  if (headingMatch?.[1]) {
+    return headingMatch[1].replace(/[*`]/g, "").trim();
+  }
+  const bracketMatch = /【([^】\r\n]{2,36})】/.exec(rawText);
+  if (bracketMatch?.[1]) {
+    return bracketMatch[1].trim();
+  }
+  if (/```/.test(rawText)) {
+    return `${options?.defaultSenderName?.trim() || "主秘书"} · 代码与演示记录`;
+  }
+  return `${options?.defaultSenderName?.trim() || "主秘书"} · 完整回复记录`;
+}
+
+function shouldAutoWrapAsForward(
+  items: readonly RawDeliveryItem[],
+  rawText: string,
+  options?: BuildQqDeliveryPlanOptions
+): boolean {
+  if (items.some((item) => item.kind === "forward")) {
+    return false;
+  }
+  if (options?.deliveryMode === "forward") {
+    return true;
+  }
+  if (options?.deliveryMode === "text" || options?.deliveryMode === "card") {
+    return false;
+  }
+  const nonEmptyLines = rawText
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean).length;
+  const hasCodeFence = /```[\s\S]*?```/.test(rawText);
+  const textBubbles = items.filter((i) => i.kind === "text");
+  const visualItems = items.filter(
+    (i) =>
+      i.kind === "report_card" ||
+      i.kind === "html_card" ||
+      (i.kind === "attachment" && IMAGE_ATTACHMENT_EXT_RE.test(i.path))
+  );
+  const totalTextChars = textBubbles.reduce((acc, i) => acc + i.text.length, 0);
+
+  if (options?.channel === "group") {
+    if (hasCodeFence && rawText.length >= 180) return true;
+    if (rawText.length >= 320 || nonEmptyLines >= 9) return true;
+    if (textBubbles.length >= 5) return true;
+    if (visualItems.length >= 3) return true;
+    if (visualItems.length >= 1 && totalTextChars >= 180) return true;
+    return false;
+  }
+
+  // Private DM: only auto-pack truly huge code/log walls when deliveryMode is explicitly "auto"
+  if (options?.channel === "private" && options?.deliveryMode === "auto") {
+    if (hasCodeFence && rawText.length >= 600 && nonEmptyLines >= 16) return true;
+    if (rawText.length >= 900 && nonEmptyLines >= 20 && visualItems.length === 0) return true;
+  }
+  return false;
+}
+
+function packItemsIntoForward(
+  items: readonly RawDeliveryItem[],
+  rawText: string,
+  options?: BuildQqDeliveryPlanOptions
+): RawDeliveryItem[] {
+  const defaultSender = options?.defaultSenderName?.trim() || "主秘书";
+  const title = inferAutoForwardTitle(rawText, options);
+  const nodes: QqForwardNodePlan[] = [];
+  const trailingNonImageFiles: RawDeliveryItem[] = [];
+
+  const hasCodeFence = /```[\s\S]*?```/.test(rawText);
+  if (hasCodeFence && !items.some((i) => i.kind === "report_card" || i.kind === "html_card")) {
+    // Preserve code blocks neatly inside separate forward nodes instead of stripping code formatting!
+    const parts = sanitizeInternalPrismuxLinks(rawText)
+      .split(/(```[\s\S]*?```)/g)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    for (const part of parts) {
+      if (part.startsWith("```")) {
+        nodes.push({ senderName: `${defaultSender} · 代码`, text: part });
+      } else {
+        for (const para of part.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)) {
+          const cleaned = cleanTextBubble(para, options?.stripMarkdown !== false);
+          if (cleaned) nodes.push({ senderName: defaultSender, text: cleaned });
+        }
+      }
+    }
+    for (const item of items) {
+      if (item.kind === "attachment") {
+        if (IMAGE_ATTACHMENT_EXT_RE.test(item.path)) {
+          nodes.push({ senderName: defaultSender, attachmentPath: item.path });
+        } else {
+          trailingNonImageFiles.push(item);
+        }
+      }
+    }
+  } else {
+    for (const item of items) {
+      if (item.kind === "text") {
+        nodes.push({ senderName: defaultSender, text: item.text });
+      } else if (item.kind === "report_card") {
+        nodes.push({
+          senderName: defaultSender,
+          reportCardMarkdown: item.markdown,
+          ...(item.title ? { title: item.title } : {})
+        });
+      } else if (item.kind === "html_card") {
+        nodes.push({
+          senderName: defaultSender,
+          htmlCard: item.html,
+          ...(item.title ? { title: item.title } : {})
+        });
+      } else if (item.kind === "attachment") {
+        if (IMAGE_ATTACHMENT_EXT_RE.test(item.path)) {
+          nodes.push({ senderName: defaultSender, attachmentPath: item.path });
+        } else {
+          trailingNonImageFiles.push(item);
+        }
+      }
+    }
+  }
+
+  if (nodes.length === 0) {
+    return [...items];
+  }
+
+  const plainFallback = [
+    `【${title}】`,
+    ...nodes
+      .map((n) => {
+        if (n.text) return n.text;
+        if (n.reportCardMarkdown) return cleanTextBubble(n.reportCardMarkdown, true);
+        if (n.htmlCard) return htmlToPlainFallback(n.htmlCard);
+        if (n.attachmentPath) return "[图片附件]";
+        return "";
+      })
+      .filter(Boolean)
+  ].join("\n\n");
+
+  return [
+    {
+      kind: "forward",
+      title,
+      nodes,
+      plainFallback
+    },
+    ...trailingNonImageFiles
+  ];
+}
+
 /**
  * Builds an ordered Agent-driven QQ delivery plan containing natural text bubbles,
- * auto-rendered Markdown/spec HTML+SVG cards, and Agent-authored custom `<<<HTML_CARD>>>` cards.
+ * native merged-forward chat records (`<<<FORWARD>>>` or anti-spam auto-wrapping),
+ * auto-rendered Markdown/spec HTML+SVG cards, Agent-authored custom `<<<HTML_CARD>>>` cards,
+ * and owner-authorized file attachments.
  */
 export function buildQqDeliveryPlan(
   rawReply: string,
@@ -625,114 +938,193 @@ export function buildQqDeliveryPlan(
     .replace(/\r\n/g, "\n")
     .trim();
 
-  const inlineAttachmentPaths: string[] = [];
-  QQ_ATTACH_TOKEN_RE.lastIndex = 0;
-  strippedThinking = strippedThinking
-    .replace(QQ_ATTACH_TOKEN_RE, (_match, rawPath: string) => {
-      const cleaned = rawPath.trim();
-      if (options?.enableAttachments === true && cleaned.length > 0 && inlineAttachmentPaths.length < 8) {
-        inlineAttachmentPaths.push(cleaned);
-      }
-      return "";
-    })
-    .trim();
-
-  if (!strippedThinking && inlineAttachmentPaths.length === 0) {
-    return [];
-  }
-
   const stripMd = options?.stripMarkdown !== false;
   const allowCards = options?.enableReportCards !== false;
-  const items: Array<
-    | { kind: "text"; text: string }
-    | { kind: "report_card"; markdown: string; plainFallback: string; title?: string }
-    | { kind: "html_card"; html: string; plainFallback: string; title?: string }
-    | { kind: "attachment"; path: string }
-  > = [];
+  let items: RawDeliveryItem[] = [];
 
-  // Path 1: Agent explicitly wrapped one or more `<<<CARD>>>` or `<<<HTML_CARD>>>` blocks.
-  CARD_OR_HTML_BLOCK_RE.lastIndex = 0;
-  if (allowCards && CARD_OR_HTML_BLOCK_RE.test(strippedThinking)) {
-    CARD_OR_HTML_BLOCK_RE.lastIndex = 0;
+  // Path 0: Explicit `<<<FORWARD:标题>>>...<<<END_FORWARD>>>` merged-forward chat record.
+  const forwardBlockRe = new RegExp(FORWARD_BLOCK_RE.source, "gi");
+  if (forwardBlockRe.test(strippedThinking)) {
+    forwardBlockRe.lastIndex = 0;
     let cursor = 0;
     let match: RegExpExecArray | null;
-    while ((match = CARD_OR_HTML_BLOCK_RE.exec(strippedThinking)) !== null) {
+    const deferredNonImageAttachments: string[] = [];
+    while ((match = forwardBlockRe.exec(strippedThinking)) !== null) {
       const before = strippedThinking.slice(cursor, match.index).trim();
       if (before.length > 0) {
-        for (const bubble of splitConversationalBlock(before, options)) {
-          items.push({ kind: "text", text: bubble });
+        const beforePlan = buildQqDeliveryPlan(before, {
+          ...options,
+          deliveryMode: "text"
+        });
+        for (const sub of beforePlan) {
+          if (sub.kind === "text") items.push({ kind: "text", text: sub.text });
+          else if (sub.kind === "attachment") items.push({ kind: "attachment", path: sub.path });
+          else if (sub.kind === "report_card") {
+            items.push({
+              kind: "report_card",
+              markdown: sub.markdown,
+              plainFallback: sub.plainFallback,
+              ...(sub.title ? { title: sub.title } : {})
+            });
+          } else if (sub.kind === "html_card") {
+            items.push({
+              kind: "html_card",
+              html: sub.html,
+              plainFallback: sub.plainFallback,
+              ...(sub.title ? { title: sub.title } : {})
+            });
+          }
         }
       }
-      const tagKind = (match[1] ?? "CARD").toUpperCase();
+      const title =
+        match[1]?.trim() ||
+        options?.forwardTitle?.trim() ||
+        `${options?.defaultSenderName?.trim() || "主秘书"} · 聊天记录`;
       const body = (match[2] ?? "").trim();
-      if (body.length > 0) {
-        if (tagKind === "HTML_CARD") {
-          items.push({
-            kind: "html_card",
-            html: body,
-            plainFallback: htmlToPlainFallback(body),
-            ...(options?.reportCardTitle ? { title: options.reportCardTitle } : {})
-          });
-        } else {
-          const cardMd = sanitizeInternalPrismuxLinks(body).trim();
-          const cardTitle = inferReportCardTitle(cardMd, options?.reportCardTitle);
-          items.push({
-            kind: "report_card",
-            markdown: cardMd,
-            plainFallback: cleanTextBubble(cardMd, true),
-            ...(cardTitle ? { title: cardTitle } : {})
-          });
-        }
-      }
+      const parsed = parseExplicitForwardBlock(body, title, options);
+      items.push(parsed.forwardItem);
+      deferredNonImageAttachments.push(...parsed.nonImageAttachments);
       cursor = match.index + match[0].length;
     }
     const after = strippedThinking.slice(cursor).trim();
     if (after.length > 0) {
-      for (const bubble of splitConversationalBlock(after, options)) {
-        items.push({ kind: "text", text: bubble });
+      const afterPlan = buildQqDeliveryPlan(after, {
+        ...options,
+        deliveryMode: "text"
+      });
+      for (const sub of afterPlan) {
+        if (sub.kind === "text") items.push({ kind: "text", text: sub.text });
+        else if (sub.kind === "attachment") items.push({ kind: "attachment", path: sub.path });
+        else if (sub.kind === "report_card") {
+          items.push({
+            kind: "report_card",
+            markdown: sub.markdown,
+            plainFallback: sub.plainFallback,
+            ...(sub.title ? { title: sub.title } : {})
+          });
+        } else if (sub.kind === "html_card") {
+          items.push({
+            kind: "html_card",
+            html: sub.html,
+            plainFallback: sub.plainFallback,
+            ...(sub.title ? { title: sub.title } : {})
+          });
+        }
       }
     }
-  } else if (allowCards) {
-    // Path 2: Auto-detect structured reports, tables, or key-value spec sheets (e.g. hardware specs).
-    const implicit = detectImplicitStructuredReport(strippedThinking);
-    if (implicit) {
-      if (implicit.intro.length > 0) {
-        const introBubbles = implicit.intro.includes(QQ_MSG_SPLIT_TOKEN)
-          ? splitConversationalBlock(implicit.intro, options)
-          : options?.enableMultiSegment !== false
-            ? splitConversationalIntro(implicit.intro, stripMd)
-            : [cleanTextBubble(implicit.intro, stripMd)].filter(Boolean);
-        for (const bubble of introBubbles) {
+    for (const p of deferredNonImageAttachments) {
+      items.push({ kind: "attachment", path: p });
+    }
+  } else {
+    const inlineAttachmentPaths: string[] = [];
+    QQ_ATTACH_TOKEN_RE.lastIndex = 0;
+    strippedThinking = strippedThinking
+      .replace(QQ_ATTACH_TOKEN_RE, (_match, rawPath: string) => {
+        const cleaned = rawPath.trim();
+        if (
+          options?.enableAttachments === true &&
+          cleaned.length > 0 &&
+          inlineAttachmentPaths.length < 8
+        ) {
+          inlineAttachmentPaths.push(cleaned);
+        }
+        return "";
+      })
+      .trim();
+
+    if (!strippedThinking && inlineAttachmentPaths.length === 0) {
+      return [];
+    }
+
+    // Path 1: Agent explicitly wrapped one or more `<<<CARD>>>` or `<<<HTML_CARD>>>` blocks.
+    const cardBlockRe = new RegExp(CARD_OR_HTML_BLOCK_RE.source, "gi");
+    if (allowCards && cardBlockRe.test(strippedThinking)) {
+      cardBlockRe.lastIndex = 0;
+      let cursor = 0;
+      let match: RegExpExecArray | null;
+      while ((match = cardBlockRe.exec(strippedThinking)) !== null) {
+        const before = strippedThinking.slice(cursor, match.index).trim();
+        if (before.length > 0) {
+          for (const bubble of splitConversationalBlock(before, options)) {
+            items.push({ kind: "text", text: bubble });
+          }
+        }
+        const tagKind = (match[1] ?? "CARD").toUpperCase();
+        const body = (match[2] ?? "").trim();
+        if (body.length > 0) {
+          if (tagKind === "HTML_CARD") {
+            items.push({
+              kind: "html_card",
+              html: body,
+              plainFallback: htmlToPlainFallback(body),
+              ...(options?.reportCardTitle ? { title: options.reportCardTitle } : {})
+            });
+          } else {
+            const cardMd = sanitizeInternalPrismuxLinks(body).trim();
+            const cardTitle = inferReportCardTitle(cardMd, options?.reportCardTitle);
+            items.push({
+              kind: "report_card",
+              markdown: cardMd,
+              plainFallback: cleanTextBubble(cardMd, true),
+              ...(cardTitle ? { title: cardTitle } : {})
+            });
+          }
+        }
+        cursor = match.index + match[0].length;
+      }
+      const after = strippedThinking.slice(cursor).trim();
+      if (after.length > 0) {
+        for (const bubble of splitConversationalBlock(after, options)) {
           items.push({ kind: "text", text: bubble });
         }
       }
-      const cardMd = sanitizeInternalPrismuxLinks(implicit.reportMarkdown);
-      const cardTitle = inferReportCardTitle(cardMd, options?.reportCardTitle);
-      items.push({
-        kind: "report_card",
-        markdown: cardMd,
-        plainFallback: cleanTextBubble(cardMd, true),
-        ...(cardTitle ? { title: cardTitle } : {})
-      });
+    } else if (allowCards) {
+      // Path 2: Auto-detect structured reports, tables, or key-value spec sheets (e.g. hardware specs).
+      const implicit = detectImplicitStructuredReport(strippedThinking);
+      if (implicit) {
+        if (implicit.intro.length > 0) {
+          const introBubbles = implicit.intro.includes(QQ_MSG_SPLIT_TOKEN)
+            ? splitConversationalBlock(implicit.intro, options)
+            : options?.enableMultiSegment !== false
+              ? splitConversationalIntro(implicit.intro, stripMd)
+              : [cleanTextBubble(implicit.intro, stripMd)].filter(Boolean);
+          for (const bubble of introBubbles) {
+            items.push({ kind: "text", text: bubble });
+          }
+        }
+        const cardMd = sanitizeInternalPrismuxLinks(implicit.reportMarkdown);
+        const cardTitle = inferReportCardTitle(cardMd, options?.reportCardTitle);
+        items.push({
+          kind: "report_card",
+          markdown: cardMd,
+          plainFallback: cleanTextBubble(cardMd, true),
+          ...(cardTitle ? { title: cardTitle } : {})
+        });
+      } else {
+        for (const bubble of splitConversationalBlock(strippedThinking, options)) {
+          items.push({ kind: "text", text: bubble });
+        }
+      }
     } else {
-      for (const bubble of splitConversationalBlock(strippedThinking, options)) {
+      // Cards disabled: strip any card tags and treat as conversational prose.
+      const unwrapped = strippedThinking
+        .replace(/<<<HTML_CARD>>>([\s\S]*?)<<<END_HTML_CARD>>>/gi, (_m, inner: string) =>
+          htmlToPlainFallback(inner)
+        )
+        .replace(/<<<(?:END_)?(?:HTML_)?CARD>>>/gi, "");
+      for (const bubble of splitConversationalBlock(unwrapped, options)) {
         items.push({ kind: "text", text: bubble });
       }
     }
-  } else {
-    // Cards disabled: strip any card tags and treat as conversational prose.
-    const unwrapped = strippedThinking
-      .replace(/<<<HTML_CARD>>>([\s\S]*?)<<<END_HTML_CARD>>>/gi, (_m, inner: string) =>
-        htmlToPlainFallback(inner)
-      )
-      .replace(/<<<(?:END_)?(?:HTML_)?CARD>>>/gi, "");
-    for (const bubble of splitConversationalBlock(unwrapped, options)) {
-      items.push({ kind: "text", text: bubble });
-    }
-  }
 
-  for (const attPath of inlineAttachmentPaths) {
-    items.push({ kind: "attachment", path: attPath });
+    for (const attPath of inlineAttachmentPaths) {
+      items.push({ kind: "attachment", path: attPath });
+    }
+
+    // Smart anti-spam auto-packing into a native QQ merged-forward chat record when appropriate.
+    if (shouldAutoWrapAsForward(items, strippedThinking, options)) {
+      items = packItemsIntoForward(items, strippedThinking, options);
+    }
   }
 
   return items.map((item, idx) => {
@@ -744,6 +1136,15 @@ export function buildQqDeliveryPlan(
     }
     if (item.kind === "attachment") {
       return { kind: "attachment", path: item.path, delayMs };
+    }
+    if (item.kind === "forward") {
+      return {
+        kind: "forward",
+        title: item.title,
+        nodes: item.nodes,
+        plainFallback: item.plainFallback,
+        delayMs
+      };
     }
     if (item.kind === "html_card") {
       return {

@@ -928,4 +928,253 @@ describe("@prismux/plugin-qq v5 anthropomorphism, multi-backend capability & sec
     assert.equal(res.replyText, "");
     assert.equal(res.outboundActions.length, 0);
   });
+
+  test("Issue #26: private DM injects private_only sticker catalog and sends [STICKER:id] cleanly across sync & async delivery without leaking to groups", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-issue26-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const capturedRequests: Array<{ message: string; availableStickers?: unknown[] }> = [];
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: { get: async () => null, set: async () => undefined, delete: async () => undefined },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+      host: {
+        askChief: async (req) => {
+          capturedRequests.push({
+            message: req.message,
+            availableStickers: req.availableStickers as unknown[] | undefined
+          });
+          return { ok: true, reply: "收到啦主人～" };
+        }
+      }
+    };
+
+    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
+    cleanups.push(() => runtime.dispose());
+    runtime.updateGovernance({ features: { enableStickerReply: true } });
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      botQqId: "999000",
+      authorizedGroups: ["945310176"]
+    });
+
+    const privSticker = runtime.uploadSticker({
+      base64Data: `data:image/png;base64,${TINY_PNG_BASE64}`,
+      fileName: "owner-secret-cat.png",
+      emotion: "cute",
+      scenes: ["撒娇", "晚安"],
+      caption: "私聊专属撒娇猫猫",
+      scope: "private_only"
+    });
+    assert.equal(privSticker.ok, true);
+    if (!privSticker.ok) return;
+
+    const globalSticker = runtime.uploadSticker({
+      base64Data: `data:image/png;base64,${TINY_PNG_2_BASE64}`,
+      fileName: "global-cheer.png",
+      emotion: "happy",
+      scenes: ["开心"],
+      caption: "全局欢呼猫猫",
+      scope: "global"
+    });
+    assert.equal(globalSticker.ok, true);
+    if (!globalSticker.ok) return;
+
+    // 1. Private DM prompt MUST include private_only sticker catalog + availableStickers!
+    await runtime.handleInboundMessage({
+      messageType: "private",
+      userId: "1661715118",
+      rawMessage: "猫猫晚安呀"
+    });
+    assert.equal(capturedRequests.length, 1);
+    assert.ok(capturedRequests[0]!.message.includes(privSticker.entry.id));
+    assert.ok(capturedRequests[0]!.message.includes("[STICKER:<id>]"));
+    assert.ok(
+      Array.isArray(capturedRequests[0]!.availableStickers) &&
+        capturedRequests[0]!.availableStickers.length === 2
+    );
+
+    // 2. Async/direct sendPrivateToOwner strips [STICKER:id] from prose AND sends sticker image frame
+    const sentActions: Array<{ action: string; params: Record<string, unknown> }> = [];
+    (runtime as unknown as { wsBridge: unknown }).wsBridge = {
+      isConnected: () => true,
+      sendAction: (a: { action: string; params: Record<string, unknown> }) => sentActions.push(a),
+      callAction: async () => ({ status: "ok", retcode: 0, data: {} }),
+      close: async () => undefined
+    };
+
+    const sendRes = await runtime.sendPrivateToOwner(
+      `晚安安主人～ [STICKER:${privSticker.entry.id}]`,
+      { immediate: true }
+    );
+    assert.equal(sendRes.ok, true);
+    const dmMessages = sentActions.filter((a) => a.action === "send_private_msg");
+    assert.equal(dmMessages.length, 2, "Expected 1 text bubble + 1 sticker image bubble");
+    assert.equal(String(dmMessages[0]!.params["message"]).includes("[STICKER:"), false);
+    const stickerSegs = dmMessages[1]!.params["message"] as Array<{ type: string; data: Record<string, string> }>;
+    assert.equal(stickerSegs[0]?.type, "image");
+    assert.equal(stickerSegs[0]?.data?.["subType"], "1");
+
+    // 3. Group chat MUST NEVER send a private_only sticker even if referenced
+    sentActions.length = 0;
+    await runtime.sendGroupMessage("945310176", `大家好 [STICKER:${privSticker.entry.id}]`);
+    const grpMsgs = sentActions.filter((a) => a.action === "send_group_msg");
+    assert.equal(grpMsgs.length, 1, "private_only sticker must NOT leak to group chat");
+    assert.equal(String(grpMsgs[0]!.params["message"]).includes("[STICKER:"), false);
+  });
+
+  test("Smart anti-spam merged forward, explicit <<<FORWARD>>>, [REPLY]/[AT]/[POKE], owner-in-group bypass & group attachments", async () => {
+    // 1. Explicit <<<FORWARD:title>>> with <<<NODE>>> + deferred .html attachment
+    const fwdPlan = buildQqDeliveryPlan(
+      [
+        "测试跑完啦，给你整理成聊天记录避免刷屏～",
+        "<<<FORWARD:鹈鹕骑车动态 HTML 测试报告>>>",
+        "<<<NODE:主秘书>>>",
+        "已完成 SVG + Canvas 鹈鹕骑车动态页面。",
+        "<<<NODE:运行截图>>>",
+        "<<<ATTACH:C:\\temp\\pelican.png>>>",
+        "<<<ATTACH:C:\\temp\\pelican.html>>>",
+        "<<<END_FORWARD>>>"
+      ].join("\n"),
+      { enableAttachments: true, channel: "group", defaultSenderName: "区区" }
+    );
+    assert.equal(fwdPlan[0]?.kind, "text");
+    assert.equal(fwdPlan[1]?.kind, "forward");
+    if (fwdPlan[1]?.kind === "forward") {
+      assert.equal(fwdPlan[1].title, "鹈鹕骑车动态 HTML 测试报告");
+      assert.equal(fwdPlan[1].nodes.length, 2);
+      assert.equal(fwdPlan[1].nodes[1]?.attachmentPath, "C:\\temp\\pelican.png");
+    }
+    assert.equal(fwdPlan[2]?.kind, "attachment");
+    if (fwdPlan[2]?.kind === "attachment") {
+      assert.equal(fwdPlan[2].path, "C:\\temp\\pelican.html");
+    }
+
+    // 2. Auto anti-spam: long code reply in group auto-wraps into forward; short chat stays text
+    const shortGroupPlan = buildQqDeliveryPlan("哈哈确实不错！", {
+      channel: "group",
+      deliveryMode: "auto"
+    });
+    assert.equal(shortGroupPlan.length, 1);
+    assert.equal(shortGroupPlan[0]?.kind, "text");
+
+    const longGroupCodePlan = buildQqDeliveryPlan(
+      "鹈鹕骑车动态 HTML 代码写好啦，支持自动蹬脚踏板和车轮旋转动画：\n\n```html\n<!doctype html>\n<html><body><canvas id='c' width='600' height='400'></canvas><script>requestAnimationFrame(drawPelican);</script></body></html>\n```\n\n直接打开就能看动画效果，不会在群里刷屏哦！",
+      { channel: "group", deliveryMode: "auto", defaultSenderName: "区区" }
+    );
+    assert.equal(longGroupCodePlan.length, 1);
+    assert.equal(longGroupCodePlan[0]?.kind, "forward");
+
+    // 3. Runtime sendGroupMessage delivers merged forward + [REPLY]/[AT]/[POKE] + owner photo + .html group upload
+    const dir = mkdtempSync(join(tmpdir(), "prismux-qq-native-group-"));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const photoPath = join(dir, "pelican.png");
+    const htmlPath = join(dir, "pelican.html");
+    writeFileSync(photoPath, Buffer.from(TINY_PNG_BASE64, "base64"));
+    writeFileSync(htmlPath, "<html><body>pelican</body></html>", "utf8");
+
+    const groupRequests: Array<{ ownerVerified?: boolean; groupContext?: Record<string, unknown> }> = [];
+    const ctx: PluginContext = {
+      manifest,
+      realm: "daemon",
+      distribution: "managed",
+      dataDir: dir,
+      credentials: { get: async () => null, set: async () => undefined, delete: async () => undefined },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+      effect: () => undefined,
+      host: {
+        askChief: async (req) => {
+          groupRequests.push({
+            ownerVerified: req.ownerVerified,
+            groupContext: req.groupContext as unknown as Record<string, unknown>
+          });
+          return { ok: true, reply: "收到主人指令～" };
+        }
+      }
+    };
+
+    const runtime = applyWithOptions(ctx, { autoAdoptRunning: false });
+    cleanups.push(() => runtime.dispose());
+    runtime.updateGovernance({
+      atmosphere: { quietHoursEnabled: true, quietStart: "00:00", quietEnd: "23:59", allowMentionDuringQuietHours: false },
+      features: { enablePokeReply: true, enableEmojiReaction: true }
+    });
+    await runtime.configure({
+      mode: "forward-ws",
+      wsUrl: "ws://127.0.0.1:3001",
+      ownerQqId: "1661715118",
+      botQqId: "999000",
+      authorizedGroups: ["945310176"]
+    });
+
+    const sentActions: Array<{ action: string; params: Record<string, unknown> }> = [];
+    const calledActions: Array<{ action: string; params?: Record<string, unknown> }> = [];
+    (runtime as unknown as { wsBridge: unknown }).wsBridge = {
+      isConnected: () => true,
+      sendAction: (a: { action: string; params: Record<string, unknown> }) => sentActions.push(a),
+      callAction: async (action: string, params?: Record<string, unknown>) => {
+        calledActions.push({ action, params });
+        return { status: "ok", retcode: 0, data: { message_id: "fwd-ok-1" } };
+      },
+      close: async () => undefined
+    };
+
+    // Owner quoting the bot triggers reply EVEN during quiet hours and passes ownerVerified: true
+    const ownerGroupRes = await runtime.handleInboundMessage({
+      messageType: "group",
+      groupId: "945310176",
+      userId: "1661715118",
+      rawMessage: "把本机相片发出来",
+      quotedFromBot: true
+    });
+    assert.equal(ownerGroupRes.handled, true);
+    assert.equal(ownerGroupRes.route, "authorized_group_reply");
+    assert.equal(groupRequests[0]?.ownerVerified, true);
+    assert.equal(groupRequests[0]?.groupContext?.["ownerVerified"], true);
+
+    // sendGroupMessage with [REPLY] + [AT] + [POKE] + owner photo & html attachment
+    const grpSendRes = await runtime.sendGroupMessage(
+      "945310176",
+      "[REPLY][POKE][AT:1661715118] 照片和动态网页发到群里啦～",
+      {
+        ownerAuthorized: true,
+        replyToMessageId: "msg-88",
+        atUserId: "1661715118",
+        deliveryMode: "text",
+        attachments: [{ path: photoPath }, { path: htmlPath }]
+      }
+    );
+    assert.equal(grpSendRes.ok, true);
+    const firstGrpMsg = sentActions.find((a) => a.action === "send_group_msg");
+    assert.ok(firstGrpMsg);
+    const firstSegs = firstGrpMsg.params["message"] as Array<{ type: string; data: Record<string, string> }>;
+    assert.equal(firstSegs[0]?.type, "reply");
+    assert.equal(firstSegs[0]?.data?.["id"], "msg-88");
+    assert.equal(firstSegs[1]?.type, "at");
+    assert.equal(firstSegs[1]?.data?.["qq"], "1661715118");
+    assert.ok(calledActions.some((c) => c.action === "upload_group_file"), "HTML file must upload via upload_group_file");
+    assert.ok(
+      calledActions.some((c) => c.action === "group_poke" || c.action === "send_poke"),
+      "[POKE] must trigger poke action"
+    );
+
+    // sendGroupMessage in forward mode sends send_group_forward_msg
+    calledActions.length = 0;
+    const fwdSendRes = await runtime.sendGroupMessage(
+      "945310176",
+      "第一段汇报\n\n第二段汇报",
+      { ownerAuthorized: true, deliveryMode: "forward", forwardTitle: "鹈鹕测试结果" }
+    );
+    assert.equal(fwdSendRes.ok, true);
+    assert.ok(
+      calledActions.some((c) => c.action === "send_group_forward_msg"),
+      "Merged forward delivery must invoke send_group_forward_msg"
+    );
+  });
 });
