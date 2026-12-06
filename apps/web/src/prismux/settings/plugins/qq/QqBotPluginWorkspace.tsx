@@ -62,7 +62,7 @@ import {
   CHIEF_SLOT_UPDATED_EVENT,
   type ChiefSlotBroadcastDetail,
 } from "../../../PrismuxChiefStatusPill";
-import { resolvePrismuxLogoSrc } from "../../../PrismuxBootSplash";
+import { ChiefSecretaryAvatar } from "../../../ChiefSecretaryAvatar";
 import { ContinuityPillGroup } from "../../../motion/ContinuityMotion";
 import { getAnchorHighlightProps, useAnchorHighlight } from "../../useAnchorHighlight";
 import { comparePluginSemver } from "../pluginCenterModel";
@@ -677,7 +677,6 @@ export function QqBotPluginWorkspace() {
   const phase = status?.runtime.phase ?? "stopped";
   const qr = status?.runtime.qr;
   const installProgress = status?.runtime.installProgress;
-  const logoSrc = resolvePrismuxLogoSrc();
 
   const webUiConsole = status?.runtime.webUiConsole ?? null;
   const accountMismatch = status?.runtime.accountMismatch?.detected
@@ -1468,14 +1467,15 @@ export function QqBotPluginWorkspace() {
         {/* Hero Status Header */}
         <section className="pmx-step-card flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-4">
           <div className="flex min-w-0 items-center gap-4">
-            <div className="relative flex size-13 shrink-0 items-center justify-center rounded-2xl border border-border/70 bg-background/80 shadow-sm">
-              <img
-                src={logoSrc}
-                alt="QQBOT"
-                className="size-8 rounded-md object-contain select-none"
-                draggable={false}
-              />
-            </div>
+            <Link
+              to={"/settings/memory" as never}
+              hash="chief-avatar"
+              title="同步自「主秘书头像」设置，点击可导入并划分圆形头像"
+              data-pmx-qqbot-hero-avatar-link="true"
+              className="group relative flex size-13 shrink-0 items-center justify-center rounded-full border border-border/70 bg-background/80 shadow-sm transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ChiefSecretaryAvatar size={42} alt="QQBOT" className="ring-0" />
+            </Link>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-lg font-semibold tracking-tight text-foreground">QQBOT</h1>

@@ -328,6 +328,8 @@ export interface ChiefChannelStatusSnapshot {
   /** Whether the Chief Secretary subsystem is globally enabled (default true). */
   enabled?: boolean;
   secretaryName: string;
+  /** Optional revision hash for the user's custom Chief Secretary avatar (0-token visual metadata). */
+  avatarRevision?: string;
   activeProvider: ChiefProviderKind;
   model?: string;
   serverEnvironmentId?: string;
@@ -353,6 +355,8 @@ export interface ChiefThreadSlotState {
   workspacePath: string;
   activeProvider: ChiefProviderKind;
   secretaryName?: string;
+  /** Optional revision hash for the user's custom Chief Secretary avatar (0-token visual metadata). */
+  avatarRevision?: string;
   agentsMdPath: string;
   model?: string;
   reasoningEffort?: string;

@@ -82,8 +82,10 @@ export interface PrismuxChiefSlotState {
   readonly reasoningEffort: string | null;
   readonly dialMode: PrismuxDialMode;
   readonly secretaryName: string | null;
+  readonly avatarRevision: string | null;
   readonly agentsMdPath: string | null;
   readonly threadId: string | null;
+  readonly serverThreadId: string | null;
   readonly hydrated: boolean;
 }
 
@@ -95,8 +97,10 @@ const DEFAULT_CHIEF_SLOT_STATE: PrismuxChiefSlotState = {
   reasoningEffort: null,
   dialMode: "agent",
   secretaryName: null,
+  avatarRevision: null,
   agentsMdPath: null,
   threadId: null,
+  serverThreadId: null,
   hydrated: false,
 };
 
@@ -861,6 +865,16 @@ function normalizeChiefSlotFromDaemonResponse(
       : typeof slotRec?.secretaryName === "string"
         ? slotRec.secretaryName.trim() || null
         : fallback.secretaryName;
+  const rawAvatarRevision =
+    res?.avatarRevision !== undefined
+      ? typeof res.avatarRevision === "string" && res.avatarRevision.trim().length > 0
+        ? res.avatarRevision.trim()
+        : null
+      : slotRec && "avatarRevision" in slotRec
+        ? typeof slotRec.avatarRevision === "string" && slotRec.avatarRevision.trim().length > 0
+          ? slotRec.avatarRevision.trim()
+          : null
+        : fallback.avatarRevision;
   const rawAgentsMdPath =
     typeof res?.agentsMdPath === "string"
       ? res.agentsMdPath.trim() || null
@@ -871,14 +885,20 @@ function normalizeChiefSlotFromDaemonResponse(
     typeof slotRec?.threadId === "string" && slotRec.threadId.trim().length > 0
       ? slotRec.threadId.trim()
       : fallback.threadId;
+  const rawServerThreadId =
+    typeof slotRec?.serverThreadId === "string" && slotRec.serverThreadId.trim().length > 0
+      ? slotRec.serverThreadId.trim()
+      : fallback.serverThreadId;
   return {
     provider: nextProvider,
     model: nextModel,
     reasoningEffort: nextEffort,
     dialMode: nextDialMode,
     secretaryName: rawSecretaryName,
+    avatarRevision: rawAvatarRevision,
     agentsMdPath: rawAgentsMdPath,
     threadId: rawThreadId,
+    serverThreadId: rawServerThreadId,
     hydrated: true,
   };
 }
@@ -1524,8 +1544,10 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
             reasoningEffort: slot.reasoningEffort,
             dialMode: slot.dialMode,
             secretaryName: slot.secretaryName,
+            avatarRevision: slot.avatarRevision,
             agentsMdPath: slot.agentsMdPath,
             threadId: slot.threadId,
+            serverThreadId: slot.serverThreadId,
           },
         }),
       );
@@ -1569,6 +1591,12 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
                 ? detail.secretaryName.trim()
                 : null
               : prev.secretaryName,
+          avatarRevision:
+            detail.avatarRevision !== undefined
+              ? typeof detail.avatarRevision === "string" && detail.avatarRevision.trim().length > 0
+                ? detail.avatarRevision.trim()
+                : null
+              : prev.avatarRevision,
           agentsMdPath:
             detail.agentsMdPath !== undefined
               ? typeof detail.agentsMdPath === "string" && detail.agentsMdPath.trim().length > 0
@@ -1579,6 +1607,12 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
             typeof detail.threadId === "string" && detail.threadId.trim().length > 0
               ? detail.threadId.trim()
               : prev.threadId,
+          serverThreadId:
+            detail.serverThreadId !== undefined
+              ? typeof detail.serverThreadId === "string" && detail.serverThreadId.trim().length > 0
+                ? detail.serverThreadId.trim()
+                : null
+              : prev.serverThreadId,
           hydrated: true,
         };
         if (
@@ -1587,8 +1621,10 @@ export function PrismuxRuntimeProvider({ router, children }: PrismuxRuntimeProvi
           prev.reasoningEffort === next.reasoningEffort &&
           prev.dialMode === next.dialMode &&
           prev.secretaryName === next.secretaryName &&
+          prev.avatarRevision === next.avatarRevision &&
           prev.agentsMdPath === next.agentsMdPath &&
           prev.threadId === next.threadId &&
+          prev.serverThreadId === next.serverThreadId &&
           prev.hydrated === next.hydrated
         ) {
           return prev;

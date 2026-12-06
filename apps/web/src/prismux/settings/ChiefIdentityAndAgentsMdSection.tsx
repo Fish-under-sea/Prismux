@@ -1,12 +1,22 @@
 import {
   FileTextIcon,
+  ImagePlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   SaveIcon,
   SparklesIcon,
   UserCheckIcon,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent as ReactChangeEvent,
+  type DragEvent as ReactDragEvent,
+  type RefObject,
+} from "react";
 
 import { SETTINGS_CONTROL_MD, SettingsRow } from "../../components/settings/settingsLayout";
 import { Badge } from "../../components/ui/badge";
@@ -17,13 +27,22 @@ import {
   isCustomChiefDisplayName,
   normalizeChiefDisplayName,
 } from "../chiefMention";
+import {
+  ChiefSecretaryAvatar,
+  emitChiefAvatarUpdated,
+  useChiefAvatarSrc,
+} from "../ChiefSecretaryAvatar";
 import type {
   DaemonChiefAgentsMdResponse,
+  DaemonChiefAvatarDeleteResponse,
+  DaemonChiefAvatarUploadResponse,
   DaemonChiefProfileUpdateResponse,
   PrismuxDaemonClient,
 } from "../daemonClient";
 import { emitChiefSlotUpdated } from "../PrismuxChiefStatusPill";
 import { useResolveConfiguredProviderDisplayName } from "../providerDisplayName";
+import { ChiefAvatarCropDialog } from "./ChiefAvatarCropDialog";
+import { validateAvatarImageFile } from "./chiefAvatarCrop.logic";
 
 const CHIEF_IDENTITY_BEGIN_MARKER = "<!-- prismux:chief-identity:begin -->";
 const CHIEF_IDENTITY_END_MARKER = "<!-- prismux:chief-identity:end -->";
@@ -105,6 +124,13 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
   const effectiveName = normalizeChiefDisplayName(secretaryName);
   const [nameInput, setNameInput] = useState(effectiveName);
   const [savingName, setSavingName] = useState(false);
+
+  const avatarInfo = useChiefAvatarSrc();
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null);
+  const [cropDialogOpen, setCropDialogOpen] = useState(false);
+  const [savingAvatar, setSavingAvatar] = useState(false);
+  const [avatarDragOver, setAvatarDragOver] = useState(false);
 
   const [resolvedPath, setResolvedPath] = useState(
     agentsMdPath.trim() || "~/.prismux/chief/AGENTS.md",
@@ -322,6 +348,143 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
     }
   }, [daemon, effectiveName, onError, onStatus]);
 
+  const openCropperForFile = useCallback(
+    (file: File | null | undefined) => {
+      if (!file) return;
+      const check = validateAvatarImageFile(file);
+      if (!check.ok) {
+        setLocalError(check.message);
+        onError?.(check.message);
+        return;
+      }
+      setLocalError(null);
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string" && reader.result.length > 0) {
+          setCropSourceUrl(reader.result);
+          setCropDialogOpen(true);
+        }
+      };
+      reader.onerror = () => {
+        const message = "读取本地图片失败，请重新选择图片。";
+        setLocalError(message);
+        onError?.(message);
+      };
+      reader.readAsDataURL(file);
+    },
+    [onError],
+  );
+
+  const handleAvatarFileInputChange = useCallback(
+    (event: ReactChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      openCropperForFile(file);
+    },
+    [openCropperForFile],
+  );
+
+  const handleAvatarDrop = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      setAvatarDragOver(false);
+      const file = event.dataTransfer?.files?.[0];
+      openCropperForFile(file);
+    },
+    [openCropperForFile],
+  );
+
+  const handleConfirmAvatarCrop = useCallback(
+    async (croppedDataUrl: string) => {
+      setSavingAvatar(true);
+      setLocalNotice(null);
+      setLocalError(null);
+      try {
+        const res = await daemon.requestJson<DaemonChiefAvatarUploadResponse>("/v1/chief/avatar", {
+          method: "PUT",
+          body: JSON.stringify({ imageBase64: croppedDataUrl }),
+        });
+        const nextRevision =
+          typeof res?.avatarRevision === "string" && res.avatarRevision.trim().length > 0
+            ? res.avatarRevision.trim()
+            : null;
+        emitChiefAvatarUpdated(nextRevision);
+        emitChiefSlotUpdated({
+          provider: activeProvider,
+          model: activeModel || null,
+          reasoningEffort: activeEffort || null,
+          dialMode: activeDialMode,
+          secretaryName: effectiveName,
+          avatarRevision: nextRevision,
+          agentsMdPath: resolvedPath,
+        });
+        setCropDialogOpen(false);
+        setCropSourceUrl(null);
+        const msg = "主秘书自定义圆形头像已保存，并同步至工作区胶囊、主会话标签及 QQBOT 卡片。";
+        setLocalNotice(msg);
+        onStatus?.(msg);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setLocalError(message);
+        onError?.(message);
+        throw err;
+      } finally {
+        setSavingAvatar(false);
+      }
+    },
+    [
+      activeDialMode,
+      activeEffort,
+      activeModel,
+      activeProvider,
+      daemon,
+      effectiveName,
+      onError,
+      onStatus,
+      resolvedPath,
+    ],
+  );
+
+  const handleResetAvatar = useCallback(async () => {
+    setSavingAvatar(true);
+    setLocalNotice(null);
+    setLocalError(null);
+    try {
+      await daemon.requestJson<DaemonChiefAvatarDeleteResponse>("/v1/chief/avatar", {
+        method: "DELETE",
+      });
+      emitChiefAvatarUpdated(null);
+      emitChiefSlotUpdated({
+        provider: activeProvider,
+        model: activeModel || null,
+        reasoningEffort: activeEffort || null,
+        dialMode: activeDialMode,
+        secretaryName: effectiveName,
+        avatarRevision: null,
+        agentsMdPath: resolvedPath,
+      });
+      const msg = "主秘书头像已恢复为默认图标，并同步至 QQBOT 卡片。";
+      setLocalNotice(msg);
+      onStatus?.(msg);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setLocalError(message);
+      onError?.(message);
+    } finally {
+      setSavingAvatar(false);
+    }
+  }, [
+    activeDialMode,
+    activeEffort,
+    activeModel,
+    activeProvider,
+    daemon,
+    effectiveName,
+    onError,
+    onStatus,
+    resolvedPath,
+  ]);
+
   const previewName = normalizeChiefDisplayName(nameInput);
   const mdDirty = mdContent !== savedMdContent;
   const { resolveName } = useResolveConfiguredProviderDisplayName();
@@ -329,6 +492,101 @@ export const ChiefIdentityAndAgentsMdSection = memo(function ChiefIdentityAndAge
 
   return (
     <>
+      <SettingsRow
+        id="chief-avatar"
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            <ImagePlusIcon className="size-3.5 text-primary" />
+            <span>主秘书头像</span>
+            <Badge variant={avatarInfo.isCustom ? "info" : "outline"} className="text-[10px]">
+              {avatarInfo.isCustom ? "已自定义 · 同步 QQBOT" : "默认图标 · 同步 QQBOT"}
+            </Badge>
+          </span>
+        }
+        description="支持导入图片并按圆形取景框自由划分；自动同步到「工作区胶囊」、主秘书会话标签与 QQBOT 侧栏卡片，顶部状态胶囊保留底层引擎图标与工态。"
+        control={
+          <div
+            data-pmx-chief-avatar-controls=""
+            onDragOver={(event) => {
+              event.preventDefault();
+              setAvatarDragOver(true);
+            }}
+            onDragLeave={() => setAvatarDragOver(false)}
+            onDrop={handleAvatarDrop}
+            className="flex w-full flex-wrap items-center justify-end gap-2.5 sm:w-auto"
+          >
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="hidden"
+              data-pmx-chief-avatar-file-input=""
+              onChange={handleAvatarFileInputChange}
+            />
+            <button
+              type="button"
+              disabled={savingAvatar}
+              title="点击导入或拖拽图片以划分圆形头像"
+              onClick={() => avatarInputRef.current?.click()}
+              className={`group relative inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                avatarDragOver ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""
+              }`}
+            >
+              <ChiefSecretaryAvatar
+                size={38}
+                alt={`${effectiveName}头像`}
+                className="ring-1 ring-border/80"
+              />
+            </button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={savingAvatar}
+              data-pmx-chief-avatar-upload-btn=""
+              onClick={() => avatarInputRef.current?.click()}
+            >
+              <ImagePlusIcon className="size-3.5" />
+              {savingAvatar ? "处理中…" : "导入并划分圆形头像"}
+            </Button>
+            {avatarInfo.isCustom ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={savingAvatar}
+                data-pmx-chief-avatar-reset-btn=""
+                onClick={() => {
+                  void handleResetAvatar();
+                }}
+                title="恢复默认头像"
+              >
+                <RotateCcwIcon className="size-3" />
+                恢复默认
+              </Button>
+            ) : null}
+          </div>
+        }
+      />
+
+      {cropDialogOpen && cropSourceUrl ? (
+        <ChiefAvatarCropDialog
+          key={cropSourceUrl}
+          open={cropDialogOpen}
+          imageSrc={cropSourceUrl}
+          secretaryName={effectiveName}
+          saving={savingAvatar}
+          onOpenChange={(nextOpen) => {
+            setCropDialogOpen(nextOpen);
+            if (!nextOpen) {
+              setCropSourceUrl(null);
+            }
+          }}
+          onPickAnotherFile={() => avatarInputRef.current?.click()}
+          onConfirm={handleConfirmAvatarCrop}
+        />
+      ) : null}
+
       <SettingsRow
         id="chief-identity"
         title={
