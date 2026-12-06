@@ -160,7 +160,13 @@ export function resolveVisibleUsageProviders(input: {
 
   const entries = input.configuredEntries ?? [];
   const enabledEntries = entries.filter((entry) => entry.enabled);
-  const configuredPool = enabledEntries.length > 0 ? enabledEntries : entries;
+  const enabledInstalledEntries = enabledEntries.filter((entry) => entry.installed);
+  const configuredPool =
+    enabledInstalledEntries.length > 0
+      ? enabledInstalledEntries
+      : enabledEntries.length > 0
+        ? enabledEntries
+        : entries;
   for (const entry of configuredPool) {
     const kind = mapConfiguredEntryToUsageProviderKind(entry);
     if (kind && !LEGACY_USAGE_PROVIDER_KINDS.has(kind)) {

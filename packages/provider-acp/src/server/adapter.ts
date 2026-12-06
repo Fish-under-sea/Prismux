@@ -413,6 +413,7 @@ export function acpPerTurnPromptUsage(
 }
 
 export interface AcpTurnLiveTokenUsage {
+  readonly contextUsedTokens?: number;
   readonly inputTokens?: number;
   readonly cachedInputTokens?: number;
   readonly cacheCreationTokens?: number;
@@ -421,6 +422,8 @@ export interface AcpTurnLiveTokenUsage {
   readonly ttftMs?: number;
   readonly decodeMs?: number;
   readonly durationMs?: number;
+  readonly latestStepOutputTokens?: number;
+  readonly latestStepDecodeMs?: number;
 }
 
 export interface AcpTurnContextInjection extends TrackedContextInjectionPayload {
@@ -600,18 +603,32 @@ export function buildAcpProviderTurnTokenUsage(input: {
   readonly contextUsage: ThreadTokenUsageSnapshot | null | undefined;
   readonly sample: AcpTurnUsageSample | undefined;
   readonly updatedAt: string;
+  readonly preferSampleContextUsed?: boolean;
 }): OrchestrationV2ProviderTurnTokenUsage | undefined {
   const live = input.sample?.liveTokenUsage;
   const ctx = input.contextUsage;
   if (live === undefined && ctx == null) return undefined;
+  const sampleContextUsed =
+    live?.contextUsedTokens !== undefined &&
+    Number.isFinite(live.contextUsedTokens) &&
+    live.contextUsedTokens >= 0
+      ? Math.trunc(live.contextUsedTokens)
+      : undefined;
   const fallbackUsed =
-    live === undefined
+    sampleContextUsed ??
+    (live === undefined
       ? 0
-      : Math.max(0, Math.trunc((live.inputTokens ?? 0) + (live.outputTokens ?? 0)));
-  const usedTokens =
+      : Math.max(0, Math.trunc((live.inputTokens ?? 0) + (live.outputTokens ?? 0))));
+  const ctxUsed =
     ctx != null && Number.isFinite(ctx.usedTokens) && ctx.usedTokens >= 0
       ? Math.trunc(ctx.usedTokens)
-      : fallbackUsed;
+      : undefined;
+  const usedTokens =
+    input.preferSampleContextUsed === true &&
+    sampleContextUsed !== undefined &&
+    sampleContextUsed > 0
+      ? sampleContextUsed
+      : (ctxUsed ?? fallbackUsed);
   const maxTokens =
     ctx?.maxTokens !== undefined && Number.isFinite(ctx.maxTokens) && ctx.maxTokens > 0
       ? Math.trunc(ctx.maxTokens)
@@ -643,6 +660,16 @@ export function buildAcpProviderTurnTokenUsage(input: {
     ...(live?.durationMs !== undefined && Number.isFinite(live.durationMs) && live.durationMs >= 0
       ? { durationMs: live.durationMs }
       : {}),
+    ...(live?.latestStepOutputTokens !== undefined &&
+    Number.isFinite(live.latestStepOutputTokens) &&
+    live.latestStepOutputTokens >= 0
+      ? { latestStepOutputTokens: Math.trunc(live.latestStepOutputTokens) }
+      : {}),
+    ...(live?.latestStepDecodeMs !== undefined &&
+    Number.isFinite(live.latestStepDecodeMs) &&
+    live.latestStepDecodeMs >= 0
+      ? { latestStepDecodeMs: live.latestStepDecodeMs }
+      : {}),
     updatedAt: input.updatedAt,
   };
 }
@@ -650,10 +677,16 @@ export function buildAcpProviderTurnTokenUsage(input: {
 function enrichAcpContextUsage(
   base: ThreadTokenUsageSnapshot,
   live: OrchestrationV2ProviderTurnTokenUsage,
+  options: { readonly updateUsedTokens?: boolean } = {},
 ): ThreadTokenUsageSnapshot {
+  const nextUsedTokens =
+    options.updateUsedTokens === true && Number.isFinite(live.usedTokens) && live.usedTokens > 0
+      ? Math.trunc(live.usedTokens)
+      : base.usedTokens;
   return {
     ...base,
-    lastUsedTokens: base.usedTokens,
+    usedTokens: nextUsedTokens,
+    lastUsedTokens: nextUsedTokens,
     ...(live.inputTokens === undefined
       ? {}
       : { inputTokens: live.inputTokens, lastInputTokens: live.inputTokens }),
@@ -2229,6 +2262,7 @@ interface ActiveAcpTurn {
   turnUsageWatcher: AcpTurnUsageWatcher | undefined;
   observedTurnUsage: AcpTurnUsageSample | undefined;
   liveTokenUsage: OrchestrationV2ProviderTurnTokenUsage | undefined;
+  lastEmittedWatcherUsageFingerprint: string | undefined;
   readonly subagentUsageByKey: Map<
     string,
     { readonly inputTokens: number; readonly outputTokens: number }
@@ -5576,6 +5610,127 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* emitContextInjections(context, injections);
         });
 
+        const watcherUsageFingerprint = (
+          live: OrchestrationV2ProviderTurnTokenUsage,
+          reportedModel: string | undefined,
+        ): string =>
+          [
+            live.usedTokens,
+            live.maxTokens ?? "",
+            live.inputTokens ?? "",
+            live.cachedInputTokens ?? "",
+            live.cacheCreationTokens ?? "",
+            live.outputTokens ?? "",
+            live.reasoningOutputTokens ?? "",
+            live.ttftMs ?? "",
+            live.decodeMs ?? "",
+            live.durationMs ?? "",
+            live.latestStepOutputTokens ?? "",
+            live.latestStepDecodeMs ?? "",
+            reportedModel ?? "",
+          ].join("|");
+
+        const pollWatcherLiveUsage = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          if (context.finalized || context.interrupted || context.turnUsageWatcher === undefined) {
+            return;
+          }
+          const sample = yield* context.turnUsageWatcher
+            .sampleLive()
+            .pipe(Effect.catchCause(() => Effect.undefined));
+          if (sample === undefined) return;
+          context.observedTurnUsage = sample;
+          const now = yield* DateTime.now;
+          const liveTokenUsage = buildAcpProviderTurnTokenUsage({
+            contextUsage: context.contextUsage,
+            sample,
+            updatedAt: DateTime.formatIso(now),
+            preferSampleContextUsed: true,
+          });
+          if (liveTokenUsage === undefined) return;
+          const reportedModel = sample.models?.at(-1) ?? sample.usage?.models?.at(-1);
+          const fingerprint = watcherUsageFingerprint(liveTokenUsage, reportedModel);
+          if (fingerprint === context.lastEmittedWatcherUsageFingerprint) return;
+          context.lastEmittedWatcherUsageFingerprint = fingerprint;
+          context.liveTokenUsage = liveTokenUsage;
+
+          const liveTurn: OrchestrationV2ProviderTurn = {
+            id: context.providerTurnId,
+            providerThreadId: context.input.providerThread.id,
+            nodeId: context.input.rootNodeId,
+            runAttemptId: context.input.attemptId,
+            nativeTurnRef:
+              context.nativePromptId === undefined
+                ? { driver, nativeId: context.nativeTurnId, strength: "weak" }
+                : { driver, nativeId: context.nativePromptId, strength: "strong" },
+            ordinal: context.input.providerTurnOrdinal,
+            status: "running",
+            startedAt: context.startedAt,
+            completedAt: null,
+            tokenUsage: liveTokenUsage,
+            ...(reportedModel ? { model: reportedModel } : {}),
+          };
+          yield* Ref.update(providerTurns, (current) => {
+            const updated = new Map(current);
+            updated.set(String(liveTurn.id), liveTurn);
+            return updated;
+          });
+          yield* emitProviderEvent({
+            type: "provider_turn.updated",
+            driver,
+            threadId: context.input.threadId,
+            providerTurn: liveTurn,
+          });
+
+          const hasStepContextUsed =
+            sample.liveTokenUsage?.contextUsedTokens !== undefined &&
+            sample.liveTokenUsage.contextUsedTokens > 0;
+          const rememberedSnapshot = (yield* Ref.get(contextUsageBySessionId)).get(
+            context.nativeThreadId,
+          );
+          const baseSnapshot: ThreadTokenUsageSnapshot | null =
+            context.contextUsage ??
+            rememberedSnapshot ??
+            (liveTokenUsage.usedTokens > 0
+              ? {
+                  usedTokens: liveTokenUsage.usedTokens,
+                  ...(liveTokenUsage.maxTokens == null
+                    ? {}
+                    : { maxTokens: liveTokenUsage.maxTokens }),
+                }
+              : null);
+          if (baseSnapshot !== null) {
+            const nextContextUsage = enrichAcpContextUsage(baseSnapshot, liveTokenUsage, {
+              updateUsedTokens: hasStepContextUsed,
+            });
+            context.contextUsage = nextContextUsage;
+            yield* Ref.update(contextUsageBySessionId, (current) =>
+              new Map(current).set(context.nativeThreadId, nextContextUsage),
+            );
+            const knownProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
+              context.nativeThreadId,
+            );
+            if (knownProviderThread !== undefined) {
+              const updatedProviderThread: OrchestrationV2ProviderThread = {
+                ...knownProviderThread,
+                contextUsage: nextContextUsage,
+                nativeMetadata:
+                  (yield* Ref.get(nativeMetadataBySessionId)).get(context.nativeThreadId) ??
+                  knownProviderThread.nativeMetadata ??
+                  null,
+                updatedAt: now,
+              };
+              yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+                new Map(current).set(context.nativeThreadId, updatedProviderThread),
+              );
+              yield* emitProviderEvent({
+                type: "provider_thread.updated",
+                driver,
+                providerThread: updatedProviderThread,
+              });
+            }
+          }
+        });
+
         /**
          * Notices have no id; each is its own item, numbered by the turn's item count.
          * A notice is not conversation content, so an open message keeps streaming across it.
@@ -6500,6 +6655,32 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 if (rootLiveUsage !== undefined) {
                   context.liveTokenUsage = rootLiveUsage;
                   effectiveContextUsage = enrichAcpContextUsage(stateEvent.usage, rootLiveUsage);
+                  const liveTurn: OrchestrationV2ProviderTurn = {
+                    id: context.providerTurnId,
+                    providerThreadId: context.input.providerThread.id,
+                    nodeId: context.input.rootNodeId,
+                    runAttemptId: context.input.attemptId,
+                    nativeTurnRef:
+                      context.nativePromptId === undefined
+                        ? { driver, nativeId: context.nativeTurnId, strength: "weak" }
+                        : { driver, nativeId: context.nativePromptId, strength: "strong" },
+                    ordinal: context.input.providerTurnOrdinal,
+                    status: "running",
+                    startedAt: context.startedAt,
+                    completedAt: null,
+                    tokenUsage: rootLiveUsage,
+                  };
+                  yield* Ref.update(providerTurns, (current) => {
+                    const updated = new Map(current);
+                    updated.set(String(liveTurn.id), liveTurn);
+                    return updated;
+                  });
+                  yield* emitProviderEvent({
+                    type: "provider_turn.updated",
+                    driver,
+                    threadId: context.input.threadId,
+                    providerTurn: liveTurn,
+                  });
                 }
               }
               if (
@@ -6527,6 +6708,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     effectiveContextUsage = enrichAcpContextUsage(stateEvent.usage, liveTokenUsage);
                     const reportedModel =
                       effectiveSample.models?.at(-1) ?? effectiveSample.usage?.models?.at(-1);
+                    context.lastEmittedWatcherUsageFingerprint = watcherUsageFingerprint(
+                      liveTokenUsage,
+                      reportedModel,
+                    );
                     const liveTurn: OrchestrationV2ProviderTurn = {
                       id: context.providerTurnId,
                       providerThreadId: context.input.providerThread.id,
@@ -9333,18 +9518,92 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // If PromptResponse.usage omitted `cachedReadTokens` while streaming `usage_update`
             // already reported positive cached input tokens for this turn, retain it (clamped).
             const liveCached = context.liveTokenUsage?.cachedInputTokens;
-            const mapped =
+            const observedAvailable =
+              observed !== undefined && observed.usageStatus !== "unavailable"
+                ? observed
+                : undefined;
+            const resolvedCached =
               rawMapped.usageStatus !== "unavailable" &&
               rawMapped.inputTokens !== undefined &&
               rawMapped.inputTokens > 0 &&
-              rawMapped.cachedInputTokens === undefined &&
-              liveCached !== undefined &&
-              liveCached > 0
-                ? {
+              rawMapped.cachedInputTokens === undefined
+                ? observedAvailable?.cachedInputTokens !== undefined &&
+                  observedAvailable.cachedInputTokens > 0
+                  ? Math.min(observedAvailable.cachedInputTokens, rawMapped.inputTokens)
+                  : liveCached !== undefined && liveCached > 0
+                    ? Math.min(liveCached, rawMapped.inputTokens)
+                    : undefined
+                : undefined;
+            const resolvedCacheCreate =
+              rawMapped.usageStatus !== "unavailable" &&
+              rawMapped.inputTokens !== undefined &&
+              rawMapped.inputTokens > 0 &&
+              rawMapped.cacheCreationTokens === undefined &&
+              observedAvailable?.cacheCreationTokens !== undefined &&
+              observedAvailable.cacheCreationTokens > 0
+                ? Math.min(
+                    observedAvailable.cacheCreationTokens,
+                    Math.max(
+                      0,
+                      rawMapped.inputTokens - (rawMapped.cachedInputTokens ?? resolvedCached ?? 0),
+                    ),
+                  )
+                : undefined;
+            const resolvedReasoning =
+              rawMapped.usageStatus !== "unavailable" &&
+              rawMapped.outputTokens !== undefined &&
+              rawMapped.outputTokens > 0 &&
+              rawMapped.reasoningTokens === undefined &&
+              observedAvailable?.reasoningTokens !== undefined &&
+              observedAvailable.reasoningTokens > 0
+                ? Math.min(observedAvailable.reasoningTokens, rawMapped.outputTokens)
+                : undefined;
+            const observedOutputMatchesMapped =
+              observedAvailable !== undefined &&
+              observedAvailable.outputTokens !== undefined &&
+              observedAvailable.outputTokens > 0 &&
+              rawMapped.outputTokens !== undefined &&
+              rawMapped.outputTokens > 0 &&
+              Math.abs(observedAvailable.outputTokens - rawMapped.outputTokens) <=
+                Math.max(20, Math.round(rawMapped.outputTokens * 0.15));
+            const mergedModels =
+              observedAvailable?.models !== undefined && observedAvailable.models.length > 0
+                ? observedAvailable.models
+                : context.observedTurnUsage?.models !== undefined &&
+                    context.observedTurnUsage.models.length > 0
+                  ? context.observedTurnUsage.models
+                  : undefined;
+            const mapped =
+              rawMapped.usageStatus === "unavailable"
+                ? rawMapped
+                : {
                     ...rawMapped,
-                    cachedInputTokens: Math.min(liveCached, rawMapped.inputTokens),
-                  }
-                : rawMapped;
+                    ...(resolvedCached === undefined ? {} : { cachedInputTokens: resolvedCached }),
+                    ...(resolvedCacheCreate === undefined
+                      ? {}
+                      : { cacheCreationTokens: resolvedCacheCreate }),
+                    ...(resolvedReasoning === undefined
+                      ? {}
+                      : { reasoningTokens: resolvedReasoning }),
+                    ...(observedAvailable?.ttftMs === undefined
+                      ? {}
+                      : { ttftMs: observedAvailable.ttftMs }),
+                    ...(observedOutputMatchesMapped && observedAvailable?.decodeMs !== undefined
+                      ? { decodeMs: observedAvailable.decodeMs }
+                      : {}),
+                    ...(observedOutputMatchesMapped &&
+                    observedAvailable?.modelDurationMs !== undefined
+                      ? { modelDurationMs: observedAvailable.modelDurationMs }
+                      : {}),
+                    ...(observedAvailable?.latestStepOutputTokens !== undefined &&
+                    observedAvailable.latestStepDecodeMs !== undefined
+                      ? {
+                          latestStepOutputTokens: observedAvailable.latestStepOutputTokens,
+                          latestStepDecodeMs: observedAvailable.latestStepDecodeMs,
+                        }
+                      : {}),
+                    ...(mergedModels === undefined ? {} : { models: mergedModels }),
+                  };
             return mergedOtherUsage === undefined
               ? mapped
               : { ...mapped, otherUsage: mergedOtherUsage };
@@ -9742,13 +10001,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 contextUsage: context.contextUsage,
                 sample: finalSample,
                 updatedAt: DateTime.formatIso(now),
+                preferSampleContextUsed: true,
               });
               if (finalLiveTokenUsage !== undefined) {
                 context.liveTokenUsage = finalLiveTokenUsage;
-                if (context.contextUsage !== null) {
+                const hasStepContextUsed =
+                  finalSample.liveTokenUsage?.contextUsedTokens !== undefined &&
+                  finalSample.liveTokenUsage.contextUsedTokens > 0;
+                const baseContextUsage: ThreadTokenUsageSnapshot | null =
+                  context.contextUsage ??
+                  (finalLiveTokenUsage.usedTokens > 0
+                    ? {
+                        usedTokens: finalLiveTokenUsage.usedTokens,
+                        ...(finalLiveTokenUsage.maxTokens == null
+                          ? {}
+                          : { maxTokens: finalLiveTokenUsage.maxTokens }),
+                      }
+                    : null);
+                if (baseContextUsage !== null) {
                   const enrichedContextUsage = enrichAcpContextUsage(
-                    context.contextUsage,
+                    baseContextUsage,
                     finalLiveTokenUsage,
+                    { updateUsedTokens: hasStepContextUsed },
                   );
                   context.contextUsage = enrichedContextUsage;
                   yield* Ref.update(contextUsageBySessionId, (current) =>
@@ -10703,6 +10977,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               turnUsageWatcher,
               observedTurnUsage: undefined,
               liveTokenUsage: undefined,
+              lastEmittedWatcherUsageFingerprint: undefined,
               subagentUsageByKey: new Map(),
               nativeSubagentUsage: undefined,
               emittedContextInjectionKeys: new Set(),
@@ -10897,7 +11172,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 promptInactivityTimeoutMillis,
               ).pipe(Effect.forkIn(sessionScope));
             }
-            if (context.turnUsageWatcher?.pollLiveStatus !== undefined) {
+            if (
+              context.turnUsageWatcher?.pollLiveStatus !== undefined ||
+              context.turnUsageWatcher?.sampleLive !== undefined
+            ) {
               const pollLiveStatus = context.turnUsageWatcher.pollLiveStatus;
               context.liveStatusWatcher = yield* Effect.gen(function* () {
                 yield* Deferred.await(context.promptDispatched);
@@ -10906,73 +11184,82 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 while (!context.finalized && !context.interrupted) {
                   yield* Effect.sleep("1500 millis");
                   if (context.finalized || context.interrupted) return;
-                  const status = yield* pollLiveStatus().pipe(
-                    Effect.catchCause(() => Effect.undefined),
-                  );
-                  if (status === undefined) continue;
-                  if (status.changed === true) {
-                    context.lastProgressAt = yield* Clock.currentTimeMillis;
-                  }
-                  if (
-                    status.retry !== undefined &&
-                    status.retry.seq > lastReportedRetrySeq &&
-                    !context.finalized &&
-                    !context.interrupted
-                  ) {
-                    lastReportedRetrySeq = status.retry.seq;
-                    context.lastProgressAt = yield* Clock.currentTimeMillis;
-                    const previous = context.providerRetry;
-                    context.providerRetry = {
-                      failure: makeProviderFailure({
-                        class: "provider_error",
-                        message: status.retry.message,
-                        retryable: true,
-                      }),
-                      retry: {
-                        attempt: status.retry.attempt ?? (previous?.retry.attempt ?? 0) + 1,
-                        maxAttempts:
-                          status.retry.maxAttempts ?? previous?.retry.maxAttempts ?? null,
-                        retryDelayMs: status.retry.delayMs ?? null,
-                      },
-                      startedAt: previous?.startedAt ?? (yield* DateTime.now),
-                      itemOrdinal:
-                        previous?.itemOrdinal ??
-                        (yield* resolveItemOrdinal(
-                          context,
-                          `terminal-failure:${context.providerTurnId}`,
-                        )),
-                    };
-                    yield* runRuntimeCallbackAtGeneration(
-                      promptGeneration,
-                      emitProviderRetry(context, "running"),
+                  if (pollLiveStatus !== undefined) {
+                    const status = yield* pollLiveStatus().pipe(
+                      Effect.catchCause(() => Effect.undefined),
                     );
-                  }
-                  if (status.terminalError !== undefined) {
-                    const nowMs = yield* Clock.currentTimeMillis;
-                    terminalObservedAtMs ??= nowMs;
-                    // If the disk log already committed a terminal error/abort/blocked `turn/end`
-                    // for >4s while `dsh-acp` leaves `session/prompt` hung, cancel and settle cleanly.
-                    if (nowMs - terminalObservedAtMs >= 4_000) {
-                      const terminalError = status.terminalError;
-                      yield* runRuntimeCallbackAtGeneration(
-                        promptGeneration,
-                        Effect.gen(function* () {
-                          if (context.finalized || context.interrupted) return;
-                          yield* runtime.cancel.pipe(Effect.ignore);
-                          yield* Ref.set(runtimeRestartRequired, true);
-                          yield* terminalizeOpenForegroundTools(context, "failed");
-                          yield* finalizeTurn(
-                            context,
-                            "failed",
-                            makeProviderFailure({
-                              class: "provider_error",
-                              message: terminalError.message,
+                    if (status !== undefined) {
+                      if (status.changed === true) {
+                        context.lastProgressAt = yield* Clock.currentTimeMillis;
+                      }
+                      if (
+                        status.retry !== undefined &&
+                        status.retry.seq > lastReportedRetrySeq &&
+                        !context.finalized &&
+                        !context.interrupted
+                      ) {
+                        lastReportedRetrySeq = status.retry.seq;
+                        context.lastProgressAt = yield* Clock.currentTimeMillis;
+                        const previous = context.providerRetry;
+                        context.providerRetry = {
+                          failure: makeProviderFailure({
+                            class: "provider_error",
+                            message: status.retry.message,
+                            retryable: true,
+                          }),
+                          retry: {
+                            attempt: status.retry.attempt ?? (previous?.retry.attempt ?? 0) + 1,
+                            maxAttempts:
+                              status.retry.maxAttempts ?? previous?.retry.maxAttempts ?? null,
+                            retryDelayMs: status.retry.delayMs ?? null,
+                          },
+                          startedAt: previous?.startedAt ?? (yield* DateTime.now),
+                          itemOrdinal:
+                            previous?.itemOrdinal ??
+                            (yield* resolveItemOrdinal(
+                              context,
+                              `terminal-failure:${context.providerTurnId}`,
+                            )),
+                        };
+                        yield* runRuntimeCallbackAtGeneration(
+                          promptGeneration,
+                          emitProviderRetry(context, "running"),
+                        );
+                      }
+                      if (status.terminalError !== undefined) {
+                        const nowMs = yield* Clock.currentTimeMillis;
+                        terminalObservedAtMs ??= nowMs;
+                        // If the disk log already committed a terminal error/abort/blocked `turn/end`
+                        // for >4s while `dsh-acp` leaves `session/prompt` hung, cancel and settle cleanly.
+                        if (nowMs - terminalObservedAtMs >= 4_000) {
+                          const terminalError = status.terminalError;
+                          yield* runRuntimeCallbackAtGeneration(
+                            promptGeneration,
+                            Effect.gen(function* () {
+                              if (context.finalized || context.interrupted) return;
+                              yield* runtime.cancel.pipe(Effect.ignore);
+                              yield* Ref.set(runtimeRestartRequired, true);
+                              yield* terminalizeOpenForegroundTools(context, "failed");
+                              yield* finalizeTurn(
+                                context,
+                                "failed",
+                                makeProviderFailure({
+                                  class: "provider_error",
+                                  message: terminalError.message,
+                                }),
+                              );
                             }),
                           );
-                        }),
-                      );
-                      return;
+                          return;
+                        }
+                      }
                     }
+                  }
+                  if (!context.finalized && !context.interrupted) {
+                    yield* runRuntimeCallbackAtGeneration(
+                      promptGeneration,
+                      pollWatcherLiveUsage(context),
+                    );
                   }
                 }
               }).pipe(Effect.ignore, Effect.forkIn(sessionScope));

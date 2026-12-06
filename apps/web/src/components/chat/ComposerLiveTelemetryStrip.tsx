@@ -242,7 +242,7 @@ export function SessionStatsPopoverContent({
   readonly display: ResolvedTelemetryDisplay;
   readonly copy: SessionTelemetryCopy;
 }) {
-  const rows: ReadonlyArray<{
+  const detailRows: ReadonlyArray<{
     readonly key: string;
     readonly label: string;
     readonly value: string;
@@ -263,42 +263,79 @@ export function SessionStatsPopoverContent({
       value: copy.formatTtft(display.avgTtftMs),
     },
     {
-      key: "session-tps",
-      label: copy.sessionTps,
-      value: formatTelemetryPopoverTps(display.sessionTps),
-    },
-    {
-      key: "latest-request",
-      label: copy.latestRequest,
-      value: formatTelemetryPopoverTps(display.latestRequestTps),
-    },
-    {
       key: "text-thinking-output",
       label: copy.textAndThinkingOutput,
       value: `${formatIntegerTokens(display.textOutputTokens)} / ${formatIntegerTokens(display.reasoningOutputTokens)} tok`,
     },
   ];
+  const hasLatestTps =
+    display.latestRequestTps !== null &&
+    Number.isFinite(display.latestRequestTps) &&
+    display.latestRequestTps > 0;
+  const hasSessionTps =
+    display.sessionTps !== null && Number.isFinite(display.sessionTps) && display.sessionTps > 0;
 
   return (
     <div
       data-telemetry-popover="stats"
-      className="flex w-[320px] max-w-[calc(100vw-1.5rem)] flex-col p-4 text-popover-foreground"
+      className="flex w-[332px] max-w-[calc(100vw-1.5rem)] flex-col gap-2.5 p-3.5 text-popover-foreground"
     >
-      <div className="flex items-center justify-between gap-3 pb-3">
+      <div className="flex items-center justify-between gap-2.5 px-0.5">
         <div className="flex min-w-0 items-center gap-2">
-          <GaugeIcon aria-hidden="true" className="size-4 shrink-0 text-foreground" />
-          <span className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+          <span
+            aria-hidden="true"
+            className={cn(
+              "inline-flex size-6 shrink-0 items-center justify-center rounded-lg border border-border/65 bg-foreground/4 dark:border-white/10 dark:bg-white/[0.06]",
+              display.active &&
+                "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+            )}
+          >
+            <GaugeIcon
+              className={cn(
+                "size-3.5 shrink-0",
+                display.active && "animate-pulse motion-reduce:animate-none",
+              )}
+            />
+          </span>
+          <span className="truncate text-sm font-semibold tracking-tight text-foreground">
             {copy.statsTitle}
           </span>
         </div>
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+        <span className="shrink-0 rounded-full border border-border/65 bg-foreground/4 px-2 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums dark:border-white/10 dark:bg-white/[0.06]">
           {copy.formatRoundsStepsSamples(display.rounds, display.steps, display.samples)}
         </span>
       </div>
 
-      <div className="flex flex-col gap-2.5 border-t border-border/65 pt-3 text-[13px] dark:border-white/10">
-        {rows.map((row) => (
-          <div key={row.key} className="flex items-center justify-between gap-4">
+      {/* Hero Throughput KPI Band (Latest Step Speed & Session Average Speed) */}
+      <div className="grid grid-cols-2 gap-2">
+        <div className="flex flex-col gap-1 rounded-xl border border-border/70 bg-foreground/3 px-3 py-2.5 dark:border-white/10 dark:bg-white/4">
+          <span className="text-2xs font-medium text-muted-foreground">{copy.latestRequest}</span>
+          <span
+            className={cn(
+              "text-sm font-semibold tracking-tight tabular-nums",
+              hasLatestTps ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground",
+            )}
+          >
+            {formatTelemetryPopoverTps(display.latestRequestTps)}
+          </span>
+        </div>
+        <div className="flex flex-col gap-1 rounded-xl border border-border/70 bg-foreground/3 px-3 py-2.5 dark:border-white/10 dark:bg-white/4">
+          <span className="text-2xs font-medium text-muted-foreground">{copy.sessionTps}</span>
+          <span
+            className={cn(
+              "text-sm font-semibold tracking-tight tabular-nums",
+              hasSessionTps ? "text-foreground" : "text-muted-foreground",
+            )}
+          >
+            {formatTelemetryPopoverTps(display.sessionTps)}
+          </span>
+        </div>
+      </div>
+
+      {/* Detailed Latency & Output Breakdown */}
+      <div className="flex flex-col divide-y divide-border/45 rounded-xl border border-border/70 bg-foreground/3 px-3 py-1 text-[12.5px] dark:divide-white/[0.06] dark:border-white/10 dark:bg-white/4">
+        {detailRows.map((row) => (
+          <div key={row.key} className="flex items-center justify-between gap-4 py-2">
             <span className="text-muted-foreground">{row.label}</span>
             <span className="text-right font-medium text-foreground tabular-nums">{row.value}</span>
           </div>
@@ -321,11 +358,6 @@ export function SessionTokenUsagePopoverContent({
     readonly label: string;
     readonly value: string;
   }> = [
-    {
-      key: "cache-hit",
-      label: copy.cacheHit,
-      value: formatCacheHitRate(display.cacheHitRate),
-    },
     {
       key: "uncached-input",
       label: copy.uncachedInput,
@@ -352,29 +384,76 @@ export function SessionTokenUsagePopoverContent({
       value: `${formatIntegerTokens(display.subagentTotalTokens)} tok`,
     },
   ];
+  const cacheHitPercent =
+    display.cacheHitRate !== null && Number.isFinite(display.cacheHitRate)
+      ? Math.max(0, Math.min(100, display.cacheHitRate))
+      : null;
+  const cacheToneClass =
+    cacheHitPercent === null
+      ? "text-muted-foreground"
+      : cacheHitPercent >= 60
+        ? "text-emerald-700 dark:text-emerald-400"
+        : cacheHitPercent >= 25
+          ? "text-amber-700 dark:text-amber-400"
+          : "text-foreground";
+  const cacheBarClass =
+    cacheHitPercent === null
+      ? "bg-foreground/20"
+      : cacheHitPercent >= 60
+        ? "bg-emerald-500 dark:bg-emerald-400"
+        : cacheHitPercent >= 25
+          ? "bg-amber-500 dark:bg-amber-400"
+          : "bg-foreground/45";
 
   return (
     <div
       data-telemetry-popover="tokens"
-      className="flex w-[348px] max-w-[calc(100vw-1.5rem)] flex-col p-4 text-popover-foreground"
+      className="flex w-[356px] max-w-[calc(100vw-1.5rem)] flex-col gap-2.5 p-3.5 text-popover-foreground"
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-3 pb-3">
+      <div className="flex items-center justify-between gap-2.5 px-0.5">
         <div className="flex min-w-0 items-center gap-2">
-          <DatabaseIcon aria-hidden="true" className="size-4 shrink-0 text-foreground" />
-          <span className="truncate text-[15px] font-semibold tracking-tight text-foreground">
+          <span
+            aria-hidden="true"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg border border-border/65 bg-foreground/4 dark:border-white/10 dark:bg-white/[0.06]"
+          >
+            <DatabaseIcon className="size-3.5 shrink-0 text-foreground" />
+          </span>
+          <span className="truncate text-sm font-semibold tracking-tight text-foreground">
             {copy.tokensTitle}
           </span>
         </div>
-        <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">
+        <span className="shrink-0 rounded-full border border-border/65 bg-foreground/4 px-2 py-0.5 text-xs font-medium text-foreground tabular-nums dark:border-white/10 dark:bg-white/[0.06]">
           {`${formatIntegerTokens(display.totalTokens)} tok`}
         </span>
       </div>
 
-      {/* Active-session 6 rows */}
-      <div className="flex flex-col gap-2.5 border-t border-border/65 py-3 text-[13px] dark:border-white/10">
+      {/* Cache Hit Visual Summary Card */}
+      <div className="flex flex-col gap-2 rounded-xl border border-border/70 bg-foreground/3 px-3 py-2.5 dark:border-white/10 dark:bg-white/4">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="text-xs font-medium text-muted-foreground">{copy.cacheHit}</span>
+          <span className={cn("text-sm font-semibold tracking-tight tabular-nums", cacheToneClass)}>
+            {formatCacheHitRate(display.cacheHitRate)}
+          </span>
+        </div>
+        <div
+          aria-hidden="true"
+          className="h-1.5 w-full overflow-hidden rounded-full bg-foreground/10 dark:bg-white/10"
+        >
+          <div
+            className={cn(
+              "h-full rounded-full transition-[width] duration-300 ease-out motion-reduce:transition-none",
+              cacheBarClass,
+            )}
+            style={{ width: `${cacheHitPercent ?? 0}%` }}
+          />
+        </div>
+      </div>
+
+      {/* Active-session token channels */}
+      <div className="flex flex-col divide-y divide-border/45 rounded-xl border border-border/70 bg-foreground/3 px-3 py-1 text-[12.5px] dark:divide-white/[0.06] dark:border-white/10 dark:bg-white/4">
         {detailRows.map((row) => (
-          <div key={row.key} className="flex items-center justify-between gap-4">
+          <div key={row.key} className="flex items-center justify-between gap-4 py-1.5">
             <span className="text-muted-foreground">{row.label}</span>
             <span className="text-right font-medium text-foreground tabular-nums">{row.value}</span>
           </div>
@@ -382,9 +461,9 @@ export function SessionTokenUsagePopoverContent({
       </div>
 
       {/* Multi-model distribution */}
-      <div className="border-t border-border/65 pt-3 dark:border-white/10">
-        <div className="flex items-center justify-between gap-2 pb-2.5 text-xs text-muted-foreground">
-          <span>{copy.modelDistribution}</span>
+      <div className="rounded-xl border border-border/70 bg-foreground/3 px-3 py-2.5 dark:border-white/10 dark:bg-white/4">
+        <div className="flex items-center justify-between gap-2 pb-2 text-xs text-muted-foreground">
+          <span className="font-medium">{copy.modelDistribution}</span>
           <span className="tabular-nums">
             {copy.formatModelCount(display.modelDistribution.length)}
           </span>
@@ -690,7 +769,9 @@ export function ComposerLiveTelemetryStripView(props: {
             aria-hidden="true"
             className={cn(
               "size-3 shrink-0",
-              display.active ? "text-emerald-500 dark:text-emerald-400" : "opacity-80",
+              display.active
+                ? "animate-pulse text-emerald-500 motion-reduce:animate-none dark:text-emerald-400"
+                : "opacity-80",
             )}
           />
           <span className={cn(hasMeasuredTps ? "font-medium text-foreground" : "opacity-75")}>
@@ -708,6 +789,8 @@ export function ComposerLiveTelemetryStripView(props: {
           <SessionStatsPopoverContent display={display} copy={copy} />
         </PopoverPopup>
       </Popover>
+
+      <span aria-hidden="true" className="mx-0.5 h-3 w-px shrink-0 bg-border/65 dark:bg-white/12" />
 
       {/* Trigger 2: Session Tokens & Cache Hit → Independent Popover 2 (Token Usage) */}
       <Popover
@@ -732,7 +815,22 @@ export function ComposerLiveTelemetryStripView(props: {
             <span className={cn(hasMeasuredTokens && "font-medium text-foreground")}>
               {tokensText}
             </span>
-            {showInlineCacheHit ? ` · ${copy.formatCacheHitInline(cacheHitFormatted)}` : null}
+            {showInlineCacheHit ? (
+              <>
+                <span aria-hidden="true" className="text-muted-foreground/60">
+                  {" · "}
+                </span>
+                <span
+                  className={cn(
+                    display.cacheHitRate !== null && display.cacheHitRate >= 60
+                      ? "text-emerald-700/90 dark:text-emerald-400/90"
+                      : "text-foreground/80",
+                  )}
+                >
+                  {copy.formatCacheHitInline(cacheHitFormatted)}
+                </span>
+              </>
+            ) : null}
           </span>
         </PopoverTrigger>
         <PopoverPopup
@@ -746,6 +844,8 @@ export function ComposerLiveTelemetryStripView(props: {
           <SessionTokenUsagePopoverContent display={display} copy={copy} />
         </PopoverPopup>
       </Popover>
+
+      <span aria-hidden="true" className="mx-0.5 h-3 w-px shrink-0 bg-border/65 dark:bg-white/12" />
 
       {/* Trigger 3: Context Window Ring → Independent Popover 3 (Context Window) */}
       <Popover

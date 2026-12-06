@@ -3315,4 +3315,52 @@ describe("UsageService", () => {
         assert.isFalse(summary.buckets.some((bucket) => bucket.provider === "dsh"));
       }),
   );
+
+  it.effect(
+    "skips bare default-disabled opencode slot and excludes unconfigured provider rows from ledger",
+    () =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        yield* Effect.promise(async () => {
+          const directory = NodePath.join(home, "opencode", "storage", "message", "session-ghost");
+          await NodeFSP.mkdir(directory, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(directory, "msg_ghost.json"),
+            JSON.stringify({
+              id: "msg_ghost",
+              sessionID: "session-ghost",
+              role: "assistant",
+              modelID: "claude-sonnet-4-6",
+              providerID: "anthropic",
+              time: { created: Date.parse("2026-08-01T10:00:00Z") },
+              cost: 0.25,
+              tokens: { input: 1000, output: 200, reasoning: 0, cache: { read: 0, write: 0 } },
+            }),
+          );
+        });
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-bare-opencode",
+              home,
+              settings: {
+                ...settings,
+                providerInstances: {
+                  ...settings.providerInstances,
+                  // Bare default slot without `enabled: true` or custom config must stay disabled.
+                  [ProviderInstanceId.make("opencode")]: {
+                    driver: ProviderDriverKind.make("opencode"),
+                  },
+                },
+              },
+            }),
+          ),
+        );
+        const summary = yield* service.readSummary(WINDOW);
+        assert.isFalse(
+          summary.sources.some((source) => source.fingerprint.provider === "opencode"),
+        );
+        assert.isFalse(summary.buckets.some((bucket) => bucket.provider === "opencode"));
+      }),
+  );
 });

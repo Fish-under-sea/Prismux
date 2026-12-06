@@ -1,5 +1,9 @@
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { RuntimeTurnState, TurnTokenUsage } from "@prismux/core-contracts";
+import {
+  toTurnTokenTimingFields,
+  type TurnStepTimingSummary,
+} from "@prismux/provider-core/server/turnStepTiming";
 
 function finiteNonNegativeInteger(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
@@ -129,6 +133,8 @@ export interface ClaudeTurnObservations {
   readonly rootModels?: ReadonlySet<string>;
   // Ledger growth across every result this turn consumed, including steered segments.
   readonly ledger?: ClaudeLedgerUsage | undefined;
+  // Measured per-step timing across the turn (omitted when unmeasured / 0ms).
+  readonly timing?: TurnStepTimingSummary | undefined;
 }
 
 export function normalizeClaudeTurnTokenUsage(
@@ -211,6 +217,7 @@ export function normalizeClaudeTurnTokenUsage(
     ...(thinkingTokens !== undefined && rawOutputTokens !== undefined
       ? { reasoningTokens: Math.min(rawOutputTokens, thinkingTokens) }
       : {}),
+    ...(observed.timing === undefined ? {} : toTurnTokenTimingFields(observed.timing)),
     hasSubagents,
   } as const;
   if (

@@ -433,9 +433,9 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     // 20s turn - 8s merged tool overlap = 12s model call time
     expect(detail.modelCallDurationMs).toBe(12_000);
     expect(detail.avgTtftMs).toBe(2_000);
-    // Generation window = 20s - 2s TTFT = 18s -> 1500 / 18 = 83.333... tok/s
-    expect(detail.sessionTps).toBeCloseTo(1500 / 18, 4);
-    expect(detail.latestRequestTps).toBeCloseTo(1500 / 18, 4);
+    // Generation window = 12s model call time (20s wall - 8s merged tool overlap) - 2s TTFT = 10s -> 1500 / 10 = 150 tok/s
+    expect(detail.sessionTps).toBeCloseTo(1500 / 10, 4);
+    expect(detail.latestRequestTps).toBeCloseTo(1500 / 10, 4);
     expect(detail.textOutputTokens).toBe(1_000);
     expect(detail.reasoningOutputTokens).toBe(500);
     // Uncached input includes cache creation (15,000 + 5,000 = 20,000), cached = 80,000, output = 1,500
@@ -2505,5 +2505,126 @@ describe("Session telemetry aggregation, strict active-thread isolation & 3 inde
     expect(fallbackDisplay.cachedInputTokens).toBe(29_000);
     expect(fallbackDisplay.uncachedInputTokens).toBe(36_946 - 29_000);
     expect(fallbackDisplay.cacheHitRate).toBeCloseTo(29_000 / 36_946, 5);
+  });
+
+  it("holds previous measured TPS during a new running turn instead of 1/t decay, prioritizes latestStepTps, and lets fresher contextWindow override stale live.contextPercent", () => {
+    const turn1 = makeProviderTurn({
+      id: "turn-agy-1" as OrchestrationV2ProviderTurn["id"],
+      status: "completed",
+      model: "gemini-4-hydrogen",
+      startedAt: "2026-12-06T20:13:00.000Z" as unknown as OrchestrationV2ProviderTurn["startedAt"],
+      completedAt:
+        "2026-12-06T20:13:40.000Z" as unknown as OrchestrationV2ProviderTurn["completedAt"],
+      turnTokenUsage: {
+        usageScope: "main_agent",
+        hasSubagents: false,
+        usageStatus: "complete",
+        inputTokens: 134_300,
+        cachedInputTokens: 83_600,
+        cacheCreationTokens: 0,
+        outputTokens: 4_390,
+        reasoningTokens: 1_200,
+        ttftMs: 4_500,
+        decodeMs: 11_000,
+        modelDurationMs: 24_500,
+        latestStepOutputTokens: 2_870,
+        latestStepDecodeMs: 6_580,
+        models: ["gemini-4-hydrogen"],
+      },
+    });
+    const turn2RunningNoTokensYet = makeProviderTurn({
+      id: "turn-agy-2" as OrchestrationV2ProviderTurn["id"],
+      status: "running",
+      model: "gemini-4-hydrogen",
+      startedAt: "2026-12-06T20:15:00.000Z" as unknown as OrchestrationV2ProviderTurn["startedAt"],
+      completedAt: null,
+    });
+    // Turn 2 is running for 120 seconds with NO tokenUsage yet; activeContextWindow still carries Turn 1's outputTokens!
+    const detailWaiting = deriveSessionTelemetryDetail({
+      threadId: "thread-agy-live",
+      serverProjection: {
+        runs: [makeRun("run-1", 1), makeRun("run-2", 2)],
+        providerTurns: [turn1, turn2RunningNoTokensYet],
+        turnItems: [],
+        messages: [],
+        subagents: [],
+        nodes: [],
+      },
+      activeContextWindow: {
+        usedTokens: 120_000,
+        maxTokens: 1_000_000,
+        outputTokens: 4_390,
+      } as ContextWindowSnapshot,
+      providerStatuses: TEST_PROVIDERS,
+      activeProvider: "antigravity",
+      activeModel: "gemini-4-hydrogen",
+    });
+    // Latest request TPS holds Turn 1's real latestStepTps (~436.17 tok/s), NOT 4390 / 120s (~36 tok/s)!
+    expect(detailWaiting.latestRequestTps).toBeCloseTo(2_870 / 6.58, 2);
+    expect(detailWaiting.sessionTps).toBeCloseTo(4_390 / 11, 2);
+
+    // Once Turn 2 streams live step telemetry with latestStepOutputTokens/latestStepDecodeMs, Trigger 1 updates to Step 2 speed (~352.7 tok/s).
+    const turn2RunningWithStep = makeProviderTurn({
+      id: "turn-agy-2" as OrchestrationV2ProviderTurn["id"],
+      status: "running",
+      model: "gemini-4-hydrogen",
+      startedAt: "2026-12-06T20:15:00.000Z" as unknown as OrchestrationV2ProviderTurn["startedAt"],
+      completedAt: null,
+      tokenUsage: {
+        usedTokens: 217_261,
+        maxTokens: 1_000_000,
+        inputTokens: 1_500_000,
+        cachedInputTokens: 1_360_000,
+        outputTokens: 9_000,
+        reasoningOutputTokens: 2_000,
+        ttftMs: 4_000,
+        decodeMs: 28_000,
+        durationMs: 75_000,
+        latestStepOutputTokens: 261,
+        latestStepDecodeMs: 740,
+        updatedAt: "2026-12-06T20:16:55.000Z",
+      },
+    });
+    const detailStepping = deriveSessionTelemetryDetail({
+      threadId: "thread-agy-live",
+      serverProjection: {
+        runs: [makeRun("run-1", 1), makeRun("run-2", 2)],
+        providerTurns: [turn1, turn2RunningWithStep],
+        turnItems: [],
+        messages: [],
+        subagents: [],
+        nodes: [],
+      },
+      activeContextWindow: {
+        usedTokens: 217_261,
+        maxTokens: 1_000_000,
+      } as ContextWindowSnapshot,
+      providerStatuses: TEST_PROVIDERS,
+      activeProvider: "antigravity",
+      activeModel: "gemini-4-hydrogen",
+    });
+    expect(detailStepping.latestRequestTps).toBeCloseTo(261 / 0.74, 2);
+    // Fresher contextWindow (21.7%) overrides stale live.contextPercent (12%)!
+    const display = resolveComposerTelemetryDisplay(
+      {
+        threadId: "thread-agy-live",
+        provider: "antigravity",
+        model: "gemini-4-hydrogen",
+        active: true,
+        ttftMs: 4_000,
+        tps: 352.7,
+        durationMs: 75_000,
+        inputTokens: 1_500_000,
+        cachedInputTokens: 1_360_000,
+        outputTokens: 9_000,
+        totalTokens: 1_509_000,
+        cacheHitRate: 0.907,
+        contextPercent: 12,
+        updatedAt: Date.parse("2026-12-06T20:16:55.000Z"),
+      },
+      { usedTokens: 217_261, maxTokens: 1_000_000 } as ContextWindowSnapshot,
+      { threadId: "thread-agy-live", detail: detailStepping },
+    );
+    expect(display.contextPercent).toBeCloseTo(21.7261, 2);
   });
 });

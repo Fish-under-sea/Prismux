@@ -410,6 +410,7 @@ describe("dshSessionUsage", () => {
       expect(final?.usage.decodeMs).toBe(4000); // 2000 + 2000
       expect(final?.usage.modelDurationMs).toBe(7000); // 3000 + 4000
       expect(final?.liveTokenUsage).toEqual({
+        contextUsedTokens: 51746,
         inputTokens: 103257,
         cachedInputTokens: 101200,
         cacheCreationTokens: 1200,
@@ -418,6 +419,8 @@ describe("dshSessionUsage", () => {
         ttftMs: 1500,
         decodeMs: 4000,
         durationMs: 7000,
+        latestStepOutputTokens: 189,
+        latestStepDecodeMs: 2000,
       });
 
       // Calling readTurnDelta() again while (mtimeMs, size) are unchanged reuses the cached

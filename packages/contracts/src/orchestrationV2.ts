@@ -246,6 +246,8 @@ export const OrchestrationV2ProviderTurnTokenUsage = Schema.Struct({
   ttftMs: Schema.optional(NonNegativeFiniteNumber),
   decodeMs: Schema.optional(NonNegativeFiniteNumber),
   durationMs: Schema.optional(NonNegativeFiniteNumber),
+  latestStepOutputTokens: Schema.optional(NonNegativeInt),
+  latestStepDecodeMs: Schema.optional(NonNegativeFiniteNumber),
   promptCacheTtlMs: Schema.optional(PositiveInt),
   autoCompactThreshold: Schema.optional(PositiveInt),
   promptCacheExpiresAt: Schema.optional(Schema.String),

@@ -1774,6 +1774,7 @@ function parseDshSessionRecords(
 }
 
 export interface DshLiveTokenUsage {
+  readonly contextUsedTokens?: number;
   readonly inputTokens: number;
   readonly cachedInputTokens: number;
   readonly cacheCreationTokens: number;
@@ -1782,6 +1783,8 @@ export interface DshLiveTokenUsage {
   readonly ttftMs?: number;
   readonly decodeMs?: number;
   readonly durationMs?: number;
+  readonly latestStepOutputTokens?: number;
+  readonly latestStepDecodeMs?: number;
 }
 
 export interface DshTurnUsageDelta {
@@ -2227,6 +2230,8 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
     let decodedOutputStepsCount = 0;
     let ttftSum = 0;
     let ttftCount = 0;
+    let latestStepOutputTokens: number | undefined;
+    let latestStepDecodeMs: number | undefined;
     const models: Array<string> = [];
 
     for (const step of turnSteps) {
@@ -2244,6 +2249,8 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
         if (step.decodeMs !== undefined) {
           decodeSum += step.decodeMs;
           decodedOutputStepsCount += 1;
+          latestStepOutputTokens = step.outputTokens;
+          latestStepDecodeMs = step.decodeMs;
         }
       }
       if (step.ttftMs !== undefined) {
@@ -2255,6 +2262,14 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
       }
     }
 
+    const latestStep = turnSteps.at(-1);
+    const contextUsedTokens =
+      latestStep === undefined
+        ? undefined
+        : latestStep.uncachedInputTokens +
+          latestStep.cachedInputTokens +
+          latestStep.cacheCreationTokens +
+          latestStep.outputTokens;
     const totalInputTokens = uncachedInput + cachedInput + cacheCreation;
     const clampedReasoning = Math.min(outputTokens, reasoningTokens);
     const modelDurationMs = hasModelDuration
@@ -2306,9 +2321,13 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
       ...(ttftMs !== undefined ? { ttftMs } : {}),
       ...(decodeMs !== undefined ? { decodeMs } : {}),
       ...(modelDurationMs !== undefined ? { modelDurationMs } : {}),
+      ...(latestStepOutputTokens !== undefined && latestStepDecodeMs !== undefined
+        ? { latestStepOutputTokens, latestStepDecodeMs }
+        : {}),
     };
 
     const liveTokenUsage: DshLiveTokenUsage = {
+      ...(contextUsedTokens !== undefined && contextUsedTokens > 0 ? { contextUsedTokens } : {}),
       inputTokens: totalInputTokens,
       cachedInputTokens: cachedInput,
       cacheCreationTokens: cacheCreation,
@@ -2317,6 +2336,9 @@ export function makeDshTurnUsageWatcher(input: MakeDshTurnUsageWatcherInput): Ds
       ...(ttftMs !== undefined ? { ttftMs } : {}),
       ...(decodeMs !== undefined ? { decodeMs } : {}),
       ...(modelDurationMs !== undefined ? { durationMs: modelDurationMs } : {}),
+      ...(latestStepOutputTokens !== undefined && latestStepDecodeMs !== undefined
+        ? { latestStepOutputTokens, latestStepDecodeMs }
+        : {}),
     };
 
     const turnContextInjections = parsed.contextInjections.filter(

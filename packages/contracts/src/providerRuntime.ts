@@ -79,6 +79,9 @@ const TurnTokenUsageCommonFields = {
   ttftMs: Schema.optional(NonNegativeFiniteNumber),
   decodeMs: Schema.optional(NonNegativeFiniteNumber),
   modelDurationMs: Schema.optional(NonNegativeFiniteNumber),
+  // Latest single model step output & decode timing for responsive TPS without multi-step dilution.
+  latestStepOutputTokens: Schema.optional(NonNegativeInt),
+  latestStepDecodeMs: Schema.optional(NonNegativeFiniteNumber),
 };
 export const TurnTokenUsage = Schema.Union([
   Schema.Struct({

@@ -1,6 +1,8 @@
 import {
+  defaultInstanceIdForDriver,
   type ProviderInstanceConfig,
   ProviderInstanceId,
+  resolveProviderInstanceEnabled,
   USAGE_CONTRACT_VERSION,
   type ServerSettings as ServerSettingsValue,
   type UsageProviderKind,
@@ -120,18 +122,89 @@ export const IncludeUnconfiguredUsageDrivers = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
-function isProviderInstanceEnabledForUsage(instance: ProviderInstanceConfig): boolean {
-  if (instance.enabled === false) return false;
+function hasCustomUsageInstanceConfig(instance: ProviderInstanceConfig): boolean {
+  if (Array.isArray(instance.environment) && instance.environment.length > 0) {
+    return true;
+  }
   const config = instance.config;
-  if (
+  if (typeof config === "object" && config !== null && !Array.isArray(config)) {
+    for (const [key, value] of Object.entries(config as Record<string, unknown>)) {
+      if (key === "enabled" || value === undefined || value === null || value === "") continue;
+      return true;
+    }
+  }
+  return false;
+}
+
+function isProviderInstanceEnabledForUsage(
+  instanceId: string,
+  instance: ProviderInstanceConfig,
+): boolean {
+  const config = instance.config;
+  const configEnabled =
     typeof config === "object" &&
     config !== null &&
     "enabled" in config &&
-    (config as { readonly enabled?: unknown }).enabled === false
-  ) {
+    typeof (config as { readonly enabled?: unknown }).enabled === "boolean"
+      ? (config as { readonly enabled: boolean }).enabled
+      : undefined;
+  if (instance.enabled === false || configEnabled === false) {
     return false;
   }
+  if (instance.enabled === true || configEnabled === true) {
+    return true;
+  }
+  // A bare default slot (e.g. `opencode: { driver: "opencode" }`) follows the driver's default
+  // enabled flag so unconfigured default-disabled drivers never leak into usage scans.
+  if (
+    instanceId === defaultInstanceIdForDriver(instance.driver) &&
+    !hasCustomUsageInstanceConfig(instance)
+  ) {
+    return resolveProviderInstanceEnabled(instance);
+  }
   return true;
+}
+
+function usageProviderKindForSettingsInstance(
+  instanceId: string,
+  instance: ProviderInstanceConfig,
+): UsageProviderKind | null {
+  switch (instance.driver) {
+    case "codex":
+      return "codex";
+    case "claudeAgent":
+      return "claude";
+    case "antigravity":
+      return "antigravity";
+    case "opencode":
+      return "opencode";
+    case "pi":
+      return "pi";
+    case "acpRegistry": {
+      const config = instance.config;
+      const agentId =
+        typeof config === "object" && config !== null && "agentId" in config
+          ? String((config as { readonly agentId?: unknown }).agentId ?? "").toLowerCase()
+          : "";
+      if (
+        agentId === "dsh" ||
+        agentId.includes("deepseek") ||
+        instanceId.toLowerCase().includes("dsh")
+      ) {
+        return "dsh";
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
+}
+
+function normalizeCoverageModelKey(model: string): string {
+  const trimmed = model.trim().toLowerCase();
+  if (!trimmed) return "";
+  const slashIdx = trimmed.lastIndexOf("/");
+  return slashIdx >= 0 ? trimmed.slice(slashIdx + 1) : trimmed;
 }
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
@@ -452,8 +525,8 @@ export const make = Effect.gen(function* () {
     const matchingEntries = Object.entries(settings.providerInstances).filter(
       ([, instance]) => instance.driver === driver.driverKind,
     );
-    const enabledEntries = matchingEntries.filter(([, instance]) =>
-      isProviderInstanceEnabledForUsage(instance),
+    const enabledEntries = matchingEntries.filter(([id, instance]) =>
+      isProviderInstanceEnabledForUsage(id, instance),
     );
     const hasEnabledInstance = enabledEntries.length > 0;
     // acpRegistry is a multi-agent meta-driver (e.g. kimi + dsh); only pass enabled instances so
@@ -1323,6 +1396,19 @@ export const make = Effect.gen(function* () {
     const crossFileSessions = sharedSessions(filesByDir.flat());
     const aggregatedLedgerKeys = new Set<string>();
     const liveGranularSessions = new Set<string>();
+    const granularStepsByProviderModel = new Map<
+      string,
+      Array<{ readonly timestampMs: number; readonly outputTokens: number }>
+    >();
+    const allowedLedgerProviders = new Set<UsageProviderKind>();
+    for (const entry of scannedDirs) {
+      allowedLedgerProviders.add(entry.provider);
+    }
+    for (const [id, instance] of Object.entries(settings.providerInstances)) {
+      if (!isProviderInstanceEnabledForUsage(id, instance)) continue;
+      const kind = usageProviderKindForSettingsInstance(id, instance);
+      if (kind !== null) allowedLedgerProviders.add(kind);
+    }
     const ledgerWriteBatch: Array<UsageLedgerWriteRecord> = [];
     const pendingSyncedLedgerFiles: Array<readonly [string, SyncedLedgerFileSnapshot]> = [];
     const ledgerSourceBatch: Array<UsageLedgerSourceRow> = [];
@@ -1419,6 +1505,23 @@ export const make = Effect.gen(function* () {
             aggregatedLedgerKeys.add(`${record.provider}\0${ledgerKey}`);
             if (record.sessionId.length > 0) {
               liveGranularSessions.add(`${record.provider}\0${record.sessionId}`);
+            }
+            if (record.totals.outputTokens > 0) {
+              const stepSample = {
+                timestampMs: record.timestampMs,
+                outputTokens: record.totals.outputTokens,
+              };
+              const modelKeys = new Set<string>([
+                normalizeCoverageModelKey(record.model),
+                ...(record.rateModel ? [normalizeCoverageModelKey(record.rateModel)] : []),
+              ]);
+              for (const mk of modelKeys) {
+                if (!mk) continue;
+                const key = `${record.provider}\0${mk}`;
+                const list = granularStepsByProviderModel.get(key);
+                if (list === undefined) granularStepsByProviderModel.set(key, [stepSample]);
+                else list.push(stepSample);
+              }
             }
             if (shouldWriteFileToLedger) {
               ledgerWriteBatch.push(
@@ -1524,12 +1627,41 @@ export const make = Effect.gen(function* () {
           }
           const lk = `${row.provider}\0${row.recordKey}`;
           if (aggregatedLedgerKeys.has(lk)) continue;
-          if (
-            row.sourceOrigin === "live_turn" &&
-            row.sessionId.length > 0 &&
-            liveGranularSessions.has(`${row.provider}\0${row.sessionId}`)
-          ) {
+          if (!includeUnconfiguredDrivers && !allowedLedgerProviders.has(row.provider)) {
             continue;
+          }
+          if (row.sourceOrigin === "live_turn") {
+            if (
+              row.sessionId.length > 0 &&
+              liveGranularSessions.has(`${row.provider}\0${row.sessionId}`)
+            ) {
+              continue;
+            }
+            if (row.outputTokens > 0) {
+              const coverageKey = `${row.provider}\0${normalizeCoverageModelKey(row.model)}`;
+              const steps = granularStepsByProviderModel.get(coverageKey);
+              if (steps !== undefined && steps.length > 0) {
+                const winStart = row.timestampMs - Math.max(row.durationMs ?? 0, 15_000) - 5_000;
+                const winEnd = row.timestampMs + 15_000;
+                let coveredOutput = 0;
+                let coveredCount = 0;
+                for (const step of steps) {
+                  if (step.timestampMs >= winStart && step.timestampMs <= winEnd) {
+                    coveredOutput += step.outputTokens;
+                    coveredCount += 1;
+                  }
+                }
+                if (
+                  coveredCount > 0 &&
+                  coveredOutput >= Math.floor(row.outputTokens * 0.75) &&
+                  (coveredCount >= 2 ||
+                    Math.abs(coveredOutput - row.outputTokens) <=
+                      Math.max(20, Math.round(row.outputTokens * 0.15)))
+                ) {
+                  continue;
+                }
+              }
+            }
           }
           const ledgerRecord = ledgerRowToUsageRecord(row);
           if (!aggregator.add(ledgerRecord, row.sourceDir)) continue;

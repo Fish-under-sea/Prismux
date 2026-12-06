@@ -40,6 +40,7 @@ import {
 } from "@prismux/core-contracts";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -58,6 +59,13 @@ import * as Stream from "effect/Stream";
 import { brokenVersionDetail } from "@prismux/provider-core/server/compatibility";
 import * as ProviderHost from "@prismux/provider-core/server/ProviderHost";
 import { mcpToolPresentation } from "@prismux/provider-core/server/mcpToolPresentation";
+import {
+  createTurnStepTimingTracker,
+  toLiveTurnTimingFields,
+  toTurnTokenTimingFields,
+  type TurnStepTimingSummary,
+  type TurnStepTimingTracker,
+} from "@prismux/provider-core/server/turnStepTiming";
 import * as McpProviderSessions from "@prismux/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@prismux/provider-core/server/ProviderEventLoggers";
 import {
@@ -269,26 +277,43 @@ function accumulateOpenCodeStepUsage(
 function openCodeContextUsage(
   lastStep: OpenCodeStepUsage | null,
   contextWindow: number | undefined,
-  completedAt: DateTime.Utc,
+  updatedAt: DateTime.Utc,
+  cumulative?: Pick<
+    OpenCodeTurnTokenUsageAccumulator,
+    "inputTokens" | "cachedInputTokens" | "cacheCreationTokens" | "outputTokens" | "reasoningTokens"
+  >,
+  timing?: TurnStepTimingSummary,
 ): Pick<OrchestrationV2ProviderTurn, "tokenUsage"> {
   if (lastStep === null) return {};
   const { tokens } = lastStep;
-  const inputTokens = tokens.input + tokens.cache.read + tokens.cache.write;
+  const stepInputTokens = tokens.input + tokens.cache.read + tokens.cache.write;
+  const inputTokens = cumulative !== undefined ? cumulative.inputTokens : stepInputTokens;
+  const cachedInputTokens =
+    cumulative !== undefined ? cumulative.cachedInputTokens : tokens.cache.read;
+  const cacheCreationTokens =
+    cumulative !== undefined ? cumulative.cacheCreationTokens : tokens.cache.write;
+  const outputTokens =
+    cumulative !== undefined ? cumulative.outputTokens : tokens.output + tokens.reasoning;
+  const reasoningOutputTokens =
+    cumulative !== undefined ? cumulative.reasoningTokens : tokens.reasoning;
   return {
     tokenUsage: {
-      usedTokens: inputTokens + tokens.output,
+      usedTokens: stepInputTokens + tokens.output,
       maxTokens: contextWindow ?? null,
       inputTokens,
-      cachedInputTokens: tokens.cache.read,
-      outputTokens: tokens.output,
-      reasoningOutputTokens: tokens.reasoning,
-      updatedAt: DateTime.formatIso(completedAt),
+      cachedInputTokens,
+      ...(cacheCreationTokens > 0 ? { cacheCreationTokens } : {}),
+      outputTokens,
+      reasoningOutputTokens,
+      ...(timing === undefined ? {} : toLiveTurnTimingFields(timing)),
+      updatedAt: DateTime.formatIso(updatedAt),
     },
   };
 }
 
 interface ActiveOpenCodeTurn {
   readonly usage: OpenCodeTurnTokenUsageAccumulator;
+  readonly stepTiming: TurnStepTimingTracker;
   readonly isRoot: boolean;
   readonly threadId: ThreadId;
   readonly runId: ProviderAdapter.ProviderAdapterV2TurnInput["runId"] | null;
@@ -1271,14 +1296,17 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           return ordinal;
         };
 
-        const emitProviderTurn = (
+        const emitProviderTurn = Effect.fnUntraced(function* (
           state: OpenCodeThreadState,
           turn: ActiveOpenCodeTurn,
           status: OrchestrationV2ProviderTurn["status"],
           completedAt: DateTime.Utc | null,
-        ) => {
+          liveUpdatedAt?: DateTime.Utc,
+        ) {
+          const timingSummary = turn.stepTiming.summarize();
+          const { tokenUsage: _staleTokenUsage, ...baseProviderTurn } = turn.providerTurn;
           const providerTurn: OrchestrationV2ProviderTurn = {
-            ...turn.providerTurn,
+            ...baseProviderTurn,
             nativeTurnRef:
               turn.nativeUserMessageId === null
                 ? turn.providerTurn.nativeTurnRef
@@ -1286,7 +1314,17 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             status,
             completedAt,
             ...(completedAt === null
-              ? {}
+              ? liveUpdatedAt !== undefined && turn.usage.lastStep !== null
+                ? openCodeContextUsage(
+                    turn.usage.lastStep,
+                    variantCache.get(turn.modelSelection.model.trim())?.contextWindow,
+                    liveUpdatedAt,
+                    turn.usage,
+                    timingSummary,
+                  )
+                : turn.usage.lastStep !== null && _staleTokenUsage !== undefined
+                  ? { tokenUsage: _staleTokenUsage }
+                  : {}
               : {
                   turnTokenUsage:
                     turn.usage.partIds.size === 0
@@ -1308,24 +1346,27 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                           cacheCreationTokens: turn.usage.cacheCreationTokens,
                           outputTokens: turn.usage.outputTokens,
                           reasoningTokens: turn.usage.reasoningTokens,
+                          ...toTurnTokenTimingFields(timingSummary),
                           hasSubagents: turn.usage.hasSubagents,
                         },
                   ...openCodeContextUsage(
                     turn.usage.lastStep,
                     variantCache.get(turn.modelSelection.model.trim())?.contextWindow,
                     completedAt,
+                    turn.usage,
+                    timingSummary,
                   ),
                 }),
           };
           Object.assign(turn.providerTurn, providerTurn);
           state.providerTurns.set(String(providerTurn.id), providerTurn);
-          return emitProviderEvent({
+          return yield* emitProviderEvent({
             type: "provider_turn.updated",
             driver: OPENCODE_PROVIDER,
             threadId: turn.threadId,
             providerTurn,
           });
-        };
+        });
 
         const emitTextPart = Effect.fnUntraced(function* (
           state: OpenCodeThreadState,
@@ -2522,6 +2563,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             startedAt,
             itemOrdinals: new Map(),
             usage: makeOpenCodeTurnTokenUsageAccumulator(),
+            stepTiming: createTurnStepTimingTracker(),
             parts: new Map(),
             partIdsByMessage: new Map(),
             toolNamesByCallId: new Map(),
@@ -2742,8 +2784,15 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           if (part.type === "step-finish") {
             const usage = turn.usage;
             const ownership = usage.assistantOwnershipByMessageId.get(part.messageID);
-            if (ownership === "owned") accumulateOpenCodeStepUsage(usage, part);
-            else if (
+            if (ownership === "owned") {
+              accumulateOpenCodeStepUsage(usage, part);
+              turn.stepTiming.completeStep(
+                part.tokens.output + part.tokens.reasoning,
+                yield* Clock.currentTimeMillis,
+                { stepId: part.id, fallbackStartedAtMs: DateTime.toEpochMillis(turn.startedAt) },
+              );
+              yield* emitProviderTurn(state, turn, "running", null, yield* DateTime.now);
+            } else if (
               ownership === "unknown" ||
               (ownership === undefined && !state.messageRoles.has(part.messageID))
             ) {
@@ -2757,7 +2806,13 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           }
           if (part.type === "tool") {
             turn.toolNamesByCallId.set(part.callID, part.tool);
+            if (part.state.status === "completed" || part.state.status === "error") {
+              turn.stepTiming.startStep(yield* Clock.currentTimeMillis);
+            }
           } else {
+            if ((part.type === "text" || part.type === "reasoning") && part.text.length > 0) {
+              turn.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
+            }
             turn.parts.set(part.id, part);
             const ids = turn.partIdsByMessage.get(part.messageID) ?? new Set<string>();
             ids.add(part.id);
@@ -2791,6 +2846,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
             (current.type !== "text" && current.type !== "reasoning")
           ) {
             return;
+          }
+          if (event.properties.delta.length > 0) {
+            turn.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
           }
           const updated = { ...current, text: current.text + event.properties.delta };
           turn.parts.set(updated.id, updated);
@@ -3797,6 +3855,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                 startedAt,
                 itemOrdinals: new Map(),
                 usage: makeOpenCodeTurnTokenUsageAccumulator(),
+                stepTiming: createTurnStepTimingTracker(),
                 parts: new Map(),
                 partIdsByMessage: new Map(),
                 toolNamesByCallId: new Map(),

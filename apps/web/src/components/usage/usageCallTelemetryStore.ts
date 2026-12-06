@@ -1179,9 +1179,28 @@ export function mergeUsageCallLogs(
   }
 
   if (backendLogs && backendLogs.length > 0) {
+    const backendStepsByProviderModel = new Map<
+      string,
+      Array<{ readonly timestamp: number; readonly outputTokens: number }>
+    >();
+    const backendStepsByProvider = new Map<
+      string,
+      Array<{ readonly timestamp: number; readonly outputTokens: number }>
+    >();
+
     for (const raw of backendLogs) {
       if (!raw || typeof raw.id !== "string" || !raw.id) continue;
       const normalized = normalizeBackendUsageCallLog(raw);
+      if (normalized.outputTokens > 0) {
+        const sample = { timestamp: normalized.timestamp, outputTokens: normalized.outputTokens };
+        const pmKey = `${normalized.provider}\0${unwrapUsageModelSlug(normalized.model).toLowerCase()}`;
+        const pmList = backendStepsByProviderModel.get(pmKey);
+        if (pmList) pmList.push(sample);
+        else backendStepsByProviderModel.set(pmKey, [sample]);
+        const pList = backendStepsByProvider.get(normalized.provider);
+        if (pList) pList.push(sample);
+        else backendStepsByProvider.set(normalized.provider, [sample]);
+      }
       const existing = byId.get(normalized.id);
       if (existing) {
         const mergedDurationMs = existing.durationMs ?? normalized.durationMs;
@@ -1260,6 +1279,31 @@ export function mergeUsageCallLogs(
         });
       } else {
         byId.set(normalized.id, normalized);
+      }
+    }
+
+    // Suppress coarse multi-step localStorage `live` turn summaries when granular backend step
+    // records already cover that turn's window & output tokens.
+    for (const [id, record] of byId) {
+      if (record.source !== "live" || record.outputTokens <= 0) continue;
+      const modelSlug = unwrapUsageModelSlug(record.model).toLowerCase();
+      const steps =
+        (modelSlug && modelSlug !== "unknown"
+          ? backendStepsByProviderModel.get(`${record.provider}\0${modelSlug}`)
+          : undefined) ?? backendStepsByProvider.get(record.provider);
+      if (!steps || steps.length === 0) continue;
+      const winStart = record.timestamp - Math.max(record.durationMs ?? 0, 15_000) - 5_000;
+      const winEnd = record.timestamp + 15_000;
+      let coveredOutput = 0;
+      let coveredCount = 0;
+      for (const step of steps) {
+        if (step.timestamp >= winStart && step.timestamp <= winEnd) {
+          coveredOutput += step.outputTokens;
+          coveredCount += 1;
+        }
+      }
+      if (coveredCount >= 2 && coveredOutput >= Math.floor(record.outputTokens * 0.75)) {
+        byId.delete(id);
       }
     }
   }

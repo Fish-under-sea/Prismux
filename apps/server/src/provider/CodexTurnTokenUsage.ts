@@ -1,5 +1,9 @@
 import type { TurnTokenUsage } from "@prismux/core-contracts";
 import type * as EffectCodexSchema from "@prismux/effect-codex-app-server/schema";
+import {
+  toTurnTokenTimingFields,
+  type TurnStepTimingSummary,
+} from "@prismux/provider-core/server/turnStepTiming";
 
 type CodexCumulativeTokenUsage = {
   readonly inputTokens: number;
@@ -98,12 +102,12 @@ export function accumulateCodexTurnTokenUsage(
   state: CodexTurnTokenUsageState,
   turnId: string,
   usage: EffectCodexSchema.V2ThreadTokenUsageUpdatedNotification["tokenUsage"],
-): void {
+): CodexCumulativeTokenUsage | undefined {
   const current = codexTokenUsageBreakdown(usage.total);
   if (state.activeTurnId !== turnId) {
     // Every thread-wide total updates the baseline; late finished-turn updates do not count toward the live turn.
     state.baseline = current;
-    return;
+    return undefined;
   }
 
   const accumulator = getCodexTurnAccumulator(state, turnId);
@@ -131,6 +135,7 @@ export function accumulateCodexTurnTokenUsage(
   } else if (accumulator.cacheCreationTokens !== undefined) {
     accumulator.cacheCreationTokens += delta.cacheCreationTokens;
   }
+  return delta;
 }
 
 /** `model` is the thread model Codex last reported, which a reroute replaces. */
@@ -139,6 +144,7 @@ export function completeCodexTurnTokenUsage(
   turnId: string,
   completed: boolean,
   model?: string,
+  timing?: TurnStepTimingSummary,
 ): TurnTokenUsage {
   const usage = state.byTurnId.get(turnId);
   state.byTurnId.delete(turnId);
@@ -164,6 +170,7 @@ export function completeCodexTurnTokenUsage(
       : {}),
     outputTokens: usage.outputTokens,
     reasoningTokens: Math.min(usage.outputTokens, usage.reasoningTokens),
+    ...(timing === undefined ? {} : toTurnTokenTimingFields(timing)),
     hasSubagents: usage.hasSubagents,
     ...models,
   };

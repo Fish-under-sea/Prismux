@@ -41,7 +41,10 @@ import {
   readAntigravityChildrenAtWork,
   readAntigravityPendingReply,
 } from "../../provider/acp/AntigravityChildWork.ts";
-import { readAntigravityConversationUsage } from "../../provider/Drivers/antigravityUsageReader.ts";
+import {
+  makeAntigravityTurnUsageWatcher,
+  readAntigravityConversationUsage,
+} from "../../provider/Drivers/antigravityUsageReader.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
@@ -392,6 +395,13 @@ export function makeAntigravityAcpAdapterFlavor(
       : {
           watchPromptOutcome: (sessionId: string) =>
             watchAntigravityPromptOutcome(profileDirectory, sessionId),
+          watchTurnUsage: ({ sessionId }) =>
+            Effect.promise(() =>
+              makeAntigravityTurnUsageWatcher({
+                profileDirectory,
+                sessionId,
+              }),
+            ),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,

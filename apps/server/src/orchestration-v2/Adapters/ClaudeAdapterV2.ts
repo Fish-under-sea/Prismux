@@ -18,6 +18,12 @@ import {
   type ContextInjectionSkillEntry,
   type TrackedContextInjectionPayload,
 } from "@prismux/provider-core/server/contextInjectionTracker";
+import {
+  createTurnStepTimingTracker,
+  toLiveTurnTimingFields,
+  type TurnStepTimingSummary,
+  type TurnStepTimingTracker,
+} from "@prismux/provider-core/server/turnStepTiming";
 import { claudeTaskOutputRoot, tailClaudeTaskOutput } from "./ClaudeTaskOutputTail.ts";
 import {
   dynamicToolTitle,
@@ -334,6 +340,7 @@ export function claudeProviderTurnTokenUsage(
   updatedAt: string,
   autoCompactWindow = "",
   requestedAt?: DateTime.Utc,
+  timing?: TurnStepTimingSummary,
 ) {
   const inputTokens = claudeMessageInputTokens(usage);
   const outputTokens = optionalClaudeUsageTokenCount(usage.output_tokens) ?? 0;
@@ -353,6 +360,7 @@ export function claudeProviderTurnTokenUsage(
     ...(cacheCreationTokens > 0 ? { cacheCreationTokens } : {}),
     outputTokens,
     reasoningOutputTokens: 0,
+    ...(timing === undefined ? {} : toLiveTurnTimingFields(timing)),
     ...(promptCacheTtlMs === undefined ? {} : { promptCacheTtlMs }),
     ...claudeAutoCompactThreshold(autoCompactWindow, maxTokens),
     ...(promptCacheExpiresAt === undefined ? {} : { promptCacheExpiresAt }),
@@ -5221,6 +5229,7 @@ interface ActiveClaudeTurnContext {
     requestedAt?: DateTime.Utc;
     usage: ClaudeMessageUsage | null;
   } | null;
+  readonly stepTiming: TurnStepTimingTracker;
   compactionTokens: number | undefined;
   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
   // A successful status can precede the boundary that supplies its token counts.
@@ -6575,6 +6584,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   DateTime.formatIso(now),
                   context.autoCompactWindow,
                   context.streamUsage?.requestedAt,
+                  context.stepTiming.summarize(),
                 );
           if (typeof usage !== "number") {
             if (claudeMessageInputTokens(usage) <= 0) return;
@@ -9958,6 +9968,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     input.context.steeredSegmentUsage,
                     {
                       rootModels: input.context.rootModels,
+                      timing: input.context.stepTiming.summarize(),
                       ...(input.result === undefined
                         ? {}
                         : {
@@ -11177,19 +11188,40 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               context.assistant.streamBlocks.clear();
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
               context.streamUsage = { messageId: event.message.id, usage };
+              context.stepTiming.startStep(yield* Clock.currentTimeMillis, event.message.id);
               yield* emitContextUsage(context, usage, true);
             } else if (event.type === "message_delta") {
               const usage: typeof event.usage | null | undefined = event.usage;
               const stream = context.streamUsage;
               if (stream?.usage && usage != null) {
                 stream.usage = mergeClaudeStreamUsage(stream.usage, usage);
+                const stepOutputTokens =
+                  optionalClaudeUsageTokenCount(stream.usage.output_tokens) ?? 0;
+                if (stepOutputTokens > 0) {
+                  context.stepTiming.completeStep(
+                    stepOutputTokens,
+                    yield* Clock.currentTimeMillis,
+                    { stepId: stream.messageId, keepOpen: true },
+                  );
+                }
                 yield* emitContextUsage(context, stream.usage);
               }
+            } else if (event.type === "message_stop") {
+              context.stepTiming.finishActiveStep(
+                yield* Clock.currentTimeMillis,
+                context.streamUsage?.messageId,
+              );
             } else if (
               event.type === "content_block_start" &&
               event.content_block.type === "thinking" &&
               reasoning.messageId !== null
             ) {
+              if (event.content_block.thinking.length > 0) {
+                context.stepTiming.recordTokenDelta(
+                  yield* Clock.currentTimeMillis,
+                  context.streamUsage?.messageId,
+                );
+              }
               const index = reasoning.nextBlockIndex.get(reasoning.messageId) ?? 0;
               reasoning.nextBlockIndex.set(reasoning.messageId, index + 1);
               const itemId = `${reasoning.messageId}:thinking:${index}`;
@@ -11204,6 +11236,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               event.type === "content_block_delta" &&
               event.delta.type === "thinking_delta"
             ) {
+              if (event.delta.thinking.length > 0) {
+                context.stepTiming.recordTokenDelta(
+                  yield* Clock.currentTimeMillis,
+                  context.streamUsage?.messageId,
+                );
+              }
               const itemId = reasoning.streamBlocks.get(event.index);
               if (itemId !== undefined) {
                 yield* reasoningDeltas.append({
@@ -11217,6 +11255,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               event.content_block.type === "text" &&
               reasoning.messageId !== null
             ) {
+              if (event.content_block.text.length > 0) {
+                context.stepTiming.recordTokenDelta(
+                  yield* Clock.currentTimeMillis,
+                  context.streamUsage?.messageId,
+                );
+              }
               const assistant = context.assistant;
               const index = assistant.nextBlockIndex.get(reasoning.messageId) ?? 0;
               assistant.nextBlockIndex.set(reasoning.messageId, index + 1);
@@ -11235,6 +11279,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 delta: event.content_block.text,
               });
             } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+              if (event.delta.text.length > 0) {
+                context.stepTiming.recordTokenDelta(
+                  yield* Clock.currentTimeMillis,
+                  context.streamUsage?.messageId,
+                );
+              }
               const itemId = context.assistant.streamBlocks.get(event.index);
               if (itemId !== undefined) {
                 yield* assistantDeltas.append({
@@ -11242,6 +11292,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   itemId,
                   delta: event.delta.text,
                 });
+              }
+            } else if (
+              event.type === "content_block_delta" &&
+              event.delta.type === "input_json_delta"
+            ) {
+              if (event.delta.partial_json.length > 0) {
+                context.stepTiming.recordTokenDelta(
+                  yield* Clock.currentTimeMillis,
+                  context.streamUsage?.messageId,
+                );
               }
             } else if (event.type === "content_block_stop") {
               const itemId = reasoning.streamBlocks.get(event.index);
@@ -13931,6 +13991,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 blocks: new Map(),
               },
               streamUsage: null,
+              stepTiming: createTurnStepTimingTracker(),
               compactionTokens: undefined,
               toolCalls: new Map(),
               compaction: null,

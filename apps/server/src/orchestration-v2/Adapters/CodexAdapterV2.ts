@@ -10,6 +10,12 @@ import {
   buildContextInjectionTurnItem,
   createTurnContextInjectionTracker,
 } from "@prismux/provider-core/server/contextInjectionTracker";
+import {
+  createTurnStepTimingTracker,
+  toLiveTurnTimingFields,
+  type TurnStepTimingSummary,
+  type TurnStepTimingTracker,
+} from "@prismux/provider-core/server/turnStepTiming";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
   mcpToolPresentation,
@@ -99,6 +105,7 @@ import * as CodexClient from "@prismux/effect-codex-app-server/client";
 import * as CodexErrors from "@prismux/effect-codex-app-server/errors";
 import * as CodexSchema from "@prismux/effect-codex-app-server/schema";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -229,19 +236,47 @@ export function canReuseCodexContextUsage(previous: ModelSelection, next: ModelS
 export function codexProviderTurnTokenUsage(
   tokenUsage: CodexSchema.V2ThreadTokenUsageUpdatedNotification["tokenUsage"],
   updatedAt: string,
+  cumulative?: {
+    readonly inputTokens: number;
+    readonly cachedInputTokens: number;
+    readonly cacheCreationTokens: number | undefined;
+    readonly outputTokens: number;
+    readonly reasoningTokens: number;
+    readonly observed: boolean;
+  },
+  timing?: TurnStepTimingSummary,
 ) {
+  const useCumulative = cumulative?.observed === true;
+  const inputTokens = Math.max(
+    0,
+    useCumulative ? cumulative.inputTokens : tokenUsage.last.inputTokens,
+  );
+  const cachedInputTokens = Math.min(
+    inputTokens,
+    Math.max(0, useCumulative ? cumulative.cachedInputTokens : tokenUsage.last.cachedInputTokens),
+  );
+  const rawCacheCreation = useCumulative
+    ? cumulative.cacheCreationTokens
+    : tokenUsage.last.cacheWriteInputTokens;
   const cacheCreationTokens =
-    tokenUsage.last.cacheWriteInputTokens !== undefined
-      ? Math.max(0, tokenUsage.last.cacheWriteInputTokens)
-      : 0;
+    rawCacheCreation !== undefined ? Math.min(inputTokens, Math.max(0, rawCacheCreation)) : 0;
+  const outputTokens = Math.max(
+    0,
+    useCumulative ? cumulative.outputTokens : tokenUsage.last.outputTokens,
+  );
+  const reasoningOutputTokens = Math.min(
+    outputTokens,
+    Math.max(0, useCumulative ? cumulative.reasoningTokens : tokenUsage.last.reasoningOutputTokens),
+  );
   return {
     usedTokens: Math.max(0, tokenUsage.last.totalTokens),
     maxTokens: tokenUsage.modelContextWindow ?? null,
-    inputTokens: Math.max(0, tokenUsage.last.inputTokens),
-    cachedInputTokens: Math.max(0, tokenUsage.last.cachedInputTokens),
+    inputTokens,
+    cachedInputTokens,
     ...(cacheCreationTokens > 0 ? { cacheCreationTokens } : {}),
-    outputTokens: Math.max(0, tokenUsage.last.outputTokens),
-    reasoningOutputTokens: Math.max(0, tokenUsage.last.reasoningOutputTokens),
+    outputTokens,
+    reasoningOutputTokens,
+    ...(timing === undefined ? {} : toLiveTurnTimingFields(timing)),
     updatedAt,
   };
 }
@@ -1484,6 +1519,7 @@ interface ActiveCodexTurnContext {
     string,
     { readonly ordinal: number; readonly startedAt: DateTime.Utc }
   >;
+  readonly stepTiming: TurnStepTimingTracker;
   reasoningStartedAtByItem?: Map<string, DateTime.Utc>;
 }
 
@@ -2764,6 +2800,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             subagent: null,
             startedAt: input.startedAt,
             itemPositions: new Map(),
+            stepTiming: createTurnStepTimingTracker(),
             fileChangeKindsByItem: new Map(),
             messagePhases: new Map(),
             runningCompactionItemIds: new Set(),
@@ -3466,6 +3503,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               subagent,
               startedAt: turn.startedAt,
               itemPositions: new Map(),
+              stepTiming: createTurnStepTimingTracker(),
               fileChangeKindsByItem: new Map(),
               messagePhases: new Map(),
               runningCompactionItemIds: new Set(),
@@ -4229,6 +4267,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             (yield* awaitActiveTurn(payload.turnId)) ??
             (yield* Ref.get(settledTurns)).get(payload.turnId);
           if (context === undefined || payload.delta.length === 0) return;
+          context.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
           yield* completeProviderRetry(context, yield* DateTime.now);
           const itemId = reasoningPartKey(payload.turnId, payload.itemId, stream, index);
           // Reserve positions before delayed flushes so later tools stay after them.
@@ -5214,6 +5253,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           Effect.gen(function* () {
             const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
             if (context !== undefined) {
+              if (payload.delta.length > 0) {
+                context.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
+              }
               yield* completeProviderRetry(context, yield* DateTime.now);
             }
             yield* agentMessageDeltas.append({
@@ -5256,6 +5298,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return;
+            }
+            if (payload.delta.length > 0) {
+              context.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
             }
             yield* completeProviderRetry(context, yield* DateTime.now);
             yield* planDeltas.append({
@@ -5359,8 +5404,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("thread/tokenUsage/updated", (payload) =>
           Effect.gen(function* () {
-            accumulateCodexTurnTokenUsage(
-              usageStateForThread(payload.threadId),
+            const usageState = usageStateForThread(payload.threadId);
+            const delta = accumulateCodexTurnTokenUsage(
+              usageState,
               payload.turnId,
               payload.tokenUsage,
             );
@@ -5368,7 +5414,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (context === undefined) {
               return;
             }
+            const nowMs = yield* Clock.currentTimeMillis;
+            const stepOutputTokens = Math.max(
+              0,
+              delta?.outputTokens ?? payload.tokenUsage.last.outputTokens,
+            );
+            if (stepOutputTokens > 0) {
+              context.stepTiming.completeStep(stepOutputTokens, nowMs, {
+                fallbackStartedAtMs: DateTime.toEpochMillis(context.startedAt),
+              });
+            }
             const now = yield* DateTime.now;
+            const accumulator = usageState.byTurnId.get(payload.turnId);
             yield* emitProviderEvent({
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,
@@ -5390,6 +5447,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 tokenUsage: codexProviderTurnTokenUsage(
                   payload.tokenUsage,
                   DateTime.formatIso(now),
+                  accumulator,
+                  context.stepTiming.summarize(),
                 ),
               },
             });
@@ -5924,6 +5983,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const { context, settled } = resolved;
+
+            if (
+              !settled &&
+              payload.item.type !== "agentMessage" &&
+              payload.item.type !== "reasoning" &&
+              payload.item.type !== "userMessage" &&
+              payload.item.type !== "plan"
+            ) {
+              context.stepTiming.startStep(yield* Clock.currentTimeMillis);
+            }
 
             if (payload.item.type === "reasoning") {
               yield* completeReasoning(payload.turnId, payload.item);
@@ -7275,6 +7344,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   input.nativeTurnId,
                   input.status === "completed",
                   executedModel,
+                  input.context.stepTiming.summarize(),
                 ),
                 ...(executedModel === undefined ? {} : { model: executedModel }),
               };
@@ -7772,6 +7842,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             subagent: null,
             startedAt: now,
             itemPositions: new Map(),
+            stepTiming: createTurnStepTimingTracker(),
             fileChangeKindsByItem: new Map(),
             messagePhases: new Map(),
             runningCompactionItemIds: new Set(),

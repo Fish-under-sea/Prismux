@@ -301,12 +301,24 @@ export function UsagePage() {
     if (selectedEnvironmentIds !== null && !selectedEnvironmentIds.has(id)) return [];
     const config = presentation.serverConfig;
     if (!config) return [];
+    const enabledDrivers = new Set(
+      config.providers
+        .filter((provider) => provider.enabled !== false && provider.installed !== false)
+        .map((provider) => provider.driver),
+    );
     const drivers = config.providers
-      .filter((provider) => provider.usageLimits != null)
+      .filter(
+        (provider) =>
+          provider.usageLimits != null &&
+          provider.enabled !== false &&
+          provider.installed !== false,
+      )
       .map((provider) => provider.driver);
     const pooledDrivers =
       config.usageLimitSources?.flatMap((source) =>
-        source.accounts.map((account) => account.driver),
+        source.accounts
+          .filter((account) => enabledDrivers.has(account.driver))
+          .map((account) => account.driver),
       ) ?? [];
     return [...drivers, ...pooledDrivers];
   }).flat();
@@ -652,6 +664,7 @@ export function UsagePage() {
                 showingKept={showingKept}
                 metric={metric === "tokens" ? "tokens" : "cost"}
                 selectedEnvironments={selectedEnvironments}
+                availableProviders={availableProviders}
                 hiddenProviders={hiddenProviders}
                 refreshingUsage={refreshingUsage}
                 showChatGptSharing={showChatGptSharing}
@@ -700,6 +713,7 @@ function UsageOverview({
   showingKept,
   metric,
   selectedEnvironments,
+  availableProviders,
   hiddenProviders,
   refreshingUsage,
   showChatGptSharing,
@@ -713,6 +727,7 @@ function UsageOverview({
   readonly showingKept: boolean;
   readonly metric: "tokens" | "cost";
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
+  readonly availableProviders: readonly UsageProviderKind[];
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly refreshingUsage: boolean;
   readonly showChatGptSharing: boolean;
@@ -732,9 +747,17 @@ function UsageOverview({
   const shownHourly = shownWindow.resolution === "hour";
   const backendCallLogs = extractBackendCallLogs(selectedEnvironments, hiddenProviders);
   const mergedCallLogs = useUsageCallLogs(backendCallLogs);
+  const availableProviderSet = new Set<UsageProviderKind>(availableProviders);
   const windowSinceMs = resolveWindowStartMs(shownWindow);
   const windowCallLogs = mergedCallLogs.filter((log) => {
     if (hiddenProviders.has(log.provider as UsageProviderKind)) return false;
+    if (
+      log.source === "live" &&
+      availableProviderSet.size > 0 &&
+      !availableProviderSet.has(log.provider as UsageProviderKind)
+    ) {
+      return false;
+    }
     if (windowSinceMs !== null && log.timestamp < windowSinceMs) return false;
     return true;
   });

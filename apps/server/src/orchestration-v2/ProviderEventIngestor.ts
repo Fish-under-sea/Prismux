@@ -953,11 +953,23 @@ export const layer: Layer.Layer<
                       providerTurn.turnTokenUsage?.models?.find((m) => m.trim().length > 0) ??
                       input.analyticsContext?.modelSelection.model;
                     const fallbackTimestampMs = yield* Clock.currentTimeMillis;
+                    const ledgerThreadId = input.event.threadId ?? input.threadId;
+                    const nativeSessionId = yield* projections
+                      .getThreadRecords(ledgerThreadId, ["providerThreads"])
+                      .pipe(
+                        Effect.map(
+                          ({ providerThreads }) =>
+                            providerThreads.find((pt) => pt.id === providerTurn.providerThreadId)
+                              ?.nativeThreadRef?.nativeId ?? null,
+                        ),
+                        Effect.orElseSucceed(() => null),
+                      );
                     const ledgerRecord = buildLiveTurnLedgerRecord({
                       driver: input.event.driver,
                       providerInstanceId: input.providerInstanceId,
+                      nativeSessionId,
                       providerSessionId: input.providerSessionId,
-                      threadId: input.event.threadId ?? input.threadId,
+                      threadId: ledgerThreadId,
                       providerTurn,
                       modelSelection: input.analyticsContext?.modelSelection,
                       catalogDisplayName:

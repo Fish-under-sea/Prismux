@@ -3,14 +3,17 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 
+import type { TurnTokenUsage } from "@prismux/core-contracts";
 import type { UsageRecord } from "@prismux/provider-core/server/usage";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { antigravityManagedPath, antigravityProfileRoot } from "../acp/AntigravityProfilePaths.ts";
 import {
   ANTIGRAVITY_MODEL_IDS,
   type AntigravityModelVoteBucket,
@@ -1353,6 +1356,166 @@ export interface AntigravityConversationUsageTotals {
   readonly models: ReadonlyArray<string>;
 }
 
+interface MergedAntigravityStep {
+  readonly record: UsageRecord;
+  readonly keys: readonly string[];
+  readonly timingQuality: number;
+  readonly owner: number;
+}
+
+const ANTIGRAVITY_NATIVE_SESSION_ID = /^[\w-]+$/;
+const ANTIGRAVITY_CONVERSATION_SEGMENTS = ["antigravity-acp", "conversations"] as const;
+const ANTIGRAVITY_MIN_STEP_DECODE_MS = 50;
+const ANTIGRAVITY_MAX_PLAUSIBLE_DECODE_TPS = 2_000;
+const ANTIGRAVITY_DEFAULT_SETTLE_WAIT_MS = 200;
+const ANTIGRAVITY_SETTLE_POLL_MS = 50;
+
+function isPlausibleAntigravityDecodeWindow(outputTokens: number, decodeMs: number): boolean {
+  if (!Number.isFinite(decodeMs) || decodeMs < ANTIGRAVITY_MIN_STEP_DECODE_MS) return false;
+  if (!Number.isFinite(outputTokens) || outputTokens <= 0) return false;
+  return outputTokens / (decodeMs / 1_000) <= ANTIGRAVITY_MAX_PLAUSIBLE_DECODE_TPS;
+}
+
+function extractAntigravityStepDecodeMs(step: MergedAntigravityStep): number | undefined {
+  const { record, timingQuality } = step;
+  const outputTokens = record.totals.outputTokens;
+  if (outputTokens <= 0 || record.durationMs === undefined || record.durationMs <= 0) {
+    return undefined;
+  }
+  let candidateDecodeMs: number | undefined;
+  if (record.ttftMs !== undefined && record.ttftMs >= 0) {
+    const diff = record.durationMs - record.ttftMs;
+    if (diff > 0) candidateDecodeMs = diff;
+  } else if (timingQuality === 2) {
+    // `gen_metadata` with f12 (decode) present and f11 (TTFT) absent stores raw decodeMs in durationMs.
+    candidateDecodeMs = record.durationMs;
+  }
+  if (candidateDecodeMs === undefined) return undefined;
+  return isPlausibleAntigravityDecodeWindow(outputTokens, candidateDecodeMs)
+    ? Math.round(candidateDecodeMs)
+    : undefined;
+}
+
+function mergeSingleAntigravityDatabase(
+  data: AntigravityDecodedDatabase,
+): ReadonlyArray<MergedAntigravityStep> {
+  const identities = new Map<string, number>();
+  const groups: Array<
+    { -readonly [K in keyof UsageCandidate]: UsageCandidate[K] } & {
+      parent: number;
+      size: number;
+      owner: number;
+      allKeys: Set<string>;
+    }
+  > = [];
+  const find = (index: number): number => {
+    let root = index;
+    while (groups[root]!.parent !== root) root = groups[root]!.parent;
+    while (index !== root) {
+      const parent = groups[index]!.parent;
+      groups[index]!.parent = root;
+      index = parent;
+    }
+    return root;
+  };
+  const merge = (left: number, right: number): number => {
+    let a = find(left);
+    let b = find(right);
+    if (a === b) return a;
+    if (groups[a]!.size < groups[b]!.size) [a, b] = [b, a];
+    const target = groups[a]!;
+    const source = groups[b]!;
+    const first = target.owner < source.owner ? target : source;
+    const bestModel =
+      source.modelQuality === target.modelQuality
+        ? first
+        : source.modelQuality > target.modelQuality
+          ? source
+          : target;
+    const bestTime =
+      source.timestampQuality > target.timestampQuality ||
+      (source.timestampQuality === target.timestampQuality &&
+        source.record.timestampMs < target.record.timestampMs)
+        ? source
+        : target;
+    const bestTiming =
+      source.timingQuality === target.timingQuality
+        ? first
+        : source.timingQuality > target.timingQuality
+          ? source
+          : target;
+    const fallbackTiming = bestTiming === source ? target : source;
+    const mergedTtftMs = bestTiming.record.ttftMs ?? fallbackTiming.record.ttftMs;
+    const mergedDurationMs = bestTiming.record.durationMs ?? fallbackTiming.record.durationMs;
+    const x = target.record.totals;
+    const y = source.record.totals;
+    target.record = {
+      ...first.record,
+      model: bestModel.record.model,
+      timestampMs: bestTime.record.timestampMs,
+      ...(mergedTtftMs !== undefined ? { ttftMs: mergedTtftMs } : {}),
+      ...(mergedDurationMs !== undefined ? { durationMs: mergedDurationMs } : {}),
+      totals: {
+        uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
+        cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
+        cacheCreationTokens: Math.max(x.cacheCreationTokens, y.cacheCreationTokens),
+        outputTokens: Math.max(x.outputTokens, y.outputTokens),
+        reasoningTokens: Math.max(x.reasoningTokens, y.reasoningTokens),
+      },
+    };
+    target.timestampQuality = bestTime.timestampQuality;
+    target.timingQuality = Math.max(target.timingQuality, source.timingQuality);
+    target.modelQuality = bestModel.modelQuality;
+    target.owner = first.owner;
+    target.size += source.size;
+    for (const key of source.allKeys) target.allKeys.add(key);
+    source.parent = a;
+    return a;
+  };
+
+  for (const candidate of data.candidates) {
+    const learned = data.models.get(candidate.modelId) ?? undefined;
+    const fallback = ANTIGRAVITY_MODEL_IDS[candidate.modelId];
+    const model =
+      (candidate.modelQuality === 4 ? candidate.record.model : "") ||
+      learned ||
+      fallback ||
+      candidate.record.model ||
+      "";
+    const index = groups.length;
+    const allKeys = new Set<string>(candidate.keys);
+    if (candidate.record.dedupeKey !== null) allKeys.add(candidate.record.dedupeKey);
+    groups.push({
+      ...candidate,
+      record: { ...candidate.record, model },
+      modelQuality:
+        candidate.modelQuality === 4 ? 4 : learned ? 3 : fallback ? 2 : candidate.modelQuality,
+      parent: index,
+      size: 1,
+      owner: index,
+      allKeys,
+    });
+    for (const key of candidate.keys) {
+      const existing = identities.get(key);
+      if (existing !== undefined) merge(index, existing);
+      identities.set(key, index);
+    }
+  }
+
+  const merged: Array<MergedAntigravityStep> = [];
+  for (let index = 0; index < groups.length; index += 1) {
+    const group = groups[index]!;
+    if (group.parent !== index) continue;
+    merged.push({
+      record: group.record,
+      keys: [...group.allKeys],
+      timingQuality: group.timingQuality,
+      owner: group.owner,
+    });
+  }
+  return merged;
+}
+
 /**
  * Strictly read-only summary of one Antigravity conversation SQLite DB
  * (`<profile>/antigravity-acp/conversations/<conversationId>.db`), reusing the
@@ -1370,100 +1533,21 @@ export const readAntigravityConversationUsage = Effect.fn("readAntigravityConver
     }).pipe(Effect.orElseSucceed(() => null));
     if (data === null || data.candidates.length === 0) return null;
 
-    const identities = new Map<string, number>();
-    const groups: Array<
-      { -readonly [K in keyof UsageCandidate]: UsageCandidate[K] } & {
-        parent: number;
-        size: number;
-        owner: number;
-      }
-    > = [];
-    const find = (index: number): number => {
-      let root = index;
-      while (groups[root]!.parent !== root) root = groups[root]!.parent;
-      while (index !== root) {
-        const parent = groups[index]!.parent;
-        groups[index]!.parent = root;
-        index = parent;
-      }
-      return root;
-    };
-    const merge = (left: number, right: number): number => {
-      let a = find(left);
-      let b = find(right);
-      if (a === b) return a;
-      if (groups[a]!.size < groups[b]!.size) [a, b] = [b, a];
-      const target = groups[a]!;
-      const source = groups[b]!;
-      const first = target.owner < source.owner ? target : source;
-      const bestModel =
-        source.modelQuality === target.modelQuality
-          ? first
-          : source.modelQuality > target.modelQuality
-            ? source
-            : target;
-      const x = target.record.totals;
-      const y = source.record.totals;
-      target.record = {
-        ...first.record,
-        model: bestModel.record.model,
-        totals: {
-          uncachedInputTokens: Math.max(x.uncachedInputTokens, y.uncachedInputTokens),
-          cachedInputTokens: Math.max(x.cachedInputTokens, y.cachedInputTokens),
-          cacheCreationTokens: Math.max(x.cacheCreationTokens, y.cacheCreationTokens),
-          outputTokens: Math.max(x.outputTokens, y.outputTokens),
-          reasoningTokens: Math.max(x.reasoningTokens, y.reasoningTokens),
-        },
-      };
-      target.modelQuality = bestModel.modelQuality;
-      target.owner = first.owner;
-      target.size += source.size;
-      source.parent = a;
-      return a;
-    };
-
-    for (const candidate of data.candidates) {
-      const learned = data.models.get(candidate.modelId) ?? undefined;
-      const fallback = ANTIGRAVITY_MODEL_IDS[candidate.modelId];
-      const model =
-        (candidate.modelQuality === 4 ? candidate.record.model : "") ||
-        learned ||
-        fallback ||
-        candidate.record.model ||
-        "";
-      const index = groups.length;
-      groups.push({
-        ...candidate,
-        record: { ...candidate.record, model },
-        modelQuality:
-          candidate.modelQuality === 4 ? 4 : learned ? 3 : fallback ? 2 : candidate.modelQuality,
-        parent: index,
-        size: 1,
-        owner: index,
-      });
-      for (const key of candidate.keys) {
-        const existing = identities.get(key);
-        if (existing !== undefined) merge(index, existing);
-        identities.set(key, index);
-      }
-    }
-
+    const merged = mergeSingleAntigravityDatabase(data);
     let uncached = 0;
     let cached = 0;
     let cacheCreate = 0;
     let output = 0;
     let reasoning = 0;
     const models: Array<string> = [];
-    for (let index = 0; index < groups.length; index += 1) {
-      const group = groups[index]!;
-      if (group.parent !== index) continue;
-      const t = group.record.totals;
+    for (const step of merged) {
+      const t = step.record.totals;
       uncached += t.uncachedInputTokens;
       cached += t.cachedInputTokens;
       cacheCreate += t.cacheCreationTokens;
       output += t.outputTokens;
       reasoning += t.reasoningTokens;
-      const resolvedModel = group.record.model.trim();
+      const resolvedModel = step.record.model.trim();
       if (resolvedModel.length > 0 && !models.includes(resolvedModel)) {
         models.push(resolvedModel);
       }
@@ -1480,3 +1564,300 @@ export const readAntigravityConversationUsage = Effect.fn("readAntigravityConver
     };
   },
 );
+
+export interface AntigravityTurnLiveTokenUsage {
+  readonly contextUsedTokens?: number;
+  readonly inputTokens?: number;
+  readonly cachedInputTokens?: number;
+  readonly cacheCreationTokens?: number;
+  readonly outputTokens?: number;
+  readonly reasoningOutputTokens?: number;
+  readonly ttftMs?: number;
+  readonly decodeMs?: number;
+  readonly durationMs?: number;
+  readonly latestStepOutputTokens?: number;
+  readonly latestStepDecodeMs?: number;
+}
+
+export interface AntigravityTurnUsageSample {
+  readonly usage: TurnTokenUsage;
+  readonly liveTokenUsage: AntigravityTurnLiveTokenUsage;
+  readonly models: ReadonlyArray<string>;
+}
+
+export interface AntigravityTurnUsageWatcher {
+  readonly sampleLive: () => Effect.Effect<AntigravityTurnUsageSample | undefined>;
+  readonly collectFinal: () => Effect.Effect<AntigravityTurnUsageSample | undefined>;
+}
+
+export interface MakeAntigravityTurnUsageWatcherInput {
+  readonly profileDirectory: string;
+  readonly sessionId: string;
+  readonly settleWaitMs?: number;
+}
+
+/**
+ * Strictly read-only per-turn watcher over this session's own Antigravity conversation SQLite DB
+ * (`<profile>/antigravity-acp/conversations/<sessionId>.db`). Snapshots existing step keys before
+ * the prompt starts and reports incremental multi-step token/cache/TTFT/decode telemetry during
+ * streaming and at turn settlement without touching any auth or credential files.
+ */
+export async function makeAntigravityTurnUsageWatcher(
+  input: MakeAntigravityTurnUsageWatcherInput,
+): Promise<AntigravityTurnUsageWatcher | undefined> {
+  if (!ANTIGRAVITY_NATIVE_SESSION_ID.test(input.sessionId)) return undefined;
+  const root = await antigravityProfileRoot(input.profileDirectory);
+  if (root === undefined) return undefined;
+
+  const segments = [...ANTIGRAVITY_CONVERSATION_SEGMENTS, `${input.sessionId}.db`] as const;
+  const resolveVerifiedDb = async (): Promise<
+    { readonly path: string; readonly info: NodeFS.Stats } | undefined
+  > => {
+    const db = await antigravityManagedPath(root, segments, "file");
+    if (db === undefined) return undefined;
+    if (
+      baselineIdentity !== undefined &&
+      (db.info.dev !== baselineIdentity.dev || db.info.ino !== baselineIdentity.ino)
+    ) {
+      return undefined;
+    }
+    return db;
+  };
+
+  let baselineIdentity: NodeFS.Stats | undefined;
+  const baselineKeys = new Set<string>();
+  const initialDb = await antigravityManagedPath(root, segments, "file");
+  if (initialDb !== undefined) {
+    baselineIdentity = initialDb.info;
+    try {
+      const initialData = readAntigravityDatabaseDirect(initialDb.path, input.sessionId, 0);
+      if (initialData !== null) {
+        for (const step of mergeSingleAntigravityDatabase(initialData)) {
+          for (const key of step.keys) baselineKeys.add(key);
+        }
+      }
+    } catch {
+      // If the DB is transiently mid-write before turn start, continue cleanly with empty baseline.
+    }
+  } else {
+    // Reject symlinks or non-file entries occupying the expected DB path.
+    const existingEntry = await NodeFSP.lstat(NodePath.join(root, ...segments)).catch(
+      () => undefined,
+    );
+    if (existingEntry !== undefined) return undefined;
+  }
+
+  let cachedDbPath: string | null = initialDb?.path ?? null;
+  let lastFingerprint: string | null = null;
+  let lastSample: AntigravityTurnUsageSample | undefined;
+  const settleWaitMs = Math.max(0, input.settleWaitMs ?? ANTIGRAVITY_DEFAULT_SETTLE_WAIT_MS);
+
+  const statFingerprint = async (filePath: string): Promise<string | null> => {
+    try {
+      const [mainStat, walStat] = await Promise.all([
+        statFile(filePath),
+        statFile(`${filePath}-wal`).catch(() => null),
+      ]);
+      if (
+        baselineIdentity !== undefined &&
+        (mainStat.dev !== baselineIdentity.dev || mainStat.ino !== baselineIdentity.ino)
+      ) {
+        return null;
+      }
+      const mainPart = `${mainStat.size}:${mainStat.mtimeMs}:${mainStat.ctimeMs}`;
+      const walPart =
+        walStat !== null ? `${walStat.size}:${walStat.mtimeMs}:${walStat.ctimeMs}` : "-";
+      return `${mainPart}/${walPart}`;
+    } catch {
+      return null;
+    }
+  };
+
+  const sampleLiveAsync = async (): Promise<AntigravityTurnUsageSample | undefined> => {
+    if (cachedDbPath === null) {
+      const verified = await resolveVerifiedDb();
+      if (verified === undefined) return lastSample;
+      cachedDbPath = verified.path;
+      baselineIdentity ??= verified.info;
+    }
+    const fingerprint = await statFingerprint(cachedDbPath);
+    if (fingerprint === null) {
+      // Re-verify path in case DB was replaced or temporarily unavailable.
+      const verified = await resolveVerifiedDb();
+      if (verified === undefined) return lastSample;
+      cachedDbPath = verified.path;
+      const retryFingerprint = await statFingerprint(cachedDbPath);
+      if (retryFingerprint === null) return lastSample;
+      if (retryFingerprint === lastFingerprint) return lastSample;
+      lastFingerprint = retryFingerprint;
+    } else if (fingerprint === lastFingerprint) {
+      return lastSample;
+    } else {
+      lastFingerprint = fingerprint;
+    }
+
+    let decoded: AntigravityDecodedDatabase | null;
+    try {
+      decoded = readAntigravityDatabaseDirect(cachedDbPath, input.sessionId, 0);
+    } catch {
+      return lastSample;
+    }
+    if (decoded === null || decoded.candidates.length === 0) return lastSample;
+
+    const merged = mergeSingleAntigravityDatabase(decoded);
+    const turnSteps = merged
+      .filter((step) => !step.keys.some((key) => baselineKeys.has(key)))
+      .toSorted((a, b) => a.record.timestampMs - b.record.timestampMs || a.owner - b.owner);
+    if (turnSteps.length === 0) return lastSample;
+
+    let uncachedInput = 0;
+    let cachedInput = 0;
+    let cacheCreation = 0;
+    let outputTokens = 0;
+    let reasoningTokens = 0;
+    let modelDurationSum = 0;
+    let hasModelDuration = false;
+    let decodeSum = 0;
+    let outputStepsCount = 0;
+    let decodedOutputStepsCount = 0;
+    let ttftSum = 0;
+    let ttftCount = 0;
+    let latestStepOutputTokens: number | undefined;
+    let latestStepDecodeMs: number | undefined;
+    const models: Array<string> = [];
+
+    for (const step of turnSteps) {
+      const t = step.record.totals;
+      uncachedInput += t.uncachedInputTokens;
+      cachedInput += t.cachedInputTokens;
+      cacheCreation += t.cacheCreationTokens;
+      outputTokens += t.outputTokens;
+      reasoningTokens += t.reasoningTokens;
+      if (step.record.durationMs !== undefined && step.record.durationMs > 0) {
+        modelDurationSum += step.record.durationMs;
+        hasModelDuration = true;
+      }
+      if (step.record.ttftMs !== undefined && step.record.ttftMs >= 0) {
+        ttftSum += step.record.ttftMs;
+        ttftCount += 1;
+      }
+      if (t.outputTokens > 0) {
+        outputStepsCount += 1;
+        const stepDecodeMs = extractAntigravityStepDecodeMs(step);
+        if (stepDecodeMs !== undefined) {
+          decodeSum += stepDecodeMs;
+          decodedOutputStepsCount += 1;
+          latestStepOutputTokens = t.outputTokens;
+          latestStepDecodeMs = stepDecodeMs;
+        }
+      }
+      const resolvedModel = step.record.model.trim();
+      if (
+        resolvedModel.length > 0 &&
+        resolvedModel !== "antigravity-unknown" &&
+        !models.includes(resolvedModel)
+      ) {
+        models.push(resolvedModel);
+      }
+    }
+
+    const totalInputTokens = uncachedInput + cachedInput + cacheCreation;
+    if (totalInputTokens + outputTokens === 0) return lastSample;
+
+    const latestTotals = turnSteps.at(-1)!.record.totals;
+    const contextUsedTokens =
+      latestTotals.uncachedInputTokens +
+      latestTotals.cachedInputTokens +
+      latestTotals.cacheCreationTokens +
+      latestTotals.outputTokens;
+    const clampedReasoning = Math.min(outputTokens, reasoningTokens);
+    const modelDurationMs = hasModelDuration
+      ? Math.max(0, Math.round(modelDurationSum))
+      : undefined;
+    const rawAggregatedDecodeMs =
+      outputStepsCount > 0 && decodedOutputStepsCount === outputStepsCount
+        ? Math.max(0, Math.round(decodeSum))
+        : undefined;
+    const clampedAggregatedDecodeMs =
+      rawAggregatedDecodeMs === undefined
+        ? undefined
+        : modelDurationMs === undefined
+          ? rawAggregatedDecodeMs
+          : Math.min(rawAggregatedDecodeMs, modelDurationMs);
+    const decodeMs =
+      clampedAggregatedDecodeMs !== undefined &&
+      isPlausibleAntigravityDecodeWindow(outputTokens, clampedAggregatedDecodeMs)
+        ? clampedAggregatedDecodeMs
+        : undefined;
+    const rawAvgTtftMs = ttftCount > 0 ? Math.max(0, Math.round(ttftSum / ttftCount)) : undefined;
+    const ttftMs =
+      rawAvgTtftMs === undefined
+        ? undefined
+        : modelDurationMs === undefined
+          ? rawAvgTtftMs
+          : Math.min(rawAvgTtftMs, modelDurationMs);
+
+    const usage: TurnTokenUsage = {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      hasSubagents: false,
+      inputTokens: totalInputTokens,
+      outputTokens,
+      cachedInputTokens: cachedInput,
+      cacheCreationTokens: cacheCreation,
+      reasoningTokens: clampedReasoning,
+      ...(models.length > 0 ? { models } : {}),
+      ...(ttftMs !== undefined ? { ttftMs } : {}),
+      ...(decodeMs !== undefined ? { decodeMs } : {}),
+      ...(modelDurationMs !== undefined ? { modelDurationMs } : {}),
+      ...(latestStepOutputTokens !== undefined && latestStepDecodeMs !== undefined
+        ? { latestStepOutputTokens, latestStepDecodeMs }
+        : {}),
+    };
+
+    const liveTokenUsage: AntigravityTurnLiveTokenUsage = {
+      ...(contextUsedTokens > 0 ? { contextUsedTokens } : {}),
+      inputTokens: totalInputTokens,
+      cachedInputTokens: cachedInput,
+      cacheCreationTokens: cacheCreation,
+      outputTokens,
+      reasoningOutputTokens: clampedReasoning,
+      ...(ttftMs !== undefined ? { ttftMs } : {}),
+      ...(decodeMs !== undefined ? { decodeMs } : {}),
+      ...(modelDurationMs !== undefined ? { durationMs: modelDurationMs } : {}),
+      ...(latestStepOutputTokens !== undefined && latestStepDecodeMs !== undefined
+        ? { latestStepOutputTokens, latestStepDecodeMs }
+        : {}),
+    };
+
+    lastSample = { usage, liveTokenUsage, models };
+    return lastSample;
+  };
+
+  const collectFinalAsync = async (): Promise<AntigravityTurnUsageSample | undefined> => {
+    let latest = await sampleLiveAsync();
+    if (settleWaitMs <= 0) return latest;
+    const maxPolls = Math.max(1, Math.ceil(settleWaitMs / ANTIGRAVITY_SETTLE_POLL_MS));
+    let previousFingerprint = lastFingerprint;
+    for (let attempt = 0; attempt < maxPolls; attempt += 1) {
+      const remaining = settleWaitMs - attempt * ANTIGRAVITY_SETTLE_POLL_MS;
+      await NodeTimersPromises.setTimeout(
+        Math.min(ANTIGRAVITY_SETTLE_POLL_MS, Math.max(1, remaining)),
+      );
+      const next = await sampleLiveAsync();
+      if (next !== undefined) {
+        latest = next;
+        if (lastFingerprint !== null && lastFingerprint === previousFingerprint) {
+          return latest;
+        }
+      }
+      previousFingerprint = lastFingerprint;
+    }
+    return latest;
+  };
+
+  return {
+    sampleLive: () => Effect.promise(() => sampleLiveAsync()),
+    collectFinal: () => Effect.promise(() => collectFinalAsync()),
+  };
+}

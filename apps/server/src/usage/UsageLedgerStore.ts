@@ -368,6 +368,7 @@ function extractTurnTokenUsage(value: unknown): TurnTokenUsage | null {
 export function buildLiveTurnLedgerRecord(input: {
   readonly driver: string;
   readonly providerInstanceId: string;
+  readonly nativeSessionId?: string | null;
   readonly providerSessionId?: string | null;
   readonly threadId?: string | null;
   readonly providerTurn: Pick<
@@ -407,14 +408,19 @@ export function buildLiveTurnLedgerRecord(input: {
     : undefined;
   const timestampMs = completedMs ?? startedMs ?? input.fallbackTimestampMs ?? 0;
 
+  const ttftMs = toFiniteNullableNumber(usage.ttftMs);
+  const decodeMs = toFiniteNullableNumber(usage.decodeMs);
   const durationMs =
     toFiniteNullableNumber(usage.modelDurationMs) ??
+    (decodeMs !== null ? decodeMs + (ttftMs ?? 0) : null) ??
     (completedMs !== undefined && startedMs !== undefined && completedMs >= startedMs
       ? completedMs - startedMs
       : null);
-  const ttftMs = toFiniteNullableNumber(usage.ttftMs);
 
-  const sessionId = (input.providerSessionId ?? "").trim() || (input.threadId ?? "").trim();
+  const sessionId =
+    (input.nativeSessionId ?? "").trim() ||
+    (input.providerSessionId ?? "").trim() ||
+    (input.threadId ?? "").trim();
   const instanceId = input.providerInstanceId.trim() || provider;
   const sourceDir = (input.sourceDir ?? "").trim() || `ledger://${instanceId}`;
   const catalogDisplayName = input.catalogDisplayName?.trim() || null;

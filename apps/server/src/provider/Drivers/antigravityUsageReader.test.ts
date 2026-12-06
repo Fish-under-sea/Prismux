@@ -16,6 +16,7 @@ import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
 import {
   getAntigravityUsageCacheRevision,
   hydrateAntigravityUsageCache,
+  makeAntigravityTurnUsageWatcher,
   makeAntigravityUsageCache,
   readAntigravityConversationUsage,
   readAntigravityDatabaseDirect,
@@ -1119,6 +1120,140 @@ describe("readAntigravityUsage", () => {
         );
         assert.strictEqual(emitted.filter((model) => model === "gemini-4-neon").length, 4);
         assert.strictEqual(emitted.filter((model) => model === "gemini-4-hydrogen").length, 3);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "makeAntigravityTurnUsageWatcher tracks incremental multi-step tokens, single-step context occupancy, and f11/f12 step decode speed",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fs = yield* FileSystem.FileSystem;
+        const profileDir = yield* tempDir;
+        const conversationsDir = path.join(profileDir, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversationsDir, { recursive: true });
+        const sessionId = "conv-live-watcher-1";
+        const dbPath = path.join(conversationsDir, `${sessionId}.db`);
+
+        const makeGenBlob = (opts: {
+          readonly key: string;
+          readonly model: string;
+          readonly tsSec: number;
+          readonly uncached: number;
+          readonly cached: number;
+          readonly output: number;
+          readonly reasoning?: number;
+          readonly ttftSec: number;
+          readonly decodeSec: number;
+        }) =>
+          new Uint8Array(
+            protoBytes(1, [
+              ...protoBytes(4, [
+                ...protoNumber(2, opts.uncached),
+                ...protoNumber(3, opts.output),
+                ...protoNumber(5, opts.cached),
+                ...(opts.reasoning ? protoNumber(9, opts.reasoning) : []),
+                ...protoText(11, opts.key),
+              ]),
+              ...protoBytes(9, protoBytes(4, protoNumber(1, opts.tsSec))),
+              ...protoBytes(11, protoNumber(1, opts.ttftSec)),
+              ...protoBytes(12, protoNumber(1, opts.decodeSec)),
+              ...protoText(19, opts.model),
+            ]),
+          );
+
+        // Seed Turn 1 baseline step before creating watcher.
+        yield* seedDatabase(dbPath, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              makeGenBlob({
+                key: "turn1-step1",
+                model: "Gemini 4 Hydrogen",
+                tsSec: 1_780_000_000,
+                uncached: 29_400,
+                cached: 0,
+                output: 1_000,
+                ttftSec: 4,
+                decodeSec: 2,
+              }),
+            ]);
+          }),
+        );
+
+        const watcher = yield* Effect.promise(() =>
+          makeAntigravityTurnUsageWatcher({
+            profileDirectory: profileDir,
+            sessionId,
+            settleWaitMs: 0,
+          }),
+        );
+        assert.isDefined(watcher);
+        // Before any Turn 2 step is written, delta is undefined.
+        assert.isUndefined(yield* watcher!.sampleLive());
+
+        // Turn 2 Step 1 lands in SQLite.
+        yield* seedDatabase(dbPath, (db) =>
+          db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            1,
+            makeGenBlob({
+              key: "turn2-step1",
+              model: "Gemini 4 Hydrogen",
+              tsSec: 1_780_000_020,
+              uncached: 6_600,
+              cached: 30_400,
+              output: 750,
+              reasoning: 250,
+              ttftSec: 4,
+              decodeSec: 2,
+            }),
+          ]),
+        );
+
+        const afterStep1 = yield* watcher!.sampleLive();
+        assert.isDefined(afterStep1);
+        assert.strictEqual(afterStep1!.liveTokenUsage.contextUsedTokens, 6_600 + 30_400 + 750);
+        assert.strictEqual(afterStep1!.liveTokenUsage.inputTokens, 37_000);
+        assert.strictEqual(afterStep1!.liveTokenUsage.cachedInputTokens, 30_400);
+        assert.strictEqual(afterStep1!.liveTokenUsage.outputTokens, 750);
+        assert.strictEqual(afterStep1!.liveTokenUsage.latestStepOutputTokens, 750);
+        assert.strictEqual(afterStep1!.liveTokenUsage.latestStepDecodeMs, 2_000);
+
+        // Turn 2 Step 2 lands in SQLite with higher context occupancy and faster decode speed.
+        yield* seedDatabase(dbPath, (db) =>
+          db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            2,
+            makeGenBlob({
+              key: "turn2-step2",
+              model: "Gemini 4 Hydrogen",
+              tsSec: 1_780_000_035,
+              uncached: 12_000,
+              cached: 50_000,
+              output: 1_200,
+              reasoning: 400,
+              ttftSec: 2,
+              decodeSec: 3,
+            }),
+          ]),
+        );
+
+        const final = yield* watcher!.collectFinal();
+        assert.isDefined(final);
+        // Cumulative turn totals exclude Turn 1 baseline and sum Turn 2 Step 1 + Step 2:
+        assert.strictEqual(final!.usage.inputTokens, 37_000 + 62_000);
+        assert.strictEqual(final!.usage.cachedInputTokens, 30_400 + 50_000);
+        assert.strictEqual(final!.usage.outputTokens, 750 + 1_200);
+        assert.strictEqual(final!.usage.reasoningTokens, 250 + 400);
+        assert.strictEqual(final!.usage.ttftMs, 3_000); // avg(4000, 2000)
+        assert.strictEqual(final!.usage.decodeMs, 5_000); // 2000 + 3000
+        assert.strictEqual(final!.usage.modelDurationMs, 11_000); // 6000 + 5000
+        // Single-step context window occupancy MUST be Step 2 only (63,200), NOT cumulative sum!
+        assert.strictEqual(final!.liveTokenUsage.contextUsedTokens, 12_000 + 50_000 + 1_200);
+        // Latest step decode speed points to Step 2 (1200 / 3s = 400 tok/s).
+        assert.strictEqual(final!.liveTokenUsage.latestStepOutputTokens, 1_200);
+        assert.strictEqual(final!.liveTokenUsage.latestStepDecodeMs, 3_000);
+        assert.deepStrictEqual(final!.models, ["gemini-4-hydrogen"]);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

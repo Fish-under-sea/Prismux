@@ -169,4 +169,17 @@ describe("resolveVisibleUsageProviders (dynamic active provider filter)", () => 
     expect(visible).not.toContain("grok");
     expect(visible).not.toContain("muse");
   });
+
+  it("excludes uninstalled enabled providers (e.g. unconfigured opencode) when installed providers exist", () => {
+    const antigravity = makeEntry("antigravity", "antigravity", "Antigravity", { installed: true });
+    const uninstalledOpencode = makeEntry("opencode", "opencode", "OpenCode", {
+      enabled: true,
+      installed: false,
+    });
+    const visible = resolveVisibleUsageProviders({
+      configuredEntries: [antigravity, uninstalledOpencode],
+    });
+    expect(visible).toEqual(["antigravity"]);
+    expect(visible).not.toContain("opencode");
+  });
 });

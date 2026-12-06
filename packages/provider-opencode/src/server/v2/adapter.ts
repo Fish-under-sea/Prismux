@@ -45,6 +45,7 @@ import {
   type RuntimeRequestId,
 } from "@prismux/core-contracts";
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
@@ -66,6 +67,12 @@ import {
   buildContextInjectionTurnItem,
   createTurnContextInjectionTracker,
 } from "@prismux/provider-core/server/contextInjectionTracker";
+import {
+  createTurnStepTimingTracker,
+  toLiveTurnTimingFields,
+  toTurnTokenTimingFields,
+  type TurnStepTimingTracker,
+} from "@prismux/provider-core/server/turnStepTiming";
 import * as HostProcess from "@prismux/core-shared/HostProcess";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
@@ -263,6 +270,7 @@ interface ActiveTurn {
   steps: number;
   readonly models: Set<string>;
   lastStep: Tokens | undefined;
+  readonly stepTiming: TurnStepTimingTracker;
   before: string | null | undefined;
   compaction: { readonly nativeId: string; readonly startedAt: DateTime.Utc } | undefined;
   compactions: number;
@@ -825,6 +833,7 @@ const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["s
         cacheCreationTokens: turn.usage.cacheWrite,
         outputTokens: turn.usage.output,
         reasoningTokens: turn.usage.reasoning,
+        ...toTurnTokenTimingFields(turn.stepTiming.summarize()),
         hasSubagents: turn.usedSubagents,
       };
 };
@@ -1679,6 +1688,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       steps: 0,
       models: new Set(),
       lastStep: undefined,
+      stepTiming: createTurnStepTimingTracker(),
       before: undefined,
       compaction: undefined,
       compactions: 0,
@@ -2410,8 +2420,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       const window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
       const lastStep = turn.lastStep;
+      const timingSummary = turn.stepTiming.summarize();
+      const { tokenUsage: _staleTokenUsage, ...baseProviderTurn } = turn.providerTurn;
       yield* emitProviderTurn(state, turn, {
-        ...turn.providerTurn,
+        ...baseProviderTurn,
         status: terminal.status,
         completedAt,
         turnTokenUsage: turnTokenUsage(turn, terminal.status),
@@ -2422,11 +2434,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 usedTokens:
                   lastStep.input + lastStep.cache.read + lastStep.cache.write + lastStep.output,
                 maxTokens: window ?? null,
-                inputTokens: lastStep.input + lastStep.cache.read + lastStep.cache.write,
-                cachedInputTokens: lastStep.cache.read,
-                ...(lastStep.cache.write > 0 ? { cacheCreationTokens: lastStep.cache.write } : {}),
-                outputTokens: lastStep.output,
-                reasoningOutputTokens: lastStep.reasoning,
+                inputTokens: turn.usage.input,
+                cachedInputTokens: turn.usage.cached,
+                ...(turn.usage.cacheWrite > 0
+                  ? { cacheCreationTokens: turn.usage.cacheWrite }
+                  : {}),
+                outputTokens: turn.usage.output,
+                reasoningOutputTokens: turn.usage.reasoning,
+                ...toLiveTurnTimingFields(timingSummary),
                 updatedAt: DateTime.formatIso(completedAt),
               },
             }),
@@ -2861,6 +2876,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         case "session.text.ended":
         case "session.reasoning.ended": {
           const data = event.data;
+          if ("delta" in data && data.delta.length > 0) {
+            turn.stepTiming.recordTokenDelta(yield* Clock.currentTimeMillis);
+          }
           const kind = event.type.startsWith("session.text.") ? "text" : "reasoning";
           return yield* emitText(state, turn, data, kind, (text) =>
             "delta" in data ? text + data.delta : "text" in data ? data.text : text,
@@ -2994,6 +3012,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         case "session.step.started":
           turn.startedSteps += 1;
           turn.models.add(`${event.data.model.providerID}/${event.data.model.id}`);
+          turn.stepTiming.startStep(yield* Clock.currentTimeMillis);
           return;
         case "session.step.ended":
         case "session.step.failed": {
@@ -3006,6 +3025,33 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.usage.cacheWrite += tokens.cache.write;
           turn.usage.output += tokens.output + tokens.reasoning;
           turn.usage.reasoning += tokens.reasoning;
+          turn.stepTiming.completeStep(
+            tokens.output + tokens.reasoning,
+            yield* Clock.currentTimeMillis,
+            turn.providerTurn.startedAt !== null
+              ? { fallbackStartedAtMs: DateTime.toEpochMillis(turn.providerTurn.startedAt) }
+              : undefined,
+          );
+          const now = yield* DateTime.now;
+          const window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
+          const reportedModel = [...turn.models].at(-1);
+          yield* emitProviderTurn(state, turn, {
+            ...turn.providerTurn,
+            status: "running",
+            completedAt: null,
+            ...(reportedModel === undefined ? {} : { model: reportedModel }),
+            tokenUsage: {
+              usedTokens: tokens.input + tokens.cache.read + tokens.cache.write + tokens.output,
+              maxTokens: window ?? null,
+              inputTokens: turn.usage.input,
+              cachedInputTokens: turn.usage.cached,
+              ...(turn.usage.cacheWrite > 0 ? { cacheCreationTokens: turn.usage.cacheWrite } : {}),
+              outputTokens: turn.usage.output,
+              reasoningOutputTokens: turn.usage.reasoning,
+              ...toLiveTurnTimingFields(turn.stepTiming.summarize()),
+              updatedAt: DateTime.formatIso(now),
+            },
+          });
           return;
         }
         case "session.retry.scheduled":

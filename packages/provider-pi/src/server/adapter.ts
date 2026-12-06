@@ -31,6 +31,7 @@ import {
 } from "@prismux/core-contracts";
 import { PiSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
@@ -54,6 +55,12 @@ import {
 } from "@prismux/provider-core/server/contextInjectionTracker";
 import { providerMessageTextWithAttachmentPaths } from "@prismux/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@prismux/provider-core/server/mcpToolPresentation";
+import {
+  createTurnStepTimingTracker,
+  toLiveTurnTimingFields,
+  toTurnTokenTimingFields,
+  type TurnStepTimingTracker,
+} from "@prismux/provider-core/server/turnStepTiming";
 import * as McpProviderSessions from "@prismux/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@prismux/provider-core/server/instanceEnvironment";
@@ -411,9 +418,11 @@ interface ActivePiTurn {
   promptMayBeCommandOnly: boolean;
   latestCompactionAfterTokens: number | null;
   lastLiveUsedTokens: number | null;
+  lastLiveUsageSignature: string | null;
   lastMessageUsage: PiMessageTokenUsage | undefined;
   currentMessageUsage: PiStepTokenUsage | undefined;
   readonly turnUsageAccumulator: PiTurnUsageAccumulator;
+  readonly stepTiming: TurnStepTimingTracker;
   settleProbeGeneration: number;
   /** An extension may start compaction immediately after Pi emits agent_settled. */
   settleWhenIdle: boolean;
@@ -1330,6 +1339,37 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
+      const buildPiLiveTokenUsage = (
+        turn: ActivePiTurn,
+        usedTokens: number,
+        updatedAt: DateTime.Utc,
+      ): OrchestrationV2ProviderTurnTokenUsage => {
+        const acc = turn.turnUsageAccumulator;
+        const cur = turn.currentMessageUsage;
+        const inputTokens = acc.inputTokens + (cur?.inputTokens ?? 0);
+        const cachedInputTokens = acc.cachedInputTokens + (cur?.cachedInputTokens ?? 0);
+        const cacheCreationTokens = acc.cacheCreationTokens + (cur?.cacheCreationTokens ?? 0);
+        const outputTokens = acc.outputTokens + (cur?.outputTokens ?? 0);
+        const reasoningOutputTokens = acc.reasoningTokens + (cur?.reasoningTokens ?? 0);
+        const hasAccumulated = acc.steps > 0 || cur !== undefined;
+        const timing = turn.stepTiming.summarize();
+        return {
+          usedTokens,
+          maxTokens: contextWindow !== null && contextWindow > 0 ? contextWindow : null,
+          ...(hasAccumulated
+            ? {
+                inputTokens,
+                cachedInputTokens,
+                ...(cacheCreationTokens > 0 ? { cacheCreationTokens } : {}),
+                outputTokens,
+                ...(reasoningOutputTokens > 0 ? { reasoningOutputTokens } : {}),
+              }
+            : turn.lastMessageUsage),
+          ...toLiveTurnTimingFields(timing),
+          updatedAt: DateTime.formatIso(updatedAt),
+        };
+      };
+
       /**
        * Pi attaches the current message's cumulative usage to every streaming update (0.84.2+).
        */
@@ -1339,34 +1379,50 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           const step = extractPiStepTokenUsage(usage);
           if (step !== undefined) {
             turn.currentMessageUsage = step;
+            if (step.outputTokens > 0) {
+              turn.stepTiming.completeStep(step.outputTokens, yield* Clock.currentTimeMillis, {
+                stepId: String(turn.messageOrdinal),
+                fallbackStartedAtMs: DateTime.toEpochMillis(turn.startedAt),
+                keepOpen: true,
+              });
+            }
           }
-          const usedTokens = nonNegativeInteger(usage, "totalTokens");
+          const rawUsedTokens = nonNegativeInteger(usage, "totalTokens");
+          const usedTokens =
+            rawUsedTokens !== undefined && rawUsedTokens > 0
+              ? rawUsedTokens
+              : step !== undefined && step.inputTokens + step.outputTokens > 0
+                ? step.inputTokens + step.outputTokens
+                : undefined;
           if (usedTokens !== undefined && usedTokens > 0) {
             turn.lastMessageUsage = piMessageTokenUsage(usage);
           }
-          if (
-            usedTokens === undefined ||
-            usedTokens === 0 ||
-            usedTokens === turn.lastLiveUsedTokens ||
-            contextWindow === null ||
-            contextWindow === 0
-          ) {
+          if (usedTokens === undefined || usedTokens === 0) {
+            return;
+          }
+          const updatedAt = yield* DateTime.now;
+          const liveTokenUsage = buildPiLiveTokenUsage(turn, usedTokens, updatedAt);
+          const signature = [
+            liveTokenUsage.usedTokens,
+            liveTokenUsage.maxTokens ?? "",
+            liveTokenUsage.inputTokens ?? "",
+            liveTokenUsage.cachedInputTokens ?? "",
+            liveTokenUsage.outputTokens ?? "",
+            liveTokenUsage.latestStepDecodeMs ?? "",
+          ].join("|");
+          if (signature === turn.lastLiveUsageSignature) {
             return;
           }
           turn.lastLiveUsedTokens = usedTokens;
-          const updatedAt = yield* DateTime.now;
+          turn.lastLiveUsageSignature = signature;
           yield* emit({
             type: "provider_turn.updated",
             driver: PI_PROVIDER,
             threadId: turn.turnInput.threadId,
             providerTurn: {
               ...turn.providerTurn,
-              tokenUsage: {
-                usedTokens,
-                maxTokens: contextWindow,
-                ...turn.lastMessageUsage,
-                updatedAt: DateTime.formatIso(updatedAt),
-              },
+              ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
+              tokenUsage: liveTokenUsage,
             },
           });
         });
@@ -2473,6 +2529,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             : undefined);
         const models =
           acc.models.length > 0 ? acc.models : fallbackModel !== undefined ? [fallbackModel] : [];
+        const timingSummary = turn.stepTiming.summarize();
         const turnTokenUsage: TurnTokenUsage | undefined =
           acc.steps > 0
             ? {
@@ -2484,9 +2541,17 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 cacheCreationTokens: acc.cacheCreationTokens,
                 outputTokens: acc.outputTokens,
                 ...(acc.reasoningTokens > 0 ? { reasoningTokens: acc.reasoningTokens } : {}),
+                ...toTurnTokenTimingFields(timingSummary),
                 ...(models.length > 0 ? { models } : {}),
               }
             : undefined;
+        const enrichedTokenUsage =
+          tokenUsage === undefined
+            ? undefined
+            : {
+                ...tokenUsage,
+                ...toLiveTurnTimingFields(timingSummary),
+              };
         yield* emit({
           type: "provider_turn.updated",
           driver: PI_PROVIDER,
@@ -2501,7 +2566,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               : { nativeThreadRef: state.providerThread.nativeThreadRef }),
             status: interrupted ? "interrupted" : failure !== null ? "failed" : "completed",
             completedAt,
-            ...(tokenUsage === undefined ? {} : { tokenUsage }),
+            ...(enrichedTokenUsage === undefined ? {} : { tokenUsage: enrichedTokenUsage }),
             ...(turnTokenUsage === undefined ? {} : { turnTokenUsage }),
             ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
           },
@@ -2723,6 +2788,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               turn.sawAgentActivity = true;
               turn.messageOrdinal += 1;
               turn.currentMessageUsage = undefined;
+              turn.stepTiming.startStep(
+                yield* Clock.currentTimeMillis,
+                String(turn.messageOrdinal),
+              );
             }
             const readSteer = role === "user" ? turn?.unreadSteers.shift() : undefined;
             if (turn !== null && readSteer !== undefined) {
@@ -2739,9 +2808,18 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               yield* emitProviderRetry(turn, turn.activeProviderRetry, "completed", recoveredAt);
               turn.activeProviderRetry = null;
             }
-            yield* reportLiveUsage(turn, event["usage"]);
             const delta = event["assistantMessageEvent"];
             const deltaType = recordString(delta, "type");
+            if (deltaType === "text_delta" || deltaType === "thinking_delta") {
+              const deltaText = recordString(delta, "delta") ?? "";
+              if (deltaText.length > 0) {
+                turn.stepTiming.recordTokenDelta(
+                  yield* Clock.currentTimeMillis,
+                  String(turn.messageOrdinal),
+                );
+              }
+            }
+            yield* reportLiveUsage(turn, event["usage"]);
             const contentIndex = recordNumber(delta, "contentIndex") ?? 0;
             if (deltaType === "text_start" || deltaType === "thinking_start") {
               // A provider that reconnects mid-block starts it again; its earlier text is abandoned.
@@ -2796,7 +2874,49 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             const committedStepUsage = parsedStepUsage ?? turn.currentMessageUsage;
             turn.currentMessageUsage = undefined;
             if (committedStepUsage !== undefined) {
+              turn.stepTiming.completeStep(
+                committedStepUsage.outputTokens,
+                yield* Clock.currentTimeMillis,
+                {
+                  stepId: String(turn.messageOrdinal),
+                  fallbackStartedAtMs: DateTime.toEpochMillis(turn.startedAt),
+                },
+              );
               recordPiTurnStepUsage(turn, committedStepUsage, stepModel);
+              const stepUsedTokens =
+                nonNegativeInteger(rawStepUsage, "totalTokens") ??
+                committedStepUsage.inputTokens + committedStepUsage.outputTokens;
+              if (stepUsedTokens > 0) {
+                const updatedAt = yield* DateTime.now;
+                const liveTokenUsage = buildPiLiveTokenUsage(turn, stepUsedTokens, updatedAt);
+                const signature = [
+                  liveTokenUsage.usedTokens,
+                  liveTokenUsage.maxTokens ?? "",
+                  liveTokenUsage.inputTokens ?? "",
+                  liveTokenUsage.cachedInputTokens ?? "",
+                  liveTokenUsage.outputTokens ?? "",
+                  liveTokenUsage.latestStepDecodeMs ?? "",
+                ].join("|");
+                if (signature !== turn.lastLiveUsageSignature) {
+                  turn.lastLiveUsedTokens = stepUsedTokens;
+                  turn.lastLiveUsageSignature = signature;
+                  yield* emit({
+                    type: "provider_turn.updated",
+                    driver: PI_PROVIDER,
+                    threadId: turn.turnInput.threadId,
+                    providerTurn: {
+                      ...turn.providerTurn,
+                      ...(turn.reportedModel === undefined ? {} : { model: turn.reportedModel }),
+                      tokenUsage: liveTokenUsage,
+                    },
+                  });
+                }
+              }
+            } else {
+              turn.stepTiming.finishActiveStep(
+                yield* Clock.currentTimeMillis,
+                String(turn.messageOrdinal),
+              );
             }
             if (recordString(message, "stopReason") === "error" && turn.failure === null) {
               turn.failure = makeProviderFailure({
@@ -3898,6 +4018,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 compactCommand !== null || (payload?.message.trimStart().startsWith("/") ?? false),
               latestCompactionAfterTokens: null,
               lastLiveUsedTokens: null,
+              lastLiveUsageSignature: null,
               lastMessageUsage: undefined,
               currentMessageUsage: undefined,
               turnUsageAccumulator: {
@@ -3909,6 +4030,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 reasoningTokens: 0,
                 models: [],
               },
+              stepTiming: createTurnStepTimingTracker(),
               settleProbeGeneration: 0,
               settleWhenIdle: false,
               compactionCancelled: false,

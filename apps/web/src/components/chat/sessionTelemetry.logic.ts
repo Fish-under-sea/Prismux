@@ -703,6 +703,8 @@ export interface ExtractedTurnUsageDetail {
   readonly ttftMs: number | null;
   readonly decodeMs: number | null;
   readonly modelDurationMs: number | null;
+  readonly latestStepOutputTokens: number | null;
+  readonly latestStepDecodeMs: number | null;
 }
 
 function nonNegFiniteNullable(value: number | null | undefined): number | null {
@@ -762,6 +764,8 @@ export function extractTurnUsageDetail(
       ttftMs: null,
       decodeMs: null,
       modelDurationMs: null,
+      latestStepOutputTokens: null,
+      latestStepDecodeMs: null,
     };
   }
 
@@ -789,6 +793,12 @@ export function extractTurnUsageDetail(
     modelDurationMs,
   );
   const decodeMs = posFiniteNullable(usableFinalUsage?.decodeMs ?? liveUsage?.decodeMs);
+  const latestStepOutputTokens = posFiniteNullable(
+    usableFinalUsage?.latestStepOutputTokens ?? liveUsage?.latestStepOutputTokens,
+  );
+  const latestStepDecodeMs = posFiniteNullable(
+    usableFinalUsage?.latestStepDecodeMs ?? liveUsage?.latestStepDecodeMs,
+  );
 
   const otherUsageTokens = finalUsage?.otherUsage
     ? nonNegInt(finalUsage.otherUsage.inputTokens) + nonNegInt(finalUsage.otherUsage.outputTokens)
@@ -822,6 +832,8 @@ export function extractTurnUsageDetail(
         ttftMs,
         decodeMs,
         modelDurationMs,
+        latestStepOutputTokens,
+        latestStepDecodeMs,
       };
     }
   }
@@ -850,6 +862,8 @@ export function extractTurnUsageDetail(
           ttftMs,
           decodeMs,
           modelDurationMs,
+          latestStepOutputTokens,
+          latestStepDecodeMs,
         };
       }
     }
@@ -869,6 +883,8 @@ export function extractTurnUsageDetail(
     ttftMs,
     decodeMs,
     modelDurationMs,
+    latestStepOutputTokens,
+    latestStepDecodeMs,
   };
 }
 
@@ -2092,7 +2108,19 @@ export function deriveSessionTelemetryDetail(
       startedMs !== null && completedMs !== null && completedMs >= startedMs
         ? completedMs - startedMs
         : null;
-    const durationMs = wallDurationMs ?? extracted.modelDurationMs;
+    // Exclude overlapping tool execution intervals when falling back to turn wall clock.
+    const toolOverlapForTurnMs =
+      startedMs !== null && completedMs !== null && completedMs > startedMs
+        ? overlapDurationMs([[startedMs, completedMs]], mergedToolIntervals)
+        : 0;
+    const netWallDurationMs =
+      wallDurationMs !== null && toolOverlapForTurnMs > 0 && wallDurationMs > toolOverlapForTurnMs
+        ? wallDurationMs - toolOverlapForTurnMs
+        : wallDurationMs;
+    const durationMs =
+      (extracted.modelDurationMs !== null && extracted.modelDurationMs > 0
+        ? extracted.modelDurationMs
+        : null) ?? netWallDurationMs;
     const observedTtftMs =
       startedMs !== null &&
       observed?.firstTokenAt !== null &&
@@ -2171,11 +2199,50 @@ export function deriveSessionTelemetryDetail(
       if (effectiveGenMs !== null) {
         const turnTps = extracted.outputTokens / (effectiveGenMs / 1_000);
         if (Number.isFinite(turnTps) && turnTps > 0) {
-          latestRequestTps = turnTps;
+          const latestStepTps =
+            extracted.latestStepOutputTokens !== null && extracted.latestStepDecodeMs !== null
+              ? computeOutputTps(
+                  extracted.latestStepOutputTokens,
+                  null,
+                  null,
+                  extracted.latestStepDecodeMs,
+                )
+              : null;
+          latestRequestTps = latestStepTps ?? turnTps;
           tpsSum += turnTps;
           tpsSampleCount += 1;
           timedOutputSum += extracted.outputTokens;
           timedGenMsSum += effectiveGenMs;
+        }
+      }
+    } else if (
+      (turn.status === "running" || turn.status === "pending") &&
+      extracted.outputTokens > 0 &&
+      extracted.decodeMs !== null
+    ) {
+      const liveGenMs = resolveEffectiveDecodeDurationMs(
+        extracted.outputTokens,
+        extracted.modelDurationMs,
+        extracted.ttftMs,
+        extracted.decodeMs,
+      );
+      if (liveGenMs !== null) {
+        const liveTurnTps = extracted.outputTokens / (liveGenMs / 1_000);
+        if (Number.isFinite(liveTurnTps) && liveTurnTps > 0) {
+          const latestStepTps =
+            extracted.latestStepOutputTokens !== null && extracted.latestStepDecodeMs !== null
+              ? computeOutputTps(
+                  extracted.latestStepOutputTokens,
+                  null,
+                  null,
+                  extracted.latestStepDecodeMs,
+                )
+              : null;
+          latestRequestTps = latestStepTps ?? liveTurnTps;
+          tpsSum += liveTurnTps;
+          tpsSampleCount += 1;
+          timedOutputSum += extracted.outputTokens;
+          timedGenMsSum += liveGenMs;
         }
       }
     }
@@ -2626,7 +2693,7 @@ export function resolveSessionTelemetryDisplay(
     contextUsedTokens !== null && contextMaxTokens !== null && contextMaxTokens > 0
       ? (contextUsedTokens / contextMaxTokens) * 100
       : null;
-  const contextPercent = live?.contextPercent ?? derivedContextPercent;
+  const contextPercent = derivedContextPercent ?? live?.contextPercent ?? null;
 
   // Choose authoritative current-session token source (detail > threadLogs > live > contextWindow).
   // Authoritative `detail` (derived from `serverProjection.providerTurns`) MUST NOT be overridden
