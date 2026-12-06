@@ -6,6 +6,11 @@ import {
   type UsageSummaryInput,
 } from "@prismux/core-contracts";
 
+export type UsageCurrency = "USD" | "CNY";
+
+/** Reference USD -> CNY display conversion rate used when switching billing currency. */
+export const DEFAULT_USD_TO_CNY_RATE = 7.2;
+
 const CURRENCY = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -22,15 +27,21 @@ function formatLocale(locale: string | undefined): string {
 
 const numberFormatters = new Map<string, Intl.NumberFormat>();
 
-function numberFormatter(locale: string, currency: boolean): Intl.NumberFormat {
-  if (locale === "en-US") return currency ? CURRENCY : INTEGER;
-  const key = `${locale}:${currency}`;
+function numberFormatter(
+  locale: string,
+  currency: boolean,
+  currencyCode: UsageCurrency = "USD",
+): Intl.NumberFormat {
+  if (locale === "en-US" && (!currency || currencyCode === "USD")) {
+    return currency ? CURRENCY : INTEGER;
+  }
+  const key = `${locale}:${currency}:${currencyCode}`;
   let formatter = numberFormatters.get(key);
   if (formatter === undefined) {
     formatter = currency
       ? new Intl.NumberFormat(locale, {
           style: "currency",
-          currency: "USD",
+          currency: currencyCode,
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         })
@@ -82,7 +93,24 @@ export function usageSourceMessages(
 }
 
 export function formatUsd(value: number, locale?: string): string {
-  return numberFormatter(formatLocale(locale), true).format(value);
+  return numberFormatter(formatLocale(locale), true, "USD").format(value);
+}
+
+/**
+ * Formats a USD-denominated usage amount in the chosen display currency (`USD` or `CNY`).
+ * Internal ledger costs remain denominated in USD; CNY applies the reference exchange rate.
+ */
+export function formatUsageCurrency(
+  valueUsd: number,
+  currency: UsageCurrency = "USD",
+  locale?: string,
+  usdToCnyRate = DEFAULT_USD_TO_CNY_RATE,
+): string {
+  if (currency === "CNY") {
+    const cnyLocale = locale === undefined || locale === "en" ? "zh-CN" : locale;
+    return numberFormatter(cnyLocale, true, "CNY").format(valueUsd * usdToCnyRate);
+  }
+  return formatUsd(valueUsd, locale);
 }
 
 export function formatCount(value: number, locale?: string): string {

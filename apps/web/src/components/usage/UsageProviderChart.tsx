@@ -8,7 +8,8 @@ import {
   formatDayShort,
   formatHourShort,
   formatTokens,
-  formatUsd,
+  formatUsageCurrency,
+  type UsageCurrency,
 } from "@prismux/core-shared/usageFormat";
 import { formatRelativeHourShort } from "@prismux/core-shared/usageFormatCopy";
 import { cn } from "~/lib/utils";
@@ -36,6 +37,7 @@ interface UsageProviderChartProps {
   readonly hours: readonly string[];
   readonly hourly: readonly HourlyTotals[];
   readonly metric: UsageChartMetric;
+  readonly currency?: UsageCurrency | undefined;
   readonly referenceTime: string | undefined;
   readonly resolution: "day" | "hour";
   readonly timeZone: string;
@@ -426,6 +428,7 @@ export function UsageProviderChart({
   hours,
   hourly,
   metric,
+  currency = "USD",
   referenceTime,
   resolution,
   timeZone,
@@ -457,7 +460,10 @@ export function UsageProviderChart({
   const toY = (value: number) => valueToY(value, scale.max);
   const seriesClassName = (loading: boolean) =>
     cn("transition-opacity", loading && "opacity-40 delay-150");
-  const format = metric === "tokens" ? formatTokens : (value: number) => formatUsd(value, locale);
+  const format =
+    metric === "tokens"
+      ? formatTokens
+      : (value: number) => formatUsageCurrency(value, currency, locale);
   const formatPeriod = (period: string) =>
     resolution === "hour"
       ? formatHourShort(period, timeZone, hour12, locale)

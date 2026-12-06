@@ -43,4 +43,19 @@ describe("Usage page preferences", () => {
     saveUsagePagePreferences({ metric: "tokens", windowDays: 7 });
     expect(readUsagePagePreferences()).toEqual({ metric: "tokens", windowDays: 7 });
   });
+
+  it("round-trips billing currency and chart view preferences", () => {
+    saveUsagePagePreferences({
+      metric: "tokens",
+      windowDays: 30,
+      currency: "CNY",
+      chartView: "trend",
+    });
+    expect(readUsagePagePreferences()).toEqual({
+      metric: "tokens",
+      windowDays: 30,
+      currency: "CNY",
+      chartView: "trend",
+    });
+  });
 });

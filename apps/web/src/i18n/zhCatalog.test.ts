@@ -797,4 +797,19 @@ describe("Prismux Simplified Chinese i18n catalog", () => {
       "Timeout（另有 2 项失败）",
     );
   });
+
+  it("translates usage heatmap, 4-KPI header, and dual-currency pricing preset labels", () => {
+    expect(m(msg("Usage heatmap"))).toBe("用量热力图");
+    expect(m(msg("Billing currency"))).toBe("计价币种");
+    expect(m(msg("USD ($)"))).toBe("美元 ($)");
+    expect(m(msg("CNY (¥)"))).toBe("人民币 (¥)");
+    expect(zhCatalog["ffe78d8072eafe03"]).toBe("真实 token 消耗");
+    expect(zhCatalog["c517050f52082cf2"]).toBe("总成本");
+    expect(zhCatalog["3058ffd714df2918"]).toBe("热力图");
+    expect(zhCatalog["412fcf410582832a"]).toBe("趋势图");
+    expect(zhCatalog["6766c8951107cf43"]).toBe("人民币 / 百万 token");
+    expect(zhCatalog["0c8868a7d74a2efb"]).toBe("官方定价预设");
+    expect(zhCatalog["c7e54b1bd079cf48"]).toBe("填入官方美元预设");
+    expect(zhCatalog["65ea9d3bfa2711e6"]).toBe("填入官方人民币预设");
+  });
 });
