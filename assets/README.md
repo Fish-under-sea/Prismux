@@ -4,11 +4,11 @@
 
 ## 目录结构
 
-| 路径 | 用途说明 |
-| :--- | :--- |
-| [`logo.png`](./logo.png) | Prismux 官方主形象原图（`1024 × 1024` PNG，吉祥物 `Ciallo~(∠・ω< )`），用于派生桌面图标与 README 主视觉 |
+| 路径                     | 用途说明                                                                                                                                         |
+| :----------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`logo.png`](./logo.png) | Prismux 官方主形象原图（`1024 × 1024` PNG，吉祥物 `Ciallo~(∠・ω< )`），用于派生桌面图标与 README 主视觉                                          |
 | [`prismux/`](./prismux/) | Prismux 官方多尺寸图标源（`prismux-32.png`、`prismux-128.png`、`prismux-256.png`、`prismux-512.png`、`prismux-1024.png`、`prismux-windows.ico`） |
-| [`readme/`](./readme/) | 中英双语 README 立体像素头图、分栏横幅、仪表卡、8 秒实机动态演示与高清截图（详见 [`readme/MAINTAINING.md`](./readme/MAINTAINING.md)） |
+| [`readme/`](./readme/)   | 中英双语 README 立体像素头图、分栏横幅、仪表卡、8 秒实机动态演示与高清截图（详见 [`readme/MAINTAINING.md`](./readme/MAINTAINING.md)）            |
 
 ## 图标引用与同步约定
 

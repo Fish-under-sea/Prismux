@@ -15,12 +15,12 @@ node scripts/render-readme.mjs
 
 ## 产物尺寸与布局规范
 
-| 资产类型 | 输出文件命名 | 尺寸（px） | README 展示方式 |
-| :--- | :--- | :--- | :--- |
-| 主视觉横幅 | `hero-{zh,en}-{light,dark}.png` | `1448 × 575` | `<picture>` 自适应暗/亮切换，`width="1448"` |
-| 四张仪表卡 | `stat-{version,visual,memory,plugins}-{zh,en}-{light,dark}.png` | `357 × 189` | `<picture>` 并行四列，统一 `width="23%"` |
-| 立体导航/行动按键 | `key-{zh,en,start,download,release,issues}-{zh,en}-{light,dark}.png` | 按文字自适应（同高） | `<picture>` 对齐展示，`height="40"` |
-| 分栏标题横幅（8 栏） | `section-{intro,preview,features,plugins,install,packages,develop,thanks}-{zh,en}-{light,dark}.png` | `1432 × 83` | `<h2><picture>...</picture></h2>`，`width="100%"` |
+| 资产类型             | 输出文件命名                                                                                        | 尺寸（px）           | README 展示方式                                   |
+| :------------------- | :-------------------------------------------------------------------------------------------------- | :------------------- | :------------------------------------------------ |
+| 主视觉横幅           | `hero-{zh,en}-{light,dark}.png`                                                                     | `1448 × 575`         | `<picture>` 自适应暗/亮切换，`width="1448"`       |
+| 四张仪表卡           | `stat-{version,visual,memory,plugins}-{zh,en}-{light,dark}.png`                                     | `357 × 189`          | `<picture>` 并行四列，统一 `width="23%"`          |
+| 立体导航/行动按键    | `key-{zh,en,start,download,release,issues}-{zh,en}-{light,dark}.png`                                | 按文字自适应（同高） | `<picture>` 对齐展示，`height="40"`               |
+| 分栏标题横幅（8 栏） | `section-{intro,preview,features,plugins,install,packages,develop,thanks}-{zh,en}-{light,dark}.png` | `1432 × 83`          | `<h2><picture>...</picture></h2>`，`width="100%"` |
 
 所有渲染资产的尺寸、字节数与 SHA-256 摘要统一登记在 [`header-metadata.json`](./header-metadata.json)。
 
