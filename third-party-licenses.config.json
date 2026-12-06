@@ -1021,7 +1021,10 @@
       "generatedNotices": [
         {
           "licenseId": "Apache-2.0",
-          "copyrights": ["Copyright 2025 Pierre Computer Company", "Copyright 2017 Mattia Astorino"],
+          "copyrights": [
+            "Copyright 2025 Pierre Computer Company",
+            "Copyright 2017 Mattia Astorino"
+          ],
           "preamble": [
             "Upstream NOTICE.md attribution preserved under Apache-2.0 Section 4(d): Community themes are pruned copies of pinned Zed theme files (zed-industries/extensions@ab756766c27fca3de3d275149f6937105f464dec, Zed defaults ce48461, VS Code terminalColorRegistry 3623f17) or conversions of pinned Shiki TextMate themes (tm-themes@1.12.10). Includes Apache-2.0 Material and github-dark-default themes and MIT-licensed community themes (Andromeda, Aurora, Ayu, Catppuccin, Dracula, Everforest, GitHub Classic/Theme, Gruvbox, Horizon, Houston, Kanagawa, LaserWave, Min, Night Owl, Nord, One Dark Pro, One Light, Plastic, Poimandres, Rosé Pine, Slack, Snazzy Light, Synthwave84, Tokyo Night, Vesper, Vitesse, VS Code Classics)."
           ]

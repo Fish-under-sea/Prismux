@@ -11,11 +11,11 @@
 
 ## 一、品牌常量、Workspace 边界与工具链约定
 
-| 常量 | 标准值 | 说明 |
-| :--- | :--- | :--- |
-| `APP_NAME` / `APP_SLUG` | `Prismux` / `prismux` | 正式名称 / CLI 与 `~/.prismux`（严禁混入 `fish` 词根或遗留 `<APP_*>` 占位符） |
-| `NPM_SCOPE` / `PLUGIN_PREFIX` | `@prismux` / `prismux-plugin-` | 内部包与官方插件作用域 / 社区插件前缀（Topic：`prismux-plugin`） |
-| 上游仓库 | `https://github.com/Fish-under-sea/Prismux.git` | 100% 第一方统一 Monorepo（`pnpm-workspace.yaml` 为目录单一真相源） |
+| 常量                          | 标准值                                          | 说明                                                                          |
+| :---------------------------- | :---------------------------------------------- | :---------------------------------------------------------------------------- |
+| `APP_NAME` / `APP_SLUG`       | `Prismux` / `prismux`                           | 正式名称 / CLI 与 `~/.prismux`（严禁混入 `fish` 词根或遗留 `<APP_*>` 占位符） |
+| `NPM_SCOPE` / `PLUGIN_PREFIX` | `@prismux` / `prismux-plugin-`                  | 内部包与官方插件作用域 / 社区插件前缀（Topic：`prismux-plugin`）              |
+| 上游仓库                      | `https://github.com/Fish-under-sea/Prismux.git` | 100% 第一方统一 Monorepo（`pnpm-workspace.yaml` 为目录单一真相源）            |
 
 - **工具链**：`Node >= 24.12.0`、`pnpm@12.3.4`、`vite-plus`（`vp`）、`TypeScript >= 5.8`（自研包遵守 `NodeNext` + `verbatimModuleSyntax`，相对导入带 `.js` 后缀，纯类型用 `import type`）、`Electron 44`、`React 19`、`Rust >= 1.85`。
 - **职责分层**：视觉与壁纸引擎保持外置沉淀于 `packages/prismux-appearance` 与 `packages/prismux-wallpaper`；守护进程、记忆、插件内核与同步沉淀于 `apps/daemon` 与 `packages/{protocol,memory-core,cordis-kernel,sync-vault}`。
@@ -52,15 +52,15 @@
 
 ## 三、跨机器高频环境坑
 
-| 现象 | 标准处置 |
-| :--- | :--- |
-| Node 24 `npm pack/publish` 大包报 `Z_DATA_ERROR` | 插件归档走 `pnpm plugin:pack`（含 `gunzipSync` 回环自检）；npm 大包发布切换至个人档案中的 Node 22 LTS |
-| Windows 深路径 `Filename too long` | Git 命令显式带 `-c core.longpaths=true` |
-| Windows Rust 链接偶发 `0xC0000005` | 在 `native/resource-monitor` 固定传 `cargo check/test/build -j 1` |
-| Electron 派生的子进程 / PTY 误入纯 Node 模式 | 子进程 `env` 必须剔除 `ELECTRON_RUN_AS_NODE` |
-| `node --test` 在受限沙箱报 `spawn EPERM` | 常规环境用默认进程隔离；仅沙箱被拒时临时加 `--test-isolation=none`，真子进程用例须单次授权重跑 |
-| `git`/网络 `unexpected eof` 或 `schannel` 异常 | Git 追加 `-c http.sslBackend=openssl -c http.version=HTTP/1.1`；TUN 模式若残留 `HTTP(S)_PROXY` 先清空再直连 |
-| `vp` / `pnpm install` 写脏 `core.hookspath` | 固定 `VP_GIT_HOOKS=0`，提交前核验 `git config --local --get core.hookspath` 为空 |
+| 现象                                             | 标准处置                                                                                                    |
+| :----------------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
+| Node 24 `npm pack/publish` 大包报 `Z_DATA_ERROR` | 插件归档走 `pnpm plugin:pack`（含 `gunzipSync` 回环自检）；npm 大包发布切换至个人档案中的 Node 22 LTS       |
+| Windows 深路径 `Filename too long`               | Git 命令显式带 `-c core.longpaths=true`                                                                     |
+| Windows Rust 链接偶发 `0xC0000005`               | 在 `native/resource-monitor` 固定传 `cargo check/test/build -j 1`                                           |
+| Electron 派生的子进程 / PTY 误入纯 Node 模式     | 子进程 `env` 必须剔除 `ELECTRON_RUN_AS_NODE`                                                                |
+| `node --test` 在受限沙箱报 `spawn EPERM`         | 常规环境用默认进程隔离；仅沙箱被拒时临时加 `--test-isolation=none`，真子进程用例须单次授权重跑              |
+| `git`/网络 `unexpected eof` 或 `schannel` 异常   | Git 追加 `-c http.sslBackend=openssl -c http.version=HTTP/1.1`；TUN 模式若残留 `HTTP(S)_PROXY` 先清空再直连 |
+| `vp` / `pnpm install` 写脏 `core.hookspath`      | 固定 `VP_GIT_HOOKS=0`，提交前核验 `git config --local --get core.hookspath` 为空                            |
 
 ## 四、提交与交付规范
 
