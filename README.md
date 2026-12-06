@@ -27,9 +27,9 @@
   <img src="https://img.shields.io/badge/Release-v0.4.2--RC.1-f08a5d?style=flat-square&amp;labelColor=5a544a" alt="Release Prismux v0.4.2-RC.1">
 </p>
 
-<p><strong>Prismux · 类 DSH SuperAgent 架构的纯本地 24h Loop AI 超级工作台</strong><br>
-在一个安静、纯本地、零遥测的桌面窗口内，以原生 CLI 身份统一驾驭 <strong>Claude Code、Codex、Antigravity、DeepSeek Harness（<code>dsh</code>）、OpenCode、<code>Pi</code> 与 Google Gemini CLI</strong>。<br>
-围绕 <strong>24 小时持久主秘书、QQ / 邮箱远程审批与队列闭环、夜间自动工场、单文件 SQLite 长期记忆、全景用量账本</strong> 与 <strong>0 Token 液态玻璃视觉壳</strong>，把碎片化的 Coding Agent 升级为全天候运转的个人 SuperAgent 中枢。</p>
+<p><strong>Prismux · 你的纯本地 SuperAgent 24h Loop 编排工作台</strong><br>
+原生驱动 <strong>Claude Code / Codex / Antigravity / DeepSeek Harness（<code>dsh</code>）/ OpenCode / <code>Pi</code></strong> 与 Google Gemini CLI——<strong>长期记忆、零遥测、高颜值</strong>。<br>
+围绕 <strong>24 小时持久主秘书、QQ / 邮箱远程闭环与夜间工场、单文件 SQLite 记忆、全景用量账本</strong> 与 <strong>0 Token 液态玻璃视觉壳</strong>，把碎片化的 Coding CLI 升级为全天候运转的个人 SuperAgent 中枢。</p>
 
 <p>
   <a href="#install"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/key-download-zh-dark.png"><img src="assets/readme/key-download-zh-light.png" alt="下载 / Releases" height="40"></picture></a>
@@ -62,7 +62,7 @@
 >
 > - **用量统计整套外壳重构 & 主秘书自定义圆形头像（#28）**：重构 `/usage` 标题栏、双行中性胶囊筛选条、上下双卡外壳与无边框柔暗热力图方格（补全跨年日期）；新增主秘书圆形框选裁剪自定义头像，实时同步至侧栏胶囊、主秘书标签页与 QQBOT 入口。
 > - **官方插件启停策略、专属图标与版本静默升级（#29）**：QQBOT 新增「随软件自启动」与「退出软件自动释放关闭」双开关；为 `qq` 与 `composer-mascots` 补齐 256×256 专属图标（严守零预装）；新增仅在宿主版本变化时触发的零轮询一次性静默升级（自动拦截权限提权）。
-> - **QQ TTS 语音投递全链路根治（告别只发 MP3 文件）**：内置 QQBOT TTS 默认全面切换为免 `ffmpeg` 原生 **`WAV`** 直发 QQ 语音条；发送阶段全面校验 OneBot 回执，遇转码器缺失自动切 `WAV` 重合成重发、遇无后缀拒收自动落盘短生命周期 `.wav` 临时文件重试、彻底失败且关闭文字时自动补发纯文字防丢消息；音频附件在缺失 `ffmpeg` 时保留降级文件直传并输出清晰 `warn` 日志；面板新增 **「发送实测语音到我的 QQ」** 端到端一键实测按钮。
+> - **QQ TTS 语音投递与桌面试听全链路根治（#30）**：内置 QQBOT TTS 默认全面切换为免 `ffmpeg` 原生 **`WAV`** 直发 QQ 语音条；出站校验 OneBot 回执并支持自动 `WAV` 兜底、短生命周期 `.wav` 临时文件重试与失败补发纯文字；音频附件缺失 `ffmpeg` 时保留降级文件直传并输出明确 `warn` 日志；面板新增 **「发送实测语音到我的 QQ」** 一键实测按钮，同时将试听升级为 `Blob` URL 播放、补齐桌面端 CSP `media-src data:` 并归一化 `audio/opus` → `audio/ogg`，彻底解决试听 `0:00/0:00` 无声问题。
 
 当前最新发行版本为 **`Prismux v0.4.2-RC.1`**（发布标签 `v0.4.2-rc.1`），率先提供 Windows x64 安装包 `Prismux-Setup-0.4.2-rc.1-win-x64.exe`（GitHub Releases 与 Gitee Releases 双源同步发布，校验摘要见 `Prismux-0.4.2-rc.1-SHA256SUMS.txt`），macOS 与 Linux 安装包通道已预留。
 
@@ -159,14 +159,21 @@
 <h2 id="plugins"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-plugins-zh-dark.png"><img src="assets/readme/section-plugins-zh-light.png" alt="PLUGINS · 官方独立插件" width="100%"></picture></h2>
 
 > [!NOTE]
-> **官方插件严格默认零预装**：`Prismux-Setup-0.4.2-rc.1-win-x64.exe` 安装包及解压态目录**绝不包含**任何 `plugins-official/` 插件。以下 2 款活跃官方插件（`qq`、`composer-mascots`）均以独立 `.wb-plugin` 归档（配套 `prismux-plugins-official.json` 与 `prismux-plugins-0.4.2-rc.1-SHA256SUMS.txt`）及无脚本 npm 单包按需分发，支持零残留卸载、跨升级数据持久化与宿主升级静默更新。
->
-> **已停用插件说明**：原 `pet`、`ssh` 与 `fishdock-hook` 已停用并彻底移出官方插件目录与发布链路。
+> **官方插件严格默认零预装**：安装包与解压目录绝不包含任何 `plugins-official/` 插件；以下 2 款官方插件均按需从插件中心或 npm 独立安装，支持零残留卸载、跨升级数据保留与宿主升级静默更新（原 `pet`、`ssh`、`fishdock-hook` 已停用并移除）。
 
-| 插件 ID                            | 独立归档包（`.wb-plugin`）                                                                                                                                  | npm 包名（无作用域 / GitHub Packages）                                                            | 运行域（`realms`） | 核心能力与隔离边界                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| :--------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ | :----------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `qq`                               | `prismux-plugin-qq-0.4.2-rc.1.wb-plugin`<br>（`1,020,139 bytes` · SHA-256：`f0ac19726c2106f7bfc73c4faf8690cd93d92722781703e18439e9da95e1e40c`）             | `prismux-plugin-qq`<br><code>@fish-under-sea/prismux-plugin-qq</code>                             | `daemon`、`ui`     | **三模式 OneBot v11 + 主秘书双向桥接**：支持 NeroNet 按需隔离 / NapCatQQ / Lagrange.Core / SnowLuma 多后端接入、专属 256×256 图标、**随软件自启动与退出自动释放双开关**、交互式扫码虚拟屏与跨升级配置持久化。按人员权限严格分级：主人私聊与授权群内享完整主秘书能力与远程审批（非主人群友隔离于无工具群聊沙箱）；内置表情包工坊、HTML+SVG 视觉卡片及 **可选多模式 TTS 工作台**（推荐免费 Fish Audio `s3-pro-free`、默认免 `ffmpeg` WAV 原生 QQ 语音条与端到端实测发送），详见 [`docs/plugins/qq-anthropomorphism-guide.md`](docs/plugins/qq-anthropomorphism-guide.md) |
-| `composer-mascots`（灵檐像素伴宠） | `prismux-plugin-composer-mascots-0.4.2-rc.1.wb-plugin`<br>（`409,805 bytes` · SHA-256：`5df7bd9c7702113eb1b1a0f03b79d99ba6bff4fa98de084a58b9cfbefb9c9484`） | `prismux-plugin-composer-mascots`<br><code>@fish-under-sea/prismux-plugin-composer-mascots</code> | `daemon`、`ui`     | **0 Token 对话框屋顶像素伴宠**：内置 `Claude Code / Antigravity / Codex / DSH / Pi / ZCode / Qoder / Grok Build / MiniMax` 9 大 Harness 精灵图集与专属插件图标，随当前智能体自动切换；支持贴边探头、点击摸头、拖拽避让、右键 3×3 自由换宠以及失焦/休眠 0 FPS 静默挂起                                                                                                                                                                                                                                                                                                  |
+| 插件                                   | 运行域 / 分发包                                      | 核心能力与隔离边界                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| :------------------------------------- | :--------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`qq`**<br>QQBOT 桥接                 | `daemon` + `ui`<br>`prismux-plugin-qq`               | **三模式 OneBot v11 + 主秘书双向桥接**：支持 NeroNet / NapCatQQ / Lagrange.Core / SnowLuma、专属图标、自启动/退出自动释放双开关与交互扫码虚拟屏；按人员权限分级隔离（主人享完整主秘书与远程审批，非主人群友隔离于无工具沙箱）；内置表情包工坊、HTML+SVG 卡片与可选多模式 TTS（推荐免费 Fish Audio `s3-pro-free`、默认免 `ffmpeg` WAV QQ 语音条与一键实测发送）。详见 [`qq-anthropomorphism-guide.md`](docs/plugins/qq-anthropomorphism-guide.md) |
+| **`composer-mascots`**<br>灵檐像素伴宠 | `daemon` + `ui`<br>`prismux-plugin-composer-mascots` | **0 Token 对话框屋顶像素伴宠**：内置 9 大 Harness 精灵图集与专属图标，随当前智能体自动切换；支持贴边探头、点击摸头、拖拽避让、右键 3×3 换宠与失焦/休眠 0 FPS 静默挂起                                                                                                                                                                                                                                                                            |
+
+<details>
+<summary><strong>展开查看：v0.4.2-RC.1 官方插件归档包、GitHub Packages 与 SHA-256 校验值</strong></summary>
+
+- **`qq`**（`@fish-under-sea/prismux-plugin-qq`）：`prismux-plugin-qq-0.4.2-rc.1.wb-plugin`（`1,020,792 bytes` · SHA-256：`0b108e9c4b8e5e5379ef0551095dd0b95221be9cea9a587ae6131195294104de`）
+- **`composer-mascots`**（`@fish-under-sea/prismux-plugin-composer-mascots`）：`prismux-plugin-composer-mascots-0.4.2-rc.1.wb-plugin`（`409,783 bytes` · SHA-256：`5c641133c7edc1d1c74f4ce35705d1f8cadb58c5e49c48f6692e3dff6d190862`）
+- **权威索引与清单**：`prismux-plugins-official.json`、`prismux-plugins-0.4.2-rc.1-SHA256SUMS.txt`
+
+</details>
 
 ### 插件创作与官方文档
 
@@ -190,10 +197,10 @@
 
 | 平台 / 发行资产                            | 文件名 / 状态                                                                                                                       | 说明与隔离策略                                                                                                                                                                                                                             |
 | :----------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Windows x64 安装包（Electron 44 NSIS）** | `Prismux-Setup-0.4.2-rc.1-win-x64.exe`<br>（`203,370,247 bytes` · Gitee 同步提供 `80 MB` `.exe.7z` 扁平分卷）                       | 内含 Electron 44 桌面端、内置守护进程、非 `.asar` `sqlite-vec` (`vec0.dll`)、`7za.exe` 与原生 Rust 资源监控；升级自动优雅清理受管进程并严守 `~/.prismux/` 用户数据零丢失；默认安装至 `%LOCALAPPDATA%\Programs\Prismux`，**官方插件零预装** |
+| **Windows x64 安装包（Electron 44 NSIS）** | `Prismux-Setup-0.4.2-rc.1-win-x64.exe`<br>（`203,368,063 bytes` · Gitee 同步提供 `80 MB` `.exe.7z` 扁平分卷）                       | 内含 Electron 44 桌面端、内置守护进程、非 `.asar` `sqlite-vec` (`vec0.dll`)、`7za.exe` 与原生 Rust 资源监控；升级自动优雅清理受管进程并严守 `~/.prismux/` 用户数据零丢失；默认安装至 `%LOCALAPPDATA%\Programs\Prismux`，**官方插件零预装** |
 | **macOS（Apple Silicon / Intel）**         | `暂未发布（已预留通道）`                                                                                                            | 后续版本将提供 `.dmg` 安装镜像，遵循同一套 `0-Token` 视觉与 `~/.prismux/` 隔离规范                                                                                                                                                         |
 | **Linux（x86_64 / arm64）**                | `暂未发布（已预留通道）`                                                                                                            | 后续版本将提供 `.AppImage` / `.deb` 发行包，同样支持双源更新与独立插件验签导入                                                                                                                                                             |
-| **2 款官方独立插件包**                     | `prismux-plugin-qq-0.4.2-rc.1.wb-plugin`、`prismux-plugin-composer-mascots-0.4.2-rc.1.wb-plugin` 与 `prismux-plugins-official.json` | 确定性 ustar + gzip 归档（`qq`：`1,020,139 bytes`；`composer-mascots`：`409,805 bytes`），下载后在 **设置 → 插件中心**（`/settings/plugins`）按需验签导入                                                                                  |
+| **2 款官方独立插件包**                     | `prismux-plugin-qq-0.4.2-rc.1.wb-plugin`、`prismux-plugin-composer-mascots-0.4.2-rc.1.wb-plugin` 与 `prismux-plugins-official.json` | 确定性 ustar + gzip 归档（`qq`：`1,020,792 bytes`；`composer-mascots`：`409,783 bytes`），下载后在 **设置 → 插件中心**（`/settings/plugins`）按需验签导入                                                                                  |
 | **分离式合并校验清单**                     | `Prismux-0.4.2-rc.1-SHA256SUMS.txt` 与 `prismux-plugins-0.4.2-rc.1-SHA256SUMS.txt`                                                  | 手动下载后可通过 `Get-FileHash Prismux-Setup-0.4.2-rc.1-win-x64.exe -Algorithm SHA256` 核对完整性（Gitee 另附逐卷 `.exe.7z.001..N` 校验值）                                                                                                |
 
 <h2 id="packages"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/section-packages-zh-dark.png"><img src="assets/readme/section-packages-zh-light.png" alt="PACKAGES · npm 与国内镜像" width="100%"></picture></h2>

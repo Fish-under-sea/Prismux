@@ -1070,7 +1070,7 @@ export async function publishGiteeRelease(options: {
     const createPayload = encodeFormBody({
       name: REPO,
       description:
-        "Prismux — 类 DSH SuperAgent 架构的纯本地 24h Loop AI 超级工作台（零遥测、原生 6 家代理、持久主秘书与夜间工场、单文件 SQLite 记忆与 0 Token 液态玻璃）",
+        "你的纯本地 SuperAgent 24h Loop 编排工作台——原生驱动 Claude / Codex / AGY / DSH / OpenCode / Pi，长期记忆、零遥测、高颜值。",
       private: "false",
     });
     const created = await requestHttps("https://gitee.com/api/v5/user/repos", {

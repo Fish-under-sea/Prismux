@@ -22,8 +22,8 @@
         "pty:spawn"
       ],
       "modelVisible": false,
-      "sha256": "f0ac19726c2106f7bfc73c4faf8690cd93d92722781703e18439e9da95e1e40c",
-      "bytes": 1020139,
+      "sha256": "0b108e9c4b8e5e5379ef0551095dd0b95221be9cea9a587ae6131195294104de",
+      "bytes": 1020792,
       "status": "verified"
     },
     {
@@ -37,8 +37,8 @@
       "realms": ["daemon", "ui"],
       "permissions": ["ui:panel"],
       "modelVisible": false,
-      "sha256": "5df7bd9c7702113eb1b1a0f03b79d99ba6bff4fa98de084a58b9cfbefb9c9484",
-      "bytes": 409805,
+      "sha256": "5c641133c7edc1d1c74f4ce35705d1f8cadb58c5e49c48f6692e3dff6d190862",
+      "bytes": 409783,
       "status": "verified"
     }
   ],

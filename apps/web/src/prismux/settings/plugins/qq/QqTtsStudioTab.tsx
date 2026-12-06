@@ -524,7 +524,11 @@ export const QqTtsStudioTab = memo(function QqTtsStudioTab({
       const ok = res?.ok === true;
       const message =
         res?.message || (ok ? "已向主人 QQ 发送实测语音条" : "发送实测 QQ 语音条失败");
-      setSendTestResult({ ok, message, usedWavFallback: res?.usedWavFallback });
+      setSendTestResult({
+        ok,
+        message,
+        ...(res?.usedWavFallback !== undefined ? { usedWavFallback: res.usedWavFallback } : {}),
+      });
       toastManager.add({
         type: ok ? "success" : "warning",
         title: ok ? "实测 QQ 语音条已发出" : "实测 QQ 语音条投递失败",
