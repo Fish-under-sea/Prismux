@@ -874,11 +874,11 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     const panelCss = await readFile(join(pkgRoot, "src", "styles", "wallpaper-panel.css"), "utf8");
     assert.match(
       panelCss,
-      /html\[data-pmx-glass='1'\] \.pmx-wp-qp\s*\{[\s\S]*?background:\s*transparent/,
+      /html\[data-pmx-glass=['"]1['"]\] \.pmx-wp-qp\s*\{[\s\S]*?background:\s*transparent/,
     );
     assert.match(panelCss, /html:not\(\.dark\) \.pmx-wp-qp/);
     assert.match(panelCss, /html\.dark \.pmx-wp-qp/);
-    assert.match(panelCss, /html\.dark\[data-pmx-glass='1'\] \.pmx-wp-qp/);
+    assert.match(panelCss, /html\.dark\[data-pmx-glass=['"]1['"]\] \.pmx-wp-qp/);
     assert.match(panelCss, /\.pmx-wp-text::placeholder/);
     assert.match(panelCss, /--pmx-wp-glass-text-shadow/);
     assert.match(panelCss, /--pmx-glass-zone-overlays-bg/);
@@ -947,15 +947,15 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     assert.match(panelCss, /\.pmx-wp-tabs__pill\s*\{[\s\S]*?border:\s*1px solid color-mix\(/);
     assert.match(
       panelCss,
-      /html:not\(\.dark\):not\(\[data-pmx-theme='dark'\]\) \.pmx-wp-tabs__pill[\s\S]*?color-mix\(/,
+      /html:not\(\.dark\):not\(\[data-pmx-theme=['"]dark['"]\]\) \.pmx-wp-tabs__pill[\s\S]*?color-mix\(/,
     );
     assert.match(
       panelCss,
-      /html\.dark\[data-pmx-glass='1'\] \.pmx-wp-tabs__pill[\s\S]*?color-mix\(/,
+      /html\.dark\[data-pmx-glass=['"]1['"]\] \.pmx-wp-tabs__pill[\s\S]*?color-mix\(/,
     );
     assert.match(
       panelCss,
-      /html:not\(\.dark\)\[data-pmx-glass='1'\] \.pmx-wp-tabs__pill[\s\S]*?color-mix\(/,
+      /html:not\(\.dark\)\[data-pmx-glass=['"]1['"]\] \.pmx-wp-tabs__pill[\s\S]*?color-mix\(/,
     );
     assert.match(
       panelCss,
@@ -963,7 +963,7 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     );
     assert.match(
       panelCss,
-      /html:not\(\.dark\):not\(\[data-pmx-theme='dark'\]\) \.pmx-wp-tabs__tab--active[\s\S]*?color:\s*#0f172a;/,
+      /html:not\(\.dark\):not\(\[data-pmx-theme=['"]dark['"]\]\) \.pmx-wp-tabs__tab--active[\s\S]*?color:\s*#0f172a;/,
     );
 
     // Active toggle buttons (.pmx-wp-btn.is-on) keep high-contrast fill & are excluded from generic glass button override
@@ -973,7 +973,7 @@ describe("@prismux/wallpaper — Store, Filtering, Module Reset, Virtual Window 
     );
     assert.match(
       panelCss,
-      /html:not\(\.dark\):not\(\[data-pmx-theme='dark'\]\) \.pmx-wp-btn\.is-on[\s\S]*?color:\s*#0f172a;/,
+      /html:not\(\.dark\):not\(\[data-pmx-theme=['"]dark['"]\]\) \.pmx-wp-btn\.is-on[\s\S]*?color:\s*#0f172a;/,
     );
     assert.match(
       panelCss,

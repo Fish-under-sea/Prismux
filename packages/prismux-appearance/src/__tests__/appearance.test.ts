@@ -3149,15 +3149,15 @@ describe("Global floating non-layout-shifting pointer-aware auto-hide scrollbars
     assert.match(sbCss, /rgba\(255,\s*255,\s*255,\s*0\.34\)/);
     assert.match(sbCss, /rgba\(15,\s*23,\s*42,\s*0\.16\)/);
     assert.match(sbCss, /rgba\(15,\s*23,\s*42,\s*0\.34\)/);
-    assert.match(sbCss, /\[data-pmx-scroll-active='1'\]/);
-    assert.match(sbCss, /\[data-pmx-scroll-scrolling='1'\]/);
-    assert.match(sbCss, /:not\(\[data-slot='scroll-area-viewport'\]\)/);
-    assert.match(sbCss, /\[data-slot='scroll-area-scrollbar'\]/);
+    assert.match(sbCss, /\[data-pmx-scroll-active=['"]1['"]\]/);
+    assert.match(sbCss, /\[data-pmx-scroll-scrolling=['"]1['"]\]/);
+    assert.match(sbCss, /:not\(\[data-slot=['"]scroll-area-viewport['"]\]\)/);
+    assert.match(sbCss, /\[data-slot=['"]scroll-area-scrollbar['"]\]/);
     assert.match(sbCss, /@media \(forced-colors: active\)/);
 
     // Bundled in dist/styles.css
     assert.match(builtStylesCss, /floating-scrollbar\.css/);
-    assert.match(builtStylesCss, /\[data-pmx-floating-scrollbars='1'\]/);
+    assert.match(builtStylesCss, /\[data-pmx-floating-scrollbars=['"]1['"]\]/);
   });
 });
 
@@ -4742,9 +4742,9 @@ describe("8-zone liquid glass expansion (`userBubble` + `overviewPanel`), legacy
     const cardsCss = fs.readFileSync(path.resolve(here, "../styles/appearance-cards.css"), "utf8");
 
     // 3-state compact mode labels + sliders strictly gated on isCustom
-    assert.ok(configuratorSrc.includes("label: '跟随'"));
-    assert.ok(configuratorSrc.includes("label: '自定义'"));
-    assert.ok(configuratorSrc.includes("label: '不透明'"));
+    assert.match(configuratorSrc, /label:\s*['"]跟随['"]/);
+    assert.match(configuratorSrc, /label:\s*['"]自定义['"]/);
+    assert.match(configuratorSrc, /label:\s*['"]不透明['"]/);
     assert.ok(configuratorSrc.includes("{isCustom ? ("));
     assert.ok(configuratorSrc.includes("data-pmx-zone-sliders={meta.id}"));
 
